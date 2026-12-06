@@ -1,0 +1,29 @@
+# FELSMATA アプリ（個人）
+
+講義・会議・友人との予定は動かさず、空き時間のどこでどのタスクをやるかを決めるアプリ。締切から逆算して少しずつ配り、就寝時刻を守れる計画にする。Yレポート第1報と統合要件 v1.0 での名前は FELSTUNING。
+
+いまの理解の全文は [../../docs/rebuild/03_current-understanding.md](../../docs/rebuild/03_current-understanding.md) の B。本人の確認前の読み取り。
+
+## フォルダ
+
+| 場所 | 中身 |
+|---|---|
+| [assets/](assets/) | キャラクターの画像（全身 20、顔 10）、アプリのアイコン |
+| [mocks/](mocks/) | UI 提案のモック（2026-12-04、A1〜A4・B1〜B3）と本人のフィードバック |
+| [docs/sources/](docs/sources/) | 旧アプリから写した要件・設計（凍結資料）。出典は [../../docs/sources/README.md](../../docs/sources/README.md) |
+
+コードはまだ置いていない。構成は [../../docs/rebuild/02_open-questions.md](../../docs/rebuild/02_open-questions.md) の A が決まってから。
+
+## 資料を選ぶ
+
+| 知りたいこと | ファイル |
+|---|---|
+| コアと設計の信念（本人の言葉、11-18） | [docs/sources/product/felsmata-core-design-2026-11-18.md](docs/sources/product/felsmata-core-design-2026-11-18.md) |
+| 旧アプリの MVP 要件 v1.4 | [docs/sources/product/felsmata-mvp-requirements.md](docs/sources/product/felsmata-mvp-requirements.md) |
+| 完成形と個人向け MVP の選定（11-19） | [docs/sources/product/felsmata-product-requirements-2026-11-19.md](docs/sources/product/felsmata-product-requirements-2026-11-19.md) |
+| ブッチングとの最終形と共通基盤（11-16） | [docs/sources/product/felsmata-butchingu-ecosystem-2026-11-16.md](docs/sources/product/felsmata-butchingu-ecosystem-2026-11-16.md) |
+| 計画ロジック（睡眠と余暇を守る配分、破綻検知） | [docs/sources/engineering/core-design-2026-12-04.md](docs/sources/engineering/core-design-2026-12-04.md) |
+| 旧アプリの構成 | [docs/sources/engineering/felsmata-architecture.md](docs/sources/engineering/felsmata-architecture.md) |
+| 技術選定（通話、集中、端末の制約） | [docs/sources/engineering/felsmata-completion-tech-stack-2026-11-16.md](docs/sources/engineering/felsmata-completion-tech-stack-2026-11-16.md) |
+| 5タブへの作り直し計画（12-04 夜） | [docs/sources/engineering/night-plan-2026-12-05.md](docs/sources/engineering/night-plan-2026-12-05.md) |
+| 両アプリを通した要件（301 項目） | [../../docs/sources/requirements/](../../docs/sources/requirements/) |

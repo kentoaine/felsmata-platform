@@ -13,13 +13,14 @@
 7. **旧リポジトリの扱い。** 未マージの PR 20 本と作業ツリー 43 個を、閉じるか、残すか。旧アプリの配信を続けるか。
 8. **FELSTUNING（FELSFIX-app）。** 並行して残すままでよいか。
 9. **進め方。** ブランチと PR のルール、複数のエージェントに並行して作業させるか。旧 FELSMATA-app のルール（1作業1ブランチ1PR、同時に2本まで）を引き継ぐか。
-10. **このリポジトリを GitHub に置くか。** いまはローカルだけ。
 
-## B. プロダクト（旧資料から持ち越し）
+## B. プロダクト
 
-出典は [../felsmata-context/00_要約.md](../felsmata-context/00_要約.md) の「未決」と、[../sources/felsmata-app/product/felsmata-core-design-2026-11-18.md](../sources/felsmata-app/product/felsmata-core-design-2026-11-18.md) の「決めてほしいこと」。12-06 時点で決まったかどうかは確かめていない。
+資料どうしの食い違いから出てきた論点（名前、責任感の使い方、事前通知の出し方、ストレスという言い方、守る睡眠の条件、ブッチングの旧機能など）は [03_current-understanding.md](03_current-understanding.md) の E にまとめた。先にそちらを確かめる。以下は旧資料から持ち越したもの。
 
-- Mission の文言（事業コンテキストでは2案のまま。統合要件 v1.0 の §1 には1つの文言がある。どちらが正か）
+出典は [../felsmata-context/00_要約.md](../felsmata-context/00_要約.md) の「未決」と、[../../apps/felsmata/docs/sources/product/felsmata-core-design-2026-11-18.md](../../apps/felsmata/docs/sources/product/felsmata-core-design-2026-11-18.md) の「決めてほしいこと」。12-06 時点で決まったかどうかは確かめていない。
+
+- Mission の文言（事業コンテキストでは2案のまま。Yレポート第1報 §1.3 で1つになったと読んだ。03 の A2）
 - 外部向けの正式名称（FELSMATA / FELSTUNING / FELSFIX）。統合要件 v1.0 の題は「FELSTUNING 完成形」
 - 価格と課金モデル
 - 医療表現の境界。HRV を通話でどこまで言うか（「いつもより低め」までか、「ストレスが高い」と言うか）

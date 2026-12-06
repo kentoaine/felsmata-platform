@@ -9,6 +9,10 @@
 - FELSMATA アプリとブッチングを作り直す。〔決定 12-06〕
 - そのための専用リポジトリを作る。名前は任された。〔決定 12-06〕 → `felsmata-platform`。2つを1つのリポジトリに置いた。理由は下の「1つにまとめた理由」。〔AI の整理〕
 - いまはコードを置かず、コンテキストを先に構造化する。〔決定 12-06〕
+- GitHub に非公開で置く（`kentoaine/felsmata-platform`）。〔決定 12-06〕
+- アプリに特化したフォルダと、会社のリポジトリに分ける。キャラクターの素材とモックを置くフォルダを作る。〔決定 12-06〕 → `apps/felsmata/`、`apps/butchingu/`。会社のリポジトリとの分担は [../company.md](../company.md)。
+
+資料から読み取った「いまの FELSMATA」は [03_current-understanding.md](03_current-understanding.md) に文章にした。本人の確認前。
 
 作り直す理由、範囲、技術構成、進め方は本人からまだ聞いていない。[02_open-questions.md](02_open-questions.md) にまとめた。**決まるまで、コードの雛形や技術構成を置かない。**
 
@@ -58,7 +62,7 @@
 
 ## 本人が UI について言ったこと（12-04）
 
-原文は [../sources/requirements/feature-list-2026-12-04.md](../sources/requirements/feature-list-2026-12-04.md) の §1。
+原文は [../../apps/felsmata/mocks/README.md](../../apps/felsmata/mocks/README.md)。
 
 - 文字を減らす。文字だらけの画面は採らない。
 - グラフや円は、何を表しているかが分かること。

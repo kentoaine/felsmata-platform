@@ -2,6 +2,8 @@
 
 2026-12-06 に旧リポジトリと作業フォルダから写した。本文は変えていない。**写した時点の資料であり、作り直しの仕様ではない。** 資料内の相対リンクとコードのパスは元のリポジトリのもので、ここでは開けない。
 
+置き場所は3つ。両アプリにまたがる要件はこのフォルダの `requirements/`、FELSMATA アプリだけの資料は `apps/felsmata/docs/sources/`、ブッチングだけの資料は `apps/butchingu/docs/sources/`。出典はまとめてここに書く。
+
 更新はしない。元の資料が変わっても追従しない。作り直しで決めたことは `docs/rebuild/` に書く。
 
 ## requirements/
@@ -14,7 +16,7 @@
 
 どれも git 管理されていなかった資料。
 
-## felsmata-app/
+## apps/felsmata/docs/sources/
 
 `kentoaine/FELSMATA-app` のブランチ `fix/character-home-notion-task-mcp`（`9a507ad`、2026-12-05、PR #178）から。`origin/main`（`5ed1150`）より新しい。
 
@@ -25,7 +27,7 @@
 | `engineering/core-design-2026-12-04.md` | `docs/engineering/` |
 | `engineering/felsmata-architecture.md` | `docs/engineering/` |
 | `engineering/night-plan-2026-12-05.md` | `docs/plan/night-2026-12-05.md` |
-| `design/ui-proposals-2026-12-04.md` | `docs/design/` |
+| `apps/felsmata/mocks/ui-proposals-2026-12-04/README.md` | `docs/design/ui-proposals-2026-12-04.md`（モックの画像と一緒に置いた） |
 | `AGENTS.legacy.md` | `AGENTS.md` |
 | `slopguard.legacy.json` | `.slopguard.json`（旧コードのパスに結びついたルール。新しい設定の材料） |
 
@@ -37,7 +39,7 @@
 | `product/felsmata-butchingu-ecosystem-2026-11-16.md` | `docs/product/` |
 | `engineering/felsmata-completion-tech-stack-2026-11-16.md` | `docs/engineering/` |
 
-## butchingu/
+## apps/butchingu/docs/sources/
 
 `kentoaine/butchingu` のブランチ `feat/felsmata-bridge`（`fb1fca0`、2026-12-05、PR #14）から。`release/0.8.0-21`（`02854b1`）を含み、`origin/main`（`8aad7e5`、2026-10-31）より新しい。
 
