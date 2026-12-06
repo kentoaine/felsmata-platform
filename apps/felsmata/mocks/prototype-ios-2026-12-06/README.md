@@ -35,7 +35,7 @@
 |---|---|
 | `FelstuningWatchMock/App.swift` | 最初の画面（キャラクター、いまやる1つ、録音と通話の2つのボタン）と共通の部品 |
 | `FelstuningWatchMock/WatchRecordView.swift` | 録音中 → タスクを探す → タスク候補を選ぶ → Inbox に入れる |
-| `FelstuningWatchMock/WatchCallView.swift` | 通話中（話す／聞くのしるし、いまの一言、拾った件数）→ 3区分の件数を見て反映する。中身の確認は「あとで iPhone で」に回せる |
+| `FelstuningWatchMock/WatchCallView.swift` | 通話中（大きなキャラクター、話す／聞くのしるし、拾った件数。本人の指示で文字起こしは出さない）→ 3区分の件数を見て反映する。中身の確認は「あとで iPhone で」に回せる |
 
 小さい画面なので、通話後は項目を1つずつ出さず、「タスク候補」「計画の変更案」「覚えておくこと」の件数だけを出している。録音のほうは候補が少ない前提で、1件ずつ選べる。
 
