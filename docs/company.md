@@ -44,4 +44,5 @@
 | `docs/legal/` | 表現ガードレール（両アプリ共通） |
 | `docs/sources/requirements/` | 統合要件 v1.0 と判定表（両アプリにまたがる） |
 | `apps/felsmata/` | FELSMATA アプリ専用。資料、キャラクター、モック |
-| `apps/butchingu/` | ブッチング専用。資料、素材、モック |
+| `apps/butchingu/` | ブッチング専用（WEB）。資料、素材、モック |
+| `backend/` | 2つのアプリが共有する土台 |

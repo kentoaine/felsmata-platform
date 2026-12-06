@@ -1,6 +1,8 @@
-# FELSMATA アプリ（個人）
+# FELSMATA アプリ（個人・iPhone）
 
 講義・会議・友人との予定は動かさず、空き時間のどこでどのタスクをやるかを決めるアプリ。締切から逆算して少しずつ配り、就寝時刻を守れる計画にする。Yレポート第1報と統合要件 v1.0 での名前は FELSTUNING。
+
+自分のコンディション（Apple ヘルスケアなど）もここが受け持つ。旧ブッチングの iPhone アプリにあった分は、こちらに組み込む。〔決定 2026-12-06〕 握るのはタスクとコンディションで、作業の支援は MCP の先の外部 AI に任せる。
 
 いまの理解の全文は [../../docs/rebuild/03_current-understanding.md](../../docs/rebuild/03_current-understanding.md) の B。本人の確認前の読み取り。
 
@@ -12,7 +14,7 @@
 | [mocks/](mocks/) | UI 提案のモック（2026-12-04、A1〜A4・B1〜B3）と本人のフィードバック |
 | [docs/sources/](docs/sources/) | 旧アプリから写した要件・設計（凍結資料）。出典は [../../docs/sources/README.md](../../docs/sources/README.md) |
 
-コードはまだ置いていない。構成は [../../docs/rebuild/02_open-questions.md](../../docs/rebuild/02_open-questions.md) の A が決まってから。
+コードはまだ置いていない。構成と旧コードの扱いは [../../docs/rebuild/04_structure.md](../../docs/rebuild/04_structure.md)、移す候補は [../../docs/rebuild/05_legacy-reuse.md](../../docs/rebuild/05_legacy-reuse.md) の A。
 
 ## 資料を選ぶ
 

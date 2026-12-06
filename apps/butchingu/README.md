@@ -1,6 +1,14 @@
-# ブッチング（チーム）
+# ブッチング（チーム・WEB）
 
-抱えすぎた人が会議を降りる判断をして、周りに伝えるのを支えるアプリ。FELSMATA アプリの利用者が複数人いるチームを受け持つ。Yレポート第1報での名前は「無理ぽ AI ブッチング」。
+FELSMATA アプリの利用者が複数人いるチームのための WEB アプリ。各メンバーのコンディションを見て、チームのタスクを割り当て、会議を調整する。個人向けアプリと同じバックエンドを共有する。〔決定 2026-12-06〕
+
+タスク管理アプリだが、背景にあるのは、コンディションに応じて計画的にタスクを処理し、長時間労働と深夜作業を避けるという考え。抱えすぎた人が会議を降りるのを支える（Yレポート第1報の「無理ぽ AI ブッチング」）ことは、会議の調整の中に入る。
+
+## 持たないもの
+
+- 健康データの取得。自分のコンディションは個人向けアプリ（iPhone）が受け持ち、WEB は共有された範囲だけを表示する。
+- 個人の計画と通話。
+- iPhone アプリ。旧ブッチングは iPhone アプリだったが、作り直しでは WEB にする。
 
 いまの理解の全文は [../../docs/rebuild/03_current-understanding.md](../../docs/rebuild/03_current-understanding.md) の C と D。本人の確認前の読み取り。
 
@@ -12,7 +20,7 @@
 | [mocks/](mocks/) | Slack に出るメッセージの見本（2026-09） |
 | [docs/sources/](docs/sources/) | 旧アプリから写した現状・API・契約（凍結資料）。出典は [../../docs/sources/README.md](../../docs/sources/README.md) |
 
-コードはまだ置いていない。
+コードはまだ置いていない。画面は新しく書く。構成と旧コードの扱いは [../../docs/rebuild/04_structure.md](../../docs/rebuild/04_structure.md)、移す候補は [../../docs/rebuild/05_legacy-reuse.md](../../docs/rebuild/05_legacy-reuse.md) の B6〜B10 と C。
 
 ## 資料を選ぶ
 
@@ -20,7 +28,7 @@
 |---|---|
 | 旧アプリの現状（0.8.0 候補まで） | [docs/sources/README.md](docs/sources/README.md) |
 | API と構成 | [docs/sources/team-api.md](docs/sources/team-api.md)、[docs/sources/team-mvp.md](docs/sources/team-mvp.md) |
-| FELSMATA アプリとつなぐ契約 v1.1 | [docs/sources/felsmata-bridge-2026-12-05.md](docs/sources/felsmata-bridge-2026-12-05.md) |
+| FELSMATA アプリとつなぐ契約 v1.1（バックエンドを共有するなら要らなくなる見込み） | [docs/sources/felsmata-bridge-2026-12-05.md](docs/sources/felsmata-bridge-2026-12-05.md) |
 | 会議参加の判断（Jev）の入出力 | [docs/sources/jev-attendance-contract.md](docs/sources/jev-attendance-contract.md) |
 | 相談文の生成 | [docs/sources/sarashina-composition.md](docs/sources/sarashina-composition.md) |
 | 共有の使用量に応じた優先度の制御 | [docs/sources/resource-budget.md](docs/sources/resource-budget.md) |

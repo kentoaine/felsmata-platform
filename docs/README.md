@@ -11,13 +11,15 @@
 | 決めてほしいこと | [rebuild/02_open-questions.md](rebuild/02_open-questions.md) |
 | 資料から読み取った「いまの FELSMATA」と、認識がずれていそうな点 | [rebuild/03_current-understanding.md](rebuild/03_current-understanding.md) |
 | 会社のリポジトリとアプリ別フォルダの分担 | [company.md](company.md) |
+| リポジトリの構成、境界、旧コードを汚さずに使うルール | [rebuild/04_structure.md](rebuild/04_structure.md) |
+| 旧コードのうち移す候補（機能・パス・規模） | [rebuild/05_legacy-reuse.md](rebuild/05_legacy-reuse.md) |
 
 ## アプリ別
 
 | アプリ | 入口 | 素材 | モック |
 |---|---|---|---|
-| FELSMATA アプリ（個人） | [../apps/felsmata/README.md](../apps/felsmata/README.md) | [キャラクター、アイコン](../apps/felsmata/assets/README.md) | [UI 提案 12-04](../apps/felsmata/mocks/README.md) |
-| ブッチング（チーム） | [../apps/butchingu/README.md](../apps/butchingu/README.md) | [アイコン、ロゴの案](../apps/butchingu/assets/README.md) | [Slack の見本](../apps/butchingu/mocks/README.md) |
+| FELSMATA アプリ（個人・iPhone） | [../apps/felsmata/README.md](../apps/felsmata/README.md) | [キャラクター、アイコン](../apps/felsmata/assets/README.md) | [UI 提案 12-04](../apps/felsmata/mocks/README.md) |
+| ブッチング（チーム・WEB） | [../apps/butchingu/README.md](../apps/butchingu/README.md) | [アイコン、ロゴの案](../apps/butchingu/assets/README.md) | [Slack の見本](../apps/butchingu/mocks/README.md) |
 
 ## 事業と考え方
 
