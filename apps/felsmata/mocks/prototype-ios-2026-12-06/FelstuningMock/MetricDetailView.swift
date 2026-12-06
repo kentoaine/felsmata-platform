@@ -10,6 +10,7 @@ struct MetricSeries: Identifiable {
     var decimals = 0
     var ceiling: Double?
     let seed: UInt64
+    let about: String
 
     func text(_ value: Double) -> String {
         String(format: "%.\(decimals)f", value)
@@ -45,10 +46,10 @@ struct Metric: Identifiable {
     static let samples: [Metric] = [
         Metric(id: "睡眠", symbol: "bed.double", score: 73, note: "38分", up: true, color: Theme.lavender,
                series: [
-                   MetricSeries(id: "スコア", unit: "", base: 68, spread: 16, today: 73, ceiling: 100, seed: 11),
-                   MetricSeries(id: "時間", unit: "時間", base: 6.4, spread: 1.3, today: 6.3, decimals: 1, seed: 12),
-                   MetricSeries(id: "深い睡眠", unit: "分", base: 68, spread: 22, today: 72, seed: 13),
-                   MetricSeries(id: "レム", unit: "分", base: 92, spread: 24, today: 98, seed: 14),
+                   MetricSeries(id: "スコア", unit: "", base: 68, spread: 16, today: 73, ceiling: 100, seed: 11, about: "眠りの長さと深さをまとめた目安。"),
+                   MetricSeries(id: "時間", unit: "時間", base: 6.4, spread: 1.3, today: 6.3, decimals: 1, seed: 12, about: "眠っていた時間の合計。"),
+                   MetricSeries(id: "深い睡眠", unit: "分", base: 68, spread: 22, today: 72, seed: 13, about: "眠りのなかで最も深い段階の長さ。"),
+                   MetricSeries(id: "レム", unit: "分", base: 92, spread: 24, today: 98, seed: 14, about: "夢を見やすい段階の長さ。"),
                ],
                segments: [
                    MetricSegment(name: "浅い", value: "3:25", fraction: 0.55, color: Theme.blue),
@@ -62,10 +63,10 @@ struct Metric: Identifiable {
                ]),
         Metric(id: "回復", symbol: "waveform.path.ecg", score: 95, note: "", up: true, color: Theme.action,
                series: [
-                   MetricSeries(id: "スコア", unit: "", base: 78, spread: 18, today: 95, ceiling: 100, seed: 21),
-                   MetricSeries(id: "HRV", unit: "ms", base: 57, spread: 14, today: 49.4, decimals: 1, seed: 22),
-                   MetricSeries(id: "安静時心拍", unit: "bpm", base: 58, spread: 6, today: 57, seed: 23),
-                   MetricSeries(id: "呼吸", unit: "回/分", base: 14.2, spread: 1.4, today: 14.0, decimals: 1, seed: 24),
+                   MetricSeries(id: "スコア", unit: "", base: 78, spread: 18, today: 95, ceiling: 100, seed: 21, about: "HRV と安静時心拍からみた、体の余力の目安。"),
+                   MetricSeries(id: "HRV", unit: "ms", base: 57, spread: 14, today: 49.4, decimals: 1, seed: 22, about: "心拍の間隔のゆらぎ。高いほど余力がある目安で、個人差が大きい。"),
+                   MetricSeries(id: "安静時心拍", unit: "bpm", base: 58, spread: 6, today: 57, seed: 23, about: "眠っている間の心拍。いつもより高い日は疲れが残っている目安。"),
+                   MetricSeries(id: "呼吸", unit: "回/分", base: 14.2, spread: 1.4, today: 14.0, decimals: 1, seed: 24, about: "眠っている間の、1分あたりの呼吸の回数。"),
                ],
                segments: [],
                tiles: [
@@ -75,9 +76,9 @@ struct Metric: Identifiable {
                ]),
         Metric(id: "予定", symbol: "calendar", score: 95, note: "空き 7:27", up: false, color: Theme.blue,
                series: [
-                   MetricSeries(id: "スコア", unit: "", base: 70, spread: 22, today: 95, ceiling: 100, seed: 31),
-                   MetricSeries(id: "空き", unit: "時間", base: 5.2, spread: 2.6, today: 7.5, decimals: 1, seed: 32),
-                   MetricSeries(id: "固定の予定", unit: "時間", base: 5.8, spread: 2.2, today: 5.5, decimals: 1, seed: 33),
+                   MetricSeries(id: "スコア", unit: "", base: 70, spread: 22, today: 95, ceiling: 100, seed: 31, about: "空き時間と予定の詰まり具合からみた、余裕の目安。"),
+                   MetricSeries(id: "空き", unit: "時間", base: 5.2, spread: 2.6, today: 7.5, decimals: 1, seed: 32, about: "予定とタスクを除いた、自由に使える時間。"),
+                   MetricSeries(id: "固定の予定", unit: "時間", base: 5.8, spread: 2.2, today: 5.5, decimals: 1, seed: 33, about: "授業や会議など、動かせない予定の合計。"),
                ],
                segments: [
                    MetricSegment(name: "空き", value: "7:27", fraction: 0.47, color: Theme.action),
@@ -203,6 +204,15 @@ struct MetricDetailView: View {
                     .scrollIndicators(.hidden)
                     .padding(.top, 18)
 
+                    if let selected {
+                        Text(series.about + comparison(selected))
+                            .font(.system(size: 14, weight: .medium))
+                            .lineSpacing(4)
+                            .foregroundStyle(Theme.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 16)
+                    }
+
                     chart(points, selected: selected, average: average)
                         .frame(height: 250)
                         .padding(.top, 18)
@@ -218,6 +228,11 @@ struct MetricDetailView: View {
                         segments.padding(.top, 26)
                     }
                     tiles.padding(.top, metric.segments.isEmpty ? 26 : 14)
+
+                    Text("診断ではなく、過ごし方を決めるための目安です。")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.text3)
+                        .padding(.top, 16)
                 }
                 .padding(.bottom, 28)
             }
@@ -281,7 +296,7 @@ struct MetricDetailView: View {
                 LineMark(x: .value("日", point.date), y: .value("値", point.value))
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(Theme.spectrum)
+                    .foregroundStyle(metric.color)
             }
             RuleMark(y: .value("平均", average))
                 .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [1, 5]))
@@ -376,6 +391,12 @@ struct MetricDetailView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    private func comparison(_ point: ChartPoint) -> String {
+        if point.value > point.high { return "この日はいつもより高め。" }
+        if point.value < point.low { return "この日はいつもより低め。" }
+        return "この日はいつもの範囲。"
     }
 
     private func selectedPoint(in points: [ChartPoint]) -> ChartPoint? {

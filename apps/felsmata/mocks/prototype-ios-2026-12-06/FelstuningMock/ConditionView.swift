@@ -15,7 +15,7 @@ struct ConditionView: View {
 
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottom) {
-                        arc(1).stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                        arc(1).stroke(Theme.surface2, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                         arc(shown ? CGFloat(score) / 100 : 0)
                             .stroke(Theme.spectrum, style: StrokeStyle(lineWidth: 16, lineCap: .round))
                         Text("\(score)")
@@ -34,13 +34,18 @@ struct ConditionView: View {
                         .background(Theme.action.opacity(0.16), in: Capsule())
                         .padding(.top, 26)
 
+                    Text("睡眠・回復・予定からみた、今日の余裕の目安。")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Theme.text2)
+                        .padding(.top, 10)
+
                     HStack(alignment: .bottom, spacing: 8) {
                         ForEach(Array(week.enumerated()), id: \.offset) { index, item in
                             let isToday = index == week.count - 1
                             VStack(spacing: 6) {
                                 RoundedRectangle(cornerRadius: 6)
                                     .fill(isToday ? AnyShapeStyle(LinearGradient(colors: [Theme.action, Theme.lavender], startPoint: .top, endPoint: .bottom))
-                                          : AnyShapeStyle(Color.white.opacity(0.1)))
+                                          : AnyShapeStyle(Theme.surface2))
                                     .frame(width: 22, height: CGFloat(item.value) * 0.5)
                                 Text(item.day)
                                     .font(.system(size: 11, weight: .semibold))
@@ -55,7 +60,7 @@ struct ConditionView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
-                .heroCard()
+                .card()
 
                 VStack(spacing: 0) {
                     ForEach(Array(Metric.samples.enumerated()), id: \.element.id) { index, part in

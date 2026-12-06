@@ -7,6 +7,8 @@ struct CallView: View {
     var body: some View {
         VStack(spacing: 36) {
             Spacer()
+            BubbleText(text: "5分で今日を整える？")
+                .padding(.bottom, -24)
             Image("face_neutral")
                 .resizable()
                 .scaledToFit()
@@ -46,9 +48,29 @@ private struct Line: Identifiable {
     let text: String
 }
 
+private enum ReviewGroup: String, CaseIterable {
+    case task = "タスク候補", plan = "計画の変更案", memory = "覚えておくこと"
+
+    var symbol: String {
+        switch self {
+        case .task: "checkmark.square"
+        case .plan: "arrow.left.arrow.right"
+        case .memory: "lock"
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .task: Theme.action
+        case .plan: Theme.blue
+        case .memory: Theme.lavender
+        }
+    }
+}
+
 private struct ReviewItem: Identifiable {
     let id = UUID()
-    let symbol: String
+    let group: ReviewGroup
     let title: String
     let note: String
     var newTaskMinutes: Int?
@@ -60,13 +82,13 @@ private struct CallSessionView: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
 
-    private static let script: [(Bool, String)] = [
-        (true, "10時半まで30分。見出しだけやる？"),
-        (false, "昨日あんまり寝られなくて。まだ手がついてない。"),
-        (true, "じゃあ見出し3つだけ。本文は13時に回すね。"),
-        (false, "それならできそう。あと研究室の資料も確認しないと。"),
-        (true, "入れておく。就活の話が増えたね。区分を分ける？"),
-        (false, "分けたい。"),
+    private static let script: [(fromAI: Bool, text: String, caught: ReviewGroup?)] = [
+        (true, "10時半まで30分。見出しだけやる？", nil),
+        (false, "昨日あんまり寝られなくて。まだ手がついてない。", .memory),
+        (true, "じゃあ見出し3つだけ。本文は13時に回すね。", .plan),
+        (false, "それならできそう。あと研究室の資料も確認しないと。", .task),
+        (true, "入れておく。就活の話が増えたね。区分を分ける？", nil),
+        (false, "分けたい。", .memory),
     ]
 
     @State private var seconds = 0
@@ -75,13 +97,14 @@ private struct CallSessionView: View {
     @State private var micOn = true
     @State private var speakerOn = false
     @State private var reviewing = false
+    @State private var caught: [ReviewGroup] = []
     @State private var items: [ReviewItem] = [
-        ReviewItem(symbol: "checkmark.square", title: "研究室の資料を確認する", note: "20分", newTaskMinutes: 20),
-        ReviewItem(symbol: "checkmark.square", title: "スライドの見出しを3つ", note: "今日 10:00・15分"),
-        ReviewItem(symbol: "arrow.left.arrow.right", title: "各スライドの執筆", note: "→ 13:00"),
-        ReviewItem(symbol: "tag", title: "区分「就活」を追加", note: "", newCategory: "就活"),
-        ReviewItem(symbol: "lock", title: "睡眠が短い日は15分から", note: ""),
-        ReviewItem(symbol: "lock", title: "研究室の資料が気がかり", note: ""),
+        ReviewItem(group: .task, title: "研究室の資料を確認する", note: "20分", newTaskMinutes: 20),
+        ReviewItem(group: .plan, title: "スライドの見出しを3つ", note: "今日 10:00・15分"),
+        ReviewItem(group: .plan, title: "各スライドの執筆", note: "→ 13:00"),
+        ReviewItem(group: .memory, title: "区分「就活」を追加", note: "", newCategory: "就活"),
+        ReviewItem(group: .memory, title: "睡眠が短い日は15分から", note: ""),
+        ReviewItem(group: .memory, title: "研究室の資料が気がかり", note: ""),
     ]
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -110,27 +133,53 @@ private struct CallSessionView: View {
                 .frame(width: 170, height: 170)
                 .padding(15)
                 .overlay(Circle().stroke(Theme.spectrum, lineWidth: 2).opacity(aiTalking ? 1 : 0))
+                .overlay(Circle().stroke(Theme.line).opacity(aiTalking ? 0 : 1))
                 .animation(.easeOut(duration: 0.3), value: aiTalking)
                 .padding(.top, 26)
                 .accessibilityHidden(true)
 
+            Label(aiTalking ? "話しています" : "聞いています", systemImage: aiTalking ? "waveform" : "ear")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(aiTalking ? Theme.action : Theme.text3)
+                .padding(.top, 14)
+
             Spacer(minLength: 8)
 
-            VStack(spacing: 10) {
-                ForEach(lines.suffix(3)) { line in
+            VStack(spacing: 12) {
+                if lines.count > 1 {
+                    Text(lines[lines.count - 2].text)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.text3)
+                        .lineLimit(2)
+                }
+                if let line = lines.last {
                     Text(line.text)
-                        .font(.system(size: 15, weight: .medium))
-                        .lineSpacing(4)
+                        .font(.system(size: 21, weight: .bold))
+                        .lineSpacing(5)
                         .foregroundStyle(line.fromAI ? .white : Theme.text2)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .background(line.fromAI ? Theme.surface : Theme.surface2, in: RoundedRectangle(cornerRadius: 18))
-                        .frame(maxWidth: 300, alignment: line.fromAI ? .leading : .trailing)
-                        .frame(maxWidth: .infinity, alignment: line.fromAI ? .leading : .trailing)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .id(line.id)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 8)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                ForEach(Array(caught.enumerated()), id: \.offset) { _, group in
+                    Image(systemName: group.symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(group.color)
+                        .frame(width: 34, height: 34)
+                        .background(group.color.opacity(0.16), in: Circle())
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(height: 34)
             .padding(.bottom, 20)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("拾った項目 \(caught.count)件")
 
             HStack(spacing: 30) {
                 RoundButton(symbol: micOn ? "mic.fill" : "mic.slash.fill", label: "マイク",
@@ -165,30 +214,9 @@ private struct CallSessionView: View {
                 .padding(.bottom, 12)
 
             ScrollView {
-                VStack(spacing: 8) {
-                    ForEach($items) { $item in
-                        Toggle(isOn: $item.on) {
-                            HStack(spacing: 12) {
-                                Image(systemName: item.symbol)
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .foregroundStyle(Theme.text3)
-                                    .frame(width: 22)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.title).font(.system(size: 15, weight: .semibold))
-                                    if !item.note.isEmpty {
-                                        Text(item.note)
-                                            .font(.system(size: 12, weight: .semibold))
-                                            .monospacedDigit()
-                                            .foregroundStyle(Theme.text3)
-                                    }
-                                }
-                            }
-                        }
-                        .tint(Theme.fill)
-                        .padding(.leading, 14)
-                        .padding(.trailing, 10)
-                        .frame(minHeight: 60)
-                        .card()
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(ReviewGroup.allCases, id: \.self) { group in
+                        reviewSection(group)
                     }
                 }
             }
@@ -214,12 +242,45 @@ private struct CallSessionView: View {
         }
     }
 
+    private func reviewSection(_ group: ReviewGroup) -> some View {
+        let firstID = items.first { $0.group == group }?.id
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(group.rawValue, systemImage: group.symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(group.color)
+            VStack(spacing: 0) {
+                ForEach($items) { $item in
+                    if item.group == group {
+                        if item.id != firstID { Divider().overlay(Theme.line) }
+                        Toggle(isOn: $item.on) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.system(size: 15, weight: .semibold))
+                                if !item.note.isEmpty {
+                                    Text(item.note)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Theme.text3)
+                                }
+                            }
+                        }
+                        .tint(Theme.fill)
+                        .frame(minHeight: 56)
+                    }
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .card()
+        }
+    }
+
     private func say() {
         guard step < Self.script.count else { return }
-        let (fromAI, text) = Self.script[step]
+        let entry = Self.script[step]
         step += 1
         withAnimation(.easeOut(duration: 0.28)) {
-            lines.append(Line(fromAI: fromAI, text: text))
+            lines.append(Line(fromAI: entry.fromAI, text: entry.text))
+            if let group = entry.caught { caught.append(group) }
         }
     }
 

@@ -25,13 +25,7 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 ScreenHeader(title: today, isDate: true)
 
-                Text(line)
-                    .font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 11)
-                    .padding(.bottom, 11 + SpeechBubble.tail)
-                    .background(Theme.surface, in: SpeechBubble())
-                    .overlay(SpeechBubble().stroke(Theme.spectrum, lineWidth: 1.2))
+                BubbleText(text: line)
                     .id(line)
                     .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
                     .padding(.top, 6)
@@ -86,6 +80,20 @@ struct HomeView: View {
                 then()
             }
         }
+    }
+}
+
+struct BubbleText: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 15, weight: .semibold))
+            .padding(.horizontal, 16)
+            .padding(.top, 11)
+            .padding(.bottom, 11 + SpeechBubble.tail)
+            .background(Theme.surface, in: SpeechBubble())
+            .overlay(SpeechBubble().stroke(Theme.spectrum, lineWidth: 1.2))
     }
 }
 
@@ -171,7 +179,7 @@ private struct NowCard: View {
         }
         .padding(.leading, 18)
         .padding([.vertical, .trailing], 16)
-        .heroCard()
+        .card()
     }
 }
 

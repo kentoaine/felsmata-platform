@@ -15,12 +15,6 @@ enum Theme {
     static let blue = Color(hex: 0x7491D0)
     static let spectrum = LinearGradient(colors: [magenta, lavender, blue, action],
                                          startPoint: .leading, endPoint: .trailing)
-    static let midnight = LinearGradient(stops: [
-        .init(color: Color(hex: 0x0E0B21), location: 0),
-        .init(color: Color(hex: 0x12173F), location: 0.42),
-        .init(color: Color(hex: 0x312265), location: 0.72),
-        .init(color: Color(hex: 0x442B83), location: 1),
-    ], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let glow = RadialGradient(colors: [Color(hex: 0x442B83).opacity(0.7), Color(hex: 0x312265).opacity(0.28), .clear],
                                      center: .center, startRadius: 0, endRadius: 170)
     static let cardRadius: CGFloat = 20
@@ -41,11 +35,6 @@ extension View {
     func card() -> some View {
         background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.line))
-    }
-
-    func heroCard() -> some View {
-        background(Theme.midnight, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Color.white.opacity(0.1)))
     }
 
     func screenBackground() -> some View {
