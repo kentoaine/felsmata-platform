@@ -16,6 +16,7 @@
 		B5944F78490529CA3C946FC7 /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02415F6CFB595F26F3585923 /* Store.swift */; };
 		C09A01616B16D3C8B82E3B80 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 375ADB196E4F6391BD8E25CE /* HomeView.swift */; };
 		C7A8458642F99DA7421004AD /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB88A41C74463CFF81812745 /* App.swift */; };
+		D258AE47CABCFD50C59BE4C2 /* MetricDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB02BDDF4B54A467F6042073 /* MetricDetailView.swift */; };
 		E553F48931AFC305639EBEF7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 8DB1DEF99278DCB7640E972A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -31,6 +32,7 @@
 		8DB1DEF99278DCB7640E972A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		BB24D2BAA5D53DFE9EF06D5D /* FelstuningMock.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FelstuningMock.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		CB88A41C74463CFF81812745 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
+		FB02BDDF4B54A467F6042073 /* MetricDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricDetailView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -59,6 +61,7 @@
 				8CDC1098C9F1BA28AE29F261 /* ConditionView.swift */,
 				696DA6E1BAF5C89FE67022A7 /* FocusView.swift */,
 				375ADB196E4F6391BD8E25CE /* HomeView.swift */,
+				FB02BDDF4B54A467F6042073 /* MetricDetailView.swift */,
 				8922EC32A471D44BE85DA3DB /* SettingsView.swift */,
 				02415F6CFB595F26F3585923 /* Store.swift */,
 				06C052712DB51FE1E18F4C50 /* TasksView.swift */,
@@ -139,6 +142,7 @@
 				1CD74AB6270E1A2BF535E441 /* ConditionView.swift in Sources */,
 				758116975C7D2E0D2EE0D2D2 /* FocusView.swift in Sources */,
 				C09A01616B16D3C8B82E3B80 /* HomeView.swift in Sources */,
+				D258AE47CABCFD50C59BE4C2 /* MetricDetailView.swift in Sources */,
 				7EF8E1DDB6AFF0E3E1549B2A /* SettingsView.swift in Sources */,
 				B5944F78490529CA3C946FC7 /* Store.swift in Sources */,
 				5AB108173D331DDC87C1445B /* TasksView.swift in Sources */,

@@ -5,12 +5,8 @@ struct ConditionView: View {
     private let week: [(day: String, value: Int)] = [
         ("月", 62), ("火", 70), ("水", 55), ("木", 78), ("金", 66), ("土", 81), ("日", 87),
     ]
-    private let parts: [(symbol: String, name: String, value: Int, note: String, up: Bool)] = [
-        ("bed.double", "睡眠", 73, "38分", true),
-        ("waveform.path.ecg", "回復", 95, "", true),
-        ("calendar", "予定", 95, "空き 7:27", false),
-    ]
     @State private var shown = false
+    @State private var detail: Metric?
 
     var body: some View {
         ScrollView {
@@ -19,20 +15,13 @@ struct ConditionView: View {
 
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottom) {
-                        arc(1).stroke(Theme.surface2, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                        arc(1).stroke(Color.white.opacity(0.1), style: StrokeStyle(lineWidth: 16, lineCap: .round))
                         arc(shown ? CGFloat(score) / 100 : 0)
-                            .stroke(Theme.action, style: StrokeStyle(lineWidth: 16, lineCap: .round))
-                        VStack(spacing: 0) {
-                            Image("face_smile")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(width: 64, height: 64)
-                                .accessibilityHidden(true)
-                            Text("\(score)")
-                                .font(.system(size: 58, weight: .bold))
-                                .monospacedDigit()
-                        }
-                        .offset(y: 12)
+                            .stroke(Theme.spectrum, style: StrokeStyle(lineWidth: 16, lineCap: .round))
+                        Text("\(score)")
+                            .font(.system(size: 64, weight: .bold))
+                            .monospacedDigit()
+                            .offset(y: 14)
                     }
                     .frame(width: 224, height: 120)
                     .padding(.top, 8)
@@ -50,7 +39,8 @@ struct ConditionView: View {
                             let isToday = index == week.count - 1
                             VStack(spacing: 6) {
                                 RoundedRectangle(cornerRadius: 6)
-                                    .fill(isToday ? Theme.action : Theme.surface2)
+                                    .fill(isToday ? AnyShapeStyle(LinearGradient(colors: [Theme.action, Theme.lavender], startPoint: .top, endPoint: .bottom))
+                                          : AnyShapeStyle(Color.white.opacity(0.1)))
                                     .frame(width: 22, height: CGFloat(item.value) * 0.5)
                                 Text(item.day)
                                     .font(.system(size: 11, weight: .semibold))
@@ -65,20 +55,23 @@ struct ConditionView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 20)
                 .frame(maxWidth: .infinity)
-                .card()
+                .heroCard()
 
                 VStack(spacing: 0) {
-                    ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                    ForEach(Array(Metric.samples.enumerated()), id: \.element.id) { index, part in
                         if index > 0 { Divider().overlay(Theme.line) }
+                        Button {
+                            detail = part
+                        } label: {
                         HStack(spacing: 12) {
                             Image(systemName: part.symbol)
                                 .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(Theme.lavender)
+                                .foregroundStyle(part.color)
                                 .frame(width: 36, height: 36)
                                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
                             VStack(spacing: 8) {
                                 HStack(spacing: 3) {
-                                    Text(part.name).font(.system(size: 15, weight: .semibold))
+                                    Text(part.id).font(.system(size: 15, weight: .semibold))
                                     Spacer()
                                     if part.up {
                                         Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold))
@@ -86,15 +79,21 @@ struct ConditionView: View {
                                     Text(part.note).font(.system(size: 13, weight: .semibold)).monospacedDigit()
                                 }
                                 .foregroundStyle(Theme.text2)
-                                ProgressView(value: Double(part.value), total: 100)
-                                    .tint(Theme.action)
+                                ProgressView(value: Double(part.score), total: 100)
+                                    .tint(part.color)
                             }
-                            Text("\(part.value)")
+                            Text("\(part.score)")
                                 .font(.system(size: 22, weight: .bold))
                                 .monospacedDigit()
                                 .frame(width: 44, alignment: .trailing)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Theme.text3)
                         }
                         .frame(height: 68)
+                        .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                         .accessibilityElement(children: .combine)
                     }
                 }
@@ -107,6 +106,9 @@ struct ConditionView: View {
         }
         .scrollIndicators(.hidden)
         .screenBackground()
+        .sheet(item: $detail) { metric in
+            MetricDetailView(metric: metric)
+        }
         .onAppear {
             withAnimation(.easeOut(duration: 0.4)) { shown = true }
         }

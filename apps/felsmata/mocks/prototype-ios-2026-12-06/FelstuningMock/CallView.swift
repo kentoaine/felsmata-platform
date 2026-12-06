@@ -11,6 +11,7 @@ struct CallView: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 210, height: 210)
+                .background(Theme.glow.frame(width: 340, height: 340))
                 .accessibilityHidden(true)
             Button {
                 inSession = true
@@ -51,6 +52,7 @@ private struct ReviewItem: Identifiable {
     let title: String
     let note: String
     var newTaskMinutes: Int?
+    var newCategory: String?
     var on = true
 }
 
@@ -63,7 +65,8 @@ private struct CallSessionView: View {
         (false, "昨日あんまり寝られなくて。まだ手がついてない。"),
         (true, "じゃあ見出し3つだけ。本文は13時に回すね。"),
         (false, "それならできそう。あと研究室の資料も確認しないと。"),
-        (true, "入れておく。"),
+        (true, "入れておく。就活の話が増えたね。区分を分ける？"),
+        (false, "分けたい。"),
     ]
 
     @State private var seconds = 0
@@ -76,6 +79,7 @@ private struct CallSessionView: View {
         ReviewItem(symbol: "checkmark.square", title: "研究室の資料を確認する", note: "20分", newTaskMinutes: 20),
         ReviewItem(symbol: "checkmark.square", title: "スライドの見出しを3つ", note: "今日 10:00・15分"),
         ReviewItem(symbol: "arrow.left.arrow.right", title: "各スライドの執筆", note: "→ 13:00"),
+        ReviewItem(symbol: "tag", title: "区分「就活」を追加", note: "", newCategory: "就活"),
         ReviewItem(symbol: "lock", title: "睡眠が短い日は15分から", note: ""),
         ReviewItem(symbol: "lock", title: "研究室の資料が気がかり", note: ""),
     ]
@@ -105,7 +109,7 @@ private struct CallSessionView: View {
                 .scaledToFit()
                 .frame(width: 170, height: 170)
                 .padding(15)
-                .overlay(Circle().stroke(Theme.action.opacity(aiTalking ? 0.6 : 0), lineWidth: 2))
+                .overlay(Circle().stroke(Theme.spectrum, lineWidth: 2).opacity(aiTalking ? 1 : 0))
                 .animation(.easeOut(duration: 0.3), value: aiTalking)
                 .padding(.top, 26)
                 .accessibilityHidden(true)
@@ -222,7 +226,10 @@ private struct CallSessionView: View {
     private func apply() {
         for item in items where item.on {
             if let minutes = item.newTaskMinutes {
-                store.add(title: item.title, minutes: minutes)
+                store.add(title: item.title, minutes: minutes, category: "Lab")
+            }
+            if let name = item.newCategory {
+                store.addCategory(name)
             }
         }
         store.tab = .tasks

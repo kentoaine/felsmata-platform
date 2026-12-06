@@ -30,6 +30,12 @@ struct TaskItem: Identifiable {
     var nextSub: SubTask? { subs.first { !$0.done } }
 }
 
+struct TaskCategory: Identifiable {
+    let name: String
+    let color: Color
+    var id: String { name }
+}
+
 struct InboxItem: Identifiable {
     let id = UUID()
     var title: String
@@ -69,7 +75,13 @@ struct FocusTarget: Identifiable {
 
 @Observable
 final class Store {
-    static let categories = ["FELSMATA", "大学", "個人"]
+    private static let palette = [Theme.action, Theme.lavender, Theme.blue, Theme.magenta]
+
+    var categories = [
+        TaskCategory(name: "FELSMATA", color: Theme.action),
+        TaskCategory(name: "Lab", color: Theme.lavender),
+        TaskCategory(name: "Home work", color: Theme.blue),
+    ]
 
     var tab: AppTab = .home
     var focus: FocusTarget?
@@ -84,12 +96,12 @@ final class Store {
             SubTask(title: "各スライドの執筆", minutes: 60),
             SubTask(title: "全体の確認", minutes: 15),
         ]),
-        TaskItem(title: "実験レポート", due: "12/9", when: .soon, category: "大学", prepared: 2, subs: [
+        TaskItem(title: "実験レポート", due: "12/9", when: .soon, category: "Lab", prepared: 2, subs: [
             SubTask(title: "データの整理", minutes: 30),
             SubTask(title: "考察", minutes: 60),
             SubTask(title: "体裁", minutes: 30),
         ]),
-        TaskItem(title: "メールの返信", due: "今日", when: .today, category: "個人", subs: [
+        TaskItem(title: "メールの返信", due: "今日", when: .today, category: "Home work", subs: [
             SubTask(title: "返信", minutes: 5),
         ]),
     ]
@@ -138,8 +150,18 @@ final class Store {
         tasks[t].category = category
     }
 
-    func add(title: String, minutes: Int = 15) {
-        tasks.append(TaskItem(title: title, due: "今日", when: .today, category: "個人",
+    func color(for category: String) -> Color {
+        categories.first { $0.name == category }?.color ?? Theme.text3
+    }
+
+    func addCategory(_ name: String) {
+        guard !categories.contains(where: { $0.name == name }) else { return }
+        categories.append(TaskCategory(name: name, color: Self.palette[categories.count % Self.palette.count]))
+    }
+
+    func add(title: String, minutes: Int = 15, category: String? = nil) {
+        tasks.append(TaskItem(title: title, due: "今日", when: .today,
+                              category: category ?? categories.last?.name ?? "",
                               subs: [SubTask(title: title, minutes: minutes)]))
     }
 

@@ -11,6 +11,18 @@ enum Theme {
     static let fill = Color(hex: 0x0F816B)
     static let lavender = Color(hex: 0x887DDD)
     static let caution = Color(hex: 0xE97660)
+    static let magenta = Color(hex: 0xC94EB9)
+    static let blue = Color(hex: 0x7491D0)
+    static let spectrum = LinearGradient(colors: [magenta, lavender, blue, action],
+                                         startPoint: .leading, endPoint: .trailing)
+    static let midnight = LinearGradient(stops: [
+        .init(color: Color(hex: 0x0E0B21), location: 0),
+        .init(color: Color(hex: 0x12173F), location: 0.42),
+        .init(color: Color(hex: 0x312265), location: 0.72),
+        .init(color: Color(hex: 0x442B83), location: 1),
+    ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let glow = RadialGradient(colors: [Color(hex: 0x442B83).opacity(0.7), Color(hex: 0x312265).opacity(0.28), .clear],
+                                     center: .center, startRadius: 0, endRadius: 170)
     static let cardRadius: CGFloat = 20
     static let buttonRadius: CGFloat = 12
 }
@@ -29,6 +41,11 @@ extension View {
     func card() -> some View {
         background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
             .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.line))
+    }
+
+    func heroCard() -> some View {
+        background(Theme.midnight, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Color.white.opacity(0.1)))
     }
 
     func screenBackground() -> some View {
@@ -92,4 +109,49 @@ struct RoundButton: View {
 
 func clock(_ seconds: Int) -> String {
     String(format: "%02d:%02d", seconds / 60, seconds % 60)
+}
+
+struct CategoryBar: View {
+    @Environment(Store.self) private var store
+    let selection: String?
+    var includesAll = false
+    let select: (String?) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                if includesAll {
+                    chip(name: "すべて", color: nil, isOn: selection == nil) { select(nil) }
+                }
+                ForEach(store.categories) { category in
+                    chip(name: category.name, color: category.color, isOn: selection == category.name) {
+                        select(category.name)
+                    }
+                }
+            }
+            .padding(.horizontal, 1)
+            .padding(.vertical, 1)
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private func chip(name: String, color: Color?, isOn: Bool, action: @escaping () -> Void) -> some View {
+        let tint = color ?? .white
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                if let color {
+                    Circle().fill(color).frame(width: 8, height: 8)
+                }
+                Text(name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isOn ? .white : Theme.text2)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 36)
+            .background(isOn ? tint.opacity(0.2) : .clear, in: Capsule())
+            .overlay(Capsule().stroke(isOn ? tint.opacity(0.9) : Theme.line))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
 }

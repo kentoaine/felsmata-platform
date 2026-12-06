@@ -1,19 +1,21 @@
 import SwiftUI
 
 private enum TaskFilter: String, CaseIterable {
-    case all = "すべて", today = "今日", soon = "近日", done = "完了"
+    case today = "今日", soon = "近日", done = "完了"
 }
 
 struct TasksView: View {
     @Environment(Store.self) private var store
-    @State private var filter: TaskFilter = .all
+    @State private var filter: TaskFilter?
+    @State private var category: String?
     @State private var openID: UUID?
     @State private var draft = ""
 
     private var visible: [TaskItem] {
         store.tasks.filter { task in
-            switch filter {
-            case .all: true
+            guard category == nil || task.category == category else { return false }
+            return switch filter {
+            case nil: true
             case .done: task.isDone
             case .today: !task.isDone && task.when == .today
             case .soon: !task.isDone && task.when == .soon
@@ -26,25 +28,38 @@ struct TasksView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ScreenHeader(title: "タスク")
 
+                HStack(spacing: 4) {
+                    CategoryBar(selection: category, includesAll: true) { category = $0 }
+                    Button {
+                        store.tab = .call
+                    } label: {
+                        Image(systemName: "phone.badge.plus")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Theme.text2)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("通話で区分を見直す")
+                }
+                .padding(.top, 6)
+
                 HStack(spacing: 8) {
                     ForEach(TaskFilter.allCases, id: \.self) { item in
                         Button {
-                            filter = item
+                            filter = filter == item ? nil : item
                         } label: {
                             Text(item.rawValue)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(filter == item ? .black : Theme.text2)
-                                .padding(.horizontal, 14)
-                                .frame(height: 34)
-                                .background(filter == item ? Color.white : .clear, in: Capsule())
-                                .overlay(Capsule().stroke(filter == item ? .clear : Theme.line))
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(filter == item ? .white : Theme.text3)
+                                .padding(.horizontal, 10)
+                                .frame(height: 30)
+                                .background(filter == item ? Theme.surface2 : .clear, in: Capsule())
                         }
                     }
                 }
-                .padding(.top, 10)
-                .padding(.bottom, 8)
+                .padding(.top, 4)
+                .padding(.bottom, 6)
 
-                if filter == .all, !store.inbox.isEmpty {
+                if filter == nil, category == nil, !store.inbox.isEmpty {
                     sectionTitle("Inbox", count: store.inbox.count)
                     VStack(spacing: 0) {
                         ForEach(Array(store.inbox.enumerated()), id: \.element.id) { index, item in
@@ -107,9 +122,9 @@ struct TasksView: View {
     private func addDraft() {
         let title = draft.trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return }
-        store.add(title: title)
+        store.add(title: title, category: category)
         draft = ""
-        filter = .all
+        filter = nil
     }
 
     private func sectionTitle(_ title: String, count: Int?) -> some View {
@@ -215,12 +230,12 @@ private struct TaskCard: View {
                         .monospacedDigit()
                     }
                     Spacer(minLength: 0)
-                    Text(task.category)
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Theme.text2)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+                    HStack(spacing: 5) {
+                        Circle().fill(store.color(for: task.category)).frame(width: 7, height: 7)
+                        Text(task.category)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.text2)
+                    }
                     Image(systemName: "chevron.down")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text3)
@@ -242,13 +257,9 @@ private struct TaskCard: View {
 
     private var detail: some View {
         VStack(spacing: 0) {
-            Picker("区分", selection: Binding(
-                get: { task.category },
-                set: { store.setCategory($0, for: task.id) }
-            )) {
-                ForEach(Store.categories, id: \.self) { Text($0) }
+            CategoryBar(selection: task.category) { name in
+                if let name { store.setCategory(name, for: task.id) }
             }
-            .pickerStyle(.segmented)
             .padding(.vertical, 12)
 
             ForEach(task.subs) { sub in
