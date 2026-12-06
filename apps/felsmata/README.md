@@ -14,7 +14,23 @@
 | [mocks/](mocks/) | UI 提案のモック（2026-12-04、A1〜A4・B1〜B3）と本人のフィードバック |
 | [docs/sources/](docs/sources/) | 旧アプリから写した要件・設計（凍結資料）。出典は [../../docs/sources/README.md](../../docs/sources/README.md) |
 
-コードはまだ置いていない。構成と旧コードの扱いは [../../docs/rebuild/04_structure.md](../../docs/rebuild/04_structure.md)、移す候補は [../../docs/rebuild/05_legacy-reuse.md](../../docs/rebuild/05_legacy-reuse.md) の A。
+| [ios/](ios/) | アプリ本体（iPhone と Apple Watch、SwiftUI）。下の「アプリを動かす」を参照 |
+
+構成と旧コードの扱いは [../../docs/rebuild/04_structure.md](../../docs/rebuild/04_structure.md)、移す候補は [../../docs/rebuild/05_legacy-reuse.md](../../docs/rebuild/05_legacy-reuse.md) の A。
+
+## アプリを動かす
+
+```bash
+cd apps/felsmata/ios
+cp Config/App.example.xcconfig Config/App.xcconfig   # 接続先を書く。Git には入らない
+xcodegen generate
+open FELSMATA.xcodeproj
+```
+
+- サーバーなしで画面を見るときは、起動引数に `-sampleData` を付ける（Debug だけ）。
+- テストは scheme `FELSMATA` の Test。計算（余裕の目安、睡眠のまとめ、着信の予定、取り込み、記憶の検索）と、代役のサーバーにつないだ読み込みを確かめる。
+- TestFlight は `ios/scripts/testflight.sh`。朝の手順は [../../docs/rebuild/06_morning-checklist.md](../../docs/rebuild/06_morning-checklist.md)。
+- 健康の数値、通話の文字起こし、覚えたこと、電話に出たかどうかは端末の中（SQLite）にだけ置く。サーバーに送るのは余裕の目安の点数と、通話の要約・反映した項目。
 
 ## 資料を選ぶ
 

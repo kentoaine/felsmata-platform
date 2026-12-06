@@ -13,3 +13,4 @@ DerivedData/
 docs/felsmata-context/履歴/
 xcuserdata/
 *.xcuserstate
+__pycache__/
