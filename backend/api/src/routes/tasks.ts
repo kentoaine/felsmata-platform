@@ -40,7 +40,7 @@ const decomposition = z.object({
 });
 
 export async function listTasks(db: Db, filter = "status=neq.done"): Promise<TaskWithSteps[]> {
-  return db.select("fm_tasks", `select=*,fm_task_steps(*)&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
+  return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_prep_requests(status)&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
 }
 
 export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps> {

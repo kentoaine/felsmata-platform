@@ -33,6 +33,7 @@ const notedItem = z.object({
 const finishCall = z.object({
   conversationId: z.string().min(1).max(120),
   noted: notedItem.array().max(30).default([]),
+  transcript: z.string().max(40_000).default(""),
 });
 
 const extraction = z.object({
@@ -61,8 +62,13 @@ async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S
   return schema.parse(await response.json());
 }
 
+/** 通話直後は ElevenLabs 側の記録がまだ無いことがある。そのときは空を返し、端末が持っている記録を使う。 */
 async function transcriptOf(env: Env, conversationId: string): Promise<string> {
-  const data = await elevenLabs(env, `conversations/${encodeURIComponent(conversationId)}`, conversation);
+  const response = await fetch(`${ELEVENLABS}/conversations/${encodeURIComponent(conversationId)}`, {
+    headers: { "xi-api-key": env.ELEVENLABS_API_KEY },
+  });
+  if (!response.ok) return "";
+  const data = conversation.parse(await response.json());
   return data.transcript
     .filter((turn) => turn.message)
     .map((turn) => `${turn.role === "agent" ? "キャラクター" : "本人"}: ${turn.message ?? ""}`)
@@ -171,7 +177,7 @@ export const calls = new Hono<AppEnv>()
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
     ]);
-    const transcript = await transcriptOf(c.env, input.conversationId);
+    const transcript = (await transcriptOf(c.env, input.conversationId)) || input.transcript;
     const result = await askStructured(c.env, {
       name: "call_outcome",
       schema: extraction,

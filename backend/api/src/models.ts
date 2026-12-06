@@ -51,7 +51,10 @@ export const taskRow = z.object({
 });
 export type TaskRow = z.infer<typeof taskRow>;
 
-export const taskWithSteps = taskRow.extend({ fm_task_steps: stepRow.array() });
+export const taskWithSteps = taskRow.extend({
+  fm_task_steps: stepRow.array(),
+  fm_prep_requests: z.array(z.object({ status: z.enum(["pending", "claimed", "done"]) })).optional(),
+});
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
 
 export const conditionRow = z.object({
