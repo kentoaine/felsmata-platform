@@ -22,8 +22,8 @@ step1() {
 }
 
 step2() {
-  say "2. Worker に値を入れる（9 個）。旧 Worker と同じ値でよいもの: SUPABASE_PUBLISHABLE_KEY / OPENAI_API_KEY / ELEVENLABS_API_KEY / APNS_KEY_ID / APNS_TEAM_ID"
-  for name in SUPABASE_PUBLISHABLE_KEY OPENAI_API_KEY OPENAI_MODEL ELEVENLABS_API_KEY APNS_KEY_ID APNS_TEAM_ID OURA_CLIENT_ID OURA_CLIENT_SECRET; do
+  say "2. Worker に値を入れる（6 個）。旧 Worker と同じ値でよいもの: SUPABASE_PUBLISHABLE_KEY / OPENAI_API_KEY / ELEVENLABS_API_KEY / APNS_KEY_ID"
+  for name in SUPABASE_PUBLISHABLE_KEY OPENAI_API_KEY ELEVENLABS_API_KEY APNS_KEY_ID OURA_CLIENT_ID OURA_CLIENT_SECRET; do
     put $name
   done
   say "→ APNs の鍵ファイル（AuthKey_XXXX.p8）の場所を入れる。Finder からこの窓にドラッグしてよい。"
@@ -34,7 +34,7 @@ step2() {
   else
     say "  ファイルが見つからない。あとでもう一度 scripts/morning.sh 2"
   fi
-  say "ELEVENLABS_AGENT_ID は手順 4 で入る。"
+  say "APNS_TEAM_ID・OPENAI_MODEL・ELEVENLABS_AGENT_ID は秘密ではないので wrangler.toml の [vars] にある。"
 }
 
 step3() {
@@ -52,7 +52,8 @@ step4() {
   say "4. ElevenLabs に通話エージェントを作り、その ID を Worker に入れる"
   agent_id=$(python3 $root/backend/agent/create_agent.py)
   say "  できた: $agent_id"
-  (cd $api && print -rn -- $agent_id | npx wrangler secret put ELEVENLABS_AGENT_ID)
+  sed -i '' "s|^ELEVENLABS_AGENT_ID = .*|ELEVENLABS_AGENT_ID = \"$agent_id\"|" $api/wrangler.toml
+  (cd $api && npx wrangler deploy)
   open "https://elevenlabs.io/app/agents/agents/$agent_id"
   say "→ 開いた画面で、声（Voice）とモデル（LLM）を選んで保存する。速さを優先するなら応答の速いモデルを選ぶ。"
 }

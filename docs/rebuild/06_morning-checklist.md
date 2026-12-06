@@ -17,7 +17,7 @@
 | 番号 | やること | 入力するもの | 終わりの目印 |
 |---|---|---|---|
 | 1 | Worker `felsmata-api` をデプロイ | なし（Enter だけ） | `https://felsmata-api.〜.workers.dev` が表示される |
-| 2 | Worker に値を入れる | 下の表の 9 個を、聞かれた順に貼る | 各行に `Success! Uploaded secret` |
+| 2 | Worker に値を入れる | 下の表の 6 個を、聞かれた順に貼る | 各行に `Success! Uploaded secret` |
 | 3 | 本番 Supabase にテーブルを作る | なし。SQL は自動でクリップボードに入り、SQL Editor が開く。Cmd+V → Run を 2 回 | Table Editor に `fm_profiles` `fm_tasks` `fm_calls` |
 | 4 | ElevenLabs に通話エージェントを作る | ElevenLabs の API キーを 1 回貼る。開いた画面で声とモデルを選んで保存 | エージェントの画面が開く |
 | 5 | アプリの接続先を合わせる | 手順 1 の URL を貼る | `{"ok":true}` と表示される |
@@ -29,10 +29,8 @@
 |---|---|---|
 | `SUPABASE_PUBLISHABLE_KEY` | Supabase → Project Settings → API Keys の publishable（旧 anon） | <https://supabase.com/dashboard/project/yxqccwkucrmpemuzsghv/settings/api-keys> |
 | `OPENAI_API_KEY` | OpenAI の API keys。旧 Worker と同じでよい | <https://platform.openai.com/api-keys> |
-| `OPENAI_MODEL` | 使うモデルの名前。旧 Worker で選んでいたものと同じでよい（こちらでは決めていない） | <https://platform.openai.com/docs/models> |
 | `ELEVENLABS_API_KEY` | ElevenLabs → API Keys | <https://elevenlabs.io/app/settings/api-keys> |
 | `APNS_KEY_ID` | Apple Developer → Keys の Key ID（10 桁） | <https://developer.apple.com/account/resources/authkeys/list> |
-| `APNS_TEAM_ID` | `VNKR8Z6NX4` | — |
 | `OURA_CLIENT_ID` | Oura の開発者ページのアプリ | <https://cloud.ouraring.com/oauth/applications> |
 | `OURA_CLIENT_SECRET` | 同上 | 同上 |
 | `APNS_PRIVATE_KEY` | 手元の `AuthKey_XXXX.p8`。パスを聞かれるので Finder からドラッグ | — |
@@ -46,11 +44,9 @@ Oura を使わないなら `OURA_*` は空のまま Enter で飛ばせる（設�
 - Tools に `note_item` がある。
 - First message が `{{opening_line}}` になっている。
 
-スクリプトが API のエラーで止まったら、同じ内容を画面で作れる。System prompt は [../../backend/agent/system-prompt.md](../../backend/agent/system-prompt.md) を貼る。Client tool は `note_item`（`group`: task / plan / memory、`title`: 文字列）。できた Agent ID を次で入れる。
+スクリプトが API のエラーで止まったら、同じ内容を画面で作れる。System prompt は [../../backend/agent/system-prompt.md](../../backend/agent/system-prompt.md) を貼る。Client tool は `note_item`（`group`: task / plan / memory、`title`: 文字列）。できた Agent ID は `backend/api/wrangler.toml` の `ELEVENLABS_AGENT_ID` に書き、デプロイし直す。
 
-```bash
-cd ~/felsmata-platform/backend/api && npx wrangler secret put ELEVENLABS_AGENT_ID
-```
+秘密ではない `APNS_TEAM_ID`・`OPENAI_MODEL`・`ELEVENLABS_AGENT_ID` は `wrangler.toml` の `[vars]` にある。
 
 ### 手順 6 の前に、Apple 側で 1 回だけ
 

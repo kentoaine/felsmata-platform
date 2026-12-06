@@ -8,6 +8,9 @@ TIME_ZONE = "Asia/Tokyo"
 SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
 APNS_HOST = "api.push.apple.com"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
+APNS_TEAM_ID = "VNKR8Z6NX4"
+OPENAI_MODEL = "gpt-6-luna"
+ELEVENLABS_AGENT_ID = "agent_4701m96ry69bf1n9s8vdfk1dxggq"
 
 [[durable_objects.bindings]]
 name = "CALL_SCHEDULER"
