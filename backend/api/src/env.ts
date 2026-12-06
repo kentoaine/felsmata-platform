@@ -1,0 +1,19 @@
+import type { CallScheduler } from "./scheduler";
+
+export interface Env {
+  TIME_ZONE: string;
+  SUPABASE_URL: string;
+  SUPABASE_PUBLISHABLE_KEY: string;
+  APNS_HOST: string;
+  APNS_VOIP_TOPIC: string;
+  APNS_PRIVATE_KEY: string;
+  APNS_KEY_ID: string;
+  APNS_TEAM_ID: string;
+  OPENAI_API_KEY: string;
+  OPENAI_MODEL: string;
+  ELEVENLABS_API_KEY: string;
+  ELEVENLABS_AGENT_ID: string;
+  OURA_CLIENT_ID: string;
+  OURA_CLIENT_SECRET: string;
+  CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
+}

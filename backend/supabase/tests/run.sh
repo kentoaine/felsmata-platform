@@ -1,0 +1,14 @@
+#!/bin/sh
+# 使い捨ての PostgreSQL にスキーマを流し、RLS と MCP 用の関数を確かめる。
+set -eu
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+# Unix ソケットのパスには長さの上限があるので、短い場所に作る。
+work=$(mktemp -d "${FM_PG_TMP:-/tmp}/fmpg.XXXXXX")
+trap 'pg_ctl -D "$work/data" -m immediate stop >/dev/null 2>&1; rm -rf "$work"' EXIT
+initdb -D "$work/data" -U postgres --locale=C -A trust >/dev/null
+pg_ctl -D "$work/data" -o "-c listen_addresses='' -k $work" -w start >/dev/null
+run() { psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$1"; }
+run "$here/bootstrap.sql"
+for f in "$here"/../migrations/*.sql; do run "$f"; done
+run "$here/rls.sql"

@@ -8,3 +8,11 @@ TIME_ZONE = "Asia/Tokyo"
 SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
 APNS_HOST = "api.push.apple.com"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
+
+[[durable_objects.bindings]]
+name = "CALL_SCHEDULER"
+class_name = "CallScheduler"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CallScheduler"]

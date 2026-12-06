@@ -1,0 +1,236 @@
+import { zValidator } from "@hono/zod-validator";
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../auth";
+import { buildCallVariables } from "../call-context";
+import type { Db } from "../db";
+import type { Env } from "../env";
+import { HttpError } from "../http";
+import { callItemRow, callRow, categoryRow, memoryRow, taskRow, type CallItemRow } from "../models";
+import { askStructured } from "../openai";
+import { dayInput, todaysPlan } from "./plan";
+import { loadProfile } from "./profile";
+import { createTask, listTasks } from "./tasks";
+
+const ELEVENLABS = "https://api.elevenlabs.io/v1/convai";
+const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
+const SHORT_MEMORY_DAYS = 7;
+const PLAN_MEMORY_DAYS = 2;
+const DAY_MS = 86_400_000;
+
+const id = z.object({ id: z.uuid() });
+
+const startCall = dayInput.extend({
+  kind: z.enum(["morning", "evening", "checkin", "manual"]),
+  localMemories: z.array(z.string().max(300)).max(12).default([]),
+});
+
+const notedItem = z.object({
+  group: z.enum(["task", "plan", "memory"]),
+  title: z.string().trim().min(1).max(200),
+});
+
+const finishCall = z.object({
+  conversationId: z.string().min(1).max(120),
+  noted: notedItem.array().max(30).default([]),
+});
+
+const extraction = z.object({
+  summary: z.string().describe("次の通話の冒頭で使う、決まったことと気がかりの要約。200字以内"),
+  items: z.array(z.object({
+    group: z.enum(["task", "plan", "memory"]).describe("task=新しくやること / plan=予定や締切の置き直し / memory=次回以降も覚えておく本人の事情や好み"),
+    title: z.string().describe("画面に1行で出す短い文"),
+    minutes: z.number().int().min(5).max(600).nullable().describe("task のときの見積もり（分）"),
+    dueAt: z.string().nullable().describe("締切や新しい日時。ISO 8601、オフセット付き。分からなければ null"),
+    category: z.string().nullable().describe("task の区分、または memory で新しく出てきた区分の名前"),
+    goal: z.string().nullable().describe("task が終わったと言える状態"),
+    taskTitle: z.string().nullable().describe("plan のとき、動かす既存タスクの名前"),
+    lasting: z.boolean().describe("memory のとき、1週間より長く覚えておくべきなら true"),
+  })).max(20),
+});
+type Extracted = z.infer<typeof extraction>["items"][number];
+
+const conversation = z.object({
+  status: z.string(),
+  transcript: z.array(z.object({ role: z.string(), message: z.string().nullable() })),
+});
+
+async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S): Promise<z.infer<S>> {
+  const response = await fetch(`${ELEVENLABS}/${path}`, { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
+  if (!response.ok) throw new HttpError(502, "voice_service_error");
+  return schema.parse(await response.json());
+}
+
+async function transcriptOf(env: Env, conversationId: string): Promise<string> {
+  const data = await elevenLabs(env, `conversations/${encodeURIComponent(conversationId)}`, conversation);
+  return data.transcript
+    .filter((turn) => turn.message)
+    .map((turn) => `${turn.role === "agent" ? "キャラクター" : "本人"}: ${turn.message ?? ""}`)
+    .join("\n");
+}
+
+function detailOf(item: Extracted): Record<string, unknown> {
+  return {
+    minutes: item.minutes, dueAt: item.dueAt, category: item.category, goal: item.goal, taskTitle: item.taskTitle, lasting: item.lasting,
+  };
+}
+
+const itemDetail = z.object({
+  minutes: z.number().int().nullable().default(null),
+  dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
+  category: z.string().nullable().default(null),
+  goal: z.string().nullable().default(null),
+  taskTitle: z.string().nullable().default(null),
+  lasting: z.boolean().default(false),
+});
+
+async function categoryId(db: Db, name: string | null): Promise<string | null> {
+  const trimmed = name?.trim().slice(0, 24);
+  if (!trimmed) return null;
+  const existing = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
+  const found = existing.find((category) => category.name === trimmed);
+  if (found) return found.id;
+  const [created] = await db.insert("fm_categories", {
+    name: trimmed,
+    color: CATEGORY_COLORS[existing.length % CATEGORY_COLORS.length],
+    position: existing.length,
+  }, categoryRow);
+  return created?.id ?? null;
+}
+
+async function applyItem(db: Db, item: CallItemRow, now: number): Promise<void> {
+  const detail = itemDetail.parse(item.detail);
+  const expires = (days: number) => new Date(now + days * DAY_MS).toISOString();
+  if (item.item_group === "task") {
+    const task = await createTask(db, {
+      title: item.title.slice(0, 120),
+      categoryId: await categoryId(db, detail.category),
+      dueAt: detail.dueAt,
+      minutes: detail.minutes ?? 25,
+      status: "open",
+      source: "call",
+    });
+    if (detail.goal) await db.update("fm_tasks", `id=eq.${task.id}`, { goal: detail.goal.slice(0, 200) }, taskRow);
+    return;
+  }
+  if (item.item_group === "plan") {
+    const open = await listTasks(db, "status=eq.open");
+    const target = open.find((task) => task.title === detail.taskTitle);
+    if (target && detail.dueAt) await db.update("fm_tasks", `id=eq.${target.id}`, { due_at: detail.dueAt }, taskRow);
+    await db.insert("fm_memories", {
+      call_id: item.call_id, kind: "short", body: item.title.slice(0, 400), expires_at: expires(PLAN_MEMORY_DAYS),
+    }, memoryRow);
+    return;
+  }
+  await categoryId(db, detail.category);
+  await db.insert("fm_memories", {
+    call_id: item.call_id,
+    kind: detail.lasting ? "long" : "short",
+    body: item.title.slice(0, 400),
+    expires_at: detail.lasting ? null : expires(SHORT_MEMORY_DAYS),
+  }, memoryRow);
+}
+
+export const calls = new Hono<AppEnv>()
+  .post("/calls", zValidator("json", startCall), async (c) => {
+    const db = c.var.db;
+    const input = c.req.valid("json");
+    const nowIso = new Date(Date.parse(input.now)).toISOString();
+    const [profile, { plan, tasks }, categories, recent, memories, token] = await Promise.all([
+      loadProfile(db, c.var.user.userId),
+      todaysPlan(db, c.env, c.var.user.userId, input),
+      db.select("fm_categories", "select=*&order=position.asc", categoryRow),
+      db.select("fm_calls", "select=*&summary=neq.&order=started_at.desc&limit=3", callRow),
+      db.select("fm_memories", `select=*&or=(expires_at.is.null,expires_at.gt.${nowIso})&order=created_at.desc&limit=24`, memoryRow),
+      elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
+    ]);
+    const [call] = await db.insert("fm_calls", { kind: input.kind }, callRow);
+    if (!call) throw new HttpError(502, "database_error");
+    return c.json({
+      callId: call.id,
+      conversationToken: token.token,
+      variables: buildCallVariables({
+        kind: input.kind,
+        now: input.now,
+        timeZone: c.env.TIME_ZONE,
+        profile,
+        plan,
+        tasks,
+        categories: categories.map((category) => category.name),
+        recentSummaries: recent.map((item) => item.summary),
+        memories,
+        localMemories: input.localMemories,
+      }),
+    }, 201);
+  })
+  .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
+    const db = c.var.db;
+    const callId = c.req.valid("param").id;
+    const input = c.req.valid("json");
+    const [categories, open] = await Promise.all([
+      db.select("fm_categories", "select=*", categoryRow),
+      listTasks(db, "status=eq.open"),
+    ]);
+    const transcript = await transcriptOf(c.env, input.conversationId);
+    const result = await askStructured(c.env, {
+      name: "call_outcome",
+      schema: extraction,
+      system: [
+        "通話の記録から、本人があとで確認して反映するものを取り出す。",
+        "通話の中で合意したこと、本人が口にしたやること・締切・事情だけを取り出す。話に出ていないことを作らない。",
+        "すでにあるタスクと同じものは task に入れない。締切や日時の置き直しは plan に入れる。",
+        "体調について診断や原因の断定になる文は書かない。",
+        `いまの日時: ${new Date().toISOString()}（表示は Asia/Tokyo）`,
+        `いまある区分: ${categories.map((category) => category.name).join("、") || "なし"}`,
+        `いまあるタスク: ${open.map((task) => task.title).join("、") || "なし"}`,
+        `通話中に拾ったメモ: ${input.noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
+      ].join("\n"),
+      user: transcript || "（文字起こしなし）",
+    });
+    const [call] = await db.update("fm_calls", `id=eq.${callId}`, {
+      conversation_id: input.conversationId,
+      ended_at: new Date().toISOString(),
+      summary: result.summary.slice(0, 400),
+    }, callRow);
+    if (!call) throw new HttpError(404, "call_not_found");
+    const rows = result.items.map((item) => ({
+      call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
+    }));
+    const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
+    return c.json({ call, items, transcript });
+  })
+  .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({ acceptedIds: z.uuid().array().max(30) })), async (c) => {
+    const db = c.var.db;
+    const callId = c.req.valid("param").id;
+    const accepted = new Set(c.req.valid("json").acceptedIds);
+    const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null`, callItemRow);
+    const now = Date.now();
+    for (const item of items) {
+      if (accepted.has(item.id)) await applyItem(db, item, now);
+      await db.update("fm_call_items", `id=eq.${item.id}`, { accepted: accepted.has(item.id) }, callItemRow);
+    }
+    return c.json({ applied: items.filter((item) => accepted.has(item.id)).length });
+  })
+  .get("/calls", async (c) => {
+    const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);
+    return c.json({ calls: recent });
+  })
+  .post("/capture/extract", zValidator("json", z.object({ transcript: z.string().trim().min(1).max(20_000) })), async (c) => {
+    const result = await askStructured(c.env, {
+      name: "capture_tasks",
+      schema: z.object({
+        tasks: z.array(z.object({
+          title: z.string(),
+          minutes: z.number().int().min(5).max(600),
+          dueAt: z.string().nullable(),
+        })).max(10),
+      }),
+      system: [
+        "授業や打ち合わせの録音の文字起こしから、本人がやることになった作業だけを取り出す。",
+        "他の人の作業、雑談、すでに終わったことは入れない。話に出ていない締切を作らない。",
+        `いまの日時: ${new Date().toISOString()}（締切は Asia/Tokyo のオフセット付き ISO 8601）`,
+      ].join("\n"),
+      user: c.req.valid("json").transcript,
+    });
+    return c.json(result);
+  });
