@@ -1,10 +1,15 @@
 # FELSMATA アプリのモック
 
+## prototype-2026-12-06/（最新）
+
+4タブ（ホーム・コンディション・タスク・通話）の動く HTML プロトタイプ。本人の HTML モックへの手書きのフィードバックを反映した。開くのは [prototype-2026-12-06/index.html](prototype-2026-12-06/index.html)、経緯とフィードバックの原文は [prototype-2026-12-06/README.md](prototype-2026-12-06/README.md)。
+
 ## ui-proposals-2026-12-04/
 
-旧アプリの PR #47 で作った UI 提案。既存改善の A1〜A4 と、一から作る構成の B1〜B3。説明は [ui-proposals-2026-12-04/README.md](ui-proposals-2026-12-04/README.md)（凍結資料。文中のコードのパスは旧リポジトリのもの）。
+- `FELSTUNING アプリ画面モック.html`: 本人が 2026-12-06 に置いた HTML モック。上のプロトタイプの元。
+- [README.md](ui-proposals-2026-12-04/README.md): 旧アプリの PR #47 で作った UI 提案（既存改善の A1〜A4 と、一から作る構成の B1〜B3）の説明。凍結資料で、文中のコードのパスは旧リポジトリのもの。
 
-画像は縮小版（長辺 700〜900px）。`-max` は最大の文字サイズでの表示。元の大きさは `~/felsmata-ui-mocks-run/screens/`。
+A1〜B3 の画像は 2026-12-06 に本人がここから外した。元の大きさのものは `~/felsmata-ui-mocks-run/screens/` にある。
 
 ### 本人のフィードバック（2026-12-04、原文）
 
