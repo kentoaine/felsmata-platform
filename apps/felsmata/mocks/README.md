@@ -4,6 +4,10 @@
 
 4タブ（ホーム・コンディション・タスク・通話）の動く HTML プロトタイプ。本人の HTML モックへの手書きのフィードバックを反映した。開くのは [prototype-2026-12-06/index.html](prototype-2026-12-06/index.html)、経緯とフィードバックの原文は [prototype-2026-12-06/README.md](prototype-2026-12-06/README.md)。
 
+## prototype-ios-2026-12-06/（最新・iOS 版）
+
+上の HTML プロトタイプを SwiftUI で組み直したもの。`FelstuningMock.xcodeproj` を Xcode で開いてシミュレータで動かす。説明は [prototype-ios-2026-12-06/README.md](prototype-ios-2026-12-06/README.md)。
+
 ## ui-proposals-2026-12-04/
 
 - `FELSTUNING アプリ画面モック.html`: 本人が 2026-12-06 に置いた HTML モック。上のプロトタイプの元。
