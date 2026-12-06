@@ -1,0 +1,265 @@
+{
+  "plan": {
+    "date": "2026-11-02",
+    "timeZone": "Asia/Tokyo",
+    "generatedAt": "2026-11-02T12:50:00+09:00",
+    "wakeTomorrow": "2026-11-03T07:30:00+09:00",
+    "latestBedtime": "2026-11-02T23:45:00+09:00",
+    "windDown": "2026-11-02T22:15:00+09:00",
+    "caffeineCutoff": "2026-11-02T17:45:00+09:00",
+    "anchors": [
+      {
+        "kind": "wake",
+        "at": "2026-11-02T07:20:00+09:00",
+        "title": "起床",
+        "evidence": [
+          "phillips2017"
+        ]
+      },
+      {
+        "kind": "breakfast",
+        "at": "2026-11-02T08:00:00+09:00",
+        "title": "朝ごはん",
+        "evidence": [
+          "wehrens2017"
+        ]
+      },
+      {
+        "kind": "lunch",
+        "at": "2026-11-02T12:15:00+09:00",
+        "title": "昼ごはん",
+        "evidence": [
+          "wehrens2017"
+        ]
+      },
+      {
+        "kind": "dinner",
+        "at": "2026-11-02T20:45:00+09:00",
+        "title": "夜ごはんの候補",
+        "evidence": [
+          "gu2020",
+          "duan2021"
+        ]
+      },
+      {
+        "kind": "bath",
+        "at": "2026-11-02T21:45:00+09:00",
+        "title": "入浴の候補",
+        "evidence": [
+          "haghayegh2019"
+        ]
+      },
+      {
+        "kind": "charge",
+        "at": "2026-11-02T21:45:00+09:00",
+        "title": "必要なら端末を充電",
+        "evidence": []
+      },
+      {
+        "kind": "windDown",
+        "at": "2026-11-02T22:15:00+09:00",
+        "title": "寝る準備",
+        "evidence": [
+          "chang2015"
+        ]
+      },
+      {
+        "kind": "reattach",
+        "at": "2026-11-02T22:15:00+09:00",
+        "title": "時計を使う場合は再装着",
+        "evidence": []
+      },
+      {
+        "kind": "sleep",
+        "at": "2026-11-02T23:45:00+09:00",
+        "title": "就寝の仮案",
+        "evidence": [
+          "watson2015"
+        ]
+      }
+    ],
+    "slots": [
+      {
+        "id": "slot-0720",
+        "start": "2026-11-02T07:20:00+09:00",
+        "end": "2026-11-02T08:00:00+09:00",
+        "candidates": [],
+        "chosen": null,
+        "chosenBy": null
+      },
+      {
+        "id": "slot-0820",
+        "start": "2026-11-02T08:20:00+09:00",
+        "end": "2026-11-02T09:00:00+09:00",
+        "candidates": [],
+        "chosen": null,
+        "chosenBy": null
+      },
+      {
+        "id": "slot-1245",
+        "start": "2026-11-02T12:45:00+09:00",
+        "end": "2026-11-02T14:40:00+09:00",
+        "candidates": [
+          {
+            "choice": "nap",
+            "start": "2026-11-02T12:50:00+09:00",
+            "end": "2026-11-02T13:10:00+09:00",
+            "title": "昼寝 20分",
+            "reason": "昨夜は5時間40分だったから",
+            "evidence": [
+              "brooksLack2006",
+              "vanDongen2003"
+            ],
+            "score": 3.611111111111111
+          },
+          {
+            "choice": "task",
+            "start": "2026-11-02T12:50:00+09:00",
+            "end": "2026-11-02T13:40:00+09:00",
+            "title": "レポートを50分",
+            "reason": "締切が11/4だから、夜に回さないように",
+            "taskId": "t1",
+            "evidence": [],
+            "score": 2.5
+          },
+          {
+            "choice": "walk",
+            "start": "2026-11-02T12:50:00+09:00",
+            "end": "2026-11-02T13:00:00+09:00",
+            "title": "軽い散歩 10分",
+            "reason": "睡眠が短かったので、眠気や疲れを確かめて無理のない範囲で",
+            "evidence": [
+              "craven2022"
+            ],
+            "score": 1
+          }
+        ],
+        "chosen": {
+          "choice": "nap",
+          "start": "2026-11-02T12:50:00+09:00",
+          "end": "2026-11-02T13:10:00+09:00",
+          "title": "昼寝 20分",
+          "reason": "昨夜は5時間40分だったから",
+          "evidence": [
+            "brooksLack2006",
+            "vanDongen2003"
+          ],
+          "score": 3.611111111111111
+        },
+        "chosenBy": "rule"
+      },
+      {
+        "id": "slot-1610",
+        "start": "2026-11-02T16:10:00+09:00",
+        "end": "2026-11-02T20:45:00+09:00",
+        "candidates": [
+          {
+            "choice": "task",
+            "start": "2026-11-02T16:10:00+09:00",
+            "end": "2026-11-02T17:00:00+09:00",
+            "title": "レポートを50分",
+            "reason": "締切が11/4だから、夜に回さないように",
+            "taskId": "t1",
+            "evidence": [],
+            "score": 2.5
+          },
+          {
+            "choice": "walk",
+            "start": "2026-11-02T16:10:00+09:00",
+            "end": "2026-11-02T16:20:00+09:00",
+            "title": "軽い散歩 10分",
+            "reason": "睡眠が短かったので、眠気や疲れを確かめて無理のない範囲で",
+            "evidence": [
+              "craven2022"
+            ],
+            "score": 1
+          }
+        ],
+        "chosen": {
+          "choice": "task",
+          "start": "2026-11-02T16:10:00+09:00",
+          "end": "2026-11-02T17:00:00+09:00",
+          "title": "レポートを50分",
+          "reason": "締切が11/4だから、夜に回さないように",
+          "taskId": "t1",
+          "evidence": [],
+          "score": 2.5
+        },
+        "chosenBy": "rule"
+      }
+    ],
+    "now": {
+      "kind": "nap",
+      "title": "昼寝 20分",
+      "reason": "昨夜は5時間40分だったから",
+      "start": "2026-11-02T12:50:00+09:00",
+      "end": "2026-11-02T13:10:00+09:00",
+      "evidence": [
+        "brooksLack2006",
+        "vanDongen2003"
+      ]
+    },
+    "sleepDebtMinutes": 110,
+    "questions": [
+      {
+        "topic": "sleep",
+        "question": "睡眠目標はまだ仮置きです。まず7時間30分を目標にしてみますか？"
+      },
+      {
+        "topic": "weather",
+        "question": "今の場所の天気は未確認です。外に出られそうですか？"
+      },
+      {
+        "topic": "bathing",
+        "question": "21:45ごろに入浴できそうですか？"
+      }
+    ],
+    "contextFreshness": {
+      "sleep": "fresh",
+      "weather": "missing"
+    },
+    "sleepPlanning": {
+      "goalMinutes": 450,
+      "goalConfirmed": false,
+      "baseline": {
+        "windowDays": 14,
+        "observedNights": 4,
+        "missingNights": 10,
+        "bedtimeMinute": 25,
+        "wakeMinute": 450,
+        "sleepMinutes": 430
+      },
+      "wakeSource": "history",
+      "bedtimeAdvanceMinutes": 40,
+      "preferredBedtimeConflict": false,
+      "conflictingEventIds": [],
+      "needsReplanning": false
+    }
+  },
+  "events": [
+    {
+      "id": "e1",
+      "title": "材料工学",
+      "start": "2026-11-02T09:00:00+09:00",
+      "end": "2026-11-02T10:30:00+09:00",
+      "category": "class",
+      "fixed": true
+    },
+    {
+      "id": "e2",
+      "title": "演習",
+      "start": "2026-11-02T10:40:00+09:00",
+      "end": "2026-11-02T12:10:00+09:00",
+      "category": "class",
+      "fixed": true
+    },
+    {
+      "id": "e3",
+      "title": "研究室",
+      "start": "2026-11-02T14:40:00+09:00",
+      "end": "2026-11-02T16:10:00+09:00",
+      "category": "lab",
+      "fixed": true
+    }
+  ]
+}

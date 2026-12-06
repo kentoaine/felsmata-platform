@@ -1,0 +1,10 @@
+name = "felsmata-api"
+main = "src/index.ts"
+compatibility_date = "2026-10-01"
+
+# 秘密の値は `wrangler secret put` で入れる。ここには公開してよい設定だけを書く。
+[vars]
+TIME_ZONE = "Asia/Tokyo"
+SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
+APNS_HOST = "api.push.apple.com"
+APNS_VOIP_TOPIC = "com.felsmata.app.voip"
