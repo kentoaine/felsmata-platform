@@ -1,0 +1,9 @@
+// 接続先。値を入れて App.xcconfig という名前で同じフォルダに置く（App.xcconfig は Git に入れない）。
+// xcconfig では // がコメントになるため、URL は https:/$()/host の形で書く。
+
+GOOGLE_IOS_CLIENT_ID = REPLACE.apps.googleusercontent.com
+GOOGLE_IOS_REVERSED_CLIENT_ID = com.googleusercontent.apps.REPLACE
+GOOGLE_SERVER_CLIENT_ID = REPLACE.apps.googleusercontent.com
+SUPABASE_URL = https:/$()/REPLACE.supabase.co
+SUPABASE_ANON_KEY = REPLACE
+FELSMATA_API_URL = https:/$()/felsmata-api.REPLACE.workers.dev

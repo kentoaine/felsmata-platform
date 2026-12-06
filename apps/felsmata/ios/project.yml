@@ -1,0 +1,120 @@
+name: FELSMATA
+configs:
+  Debug: debug
+  Release: release
+options:
+  bundleIdPrefix: com.felsmata
+  deploymentTarget:
+    iOS: "18.0"
+    watchOS: "11.0"
+  createIntermediateGroups: true
+  developmentLanguage: ja
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    DEVELOPMENT_TEAM: VNKR8Z6NX4
+    CODE_SIGN_STYLE: Automatic
+    MARKETING_VERSION: 0.2.0
+    CURRENT_PROJECT_VERSION: 1
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    exactVersion: 7.8.0
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    exactVersion: 9.0.0
+  Supabase:
+    url: https://github.com/supabase/supabase-swift
+    from: 2.54.1
+  ElevenLabs:
+    url: https://github.com/elevenlabs/elevenlabs-swift-sdk
+    exactVersion: 3.4.0
+  LiveKit:
+    url: https://github.com/livekit/client-sdk-swift
+    exactVersion: 2.13.0
+targets:
+  FELSMATA:
+    type: application
+    platform: iOS
+    sources:
+      - FELSMATA
+      - Shared
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app
+        PRODUCT_NAME: FELSMATA
+        INFOPLIST_FILE: FELSMATA/App/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        APS_ENVIRONMENT: production
+        CODE_SIGN_ENTITLEMENTS: FELSMATA/App/FELSMATA.entitlements
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG FELSMATA_SCREEN_TIME
+          CODE_SIGN_ENTITLEMENTS: FELSMATA/App/FELSMATAScreenTime.entitlements
+    dependencies:
+      - package: GRDB
+        product: GRDB
+      - package: GoogleSignIn
+        product: GoogleSignIn
+      - package: Supabase
+        product: Supabase
+      - package: ElevenLabs
+        product: ElevenLabs
+      - package: LiveKit
+        product: LiveKit
+      - target: FELSMATALiveActivity
+        embed: true
+      - target: FELSMATAWatch
+        embed: true
+    scheme:
+      testTargets:
+        - FELSMATATests
+  FELSMATALiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - FELSMATALiveActivity
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.liveactivity
+        INFOPLIST_FILE: FELSMATALiveActivity/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: true
+  FELSMATAWatch:
+    type: application
+    platform: watchOS
+    sources:
+      - FELSMATAWatch
+      - Shared
+      - path: FELSMATA/Resources/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.watchkitapp
+        PRODUCT_NAME: FELSMATAWatch
+        INFOPLIST_FILE: FELSMATAWatch/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        TARGETED_DEVICE_FAMILY: "4"
+        SDKROOT: watchos
+        SKIP_INSTALL: true
+        ASSETCATALOG_COMPILER_APPICON_NAME: WatchAppIcon
+  FELSMATATests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - FELSMATATests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.tests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/FELSMATA.app/FELSMATA"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: FELSMATA

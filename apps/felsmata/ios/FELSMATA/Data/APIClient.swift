@@ -1,0 +1,112 @@
+import Foundation
+
+struct APIClient: Sendable {
+    enum Failure: Error, Equatable {
+        case notConfigured
+        case signedOut
+        case server(status: Int, code: String)
+        case offline
+    }
+
+    typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
+
+    let baseURL: URL
+    let accessToken: @Sendable () async throws -> String
+    var transport: Transport = APIClient.network
+
+    static let network: Transport = { request in
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse else { throw Failure.offline }
+            return (data, http)
+        } catch is URLError {
+            throw Failure.offline
+        }
+    }
+
+    static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let text = try decoder.singleValueContainer().decode(String.self)
+            guard let date = Timestamp.parse(text) else {
+                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "日時として読めない"))
+            }
+            return date
+        }
+        return decoder
+    }()
+
+    static let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .custom { date, encoder in
+            var container = encoder.singleValueContainer()
+            try container.encode(Timestamp.format(date))
+        }
+        return encoder
+    }()
+
+    func get<Response: Decodable>(_ path: String) async throws -> Response {
+        try Self.decoder.decode(Response.self, from: try await perform("GET", path, body: nil))
+    }
+
+    func send<Body: Encodable, Response: Decodable>(_ method: String, _ path: String, _ body: Body) async throws -> Response {
+        try Self.decoder.decode(Response.self, from: try await perform(method, path, body: try Self.encoder.encode(body)))
+    }
+
+    func send<Body: Encodable>(_ method: String, _ path: String, _ body: Body) async throws {
+        _ = try await perform(method, path, body: try Self.encoder.encode(body))
+    }
+
+    func delete(_ path: String) async throws {
+        _ = try await perform("DELETE", path, body: nil)
+    }
+
+    private func perform(_ method: String, _ path: String, body: Data?) async throws -> Data {
+        guard let url = URL(string: path, relativeTo: baseURL) else { throw Failure.notConfigured }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.timeoutInterval = 30
+        request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = body
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await transport(request)
+        guard (200..<300).contains(response.statusCode) else {
+            if response.statusCode == 401 { throw Failure.signedOut }
+            let code = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? ""
+            throw Failure.server(status: response.statusCode, code: code)
+        }
+        return data
+    }
+}
+
+/// Postgres と ISO 8601 の日時。小数秒の桁数がまちまちなので、秒までに切ってから読む。
+enum Timestamp {
+    private static let formatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    static func parse(_ text: String) -> Date? {
+        formatter.date(from: text.replacing(/\.\d+/, with: ""))
+    }
+
+    static func format(_ date: Date) -> String {
+        formatter.string(from: date)
+    }
+
+    /// 端末の暦での日付（yyyy-MM-dd）。
+    static func day(_ date: Date, calendar: Calendar = .current) -> String {
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    static func date(day: String, calendar: Calendar = .current) -> Date? {
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+}

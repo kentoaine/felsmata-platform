@@ -1,0 +1,271 @@
+import Combine
+import SwiftUI
+
+struct CallView: View {
+    @Environment(Store.self) private var store
+
+    private var lastCallText: String? {
+        guard let call = store.lastCall, let ended = call.endedAt else { return nil }
+        let calendar = Calendar.current
+        let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: call.startedAt)
+        let day = calendar.isDateInToday(call.startedAt) ? "今日" : "\(parts.month ?? 0)/\(parts.day ?? 0)"
+        let minutes = max(1, Int(ended.timeIntervalSince(call.startedAt) / 60))
+        return String(format: "%@ %d:%02d・%d分", day, parts.hour ?? 0, parts.minute ?? 0, minutes)
+    }
+
+    var body: some View {
+        VStack(spacing: 36) {
+            Spacer()
+            BubbleText(text: "5分で今日を整える？")
+                .padding(.bottom, -24)
+            Image("face_neutral")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 210, height: 210)
+                .background(Theme.glow.frame(width: 340, height: 340))
+                .accessibilityHidden(true)
+            Button {
+                store.startCall()
+            } label: {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 32))
+                    .foregroundStyle(.white)
+                    .frame(width: 84, height: 84)
+                    .background(Theme.fill, in: Circle())
+            }
+            .accessibilityLabel("通話を始める")
+            Label(lastCallText ?? "—", systemImage: "clock")
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.text3)
+                .opacity(lastCallText == nil ? 0 : 1)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+        .screenBackground()
+        .overlay(alignment: .topTrailing) {
+            SettingsButton().padding(.trailing, 20)
+        }
+    }
+}
+
+struct CallSessionView: View {
+    @Environment(Store.self) private var store
+    @Bindable var session: CallSession
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        Group {
+            switch session.phase {
+            case .connecting, .talking: talking
+            case .wrappingUp: waiting
+            case .review: review
+            case .failed: failed
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.bottom, 12)
+        .screenBackground()
+    }
+
+    private var status: (text: String, symbol: String) {
+        if session.phase == .connecting { return ("つないでいます", "antenna.radiowaves.left.and.right") }
+        return session.aiTalking ? ("話しています", "waveform") : ("聞いています", "ear")
+    }
+
+    private var talking: some View {
+        VStack(spacing: 0) {
+            Text(clock(session.seconds))
+                .font(.system(size: 17, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.text2)
+                .padding(.top, 12)
+
+            Image(session.aiTalking ? "face_smile" : "face_neutral")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 170, height: 170)
+                .padding(15)
+                .overlay(Circle().stroke(Theme.spectrum, lineWidth: 2).opacity(session.aiTalking ? 1 : 0))
+                .overlay(Circle().stroke(Theme.line).opacity(session.aiTalking ? 0 : 1))
+                .animation(.easeOut(duration: 0.3), value: session.aiTalking)
+                .padding(.top, 26)
+                .accessibilityHidden(true)
+
+            Label(status.text, systemImage: status.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(session.aiTalking ? Theme.action : Theme.text3)
+                .padding(.top, 14)
+
+            Spacer(minLength: 8)
+
+            VStack(spacing: 12) {
+                if session.lines.count > 1 {
+                    Text(session.lines[session.lines.count - 2].text)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Theme.text3)
+                        .lineLimit(2)
+                }
+                if let line = session.lines.last {
+                    Text(line.text)
+                        .font(.system(size: 21, weight: .bold))
+                        .lineSpacing(5)
+                        .foregroundStyle(line.fromAI ? .white : Theme.text2)
+                        .minimumScaleFactor(0.7)
+                        .id(line.id)
+                        .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 8)
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 8) {
+                ForEach(Array(session.caught.enumerated()), id: \.offset) { _, group in
+                    Image(systemName: group.symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(group.color)
+                        .frame(width: 34, height: 34)
+                        .background(group.color.opacity(0.16), in: Circle())
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .frame(height: 34)
+            .padding(.bottom, 20)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("拾った項目 \(session.caught.count)件")
+
+            HStack(spacing: 30) {
+                RoundButton(symbol: session.micOn ? "mic.fill" : "mic.slash.fill", label: "マイク",
+                            foreground: session.micOn ? Theme.text2 : Theme.text3) { session.toggleMic() }
+                RoundButton(symbol: "phone.down.fill", label: "通話を終える", size: 76,
+                            background: Theme.caution, foreground: .white) {
+                    Task { await session.hangUp() }
+                }
+                RoundButton(symbol: session.speakerOn ? "speaker.wave.2.fill" : "speaker.fill", label: "スピーカー",
+                            foreground: session.speakerOn ? Theme.text2 : Theme.text3) { session.toggleSpeaker() }
+            }
+            .frame(height: 88)
+        }
+        .onReceive(tick) { _ in
+            if session.phase == .talking { session.seconds += 1 }
+        }
+    }
+
+    private var waiting: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image("face_think")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 150, height: 150)
+                .accessibilityHidden(true)
+            ProgressView().tint(Theme.action)
+            Text("まとめています")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.text2)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var failed: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            BubbleText(text: "つながらなかった。あとでもう一度。")
+            Image("face_sad")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 170, height: 170)
+                .accessibilityHidden(true)
+            Spacer()
+            RoundButton(symbol: "xmark", label: "閉じる") { store.activeCall = nil }
+                .frame(height: 88)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var review: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Label(clock(session.seconds), systemImage: "phone")
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.text3)
+                .padding(.top, 16)
+            Text(session.items.isEmpty ? "おつかれさま" : "反映する？")
+                .font(.system(size: 24, weight: .bold))
+                .padding(.top, 10)
+                .padding(.bottom, 12)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(ReviewGroup.allCases, id: \.self) { group in
+                        if session.items.contains(where: { $0.group == group }) {
+                            reviewSection(group)
+                        }
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+
+            let count = session.items.filter(\.on).count
+            if !session.items.isEmpty {
+                Button {
+                    Task {
+                        await session.apply()
+                        store.tab = .tasks
+                        store.activeCall = nil
+                    }
+                } label: {
+                    Label("\(count)", systemImage: "checkmark")
+                        .font(.system(size: 16, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                }
+                .disabled(count == 0)
+                .opacity(count == 0 ? 0.35 : 1)
+                .accessibilityLabel("\(count)件を反映")
+            }
+
+            Button(session.items.isEmpty ? "閉じる" : "しない") { store.activeCall = nil }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.text3)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+
+    private func reviewSection(_ group: ReviewGroup) -> some View {
+        let firstID = session.items.first { $0.group == group }?.id
+        return VStack(alignment: .leading, spacing: 8) {
+            Label(group.rawValue, systemImage: group.symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(group.color)
+            VStack(spacing: 0) {
+                ForEach($session.items) { $item in
+                    if item.group == group {
+                        if item.id != firstID { Divider().overlay(Theme.line) }
+                        Toggle(isOn: $item.on) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.title).font(.system(size: 15, weight: .semibold))
+                                if !item.note.isEmpty {
+                                    Text(item.note)
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Theme.text3)
+                                }
+                            }
+                        }
+                        .tint(Theme.fill)
+                        .frame(minHeight: 56)
+                    }
+                }
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 10)
+            .card()
+        }
+    }
+}
