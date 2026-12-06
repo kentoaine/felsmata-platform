@@ -16,7 +16,8 @@
 |---|---|
 | `App.swift` | 4タブ（ホーム・コンディション・タスク・通話）と、集中タイマー・設定の出し方 |
 | `Store.swift` | 見本のタスク・Inbox・時間割と、その操作 |
-| `Theme.swift` | 色と共通の部品 |
+| `Components.swift` | iPhone の共通の部品（カード、ヘッダー、丸ボタン、区分の切り替え） |
+| `../Shared/Theme.swift` | 色。iPhone と Apple Watch の両方で使う |
 | `HomeView.swift` | キャラクター、いまやる1つ、今日の時間割 |
 | `FocusView.swift` | 集中タイマー。通知オフと SNS 制限のしるし |
 | `ConditionView.swift` | 今日の余裕のゲージ、1週間、内訳 |
@@ -25,6 +26,20 @@
 | `CallView.swift` | 発信、通話中の字幕、通話後の確認（タスクと区分の追加） |
 | `SettingsView.swift` | 設定のシート |
 | `Assets.xcassets` | キャラクター（`../../assets/character/` の縮小版）とアイコン |
+
+## Apple Watch 版（`FelstuningWatchMock`）
+
+本人の指示「Apple watchでも録音からのタスク抽出や通話の機能を組み込みたいのでMock作ってみて」を受けて、同じプロジェクトに watchOS のターゲットを足した。Xcode でスキーム `FelstuningWatchMock` を選び、Apple Watch のシミュレータで実行する。watchOS 10 以上。iPhone 版と同じく見本で、録音・音声認識・通話・iPhone との同期はつないでいない。
+
+| ファイル | 中身 |
+|---|---|
+| `FelstuningWatchMock/App.swift` | 最初の画面（キャラクター、いまやる1つ、録音と通話の2つのボタン）と共通の部品 |
+| `FelstuningWatchMock/WatchRecordView.swift` | 録音中 → タスクを探す → タスク候補を選ぶ → Inbox に入れる |
+| `FelstuningWatchMock/WatchCallView.swift` | 通話中（話す／聞くのしるし、いまの一言、拾った件数）→ 3区分の件数を見て反映する。中身の確認は「あとで iPhone で」に回せる |
+
+小さい画面なので、通話後は項目を1つずつ出さず、「タスク候補」「計画の変更案」「覚えておくこと」の件数だけを出している。録音のほうは候補が少ない前提で、1件ずつ選べる。
+
+2026-12-06、Apple Watch Series 12 (46mm) のシミュレータ（watchOS 27.0）で、最初の画面、録音中、タスク候補の一覧、通話中を見た。「タスクを探しています」の画面、Inbox に入れた後の画面、通話後の件数の画面、実機、小さい機種（42mm）では見ていない。Apple Watch のシミュレータが1台もなかったので、確認用に「Apple Watch Series 12 (46mm)」を1台作った。
 
 ## 2回目の作り込み（2026-12-06）
 

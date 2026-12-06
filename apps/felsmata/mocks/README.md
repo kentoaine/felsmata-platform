@@ -6,7 +6,7 @@
 
 ## prototype-ios-2026-12-06/（最新・iOS 版）
 
-上の HTML プロトタイプを SwiftUI で組み直したもの。`FelstuningMock.xcodeproj` を Xcode で開いてシミュレータで動かす。説明は [prototype-ios-2026-12-06/README.md](prototype-ios-2026-12-06/README.md)。
+上の HTML プロトタイプを SwiftUI で組み直したもの。`FelstuningMock.xcodeproj` を Xcode で開いてシミュレータで動かす。Apple Watch 版（録音からのタスク抽出、通話）も同じプロジェクトに入っている。説明は [prototype-ios-2026-12-06/README.md](prototype-ios-2026-12-06/README.md)。
 
 ## ui-proposals-2026-12-04/
 
