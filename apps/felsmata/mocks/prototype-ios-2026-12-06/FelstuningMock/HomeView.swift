@@ -126,60 +126,92 @@ private struct NowCard: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if let task = store.nowTask, let sub = task.nextSub {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(task.title)
-                        .font(.system(size: 12, weight: .semibold))
+                HStack {
+                    Label("いまやる", systemImage: "scope")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(Theme.action)
+                    Spacer()
+                    if store.openTasks.count > 1 {
+                        Button {
+                            store.nowIndex += 1
+                        } label: {
+                            Image(systemName: "shuffle")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Theme.text3)
+                                .frame(width: 44, height: 32)
+                        }
+                        .accessibilityLabel("別のタスク")
+                    }
+                }
+
+                Text(task.title)
+                    .font(.system(size: 26, weight: .bold))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, 2)
+
+                HStack(spacing: 14) {
+                    Label(task.due, systemImage: "flag")
+                    HStack(spacing: 4) {
+                        ForEach(task.subs) { item in
+                            Capsule()
+                                .fill(item.done ? Theme.action : Color(hex: 0x3A3D45))
+                                .frame(width: 16, height: 5)
+                        }
+                        Text("\(task.doneCount)/\(task.subs.count)")
+                            .padding(.leading, 3)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(task.subs.count)個中\(task.doneCount)個完了")
+                }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.text2)
+                .monospacedDigit()
+                .padding(.top, 8)
+
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(Theme.text3)
-                        .lineLimit(1)
-                    Text(sub.title)
-                        .font(.system(size: 19, weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    HStack(spacing: 12) {
-                        Label("\(sub.minutes)分", systemImage: "clock")
-                        Label(task.due, systemImage: "flag")
-                    }
-                    .labelStyle(.titleAndIcon)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.text2)
-                    .monospacedDigit()
-                    .padding(.top, 4)
-                }
-                Spacer(minLength: 0)
-                if store.openTasks.count > 1 {
-                    Button {
-                        store.nowIndex += 1
-                    } label: {
-                        Image(systemName: "shuffle")
-                            .font(.system(size: 17, weight: .semibold))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("次の一歩")
+                            .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(Theme.text3)
-                            .frame(width: 44, height: 44)
+                        Text(sub.title)
+                            .font(.system(size: 15, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    .accessibilityLabel("別のタスク")
+                    Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 12)
+                .frame(height: 52)
+                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.top, 14)
+
                 Button {
                     store.startFocus(on: task.id)
                 } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 24))
+                    Label("\(sub.minutes)分 取り組む", systemImage: "play.fill")
+                        .font(.system(size: 17, weight: .bold))
+                        .monospacedDigit()
                         .foregroundStyle(.white)
-                        .frame(width: 60, height: 60)
-                        .background(Theme.fill, in: Circle())
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                 }
-                .accessibilityLabel("始める")
+                .padding(.top, 10)
             } else {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 22, weight: .bold))
+                Label("今日の分は終わり", systemImage: "checkmark")
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(Theme.action)
                     .frame(maxWidth: .infinity, minHeight: 60)
-                    .accessibilityLabel("今日の分は終わり")
             }
         }
-        .padding(.leading, 18)
-        .padding([.vertical, .trailing], 16)
-        .card()
+        .padding(16)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.action.opacity(0.55), lineWidth: 1.5))
     }
 }
 

@@ -22,11 +22,15 @@ struct WatchHomeView: View {
                 .scaledToFit()
                 .frame(height: 62)
                 .accessibilityHidden(true)
-            Label("見出しを3つ・15分", systemImage: "checkmark.square")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            VStack(spacing: 1) {
+                Label("いまやる", systemImage: "scope")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Theme.action)
+                Text("発表資料の作成")
+                    .font(.system(size: 15, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: 2)
             HStack(spacing: 14) {
                 WatchRoundButton(symbol: "mic.fill", label: "録音する", size: 62,
