@@ -43,19 +43,24 @@ struct ConditionView: View {
                         ForEach(Array(week.enumerated()), id: \.offset) { index, item in
                             let isToday = index == week.count - 1
                             VStack(spacing: 6) {
-                                RoundedRectangle(cornerRadius: 6)
+                                Text("\(item.value)")
+                                    .font(.system(size: 12, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isToday ? .white : Theme.text2)
+                                RoundedRectangle(cornerRadius: 7)
                                     .fill(isToday ? AnyShapeStyle(LinearGradient(colors: [Theme.action, Theme.lavender], startPoint: .top, endPoint: .bottom))
-                                          : AnyShapeStyle(Theme.surface2))
-                                    .frame(width: 22, height: CGFloat(item.value) * 0.5)
+                                          : AnyShapeStyle(Color(hex: 0x3A3D45)))
+                                    .frame(width: 26, height: CGFloat(item.value) * 1.1)
                                 Text(item.day)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(isToday ? .white : Theme.text3)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(isToday ? .white : Theme.text2)
                             }
                             .frame(maxWidth: .infinity)
                         }
                     }
-                    .padding(.top, 20)
-                    .accessibilityHidden(true)
+                    .padding(.top, 22)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("1週間の推移。今日は\(score)")
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 20)
