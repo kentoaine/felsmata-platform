@@ -1,0 +1,13 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+*.xcconfig
+!*.example.xcconfig
+.dev.vars
+node_modules/
+.build/
+DerivedData/
+.wrangler/
+.claude/worktrees/
+docs/felsmata-context/履歴/

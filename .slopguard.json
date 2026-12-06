@@ -1,0 +1,27 @@
+{
+  "$comment": "slopguard 設定。ルールの追加は `slopguard add-rule`。緩和（disable/severity/allow_paths）は人間が判断してください。",
+  "languages_detected": [
+    "md",
+    "gitignore",
+    "json"
+  ],
+  "mode": "enforce",
+  "disable": [],
+  "severity": {},
+  "allow_paths": {},
+  "ignore_paths": [],
+  "rules": [],
+  "boundaries": [],
+  "max_added_lines": 400,
+  "verify": [],
+  "stop_verify": false,
+  "stop_scope": "session",
+  "max_stop_blocks": 3,
+  "ratchet_on_commit": true,
+  "judge": {
+    "enabled": true,
+    "backend": "auto",
+    "model": "haiku",
+    "max_per_hour": 6
+  }
+}
