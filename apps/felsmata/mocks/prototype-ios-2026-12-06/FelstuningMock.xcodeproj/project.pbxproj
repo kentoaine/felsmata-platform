@@ -29,7 +29,7 @@
 /* Begin PBXFileReference section */
 		02415F6CFB595F26F3585923 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		06C052712DB51FE1E18F4C50 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
-		2DA86D3F745D7DEF76C72B67 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		2DA86D3F745D7DEF76C72B67 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Theme.swift; path = ../../ios/Shared/Theme.swift; sourceTree = SOURCE_ROOT; };
 		375ADB196E4F6391BD8E25CE /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		544F27BE203A264F7180D61E /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
 		5AF2C6F3D7EBFC02899EBFAE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -42,7 +42,7 @@
 		CB88A41C74463CFF81812745 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		DC66C8B015DFBB7DAF8752E5 /* WatchCallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCallView.swift; sourceTree = "<group>"; };
 		F340779E0FB279E78D6C6311 /* WatchRecordView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRecordView.swift; sourceTree = "<group>"; };
-		FACF2BD3CC992E01A3F2EFEA /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		FACF2BD3CC992E01A3F2EFEA /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Components.swift; path = ../../ios/FELSMATA/UI/Components.swift; sourceTree = SOURCE_ROOT; };
 		FB02BDDF4B54A467F6042073 /* MetricDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricDetailView.swift; sourceTree = "<group>"; };
 		FF605F8B1CD33CB948FBD69E /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -101,7 +101,7 @@
 			children = (
 				2DA86D3F745D7DEF76C72B67 /* Theme.swift */,
 			);
-			path = Shared;
+			name = Shared;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
