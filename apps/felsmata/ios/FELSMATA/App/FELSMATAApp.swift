@@ -77,21 +77,22 @@ final class AppModel {
         callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
         callKit.onOutcome = { [weak self] kind, answered in self?.store?.recordCallOutcome(kind: kind, answered: answered) }
         callKit.registerForIncomingCalls()
-        WatchLink.shared.start()
         await auth.restore()
+        WatchLink.shared.start()
         await openStore()
     }
 
     func openStore() async {
         guard case .signedIn(let user) = auth.state, let url = auth.config.apiURL,
               let database = try? LocalDatabase.onDevice(owner: user.id) else {
+            WatchLink.shared.attach(store: nil, owner: nil)
             store = nil
             return
         }
         let auth = auth
-        let opened = store ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken() }), database: database)
+        let opened = store ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken(for: user.id) }), database: database)
         store = opened
-        WatchLink.shared.store = opened
+        WatchLink.shared.attach(store: opened, owner: user.id)
         if let answer = waitingAnswer {
             waitingAnswer = nil
             opened.startCall(answer.kind, callKitID: answer.id)
@@ -120,6 +121,7 @@ final class AppModel {
 
     func signOut() async {
         try? await store?.api.send("PUT", "/v1/calls/schedule", ["calls": [PlannedCall]()])
+        WatchLink.shared.attach(store: nil, owner: nil)
         await auth.signOut()
         store = nil
     }

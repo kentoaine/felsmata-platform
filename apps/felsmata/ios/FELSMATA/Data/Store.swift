@@ -209,7 +209,17 @@ final class Store {
     }
 
     private func replace(_ task: TaskDTO) {
-        if let index = taskRows.firstIndex(where: { $0.id == task.id }) { taskRows[index] = task } else { taskRows.append(task) }
+        mergeTasks([task])
+    }
+
+    func mergeTasks(_ rows: [TaskDTO]) {
+        for task in rows {
+            if let index = taskRows.firstIndex(where: { $0.id == task.id }) {
+                taskRows[index] = task
+            } else {
+                taskRows.append(task)
+            }
+        }
         rebuild(now: .now)
     }
 

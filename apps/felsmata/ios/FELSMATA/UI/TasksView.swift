@@ -59,6 +59,21 @@ struct TasksView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 6)
 
+                let notices = WatchLink.shared.captures.notices
+                if !notices.isEmpty {
+                    sectionTitle("Watch の録音", count: nil)
+                    VStack(spacing: 0) {
+                        ForEach(notices) { notice in
+                            if notice.id != notices.first?.id {
+                                Divider().overlay(Theme.line)
+                            }
+                            recordingRow(notice)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .card()
+                }
+
                 if filter == nil, category == nil, !store.inbox.isEmpty {
                     sectionTitle("Inbox", count: store.inbox.count)
                     VStack(spacing: 0) {
@@ -91,6 +106,31 @@ struct TasksView: View {
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
         .safeAreaInset(edge: .bottom) { addBar }
+    }
+
+    private func recordingRow(_ notice: CaptureNotice) -> some View {
+        let date = notice.finishedAt.formatted(.dateTime.month().day().hour().minute().second())
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(date)
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+                Text(notice.text)
+                    .font(.subheadline)
+            }
+            .monospacedDigit()
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if notice.canRetry {
+                Button { WatchLink.shared.retry(notice.id) } label: {
+                    Text("再試行")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("\(date)の録音を再試行")
+            }
+        }
+        .padding(.vertical, 4)
     }
 
     private var addBar: some View {
