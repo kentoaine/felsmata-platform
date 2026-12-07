@@ -21,7 +21,7 @@
 | 3 | 本番 Supabase にテーブルを作る | なし。SQL は自動でクリップボードに入り、SQL Editor が開く。Cmd+V → Run を 2 回 | Table Editor に `fm_profiles` `fm_tasks` `fm_calls` |
 | 4 | ElevenLabs に通話エージェントを作る | ElevenLabs の API キーを 1 回貼る。開いた画面で声とモデルを選んで保存 | エージェントの画面が開く |
 | 5 | アプリの接続先を合わせる | 手順 1 の URL を貼る | `{"ok":true}` と表示される |
-| 6 | TestFlight に上げる | なし | App Store Connect の TestFlight が開く |
+| 6 | TestFlight に上げる | なし | 「〜を「FELSMATA 本人テスト」に配った。」と出る（Apple の処理待ちで数分かかる） |
 
 ### 手順 2 で貼る値
 
