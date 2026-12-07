@@ -58,9 +58,10 @@ final class AppModel {
 
     func start() async {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-sampleData") {
-            store = SampleData.store()
-            await store?.load()
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-sampleData") {
+            store = SampleData.store(offline: arguments.contains("-sampleOffline"))
+            if !arguments.contains("-sampleLoading") { await store?.load() }
             return
         }
         #endif
@@ -137,8 +138,13 @@ struct AppRoot: View {
         Group {
             if let store = model.store {
                 Group {
-                    if !store.isLoaded {
-                        LoadingView(failed: store.failed) { Task { await store.load() } }
+                    if !store.isLoaded, store.failed {
+                        ConnectionFailedView(note: store.failureNote) {
+                            store.failed = false
+                            Task { await store.load() }
+                        }
+                    } else if !store.isLoaded {
+                        HomeSkeleton()
                     } else if store.needsOnboarding {
                         OnboardingView()
                     } else {
@@ -149,7 +155,7 @@ struct AppRoot: View {
             } else if auth.state == .signedOut {
                 SignInView()
             } else {
-                LoadingView(failed: false) {}
+                HomeSkeleton()
             }
         }
         .task(id: auth.state) {
@@ -158,24 +164,24 @@ struct AppRoot: View {
     }
 }
 
-private struct LoadingView: View {
-    let failed: Bool
+private struct ConnectionFailedView: View {
+    let note: String
     let retry: () -> Void
 
     var body: some View {
         VStack(spacing: 18) {
-            Image(failed ? "full_worry" : "full_neutral")
+            Image("full_worry")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 180, height: 180)
                 .background(Theme.glow.frame(width: 340, height: 340))
                 .accessibilityHidden(true)
-            if failed {
-                BubbleText(text: "つながらない。")
-                RoundButton(symbol: "arrow.clockwise", label: "もう一度", action: retry)
-            } else {
-                ProgressView().tint(Theme.action)
-            }
+            BubbleText(text: "つながらない。")
+            RoundButton(symbol: "arrow.clockwise", label: "もう一度", action: retry)
+            Text(note)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.text3)
+                .monospacedDigit()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()

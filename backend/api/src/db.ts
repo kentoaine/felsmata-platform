@@ -55,6 +55,10 @@ export class Db {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
+    if (!response.ok) {
+      const failure = await response.json().catch(() => null) as { code?: unknown } | null;
+      console.error("db", method, path.split("?")[0], response.status, typeof failure?.code === "string" ? failure.code : "");
+    }
     if (response.status === 401 || response.status === 403) throw new HttpError(403, "forbidden");
     if (response.status === 409) throw new HttpError(409, "conflict");
     if (!response.ok) throw new HttpError(502, "database_error");

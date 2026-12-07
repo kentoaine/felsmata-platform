@@ -149,7 +149,7 @@ struct TaskImportView: View {
                 .scrollIndicators(.hidden)
             }
 
-            if busy { ProgressView().tint(Theme.action).frame(maxWidth: .infinity) }
+            if busy { SkeletonRows(count: 3) }
             if failed {
                 Label("読み込めませんでした", systemImage: "exclamationmark.triangle")
                     .font(.system(size: 13, weight: .semibold))

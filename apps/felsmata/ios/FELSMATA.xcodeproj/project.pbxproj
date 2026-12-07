@@ -54,6 +54,7 @@
 		CDD23BF767FAD7EBA7B8E924 /* ElevenLabs in Frameworks */ = {isa = PBXBuildFile; productRef = CCEAC5EE8D14D29AF4042CCB /* ElevenLabs */; };
 		D2758F7BFF3998A54E0B25ED /* FocusLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */; };
 		DED430E83E243EE0731B3B39 /* FELSMATAWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */; };
+		DF3115FF9214F242D4EED81C /* Skeleton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95267DA93CE57C974E9878FD /* Skeleton.swift */; };
 		E5F48E57D6950BFDA30579F7 /* MetricBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E8922CA8A1B1237C581915 /* MetricBuilder.swift */; };
 		E7E5CBF65741CB5049530E0D /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD83DA463B4877490E9A3E2F /* APIModels.swift */; };
 		EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C695226ECBB20E9C8FF1411 /* TasksView.swift */; };
@@ -137,6 +138,7 @@
 		839230A86869A0376922E61D /* FocusActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusActivityAttributes.swift; sourceTree = "<group>"; };
 		8DFFC8F7F1C15B6CA47C5872 /* FELSMATA.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FELSMATA.entitlements; sourceTree = "<group>"; };
 		94C2909CFCE0CDE46C547397 /* FocusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusView.swift; sourceTree = "<group>"; };
+		95267DA93CE57C974E9878FD /* Skeleton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Skeleton.swift; sourceTree = "<group>"; };
 		965121D68F4DE42BB0C89105 /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSession.swift; sourceTree = "<group>"; };
 		994FF32EDF3A3D5A55BD0047 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAApp.swift; sourceTree = "<group>"; };
@@ -381,6 +383,7 @@
 				94C2909CFCE0CDE46C547397 /* FocusView.swift */,
 				AB29F0C07A92E2C171F1710E /* HomeView.swift */,
 				CD3497FA5A49B7A65A0378B8 /* MetricDetailView.swift */,
+				95267DA93CE57C974E9878FD /* Skeleton.swift */,
 				1C695226ECBB20E9C8FF1411 /* TasksView.swift */,
 			);
 			path = UI;
@@ -617,6 +620,7 @@
 				7A02B6510ED354FA3C9F9D3D /* SampleData.swift in Sources */,
 				4987DBDD3438CF08788CC5DC /* SettingsView.swift in Sources */,
 				7E142945F95C2840F2C4EDB8 /* SignInNonce.swift in Sources */,
+				DF3115FF9214F242D4EED81C /* Skeleton.swift in Sources */,
 				8A075CA293A0D690A52E34CE /* Store.swift in Sources */,
 				C03BCC05613CEC109F372D62 /* TaskImport.swift in Sources */,
 				EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */,

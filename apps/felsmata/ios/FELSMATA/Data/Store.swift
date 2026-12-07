@@ -35,6 +35,7 @@ final class Store {
     var activeCall: CallSession?
     var isLoaded = false
     var failed = false
+    var failureNote = ""
 
     @ObservationIgnored let api: APIClient
     @ObservationIgnored let database: LocalDatabase
@@ -92,6 +93,7 @@ final class Store {
             isLoaded = true
         } catch {
             failed = true
+            failureNote = APIClient.Failure.note(for: error)
             return
         }
         await refreshDay()

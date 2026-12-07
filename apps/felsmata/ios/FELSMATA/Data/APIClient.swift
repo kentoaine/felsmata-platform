@@ -6,6 +6,18 @@ struct APIClient: Sendable {
         case signedOut
         case server(status: Int, code: String)
         case offline
+
+        /// 失敗画面に添える短い理由。問い合わせのときに、どこで止まったかが分かるようにする。
+        static func note(for error: Error) -> String {
+            switch error {
+            case Failure.notConfigured: "接続先が未設定"
+            case Failure.signedOut: "サインインの確認に失敗（401）"
+            case Failure.server(let status, let code): "サーバー \(status) \(code)"
+            case Failure.offline: "通信できない"
+            case is DecodingError: "応答の形式が違う"
+            default: "不明なエラー"
+            }
+        }
     }
 
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)

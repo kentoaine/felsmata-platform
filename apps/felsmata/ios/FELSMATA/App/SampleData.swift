@@ -156,10 +156,13 @@ enum SampleData {
     }
 
     @MainActor
-    static func store(onboarded: Bool = true) -> Store? {
+    static func store(onboarded: Bool = true, offline: Bool = false) -> Store? {
         guard let database = try? LocalDatabase(path: nil), let url = URL(string: "https://sample.invalid") else { return nil }
         let server = SampleServer(onboarded: onboarded)
-        let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
+        let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: {
+            if offline { throw APIClient.Failure.offline }
+            return try await server.respond(to: $0)
+        })
         return Store(api: api, database: database, sources: DeviceSources(
             healthMetrics: { days in metrics(days: max(days, 60)) },
             events: { _, _ in [] },
