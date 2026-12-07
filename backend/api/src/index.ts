@@ -28,7 +28,6 @@ const app = new Hono<AppEnv>()
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);
     if (error instanceof z.ZodError) return c.json({ error: "unexpected_data" }, 502);
-    console.error(error);
     return c.json({ error: "internal_error" }, 500);
   });
 
