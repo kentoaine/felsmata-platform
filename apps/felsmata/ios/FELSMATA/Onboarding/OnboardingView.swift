@@ -71,7 +71,7 @@ struct OnboardingView: View {
             HStack(spacing: 4) {
                 ForEach(Step.allCases, id: \.self) { item in
                     Capsule()
-                        .fill(item.rawValue <= step.rawValue ? Theme.action : Color(hex: 0x3A3D45))
+                        .fill(item.rawValue <= step.rawValue ? Theme.action : Theme.track)
                         .frame(width: item == step ? 22 : 8, height: 6)
                 }
             }

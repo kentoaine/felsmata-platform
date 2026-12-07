@@ -196,7 +196,7 @@ private struct TaskCard: View {
             Button(action: toggle) {
                 HStack(spacing: 12) {
                     ZStack {
-                        Circle().stroke(Color(hex: 0x33353C), lineWidth: 2.5)
+                        Circle().stroke(Theme.ring, lineWidth: 2.5)
                         Circle()
                             .trim(from: 0, to: CGFloat(task.doneCount) / CGFloat(max(task.subs.count, 1)))
                             .stroke(Theme.action, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
@@ -272,7 +272,7 @@ private struct TaskCard: View {
                     HStack(spacing: 12) {
                         Image(systemName: sub.done ? "checkmark.square.fill" : "square")
                             .font(.system(size: 22))
-                            .foregroundStyle(sub.done ? Theme.fill : Color(hex: 0x4A4D55))
+                            .foregroundStyle(sub.done ? Theme.fill : Theme.pending)
                         Text(sub.title)
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(sub.done ? Theme.text3 : .white)
