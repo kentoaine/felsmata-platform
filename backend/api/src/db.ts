@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { HttpError } from "./http";
+import { HttpError, logUpstreamStatus } from "./http";
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -55,9 +55,13 @@ export class Db {
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-    if (response.status === 401 || response.status === 403) throw new HttpError(403, "forbidden");
-    if (response.status === 409) throw new HttpError(409, "conflict");
-    if (!response.ok) throw new HttpError(502, "database_error");
+    if (!response.ok) {
+      logUpstreamStatus("PostgREST", response.status, path);
+      if (response.status === 401) throw new HttpError(502, "database_unauthorized");
+      if (response.status === 403) throw new HttpError(403, "forbidden");
+      if (response.status === 409) throw new HttpError(409, "conflict");
+      throw new HttpError(502, "database_error");
+    }
     if (response.status === 204) return [];
     return response.json();
   }

@@ -1,9 +1,15 @@
 import Foundation
 
 struct APIClient: Sendable {
+    enum UnauthorizedResponse: String {
+        case invalidToken = "invalid_token"
+        case missingToken = "missing_token"
+        case unspecified
+    }
+
     enum Failure: Error, Equatable {
         case notConfigured
-        case signedOut
+        case signedOut(response: UnauthorizedResponse?)
         case server(status: Int, code: String)
         case offline
 
@@ -86,8 +92,10 @@ struct APIClient: Sendable {
         }
         let (data, response) = try await transport(request)
         guard (200..<300).contains(response.statusCode) else {
-            if response.statusCode == 401 { throw Failure.signedOut }
             let code = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? ""
+            if response.statusCode == 401 {
+                throw Failure.signedOut(response: UnauthorizedResponse(rawValue: code) ?? .unspecified)
+            }
             throw Failure.server(status: response.statusCode, code: code)
         }
         return data

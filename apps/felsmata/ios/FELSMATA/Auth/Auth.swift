@@ -55,7 +55,7 @@ final class Auth {
             return try await client.auth.session.accessToken
         } catch {
             state = .signedOut
-            throw APIClient.Failure.signedOut
+            throw APIClient.Failure.signedOut(response: nil)
         }
     }
 

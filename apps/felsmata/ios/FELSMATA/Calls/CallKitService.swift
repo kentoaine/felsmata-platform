@@ -5,6 +5,25 @@ import LiveKit
 import LiveKitWebRTC
 import PushKit
 
+@MainActor
+final class OutgoingCallStarts {
+    private var pending: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    func request(_ id: UUID, send: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            pending[id] = continuation
+            send { error in
+                guard let error else { return }
+                Task { @MainActor in self.finish(id, with: .failure(error)) }
+            }
+        }
+    }
+
+    func finish(_ id: UUID, with result: Result<Void, Error>) {
+        pending.removeValue(forKey: id)?.resume(with: result)
+    }
+}
+
 /// 発信も着信も CallKit を通す。音声の経路は、CallKit が有効にしてから LiveKit に渡す。
 @MainActor
 final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preconcurrency PKPushRegistryDelegate {
@@ -18,6 +37,8 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     private let provider: CXProvider
     private let controller = CXCallController()
+    private let outgoingStarts = OutgoingCallStarts()
+    private enum StartError: Error { case interrupted, timedOut }
     private var registry: PKPushRegistry?
     private var ringing: [UUID: CallKind] = [:]
     private var active = Set<UUID>()
@@ -48,7 +69,11 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
         let id = UUID()
         active.insert(id)
         do {
-            try await controller.request(CXTransaction(action: CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: "FELSMATA"))))
+            let action = CXStartCallAction(call: id, handle: CXHandle(type: .generic, value: "FELSMATA"))
+            try await outgoingStarts.request(id) { completion in
+                controller.request(CXTransaction(action: action), completion: completion)
+            }
+            guard active.contains(id) else { throw StartError.interrupted }
         } catch {
             active.remove(id)
             throw error
@@ -100,7 +125,10 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     func providerDidReset(_ provider: CXProvider) {
         try? AudioManager.shared.setEngineAvailability(.none)
-        for id in active { onEnd?(id) }
+        for id in active {
+            outgoingStarts.finish(id, with: .failure(StartError.interrupted))
+            onEnd?(id)
+        }
         active.removeAll()
         ringing.removeAll()
     }
@@ -110,9 +138,16 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
             try prepareAudio()
             provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: .now)
             action.fulfill()
+            outgoingStarts.finish(action.callUUID, with: .success(()))
         } catch {
             action.fail()
+            outgoingStarts.finish(action.callUUID, with: .failure(error))
         }
+    }
+
+    func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
+        guard let start = action as? CXStartCallAction else { return }
+        outgoingStarts.finish(start.callUUID, with: .failure(StartError.timedOut))
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
@@ -124,6 +159,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        outgoingStarts.finish(action.callUUID, with: .failure(StartError.interrupted))
         if let kind = ringing.removeValue(forKey: action.callUUID) { onOutcome?(kind, false) }
         if active.remove(action.callUUID) != nil { onEnd?(action.callUUID) }
         action.fulfill()

@@ -179,6 +179,20 @@ struct CallSessionView: View {
                 .scaledToFit()
                 .frame(width: 170, height: 170)
                 .accessibilityHidden(true)
+            if let failure = session.startFailure {
+                VStack(spacing: 4) {
+                    if let message = failure.reason.userMessage {
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.text2)
+                    }
+                    Text(verbatim: failure.reason.diagnosticCode)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.text2)
+                        .accessibilityLabel("診断コード \(failure.reason.diagnosticCode)")
+                }
+                .multilineTextAlignment(.center)
+            }
             Spacer()
             RoundButton(symbol: "xmark", label: "閉じる") { store.activeCall = nil }
                 .frame(height: 88)
