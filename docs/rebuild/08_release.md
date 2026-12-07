@@ -53,7 +53,7 @@
 
 本人の指示が要る。配信先はスクリプトが扱う内部グループだけ。外部テスターへの配信と、App Store 審査への提出は、これらのスクリプトには無い。別途、その回の本人の指示が要る。
 
-[02_open-questions.md](02_open-questions.md) の 6（既存の Supabase プロジェクト・利用者・Bundle ID・TestFlight のグループを引き継ぐか、新しく作るか）は未決。今回の配信作業では、Bundle ID `com.felsmata.app` で署名なしの archive を試した。引き継ぐかどうかは決めていない。
+[02_open-questions.md](02_open-questions.md) の 6（既存の Supabase プロジェクト・利用者・Bundle ID・TestFlight のグループを引き継ぐか、新しく作るか）は未決。6 が決まるまで、TestFlight の手順（`scripts/morning.sh 6`、`apps/felsmata/ios/scripts/testflight.sh`、`distribute.py`）は実行せずに止める。実行すると、既存の Bundle ID `com.felsmata.app` と、設定ファイルの `internal_group_id`（旧ツールと同じグループ）に配信される。配信の指示を受けるときは、この引き継ぎでよいかも本人に確認する。今回の配信作業では、Bundle ID `com.felsmata.app` で署名なしの archive を試した。引き継ぐかどうかは決めていない。
 
 ### 使うスクリプト（このリポジトリのもの）
 
@@ -72,13 +72,13 @@
 
 ### 2026-12-07 に確認したこと
 
+- キーチェーンの配布用証明書（Apple Distribution）は 0 件。Apple Development は 1 件。
+- プロビジョニングプロファイルは 0 件（`~/Library/MobileDevice/Provisioning Profiles` が空）。
 - Release の archive は、署名なし（`CODE_SIGNING_ALLOWED=NO`）では `** ARCHIVE SUCCEEDED **` だった。コンパイルは通る。配信用ではない。
-- `scripts/morning.sh 6` は実行していない。
+- `scripts/morning.sh 6` は実行していない。上の証明書やプロファイルが無いときに、スクリプトのどの段階で止まるかは未確認。
 
 ### 足りないもの（この Mac mini、スクリプトが要求する前提に照らして）
 
-- 配布用の署名証明書（Apple Distribution）。キーチェーンにあるのは Apple Development 1 件だけ。`testflight.sh` の自動署名は、配布証明書が無いと archive で止まる。
-- プロビジョニングプロファイル。`~/Library/MobileDevice/Provisioning Profiles` が空（0 件）。
 - App Store Connect API キーのファイル。`testflight.sh` は設定ファイルからパスを読む。設定ファイル自体は `~/Library/Application Support/FELSMATA-TestFlight/config.json` にある。標準の置き場所（`~/.appstoreconnect/private_keys`、`~/.private_keys`）にはキーが無かった。設定が指すパスにファイルがあるかは、秘密値を出さないため、この手順では設定の中身を読んでいない。
 - Xcode にチーム `VNKR8Z6NX4` の Apple ID がサインインしているかは、確認できていない（`06_morning-checklist.md` の前提）。
 - 新しい証明書・キーは自動で作らない。本人が用意するか、作成を明示的に頼む。スクリプトが使えないあいだは、手作業の別経路は使わず、上の前提が揃うか、スクリプトを直す。
