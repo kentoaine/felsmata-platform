@@ -88,12 +88,14 @@ export const tasks = new Hono<AppEnv>()
       ...(patch.dueAt === undefined ? {} : { due_at: patch.dueAt }),
       ...(patch.goal === undefined ? {} : { goal: patch.goal }),
       ...(patch.load === undefined ? {} : { load: patch.load }),
-      ...(patch.status === undefined
-        ? {}
-        : { status: patch.status, completed_at: patch.status === "done" ? new Date().toISOString() : null }),
     };
     const taskId = c.req.valid("param").id;
-    if (Object.keys(values).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, values, taskRow);
+    if (patch.status === "done") {
+      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: values }, z.unknown());
+    } else {
+      const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
+      if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);
+    }
     return c.json(await oneTask(c.var.db, taskId));
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import { HttpError } from "../src/http";
@@ -13,11 +13,13 @@ const endedAt = "2026-12-07T09:25:00+09:00";
 const started = { taskId, plannedMinutes: 25, startedAt, completed: false };
 
 function endpoint(visibleTask = true) {
+  const writes: unknown[] = [];
   const fetcher = vi.fn((url: string, init: RequestInit) => {
-    if (init.method === "GET" && new URL(url).pathname.endsWith("/fm_tasks")) {
-      return Promise.resolve(Response.json(visibleTask ? [{ id: taskId }] : []));
-    }
-    return Promise.resolve(Response.json([{ id: sessionId, started_at: startedAt }]));
+    expect(new URL(url).pathname).toBe("/rest/v1/rpc/fm_upsert_focus_session");
+    expect(init.method).toBe("POST");
+    if (typeof init.body !== "string") throw new Error("expected JSON body");
+    writes.push(JSON.parse(init.body));
+    return Promise.resolve(Response.json(visibleTask ? [{ id: sessionId }] : []));
   });
   const db = new Db("https://example.invalid", "", "", fetcher);
   const app = new Hono<AppEnv>()
@@ -27,39 +29,45 @@ function endpoint(visibleTask = true) {
   const post = (body: object) => app.request("/v1/focus-sessions", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  return { post, fetcher };
+  return { post, fetcher, writes };
 }
 
 describe("POST /v1/focus-sessions", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(startedAt)); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([{ label: "完了", completed: true }, { label: "中断", completed: false }])(
+    "開始と$label は同じ startedAt で upsert し、同じ id を返す", async ({ completed }) => {
+      const { post, writes } = endpoint();
+      const start = await post(started);
+      vi.setSystemTime(new Date(endedAt));
+      const end = await post({ ...started, stepId, endedAt, completed });
+      for (const response of [start, end]) {
+        expect(response.status).toBe(201);
+        expect(await response.json()).toEqual({ id: sessionId });
+      }
+      const fields = { p_task_id: taskId, p_planned_minutes: 25, p_started_at: startedAt };
+      expect(writes).toEqual([
+        { ...fields, p_step_id: null, p_ended_at: null, p_completed: false },
+        { ...fields, p_step_id: stepId, p_ended_at: endedAt, p_completed: completed },
+      ]);
+    },
+  );
+
   it.each([
-    { label: "開始", input: started, step: null, end: null, completed: false },
-    { label: "完了", input: { ...started, stepId, endedAt, completed: true }, step: stepId, end: endedAt, completed: true },
-    { label: "中断", input: { ...started, stepId, endedAt }, step: stepId, end: endedAt, completed: false },
-  ])("$label の行を1件作り、idだけを返す", async ({ input, step, end, completed }) => {
-    const { post, fetcher } = endpoint();
-    const response = await post(input);
-    expect(response.status).toBe(201);
-    expect(await response.json()).toEqual({ id: sessionId });
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    const [selection, insert] = fetcher.mock.calls;
-    if (!selection || !insert) throw new Error("expected lookup and insert");
-    const query = new URL(selection[0]).searchParams;
-    expect(query.get("id")).toBe(`eq.${taskId}`);
-    expect(query.get("select")).toBe(step ? "id,fm_task_steps!inner(id)" : "id");
-    expect(query.get("fm_task_steps.id")).toBe(step ? `eq.${step}` : null);
-    expect(insert[0]).toContain("/fm_focus_sessions?");
-    expect(insert[1].method).toBe("POST");
-    const body = insert[1].body;
-    if (typeof body !== "string") throw new Error("expected JSON body");
-    expect(JSON.parse(body)).toEqual({
-      task_id: taskId, step_id: step, planned_minutes: 25, started_at: startedAt, ended_at: end, completed,
-    });
+    { startedAt: "2026-12-06T00:00:00Z", endedAt: "2026-12-06T04:00:00Z" },
+    { startedAt: "2026-12-07T00:05:00Z", endedAt: "2026-12-07T00:05:00Z" },
+  ])("時刻の許容範囲の境界 %j を受け付ける", async (times) => {
+    const { post } = endpoint();
+    expect((await post({ ...started, ...times, completed: true })).status).toBe(201);
   });
 
   it.each([
     { taskId: "invalid" }, { stepId: "invalid" }, { plannedMinutes: 0 }, { plannedMinutes: 26 },
     { plannedMinutes: 1.5 }, { startedAt: "09:00" }, { endedAt: "09:25" },
-    { endedAt: "2026-12-06T23:59:59Z" }, { completed: "false" },
+    { endedAt: "2026-12-06T23:59:59Z" }, { completed: "false" }, { completed: true },
+    { startedAt: "2026-12-05T23:59:59Z" }, { startedAt: "2026-12-07T00:05:01Z" },
+    { endedAt: "2026-12-07T04:00:01Z" },
   ])("無効な入力 %j は保存しない", async (change) => {
     const { post, fetcher } = endpoint();
     expect((await post({ ...started, ...change })).status).toBe(400);

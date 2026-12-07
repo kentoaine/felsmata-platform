@@ -19,4 +19,13 @@ export default defineConfig(
       }],
     },
   },
+  {
+    files: ["src/placement-log.ts"],
+    rules: {
+      "no-restricted-syntax": ["error", {
+        selector: "CallExpression[callee.object.name='console']:not([callee.computed=false][callee.property.name='warn'][arguments.length=1][arguments.0.name='event'])",
+        message: "配置の失敗ログには型で制限した event を1つだけ渡してください。",
+      }],
+    },
+  },
 );

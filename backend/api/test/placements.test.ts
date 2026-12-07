@@ -4,8 +4,11 @@ import type { AppEnv } from "../src/auth";
 import type { DayPlan } from "../src/day-plan";
 import { Db } from "../src/db";
 import type { TaskWithSteps } from "../src/models";
+import { logPlacementFailure } from "../src/placement-log";
 import { plan } from "../src/routes/plan";
 import { tasks } from "../src/routes/tasks";
+
+vi.mock("../src/placement-log");
 
 const now = "2026-12-07T08:30:00+09:00";
 const date = "2026-12-07";
@@ -72,8 +75,9 @@ describe("POST /v1/plan/today の配置記録", () => {
       expect(batches).toHaveLength(1);
       expect(batches[0]?.method).toBe("POST");
       expect(batches[0]?.body).toEqual({
+        p_plan_date: date,
         p_placements: starts.map((block) => ({
-          plan_date: date, task_id: taskId, step_id: block.stepId, load: "heavy",
+          task_id: taskId, step_id: block.stepId, load: "heavy",
           placed_at: new Date(block.start).toISOString(),
         })),
       });
@@ -83,26 +87,63 @@ describe("POST /v1/plan/today の配置記録", () => {
   it.each([
     { at: "2026-12-07T03:59:59+09:00", planDate: "2026-12-06" },
     { at: "2026-12-07T04:00:00+09:00", planDate: date },
-  ])("集中ブロックが0件でも $at の計画日より前の pending だけを1回で missed にする", async ({ at, planDate }) => {
+  ])("$at の空の再計画を記録し、計画日より前の pending だけを missed にする", async ({ at, planDate }) => {
     const { writes, today } = planRequests([]);
     expect((await today(at)).status).toBe(200);
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toMatchObject({ method: "PATCH", path: "fm_placements", body: { outcome: "missed" } });
-    expect(writes[0]?.query.get("plan_date")).toBe(`lt.${planDate}`);
-    expect(writes[0]?.query.get("outcome")).toBe("eq.pending");
+    expect(writes).toHaveLength(2);
+    const previous = writes.find((call) => call.path === "fm_placements");
+    expect(previous).toMatchObject({ method: "PATCH", body: { outcome: "missed" } });
+    expect(previous?.query.get("plan_date")).toBe(`lt.${planDate}`);
+    expect(previous?.query.get("outcome")).toBe("eq.pending");
+    expect(writes.find((call) => call.path === "rpc/fm_record_placements")).toMatchObject({
+      method: "POST", body: { p_plan_date: planDate, p_placements: [] },
+    });
   });
 
-  it.each(["fm_placements", "rpc/fm_record_placements"])("%s の書き込みが失敗しても計画を返す", async (failing) => {
-    const { writes, today } = planRequests([task], failing);
+  it.each([
+    { path: "fm_placements", event: "placement_missed_update_failed" },
+    { path: "rpc/fm_record_placements", event: "placement_record_failed" },
+  ])("$path の書き込みに失敗したら $event だけを記録して計画を返す", async ({ path, event }) => {
+    const { writes, today } = planRequests([task], path);
     const response = await today();
     expect(response.status).toBe(200);
     const day: DayPlan = await response.json();
     expect(day.blocks.filter((block) => block.kind === "focus").map((block) => block.stepId)).toEqual(stepIds);
     expect(writes.map((call) => call.path)).toEqual(expect.arrayContaining(["fm_placements", "rpc/fm_record_placements"]));
+    expect(vi.mocked(logPlacementFailure).mock.calls).toEqual([[event]]);
   });
 });
 
-afterEach(() => { vi.useRealTimers(); });
+afterEach(() => {
+  vi.useRealTimers();
+  vi.mocked(logPlacementFailure).mockClear();
+});
+
+describe("PATCH /v1/tasks/:id の配置記録", () => {
+  it("タスクの完了と pending の取り下げを、同時に編集した項目とともに1回でDBに渡す", async () => {
+    const fields = { title: "仕上げ", category_id: null, due_at: null, goal: "共有する", load: "light" };
+    const result = { ...task, ...fields, status: "done", completed_at: now };
+    const writes: unknown[] = [];
+    const db = new Db("https://example.invalid", "", "", (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      if (init.method === "GET") {
+        expect(pathname).toBe("/rest/v1/fm_tasks");
+        expect(searchParams.get("id")).toBe(`eq.${taskId}`);
+        return Promise.resolve(Response.json([result]));
+      }
+      writes.push({ pathname, method: init.method, body: requestBody(init) });
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+    const response = await api(db)(`/v1/tasks/${taskId}`, "PATCH", {
+      status: "done", title: fields.title, categoryId: null, dueAt: null, goal: fields.goal, load: fields.load,
+    });
+    expect(writes).toEqual([{
+      pathname: "/rest/v1/rpc/fm_complete_task", method: "POST", body: { p_task_id: taskId, p_patch: fields },
+    }]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+  });
+});
 
 describe("PATCH /v1/steps/:id の配置記録", () => {
   it.each([
@@ -133,5 +174,31 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
     }
     const expected = { p_step_id: step.id, p_done_at: doneAt, p_plan_date: planDate };
     expect(updates).toEqual([expected, expected]);
+  });
+
+  it("最後のステップが完了したときはタスクの状態だけを同期し、別の日の配置を取り下げない", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(now));
+    const doneAt = new Date(now).toISOString();
+    const [step] = task.fm_task_steps;
+    if (!step) throw new Error("fixture step missing");
+    const changed = { ...step, done_at: doneAt };
+    let result: TaskWithSteps = { ...task, fm_task_steps: [changed] };
+    const writes: unknown[] = [];
+    const db = new Db("https://example.invalid", "", "", (url, init) => {
+      const { pathname } = new URL(url);
+      if (init.method === "GET") return Promise.resolve(Response.json([result]));
+      writes.push({ pathname, method: init.method, body: requestBody(init) });
+      if (pathname.endsWith("/rpc/fm_set_step_done")) return Promise.resolve(Response.json([changed]));
+      result = { ...result, status: "done", completed_at: doneAt };
+      return Promise.resolve(Response.json([result]));
+    });
+    const response = await api(db)(`/v1/steps/${step.id}`, "PATCH", { done: true });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual(result);
+    expect(writes).toEqual([
+      { pathname: "/rest/v1/rpc/fm_set_step_done", method: "POST", body: { p_step_id: step.id, p_done_at: doneAt, p_plan_date: date } },
+      { pathname: "/rest/v1/fm_tasks", method: "PATCH", body: { status: "done", completed_at: doneAt } },
+    ]);
   });
 });
