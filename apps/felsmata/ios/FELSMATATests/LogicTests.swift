@@ -12,6 +12,19 @@ private func at(_ hour: Int, _ minute: Int = 0, day: Int = 7) -> Date {
     tokyo.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? .distantPast
 }
 
+struct ActivationRefreshTests {
+    @Test func sameDayRefreshRequiresMoreThanFiveMinutes() {
+        let lastRefresh = at(12)
+        let fiveMinutesLater = at(12, 5)
+        #expect(!AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: fiveMinutesLater, calendar: tokyo))
+        #expect(AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: fiveMinutesLater.addingTimeInterval(1), calendar: tokyo))
+    }
+
+    @Test func refreshesAcrossMidnightAfterFourMinutes() {
+        #expect(AppModel.shouldRefreshOnActivation(lastRefresh: at(23, 58), now: at(0, 2, day: 8), calendar: tokyo))
+    }
+}
+
 struct ConditionEstimatorTests {
     @Test func sleepScoreFollowsDurationAgainstNeed() {
         #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07", sleepMinutes: 450), history: [], needMinutes: 450) == 100)
@@ -125,6 +138,14 @@ struct TimelineTests {
         ])
     }
 
+    @Test func zeroDurationEventsUseTheirStartDay() {
+        let day = Timeline.dayRange(containing: at(12), calendar: tokyo)
+        let midnight = BusyInterval(start: at(0), end: at(0), title: "当日0時")
+        let morning = BusyInterval(start: at(10), end: at(10), title: "当日10時")
+        let tomorrow = BusyInterval(start: at(0, day: 8), end: at(0, day: 8), title: "翌日0時")
+        #expect(Timeline.events([midnight, morning, tomorrow], in: day) == [midnight, morning])
+    }
+
     @Test func slotsShowOnlyTodaysEventsAndBlocks() {
         let events = [
             BusyInterval(start: at(23, day: 6), end: at(1), title: "前日から"),
@@ -147,33 +168,72 @@ struct TimelineTests {
         ])
     }
 
-    @Test func slotsKeepTheVisiblePartOfOvernightBlocks() {
+    @Test func slotsOmitFiveMinuteRestButKeepFiveMinuteFocus() {
         let blocks = [
             block("rest", from: at(23, 45, day: 6), to: at(0, 5)),
             block("focus", from: at(23, 55), to: at(0, 20, day: 8)),
         ]
         let slots = Timeline.slots(plan: plan(blocks: blocks, bedtime: at(0, day: 8)), taskTitles: [:], now: at(12), calendar: tokyo)
         #expect(slots == [
-            Slot(time: "0:00", kind: .rest, name: "休憩", state: .past),
             Slot(time: "23:55", kind: .task, name: "focus"),
+            Slot(time: "0:00", kind: .sleep, name: "就寝"),
         ])
     }
 
-    @Test(arguments: [at(0, day: 8), at(1, day: 8)])
-    func slotsOmitNextDaysBedtime(_ bedtime: Date) {
-        #expect(Timeline.slots(plan: plan(bedtime: bedtime), taskTitles: [:], now: at(22), calendar: tokyo).isEmpty)
+    @Test(arguments: [10, 15])
+    func slotsShowOvernightRestWithAtLeastTenVisibleMinutes(_ minutes: Int) {
+        let rest = block("rest", from: at(23, 50, day: 6), to: at(0, minutes))
+        let slots = Timeline.slots(plan: plan(blocks: [rest]), taskTitles: [:], now: at(12), calendar: tokyo)
+        #expect(slots.first == Slot(time: "0:00", kind: .rest, name: "休憩", state: .past))
     }
 
-    @Test func nextEventRequiresAFutureStartToday() {
-        let now = at(22)
-        let ongoing = BusyInterval(start: at(21), end: at(22, 30), title: "進行中")
-        let startingNow = BusyInterval(start: now, end: at(22, 30), title: "今開始")
-        let upcoming = BusyInterval(start: at(22, 30), end: at(23), title: "このあと")
-        let later = BusyInterval(start: at(23), end: at(1, day: 8), title: "日またぎ")
-        let tomorrow = BusyInterval(start: at(0, day: 8), end: at(1, day: 8), title: "明日の予定")
-        #expect(Timeline.nextEvent(in: [tomorrow], now: now, calendar: tokyo) == nil)
-        let events = [ongoing, startingNow, later, upcoming, tomorrow]
-        #expect(Timeline.nextEvent(in: events, now: now, calendar: tokyo) == upcoming)
+    @Test(arguments: [0, 1])
+    func slotsEndWithThePlansOvernightBedtime(_ hour: Int) {
+        let event = BusyInterval(start: at(23), end: at(23, 30), title: "夜の予定")
+        let night = plan(events: [event], bedtime: at(hour, day: 8))
+        let slots = Timeline.slots(plan: night, taskTitles: [:], now: at(22), calendar: tokyo)
+        #expect(slots == [
+            Slot(time: "23:00", kind: .fixed, name: "夜の予定"),
+            Slot(time: "\(hour):00", kind: .sleep, name: "就寝"),
+        ])
+    }
+
+    @Test func slotsClipTheSamePlanAgainAtMidnight() {
+        let afternoon = BusyInterval(start: at(15), end: at(16), title: "午後の予定")
+        let focus = block("focus", from: at(23, 45), to: at(0, 15, day: 8))
+        let night = plan(events: [afternoon], blocks: [focus], bedtime: at(1, day: 8))
+        let sleep = Slot(time: "1:00", kind: .sleep, name: "就寝")
+        let beforeMidnight = Timeline.slots(plan: night, taskTitles: [:], now: at(23, 59), calendar: tokyo)
+        #expect(beforeMidnight == [
+            Slot(time: "15:00", kind: .fixed, name: "午後の予定", state: .past),
+            Slot(time: "23:45", kind: .task, name: "focus", state: .current),
+            sleep,
+        ])
+        let atMidnight = Timeline.slots(plan: night, taskTitles: [:], now: at(0, day: 8), calendar: tokyo)
+        #expect(atMidnight == [Slot(time: "0:00", kind: .task, name: "focus", state: .current), sleep])
+    }
+
+    @Test func timelineKeepsExistingRowsOnlyForAnEmptyPlanFromAnotherDate() {
+        let now = at(0, day: 8)
+        let previousNight = plan(bedtime: at(23, 30))
+        let empty = Timeline.slots(plan: previousNight, taskTitles: [:], now: now, calendar: tokyo)
+        #expect(empty.isEmpty)
+        #expect(!Timeline.shouldReplaceTimeline(with: empty, planDate: previousNight.date, now: now, calendar: tokyo))
+        #expect(Timeline.shouldReplaceTimeline(with: empty, planDate: "2026-12-08", now: now, calendar: tokyo))
+
+        let midnightBedtime = plan(bedtime: now)
+        let slots = Timeline.slots(plan: midnightBedtime, taskTitles: [:], now: now, calendar: tokyo)
+        #expect(slots == [Slot(time: "0:00", kind: .sleep, name: "就寝")])
+        #expect(Timeline.shouldReplaceTimeline(with: slots, planDate: midnightBedtime.date, now: now, calendar: tokyo))
+    }
+
+    @Test func nextEventReturnsTheFirstFutureStartAcrossMidnight() {
+        let now = at(23)
+        let ongoing = BusyInterval(start: at(22, 45), end: at(23, 30), title: "進行中")
+        let startingNow = BusyInterval(start: now, end: at(23, 45), title: "今開始")
+        let afterMidnight = BusyInterval(start: at(0, 15, day: 8), end: at(1, day: 8), title: "明日未明")
+        #expect(Timeline.nextEvent(in: [ongoing, startingNow], now: now) == nil)
+        #expect(Timeline.nextEvent(in: [ongoing, startingNow, afterMidnight], now: now) == afterMidnight)
     }
 }
 

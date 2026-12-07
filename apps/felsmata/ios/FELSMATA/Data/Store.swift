@@ -203,8 +203,11 @@ final class Store {
             .map { TaskMapping.item($0, categories: categoryRows, plannedToday: planned, now: now) }
         inbox = taskRows.filter { $0.status == "inbox" }
             .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
-        if let plan {
-            timeline = Timeline.slots(plan: plan, taskTitles: Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) }), now: now)
+        guard let plan else { return }
+        let taskTitles = Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) })
+        let slots = Timeline.slots(plan: plan, taskTitles: taskTitles, now: now)
+        if Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
+            timeline = slots
         }
     }
 

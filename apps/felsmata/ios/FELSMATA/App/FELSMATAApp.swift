@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UserNotifications
 
@@ -5,6 +6,8 @@ import UserNotifications
 struct FELSMATAApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
+    private let dayChanges = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+        .merge(with: NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification))
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +17,9 @@ struct FELSMATAApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.action)
                 .onOpenURL { delegate.model.auth.handle($0) }
+                .onReceive(dayChanges) { _ in
+                    Task { await delegate.model.store?.refreshDay() }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await delegate.model.becameActive() } }
                 }
@@ -109,9 +115,14 @@ final class AppModel {
 
     func becameActive() async {
         PlaceReader.shared.refresh()
-        guard let store, store.isLoaded, Date.now.timeIntervalSince(lastRefresh) > 5 * 60 else { return }
-        lastRefresh = .now
+        let now = Date.now
+        guard let store, store.isLoaded, Self.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: now) else { return }
+        lastRefresh = now
         await store.load()
+    }
+
+    nonisolated static func shouldRefreshOnActivation(lastRefresh: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        !calendar.isDate(lastRefresh, inSameDayAs: now) || now.timeIntervalSince(lastRefresh) > 5 * 60
     }
 
     func startFocus(on taskID: UUID) async {
