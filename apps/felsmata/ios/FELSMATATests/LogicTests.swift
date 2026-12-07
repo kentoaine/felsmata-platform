@@ -333,3 +333,45 @@ struct CallFailureTests {
         #expect(CallFailure.classify(URLError(.timedOut), at: .voice) == .voiceConnect)
     }
 }
+
+struct AppConfigTests {
+    struct Scenario {
+        var supabaseURL: String? = "https://auth.example.invalid"
+        var anonKey: String? = "test-anon-key"
+        var apiURL: String? = "https://api.example.invalid"
+        var googleID: String? = "test-client"
+        var googleServerID: String? = "test-server-client"
+        let apple: Bool
+        let google: Bool
+        var message: String? = nil
+    }
+
+    @Test(arguments: [
+        Scenario(apple: true, google: true),
+        Scenario(googleServerID: nil, apple: true, google: true),
+        Scenario(googleID: nil, apple: true, google: false, message: "Googleの接続先が未設定です"),
+        Scenario(supabaseURL: nil, apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(anonKey: nil, apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(apiURL: nil, apple: false, google: false, message: "APIが未設定です"),
+        Scenario(supabaseURL: nil, anonKey: nil, apiURL: nil, googleID: nil, googleServerID: nil,
+                 apple: false, google: false, message: "接続先が未設定です"),
+        Scenario(googleID: "REPLACE_ME", apple: true, google: false, message: "Googleの接続先が未設定です"),
+        Scenario(anonKey: "$(SUPABASE_ANON_KEY)", apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(apiURL: "https://REPLACE.example.invalid", apple: false, google: false, message: "APIが未設定です"),
+        Scenario(googleID: "  ", apple: true, google: false, message: "Googleの接続先が未設定です"),
+    ])
+    func signInAvailability(_ scenario: Scenario) {
+        let info: [String: String?] = [
+            "SUPABASE_URL": scenario.supabaseURL,
+            "SUPABASE_ANON_KEY": scenario.anonKey,
+            "FELSMATA_API_URL": scenario.apiURL,
+            "GIDClientID": scenario.googleID,
+            "GIDServerClientID": scenario.googleServerID,
+        ]
+        let config = AppConfig(info: info.compactMapValues { $0 })
+
+        #expect(config.canSignInWithApple == scenario.apple)
+        #expect(config.canSignInWithGoogle == scenario.google)
+        #expect(config.signInConfigurationMessage == scenario.message)
+    }
+}
