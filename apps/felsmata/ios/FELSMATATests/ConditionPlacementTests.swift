@@ -27,6 +27,12 @@ struct ConditionPlacementTests {
     private let estimate = ConditionEstimate(score: 70, level: "steady", sleepScore: 70, scheduleScore: 70)
     private let scheduleOnly = ConditionEstimate(score: 70, level: "steady", scheduleScore: 70)
 
+    @Test func firstLaunchAtOneInTokyoDoesNotUploadToThePreviousDay() throws {
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let now = try #require(Timestamp.parse("2026-12-07T01:00:00+09:00"))
+        #expect(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: estimate, lastSent: nil) == nil)
+    }
+
     @Test func uploadPreservesThePreviousDayUntilFour() throws {
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
         let afternoon = try #require(Timestamp.parse("2026-12-06T14:00:00+09:00"))
@@ -53,6 +59,31 @@ struct ConditionPlacementTests {
         let changed = try #require(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: scheduleOnly, lastSent: lastSent))
         #expect(changed.planDay == lastSent.planDay)
         #expect(changed.estimate == scheduleOnly)
+    }
+
+    @Test @MainActor func failedUploadRetriesTheSameEstimateUntilItSucceeds() async throws {
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let now = try #require(Timestamp.parse("2026-12-07T11:00:00+09:00"))
+        var lastSent: ConditionUpload?
+        func pending() -> ConditionUpload? {
+            ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: estimate, lastSent: lastSent)
+        }
+
+        let first = try #require(pending())
+        let url = try #require(URL(string: "https://example.invalid"))
+        var api = APIClient(baseURL: url, accessToken: { "" }, transport: { _ in throw APIClient.Failure.offline })
+        await #expect(throws: APIClient.Failure.offline) {
+            try await first.send(using: api) { lastSent = $0 }
+        }
+        #expect(lastSent == nil)
+
+        let retry = try #require(pending())
+        #expect(retry == first)
+        let success = try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil))
+        api.transport = { _ in (Data(), success) }
+        try await retry.send(using: api) { lastSent = $0 }
+        #expect(lastSent == retry)
+        #expect(pending() == nil)
     }
 
     @Test(arguments: ["2026-12-07T00:30:00+09:00", "2026-12-07T04:00:00+09:00"])
