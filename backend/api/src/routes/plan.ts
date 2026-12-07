@@ -7,6 +7,7 @@ import { buildDayPlan, type DayPlan } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
+import { recordPlacements } from "../placements";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
@@ -62,6 +63,9 @@ export const plan = new Hono<AppEnv>()
   .post("/plan/today", zValidator("json", dayInput), async (c) => {
     const input = c.req.valid("json");
     const { plan: day, tasks } = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
-    await queuePrepRequests(c.var.db, day, tasks, Date.parse(input.now));
+    await Promise.all([
+      queuePrepRequests(c.var.db, day, tasks, Date.parse(input.now)),
+      recordPlacements(c.var.db, day, tasks),
+    ]);
     return c.json(day);
   });
