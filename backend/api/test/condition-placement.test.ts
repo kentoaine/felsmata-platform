@@ -117,6 +117,8 @@ describe("当日計画に反映する配置", () => {
 describe("todaysPlan の段階と点数の読み取り", () => {
   const today = "2026-12-07";
   const yesterday = { day: "2026-12-06", level: "low", score: 30 };
+  const steadyToday = { day: today, level: "steady", score: 60 };
+  const goodYesterday = { day: yesterday.day, level: "good", score: 80 };
   const tasks = [
     { ...task("normal"), id: "11111111-1111-4111-8111-111111111111" },
     { ...task("heavy"), id: "22222222-2222-4222-8222-222222222222" },
@@ -127,20 +129,24 @@ describe("todaysPlan の段階と点数の読み取り", () => {
     { rows: [yesterday], level: "steady", hasConditionToday: false },
     { rows: [{ day: today, level: "low" }], level: "steady", hasConditionToday: false },
     { rows: [{ day: today, score: 30 }], level: "steady", hasConditionToday: false },
-    { rows: [{ day: today, level: "steady", score: 60 }], level: "steady", hasConditionToday: true },
+    { rows: [steadyToday], level: "steady", hasConditionToday: true },
     { rows: [{ day: today, level: "low", score: 0 }], level: "low", hasConditionToday: true, reason: "low_heavy_later" },
-    { at: "2026-12-06T15:30:00Z", rows: [{ day: today, level: "good", score: 80 }], level: "good", hasConditionToday: true },
-  ])("$rows の当日分を照合して $level で計画する", async ({ rows, at = now, level, hasConditionToday, reason }) => {
+    { at: "2026-12-06T15:30:00Z", planDate: yesterday.day, rows: [goodYesterday], level: "good", hasConditionToday: true },
+    { at: "2026-12-06T15:30:00Z", planDate: yesterday.day, rows: [{ ...goodYesterday, day: today }], level: "steady", hasConditionToday: false },
+    { at: "2026-12-07T03:59:00+09:00", planDate: yesterday.day, rows: [yesterday], level: "low", hasConditionToday: true },
+    { at: "2026-12-07T04:00:00+09:00", planDate: today, rows: [steadyToday], level: "steady", hasConditionToday: true },
+  ])("$rows を計画日で照合して $level で計画する", async ({ rows, at = now, planDate = today, level, hasConditionToday, reason }) => {
     const db = new Db("https://example.invalid", "", "", (url) => {
       const { pathname, searchParams } = new URL(url);
       if (pathname.endsWith("/fm_profiles")) return Promise.resolve(Response.json([profile]));
       if (pathname.endsWith("/fm_tasks")) return Promise.resolve(Response.json(tasks));
       expect(pathname).toMatch(/\/fm_condition_daily$/);
       expect(searchParams.get("select")).toBe("day,level,score");
-      expect(searchParams.get("day")).toBe(`eq.${today}`);
+      expect(searchParams.get("day")).toBe(`eq.${planDate}`);
       return Promise.resolve(Response.json(rows));
     });
     const { plan } = await todaysPlan(db, { TIME_ZONE: timeZone }, profile.user_id, { now: at, events: [], sleep: [] });
+    expect(plan.date).toBe(planDate);
     expect(plan.level).toBe(level);
     expect(plan.hasConditionToday).toBe(hasConditionToday);
     expect(plan.reasonKey).toBe(reason);
