@@ -86,6 +86,97 @@ struct SleepAndScheduleTests {
     }
 }
 
+struct TimelineTests {
+    private func plan(events: [BusyInterval] = [], blocks: [PlanBlock] = [], bedtime: Date = at(23, 30)) -> DayPlanDTO {
+        DayPlanDTO(date: "2026-12-07", level: "steady", blocks: blocks, events: events,
+                   windDownAt: at(22), bedtimeAt: bedtime, sleepDebtMinutes: 0)
+    }
+
+    private func block(_ kind: String, from start: Date, to end: Date) -> PlanBlock {
+        PlanBlock(kind: kind, start: start.timeIntervalSince1970 * 1000, end: end.timeIntervalSince1970 * 1000,
+                  taskId: nil, stepId: nil, title: kind)
+    }
+
+    @Test func dayRangeFollowsLocalMidnightsAcrossDST() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let start = try #require(Timestamp.parse("2026-03-08T08:00:00Z"))
+        let end = try #require(Timestamp.parse("2026-03-09T07:00:00Z"))
+        let day = Timeline.dayRange(containing: end.addingTimeInterval(-60), calendar: calendar)
+        #expect(day == (start..<end))
+    }
+
+    @Test func eventsClipToTodayAtBothMidnights() {
+        let day = Timeline.dayRange(containing: at(12), calendar: tokyo)
+        #expect(day == (at(0)..<at(0, day: 8)))
+        let midnight = BusyInterval(start: at(0), end: at(1), title: "当日開始")
+        let meeting = BusyInterval(start: at(10), end: at(11), title: "打ち合わせ")
+        let events = [
+            BusyInterval(start: at(23, day: 6), end: at(0), title: "前日終了"),
+            BusyInterval(start: at(23, day: 6), end: at(1), title: "前日から"),
+            midnight, meeting,
+            BusyInterval(start: at(23), end: at(1, day: 8), title: "翌日まで"),
+            BusyInterval(start: at(0, day: 8), end: at(1, day: 8), title: "翌日開始"),
+        ]
+        #expect(Timeline.events(events, in: day) == [
+            BusyInterval(start: at(0), end: at(1), title: "前日から"),
+            midnight, meeting,
+            BusyInterval(start: at(23), end: at(0, day: 8), title: "翌日まで"),
+        ])
+    }
+
+    @Test func slotsShowOnlyTodaysEventsAndBlocks() {
+        let events = [
+            BusyInterval(start: at(23, day: 6), end: at(1), title: "前日から"),
+            BusyInterval(start: at(23), end: at(1, day: 8), title: "翌日まで"),
+            BusyInterval(start: at(9, day: 8), end: at(10, day: 8), title: "明日の予定"),
+        ]
+        let blocks = [
+            block("focus", from: at(10), to: at(10, 25)),
+            block("rest", from: at(12), to: at(12, 15)),
+            block("focus", from: at(10, day: 8), to: at(10, 25, day: 8)),
+            block("rest", from: at(12, day: 8), to: at(12, 15, day: 8)),
+        ]
+        let slots = Timeline.slots(plan: plan(events: events, blocks: blocks), taskTitles: [:], now: at(0, 30), calendar: tokyo)
+        #expect(slots == [
+            Slot(time: "0:00", kind: .fixed, name: "前日から", state: .current),
+            Slot(time: "10:00", kind: .task, name: "focus"),
+            Slot(time: "12:00", kind: .rest, name: "休憩"),
+            Slot(time: "23:00", kind: .fixed, name: "翌日まで"),
+            Slot(time: "23:30", kind: .sleep, name: "就寝"),
+        ])
+    }
+
+    @Test func slotsKeepTheVisiblePartOfOvernightBlocks() {
+        let blocks = [
+            block("rest", from: at(23, 45, day: 6), to: at(0, 5)),
+            block("focus", from: at(23, 55), to: at(0, 20, day: 8)),
+        ]
+        let slots = Timeline.slots(plan: plan(blocks: blocks, bedtime: at(0, day: 8)), taskTitles: [:], now: at(12), calendar: tokyo)
+        #expect(slots == [
+            Slot(time: "0:00", kind: .rest, name: "休憩", state: .past),
+            Slot(time: "23:55", kind: .task, name: "focus"),
+        ])
+    }
+
+    @Test(arguments: [at(0, day: 8), at(1, day: 8)])
+    func slotsOmitNextDaysBedtime(_ bedtime: Date) {
+        #expect(Timeline.slots(plan: plan(bedtime: bedtime), taskTitles: [:], now: at(22), calendar: tokyo).isEmpty)
+    }
+
+    @Test func nextEventRequiresAFutureStartToday() {
+        let now = at(22)
+        let ongoing = BusyInterval(start: at(21), end: at(22, 30), title: "進行中")
+        let startingNow = BusyInterval(start: now, end: at(22, 30), title: "今開始")
+        let upcoming = BusyInterval(start: at(22, 30), end: at(23), title: "このあと")
+        let later = BusyInterval(start: at(23), end: at(1, day: 8), title: "日またぎ")
+        let tomorrow = BusyInterval(start: at(0, day: 8), end: at(1, day: 8), title: "明日の予定")
+        #expect(Timeline.nextEvent(in: [tomorrow], now: now, calendar: tokyo) == nil)
+        let events = [ongoing, startingNow, later, upcoming, tomorrow]
+        #expect(Timeline.nextEvent(in: events, now: now, calendar: tokyo) == upcoming)
+    }
+}
+
 struct CallPlanningTests {
     private let profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                                      morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(), onboardedAt: nil)

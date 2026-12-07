@@ -68,7 +68,7 @@ final class Store {
         return list.isEmpty ? nil : list[nowIndex % list.count]
     }
 
-    var nextEvent: BusyInterval? { events.first { $0.start > .now } }
+    var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
     var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
     var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
 
