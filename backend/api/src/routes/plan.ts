@@ -1,4 +1,4 @@
-import { localDate, type FreeWindow } from "@felsmata/rhythm";
+import { planDateFor, type FreeWindow } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -27,7 +27,7 @@ export type DayInput = z.infer<typeof dayInput>;
 export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
 ): Promise<{ plan: DayPlan; tasks: TaskWithSteps[]; currentWindow?: FreeWindow }> {
-  const today = localDate(Date.parse(input.now), env.TIME_ZONE);
+  const today = planDateFor(input.now, env.TIME_ZONE);
   const [profile, tasks, rows] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),

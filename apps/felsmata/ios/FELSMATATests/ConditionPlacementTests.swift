@@ -4,6 +4,20 @@ import Testing
 
 struct ConditionPlacementTests {
     @Test(arguments: [
+        ("2026-12-07T00:30:00+09:00", "2026-12-06"),
+        ("2026-12-07T03:59:00+09:00", "2026-12-06"),
+        ("2026-12-07T04:00:00+09:00", "2026-12-07"),
+        ("2026-12-07T09:00:00+09:00", "2026-12-07"),
+        ("2026-12-01T00:30:00+09:00", "2026-11-30"),
+    ])
+    func conditionPlanDay(timestamp: String, expected: String) throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let now = try #require(Timestamp.parse(timestamp))
+        #expect(Timestamp.planDay(now, calendar: calendar) == expected)
+    }
+
+    @Test(arguments: [
         ("low_heavy_later", "余裕の目安が低めなので、重い作業は後半に"),
         ("good_heavy_morning", "余裕の目安が高めなので、重い作業は前半に"),
         ("future_key", nil),

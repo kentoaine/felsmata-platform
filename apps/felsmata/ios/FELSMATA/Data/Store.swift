@@ -160,7 +160,8 @@ final class Store {
         try? database.save(metrics)
 
         if let estimate, estimate != condition {
-            try? await api.send("PUT", "/v1/condition/\(day)", ConditionInput(
+            let planDay = Timestamp.planDay(now, calendar: calendar)
+            try? await api.send("PUT", "/v1/condition/\(planDay)", ConditionInput(
                 score: estimate.score, level: estimate.level, sleepScore: estimate.sleepScore,
                 recoveryScore: estimate.recoveryScore, scheduleScore: estimate.scheduleScore))
         }

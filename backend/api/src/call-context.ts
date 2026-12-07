@@ -32,6 +32,8 @@ export interface CallVariables {
   memory: string;
 }
 
+const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
+
 const GOALS: Record<CallKind, string> = {
   morning: "今日の予定とタスクの進め方を、こちらの案をもとに3分以内で決める。",
   evening: "今日できたことを確かめ、やり残しを明日のどこに置くかを決め、就寝の時刻を確認して早めに切り上げる。",
@@ -60,7 +62,8 @@ function conditionNote(plan: DayPlan): string {
 function inCurrentGap(input: CallContextInput, focus: Block): boolean {
   const now = Date.parse(input.now);
   const window = input.currentWindow;
-  return window !== undefined && window.start <= now && now <= focus.start && focus.end <= window.end;
+  return window !== undefined && window.start <= now && now <= focus.start
+    && focus.start - now <= CHECKIN_MAX_LEAD_MS && focus.end <= window.end;
 }
 
 function clock(iso: string, timeZone: string): string {

@@ -116,6 +116,10 @@ enum Timestamp {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
+    static func planDay(_ date: Date, calendar: Calendar = .current) -> String {
+        day(date.addingTimeInterval(-4 * 3600), calendar: calendar)
+    }
+
     static func date(day: String, calendar: Calendar = .current) -> Date? {
         let parts = day.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 3 else { return nil }

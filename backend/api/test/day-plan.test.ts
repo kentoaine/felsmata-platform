@@ -100,6 +100,25 @@ describe("チェックインの第一声", () => {
     const { variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
     expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。09:55に「原稿の推敲」を25分だけやらない？");
   });
+
+  it.each([
+    { at: "09:30", invitation: "1つだけ進めない？" },
+    { at: "11:29", invitation: "1つだけ進めない？" },
+    { at: "11:30", invitation: "12:00に「原稿の推敲」を25分だけやらない？" },
+  ])("夕方まで空いていても、正午に寄せた集中の時刻を伝えるのは30分前から（$at）", ({ at, invitation }) => {
+    const noon = Date.parse("2026-12-07T12:00:00+09:00");
+    const variables = buildCallVariables({
+      kind: "checkin", now: `2026-12-07T${at}:00+09:00`, timeZone: input.timeZone, profile,
+      currentWindow: { start: Date.parse(input.now), end: Date.parse("2026-12-07T17:00:00+09:00") },
+      plan: {
+        date: "2026-12-07", level: "low", hasConditionToday: true, reasonKey: "low_heavy_later", events: [],
+        blocks: [{ kind: "focus", taskId: heavy.id, title: heavy.title, start: noon, end: noon + 25 * 60_000 }],
+        windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
+      },
+      tasks: [heavy], categories: [], recentSummaries: [], memories: [], localMemories: [],
+    });
+    expect(variables.opening_line).toBe(`テストさん、いま少し空いてるね。${invitation}`);
+  });
 });
 
 describe("通話で伝える余裕の目安", () => {
