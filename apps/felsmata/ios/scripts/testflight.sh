@@ -1,5 +1,5 @@
 #!/bin/zsh
-# FELSMATA 0.2.0 を署名して App Store Connect に上げる。内部テスターへの配布は App Store Connect の画面で行う。
+# FELSMATA 0.2.0 を署名して App Store Connect に上げ、処理が終わったら内部テスターのグループに入れる。
 # App Store Connect の API キーは、旧ツールと同じ設定ファイルから場所と ID だけを読む（鍵の中身は読まない）。
 set -eu
 ios=${0:A:h:h}
@@ -36,5 +36,5 @@ cat > $out/export.plist <<'PLIST'
 PLIST
 xcodebuild -exportArchive -archivePath $out/FELSMATA.xcarchive -exportOptionsPlist $out/export.plist -exportPath $out $auth > $out/upload.log 2>&1 \
   || { print "アップロードに失敗。ログ: $out/upload.log"; exit 1; }
-print "アップロードした: 0.2.0 ($build)。処理が終わると App Store Connect の TestFlight に出る。"
-open "https://appstoreconnect.apple.com/apps/6829217374/testflight/ios"
+print "アップロードした: 0.2.0 ($build)。Apple の処理が終わるのを待つ（数分）。"
+python3 $ios/scripts/distribute.py $config $build

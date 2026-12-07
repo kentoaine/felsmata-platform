@@ -16,8 +16,8 @@
 |---|---|
 | `App.swift` | 4タブ（ホーム・コンディション・タスク・通話）と、集中タイマー・設定の出し方 |
 | `Store.swift` | 見本のタスク・Inbox・時間割と、その操作 |
-| `Components.swift` | iPhone の共通の部品（カード、ヘッダー、丸ボタン、区分の切り替え） |
-| `../Shared/Theme.swift` | 色。iPhone と Apple Watch の両方で使う |
+| `Components.swift` | iPhone の共通の部品。中身はアプリ本体の `ios/FELSMATA/UI/Components.swift` を指す（コピーしない） |
+| `Theme.swift` | 色。アプリ本体の `ios/Shared/Theme.swift` を iPhone と Apple Watch の両方で使う（コピーしない） |
 | `HomeView.swift` | キャラクターと吹き出し、「いまやる」カード（タスク名を大きく、進み具合、次の一歩、「取り組む」ボタン）、今日の時間割 |
 | `FocusView.swift` | 集中タイマー。通知オフと SNS 制限のしるし |
 | `ConditionView.swift` | 今日の余裕のゲージ、1週間、内訳 |

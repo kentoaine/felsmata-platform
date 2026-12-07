@@ -1,0 +1,89 @@
+import SwiftUI
+
+/// 読み込み中に、中身が入る場所の形だけを見せる。光の帯が左から右へ流れる。
+struct SkeletonBlock: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var width: CGFloat?
+    var height: CGFloat
+    var radius: CGFloat = 8
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: radius)
+            .fill(Theme.surface2)
+            .frame(width: width, height: height)
+            .frame(maxWidth: width == nil ? .infinity : nil)
+            .overlay {
+                if !reduceMotion {
+                    TimelineView(.animation) { context in
+                        GeometryReader { proxy in
+                            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
+                            LinearGradient(colors: [.clear, .white.opacity(0.08), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: proxy.size.width * 0.6)
+                                .offset(x: proxy.size.width * (phase * 1.6 - 0.6))
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: radius))
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// ホームと同じ並び（日付・ひとこと・キャラクター・いまやる・今日の流れ）の骨組み。
+struct HomeSkeleton: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                SkeletonBlock(width: 72, height: 16)
+                Spacer()
+                SkeletonBlock(width: 28, height: 28, radius: 14)
+            }
+            .frame(height: 44)
+
+            SkeletonBlock(width: 190, height: 40, radius: 16)
+                .padding(.top, 6)
+
+            Image("full_neutral")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 204, height: 204)
+                .opacity(0.35)
+                .background(Theme.glow.frame(width: 340, height: 340))
+
+            VStack(alignment: .leading, spacing: 12) {
+                SkeletonBlock(width: 80, height: 14)
+                SkeletonBlock(height: 26)
+                SkeletonBlock(width: 150, height: 14)
+                SkeletonBlock(height: 52, radius: Theme.buttonRadius)
+            }
+            .padding(18)
+            .card()
+            .padding(.top, 4)
+
+            SkeletonRows(count: 3)
+                .padding(.top, 20)
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 20)
+        .screenBackground()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("読み込み中")
+    }
+}
+
+struct SkeletonRows: View {
+    let count: Int
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ForEach(0..<count, id: \.self) { index in
+                HStack(spacing: 12) {
+                    SkeletonBlock(width: 44, height: 14)
+                    SkeletonBlock(width: index.isMultiple(of: 2) ? 180 : 130, height: 14)
+                    Spacer()
+                }
+            }
+        }
+    }
+}
