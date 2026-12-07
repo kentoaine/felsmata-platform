@@ -1,9 +1,9 @@
 const tables = [
-  "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
+  "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_keys", "fm_prep_requests",
 ] as const;
 const rpcs = [
-  "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_add_task", "fm_mcp_prep_requests", "fm_mcp_prep_done",
+  "fm_save_capture", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_add_task", "fm_mcp_prep_requests", "fm_mcp_prep_done",
 ] as const;
 
 export type DbTable = typeof tables[number];

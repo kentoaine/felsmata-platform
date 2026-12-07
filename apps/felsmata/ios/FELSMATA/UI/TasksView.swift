@@ -129,6 +129,14 @@ struct TasksView: View {
                 }
                 .accessibilityLabel("\(date)の録音を再試行")
             }
+            Button(role: .destructive) { WatchLink.shared.deleteRecording(notice.id) } label: {
+                Text("削除")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.caution)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(date)の録音を削除")
         }
         .padding(.vertical, 4)
     }

@@ -33,6 +33,7 @@ enum WatchCaptureProcessor {
         let recording = logID(id)
         let speechStart = ContinuousClock.now
         let transcript = await transcribe()
+        guard !Task.isCancelled else { return .apiFailed }
         let speechMs = milliseconds(since: speechStart)
         switch transcript {
         case .failed(let reason):

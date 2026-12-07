@@ -1,6 +1,8 @@
 import Foundation
 
 struct WatchCaptureMetadata: Codable, Equatable {
+    static let retentionInterval: TimeInterval = 24 * 60 * 60
+
     let id: UUID
     let finishedAt: Date
 
@@ -28,8 +30,8 @@ enum CaptureOutcome: Codable, Equatable {
 
     var isRetryable: Bool {
         switch self {
-        case .transcriptionFailed, .noTasks, .apiFailed: true
-        case .success: false
+        case .transcriptionFailed, .apiFailed: true
+        case .noTasks, .success: false
         }
     }
 

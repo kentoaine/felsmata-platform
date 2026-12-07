@@ -28,12 +28,12 @@ struct CaptureWireTests {
         #expect(WatchMessage([WatchMessage.key: Data("{}".utf8)]) == nil)
     }
 
-    @Test func registrationDistinguishesEmptyFromFailureAndRetainsAudioUntilTasksExist() {
+    @Test func onlyTranscriptionAndAPIFailuresCanRetry() {
         #expect(CaptureOutcome.registered([]) == .noTasks)
         #expect(CaptureOutcome.registered([candidate]) == .success([candidate]))
         let errors: [CaptureOutcome] = [.transcriptionFailed, .apiFailed]
         #expect(errors.allSatisfy { $0 != .noTasks && $0.isRetryable })
-        #expect(CaptureOutcome.noTasks.isRetryable)
+        #expect(!CaptureOutcome.noTasks.isRetryable)
         #expect(!CaptureOutcome.success([candidate]).isRetryable)
         #expect(Set((errors + [.noTasks, .success([candidate])]).map(\.logCode)).count == 4)
     }
@@ -51,7 +51,7 @@ struct CaptureWireTests {
         #expect(state.phase == .result(.noTasks))
     }
 
-    @Test func aNewerAttemptCanReplaceAFailureOrAnEmptyResultAfterRelaunch() throws {
+    @Test func aNewerAttemptCanReplaceAFailureButEmptyResultIsFinalAfterRelaunch() throws {
         var state = WatchCaptureState(metadata: metadata)
         let first = state.receive(WatchCaptureReply(id: metadata.id, attempt: 1, outcome: .apiFailed))
         let retry = state.receive(WatchCaptureReply(id: metadata.id, attempt: 2, outcome: .noTasks))
@@ -63,9 +63,9 @@ struct CaptureWireTests {
         let success = WatchCaptureReply(id: metadata.id, attempt: 3, outcome: .success([candidate]))
         let received = resumed.receive(success)
         let duplicate = resumed.receive(success)
-        #expect(received && !duplicate)
+        #expect(!received && !duplicate)
         resumed.transferFailed(id: metadata.id)
-        #expect(resumed.phase == .result(.success([candidate])))
+        #expect(resumed.phase == .result(.noTasks))
     }
 
     @Test func oldRecordingCannotCompleteOrFailNewRecording() {

@@ -4,6 +4,7 @@ insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('000000
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 insert into public.fm_tasks (title) values ('A のタスク');
+insert into public.fm_captures (capture_id) values ('00000000-0000-4000-8000-000000000001');
 insert into public.fm_task_steps (task_id, title) select id, '最初の25分' from public.fm_tasks;
 insert into public.fm_condition_daily (day, score, level) values ('2026-12-07', 62, 'steady');
 insert into public.fm_mcp_keys (label, key_hash) values ('test', encode(extensions.digest('key-a', 'sha256'), 'hex'));
@@ -18,8 +19,43 @@ begin
     raise exception 'B が A として書けてしまった';
   exception when insufficient_privilege then null;
   end;
+  if exists (select from public.fm_captures) then raise exception 'B に A の録音が見えている'; end if;
+  begin
+    insert into public.fm_captures (user_id, capture_id) values
+      ('00000000-0000-0000-0000-00000000000a', '00000000-0000-4000-8000-000000000002');
+    raise exception 'B が A として録音を書けた';
+  exception when insufficient_privilege then null;
+  end;
   update public.fm_tasks set title = '書き換え';
   if found then raise exception 'B が A のタスクを更新できた'; end if;
+end
+$$;
+
+-- B は A と同じ録音 ID を使える。ステップ登録に失敗した場合は親と録音 ID も巻き戻る。
+do $$
+declare
+  capture uuid := '00000000-0000-4000-8000-000000000001';
+  task uuid := '00000000-0000-4000-8000-000000000002';
+  tasks jsonb := jsonb_build_array(jsonb_build_object('id', task, 'title', 'B のタスク'));
+  step jsonb := jsonb_build_object('task_id', task, 'title', 'B のステップ', 'position', 0);
+begin
+  begin
+    perform public.fm_save_capture(capture, tasks, jsonb_build_array(step || '{"minutes":1}'));
+    raise exception '範囲外の所要時間が通った';
+  exception when check_violation then null;
+  end;
+  if exists (select from public.fm_tasks) or exists (select from public.fm_captures) then
+    raise exception '失敗した登録のタスクまたは録音 ID が残った';
+  end if;
+  if not public.fm_save_capture(capture, tasks, jsonb_build_array(step || '{"minutes":25}')) then
+    raise exception '失敗した録音を再登録できない';
+  end if;
+  if (select count(*) from public.fm_task_steps where task_id = task) <> 1 then
+    raise exception '再試行でステップが登録されなかった';
+  end if;
+  delete from public.fm_tasks where id = task;
+  if public.fm_save_capture(capture, tasks, jsonb_build_array(step || '{"minutes":25}'))
+    or exists (select from public.fm_tasks) then raise exception '削除済みのタスクが再登録された'; end if;
 end
 $$;
 

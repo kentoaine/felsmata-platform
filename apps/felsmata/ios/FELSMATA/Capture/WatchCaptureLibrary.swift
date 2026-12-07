@@ -11,42 +11,98 @@ struct CaptureNotice: Identifiable {
 struct CaptureEntry: Codable, Identifiable {
     let id: UUID
     let finishedAt: Date
-    let receivedAt: Date
+    let receivedAt: Date?
     var owner: UUID?
     var attempt = 0
     var outcome: CaptureOutcome?
     var needsReply = false
+
+    var retainedSince: Date { receivedAt ?? finishedAt }
+
+    var isQueuedSuccess: Bool {
+        guard case .success = outcome else { return false }
+        return !needsReply
+    }
+
+    mutating func finish(with result: CaptureOutcome) {
+        attempt = max(1, attempt)
+        outcome = result
+        needsReply = true
+    }
+
+    func recoveringInterruptedAttempt() -> Self? {
+        guard outcome == nil else { return nil }
+        var recovered = self
+        recovered.finish(with: .apiFailed)
+        return recovered
+    }
 }
 
 @Observable
 final class WatchCaptureLibrary {
-    var owner: UUID?
+    private(set) var owner: UUID?
     private let directory: URL
     private var entries: [UUID: CaptureEntry] = [:]
     private var active: Set<UUID> = []
 
-    init(directory: URL) {
+    init(directory: URL, now: Date = .now) {
         self.directory = directory
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
             if let data = try? Data(contentsOf: file),
                let entry = try? JSONDecoder().decode(CaptureEntry.self, from: data) {
-                let audio = audioURL(entry.id)
-                if entry.outcome?.isRetryable == false {
-                    // 結果の保存直後にプロセスが終了した場合も音声を片付ける。
-                    if FileManager.default.fileExists(atPath: audio.path) { try? FileManager.default.removeItem(at: audio) }
-                } else if !FileManager.default.fileExists(atPath: audio.path) {
-                    continue
+                do {
+                    try restore(entry, now: now)
+                } catch {
+                    WatchCaptureProcessor.log.error("capture_restore_failed")
                 }
-                entries[entry.id] = entry
             }
         }
+    }
+
+    private func restore(_ entry: CaptureEntry, now: Date) throws {
+        switch entry.outcome {
+        case .noTasks where !entry.needsReply:
+            try remove(entry.id)
+            return
+        case .noTasks:
+            break
+        case .success:
+            try removeIfPresent(audioURL(entry.id))
+        default:
+            if now.timeIntervalSince(entry.retainedSince) >= WatchCaptureMetadata.retentionInterval
+                || !FileManager.default.fileExists(atPath: audioURL(entry.id).path) {
+                try remove(entry.id)
+                return
+            }
+        }
+
+        if let interrupted = entry.recoveringInterruptedAttempt() {
+            try save(interrupted)
+        } else {
+            entries[entry.id] = entry
+        }
+    }
+
+    func attach(owner newOwner: UUID?, signingOut: Bool = false) throws {
+        let ownerChanged = owner != nil && owner != newOwner
+        if signingOut || ownerChanged || entries.values.contains(where: { $0.owner != nil && $0.owner != newOwner }) {
+            owner = nil
+            try removeAll()
+        }
+        if let newOwner {
+            for var entry in entries.values where entry.owner == nil {
+                entry.owner = newOwner
+                try save(entry)
+            }
+        }
+        owner = newOwner
     }
 
     var notices: [CaptureNotice] {
         guard let owner else { return [] }
         let visible = entries.values.filter { $0.owner == nil || $0.owner == owner }
-            .sorted { $0.receivedAt > $1.receivedAt }
+            .sorted { $0.retainedSince > $1.retainedSince }
         return visible.map { entry in
             let processing = active.contains(entry.id)
             return CaptureNotice(id: entry.id, finishedAt: entry.finishedAt,
@@ -62,6 +118,27 @@ final class WatchCaptureLibrary {
     func audioURL(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).m4a") }
 
     private func metadataURL(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).json") }
+
+    private func removeIfPresent(_ url: URL) throws {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        }
+    }
+
+    func remove(_ id: UUID) throws {
+        try removeIfPresent(audioURL(id))
+        try removeIfPresent(metadataURL(id))
+        entries.removeValue(forKey: id)
+        active.remove(id)
+    }
+
+    func removeAll() throws {
+        try removeIfPresent(directory)
+        entries.removeAll()
+        active.removeAll()
+    }
 
     private func save(_ entry: CaptureEntry) throws {
         try JSONEncoder().encode(entry).write(to: metadataURL(entry.id), options: .atomic)
@@ -100,25 +177,23 @@ final class WatchCaptureLibrary {
     func finish(_ id: UUID, outcome: CaptureOutcome) throws {
         defer { active.remove(id) }
         guard var entry = entries[id] else { return }
-        // 未ログインで受け取った場合も、次の手動再試行より前の返信として識別する。
-        entry.attempt = max(1, entry.attempt)
-        entry.outcome = outcome
-        entry.needsReply = true
+        entry.finish(with: outcome)
         try save(entry)
-        if !outcome.isRetryable { try FileManager.default.removeItem(at: audioURL(id)) }
+        if case .success = outcome { try removeIfPresent(audioURL(id)) }
     }
 
     func didQueueReply(_ id: UUID) throws {
         guard var entry = entries[id], entry.needsReply else { return }
+        if entry.outcome == .noTasks {
+            try remove(id)
+            return
+        }
         entry.needsReply = false
         try save(entry)
-
-        let queuedSuccesses = entries.values.filter {
-            $0.owner == entry.owner && !$0.needsReply && $0.outcome?.isRetryable == false
-        }.sorted { $0.receivedAt > $1.receivedAt }
-        for previous in queuedSuccesses.dropFirst() {
-            try FileManager.default.removeItem(at: metadataURL(previous.id))
-            entries.removeValue(forKey: previous.id)
+        let successes = entries.values.filter { $0.owner == entry.owner && $0.isQueuedSuccess }
+            .sorted { $0.retainedSince > $1.retainedSince }
+        for previous in successes.dropFirst() {
+            try remove(previous.id)
         }
     }
 }

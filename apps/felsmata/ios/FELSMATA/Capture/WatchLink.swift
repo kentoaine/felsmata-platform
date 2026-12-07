@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WatchConnectivity
 
 /// Apple Watch との橋渡し。Watch からの通話の操作を受け、録音を文字にしてタスク候補を Inbox に入れる。
@@ -9,11 +10,20 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     let captures = WatchCaptureLibrary(directory: URL.applicationSupportDirectory.appending(path: "WatchCaptures"))
     private weak var store: Store?
+    private var processing: [UUID: (task: Task<Void, Never>, background: UIBackgroundTaskIdentifier)] = [:]
 
-    func attach(store: Store?, owner: UUID?) {
-        self.store = store
-        captures.owner = owner
-        flushReplies()
+    func attach(store: Store?, owner: UUID?, signingOut: Bool = false) {
+        if signingOut || captures.owner != owner {
+            for id in Array(processing.keys) { endProcessing(id) }
+        }
+        self.store = nil
+        do {
+            try captures.attach(owner: owner, signingOut: signingOut)
+            self.store = store
+            flushReplies()
+        } catch {
+            WatchCaptureProcessor.log.error("capture_owner_cleanup_failed")
+        }
         pushState()
     }
 
@@ -74,19 +84,48 @@ final class WatchLink: NSObject, WCSessionDelegate {
     func retry(_ id: UUID) {
         do {
             guard let store, try captures.begin(id) != nil else { return }
-            Task {
+            let background = UIApplication.shared.beginBackgroundTask(withName: "WatchCapture") { [weak self] in
+                guard let self, processing[id] != nil else { return }
+                complete(id, outcome: .apiFailed)
+                endProcessing(id)
+            }
+            guard background != .invalid else {
+                complete(id, outcome: .apiFailed)
+                return
+            }
+            let task = Task {
+                guard !Task.isCancelled else { return }
                 let outcome = await WatchCaptureProcessor.process(id: id) {
                     await CaptureSpeech.transcribe(captures.audioURL(id))
                 } register: { transcript in
                     guard self.store === store else { throw APIClient.Failure.signedOut(response: nil) }
                     let rows = try await store.api.registerCapture(id, transcript: transcript)
+                    try Task.checkCancellation()
                     store.mergeTasks(rows)
                     return rows.map { WatchCandidate(id: $0.id, title: $0.title, minutes: $0.minutes) }
                 }
+                guard !Task.isCancelled else { return }
                 complete(id, outcome: outcome)
+                endProcessing(id)
             }
+            processing[id] = (task, background)
         } catch {
             WatchCaptureProcessor.log.error("capture_begin_failed")
+        }
+    }
+
+    private func endProcessing(_ id: UUID) {
+        guard let work = processing.removeValue(forKey: id) else { return }
+        work.task.cancel()
+        UIApplication.shared.endBackgroundTask(work.background)
+    }
+
+    func deleteRecording(_ id: UUID) {
+        do {
+            try captures.remove(id)
+            endProcessing(id)
+        } catch {
+            WatchCaptureProcessor.log.error("capture_delete_failed")
         }
     }
 
@@ -123,13 +162,10 @@ final class WatchLink: NSObject, WCSessionDelegate {
     private func receive(file: URL, metadata: WatchCaptureMetadata, receivedAt: Date) {
         do {
             guard try captures.receive(file: file, metadata: metadata, receivedAt: receivedAt) else { return }
-            let receivingStore = store
-            Task {
-                if receivingStore == nil || receivingStore !== store {
-                    complete(metadata.id, outcome: .apiFailed)
-                } else {
-                    retry(metadata.id)
-                }
+            if store == nil {
+                complete(metadata.id, outcome: .apiFailed)
+            } else {
+                retry(metadata.id)
             }
         } catch {
             WatchCaptureProcessor.log.error("capture_receive_failed")

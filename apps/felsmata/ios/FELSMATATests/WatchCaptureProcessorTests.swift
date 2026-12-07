@@ -4,6 +4,19 @@ import Testing
 
 @MainActor
 struct WatchCaptureProcessorTests {
+    @Test func expirationDuringTranscriptionSkipsRegistration() async {
+        let work = Task {
+            await WatchCaptureProcessor.process(id: UUID(), transcribe: {
+                withUnsafeCurrentTask { $0?.cancel() }
+                return .text("メモ")
+            }) { _ in
+                Issue.record("期限切れの録音を送信した")
+                return []
+            }
+        }
+        #expect(await work.value == .apiFailed)
+    }
+
     @Test func failedRecognitionNeverCallsExtraction() async {
         #expect(CaptureTranscript.recognized(" \n ") == .failed(.empty))
         #expect(CaptureTranscript.recognized(nil) == .failed(.empty))

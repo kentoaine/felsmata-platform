@@ -32,15 +32,20 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
 
     private static let captureKey = "watch.latestCapture"
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app.watchkitapp", category: "capture")
+    private let audio = WatchCaptureAudio(directory: FileManager.default.temporaryDirectory)
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timeout: Task<Void, Never>?
     private var session: WCSession? { WCSession.isSupported() ? WCSession.default : nil }
 
     override init() {
         super.init()
+        audio.removeExpired(at: .now)
         if let data = UserDefaults.standard.data(forKey: Self.captureKey),
            var capture = try? JSONDecoder().decode(WatchCaptureState.self, from: data) {
             capture.checkTimeout(at: .now)
+            if case .result(let outcome) = capture.phase {
+                audio.removeIfTerminal(capture.metadata.id, outcome: outcome)
+            }
             recordPhase = .capture(capture)
             kept = Set(candidates.map(\.id))
         }
@@ -82,6 +87,8 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
             if state.phase == .talking, call.phase != .talking { talkingSince = .now }
             call = state
         case .captureResult(let reply):
+            guard reply.attempt > 0 else { return }
+            audio.removeIfTerminal(reply.id, outcome: reply.outcome)
             guard case .capture(var capture) = recordPhase, capture.receive(reply) else { return }
             timeout?.cancel()
             recordPhase = .capture(capture)
@@ -98,7 +105,7 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
             recordPhase = .failed
             return
         }
-        let url = FileManager.default.temporaryDirectory.appending(path: "capture-\(UUID().uuidString).m4a")
+        let url = audio.url(for: UUID())
         let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
                                        AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue]
         do {
@@ -111,6 +118,7 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
             recordPhase = .recording(startedAt: .now)
             WKInterfaceDevice.current().play(.start)
         } catch {
+            try? FileManager.default.removeItem(at: url)
             try? AVAudioSession.sharedInstance().setActive(false)
             recordPhase = .failed
         }
@@ -125,12 +133,12 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
         self.recorder = nil
         try? AVAudioSession.sharedInstance().setActive(false)
         WKInterfaceDevice.current().play(.stop)
-        guard flag, let session, session.activationState == .activated else {
+        guard flag, let session, session.activationState == .activated, let id = audio.captureID(for: recorder.url) else {
             try? FileManager.default.removeItem(at: recorder.url)
             recordPhase = .failed
             return
         }
-        let metadata = WatchCaptureMetadata(id: UUID(), finishedAt: finishedAt)
+        let metadata = WatchCaptureMetadata(id: id, finishedAt: finishedAt)
         recordPhase = .capture(WatchCaptureState(metadata: metadata))
         Self.logger.info("recording_finished")
         session.transferFile(recorder.url, metadata: metadata.dictionary)

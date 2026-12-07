@@ -6,7 +6,7 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
-import { stepRow, taskRow, taskWithSteps, type TaskWithSteps } from "../models";
+import { taskWithSteps, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { initialTaskSteps } from "./tasks";
 
@@ -45,25 +45,6 @@ async function uniqueCandidates(env: Env, transcript: string) {
   return unique;
 }
 
-type EstimatedTask = { id: string; title: string; minutes: number };
-
-async function insertCaptureSteps(db: Db, tasks: TaskWithSteps[], estimates: EstimatedTask[]) {
-  const rows = estimates.flatMap((task) => initialTaskSteps(task.id, task.title, task.minutes).map((step) => ({
-    ...step,
-    // 先頭ステップの主キーを固定し、同時に再試行されても一方の一括 INSERT だけを確定する。
-    id: step.position === 0 ? task.id : crypto.randomUUID(),
-  })));
-  const steps = await db.insert("fm_task_steps", rows, stepRow);
-  if (steps.length !== rows.length) throw new HttpError(502, "database_error");
-  const minutesById = new Map(estimates.map((task) => [task.id, task.minutes]));
-  return tasks.map((task) => {
-    const minutes = minutesById.get(task.id);
-    if (minutes === undefined) return task;
-    const saved = steps.filter((step) => step.task_id === task.id).sort((a, b) => a.position - b.position);
-    return { ...task, minutes, fm_task_steps: saved };
-  });
-}
-
 async function estimateMissingSteps(env: Env, transcript: string, missing: TaskWithSteps[]) {
   const result = await askStructured(env, {
     name: "capture_step_minutes",
@@ -90,28 +71,27 @@ async function extractToInbox(db: Db, env: Env, userId: string, captureId: strin
       ...task, minutes: task.fm_task_steps.reduce((sum, step) => sum + step.minutes, 0),
     }));
   };
+  const [processed] = await db.select(
+    "fm_captures", `select=capture_id&capture_id=eq.${captureId}`, z.object({ capture_id: z.uuid() }),
+  );
+  if (processed) return savedTasks();
+
+  // 旧形式には処理済みの記録がない。同じ録音のタスクが残っていれば、その内訳を引き継ぐ。
   const existing = await savedTasks();
-  try {
-    if (existing.length > 0) {
-      const missing = existing.filter((task) => task.fm_task_steps.length === 0);
-      if (missing.length === 0) return existing;
-      return await insertCaptureSteps(db, existing, await estimateMissingSteps(env, transcript, missing));
-    }
-    const unique = await uniqueCandidates(env, transcript);
-    if (unique.size === 0) return [];
-    const estimates = Array.from(unique, ([title, task], index) => ({
-      id: idFor(index), title, due_at: dueAt.parse(task.dueAt), minutes: task.minutes,
-    }));
-    const rows = estimates.map(({ id, title, due_at }) => ({ id, title, due_at, status: "inbox", source: "watch" }));
-    const created = await db.insert("fm_tasks", rows, taskRow);
-    if (created.length !== rows.length) throw new HttpError(502, "database_error");
-    return await insertCaptureSteps(db, created.map((task) => ({ ...task, fm_task_steps: [] })), estimates);
-  } catch (error) {
-    if (!(error instanceof HttpError && error.status === 409)) throw error;
-    const saved = await savedTasks();
-    if (saved.length === 0 || saved.some((task) => task.fm_task_steps.length === 0)) throw error;
-    return saved;
-  }
+  const missing = existing.filter((task) => task.fm_task_steps.length === 0);
+  const candidates = existing.length ? [] : Array.from(await uniqueCandidates(env, transcript), ([title, task], index) => ({
+    id: idFor(index), title, due_at: dueAt.parse(task.dueAt), minutes: task.minutes,
+  }));
+  const estimates = missing.length ? await estimateMissingSteps(env, transcript, missing) : candidates;
+  const stored = await db.rpc("fm_save_capture", {
+    p_capture_id: captureId,
+    p_tasks: candidates.map(({ id, title, due_at }) => ({ id, title, due_at })),
+    p_steps: estimates.flatMap((task) => initialTaskSteps(task.id, task.title, task.minutes)),
+  }, z.boolean());
+  const tasks = await savedTasks();
+  if (!stored) return tasks;
+  const minutesById = new Map(estimates.map((task) => [task.id, task.minutes]));
+  return tasks.map((task) => ({ ...task, minutes: minutesById.get(task.id) ?? task.minutes }));
 }
 
 export const capture = new Hono<AppEnv>()

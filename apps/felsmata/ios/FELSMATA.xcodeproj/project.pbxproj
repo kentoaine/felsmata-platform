@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		017B5C31689DEE3A74DE8BA9 /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
 		05E6FB84558706C96E820052 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = FE25AE558B81A5A3D72ADC4A /* Supabase */; };
 		0710101C1992A0997F01AFDF /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AC3CFEB024C6DBE0F52632 /* OnboardingView.swift */; };
 		0FEBA6B64D6309A4D83092D3 /* CallKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2117BA3C5C63C5560A9014ED /* CallKitService.swift */; };
@@ -21,6 +22,7 @@
 		32B692B2C3282D884F15A94D /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 965121D68F4DE42BB0C89105 /* CallSession.swift */; };
 		357AC89B08FCAC47501422DB /* CallPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1910953ED995EDC829F735A /* CallPlanner.swift */; };
 		357D4185F1A8685955C83ECF /* WatchCaptureLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DA982D1170502B047419ABD /* WatchCaptureLibraryTests.swift */; };
+		3916BFB84E571B0778B623EF /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
 		447DA6DF13C4D251463ABE9D /* FELSMATAApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */; };
 		4987DBDD3438CF08788CC5DC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F33837BAECE97462FC3A8BB /* SettingsView.swift */; };
 		29A273B703C7091A5A5C021C /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01E4711927615426E70B0A80 /* AgentSettings.swift */; };
@@ -37,6 +39,7 @@
 		55597846638E63641D9368A9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */; };
 		55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */; };
 		5DAE512523E0155629788124 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A56524904AD0804762BFCBE /* LiveKit */; };
+		62EBF1BC63583201370FBA83 /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
 		75DE6DB72BC1C59D956A6C9D /* CaptureWireTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2256EE6255BC4268F9695FB7 /* CaptureWireTests.swift */; };
 		79CA56E589E09010182E6B75 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00BE45D218798D49B140C374 /* Theme.swift */; };
 		7A02B6510ED354FA3C9F9D3D /* SampleData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D6221C4C5AC10A60ED2AD6 /* SampleData.swift */; };
@@ -69,6 +72,7 @@
 		CDD23BF767FAD7EBA7B8E924 /* ElevenLabs in Frameworks */ = {isa = PBXBuildFile; productRef = CCEAC5EE8D14D29AF4042CCB /* ElevenLabs */; };
 		D2758F7BFF3998A54E0B25ED /* FocusLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */; };
 		D89310FFF992A8CF73E60CA8 /* CallFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA40C0E0DE7D7973ADFC4D19 /* CallFailure.swift */; };
+		D8D41306276A8BD3914C6CD8 /* WatchCaptureAudioTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E79E75BC4E6E0A0A566764DA /* WatchCaptureAudioTests.swift */; };
 		D490C20067FDEECBFC3F4522 /* WatchCaptureProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3279560D79BEBA56FC2A1A20 /* WatchCaptureProcessor.swift */; };
 		D6E7869DB8DED38BA607862A /* WatchCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2831F33B0AC7155B2E3A9069 /* WatchCapture.swift */; };
 		DED430E83E243EE0731B3B39 /* FELSMATAWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */; };
@@ -133,6 +137,7 @@
 
 /* Begin PBXFileReference section */
 		00BE45D218798D49B140C374 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureAudio.swift; sourceTree = "<group>"; };
 		0F2C078F922DD2FE1A5E56E0 /* WatchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModel.swift; sourceTree = "<group>"; };
 		134CDF009AB990E287DF262A /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
 		13CA9C9B1FA72D0862E9FE00 /* FELSMATAWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FELSMATAWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -192,6 +197,7 @@
 		DA40C0E0DE7D7973ADFC4D19 /* CallFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFailure.swift; sourceTree = "<group>"; };
 		E5A6D2DECBCC83E3B11DB5DC /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		E726FF59F99FE57E98D32F57 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		E79E75BC4E6E0A0A566764DA /* WatchCaptureAudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureAudioTests.swift; sourceTree = "<group>"; };
 		E7B2569E975442EBD274DD4B /* ConditionEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionEstimator.swift; sourceTree = "<group>"; };
 		E7CCD14F4DEC0672AF38582F /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
 		F0E8922CA8A1B1237C581915 /* MetricBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricBuilder.swift; sourceTree = "<group>"; };
@@ -242,6 +248,7 @@
 				CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */,
 				2256EE6255BC4268F9695FB7 /* CaptureWireTests.swift */,
 				364C19EE51FC84BEA009CA84 /* LogicTests.swift */,
+				E79E75BC4E6E0A0A566764DA /* WatchCaptureAudioTests.swift */,
 				2DA982D1170502B047419ABD /* WatchCaptureLibraryTests.swift */,
 				8FCB1FB34F768CA62761FE2F /* WatchCaptureProcessorTests.swift */,
 			);
@@ -284,6 +291,7 @@
 				839230A86869A0376922E61D /* FocusActivityAttributes.swift */,
 				00BE45D218798D49B140C374 /* Theme.swift */,
 				2831F33B0AC7155B2E3A9069 /* WatchCapture.swift */,
+				0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */,
 				6AFB86D6E623159D594D3675 /* WatchWire.swift */,
 			);
 			path = Shared;
@@ -626,6 +634,7 @@
 				C7BE321C6B44384CE03BB289 /* FocusActivityAttributes.swift in Sources */,
 				2A209C78B294CB6AACBAA89B /* Theme.swift in Sources */,
 				D6E7869DB8DED38BA607862A /* WatchCapture.swift in Sources */,
+				3916BFB84E571B0778B623EF /* WatchCaptureAudio.swift in Sources */,
 				5365E71AD9050382B87DE603 /* WatchModel.swift in Sources */,
 				87556D0CD6395F1CE6E5AFA0 /* WatchWire.swift in Sources */,
 			);
@@ -639,6 +648,7 @@
 				D2758F7BFF3998A54E0B25ED /* FocusLiveActivity.swift in Sources */,
 				C67DE9C2F41B8A77F37D20A9 /* Theme.swift in Sources */,
 				EF415AE5E381310728062FFB /* WatchCapture.swift in Sources */,
+				017B5C31689DEE3A74DE8BA9 /* WatchCaptureAudio.swift in Sources */,
 				B36DA583587815590FD3CC82 /* WatchWire.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -691,6 +701,7 @@
 				EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */,
 				79CA56E589E09010182E6B75 /* Theme.swift in Sources */,
 				7EA0BB09A6F575FE65217157 /* WatchCapture.swift in Sources */,
+				62EBF1BC63583201370FBA83 /* WatchCaptureAudio.swift in Sources */,
 				2CBB5491C71F3B7A6DEE9E9C /* WatchCaptureLibrary.swift in Sources */,
 				D490C20067FDEECBFC3F4522 /* WatchCaptureProcessor.swift in Sources */,
 				7C6710CDBA2DEF2F01407566 /* WatchLink.swift in Sources */,
@@ -705,6 +716,7 @@
 				55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */,
 				75DE6DB72BC1C59D956A6C9D /* CaptureWireTests.swift in Sources */,
 				A8B5CBB60D170C5B1A34595D /* LogicTests.swift in Sources */,
+				D8D41306276A8BD3914C6CD8 /* WatchCaptureAudioTests.swift in Sources */,
 				357D4185F1A8685955C83ECF /* WatchCaptureLibraryTests.swift in Sources */,
 				3198EDB36302EC7EB63B19BC /* WatchCaptureProcessorTests.swift in Sources */,
 			);
