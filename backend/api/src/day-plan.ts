@@ -1,8 +1,10 @@
-import { buildPlan, DEFAULT_PROFILE, planDateFor, type CalendarEvent, type RhythmPlan } from "@felsmata/rhythm";
+import {
+  atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, placeBlocks, planDateFor,
+  type Block, type CalendarEvent, type PendingStep, type PlacementReasonKey, type RhythmPlan,
+} from "@felsmata/rhythm";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type TaskWithSteps,
 } from "./models";
-import { placeBlocks, type Block, type PendingStep } from "./pomodoro";
 
 const MINUTE = 60_000;
 const UNDATED_BUDGET_MINUTES = 2 * STEP_MINUTES;
@@ -10,6 +12,7 @@ const UNDATED_BUDGET_MINUTES = 2 * STEP_MINUTES;
 export interface DayPlan {
   date: string;
   level: ConditionLevel;
+  reasonKey?: PlacementReasonKey;
   blocks: Block[];
   events: BusyInterval[];
   windDownAt: string;
@@ -24,7 +27,8 @@ export interface DayPlanInput {
   events: BusyInterval[];
   sleep: SleepNight[];
   tasks: TaskWithSteps[];
-  level: ConditionLevel;
+  level?: ConditionLevel | null;
+  score?: number | null;
 }
 
 function pendingSteps(tasks: TaskWithSteps[], plan: RhythmPlan): PendingStep[] {
@@ -82,9 +86,11 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan> {
     meals: {},
   });
   const now = Date.parse(input.now);
-  const blocks = placeBlocks({
+  const capacity = capacityFor(input.level, input.score);
+  const placement = placeBlocks({
     now,
-    level: input.level,
+    noon: atLocal(date, 12 * 60, input.timeZone),
+    capacity,
     windows: plan.slots
       .map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }))
       .filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE),
@@ -92,8 +98,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan> {
   });
   return {
     date,
-    level: input.level,
-    blocks,
+    level: capacity.level,
+    ...placement,
     events: input.events,
     windDownAt: plan.windDown,
     bedtimeAt: plan.latestBedtime,

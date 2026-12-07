@@ -180,6 +180,7 @@ struct DayPlanDTO: Codable, Equatable {
     var windDownAt: Date
     var bedtimeAt: Date
     var sleepDebtMinutes: Int
+    var reasonKey: String?
 }
 
 struct ConditionDayDTO: Codable, Equatable {

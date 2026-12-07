@@ -56,6 +56,13 @@ struct HomeView: View {
                     .padding(.top, 4)
 
                 VStack(spacing: 0) {
+                    if let message = ConditionReason.message(for: store.plan?.reasonKey) {
+                        Text(message)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.text2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.bottom, 8)
+                    }
                     ForEach(Array(store.timeline.enumerated()), id: \.element.id) { index, slot in
                         TimelineRow(slot: slot, isFirst: index == 0, isLast: index == store.timeline.count - 1)
                     }

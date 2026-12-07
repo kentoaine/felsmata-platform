@@ -5,11 +5,12 @@ import type { AppEnv } from "../auth";
 import { buildDayPlan, type DayPlan } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
-import { busyInterval, conditionRow, sleepNight, type ConditionLevel, type TaskWithSteps } from "../models";
+import { busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
 const PREP_LEAD_MS = 30 * 60_000;
+const planCondition = z.object({ level: conditionRow.shape.level.nullish(), score: conditionRow.shape.score.nullish() });
 
 export const dayInput = z.object({
   now: z.iso.datetime({ offset: true }),
@@ -24,10 +25,9 @@ export async function todaysPlan(
   const [profile, tasks, condition] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
-    db.select("fm_condition_daily", "select=*&order=day.desc&limit=1", conditionRow),
+    db.select("fm_condition_daily", "select=level,score&order=day.desc&limit=1", planCondition),
   ]);
-  const level: ConditionLevel = condition[0]?.level ?? "steady";
-  const plan = await buildDayPlan({ ...input, timeZone: env.TIME_ZONE, profile, tasks, level });
+  const plan = await buildDayPlan({ ...input, timeZone: env.TIME_ZONE, profile, tasks, ...condition[0] });
   return { plan, tasks };
 }
 
