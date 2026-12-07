@@ -17,6 +17,51 @@ struct ConditionPlacementTests {
         #expect(Timestamp.planDay(now, calendar: calendar) == expected)
     }
 
+    @Test func planDayUsesTheWorkersTokyoCalendar() throws {
+        let now = try #require(Timestamp.parse("2026-12-06T19:00:00Z"))
+        #expect(Timestamp.planCalendar.identifier == .gregorian)
+        #expect(Timestamp.planCalendar.timeZone.identifier == "Asia/Tokyo")
+        #expect(Timestamp.planDay(now) == "2026-12-07")
+    }
+
+    private let estimate = ConditionEstimate(score: 70, level: "steady", sleepScore: 70, scheduleScore: 70)
+    private let scheduleOnly = ConditionEstimate(score: 70, level: "steady", scheduleScore: 70)
+
+    @Test func uploadPreservesThePreviousDayUntilFour() throws {
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let afternoon = try #require(Timestamp.parse("2026-12-06T14:00:00+09:00"))
+        let lastSent = try #require(ConditionUpload.pending(at: afternoon, metricsTimeZone: tokyo, estimate: estimate, lastSent: nil))
+        #expect(lastSent.planDay == "2026-12-06")
+
+        let halfPastMidnight = try #require(Timestamp.parse("2026-12-07T00:30:00+09:00"))
+        #expect(ConditionUpload.pending(at: halfPastMidnight, metricsTimeZone: tokyo, estimate: scheduleOnly, lastSent: lastSent) == nil)
+        let beforeFour = try #require(Timestamp.parse("2026-12-07T03:59:00+09:00"))
+        #expect(ConditionUpload.pending(at: beforeFour, metricsTimeZone: tokyo, estimate: estimate, lastSent: lastSent) == nil)
+
+        let four = try #require(Timestamp.parse("2026-12-07T04:00:00+09:00"))
+        let next = try #require(ConditionUpload.pending(at: four, metricsTimeZone: tokyo, estimate: estimate, lastSent: lastSent))
+        #expect(next.planDay == "2026-12-07")
+        #expect(next.estimate == lastSent.estimate)
+    }
+
+    @Test func sameDayUploadRequiresAChangedEstimate() throws {
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let now = try #require(Timestamp.parse("2026-12-07T11:00:00+09:00"))
+        let lastSent = try #require(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: estimate, lastSent: nil))
+        #expect(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: estimate, lastSent: lastSent) == nil)
+        #expect(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: nil, lastSent: lastSent) == nil)
+        let changed = try #require(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: scheduleOnly, lastSent: lastSent))
+        #expect(changed.planDay == lastSent.planDay)
+        #expect(changed.estimate == scheduleOnly)
+    }
+
+    @Test(arguments: ["2026-12-07T00:30:00+09:00", "2026-12-07T04:00:00+09:00"])
+    func losAngelesMetricsFromThePreviousDateAreNotUploaded(timestamp: String) throws {
+        let now = try #require(Timestamp.parse(timestamp))
+        let losAngeles = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        #expect(ConditionUpload.pending(at: now, metricsTimeZone: losAngeles, estimate: scheduleOnly, lastSent: nil) == nil)
+    }
+
     @Test(arguments: [
         ("low_heavy_later", "余裕の目安が低めなので、重い作業は後半に"),
         ("good_heavy_morning", "余裕の目安が高めなので、重い作業は前半に"),
