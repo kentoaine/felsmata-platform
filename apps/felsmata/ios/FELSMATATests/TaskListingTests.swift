@@ -65,14 +65,19 @@ struct TaskListingTests {
     }
 
     @Test func uncheckingAStepReopensAServerCompletedTask() throws {
-        var completed = task(status: "done", steps: [false, true])
+        let previous = now.addingTimeInterval(-3600)
+        var completed = task(status: "done", steps: [false, true], completedAt: previous)
         let step = try #require(completed.subs.first)
         #expect(step.done)
+        completed.setStep(step.id, done: true, now: now)
+        #expect(completed.completedAt == previous)
         completed.setStep(step.id, done: false)
         #expect(!completed.isDone)
         #expect(completed.state == .inProgress)
-        completed.setStep(step.id, done: true)
+        #expect(completed.completedAt == nil)
+        completed.setStep(step.id, done: true, now: now)
         #expect(completed.isDone)
+        #expect(completed.completedAt == now)
     }
 
     @Test func categoryAndStateFilterRowsWhileChipCountsCoverTheWholeCategory() {
@@ -161,9 +166,14 @@ struct TaskListingTests {
         #expect(undone.count(for: .done) == 0)
     }
 
-    @Test func completedSectionOrdersByCompletionTimeWithMissingDatesLast() {
+    @Test func completedSectionOrdersByCompletionTimeWithMissingDatesLast() throws {
         let earlier = now.addingTimeInterval(-3600)
-        let latest = task("直近", status: "done", due: now, completedAt: now)
+        var latest = task("直近", steps: [false, false], due: now)
+        let first = try #require(latest.nextSub)
+        latest.setStep(first.id, done: true, now: earlier)
+        #expect(latest.completedAt == nil)
+        let last = try #require(latest.nextSub)
+        latest.setStep(last.id, done: true, now: now)
         let previous = task("以前", status: "done", due: earlier, completedAt: earlier)
         let missing = task("完了日時なし", steps: [true], due: earlier)
         let result = listing([missing, previous, latest], state: .done)

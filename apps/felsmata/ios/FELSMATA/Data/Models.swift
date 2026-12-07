@@ -29,10 +29,15 @@ struct TaskItem: Identifiable, Equatable {
     var minutesLeft: Int { subs.filter { !$0.done }.reduce(0) { $0 + $1.minutes } }
     var nextSub: SubTask? { subs.first { !$0.done } }
 
-    mutating func setStep(_ id: UUID, done: Bool) {
+    mutating func setStep(_ id: UUID, done: Bool, now: Date = .now) {
         guard let index = subs.firstIndex(where: { $0.id == id }) else { return }
         subs[index].done = done
-        if !done { statusIsDone = false }
+        if !done {
+            statusIsDone = false
+            completedAt = nil
+        } else if completedAt == nil && isDone {
+            completedAt = now
+        }
     }
 }
 
