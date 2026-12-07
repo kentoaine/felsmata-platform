@@ -66,3 +66,56 @@ describe("buildDayPlan", () => {
     expect(variables.memory).toContain("移動は30分");
   });
 });
+
+const normal = task("normal", "資料の整理", null, 0);
+const heavy: TaskWithSteps = { ...task("heavy", "原稿の推敲", null, 0), load: "heavy" };
+
+async function checkinFor(day: DayPlanInput) {
+  const plan = await buildDayPlan(day);
+  const variables = buildCallVariables({
+    kind: "checkin", now: day.now, timeZone: day.timeZone, profile: day.profile, plan, currentWindow: plan.currentWindow,
+    tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [],
+  });
+  return { plan, variables };
+}
+
+describe("チェックインの第一声", () => {
+  it.each([
+    { label: "固定予定を挟む", events: input.events },
+    { label: "昼食を挟む", events: [] },
+  ])("$label 場合、後の空きに置いた重い作業を時刻付きで提案しない", async ({ events }) => {
+    const { plan, variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
+    const first = plan.blocks.find((block) => block.kind === "focus");
+    expect(first?.start).toBeGreaterThanOrEqual(Date.parse("2026-12-07T12:00:00+09:00"));
+    expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。1つだけ進めない？");
+  });
+
+  it("いまの空きに集中が収まるときは時刻と作業名で誘う", async () => {
+    const { variables } = await checkinFor({ ...input, level: "low", score: 30, tasks: [normal] });
+    expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。09:30に「資料の整理」を25分だけやらない？");
+  });
+
+  it("いまの空きの後半に寄せた集中も時刻付きで誘う", async () => {
+    const events = [{ start: "2026-12-07T10:30:00+09:00", end: "2026-12-07T23:59:00+09:00", title: "予定" }];
+    const { variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
+    expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。09:55に「原稿の推敲」を25分だけやらない？");
+  });
+});
+
+describe("通話で伝える余裕の目安", () => {
+  it.each([
+    { level: "low", score: 30, tasks: [heavy],
+      note: "今日の余裕の目安は低め。休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。あくまで目安として伝え、体調やその原因は断定しない。" },
+    { level: "low", score: 30, tasks: [normal],
+      note: "今日の余裕の目安は低め。休憩を長めに取りながら進める案にしてある。あくまで目安として伝え、体調やその原因は断定しない。" },
+    { level: "good", score: 90, tasks: [normal, heavy], note: "今日の余裕の目安は高め。重い作業を前半に寄せる案にしてある。" },
+    { level: "good", score: 90, tasks: [heavy], note: "今日の余裕の目安は高め。" },
+    { level: "steady", score: 60, tasks: [normal], note: "今日の余裕の目安はいつもどおり。" },
+    { level: null, score: null, tasks: [normal], note: "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" },
+  ] satisfies (Pick<DayPlanInput, "level" | "score" | "tasks"> & { note: string })[])(
+    "$note", async ({ level, score, tasks, note }) => {
+      const { variables } = await checkinFor({ ...input, level, score, tasks });
+      expect(variables.condition_note).toBe(note);
+    },
+  );
+});

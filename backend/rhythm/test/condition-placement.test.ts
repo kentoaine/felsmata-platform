@@ -52,6 +52,91 @@ describe("placeBlocks", () => {
     expect(plan.reasonKey).toBe(reason);
   });
 
+  it("keeps the reason absent when a longer break is the only change to the heavy step", () => {
+    const input = {
+      steps: [{ ...step("normal", "normal"), dueAt: now + 10 * hour }, step("heavy", "heavy")],
+      windows: [{ start: now, end: now + hour }], now, noon,
+    };
+    const low = placeBlocks({ ...input, capacity: capacityFor("low", 30) });
+    const steady = placeBlocks({ ...input, capacity: capacityFor("steady", 30) });
+    const lowFocus = low.blocks.filter(block => block.kind === "focus");
+    const steadyFocus = steady.blocks.filter(block => block.kind === "focus");
+    expect(lowFocus.map(block => block.stepId)).toEqual(["normal", "heavy"]);
+    expect(steadyFocus.map(block => block.stepId)).toEqual(["normal", "heavy"]);
+    expect(steadyFocus[1]?.start).toBe(now + 30 * 60_000);
+    expect(lowFocus[1]?.start).toBe(now + 35 * 60_000);
+    expect(low.reasonKey).toBeUndefined();
+  });
+
+  it("keeps the reason absent for a single morning heavy step already first on a good day", () => {
+    const input = { steps: [step("heavy", "heavy")], windows: [{ start: now, end: now + hour }], now, noon };
+    const good = placeBlocks({ ...input, capacity: capacityFor("good", 80) });
+    const steady = placeBlocks({ ...input, capacity: capacityFor("steady", 80) });
+    expect(good.blocks).toEqual(steady.blocks);
+    expect(good.reasonKey).toBeUndefined();
+  });
+
+  it("counts a later start when longer work before the heavy step also contributes to the delay", () => {
+    const input = {
+      steps: [step("normal", "normal", 20), step("heavy", "heavy", 10), step("light", "light", 25)],
+      windows: [{ start: now, end: now + 45 * 60_000 }], now, noon, score: 30,
+    };
+    const low = placeBlocks({ ...input, capacity: capacityFor("low", input.score) });
+    const steady = placeBlocks({ ...input, capacity: capacityFor("steady", input.score) });
+    const lowFocus = low.blocks.filter(block => block.kind === "focus");
+    const steadyFocus = steady.blocks.filter(block => block.kind === "focus");
+    expect(steadyFocus.map(block => block.stepId)).toEqual(["normal", "heavy"]);
+    expect(lowFocus.map(block => block.stepId)).toEqual(["light", "heavy"]);
+    expect(steadyFocus[1]?.start).toBe(now + 25 * 60_000);
+    expect(lowFocus[1]?.start).toBe(now + 35 * 60_000);
+    expect(low.reasonKey).toBe("low_heavy_later");
+  });
+
+  it("explains a heavy step moved into a later window even when the order is unchanged", () => {
+    const input = {
+      steps: [{ ...step("normal", "normal"), dueAt: now + 10 * hour }, step("heavy", "heavy")],
+      windows: [{ start: now, end: now + 55 * 60_000 }, { start: noon, end: noon + 25 * 60_000 }], now, noon,
+    };
+    const low = placeBlocks({ ...input, capacity: capacityFor("low", 30) });
+    const steady = placeBlocks({ ...input, capacity: capacityFor("steady", 30) });
+    expect(low.blocks.find(block => block.stepId === "heavy")?.start).toBe(noon);
+    expect(steady.blocks.find(block => block.stepId === "heavy")?.start).toBe(now + 30 * 60_000);
+    expect(low.reasonKey).toBe("low_heavy_later");
+  });
+
+  it("explains a promotion when the heavy step takes the only available morning slot", () => {
+    const input = {
+      steps: [step("normal", "normal"), step("heavy", "heavy")],
+      windows: [{ start: now, end: now + 25 * 60_000 }], now, noon,
+    };
+    const plan = placeBlocks({ ...input, capacity: capacityFor("good", 80) });
+    expect(plan.blocks[0]?.stepId).toBe("heavy");
+    expect(plan.reasonKey).toBe("good_heavy_morning");
+  });
+
+  it("fits every focus and break into its window without overlap after deferring heavy work", () => {
+    const windows = [
+      { start: noon, end: noon + hour },
+      { start: now + 2 * hour, end: now + 2 * hour + 35 * 60_000 },
+      { start: now, end: now + hour },
+    ];
+    const plan = placeBlocks({
+      steps: [step("normal", "normal"), step("heavy-1", "heavy"), step("heavy-2", "heavy"), step("heavy-3", "heavy")],
+      windows, now, noon, capacity: capacityFor("low", 30),
+    });
+    expect(plan.blocks.filter(block => block.kind === "focus").map(block => block.stepId))
+      .toEqual(["normal", "heavy-1", "heavy-2", "heavy-3"]);
+    for (const window of windows) {
+      expect(plan.blocks.some(block => block.kind === "focus" && block.start >= window.start && block.end <= window.end)).toBe(true);
+    }
+    let previousEnd = now;
+    for (const block of plan.blocks) {
+      expect(block.start).toBeGreaterThanOrEqual(previousEnd);
+      expect(windows.some(window => block.start >= window.start && block.end <= window.end)).toBe(true);
+      previousEnd = block.end;
+    }
+  });
+
   it("enforces the minute budget even when another block would fit in the calendar", () => {
     const plan = placeBlocks({
       steps: [step("first", "normal", 25), step("second", "normal", 20), step("short", "light", 15)],

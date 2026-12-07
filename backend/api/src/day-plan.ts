@@ -1,6 +1,6 @@
 import {
   atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, placeBlocks, planDateFor,
-  type Block, type CalendarEvent, type PendingStep, type PlacementReasonKey, type RhythmPlan,
+  type Block, type CalendarEvent, type FreeWindow, type PendingStep, type PlacementReasonKey, type RhythmPlan,
 } from "@felsmata/rhythm";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type TaskWithSteps,
@@ -12,6 +12,7 @@ const UNDATED_BUDGET_MINUTES = 2 * STEP_MINUTES;
 export interface DayPlan {
   date: string;
   level: ConditionLevel;
+  hasConditionToday?: boolean;
   reasonKey?: PlacementReasonKey;
   blocks: Block[];
   events: BusyInterval[];
@@ -55,7 +56,7 @@ function remainingMinutes(task: TaskWithSteps): number {
 }
 
 /** 締切からの逆算と睡眠の時刻は rhythm に任せ、その空き時間に 25 分の集中を並べる。 */
-export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan> {
+export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { currentWindow?: FreeWindow }> {
   const date = planDateFor(input.now, input.timeZone);
   const events: CalendarEvent[] = input.events.map((event, index) => ({
     id: `event-${String(index)}`,
@@ -87,18 +88,22 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan> {
   });
   const now = Date.parse(input.now);
   const capacity = capacityFor(input.level, input.score);
+  const windows = plan.slots
+    .map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }))
+    .filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE);
   const placement = placeBlocks({
     now,
     noon: atLocal(date, 12 * 60, input.timeZone),
     capacity,
-    windows: plan.slots
-      .map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }))
-      .filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE),
+    score: input.score,
+    windows,
     steps: pendingSteps(open, plan),
   });
   return {
     date,
     level: capacity.level,
+    hasConditionToday: input.level != null && Number.isFinite(input.score),
+    currentWindow: windows.find((window) => window.start <= now && now < window.end),
     ...placement,
     events: input.events,
     windDownAt: plan.windDown,

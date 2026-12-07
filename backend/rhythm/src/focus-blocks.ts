@@ -1,5 +1,5 @@
 import {
-  compareDeadlines, isHeavyDeferred, isHeavyPromoted, orderForCondition, type PlacementCapacity, type PlacementReasonKey,
+  capacityFor, compareDeadlines, isHeavyDeferred, isHeavyPromoted, orderForCondition, type PlacementCapacity, type PlacementReasonKey,
 } from "./condition-placement.js";
 import type { TaskLoad } from "./task-estimates.js";
 import { MINUTE } from "./time.js";
@@ -33,23 +33,19 @@ interface PlacedFocus {
   step: PendingStep;
   start: number;
   end: number;
+  windowEnd: number;
   restEnd: number;
   restMinutes: number;
 }
 
 function placeFocus(step: PendingStep, start: number, windowEnd: number, restMinutes: number): PlacedFocus {
   const end = start + step.minutes * MINUTE;
-  return { step, start, end, restEnd: Math.min(windowEnd, end + restMinutes * MINUTE), restMinutes };
+  return { step, start, end, windowEnd, restEnd: Math.min(windowEnd, end + restMinutes * MINUTE), restMinutes };
 }
 
-function adjustHeavyPlacement(
+function deferHeavyFocus(
   focus: PlacedFocus[], windows: FreeWindow[], capacity: PlacementCapacity, now: number, noon: number,
-): { focus: PlacedFocus[]; reasonKey?: PlacementReasonKey } {
-  if (capacity.heavyPlacement !== "later") {
-    const morningHeavy = focus.some((slot) => slot.start < noon && isHeavyPromoted(slot.step, capacity, now));
-    return morningHeavy ? { focus, reasonKey: "good_heavy_morning" } : { focus };
-  }
-
+): PlacedFocus[] {
   const backwards = [...windows].reverse();
   let nextStart = Infinity;
   const latest = [...focus].reverse().map((slot) => {
@@ -71,13 +67,10 @@ function adjustHeavyPlacement(
   }).reverse();
 
   let cursor = now;
-  let placedLater = false;
-  let earlierLightWork = false;
   const adjusted: PlacedFocus[] = [];
   for (const { slot, last, deferred } of latest) {
     if (!deferred) {
       cursor = slot.restEnd;
-      earlierLightWork ||= slot.step.load !== "heavy";
       adjusted.push(slot);
       continue;
     }
@@ -86,28 +79,28 @@ function adjustHeavyPlacement(
     const window = windows.find(({ start, end }) => Math.max(start, from) + durationWithRest <= end);
     const placed = window ? placeFocus(slot.step, Math.max(from, window.start), window.end, slot.restMinutes) : last;
     cursor = placed.restEnd;
-    placedLater ||= placed.start > slot.start || earlierLightWork;
     adjusted.push(placed);
   }
-  return placedLater ? { focus: adjusted, reasonKey: "low_heavy_later" } : { focus: adjusted };
+  return adjusted;
 }
 
-export function placeBlocks(input: {
+interface PlacementInput {
   now: number;
   noon: number;
   windows: FreeWindow[];
   steps: PendingStep[];
   capacity: PlacementCapacity;
-}): { blocks: Block[]; reasonKey?: PlacementReasonKey } {
-  const { capacity, now, noon } = input;
-  const ordered = orderForCondition(input.steps, capacity, now);
+  score?: number | null;
+}
+
+function scheduleFocus({ capacity, now, noon, steps, windows }: PlacementInput): PlacedFocus[] {
+  const ordered = orderForCondition(steps, capacity, now);
   const afternoon = capacity.heavyPlacement === "earlier"
-    ? [...input.steps].sort(compareDeadlines)
+    ? [...steps].sort(compareDeadlines)
     : ordered;
   const scheduled = new Set<PendingStep>();
   const spent = new Map<string, number>();
   const focus: PlacedFocus[] = [];
-  const windows = [...input.windows].sort((a, b) => a.start - b.start);
   let focusMinutes = 0;
 
   for (const window of windows) {
@@ -129,11 +122,52 @@ export function placeBlocks(input: {
       cursor = slot.restEnd;
     }
   }
-  const adjusted = adjustHeavyPlacement(focus, windows, capacity, now, noon);
+  return focus;
+}
+
+function startWithoutPriorBreaks(slot: PlacedFocus, focus: PlacedFocus[]): number {
+  let start = slot.start;
+  for (const prior of focus) {
+    if (prior === slot) break;
+    if (prior.windowEnd === slot.windowEnd) start -= prior.restEnd - prior.end;
+  }
+  return start;
+}
+
+function startsLater(slot: PlacedFocus, focus: PlacedFocus[], other: PlacedFocus, otherFocus: PlacedFocus[]): boolean {
+  return slot.start > other.start && (slot.windowEnd !== other.windowEnd
+    || startWithoutPriorBreaks(slot, focus) > startWithoutPriorBreaks(other, otherFocus));
+}
+
+function placementReason(input: PlacementInput, focus: PlacedFocus[]): PlacementReasonKey | undefined {
+  const { capacity, now, noon } = input;
+  if (capacity.heavyPlacement === "unchanged") return undefined;
+  const steady = scheduleFocus({ ...input, capacity: capacityFor("steady", input.score) });
+  for (const [index, slot] of focus.entries()) {
+    const usualIndex = steady.findIndex(({ step }) => step === slot.step);
+    const usual = steady[usualIndex];
+    if (isHeavyDeferred(slot.step, capacity, now) && usual) {
+      if (index > usualIndex || startsLater(slot, focus, usual, steady)) return "low_heavy_later";
+    }
+    if (slot.start < noon && isHeavyPromoted(slot.step, capacity, now)) {
+      const promoted = usual ? index < usualIndex || startsLater(usual, steady, slot, focus) : index < steady.length;
+      if (promoted) return "good_heavy_morning";
+    }
+  }
+  return undefined;
+}
+
+export function placeBlocks(input: PlacementInput): { blocks: Block[]; reasonKey?: PlacementReasonKey } {
+  const windows = [...input.windows].sort((a, b) => a.start - b.start);
+  const sortedInput = { ...input, windows };
+  const initial = scheduleFocus(sortedInput);
+  const { capacity, now, noon } = input;
+  const focus = capacity.heavyPlacement === "later" ? deferHeavyFocus(initial, windows, capacity, now, noon) : initial;
+  const reasonKey = placementReason(sortedInput, focus);
   const blocks: Block[] = [];
-  for (const { step, start, end, restEnd } of adjusted.focus) {
+  for (const { step, start, end, restEnd } of focus) {
     blocks.push({ kind: "focus", start, end, taskId: step.taskId, stepId: step.stepId, title: step.stepTitle || step.taskTitle });
     if (restEnd > end) blocks.push({ kind: "break", start: end, end: restEnd, title: "休憩" });
   }
-  return adjusted.reasonKey ? { blocks, reasonKey: adjusted.reasonKey } : { blocks };
+  return reasonKey ? { blocks, reasonKey } : { blocks };
 }

@@ -1,5 +1,6 @@
+import type { Block, FreeWindow } from "@felsmata/rhythm";
 import type { DayPlan } from "./day-plan";
-import type { CallKind, ConditionLevel, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
+import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
 
 export interface CallContextInput {
   kind: CallKind;
@@ -7,6 +8,7 @@ export interface CallContextInput {
   timeZone: string;
   profile: ProfileRow;
   plan: DayPlan;
+  currentWindow?: FreeWindow;
   tasks: TaskWithSteps[];
   categories: string[];
   recentSummaries: string[];
@@ -37,11 +39,29 @@ const GOALS: Record<CallKind, string> = {
   manual: "本人の用件を聞き、タスクと予定に関わることなら案を出して一緒に決める。",
 };
 
-const CONDITION_NOTES: Record<ConditionLevel, string> = {
-  low: "今日は余裕が少なめ。休憩を長めに取り、重い作業は減らす案にしてある。体調の原因は断定しない。",
-  steady: "今日の余裕はいつもどおり。",
-  good: "今日は余裕がある。重めの作業を前半に置く案にしてある。",
-};
+function conditionNote(plan: DayPlan): string {
+  if (!plan.hasConditionToday) return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。";
+  switch (plan.level) {
+    case "low": {
+      const proposal = plan.reasonKey === "low_heavy_later"
+        ? "休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。"
+        : "休憩を長めに取りながら進める案にしてある。";
+      return `今日の余裕の目安は低め。${proposal}あくまで目安として伝え、体調やその原因は断定しない。`;
+    }
+    case "good":
+      return plan.reasonKey === "good_heavy_morning"
+        ? "今日の余裕の目安は高め。重い作業を前半に寄せる案にしてある。"
+        : "今日の余裕の目安は高め。";
+    case "steady":
+      return "今日の余裕の目安はいつもどおり。";
+  }
+}
+
+function inCurrentGap(input: CallContextInput, focus: Block): boolean {
+  const now = Date.parse(input.now);
+  const window = input.currentWindow;
+  return window !== undefined && window.start <= now && now <= focus.start && focus.end <= window.end;
+}
 
 function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
@@ -68,7 +88,9 @@ export function buildCallVariables(input: CallContextInput): CallVariables {
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
   const focus = plan.blocks.filter((block) => block.kind === "focus");
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
-  const firstFocus = focus[0] ? `${at(focus[0].start)}に「${taskTitle.get(focus[0].taskId ?? "") ?? focus[0].title}」` : null;
+  const first = focus[0];
+  const firstFocus = first && (input.kind !== "checkin" || inCurrentGap(input, first))
+    ? `${at(first.start)}に「${taskTitle.get(first.taskId ?? "") ?? first.title}」` : null;
   const memory = [
     ...input.recentSummaries.map((summary) => `前回までの通話: ${summary}`),
     ...input.memories.map((item) => (item.kind === "short" ? `最近のこと: ${item.body}` : `覚えていること: ${item.body}`)),
@@ -80,7 +102,7 @@ export function buildCallVariables(input: CallContextInput): CallVariables {
     opening_line: opening(input, firstFocus),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
-    condition_note: CONDITION_NOTES[plan.level],
+    condition_note: conditionNote(plan),
     schedule: plan.events.length > 0
       ? plan.events.map((event) => `${at(event.start)}-${at(event.end)} ${event.title || "予定"}`).join(" / ")
       : "今日の固定の予定はない",

@@ -5,7 +5,7 @@ import Testing
 struct ConditionPlacementTests {
     @Test(arguments: [
         ("low_heavy_later", "余裕の目安が低めなので、重い作業は後半に"),
-        ("good_heavy_morning", "余裕の目安が高めなので、重い作業は早めに"),
+        ("good_heavy_morning", "余裕の目安が高めなので、重い作業は前半に"),
         ("future_key", nil),
         (nil, nil),
     ] as [(String?, String?)])
