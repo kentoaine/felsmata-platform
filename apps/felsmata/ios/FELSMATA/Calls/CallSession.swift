@@ -2,6 +2,7 @@ import AVFAudio
 import Combine
 import ElevenLabs
 import LiveKit
+import os
 import SwiftUI
 
 enum ReviewGroup: String, CaseIterable {
@@ -79,9 +80,17 @@ final class CallSession: Identifiable {
         case connecting, talking, wrappingUp, review, failed
     }
 
+    struct StartFailure {
+        let reason: CallFailure
+        let stage: CallStartStage
+        let elapsedMilliseconds: Int64
+    }
+
+    private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
     let id = UUID()
     let kind: CallKind
     private(set) var phase: Phase = .connecting
+    private(set) var startFailure: StartFailure?
     var seconds = 0
     private(set) var lines: [CallLine] = []
     private(set) var aiTalking = false
@@ -94,6 +103,7 @@ final class CallSession: Identifiable {
     @ObservationIgnored private var callKitID: UUID?
     @ObservationIgnored private var callID: UUID?
     @ObservationIgnored private var conversation: Conversation?
+    @ObservationIgnored private var disconnectedDuringStart = false
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var noted: [NotedItem] = []
     @ObservationIgnored private var answeredTools = Set<String>()
@@ -106,21 +116,40 @@ final class CallSession: Identifiable {
 
     func owns(callKitID id: UUID) -> Bool { callKitID == id }
 
-    func start() async {
+    func start(requestMicrophone: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
+        let started = ContinuousClock.now
+        var stage = CallStartStage.microphone
         do {
-            guard await AVAudioApplication.requestRecordPermission() else { throw APIClient.Failure.notConfigured }
-            if callKitID == nil { callKitID = try await CallKitService.shared.startOutgoing() }
+            guard await requestMicrophone() else { throw CallFailure.micDenied }
+            guard phase == .connecting else { return }
+            if callKitID == nil {
+                stage = .callKit
+                let id = try await CallKitService.shared.startOutgoing()
+                guard phase == .connecting else {
+                    CallKitService.shared.end(id)
+                    return
+                }
+                callKitID = id
+            }
+            stage = .api
             let day = store.dayInput()
             let query = [store.nowTask?.title, store.nextEvent?.title, "最近の気がかり 予定 睡眠"].compactMap { $0 }.joined(separator: " ")
             let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", CallStartInput(
                 kind: kind, now: day.now, events: day.events, sleep: day.sleep,
                 localMemories: (try? store.memory.search(query)) ?? []))
+            guard phase == .connecting else { return }
             callID = response.callId
+            stage = .voice
             ElevenLabs.configure(.init(logLevel: .error, debugMode: false))
             LiveKitSDK.disableLogging()
             let conversation = try await ElevenLabs.startConversation(auth: .conversationToken(response.conversationToken),
-                                                                      config: configuration(variables: response.variables))
+                                                                      config: configuration(variables: response.variables, started: started))
             guard phase == .connecting else {
+                await conversation.endConversation()
+                return
+            }
+            if disconnectedDuringStart {
+                failStart(.voiceConnect, at: .voice, since: started)
                 await conversation.endConversation()
                 return
             }
@@ -129,20 +158,43 @@ final class CallSession: Identifiable {
             if let callKitID { CallKitService.shared.reportConnected(callKitID) }
             phase = .talking
         } catch {
-            CallKitService.shared.end(callKitID)
-            phase = .failed
+            guard phase == .connecting else { return }
+            failStart(CallFailure.classify(error, at: stage), at: stage, since: started)
         }
     }
 
-    private func configuration(variables: [String: String]) -> ConversationConfig {
+    private func failStart(_ reason: CallFailure, at stage: CallStartStage, since started: ContinuousClock.Instant) {
+        let milliseconds = Int64(started.duration(to: .now) / .milliseconds(1))
+        startFailure = StartFailure(reason: reason, stage: stage, elapsedMilliseconds: milliseconds)
+        phase = .failed
+        let kind = stage == .callKit ? reason.diagnosticCode : reason.kindCode
+        let status = reason.httpStatus.map(String.init) ?? "-"
+        let serverCode = reason.serverCode ?? "-"
+        Self.logger.error("kind=\(kind, privacy: .public) http=\(status, privacy: .public) server_code=\(serverCode, privacy: .public) stage=\(stage.rawValue, privacy: .public) elapsed_ms=\(milliseconds, privacy: .public)")
+        if let callKitID { CallKitService.shared.end(callKitID) }
+    }
+
+    private func configuration(variables: [String: String], started: ContinuousClock.Instant) -> ConversationConfig {
         ConversationConfig(
             conversationOverrides: .init(textOnly: false),
             dynamicVariables: variables,
-            onDisconnect: { [weak self] _ in Task { @MainActor in await self?.hangUp() } },
+            onDisconnect: { [weak self] _ in Task { @MainActor in await self?.voiceDisconnected(since: started) } },
             startupConfiguration: .init(agentReadyTimeout: 15),
             audioConfiguration: .init(recordingAlwaysPrepared: false),
             onAgentResponse: { [weak self] text, _ in Task { @MainActor in self?.append(text, fromAI: true) } },
             onUserTranscript: { [weak self] text, _ in Task { @MainActor in self?.append(text, fromAI: false) } })
+    }
+
+    private func voiceDisconnected(since started: ContinuousClock.Instant) async {
+        if phase == .connecting {
+            disconnectedDuringStart = true
+        } else if phase == .talking, conversation?.conversationMetadata == nil, lines.isEmpty {
+            subscriptions.removeAll()
+            conversation = nil
+            failStart(.voiceConnect, at: .voice, since: started)
+        } else {
+            await hangUp()
+        }
     }
 
     private func observe(_ conversation: Conversation) {

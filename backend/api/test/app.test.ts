@@ -15,6 +15,7 @@ function rpc(body: object, bearer: string | null = connection) {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -47,6 +48,15 @@ describe("API の入口", () => {
     expect(url).toBe("https://example.supabase.co/rest/v1/rpc/fm_mcp_tasks");
     expect(init.body).toBe(JSON.stringify({ p_key: connection }));
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer publishable");
+  });
+
+  it("MCP の上流 401 は JSON-RPC エラーで返し、ログには RPC 名とステータスを記録する", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: 401 })));
+    const response = await rpc({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "list_tasks" } });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ jsonrpc: "2.0", id: 7, error: { code: -32602, message: "database_unauthorized" } });
+    expect(log.mock.calls).toEqual([["PostgREST", "fm_mcp_tasks", 401]]);
   });
 });
 

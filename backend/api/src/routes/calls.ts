@@ -8,6 +8,7 @@ import type { Env } from "../env";
 import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, memoryRow, taskRow, type CallItemRow } from "../models";
 import { askStructured } from "../openai";
+import { logUpstreamStatus } from "../upstream-log";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
 import { createTask, listTasks } from "./tasks";
@@ -58,7 +59,10 @@ const conversation = z.object({
 
 async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S): Promise<z.infer<S>> {
   const response = await fetch(`${ELEVENLABS}/${path}`, { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
-  if (!response.ok) throw new HttpError(502, "voice_service_error");
+  if (!response.ok) {
+    logUpstreamStatus("ElevenLabs", "conversation_token", response.status);
+    throw new HttpError(502, "voice_service_error");
+  }
   return schema.parse(await response.json());
 }
 
