@@ -1,0 +1,134 @@
+import SwiftUI
+
+struct DayValue: Equatable {
+    var date: Date
+    var value: Double
+}
+
+struct MetricSeries: Identifiable {
+    let id: String
+    let unit: String
+    var decimals = 0
+    let about: String
+    let values: [DayValue]
+
+    func text(_ value: Double) -> String {
+        String(format: "%.\(decimals)f", value)
+    }
+}
+
+struct MetricSegment: Identifiable {
+    let id = UUID()
+    let name: String
+    let value: String
+    let fraction: Double
+    let color: Color
+}
+
+struct MetricTile: Identifiable {
+    let id = UUID()
+    let symbol: String
+    let value: String
+    let name: String
+}
+
+struct Metric: Identifiable {
+    let id: String
+    let symbol: String
+    let score: Int?
+    let note: String
+    let up: Bool
+    let color: Color
+    let series: [MetricSeries]
+    let segments: [MetricSegment]
+    let tiles: [MetricTile]
+}
+
+enum MetricBuilder {
+    static func metrics(from rows: [DailyMetrics], openTaskCount: Int, calendar: Calendar = .current) -> [Metric] {
+        let today = rows.last { $0.day == Timestamp.day(.now, calendar: calendar) }
+        func series(_ id: String, unit: String, decimals: Int = 0, about: String, _ value: (DailyMetrics) -> Double?) -> MetricSeries? {
+            let values = rows.compactMap { row -> DayValue? in
+                guard let amount = value(row), let date = Timestamp.date(day: row.day, calendar: calendar) else { return nil }
+                return DayValue(date: date, value: amount)
+            }
+            return values.isEmpty ? nil : MetricSeries(id: id, unit: unit, decimals: decimals, about: about, values: values)
+        }
+
+        let pastSleep = rows.dropLast().suffix(7).compactMap(\.sleepMinutes)
+        let sleepDifference = today?.sleepMinutes.flatMap { slept -> Double? in
+            pastSleep.isEmpty ? nil : slept - pastSleep.reduce(0, +) / Double(pastSleep.count)
+        }
+        let light = today.flatMap { row -> Double? in
+            guard let total = row.sleepMinutes, let deep = row.deepMinutes, let rem = row.remMinutes else { return nil }
+            return max(0, total - deep - rem)
+        }
+        let sleepSegments: [MetricSegment] = {
+            guard let row = today, let total = row.sleepMinutes, total > 0, let light, let deep = row.deepMinutes, let rem = row.remMinutes else { return [] }
+            return [MetricSegment(name: "浅い", value: hoursMinutes(light), fraction: light / total, color: Theme.blue),
+                    MetricSegment(name: "レム", value: hoursMinutes(rem), fraction: rem / total, color: Theme.lavender),
+                    MetricSegment(name: "深い", value: hoursMinutes(deep), fraction: deep / total, color: Theme.magenta)]
+        }()
+
+        let sleep = Metric(
+            id: "睡眠", symbol: "bed.double", score: today?.sleepScore,
+            note: sleepDifference.map { "\(Int(abs($0).rounded()))分" } ?? "", up: (sleepDifference ?? 0) > 0, color: Theme.lavender,
+            series: [series("スコア", unit: "", about: "眠りの長さ・不足の積み重ね・時間帯のそろい方をまとめた目安。") { $0.sleepScore.map(Double.init) },
+                     series("時間", unit: "時間", decimals: 1, about: "眠っていた時間の合計。") { $0.sleepMinutes.map { $0 / 60 } },
+                     series("深い睡眠", unit: "分", about: "眠りのなかで最も深い段階の長さ。") { $0.deepMinutes },
+                     series("レム", unit: "分", about: "夢を見やすい段階の長さ。") { $0.remMinutes }].compactMap { $0 },
+            segments: sleepSegments,
+            tiles: [MetricTile(symbol: "moon", value: today?.sleepStart.map { clockTime($0, calendar) } ?? "–", name: "就寝"),
+                    MetricTile(symbol: "sun.max", value: today?.sleepEnd.map { clockTime($0, calendar) } ?? "–", name: "起床"),
+                    MetricTile(symbol: "clock", value: today?.sleepMinutes.map(hoursMinutes) ?? "–", name: "合計")])
+
+        let recovery = Metric(
+            id: "回復", symbol: "waveform.path.ecg", score: today?.recoveryScore, note: "", up: false, color: Theme.action,
+            series: [series("スコア", unit: "", about: "HRV と安静時心拍を、ふだんの値と比べた目安。") { $0.recoveryScore.map(Double.init) },
+                     series("HRV", unit: "ms", decimals: 1, about: "心拍の間隔のゆらぎ。個人差が大きいので、自分のふだんと比べる。") { $0.hrv },
+                     series("安静時心拍", unit: "bpm", about: "落ち着いているときの心拍。") { $0.restingHeartRate },
+                     series("呼吸", unit: "回/分", decimals: 1, about: "1分あたりの呼吸の回数。") { $0.respiratoryRate }].compactMap { $0 },
+            segments: [],
+            tiles: [MetricTile(symbol: "waveform.path.ecg", value: today?.hrv.map { String(Int($0.rounded())) } ?? "–", name: "HRV ms"),
+                    MetricTile(symbol: "heart", value: today?.restingHeartRate.map { String(Int($0.rounded())) } ?? "–", name: "心拍 bpm"),
+                    MetricTile(symbol: "wind", value: today?.respiratoryRate.map { String(Int($0.rounded())) } ?? "–", name: "呼吸 回/分")])
+
+        let scheduleSegments: [MetricSegment] = {
+            guard let free = today?.freeMinutes, let fixed = today?.fixedMinutes, free + fixed > 0 else { return [] }
+            return [MetricSegment(name: "空き", value: hoursMinutes(free), fraction: free / (free + fixed), color: Theme.action),
+                    MetricSegment(name: "予定", value: hoursMinutes(fixed), fraction: fixed / (free + fixed), color: Theme.blue)]
+        }()
+        let schedule = Metric(
+            id: "予定", symbol: "calendar", score: today?.scheduleScore,
+            note: today?.freeMinutes.map { "空き \(hoursMinutes($0))" } ?? "", up: false, color: Theme.blue,
+            series: [series("スコア", unit: "", about: "空き時間と予定の詰まり具合からみた、余裕の目安。") { $0.scheduleScore.map(Double.init) },
+                     series("空き", unit: "時間", decimals: 1, about: "起きている時間のうち、予定が入っていない時間。") { $0.freeMinutes.map { $0 / 60 } },
+                     series("固定の予定", unit: "時間", decimals: 1, about: "授業や会議など、動かせない予定の合計。") { $0.fixedMinutes.map { $0 / 60 } }].compactMap { $0 },
+            segments: scheduleSegments,
+            tiles: [MetricTile(symbol: "calendar", value: today?.eventCount.map(String.init) ?? "–", name: "予定"),
+                    MetricTile(symbol: "checkmark.square", value: String(openTaskCount), name: "タスク"),
+                    MetricTile(symbol: "arrow.left.and.right", value: today?.longestFreeMinutes.map(hoursMinutes) ?? "–", name: "最長の空き")])
+
+        return [sleep, recovery, schedule]
+    }
+
+    /// 直近 7 日の余裕の目安。記録がない日は nil。
+    static func week(from rows: [DailyMetrics], now: Date = .now, calendar: Calendar = .current) -> [(day: String, value: Int?)] {
+        let byDay = Dictionary(uniqueKeysWithValues: rows.map { ($0.day, $0.score) })
+        let symbols = ["日", "月", "火", "水", "木", "金", "土"]
+        return (0..<7).reversed().compactMap { offset -> (day: String, value: Int?)? in
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: now) else { return nil }
+            return (symbols[calendar.component(.weekday, from: date) - 1], byDay[Timestamp.day(date, calendar: calendar)] ?? nil)
+        }
+    }
+
+    static func hoursMinutes(_ minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    private static func clockTime(_ date: Date, _ calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+}

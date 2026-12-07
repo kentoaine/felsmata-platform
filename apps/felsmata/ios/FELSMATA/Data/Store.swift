@@ -1,0 +1,330 @@
+import SwiftUI
+
+/// 端末から読むもの。テストとプレビューでは固定の値に差し替える。
+struct DeviceSources {
+    var healthMetrics: (_ days: Int) async -> [DailyMetrics]
+    var events: (_ from: Date, _ to: Date) -> [BusyInterval]
+    var currentPlace: () -> String?
+
+    static let live = DeviceSources(
+        healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
+        events: { CalendarReader().events(from: $0, to: $1) },
+        currentPlace: { PlaceReader.shared.currentPlace })
+}
+
+@MainActor
+@Observable
+final class Store {
+    static let sleepNeedMinutes = 450.0
+
+    var categories: [TaskCategory] = []
+    var tab: AppTab = .home
+    var focus: FocusTarget?
+    var showsSettings = false
+    var cheerCount = 0
+    var nowIndex = 0
+    var tasks: [TaskItem] = []
+    var inbox: [InboxItem] = []
+    var timeline: [Slot] = []
+
+    var profile: ProfileDTO?
+    var plan: DayPlanDTO?
+    var condition: ConditionEstimate?
+    var metrics: [DailyMetrics] = []
+    var recentCalls: [CallDTO] = []
+    var activeCall: CallSession?
+    var isLoaded = false
+    var failed = false
+    var failureNote = ""
+
+    @ObservationIgnored let api: APIClient
+    @ObservationIgnored let database: LocalDatabase
+    @ObservationIgnored let sources: DeviceSources
+    @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
+    @ObservationIgnored private var categoryRows: [CategoryDTO] = []
+    @ObservationIgnored private var taskRows: [TaskDTO] = []
+    @ObservationIgnored private var events: [BusyInterval] = []
+    @ObservationIgnored private var ouraNights: [OuraNight] = []
+
+    init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
+        self.api = api
+        self.database = database
+        self.sources = sources
+    }
+
+    // MARK: - 画面から読む値
+
+    var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
+
+    var openTasks: [TaskItem] {
+        let order = plan?.blocks.compactMap(\.taskId) ?? []
+        return tasks.filter { !$0.isDone }.sorted { left, right in
+            (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
+        }
+    }
+
+    var nowTask: TaskItem? {
+        let list = openTasks
+        return list.isEmpty ? nil : list[nowIndex % list.count]
+    }
+
+    var nextEvent: BusyInterval? { events.first { $0.start > .now } }
+    var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
+    var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
+
+    func task(_ id: UUID) -> TaskItem? {
+        tasks.first { $0.id == id }
+    }
+
+    func color(for category: String) -> Color {
+        categories.first { $0.name == category }?.color ?? Theme.text3
+    }
+
+    // MARK: - 読み込み
+
+    func load() async {
+        do {
+            async let me: MeResponse = api.get("/v1/me")
+            async let list: TasksResponse = api.get("/v1/tasks")
+            let (meResponse, taskResponse) = try await (me, list)
+            profile = meResponse.profile
+            apply(categories: taskResponse.categories, tasks: taskResponse.tasks)
+            failed = false
+            isLoaded = true
+        } catch {
+            failed = true
+            failureNote = APIClient.Failure.note(for: error)
+            return
+        }
+        await refreshDay()
+        recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
+    }
+
+    /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
+    func refreshDay(now: Date = .now) async {
+        guard let profile else { return }
+        let calendar = Calendar.current
+        let startOfDay = calendar.startOfDay(for: now)
+        let awakeFrom = startOfDay.addingTimeInterval(TimeInterval(profile.wakeMinutes * 60))
+        let awakeTo = startOfDay.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
+        events = sources.events(startOfDay, awakeTo.addingTimeInterval(12 * 3600))
+
+        let sourcesInUse = profile.metricSources
+        if [sourcesInUse.sleep, sourcesInUse.hrv, sourcesInUse.restingHeartRate].contains("oura") {
+            let start = Timestamp.day(calendar.date(byAdding: .day, value: -30, to: now) ?? now)
+            let response: OuraSleepResponse? = try? await api.get("/v1/oura/sleep?start=\(start)&end=\(Timestamp.day(now))")
+            ouraNights = response?.nights ?? ouraNights
+        }
+        let merged = MetricMerge.merge(apple: await sources.healthMetrics(30), oura: ouraNights, sources: sourcesInUse)
+        let day = Timestamp.day(now, calendar: calendar)
+        var todayRow = merged.first { $0.day == day } ?? DailyMetrics(day: day)
+        let load = ScheduleLoad.measure(events: events, awakeFrom: awakeFrom, awakeTo: awakeTo)
+        todayRow.fixedMinutes = load.fixedMinutes
+        todayRow.freeMinutes = load.freeMinutes
+        todayRow.longestFreeMinutes = load.longestFreeMinutes
+        todayRow.eventCount = load.eventCount
+
+        let stored = (try? database.metrics()) ?? []
+        var byDay = Dictionary(uniqueKeysWithValues: stored.map { ($0.day, $0) })
+        for row in merged where row.day != day {
+            var updated = row
+            let old = byDay[row.day]
+            updated.freeMinutes = old?.freeMinutes
+            updated.fixedMinutes = old?.fixedMinutes
+            updated.longestFreeMinutes = old?.longestFreeMinutes
+            updated.eventCount = old?.eventCount
+            updated.score = old?.score
+            updated.sleepScore = old?.sleepScore
+            updated.recoveryScore = old?.recoveryScore
+            updated.scheduleScore = old?.scheduleScore
+            byDay[row.day] = updated
+        }
+        var history: [DailyMetrics] = []
+        for var row in byDay.values.filter({ $0.day < day }).sorted(by: { $0.day < $1.day }) {
+            if row.score == nil, let past = ConditionEstimator.estimate(today: row, history: history, sleepNeedMinutes: Self.sleepNeedMinutes) {
+                row.score = past.score
+                row.sleepScore = past.sleepScore
+                row.recoveryScore = past.recoveryScore
+                row.scheduleScore = past.scheduleScore
+                byDay[row.day] = row
+            }
+            history.append(row)
+        }
+        let estimate = ConditionEstimator.estimate(today: todayRow, history: history, sleepNeedMinutes: Self.sleepNeedMinutes)
+        todayRow.score = estimate?.score
+        todayRow.sleepScore = estimate?.sleepScore
+        todayRow.recoveryScore = estimate?.recoveryScore
+        todayRow.scheduleScore = estimate?.scheduleScore
+        byDay[day] = todayRow
+        metrics = byDay.values.sorted { $0.day < $1.day }
+        try? database.save(metrics)
+
+        if let estimate, estimate != condition {
+            try? await api.send("PUT", "/v1/condition/\(day)", ConditionInput(
+                score: estimate.score, level: estimate.level, sleepScore: estimate.sleepScore,
+                recoveryScore: estimate.recoveryScore, scheduleScore: estimate.scheduleScore))
+        }
+        condition = estimate
+        await refreshPlan(now: now)
+        await scheduleCalls(now: now)
+    }
+
+    func dayInput(now: Date = .now) -> DayInput {
+        DayInput(now: now, events: Array(events.prefix(60)), sleep: metrics.suffix(14).compactMap { row in
+            guard let start = row.sleepStart, let end = row.sleepEnd else { return nil }
+            return SleepNight(date: row.day, start: start, end: end, asleepMinutes: row.sleepMinutes.map { Int($0) })
+        })
+    }
+
+    func refreshPlan(now: Date = .now) async {
+        guard let day: DayPlanDTO = try? await api.send("POST", "/v1/plan/today", dayInput(now: now)) else { return }
+        plan = day
+        rebuild(now: now)
+        await FocusReminders.schedule(plan: day, taskTitles: Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) }), now: now)
+    }
+
+    private func scheduleCalls(now: Date) async {
+        guard let profile else { return }
+        let timing = CallTiming(outcomes: (try? database.callOutcomes()) ?? [])
+        let calls = CallPlanner.plan(profile: profile, events: events, now: now, timing: timing, currentPlace: sources.currentPlace())
+        try? await api.send("PUT", "/v1/calls/schedule", ["calls": calls])
+    }
+
+    private func apply(categories: [CategoryDTO], tasks: [TaskDTO]) {
+        categoryRows = categories
+        taskRows = tasks
+        rebuild(now: .now)
+    }
+
+    private func rebuild(now: Date) {
+        categories = categoryRows.map { TaskCategory(serverID: $0.id, name: $0.name, color: Color(hexString: $0.color)) }
+        let planned = Set(plan?.blocks.compactMap(\.taskId) ?? [])
+        tasks = taskRows.filter { $0.status != "inbox" }
+            .map { TaskMapping.item($0, categories: categoryRows, plannedToday: planned, now: now) }
+        inbox = taskRows.filter { $0.status == "inbox" }
+            .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
+        if let plan {
+            timeline = Timeline.slots(plan: plan, taskTitles: Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) }), now: now)
+        }
+    }
+
+    private func replace(_ task: TaskDTO) {
+        if let index = taskRows.firstIndex(where: { $0.id == task.id }) { taskRows[index] = task } else { taskRows.append(task) }
+        rebuild(now: .now)
+    }
+
+    private func attempt(_ work: @escaping () async throws -> Void) {
+        Task {
+            do {
+                try await work()
+                failed = false
+            } catch {
+                failed = true
+                await load()
+            }
+        }
+    }
+
+    // MARK: - 操作
+
+    func startFocus(on taskID: UUID) {
+        guard let task = task(taskID), let sub = task.nextSub else { return }
+        focus = FocusTarget(taskID: task.id, subID: sub.id)
+    }
+
+    func toggle(sub subID: UUID, in taskID: UUID) {
+        guard let t = tasks.firstIndex(where: { $0.id == taskID }),
+              let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return }
+        tasks[t].subs[s].done.toggle()
+        let done = tasks[t].subs[s].done
+        if done { cheerCount += 1 }
+        attempt { [self] in
+            replace(try await api.send("PATCH", "/v1/steps/\(subID.uuidString.lowercased())", ["done": done]))
+            await refreshPlan()
+        }
+    }
+
+    func setCategory(_ category: String, for taskID: UUID) {
+        guard let t = tasks.firstIndex(where: { $0.id == taskID }),
+              let row = categoryRows.first(where: { $0.name == category }) else { return }
+        tasks[t].category = category
+        attempt { [self] in
+            replace(try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString.lowercased())", TaskPatch(categoryId: row.id)))
+        }
+    }
+
+    func addCategory(_ name: String) {
+        guard !categories.contains(where: { $0.name == name }) else { return }
+        let color = TaskMapping.palette[categories.count % TaskMapping.palette.count]
+        attempt { [self] in
+            let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
+            categoryRows.append(created)
+            rebuild(now: .now)
+        }
+    }
+
+    func add(title: String, minutes: Int = 25, category: String? = nil) {
+        let calendar = Calendar.current
+        let endOfToday = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: .now))?.addingTimeInterval(-60)
+        let categoryID = categoryRows.first { $0.name == category }?.id
+        attempt { [self] in
+            replace(try await api.send("POST", "/v1/tasks", NewTaskInput(title: title, categoryId: categoryID, dueAt: endOfToday, minutes: minutes)))
+            await refreshPlan()
+        }
+    }
+
+    func decompose(_ taskID: UUID) {
+        attempt { [self] in
+            replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString.lowercased())/decompose", [String: String]()))
+            await refreshPlan()
+        }
+    }
+
+    func accept(_ item: InboxItem) {
+        inbox.removeAll { $0.id == item.id }
+        attempt { [self] in
+            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString.lowercased())", TaskPatch(status: "open")))
+            await refreshPlan()
+        }
+    }
+
+    func drop(_ item: InboxItem) {
+        inbox.removeAll { $0.id == item.id }
+        attempt { [self] in
+            try await api.delete("/v1/tasks/\(item.id.uuidString.lowercased())")
+            taskRows.removeAll { $0.id == item.id }
+        }
+    }
+
+    func delete(_ taskID: UUID) {
+        tasks.removeAll { $0.id == taskID }
+        attempt { [self] in
+            try await api.delete("/v1/tasks/\(taskID.uuidString.lowercased())")
+            taskRows.removeAll { $0.id == taskID }
+            await refreshPlan()
+        }
+    }
+
+    func update(_ patch: ProfilePatch) async throws {
+        let response: MeResponse = try await api.send("PUT", "/v1/me", patch)
+        profile = response.profile
+        categoryRows = response.categories
+        rebuild(now: .now)
+    }
+
+    func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
+        guard activeCall == nil else { return }
+        let session = CallSession(kind: kind, store: self, callKitID: callKitID)
+        activeCall = session
+        Task { await session.start() }
+    }
+
+    func callEndedBySystem(_ callKitID: UUID) {
+        guard let session = activeCall, session.owns(callKitID: callKitID) else { return }
+        Task { await session.hangUp() }
+    }
+
+    func recordCallOutcome(kind: CallKind, answered: Bool) {
+        try? database.record(CallOutcome(at: .now, kind: kind.rawValue, answered: answered, place: sources.currentPlace()))
+    }
+}

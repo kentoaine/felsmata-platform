@@ -1,0 +1,331 @@
+import Foundation
+
+// felsmata-api（backend/api）とやり取りする形。サーバーの行は snake_case、それ以外は camelCase で届く。
+
+struct ProfileDTO: Codable, Equatable {
+    var userId: UUID
+    var displayName: String
+    var lifeContext: String
+    var bedtimeMinutes: Int
+    var wakeMinutes: Int
+    var morningCallMinutes: Int?
+    var eveningCallMinutes: Int?
+    var metricSources: MetricSources
+    var onboardedAt: String?
+}
+
+struct CategoryDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var name: String
+    var color: String
+    var position: Int
+}
+
+struct StepDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var taskId: UUID
+    var title: String
+    var minutes: Int
+    var position: Int
+    var doneAt: String?
+}
+
+struct PrepDTO: Codable, Equatable {
+    var status: String
+}
+
+struct TaskDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var categoryId: UUID?
+    var title: String
+    var goal: String
+    var dueAt: Date?
+    var load: String
+    var status: String
+    var source: String
+    var createdAt: Date
+    var completedAt: Date?
+    var fmTaskSteps: [StepDTO]
+    var fmPrepRequests: [PrepDTO]?
+}
+
+struct MeResponse: Codable {
+    var profile: ProfileDTO
+    var categories: [CategoryDTO]
+}
+
+struct TasksResponse: Codable {
+    var categories: [CategoryDTO]
+    var tasks: [TaskDTO]
+}
+
+struct MetricSources: Codable, Equatable {
+    var sleep = "apple"
+    var hrv = "apple"
+    var restingHeartRate = "apple"
+
+    private enum WireKeys: String, CodingKey {
+        case sleep, hrv
+        case restingHeartRate = "resting_heart_rate"
+    }
+
+    private enum ReadKeys: String, CodingKey {
+        case sleep, hrv, restingHeartRate
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: ReadKeys.self)
+        sleep = try container.decodeIfPresent(String.self, forKey: .sleep) ?? "apple"
+        hrv = try container.decodeIfPresent(String.self, forKey: .hrv) ?? "apple"
+        restingHeartRate = try container.decodeIfPresent(String.self, forKey: .restingHeartRate) ?? "apple"
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: WireKeys.self)
+        try container.encode(sleep, forKey: .sleep)
+        try container.encode(hrv, forKey: .hrv)
+        try container.encode(restingHeartRate, forKey: .restingHeartRate)
+    }
+}
+
+struct ProfilePatch: Encodable {
+    struct NewCategory: Encodable {
+        var name: String
+        var color: String
+    }
+
+    var displayName: String?
+    var lifeContext: String?
+    var bedtimeMinutes: Int?
+    var wakeMinutes: Int?
+    var morningCallMinutes: Int??
+    var eveningCallMinutes: Int??
+    var metricSources: MetricSources?
+    var onboarded: Bool?
+    var categories: [NewCategory]?
+
+    enum CodingKeys: String, CodingKey {
+        case displayName, lifeContext, bedtimeMinutes, wakeMinutes, morningCallMinutes, eveningCallMinutes
+        case metricSources, onboarded, categories
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encodeIfPresent(displayName, forKey: .displayName)
+        try container.encodeIfPresent(lifeContext, forKey: .lifeContext)
+        try container.encodeIfPresent(bedtimeMinutes, forKey: .bedtimeMinutes)
+        try container.encodeIfPresent(wakeMinutes, forKey: .wakeMinutes)
+        if let value = morningCallMinutes { try container.encode(value, forKey: .morningCallMinutes) }
+        if let value = eveningCallMinutes { try container.encode(value, forKey: .eveningCallMinutes) }
+        try container.encodeIfPresent(metricSources, forKey: .metricSources)
+        try container.encodeIfPresent(onboarded, forKey: .onboarded)
+        try container.encodeIfPresent(categories, forKey: .categories)
+    }
+}
+
+struct NewTaskInput: Encodable {
+    var title: String
+    var categoryId: UUID?
+    var dueAt: Date?
+    var minutes = 25
+    var status = "open"
+    var source = "manual"
+}
+
+struct TaskPatch: Encodable {
+    var title: String?
+    var categoryId: UUID?
+    var dueAt: Date?
+    var status: String?
+}
+
+struct BusyInterval: Codable, Equatable {
+    var start: Date
+    var end: Date
+    var title: String
+}
+
+struct SleepNight: Codable, Equatable {
+    var date: String
+    var start: Date
+    var end: Date
+    var asleepMinutes: Int?
+}
+
+struct DayInput: Encodable {
+    var now: Date
+    var events: [BusyInterval]
+    var sleep: [SleepNight]
+}
+
+struct PlanBlock: Codable, Equatable {
+    var kind: String
+    var start: Double
+    var end: Double
+    var taskId: UUID?
+    var stepId: UUID?
+    var title: String
+
+    var startDate: Date { Date(timeIntervalSince1970: start / 1000) }
+    var endDate: Date { Date(timeIntervalSince1970: end / 1000) }
+}
+
+struct DayPlanDTO: Codable, Equatable {
+    var date: String
+    var level: String
+    var blocks: [PlanBlock]
+    var events: [BusyInterval]
+    var windDownAt: Date
+    var bedtimeAt: Date
+    var sleepDebtMinutes: Int
+}
+
+struct ConditionDayDTO: Codable, Equatable {
+    var day: String
+    var score: Int
+    var level: String
+    var sleepScore: Int?
+    var recoveryScore: Int?
+    var scheduleScore: Int?
+}
+
+struct ConditionDaysResponse: Codable {
+    var days: [ConditionDayDTO]
+}
+
+struct ConditionInput: Encodable {
+    var score: Int
+    var level: String
+    var sleepScore: Int?
+    var recoveryScore: Int?
+    var scheduleScore: Int?
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(score, forKey: .score)
+        try container.encode(level, forKey: .level)
+        try container.encode(sleepScore, forKey: .sleepScore)
+        try container.encode(recoveryScore, forKey: .recoveryScore)
+        try container.encode(scheduleScore, forKey: .scheduleScore)
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case score, level, sleepScore, recoveryScore, scheduleScore
+    }
+}
+
+enum CallKind: String, Codable {
+    case morning, evening, checkin, manual
+}
+
+struct CallStartInput: Encodable {
+    var kind: CallKind
+    var now: Date
+    var events: [BusyInterval]
+    var sleep: [SleepNight]
+    var localMemories: [String]
+}
+
+struct CallStartResponse: Codable {
+    var callId: UUID
+    var conversationToken: String
+    var variables: [String: String]
+}
+
+struct NotedItem: Encodable, Equatable {
+    var group: String
+    var title: String
+}
+
+struct CallFinishInput: Encodable {
+    var conversationId: String
+    var noted: [NotedItem]
+    var transcript: String
+}
+
+struct CallDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var kind: String
+    var startedAt: Date
+    var endedAt: Date?
+    var summary: String
+}
+
+struct CallItemDetail: Codable, Equatable {
+    var minutes: Int?
+    var dueAt: String?
+    var category: String?
+    var goal: String?
+    var taskTitle: String?
+    var lasting: Bool?
+}
+
+struct CallItemDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var callId: UUID
+    var itemGroup: String
+    var title: String
+    var detail: CallItemDetail
+}
+
+struct CallFinishResponse: Codable {
+    var call: CallDTO
+    var items: [CallItemDTO]
+    var transcript: String
+}
+
+struct CallsResponse: Codable {
+    var calls: [CallDTO]
+}
+
+struct CaptureTask: Codable, Equatable {
+    var title: String
+    var minutes: Int
+    var dueAt: String?
+}
+
+struct CaptureResponse: Codable {
+    var tasks: [CaptureTask]
+}
+
+struct PlannedCall: Codable, Equatable {
+    var at: Date
+    var kind: CallKind
+}
+
+struct OuraStatus: Codable, Equatable {
+    var connected: Bool
+    var clientId: String
+}
+
+struct OuraNight: Codable, Equatable {
+    var date: String
+    var start: String
+    var end: String
+    var asleepMinutes: Int?
+    var hrv: Double?
+    var restingHeartRate: Double?
+}
+
+struct OuraSleepResponse: Codable {
+    var nights: [OuraNight]
+}
+
+struct McpKeyRow: Codable, Equatable, Identifiable {
+    var id: UUID
+    var label: String
+    var createdAt: Date
+    var lastUsedAt: Date?
+}
+
+struct McpKeysResponse: Codable {
+    var keys: [McpKeyRow]
+}
+
+struct McpKeyCreated: Codable {
+    var key: String
+    var row: McpKeyRow
+    var endpoint: String
+}

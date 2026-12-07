@@ -11,3 +11,6 @@ DerivedData/
 .wrangler/
 .claude/worktrees/
 docs/felsmata-context/履歴/
+xcuserdata/
+*.xcuserstate
+__pycache__/

@@ -1,0 +1,88 @@
+import { zValidator } from "@hono/zod-validator";
+import { Hono } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "../auth";
+import type { Db } from "../db";
+import { HttpError } from "../http";
+import { categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
+
+const source = z.enum(["oura", "apple"]);
+
+const profilePatch = z.object({
+  displayName: z.string().trim().max(40).optional(),
+  lifeContext: z.string().trim().max(400).optional(),
+  bedtimeMinutes: z.number().int().min(1200).max(1680).optional(),
+  wakeMinutes: z.number().int().min(240).max(720).optional(),
+  morningCallMinutes: z.number().int().min(240).max(780).nullable().optional(),
+  eveningCallMinutes: z.number().int().min(1080).max(1560).nullable().optional(),
+  metricSources: z.object({ sleep: source, hrv: source, resting_heart_rate: source }).optional(),
+  onboarded: z.literal(true).optional(),
+  categories: z.array(z.object({
+    name: z.string().trim().min(1).max(24),
+    color: z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+  })).max(8).optional(),
+});
+
+const conditionInput = z.object({
+  score: z.number().int().min(0).max(100),
+  level: z.enum(["low", "steady", "good"]),
+  sleepScore: z.number().int().min(0).max(100).nullable(),
+  recoveryScore: z.number().int().min(0).max(100).nullable(),
+  scheduleScore: z.number().int().min(0).max(100).nullable(),
+});
+
+export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
+  const [existing] = await db.select("fm_profiles", "select=*", profileRow);
+  if (existing) return existing;
+  const [created] = await db.upsert("fm_profiles", "user_id", { user_id: userId }, profileRow);
+  if (!created) throw new HttpError(502, "database_error");
+  return created;
+}
+
+export const profile = new Hono<AppEnv>()
+  .get("/me", async (c) => {
+    const db = c.var.db;
+    const [me, categories] = await Promise.all([
+      loadProfile(db, c.var.user.userId),
+      db.select("fm_categories", "select=*&order=position.asc", categoryRow),
+    ]);
+    return c.json({ profile: me, categories });
+  })
+  .put("/me", zValidator("json", profilePatch), async (c) => {
+    const db = c.var.db;
+    const patch = c.req.valid("json");
+    await loadProfile(db, c.var.user.userId);
+    const [updated] = await db.update("fm_profiles", `user_id=eq.${c.var.user.userId}`, {
+      ...(patch.displayName === undefined ? {} : { display_name: patch.displayName }),
+      ...(patch.lifeContext === undefined ? {} : { life_context: patch.lifeContext }),
+      ...(patch.bedtimeMinutes === undefined ? {} : { bedtime_minutes: patch.bedtimeMinutes }),
+      ...(patch.wakeMinutes === undefined ? {} : { wake_minutes: patch.wakeMinutes }),
+      ...(patch.morningCallMinutes === undefined ? {} : { morning_call_minutes: patch.morningCallMinutes }),
+      ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
+      ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
+      ...(patch.onboarded ? { onboarded_at: new Date().toISOString() } : {}),
+      updated_at: new Date().toISOString(),
+    }, profileRow);
+    if (patch.categories && patch.categories.length > 0) {
+      await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
+    }
+    const categories = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
+    return c.json({ profile: updated, categories });
+  })
+  .get("/condition", async (c) => {
+    const days = await c.var.db.select("fm_condition_daily", "select=*&order=day.desc&limit=370", conditionRow);
+    return c.json({ days });
+  })
+  .put("/condition/:day", zValidator("param", z.object({ day: z.iso.date() })), zValidator("json", conditionInput), async (c) => {
+    const input = c.req.valid("json");
+    const [saved] = await c.var.db.upsert("fm_condition_daily", "user_id,day", {
+      day: c.req.valid("param").day,
+      score: input.score,
+      level: input.level,
+      sleep_score: input.sleepScore,
+      recovery_score: input.recoveryScore,
+      schedule_score: input.scheduleScore,
+      updated_at: new Date().toISOString(),
+    }, conditionRow);
+    return c.json(saved);
+  });

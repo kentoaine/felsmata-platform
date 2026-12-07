@@ -1,0 +1,169 @@
+{
+  "schema": "planning-v2",
+  "tasks": [
+    {
+      "id": "task-report",
+      "title": "レポートの構成を整理する",
+      "priority": 2,
+      "remainingMinutes": 120,
+      "status": "planned",
+      "dueAt": "2026-11-20T08:00:00.000Z",
+      "effort": "medium",
+      "estimatedMinutes": 120,
+      "minBlockMinutes": 25,
+      "createdAt": "2026-11-15T00:00:00.000Z"
+    },
+    {
+      "id": "task-unknown",
+      "title": "未見積もりの作業",
+      "priority": 2,
+      "remainingMinutes": null,
+      "status": "planned"
+    },
+    {
+      "id": "task-finished",
+      "title": "レポートの構成を整理する",
+      "priority": 2,
+      "remainingMinutes": 0,
+      "status": "completed",
+      "dueAt": "2026-11-20T08:00:00.000Z",
+      "effort": "medium",
+      "estimatedMinutes": 120,
+      "minBlockMinutes": 25,
+      "createdAt": "2026-11-15T00:00:00.000Z"
+    }
+  ],
+  "workBlocks": [
+    {
+      "id": "block-report-1",
+      "taskId": "task-report",
+      "start": "2026-11-16T00:00:00.000Z",
+      "end": "2026-11-16T00:25:00.000Z",
+      "state": "planned",
+      "version": 1
+    },
+    {
+      "id": "block-finished",
+      "taskId": "task-report",
+      "start": "2026-11-16T00:00:00.000Z",
+      "end": "2026-11-16T00:25:00.000Z",
+      "state": "completed",
+      "version": 2,
+      "actualMinutes": 20
+    }
+  ],
+  "availabilityRules": [
+    {
+      "id": "availability-weekday",
+      "availableStart": "09:00",
+      "availableEnd": "17:00",
+      "bufferMinutes": 10,
+      "timeZone": "Asia/Tokyo",
+      "weekday": 1
+    }
+  ],
+  "checkIns": [
+    {
+      "observedAt": "2026-11-16T00:00:00.000Z",
+      "capacity": "unknown",
+      "source": "tap",
+      "canWorkNow": "unknown"
+    },
+    {
+      "observedAt": "2026-11-16T00:00:00.000Z",
+      "capacity": "low",
+      "source": "call",
+      "canWorkNow": "partly"
+    }
+  ],
+  "observations": [
+    {
+      "value": null,
+      "source": "fixture",
+      "receivedAt": "2026-11-16T00:00:00.000Z",
+      "permission": "granted"
+    },
+    {
+      "value": null,
+      "source": "fixture",
+      "receivedAt": "2026-11-16T00:00:00.000Z",
+      "permission": "denied"
+    },
+    {
+      "value": "unknown",
+      "source": "fixture",
+      "receivedAt": "2026-11-16T00:00:00.000Z",
+      "permission": "granted",
+      "confidence": 1
+    }
+  ],
+  "proposal": {
+    "id": "proposal-1",
+    "reasonCodes": [
+      "self_report_low",
+      "time_shortage"
+    ],
+    "operations": [
+      {
+        "type": "move",
+        "blockId": "block-report-1",
+        "expectedVersion": 1,
+        "from": {
+          "start": "2026-11-16T00:00:00.000Z",
+          "end": "2026-11-16T00:25:00.000Z"
+        },
+        "to": {
+          "start": "2026-11-17T00:00:00.000Z",
+          "end": "2026-11-17T00:25:00.000Z"
+        }
+      },
+      {
+        "type": "skip",
+        "blockId": "block-report-2",
+        "expectedVersion": 2,
+        "from": {
+          "start": "2026-11-17T00:00:00.000Z",
+          "end": "2026-11-17T00:25:00.000Z"
+        }
+      },
+      {
+        "type": "create",
+        "blockId": "block-report-3",
+        "taskId": "task-report",
+        "start": "2026-11-18T00:00:00.000Z",
+        "end": "2026-11-18T00:25:00.000Z"
+      },
+      {
+        "type": "insert_rest",
+        "restId": "rest-1",
+        "start": "2026-11-16T00:00:00.000Z",
+        "end": "2026-11-16T00:15:00.000Z"
+      }
+    ],
+    "impact": {
+      "tasks": [
+        {
+          "taskId": "task-report",
+          "deadlineStatus": "on_track",
+          "shortageMinutes": 0,
+          "dueAt": "2026-11-20T08:00:00.000Z"
+        },
+        {
+          "taskId": "task-short",
+          "deadlineStatus": "shortage",
+          "shortageMinutes": 50,
+          "dueAt": "2026-11-20T08:00:00.000Z"
+        },
+        {
+          "taskId": "task-unknown",
+          "deadlineStatus": "not_assessed",
+          "shortageMinutes": 0
+        }
+      ],
+      "changeCount": 4,
+      "todayWorkMinutesDelta": -25
+    },
+    "inputHash": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "expiresAt": "2026-11-16T00:30:00.000Z"
+  }
+}
