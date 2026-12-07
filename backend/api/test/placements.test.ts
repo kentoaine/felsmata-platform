@@ -76,6 +76,7 @@ describe("POST /v1/plan/today の配置記録", () => {
       expect(batches[0]?.method).toBe("POST");
       expect(batches[0]?.body).toEqual({
         p_plan_date: date,
+        p_now: at,
         p_placements: starts.map((block) => ({
           task_id: taskId, step_id: block.stepId, load: "heavy",
           placed_at: new Date(block.start).toISOString(),
@@ -96,7 +97,7 @@ describe("POST /v1/plan/today の配置記録", () => {
     expect(previous?.query.get("plan_date")).toBe(`lt.${planDate}`);
     expect(previous?.query.get("outcome")).toBe("eq.pending");
     expect(writes.find((call) => call.path === "rpc/fm_record_placements")).toMatchObject({
-      method: "POST", body: { p_plan_date: planDate, p_placements: [] },
+      method: "POST", body: { p_plan_date: planDate, p_now: at, p_placements: [] },
     });
   });
 

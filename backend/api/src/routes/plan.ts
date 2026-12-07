@@ -65,7 +65,7 @@ export const plan = new Hono<AppEnv>()
     const { plan: day, tasks } = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
     await Promise.all([
       queuePrepRequests(c.var.db, day, tasks, Date.parse(input.now)),
-      recordPlacements(c.var.db, day, tasks),
+      recordPlacements(c.var.db, day, tasks, input.now),
     ]);
     return c.json(day);
   });

@@ -18,16 +18,22 @@ begin
   today := jsonb_build_object('step_id', step.id, 'task_id', step.task_id,
                               'load', 'normal', 'placed_at', '2026-12-07 09:00+09');
   yesterday := today || '{"placed_at":"2026-12-06 09:00+09"}';
-  perform public.fm_record_placements('2026-12-06', jsonb_build_array(yesterday));
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 08:00+09', jsonb_build_array(yesterday));
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 09:00+09', '[]');
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '開始時刻ちょうどの再計画で配置が取り下げられた'; end if;
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 20:00+09', '[]');
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '夜の再計画で朝の未実行の配置が取り下げられた'; end if;
   perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
   if not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
     then raise exception '今日の配置がないときの完了で前日の配置が変わった'; end if;
   perform public.fm_set_step_done(step.id, null, '2026-12-07');
   if not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
     then raise exception '今日の配置がないときの取り消しで前日の配置が変わった'; end if;
-  perform public.fm_record_placements('2026-12-07', jsonb_build_array(today));
+  perform public.fm_record_placements('2026-12-07', '2026-12-07 08:00+09', jsonb_build_array(today));
   today := today || '{"load":"heavy","placed_at":"2026-12-07 10:00+09"}';
-  perform public.fm_record_placements('2026-12-07', jsonb_build_array(today));
+  perform public.fm_record_placements('2026-12-07', '2026-12-07 08:30+09', jsonb_build_array(today));
   if (select count(*) from public.fm_placements) <> 2 or not exists (
     select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'pending'
       and load = 'heavy' and placed_at = '2026-12-07 10:00+09' and done_at is null
@@ -46,9 +52,11 @@ begin
   perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
   perform public.fm_set_step_done(step.id, null, '2026-12-08');
 
-  update public.fm_placements set outcome = 'missed' where plan_date = '2026-12-06';
-  perform public.fm_record_placements('2026-12-07', jsonb_build_array(today || '{"load":"light","placed_at":"2026-12-07 14:00+09"}'));
-  perform public.fm_record_placements('2026-12-06', jsonb_build_array(yesterday || '{"load":"light","placed_at":"2026-12-06 14:00+09"}'));
+  update public.fm_placements set outcome = 'missed' where plan_date < '2026-12-07' and outcome = 'pending';
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'missed')
+    then raise exception '前日の朝の未実行の配置を翌日に missed にできなかった'; end if;
+  perform public.fm_record_placements('2026-12-07', '2026-12-07 13:00+09', jsonb_build_array(today || '{"load":"light","placed_at":"2026-12-07 14:00+09"}'));
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 13:00+09', jsonb_build_array(yesterday || '{"load":"light","placed_at":"2026-12-06 14:00+09"}'));
   if not exists (select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'done'
                    and done_at = finished_at and load = 'heavy' and placed_at = '2026-12-07 10:00+09')
     or not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'missed'
@@ -77,6 +85,13 @@ begin
   if not exists (select 1 from public.fm_focus_sessions where id = session_id and ended_at = now() and completed
                    and step_id = step_id_a and planned_minutes = 25)
     then raise exception '開始の再送で集中の終了記録が変わった'; end if;
+
+  started := now() - interval '1 hour';
+  select id into strict session_id from public.fm_upsert_focus_session(task_id_a, step_id_a, 25, started, null, false);
+  select id into strict returned_id from public.fm_upsert_focus_session(task_id_a, null, 25, started, now(), true);
+  if returned_id <> session_id or (select count(*) from public.fm_focus_sessions where started_at = started) <> 1 or not exists (
+    select 1 from public.fm_focus_sessions where id = session_id and step_id = step_id_a and ended_at = now() and completed
+  ) then raise exception '終了時にステップを省くと開始時のステップを同じ集中記録に保てなかった'; end if;
 
   for invalid in select * from (values
     (now(), null::timestamptz, true),
@@ -113,18 +128,18 @@ begin
   replaced_block := kept_block || jsonb_build_object('step_id', replaced);
   other_block := kept_block || jsonb_build_object('task_id', current_setting('test.placement_task_id'),
                                                     'step_id', current_setting('test.placement_step_id'));
-  perform public.fm_record_placements('2026-12-09', jsonb_build_array(kept_block, other_block));
-  perform public.fm_record_placements('2026-12-10', jsonb_build_array(kept_block, replaced_block));
+  perform public.fm_record_placements('2026-12-09', '2026-12-09 08:00+09', jsonb_build_array(kept_block, other_block));
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 08:00+09', jsonb_build_array(kept_block, replaced_block));
   select id into strict replaced_placement from public.fm_placements where step_id = replaced;
-  perform public.fm_record_placements('2026-12-10', jsonb_build_array(kept_block));
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:00+09', jsonb_build_array(kept_block));
   if not exists (select 1 from public.fm_placements where id = replaced_placement and outcome = 'dropped')
     or not exists (select 1 from public.fm_placements where step_id = kept and plan_date = '2026-12-10' and outcome = 'pending')
     or (select count(*) from public.fm_placements where plan_date = '2026-12-09' and outcome = 'pending') <> 2
     then raise exception '再計画で外れた当日のステップだけを取り下げられなかった'; end if;
-  perform public.fm_record_placements('2026-12-10', '[]');
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:15+09', '[]');
   if (select count(*) from public.fm_placements where plan_date = '2026-12-10' and outcome = 'dropped') <> 2
     then raise exception '空の再計画で当日のステップを取り下げられなかった'; end if;
-  perform public.fm_record_placements('2026-12-10', jsonb_build_array(kept_block, replaced_block));
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:30+09', jsonb_build_array(kept_block, replaced_block));
   if not exists (select 1 from public.fm_placements where id = replaced_placement and outcome = 'pending')
     then raise exception '計画に戻したステップが元の配置に戻らなかった'; end if;
   delete from public.fm_task_steps where id = replaced and done_at is null;
@@ -140,7 +155,7 @@ begin
     or (select count(*) from public.fm_placements where step_id = kept and outcome = 'dropped') <> 2
     or not exists (select 1 from public.fm_placements where task_id <> task and plan_date = '2026-12-09' and outcome = 'pending')
     then raise exception 'タスクの完了と配置の取り下げが一致しない'; end if;
-  perform public.fm_record_placements('2026-12-10', jsonb_build_array(kept_block));
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:45+09', jsonb_build_array(kept_block));
   update public.fm_placements set outcome = 'missed' where plan_date < '2026-12-11' and outcome = 'pending';
   if (select count(*) from public.fm_placements where task_id = task and outcome = 'dropped') <> 3
     or not exists (select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'done')
@@ -208,7 +223,7 @@ begin
     raise exception 'B が A のタスクにステップなしで配置を書けた';
   exception when insufficient_privilege then null;
   end;
-  perform public.fm_record_placements('2026-12-20', jsonb_build_array(jsonb_build_object(
+  perform public.fm_record_placements('2026-12-20', '2026-12-20 08:00+09', jsonb_build_array(jsonb_build_object(
     'task_id', current_setting('test.placement_task_id'), 'step_id', current_setting('test.placement_step_id'),
     'load', 'light', 'placed_at', now()
   )));
@@ -235,7 +250,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   begin
-    perform public.fm_record_placements('2026-12-07', '[]');
+    perform public.fm_record_placements('2026-12-07', '2026-12-07 08:00+09', '[]');
     raise exception 'anon が計画の記録を呼べた';
   exception when insufficient_privilege then null;
   end;

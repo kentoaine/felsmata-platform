@@ -31,7 +31,8 @@ language sql security invoker set search_path = '' as $$
   ))
   on conflict (user_id, started_at) do update set
     -- 終了の後に開始が再送されても、終了時のステップ・時間・完了状態を保つ。
-    step_id = case when f.ended_at is not null and excluded.ended_at is null then f.step_id else excluded.step_id end,
+    step_id = case when f.ended_at is not null and excluded.ended_at is null then f.step_id
+                   else coalesce(excluded.step_id, f.step_id) end,
     planned_minutes = case when f.ended_at is not null and excluded.ended_at is null then f.planned_minutes else excluded.planned_minutes end,
     ended_at = coalesce(excluded.ended_at, f.ended_at),
     completed = case when excluded.ended_at is null then f.completed else excluded.completed end
@@ -49,7 +50,7 @@ create table public.fm_placements (
   step_id uuid references public.fm_task_steps (id) on delete set null,
   load text not null check (load in ('light', 'normal', 'heavy')),
   placed_at timestamptz not null,
-  -- missed はその日の計画に残ったまま未実行、dropped は計画から外れたかタスクが完了した配置。
+  -- missed は計画日を過ぎた未実行の配置、dropped は開始前の再計画やタスクの完了・再分解で取り下げた配置。
   outcome text not null default 'pending' check (outcome in ('pending', 'done', 'missed', 'dropped')),
   done_at timestamptz,
   created_at timestamptz not null default now(),
@@ -96,7 +97,7 @@ create trigger fm_drop_detached_placement before update of step_id on public.fm_
   for each row when (old.step_id is not null and new.step_id is null and new.outcome = 'pending')
   execute function public.fm_drop_detached_placement();
 
-create function public.fm_record_placements(p_plan_date date, p_placements jsonb) returns void
+create function public.fm_record_placements(p_plan_date date, p_now timestamptz, p_placements jsonb) returns void
 language sql security invoker set search_path = '' as $$
   -- 空の計画を含め、同じ本人・日付の再計画を順に反映する。
   select pg_advisory_xact_lock(hashtext(auth.uid()::text), p_plan_date - date '2000-01-01');
@@ -116,6 +117,7 @@ language sql security invoker set search_path = '' as $$
 
   update public.fm_placements f set outcome = 'dropped'
   where f.user_id = (select auth.uid()) and f.plan_date = p_plan_date and f.outcome = 'pending'
+    and f.placed_at > p_now
     and not exists (
       select 1 from jsonb_to_recordset(p_placements) as p(task_id uuid, step_id uuid)
       where p.step_id = f.step_id and p.task_id = f.task_id
@@ -168,8 +170,8 @@ $$;
 
 revoke all on function public.fm_check_focus_start(), public.fm_drop_detached_placement() from public, anon, authenticated;
 revoke all on function public.fm_upsert_focus_session(uuid, uuid, integer, timestamptz, timestamptz, boolean),
-  public.fm_record_placements(date, jsonb), public.fm_complete_task(uuid, jsonb), public.fm_set_step_done(uuid, timestamptz, date)
+  public.fm_record_placements(date, timestamptz, jsonb), public.fm_complete_task(uuid, jsonb), public.fm_set_step_done(uuid, timestamptz, date)
   from public, anon;
 grant execute on function public.fm_upsert_focus_session(uuid, uuid, integer, timestamptz, timestamptz, boolean),
-  public.fm_record_placements(date, jsonb), public.fm_complete_task(uuid, jsonb), public.fm_set_step_done(uuid, timestamptz, date)
+  public.fm_record_placements(date, timestamptz, jsonb), public.fm_complete_task(uuid, jsonb), public.fm_set_step_done(uuid, timestamptz, date)
   to authenticated;
