@@ -116,7 +116,17 @@ enum Timestamp {
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 
-    static func planDay(_ date: Date, calendar: Calendar = .current) -> String {
+    /// 日本国内向けの Worker の TIME_ZONE（Asia/Tokyo）に計画日の読み書きをそろえる。
+    static let planCalendar: Calendar = {
+        guard let tokyo = TimeZone(identifier: "Asia/Tokyo") else {
+            preconditionFailure("計画日に必要な Asia/Tokyo が見つかりません")
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = tokyo
+        return calendar
+    }()
+
+    static func planDay(_ date: Date, calendar: Calendar = planCalendar) -> String {
         day(date.addingTimeInterval(-4 * 3600), calendar: calendar)
     }
 
