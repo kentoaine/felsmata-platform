@@ -27,11 +27,7 @@ const app = new Hono<AppEnv>()
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);
-    if (error instanceof z.ZodError) {
-      console.error("unexpected_data", error.issues.map((issue) => `${issue.path.join(".")}:${issue.code}`).join(" "));
-      return c.json({ error: "unexpected_data" }, 502);
-    }
-    console.error(error);
+    if (error instanceof z.ZodError) return c.json({ error: "unexpected_data" }, 502);
     return c.json({ error: "internal_error" }, 500);
   });
 
