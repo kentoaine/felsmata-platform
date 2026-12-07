@@ -10,7 +10,8 @@ targets:
     platform: iOS
     sources:
       - FelstuningMock
-      - Shared
+      - path: ../../ios/FELSMATA/UI/Components.swift
+      - path: ../../ios/Shared/Theme.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.mock.felstuning
@@ -28,7 +29,7 @@ targets:
     platform: watchOS
     sources:
       - FelstuningWatchMock
-      - Shared
+      - path: ../../ios/Shared/Theme.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.mock.felstuning.watch

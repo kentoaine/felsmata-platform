@@ -58,7 +58,7 @@ struct ConditionView: View {
                                     .foregroundStyle(isToday ? .white : Theme.text2)
                                 RoundedRectangle(cornerRadius: 7)
                                     .fill(isToday ? AnyShapeStyle(LinearGradient(colors: [Theme.action, Theme.lavender], startPoint: .top, endPoint: .bottom))
-                                          : AnyShapeStyle(Color(hex: 0x3A3D45)))
+                                          : AnyShapeStyle(Theme.track))
                                     .frame(width: 26, height: max(4, CGFloat(item.value ?? 0) * 1.1))
                                 Text(item.day)
                                     .font(.system(size: 12, weight: .semibold))

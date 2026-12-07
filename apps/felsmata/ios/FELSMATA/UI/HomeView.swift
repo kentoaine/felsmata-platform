@@ -169,7 +169,7 @@ private struct NowCard: View {
                     HStack(spacing: 4) {
                         ForEach(task.subs) { item in
                             Capsule()
-                                .fill(item.done ? Theme.action : Color(hex: 0x3A3D45))
+                                .fill(item.done ? Theme.action : Theme.track)
                                 .frame(width: 16, height: 5)
                         }
                         Text("\(task.doneCount)/\(task.subs.count)")
