@@ -18,9 +18,11 @@ struct ConditionUpload: Equatable {
         return upload == lastSent ? nil : upload
     }
 
-    func send(using api: APIClient) async throws {
+    @MainActor
+    func send(using api: APIClient, onSuccess: (Self) -> Void) async throws {
         try await api.send("PUT", "/v1/condition/\(planDay)", ConditionInput(
             score: estimate.score, level: estimate.level, sleepScore: estimate.sleepScore,
             recoveryScore: estimate.recoveryScore, scheduleScore: estimate.scheduleScore))
+        onSuccess(self)
     }
 }

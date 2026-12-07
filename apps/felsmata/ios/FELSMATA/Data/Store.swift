@@ -160,9 +160,8 @@ final class Store {
         metrics = byDay.values.sorted { $0.day < $1.day }
         try? database.save(metrics)
 
-        if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload),
-           (try? await upload.send(using: api)) != nil {
-            lastConditionUpload = upload
+        if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload) {
+            try? await upload.send(using: api) { lastConditionUpload = $0 }
         }
         condition = estimate
         await refreshPlan(now: now)
