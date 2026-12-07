@@ -24,6 +24,7 @@ final class Store {
     var cheerCount = 0
     var nowIndex = 0
     var tasks: [TaskItem] = []
+    private(set) var completedPageIsFull = false
     var inbox: [InboxItem] = []
     var timeline: [Slot] = []
 
@@ -43,6 +44,9 @@ final class Store {
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
     @ObservationIgnored private var taskRows: [TaskDTO] = []
+    private typealias StepChange = (id: UUID, done: Bool)
+    @ObservationIgnored private var pendingSteps: [UUID: [StepChange]] = [:]
+    @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var events: [BusyInterval] = []
     @ObservationIgnored private var ouraNights: [OuraNight] = []
 
@@ -58,7 +62,7 @@ final class Store {
 
     var openTasks: [TaskItem] {
         let order = plan?.blocks.compactMap(\.taskId) ?? []
-        return tasks.filter { !$0.isDone && ($0.subs.isEmpty || $0.nextSub != nil) }.sorted { left, right in
+        return tasks.filter { !$0.isDone }.sorted { left, right in
             (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
         }
     }
@@ -88,7 +92,7 @@ final class Store {
             async let list: TasksResponse = api.get("/v1/tasks")
             let (meResponse, taskResponse) = try await (me, list)
             profile = meResponse.profile
-            apply(categories: taskResponse.categories, tasks: taskResponse.tasks)
+            apply(taskResponse)
             failed = false
             isLoaded = true
         } catch {
@@ -190,9 +194,10 @@ final class Store {
         try? await api.send("PUT", "/v1/calls/schedule", ["calls": calls])
     }
 
-    private func apply(categories: [CategoryDTO], tasks: [TaskDTO]) {
-        categoryRows = categories
-        taskRows = tasks
+    private func apply(_ response: TasksResponse) {
+        categoryRows = response.categories
+        taskRows = response.tasks
+        completedPageIsFull = response.completedPageIsFull
         rebuild(now: .now)
     }
 
@@ -200,7 +205,13 @@ final class Store {
         categories = categoryRows.map { TaskCategory(serverID: $0.id, name: $0.name, color: Color(hexString: $0.color)) }
         let planned = Set(plan?.blocks.compactMap(\.taskId) ?? [])
         tasks = taskRows.filter { $0.status != "inbox" }
-            .map { TaskMapping.item($0, categories: categoryRows, plannedToday: planned) }
+            .map { row in
+                var task = TaskMapping.item(row, categories: categoryRows, plannedToday: planned)
+                for step in pendingSteps[row.id, default: []] {
+                    task.setStep(step.id, done: step.done)
+                }
+                return task
+            }
         inbox = taskRows.filter { $0.status == "inbox" }
             .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
         if let plan {
@@ -213,13 +224,15 @@ final class Store {
         rebuild(now: .now)
     }
 
-    private func attempt(_ work: @escaping () async throws -> Void) {
+    @discardableResult
+    private func attempt(_ work: @escaping () async throws -> Void) -> Task<Void, Never> {
         Task {
             do {
                 try await work()
                 failed = false
             } catch {
                 failed = true
+                rebuild(now: .now)
                 await load()
             }
         }
@@ -232,17 +245,32 @@ final class Store {
         focus = FocusTarget(taskID: task.id, subID: sub.id)
     }
 
-    func toggle(sub subID: UUID, in taskID: UUID) {
+    @discardableResult
+    func toggle(sub subID: UUID, in taskID: UUID) -> Task<Void, Never>? {
         guard let t = tasks.firstIndex(where: { $0.id == taskID }),
-              let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return }
-        tasks[t].subs[s].done.toggle()
-        let done = tasks[t].subs[s].done
-        tasks[t].isDone = done && tasks[t].subs.allSatisfy(\.done)
+              let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return nil }
+        let done = !tasks[t].subs[s].done
+        tasks[t].setStep(subID, done: done)
         if done { cheerCount += 1 }
-        attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/steps/\(subID.uuidString.lowercased())", ["done": done]))
-            await refreshPlan()
+        pendingSteps[taskID, default: []].append((subID, done))
+        if let save = stepSaves[taskID] { return save }
+        let save = Task {
+            while let step = pendingSteps[taskID]?.first {
+                await attempt { [self] in
+                    replace(try await saveStep(step, in: taskID))
+                    if pendingSteps[taskID]?.isEmpty == true { await refreshPlan() }
+                }.value
+            }
+            pendingSteps[taskID] = nil
+            stepSaves[taskID] = nil
         }
+        stepSaves[taskID] = save
+        return save
+    }
+
+    private func saveStep(_ step: StepChange, in taskID: UUID) async throws -> TaskDTO {
+        defer { pendingSteps[taskID]?.removeFirst() }
+        return try await api.send("PATCH", "/v1/steps/\(step.id.uuidString.lowercased())", ["done": step.done])
     }
 
     func setCategory(_ category: String, for taskID: UUID) {

@@ -16,16 +16,24 @@ struct TaskItem: Identifiable, Equatable {
     var title: String
     var goal = ""
     var dueAt: Date?
+    var completedAt: Date?
     var isPlannedToday: Bool
     var category: String
-    var isDone: Bool
+    var statusIsDone: Bool
     var prepared = 0
     var subs: [SubTask]
 
     var due: String { TaskMapping.dueText(dueAt, now: .now) }
+    var isDone: Bool { state == .done }
     var doneCount: Int { subs.filter(\.done).count }
     var minutesLeft: Int { subs.filter { !$0.done }.reduce(0) { $0 + $1.minutes } }
     var nextSub: SubTask? { subs.first { !$0.done } }
+
+    mutating func setStep(_ id: UUID, done: Bool) {
+        guard let index = subs.firstIndex(where: { $0.id == id }) else { return }
+        subs[index].done = done
+        if !done { statusIsDone = false }
+    }
 }
 
 struct TaskCategory: Identifiable, Equatable {
@@ -33,6 +41,14 @@ struct TaskCategory: Identifiable, Equatable {
     let name: String
     let color: Color
     var id: String { name }
+}
+
+extension TasksResponse {
+    static let completedLimit = 30
+
+    var completedPageIsFull: Bool {
+        tasks.filter { $0.status == "done" }.count == Self.completedLimit
+    }
 }
 
 struct InboxItem: Identifiable, Equatable {
@@ -94,14 +110,15 @@ enum TaskMapping {
     }
 
     static func item(_ task: TaskDTO, categories: [CategoryDTO], plannedToday: Set<UUID>) -> TaskItem {
-        TaskItem(
-            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt,
+        let statusIsDone = task.status == "done"
+        return TaskItem(
+            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, completedAt: task.completedAt,
             isPlannedToday: plannedToday.contains(task.id),
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
-            isDone: task.status == "done",
+            statusIsDone: statusIsDone,
             prepared: task.fmPrepRequests?.filter { $0.status == "done" }.count ?? 0,
             subs: task.fmTaskSteps.sorted { $0.position < $1.position }
-                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || task.status == "done") })
+                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone) })
     }
 
     static func inboxSymbol(source: String) -> String {

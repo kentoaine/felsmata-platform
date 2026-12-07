@@ -9,13 +9,13 @@ extension TaskState {
         }
     }
 
-    func accessibilityLabel(count: Int) -> String {
+    func accessibilityLabel(countDescription: String) -> String {
         let label = switch self {
         case .notStarted: "未着手"
         case .inProgress: "実行中"
         case .done: "完了"
         }
-        return "\(label)、\(count)件"
+        return "\(label)、\(countDescription)"
     }
 }
 
@@ -30,7 +30,6 @@ struct TaskStateChips: View {
             : AnyLayout(HStackLayout(spacing: 8))
         layout {
             ForEach(TaskState.allCases, id: \.self) { state in
-                let count = listing.count(for: state)
                 let selected = selection == state
                 Button {
                     selection = selected ? nil : state
@@ -38,7 +37,7 @@ struct TaskStateChips: View {
                     HStack(spacing: 8) {
                         Image(systemName: state.symbol)
                             .accessibilityHidden(true)
-                        Text("\(count)").monospacedDigit()
+                        Text(listing.countText(for: state)).monospacedDigit()
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Theme.text2)
@@ -51,7 +50,7 @@ struct TaskStateChips: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(state.accessibilityLabel(count: count))
+                .accessibilityLabel(state.accessibilityLabel(countDescription: listing.countDescription(for: state)))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

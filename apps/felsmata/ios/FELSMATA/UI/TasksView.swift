@@ -3,14 +3,18 @@ import SwiftUI
 struct TasksView: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var filter: TaskState?
+    @State private var filter = TaskListFilter()
     @State private var category: String?
-    @State private var showsCompleted = false
     @State private var openID: UUID?
+    @State private var retained: TaskListing.CardPosition?
     @State private var draft = ""
 
+    private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
+
     var body: some View {
-        let listing = TaskListing(tasks: store.tasks, category: category, state: filter, now: .now)
+        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: .now,
+                                  completedPageIsFull: store.completedPageIsFull, retained: retained)
+        let displayedCompletion = store.focus == nil ? listing.displayedCompletion : nil
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ScreenHeader(title: "タスク")
@@ -29,11 +33,11 @@ struct TasksView: View {
                 }
                 .padding(.top, 6)
 
-                TaskStateChips(listing: listing, selection: $filter)
+                TaskStateChips(listing: listing, selection: $filter.state)
                     .padding(.vertical, 4)
 
-                if filter == nil, category == nil, !store.inbox.isEmpty {
-                    sectionTitle("Inbox", count: store.inbox.count)
+                if filter.state == nil, category == nil, !store.inbox.isEmpty {
+                    sectionTitle("Inbox", count: String(store.inbox.count))
                     VStack(spacing: 0) {
                         ForEach(Array(store.inbox.enumerated()), id: \.element.id) { index, item in
                             if index > 0 { Divider().overlay(Theme.line) }
@@ -47,12 +51,15 @@ struct TasksView: View {
 
                 ForEach(listing.sections) { section in
                     Section {
-                        if section.kind != .done || showsCompleted {
+                        if filter.showsCards(in: section.kind) {
                             ForEach(section.tasks) { task in
                                 TaskCard(task: task, isOpen: openID == task.id) {
-                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                                    withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
+                                        retained = nil
                                     }
+                                } beforeEditingSteps: {
+                                    retained = section.position(of: task)
                                 }
                                 .padding(.bottom, 8)
                             }
@@ -61,7 +68,7 @@ struct TasksView: View {
                         switch section.kind {
                         case .today: sectionTitle("今日", count: nil)
                         case .soon: sectionTitle("近日", count: nil)
-                        case .done: completedHeader(count: section.tasks.count)
+                        case .done: completedHeader(listing)
                         }
                     }
                 }
@@ -73,6 +80,15 @@ struct TasksView: View {
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
         .safeAreaInset(edge: .bottom) { addBar }
+        .onChange(of: filter.state) { retained = nil }
+        .onChange(of: category) { retained = nil }
+        .onChange(of: store.tab) { retained = nil }
+        .animation(listAnimation, value: displayedCompletion)
+        .task(id: displayedCompletion) {
+            guard let position = displayedCompletion else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if retained == position { retained = nil }
+        }
     }
 
     private var addBar: some View {
@@ -106,16 +122,16 @@ struct TasksView: View {
         guard !title.isEmpty else { return }
         store.add(title: title, category: category)
         draft = ""
-        filter = nil
+        filter.state = nil
     }
 
-    private func sectionTitle(_ title: String, count: Int?) -> some View {
+    private func sectionTitle(_ title: String, count: String?) -> some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Theme.text3)
             if let count {
-                Text("\(count)")
+                Text(count)
                     .font(.system(size: 12, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text2)
@@ -130,13 +146,13 @@ struct TasksView: View {
         .padding(.bottom, 8)
     }
 
-    private func completedHeader(count: Int) -> some View {
+    private func completedHeader(_ listing: TaskListing) -> some View {
         Button {
-            showsCompleted.toggle()
+            withAnimation(listAnimation) { filter.showsCompleted.toggle() }
         } label: {
             HStack(spacing: 8) {
-                sectionTitle("完了", count: count)
-                Image(systemName: showsCompleted ? "chevron.up" : "chevron.down")
+                sectionTitle("完了", count: listing.countText(for: .done))
+                Image(systemName: filter.showsCompleted ? "chevron.up" : "chevron.down")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Theme.text2)
                     .accessibilityHidden(true)
@@ -145,8 +161,8 @@ struct TasksView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("完了、\(count)件")
-        .accessibilityValue(showsCompleted ? "展開中" : "折りたたみ中")
+        .accessibilityLabel(TaskState.done.accessibilityLabel(countDescription: listing.countDescription(for: .done)))
+        .accessibilityValue(filter.showsCompleted ? "展開中" : "折りたたみ中")
         .accessibilityAddTraits(.isHeader)
     }
 }
@@ -194,6 +210,7 @@ private struct TaskCard: View {
     let task: TaskItem
     let isOpen: Bool
     let toggle: () -> Void
+    let beforeEditingSteps: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -271,6 +288,7 @@ private struct TaskCard: View {
 
             ForEach(task.subs) { sub in
                 Button {
+                    beforeEditingSteps()
                     store.toggle(sub: sub.id, in: task.id)
                 } label: {
                     HStack(spacing: 12) {
@@ -331,6 +349,7 @@ private struct TaskCard: View {
                 Spacer()
                 if let next = task.nextSub {
                     Button {
+                        beforeEditingSteps()
                         store.startFocus(on: task.id)
                     } label: {
                         Label("\(next.minutes)分", systemImage: "play.fill")

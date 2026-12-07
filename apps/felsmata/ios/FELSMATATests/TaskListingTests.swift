@@ -14,38 +14,72 @@ struct TaskListingTests {
         CategoryDTO(id: UUID(), name: "家事", color: TaskMapping.palette[1], position: 1),
     ]
 
-    private func task(_ title: String = "", category: CategoryDTO? = nil, status: String = "open",
-                      steps: [Bool] = [], due: Date? = nil, planned: Bool = false) -> TaskItem {
+    private func taskRow(_ title: String = "", category: CategoryDTO? = nil, status: String = "open",
+                         steps: [Bool] = [], due: Date? = nil, completedAt: Date? = nil) -> TaskDTO {
         let id = UUID()
-        let row = TaskDTO(
+        return TaskDTO(
             id: id, categoryId: category?.id, title: title, goal: "", dueAt: due, load: "normal",
-            status: status, source: "manual", createdAt: now, completedAt: nil,
+            status: status, source: "manual", createdAt: now, completedAt: completedAt,
             fmTaskSteps: steps.enumerated().map { index, done in
                 StepDTO(id: UUID(), taskId: id, title: "手順", minutes: 25, position: index,
                         doneAt: done ? Timestamp.format(now) : nil)
             }
         )
-        return TaskMapping.item(row, categories: categories, plannedToday: planned ? [id] : [])
     }
 
-    private func listing(_ tasks: [TaskItem], category: String? = nil, state: TaskState? = nil) -> TaskListing {
-        TaskListing(tasks: tasks, category: category, state: state, now: now, calendar: calendar)
+    private func task(_ title: String = "", category: CategoryDTO? = nil, status: String = "open",
+                      steps: [Bool] = [], due: Date? = nil, completedAt: Date? = nil, planned: Bool = false) -> TaskItem {
+        let row = taskRow(title, category: category, status: status, steps: steps, due: due, completedAt: completedAt)
+        return TaskMapping.item(row, categories: categories, plannedToday: planned ? [row.id] : [])
     }
 
-    @Test func stateUsesTaskStatusAndPartialStepCompletion() {
+    private func listing(_ tasks: [TaskItem], category: String? = nil, state: TaskState? = nil,
+                         retained: TaskListing.CardPosition? = nil) -> TaskListing {
+        TaskListing(tasks: tasks, category: category, state: state, now: now, calendar: calendar, retained: retained)
+    }
+
+    @Test func stateUsesTaskStatusAndStepCompletion() {
         #expect(task().state == .notStarted)
         #expect(task(steps: [false, false]).state == .notStarted)
         #expect(task(steps: [false, true]).state == .inProgress)
-        #expect(task(steps: [true, true]).state == .notStarted)
+        #expect(task(steps: [true, true]).state == .done)
         #expect(task(status: "done").state == .done)
         #expect(task(status: "done", steps: [true, false]).state == .done)
+    }
+
+    @MainActor @Test func openTasksAndCompletedCountUseTheMappedState() throws {
+        let store = try #require(SampleData.store())
+        let empty = task()
+        let active = task(steps: [false, true])
+        let completedSteps = task(steps: [true, true])
+        let completedStatus = task(status: "done")
+        store.tasks = [empty, active, completedSteps, completedStatus]
+
+        #expect(!empty.isDone)
+        #expect(completedSteps.isDone)
+        #expect(completedStatus.isDone)
+        #expect(store.openTasks == [empty, active])
+        let completed = listing(store.tasks, state: .done)
+        #expect(completed.count(for: .done) == 2)
+        #expect(completed.sections.flatMap(\.tasks) == [completedSteps, completedStatus])
+    }
+
+    @Test func uncheckingAStepReopensAServerCompletedTask() throws {
+        var completed = task(status: "done", steps: [false, true])
+        let step = try #require(completed.subs.first)
+        #expect(step.done)
+        completed.setStep(step.id, done: false)
+        #expect(!completed.isDone)
+        #expect(completed.state == .inProgress)
+        completed.setStep(step.id, done: true)
+        #expect(completed.isDone)
     }
 
     @Test func categoryAndStateFilterRowsWhileChipCountsCoverTheWholeCategory() {
         let work = categories[0]
         let home = categories[1]
         let active = task("実行中", category: work, steps: [true, false])
-        let doneToday = task("今日の完了", category: work, status: "done", due: now)
+        let doneToday = task("今日の完了", category: work, status: "done", due: now, completedAt: now)
         let doneUndated = task("期限なしの完了", category: work, status: "done")
         let tasks = [task(category: work), active, doneUndated, doneToday,
                      task(category: home, steps: [true, false]), task(status: "done")]
@@ -78,14 +112,103 @@ struct TaskListingTests {
         #expect(listing(tasks).sections.flatMap(\.tasks) == [progressEarlier, progressLater, firstTied, secondTied, undated])
     }
 
+    @Test func selectingCompletedRevealsCardsEvenAfterCollapsingTheSection() {
+        var filter = TaskListFilter()
+        #expect(!filter.showsCards(in: .done))
+        #expect(filter.showsCards(in: .today))
+        filter.state = .done
+        #expect(filter.showsCards(in: .done))
+        filter.showsCompleted = false
+        #expect(!filter.showsCards(in: .done))
+        filter.state = .inProgress
+        filter.state = .done
+        #expect(filter.showsCards(in: .done))
+    }
+
+    @Test(arguments: [false, true])
+    func lastStepKeepsItsPlaceAndCanBeUnchecked(planned: Bool) throws {
+        let steps = planned ? [true, false] : [false]
+        let sectionKind: TaskListing.Kind = planned ? .today : .soon
+        let before = task("先", steps: steps, planned: planned)
+        var card = task("対象", category: categories[0], steps: steps, planned: planned)
+        let after = task("後", steps: steps, planned: planned)
+        let state = card.state
+        let section = try #require(listing([before, card, after], state: state).sections.first)
+        let position = try #require(section.position(of: card))
+        let step = try #require(card.nextSub)
+        #expect(listing([before, card, after], retained: position).displayedCompletion == nil)
+
+        card.setStep(step.id, done: true)
+        card.isPlannedToday = false
+        let tasks = [before, card, after]
+        for selection: TaskState? in [nil, state] {
+            let retained = listing(tasks, state: selection, retained: position)
+            #expect(retained.displayedCompletion == position)
+            #expect(retained.sections.map(\.kind) == [sectionKind])
+            #expect(retained.sections.first?.tasks == [before, card, after])
+            #expect(retained.count(for: .done) == 1)
+            #expect(retained.count(for: state) == 2)
+        }
+        #expect(listing(tasks, state: .done, retained: position).sections.map(\.tasks) == [[card]])
+        #expect(listing(tasks, category: categories[1].name, retained: position).sections.isEmpty)
+        #expect(listing(tasks, state: state).sections.first?.tasks == [before, after])
+        #expect(listing(tasks).sections.last?.kind == .done)
+
+        card.setStep(step.id, done: false)
+        let undone = listing([before, card, after], state: state, retained: position)
+        #expect(undone.displayedCompletion == nil)
+        #expect(undone.sections.flatMap(\.tasks).filter { $0.id == card.id } == [card])
+        #expect(undone.count(for: .done) == 0)
+    }
+
+    @Test func completedSectionOrdersByCompletionTimeWithMissingDatesLast() {
+        let earlier = now.addingTimeInterval(-3600)
+        let latest = task("直近", status: "done", due: now, completedAt: now)
+        let previous = task("以前", status: "done", due: earlier, completedAt: earlier)
+        let missing = task("完了日時なし", steps: [true], due: earlier)
+        let result = listing([missing, previous, latest], state: .done)
+        #expect(result.sections.map(\.tasks) == [[latest, previous, missing]])
+    }
+
     @Test func stateChipsAnnounceTheCountForEachStateInTheSelectedCategory() {
         let work = categories[0]
         let tasks = [task(category: work), task(category: work),
                      task(category: work, steps: [true, false]), task(status: "done")]
         let result = listing(tasks, category: work.name, state: .inProgress)
-        let labels = TaskState.allCases.map { $0.accessibilityLabel(count: result.count(for: $0)) }
+        let labels = TaskState.allCases.map { $0.accessibilityLabel(countDescription: result.countDescription(for: $0)) }
 
         #expect(labels == ["未着手、2件", "実行中、1件", "完了、0件"])
+    }
+
+    @Test func completedPageLimitCountsServerStatusBeforeCategoryFiltering() {
+        let work = categories[0]
+        let home = categories[1]
+        let workRows = (0..<29).map { _ in taskRow(category: work, status: "done") }
+        let derived = taskRow(category: home, steps: [true, true])
+
+        func loadedListing(_ rows: [TaskDTO], category: String? = nil) -> TaskListing {
+            let response = TasksResponse(categories: categories, tasks: rows)
+            let items = rows.map { TaskMapping.item($0, categories: categories, plannedToday: []) }
+            return TaskListing(tasks: items, category: category, state: .done, now: now,
+                               completedPageIsFull: response.completedPageIsFull)
+        }
+
+        let exact = loadedListing(workRows + [derived])
+        #expect(exact.countText(for: .done) == "30")
+        #expect(exact.countDescription(for: .done) == "30件")
+
+        let fullRows = workRows + [taskRow(category: home, status: "done")]
+        let full = loadedListing(fullRows)
+        #expect(full.countText(for: .done) == "30+")
+        #expect(full.countDescription(for: .done) == "30件以上")
+        #expect(full.countText(for: .inProgress) == "0")
+        #expect(loadedListing(fullRows + [derived]).countText(for: .done) == "31+")
+
+        let filtered = loadedListing(fullRows, category: home.name)
+        #expect(filtered.countText(for: .done) == "1")
+        #expect(filtered.countDescription(for: .done) == "読み込み済み1件")
+        let allWork = loadedListing(workRows + [taskRow(category: work, status: "done")], category: work.name)
+        #expect(allWork.countText(for: .done) == "30+")
     }
 
     @Test func localMidnightSeparatesTodayAndSoonAndPlannedTasksStayInToday() throws {

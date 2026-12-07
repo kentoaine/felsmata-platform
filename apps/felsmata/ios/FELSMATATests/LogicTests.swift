@@ -235,9 +235,62 @@ struct StoreTests {
         #expect(counts() == [2, 1, 0])
         store.toggle(sub: step.id, in: task.id)
         #expect(counts() == [1, 1, 1])
-        store.toggle(sub: step.id, in: task.id)
+        let undo = try #require(store.toggle(sub: step.id, in: task.id))
+        #expect(counts() == [2, 1, 0])
+        await undo.value
+        await store.load()
+        #expect(store.task(task.id)?.nextSub == step)
         #expect(counts() == [2, 1, 0])
         #expect(store.inbox.count == 2)
+    }
+
+    @Test func rollsBackLastStepWhenThePatchAndReloadFail() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        #expect(store.isLoaded && !store.failed)
+        let task = try #require(store.tasks.first { $0.subs.count == 1 })
+        let step = try #require(task.nextSub)
+        func completedCount() -> Int {
+            TaskListing(tasks: store.tasks, category: nil, state: nil, now: .now).count(for: .done)
+        }
+        let before = completedCount()
+        await server.disconnect()
+
+        let write = try #require(store.toggle(sub: step.id, in: task.id))
+        #expect(store.task(task.id)?.isDone == true)
+        #expect(completedCount() == before + 1)
+        await write.value
+
+        #expect(store.failed && store.failureNote == "通信できない")
+        #expect(store.task(task.id)?.isDone == false)
+        #expect(store.task(task.id)?.nextSub == step)
+        #expect(completedCount() == before)
+        let requests = await server.requests
+        #expect(requests.contains("PATCH /v1/steps/\(step.id.uuidString.lowercased())"))
+    }
+
+    @Test func lastStepFinishedInFocusCanBeUndoneOnItsOriginalCard() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let task = try #require(store.tasks.first { $0.subs.count == 1 })
+        func listing(retained: TaskListing.CardPosition? = nil) -> TaskListing {
+            TaskListing(tasks: store.tasks, category: nil, state: task.state, now: .now, retained: retained)
+        }
+        let origin = try #require(listing().sections.compactMap { $0.position(of: task) }.first)
+        store.startFocus(on: task.id)
+        let focus = try #require(store.focus)
+        #expect(listing(retained: origin).displayedCompletion == nil)
+        let finish = try #require(store.toggle(sub: focus.subID, in: focus.taskID))
+        await finish.value
+        store.focus = nil
+        let result = listing(retained: origin)
+        #expect(result.displayedCompletion == origin)
+        let section = try #require(result.sections.first { $0.kind == origin.kind })
+        #expect(section.tasks.dropFirst(origin.index).first?.id == task.id)
+        let undo = try #require(store.toggle(sub: focus.subID, in: focus.taskID))
+        await undo.value
+        #expect(store.task(task.id)?.isDone == false)
     }
 
     @Test func keepsTheReasonWhenTheFirstLoadFails() async throws {
