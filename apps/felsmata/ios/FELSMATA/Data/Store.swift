@@ -58,7 +58,7 @@ final class Store {
 
     var openTasks: [TaskItem] {
         let order = plan?.blocks.compactMap(\.taskId) ?? []
-        return tasks.filter { !$0.isDone }.sorted { left, right in
+        return tasks.filter { !$0.isDone && ($0.subs.isEmpty || $0.nextSub != nil) }.sorted { left, right in
             (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
         }
     }
@@ -200,7 +200,7 @@ final class Store {
         categories = categoryRows.map { TaskCategory(serverID: $0.id, name: $0.name, color: Color(hexString: $0.color)) }
         let planned = Set(plan?.blocks.compactMap(\.taskId) ?? [])
         tasks = taskRows.filter { $0.status != "inbox" }
-            .map { TaskMapping.item($0, categories: categoryRows, plannedToday: planned, now: now) }
+            .map { TaskMapping.item($0, categories: categoryRows, plannedToday: planned) }
         inbox = taskRows.filter { $0.status == "inbox" }
             .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
         if let plan {
@@ -237,6 +237,7 @@ final class Store {
               let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return }
         tasks[t].subs[s].done.toggle()
         let done = tasks[t].subs[s].done
+        tasks[t].isDone = done && tasks[t].subs.allSatisfy(\.done)
         if done { cheerCount += 1 }
         attempt { [self] in
             replace(try await api.send("PATCH", "/v1/steps/\(subID.uuidString.lowercased())", ["done": done]))

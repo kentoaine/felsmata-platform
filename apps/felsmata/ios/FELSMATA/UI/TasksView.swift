@@ -1,31 +1,18 @@
 import SwiftUI
 
-private enum TaskFilter: String, CaseIterable {
-    case today = "今日", soon = "近日", done = "完了"
-}
-
 struct TasksView: View {
     @Environment(Store.self) private var store
-    @State private var filter: TaskFilter?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filter: TaskState?
     @State private var category: String?
+    @State private var showsCompleted = false
     @State private var openID: UUID?
     @State private var draft = ""
 
-    private var visible: [TaskItem] {
-        store.tasks.filter { task in
-            guard category == nil || task.category == category else { return false }
-            return switch filter {
-            case nil: true
-            case .done: task.isDone
-            case .today: !task.isDone && task.when == .today
-            case .soon: !task.isDone && task.when == .soon
-            }
-        }
-    }
-
     var body: some View {
+        let listing = TaskListing(tasks: store.tasks, category: category, state: filter, now: .now)
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ScreenHeader(title: "タスク")
 
                 HStack(spacing: 4) {
@@ -42,22 +29,8 @@ struct TasksView: View {
                 }
                 .padding(.top, 6)
 
-                HStack(spacing: 8) {
-                    ForEach(TaskFilter.allCases, id: \.self) { item in
-                        Button {
-                            filter = filter == item ? nil : item
-                        } label: {
-                            Text(item.rawValue)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(filter == item ? .white : Theme.text3)
-                                .padding(.horizontal, 10)
-                                .frame(height: 30)
-                                .background(filter == item ? Theme.surface2 : .clear, in: Capsule())
-                        }
-                    }
-                }
-                .padding(.top, 4)
-                .padding(.bottom, 6)
+                TaskStateChips(listing: listing, selection: $filter)
+                    .padding(.vertical, 4)
 
                 if filter == nil, category == nil, !store.inbox.isEmpty {
                     sectionTitle("Inbox", count: store.inbox.count)
@@ -70,19 +43,28 @@ struct TasksView: View {
                     .padding(.leading, 14)
                     .padding(.trailing, 6)
                     .card()
-                    sectionTitle("タスク", count: nil)
                 }
 
-                VStack(spacing: 10) {
-                    ForEach(visible) { task in
-                        TaskCard(task: task, isOpen: openID == task.id) {
-                            withAnimation(.easeOut(duration: 0.22)) {
-                                openID = openID == task.id ? nil : task.id
+                ForEach(listing.sections) { section in
+                    Section {
+                        if section.kind != .done || showsCompleted {
+                            ForEach(section.tasks) { task in
+                                TaskCard(task: task, isOpen: openID == task.id) {
+                                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                                        openID = openID == task.id ? nil : task.id
+                                    }
+                                }
+                                .padding(.bottom, 8)
                             }
+                        }
+                    } header: {
+                        switch section.kind {
+                        case .today: sectionTitle("今日", count: nil)
+                        case .soon: sectionTitle("近日", count: nil)
+                        case .done: completedHeader(count: section.tasks.count)
                         }
                     }
                 }
-                .padding(.top, 10)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -142,8 +124,30 @@ struct TasksView: View {
                     .background(Theme.surface2, in: Capsule())
             }
         }
-        .padding(.top, 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.top, 12)
         .padding(.bottom, 8)
+    }
+
+    private func completedHeader(count: Int) -> some View {
+        Button {
+            showsCompleted.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                sectionTitle("完了", count: count)
+                Image(systemName: showsCompleted ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.text2)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("完了、\(count)件")
+        .accessibilityValue(showsCompleted ? "展開中" : "折りたたみ中")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

@@ -223,6 +223,23 @@ struct StoreTests {
         #expect(store.today?.score != nil)
     }
 
+    @Test func chipCountsTrackTheLastStepAndExcludeInbox() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let task = try #require(store.tasks.first { $0.subs.count == 1 })
+        let step = try #require(task.nextSub)
+        func counts() -> [Int] {
+            let listing = TaskListing(tasks: store.tasks, category: nil, state: nil, now: .now)
+            return TaskState.allCases.map { listing.count(for: $0) }
+        }
+        #expect(counts() == [2, 1, 0])
+        store.toggle(sub: step.id, in: task.id)
+        #expect(counts() == [1, 1, 1])
+        store.toggle(sub: step.id, in: task.id)
+        #expect(counts() == [2, 1, 0])
+        #expect(store.inbox.count == 2)
+    }
+
     @Test func keepsTheReasonWhenTheFirstLoadFails() async throws {
         let store = try #require(SampleData.store(offline: true))
         await store.load()
