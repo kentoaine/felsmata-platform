@@ -254,14 +254,18 @@ struct CallFailureTests {
         #expect(CallFailure.classify(APIClient.Failure.notConfigured, at: .api) == .unknown)
     }
 
-    @Test func callKitReportsOnlyTransactionErrorNumbers() {
+    @Test func callKitDistinguishesTransactionAndAudioErrorNumbers() {
         let rejected = NSError(domain: CXErrorDomainRequestTransaction, code: 2)
         let failure = CallFailure.classify(rejected, at: .callKit)
         #expect(failure.kindCode == "callkit")
         #expect(failure.diagnosticCode == "callkit 2")
         #expect(failure.userMessage == nil)
-        let audioFailure = NSError(domain: NSOSStatusErrorDomain, code: 2)
-        #expect(CallFailure.classify(audioFailure, at: .callKit).diagnosticCode == "callkit")
+        let audioFailure = NSError(domain: NSOSStatusErrorDomain, code: -50)
+        let audio = CallFailure.classify(audioFailure, at: .callKit)
+        #expect(audio.diagnosticCode == "callkit_audio -50")
+        #expect(audio.userMessage == nil)
+        let other = NSError(domain: NSCocoaErrorDomain, code: 2)
+        #expect(CallFailure.classify(other, at: .callKit).diagnosticCode == "callkit")
     }
 
     @Test func signedOutIsDistinctFromUpstreamAuthentication() {

@@ -7,6 +7,7 @@ import PushKit
 
 @MainActor
 final class OutgoingCallStarts {
+    enum StartError: Error { case interrupted, timedOut }
     private var pending: [UUID: CheckedContinuation<Void, Error>] = [:]
 
     func request(_ id: UUID, send: (@escaping @Sendable (Error?) -> Void) -> Void) async throws {
@@ -21,6 +22,19 @@ final class OutgoingCallStarts {
 
     func finish(_ id: UUID, with result: Result<Void, Error>) {
         pending.removeValue(forKey: id)?.resume(with: result)
+    }
+
+    func timedOutPerforming(_ action: CXAction) {
+        guard let start = action as? CXStartCallAction else { return }
+        finish(start.callUUID, with: .failure(StartError.timedOut))
+    }
+
+    func interrupt(_ id: UUID) {
+        finish(id, with: .failure(StartError.interrupted))
+    }
+
+    func providerDidReset() {
+        for id in pending.keys { interrupt(id) }
     }
 }
 
@@ -38,7 +52,6 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     private let provider: CXProvider
     private let controller = CXCallController()
     private let outgoingStarts = OutgoingCallStarts()
-    private enum StartError: Error { case interrupted, timedOut }
     private var registry: PKPushRegistry?
     private var ringing: [UUID: CallKind] = [:]
     private var active = Set<UUID>()
@@ -73,7 +86,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
             try await outgoingStarts.request(id) { completion in
                 controller.request(CXTransaction(action: action), completion: completion)
             }
-            guard active.contains(id) else { throw StartError.interrupted }
+            guard active.contains(id) else { throw OutgoingCallStarts.StartError.interrupted }
         } catch {
             active.remove(id)
             throw error
@@ -125,8 +138,8 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     func providerDidReset(_ provider: CXProvider) {
         try? AudioManager.shared.setEngineAvailability(.none)
+        outgoingStarts.providerDidReset()
         for id in active {
-            outgoingStarts.finish(id, with: .failure(StartError.interrupted))
             onEnd?(id)
         }
         active.removeAll()
@@ -146,8 +159,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     }
 
     func provider(_ provider: CXProvider, timedOutPerforming action: CXAction) {
-        guard let start = action as? CXStartCallAction else { return }
-        outgoingStarts.finish(start.callUUID, with: .failure(StartError.timedOut))
+        outgoingStarts.timedOutPerforming(action)
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
@@ -159,7 +171,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        outgoingStarts.finish(action.callUUID, with: .failure(StartError.interrupted))
+        outgoingStarts.interrupt(action.callUUID)
         if let kind = ringing.removeValue(forKey: action.callUUID) { onOutcome?(kind, false) }
         if active.remove(action.callUUID) != nil { onEnd?(action.callUUID) }
         action.fulfill()
