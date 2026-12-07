@@ -7,7 +7,6 @@ struct FELSMATAApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
     private let dayChanges = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
-        .merge(with: NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification))
 
     var body: some Scene {
         WindowGroup {
@@ -18,7 +17,7 @@ struct FELSMATAApp: App {
                 .tint(Theme.action)
                 .onOpenURL { delegate.model.auth.handle($0) }
                 .onReceive(dayChanges) { _ in
-                    Task { await delegate.model.store?.refreshDay() }
+                    Task { await delegate.model.refresh(.dayChanged) }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await delegate.model.becameActive() } }
@@ -56,7 +55,6 @@ final class AppModel {
     @ObservationIgnored private var voipToken: String?
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
-    @ObservationIgnored private var lastRefresh = Date.distantPast
 
     init() {
         auth = Auth()
@@ -67,7 +65,7 @@ final class AppModel {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-sampleData") {
             store = SampleData.store(offline: arguments.contains("-sampleOffline"))
-            if !arguments.contains("-sampleLoading") { await store?.load() }
+            if !arguments.contains("-sampleLoading") { await refresh(.load) }
             return
         }
         #endif
@@ -102,8 +100,7 @@ final class AppModel {
             waitingAnswer = nil
             opened.startCall(answer.kind, callKitID: answer.id)
         }
-        await opened.load()
-        lastRefresh = .now
+        await refresh(.load)
         if let taskID = waitingFocus {
             waitingFocus = nil
             opened.startFocus(on: taskID)
@@ -115,10 +112,18 @@ final class AppModel {
 
     func becameActive() async {
         PlaceReader.shared.refresh()
-        let now = Date.now
-        guard let store, store.isLoaded, Self.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: now) else { return }
-        lastRefresh = now
-        await store.load()
+        await refresh(.activation)
+    }
+
+    func refresh(_ trigger: LifecycleRefresh.Trigger) async {
+        guard let store, store.isLoaded || trigger == .load else { return }
+        await store.lifecycleRefresh.start(trigger) {
+            if trigger == .dayChanged {
+                await store.refreshDay()
+            } else {
+                await store.load()
+            }
+        }?.value
     }
 
     nonisolated static func shouldRefreshOnActivation(lastRefresh: Date, now: Date, calendar: Calendar = .current) -> Bool {
@@ -141,6 +146,30 @@ final class AppModel {
     }
 }
 
+@MainActor
+final class LifecycleRefresh {
+    enum Trigger { case load, activation, dayChanged }
+
+    private var inFlight: Task<Void, Never>?
+    private var lastRefresh = Date.distantPast
+
+    func start(_ trigger: Trigger, now: Date = .now, operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        if let inFlight { return inFlight }
+        switch trigger {
+        case .dayChanged where Calendar.current.isDate(lastRefresh, inSameDayAs: now): return nil
+        case .activation where !AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: now): return nil
+        default: break
+        }
+        lastRefresh = now
+        let task = Task {
+            await operation()
+            inFlight = nil
+        }
+        inFlight = task
+        return task
+    }
+}
+
 struct AppRoot: View {
     @Environment(AppModel.self) private var model
     @Environment(Auth.self) private var auth
@@ -152,7 +181,7 @@ struct AppRoot: View {
                     if !store.isLoaded, store.failed {
                         ConnectionFailedView(note: store.failureNote) {
                             store.failed = false
-                            Task { await store.load() }
+                            Task { await model.refresh(.load) }
                         }
                     } else if !store.isLoaded {
                         HomeSkeleton()

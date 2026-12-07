@@ -23,6 +23,21 @@ struct ActivationRefreshTests {
     @Test func refreshesAcrossMidnightAfterFourMinutes() {
         #expect(AppModel.shouldRefreshOnActivation(lastRefresh: at(23, 58), now: at(0, 2, day: 8), calendar: tokyo))
     }
+
+    @Test @MainActor func coalescesDayChangeAndActivationWhileRefreshing() async {
+        let refresh = LifecycleRefresh()
+        var starts = 0
+        let midnight = at(0, day: 8)
+        let later = midnight.addingTimeInterval(301)
+        let first = refresh.start(.dayChanged, now: midnight) { starts += 1 }
+        let second = refresh.start(.activation, now: later) { starts += 1 }
+        #expect(first != nil && first == second)
+        await second?.value
+        #expect(starts == 1)
+        await refresh.start(.dayChanged, now: midnight) { starts += 1 }?.value
+        await refresh.start(.activation, now: later) { starts += 1 }?.value
+        #expect(starts == 2)
+    }
 }
 
 struct ConditionEstimatorTests {
