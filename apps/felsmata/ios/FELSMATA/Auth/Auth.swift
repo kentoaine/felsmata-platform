@@ -39,8 +39,6 @@ final class Auth {
         }
     }
 
-    var canSignIn: Bool { config.canSignIn && config.apiURL != nil }
-
     func restore() async {
         guard let session = try? await client?.auth.session else {
             state = .signedOut
@@ -55,11 +53,12 @@ final class Auth {
             return try await client.auth.session.accessToken
         } catch {
             state = .signedOut
-            throw APIClient.Failure.signedOut
+            throw APIClient.Failure.signedOut(response: nil)
         }
     }
 
     func signInWithGoogle() async {
+        guard config.canSignInWithGoogle else { return }
         await signIn { [self] nonce in
             guard let clientID = config.googleClientID, let presenter = Self.topViewController() else { throw AuthFailure.notConfigured }
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(clientID: clientID, serverClientID: config.googleServerClientID)
@@ -74,6 +73,7 @@ final class Auth {
     }
 
     func signInWithApple() async {
+        guard config.canSignInWithApple else { return }
         await signIn { [self] nonce in
             OpenIDConnectCredentials(provider: .apple, idToken: try await apple.idToken(nonceHash: nonce.sha256), nonce: nonce.rawValue)
         }
@@ -178,6 +178,8 @@ struct SignInView: View {
     @Environment(Auth.self) private var auth
 
     var body: some View {
+        let appleDisabled = auth.isSigningIn || !auth.config.canSignInWithApple
+        let googleDisabled = auth.isSigningIn || !auth.config.canSignInWithGoogle
         VStack(spacing: 0) {
             Spacer()
             BubbleText(text: auth.failed ? "うまくいかなかった。もう一度。" : "はじめまして。")
@@ -201,6 +203,8 @@ struct SignInView: View {
                         Button { Task { await auth.signInWithApple() } } label: { Color.clear.contentShape(Rectangle()) }
                             .accessibilityLabel("Appleでサインイン")
                     }
+                    .disabled(appleDisabled)
+                    .opacity(appleDisabled ? 0.5 : 1)
                 Button {
                     Task { await auth.signInWithGoogle() }
                 } label: {
@@ -211,11 +215,11 @@ struct SignInView: View {
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                         .overlay(RoundedRectangle(cornerRadius: Theme.buttonRadius).stroke(Theme.line))
                 }
+                .disabled(googleDisabled)
+                .opacity(googleDisabled ? 0.5 : 1)
             }
-            .disabled(auth.isSigningIn || !auth.canSignIn)
-            .opacity(auth.isSigningIn || !auth.canSignIn ? 0.5 : 1)
-            if !auth.canSignIn {
-                Text("接続先が未設定です")
+            if let message = auth.config.signInConfigurationMessage {
+                Text(message)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text3)
                     .padding(.top, 10)

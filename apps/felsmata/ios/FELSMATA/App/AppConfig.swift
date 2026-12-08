@@ -19,7 +19,17 @@ struct AppConfig: Equatable {
     }
 
     var hasSupabase: Bool { supabaseURL != nil && supabaseAnonKey != nil }
-    var canSignIn: Bool { googleClientID != nil && hasSupabase }
+    private var hasSignInEndpoints: Bool { hasSupabase && apiURL != nil }
+    var canSignInWithApple: Bool { hasSignInEndpoints }
+    var canSignInWithGoogle: Bool { hasSignInEndpoints && googleClientID != nil }
+
+    var signInConfigurationMessage: String? {
+        if !hasSupabase {
+            return apiURL == nil && googleClientID == nil ? "接続先が未設定です" : "Supabaseが未設定です"
+        }
+        if apiURL == nil { return "APIが未設定です" }
+        return googleClientID == nil ? "Googleの接続先が未設定です" : nil
+    }
 
     /// 未設定のプレースホルダ（REPLACE や展開されなかった $(...)）を除く。
     static func value(_ raw: String?) -> String? {

@@ -8,6 +8,7 @@ actor SampleServer {
     private var tasks: [TaskDTO]
     private(set) var requests: [String] = []
     private let now: Date
+    private var offline: Bool
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -19,8 +20,9 @@ actor SampleServer {
         return encoder
     }()
 
-    init(now: Date = .now, onboarded: Bool = true) {
+    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false) {
         self.now = now
+        self.offline = offline
         let user = UUID()
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
@@ -49,10 +51,13 @@ actor SampleServer {
         ]
     }
 
+    func disconnect() { offline = true }
+
     func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let method = request.httpMethod ?? "GET"
         let path = request.url?.path ?? ""
         requests.append("\(method) \(path)")
+        if offline { throw APIClient.Failure.offline }
         let body = request.httpBody ?? Data()
         let parts = path.split(separator: "/").map(String.init)
 
@@ -102,7 +107,11 @@ actor SampleServer {
             for taskIndex in tasks.indices {
                 guard let stepIndex = tasks[taskIndex].fmTaskSteps.firstIndex(where: { $0.id.uuidString.lowercased() == parts[2].lowercased() }) else { continue }
                 tasks[taskIndex].fmTaskSteps[stepIndex].doneAt = done ? Timestamp.format(now) : nil
-                tasks[taskIndex].status = tasks[taskIndex].fmTaskSteps.allSatisfy { $0.doneAt != nil } ? "done" : "open"
+                let allDone = tasks[taskIndex].fmTaskSteps.allSatisfy { $0.doneAt != nil }
+                if allDone != (tasks[taskIndex].status == "done") {
+                    tasks[taskIndex].status = allDone ? "done" : "open"
+                    tasks[taskIndex].completedAt = allDone ? now : nil
+                }
                 return try reply(tasks[taskIndex])
             }
             return try reply(["error": "step_not_found"], status: 404)
@@ -157,11 +166,14 @@ enum SampleData {
 
     @MainActor
     static func store(onboarded: Bool = true, offline: Bool = false) -> Store? {
+        store(server: SampleServer(onboarded: onboarded, offline: offline))
+    }
+
+    @MainActor
+    static func store(server: SampleServer) -> Store? {
         guard let database = try? LocalDatabase(path: nil), let url = URL(string: "https://sample.invalid") else { return nil }
-        let server = SampleServer(onboarded: onboarded)
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: {
-            if offline { throw APIClient.Failure.offline }
-            return try await server.respond(to: $0)
+            try await server.respond(to: $0)
         })
         return Store(api: api, database: database, sources: DeviceSources(
             healthMetrics: { days in metrics(days: max(days, 60)) },

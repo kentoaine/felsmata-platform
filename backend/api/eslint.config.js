@@ -1,8 +1,26 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
+const consoleMember = "MemberExpression[object.name='console']";
+const consoleMessage = "上流の HTTP 失敗は logUpstreamStatus で記録し、エラー・本文・認証情報を出力しないでください。";
+// 上流の HTTP 失敗を本文や認証情報を含めずに記録するため、logUpstreamStatus 直下で列挙値とステータスを渡す console.error だけを許す。
+const upstreamStatusLog = [
+  "Program > ExportNamedDeclaration > FunctionDeclaration[id.name='logUpstreamStatus']",
+  "BlockStatement > ExpressionStatement",
+  "CallExpression[arguments.length=3][arguments.0.name='service'][arguments.1.name='resource'][arguments.2.name='status']",
+  "MemberExpression.callee[computed=false][property.name='error']",
+].join(" > ");
+
 export default defineConfig(
   globalIgnores([".wrangler/**", "coverage/**", "dist/**"]),
+  {
+    rules: {
+      "no-restricted-syntax": ["error", {
+        selector: consoleMember,
+        message: consoleMessage,
+      }],
+    },
+  },
   {
     files: ["{src,test}/**/*.ts", "vitest.config.ts"],
     extends: [tseslint.configs.strictTypeChecked],
@@ -12,10 +30,13 @@ export default defineConfig(
         tsconfigRootDir: import.meta.dirname,
       },
     },
+  },
+  {
+    files: ["src/upstream-log.ts"],
     rules: {
       "no-restricted-syntax": ["error", {
-        selector: "CallExpression[callee.object.name='console']",
-        message: "felsmata-api で console を呼ばないでください。想定外のエラーは internal_error を返し、error オブジェクトはログに出さない（トークンが混ざることがある）。console の呼び出しを消してください。",
+        selector: `${consoleMember}:not(${upstreamStatusLog})`,
+        message: consoleMessage,
       }],
     },
   },
