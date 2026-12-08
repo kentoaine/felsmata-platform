@@ -56,6 +56,9 @@ export const taskWithSteps = taskRow.extend({
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
 
+/** 軸ごとの段階。値の意味は @felsmata/rhythm の AxisBand。 */
+export const axisBand = z.enum(["high", "mid", "low"]);
+
 export const conditionRow = z.object({
   day: z.iso.date(),
   score: z.number().int(),
@@ -63,6 +66,9 @@ export const conditionRow = z.object({
   sleep_score: z.number().int().nullable(),
   recovery_score: z.number().int().nullable(),
   schedule_score: z.number().int().nullable(),
+  sleep_band: axisBand.nullable(),
+  recovery_band: axisBand.nullable(),
+  schedule_band: axisBand.nullable(),
 });
 export type ConditionRow = z.infer<typeof conditionRow>;
 export type ConditionLevel = ConditionRow["level"];

@@ -4,6 +4,7 @@ export {
   BREAK_MINUTES, STEP_MINUTES, capacityFor, isHeavyDeferred, isHeavyPromoted, orderForCondition,
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";
+export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
 export { atLocal, localDate } from "./time.js";
 export { placeBlocks, type Block, type FreeWindow, type PendingStep } from "./focus-blocks.js";
 export * from "./model.js";
