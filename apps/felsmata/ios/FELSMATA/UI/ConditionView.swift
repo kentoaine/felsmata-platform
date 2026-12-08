@@ -98,8 +98,15 @@ struct ConditionView: View {
                                     Text(part.note).font(.system(size: 13, weight: .semibold)).monospacedDigit()
                                 }
                                 .foregroundStyle(Theme.text2)
-                                ProgressView(value: Double(part.score ?? 0), total: 100)
-                                    .tint(part.color)
+                                if let message = part.emptyMessage {
+                                    Text(message)
+                                        .font(.footnote)
+                                        .foregroundStyle(Theme.text2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                } else {
+                                    ProgressView(value: Double(part.score ?? 0), total: 100)
+                                        .tint(part.color)
+                                }
                             }
                             Text(part.score.map(String.init) ?? "–")
                                 .font(.system(size: 22, weight: .bold))
@@ -109,7 +116,7 @@ struct ConditionView: View {
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(Theme.text3)
                         }
-                        .frame(height: 68)
+                        .frame(minHeight: 68)
                         .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

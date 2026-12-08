@@ -7,6 +7,9 @@ struct CallTimesSettings: View {
     @State private var eveningOn = true
     @State private var evening = ClockTime.date(minutes: 1320)
     @State private var placeOn = PlaceReader.shared.isEnabled
+    @State private var ring: RingStatus?
+    @State private var ringFailure: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         SettingsPage(title: "電話の時刻") {
@@ -32,6 +35,25 @@ struct CallTimesSettings: View {
                 Text("予定が終わった5分後にも声をかけます。出なかった時間帯と場所はこのiPhoneの中で覚え、同じ場面では控えます。位置はサーバーに送りません。")
             }
             .listRowBackground(Theme.surface2)
+            Section {
+                Button {
+                    Task { await ringSoon() }
+                } label: {
+                    Label("1分後に鳴らす", systemImage: "phone.arrow.down.left.fill")
+                }
+                .accessibilityIdentifier("ring-test")
+                ForEach([ring?.nextNote(), ring?.lastNote(), ringFailure].compactMap { $0 }, id: \.self) { note in
+                    Text(note).font(.footnote).monospacedDigit().foregroundStyle(Theme.text2)
+                }
+            } header: {
+                Text("着信テスト")
+            } footer: {
+                Text("押したあと、画面を閉じて待ちます。")
+            }
+            .listRowBackground(Theme.surface2)
+        }
+        .task(id: scenePhase) {
+            if scenePhase == .active { await readRing() }
         }
         .onAppear {
             guard let profile = store.profile else { return }
@@ -48,5 +70,19 @@ struct CallTimesSettings: View {
                 await store.refreshDay()
             }
         }
+    }
+
+    private func readRing() async {
+        if let status: RingStatus = try? await store.api.get("/v1/calls/ring-status") { ring = status }
+    }
+
+    private func ringSoon() async {
+        do {
+            try await store.api.send("POST", "/v1/calls/ring-test", RingTestInput(afterSeconds: 60))
+            ringFailure = nil
+        } catch {
+            ringFailure = APIClient.Failure.note(for: error)
+        }
+        await readRing()
     }
 }
