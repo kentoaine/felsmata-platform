@@ -504,4 +504,41 @@ begin
     then raise exception 'B が id を指して A のタスクの締切や始める時刻を動かせた'; end if;
 end
 $$;
+-- Notion のトークンは本人だけが読める。同じ取り込み元の行は本人の中で一度だけ入る。
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+insert into public.fm_notion_tokens (access_token, bot_id) values ('notion-a', 'bot-a');
+insert into public.fm_tasks (title, external_id) values ('Notion から', 'notion:p-1');
+do $$
+begin
+  begin
+    insert into public.fm_tasks (title, external_id) values ('二重', 'notion:p-1');
+    raise exception '同じ取り込み元の行が二重に入った';
+  exception when unique_violation then null;
+  end;
+end
+$$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+do $$
+begin
+  if exists (select 1 from public.fm_notion_tokens) then raise exception 'B に A の Notion のトークンが見えている'; end if;
+  begin
+    insert into public.fm_notion_tokens (user_id, access_token, bot_id) values ('00000000-0000-0000-0000-00000000000a', 'x', 'x');
+    raise exception 'B が A として Notion のトークンを書けた';
+  exception when insufficient_privilege then null;
+  end;
+  update public.fm_notion_tokens set access_token = 'x';
+  if found then raise exception 'B が A の Notion のトークンを書き換えた'; end if;
+  insert into public.fm_tasks (title, external_id) values ('B の Notion', 'notion:p-1');
+  delete from public.fm_tasks where external_id = 'notion:p-1';
+end
+$$;
+reset role;
+do $$
+begin
+  if (select access_token from public.fm_notion_tokens) <> 'notion-a'
+    or not exists (select 1 from public.fm_tasks where external_id = 'notion:p-1' and title = 'Notion から')
+    then raise exception 'B の操作で A の Notion の接続か取り込みが変わった'; end if;
+end
+$$;
 select 'rls ok' as result;

@@ -1,7 +1,7 @@
 const tables = [
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_keys", "fm_prep_requests",
-  "fm_placements",
+  "fm_placements", "fm_notion_tokens",
 ] as const;
 const rpcs = [
   "fm_save_capture", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_add_task", "fm_mcp_prep_requests", "fm_mcp_prep_done",

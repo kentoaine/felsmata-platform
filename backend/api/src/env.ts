@@ -15,5 +15,7 @@ export interface Env {
   ELEVENLABS_AGENT_ID: string;
   OURA_CLIENT_ID: string;
   OURA_CLIENT_SECRET: string;
+  NOTION_CLIENT_ID?: string;
+  NOTION_CLIENT_SECRET?: string;
   CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
 }
