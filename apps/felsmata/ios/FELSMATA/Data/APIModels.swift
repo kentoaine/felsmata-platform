@@ -191,18 +191,37 @@ struct ConditionDayDTO: Codable, Equatable {
     var sleepScore: Int?
     var recoveryScore: Int?
     var scheduleScore: Int?
+    var sleepBand: AxisBand?
+    var recoveryBand: AxisBand?
+    var scheduleBand: AxisBand?
 }
 
 struct ConditionDaysResponse: Codable {
     var days: [ConditionDayDTO]
 }
 
-struct ConditionInput: Encodable {
+/// `PUT /v1/condition/:day` の本文。点数と段階だけで、睡眠時間・心拍・HRV などの値は入れない。
+struct ConditionInput: Encodable, Equatable {
     var score: Int
     var level: String
     var sleepScore: Int?
     var recoveryScore: Int?
     var scheduleScore: Int?
+    var sleepBand: AxisBand?
+    var recoveryBand: AxisBand?
+    var scheduleBand: AxisBand?
+
+    init?(_ estimate: ConditionEstimate) {
+        guard let score = estimate.score, let level = estimate.level else { return nil }
+        self.score = score
+        self.level = level
+        sleepScore = estimate.sleep.score
+        recoveryScore = estimate.recovery.score
+        scheduleScore = estimate.schedule.score
+        sleepBand = estimate.sleep.band
+        recoveryBand = estimate.recovery.band
+        scheduleBand = estimate.schedule.band
+    }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -211,10 +230,13 @@ struct ConditionInput: Encodable {
         try container.encode(sleepScore, forKey: .sleepScore)
         try container.encode(recoveryScore, forKey: .recoveryScore)
         try container.encode(scheduleScore, forKey: .scheduleScore)
+        try container.encode(sleepBand, forKey: .sleepBand)
+        try container.encode(recoveryBand, forKey: .recoveryBand)
+        try container.encode(scheduleBand, forKey: .scheduleBand)
     }
 
     enum CodingKeys: String, CodingKey {
-        case score, level, sleepScore, recoveryScore, scheduleScore
+        case score, level, sleepScore, recoveryScore, scheduleScore, sleepBand, recoveryBand, scheduleBand
     }
 }
 

@@ -1,107 +1,190 @@
 import Foundation
 
 struct ConditionEstimate: Equatable {
-    var score: Int
-    var level: String
-    var sleepScore: Int?
-    var recoveryScore: Int?
-    var scheduleScore: Int?
+    var score: Int?
+    var level: String?
+    var sleep: ConditionAxis
+    var recovery: ConditionAxis
+    var schedule: ConditionAxis
+
+    var axes: [ConditionAxis] { [sleep, recovery, schedule] }
+
+    var drivers: ConditionDrivers {
+        ConditionDrivers(bands: Dictionary(uniqueKeysWithValues: axes.compactMap { axis in axis.band.map { (axis.kind, $0) } }))
+    }
+
+    /// 今日の目安を下げて（上げて）いる軸を1行で。どの軸もまだ出ていなければ nil。
+    var headline: String? {
+        score == nil ? nil : drivers.headline(level: level)
+    }
+
+    /// 睡眠も回復もまだ判断できず、予定だけから出した目安かどうか。
+    var scheduleOnly: Bool {
+        score != nil && sleep.score == nil && recovery.score == nil
+    }
 }
 
-/// 今日の余裕の目安を、本人のふだんの値と比べて出す。診断ではない。
+/// 今日の余裕の目安を、軸ごとに本人のふだんの値と比べて出す。診断ではない。
 ///
-/// - 睡眠: 必要時間に対する長さ、直近の不足の積み重ね（Van Dongen ら 2003）、
-///   眠る時間帯のそろい方（Phillips ら 2017）を合わせる。
-/// - 回復: HRV の対数と安静時心拍を、本人の過去 4 週間の平均と比べる（Plews ら 2013）。
-/// - 予定: 起きている時間のうち、動かせない予定が占める割合と、まとまった空きの長さ。
+/// どの軸も「ふだん並みは60点」（ブッチングの余裕スコア v5 と同じ基準）。
+/// - 睡眠: ふだん（直近7日の平均。6時間を下限）との差。直近の不足の積み重ね（Van Dongen ら 2003）と、
+///   眠る時間帯のそろい方（Phillips ら 2017）で下げる。
+/// - 回復: HRV の対数と安静時心拍を、本人の過去 4 週間の平均とばらつきで比べる（Plews ら 2013）。
+/// - 予定: 件数・合計時間・21時以降の予定・続けて埋まっている長さ（ブッチングと同じ式）。
+/// 比べる日数が足りない軸と、今日の記録がまだない軸は点数を出さず、残りの軸で重みを配り直す。
 enum ConditionEstimator {
-    static let baselineDays = 28
-    static let minimumBaseline = 7
+    static let usualScore = 60.0
+    static let weights: [ConditionAxis.Kind: Double] = [.sleep: 0.35, .recovery: 0.35, .schedule: 0.30]
 
-    static func estimate(today: DailyMetrics, history: [DailyMetrics], sleepNeedMinutes: Double) -> ConditionEstimate? {
-        let sleep = sleepScore(today: today, history: history, needMinutes: sleepNeedMinutes)
-        let recovery = recoveryScore(today: today, history: history)
-        let schedule = scheduleScore(today)
-        let parts: [(Int?, Double)] = [(sleep, 0.45), (recovery, 0.30), (schedule, 0.25)]
-        let available = parts.compactMap { part in part.0.map { (Double($0), part.1) } }
-        guard !available.isEmpty else { return nil }
-        let total = available.reduce(0) { $0 + $1.0 * $1.1 } / available.reduce(0) { $0 + $1.1 }
-        let score = Int(total.rounded())
-        return ConditionEstimate(score: score, level: level(score: score, pastScores: history.suffix(baselineDays).compactMap(\.score)),
-                                 sleepScore: sleep, recoveryScore: recovery, scheduleScore: schedule)
+    static let sleepBaselineNights = 7
+    static let minimumSleepNights = 3
+    static let sleepFloorMinutes = 360.0
+    static let recoveryBaselineDays = 28
+    static let minimumRecoveryDays = 7
+    static let levelBaselineDays = 28
+    static let minimumLevelDays = 7
+
+    static func estimate(today: DailyMetrics, history: [DailyMetrics], sleepNeedMinutes: Double) -> ConditionEstimate {
+        let axes = (sleep: sleepAxis(today: today, history: history, needMinutes: sleepNeedMinutes),
+                    recovery: recoveryAxis(today: today, history: history),
+                    schedule: scheduleAxis(today))
+        let judged = [axes.sleep, axes.recovery, axes.schedule].compactMap { axis in
+            axis.score.map { (Double($0), weights[axis.kind] ?? 0) }
+        }
+        let totalWeight = judged.reduce(0) { $0 + $1.1 }
+        guard totalWeight > 0 else {
+            return ConditionEstimate(score: nil, level: nil, sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
+        }
+        let score = clamp(judged.reduce(0) { $0 + $1.0 * $1.1 } / totalWeight)
+        return ConditionEstimate(score: score, level: level(score: score, pastScores: history.suffix(levelBaselineDays).compactMap(\.score)),
+                                 sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
     }
 
-    static func sleepScore(today: DailyMetrics, history: [DailyMetrics], needMinutes: Double) -> Int? {
-        guard let slept = today.sleepMinutes, needMinutes > 0 else { return nil }
-        let duration = scale(slept / needMinutes, from: 0.5, to: 1)
-        let recent = history.suffix(7).compactMap(\.sleepMinutes)
-        let debt: Double? = recent.isEmpty ? nil
-            : 1 - scale(recent.reduce(0) { $0 + max(0, needMinutes - $1) } / Double(recent.count), from: 0, to: 120)
-        let midpoints = (history.suffix(6) + [today]).compactMap(midpointMinutes)
-        let regularity: Double? = midpoints.count < 4 ? nil : 1 - scale(deviation(midpoints), from: 30, to: 120)
-        let parts: [(Double?, Double)] = [(duration, 0.5), (debt, 0.25), (regularity, 0.25)]
-        let available = parts.compactMap { part in part.0.map { ($0, part.1) } }
-        return Int((100 * available.reduce(0) { $0 + $1.0 * $1.1 } / available.reduce(0) { $0 + $1.1 }).rounded())
+    // MARK: - 睡眠
+
+    static func sleepAxis(today: DailyMetrics, history: [DailyMetrics], needMinutes: Double) -> ConditionAxis {
+        guard let slept = today.sleepMinutes else {
+            return ConditionAxis(kind: .sleep, status: history.contains { $0.sleepMinutes != nil } ? .waiting : .none)
+        }
+        let prior = history.suffix(sleepBaselineNights).compactMap(\.sleepMinutes)
+        guard prior.count >= minimumSleepNights else {
+            return ConditionAxis(kind: .sleep, status: .learning(remainingDays: minimumSleepNights - prior.count))
+        }
+        let usual = mean(prior)
+        let reference = max(sleepFloorMinutes, usual)
+        let shortfall = needMinutes > 0 ? mean(prior.map { max(0, needMinutes - $0) }) : 0
+        let debtPenalty = min(10, shortfall / 6)
+        let midpoints = (history.suffix(sleepBaselineNights - 1) + [today]).compactMap(midpointMinutes)
+        let spread = midpoints.count < 4 ? nil : deviation(midpoints)
+        let regularityPenalty = spread.map { 10 * scale($0, from: 30, to: 120) } ?? 0
+        let score = clamp(usualScore + (slept - reference) / 60 * 20 - debtPenalty - regularityPenalty)
+
+        let label = usual >= sleepFloorMinutes ? "ふだん（\(MetricBuilder.hoursMinutes(usual))）" : "6時間の目安"
+        var basis = [comparison(slept - reference, against: label, unit: "分", threshold: 15, more: "長い", less: "短い")]
+        if debtPenalty >= 5 { basis.append("この1週間は目安の\(MetricBuilder.hoursMinutes(needMinutes))に平均\(Int(shortfall.rounded()))分届いていない") }
+        if regularityPenalty >= 5 { basis.append("眠る時間帯が日によってずれている") }
+        return .judged(.sleep, score: score, basis: basis.joined(separator: "。"))
     }
 
-    static func recoveryScore(today: DailyMetrics, history: [DailyMetrics]) -> Int? {
-        let baseline = RecoveryBaseline(history: history)
-        let hrv = zScore(today.hrv.map(log), baseline.hrv.map(log), floor: 0.05)
-        let heart = zScore(today.restingHeartRate, baseline.restingHeartRate, floor: 1)
+    // MARK: - 回復
+
+    static func recoveryAxis(today: DailyMetrics, history: [DailyMetrics]) -> ConditionAxis {
+        let past = history.suffix(recoveryBaselineDays)
+        let hrvPast = past.compactMap(\.hrv).filter { $0 > 0 }.map(log)
+        let heartPast = past.compactMap(\.restingHeartRate)
+        let hrvToday = today.hrv.flatMap { $0 > 0 ? log($0) : nil }
+        guard hrvToday != nil || today.restingHeartRate != nil else {
+            return ConditionAxis(kind: .recovery, status: hrvPast.isEmpty && heartPast.isEmpty ? .none : .waiting)
+        }
+        let hrv = hrvToday.flatMap { value in zScore(value, hrvPast, floor: 0.05).map { (z: $0, change: exp(value - mean(hrvPast)) - 1) } }
+        let heart = today.restingHeartRate.flatMap { value in zScore(value, heartPast, floor: 1).map { (z: $0, change: value - mean(heartPast)) } }
         let combined: Double
         switch (hrv, heart) {
-        case let (hrv?, heart?): combined = 0.6 * hrv - 0.4 * heart
-        case let (hrv?, nil): combined = hrv
-        case let (nil, heart?): combined = -heart
-        case (nil, nil): return nil
+        case let (hrv?, heart?): combined = 0.6 * hrv.z - 0.4 * heart.z
+        case let (hrv?, nil): combined = hrv.z
+        case let (nil, heart?): combined = -heart.z
+        case (nil, nil):
+            let comparable = switch (hrvToday, today.restingHeartRate) {
+            case (.some, nil): hrvPast.count
+            case (nil, .some): heartPast.count
+            default: max(hrvPast.count, heartPast.count)
+            }
+            return ConditionAxis(kind: .recovery, status: .learning(remainingDays: minimumRecoveryDays - comparable))
         }
-        return Int(min(100, max(0, 70 + 15 * combined)).rounded())
+        let basis = [hrv.map { comparison(100 * $0.change, against: "HRVはふだん", unit: "%", threshold: 5, more: "高い", less: "低い") },
+                     heart.map { comparison($0.change, against: "安静時心拍はふだん", unit: "拍", threshold: 2, more: "多い", less: "少ない") }]
+            .compactMap { $0 }
+        return .judged(.recovery, score: clamp(usualScore + 15 * combined), basis: basis.joined(separator: "、"))
     }
 
-    static func scheduleScore(_ today: DailyMetrics) -> Int? {
-        guard let fixed = today.fixedMinutes, let longest = today.longestFreeMinutes else { return nil }
-        let awakeMinutes = 16.0 * 60
-        var score = 100 - 70 * scale(fixed / awakeMinutes, from: 0.2, to: 0.7)
-        if longest < 60 { score -= 15 }
-        if longest < 30 { score -= 15 }
-        return Int(max(0, score).rounded())
+    // MARK: - 予定
+
+    static func scheduleAxis(_ today: DailyMetrics) -> ConditionAxis {
+        guard let count = today.eventCount, let busy = today.fixedMinutes,
+              let late = today.lateEventCount, let block = today.longestBusyMinutes else {
+            return ConditionAxis(kind: .schedule, status: .none)
+        }
+        let score = clamp(100 - Double(count) * 5 - max(0, busy / 60 - 2) * 7 - Double(late) * 15 - max(0, block / 60 - 2) * 10)
+        guard count > 0 else { return .judged(.schedule, score: score, basis: "今日の予定はなし") }
+        var basis = ["予定\(count)件・計\(MetricBuilder.hoursMinutes(busy))"]
+        if late > 0 { basis.append("21時以降\(late)件") }
+        if block >= 120 { basis.append("続けて\(MetricBuilder.hoursMinutes(block))") }
+        return .judged(.schedule, score: score, basis: basis.joined(separator: "・"))
     }
 
+    // MARK: - 全体の段階
+
+    /// 本人の過去の点数と比べた段階。比べる日数が足りないあいだは、ブッチングの帯（40・70）で決める。
     static func level(score: Int, pastScores: [Int]) -> String {
-        guard pastScores.count >= minimumBaseline else {
-            return score < 55 ? "low" : score >= 75 ? "good" : "steady"
+        guard pastScores.count >= minimumLevelDays else {
+            return score < 40 ? "low" : score >= 70 ? "good" : "steady"
         }
         let values = pastScores.map(Double.init)
-        let mean = values.reduce(0, +) / Double(values.count)
+        let mean = mean(values)
         let spread = max(5, deviation(values))
-        if Double(score) <= mean - 0.75 * spread || score < 45 { return "low" }
-        if Double(score) >= mean + 0.5 * spread && score >= 65 { return "good" }
+        if Double(score) <= mean - 0.75 * spread || score < 40 { return "low" }
+        if Double(score) >= mean + 0.5 * spread && score >= 70 { return "good" }
         return "steady"
+    }
+
+    // MARK: - 計算の部品
+
+    private static func comparison(_ difference: Double, against label: String, unit: String, threshold: Double,
+                                   more: String, less: String) -> String {
+        let amount = Int(abs(difference).rounded())
+        if abs(difference) < threshold { return "\(label)並み" }
+        return "\(label)より\(amount)\(unit)\(difference > 0 ? more : less)"
     }
 
     /// 正午を起点にした、眠りの中間の時刻（分）。日付をまたいでも連続した値になる。
     private static func midpointMinutes(_ day: DailyMetrics) -> Double? {
         guard let start = day.sleepStart, let end = day.sleepEnd, end > start else { return nil }
         let midpoint = start.addingTimeInterval(end.timeIntervalSince(start) / 2)
-        let calendar = Calendar.current
-        let parts = calendar.dateComponents([.hour, .minute], from: midpoint)
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: midpoint)
         let minutes = Double((parts.hour ?? 0) * 60 + (parts.minute ?? 0))
         return minutes < 720 ? minutes + 1440 : minutes
     }
 
-    private static func zScore(_ value: Double?, _ past: [Double], floor: Double) -> Double? {
-        guard let value, past.count >= minimumBaseline else { return nil }
-        let mean = past.reduce(0, +) / Double(past.count)
-        return (value - mean) / max(floor, deviation(past))
+    private static func zScore(_ value: Double, _ past: [Double], floor: Double) -> Double? {
+        guard past.count >= minimumRecoveryDays else { return nil }
+        return (value - mean(past)) / max(floor, deviation(past))
+    }
+
+    private static func mean(_ values: [Double]) -> Double {
+        values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
     }
 
     private static func deviation(_ values: [Double]) -> Double {
         guard !values.isEmpty else { return 0 }
-        let mean = values.reduce(0, +) / Double(values.count)
-        return (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot()
+        let average = mean(values)
+        return (values.reduce(0) { $0 + ($1 - average) * ($1 - average) } / Double(values.count)).squareRoot()
     }
 
     private static func scale(_ value: Double, from low: Double, to high: Double) -> Double {
         min(1, max(0, (value - low) / (high - low)))
+    }
+
+    private static func clamp(_ value: Double) -> Int {
+        Int(min(100, max(0, value)).rounded())
     }
 }

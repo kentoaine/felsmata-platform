@@ -24,8 +24,12 @@ struct ConditionPlacementTests {
         #expect(Timestamp.planDay(now) == "2026-12-07")
     }
 
-    private let estimate = ConditionEstimate(score: 70, level: "steady", sleepScore: 70, scheduleScore: 70)
-    private let scheduleOnly = ConditionEstimate(score: 70, level: "steady", scheduleScore: 70)
+    private let estimate = ConditionEstimate(score: 70, level: "steady", sleep: .judged(.sleep, score: 70, basis: nil),
+                                             recovery: ConditionAxis(kind: .recovery, status: .none),
+                                             schedule: .judged(.schedule, score: 70, basis: nil))
+    private let scheduleOnly = ConditionEstimate(score: 70, level: "steady", sleep: ConditionAxis(kind: .sleep, status: .waiting),
+                                                 recovery: ConditionAxis(kind: .recovery, status: .none),
+                                                 schedule: .judged(.schedule, score: 70, basis: nil))
 
     @Test func firstLaunchAtOneInTokyoDoesNotUploadToThePreviousDay() throws {
         let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
@@ -47,7 +51,7 @@ struct ConditionPlacementTests {
         let four = try #require(Timestamp.parse("2026-12-07T04:00:00+09:00"))
         let next = try #require(ConditionUpload.pending(at: four, metricsTimeZone: tokyo, estimate: estimate, lastSent: lastSent))
         #expect(next.planDay == "2026-12-07")
-        #expect(next.estimate == lastSent.estimate)
+        #expect(next.input == lastSent.input)
     }
 
     @Test func sameDayUploadRequiresAChangedEstimate() throws {
@@ -58,7 +62,7 @@ struct ConditionPlacementTests {
         #expect(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: nil, lastSent: lastSent) == nil)
         let changed = try #require(ConditionUpload.pending(at: now, metricsTimeZone: tokyo, estimate: scheduleOnly, lastSent: lastSent))
         #expect(changed.planDay == lastSent.planDay)
-        #expect(changed.estimate == scheduleOnly)
+        #expect(changed.input == ConditionInput(scheduleOnly))
     }
 
     @Test @MainActor func failedUploadRetriesTheSameEstimateUntilItSucceeds() async throws {
@@ -113,42 +117,45 @@ struct ConditionPlacementTests {
 
     @Test(arguments: [(0, 7), (3, 4), (6, 1)])
     func countdownUsesPastDaysWithMeasurements(count: Int, remaining: Int) {
-        let history = (0..<count).map { DailyMetrics(day: String($0), hrv: 50) }
-        let baseline = RecoveryBaseline(history: history + [DailyMetrics(day: "sleep only", sleepMinutes: 440)])
-        #expect(baseline.emptyMessage(for: nil) == "データがたまるまであと\(remaining)日")
+        let history = (0..<count).map { DailyMetrics(day: String($0), hrv: 50) } + [DailyMetrics(day: "sleep only", sleepMinutes: 440)]
+        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today", hrv: 50), history: history)
+        #expect(axis.pendingMessage == "データがたまるまであと\(remaining)日")
     }
 
     @Test func countdownUsesTheSameMeasurementAsToday() {
-        let history = (1...6).map { DailyMetrics(day: String($0), hrv: 50) }
-            + [DailyMetrics(day: "7", restingHeartRate: 60)]
-        let baseline = RecoveryBaseline(history: history)
+        let history = (1...6).map { DailyMetrics(day: String($0), hrv: 50) } + [DailyMetrics(day: "7", restingHeartRate: 60)]
         let heartOnly = DailyMetrics(day: "today", restingHeartRate: 60)
         let both = DailyMetrics(day: "today", hrv: 50, restingHeartRate: 60)
-        #expect(baseline.emptyMessage(for: heartOnly) == "データがたまるまであと6日")
-        #expect(baseline.emptyMessage(for: both) == "データがたまるまであと1日")
+        #expect(ConditionEstimator.recoveryAxis(today: heartOnly, history: history).status == .learning(remainingDays: 6))
+        #expect(ConditionEstimator.recoveryAxis(today: both, history: history).status == .learning(remainingDays: 1))
     }
 
-    @Test func completeBaselineDistinguishesMissingAndAvailableScores() {
+    @Test func missingTodayWaitsInsteadOfReusingYesterday() {
         let history = (1...7).map { DailyMetrics(day: String($0), restingHeartRate: 60) }
-        let baseline = RecoveryBaseline(history: history)
-        var today = DailyMetrics(day: "today", restingHeartRate: 58)
-        today.recoveryScore = ConditionEstimator.recoveryScore(today: today, history: history)
-        #expect(baseline.emptyMessage(for: today) == nil)
-        #expect(baseline.emptyMessage(for: nil) == "今日の記録を待っています")
+        let waiting = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today"), history: history)
+        #expect(waiting.status == .waiting)
+        #expect(waiting.pendingMessage == "今日の記録を待っています")
+        #expect(ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today"), history: []).status == .none)
+        #expect(ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today", restingHeartRate: 58), history: history).score != nil)
     }
 
     @Test func countdownUsesTheEstimatorsRecentHistoryWindow() {
         let old = (1...7).map { DailyMetrics(day: String($0), hrv: 50) }
         let recent = (1...28).map { DailyMetrics(day: String($0 + 7), respiratoryRate: 16) }
-        #expect(RecoveryBaseline(history: old + recent).emptyMessage(for: nil) == "データがたまるまであと7日")
+        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today", hrv: 50), history: old + recent)
+        #expect(axis.status == .learning(remainingDays: 7))
     }
 
-    @Test func recoveryRowCountsOnlyDaysBeforeToday() throws {
+    @Test func metricRowsCarryTheAxisWordAndBasis() throws {
         let calendar = Calendar(identifier: .gregorian)
-        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 7)))
-        let rows = (1...8).map { DailyMetrics(day: "2026-12-0\($0)", hrv: 50) }
-        let metrics = MetricBuilder.metrics(from: rows, openTaskCount: 0, now: now, calendar: calendar)
-        #expect(metrics.first { $0.id == "回復" }?.emptyMessage == "データがたまるまであと1日")
-        #expect(metrics.filter { $0.emptyMessage != nil }.count == 1)
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+        let rows = (1...8).map { DailyMetrics(day: "2026-12-0\($0)", sleepMinutes: $0 == 8 ? 360 : 420, hrv: 50) }
+        let condition = ConditionEstimator.estimate(today: rows[7], history: Array(rows.prefix(7)), sleepNeedMinutes: 420)
+        let metrics = MetricBuilder.metrics(from: rows, condition: condition, openTaskCount: 0, now: now, calendar: calendar)
+        let sleep = try #require(metrics.first { $0.id == "睡眠" })
+        #expect(sleep.axis?.word == "短め")
+        #expect(sleep.axis?.basis == "ふだん（7:00）より60分短い")
+        #expect(metrics.first { $0.id == "回復" }?.axis?.pendingMessage == nil)
+        #expect(metrics.first { $0.id == "予定" }?.axis?.pendingMessage == "カレンダーが連携されていません")
     }
 }
