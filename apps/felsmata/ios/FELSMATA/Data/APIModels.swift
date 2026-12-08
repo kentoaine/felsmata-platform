@@ -276,6 +276,8 @@ struct CallFinishResponse: Codable {
     var call: CallDTO
     var items: [CallItemDTO]
     var transcript: String
+    var degraded: Bool?
+    var degradedReason: String?
 }
 
 struct CallsResponse: Codable {

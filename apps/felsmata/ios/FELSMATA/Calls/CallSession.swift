@@ -102,6 +102,7 @@ final class CallSession: Identifiable {
     var items: [ReviewItem] = []
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
+    private(set) var degradedNote: String?
     private(set) var applyFailure: String?
     private(set) var isApplying = false
     private(set) var noted: [NotedItem] = []
@@ -292,9 +293,12 @@ final class CallSession: Identifiable {
                 CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: String(unfinished.text.prefix(40_000))),
                 timeout: Self.finishTimeout)
             items = finished.items.compactMap { ReviewItem($0) }
-            finishFailure = nil
+            let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
+            degradedNote = reason
+            finishFailure = items.isEmpty ? reason : nil
         } catch {
             let note = APIClient.Failure.note(for: error)
+            degradedNote = nil
             finishFailure = note
             Self.logger.error("finish_failed note=\(note, privacy: .public)")
         }
@@ -319,8 +323,8 @@ final class CallSession: Identifiable {
         let ids = selected.map { $0.id.uuidString.lowercased() }
         do {
             let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": ids])
-            if response.applied == 0 && !selected.isEmpty {
-                applyFailure = "選んだ項目が1件も反映されませんでした"
+            guard response.applied == selected.count else {
+                applyFailure = "選んだ\(selected.count)件のうち\(response.applied)件だけ反映されました"
                 return false
             }
         } catch {

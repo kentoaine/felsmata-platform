@@ -218,7 +218,7 @@ struct CallSessionView: View {
             }
             .scrollIndicators(.hidden)
 
-            if let reason = session.applyFailure {
+            if let reason = session.applyFailure ?? session.degradedNote {
                 Text(verbatim: reason)
                     .font(.caption.monospaced())
                     .foregroundStyle(Theme.text2)

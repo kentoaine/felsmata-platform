@@ -97,8 +97,12 @@ function detailOf(item: Extracted): Record<string, unknown> {
   };
 }
 
+function titleKey(title: string): string {
+  return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
+}
+
 function itemKey(group: CallItemRow["item_group"], title: string): string {
-  return `${group}:${title.normalize("NFKC").trim().replace(/\s+/gu, " ")}`;
+  return `${group}:${titleKey(title)}`;
 }
 
 const itemDetail = z.object({
@@ -226,16 +230,21 @@ export const calls = new Hono<AppEnv>()
       ].join("\n"),
       user: transcript || "（文字起こしなし）",
     }).catch((error: unknown) => {
-      if ((input.noted.length > 0 || confirmed.length > 0) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
+      if (noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
         return { degradedReason: error.code, items: [] };
       }
       throw error;
     });
     const rows = result.items.map((item) => ({
-      call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
-    })).filter((row) => !confirmedKeys.has(itemKey(row.item_group, row.title)));
+      call_id: callId, item_group: item.group, title: item.title.trim().slice(0, 200), detail: detailOf(item),
+    })).filter((row) => row.title.length > 0 && !confirmedKeys.has(itemKey(row.item_group, row.title)));
     const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
-    for (const item of noted) {
+    // モデルが title を言い換えた同じ内容は見分けられず、メモと2行になって残る。
+    const modelTitles = new Set(result.items.map((item) => titleKey(item.title)));
+    const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
+    const floor = noted.filter((item) => !modelTitles.has(titleKey(item.title))
+      && !(item.group === "task" && openTitles.has(titleKey(item.title))));
+    for (const item of floor) {
       const key = itemKey(item.group, item.title);
       if (rowKeys.has(key)) continue;
       rows.push({ call_id: callId, item_group: item.group, title: item.title, detail: itemDetail.parse({}) });
@@ -244,7 +253,7 @@ export const calls = new Hono<AppEnv>()
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
     const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
     let call = started;
-    if ("summary" in result || rows.length === 0) {
+    if ("summary" in result) {
       const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
         ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
         ended_at: new Date().toISOString(),
@@ -261,15 +270,30 @@ export const calls = new Hono<AppEnv>()
   })), async (c) => {
     const db = c.var.db;
     const callId = c.req.valid("param").id;
-    const accepted = new Set(c.req.valid("json").acceptedIds);
-    const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null`, callItemRow);
+    const ids = [...new Set(c.req.valid("json").acceptedIds)];
+    const known = new Set((await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow)).map((item) => item.id));
+    if (ids.some((itemId) => !known.has(itemId))) throw new HttpError(409, "call_items_changed");
+    const selected = `id=in.(${ids.join(",")})`;
+    // 反映する前に accepted を取る。再送では取れる行が無く、同じ項目を二度反映しない。
+    const claimed = ids.length > 0
+      ? await db.update("fm_call_items", `call_id=eq.${callId}&accepted=not.is.true&${selected}`, { accepted: true }, callItemRow)
+      : [];
     const now = Date.now();
-    for (const item of items) {
-      if (accepted.has(item.id)) await applyItem(db, item, now);
-      await db.update("fm_call_items", `id=eq.${item.id}`, { accepted: accepted.has(item.id) }, callItemRow);
+    for (const [index, item] of claimed.entries()) {
+      try {
+        await applyItem(db, item, now);
+      } catch (error) {
+        const pending = claimed.slice(index).map((row) => row.id).join(",");
+        await db.update("fm_call_items", `call_id=eq.${callId}&id=in.(${pending})`, { accepted: null }, callItemRow).catch(() => []);
+        throw error;
+      }
     }
+    await db.update("fm_call_items", `call_id=eq.${callId}&accepted=is.null`, { accepted: false }, callItemRow);
     await db.update("fm_calls", `id=eq.${callId}&ended_at=is.null`, { ended_at: new Date(now).toISOString() }, callRow);
-    return c.json({ applied: items.filter((item) => accepted.has(item.id)).length });
+    const applied = ids.length > 0
+      ? await db.select("fm_call_items", `select=id&call_id=eq.${callId}&accepted=is.true&${selected}`, callItemRow.pick({ id: true }))
+      : [];
+    return c.json({ applied: applied.length });
   })
   .get("/calls", async (c) => {
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);
