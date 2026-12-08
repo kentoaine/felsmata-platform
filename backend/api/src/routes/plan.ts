@@ -6,7 +6,7 @@ import type { AppEnv } from "../auth";
 import { buildDayPlan, type DayPlan } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
-import { busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
+import { axisBand, busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
 import { recordPlacements } from "../placements";
 import { queuePrepRequests } from "../prep";
 import { loadProfile } from "./profile";
@@ -16,6 +16,9 @@ const planCondition = z.object({
   day: conditionRow.shape.day,
   level: conditionRow.shape.level.nullish(),
   score: conditionRow.shape.score.nullish(),
+  sleep_band: axisBand.nullish(),
+  recovery_band: axisBand.nullish(),
+  schedule_band: axisBand.nullish(),
 });
 
 export const dayInput = z.object({
@@ -32,11 +35,13 @@ export async function todaysPlan(
   const [profile, tasks, rows] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
-    db.select("fm_condition_daily", `select=day,level,score&day=eq.${today}&limit=1`, planCondition),
+    db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
   ]);
   const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
+  const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   const { currentWindow, ...plan } = await buildDayPlan({
     ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score,
+    axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   });
   return { plan, tasks, currentWindow };
 }

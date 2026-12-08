@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import type { Env } from "../src/env";
-import app from "../src/index";
+import { app } from "../src/index";
 import { NOTION_VERSION } from "../src/notion";
 
 const userId = "a0e1c50e-3d82-4004-af0a-6507d10dbb39";

@@ -12,6 +12,7 @@ import { askStructured } from "../openai";
 import { schedulerFor } from "../scheduler";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
+import { preparedNotes, preparedNotesForPrompt } from "../prep";
 import { capture } from "./capture";
 import { activeMemories } from "./memories";
 import { dayInput, todaysPlan } from "./plan";
@@ -216,12 +217,13 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, token] = await Promise.all([
+    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, prepared, token] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", "select=*&summary=neq.&order=started_at.desc&limit=3", callRow),
       activeMemories(db, nowIso),
+      preparedNotes(db, Date.parse(input.now)),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
     ]);
     const [call] = await db.insert("fm_calls", { kind: input.kind }, callRow);
@@ -242,6 +244,7 @@ export const calls = new Hono<AppEnv>()
         recentSummaries: recent.map((item) => item.summary),
         memories: [...memories.long, ...memories.short.slice(0, 8)],
         localMemories: input.localMemories,
+        preparedNote: preparedNotesForPrompt(prepared),
       }),
     }, 201);
   })

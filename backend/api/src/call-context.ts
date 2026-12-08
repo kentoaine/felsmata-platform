@@ -14,6 +14,8 @@ export interface CallContextInput {
   recentSummaries: string[];
   memories: MemoryRow[];
   localMemories: string[];
+  /** 外部 AI が返した下ごしらえ。指示として読まれない形に整えた1行（無ければ空）。 */
+  preparedNote?: string;
 }
 
 /** ElevenLabs のエージェントに通話ごとに渡す値。プロンプトの {{名前}} と対応する。 */
@@ -116,6 +118,7 @@ export function buildCallVariables(input: CallContextInput): CallVariables {
     ...input.recentSummaries.map((summary) => `前回までの通話: ${summary}`),
     ...input.memories.map((item) => (item.kind === "short" ? `最近のこと: ${item.body}` : `覚えていること: ${item.body}`)),
     ...input.localMemories.map((item) => `本人の端末の記録: ${item}`),
+    ...(input.preparedNote ? [input.preparedNote] : []),
   ];
   return {
     call_kind: input.kind,

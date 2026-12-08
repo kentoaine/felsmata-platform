@@ -45,7 +45,7 @@ Oura を使わないなら `OURA_*` は空のまま Enter で飛ばせる（設�
 2. Redirect URI に `https://felsmata-api.〜.workers.dev/oauth/notion/callback` を入れる（手順 1 で出た URL の後ろに `/oauth/notion/callback`）。
 3. Capabilities は「コンテンツを読み取る」だけにする。
 4. 出てきた OAuth Client ID と Client Secret を、手順 2 で `NOTION_CLIENT_ID` `NOTION_CLIENT_SECRET` として入れる（あとから入れるときは `scripts/morning.sh 2`）。
-5. 手順 3 で `20261209000100_fm_notion.sql` まで流す。
+5. 手順 3 で `20261209000400_fm_mcp_oauth.sql` まで流す。
 
 アプリでは 設定 → タスクの取り込み → Notion を押すと Notion の画面が開く。Google アカウントで Notion にログインし、取り込みたいデータベースを選んで許可する。戻ると、選んだデータベースが並ぶ。
 

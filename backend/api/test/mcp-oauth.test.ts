@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
-import app from "../src/index";
+import { app } from "../src/index";
 import { pkceChallenge } from "../src/oauth";
 import { FakeMcpDb, fakeFetch, SUPABASE_URL } from "./fake-mcp-db";
 

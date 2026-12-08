@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 /**
- * 20261209000100_fm_mcp_oauth.sql の関数を、Worker の試験に要る分だけ手元で真似る。
+ * 20261209000400_fm_mcp_oauth.sql の関数を、Worker の試験に要る分だけ手元で真似る。
  * SQL そのものの振る舞いは backend/supabase/tests/mcp_oauth.sql が確かめる。
  */
 export const SUPABASE_URL = "https://example.supabase.co";
