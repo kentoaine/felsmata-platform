@@ -1,9 +1,15 @@
 import Foundation
 
 struct APIClient: Sendable {
+    enum UnauthorizedResponse: String {
+        case invalidToken = "invalid_token"
+        case missingToken = "missing_token"
+        case unspecified
+    }
+
     enum Failure: Error, Equatable {
         case notConfigured
-        case signedOut
+        case signedOut(response: UnauthorizedResponse?)
         case server(status: Int, code: String)
         case offline
 
@@ -62,8 +68,9 @@ struct APIClient: Sendable {
         try Self.decoder.decode(Response.self, from: try await perform("GET", path, body: nil))
     }
 
-    func send<Body: Encodable, Response: Decodable>(_ method: String, _ path: String, _ body: Body) async throws -> Response {
-        try Self.decoder.decode(Response.self, from: try await perform(method, path, body: try Self.encoder.encode(body)))
+    func send<Body: Encodable, Response: Decodable>(_ method: String, _ path: String, _ body: Body,
+                                                    timeout: TimeInterval = 30) async throws -> Response {
+        try Self.decoder.decode(Response.self, from: try await perform(method, path, body: try Self.encoder.encode(body), timeout: timeout))
     }
 
     func send<Body: Encodable>(_ method: String, _ path: String, _ body: Body) async throws {
@@ -74,11 +81,11 @@ struct APIClient: Sendable {
         _ = try await perform("DELETE", path, body: nil)
     }
 
-    private func perform(_ method: String, _ path: String, body: Data?) async throws -> Data {
+    private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw Failure.notConfigured }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
         if let body {
             request.httpBody = body
@@ -86,8 +93,10 @@ struct APIClient: Sendable {
         }
         let (data, response) = try await transport(request)
         guard (200..<300).contains(response.statusCode) else {
-            if response.statusCode == 401 { throw Failure.signedOut }
             let code = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? ""
+            if response.statusCode == 401 {
+                throw Failure.signedOut(response: UnauthorizedResponse(rawValue: code) ?? .unspecified)
+            }
             throw Failure.server(status: response.statusCode, code: code)
         }
         return data

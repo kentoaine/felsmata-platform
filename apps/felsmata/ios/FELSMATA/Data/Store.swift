@@ -32,6 +32,7 @@ final class Store {
     var condition: ConditionEstimate?
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
+    var unfinishedCalls: [TranscriptRecord] = []
     var activeCall: CallSession?
     var isLoaded = false
     var failed = false
@@ -40,6 +41,7 @@ final class Store {
     @ObservationIgnored let api: APIClient
     @ObservationIgnored let database: LocalDatabase
     @ObservationIgnored let sources: DeviceSources
+    @ObservationIgnored let lifecycleRefresh = LifecycleRefresh()
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
     @ObservationIgnored private var taskRows: [TaskDTO] = []
@@ -69,7 +71,7 @@ final class Store {
         return list.isEmpty ? nil : list[nowIndex % list.count]
     }
 
-    var nextEvent: BusyInterval? { events.first { $0.start > .now } }
+    var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
     var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
     var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
 
@@ -98,7 +100,14 @@ final class Store {
             return
         }
         await refreshDay()
+        await refreshCalls()
+    }
+
+    /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話を拾う。
+    func refreshCalls() async {
         recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
+        let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
+        unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
     }
 
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
@@ -202,8 +211,11 @@ final class Store {
             .map { TaskMapping.item($0, categories: categoryRows, plannedToday: planned, now: now) }
         inbox = taskRows.filter { $0.status == "inbox" }
             .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
-        if let plan {
-            timeline = Timeline.slots(plan: plan, taskTitles: Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) }), now: now)
+        guard let plan else { return }
+        let taskTitles = Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) })
+        let slots = Timeline.slots(plan: plan, taskTitles: taskTitles, now: now)
+        if Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
+            timeline = slots
         }
     }
 
@@ -316,6 +328,13 @@ final class Store {
         let session = CallSession(kind: kind, store: self, callKitID: callKitID)
         activeCall = session
         Task { await session.start() }
+    }
+
+    func resumeCall(_ record: TranscriptRecord) {
+        guard activeCall == nil else { return }
+        let session = CallSession(resuming: record, store: self)
+        activeCall = session
+        Task { await session.finish() }
     }
 
     func callEndedBySystem(_ callKitID: UUID) {

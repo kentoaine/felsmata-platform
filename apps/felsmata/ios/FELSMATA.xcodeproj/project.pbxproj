@@ -16,28 +16,28 @@
 		23D225853EDCB6BFB97A30AD /* FELSMATALiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6E5FE2444466BEBD02FA67F5 /* FELSMATALiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		27B7181DD25A9212799962F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */; };
 		2A209C78B294CB6AACBAA89B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00BE45D218798D49B140C374 /* Theme.swift */; };
+		2B5610571998AEE61E10C76C /* RingStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6B34B3312772C2D9DFBB252 /* RingStatusTests.swift */; };
+		2FF898AC87D7194BF51782FF /* CallTimesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23813AC717FBE63AF88CE2BE /* CallTimesSettings.swift */; };
 		32B692B2C3282D884F15A94D /* CallSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 965121D68F4DE42BB0C89105 /* CallSession.swift */; };
 		357AC89B08FCAC47501422DB /* CallPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1910953ED995EDC829F735A /* CallPlanner.swift */; };
 		35ABC8D8010C27277E132DD4 /* RecoveryBaseline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 591430CA4EB91DBEF3B89662 /* RecoveryBaseline.swift */; };
 		447DA6DF13C4D251463ABE9D /* FELSMATAApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */; };
 		4987DBDD3438CF08788CC5DC /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F33837BAECE97462FC3A8BB /* SettingsView.swift */; };
-		29A273B703C7091A5A5C021C /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01E4711927615426E70B0A80 /* AgentSettings.swift */; };
-		AC29801AD8AD25BEA6E20553 /* CalendarSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F7456B727C0FB8233AFF3C /* CalendarSettings.swift */; };
-		D6A327291203D40CE5F3DD1B /* CallTimesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DEE424FD2F0E0794C69516DE /* CallTimesSettings.swift */; };
-		646C5DD69C36DB24EBA56AB0 /* FocusSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9787DADF396DC4EF5D04390F /* FocusSettings.swift */; };
-		159775C123837DC4B80E095A /* HealthSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9141EEF4DE76B6E3047F8535 /* HealthSettings.swift */; };
-		9F566263FA99574AF1CB81F8 /* MemorySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FD2F4FB218B7FEBE7064318 /* MemorySettings.swift */; };
-		B966CB074C2439EBE061DB16 /* SettingsChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46B75E8D8CC11B12B6413927 /* SettingsChrome.swift */; };
-		72E039CB968DEA178832A3A1 /* SleepSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EF825D36ECACB3A6935074 /* SleepSettings.swift */; };
 		4CE3504EB23A8F71612D4519 /* FocusActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 839230A86869A0376922E61D /* FocusActivityAttributes.swift */; };
 		4DBD5732279406217208DB18 /* PlaceReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AAF2C6A8C382952E14BD989 /* PlaceReader.swift */; };
 		5365E71AD9050382B87DE603 /* WatchModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F2C078F922DD2FE1A5E56E0 /* WatchModel.swift */; };
 		55597846638E63641D9368A9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */; };
+		55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */; };
+		57A146BD2BAA9330CBFB0F4A /* CallCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */; };
+		5813A06EDFDCEAF2561E2AC0 /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */; };
 		5DAE512523E0155629788124 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A56524904AD0804762BFCBE /* LiveKit */; };
+		674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */; };
+		74327E0D38A611C1181E0500 /* RingStatus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 35F243C563EC1810C90F7EBB /* RingStatus.swift */; };
 		79CA56E589E09010182E6B75 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00BE45D218798D49B140C374 /* Theme.swift */; };
 		7A02B6510ED354FA3C9F9D3D /* SampleData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17D6221C4C5AC10A60ED2AD6 /* SampleData.swift */; };
 		7C6710CDBA2DEF2F01407566 /* WatchLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = F56AF75BE6969795F275B4AA /* WatchLink.swift */; };
 		7E142945F95C2840F2C4EDB8 /* SignInNonce.swift in Sources */ = {isa = PBXBuildFile; fileRef = B41D749B1B411EF2A79F9C28 /* SignInNonce.swift */; };
+		81C37E742AC546398470972A /* CalendarSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C86385A406660396E28B44D /* CalendarSettings.swift */; };
 		82A9DD683713FFAE5AAC0418 /* CalendarReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E728A8DBB4F4451F1C6BB94 /* CalendarReader.swift */; };
 		839806D24561D28E7AA5A751 /* ConditionReason.swift in Sources */ = {isa = PBXBuildFile; fileRef = 904985F98184D5F6ACB2B39A /* ConditionReason.swift */; };
 		87556D0CD6395F1CE6E5AFA0 /* WatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFB86D6E623159D594D3675 /* WatchWire.swift */; };
@@ -57,18 +57,24 @@
 		BDD56FED29734A3AF2C7F38B /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 48997B359C88A94153107A61 /* GoogleSignIn */; };
 		C03BCC05613CEC109F372D62 /* TaskImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8AEE3E346203FD4565813A8 /* TaskImport.swift */; };
 		C187DEEFDA0CB9E7B5606685 /* CallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AE4EC9CDC2930048B1F8CF6 /* CallView.swift */; };
+		C28F155836E81A4874B6710E /* FocusSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC626B740BD6ABCA49776615 /* FocusSettings.swift */; };
 		C2D7E837A47DF0339D4BC096 /* FocusActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 839230A86869A0376922E61D /* FocusActivityAttributes.swift */; };
+		C5FB6EC886DC67E07B3C50F3 /* HealthSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EBED6E5AF21ADD59D054C7F /* HealthSettings.swift */; };
 		C67DE9C2F41B8A77F37D20A9 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00BE45D218798D49B140C374 /* Theme.swift */; };
 		C728975546A38BE43987DDFC /* WatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFB86D6E623159D594D3675 /* WatchWire.swift */; };
 		C7BE321C6B44384CE03BB289 /* FocusActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 839230A86869A0376922E61D /* FocusActivityAttributes.swift */; };
+		CC1A36ACB7DEC3BF7EBB6F9E /* SettingsChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB7934AC2E9D2F0CD3D8F291 /* SettingsChrome.swift */; };
 		CCE3853B79054E3E93AF2DAC /* FocusView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C2909CFCE0CDE46C547397 /* FocusView.swift */; };
 		CDCFB0014C6BBD54608BF026 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5225E687E8D5CA781CB04262 /* Components.swift */; };
 		CDD23BF767FAD7EBA7B8E924 /* ElevenLabs in Frameworks */ = {isa = PBXBuildFile; productRef = CCEAC5EE8D14D29AF4042CCB /* ElevenLabs */; };
 		D2758F7BFF3998A54E0B25ED /* FocusLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */; };
+		D89310FFF992A8CF73E60CA8 /* CallFailure.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA40C0E0DE7D7973ADFC4D19 /* CallFailure.swift */; };
 		DED430E83E243EE0731B3B39 /* FELSMATAWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */; };
 		DF3115FF9214F242D4EED81C /* Skeleton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95267DA93CE57C974E9878FD /* Skeleton.swift */; };
+		E1C383613E5C034C1A748F77 /* MemorySettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0762769AACFEA392036E5241 /* MemorySettings.swift */; };
 		E5F48E57D6950BFDA30579F7 /* MetricBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0E8922CA8A1B1237C581915 /* MetricBuilder.swift */; };
 		E7E5CBF65741CB5049530E0D /* APIModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD83DA463B4877490E9A3E2F /* APIModels.swift */; };
+		EB7836622A9EAC1087A45543 /* SleepSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E1819B92035B854681DA25 /* SleepSettings.swift */; };
 		EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C695226ECBB20E9C8FF1411 /* TasksView.swift */; };
 		F1300E86FF3CAE73BF287B8A /* ConditionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A85956BE5032756A591301F5 /* ConditionView.swift */; };
 		F5F94211C39E69912F510E14 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7CCD14F4DEC0672AF38582F /* AppConfig.swift */; };
@@ -126,6 +132,8 @@
 
 /* Begin PBXFileReference section */
 		00BE45D218798D49B140C374 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		0762769AACFEA392036E5241 /* MemorySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySettings.swift; sourceTree = "<group>"; };
+		0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCaptions.swift; sourceTree = "<group>"; };
 		0F2C078F922DD2FE1A5E56E0 /* WatchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModel.swift; sourceTree = "<group>"; };
 		12131F45ED334347BC64FC8E /* ConditionUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionUpload.swift; sourceTree = "<group>"; };
 		134CDF009AB990E287DF262A /* APIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIClient.swift; sourceTree = "<group>"; };
@@ -133,11 +141,16 @@
 		17D6221C4C5AC10A60ED2AD6 /* SampleData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleData.swift; sourceTree = "<group>"; };
 		1C695226ECBB20E9C8FF1411 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		2117BA3C5C63C5560A9014ED /* CallKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitService.swift; sourceTree = "<group>"; };
+		23813AC717FBE63AF88CE2BE /* CallTimesSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTimesSettings.swift; sourceTree = "<group>"; };
 		2AAF2C6A8C382952E14BD989 /* PlaceReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceReader.swift; sourceTree = "<group>"; };
+		2EBED6E5AF21ADD59D054C7F /* HealthSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSettings.swift; sourceTree = "<group>"; };
+		35F243C563EC1810C90F7EBB /* RingStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingStatus.swift; sourceTree = "<group>"; };
 		364C19EE51FC84BEA009CA84 /* LogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogicTests.swift; sourceTree = "<group>"; };
 		36B07601B15EDCF9A03E34E7 /* Auth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Auth.swift; sourceTree = "<group>"; };
+		3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFinishTests.swift; sourceTree = "<group>"; };
 		44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		4AE4EC9CDC2930048B1F8CF6 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		4C86385A406660396E28B44D /* CalendarSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSettings.swift; sourceTree = "<group>"; };
 		5225E687E8D5CA781CB04262 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusLiveActivity.swift; sourceTree = "<group>"; };
 		5881ACA15783AC447432DD3F /* FELSMATATests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = FELSMATATests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -160,28 +173,27 @@
 		9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAApp.swift; sourceTree = "<group>"; };
 		9E728A8DBB4F4451F1C6BB94 /* CalendarReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarReader.swift; sourceTree = "<group>"; };
 		9F33837BAECE97462FC3A8BB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		01E4711927615426E70B0A80 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
-		52F7456B727C0FB8233AFF3C /* CalendarSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSettings.swift; sourceTree = "<group>"; };
-		DEE424FD2F0E0794C69516DE /* CallTimesSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTimesSettings.swift; sourceTree = "<group>"; };
-		9787DADF396DC4EF5D04390F /* FocusSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSettings.swift; sourceTree = "<group>"; };
-		9141EEF4DE76B6E3047F8535 /* HealthSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HealthSettings.swift; sourceTree = "<group>"; };
-		6FD2F4FB218B7FEBE7064318 /* MemorySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySettings.swift; sourceTree = "<group>"; };
-		46B75E8D8CC11B12B6413927 /* SettingsChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsChrome.swift; sourceTree = "<group>"; };
-		14EF825D36ECACB3A6935074 /* SleepSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSettings.swift; sourceTree = "<group>"; };
 		A81447BA2EE8CDBA56AA7F89 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A85956BE5032756A591301F5 /* ConditionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionView.swift; sourceTree = "<group>"; };
 		A8AEE3E346203FD4565813A8 /* TaskImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskImport.swift; sourceTree = "<group>"; };
 		AB29F0C07A92E2C171F1710E /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		B3E1819B92035B854681DA25 /* SleepSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSettings.swift; sourceTree = "<group>"; };
 		B41D749B1B411EF2A79F9C28 /* SignInNonce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInNonce.swift; sourceTree = "<group>"; };
 		B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAWatchApp.swift; sourceTree = "<group>"; };
 		BD83DA463B4877490E9A3E2F /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
+		C6B34B3312772C2D9DFBB252 /* RingStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingStatusTests.swift; sourceTree = "<group>"; };
 		CD3497FA5A49B7A65A0378B8 /* MetricDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricDetailView.swift; sourceTree = "<group>"; };
+		CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitStartTests.swift; sourceTree = "<group>"; };
 		D407948F999C2139358BB9FD /* FocusSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSupport.swift; sourceTree = "<group>"; };
 		D5AC3CFEB024C6DBE0F52632 /* OnboardingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingView.swift; sourceTree = "<group>"; };
+		DA40C0E0DE7D7973ADFC4D19 /* CallFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFailure.swift; sourceTree = "<group>"; };
+		DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
 		E5A6D2DECBCC83E3B11DB5DC /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		E726FF59F99FE57E98D32F57 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		E7B2569E975442EBD274DD4B /* ConditionEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionEstimator.swift; sourceTree = "<group>"; };
 		E7CCD14F4DEC0672AF38582F /* AppConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfig.swift; sourceTree = "<group>"; };
+		EB7934AC2E9D2F0CD3D8F291 /* SettingsChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsChrome.swift; sourceTree = "<group>"; };
+		EC626B740BD6ABCA49776615 /* FocusSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSettings.swift; sourceTree = "<group>"; };
 		F0E8922CA8A1B1237C581915 /* MetricBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricBuilder.swift; sourceTree = "<group>"; };
 		F1910953ED995EDC829F735A /* CallPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPlanner.swift; sourceTree = "<group>"; };
 		F23DFC0881660C459F3A5191 /* MemoryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndex.swift; sourceTree = "<group>"; };
@@ -231,7 +243,10 @@
 			isa = PBXGroup;
 			children = (
 				69FC1640D83C16A078C0B720 /* ConditionPlacementTests.swift */,
+				3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */,
+				CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */,
 				364C19EE51FC84BEA009CA84 /* LogicTests.swift */,
+				C6B34B3312772C2D9DFBB252 /* RingStatusTests.swift */,
 			);
 			path = FELSMATATests;
 			sourceTree = "<group>";
@@ -247,10 +262,12 @@
 		2C495280D20CD4666930E4E6 /* Calls */ = {
 			isa = PBXGroup;
 			children = (
+				DA40C0E0DE7D7973ADFC4D19 /* CallFailure.swift */,
 				2117BA3C5C63C5560A9014ED /* CallKitService.swift */,
 				F1910953ED995EDC829F735A /* CallPlanner.swift */,
 				965121D68F4DE42BB0C89105 /* CallSession.swift */,
 				2AAF2C6A8C382952E14BD989 /* PlaceReader.swift */,
+				35F243C563EC1810C90F7EBB /* RingStatus.swift */,
 			);
 			path = Calls;
 			sourceTree = "<group>";
@@ -405,6 +422,7 @@
 		EED360D0D55CFDDECE5B7917 /* UI */ = {
 			isa = PBXGroup;
 			children = (
+				0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */,
 				4AE4EC9CDC2930048B1F8CF6 /* CallView.swift */,
 				5225E687E8D5CA781CB04262 /* Components.swift */,
 				A85956BE5032756A591301F5 /* ConditionView.swift */,
@@ -428,15 +446,15 @@
 		FC7627688FF6F3AD6E070862 /* Settings */ = {
 			isa = PBXGroup;
 			children = (
+				DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */,
+				4C86385A406660396E28B44D /* CalendarSettings.swift */,
+				23813AC717FBE63AF88CE2BE /* CallTimesSettings.swift */,
+				EC626B740BD6ABCA49776615 /* FocusSettings.swift */,
+				2EBED6E5AF21ADD59D054C7F /* HealthSettings.swift */,
+				0762769AACFEA392036E5241 /* MemorySettings.swift */,
+				EB7934AC2E9D2F0CD3D8F291 /* SettingsChrome.swift */,
 				9F33837BAECE97462FC3A8BB /* SettingsView.swift */,
-				01E4711927615426E70B0A80 /* AgentSettings.swift */,
-				52F7456B727C0FB8233AFF3C /* CalendarSettings.swift */,
-				DEE424FD2F0E0794C69516DE /* CallTimesSettings.swift */,
-				9787DADF396DC4EF5D04390F /* FocusSettings.swift */,
-				9141EEF4DE76B6E3047F8535 /* HealthSettings.swift */,
-				6FD2F4FB218B7FEBE7064318 /* MemorySettings.swift */,
-				46B75E8D8CC11B12B6413927 /* SettingsChrome.swift */,
-				14EF825D36ECACB3A6935074 /* SleepSettings.swift */,
+				B3E1819B92035B854681DA25 /* SleepSettings.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -630,12 +648,17 @@
 			files = (
 				978F3D7BA8E2B37F44DF24EB /* APIClient.swift in Sources */,
 				E7E5CBF65741CB5049530E0D /* APIModels.swift in Sources */,
+				5813A06EDFDCEAF2561E2AC0 /* AgentSettings.swift in Sources */,
 				F5F94211C39E69912F510E14 /* AppConfig.swift in Sources */,
 				95A4CA21040BD92DF326243C /* Auth.swift in Sources */,
 				82A9DD683713FFAE5AAC0418 /* CalendarReader.swift in Sources */,
+				81C37E742AC546398470972A /* CalendarSettings.swift in Sources */,
+				57A146BD2BAA9330CBFB0F4A /* CallCaptions.swift in Sources */,
+				D89310FFF992A8CF73E60CA8 /* CallFailure.swift in Sources */,
 				0FEBA6B64D6309A4D83092D3 /* CallKitService.swift in Sources */,
 				357AC89B08FCAC47501422DB /* CallPlanner.swift in Sources */,
 				32B692B2C3282D884F15A94D /* CallSession.swift in Sources */,
+				2FF898AC87D7194BF51782FF /* CallTimesSettings.swift in Sources */,
 				C187DEEFDA0CB9E7B5606685 /* CallView.swift in Sources */,
 				CDCFB0014C6BBD54608BF026 /* Components.swift in Sources */,
 				1182FB97F2A1268227D5DFA8 /* ConditionEstimator.swift in Sources */,
@@ -644,30 +667,28 @@
 				F1300E86FF3CAE73BF287B8A /* ConditionView.swift in Sources */,
 				447DA6DF13C4D251463ABE9D /* FELSMATAApp.swift in Sources */,
 				4CE3504EB23A8F71612D4519 /* FocusActivityAttributes.swift in Sources */,
+				C28F155836E81A4874B6710E /* FocusSettings.swift in Sources */,
 				1AB7FE36E6D01DBAF17D5252 /* FocusSupport.swift in Sources */,
 				CCE3853B79054E3E93AF2DAC /* FocusView.swift in Sources */,
 				BBE9EE03F56EB4CA12FD4DF2 /* HealthReader.swift in Sources */,
+				C5FB6EC886DC67E07B3C50F3 /* HealthSettings.swift in Sources */,
 				9D746AD6496DA6360006E8CC /* HomeView.swift in Sources */,
 				F7CA1E7885E1D56028DBFB44 /* LocalDatabase.swift in Sources */,
 				8A5D6C80A71D36D821FA2A06 /* MemoryIndex.swift in Sources */,
+				E1C383613E5C034C1A748F77 /* MemorySettings.swift in Sources */,
 				E5F48E57D6950BFDA30579F7 /* MetricBuilder.swift in Sources */,
 				A76784A92D9B1E38EDF563AF /* MetricDetailView.swift in Sources */,
 				BCFD43019841768AF65AD150 /* Models.swift in Sources */,
 				0710101C1992A0997F01AFDF /* OnboardingView.swift in Sources */,
 				4DBD5732279406217208DB18 /* PlaceReader.swift in Sources */,
 				35ABC8D8010C27277E132DD4 /* RecoveryBaseline.swift in Sources */,
+				74327E0D38A611C1181E0500 /* RingStatus.swift in Sources */,
 				7A02B6510ED354FA3C9F9D3D /* SampleData.swift in Sources */,
+				CC1A36ACB7DEC3BF7EBB6F9E /* SettingsChrome.swift in Sources */,
 				4987DBDD3438CF08788CC5DC /* SettingsView.swift in Sources */,
-				29A273B703C7091A5A5C021C /* AgentSettings.swift in Sources */,
-				AC29801AD8AD25BEA6E20553 /* CalendarSettings.swift in Sources */,
-				D6A327291203D40CE5F3DD1B /* CallTimesSettings.swift in Sources */,
-				646C5DD69C36DB24EBA56AB0 /* FocusSettings.swift in Sources */,
-				159775C123837DC4B80E095A /* HealthSettings.swift in Sources */,
-				9F566263FA99574AF1CB81F8 /* MemorySettings.swift in Sources */,
-				B966CB074C2439EBE061DB16 /* SettingsChrome.swift in Sources */,
-				72E039CB968DEA178832A3A1 /* SleepSettings.swift in Sources */,
 				7E142945F95C2840F2C4EDB8 /* SignInNonce.swift in Sources */,
 				DF3115FF9214F242D4EED81C /* Skeleton.swift in Sources */,
+				EB7836622A9EAC1087A45543 /* SleepSettings.swift in Sources */,
 				8A075CA293A0D690A52E34CE /* Store.swift in Sources */,
 				C03BCC05613CEC109F372D62 /* TaskImport.swift in Sources */,
 				EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */,
@@ -682,7 +703,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				92B9545F8EDE8C658F744748 /* ConditionPlacementTests.swift in Sources */,
+				674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */,
+				55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */,
 				A8B5CBB60D170C5B1A34595D /* LogicTests.swift in Sources */,
+				2B5610571998AEE61E10C76C /* RingStatusTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

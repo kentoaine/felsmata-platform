@@ -122,7 +122,29 @@ enum TaskMapping {
 }
 
 enum Timeline {
-    /// 予定・25分の集中・長めの休憩・就寝を、時刻の順に 1 本に並べる。同じタスクの集中が続くときは 1 行にまとめる。
+    static func dayRange(containing now: Date, calendar: Calendar) -> Range<Date> {
+        guard let day = calendar.dateInterval(of: .day, for: now) else { return now..<now }
+        return day.start..<day.end
+    }
+
+    private static func clipped(start: Date, end: Date, to day: Range<Date>) -> Range<Date>? {
+        if start == end { return day.contains(start) ? start..<end : nil }
+        let visibleStart = max(start, day.lowerBound)
+        let visibleEnd = min(end, day.upperBound)
+        return visibleStart < visibleEnd ? visibleStart..<visibleEnd : nil
+    }
+
+    static func events(_ events: [BusyInterval], in day: Range<Date>) -> [BusyInterval] {
+        events.compactMap { event in
+            guard let span = clipped(start: event.start, end: event.end, to: day) else { return nil }
+            return BusyInterval(start: span.lowerBound, end: span.upperBound, title: event.title)
+        }
+    }
+
+    static func nextEvent(in events: [BusyInterval], now: Date) -> BusyInterval? {
+        events.first { $0.start > now }
+    }
+
     static func slots(plan: DayPlanDTO, taskTitles: [UUID: String], now: Date, calendar: Calendar = .current) -> [Slot] {
         struct Entry {
             var start: Date
@@ -131,13 +153,17 @@ enum Timeline {
             var name: String
             var taskID: UUID?
         }
-        var entries = plan.events.map { Entry(start: $0.start, end: $0.end, kind: .fixed, name: $0.title.isEmpty ? "予定" : $0.title) }
+        let day = dayRange(containing: now, calendar: calendar)
+        var entries = events(plan.events, in: day).map {
+            Entry(start: $0.start, end: $0.end, kind: .fixed, name: $0.title.isEmpty ? "予定" : $0.title)
+        }
         for block in plan.blocks {
+            guard let span = clipped(start: block.startDate, end: block.endDate, to: day) else { continue }
             if block.kind == "focus" {
                 let name = block.taskId.flatMap { taskTitles[$0] } ?? block.title
-                entries.append(Entry(start: block.startDate, end: block.endDate, kind: .task, name: name, taskID: block.taskId))
-            } else if block.endDate.timeIntervalSince(block.startDate) >= 10 * 60 {
-                entries.append(Entry(start: block.startDate, end: block.endDate, kind: .rest, name: "休憩"))
+                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .task, name: name, taskID: block.taskId))
+            } else if span.upperBound.timeIntervalSince(span.lowerBound) >= 10 * 60 {
+                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .rest, name: "休憩"))
             }
         }
         entries.sort { $0.start < $1.start }
@@ -149,11 +175,17 @@ enum Timeline {
                 merged.append(entry)
             }
         }
-        merged.append(Entry(start: plan.bedtimeAt, end: plan.bedtimeAt, kind: .sleep, name: "就寝"))
+        if plan.bedtimeAt >= day.lowerBound {
+            merged.append(Entry(start: plan.bedtimeAt, end: plan.bedtimeAt, kind: .sleep, name: "就寝"))
+        }
         return merged.map { entry in
             let parts = calendar.dateComponents([.hour, .minute], from: entry.start)
             let state: SlotState = entry.kind != .sleep && entry.end <= now ? .past : entry.start <= now && now < entry.end ? .current : .upcoming
             return Slot(time: String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0), kind: entry.kind, name: entry.name, state: state)
         }
+    }
+
+    static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = .current) -> Bool {
+        !slots.isEmpty || planDate == Timestamp.day(now, calendar: calendar)
     }
 }

@@ -1,3 +1,5 @@
+import CallKit
+import ElevenLabs
 import Foundation
 import Testing
 @testable import FELSMATA
@@ -10,6 +12,34 @@ private let tokyo: Calendar = {
 
 private func at(_ hour: Int, _ minute: Int = 0, day: Int = 7) -> Date {
     tokyo.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? .distantPast
+}
+
+struct ActivationRefreshTests {
+    @Test func sameDayRefreshRequiresMoreThanFiveMinutes() {
+        let lastRefresh = at(12)
+        let fiveMinutesLater = at(12, 5)
+        #expect(!AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: fiveMinutesLater, calendar: tokyo))
+        #expect(AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: fiveMinutesLater.addingTimeInterval(1), calendar: tokyo))
+    }
+
+    @Test func refreshesAcrossMidnightAfterFourMinutes() {
+        #expect(AppModel.shouldRefreshOnActivation(lastRefresh: at(23, 58), now: at(0, 2, day: 8), calendar: tokyo))
+    }
+
+    @Test @MainActor func coalescesDayChangeAndActivationWhileRefreshing() async {
+        let refresh = LifecycleRefresh()
+        var starts = 0
+        let midnight = at(0, day: 8)
+        let later = midnight.addingTimeInterval(301)
+        let first = refresh.start(.dayChanged, now: midnight) { starts += 1 }
+        let second = refresh.start(.activation, now: later) { starts += 1 }
+        #expect(first != nil && first == second)
+        await second?.value
+        #expect(starts == 1)
+        await refresh.start(.dayChanged, now: midnight) { starts += 1 }?.value
+        await refresh.start(.activation, now: later) { starts += 1 }?.value
+        #expect(starts == 2)
+    }
 }
 
 struct ConditionEstimatorTests {
@@ -83,6 +113,144 @@ struct SleepAndScheduleTests {
             BusyInterval(start: at(11), end: at(13), title: "b"),
         ], awakeFrom: at(8), awakeTo: at(0, day: 8))
         #expect(load == ScheduleLoad(fixedMinutes: 180, freeMinutes: 780, longestFreeMinutes: 660, eventCount: 2))
+    }
+}
+
+struct TimelineTests {
+    private func plan(events: [BusyInterval] = [], blocks: [PlanBlock] = [], bedtime: Date = at(23, 30)) -> DayPlanDTO {
+        DayPlanDTO(date: "2026-12-07", level: "steady", blocks: blocks, events: events,
+                   windDownAt: at(22), bedtimeAt: bedtime, sleepDebtMinutes: 0)
+    }
+
+    private func block(_ kind: String, from start: Date, to end: Date) -> PlanBlock {
+        PlanBlock(kind: kind, start: start.timeIntervalSince1970 * 1000, end: end.timeIntervalSince1970 * 1000,
+                  taskId: nil, stepId: nil, title: kind)
+    }
+
+    @Test func dayRangeFollowsLocalMidnightsAcrossDST() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let start = try #require(Timestamp.parse("2026-03-08T08:00:00Z"))
+        let end = try #require(Timestamp.parse("2026-03-09T07:00:00Z"))
+        let day = Timeline.dayRange(containing: end.addingTimeInterval(-60), calendar: calendar)
+        #expect(day == (start..<end))
+    }
+
+    @Test func eventsClipToTodayAtBothMidnights() {
+        let day = Timeline.dayRange(containing: at(12), calendar: tokyo)
+        #expect(day == (at(0)..<at(0, day: 8)))
+        let midnight = BusyInterval(start: at(0), end: at(1), title: "当日開始")
+        let meeting = BusyInterval(start: at(10), end: at(11), title: "打ち合わせ")
+        let events = [
+            BusyInterval(start: at(23, day: 6), end: at(0), title: "前日終了"),
+            BusyInterval(start: at(23, day: 6), end: at(1), title: "前日から"),
+            midnight, meeting,
+            BusyInterval(start: at(23), end: at(1, day: 8), title: "翌日まで"),
+            BusyInterval(start: at(0, day: 8), end: at(1, day: 8), title: "翌日開始"),
+        ]
+        #expect(Timeline.events(events, in: day) == [
+            BusyInterval(start: at(0), end: at(1), title: "前日から"),
+            midnight, meeting,
+            BusyInterval(start: at(23), end: at(0, day: 8), title: "翌日まで"),
+        ])
+    }
+
+    @Test func zeroDurationEventsUseTheirStartDay() {
+        let day = Timeline.dayRange(containing: at(12), calendar: tokyo)
+        let midnight = BusyInterval(start: at(0), end: at(0), title: "当日0時")
+        let morning = BusyInterval(start: at(10), end: at(10), title: "当日10時")
+        let tomorrow = BusyInterval(start: at(0, day: 8), end: at(0, day: 8), title: "翌日0時")
+        #expect(Timeline.events([midnight, morning, tomorrow], in: day) == [midnight, morning])
+    }
+
+    @Test func slotsShowOnlyTodaysEventsAndBlocks() {
+        let events = [
+            BusyInterval(start: at(23, day: 6), end: at(1), title: "前日から"),
+            BusyInterval(start: at(23), end: at(1, day: 8), title: "翌日まで"),
+            BusyInterval(start: at(9, day: 8), end: at(10, day: 8), title: "明日の予定"),
+        ]
+        let blocks = [
+            block("focus", from: at(10), to: at(10, 25)),
+            block("rest", from: at(12), to: at(12, 15)),
+            block("focus", from: at(10, day: 8), to: at(10, 25, day: 8)),
+            block("rest", from: at(12, day: 8), to: at(12, 15, day: 8)),
+        ]
+        let slots = Timeline.slots(plan: plan(events: events, blocks: blocks), taskTitles: [:], now: at(0, 30), calendar: tokyo)
+        #expect(slots == [
+            Slot(time: "0:00", kind: .fixed, name: "前日から", state: .current),
+            Slot(time: "10:00", kind: .task, name: "focus"),
+            Slot(time: "12:00", kind: .rest, name: "休憩"),
+            Slot(time: "23:00", kind: .fixed, name: "翌日まで"),
+            Slot(time: "23:30", kind: .sleep, name: "就寝"),
+        ])
+    }
+
+    @Test func slotsOmitFiveMinuteRestButKeepFiveMinuteFocus() {
+        let blocks = [
+            block("rest", from: at(23, 45, day: 6), to: at(0, 5)),
+            block("focus", from: at(23, 55), to: at(0, 20, day: 8)),
+        ]
+        let slots = Timeline.slots(plan: plan(blocks: blocks, bedtime: at(0, day: 8)), taskTitles: [:], now: at(12), calendar: tokyo)
+        #expect(slots == [
+            Slot(time: "23:55", kind: .task, name: "focus"),
+            Slot(time: "0:00", kind: .sleep, name: "就寝"),
+        ])
+    }
+
+    @Test(arguments: [10, 15])
+    func slotsShowOvernightRestWithAtLeastTenVisibleMinutes(_ minutes: Int) {
+        let rest = block("rest", from: at(23, 50, day: 6), to: at(0, minutes))
+        let slots = Timeline.slots(plan: plan(blocks: [rest]), taskTitles: [:], now: at(12), calendar: tokyo)
+        #expect(slots.first == Slot(time: "0:00", kind: .rest, name: "休憩", state: .past))
+    }
+
+    @Test(arguments: [0, 1])
+    func slotsEndWithThePlansOvernightBedtime(_ hour: Int) {
+        let event = BusyInterval(start: at(23), end: at(23, 30), title: "夜の予定")
+        let night = plan(events: [event], bedtime: at(hour, day: 8))
+        let slots = Timeline.slots(plan: night, taskTitles: [:], now: at(22), calendar: tokyo)
+        #expect(slots == [
+            Slot(time: "23:00", kind: .fixed, name: "夜の予定"),
+            Slot(time: "\(hour):00", kind: .sleep, name: "就寝"),
+        ])
+    }
+
+    @Test func slotsClipTheSamePlanAgainAtMidnight() {
+        let afternoon = BusyInterval(start: at(15), end: at(16), title: "午後の予定")
+        let focus = block("focus", from: at(23, 45), to: at(0, 15, day: 8))
+        let night = plan(events: [afternoon], blocks: [focus], bedtime: at(1, day: 8))
+        let sleep = Slot(time: "1:00", kind: .sleep, name: "就寝")
+        let beforeMidnight = Timeline.slots(plan: night, taskTitles: [:], now: at(23, 59), calendar: tokyo)
+        #expect(beforeMidnight == [
+            Slot(time: "15:00", kind: .fixed, name: "午後の予定", state: .past),
+            Slot(time: "23:45", kind: .task, name: "focus", state: .current),
+            sleep,
+        ])
+        let atMidnight = Timeline.slots(plan: night, taskTitles: [:], now: at(0, day: 8), calendar: tokyo)
+        #expect(atMidnight == [Slot(time: "0:00", kind: .task, name: "focus", state: .current), sleep])
+    }
+
+    @Test func timelineKeepsExistingRowsOnlyForAnEmptyPlanFromAnotherDate() {
+        let now = at(0, day: 8)
+        let previousNight = plan(bedtime: at(23, 30))
+        let empty = Timeline.slots(plan: previousNight, taskTitles: [:], now: now, calendar: tokyo)
+        #expect(empty.isEmpty)
+        #expect(!Timeline.shouldReplaceTimeline(with: empty, planDate: previousNight.date, now: now, calendar: tokyo))
+        #expect(Timeline.shouldReplaceTimeline(with: empty, planDate: "2026-12-08", now: now, calendar: tokyo))
+
+        let midnightBedtime = plan(bedtime: now)
+        let slots = Timeline.slots(plan: midnightBedtime, taskTitles: [:], now: now, calendar: tokyo)
+        #expect(slots == [Slot(time: "0:00", kind: .sleep, name: "就寝")])
+        #expect(Timeline.shouldReplaceTimeline(with: slots, planDate: midnightBedtime.date, now: now, calendar: tokyo))
+    }
+
+    @Test func nextEventReturnsTheFirstFutureStartAcrossMidnight() {
+        let now = at(23)
+        let ongoing = BusyInterval(start: at(22, 45), end: at(23, 30), title: "進行中")
+        let startingNow = BusyInterval(start: now, end: at(23, 45), title: "今開始")
+        let afterMidnight = BusyInterval(start: at(0, 15, day: 8), end: at(1, day: 8), title: "明日未明")
+        #expect(Timeline.nextEvent(in: [ongoing, startingNow], now: now) == nil)
+        #expect(Timeline.nextEvent(in: [ongoing, startingNow, afterMidnight], now: now) == afterMidnight)
     }
 }
 
@@ -201,7 +369,7 @@ struct WireTests {
 
     @Test func failureNotesNameWhereItStopped() {
         #expect(APIClient.Failure.note(for: APIClient.Failure.server(status: 502, code: "database_error")) == "サーバー 502 database_error")
-        #expect(APIClient.Failure.note(for: APIClient.Failure.signedOut) == "サインインの確認に失敗（401）")
+        #expect(APIClient.Failure.note(for: APIClient.Failure.signedOut(response: .invalidToken)) == "サインインの確認に失敗（401）")
         #expect(APIClient.Failure.note(for: APIClient.Failure.offline) == "通信できない")
     }
 
@@ -229,5 +397,147 @@ struct StoreTests {
         #expect(!store.isLoaded)
         #expect(store.failed)
         #expect(store.failureNote == "通信できない")
+    }
+
+    @Test func deniedMicrophoneStopsCallStartupAndRecordsElapsedTime() async throws {
+        let store = try #require(SampleData.store())
+        let session = CallSession(kind: .manual, store: store)
+        await session.start { false }
+        let failure = try #require(session.startFailure)
+        #expect(session.phase == .failed)
+        #expect(failure.reason == .micDenied)
+        #expect(failure.stage == .microphone)
+        #expect(failure.elapsedMilliseconds >= 0)
+    }
+}
+
+struct CallFailureTests {
+    @Test func microphoneDenialHasItsOwnMessage() {
+        let failure = CallFailure.classify(CallFailure.micDenied, at: .microphone)
+        #expect(failure.diagnosticCode == "mic_denied")
+        #expect(failure.userMessage == "設定でマイクを許可してください")
+        #expect(failure.httpStatus == nil)
+        #expect(CallFailure.classify(APIClient.Failure.notConfigured, at: .api) == .unknown)
+    }
+
+    @Test func callKitDistinguishesTransactionAndAudioErrorNumbers() {
+        let rejected = NSError(domain: CXErrorDomainRequestTransaction, code: 2)
+        let failure = CallFailure.classify(rejected, at: .callKit)
+        #expect(failure.kindCode == "callkit")
+        #expect(failure.diagnosticCode == "callkit 2")
+        #expect(failure.userMessage == nil)
+        let audioFailure = NSError(domain: NSOSStatusErrorDomain, code: -50)
+        let audio = CallFailure.classify(audioFailure, at: .callKit)
+        #expect(audio.diagnosticCode == "callkit_audio -50")
+        #expect(audio.userMessage == nil)
+        let other = NSError(domain: NSCocoaErrorDomain, code: 2)
+        #expect(CallFailure.classify(other, at: .callKit).diagnosticCode == "callkit")
+    }
+
+    @Test func signedOutIsDistinctFromUpstreamAuthentication() {
+        let localFailure = CallFailure.classify(APIClient.Failure.signedOut(response: nil), at: .api)
+        #expect(localFailure.diagnosticCode == "signed_out")
+        #expect(localFailure.httpStatus == nil)
+        #expect(localFailure.serverCode == nil)
+        #expect(localFailure.userMessage == nil)
+        for (status, code) in [(403, "forbidden"), (502, "database_unauthorized"), (502, "voice_service_error")] {
+            let error = APIClient.Failure.server(status: status, code: code)
+            let failure = CallFailure.classify(error, at: .api)
+            #expect(failure.diagnosticCode == "api_\(status) \(code)")
+            #expect(failure.httpStatus == status)
+            #expect(failure.serverCode == code)
+            #expect(failure.userMessage == nil)
+        }
+    }
+
+    @Test func httpUnauthorizedRetainsOnlyRecognizedCodes() async throws {
+        let url = try #require(URL(string: "https://example.invalid"))
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil))
+        for responseCode in ["missing_token", "invalid_token", "unexpected response detail", ""] {
+            let data = try JSONEncoder().encode(["error": responseCode])
+            let api = APIClient(baseURL: url, accessToken: { "" }, transport: { _ in (data, response) })
+            do {
+                try await api.send("POST", "/v1/calls", [String: String]())
+                Issue.record("HTTP 401 を受信したら発信を中断する")
+            } catch {
+                let failure = CallFailure.classify(error, at: .api)
+                #expect(failure.diagnosticCode == "signed_out")
+                #expect(failure.httpStatus == 401)
+                let expected = ["missing_token", "invalid_token"].contains(responseCode) ? responseCode : nil
+                #expect(failure.serverCode == expected)
+            }
+        }
+    }
+
+    @Test func unknownResponseTextDoesNotReachTheDiagnostic() {
+        for text in ["", "unlisted", "unexpected response detail"] {
+            let error = APIClient.Failure.server(status: 503, code: text)
+            let failure = CallFailure.classify(error, at: .api)
+            #expect(failure.diagnosticCode == "api_503")
+            #expect(failure.serverCode == nil)
+        }
+    }
+
+    @Test func offlineAndUnknownHaveDistinctMessages() {
+        for error: Error in [APIClient.Failure.offline, URLError(.notConnectedToInternet)] {
+            let offline = CallFailure.classify(error, at: .api)
+            #expect(offline.diagnosticCode == "offline")
+            #expect(offline.userMessage == "通信できませんでした")
+        }
+        let unknown = CallFailure.classify(CocoaError(.coderReadCorrupt), at: .api)
+        #expect(unknown.diagnosticCode == "unknown")
+        #expect(unknown.userMessage == nil)
+    }
+
+    @Test func onlyAgentReadinessTimeoutIsAVoiceTimeout() {
+        let timeout = CallFailure.classify(ConversationError.agentTimeout, at: .voice)
+        #expect(timeout.diagnosticCode == "voice_timeout")
+        #expect(timeout.userMessage == nil)
+        let failure = CallFailure.classify(ConversationError.connectionFailed("connection detail"), at: .voice)
+        #expect(failure.diagnosticCode == "voice_connect")
+        #expect(failure.userMessage == nil)
+        #expect(CallFailure.classify(URLError(.timedOut), at: .voice) == .voiceConnect)
+    }
+}
+
+struct AppConfigTests {
+    struct Scenario {
+        var supabaseURL: String? = "https://auth.example.invalid"
+        var anonKey: String? = "test-anon-key"
+        var apiURL: String? = "https://api.example.invalid"
+        var googleID: String? = "test-client"
+        var googleServerID: String? = "test-server-client"
+        let apple: Bool
+        let google: Bool
+        var message: String? = nil
+    }
+
+    @Test(arguments: [
+        Scenario(apple: true, google: true),
+        Scenario(googleServerID: nil, apple: true, google: true),
+        Scenario(googleID: nil, apple: true, google: false, message: "Googleの接続先が未設定です"),
+        Scenario(supabaseURL: nil, apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(anonKey: nil, apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(apiURL: nil, apple: false, google: false, message: "APIが未設定です"),
+        Scenario(supabaseURL: nil, anonKey: nil, apiURL: nil, googleID: nil, googleServerID: nil,
+                 apple: false, google: false, message: "接続先が未設定です"),
+        Scenario(googleID: "REPLACE_ME", apple: true, google: false, message: "Googleの接続先が未設定です"),
+        Scenario(anonKey: "$(SUPABASE_ANON_KEY)", apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(apiURL: "https://REPLACE.example.invalid", apple: false, google: false, message: "APIが未設定です"),
+        Scenario(googleID: "  ", apple: true, google: false, message: "Googleの接続先が未設定です"),
+    ])
+    func signInAvailability(_ scenario: Scenario) {
+        let info: [String: String?] = [
+            "SUPABASE_URL": scenario.supabaseURL,
+            "SUPABASE_ANON_KEY": scenario.anonKey,
+            "FELSMATA_API_URL": scenario.apiURL,
+            "GIDClientID": scenario.googleID,
+            "GIDServerClientID": scenario.googleServerID,
+        ]
+        let config = AppConfig(info: info.compactMapValues { $0 })
+
+        #expect(config.canSignInWithApple == scenario.apple)
+        #expect(config.canSignInWithGoogle == scenario.google)
+        #expect(config.signInConfigurationMessage == scenario.message)
     }
 }
