@@ -1,3 +1,4 @@
+import { planDateFor, type FreeWindow } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -5,11 +6,16 @@ import type { AppEnv } from "../auth";
 import { buildDayPlan, type DayPlan } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
-import { busyInterval, conditionRow, sleepNight, type ConditionLevel, type TaskWithSteps } from "../models";
+import { busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
 const PREP_LEAD_MS = 30 * 60_000;
+const planCondition = z.object({
+  day: conditionRow.shape.day,
+  level: conditionRow.shape.level.nullish(),
+  score: conditionRow.shape.score.nullish(),
+});
 
 export const dayInput = z.object({
   now: z.iso.datetime({ offset: true }),
@@ -20,15 +26,18 @@ export type DayInput = z.infer<typeof dayInput>;
 
 export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
-): Promise<{ plan: DayPlan; tasks: TaskWithSteps[] }> {
-  const [profile, tasks, condition] = await Promise.all([
+): Promise<{ plan: DayPlan; tasks: TaskWithSteps[]; currentWindow?: FreeWindow }> {
+  const today = planDateFor(input.now, env.TIME_ZONE);
+  const [profile, tasks, rows] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
-    db.select("fm_condition_daily", "select=*&order=day.desc&limit=1", conditionRow),
+    db.select("fm_condition_daily", `select=day,level,score&day=eq.${today}&limit=1`, planCondition),
   ]);
-  const level: ConditionLevel = condition[0]?.level ?? "steady";
-  const plan = await buildDayPlan({ ...input, timeZone: env.TIME_ZONE, profile, tasks, level });
-  return { plan, tasks };
+  const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
+  const { currentWindow, ...plan } = await buildDayPlan({
+    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score,
+  });
+  return { plan, tasks, currentWindow };
 }
 
 /** 外部 AI が開始 30 分前までに下ごしらえできるよう、最初の集中ごとに依頼を置く。 */

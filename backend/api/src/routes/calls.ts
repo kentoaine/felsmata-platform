@@ -154,7 +154,7 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, { plan, tasks }, categories, recent, memories, token] = await Promise.all([
+    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, token] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
@@ -173,6 +173,7 @@ export const calls = new Hono<AppEnv>()
         timeZone: c.env.TIME_ZONE,
         profile,
         plan,
+        currentWindow,
         tasks,
         categories: categories.map((category) => category.name),
         recentSummaries: recent.map((item) => item.summary),

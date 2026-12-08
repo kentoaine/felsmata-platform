@@ -51,6 +51,7 @@ final class Store {
     @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var events: [BusyInterval] = []
     @ObservationIgnored private var ouraNights: [OuraNight] = []
+    @ObservationIgnored private var lastConditionUpload: ConditionUpload?
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
@@ -172,10 +173,8 @@ final class Store {
         metrics = byDay.values.sorted { $0.day < $1.day }
         try? database.save(metrics)
 
-        if let estimate, estimate != condition {
-            try? await api.send("PUT", "/v1/condition/\(day)", ConditionInput(
-                score: estimate.score, level: estimate.level, sleepScore: estimate.sleepScore,
-                recoveryScore: estimate.recoveryScore, scheduleScore: estimate.scheduleScore))
+        if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload) {
+            try? await upload.send(using: api) { lastConditionUpload = $0 }
         }
         condition = estimate
         await refreshPlan(now: now)
