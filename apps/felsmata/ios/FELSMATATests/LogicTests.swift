@@ -1,3 +1,5 @@
+import CallKit
+import ElevenLabs
 import Foundation
 import Testing
 @testable import FELSMATA
@@ -201,7 +203,7 @@ struct WireTests {
 
     @Test func failureNotesNameWhereItStopped() {
         #expect(APIClient.Failure.note(for: APIClient.Failure.server(status: 502, code: "database_error")) == "サーバー 502 database_error")
-        #expect(APIClient.Failure.note(for: APIClient.Failure.signedOut) == "サインインの確認に失敗（401）")
+        #expect(APIClient.Failure.note(for: APIClient.Failure.signedOut(response: .invalidToken)) == "サインインの確認に失敗（401）")
         #expect(APIClient.Failure.note(for: APIClient.Failure.offline) == "通信できない")
     }
 
@@ -299,5 +301,147 @@ struct StoreTests {
         #expect(!store.isLoaded)
         #expect(store.failed)
         #expect(store.failureNote == "通信できない")
+    }
+
+    @Test func deniedMicrophoneStopsCallStartupAndRecordsElapsedTime() async throws {
+        let store = try #require(SampleData.store())
+        let session = CallSession(kind: .manual, store: store)
+        await session.start { false }
+        let failure = try #require(session.startFailure)
+        #expect(session.phase == .failed)
+        #expect(failure.reason == .micDenied)
+        #expect(failure.stage == .microphone)
+        #expect(failure.elapsedMilliseconds >= 0)
+    }
+}
+
+struct CallFailureTests {
+    @Test func microphoneDenialHasItsOwnMessage() {
+        let failure = CallFailure.classify(CallFailure.micDenied, at: .microphone)
+        #expect(failure.diagnosticCode == "mic_denied")
+        #expect(failure.userMessage == "設定でマイクを許可してください")
+        #expect(failure.httpStatus == nil)
+        #expect(CallFailure.classify(APIClient.Failure.notConfigured, at: .api) == .unknown)
+    }
+
+    @Test func callKitDistinguishesTransactionAndAudioErrorNumbers() {
+        let rejected = NSError(domain: CXErrorDomainRequestTransaction, code: 2)
+        let failure = CallFailure.classify(rejected, at: .callKit)
+        #expect(failure.kindCode == "callkit")
+        #expect(failure.diagnosticCode == "callkit 2")
+        #expect(failure.userMessage == nil)
+        let audioFailure = NSError(domain: NSOSStatusErrorDomain, code: -50)
+        let audio = CallFailure.classify(audioFailure, at: .callKit)
+        #expect(audio.diagnosticCode == "callkit_audio -50")
+        #expect(audio.userMessage == nil)
+        let other = NSError(domain: NSCocoaErrorDomain, code: 2)
+        #expect(CallFailure.classify(other, at: .callKit).diagnosticCode == "callkit")
+    }
+
+    @Test func signedOutIsDistinctFromUpstreamAuthentication() {
+        let localFailure = CallFailure.classify(APIClient.Failure.signedOut(response: nil), at: .api)
+        #expect(localFailure.diagnosticCode == "signed_out")
+        #expect(localFailure.httpStatus == nil)
+        #expect(localFailure.serverCode == nil)
+        #expect(localFailure.userMessage == nil)
+        for (status, code) in [(403, "forbidden"), (502, "database_unauthorized"), (502, "voice_service_error")] {
+            let error = APIClient.Failure.server(status: status, code: code)
+            let failure = CallFailure.classify(error, at: .api)
+            #expect(failure.diagnosticCode == "api_\(status) \(code)")
+            #expect(failure.httpStatus == status)
+            #expect(failure.serverCode == code)
+            #expect(failure.userMessage == nil)
+        }
+    }
+
+    @Test func httpUnauthorizedRetainsOnlyRecognizedCodes() async throws {
+        let url = try #require(URL(string: "https://example.invalid"))
+        let response = try #require(HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil))
+        for responseCode in ["missing_token", "invalid_token", "unexpected response detail", ""] {
+            let data = try JSONEncoder().encode(["error": responseCode])
+            let api = APIClient(baseURL: url, accessToken: { "" }, transport: { _ in (data, response) })
+            do {
+                try await api.send("POST", "/v1/calls", [String: String]())
+                Issue.record("HTTP 401 を受信したら発信を中断する")
+            } catch {
+                let failure = CallFailure.classify(error, at: .api)
+                #expect(failure.diagnosticCode == "signed_out")
+                #expect(failure.httpStatus == 401)
+                let expected = ["missing_token", "invalid_token"].contains(responseCode) ? responseCode : nil
+                #expect(failure.serverCode == expected)
+            }
+        }
+    }
+
+    @Test func unknownResponseTextDoesNotReachTheDiagnostic() {
+        for text in ["", "unlisted", "unexpected response detail"] {
+            let error = APIClient.Failure.server(status: 503, code: text)
+            let failure = CallFailure.classify(error, at: .api)
+            #expect(failure.diagnosticCode == "api_503")
+            #expect(failure.serverCode == nil)
+        }
+    }
+
+    @Test func offlineAndUnknownHaveDistinctMessages() {
+        for error: Error in [APIClient.Failure.offline, URLError(.notConnectedToInternet)] {
+            let offline = CallFailure.classify(error, at: .api)
+            #expect(offline.diagnosticCode == "offline")
+            #expect(offline.userMessage == "通信できませんでした")
+        }
+        let unknown = CallFailure.classify(CocoaError(.coderReadCorrupt), at: .api)
+        #expect(unknown.diagnosticCode == "unknown")
+        #expect(unknown.userMessage == nil)
+    }
+
+    @Test func onlyAgentReadinessTimeoutIsAVoiceTimeout() {
+        let timeout = CallFailure.classify(ConversationError.agentTimeout, at: .voice)
+        #expect(timeout.diagnosticCode == "voice_timeout")
+        #expect(timeout.userMessage == nil)
+        let failure = CallFailure.classify(ConversationError.connectionFailed("connection detail"), at: .voice)
+        #expect(failure.diagnosticCode == "voice_connect")
+        #expect(failure.userMessage == nil)
+        #expect(CallFailure.classify(URLError(.timedOut), at: .voice) == .voiceConnect)
+    }
+}
+
+struct AppConfigTests {
+    struct Scenario {
+        var supabaseURL: String? = "https://auth.example.invalid"
+        var anonKey: String? = "test-anon-key"
+        var apiURL: String? = "https://api.example.invalid"
+        var googleID: String? = "test-client"
+        var googleServerID: String? = "test-server-client"
+        let apple: Bool
+        let google: Bool
+        var message: String? = nil
+    }
+
+    @Test(arguments: [
+        Scenario(apple: true, google: true),
+        Scenario(googleServerID: nil, apple: true, google: true),
+        Scenario(googleID: nil, apple: true, google: false, message: "Googleの接続先が未設定です"),
+        Scenario(supabaseURL: nil, apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(anonKey: nil, apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(apiURL: nil, apple: false, google: false, message: "APIが未設定です"),
+        Scenario(supabaseURL: nil, anonKey: nil, apiURL: nil, googleID: nil, googleServerID: nil,
+                 apple: false, google: false, message: "接続先が未設定です"),
+        Scenario(googleID: "REPLACE_ME", apple: true, google: false, message: "Googleの接続先が未設定です"),
+        Scenario(anonKey: "$(SUPABASE_ANON_KEY)", apple: false, google: false, message: "Supabaseが未設定です"),
+        Scenario(apiURL: "https://REPLACE.example.invalid", apple: false, google: false, message: "APIが未設定です"),
+        Scenario(googleID: "  ", apple: true, google: false, message: "Googleの接続先が未設定です"),
+    ])
+    func signInAvailability(_ scenario: Scenario) {
+        let info: [String: String?] = [
+            "SUPABASE_URL": scenario.supabaseURL,
+            "SUPABASE_ANON_KEY": scenario.anonKey,
+            "FELSMATA_API_URL": scenario.apiURL,
+            "GIDClientID": scenario.googleID,
+            "GIDServerClientID": scenario.googleServerID,
+        ]
+        let config = AppConfig(info: info.compactMapValues { $0 })
+
+        #expect(config.canSignInWithApple == scenario.apple)
+        #expect(config.canSignInWithGoogle == scenario.google)
+        #expect(config.signInConfigurationMessage == scenario.message)
     }
 }
