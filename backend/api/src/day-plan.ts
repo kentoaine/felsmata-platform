@@ -1,6 +1,6 @@
 import {
   atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, placeBlocks, planDateFor,
-  type Block, type CalendarEvent, type FreeWindow, type PendingStep, type PlacementReasonKey, type RhythmPlan,
+  type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type PendingStep, type PlacementReasonKey, type RhythmPlan,
 } from "@felsmata/rhythm";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type TaskWithSteps,
@@ -13,6 +13,8 @@ export interface DayPlan {
   date: string;
   level: ConditionLevel;
   hasConditionToday?: boolean;
+  /** 今日の目安があるときだけ付く、軸ごとの段階。 */
+  axes?: ConditionAxes;
   reasonKey?: PlacementReasonKey;
   blocks: Block[];
   events: BusyInterval[];
@@ -30,6 +32,7 @@ export interface DayPlanInput {
   tasks: TaskWithSteps[];
   level?: ConditionLevel | null;
   score?: number | null;
+  axes?: ConditionAxes | null;
 }
 
 function pendingSteps(tasks: TaskWithSteps[], plan: RhythmPlan): PendingStep[] {
@@ -87,7 +90,9 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     meals: {},
   });
   const now = Date.parse(input.now);
-  const capacity = capacityFor(input.level, input.score);
+  const hasConditionToday = input.level != null && Number.isFinite(input.score);
+  const axes = hasConditionToday && input.axes ? input.axes : undefined;
+  const capacity = capacityFor(input.level, input.score, axes);
   const windows = plan.slots
     .map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }))
     .filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE);
@@ -102,7 +107,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
   return {
     date,
     level: capacity.level,
-    hasConditionToday: input.level != null && Number.isFinite(input.score),
+    hasConditionToday,
+    ...(axes ? { axes } : {}),
     currentWindow: windows.find((window) => window.start <= now && now < window.end),
     ...placement,
     events: input.events,

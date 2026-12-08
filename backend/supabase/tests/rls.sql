@@ -164,7 +164,22 @@ begin
     then raise exception '完了後の再計画か翌日更新で配置結果が変わった'; end if;
 end
 $$;
-insert into public.fm_condition_daily (day, score, level) values ('2026-12-07', 62, 'steady');
+insert into public.fm_condition_daily (day, score, level, sleep_score, schedule_score, sleep_band, schedule_band)
+  values ('2026-12-07', 62, 'steady', 45, 80, 'low', 'high');
+do $$
+begin
+  begin
+    insert into public.fm_condition_daily (day, score, level, sleep_score, sleep_band) values ('2026-12-08', 50, 'steady', 50, 'short');
+    raise exception '知らない段階を保存できた';
+  exception when check_violation then null;
+  end;
+  begin
+    insert into public.fm_condition_daily (day, score, level, recovery_band) values ('2026-12-08', 50, 'steady', 'low');
+    raise exception '点数のない軸に段階を保存できた';
+  exception when check_violation then null;
+  end;
+end
+$$;
 insert into public.fm_mcp_keys (label, key_hash) values ('test', encode(extensions.digest('key-a', 'sha256'), 'hex'));
 
 do $$
@@ -269,6 +284,15 @@ begin
   if (select count(*) from public.fm_tasks) <> 0 then raise exception 'B に A のタスクが見えている'; end if;
   if exists (select 1 from public.fm_placements) then raise exception 'B に A の配置が見えている'; end if;
   if (select count(*) from public.fm_mcp_keys) <> 0 then raise exception 'B に A の接続キーが見えている'; end if;
+  if exists (select 1 from public.fm_condition_daily) then raise exception 'B に A の余裕の目安が見えている'; end if;
+  begin
+    insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, sleep_band)
+      values ('00000000-0000-0000-0000-00000000000a', '2026-12-09', 40, 'low', 30, 'low');
+    raise exception 'B が A の余裕の目安を書けてしまった';
+  exception when insufficient_privilege then null;
+  end;
+  update public.fm_condition_daily set sleep_band = 'high';
+  if found then raise exception 'B が A の段階を書き換えた'; end if;
   begin
     insert into public.fm_tasks (user_id, title) values ('00000000-0000-0000-0000-00000000000a', '他人として書く');
     raise exception 'B が A として書けてしまった';
@@ -405,6 +429,7 @@ begin
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
   if public.fm_mcp_condition('key-a') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
   if public.fm_mcp_condition('key-a') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
+  if public.fm_mcp_condition('key-a') ? 'sleep_band' then raise exception 'MCP に軸ごとの段階が出ている'; end if;
   begin
     perform public.fm_mcp_tasks('wrong');
     raise exception '間違ったキーが通った';

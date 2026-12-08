@@ -18,10 +18,21 @@ struct DailyMetrics: Codable, Equatable, FetchableRecord, PersistableRecord {
     var fixedMinutes: Double?
     var longestFreeMinutes: Double?
     var eventCount: Int?
+    var lateEventCount: Int?
+    var longestBusyMinutes: Double?
     var score: Int?
     var sleepScore: Int?
     var recoveryScore: Int?
     var scheduleScore: Int?
+}
+
+extension DailyMetrics {
+    mutating func record(_ estimate: ConditionEstimate) {
+        score = estimate.score
+        sleepScore = estimate.sleep.score
+        recoveryScore = estimate.recovery.score
+        scheduleScore = estimate.schedule.score
+    }
 }
 
 struct TranscriptRecord: Codable, FetchableRecord, PersistableRecord {
@@ -107,6 +118,14 @@ final class LocalDatabase: Sendable {
                 table.add(column: "conversationId", .text)
                 table.add(column: "noted", .text)
             }
+        }
+        migrator.registerMigration("v3") { db in
+            try db.alter(table: DailyMetrics.databaseTableName) { table in
+                table.add(column: "lateEventCount", .integer)
+                table.add(column: "longestBusyMinutes", .double)
+            }
+            // 余裕の目安の計算を変えたので、過去の日の点数は新しい計算で出し直す。
+            try db.execute(sql: "UPDATE dailyMetrics SET score = NULL, sleepScore = NULL, recoveryScore = NULL, scheduleScore = NULL")
         }
         try migrator.migrate(queue)
     }

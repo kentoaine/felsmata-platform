@@ -42,53 +42,6 @@ struct ActivationRefreshTests {
     }
 }
 
-struct ConditionEstimatorTests {
-    @Test func sleepScoreFollowsDurationAgainstNeed() {
-        #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07", sleepMinutes: 450), history: [], needMinutes: 450) == 100)
-        #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07", sleepMinutes: 225), history: [], needMinutes: 450) == 0)
-        #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07"), history: [], needMinutes: 450) == nil)
-    }
-
-    @Test func sleepDebtLowersTheScore() {
-        let short = (1...7).map { DailyMetrics(day: "2026-11-\(10 + $0)", sleepMinutes: 330) }
-        let enough = (1...7).map { DailyMetrics(day: "2026-11-\(10 + $0)", sleepMinutes: 450) }
-        let today = DailyMetrics(day: "2026-12-07", sleepMinutes: 450)
-        let withDebt = ConditionEstimator.sleepScore(today: today, history: short, needMinutes: 450) ?? 0
-        let rested = ConditionEstimator.sleepScore(today: today, history: enough, needMinutes: 450) ?? 0
-        #expect(withDebt < rested)
-        #expect(rested == 100)
-    }
-
-    @Test func scheduleScoreDropsWhenTheDayIsPacked() {
-        #expect(ConditionEstimator.scheduleScore(DailyMetrics(day: "d", fixedMinutes: 0, longestFreeMinutes: 600)) == 100)
-        #expect(ConditionEstimator.scheduleScore(DailyMetrics(day: "d", fixedMinutes: 672, longestFreeMinutes: 20)) == 0)
-        #expect(ConditionEstimator.scheduleScore(DailyMetrics(day: "d")) == nil)
-    }
-
-    @Test func recoveryIsComparedWithThePersonalBaseline() {
-        let history = (1...28).map { DailyMetrics(day: "2026-11-\($0)", hrv: 50, restingHeartRate: 55) }
-        let usual = ConditionEstimator.recoveryScore(today: DailyMetrics(day: "t", hrv: 50, restingHeartRate: 55), history: history)
-        let strained = ConditionEstimator.recoveryScore(today: DailyMetrics(day: "t", hrv: 30, restingHeartRate: 65), history: history) ?? 100
-        #expect(usual == 70)
-        #expect(strained < 70)
-        #expect(ConditionEstimator.recoveryScore(today: DailyMetrics(day: "t"), history: history) == nil)
-    }
-
-    @Test func levelIsRelativeOnceThereIsABaseline() {
-        #expect(ConditionEstimator.level(score: 50, pastScores: []) == "low")
-        #expect(ConditionEstimator.level(score: 60, pastScores: []) == "steady")
-        #expect(ConditionEstimator.level(score: 80, pastScores: []) == "good")
-        let highBaseline = Array(repeating: 80, count: 10)
-        #expect(ConditionEstimator.level(score: 60, pastScores: highBaseline) == "low")
-        #expect(ConditionEstimator.level(score: 80, pastScores: highBaseline) == "steady")
-        #expect(ConditionEstimator.level(score: 90, pastScores: highBaseline) == "good")
-    }
-
-    @Test func noDataGivesNoEstimate() {
-        #expect(ConditionEstimator.estimate(today: DailyMetrics(day: "t"), history: [], sleepNeedMinutes: 450) == nil)
-    }
-}
-
 struct SleepAndScheduleTests {
     @Test func overlappingSleepRecordsAreCountedOnce() {
         let nights = SleepNights.summarize([
@@ -111,8 +64,21 @@ struct SleepAndScheduleTests {
         let load = ScheduleLoad.measure(events: [
             BusyInterval(start: at(10), end: at(12), title: "a"),
             BusyInterval(start: at(11), end: at(13), title: "b"),
-        ], awakeFrom: at(8), awakeTo: at(0, day: 8))
-        #expect(load == ScheduleLoad(fixedMinutes: 180, freeMinutes: 780, longestFreeMinutes: 660, eventCount: 2))
+        ], awakeFrom: at(8), awakeTo: at(0, day: 8), lateFrom: at(21))
+        #expect(load == ScheduleLoad(fixedMinutes: 180, freeMinutes: 780, longestFreeMinutes: 660, eventCount: 2,
+                                     lateEventCount: 0, longestBusyMinutes: 180))
+    }
+
+    @Test func scheduleLoadJoinsShortGapsAndCountsLateEvents() {
+        let load = ScheduleLoad.measure(events: [
+            BusyInterval(start: at(9), end: at(10), title: "a"),
+            BusyInterval(start: at(10, 10), end: at(11), title: "b"),
+            BusyInterval(start: at(11, 15), end: at(12), title: "c"),
+            BusyInterval(start: at(20, 30), end: at(21, 30), title: "d"),
+        ], awakeFrom: at(8), awakeTo: at(0, day: 8), lateFrom: at(21))
+        #expect(load.longestBusyMinutes == 120)
+        #expect(load.lateEventCount == 1)
+        #expect(load.eventCount == 4)
     }
 }
 

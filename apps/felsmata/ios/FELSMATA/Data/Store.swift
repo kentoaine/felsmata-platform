@@ -5,11 +5,14 @@ struct DeviceSources {
     var healthMetrics: (_ days: Int) async -> [DailyMetrics]
     var events: (_ from: Date, _ to: Date) -> [BusyInterval]
     var currentPlace: () -> String?
+    /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
+    var calendarAvailable: () -> Bool = { true }
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
         events: { CalendarReader().events(from: $0, to: $1) },
-        currentPlace: { PlaceReader.shared.currentPlace })
+        currentPlace: { PlaceReader.shared.currentPlace },
+        calendarAvailable: { CalendarReader.isAuthorized })
 }
 
 @MainActor
@@ -132,11 +135,16 @@ final class Store {
         let merged = MetricMerge.merge(apple: await sources.healthMetrics(30), oura: ouraNights, sources: sourcesInUse)
         let day = Timestamp.day(now, calendar: calendar)
         var todayRow = merged.first { $0.day == day } ?? DailyMetrics(day: day)
-        let load = ScheduleLoad.measure(events: events, awakeFrom: awakeFrom, awakeTo: awakeTo)
-        todayRow.fixedMinutes = load.fixedMinutes
-        todayRow.freeMinutes = load.freeMinutes
-        todayRow.longestFreeMinutes = load.longestFreeMinutes
-        todayRow.eventCount = load.eventCount
+        if sources.calendarAvailable() {
+            let load = ScheduleLoad.measure(events: events, awakeFrom: awakeFrom, awakeTo: awakeTo,
+                                            lateFrom: startOfDay.addingTimeInterval(21 * 3600))
+            todayRow.fixedMinutes = load.fixedMinutes
+            todayRow.freeMinutes = load.freeMinutes
+            todayRow.longestFreeMinutes = load.longestFreeMinutes
+            todayRow.eventCount = load.eventCount
+            todayRow.lateEventCount = load.lateEventCount
+            todayRow.longestBusyMinutes = load.longestBusyMinutes
+        }
 
         let stored = (try? database.metrics()) ?? []
         var byDay = Dictionary(uniqueKeysWithValues: stored.map { ($0.day, $0) })
@@ -147,6 +155,8 @@ final class Store {
             updated.fixedMinutes = old?.fixedMinutes
             updated.longestFreeMinutes = old?.longestFreeMinutes
             updated.eventCount = old?.eventCount
+            updated.lateEventCount = old?.lateEventCount
+            updated.longestBusyMinutes = old?.longestBusyMinutes
             updated.score = old?.score
             updated.sleepScore = old?.sleepScore
             updated.recoveryScore = old?.recoveryScore
@@ -155,20 +165,14 @@ final class Store {
         }
         var history: [DailyMetrics] = []
         for var row in byDay.values.filter({ $0.day < day }).sorted(by: { $0.day < $1.day }) {
-            if row.score == nil, let past = ConditionEstimator.estimate(today: row, history: history, sleepNeedMinutes: Self.sleepNeedMinutes) {
-                row.score = past.score
-                row.sleepScore = past.sleepScore
-                row.recoveryScore = past.recoveryScore
-                row.scheduleScore = past.scheduleScore
+            if row.score == nil {
+                row.record(ConditionEstimator.estimate(today: row, history: history, sleepNeedMinutes: Self.sleepNeedMinutes))
                 byDay[row.day] = row
             }
             history.append(row)
         }
         let estimate = ConditionEstimator.estimate(today: todayRow, history: history, sleepNeedMinutes: Self.sleepNeedMinutes)
-        todayRow.score = estimate?.score
-        todayRow.sleepScore = estimate?.sleepScore
-        todayRow.recoveryScore = estimate?.recoveryScore
-        todayRow.scheduleScore = estimate?.scheduleScore
+        todayRow.record(estimate)
         byDay[day] = todayRow
         metrics = byDay.values.sorted { $0.day < $1.day }
         try? database.save(metrics)
