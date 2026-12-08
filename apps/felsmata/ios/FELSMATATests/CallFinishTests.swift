@@ -27,6 +27,12 @@ private actor FinishServer {
     }
 }
 
+private struct SentFinish: Decodable, Equatable {
+    var conversationId: String?
+    var noted: [NotedItem]
+    var transcript: String
+}
+
 @MainActor
 struct CallFinishTests {
     private let callID = UUID()
@@ -66,9 +72,10 @@ struct CallFinishTests {
         await session.finish()
         #expect(session.finishFailure == nil)
         #expect(session.items.map(\.title) == ["水理学の課題を解く"])
-        let bodies = await server.finishBodies
-        #expect(bodies.count == 2)
-        #expect(bodies.first == bodies.last)
+        let sent = try await server.finishBodies.map { try JSONDecoder().decode(SentFinish.self, from: $0) }
+        #expect(sent.count == 2)
+        #expect(sent.first == sent.last)
+        #expect(sent.first?.conversationId == "conv_1")
     }
 
     @Test func hangUpSendsTheTranscriptEvenWithoutConversationIdOrNotedItems() async throws {
@@ -77,12 +84,8 @@ struct CallFinishTests {
         let session = CallSession.sample("short", store: store)
 
         await session.hangUp()
-        struct Sent: Decodable {
-            var conversationId: String?
-            var transcript: String
-        }
         let body = try #require(await server.finishBodies.first)
-        let sent = try JSONDecoder().decode(Sent.self, from: body)
+        let sent = try JSONDecoder().decode(SentFinish.self, from: body)
         #expect(sent.conversationId == nil)
         #expect(sent.transcript == "キャラクター: けんとさん、どうしたの？\n本人: 一旦タスクを整理したい")
         #expect(session.finishFailure == nil)
