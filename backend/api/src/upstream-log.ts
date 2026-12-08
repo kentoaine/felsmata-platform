@@ -9,8 +9,8 @@ const rpcs = [
 export type DbTable = typeof tables[number];
 export type DbRpc = typeof rpcs[number];
 
-const services = ["PostgREST", "ElevenLabs"] as const;
-const resources = [...tables, ...rpcs, "conversation_token"] as const;
+const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
+const resources = [...tables, ...rpcs, "conversation_token", "conversation", "chat_completions", "voip_push"] as const;
 
 export function logUpstreamStatus(service: typeof services[number], name: typeof resources[number], status: number): void {
   if (!services.includes(service) || !Number.isInteger(status)) return;
