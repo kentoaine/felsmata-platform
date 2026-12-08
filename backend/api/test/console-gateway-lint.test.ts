@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 const ruleId = "felsmata/console-gateway";
 const placementPath = "src/placement-log.ts";
 const gatewayPath = "src/upstream-log.ts";
-const placementLogger = `type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";
+const placementType = 'type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";';
+const placementLogger = `${placementType}
   export function logPlacementFailure(event: PlacementFailure): void { console.warn(event); }`;
 const cwd = dirname(import.meta.dirname);
 const eslint = new ESLint({
@@ -25,11 +26,13 @@ async function lint(code: string, filePath = "src/http.ts") {
   return result?.messages;
 }
 
-async function expectGatewayError(code: string, filePath?: string) {
+async function expectGatewayError(code: string, filePath?: string, count = 1) {
   const messages = (await lint(code, filePath))?.filter((message) => message.ruleId === ruleId);
-  expect(messages).toHaveLength(1);
-  expect(messages?.[0]?.severity).toBe(2);
-  expect(messages?.[0]?.message).toMatch(/backend\/api\/src\/upstream-log\.ts.*logUpstreamStatus/);
+  expect(messages).toHaveLength(count);
+  for (const message of messages ?? []) {
+    expect(message.severity).toBe(2);
+    expect(message.message).toMatch(/backend\/api\/src\/upstream-log\.ts.*logUpstreamStatus/);
+  }
 }
 
 describe("console の参照は共通のログ関数に限定する", () => {
@@ -38,8 +41,6 @@ describe("console の参照は共通のログ関数に限定する", () => {
     'globalThis["console"].log("x")',
     'globalThis[`console`].log("x")',
     '(globalThis as typeof globalThis).console.log("x")',
-    'const { console: c } = globalThis; c.log("x")',
-    'const { "console": c } = globalThis; c.log("x")',
     'const c = console; c.log("x")',
     'export const consoleKind = typeof console;',
     'const { log } = console; log("x")',
@@ -83,35 +84,94 @@ describe("console の参照は共通のログ関数に限定する", () => {
   });
 
   it.each([
+    'const m = await import("node:" + "console"); m.log("x");',
+    'await import(`./${name}`);',
+    'require("node:" + "console");',
+    'require(name);',
+    '(require as NodeRequire)(name);',
+    'const load = require; load(name);',
+    'require();',
+  ])("文字列リテラルで指定されていないモジュールの読み込みを拒否する (%s)", async code => {
+    await expectGatewayError(code);
+  });
+
+  describe.each(["src/http.ts", "test/app.test.ts"])("%s のモジュール読み込み", filePath => {
+    it.each([
+      'import { createRequire } from "node:module"; createRequire(import.meta.url)("node:console");',
+      'import { createRequire } from "node:module"; createRequire(import.meta.url)("./upstream-log");',
+      'import * as loaders from "module";',
+      'import type { Module } from "node:module";',
+      'export type Loader = import("node:module").Module;',
+      'export { createRequire } from "node:module";',
+      'await import(`node:module`);',
+      'require("node:module");',
+      'import loaders = require("node:module");',
+    ])("ローダーを作る組み込みモジュールを拒否する (%s)", async code => {
+      await expectGatewayError(code, filePath);
+    });
+  });
+
+  it.each([
+    'await import("./upstream-log");',
+    'await import(`./upstream-log`);',
+    'require("./upstream-log");',
+    'require("./upstream-log" as const);',
+  ])("通常の静的なモジュール指定はログ規則を通る (%s)", async code => {
+    const messages = await lint(code);
+    expect(messages?.filter(message => message.ruleId === ruleId)).toEqual([]);
+  });
+
+  it.each([
     'import type { Console as console } from "node:console"; export type { console };',
     'import { type Console as console } from "node:console"; export type { console };',
     'export type C = typeof console;',
     'export type C = console.ConsoleConstructorOptions;',
     'export interface Tagged extends console.ConsoleConstructorOptions { tag: string; }',
     'export type GlobalConsole = typeof globalThis.console;',
+    'export type Tagged = { console: number };',
+    'export interface Tagged { console: number; }',
   ])("型だけの参照は許可する (%s)", async (code) => {
     expect(await lint(code)).toEqual([]);
   });
 
   it.each([
+    'const { console: c } = globalThis; c.log("x")',
+    'const { "console": c } = globalThis; c.log("x")',
     'const g = globalThis; g.console.log("x")',
     '(0, globalThis).console.log("x")',
     '(globalThis.valueOf() as typeof globalThis).console.log("x")',
     'const g = globalThis.valueOf() as typeof globalThis; g.console.warn("x")',
+    'const { ...rest } = globalThis; rest.console.log("x")',
+    'function f({ console: c } = globalThis) { c.log("x") }',
+    'Object.defineProperty(globalThis, "g", { get(): typeof globalThis { return this as typeof globalThis; } }); (globalThis as unknown as { g: { console: Console } }).g.console.log("x");',
+    'const g = Object.defineProperty(globalThis, "caches", {}); g.console.log("x");',
+  ])("グローバルの間接参照と console プロパティへのアクセスをそれぞれ拒否する (%s)", async (code) => {
+    await expectGatewayError(code, "src/http.ts", 2);
+  });
+
+  it.each([
     'self["valueOf"]()',
     'const getGlobal = globalThis.valueOf;',
     'globalThis.globalThis.console.log("x")',
     'import c = globalThis.console; c.log("x")',
     'Reflect.get(globalThis, "console").log("x")',
-    'const { ...rest } = globalThis; rest.console.log("x")',
-    'function f({ console: c } = globalThis) { c.log("x") }',
     'globalThis[key].log("x")',
     'globalThis["console" as never].log("x")',
     'Object.defineProperty(globalThis, "console", {});',
-    'const g = Object.defineProperty(globalThis, "caches", {}); g.console.log("x");',
     'Object.getOwnPropertyDescriptor(globalThis, "self");',
     'Object.getOwnPropertyDescriptor(globalThis, "valueOf");',
     'Object.getOwnPropertyDescriptor(globalThis, key);',
+    'Object.defineProperty(globalThis, "caches", { configurable: true });',
+    'export const descriptor = Object.getOwnPropertyDescriptor(globalThis, "caches");',
+    'Object.getOwnPropertyDescriptors(globalThis);',
+    'Object.defineProperties(window, {});',
+    'Object.setPrototypeOf({}, self);',
+    'Object.assign({}, global);',
+    'globalThis.Object.bind(globalThis);',
+    'globalThis.Reflect.get(globalThis, "g");',
+    'Reflect.get(globalThis, "g");',
+    'Reflect.set(globalThis, "g", 1);',
+    'Reflect.defineProperty(globalThis, "g", {});',
     'function f(Object: ObjectConstructor) { Object.defineProperty(globalThis, "caches", {}); }',
     'read(global)',
     'const w = window',
@@ -127,6 +187,80 @@ describe("console の参照は共通のログ関数に限定する", () => {
   });
 
   it.each([
+    'export const foo = (globalThis as unknown as { foo: string }).foo;',
+    'export const accessor = globalThis.__defineGetter__;',
+    'export const prototype = window["__proto__"];',
+    'export const constructor = self.constructor;',
+    'export const me = global.globalThis.me;',
+  ])("許可リストにないグローバルのプロパティを拒否する (%s)", async (code) => {
+    await expectGatewayError(code);
+  });
+
+  it("グローバルを返す getter の定義と、その getter の読み取りを両方拒否する", async () => {
+    const code = [
+      "type G = { __defineGetter__(k: string, f: () => unknown): void; me: Record<string, { log(m: string): void }> };",
+      '(globalThis as unknown as G).__defineGetter__("me", function (this: unknown) { return this; });',
+      '(globalThis as unknown as G).me["con" + "sole"].log("x");',
+    ].join("\n");
+    const messages = await lint(code);
+    const lines = messages?.filter(message => message.ruleId === ruleId).map(message => message.line);
+    expect(lines).toEqual(expect.arrayContaining([2, 3]));
+  });
+
+  it.each([
+    "globalThis.crypto",
+    "const owner = globalThis.crypto; owner",
+    "const owner = globalThis.crypto; const alias = owner; alias",
+    "const box = { owner: globalThis.crypto }; box.owner",
+    "const box = [{ owner: globalThis.crypto }]; box[0].owner",
+    "const { owner: alias } = { owner: globalThis.crypto }; alias",
+    "const box = { items: [globalThis.crypto] }; const { items: [alias] } = box; alias",
+    "const box = { x: {}, y: globalThis.crypto }; const alias = flag ? box.x : box.y; alias",
+    "let owner; owner = globalThis.crypto; owner",
+  ])("グローバル由来の値に対する動的なキーの読み取りを拒否する (%s)", async (receiver) => {
+    await expectGatewayError(`${receiver}[key];`);
+  });
+
+  it.each([
+    'export const sample = (globalThis as unknown as { performance: Record<number, number> }).performance[0];',
+    'export function read(local: Record<string, number>, key: string) { const box = { owner: globalThis.crypto as unknown, local }; return box.local[key]; }',
+  ])("既知の数値キーと通常オブジェクトの兄弟フィールドを読み取れる (%s)", async code => {
+    expect(await lint(code)).toEqual([]);
+  });
+
+  it.each([
+    'eval("0");',
+    '(0, eval)("0");',
+    'const run = eval; run("0");',
+    'Function("return 0");',
+    'new Function("return 0");',
+    'export const prototype = Object.prototype;',
+    'Object.getPrototypeOf({});',
+    'Object.setPrototypeOf({}, null);',
+    'Reflect.get({ count: 1 }, "count");',
+    'Object.defineProperty(Object.prototype, "sample", {});',
+    'Object.defineProperties(Object.prototype, {});',
+    'Object.assign(Object.prototype, {});',
+    'Object.prototype.__defineGetter__("sample", () => 1);',
+    'Object.prototype.__defineSetter__("sample", () => undefined);',
+    'globalThis.__defineSetter__("sample", () => undefined);',
+  ])("動的コードの実行・組み込みのプロトタイプとリフレクションの利用を拒否する (%s)", async (code) => {
+    await expectGatewayError(code);
+  });
+
+  it("通常オブジェクトのプロパティは定義できる", async () => {
+    expect(await lint('export const target = Object.defineProperty({}, "sample", { value: 1 });')).toEqual([]);
+  });
+
+  it.each([
+    "fetch", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask", "structuredClone",
+    "caches", "crypto", "performance", "Response", "Request", "Headers", "URL", "URLSearchParams", "AbortController",
+    "AbortSignal", "TextEncoder", "TextDecoder", "btoa", "atob",
+  ])("許可リストの globalThis.%s は読み取れる", async (name) => {
+    expect(await lint(`export const member: unknown = globalThis.${name};`)).toEqual([]);
+  });
+
+  it.each([
     'export const fetcher = globalThis.fetch;',
     'export const fetcher = globalThis["fetch"];',
     'export const fetcher = globalThis.globalThis.fetch;',
@@ -136,9 +270,6 @@ describe("console の参照は共通のログ関数に限定する", () => {
     'export const hasCaches = "caches" in globalThis;',
     'export const b = globalThis.fetch.bind(globalThis);',
     'export const b = globalThis["fetch"].bind(globalThis);',
-    'export const foo = (globalThis as unknown as { foo: string }).foo;',
-    'Object.defineProperty(globalThis, "caches", { configurable: true });',
-    'export const descriptor = Object.getOwnPropertyDescriptor(globalThis, "caches");',
     'export const request = () => globalThis.fetch.call(globalThis, "x");',
     'export const request = () => globalThis.fetch.apply(globalThis, ["x"]);',
   ])("グローバルの存在確認と既知の通常プロパティの利用は許可する (%s)", async (code) => {
@@ -158,12 +289,51 @@ describe("console の参照は共通のログ関数に限定する", () => {
   });
 
   it.each([
+    "event: unknown",
+    "event: string",
+    "event: PlacementFailure, other: number",
+    'event: PlacementFailure = "placement_record_failed"',
+    "event?: PlacementFailure",
+    "event: PlacementFailure<string>",
+    "event: Events.PlacementFailure",
+  ])("配置失敗ログの引数を %s に変更すると拒否する", async (parameter) => {
+    await expectGatewayError(placementLogger.replace("event: PlacementFailure", parameter), gatewayPath);
+  });
+
+  it.each([
+    "",
+    'type PlacementFailure = "placement_record_failed" | "other";',
+    'type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed" | string;',
+    'type PlacementFailure = "placement_record_failed" | "placement_record_failed";',
+    'import type { PlacementFailure } from "./events";',
+    'namespace Events { export type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed"; }',
+  ])("指定のトップレベルの union がなければ拒否する (%#)", async (declaration) => {
+    await expectGatewayError(placementLogger.replace(placementType, declaration), gatewayPath);
+  });
+
+  it.each([
+    "interface PlacementFailure {}",
+    "class PlacementFailure {}",
+    "enum PlacementFailure {}",
+    'import type { PlacementFailure } from "./events";',
+    placementType,
+    "const PlacementFailure = 1;",
+  ])("PlacementFailure に同名の宣言が加わると拒否する (%s)", async (declaration) => {
+    await expectGatewayError(placementLogger + declaration, gatewayPath);
+  });
+
+  it("関数の型引数が PlacementFailure を隠すと拒否する", async () => {
+    await expectGatewayError(placementLogger.replace("logPlacementFailure(", "logPlacementFailure<PlacementFailure>("), gatewayPath);
+  });
+
+  it.each([
     "console.warn(event); console.warn(event);",
     "if (event) console.warn(event);",
     "const warn = console.warn; warn(event);",
     'console["warn"](event);',
     "globalThis.console.warn(event);",
     "console.warn({ event });",
+    'event = "placement_record_failed"; console.warn(event);',
   ])("配置失敗の警告は関数直下の決まった呼び出しに限る (%s)", async (body) => {
     await expectGatewayError(placementLogger.replace("console.warn(event);", body), gatewayPath);
   });
@@ -172,20 +342,36 @@ describe("console の参照は共通のログ関数に限定する", () => {
     await expectGatewayError(placementLogger.replace("logPlacementFailure", "other"), gatewayPath);
   });
 
-  it("共通のログ関数で同じ内容を二度出力すると拒否する", async () => {
-    const code = `export function logUpstreamStatus(service: string, resource: string, status: number) {
-      console.error(service, resource, status);
-      console.error(service, resource, status);
-    }`;
-    await expectGatewayError(code, "src/upstream-log.ts");
+  it("ローカル引数の console とオブジェクトリテラルのキーは使える", async () => {
+    expect(await lint("export function read(console: number) { return { console: console + 2 }; }")).toEqual([]);
   });
 
-  it("ローカル変数の console と通常のプロパティは使える", async () => {
-    const code = `export function sum(console: number, globalThis: { console: number }) {
-      const obj = { console: 2 };
-      return console + obj.console + globalThis["console"];
-    }`;
-    expect(await lint(code)).toEqual([]);
+  it.each([
+    'const obj = { console: 2 }; obj.console;',
+    'function read(globalThis: { console: number }) { return globalThis["console"]; }',
+    '(x as any).console;',
+    'x["console"];',
+    'x[`console`];',
+    'const { console: c } = x;',
+    '({ "console": c } = x);',
+    'function read({ [`console`]: c }) { return c; }',
+  ])("どのオブジェクトでも console プロパティの参照を拒否する (%s)", async (code) => {
+    await expectGatewayError(code);
+  });
+
+  it.each([
+    'globalThis.fetch = other;',
+    'globalThis["count"] += 1;',
+    '++window.count;',
+    'self.count--;',
+    'delete globalThis?.fetch;',
+    'delete (globalThis.fetch<string>);',
+    '({ fetch: globalThis.fetch } = other);',
+    '[globalThis.fetch = other] = values;',
+    '[...globalThis.globalThis.items] = values;',
+    'for (global.fetch of values) {}',
+  ])("グローバルオブジェクトのメンバーへの書き込みを拒否する (%s)", async (code) => {
+    await expectGatewayError(code);
   });
 
   it("テストでは console.error の呼び出しを観測できる", async () => {
@@ -269,6 +455,16 @@ describe("上流エラーの識別子を第4引数に追加する条件", () => 
   it("検査した識別子と配置失敗のイベントを同じファイルで記録できる", async () => {
     expect(await lint(logger + placementLogger, gatewayPath)).toEqual([]);
     await expectGatewayError(logger, "src/http.ts");
+  });
+
+  const write = "identifiers.code = String(error?.code);";
+  it.each([
+    ["検査ループ内", "const value =", `${write} const value =`],
+    ["検査ループ後", "const details =", `${write} const details =`],
+    ["details の宣言後", "console.error", `${write} console.error`],
+    ["console.error の後", "...details);", `...details); ${write}`],
+  ])("%s の identifiers への書き込みを拒否する", async (_location, original, replacement) => {
+    await expectGatewayError(logger.replace(original, replacement), gatewayPath);
   });
 
   it.each([
