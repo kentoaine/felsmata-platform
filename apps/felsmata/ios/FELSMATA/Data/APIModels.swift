@@ -280,6 +280,8 @@ struct CallDTO: Codable, Equatable, Identifiable {
 struct CallItemDetail: Codable, Equatable {
     var minutes: Int?
     var dueAt: String?
+    var startAt: String?
+    var taskId: UUID?
     var category: String?
     var goal: String?
     var taskTitle: String?
@@ -297,13 +299,34 @@ struct CallItemDTO: Codable, Equatable, Identifiable {
 struct CallFinishResponse: Codable {
     var call: CallDTO
     var items: [CallItemDTO]
-    var transcript: String
     var degraded: Bool?
     var degradedReason: String?
 }
 
 struct CallsResponse: Codable {
     var calls: [CallDTO]
+}
+
+/// 確認画面を閉じた・アプリが落ちたなどで、まだ確かめていない通話の項目。
+struct PendingReview: Codable, Equatable {
+    var call: CallDTO
+    var items: [CallItemDTO]
+}
+
+struct PendingReviewsResponse: Codable {
+    var calls: [PendingReview]
+}
+
+/// 通話のあとに本人が確かめて反映した記憶。サーバーに置き、次の通話とタスクの分け方に使う。
+struct MemoryDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var kind: String
+    var body: String
+    var expiresAt: Date?
+}
+
+struct MemoriesResponse: Codable {
+    var memories: [MemoryDTO]
 }
 
 extension APIClient {

@@ -1,0 +1,335 @@
+import { Hono } from "hono";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { AppEnv } from "../src/auth";
+import { Db } from "../src/db";
+import type { Env } from "../src/env";
+import { HttpError } from "../src/http";
+import { calls, normalizeDateTime } from "../src/routes/calls";
+
+const env = {
+  OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo",
+} as Env;
+const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
+const slidesId = "8b0a8e43-5b2f-4f7e-9a51-0d6f0d1c2a11";
+const now = "2026-12-09T05:00:00.000Z";
+
+/** 実際の通話に近い文字起こし。本人の言い方はばらつき、日時も口語で出てくる。 */
+const transcript = [
+  "キャラクター: けんとさん、おつかれさん。今日の分、一緒に決めよか。",
+  "本人: 英語プレゼンのスライド、木曜の18時に出すことになった。今日は夜に25分だけやりたい",
+  "キャラクター: ほな今日は19時からスライドの見出しを25分やろか。これでええ？",
+  "本人: うん。あと水理学のレポートが新しく出た。来週月曜締切で、2時間くらいかかりそう",
+  "キャラクター: 2時間なら25分を5つやな。ゴールはどうする？",
+  "本人: 演習問題3問を解いて、考察を1枚にまとめて提出",
+  "本人: ちなみにゼミは毎週水曜の3限で、研究テーマは河川の土砂輸送。いまは実験データの整理をしてる",
+  "本人: あと今週はバイトが多い",
+].join("\n");
+
+interface Task {
+  id: string; category_id: string | null; title: string; goal: string; due_at: string | null; planned_at: string | null;
+  load: string; status: string; source: string; created_at: string; completed_at: string | null;
+  fm_task_steps: { id: string; task_id: string; title: string; minutes: number; position: number; done_at: string | null }[];
+}
+interface Item { id: string; call_id: string; item_group: string; title: string; detail: Record<string, unknown>; accepted: boolean | null }
+interface Memory { id: string; kind: "short" | "long"; body: string; expires_at: string | null; created_at: string }
+
+const applyArgs = z.object({
+  p_item_ids: z.string().array(),
+  p_tasks: z.object({
+    item_id: z.string(), id: z.string(), title: z.string(), category: z.string().nullable(), due_at: z.string().nullable(),
+    planned_at: z.string().nullable(), goal: z.string(), minutes: z.number(),
+  }).array(),
+  p_steps: z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array(),
+  p_plans: z.object({
+    item_id: z.string(), task_id: z.string().nullable(), task_title: z.string().nullable(), due_at: z.string().nullable(), planned_at: z.string().nullable(),
+  }).array(),
+  p_memories: z.object({ item_id: z.string(), kind: z.enum(["short", "long"]), body: z.string(), expires_at: z.string().nullable() }).array(),
+});
+
+function task(id: string, title: string): Task {
+  return {
+    id, category_id: null, title, goal: "", due_at: null, planned_at: null, load: "normal", status: "open", source: "manual",
+    created_at: "2026-12-01T00:00:00Z", completed_at: null, fm_task_steps: [],
+  };
+}
+
+/** タスク・通話の項目・記憶を持つ PostgREST の代わり。反映の関数は DB の関数と同じ書き方で動かす。 */
+function fakeDb(options: { memories?: Memory[]; endedAt?: string | null } = {}) {
+  const tasks: Task[] = [task(slidesId, "英語プレゼンのスライド作成")];
+  const items: Item[] = [];
+  const memories: Memory[] = options.memories ?? [];
+  const call = { id: callId, kind: "evening", conversation_id: null, started_at: "2026-12-09T04:50:00Z", ended_at: options.endedAt ?? null, summary: "" };
+  const writes: { method: string; table: string; body: unknown }[] = [];
+  const db = new Db("https://db.example", "", "", (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    const table = pathname.replace("/rest/v1/", "");
+    const method = init.method ?? "GET";
+    const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
+    if (method !== "GET") writes.push({ method, table, body });
+    const json = (value: unknown) => Promise.resolve(Response.json(value));
+    switch (table) {
+      case "fm_calls":
+        if (method === "PATCH") Object.assign(call, body);
+        return json([call]);
+      case "fm_categories":
+        return json([]);
+      case "fm_memories":
+        if (method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+        return json(memories.filter((memory) => memory.kind === searchParams.get("kind")?.slice(3)));
+      case "fm_tasks": {
+        if (method === "PATCH") {
+          const target = tasks.find((row) => `eq.${row.id}` === searchParams.get("id"));
+          if (target) Object.assign(target, body);
+          return json(target ? [target] : []);
+        }
+        const ids = searchParams.get("id");
+        return json(ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open"));
+      }
+      case "fm_task_steps": {
+        if (method === "DELETE") {
+          for (const row of tasks) row.fm_task_steps = row.fm_task_steps.filter((step) => step.done_at !== null);
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        const rows = z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array().parse(body)
+          .map((step) => ({ ...step, id: crypto.randomUUID(), done_at: null }));
+        for (const step of rows) tasks.find((row) => row.id === step.task_id)?.fm_task_steps.push(step);
+        return json(rows);
+      }
+      case "fm_call_items": {
+        if (method === "POST") {
+          const rows = z.object({ call_id: z.string(), item_group: z.string(), title: z.string(), detail: z.record(z.string(), z.unknown()) })
+            .array().parse(body).map((row) => ({ ...row, id: crypto.randomUUID(), accepted: null }));
+          items.push(...rows);
+          return json(rows);
+        }
+        if (method === "DELETE") {
+          items.splice(0, items.length, ...items.filter((item) => item.accepted !== null));
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        const accepted = searchParams.get("accepted");
+        return json(items.filter((item) => accepted === null
+          || (accepted === "is.null" ? item.accepted === null : item.accepted !== null)));
+      }
+      case "rpc/fm_apply_call_items": {
+        const args = applyArgs.parse(body);
+        const claimed = items.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
+        for (const created of args.p_tasks) {
+          tasks.push({ ...task(created.id, created.title), due_at: created.due_at, planned_at: created.planned_at, goal: created.goal, source: "call" });
+        }
+        for (const step of args.p_steps) {
+          tasks.find((row) => row.id === step.task_id)?.fm_task_steps.push({ ...step, id: crypto.randomUUID(), done_at: null });
+        }
+        for (const plan of args.p_plans) {
+          const target = tasks.find((row) => row.id === plan.task_id);
+          if (!target) continue;
+          target.due_at = plan.due_at ?? target.due_at;
+          target.planned_at = plan.planned_at ?? target.planned_at;
+        }
+        for (const memory of args.p_memories) {
+          memories.push({ id: crypto.randomUUID(), kind: memory.kind, body: memory.body, expires_at: memory.expires_at, created_at: now });
+        }
+        for (const item of claimed) item.accepted = true;
+        for (const item of items) item.accepted ??= false;
+        return json(claimed.length);
+      }
+      default:
+        return json([]);
+    }
+  });
+  return { db, tasks, items, memories, writes, call };
+}
+
+function app(db: Db) {
+  return new Hono<AppEnv>()
+    .use(async (c, next) => {
+      c.set("db", db);
+      await next();
+    })
+    .route("/", calls)
+    .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
+}
+
+function post(db: Db, path: string, body: object) {
+  return app(db).request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, env);
+}
+
+const modelRequest = z.object({
+  response_format: z.object({ json_schema: z.object({ name: z.string() }) }),
+  messages: z.array(z.object({ content: z.string() })),
+});
+
+/** モデルの応答を、問い合わせの種類（抽出・分解）ごとに決めて返す。 */
+function stubModel(answers: Record<string, unknown>) {
+  const asked: { name: string; system: string; user: string }[] = [];
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    if (url.includes("elevenlabs")) return Promise.resolve(new Response(null, { status: 204 }));
+    const request = modelRequest.parse(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
+    const name = request.response_format.json_schema.name;
+    asked.push({ name, system: request.messages[0]?.content ?? "", user: request.messages[1]?.content ?? "" });
+    return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(answers[name]) } }] }));
+  });
+  return asked;
+}
+
+const blank = { minutes: null, dueAt: null, startAt: null, category: null, goal: null, taskId: null, notedIndex: null, lasting: false };
+
+const outcome = {
+  summary: "英語プレゼンは木曜18時に提出。今日は19時に見出しを25分。水理学のレポートが新しく出た。",
+  items: [
+    // 題名は既存のタスクと違うが、id で指している。日時はオフセットが抜けている。
+    { ...blank, group: "plan", title: "英語プレゼンのスライドを今日19時から25分", minutes: 25,
+      dueAt: "2026-12-10T18:00", startAt: "2026-12-09T19:00:00+09:00", taskId: slidesId.toUpperCase() },
+    { ...blank, group: "task", title: "水理学のレポート", minutes: 120, dueAt: "2026-12-14", category: "授業",
+      goal: "演習問題3問を解き、考察を1枚にまとめて提出する" },
+    { ...blank, group: "memory", title: "ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理", lasting: true },
+    { ...blank, group: "memory", title: "今週はバイトが多い" },
+  ],
+};
+
+const decomposition = {
+  goal: "別の言い方のゴール",
+  load: "heavy",
+  steps: [
+    { title: "演習問題1を講義ノートの式で解く", minutes: 25 },
+    { title: "演習問題2と3を解く", minutes: 25 },
+    { title: "考察の見出しを3つ書く", minutes: 25 },
+  ],
+};
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("通話の内容をタスクと計画に反映する", () => {
+  it("題名が違っても id で既存タスクの締切と今日の開始時刻を動かし、新しいタスクは締切・ゴール・分解まで済ませる", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    const asked = stubModel({ call_outcome: outcome, task_decomposition: decomposition });
+    const { db, tasks, memories } = fakeDb();
+
+    const finished = await post(db, `/calls/${callId}/finish`, { conversationId: "conv_1", transcript });
+    expect(finished.status).toBe(200);
+    const body = z.object({ items: z.object({ id: z.string(), item_group: z.string(), detail: z.record(z.string(), z.unknown()) }).array() })
+      .parse(await finished.json());
+    expect(body.items.map((item) => item.item_group)).toEqual(["plan", "task", "memory", "memory"]);
+    expect(body.items[0]?.detail).toMatchObject({
+      taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-10T09:00:00.000Z", startAt: "2026-12-09T19:00:00+09:00",
+    });
+    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: 120 });
+    const extraction = asked.find((request) => request.name === "call_outcome");
+    expect(extraction?.system).toContain(`"id":"${slidesId}"`);
+    expect(extraction?.system).toContain("いまの日時: 2026-12-09T14:00:00+09:00");
+
+    const applied = await post(db, `/calls/${callId}/apply`, { acceptedIds: body.items.map((item) => item.id) });
+    expect(await applied.json()).toEqual({ applied: 4, decomposed: 1 });
+
+    const slides = tasks.find((row) => row.id === slidesId);
+    expect(slides).toMatchObject({ due_at: "2026-12-10T09:00:00.000Z", planned_at: "2026-12-09T19:00:00+09:00" });
+    const report = tasks.find((row) => row.title === "水理学のレポート");
+    expect(report).toMatchObject({ due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", load: "heavy" });
+    expect(report?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
+    expect(memories.map((memory) => `${memory.kind}:${memory.body}`)).toEqual([
+      "short:英語プレゼンのスライドを今日19時から25分",
+      "long:ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理",
+      "short:今週はバイトが多い",
+    ]);
+
+    const split = asked.find((request) => request.name === "task_decomposition");
+    const sent = z.object({ title: z.string(), currentGoal: z.string(), totalMinutes: z.number(), category: z.string(), memories: z.string().array() })
+      .parse(JSON.parse(split?.user ?? "{}"));
+    expect(sent).toMatchObject({ title: "水理学のレポート", totalMinutes: 120, category: "授業" });
+    expect(sent.memories).toContain("ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理");
+    expect(split?.system).toContain("一般論の一歩は書かない");
+  });
+
+  it("文字起こしは応答にも DB にも残さない", async () => {
+    stubModel({ call_outcome: outcome, task_decomposition: decomposition });
+    const { db, writes } = fakeDb();
+    const response = await post(db, `/calls/${callId}/finish`, { conversationId: "conv_1", transcript });
+    const text = await response.text();
+    expect(text).not.toContain("木曜の18時に出す");
+    expect(z.object({ transcript: z.string() }).parse(JSON.parse(text)).transcript).toBe("");
+    for (const write of writes) expect(JSON.stringify(write.body)).not.toContain("木曜の18時に出す");
+  });
+
+  it("文字起こしをログに出さない（抽出が失敗したときも）", async () => {
+    const logs = [vi.spyOn(console, "error"), vi.spyOn(console, "warn"), vi.spyOn(console, "log"), vi.spyOn(console, "info")]
+      .map((spy) => spy.mockImplementation(() => undefined));
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("elevenlabs")
+      ? new Response(null, { status: 500 })
+      : Response.json({ choices: [{ message: { content: transcript } }] })));
+    const { db } = fakeDb();
+    const response = await post(db, `/calls/${callId}/finish`, { conversationId: "conv_1", transcript });
+    expect(response.status).toBe(502);
+    for (const spy of logs) {
+      for (const args of spy.mock.calls) expect(JSON.stringify(args)).not.toContain("木曜");
+    }
+  });
+
+  it("既存タスクの id を指した task は、新しいタスクを作らずに置き直しにする", async () => {
+    const duplicate = { ...blank, group: "task", title: "英語プレゼンのスライド", dueAt: "2026-12-11T09:00:00+09:00", taskId: slidesId };
+    stubModel({ call_outcome: { summary: "s", items: [duplicate] } });
+    const { db } = fakeDb();
+    const response = await post(db, `/calls/${callId}/finish`, { transcript });
+    expect(await response.json()).toMatchObject({
+      items: [{ item_group: "plan", detail: { taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-11T09:00:00+09:00" } }],
+    });
+  });
+
+  it("知らない id は既存タスクとして扱わない", async () => {
+    const unknown = { ...blank, group: "plan", title: "どこかの締切", dueAt: "2026-12-11T09:00:00+09:00", taskId: crypto.randomUUID() };
+    stubModel({ call_outcome: { summary: "s", items: [unknown] } });
+    const { db } = fakeDb();
+    const response = await post(db, `/calls/${callId}/finish`, { transcript });
+    expect(await response.json()).toMatchObject({ items: [{ item_group: "plan", detail: { taskId: null, taskTitle: null } }] });
+  });
+
+  it("通話中のメモと同じ内容を番号で指した項目は、言い換えていても1行にまとめる", async () => {
+    const reworded = { ...blank, group: "task", title: "水理学のレポートを仕上げる", minutes: 120, notedIndex: 0 };
+    stubModel({ call_outcome: { summary: "s", items: [reworded] } });
+    const { db } = fakeDb();
+    const response = await post(db, `/calls/${callId}/finish`, { transcript, noted: [{ group: "task", title: "水理学レポート" }] });
+    const body = z.object({ items: z.object({ title: z.string() }).array() }).parse(await response.json());
+    expect(body.items.map((item) => item.title)).toEqual(["水理学のレポートを仕上げる"]);
+  });
+
+  it("分解に失敗しても反映は成功し、見積もりどおりの歩が残る", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubModel({ call_outcome: outcome, task_decomposition: { steps: [] } });
+    const { db, tasks } = fakeDb();
+    const finished = z.object({ items: z.object({ id: z.string() }).array() })
+      .parse(await (await post(db, `/calls/${callId}/finish`, { transcript })).json());
+    const applied = await post(db, `/calls/${callId}/apply`, { acceptedIds: finished.items.map((item) => item.id) });
+    expect(await applied.json()).toEqual({ applied: 4, decomposed: 0 });
+    expect(tasks.find((row) => row.title === "水理学のレポート")?.fm_task_steps).toHaveLength(5);
+  });
+
+  it("確かめていない項目を、通話ごとにあとから返す", async () => {
+    stubModel({ call_outcome: outcome });
+    const { db } = fakeDb();
+    await post(db, `/calls/${callId}/finish`, { transcript });
+    const response = await app(db).request("/calls/pending", {}, env);
+    const body = z.object({ calls: z.object({ call: z.object({ id: z.string() }), items: z.object({ title: z.string() }).array() }).array() })
+      .parse(await response.json());
+    expect(body.calls).toHaveLength(1);
+    expect(body.calls[0]?.call.id).toBe(callId);
+    expect(body.calls[0]?.items).toHaveLength(4);
+  });
+});
+
+describe("日時の形をそろえる", () => {
+  it.each([
+    ["2026-12-10T18:00:00+09:00", "2026-12-10T18:00:00+09:00"],
+    ["2026-12-10T09:00:00Z", "2026-12-10T09:00:00Z"],
+    ["2026-12-10T18:00", "2026-12-10T09:00:00.000Z"],
+    ["2026-12-10 18:00:00", "2026-12-10T09:00:00.000Z"],
+    ["2026-12-10", "2026-12-10T14:59:00.000Z"],
+    ["木曜の18時", null],
+    ["12/10", null],
+    ["2026-13-45T99:00:00+09:00", null],
+    [null, null],
+  ])("%s → %s", (value, expected) => {
+    expect(normalizeDateTime(value, "Asia/Tokyo")).toBe(expected);
+  });
+});

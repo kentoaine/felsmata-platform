@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
-import app from "../src/index";
+import { app } from "../src/index";
 import { upcoming } from "../src/scheduler";
 
 const env = { SUPABASE_URL: "https://example.supabase.co", SUPABASE_PUBLISHABLE_KEY: "publishable" } as Env;

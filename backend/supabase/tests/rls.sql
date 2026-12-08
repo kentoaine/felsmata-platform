@@ -278,6 +278,41 @@ begin
 end
 $$;
 
+-- 通話の置き直しは、題名ではなく抽出が指したタスクの id で動き、始める時刻（planned_at）も入る。
+do $$
+declare
+  colors text[] := array['#3EC5AD', '#887DDD', '#7491D0', '#C94EB9', '#E97660'];
+  call uuid;
+  plan_item uuid;
+  task_item uuid;
+  target uuid;
+  new_task uuid := gen_random_uuid();
+  due timestamptz;
+begin
+  select id, due_at into strict target, due from public.fm_tasks where title = 'A のタスク';
+  perform set_config('test.a_task_id', target::text, false);
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '19時から25分') returning id into plan_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'task', '新しい課題') returning id into task_item;
+  if public.fm_apply_call_items(call, array[plan_item, task_item],
+       jsonb_build_array(jsonb_build_object('item_id', task_item, 'id', new_task, 'title', '新しい課題', 'category', null,
+                                            'due_at', '2026-12-14 23:59+09', 'planned_at', '2026-12-09 20:00+09', 'goal', '')),
+       jsonb_build_array(jsonb_build_object('task_id', new_task, 'title', '新しい課題', 'minutes', 25, 'position', 0)),
+       jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_id', target, 'task_title', '題名の違う呼び方',
+                                            'due_at', null, 'planned_at', '2026-12-09 19:00+09')),
+       jsonb_build_array(jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '19時から25分',
+                                            'expires_at', now() + interval '2 days', 'category', null)),
+       colors, true) <> 2
+    then raise exception 'id で指した置き直しを反映できなかった'; end if;
+  if (select planned_at from public.fm_tasks where id = target) is distinct from '2026-12-09 19:00+09'::timestamptz
+    or (select due_at from public.fm_tasks where id = target) is distinct from due
+    then raise exception '始める時刻だけの置き直しで、締切が変わったか時刻が入らなかった'; end if;
+  if (select planned_at from public.fm_tasks where id = new_task) is distinct from '2026-12-09 20:00+09'::timestamptz
+    then raise exception '通話で作ったタスクに始める時刻が入らなかった'; end if;
+  delete from public.fm_tasks where id = new_task;
+end
+$$;
+
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$
 begin
@@ -312,6 +347,19 @@ begin
     then raise exception 'B が A の通話の項目を反映できた'; end if;
   if public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', array['#3EC5AD'], true) <> 0
     then raise exception 'B の空の反映が 0 件にならなかった'; end if;
+  declare
+    b_call uuid;
+    b_item uuid;
+  begin
+    insert into public.fm_calls (kind) values ('manual') returning id into b_call;
+    insert into public.fm_call_items (call_id, item_group, title) values (b_call, 'plan', 'A のタスクを動かす') returning id into b_item;
+    perform public.fm_apply_call_items(b_call, array[b_item], '[]', '[]',
+      jsonb_build_array(jsonb_build_object('item_id', b_item, 'task_id', current_setting('test.a_task_id')::uuid,
+                                           'due_at', '2027-01-01 09:00+09', 'planned_at', '2027-01-01 09:00+09')),
+      jsonb_build_array(jsonb_build_object('item_id', b_item, 'kind', 'short', 'body', 'A のタスクを動かす',
+                                           'expires_at', now() + interval '2 days', 'category', null)),
+      array['#3EC5AD'], true);
+  end;
 end
 $$;
 
@@ -451,6 +499,9 @@ begin
   if exists (select 1 from public.fm_call_items where id = current_setting('test.call_item_id')::uuid and accepted is not null)
     or exists (select 1 from public.fm_calls where id = current_setting('test.call_id')::uuid and ended_at is not null)
     then raise exception 'B の反映で A の通話が変わった'; end if;
+  if exists (select 1 from public.fm_tasks where id = current_setting('test.a_task_id')::uuid
+               and (planned_at = '2027-01-01 09:00+09' or due_at = '2027-01-01 09:00+09'))
+    then raise exception 'B が id を指して A のタスクの締切や始める時刻を動かせた'; end if;
 end
 $$;
 select 'rls ok' as result;

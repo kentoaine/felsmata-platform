@@ -126,6 +126,9 @@ final class LocalDatabase: Sendable {
             }
             // 余裕の目安の計算を変えたので、過去の日の点数は新しい計算で出し直す。
             try db.execute(sql: "UPDATE dailyMetrics SET score = NULL, sleepScore = NULL, recoveryScore = NULL, scheduleScore = NULL")
+            // これまで通話の本人の発話をそのまま貯めていた。発話の写しは残さないので消す。
+            // 本人が確かめて反映した記憶はサーバー（fm_memories）にあり、設定の画面から見て消せる。
+            try MemoryRecord.deleteAll(db)
         }
         try migrator.migrate(queue)
     }
@@ -165,6 +168,11 @@ final class LocalDatabase: Sendable {
 
     func removeTranscript(callId: UUID) throws {
         _ = try queue.write { db in try TranscriptRecord.deleteOne(db, key: callId.uuidString) }
+    }
+
+    /// 送れずに残した文字起こしは、やり直しのための一時置き。期限を過ぎたら消す。
+    func removeTranscripts(before date: Date) throws {
+        _ = try queue.write { db in try TranscriptRecord.filter(Column("at") < date).deleteAll(db) }
     }
 
     func record(_ outcome: CallOutcome) throws {
