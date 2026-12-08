@@ -180,7 +180,7 @@ begin
   end;
 end
 $$;
-insert into public.fm_mcp_keys (label, key_hash) values ('test', encode(extensions.digest('key-a', 'sha256'), 'hex'));
+do $$ begin perform public.fm_mcp_pairing_offer(encode(extensions.digest('PAIRA', 'sha256'), 'hex')); end $$;
 
 do $$
 declare
@@ -318,7 +318,7 @@ do $$
 begin
   if (select count(*) from public.fm_tasks) <> 0 then raise exception 'B に A のタスクが見えている'; end if;
   if exists (select 1 from public.fm_placements) then raise exception 'B に A の配置が見えている'; end if;
-  if (select count(*) from public.fm_mcp_keys) <> 0 then raise exception 'B に A の接続キーが見えている'; end if;
+  if (select count(*) from public.fm_mcp_grants) <> 0 then raise exception 'B に A の接続が見えている'; end if;
   if exists (select 1 from public.fm_condition_daily) then raise exception 'B に A の余裕の目安が見えている'; end if;
   begin
     insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, sleep_band)
@@ -447,6 +447,7 @@ set role anon;
 do $$
 declare
   v jsonb;
+  request uuid;
 begin
   begin
     perform count(*) from public.fm_tasks;
@@ -473,17 +474,22 @@ begin
     raise exception 'anon が通話の反映を呼べた';
   exception when insufficient_privilege then null;
   end;
-  v := public.fm_mcp_tasks('key-a');
+  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'prep');
+  if public.fm_oauth_approve(request, encode(extensions.digest('PAIRA', 'sha256'), 'hex'), 'code-a') ->> 'status' <> 'ok'
+    then raise exception '確認コードで A に結びつけられなかった'; end if;
+  if public.fm_oauth_exchange('code-a', 'client-a', 'https://muse.example/cb', repeat('c', 43), 'access-a', 'refresh-a') ? 'error'
+    then raise exception '認可コードをトークンに換えられなかった'; end if;
+  v := public.fm_mcp_tasks('access-a');
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
-  if public.fm_mcp_condition('key-a') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
-  if public.fm_mcp_condition('key-a') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
-  if public.fm_mcp_condition('key-a') ? 'sleep_band' then raise exception 'MCP に軸ごとの段階が出ている'; end if;
+  if public.fm_mcp_condition('access-a', '2026-12-07') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
+  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
+  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'sleep_band' then raise exception 'MCP に軸ごとの段階が出ている'; end if;
   begin
     perform public.fm_mcp_tasks('wrong');
-    raise exception '間違ったキーが通った';
+    raise exception '間違ったトークンが通った';
   exception when invalid_authorization_specification then null;
   end;
-  perform public.fm_mcp_add_task('key-a', '外部 AI から');
+  perform public.fm_mcp_add_task('access-a', '外部 AI から');
 end
 $$;
 reset role;

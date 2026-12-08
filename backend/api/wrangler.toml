@@ -16,6 +16,12 @@ ELEVENLABS_AGENT_ID = "agent_4701m96ry69bf1n9s8vdfk1dxggq"
 [triggers]
 crons = ["*/15 * * * *"]
 
+# 外部 AI の認可（確認コードの入力・登録・トークン）を、接続元ごとに1分20回までにする。
+[[ratelimits]]
+name = "OAUTH_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
 [[durable_objects.bindings]]
 name = "CALL_SCHEDULER"
 class_name = "CallScheduler"
