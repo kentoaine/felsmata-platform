@@ -4,10 +4,6 @@ enum AppTab: Hashable {
     case home, condition, tasks, call
 }
 
-enum TaskWhen {
-    case today, soon
-}
-
 struct SubTask: Identifiable, Equatable {
     let id: UUID
     var title: String
@@ -20,16 +16,29 @@ struct TaskItem: Identifiable, Equatable {
     var title: String
     var goal = ""
     var dueAt: Date?
-    var due: String
-    var when: TaskWhen
+    var completedAt: Date?
+    var isPlannedToday: Bool
     var category: String
+    var statusIsDone: Bool
     var prepared = 0
     var subs: [SubTask]
 
+    var due: String { TaskMapping.dueText(dueAt, now: .now) }
+    var isDone: Bool { state == .done }
     var doneCount: Int { subs.filter(\.done).count }
-    var isDone: Bool { !subs.isEmpty && doneCount == subs.count }
     var minutesLeft: Int { subs.filter { !$0.done }.reduce(0) { $0 + $1.minutes } }
     var nextSub: SubTask? { subs.first { !$0.done } }
+
+    mutating func setStep(_ id: UUID, done: Bool, now: Date = .now) {
+        guard let index = subs.firstIndex(where: { $0.id == id }) else { return }
+        subs[index].done = done
+        if !done {
+            statusIsDone = false
+            completedAt = nil
+        } else if completedAt == nil && isDone {
+            completedAt = now
+        }
+    }
 }
 
 struct TaskCategory: Identifiable, Equatable {
@@ -37,6 +46,14 @@ struct TaskCategory: Identifiable, Equatable {
     let name: String
     let color: Color
     var id: String { name }
+}
+
+extension TasksResponse {
+    static let completedLimit = 30
+
+    var completedPageIsFull: Bool {
+        tasks.filter { $0.status == "done" }.count == Self.completedLimit
+    }
 }
 
 struct InboxItem: Identifiable, Equatable {
@@ -97,17 +114,16 @@ enum TaskMapping {
         return "\(parts.month ?? 0)/\(parts.day ?? 0)"
     }
 
-    static func item(_ task: TaskDTO, categories: [CategoryDTO], plannedToday: Set<UUID>, now: Date, calendar: Calendar = .current) -> TaskItem {
-        let endOfToday = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) ?? now
-        let dueToday = task.dueAt.map { $0 < endOfToday } ?? false
+    static func item(_ task: TaskDTO, categories: [CategoryDTO], plannedToday: Set<UUID>) -> TaskItem {
+        let statusIsDone = task.status == "done"
         return TaskItem(
-            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt,
-            due: dueText(task.dueAt, now: now, calendar: calendar),
-            when: dueToday || plannedToday.contains(task.id) ? .today : .soon,
+            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, completedAt: task.completedAt,
+            isPlannedToday: plannedToday.contains(task.id),
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
+            statusIsDone: statusIsDone,
             prepared: task.fmPrepRequests?.filter { $0.status == "done" }.count ?? 0,
             subs: task.fmTaskSteps.sorted { $0.position < $1.position }
-                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || task.status == "done") })
+                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone) })
     }
 
     static func inboxSymbol(source: String) -> String {
