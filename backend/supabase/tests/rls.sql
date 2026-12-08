@@ -167,6 +167,102 @@ $$;
 insert into public.fm_condition_daily (day, score, level) values ('2026-12-07', 62, 'steady');
 insert into public.fm_mcp_keys (label, key_hash) values ('test', encode(extensions.digest('key-a', 'sha256'), 'hex'));
 
+do $$
+declare
+  colors text[] := array['#3EC5AD', '#887DDD', '#7491D0', '#C94EB9', '#E97660'];
+  call uuid;
+  open_call uuid;
+  other_call uuid;
+  task_item uuid;
+  memory_item uuid;
+  plan_item uuid;
+  open_item uuid;
+  new_task uuid := gen_random_uuid();
+  existing int;
+  applied int;
+  ended timestamptz;
+  tasks jsonb;
+  steps jsonb;
+  memories jsonb;
+  plan_memory jsonb;
+  plans jsonb;
+begin
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'task', '通話のタスク') returning id into task_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '長く覚えること') returning id into memory_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '予定を動かす') returning id into plan_item;
+  select count(*) into existing from public.fm_categories;
+  tasks := jsonb_build_array(jsonb_build_object('item_id', task_item, 'id', new_task, 'title', '通話のタスク',
+                                                'category', '通話の区分', 'due_at', null, 'goal', '出し終える'));
+  steps := jsonb_build_array(
+    jsonb_build_object('task_id', new_task, 'title', '通話のタスク（1/2）', 'minutes', 25, 'position', 0),
+    jsonb_build_object('task_id', new_task, 'title', '通話のタスク（2/2）', 'minutes', 25, 'position', 1));
+  memories := jsonb_build_array(jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '長く覚えること',
+                                                   'expires_at', null, 'category', null));
+  plan_memory := jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '予定を動かす',
+                                    'expires_at', now() + interval '2 days', 'category', null);
+  plans := jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_title', 'A のタスク', 'due_at', '2026-12-20 09:00+09'));
+
+  if public.fm_apply_call_items(call, array[task_item, gen_random_uuid()], tasks, steps, '[]', memories, colors, true) is not null
+    then raise exception '通話の項目でない ID が混ざった反映が通った'; end if;
+  if public.fm_apply_call_items(call, array[task_item, memory_item], tasks, steps, '[]', '[]', colors, true) is not null
+    then raise exception '内容の欠けた反映が通った'; end if;
+  begin
+    perform public.fm_apply_call_items(call, array[task_item, memory_item], tasks,
+                                       jsonb_build_array(steps -> 0 || '{"minutes":3}'), '[]', memories, colors, true);
+    raise exception '範囲外の所要時間で反映できた';
+  exception when check_violation then null;
+  end;
+  if exists (select 1 from public.fm_call_items where call_id = call and accepted is not null)
+    or exists (select 1 from public.fm_tasks where source = 'call')
+    or exists (select 1 from public.fm_memories where call_id = call)
+    or exists (select 1 from public.fm_categories where name = '通話の区分')
+    or (select ended_at from public.fm_calls where id = call) is not null
+    then raise exception '失敗した反映で書き込みが残った'; end if;
+
+  if public.fm_apply_call_items(call, array[task_item, memory_item], tasks, steps, '[]', memories, colors, true) <> 2
+    then raise exception '反映した件数が違う'; end if;
+  if not exists (
+    select 1 from public.fm_tasks t join public.fm_categories c on c.id = t.category_id
+    where t.id = new_task and t.status = 'open' and t.source = 'call' and t.goal = '出し終える'
+      and c.name = '通話の区分' and c.color = colors[existing % 5 + 1] and c.position = existing
+  ) or (select count(*) from public.fm_task_steps where task_id = new_task) <> 2
+    or not exists (select 1 from public.fm_memories where call_id = call and kind = 'long' and expires_at is null)
+    or (select accepted from public.fm_call_items where id = plan_item) is distinct from false
+    or (select ended_at from public.fm_calls where id = call) is null
+    then raise exception '通話の確認結果を反映できなかった'; end if;
+  select ended_at into strict ended from public.fm_calls where id = call;
+
+  applied := public.fm_apply_call_items(call, array[task_item, memory_item], tasks, steps, '[]', memories, colors, true);
+  if applied <> 2
+    or (select count(*) from public.fm_tasks where source = 'call') <> 1
+    or (select count(*) from public.fm_memories where call_id = call) <> 1
+    then raise exception '反映の再送で二重に書いた'; end if;
+
+  applied := public.fm_apply_call_items(call, array[plan_item], '[]', '[]', plans, jsonb_build_array(plan_memory), colors, true);
+  if applied <> 1
+    or not exists (select 1 from public.fm_tasks where title = 'A のタスク' and due_at = '2026-12-20 09:00+09')
+    or (select count(*) from public.fm_memories where call_id = call and kind = 'short') <> 1
+    or (select ended_at from public.fm_calls where id = call) <> ended
+    then raise exception '見送った予定を選び直して反映できなかった'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into open_call;
+  insert into public.fm_call_items (call_id, item_group, title) values (open_call, 'memory', '終えずに覚える') returning id into open_item;
+  applied := public.fm_apply_call_items(open_call, array[open_item], '[]', '[]', '[]',
+                                        jsonb_build_array(memories -> 0 || jsonb_build_object('item_id', open_item)), colors, false);
+  if applied <> 1
+    or (select accepted from public.fm_call_items where id = open_item) is not true
+    or (select ended_at from public.fm_calls where id = open_call) is not null
+    then raise exception '通話を終えない反映で終了時刻が入った'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into other_call;
+  insert into public.fm_call_items (call_id, item_group, title) values (other_call, 'task', 'B から触れない') returning id into open_item;
+  perform set_config('test.call_id', other_call::text, false);
+  perform set_config('test.call_item_id', open_item::text, false);
+  delete from public.fm_tasks where source = 'call';
+end
+$$;
+
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$
 begin
@@ -187,6 +283,11 @@ begin
   end;
   update public.fm_tasks set title = '書き換え';
   if found then raise exception 'B が A のタスクを更新できた'; end if;
+  if public.fm_apply_call_items(current_setting('test.call_id')::uuid, array[current_setting('test.call_item_id')::uuid],
+       '[]', '[]', '[]', '[]', array['#3EC5AD'], true) is not null
+    then raise exception 'B が A の通話の項目を反映できた'; end if;
+  if public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', array['#3EC5AD'], true) <> 0
+    then raise exception 'B の空の反映が 0 件にならなかった'; end if;
 end
 $$;
 
@@ -295,6 +396,11 @@ begin
     raise exception 'anon がステップの完了を呼べた';
   exception when insufficient_privilege then null;
   end;
+  begin
+    perform public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', '{}', false);
+    raise exception 'anon が通話の反映を呼べた';
+  exception when insufficient_privilege then null;
+  end;
   v := public.fm_mcp_tasks('key-a');
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
   if public.fm_mcp_condition('key-a') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
@@ -317,6 +423,9 @@ begin
       and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'outcome', 'done_at', 'created_at')
   ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
+  if exists (select 1 from public.fm_call_items where id = current_setting('test.call_item_id')::uuid and accepted is not null)
+    or exists (select 1 from public.fm_calls where id = current_setting('test.call_id')::uuid and ended_at is not null)
+    then raise exception 'B の反映で A の通話が変わった'; end if;
 end
 $$;
 select 'rls ok' as result;

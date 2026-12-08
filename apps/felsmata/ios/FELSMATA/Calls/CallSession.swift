@@ -102,6 +102,9 @@ final class CallSession: Identifiable {
     var items: [ReviewItem] = []
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
+    private(set) var degradedNote: String?
+    private(set) var applyFailure: String?
+    private(set) var isApplying = false
     private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
@@ -290,9 +293,12 @@ final class CallSession: Identifiable {
                 CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: String(unfinished.text.prefix(40_000))),
                 timeout: Self.finishTimeout)
             items = finished.items.compactMap { ReviewItem($0) }
-            finishFailure = nil
+            let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
+            degradedNote = reason
+            finishFailure = items.isEmpty ? reason : nil
         } catch {
             let note = APIClient.Failure.note(for: error)
+            degradedNote = nil
             finishFailure = note
             Self.logger.error("finish_failed note=\(note, privacy: .public)")
         }
@@ -307,12 +313,28 @@ final class CallSession: Identifiable {
         await store.refreshCalls()
     }
 
-    func apply() async {
-        guard let callID else { return }
-        let accepted = items.filter(\.on).map(\.id)
-        try? await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": accepted])
-        try? store.memory.remember(items.filter { $0.on && $0.group == .memory }.map(\.title))
+    func apply() async -> Bool {
+        struct Response: Decodable { let applied: Int }
+        guard let callID, phase == .review, finishFailure == nil, !isApplying else { return false }
+        isApplying = true
+        defer { isApplying = false }
+        applyFailure = nil
+        let selected = items.filter(\.on)
+        let ids = selected.map { $0.id.uuidString.lowercased() }
+        do {
+            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": ids])
+            guard response.applied == selected.count else {
+                applyFailure = "選んだ\(selected.count)件のうち\(response.applied)件だけ反映されました"
+                return false
+            }
+        } catch {
+            applyFailure = APIClient.Failure.note(for: error)
+            if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await finish() }
+            return false
+        }
+        try? store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))
         await store.load()
+        return true
     }
 }
 

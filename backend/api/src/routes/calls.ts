@@ -3,22 +3,23 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { buildCallVariables } from "../call-context";
-import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
-import { callItemRow, callRow, categoryRow, memoryRow, taskRow, type CallItemRow } from "../models";
+import { callItemRow, callRow, categoryRow, memoryRow, type CallItemRow } from "../models";
 import { askStructured } from "../openai";
 import { logUpstreamStatus } from "../upstream-log";
 import { capture } from "./capture";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
-import { createTask, listTasks } from "./tasks";
+import { initialTaskSteps, listTasks } from "./tasks";
 
 const ELEVENLABS = "https://api.elevenlabs.io/v1/convai";
 const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
 const SHORT_MEMORY_DAYS = 7;
 const PLAN_MEMORY_DAYS = 2;
 const DAY_MS = 86_400_000;
+const MAX_NOTED_ITEMS = 30;
+const MAX_EXTRACTED_ITEMS = 20;
 
 const id = z.object({ id: z.uuid() });
 
@@ -35,7 +36,7 @@ const confirmedItem = callItemRow.pick({ item_group: true, title: true });
 
 const finishCall = z.object({
   conversationId: z.string().min(1).max(120).nullable().default(null),
-  noted: notedItem.array().max(30).default([]),
+  noted: notedItem.array().max(MAX_NOTED_ITEMS).default([]),
   transcript: z.string().max(40_000).default(""),
 });
 
@@ -50,7 +51,7 @@ const extraction = z.object({
     goal: z.string().nullable().describe("task が終わったと言える状態"),
     taskTitle: z.string().nullable().describe("plan のとき、動かす既存タスクの名前"),
     lasting: z.boolean().describe("memory のとき、1週間より長く覚えておくべきなら true"),
-  })).max(20),
+  })).max(MAX_EXTRACTED_ITEMS),
 });
 type Extracted = z.infer<typeof extraction>["items"][number];
 
@@ -95,8 +96,12 @@ function detailOf(item: Extracted): Record<string, unknown> {
   };
 }
 
+function titleKey(title: string): string {
+  return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
+}
+
 function itemKey(group: CallItemRow["item_group"], title: string): string {
-  return `${group}:${title.normalize("NFKC").trim().replace(/\s+/gu, " ")}`;
+  return `${group}:${titleKey(title)}`;
 }
 
 const itemDetail = z.object({
@@ -108,51 +113,34 @@ const itemDetail = z.object({
   lasting: z.boolean().default(false),
 });
 
-async function categoryId(db: Db, name: string | null): Promise<string | null> {
-  const trimmed = name?.trim().slice(0, 24);
-  if (!trimmed) return null;
-  const existing = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
-  const found = existing.find((category) => category.name === trimmed);
-  if (found) return found.id;
-  const [created] = await db.insert("fm_categories", {
-    name: trimmed,
-    color: CATEGORY_COLORS[existing.length % CATEGORY_COLORS.length],
-    position: existing.length,
-  }, categoryRow);
-  return created?.id ?? null;
-}
-
-async function applyItem(db: Db, item: CallItemRow, now: number): Promise<void> {
-  const detail = itemDetail.parse(item.detail);
+function applyChanges(items: CallItemRow[], now: number) {
   const expires = (days: number) => new Date(now + days * DAY_MS).toISOString();
-  if (item.item_group === "task") {
-    const task = await createTask(db, {
-      title: item.title.slice(0, 120),
-      categoryId: await categoryId(db, detail.category),
-      dueAt: detail.dueAt,
-      minutes: detail.minutes ?? 25,
-      status: "open",
-      source: "call",
-    });
-    if (detail.goal) await db.update("fm_tasks", `id=eq.${task.id}`, { goal: detail.goal.slice(0, 200) }, taskRow);
-    return;
+  const tasks: { item_id: string; id: string; title: string; category: string | null; due_at: string | null; goal: string }[] = [];
+  const steps: ReturnType<typeof initialTaskSteps> = [];
+  const plans: { item_id: string; task_title: string; due_at: string }[] = [];
+  const memories: { item_id: string; kind: "short" | "long"; body: string; expires_at: string | null; category: string | null }[] = [];
+  for (const item of items) {
+    const detail = itemDetail.parse(item.detail);
+    const category = (detail.category ?? "").trim().slice(0, 24) || null;
+    if (item.item_group === "task") {
+      const taskId = crypto.randomUUID();
+      const title = item.title.slice(0, 120);
+      tasks.push({ item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, goal: (detail.goal ?? "").slice(0, 200) });
+      steps.push(...initialTaskSteps(taskId, title, detail.minutes ?? 25));
+    } else if (item.item_group === "plan") {
+      if (detail.taskTitle && detail.dueAt) plans.push({ item_id: item.id, task_title: detail.taskTitle, due_at: detail.dueAt });
+      memories.push({ item_id: item.id, kind: "short", body: item.title.slice(0, 400), expires_at: expires(PLAN_MEMORY_DAYS), category: null });
+    } else {
+      memories.push({
+        item_id: item.id,
+        kind: detail.lasting ? "long" : "short",
+        body: item.title.slice(0, 400),
+        expires_at: detail.lasting ? null : expires(SHORT_MEMORY_DAYS),
+        category,
+      });
+    }
   }
-  if (item.item_group === "plan") {
-    const open = await listTasks(db, "status=eq.open");
-    const target = open.find((task) => task.title === detail.taskTitle);
-    if (target && detail.dueAt) await db.update("fm_tasks", `id=eq.${target.id}`, { due_at: detail.dueAt }, taskRow);
-    await db.insert("fm_memories", {
-      call_id: item.call_id, kind: "short", body: item.title.slice(0, 400), expires_at: expires(PLAN_MEMORY_DAYS),
-    }, memoryRow);
-    return;
-  }
-  await categoryId(db, detail.category);
-  await db.insert("fm_memories", {
-    call_id: item.call_id,
-    kind: detail.lasting ? "long" : "short",
-    body: item.title.slice(0, 400),
-    expires_at: detail.lasting ? null : expires(SHORT_MEMORY_DAYS),
-  }, memoryRow);
+  return { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories };
 }
 
 export const calls = new Hono<AppEnv>()
@@ -205,7 +193,7 @@ export const calls = new Hono<AppEnv>()
       return c.json({ call: started, items, transcript: "" });
     }
     const transcript = (await transcriptOf(c.env, input.conversationId).catch(() => "")) || input.transcript;
-    if (!transcript.trim() && input.noted.length === 0) throw new HttpError(422, "call_empty");
+    if (!transcript.trim() && input.noted.length === 0 && confirmed.length === 0) throw new HttpError(422, "call_empty");
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
     const noted = input.noted.filter((item) => !confirmedKeys.has(itemKey(item.group, item.title)));
     const result = await askStructured(c.env, {
@@ -220,43 +208,62 @@ export const calls = new Hono<AppEnv>()
         `いまある区分: ${categories.map((category) => category.name).join("、") || "なし"}`,
         `いまあるタスク: ${open.map((task) => task.title).join("、") || "なし"}`,
         `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,
-        `通話中に拾ったメモ: ${noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
+        `通話中に拾ったメモ（title を変えずに items に含める）: ${noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
       ].join("\n"),
       user: transcript || "（文字起こしなし）",
     }).catch((error: unknown) => {
       if (noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
-        const detail = itemDetail.parse({});
-        return { degradedReason: error.code, items: noted.map((item) => ({ ...item, ...detail })) };
+        return { degradedReason: error.code, items: [] };
       }
       throw error;
     });
     const rows = result.items.map((item) => ({
-      call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
-    })).filter((row) => !confirmedKeys.has(itemKey(row.item_group, row.title)));
+      call_id: callId, item_group: item.group, title: item.title.trim().slice(0, 200), detail: detailOf(item),
+    })).filter((row) => row.title.length > 0 && !confirmedKeys.has(itemKey(row.item_group, row.title)));
+    const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
+    // モデルが title を言い換えた同じ内容は見分けられず、メモと2行になって残る。
+    const modelTitles = new Set(rows.map((row) => titleKey(row.title)));
+    const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
+    const floor = noted.filter((item) => !modelTitles.has(titleKey(item.title))
+      && !(item.group === "task" && openTitles.has(titleKey(item.title))));
+    for (const item of floor) {
+      const key = itemKey(item.group, item.title);
+      if (rowKeys.has(key)) continue;
+      rows.push({ call_id: callId, item_group: item.group, title: item.title, detail: itemDetail.parse({}) });
+      rowKeys.add(key);
+    }
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
     const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
-    if ("degradedReason" in result) {
-      return c.json({ call: started, items, transcript, degraded: true, degradedReason: result.degradedReason });
+    let call = started;
+    if ("summary" in result) {
+      const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
+        ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
+        ended_at: new Date().toISOString(),
+        ...("summary" in result ? { summary: result.summary.slice(0, 400) } : {}),
+      }, callRow);
+      if (!ended) throw new HttpError(404, "call_not_found");
+      call = ended;
     }
-    const [call] = await db.update("fm_calls", `id=eq.${callId}`, {
-      ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
-      ended_at: new Date().toISOString(),
-      summary: result.summary.slice(0, 400),
-    }, callRow);
-    if (!call) throw new HttpError(404, "call_not_found");
-    return c.json({ call, items, transcript });
+    const degraded = "degradedReason" in result ? { degraded: true, degradedReason: result.degradedReason } : {};
+    return c.json({ call, items, transcript, ...degraded });
   })
-  .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({ acceptedIds: z.uuid().array().max(30) })), async (c) => {
+  .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({
+    acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS),
+  })), async (c) => {
     const db = c.var.db;
     const callId = c.req.valid("param").id;
-    const accepted = new Set(c.req.valid("json").acceptedIds);
-    const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null`, callItemRow);
-    const now = Date.now();
-    for (const item of items) {
-      if (accepted.has(item.id)) await applyItem(db, item, now);
-      await db.update("fm_call_items", `id=eq.${item.id}`, { accepted: accepted.has(item.id) }, callItemRow);
-    }
-    return c.json({ applied: items.filter((item) => accepted.has(item.id)).length });
+    const ids = [...new Set(c.req.valid("json").acceptedIds)];
+    const wanted = new Set(ids);
+    const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow);
+    const applied = await db.rpc("fm_apply_call_items", {
+      p_call_id: callId,
+      p_item_ids: ids,
+      ...applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now()),
+      p_category_colors: CATEGORY_COLORS,
+      p_end_call: true,
+    }, z.number().int().nullable());
+    if (applied === null) throw new HttpError(409, "call_items_changed");
+    return c.json({ applied });
   })
   .get("/calls", async (c) => {
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);
