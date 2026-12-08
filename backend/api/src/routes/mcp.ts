@@ -1,137 +1,161 @@
 import { zValidator } from "@hono/zod-validator";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
-import type { Env } from "../env";
 import { sha256Hex } from "../hash";
-import { HttpError } from "../http";
+import { isToolName, SERVER_INSTRUCTIONS, toolList, TOOLS } from "../mcp-tools";
+import { MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl, SCOPE } from "../oauth";
 
-const PROTOCOL_VERSION = "2025-06-18";
+/** 2026-07-28 からは要求ごとに版を名乗る（modern）。それより前は initialize で決める（legacy）。両方を受ける。 */
+const MODERN_VERSIONS = ["2026-07-28"];
+const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
+const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
+const SERVER_INFO = { name: "felsmata", title: "FELSMATA 下ごしらえ", version: "1.0.0" };
+const META_VERSION = "io.modelcontextprotocol/protocolVersion";
+const LIST_TTL_MS = 3_600_000;
 
-const rpcRequest = z.object({
+const PARSE_ERROR = -32700;
+const INVALID_REQUEST = -32600;
+const METHOD_NOT_FOUND = -32601;
+const INVALID_PARAMS = -32602;
+const HEADER_MISMATCH = -32020;
+const UNSUPPORTED_VERSION = -32022;
+
+type RpcId = string | number;
+
+const message = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.union([z.string(), z.number()]).optional(),
-  method: z.string(),
-  params: z.record(z.string(), z.unknown()).default({}),
+  method: z.string().optional(),
+  params: z.record(z.string(), z.unknown()).optional(),
 });
+const toolCall = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()).default({}) });
 
-interface Tool {
-  description: string;
-  input: z.ZodObject;
-  run: (db: Db, key: string, args: Record<string, unknown>) => Promise<unknown>;
+function rpcError(c: Context<AppEnv>, id: RpcId | null, code: number, text: string, status: 200 | 400 | 403 | 404 = 200, data?: unknown) {
+  return c.json({ jsonrpc: "2.0", id, error: { code, message: text, ...(data === undefined ? {} : { data }) } }, status);
 }
 
-const noInput = z.object({});
-const addTaskInput = z.object({
-  title: z.string().min(1).max(120).describe("タスクの名前"),
-  due_at: z.iso.datetime({ offset: true }).optional().describe("締切。ISO 8601、オフセット付き"),
-});
-const claimInput = z.object({ agent: z.string().min(1).max(40).describe("依頼を引き受けるエージェントの名前") });
-const doneInput = z.object({
-  id: z.uuid(),
-  result: z.string().min(1).max(4000).describe("集めた資料の場所と要点"),
-});
+function unauthorized(c: Context<AppEnv>, origin: string, presented: boolean) {
+  const error = presented ? ', error="invalid_token"' : "";
+  c.header("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(origin)}", scope="${SCOPE}"${error}`);
+  return c.json({ error: presented ? "invalid_token" : "unauthorized" }, 401);
+}
 
-const TOOLS: Record<string, Tool> = {
-  list_tasks: {
-    description: "本人が抱えているタスクと、25分ごとの一歩、ゴール、締切を返す。",
-    input: noInput,
-    run: (db, key) => db.rpc("fm_mcp_tasks", { p_key: key }, z.unknown()),
-  },
-  get_condition_level: {
-    description: "今日の余裕の段階（low / steady / good）だけを返す。健康の数値は返さない。",
-    input: noInput,
-    run: (db, key) => db.rpc("fm_mcp_condition", { p_key: key }, z.unknown()),
-  },
-  add_task: {
-    description: "本人の Inbox にタスクの候補を入れる。本人が確認するまで計画には入らない。",
-    input: addTaskInput,
-    run: (db, key, args) => {
-      const input = addTaskInput.parse(args);
-      return db.rpc("fm_mcp_add_task", { p_key: key, p_title: input.title, p_due_at: input.due_at ?? null }, z.unknown());
-    },
-  },
-  claim_prep_requests: {
-    description: "これから始まる作業の下ごしらえの依頼を受け取る。受け取った依頼は、作業の開始までに complete_prep_request で結果を返す。",
-    input: claimInput,
-    run: (db, key, args) => db.rpc("fm_mcp_prep_requests", { p_key: key, p_agent: claimInput.parse(args).agent }, z.unknown()),
-  },
-  complete_prep_request: {
-    description: "下ごしらえの結果（集めた資料と要点）を返す。",
-    input: doneInput,
-    run: (db, key, args) => {
-      const input = doneInput.parse(args);
-      return db.rpc("fm_mcp_prep_done", { p_key: key, p_id: input.id, p_result: input.result }, z.unknown());
-    },
-  },
-};
+/** Mcp-Name は `=?base64?…?=` で包まれて届くことがある。 */
+function headerValue(value: string | undefined): string | undefined {
+  const wrapped = value === undefined ? null : /^=\?base64\?([A-Za-z0-9+/=]*)\?=$/.exec(value);
+  if (!wrapped) return value;
+  const bytes = Uint8Array.from(atob(wrapped[1] ?? ""), (char) => char.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
 
-async function handle(env: Env, key: string, request: z.infer<typeof rpcRequest>): Promise<unknown> {
-  switch (request.method) {
-    case "initialize":
-      return {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: {} },
-        serverInfo: { name: "felsmata", version: "0.2.0" },
-        instructions: "FELSMATA が握っているのは、本人のタスクと今日の余裕の段階。資料集めや下書きはあなたの側で行い、結果だけを返す。",
-      };
-    case "ping":
-      return {};
-    case "tools/list":
-      return {
-        tools: Object.entries(TOOLS).map(([name, tool]) => ({
-          name, description: tool.description, inputSchema: z.toJSONSchema(tool.input),
-        })),
-      };
-    case "tools/call": {
-      const call = z.object({ name: z.string(), arguments: z.record(z.string(), z.unknown()).default({}) }).parse(request.params);
-      const tool = TOOLS[call.name];
-      if (!tool) throw new HttpError(404, "unknown_tool");
-      const db = new Db(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY);
-      const result = await tool.run(db, key, call.arguments);
-      return { content: [{ type: "text", text: JSON.stringify(result) }] };
-    }
-    default:
-      throw new HttpError(404, "unknown_method");
+async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, args: Record<string, unknown>) {
+  if (!isToolName(name)) return null;
+  const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
+  try {
+    const data = await TOOLS[name].run({ db, tokenHash, now: new Date(), timeZone: c.env.TIME_ZONE }, args);
+    const structured = data !== null && typeof data === "object" && !Array.isArray(data) ? { structuredContent: data } : {};
+    return { content: [{ type: "text", text: JSON.stringify(data) }], ...structured, isError: false };
+  } catch (error) {
+    const text = error instanceof z.ZodError
+      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
+      : "temporarily_unavailable";
+    return { content: [{ type: "text", text }], isError: true };
   }
 }
 
-const keyRow = z.object({
-  id: z.uuid(),
-  label: z.string(),
-  created_at: z.string(),
-  last_used_at: z.string().nullable(),
-  revoked_at: z.string().nullable(),
-});
-
 export const mcp = new Hono<AppEnv>()
-  .post("/mcp", async (c) => {
-    const key = /^Bearer\s+(fm_[A-Za-z0-9]{40})$/.exec(c.req.header("Authorization") ?? "")?.[1];
-    if (!key) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "接続キーが必要です" } }, 401);
-    const parsed = rpcRequest.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } }, 400);
-    const request = parsed.data;
-    if (request.id === undefined) return c.body(null, 202);
-    try {
-      return c.json({ jsonrpc: "2.0", id: request.id, result: await handle(c.env, key, request) });
-    } catch (error) {
-      const message = error instanceof HttpError ? error.code : "invalid params";
-      return c.json({ jsonrpc: "2.0", id: request.id, error: { code: -32602, message } });
+  .on(["GET", "DELETE"], MCP_PATH, (c) => c.body(null, 405, { Allow: "POST" }))
+  .post(MCP_PATH, async (c) => {
+    const origin = new URL(c.req.url).origin;
+    const sentOrigin = c.req.header("Origin");
+    if (sentOrigin !== undefined && sentOrigin !== origin) return rpcError(c, null, INVALID_REQUEST, "origin not allowed", 403);
+
+    const token = /^Bearer\s+(fma_[A-Za-z0-9_-]{43})$/.exec(c.req.header("Authorization") ?? "")?.[1];
+    if (!token) return unauthorized(c, origin, c.req.header("Authorization") !== undefined);
+    const tokenHash = await sha256Hex(token);
+    const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
+    if (!await db.rpc("fm_mcp_auth", { p_token_hash: tokenHash }, z.boolean())) return unauthorized(c, origin, true);
+
+    const body: unknown = await c.req.json().catch(() => undefined);
+    if (body === undefined) return rpcError(c, null, PARSE_ERROR, "Parse error", 400);
+    const parsed = message.safeParse(body);
+    if (!parsed.success) return rpcError(c, null, INVALID_REQUEST, "Invalid Request", 400);
+    const { id, method, params = {} } = parsed.data;
+    if (method === undefined || id === undefined) return c.body(null, 202);
+
+    const headerVersion = c.req.header("MCP-Protocol-Version");
+    const meta = z.object({ [META_VERSION]: z.string() }).safeParse(params._meta);
+    const modern = method !== "initialize" && meta.success;
+    if (modern) {
+      const requested = meta.data[META_VERSION];
+      if (headerVersion !== requested) return rpcError(c, id, HEADER_MISMATCH, "MCP-Protocol-Version does not match _meta", 400);
+      if (!MODERN_VERSIONS.includes(requested)) {
+        return rpcError(c, id, UNSUPPORTED_VERSION, "Unsupported protocol version", 400, { supported: SUPPORTED_VERSIONS, requested });
+      }
+      if (c.req.header("Mcp-Method") !== method) return rpcError(c, id, HEADER_MISMATCH, "Mcp-Method does not match method", 400);
+      if (method === "tools/call" && headerValue(c.req.header("Mcp-Name")) !== params.name) {
+        return rpcError(c, id, HEADER_MISMATCH, "Mcp-Name does not match params.name", 400);
+      }
+    } else if (method !== "initialize" && headerVersion !== undefined && !LEGACY_VERSIONS.includes(headerVersion)) {
+      const status = MODERN_VERSIONS.includes(headerVersion) ? HEADER_MISMATCH : UNSUPPORTED_VERSION;
+      return rpcError(c, id, status, "Unsupported protocol version", 400, { supported: SUPPORTED_VERSIONS, requested: headerVersion });
+    }
+
+    const reply = (result: Record<string, unknown>) => c.json({
+      jsonrpc: "2.0", id,
+      result: modern ? { resultType: "complete", ...result, _meta: { "io.modelcontextprotocol/serverInfo": SERVER_INFO } } : result,
+    });
+    const cacheable = modern ? { ttlMs: LIST_TTL_MS, cacheScope: "private" } : {};
+    const notFound = () => rpcError(c, id, METHOD_NOT_FOUND, "Method not found", modern ? 404 : 200);
+
+    switch (method) {
+      case "initialize": {
+        const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
+        return reply({
+          protocolVersion: LEGACY_VERSIONS.includes(requested) ? requested : LEGACY_VERSIONS[0],
+          capabilities: { tools: {} },
+          serverInfo: SERVER_INFO,
+          instructions: SERVER_INSTRUCTIONS,
+        });
+      }
+      case "ping":
+        return modern ? notFound() : reply({});
+      case "server/discover":
+        return reply({
+          supportedVersions: SUPPORTED_VERSIONS, capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS, ...cacheable,
+        });
+      case "tools/list":
+        return reply({ tools: toolList(), ...cacheable });
+      case "tools/call": {
+        const call = toolCall.safeParse(params);
+        if (!call.success) return rpcError(c, id, INVALID_PARAMS, "Invalid params");
+        const result = await callTool(c, tokenHash, call.data.name, call.data.arguments);
+        return result ? reply(result) : rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
+      }
+      default:
+        return notFound();
     }
   })
-  .get("/v1/mcp/keys", requireUser, async (c) => {
-    const keys = await c.var.db.select("fm_mcp_keys", "select=*&revoked_at=is.null&order=created_at.desc", keyRow);
-    return c.json({ keys });
+  .get("/v1/mcp/connections", requireUser, async (c) => {
+    const grants = await c.var.db.select(
+      "fm_mcp_grants",
+      "select=id,client_name,redirect_host,created_at,last_used_at&revoked_at=is.null&order=created_at.desc",
+      z.object({
+        id: z.uuid(), client_name: z.string(), redirect_host: z.string(), created_at: z.string(), last_used_at: z.string().nullable(),
+      }),
+    );
+    return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections: grants });
   })
-  .post("/v1/mcp/keys", requireUser, zValidator("json", z.object({ label: z.string().trim().min(1).max(40) })), async (c) => {
-    const random = crypto.getRandomValues(new Uint8Array(30));
-    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    const key = `fm_${[...random, ...crypto.getRandomValues(new Uint8Array(10))].map((byte) => alphabet[byte % alphabet.length]).join("")}`;
-    const [row] = await c.var.db.insert("fm_mcp_keys", { label: c.req.valid("json").label, key_hash: await sha256Hex(key) }, keyRow);
-    return c.json({ key, row, endpoint: new URL("/mcp", c.req.url).toString() }, 201);
+  .post("/v1/mcp/pairing", requireUser, async (c) => {
+    const code = newPairingCode();
+    const expiresAt = await c.var.db.rpc("fm_mcp_pairing_offer", { p_code_hash: await sha256Hex(code) }, z.string());
+    c.header("Cache-Control", "no-store");
+    return c.json({ code: `${code.slice(0, 5)}-${code.slice(5)}`, expiresAt }, 201);
   })
-  .delete("/v1/mcp/keys/:id", requireUser, zValidator("param", z.object({ id: z.uuid() })), async (c) => {
-    await c.var.db.update("fm_mcp_keys", `id=eq.${c.req.valid("param").id}`, { revoked_at: new Date().toISOString() }, keyRow);
+  .delete("/v1/mcp/connections/:id", requireUser, zValidator("param", z.object({ id: z.uuid() })), async (c) => {
+    await c.var.db.update("fm_mcp_grants", `id=eq.${c.req.valid("param").id}`, { revoked_at: new Date().toISOString() },
+      z.object({ id: z.uuid() }));
     return c.body(null, 204);
   });

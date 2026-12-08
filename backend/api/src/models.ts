@@ -50,9 +50,21 @@ export const taskRow = z.object({
 });
 export type TaskRow = z.infer<typeof taskRow>;
 
+export const prepRow = z.object({
+  id: uuid,
+  status: z.enum(["pending", "claimed", "done", "expired"]),
+  starts_at: z.string(),
+  step_title: z.string(),
+  result: z.string().nullable(),
+  result_links: z.array(z.object({ title: z.string(), url: z.string() })),
+  result_next_step: z.string().nullable(),
+  completed_at: z.string().nullable(),
+});
+export type PrepRow = z.infer<typeof prepRow>;
+
 export const taskWithSteps = taskRow.extend({
   fm_task_steps: stepRow.array(),
-  fm_prep_requests: z.array(z.object({ status: z.enum(["pending", "claimed", "done"]) })).optional(),
+  fm_prep_requests: prepRow.array().optional(),
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
 

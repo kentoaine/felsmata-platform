@@ -16,4 +16,5 @@ export interface Env {
   OURA_CLIENT_ID: string;
   OURA_CLIENT_SECRET: string;
   CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
+  OAUTH_LIMITER: RateLimit;
 }

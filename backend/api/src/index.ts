@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
 import { HttpError } from "./http";
+import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { mcp } from "./routes/mcp";
@@ -25,6 +26,7 @@ const v1 = new Hono<AppEnv>()
 
 const app = new Hono<AppEnv>()
   .get("/health", (c) => c.json({ ok: true }))
+  .route("/", oauth)
   .route("/", mcp)
   .route("/v1", v1)
   .onError((error, c) => {

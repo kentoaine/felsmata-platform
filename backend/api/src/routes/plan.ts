@@ -8,10 +8,10 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
 import { recordPlacements } from "../placements";
+import { queuePrepRequests } from "../prep";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
-const PREP_LEAD_MS = 30 * 60_000;
 const planCondition = z.object({
   day: conditionRow.shape.day,
   level: conditionRow.shape.level.nullish(),
@@ -41,30 +41,12 @@ export async function todaysPlan(
   return { plan, tasks, currentWindow };
 }
 
-/** 外部 AI が開始 30 分前までに下ごしらえできるよう、最初の集中ごとに依頼を置く。 */
-async function queuePrepRequests(db: Db, plan: DayPlan, tasks: TaskWithSteps[], now: number): Promise<void> {
-  const seen = new Set<string>();
-  const requests = plan.blocks.flatMap((block) => {
-    const task = tasks.find((item) => item.id === block.taskId);
-    if (block.kind !== "focus" || !task || seen.has(task.id) || block.start - now < PREP_LEAD_MS) return [];
-    seen.add(task.id);
-    return [{
-      task_id: task.id,
-      starts_at: new Date(block.start).toISOString(),
-      instructions: `「${task.title}」の「${block.title}」に取りかかります。始める前に、関連する資料や情報を集めて要点を3つにまとめてください。${task.goal ? `ゴール: ${task.goal}` : ""}`.slice(0, 600),
-    }];
-  });
-  if (requests.length > 0) {
-    await db.upsert("fm_prep_requests", "task_id,starts_at", requests, z.object({ id: z.uuid() }));
-  }
-}
-
 export const plan = new Hono<AppEnv>()
   .post("/plan/today", zValidator("json", dayInput), async (c) => {
     const input = c.req.valid("json");
     const { plan: day, tasks } = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
     await Promise.all([
-      queuePrepRequests(c.var.db, day, tasks, Date.parse(input.now)),
+      queuePrepRequests(c.var.db, day, tasks, Date.parse(input.now), c.env.TIME_ZONE),
       recordPlacements(c.var.db, day, tasks, input.now),
     ]);
     return c.json(day);
