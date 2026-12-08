@@ -69,7 +69,7 @@ describe("buildDayPlan", () => {
   it("最初のひとことは、通話の種類ごとに関西弁で始まる", async () => {
     const plan = await buildDayPlan(input);
     const line = (kind: "morning" | "evening" | "checkin" | "manual", tasks: TaskWithSteps[]) => buildCallVariables({
-      kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, tasks,
+      kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, currentWindow: plan.currentWindow, tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [],
     }).opening_line;
     expect(line("morning", input.tasks)).toMatch(/^テストさん、おはよう。今日は\d{2}:\d{2}に「発表資料」から始める案を作ったで。聞いてくれる？$/);
@@ -101,24 +101,24 @@ describe("チェックインの第一声", () => {
     const { plan, variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
     const first = plan.blocks.find((block) => block.kind === "focus");
     expect(first?.start).toBeGreaterThanOrEqual(Date.parse("2026-12-07T12:00:00+09:00"));
-    expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。1つだけ進めない？");
+    expect(variables.opening_line).toBe("テストさん、いまちょっと空いてるやん。1つだけ進めへん？");
   });
 
   it("いまの空きに集中が収まるときは時刻と作業名で誘う", async () => {
     const { variables } = await checkinFor({ ...input, level: "low", score: 30, tasks: [normal] });
-    expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。09:30に「資料の整理」を25分だけやらない？");
+    expect(variables.opening_line).toBe("テストさん、いまちょっと空いてるやん。09:30に「資料の整理」を25分だけやらへん？");
   });
 
   it("いまの空きの後半に寄せた集中も時刻付きで誘う", async () => {
     const events = [{ start: "2026-12-07T10:30:00+09:00", end: "2026-12-07T23:59:00+09:00", title: "予定" }];
     const { variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
-    expect(variables.opening_line).toBe("テストさん、いま少し空いてるね。09:55に「原稿の推敲」を25分だけやらない？");
+    expect(variables.opening_line).toBe("テストさん、いまちょっと空いてるやん。09:55に「原稿の推敲」を25分だけやらへん？");
   });
 
   it.each([
-    { at: "09:30", invitation: "1つだけ進めない？" },
-    { at: "11:29", invitation: "1つだけ進めない？" },
-    { at: "11:30", invitation: "12:00に「原稿の推敲」を25分だけやらない？" },
+    { at: "09:30", invitation: "1つだけ進めへん？" },
+    { at: "11:29", invitation: "1つだけ進めへん？" },
+    { at: "11:30", invitation: "12:00に「原稿の推敲」を25分だけやらへん？" },
   ])("夕方まで空いていても、正午に寄せた集中の時刻を伝えるのは30分前から（$at）", ({ at, invitation }) => {
     const noon = Date.parse("2026-12-07T12:00:00+09:00");
     const variables = buildCallVariables({
@@ -131,7 +131,7 @@ describe("チェックインの第一声", () => {
       },
       tasks: [heavy], categories: [], recentSummaries: [], memories: [], localMemories: [],
     });
-    expect(variables.opening_line).toBe(`テストさん、いま少し空いてるね。${invitation}`);
+    expect(variables.opening_line).toBe(`テストさん、いまちょっと空いてるやん。${invitation}`);
   });
 });
 
