@@ -5,7 +5,7 @@ const tables = [
 ] as const;
 const rpcs = [
   "fm_save_capture", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_add_task", "fm_mcp_prep_requests", "fm_mcp_prep_done",
-  "fm_upsert_focus_session", "fm_complete_task", "fm_set_step_done", "fm_record_placements",
+  "fm_upsert_focus_session", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
 ] as const;
 
 export type DbTable = typeof tables[number];

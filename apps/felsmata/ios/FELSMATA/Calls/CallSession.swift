@@ -329,6 +329,7 @@ final class CallSession: Identifiable {
             }
         } catch {
             applyFailure = APIClient.Failure.note(for: error)
+            if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await finish() }
             return false
         }
         try? store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))

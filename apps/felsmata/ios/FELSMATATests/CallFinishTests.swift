@@ -166,6 +166,24 @@ struct CallFinishTests {
         #expect(session.applyFailure == nil)
         let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
         #expect(requests == Array(repeating: ["acceptedIds": [itemID]], count: 2))
+        #expect(await server.finishBodies.count == 1)
+    }
+
+    @Test func changedItemsReloadTheReviewFromTheServer() async throws {
+        let otherID = "5d0c3c8e-6f0a-4b47-9d0e-2b1f4c6a7e10"
+        let server = FinishServer(callID: callID, finishReplies: [
+            (200, finished([(id: itemID, group: "task", title: "水理学の課題を解く")])),
+            (200, finished([(id: otherID, group: "task", title: "英語のスライド")]))
+        ], applyReplies: [(409, #"{"error":"call_items_changed"}"#)])
+        let session = resumed(try store(server))
+        await session.finish()
+
+        let applied = await session.apply()
+        #expect(!applied)
+        #expect(session.applyFailure == "サーバー 409 call_items_changed")
+        #expect(session.phase == .review)
+        #expect(session.items.map { $0.id.uuidString.lowercased() } == [otherID])
+        #expect(await server.finishBodies.count == 2)
     }
 
     @Test(arguments: [0, 1])

@@ -3,16 +3,15 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { buildCallVariables } from "../call-context";
-import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
-import { callItemRow, callRow, categoryRow, memoryRow, taskRow, type CallItemRow } from "../models";
+import { callItemRow, callRow, categoryRow, memoryRow, type CallItemRow } from "../models";
 import { askStructured } from "../openai";
 import { logUpstreamStatus } from "../upstream-log";
 import { capture } from "./capture";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
-import { createTask, listTasks } from "./tasks";
+import { initialTaskSteps, listTasks } from "./tasks";
 
 const ELEVENLABS = "https://api.elevenlabs.io/v1/convai";
 const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
@@ -114,51 +113,34 @@ const itemDetail = z.object({
   lasting: z.boolean().default(false),
 });
 
-async function categoryId(db: Db, name: string | null): Promise<string | null> {
-  const trimmed = name?.trim().slice(0, 24);
-  if (!trimmed) return null;
-  const existing = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
-  const found = existing.find((category) => category.name === trimmed);
-  if (found) return found.id;
-  const [created] = await db.insert("fm_categories", {
-    name: trimmed,
-    color: CATEGORY_COLORS[existing.length % CATEGORY_COLORS.length],
-    position: existing.length,
-  }, categoryRow);
-  return created?.id ?? null;
-}
-
-async function applyItem(db: Db, item: CallItemRow, now: number): Promise<void> {
-  const detail = itemDetail.parse(item.detail);
+function applyChanges(items: CallItemRow[], now: number) {
   const expires = (days: number) => new Date(now + days * DAY_MS).toISOString();
-  if (item.item_group === "task") {
-    const task = await createTask(db, {
-      title: item.title.slice(0, 120),
-      categoryId: await categoryId(db, detail.category),
-      dueAt: detail.dueAt,
-      minutes: detail.minutes ?? 25,
-      status: "open",
-      source: "call",
-    });
-    if (detail.goal) await db.update("fm_tasks", `id=eq.${task.id}`, { goal: detail.goal.slice(0, 200) }, taskRow);
-    return;
+  const tasks: { item_id: string; id: string; title: string; category: string | null; due_at: string | null; goal: string }[] = [];
+  const steps: ReturnType<typeof initialTaskSteps> = [];
+  const plans: { item_id: string; task_title: string; due_at: string }[] = [];
+  const memories: { item_id: string; kind: "short" | "long"; body: string; expires_at: string | null; category: string | null }[] = [];
+  for (const item of items) {
+    const detail = itemDetail.parse(item.detail);
+    const category = (detail.category ?? "").trim().slice(0, 24) || null;
+    if (item.item_group === "task") {
+      const taskId = crypto.randomUUID();
+      const title = item.title.slice(0, 120);
+      tasks.push({ item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, goal: (detail.goal ?? "").slice(0, 200) });
+      steps.push(...initialTaskSteps(taskId, title, detail.minutes ?? 25));
+    } else if (item.item_group === "plan") {
+      if (detail.taskTitle && detail.dueAt) plans.push({ item_id: item.id, task_title: detail.taskTitle, due_at: detail.dueAt });
+      memories.push({ item_id: item.id, kind: "short", body: item.title.slice(0, 400), expires_at: expires(PLAN_MEMORY_DAYS), category: null });
+    } else {
+      memories.push({
+        item_id: item.id,
+        kind: detail.lasting ? "long" : "short",
+        body: item.title.slice(0, 400),
+        expires_at: detail.lasting ? null : expires(SHORT_MEMORY_DAYS),
+        category,
+      });
+    }
   }
-  if (item.item_group === "plan") {
-    const open = await listTasks(db, "status=eq.open");
-    const target = open.find((task) => task.title === detail.taskTitle);
-    if (target && detail.dueAt) await db.update("fm_tasks", `id=eq.${target.id}`, { due_at: detail.dueAt }, taskRow);
-    await db.insert("fm_memories", {
-      call_id: item.call_id, kind: "short", body: item.title.slice(0, 400), expires_at: expires(PLAN_MEMORY_DAYS),
-    }, memoryRow);
-    return;
-  }
-  await categoryId(db, detail.category);
-  await db.insert("fm_memories", {
-    call_id: item.call_id,
-    kind: detail.lasting ? "long" : "short",
-    body: item.title.slice(0, 400),
-    expires_at: detail.lasting ? null : expires(SHORT_MEMORY_DAYS),
-  }, memoryRow);
+  return { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories };
 }
 
 export const calls = new Hono<AppEnv>()
@@ -240,7 +222,7 @@ export const calls = new Hono<AppEnv>()
     })).filter((row) => row.title.length > 0 && !confirmedKeys.has(itemKey(row.item_group, row.title)));
     const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
     // モデルが title を言い換えた同じ内容は見分けられず、メモと2行になって残る。
-    const modelTitles = new Set(result.items.map((item) => titleKey(item.title)));
+    const modelTitles = new Set(rows.map((row) => titleKey(row.title)));
     const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
     const floor = noted.filter((item) => !modelTitles.has(titleKey(item.title))
       && !(item.group === "task" && openTitles.has(titleKey(item.title))));
@@ -271,29 +253,17 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const ids = [...new Set(c.req.valid("json").acceptedIds)];
-    const known = new Set((await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow)).map((item) => item.id));
-    if (ids.some((itemId) => !known.has(itemId))) throw new HttpError(409, "call_items_changed");
-    const selected = `id=in.(${ids.join(",")})`;
-    // 反映する前に accepted を取る。再送では取れる行が無く、同じ項目を二度反映しない。
-    const claimed = ids.length > 0
-      ? await db.update("fm_call_items", `call_id=eq.${callId}&accepted=not.is.true&${selected}`, { accepted: true }, callItemRow)
-      : [];
-    const now = Date.now();
-    for (const [index, item] of claimed.entries()) {
-      try {
-        await applyItem(db, item, now);
-      } catch (error) {
-        const pending = claimed.slice(index).map((row) => row.id).join(",");
-        await db.update("fm_call_items", `call_id=eq.${callId}&id=in.(${pending})`, { accepted: null }, callItemRow).catch(() => []);
-        throw error;
-      }
-    }
-    await db.update("fm_call_items", `call_id=eq.${callId}&accepted=is.null`, { accepted: false }, callItemRow);
-    await db.update("fm_calls", `id=eq.${callId}&ended_at=is.null`, { ended_at: new Date(now).toISOString() }, callRow);
-    const applied = ids.length > 0
-      ? await db.select("fm_call_items", `select=id&call_id=eq.${callId}&accepted=is.true&${selected}`, callItemRow.pick({ id: true }))
-      : [];
-    return c.json({ applied: applied.length });
+    const wanted = new Set(ids);
+    const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow);
+    const applied = await db.rpc("fm_apply_call_items", {
+      p_call_id: callId,
+      p_item_ids: ids,
+      ...applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now()),
+      p_category_colors: CATEGORY_COLORS,
+      p_end_call: true,
+    }, z.number().int().nullable());
+    if (applied === null) throw new HttpError(409, "call_items_changed");
+    return c.json({ applied });
   })
   .get("/calls", async (c) => {
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);
