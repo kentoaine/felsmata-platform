@@ -16,4 +16,8 @@ export const schedule = new Hono<AppEnv>()
   .put("/calls/schedule", zValidator("json", z.object({ calls: plannedCall.array().max(24) })), async (c) => {
     await schedulerFor(c).setCalls(c.req.valid("json").calls);
     return c.body(null, 204);
-  });
+  })
+  .post("/calls/ring-test", zValidator("json", z.object({ afterSeconds: z.number().int().min(5).max(600).default(60) })), async (c) => {
+    return c.json({ at: await schedulerFor(c).ringTest(c.req.valid("json").afterSeconds) }, 202);
+  })
+  .get("/calls/ring-status", async (c) => c.json(await schedulerFor(c).status()));
