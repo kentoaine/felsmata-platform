@@ -293,11 +293,6 @@ extension APIClient {
     }
 }
 
-struct PlannedCall: Codable, Equatable {
-    var at: Date
-    var kind: CallKind
-}
-
 struct OuraStatus: Codable, Equatable {
     var connected: Bool
     var clientId: String

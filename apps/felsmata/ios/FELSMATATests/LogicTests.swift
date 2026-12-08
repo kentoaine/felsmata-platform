@@ -262,24 +262,33 @@ struct CallPlanningTests {
         (1...count).map { CallOutcome(id: nil, at: at(hour, day: $0), kind: "checkin", answered: false, place: place) }
     }
 
-    @Test func checksInFiveMinutesAfterAnEvent() {
-        let calls = CallPlanner.plan(profile: profile, events: [BusyInterval(start: at(10), end: at(11), title: "授業")],
-                                     now: at(7), timing: CallTiming(), currentPlace: nil, calendar: tokyo)
-        #expect(calls == [PlannedCall(at: at(8), kind: .morning), PlannedCall(at: at(11, 5), kind: .checkin),
-                          PlannedCall(at: at(22), kind: .evening)])
+    private func rules(_ events: [BusyInterval], timing: CallTiming = CallTiming(), place: String? = nil) -> CallRules {
+        CallPlanner.rules(profile: profile, events: events, now: at(7), timing: timing, currentPlace: place, calendar: tokyo)
     }
 
-    @Test func skipsCheckInWhenAnotherEventFollows() {
-        let events = [BusyInterval(start: at(10), end: at(11), title: "a"), BusyInterval(start: at(11, 10), end: at(12), title: "b")]
-        let calls = CallPlanner.plan(profile: profile, events: events, now: at(7), timing: CallTiming(), currentPlace: nil, calendar: tokyo)
-        #expect(calls.filter { $0.kind == .checkin }.map(\.at) == [at(12, 5)])
+    @Test func sendsTheSettingsAndOnlyTheTimesOfEvents() throws {
+        let sent = rules([BusyInterval(start: at(10), end: at(11), title: "授業"), BusyInterval(start: at(5), end: at(6), title: "済んだ予定")])
+        #expect(sent == CallRules(timeZone: "Asia/Tokyo", morningMinutes: 480, eveningMinutes: 1320, bedtimeMinutes: 1440,
+                                  busy: [CallRules.Span(start: at(10), end: at(11))], checkinAfter: [at(11)]))
+        let json = String(decoding: try APIClient.encoder.encode(sent), as: UTF8.self)
+        #expect(!json.contains("授業"))
+    }
+
+    @Test func turnedOffCallsAreSentAsNull() throws {
+        var off = profile
+        off.morningCallMinutes = nil
+        let sent = CallPlanner.rules(profile: off, events: [], now: at(7), timing: CallTiming(), currentPlace: nil, calendar: tokyo)
+        let json = String(decoding: try APIClient.encoder.encode(sent), as: UTF8.self)
+        #expect(json.contains(#""morningMinutes":null"#))
+    }
+
+    @Test func shortEventsAreNotCheckInCandidates() {
+        #expect(rules([BusyInterval(start: at(10), end: at(10, 20), title: "a")]).checkinAfter.isEmpty)
     }
 
     @Test func avoidsHoursThatAreRarelyAnswered() {
         let timing = CallTiming(outcomes: missed(hour: 11, count: 3), calendar: tokyo)
-        let calls = CallPlanner.plan(profile: profile, events: [BusyInterval(start: at(10), end: at(11), title: "授業")],
-                                     now: at(7), timing: timing, currentPlace: nil, calendar: tokyo)
-        #expect(!calls.contains { $0.kind == .checkin })
+        #expect(rules([BusyInterval(start: at(10), end: at(11), title: "授業")], timing: timing).checkinAfter.isEmpty)
     }
 
     @Test func twoMissesAreNotEnoughToAvoidAnHour() {
@@ -292,8 +301,8 @@ struct CallPlanningTests {
         let timing = CallTiming(outcomes: missed(hour: 15, count: 3, place: place), calendar: tokyo)
         #expect(timing.shouldAvoid(place: place))
         #expect(!timing.shouldAvoid(place: "0.000,0.000"))
-        let calls = CallPlanner.plan(profile: profile, events: [BusyInterval(start: at(7, 10), end: at(8, 30), title: "移動")],
-                                     now: at(7), timing: timing, currentPlace: place, calendar: tokyo)
-        #expect(!calls.contains { $0.kind == .checkin })
+        let sent = rules([BusyInterval(start: at(7, 10), end: at(8, 30), title: "移動")], timing: timing, place: place)
+        #expect(sent.checkinAfter.isEmpty)
+        #expect(sent.busy.count == 1)
     }
 }

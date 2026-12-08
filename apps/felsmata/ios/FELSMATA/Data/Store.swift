@@ -198,8 +198,9 @@ final class Store {
     private func scheduleCalls(now: Date) async {
         guard let profile else { return }
         let timing = CallTiming(outcomes: (try? database.callOutcomes()) ?? [])
-        let calls = CallPlanner.plan(profile: profile, events: events, now: now, timing: timing, currentPlace: sources.currentPlace())
-        try? await api.send("PUT", "/v1/calls/schedule", ["calls": calls])
+        let upcoming = sources.events(now, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 24 * 3600)))
+        let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing, currentPlace: sources.currentPlace())
+        try? await api.send("PUT", "/v1/calls/schedule", rules)
     }
 
     private func apply(_ response: TasksResponse) {
