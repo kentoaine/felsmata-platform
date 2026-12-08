@@ -11,6 +11,12 @@ const rpcs = [
 export type DbTable = typeof tables[number];
 export type DbRpc = typeof rpcs[number];
 
+type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";
+
+export function logPlacementFailure(event: PlacementFailure): void {
+  console.warn(event);
+}
+
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
 const resources = [...tables, ...rpcs, "conversation_token", "conversation", "chat_completions", "voip_push"] as const;
 

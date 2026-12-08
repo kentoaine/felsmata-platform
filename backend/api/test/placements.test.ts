@@ -4,11 +4,11 @@ import type { AppEnv } from "../src/auth";
 import type { DayPlan } from "../src/day-plan";
 import { Db } from "../src/db";
 import type { TaskWithSteps } from "../src/models";
-import { logPlacementFailure } from "../src/placement-log";
+import { logPlacementFailure } from "../src/upstream-log";
 import { plan } from "../src/routes/plan";
 import { tasks } from "../src/routes/tasks";
 
-vi.mock("../src/placement-log");
+vi.mock("../src/upstream-log");
 
 const now = "2026-12-07T08:30:00+09:00";
 const date = "2026-12-07";

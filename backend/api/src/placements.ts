@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { DayPlan } from "./day-plan";
 import type { Db } from "./db";
 import type { TaskWithSteps } from "./models";
-import { logPlacementFailure } from "./placement-log";
+import { logPlacementFailure } from "./upstream-log";
 
 export async function recordPlacements(db: Db, plan: DayPlan, tasks: TaskWithSteps[], now: string): Promise<void> {
   const placements = plan.blocks.flatMap((block) => {
