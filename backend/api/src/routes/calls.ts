@@ -31,6 +31,7 @@ const notedItem = z.object({
   group: z.enum(["task", "plan", "memory"]),
   title: z.string().trim().min(1).max(200),
 });
+const confirmedItem = callItemRow.pick({ item_group: true, title: true });
 
 const finishCall = z.object({
   conversationId: z.string().min(1).max(120).nullable().default(null),
@@ -92,6 +93,10 @@ function detailOf(item: Extracted): Record<string, unknown> {
   return {
     minutes: item.minutes, dueAt: item.dueAt, category: item.category, goal: item.goal, taskTitle: item.taskTitle, lasting: item.lasting,
   };
+}
+
+function itemKey(group: CallItemRow["item_group"], title: string): string {
+  return `${group}:${title.normalize("NFKC").trim().replace(/\s+/gu, " ")}`;
 }
 
 const itemDetail = z.object({
@@ -187,10 +192,11 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
-    const [[started], categories, open] = await Promise.all([
+    const [[started], categories, open, confirmed] = await Promise.all([
       db.select("fm_calls", `select=*&id=eq.${callId}`, callRow),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
+      db.select("fm_call_items", `select=item_group,title&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
     ]);
     if (!started) throw new HttpError(404, "call_not_found");
     if (started.ended_at) {
@@ -198,8 +204,10 @@ export const calls = new Hono<AppEnv>()
       const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow);
       return c.json({ call: started, items, transcript: "" });
     }
-    const transcript = (await transcriptOf(c.env, input.conversationId)) || input.transcript;
+    const transcript = (await transcriptOf(c.env, input.conversationId).catch(() => "")) || input.transcript;
     if (!transcript.trim() && input.noted.length === 0) throw new HttpError(422, "call_empty");
+    const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
+    const noted = input.noted.filter((item) => !confirmedKeys.has(itemKey(item.group, item.title)));
     const result = await askStructured(c.env, {
       name: "call_outcome",
       schema: extraction,
@@ -211,22 +219,25 @@ export const calls = new Hono<AppEnv>()
         `いまの日時: ${new Date().toISOString()}（表示は Asia/Tokyo）`,
         `いまある区分: ${categories.map((category) => category.name).join("、") || "なし"}`,
         `いまあるタスク: ${open.map((task) => task.title).join("、") || "なし"}`,
-        `通話中に拾ったメモ: ${input.noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
+        `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,
+        `通話中に拾ったメモ: ${noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
       ].join("\n"),
       user: transcript || "（文字起こしなし）",
     }).catch((error: unknown) => {
-      if (input.noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
+      if (noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
         const detail = itemDetail.parse({});
-        return { summary: "", items: input.noted.map((item) => ({ ...item, ...detail })) };
+        return { degradedReason: error.code, items: noted.map((item) => ({ ...item, ...detail })) };
       }
       throw error;
     });
     const rows = result.items.map((item) => ({
       call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
-    }));
-    // 項目を先に残し、通話を「終わった」にするのは最後。途中で落ちたら、やり直しで前回の残りを置き換える。
+    })).filter((row) => !confirmedKeys.has(itemKey(row.item_group, row.title)));
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
     const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
+    if ("degradedReason" in result) {
+      return c.json({ call: started, items, transcript, degraded: true, degradedReason: result.degradedReason });
+    }
     const [call] = await db.update("fm_calls", `id=eq.${callId}`, {
       ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       ended_at: new Date().toISOString(),

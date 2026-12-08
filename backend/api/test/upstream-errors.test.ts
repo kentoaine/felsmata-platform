@@ -44,6 +44,9 @@ describe("PostgREST の失敗", () => {
 });
 
 describe("OpenAI の失敗", () => {
+  const env = { OPENAI_API_KEY: "", OPENAI_MODEL: "test" };
+  const request = { name: "test", system: "private prompt", user: "private input", schema: z.object({ title: z.string() }) };
+
   it.each([
     {
       body: JSON.stringify({ error: { code: "model_not_found", type: "invalid_request_error", message: "private message", param: "private param" } }),
@@ -57,13 +60,26 @@ describe("OpenAI の失敗", () => {
     { body: "<html>private response</html>", details: [] },
   ])("応答から短いエラー識別子だけを記録する (%#)", async ({ body, details }) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const result = askStructured(
-      { OPENAI_API_KEY: "", OPENAI_MODEL: "test" },
-      { name: "test", system: "private prompt", user: "private input", schema: z.object({ title: z.string() }) },
-      () => Promise.resolve(new Response(body, { status: 404 })),
-    );
+    const result = askStructured(env, request, () => Promise.resolve(new Response(body, { status: 404 })));
     await expect(result).rejects.toMatchObject({ status: 502, code: "model_error" });
     expect(log.mock.calls).toEqual([["OpenAI", "chat_completions", 404, ...details]]);
+  });
+
+  it("fetch 例外では model_error を返し、例外の内容を記録しない", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = askStructured(env, request, () => Promise.reject(new TypeError("private message")));
+    await expect(result).rejects.toMatchObject({ status: 502, code: "model_error" });
+    expect(log.mock.calls).toEqual([["OpenAI", "chat_completions", 0, { code: "fetch_failed" }]]);
+  });
+
+  it.each([
+    "<html>private response</html>",
+    JSON.stringify({ choices: [{ message: { content: JSON.stringify({ title: 5 }) } }] }),
+  ])("200 でも出力が不正なら model_output_invalid を返し、理由だけを記録する (%#)", async (body) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = askStructured(env, request, () => Promise.resolve(new Response(body)));
+    await expect(result).rejects.toMatchObject({ status: 502, code: "model_output_invalid" });
+    expect(log.mock.calls).toEqual([["OpenAI", "chat_completions", 200, { code: "model_output_invalid" }]]);
   });
 });
 
