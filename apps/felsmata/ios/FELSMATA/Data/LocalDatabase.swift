@@ -108,6 +108,11 @@ final class LocalDatabase: Sendable {
                 table.add(column: "noted", .text)
             }
         }
+        migrator.registerMigration("v3") { db in
+            // これまで通話の本人の発話をそのまま貯めていた。発話の写しは残さないので消す。
+            // 本人が確かめて反映した記憶はサーバー（fm_memories）にあり、設定の画面から見て消せる。
+            try MemoryRecord.deleteAll(db)
+        }
         try migrator.migrate(queue)
     }
 
@@ -146,6 +151,11 @@ final class LocalDatabase: Sendable {
 
     func removeTranscript(callId: UUID) throws {
         _ = try queue.write { db in try TranscriptRecord.deleteOne(db, key: callId.uuidString) }
+    }
+
+    /// 送れずに残した文字起こしは、やり直しのための一時置き。期限を過ぎたら消す。
+    func removeTranscripts(before date: Date) throws {
+        _ = try queue.write { db in try TranscriptRecord.filter(Column("at") < date).deleteAll(db) }
     }
 
     func record(_ outcome: CallOutcome) throws {

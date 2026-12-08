@@ -16,7 +16,7 @@ export type PlacementReasonKey = "low_heavy_later" | "good_heavy_morning";
 
 export function capacityFor(level: PlacementLevel | null | undefined, score: number | null | undefined) {
   const effectiveLevel = Number.isFinite(score) ? level ?? "steady" : "steady";
-  const policy = placementByLevel[effectiveLevel];
+  const policy: { maxFocusBlocks: number; heavyPlacement: (typeof placementByLevel)[PlacementLevel]["heavyPlacement"] } = placementByLevel[effectiveLevel];
   const low = effectiveLevel === "low";
   return {
     level: effectiveLevel,

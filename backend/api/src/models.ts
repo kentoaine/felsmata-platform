@@ -42,6 +42,8 @@ export const taskRow = z.object({
   title: z.string(),
   goal: z.string(),
   due_at: z.string().nullable(),
+  /** 通話で「この時刻から始める」と本人と決めた時刻。今日の計画で、この時刻以降の空きに先に置く。 */
+  planned_at: z.string().nullish(),
   load: z.enum(["light", "normal", "heavy"]),
   status: z.enum(["inbox", "open", "done"]),
   source: z.enum(["manual", "call", "watch", "import", "mcp"]),

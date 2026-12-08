@@ -1,15 +1,18 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
+import type { Env } from "./env";
 import { HttpError } from "./http";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { mcp } from "./routes/mcp";
+import { memories } from "./routes/memories";
 import { oura } from "./routes/oura";
 import { plan } from "./routes/plan";
 import { profile } from "./routes/profile";
 import { schedule } from "./routes/schedule";
 import { tasks } from "./routes/tasks";
+import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
 
@@ -20,10 +23,11 @@ const v1 = new Hono<AppEnv>()
   .route("/", focusSessions)
   .route("/", plan)
   .route("/", calls)
+  .route("/", memories)
   .route("/", schedule)
   .route("/", oura);
 
-const app = new Hono<AppEnv>()
+export const app = new Hono<AppEnv>()
   .get("/health", (c) => c.json({ ok: true }))
   .route("/", mcp)
   .route("/v1", v1)
@@ -33,4 +37,10 @@ const app = new Hono<AppEnv>()
     return c.json({ error: "internal_error" }, 500);
   });
 
-export default app;
+/** 定期実行では、通話の記録を ElevenLabs に残さないよう、終わった会話を消す（wrangler.toml の triggers）。 */
+export default {
+  fetch: app.fetch,
+  scheduled: (_controller, env, ctx) => {
+    ctx.waitUntil(sweepConversations(env));
+  },
+} satisfies ExportedHandler<Env>;

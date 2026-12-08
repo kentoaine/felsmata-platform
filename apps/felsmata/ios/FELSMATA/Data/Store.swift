@@ -16,6 +16,8 @@ struct DeviceSources {
 @Observable
 final class Store {
     static let sleepNeedMinutes = 450.0
+    /// 送れなかった通話の文字起こしを、やり直しのために端末に置いておく時間。
+    static let transcriptRetention: TimeInterval = 48 * 3600
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
@@ -34,6 +36,7 @@ final class Store {
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
     var unfinishedCalls: [TranscriptRecord] = []
+    var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
     var isLoaded = false
     var failed = false
@@ -105,13 +108,6 @@ final class Store {
         }
         await refreshDay()
         await refreshCalls()
-    }
-
-    /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話を拾う。
-    func refreshCalls() async {
-        recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
-        let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
-        unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
     }
 
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
@@ -360,28 +356,5 @@ final class Store {
         profile = response.profile
         categoryRows = response.categories
         rebuild(now: .now)
-    }
-
-    func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
-        guard activeCall == nil else { return }
-        let session = CallSession(kind: kind, store: self, callKitID: callKitID)
-        activeCall = session
-        Task { await session.start() }
-    }
-
-    func resumeCall(_ record: TranscriptRecord) {
-        guard activeCall == nil else { return }
-        let session = CallSession(resuming: record, store: self)
-        activeCall = session
-        Task { await session.finish() }
-    }
-
-    func callEndedBySystem(_ callKitID: UUID) {
-        guard let session = activeCall, session.owns(callKitID: callKitID) else { return }
-        Task { await session.hangUp() }
-    }
-
-    func recordCallOutcome(kind: CallKind, answered: Bool) {
-        try? database.record(CallOutcome(at: .now, kind: kind.rawValue, answered: answered, place: sources.currentPlace()))
     }
 }
