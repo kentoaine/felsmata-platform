@@ -234,13 +234,13 @@ struct CallStartResponse: Codable {
     var variables: [String: String]
 }
 
-struct NotedItem: Encodable, Equatable {
+struct NotedItem: Codable, Equatable {
     var group: String
     var title: String
 }
 
 struct CallFinishInput: Encodable {
-    var conversationId: String
+    var conversationId: String?
     var noted: [NotedItem]
     var transcript: String
 }

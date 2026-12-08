@@ -39,6 +39,20 @@ struct CallView: View {
                 .monospacedDigit()
                 .foregroundStyle(Theme.text3)
                 .opacity(lastCallText == nil ? 0 : 1)
+            if let waiting = store.unfinishedCalls.first {
+                Button {
+                    store.resumeCall(waiting)
+                } label: {
+                    Label("\(store.unfinishedCalls.count)", systemImage: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.caution)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(Theme.caution.opacity(0.16), in: Capsule())
+                }
+                .accessibilityLabel("まとめていない通話 \(store.unfinishedCalls.count)件をやり直す")
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -59,7 +73,8 @@ struct CallSessionView: View {
             switch session.phase {
             case .connecting, .talking: talking
             case .wrappingUp: waiting
-            case .review: review
+            case .review:
+                if let reason = session.finishFailure { CallUnsavedView(session: session, reason: reason) } else { review }
             case .failed: failed
             }
         }
@@ -97,29 +112,8 @@ struct CallSessionView: View {
                 .foregroundStyle(session.aiTalking ? Theme.action : Theme.text3)
                 .padding(.top, 14)
 
-            Spacer(minLength: 8)
-
-            VStack(spacing: 12) {
-                if session.lines.count > 1 {
-                    Text(session.lines[session.lines.count - 2].text)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(Theme.text3)
-                        .lineLimit(2)
-                }
-                if let line = session.lines.last {
-                    Text(line.text)
-                        .font(.system(size: 21, weight: .bold))
-                        .lineSpacing(5)
-                        .foregroundStyle(line.fromAI ? .white : Theme.text2)
-                        .minimumScaleFactor(0.7)
-                        .id(line.id)
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, 8)
-
-            Spacer(minLength: 8)
+            CallCaptions(lines: session.lines)
+                .padding(.vertical, 8)
 
             HStack(spacing: 8) {
                 ForEach(Array(session.caught.enumerated()), id: \.offset) { _, group in
@@ -179,6 +173,20 @@ struct CallSessionView: View {
                 .scaledToFit()
                 .frame(width: 170, height: 170)
                 .accessibilityHidden(true)
+            if let failure = session.startFailure {
+                VStack(spacing: 4) {
+                    if let message = failure.reason.userMessage {
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.text2)
+                    }
+                    Text(verbatim: failure.reason.diagnosticCode)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Theme.text2)
+                        .accessibilityLabel("診断コード \(failure.reason.diagnosticCode)")
+                }
+                .multilineTextAlignment(.center)
+            }
             Spacer()
             RoundButton(symbol: "xmark", label: "閉じる") { store.activeCall = nil }
                 .frame(height: 88)
@@ -192,6 +200,7 @@ struct CallSessionView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(Theme.text3)
+                .opacity(session.seconds > 0 ? 1 : 0)
                 .padding(.top, 16)
             Text(session.items.isEmpty ? "おつかれさま" : "反映する？")
                 .font(.system(size: 24, weight: .bold))

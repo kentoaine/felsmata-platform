@@ -1,0 +1,130 @@
+import Foundation
+import Testing
+@testable import FELSMATA
+
+/// 通話のまとめ（POST /v1/calls/:id/finish）だけを差し替えられる、サーバーの代役。
+private actor FinishServer {
+    private(set) var finishBodies: [Data] = []
+    private var finishReplies: [(status: Int, body: String)]
+    private let calls: String
+
+    init(callID: UUID, finishReplies: [(status: Int, body: String)]) {
+        self.finishReplies = finishReplies
+        calls = #"{"calls":[{"id":"\#(callID.uuidString.lowercased())","kind":"manual","started_at":"2026-12-08T00:19:15Z","ended_at":null,"summary":""}]}"#
+    }
+
+    func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let path = request.url?.path ?? ""
+        var reply = (status: 200, body: calls)
+        if path.hasSuffix("/finish") {
+            finishBodies.append(request.httpBody ?? Data())
+            reply = finishReplies.isEmpty ? (status: 500, body: "{}") : finishReplies.removeFirst()
+        }
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: nil) else {
+            throw APIClient.Failure.offline
+        }
+        return (Data(reply.body.utf8), response)
+    }
+}
+
+private struct SentFinish: Decodable, Equatable {
+    var conversationId: String?
+    var noted: [NotedItem]
+    var transcript: String
+}
+
+@MainActor
+struct CallFinishTests {
+    private let callID = UUID()
+
+    private var found: String {
+        let id = UUID().uuidString.lowercased()
+        let call = callID.uuidString.lowercased()
+        return #"""
+        {"call":{"id":"\#(call)","kind":"manual","started_at":"2026-12-08T00:19:15Z","ended_at":"2026-12-08T00:22:30Z","summary":"水理学は18時から"},
+         "items":[{"id":"\#(id)","call_id":"\#(call)","item_group":"task","title":"水理学の課題を解く","detail":{"minutes":25},"accepted":null}],
+         "transcript":""}
+        """#
+    }
+
+    private func store(_ server: FinishServer) throws -> Store {
+        let url = try #require(URL(string: "https://sample.invalid"))
+        let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
+        return Store(api: api, database: try LocalDatabase(path: nil),
+                     sources: DeviceSources(healthMetrics: { _ in [] }, events: { _, _ in [] }, currentPlace: { nil }))
+    }
+
+    @Test func failedFinishKeepsTheReasonAndTheCallForRetry() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(502, #"{"error":"model_error"}"#), (200, found)])
+        let store = try store(server)
+        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: "本人: 水理学の課題を今日やる", conversationId: "conv_1",
+                                      noted: [NotedItem(group: "task", title: "水理学の課題")])
+        try store.database.save(record)
+        let session = CallSession(resuming: record, store: store)
+
+        await session.finish()
+        #expect(session.phase == .review)
+        #expect(session.finishFailure == "サーバー 502 model_error")
+        #expect(session.items.isEmpty)
+        #expect(session.noted == [NotedItem(group: "task", title: "水理学の課題")])
+        #expect(store.unfinishedCalls.map(\.callId) == [callID.uuidString])
+
+        await session.finish()
+        #expect(session.finishFailure == nil)
+        #expect(session.items.map(\.title) == ["水理学の課題を解く"])
+        let sent = try await server.finishBodies.map { try JSONDecoder().decode(SentFinish.self, from: $0) }
+        #expect(sent.count == 2)
+        #expect(sent.first == sent.last)
+        #expect(sent.first?.conversationId == "conv_1")
+    }
+
+    @Test func hangUpSendsTheTranscriptEvenWithoutConversationIdOrNotedItems() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(200, found)])
+        let store = try store(server)
+        let session = CallSession.sample("short", store: store)
+
+        await session.hangUp()
+        let body = try #require(await server.finishBodies.first)
+        let sent = try JSONDecoder().decode(SentFinish.self, from: body)
+        #expect(sent.conversationId == nil)
+        #expect(sent.transcript == "キャラクター: けんとさん、どうしたの？\n本人: 一旦タスクを整理したい")
+        #expect(session.finishFailure == nil)
+        #expect(session.items.map(\.title) == ["水理学の課題を解く"])
+    }
+
+    @Test func hangUpThatCannotReachTheServerLeavesTheCallOnTheDevice() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(502, #"{"error":"database_error"}"#)])
+        let store = try store(server)
+        let session = CallSession.sample("short", store: store)
+        let id = try #require(session.callID)
+
+        await session.hangUp()
+        #expect(session.phase == .review)
+        #expect(session.finishFailure == "サーバー 502 database_error")
+        let saved = try #require(try store.database.transcripts(callIds: [id]).first)
+        #expect(saved.text.contains("一旦タスクを整理したい"))
+        #expect(saved.noted?.count == 3)
+    }
+
+    @Test func discardRemovesTheCallFromTheDevice() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [])
+        let store = try store(server)
+        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: "本人: 水理学", conversationId: nil, noted: nil)
+        try store.database.save(record)
+        await store.refreshCalls()
+        #expect(store.unfinishedCalls.count == 1)
+
+        await CallSession(resuming: record, store: store).discard()
+        #expect(store.unfinishedCalls.isEmpty)
+    }
+
+    @Test func transcriptsSavedBeforeTheNewColumnsStillLoad() throws {
+        let database = try LocalDatabase(path: nil)
+        try database.queue.write { db in
+            try db.execute(sql: "insert into transcript (callId, at, text) values (?, ?, ?)", arguments: [callID.uuidString, Date.now, "本人: 水理学"])
+        }
+        let loaded = try #require(try database.transcripts(callIds: [callID]).first)
+        #expect(loaded.conversationId == nil)
+        #expect(loaded.noted == nil)
+    }
+}

@@ -2,7 +2,9 @@
 
 使い方: python3 backend/agent/create_agent.py
 鍵は画面に出さずに入力する。できたエージェントの ID を標準出力に 1 行で出す。
-声を指定するときは環境変数 FELSMATA_VOICE_ID、モデルを指定するときは FELSMATA_AGENT_LLM を使う。
+声を変えるときは環境変数 FELSMATA_VOICE_ID、モデルを指定するときは FELSMATA_AGENT_LLM を使う。
+既定の声は「Goro - Kansai/Osaka Dialect」。関西弁の話者から作られた日本語の声で、旧アプリで本人が試聴して選んだ。
+TTS のモデルと数値も、そのとき本人が承認した組み合わせ（音声タグなし）に合わせている。
 """
 
 import getpass
@@ -16,10 +18,13 @@ import urllib.request
 API = "https://api.elevenlabs.io/v1/convai"
 HERE = pathlib.Path(__file__).parent
 
+VOICE_ID = "OixLI492Bx532sSKQRim"
+TTS_MODEL = "eleven_v4_turbo"
+
 PLACEHOLDERS = {
     "call_kind": "manual",
     "call_goal": "いまの空き時間に置く作業を1つ決める。",
-    "opening_line": "おつかれさま。いま5分で、次の25分を決めよう。",
+    "opening_line": "おつかれさん。いま5分で、次の25分を決めよか。",
     "user_name": "テスト",
     "now_local": "14:00",
     "condition_note": "いつもどおりの余裕がある。",
@@ -78,9 +83,14 @@ def main() -> None:
     prompt: dict = {"prompt": (HERE / "system-prompt.md").read_text(), "tool_ids": [tool_id]}
     if os.environ.get("FELSMATA_AGENT_LLM"):
         prompt["llm"] = os.environ["FELSMATA_AGENT_LLM"]
-    tts: dict = {"model_id": "eleven_flash_v2_5"}
-    if os.environ.get("FELSMATA_VOICE_ID"):
-        tts["voice_id"] = os.environ["FELSMATA_VOICE_ID"]
+    tts = {
+        "model_id": TTS_MODEL,
+        "voice_id": os.environ.get("FELSMATA_VOICE_ID", VOICE_ID),
+        "expressive_mode": False,
+        "stability": 0.5,
+        "similarity_boost": 0.75,
+        "speed": 1.0,
+    }
 
     agent = post("agents/create", {
         "name": "FELSMATA 通話（felsmata-api）",

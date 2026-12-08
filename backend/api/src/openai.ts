@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Env } from "./env";
 import { HttpError } from "./http";
+import { logUpstreamStatus } from "./upstream-log";
 
 const completion = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
@@ -29,9 +30,21 @@ export async function askStructured<S extends z.ZodType>(
       },
     }),
   });
-  if (!response.ok) throw new HttpError(502, "model_error");
-  const content = completion.parse(await response.json()).choices[0]?.message.content ?? "";
-  const parsed = request.schema.safeParse(JSON.parse(content));
+  if (!response.ok) {
+    logUpstreamStatus("OpenAI", "chat_completions", response.status);
+    throw new HttpError(502, "model_error");
+  }
+  const content = completion.safeParse(await response.json()).data?.choices[0]?.message.content ?? "";
+  const parsed = request.schema.safeParse(jsonOrNull(content));
   if (!parsed.success) throw new HttpError(502, "model_output_invalid");
   return parsed.data;
+}
+
+/** 途中で切れた出力は JSON として読めない。例外にせず、形が違うものとして扱う。 */
+function jsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }

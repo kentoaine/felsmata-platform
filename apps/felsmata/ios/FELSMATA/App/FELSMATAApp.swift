@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         FocusReminders.register()
+        model.listenForCalls()
         Task { @MainActor in await model.start() }
         return true
     }
@@ -60,14 +61,10 @@ final class AppModel {
         auth = Auth()
     }
 
-    func start() async {
+    /// PushKit は起動の処理の中で登録する。VoIP プッシュでアプリが起こされたとき、着信を CallKit に渡す相手が先に居るようにする。
+    func listenForCalls() {
         #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-sampleData") {
-            store = SampleData.store(offline: arguments.contains("-sampleOffline"))
-            if !arguments.contains("-sampleLoading") { await refresh(.load) }
-            return
-        }
+        if ProcessInfo.processInfo.arguments.contains("-sampleData") { return }
         #endif
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in
@@ -81,6 +78,20 @@ final class AppModel {
         callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
         callKit.onOutcome = { [weak self] kind, answered in self?.store?.recordCallOutcome(kind: kind, answered: answered) }
         callKit.registerForIncomingCalls()
+    }
+
+    func start() async {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-sampleData") {
+            store = SampleData.store(offline: arguments.contains("-sampleOffline"))
+            if !arguments.contains("-sampleLoading") { await refresh(.load) }
+            if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
+                store.activeCall = CallSession.sample(arguments[flag + 1], store: store)
+            }
+            return
+        }
+        #endif
         WatchLink.shared.start()
         await auth.restore()
         await openStore()
