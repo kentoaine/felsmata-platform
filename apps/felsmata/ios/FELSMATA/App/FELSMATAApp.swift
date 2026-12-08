@@ -62,6 +62,9 @@ final class AppModel {
         if arguments.contains("-sampleData") {
             store = SampleData.store(offline: arguments.contains("-sampleOffline"))
             if !arguments.contains("-sampleLoading") { await store?.load() }
+            if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
+                store.activeCall = CallSession.sample(arguments[flag + 1], store: store)
+            }
             return
         }
         #endif
