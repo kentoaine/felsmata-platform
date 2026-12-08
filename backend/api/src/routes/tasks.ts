@@ -1,3 +1,4 @@
+import { planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -87,12 +88,14 @@ export const tasks = new Hono<AppEnv>()
       ...(patch.dueAt === undefined ? {} : { due_at: patch.dueAt }),
       ...(patch.goal === undefined ? {} : { goal: patch.goal }),
       ...(patch.load === undefined ? {} : { load: patch.load }),
-      ...(patch.status === undefined
-        ? {}
-        : { status: patch.status, completed_at: patch.status === "done" ? new Date().toISOString() : null }),
     };
     const taskId = c.req.valid("param").id;
-    if (Object.keys(values).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, values, taskRow);
+    if (patch.status === "done") {
+      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: values }, z.unknown());
+    } else {
+      const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
+      if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);
+    }
     return c.json(await oneTask(c.var.db, taskId));
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
@@ -126,12 +129,12 @@ export const tasks = new Hono<AppEnv>()
   })
   .patch("/steps/:id", zValidator("param", id), zValidator("json", z.object({ done: z.boolean() })), async (c) => {
     const db = c.var.db;
-    const [step] = await db.update(
-      "fm_task_steps",
-      `id=eq.${c.req.valid("param").id}`,
-      { done_at: c.req.valid("json").done ? new Date().toISOString() : null },
-      stepRow,
-    );
+    const now = new Date().toISOString();
+    const [step] = await db.rpc("fm_set_step_done", {
+      p_step_id: c.req.valid("param").id,
+      p_done_at: c.req.valid("json").done ? now : null,
+      p_plan_date: planDateFor(now, c.env.TIME_ZONE),
+    }, stepRow.array());
     if (!step) throw new HttpError(404, "step_not_found");
     const task = await oneTask(db, step.task_id);
     const allDone = task.fm_task_steps.every((item) => item.done_at !== null);

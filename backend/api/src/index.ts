@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
 import { HttpError } from "./http";
 import { calls } from "./routes/calls";
+import { focusSessions } from "./routes/focus-sessions";
 import { mcp } from "./routes/mcp";
 import { oura } from "./routes/oura";
 import { plan } from "./routes/plan";
@@ -16,6 +17,7 @@ const v1 = new Hono<AppEnv>()
   .use(requireUser)
   .route("/", profile)
   .route("/", tasks)
+  .route("/", focusSessions)
   .route("/", plan)
   .route("/", calls)
   .route("/", schedule)
