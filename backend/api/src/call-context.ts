@@ -52,14 +52,14 @@ function opening(input: CallContextInput, firstFocus: string | null): string {
   switch (input.kind) {
     case "morning":
       return firstFocus
-        ? `${name}おはよう。今日は${firstFocus}から始める案を作ったよ。聞いてくれる？`
-        : `${name}おはよう。今日の予定を見て案を作ったよ。聞いてくれる？`;
+        ? `${name}おはよう。今日は${firstFocus}から始める案を作ったで。聞いてくれる？`
+        : `${name}おはよう。今日の予定を見て案を作ったで。聞いてくれる？`;
     case "evening":
-      return `${name}おつかれさま。今日の分を一緒に確かめて、明日の置き場所を決めよう。`;
+      return `${name}おつかれさん。今日の分を一緒に確かめて、明日どこに置くか決めよか。`;
     case "checkin":
-      return firstFocus ? `${name}いま少し空いてるね。${firstFocus}を25分だけやらない？` : `${name}いま少し空いてるね。1つだけ進めない？`;
+      return firstFocus ? `${name}いまちょっと空いてるやん。${firstFocus}を25分だけやらへん？` : `${name}いまちょっと空いてるやん。1つだけ進めへん？`;
     case "manual":
-      return `${name}どうしたの？`;
+      return `${name}どないしたん？`;
   }
 }
 
