@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UserNotifications
 
@@ -5,6 +6,7 @@ import UserNotifications
 struct FELSMATAApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var scenePhase
+    private let dayChanges = NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
 
     var body: some Scene {
         WindowGroup {
@@ -14,6 +16,9 @@ struct FELSMATAApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.action)
                 .onOpenURL { delegate.model.auth.handle($0) }
+                .onReceive(dayChanges) { _ in
+                    Task { await delegate.model.refresh(.dayChanged) }
+                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await delegate.model.becameActive() } }
                 }
@@ -27,6 +32,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         FocusReminders.register()
+        model.listenForCalls()
         Task { @MainActor in await model.start() }
         return true
     }
@@ -47,23 +53,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 final class AppModel {
     let auth: Auth
     private(set) var store: Store?
+    private(set) var storeOwner: UUID?
     @ObservationIgnored private var voipToken: String?
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
-    @ObservationIgnored private var lastRefresh = Date.distantPast
 
     init() {
         auth = Auth()
     }
 
-    func start() async {
+    /// PushKit は起動の処理の中で登録する。VoIP プッシュでアプリが起こされたとき、着信を CallKit に渡す相手が先に居るようにする。
+    func listenForCalls() {
         #if DEBUG
-        let arguments = ProcessInfo.processInfo.arguments
-        if arguments.contains("-sampleData") {
-            store = SampleData.store(offline: arguments.contains("-sampleOffline"))
-            if !arguments.contains("-sampleLoading") { await store?.load() }
-            return
-        }
+        if ProcessInfo.processInfo.arguments.contains("-sampleData") { return }
         #endif
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in
@@ -77,27 +79,49 @@ final class AppModel {
         callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
         callKit.onOutcome = { [weak self] kind, answered in self?.store?.recordCallOutcome(kind: kind, answered: answered) }
         callKit.registerForIncomingCalls()
-        WatchLink.shared.start()
+    }
+
+    func start() async {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-sampleData") {
+            store = SampleData.store(offline: arguments.contains("-sampleOffline"))
+            if !arguments.contains("-sampleLoading") { await refresh(.load) }
+            if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
+                store.activeCall = CallSession.sample(arguments[flag + 1], store: store)
+            }
+            return
+        }
+        #endif
         await auth.restore()
+        WatchLink.shared.start()
         await openStore()
     }
 
     func openStore() async {
-        guard case .signedIn(let user) = auth.state, let url = auth.config.apiURL,
-              let database = try? LocalDatabase.onDevice(owner: user.id) else {
+        guard case .signedIn(let user) = auth.state else {
+            WatchLink.shared.attach(store: nil, owner: nil)
+            storeOwner = nil
+            store = nil
+            return
+        }
+        guard let url = auth.config.apiURL, let database = try? LocalDatabase.onDevice(owner: user.id) else {
+            WatchLink.shared.attach(store: nil, owner: user.id)
+            storeOwner = nil
             store = nil
             return
         }
         let auth = auth
-        let opened = store ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken() }), database: database)
+        let current = storeOwner == user.id ? store : nil
+        let opened = current ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken(for: user.id) }), database: database)
         store = opened
-        WatchLink.shared.store = opened
+        storeOwner = user.id
+        WatchLink.shared.attach(store: opened, owner: user.id)
         if let answer = waitingAnswer {
             waitingAnswer = nil
             opened.startCall(answer.kind, callKitID: answer.id)
         }
-        await opened.load()
-        lastRefresh = .now
+        await refresh(.load)
         if let taskID = waitingFocus {
             waitingFocus = nil
             opened.startFocus(on: taskID)
@@ -109,9 +133,22 @@ final class AppModel {
 
     func becameActive() async {
         PlaceReader.shared.refresh()
-        guard let store, store.isLoaded, Date.now.timeIntervalSince(lastRefresh) > 5 * 60 else { return }
-        lastRefresh = .now
-        await store.load()
+        await refresh(.activation)
+    }
+
+    func refresh(_ trigger: LifecycleRefresh.Trigger) async {
+        guard let store, store.isLoaded || trigger == .load else { return }
+        await store.lifecycleRefresh.start(trigger) {
+            if trigger == .dayChanged {
+                await store.refreshDay()
+            } else {
+                await store.load()
+            }
+        }?.value
+    }
+
+    nonisolated static func shouldRefreshOnActivation(lastRefresh: Date, now: Date, calendar: Calendar = .current) -> Bool {
+        !calendar.isDate(lastRefresh, inSameDayAs: now) || now.timeIntervalSince(lastRefresh) > 5 * 60
     }
 
     func startFocus(on taskID: UUID) async {
@@ -119,14 +156,40 @@ final class AppModel {
     }
 
     func signOut() async {
+        WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
         try? await store?.api.send("PUT", "/v1/calls/schedule", ["calls": [PlannedCall]()])
         await auth.signOut()
+        storeOwner = nil
         store = nil
     }
 
     private func registerDevice() async {
         guard let voipToken, let store else { return }
         try? await store.api.send("PUT", "/v1/devices/voip", ["token": voipToken])
+    }
+}
+
+@MainActor
+final class LifecycleRefresh {
+    enum Trigger { case load, activation, dayChanged }
+
+    private var inFlight: Task<Void, Never>?
+    private var lastRefresh = Date.distantPast
+
+    func start(_ trigger: Trigger, now: Date = .now, operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
+        if let inFlight { return inFlight }
+        switch trigger {
+        case .dayChanged where Calendar.current.isDate(lastRefresh, inSameDayAs: now): return nil
+        case .activation where !AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: now): return nil
+        default: break
+        }
+        lastRefresh = now
+        let task = Task {
+            await operation()
+            inFlight = nil
+        }
+        inFlight = task
+        return task
     }
 }
 
@@ -141,7 +204,7 @@ struct AppRoot: View {
                     if !store.isLoaded, store.failed {
                         ConnectionFailedView(note: store.failureNote) {
                             store.failed = false
-                            Task { await store.load() }
+                            Task { await model.refresh(.load) }
                         }
                     } else if !store.isLoaded {
                         HomeSkeleton()
@@ -159,7 +222,7 @@ struct AppRoot: View {
             }
         }
         .task(id: auth.state) {
-            if model.store == nil, case .signedIn = auth.state { await model.openStore() }
+            if case .signedIn(let user) = auth.state, model.storeOwner != user.id { await model.openStore() }
         }
     }
 }

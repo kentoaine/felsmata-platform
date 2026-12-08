@@ -1,25 +1,19 @@
 import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
-
-const consoleMember = "MemberExpression[object.name='console']";
-const consoleMessage = "上流の HTTP 失敗は logUpstreamStatus で記録し、エラー・本文・認証情報を出力しないでください。";
-// 上流の HTTP 失敗を本文や認証情報を含めずに記録するため、logUpstreamStatus 直下で列挙値とステータスを渡す console.error だけを許す。
-const upstreamStatusLog = [
-  "Program > ExportNamedDeclaration > FunctionDeclaration[id.name='logUpstreamStatus']",
-  "BlockStatement > ExpressionStatement",
-  "CallExpression[arguments.length=3][arguments.0.name='service'][arguments.1.name='resource'][arguments.2.name='status']",
-  "MemberExpression.callee[computed=false][property.name='error']",
-].join(" > ");
+import consoleGateway from "./eslint-rules/console-gateway.js";
 
 export default defineConfig(
   globalIgnores([".wrangler/**", "coverage/**", "dist/**"]),
   {
+    linterOptions: { noInlineConfig: true },
+    plugins: { felsmata: { rules: { "console-gateway": consoleGateway } } },
     rules: {
-      "no-restricted-syntax": ["error", {
-        selector: consoleMember,
-        message: consoleMessage,
-      }],
+      "felsmata/console-gateway": "error",
     },
+  },
+  {
+    files: ["**/*.{jsx,ts,mts,cts,tsx}"],
+    languageOptions: { parser: tseslint.parser },
   },
   {
     files: ["{src,test}/**/*.ts", "vitest.config.ts"],
@@ -29,15 +23,6 @@ export default defineConfig(
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
-    },
-  },
-  {
-    files: ["src/upstream-log.ts"],
-    rules: {
-      "no-restricted-syntax": ["error", {
-        selector: `${consoleMember}:not(${upstreamStatusLog})`,
-        message: consoleMessage,
-      }],
     },
   },
 );

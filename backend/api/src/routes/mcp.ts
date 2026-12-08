@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import type { Env } from "../env";
+import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
 
 const PROTOCOL_VERSION = "2025-06-18";
@@ -94,11 +95,6 @@ async function handle(env: Env, key: string, request: z.infer<typeof rpcRequest>
     default:
       throw new HttpError(404, "unknown_method");
   }
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 const keyRow = z.object({

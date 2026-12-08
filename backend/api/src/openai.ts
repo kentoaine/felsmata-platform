@@ -1,9 +1,13 @@
 import { z } from "zod";
 import type { Env } from "./env";
 import { HttpError } from "./http";
+import { logUpstreamStatus } from "./upstream-log";
 
 const completion = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
+});
+const errorResponse = z.object({
+  error: z.object({ code: z.unknown().optional(), type: z.unknown().optional() }),
 });
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
@@ -14,7 +18,7 @@ export async function askStructured<S extends z.ZodType>(
   request: { name: string; system: string; user: string; schema: S },
   fetcher: Fetcher = (input, init) => fetch(input, init),
 ): Promise<z.infer<S>> {
-  const response = await fetcher("https://api.openai.com/v1/chat/completions", {
+  const init: RequestInit = {
     method: "POST",
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -28,10 +32,33 @@ export async function askStructured<S extends z.ZodType>(
         json_schema: { name: request.name, strict: true, schema: z.toJSONSchema(request.schema) },
       },
     }),
-  });
-  if (!response.ok) throw new HttpError(502, "model_error");
-  const content = completion.parse(await response.json()).choices[0]?.message.content ?? "";
-  const parsed = request.schema.safeParse(JSON.parse(content));
-  if (!parsed.success) throw new HttpError(502, "model_output_invalid");
+  };
+  let response: Response;
+  try {
+    response = await fetcher("https://api.openai.com/v1/chat/completions", init);
+  } catch {
+    logUpstreamStatus("OpenAI", "chat_completions", 0, { code: "fetch_failed" });
+    throw new HttpError(502, "model_error");
+  }
+  if (!response.ok) {
+    const error = errorResponse.safeParse(await response.json().catch(() => null)).data?.error;
+    logUpstreamStatus("OpenAI", "chat_completions", response.status, error);
+    throw new HttpError(502, "model_error");
+  }
+  const content = completion.safeParse(await response.json().catch(() => null)).data?.choices[0]?.message.content ?? "";
+  const parsed = request.schema.safeParse(jsonOrNull(content));
+  if (!parsed.success) {
+    logUpstreamStatus("OpenAI", "chat_completions", response.status, { code: "model_output_invalid" });
+    throw new HttpError(502, "model_output_invalid");
+  }
   return parsed.data;
+}
+
+/** 途中で切れた出力は JSON として読めない。例外にせず、形が違うものとして扱う。 */
+function jsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }

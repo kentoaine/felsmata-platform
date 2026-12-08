@@ -2,7 +2,8 @@ import SwiftUI
 
 @main
 struct FELSMATAWatchApp: App {
-    @State private var model = WatchModel()
+    private let model = WatchModel()
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
         WindowGroup {
@@ -10,7 +11,9 @@ struct FELSMATAWatchApp: App {
                 .environment(model)
                 .preferredColorScheme(.dark)
                 .tint(Theme.action)
-                .onAppear { model.start() }
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { model.checkTimeout() }
+                }
         }
     }
 }
@@ -25,11 +28,19 @@ struct WatchHomeView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image("face_neutral")
-                .resizable()
-                .scaledToFit()
-                .frame(height: 62)
-                .accessibilityHidden(true)
+            if let label = model.captureLabel {
+                Button { recording = true } label: {
+                    VStack(spacing: 2) {
+                        face.frame(height: 42)
+                        Label(label, systemImage: "waveform")
+                            .font(.caption2)
+                            .foregroundStyle(Theme.text2)
+                    }
+                }
+                .buttonStyle(.plain)
+            } else {
+                face.frame(height: 62)
+            }
             VStack(spacing: 1) {
                 Label("いまやる", systemImage: "scope")
                     .font(.system(size: 11, weight: .bold))
@@ -55,6 +66,10 @@ struct WatchHomeView: View {
         .background(Theme.bg.ignoresSafeArea())
         .fullScreenCover(isPresented: $recording) { WatchRecordView { recording = false } }
         .fullScreenCover(isPresented: calling) { WatchCallView() }
+    }
+
+    private var face: some View {
+        Image("face_neutral").resizable().scaledToFit().accessibilityHidden(true)
     }
 }
 
@@ -231,12 +246,23 @@ struct WatchRecordView: View {
     var body: some View {
         Group {
             switch model.recordPhase {
-            case .idle: ProgressView().tint(Theme.lavender)
+            case .idle, .sendingSelection: ProgressView().tint(Theme.lavender)
             case .recording(let startedAt): recording(startedAt)
-            case .extracting: extracting
-            case .review: review
-            case .sent(let count):
-                WatchDoneView(symbol: "tray.and.arrow.down", text: "Inbox に \(count)件") { finish() }
+            case .capture(let capture):
+                switch capture.phase {
+                case .extracting: extracting
+                case .checkOnPhone:
+                    WatchDoneView(symbol: "iphone", text: "iPhone で確認", close: close)
+                case .transferFailed:
+                    WatchDoneView(symbol: "iphone.slash", text: "録音を送れませんでした") { finish() }
+                case .result(.success): review
+                case .result(let outcome):
+                    WatchDoneView(symbol: outcome.symbol, text: outcome.text, close: close)
+                }
+            case .selectionSent:
+                WatchDoneView(symbol: "checkmark", text: "選択を iPhone に送りました") { finish() }
+            case .checkSelectionOnPhone:
+                WatchDoneView(symbol: "iphone", text: "iPhone で確認") { finish() }
             case .failed:
                 WatchDoneView(symbol: "exclamationmark.triangle", text: "録音を送れなかった") { finish() }
             }
@@ -289,7 +315,7 @@ struct WatchRecordView: View {
             Text("タスクを探しています")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text2)
-            Button("閉じる") { finish() }
+            Button("閉じる", action: close)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.text3)
                 .buttonStyle(.plain)
@@ -299,7 +325,7 @@ struct WatchRecordView: View {
     private var review: some View {
         ScrollView {
             VStack(spacing: 6) {
-                Label("タスク候補", systemImage: "checkmark.square")
+                Label("Inbox に \(model.candidates.count)件", systemImage: "tray.and.arrow.down")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(Theme.action)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -317,10 +343,12 @@ struct WatchRecordView: View {
                                     .font(.system(size: 14, weight: .semibold))
                                     .foregroundStyle(isOn ? .white : Theme.text3)
                                     .lineLimit(2)
-                                Text("\(item.minutes)分")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(Theme.text3)
+                                if let minutes = item.minutes {
+                                    Text("\(minutes)分")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(Theme.text3)
+                                }
                             }
                             Spacer(minLength: 0)
                         }
@@ -329,10 +357,15 @@ struct WatchRecordView: View {
                         .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
                     }
                     .buttonStyle(.plain)
+                    .disabled(!model.isReachable)
                     .accessibilityAddTraits(isOn ? .isSelected : [])
                 }
                 Button {
-                    model.confirmCandidates()
+                    if model.kept.count == model.candidates.count {
+                        finish()
+                    } else {
+                        model.confirmCandidates(keeping: model.kept)
+                    }
                 } label: {
                     Label("\(model.kept.count)", systemImage: "checkmark")
                         .font(.system(size: 16, weight: .bold))
@@ -340,10 +373,13 @@ struct WatchRecordView: View {
                 }
                 .tint(Theme.fill)
                 .disabled(model.kept.isEmpty)
-                .accessibilityLabel("\(model.kept.count)件を Inbox に入れる")
-                Button("しない") {
-                    model.dropAllCandidates()
-                    close()
+                .accessibilityLabel("\(model.kept.count)件を Inbox に残す")
+                Button(model.isReachable ? "すべて外す" : "iPhone で確認") {
+                    if model.isReachable {
+                        model.confirmCandidates(keeping: [])
+                    } else {
+                        finish()
+                    }
                 }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.text3)

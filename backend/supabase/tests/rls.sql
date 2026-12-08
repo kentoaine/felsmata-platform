@@ -4,22 +4,369 @@ insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('000000
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
 insert into public.fm_tasks (title) values ('A のタスク');
+insert into public.fm_captures (capture_id) values ('00000000-0000-4000-8000-000000000001');
 insert into public.fm_task_steps (task_id, title) select id, '最初の25分' from public.fm_tasks;
+do $$
+declare
+  step public.fm_task_steps%rowtype;
+  today jsonb;
+  yesterday jsonb;
+  finished_at timestamptz := '2026-12-07 10:25+09';
+begin
+  select * into strict step from public.fm_task_steps;
+  perform set_config('test.placement_step_id', step.id::text, false);
+  perform set_config('test.placement_task_id', step.task_id::text, false);
+  today := jsonb_build_object('step_id', step.id, 'task_id', step.task_id,
+                              'load', 'normal', 'placed_at', '2026-12-07 09:00+09');
+  yesterday := today || '{"placed_at":"2026-12-06 09:00+09"}';
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 08:00+09', jsonb_build_array(yesterday));
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 09:00+09', '[]');
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '開始時刻ちょうどの再計画で配置が取り下げられた'; end if;
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 20:00+09', '[]');
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '夜の再計画で朝の未実行の配置が取り下げられた'; end if;
+  perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
+  if not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '今日の配置がないときの完了で前日の配置が変わった'; end if;
+  perform public.fm_set_step_done(step.id, null, '2026-12-07');
+  if not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '今日の配置がないときの取り消しで前日の配置が変わった'; end if;
+  perform public.fm_record_placements('2026-12-07', '2026-12-07 08:00+09', jsonb_build_array(today));
+  today := today || '{"load":"heavy","placed_at":"2026-12-07 10:00+09"}';
+  perform public.fm_record_placements('2026-12-07', '2026-12-07 08:30+09', jsonb_build_array(today));
+  if (select count(*) from public.fm_placements) <> 2 or not exists (
+    select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'pending'
+      and load = 'heavy' and placed_at = '2026-12-07 10:00+09' and done_at is null
+  ) then raise exception '再計画で当日の配置を更新できなかった'; end if;
+
+  perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
+  perform public.fm_set_step_done(step.id, finished_at + interval '1 minute', '2026-12-07');
+  if not exists (select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'done'
+                   and done_at = finished_at)
+    or not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
+    then raise exception '完了の再送で最新の配置以外か完了時刻を上書きした'; end if;
+  perform public.fm_set_step_done(step.id, null, '2026-12-07');
+  if not exists (select 1 from public.fm_placements where plan_date = '2026-12-07'
+                   and outcome = 'pending' and done_at is null)
+    then raise exception '当日の完了を取り消せなかった'; end if;
+  perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
+  perform public.fm_set_step_done(step.id, null, '2026-12-08');
+
+  update public.fm_placements set outcome = 'missed' where plan_date < '2026-12-07' and outcome = 'pending';
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'missed')
+    then raise exception '前日の朝の未実行の配置を翌日に missed にできなかった'; end if;
+  perform public.fm_record_placements('2026-12-07', '2026-12-07 13:00+09', jsonb_build_array(today || '{"load":"light","placed_at":"2026-12-07 14:00+09"}'));
+  perform public.fm_record_placements('2026-12-06', '2026-12-06 13:00+09', jsonb_build_array(yesterday || '{"load":"light","placed_at":"2026-12-06 14:00+09"}'));
+  if not exists (select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'done'
+                   and done_at = finished_at and load = 'heavy' and placed_at = '2026-12-07 10:00+09')
+    or not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'missed'
+                   and load = 'normal' and placed_at = '2026-12-06 09:00+09')
+    then raise exception '翌日の取り消しか再計画で確定した配置が変わった'; end if;
+end
+$$;
+
+do $$
+declare
+  task_id_a uuid := current_setting('test.placement_task_id')::uuid;
+  step_id_a uuid := current_setting('test.placement_step_id')::uuid;
+  started timestamptz := now() - interval '25 minutes';
+  session_id uuid;
+  returned_id uuid;
+  invalid record;
+begin
+  select id into strict session_id from public.fm_upsert_focus_session(task_id_a, null, 20, started, null, false);
+  select id into strict returned_id from public.fm_upsert_focus_session(task_id_a, step_id_a, 25, started, now(), true);
+  if returned_id <> session_id or (select count(*) from public.fm_focus_sessions) <> 1 or not exists (
+    select 1 from public.fm_focus_sessions where id = session_id and ended_at = now() and completed
+      and step_id = step_id_a and planned_minutes = 25
+  ) then raise exception '開始と終了を同じ集中記録に保存できなかった'; end if;
+
+  perform public.fm_upsert_focus_session(task_id_a, null, 20, started, null, false);
+  if not exists (select 1 from public.fm_focus_sessions where id = session_id and ended_at = now() and completed
+                   and step_id = step_id_a and planned_minutes = 25)
+    then raise exception '開始の再送で集中の終了記録が変わった'; end if;
+
+  started := now() - interval '1 hour';
+  select id into strict session_id from public.fm_upsert_focus_session(task_id_a, step_id_a, 25, started, null, false);
+  select id into strict returned_id from public.fm_upsert_focus_session(task_id_a, null, 25, started, now(), true);
+  if returned_id <> session_id or (select count(*) from public.fm_focus_sessions where started_at = started) <> 1 or not exists (
+    select 1 from public.fm_focus_sessions where id = session_id and step_id = step_id_a and ended_at = now() and completed
+  ) then raise exception '終了時にステップを省くと開始時のステップを同じ集中記録に保てなかった'; end if;
+
+  for invalid in select * from (values
+    (now(), null::timestamptz, true),
+    (now() - interval '24 hours 1 second', null, false),
+    (now() + interval '5 minutes 1 second', null, false),
+    (now(), now() - interval '1 second', false),
+    (now(), now() + interval '4 hours 1 second', true)
+  ) as cases(start_time, end_time, completed) loop
+    begin
+      insert into public.fm_focus_sessions (task_id, planned_minutes, started_at, ended_at, completed)
+        values (task_id_a, 25, invalid.start_time, invalid.end_time, invalid.completed);
+      raise exception '不正な集中記録を保存できた: %', invalid;
+    exception when check_violation then null;
+    end;
+  end loop;
+end
+$$;
+
+do $$
+declare
+  task uuid;
+  kept uuid;
+  replaced uuid;
+  kept_block jsonb;
+  replaced_block jsonb;
+  other_block jsonb;
+  replaced_placement uuid;
+  complete_time timestamptz;
+begin
+  insert into public.fm_tasks (title, goal, due_at) values ('再計画するタスク', '保つ目標', now()) returning id into task;
+  insert into public.fm_task_steps (task_id, title) values (task, '残す') returning id into kept;
+  insert into public.fm_task_steps (task_id, title) values (task, '入れ替える') returning id into replaced;
+  kept_block := jsonb_build_object('task_id', task, 'step_id', kept, 'placed_at', '2026-12-10 10:00+09', 'load', 'normal');
+  replaced_block := kept_block || jsonb_build_object('step_id', replaced);
+  other_block := kept_block || jsonb_build_object('task_id', current_setting('test.placement_task_id'),
+                                                    'step_id', current_setting('test.placement_step_id'));
+  perform public.fm_record_placements('2026-12-09', '2026-12-09 08:00+09', jsonb_build_array(kept_block, other_block));
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 08:00+09', jsonb_build_array(kept_block, replaced_block));
+  select id into strict replaced_placement from public.fm_placements where step_id = replaced;
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:00+09', jsonb_build_array(kept_block));
+  if not exists (select 1 from public.fm_placements where id = replaced_placement and outcome = 'dropped')
+    or not exists (select 1 from public.fm_placements where step_id = kept and plan_date = '2026-12-10' and outcome = 'pending')
+    or (select count(*) from public.fm_placements where plan_date = '2026-12-09' and outcome = 'pending') <> 2
+    then raise exception '再計画で外れた当日のステップだけを取り下げられなかった'; end if;
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:15+09', '[]');
+  if (select count(*) from public.fm_placements where plan_date = '2026-12-10' and outcome = 'dropped') <> 2
+    then raise exception '空の再計画で当日のステップを取り下げられなかった'; end if;
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:30+09', jsonb_build_array(kept_block, replaced_block));
+  if not exists (select 1 from public.fm_placements where id = replaced_placement and outcome = 'pending')
+    then raise exception '計画に戻したステップが元の配置に戻らなかった'; end if;
+  delete from public.fm_task_steps where id = replaced and done_at is null;
+  if not exists (select 1 from public.fm_placements where id = replaced_placement and step_id is null and task_id = task
+                   and outcome = 'dropped' and placed_at = '2026-12-10 10:00+09')
+    then raise exception '再分解で消したステップの配置履歴が残らなかった'; end if;
+
+  perform public.fm_complete_task(task, '{"title":"完了したタスク","load":"light","due_at":null}');
+  select completed_at into strict complete_time from public.fm_tasks where id = task and status = 'done'
+    and title = '完了したタスク' and load = 'light' and due_at is null and goal = '保つ目標';
+  perform public.fm_complete_task(task, '{}');
+  if complete_time is null or not exists (select 1 from public.fm_tasks where id = task and completed_at = complete_time)
+    or (select count(*) from public.fm_placements where step_id = kept and outcome = 'dropped') <> 2
+    or not exists (select 1 from public.fm_placements where task_id <> task and plan_date = '2026-12-09' and outcome = 'pending')
+    then raise exception 'タスクの完了と配置の取り下げが一致しない'; end if;
+  perform public.fm_record_placements('2026-12-10', '2026-12-10 09:45+09', jsonb_build_array(kept_block));
+  update public.fm_placements set outcome = 'missed' where plan_date < '2026-12-11' and outcome = 'pending';
+  if (select count(*) from public.fm_placements where task_id = task and outcome = 'dropped') <> 3
+    or not exists (select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'done')
+    or not exists (select 1 from public.fm_placements where plan_date = '2026-12-09' and outcome = 'missed')
+    then raise exception '完了後の再計画か翌日更新で配置結果が変わった'; end if;
+end
+$$;
 insert into public.fm_condition_daily (day, score, level) values ('2026-12-07', 62, 'steady');
 insert into public.fm_mcp_keys (label, key_hash) values ('test', encode(extensions.digest('key-a', 'sha256'), 'hex'));
+
+do $$
+declare
+  colors text[] := array['#3EC5AD', '#887DDD', '#7491D0', '#C94EB9', '#E97660'];
+  call uuid;
+  open_call uuid;
+  other_call uuid;
+  task_item uuid;
+  memory_item uuid;
+  plan_item uuid;
+  open_item uuid;
+  new_task uuid := gen_random_uuid();
+  existing int;
+  applied int;
+  ended timestamptz;
+  tasks jsonb;
+  steps jsonb;
+  memories jsonb;
+  plan_memory jsonb;
+  plans jsonb;
+begin
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'task', '通話のタスク') returning id into task_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '長く覚えること') returning id into memory_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '予定を動かす') returning id into plan_item;
+  select count(*) into existing from public.fm_categories;
+  tasks := jsonb_build_array(jsonb_build_object('item_id', task_item, 'id', new_task, 'title', '通話のタスク',
+                                                'category', '通話の区分', 'due_at', null, 'goal', '出し終える'));
+  steps := jsonb_build_array(
+    jsonb_build_object('task_id', new_task, 'title', '通話のタスク（1/2）', 'minutes', 25, 'position', 0),
+    jsonb_build_object('task_id', new_task, 'title', '通話のタスク（2/2）', 'minutes', 25, 'position', 1));
+  memories := jsonb_build_array(jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '長く覚えること',
+                                                   'expires_at', null, 'category', null));
+  plan_memory := jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '予定を動かす',
+                                    'expires_at', now() + interval '2 days', 'category', null);
+  plans := jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_title', 'A のタスク', 'due_at', '2026-12-20 09:00+09'));
+
+  if public.fm_apply_call_items(call, array[task_item, gen_random_uuid()], tasks, steps, '[]', memories, colors, true) is not null
+    then raise exception '通話の項目でない ID が混ざった反映が通った'; end if;
+  if public.fm_apply_call_items(call, array[task_item, memory_item], tasks, steps, '[]', '[]', colors, true) is not null
+    then raise exception '内容の欠けた反映が通った'; end if;
+  begin
+    perform public.fm_apply_call_items(call, array[task_item, memory_item], tasks,
+                                       jsonb_build_array(steps -> 0 || '{"minutes":3}'), '[]', memories, colors, true);
+    raise exception '範囲外の所要時間で反映できた';
+  exception when check_violation then null;
+  end;
+  if exists (select 1 from public.fm_call_items where call_id = call and accepted is not null)
+    or exists (select 1 from public.fm_tasks where source = 'call')
+    or exists (select 1 from public.fm_memories where call_id = call)
+    or exists (select 1 from public.fm_categories where name = '通話の区分')
+    or (select ended_at from public.fm_calls where id = call) is not null
+    then raise exception '失敗した反映で書き込みが残った'; end if;
+
+  if public.fm_apply_call_items(call, array[task_item, memory_item], tasks, steps, '[]', memories, colors, true) <> 2
+    then raise exception '反映した件数が違う'; end if;
+  if not exists (
+    select 1 from public.fm_tasks t join public.fm_categories c on c.id = t.category_id
+    where t.id = new_task and t.status = 'open' and t.source = 'call' and t.goal = '出し終える'
+      and c.name = '通話の区分' and c.color = colors[existing % 5 + 1] and c.position = existing
+  ) or (select count(*) from public.fm_task_steps where task_id = new_task) <> 2
+    or not exists (select 1 from public.fm_memories where call_id = call and kind = 'long' and expires_at is null)
+    or (select accepted from public.fm_call_items where id = plan_item) is distinct from false
+    or (select ended_at from public.fm_calls where id = call) is null
+    then raise exception '通話の確認結果を反映できなかった'; end if;
+  select ended_at into strict ended from public.fm_calls where id = call;
+
+  applied := public.fm_apply_call_items(call, array[task_item, memory_item], tasks, steps, '[]', memories, colors, true);
+  if applied <> 2
+    or (select count(*) from public.fm_tasks where source = 'call') <> 1
+    or (select count(*) from public.fm_memories where call_id = call) <> 1
+    then raise exception '反映の再送で二重に書いた'; end if;
+
+  applied := public.fm_apply_call_items(call, array[plan_item], '[]', '[]', plans, jsonb_build_array(plan_memory), colors, true);
+  if applied <> 1
+    or not exists (select 1 from public.fm_tasks where title = 'A のタスク' and due_at = '2026-12-20 09:00+09')
+    or (select count(*) from public.fm_memories where call_id = call and kind = 'short') <> 1
+    or (select ended_at from public.fm_calls where id = call) <> ended
+    then raise exception '見送った予定を選び直して反映できなかった'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into open_call;
+  insert into public.fm_call_items (call_id, item_group, title) values (open_call, 'memory', '終えずに覚える') returning id into open_item;
+  applied := public.fm_apply_call_items(open_call, array[open_item], '[]', '[]', '[]',
+                                        jsonb_build_array(memories -> 0 || jsonb_build_object('item_id', open_item)), colors, false);
+  if applied <> 1
+    or (select accepted from public.fm_call_items where id = open_item) is not true
+    or (select ended_at from public.fm_calls where id = open_call) is not null
+    then raise exception '通話を終えない反映で終了時刻が入った'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into other_call;
+  insert into public.fm_call_items (call_id, item_group, title) values (other_call, 'task', 'B から触れない') returning id into open_item;
+  perform set_config('test.call_id', other_call::text, false);
+  perform set_config('test.call_item_id', open_item::text, false);
+  delete from public.fm_tasks where source = 'call';
+end
+$$;
 
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$
 begin
   if (select count(*) from public.fm_tasks) <> 0 then raise exception 'B に A のタスクが見えている'; end if;
+  if exists (select 1 from public.fm_placements) then raise exception 'B に A の配置が見えている'; end if;
   if (select count(*) from public.fm_mcp_keys) <> 0 then raise exception 'B に A の接続キーが見えている'; end if;
   begin
     insert into public.fm_tasks (user_id, title) values ('00000000-0000-0000-0000-00000000000a', '他人として書く');
     raise exception 'B が A として書けてしまった';
   exception when insufficient_privilege then null;
   end;
+  if exists (select from public.fm_captures) then raise exception 'B に A の録音が見えている'; end if;
+  begin
+    insert into public.fm_captures (user_id, capture_id) values
+      ('00000000-0000-0000-0000-00000000000a', '00000000-0000-4000-8000-000000000002');
+    raise exception 'B が A として録音を書けた';
+  exception when insufficient_privilege then null;
+  end;
   update public.fm_tasks set title = '書き換え';
   if found then raise exception 'B が A のタスクを更新できた'; end if;
+  if public.fm_apply_call_items(current_setting('test.call_id')::uuid, array[current_setting('test.call_item_id')::uuid],
+       '[]', '[]', '[]', '[]', array['#3EC5AD'], true) is not null
+    then raise exception 'B が A の通話の項目を反映できた'; end if;
+  if public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', array['#3EC5AD'], true) <> 0
+    then raise exception 'B の空の反映が 0 件にならなかった'; end if;
+end
+$$;
+
+-- B は A と同じ録音 ID を使える。ステップ登録に失敗した場合は親と録音 ID も巻き戻る。
+do $$
+declare
+  capture uuid := '00000000-0000-4000-8000-000000000001';
+  task uuid := '00000000-0000-4000-8000-000000000002';
+  tasks jsonb := jsonb_build_array(jsonb_build_object('id', task, 'title', 'B のタスク'));
+  step jsonb := jsonb_build_object('task_id', task, 'title', 'B のステップ', 'position', 0);
+begin
+  begin
+    perform public.fm_save_capture(capture, tasks, jsonb_build_array(step || '{"minutes":1}'));
+    raise exception '範囲外の所要時間が通った';
+  exception when check_violation then null;
+  end;
+  if exists (select from public.fm_tasks) or exists (select from public.fm_captures) then
+    raise exception '失敗した登録のタスクまたは録音 ID が残った';
+  end if;
+  if not public.fm_save_capture(capture, tasks, jsonb_build_array(step || '{"minutes":25}')) then
+    raise exception '失敗した録音を再登録できない';
+  end if;
+  if (select count(*) from public.fm_task_steps where task_id = task) <> 1 then
+    raise exception '再試行でステップが登録されなかった';
+  end if;
+  delete from public.fm_tasks where id = task;
+  if public.fm_save_capture(capture, tasks, jsonb_build_array(step || '{"minutes":25}'))
+    or exists (select from public.fm_tasks) then raise exception '削除済みのタスクが再登録された'; end if;
+end
+$$;
+
+do $$
+declare
+  own_task uuid;
+  own_step uuid;
+  other_own_task uuid;
+begin
+  insert into public.fm_tasks (title) values ('B のタスク') returning id into own_task;
+  insert into public.fm_task_steps (task_id, title) values (own_task, 'B のステップ') returning id into own_step;
+  insert into public.fm_tasks (title) values ('B の別のタスク') returning id into other_own_task;
+  if exists (select 1 from public.fm_upsert_focus_session(current_setting('test.placement_task_id')::uuid,
+                   null, 25, now(), null, false))
+    or exists (select 1 from public.fm_upsert_focus_session(own_task,
+                   current_setting('test.placement_step_id')::uuid, 25, now(), null, false))
+    or exists (select 1 from public.fm_upsert_focus_session(other_own_task, own_step, 25, now(), null, false))
+    then raise exception 'B が他人のタスクか所属の違うステップで集中を書けた'; end if;
+  if exists (select 1 from public.fm_focus_sessions) then raise exception 'B の不正な集中記録が残った'; end if;
+  begin
+    insert into public.fm_placements (user_id, task_id, step_id, plan_date, load, placed_at)
+      values ('00000000-0000-0000-0000-00000000000a', own_task, own_step, '2026-12-07', 'light', now());
+    raise exception 'B が A として配置を書けた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.fm_placements (task_id, step_id, plan_date, load, placed_at)
+      values (other_own_task, own_step, '2026-12-07', 'light', now());
+    raise exception 'B が所属タスクの違う自分のステップに配置を書けた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.fm_placements (task_id, step_id, plan_date, load, placed_at)
+      values (current_setting('test.placement_task_id')::uuid, current_setting('test.placement_step_id')::uuid,
+              '2026-12-07', 'light', now());
+    raise exception 'B が A のステップに配置を書けた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    insert into public.fm_placements (task_id, plan_date, load, placed_at)
+      values (current_setting('test.placement_task_id')::uuid, '2026-12-07', 'light', now());
+    raise exception 'B が A のタスクにステップなしで配置を書けた';
+  exception when insufficient_privilege then null;
+  end;
+  perform public.fm_record_placements('2026-12-20', '2026-12-20 08:00+09', jsonb_build_array(jsonb_build_object(
+    'task_id', current_setting('test.placement_task_id'), 'step_id', current_setting('test.placement_step_id'),
+    'load', 'light', 'placed_at', now()
+  )));
+  if exists (select 1 from public.fm_placements) then raise exception 'RPC で A のステップを B の配置として書けた'; end if;
+  if exists (select 1 from public.fm_set_step_done(current_setting('test.placement_step_id')::uuid, now(), '2026-12-07'))
+    then raise exception 'B が A のステップを完了にできた'; end if;
 end
 $$;
 
@@ -32,6 +379,26 @@ begin
   begin
     perform count(*) from public.fm_tasks;
     raise exception 'anon がテーブルを読めた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform count(*) from public.fm_placements;
+    raise exception 'anon が配置を読めた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.fm_record_placements('2026-12-07', '2026-12-07 08:00+09', '[]');
+    raise exception 'anon が計画の記録を呼べた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.fm_set_step_done(current_setting('test.placement_step_id')::uuid, now(), '2026-12-07');
+    raise exception 'anon がステップの完了を呼べた';
+  exception when insufficient_privilege then null;
+  end;
+  begin
+    perform public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', '{}', false);
+    raise exception 'anon が通話の反映を呼べた';
   exception when insufficient_privilege then null;
   end;
   v := public.fm_mcp_tasks('key-a');
@@ -49,7 +416,16 @@ $$;
 reset role;
 do $$
 begin
+  if exists (select 1 from public.fm_placements where plan_date = '2026-12-20')
+    then raise exception 'B が RPC で A の配置を書けた'; end if;
+  if exists (
+    select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fm_placements'
+      and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'outcome', 'done_at', 'created_at')
+  ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
+  if exists (select 1 from public.fm_call_items where id = current_setting('test.call_item_id')::uuid and accepted is not null)
+    or exists (select 1 from public.fm_calls where id = current_setting('test.call_id')::uuid and ended_at is not null)
+    then raise exception 'B の反映で A の通話が変わった'; end if;
 end
 $$;
 select 'rls ok' as result;

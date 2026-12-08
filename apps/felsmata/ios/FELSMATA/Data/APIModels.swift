@@ -47,6 +47,7 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var completedAt: Date?
     var fmTaskSteps: [StepDTO]
     var fmPrepRequests: [PrepDTO]?
+    var minutes: Int?
 }
 
 struct MeResponse: Codable {
@@ -180,6 +181,7 @@ struct DayPlanDTO: Codable, Equatable {
     var windDownAt: Date
     var bedtimeAt: Date
     var sleepDebtMinutes: Int
+    var reasonKey: String?
 }
 
 struct ConditionDayDTO: Codable, Equatable {
@@ -234,13 +236,13 @@ struct CallStartResponse: Codable {
     var variables: [String: String]
 }
 
-struct NotedItem: Encodable, Equatable {
+struct NotedItem: Codable, Equatable {
     var group: String
     var title: String
 }
 
 struct CallFinishInput: Encodable {
-    var conversationId: String
+    var conversationId: String?
     var noted: [NotedItem]
     var transcript: String
 }
@@ -274,20 +276,21 @@ struct CallFinishResponse: Codable {
     var call: CallDTO
     var items: [CallItemDTO]
     var transcript: String
+    var degraded: Bool?
+    var degradedReason: String?
 }
 
 struct CallsResponse: Codable {
     var calls: [CallDTO]
 }
 
-struct CaptureTask: Codable, Equatable {
-    var title: String
-    var minutes: Int
-    var dueAt: String?
-}
-
-struct CaptureResponse: Codable {
-    var tasks: [CaptureTask]
+extension APIClient {
+    func registerCapture(_ id: UUID, transcript: String) async throws -> [TaskDTO] {
+        struct Input: Encodable { let transcript: String; let captureId: UUID }
+        struct Response: Decodable { let createdTasks: [TaskDTO] }
+        let response: Response = try await send("POST", "/v1/capture/extract", Input(transcript: transcript, captureId: id))
+        return response.createdTasks
+    }
 }
 
 struct PlannedCall: Codable, Equatable {

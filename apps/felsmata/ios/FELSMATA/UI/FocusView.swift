@@ -10,6 +10,7 @@ struct FocusView: View {
     @State private var left = 0
     @State private var running = true
     @State private var endsAt = Date.now
+    @State private var sessionLog = FocusSessionLog()
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var task: TaskItem? { store.task(target.taskID) }
@@ -19,7 +20,7 @@ struct FocusView: View {
         VStack(spacing: 0) {
             HStack {
                 Button {
-                    dismiss()
+                    finish(.stopped)
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 18, weight: .semibold))
@@ -67,7 +68,7 @@ struct FocusView: View {
             Spacer()
 
             HStack(spacing: 28) {
-                RoundButton(symbol: "xmark", label: "ここでやめる") { dismiss() }
+                RoundButton(symbol: "xmark", label: "ここでやめる") { finish(.stopped) }
                 RoundButton(symbol: running ? "pause.fill" : "play.fill", label: running ? "一時停止" : "再開",
                             size: 76, background: Theme.fill, foreground: .white) {
                     running.toggle()
@@ -86,14 +87,18 @@ struct FocusView: View {
         .padding(.bottom, 12)
         .screenBackground()
         .onAppear {
-            total = (sub?.minutes ?? 0) * 60
+            let minutes = sub?.minutes ?? 0
+            total = minutes * 60
             left = total
             endsAt = Date.now.addingTimeInterval(TimeInterval(total))
+            sessionLog.start(taskId: target.taskID, stepId: target.subID,
+                             plannedMinutes: minutes)?.send(using: store.api)
             FocusShield.start()
             FocusLiveActivity.start(task: task?.title ?? "", step: sub?.title ?? "", endsAt: endsAt)
         }
         .onReceive(NotificationCenter.default.publisher(for: .focusCompleteRequested)) { _ in finish() }
         .onDisappear {
+            sessionLog.end(.stopped)?.send(using: store.api)
             FocusShield.stop()
             FocusLiveActivity.end()
         }
@@ -113,8 +118,10 @@ struct FocusView: View {
             .accessibilityLabel(label)
     }
 
-    private func finish() {
-        if sub?.done == false {
+    private func finish(_ outcome: FocusSessionLog.Outcome = .completed) {
+        guard !sessionLog.hasEnded else { return }
+        sessionLog.end(outcome)?.send(using: store.api)
+        if outcome == .completed, sub?.done == false {
             store.toggle(sub: target.subID, in: target.taskID)
         }
         dismiss()

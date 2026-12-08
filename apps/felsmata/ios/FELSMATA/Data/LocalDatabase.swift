@@ -30,6 +30,8 @@ struct TranscriptRecord: Codable, FetchableRecord, PersistableRecord {
     var callId: String
     var at: Date
     var text: String
+    var conversationId: String?
+    var noted: [NotedItem]?
 }
 
 struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableRecord {
@@ -100,6 +102,12 @@ final class LocalDatabase: Sendable {
                 table.column("place", .text)
             }
         }
+        migrator.registerMigration("v2") { db in
+            try db.alter(table: TranscriptRecord.databaseTableName) { table in
+                table.add(column: "conversationId", .text)
+                table.add(column: "noted", .text)
+            }
+        }
         try migrator.migrate(queue)
     }
 
@@ -125,10 +133,19 @@ final class LocalDatabase: Sendable {
         }
     }
 
-    func saveTranscript(callId: UUID, text: String, at: Date = .now) throws {
-        try queue.write { db in
-            try TranscriptRecord(callId: callId.uuidString, at: at, text: text).save(db)
+    func save(_ transcript: TranscriptRecord) throws {
+        try queue.write { db in try transcript.save(db) }
+    }
+
+    /// この端末に記録が残っている通話。新しい順。
+    func transcripts(callIds: [UUID]) throws -> [TranscriptRecord] {
+        try queue.read { db in
+            try TranscriptRecord.filter(callIds.map(\.uuidString).contains(Column("callId"))).order(Column("at").desc).fetchAll(db)
         }
+    }
+
+    func removeTranscript(callId: UUID) throws {
+        _ = try queue.write { db in try TranscriptRecord.deleteOne(db, key: callId.uuidString) }
     }
 
     func record(_ outcome: CallOutcome) throws {

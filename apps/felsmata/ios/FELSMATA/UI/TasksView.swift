@@ -1,31 +1,22 @@
 import SwiftUI
 
-private enum TaskFilter: String, CaseIterable {
-    case today = "今日", soon = "近日", done = "完了"
-}
-
 struct TasksView: View {
     @Environment(Store.self) private var store
-    @State private var filter: TaskFilter?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filter = TaskListFilter()
     @State private var category: String?
     @State private var openID: UUID?
+    @State private var retained: TaskListing.CardPosition?
     @State private var draft = ""
 
-    private var visible: [TaskItem] {
-        store.tasks.filter { task in
-            guard category == nil || task.category == category else { return false }
-            return switch filter {
-            case nil: true
-            case .done: task.isDone
-            case .today: !task.isDone && task.when == .today
-            case .soon: !task.isDone && task.when == .soon
-            }
-        }
-    }
+    private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
     var body: some View {
+        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: .now,
+                                  completedPageIsFull: store.completedPageIsFull, retained: retained)
+        let displayedCompletion = store.focus == nil ? listing.displayedCompletion : nil
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ScreenHeader(title: "タスク")
 
                 HStack(spacing: 4) {
@@ -42,25 +33,26 @@ struct TasksView: View {
                 }
                 .padding(.top, 6)
 
-                HStack(spacing: 8) {
-                    ForEach(TaskFilter.allCases, id: \.self) { item in
-                        Button {
-                            filter = filter == item ? nil : item
-                        } label: {
-                            Text(item.rawValue)
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(filter == item ? .white : Theme.text3)
-                                .padding(.horizontal, 10)
-                                .frame(height: 30)
-                                .background(filter == item ? Theme.surface2 : .clear, in: Capsule())
+                TaskStateChips(listing: listing, selection: $filter.state)
+                    .padding(.vertical, 4)
+
+                let notices = WatchLink.shared.captures.notices
+                if !notices.isEmpty {
+                    sectionTitle("Watch の録音", count: nil)
+                    VStack(spacing: 0) {
+                        ForEach(notices) { notice in
+                            if notice.id != notices.first?.id {
+                                Divider().overlay(Theme.line)
+                            }
+                            recordingRow(notice)
                         }
                     }
+                    .padding(.horizontal, 12)
+                    .card()
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 6)
 
-                if filter == nil, category == nil, !store.inbox.isEmpty {
-                    sectionTitle("Inbox", count: store.inbox.count)
+                if filter.state == nil, category == nil, !store.inbox.isEmpty {
+                    sectionTitle("Inbox", count: String(store.inbox.count))
                     VStack(spacing: 0) {
                         ForEach(Array(store.inbox.enumerated()), id: \.element.id) { index, item in
                             if index > 0 { Divider().overlay(Theme.line) }
@@ -70,19 +62,31 @@ struct TasksView: View {
                     .padding(.leading, 14)
                     .padding(.trailing, 6)
                     .card()
-                    sectionTitle("タスク", count: nil)
                 }
 
-                VStack(spacing: 10) {
-                    ForEach(visible) { task in
-                        TaskCard(task: task, isOpen: openID == task.id) {
-                            withAnimation(.easeOut(duration: 0.22)) {
-                                openID = openID == task.id ? nil : task.id
+                ForEach(listing.sections) { section in
+                    Section {
+                        if filter.showsCards(in: section.kind) {
+                            ForEach(section.tasks) { task in
+                                TaskCard(task: task, isOpen: openID == task.id) {
+                                    withAnimation(listAnimation) {
+                                        openID = openID == task.id ? nil : task.id
+                                        retained = nil
+                                    }
+                                } beforeEditingSteps: {
+                                    retained = section.position(of: task)
+                                }
+                                .padding(.bottom, 8)
                             }
+                        }
+                    } header: {
+                        switch section.kind {
+                        case .today: sectionTitle("今日", count: nil)
+                        case .soon: sectionTitle("近日", count: nil)
+                        case .done: completedHeader(listing)
                         }
                     }
                 }
-                .padding(.top, 10)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -91,6 +95,48 @@ struct TasksView: View {
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
         .safeAreaInset(edge: .bottom) { addBar }
+        .onChange(of: filter.state) { retained = nil }
+        .onChange(of: category) { retained = nil }
+        .onChange(of: store.tab) { retained = nil }
+        .animation(listAnimation, value: displayedCompletion)
+        .task(id: displayedCompletion) {
+            guard let position = displayedCompletion else { return }
+            do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            if retained == position { retained = nil }
+        }
+    }
+
+    private func recordingRow(_ notice: CaptureNotice) -> some View {
+        let date = notice.finishedAt.formatted(.dateTime.month().day().hour().minute().second())
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(date)
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+                Text(notice.text)
+                    .font(.subheadline)
+            }
+            .monospacedDigit()
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if notice.canRetry {
+                Button { WatchLink.shared.retry(notice.id) } label: {
+                    Text("再試行")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("\(date)の録音を再試行")
+            }
+            Button(role: .destructive) { WatchLink.shared.deleteRecording(notice.id) } label: {
+                Text("削除")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.caution)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(date)の録音を削除")
+        }
+        .padding(.vertical, 4)
     }
 
     private var addBar: some View {
@@ -124,16 +170,16 @@ struct TasksView: View {
         guard !title.isEmpty else { return }
         store.add(title: title, category: category)
         draft = ""
-        filter = nil
+        filter.state = nil
     }
 
-    private func sectionTitle(_ title: String, count: Int?) -> some View {
+    private func sectionTitle(_ title: String, count: String?) -> some View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(Theme.text3)
             if let count {
-                Text("\(count)")
+                Text(count)
                     .font(.system(size: 12, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text2)
@@ -142,46 +188,30 @@ struct TasksView: View {
                     .background(Theme.surface2, in: Capsule())
             }
         }
-        .padding(.top, 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.top, 12)
         .padding(.bottom, 8)
     }
-}
 
-private struct InboxRow: View {
-    @Environment(Store.self) private var store
-    let item: InboxItem
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text3)
-                .frame(width: 20)
-            Text(item.title)
-                .font(.system(size: 15, weight: .semibold))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Button {
-                withAnimation { store.drop(item) }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.text3)
-                    .frame(width: 40, height: 44)
+    private func completedHeader(_ listing: TaskListing) -> some View {
+        Button {
+            withAnimation(listAnimation) { filter.showsCompleted.toggle() }
+        } label: {
+            HStack(spacing: 8) {
+                sectionTitle("完了", count: listing.countText(for: .done))
+                Image(systemName: filter.showsCompleted ? "chevron.up" : "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.text2)
+                    .accessibilityHidden(true)
             }
-            .accessibilityLabel("捨てる")
-            Button {
-                withAnimation { store.accept(item) }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
-            }
-            .accessibilityLabel("追加")
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
         }
-        .frame(height: 52)
+        .buttonStyle(.plain)
+        .accessibilityLabel(TaskState.done.accessibilityLabel(countDescription: listing.countDescription(for: .done)))
+        .accessibilityValue(filter.showsCompleted ? "展開中" : "折りたたみ中")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -190,6 +220,7 @@ private struct TaskCard: View {
     let task: TaskItem
     let isOpen: Bool
     let toggle: () -> Void
+    let beforeEditingSteps: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -267,6 +298,7 @@ private struct TaskCard: View {
 
             ForEach(task.subs) { sub in
                 Button {
+                    beforeEditingSteps()
                     store.toggle(sub: sub.id, in: task.id)
                 } label: {
                     HStack(spacing: 12) {
@@ -327,6 +359,7 @@ private struct TaskCard: View {
                 Spacer()
                 if let next = task.nextSub {
                     Button {
+                        beforeEditingSteps()
                         store.startFocus(on: task.id)
                     } label: {
                         Label("\(next.minutes)分", systemImage: "play.fill")
