@@ -7,6 +7,7 @@ import type { Env } from "../env";
 import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, memoryRow, type CallItemRow } from "../models";
 import { askStructured } from "../openai";
+import { schedulerFor } from "../scheduler";
 import { logUpstreamStatus } from "../upstream-log";
 import { capture } from "./capture";
 import { dayInput, todaysPlan } from "./plan";
@@ -158,6 +159,7 @@ export const calls = new Hono<AppEnv>()
     ]);
     const [call] = await db.insert("fm_calls", { kind: input.kind }, callRow);
     if (!call) throw new HttpError(502, "database_error");
+    if (input.kind === "morning" || input.kind === "evening") await schedulerFor(c.env, c.var.user.userId).answered(input.kind);
     return c.json({
       callId: call.id,
       conversationToken: token.token,

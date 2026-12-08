@@ -4,7 +4,7 @@ export {
   BREAK_MINUTES, STEP_MINUTES, capacityFor, isHeavyDeferred, isHeavyPromoted, orderForCondition,
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";
-export { atLocal, localDate } from "./time.js";
+export { addDays, atLocal, localDate } from "./time.js";
 export { placeBlocks, type Block, type FreeWindow, type PendingStep } from "./focus-blocks.js";
 export * from "./model.js";
 export {
