@@ -69,7 +69,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
         case .toggleMic: store.activeCall?.toggleMic()
         case .applyCall:
             Task {
-                await store.activeCall?.apply()
+                guard let session = store.activeCall, await session.apply(), store.activeCall === session else { return }
                 store.activeCall = nil
             }
         case .closeCall:

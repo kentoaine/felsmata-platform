@@ -5,7 +5,7 @@ import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
-import { callItemRow } from "../src/models";
+import { callItemRow, callRow } from "../src/models";
 import { calls } from "../src/routes/calls";
 
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
@@ -23,7 +23,10 @@ function fakePostgrest(call: { ended_at: string | null; summary: string } | null
     const table = pathname.replace("/rest/v1/", "");
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
     sent.push({ method: init.method ?? "GET", table, query: search, body });
-    if (table === "fm_calls") return Promise.resolve(Response.json(row ? [Object.assign(row, body ?? {})] : []));
+    if (table === "fm_calls") {
+      const matches = row && (searchParams.get("ended_at") !== "is.null" || row.ended_at === null);
+      return Promise.resolve(Response.json(matches ? [Object.assign(row, body ?? {})] : []));
+    }
     if (table === "fm_call_items") {
       if (init.method === "POST" && Array.isArray(body)) {
         const inserted = body.map((item: object) => ({ id: crypto.randomUUID(), accepted: null, ...item }));
@@ -112,6 +115,35 @@ describe("通話の終了処理", () => {
     expect(body).not.toHaveProperty("degradedReason");
     expect(asked[0]?.user).toBe("本人: 水理学の課題を今日やる");
     expect(sent.find((call) => call.method === "PATCH" && call.table === "fm_calls")?.body).toMatchObject({ summary: "今日は18時から水理学" });
+  });
+
+  it("モデルが0件を返しても、拾ったメモを既定の詳細で保存して通話を終了する", async () => {
+    const result = { summary: extracted.summary, items: [] };
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { noted: [{ group: "task", title: "課題を提出する" }] });
+    expect(response.status).toBe(200);
+    const body: unknown = await response.json();
+    expect(body).toHaveProperty("call.ended_at", expect.any(String));
+    expect(body).toMatchObject({
+      call: { summary: extracted.summary },
+      items: [{ item_group: "task", title: "課題を提出する", detail: { minutes: null, dueAt: null, category: null, goal: null, taskTitle: null, lasting: false } }],
+    });
+  });
+
+  it("モデルがメモの一部だけを返したら、同じキーにはモデルの詳細を使い、残りのメモも保存する", async () => {
+    const result = { ...extracted, items: [{ ...extracted.items[0], title: "課題 A を解く" }] };
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const noted = [{ group: "task", title: "課題　Ａ を解く" }, { group: "memory", title: "昼は図書館" }];
+    const response = await finish(db, { noted });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      items: [
+        { item_group: "task", title: "課題 A を解く", detail: { minutes: 25, category: "授業" } },
+        { item_group: "memory", title: "昼は図書館", detail: { minutes: null, category: null, lasting: false } },
+      ],
+    });
   });
 
   it.each([
@@ -209,22 +241,21 @@ describe("通話の終了処理", () => {
     expect(await response.json()).toEqual({ error: code });
   });
 
-  it("縮退後の全件確認と再実行で、採用・却下した候補を除き、新しい候補と要約を保存する", async () => {
+  it("確認済みのまま終了していない通話の再実行で、採用・却下した候補を除き、新しい候補と要約を保存する", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
     const task = { group: "task", title: "水理学 Ａ の課題" };
     const memory = { group: "memory", title: "昼は図書館" };
     const noted = [task, memory];
-    const saved = await saveDegradedNotes(db, noted);
-    const acceptedIds = saved.filter((item) => item.title === task.title).map((item) => item.id);
-    const applied = await postCall(db, "apply", { acceptedIds });
-    expect(await applied.json()).toEqual({ applied: 1 });
+    const stored = [
+      { id: itemId, accepted: true, item_group: task.group, title: task.title },
+      { id: crypto.randomUUID(), accepted: false, item_group: memory.group, title: memory.title },
+    ];
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, stored);
 
     const title = "  水理学   A　の課題  ";
     const candidates = [{ group: "task", title }, memory, { group: "plan", title: task.title }];
     const result = { ...extracted, items: candidates.map((item) => ({ ...extracted.items[0], ...item })) };
     const asked = stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] }) });
-    const beforeRetry = sent.length;
     const response = await finish(db, { noted, transcript: "本人: 課題の日程も決めた" });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ items: [{ item_group: "plan", title: task.title }] });
@@ -232,8 +263,8 @@ describe("通話の終了処理", () => {
     const confirmedLine = asked[0]?.system.split("\n").find((line) => line.includes("確認した項目"));
     expect(confirmedLine).toContain(`task:${task.title}`);
     expect(confirmedLine).toContain(`memory:${memory.title}`);
-    expect(asked[0]?.system).toContain("通話中に拾ったメモ: なし");
-    const writes = sent.slice(beforeRetry).filter((call) => call.method !== "GET");
+    expect(asked[0]?.system).toContain("通話中に拾ったメモ（title を変えずに items に含める）: なし");
+    const writes = sent.filter((call) => call.method !== "GET");
     expect(writes).toMatchObject([
       { method: "DELETE", table: "fm_call_items", query: `?call_id=eq.${callId}&accepted=is.null` },
       { method: "POST", table: "fm_call_items", body: [{ item_group: "plan", title: task.title }] },
@@ -242,21 +273,27 @@ describe("通話の終了処理", () => {
     expect(writes[2]?.body).toHaveProperty("ended_at", expect.any(String));
   });
 
-  it("縮退後に全件を反映済みで再抽出に失敗したら、502 を返して何も書き換えない", async () => {
+  it.each([
+    { code: "model_error", noted: [{ group: "task", title: "課題を提出する" }], model: new Response(null, { status: 429 }) },
+    { code: "model_output_invalid", noted: [], model: Response.json({ choices: [] }) },
+  ])("全件確認済みなら再抽出が $code でも、確認し直す項目がないため通話を終了する", async ({ code, noted, model }) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
-    const noted = [{ group: "task", title: "課題を提出する" }];
-    const saved = await saveDegradedNotes(db, noted);
-    const applied = await postCall(db, "apply", { acceptedIds: saved.map((item) => item.id) });
-    expect(await applied.json()).toEqual({ applied: 1 });
-
-    const asked = stubUpstreams({ model: new Response(null, { status: 429 }) });
-    const beforeRetry = sent.length;
-    const response = await finish(db, { noted });
+    const stored = [{ id: itemId, item_group: "task", title: "課題を提出する", accepted: false }];
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, stored);
+    const asked = stubUpstreams({ model });
+    const response = await finish(db, { conversationId: "conv_1", noted });
     expect(asked).toHaveLength(1);
-    expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ error: "model_error" });
-    expect(sent.slice(beforeRetry).filter((call) => call.method !== "GET")).toEqual([]);
+    expect(response.status).toBe(200);
+    const body: { call: { ended_at: string } } = await response.json();
+    expect(body.call.ended_at).toBeTypeOf("string");
+    expect(body).toMatchObject({
+      degraded: true, degradedReason: code, items: [],
+      call: { summary: "", conversation_id: "conv_1" },
+    });
+    expect(sent.filter((call) => call.method !== "GET")).toMatchObject([
+      { method: "DELETE", table: "fm_call_items", query: `?call_id=eq.${callId}&accepted=is.null` },
+      { method: "PATCH", table: "fm_calls", body: { conversation_id: "conv_1", ended_at: body.call.ended_at } },
+    ]);
   });
 
   it("縮退後に一部だけ確認済みで再抽出に失敗したら、まだ確認していないメモだけを保存する", async () => {
@@ -314,5 +351,32 @@ describe("通話の終了処理", () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "call_not_found" });
     expect(sent.filter((call) => call.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("通話の確認結果の反映", () => {
+  it("メモ30件と抽出項目20件を大文字の ID で選んでも、50件すべてをタスクとして反映する", async () => {
+    const items = Array.from({ length: 50 }, (_, index) => ({
+      id: crypto.randomUUID(), call_id: callId, item_group: "task", title: `課題${String(index + 1)}`, detail: {}, accepted: null,
+    }));
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, items);
+    const response = await postCall(db, "apply", { acceptedIds: items.map((item) => item.id.toUpperCase()) });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: items.length });
+    expect(sent.filter((call) => call.method === "POST" && call.table === "fm_tasks").map((call) => call.body))
+      .toMatchObject(items.map((item) => ({ title: item.title, source: "call" })));
+    for (const item of items) expect(item.accepted).toBe(true);
+  });
+
+  it.each([null, "2026-12-08T00:22:30Z"])("全件を見送っても確認は完了し、終了時刻（%s）が空のときだけ現在時刻を入れる", async (endedAt) => {
+    const now = "2026-12-08T01:00:00.000Z";
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    const items = [{ id: itemId, call_id: callId, item_group: "task", title: "課題を提出する", detail: {}, accepted: null }];
+    const { db } = fakePostgrest({ ended_at: endedAt, summary: "" }, items);
+    const response = await postCall(db, "apply", { acceptedIds: [] });
+    expect(await response.json()).toEqual({ applied: 0 });
+    expect(items[0]?.accepted).toBe(false);
+    const [call] = await db.select("fm_calls", `select=*&id=eq.${callId}`, callRow);
+    expect(call).toMatchObject({ ended_at: endedAt ?? now, summary: "" });
   });
 });

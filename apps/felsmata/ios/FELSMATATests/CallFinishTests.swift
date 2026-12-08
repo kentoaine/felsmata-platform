@@ -2,14 +2,16 @@ import Foundation
 import Testing
 @testable import FELSMATA
 
-/// 通話のまとめ（POST /v1/calls/:id/finish）だけを差し替えられる、サーバーの代役。
 private actor FinishServer {
     private(set) var finishBodies: [Data] = []
+    private(set) var applyBodies: [Data] = []
     private var finishReplies: [(status: Int, body: String)]
+    private var applyReplies: [(status: Int, body: String)]
     private let calls: String
 
-    init(callID: UUID, finishReplies: [(status: Int, body: String)]) {
+    init(callID: UUID, finishReplies: [(status: Int, body: String)], applyReplies: [(status: Int, body: String)] = []) {
         self.finishReplies = finishReplies
+        self.applyReplies = applyReplies
         calls = #"{"calls":[{"id":"\#(callID.uuidString.lowercased())","kind":"manual","started_at":"2026-12-08T00:19:15Z","ended_at":null,"summary":""}]}"#
     }
 
@@ -19,6 +21,9 @@ private actor FinishServer {
         if path.hasSuffix("/finish") {
             finishBodies.append(request.httpBody ?? Data())
             reply = finishReplies.isEmpty ? (status: 500, body: "{}") : finishReplies.removeFirst()
+        } else if path.hasSuffix("/apply") {
+            applyBodies.append(request.httpBody ?? Data())
+            reply = applyReplies.isEmpty ? (status: 500, body: "{}") : applyReplies.removeFirst()
         }
         guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: nil) else {
             throw APIClient.Failure.offline
@@ -36,13 +41,13 @@ private struct SentFinish: Decodable, Equatable {
 @MainActor
 struct CallFinishTests {
     private let callID = UUID()
+    private let itemID = "0f519a02-efaf-4c0e-be11-5fd1e894b178"
 
     private var found: String {
-        let id = UUID().uuidString.lowercased()
         let call = callID.uuidString.lowercased()
         return #"""
         {"call":{"id":"\#(call)","kind":"manual","started_at":"2026-12-08T00:19:15Z","ended_at":"2026-12-08T00:22:30Z","summary":"水理学は18時から"},
-         "items":[{"id":"\#(id)","call_id":"\#(call)","item_group":"task","title":"水理学の課題を解く","detail":{"minutes":25},"accepted":null}],
+         "items":[{"id":"\#(itemID)","call_id":"\#(call)","item_group":"task","title":"水理学の課題を解く","detail":{"minutes":25},"accepted":null}],
          "transcript":""}
         """#
     }
@@ -104,6 +109,43 @@ struct CallFinishTests {
         let saved = try #require(try store.database.transcripts(callIds: [id]).first)
         #expect(saved.text.contains("一旦タスクを整理したい"))
         #expect(saved.noted?.count == 3)
+    }
+
+    @Test func applySendsLowercaseIDsAndClearsTheServerErrorAfterRetry() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(200, found)], applyReplies: [
+            (502, #"{"error":"database_error"}"#), (200, #"{"applied":1}"#)
+        ])
+        let store = try store(server)
+        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: "本人: 水理学", conversationId: nil, noted: nil)
+        let session = CallSession(resuming: record, store: store)
+        await session.finish()
+
+        let first = await session.apply()
+        #expect(!first)
+        #expect(session.applyFailure == "サーバー 502 database_error")
+        let retried = await session.apply()
+        #expect(retried)
+        #expect(session.applyFailure == nil)
+        let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
+        #expect(requests == Array(repeating: ["acceptedIds": [itemID]], count: 2))
+    }
+
+    @Test func zeroAppliedWithASelectedItemKeepsTheCallInReview() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(200, found)], applyReplies: [(200, #"{"applied":0}"#)])
+        let store = try store(server)
+        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: "本人: 水理学", conversationId: nil, noted: nil)
+        let session = CallSession(resuming: record, store: store)
+        store.activeCall = session
+        store.tab = .call
+        await session.finish()
+
+        let applied = await session.apply()
+        #expect(!applied)
+        #expect(session.applyFailure?.isEmpty == false)
+        #expect(session.phase == .review)
+        #expect(session.items.filter(\.on).map { $0.id.uuidString.lowercased() } == [itemID])
+        #expect(store.activeCall === session)
+        #expect(store.tab == .call)
     }
 
     @Test func discardRemovesTheCallFromTheDevice() async throws {

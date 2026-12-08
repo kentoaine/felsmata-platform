@@ -19,6 +19,8 @@ const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
 const SHORT_MEMORY_DAYS = 7;
 const PLAN_MEMORY_DAYS = 2;
 const DAY_MS = 86_400_000;
+const MAX_NOTED_ITEMS = 30;
+const MAX_EXTRACTED_ITEMS = 20;
 
 const id = z.object({ id: z.uuid() });
 
@@ -35,7 +37,7 @@ const confirmedItem = callItemRow.pick({ item_group: true, title: true });
 
 const finishCall = z.object({
   conversationId: z.string().min(1).max(120).nullable().default(null),
-  noted: notedItem.array().max(30).default([]),
+  noted: notedItem.array().max(MAX_NOTED_ITEMS).default([]),
   transcript: z.string().max(40_000).default(""),
 });
 
@@ -50,7 +52,7 @@ const extraction = z.object({
     goal: z.string().nullable().describe("task が終わったと言える状態"),
     taskTitle: z.string().nullable().describe("plan のとき、動かす既存タスクの名前"),
     lasting: z.boolean().describe("memory のとき、1週間より長く覚えておくべきなら true"),
-  })).max(20),
+  })).max(MAX_EXTRACTED_ITEMS),
 });
 type Extracted = z.infer<typeof extraction>["items"][number];
 
@@ -205,7 +207,7 @@ export const calls = new Hono<AppEnv>()
       return c.json({ call: started, items, transcript: "" });
     }
     const transcript = (await transcriptOf(c.env, input.conversationId).catch(() => "")) || input.transcript;
-    if (!transcript.trim() && input.noted.length === 0) throw new HttpError(422, "call_empty");
+    if (!transcript.trim() && input.noted.length === 0 && confirmed.length === 0) throw new HttpError(422, "call_empty");
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
     const noted = input.noted.filter((item) => !confirmedKeys.has(itemKey(item.group, item.title)));
     const result = await askStructured(c.env, {
@@ -220,33 +222,43 @@ export const calls = new Hono<AppEnv>()
         `いまある区分: ${categories.map((category) => category.name).join("、") || "なし"}`,
         `いまあるタスク: ${open.map((task) => task.title).join("、") || "なし"}`,
         `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,
-        `通話中に拾ったメモ: ${noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
+        `通話中に拾ったメモ（title を変えずに items に含める）: ${noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
       ].join("\n"),
       user: transcript || "（文字起こしなし）",
     }).catch((error: unknown) => {
-      if (noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
-        const detail = itemDetail.parse({});
-        return { degradedReason: error.code, items: noted.map((item) => ({ ...item, ...detail })) };
+      if ((input.noted.length > 0 || confirmed.length > 0) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
+        return { degradedReason: error.code, items: [] };
       }
       throw error;
     });
     const rows = result.items.map((item) => ({
       call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
     })).filter((row) => !confirmedKeys.has(itemKey(row.item_group, row.title)));
+    const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
+    for (const item of noted) {
+      const key = itemKey(item.group, item.title);
+      if (rowKeys.has(key)) continue;
+      rows.push({ call_id: callId, item_group: item.group, title: item.title, detail: itemDetail.parse({}) });
+      rowKeys.add(key);
+    }
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
     const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
-    if ("degradedReason" in result) {
-      return c.json({ call: started, items, transcript, degraded: true, degradedReason: result.degradedReason });
+    let call = started;
+    if ("summary" in result || rows.length === 0) {
+      const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
+        ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
+        ended_at: new Date().toISOString(),
+        ...("summary" in result ? { summary: result.summary.slice(0, 400) } : {}),
+      }, callRow);
+      if (!ended) throw new HttpError(404, "call_not_found");
+      call = ended;
     }
-    const [call] = await db.update("fm_calls", `id=eq.${callId}`, {
-      ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
-      ended_at: new Date().toISOString(),
-      summary: result.summary.slice(0, 400),
-    }, callRow);
-    if (!call) throw new HttpError(404, "call_not_found");
-    return c.json({ call, items, transcript });
+    const degraded = "degradedReason" in result ? { degraded: true, degradedReason: result.degradedReason } : {};
+    return c.json({ call, items, transcript, ...degraded });
   })
-  .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({ acceptedIds: z.uuid().array().max(30) })), async (c) => {
+  .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({
+    acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS),
+  })), async (c) => {
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const accepted = new Set(c.req.valid("json").acceptedIds);
@@ -256,6 +268,7 @@ export const calls = new Hono<AppEnv>()
       if (accepted.has(item.id)) await applyItem(db, item, now);
       await db.update("fm_call_items", `id=eq.${item.id}`, { accepted: accepted.has(item.id) }, callItemRow);
     }
+    await db.update("fm_calls", `id=eq.${callId}&ended_at=is.null`, { ended_at: new Date(now).toISOString() }, callRow);
     return c.json({ applied: items.filter((item) => accepted.has(item.id)).length });
   })
   .get("/calls", async (c) => {

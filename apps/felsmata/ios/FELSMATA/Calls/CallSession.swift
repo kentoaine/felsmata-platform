@@ -102,6 +102,8 @@ final class CallSession: Identifiable {
     var items: [ReviewItem] = []
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
+    private(set) var applyFailure: String?
+    private(set) var isApplying = false
     private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
@@ -307,12 +309,27 @@ final class CallSession: Identifiable {
         await store.refreshCalls()
     }
 
-    func apply() async {
-        guard let callID else { return }
-        let accepted = items.filter(\.on).map(\.id)
-        try? await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": accepted])
-        try? store.memory.remember(items.filter { $0.on && $0.group == .memory }.map(\.title))
+    func apply() async -> Bool {
+        struct Response: Decodable { let applied: Int }
+        guard let callID, phase == .review, finishFailure == nil, !isApplying else { return false }
+        isApplying = true
+        defer { isApplying = false }
+        applyFailure = nil
+        let selected = items.filter(\.on)
+        let ids = selected.map { $0.id.uuidString.lowercased() }
+        do {
+            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": ids])
+            if response.applied == 0 && !selected.isEmpty {
+                applyFailure = "選んだ項目が1件も反映されませんでした"
+                return false
+            }
+        } catch {
+            applyFailure = APIClient.Failure.note(for: error)
+            return false
+        }
+        try? store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))
         await store.load()
+        return true
     }
 }
 

@@ -218,11 +218,19 @@ struct CallSessionView: View {
             }
             .scrollIndicators(.hidden)
 
+            if let reason = session.applyFailure {
+                Text(verbatim: reason)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Theme.text2)
+                    .padding(.bottom, 16)
+                    .accessibilityLabel("理由 \(reason)")
+            }
+
             let count = session.items.filter(\.on).count
             if !session.items.isEmpty {
                 Button {
                     Task {
-                        await session.apply()
+                        guard await session.apply(), store.activeCall === session else { return }
                         store.tab = .tasks
                         store.activeCall = nil
                     }
@@ -244,6 +252,7 @@ struct CallSessionView: View {
                 .foregroundStyle(Theme.text3)
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
+        .disabled(session.isApplying)
     }
 
     private func reviewSection(_ group: ReviewGroup) -> some View {
