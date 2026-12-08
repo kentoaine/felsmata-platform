@@ -20,6 +20,14 @@ describe("上流の HTTP 失敗を記録する console.error の例外", () => {
     expect(await lint(logger, loggerPath)).toEqual([]);
   });
 
+  it("検査済みの details だけを追加できる", async () => {
+    const withDetails = logger.replace("console.error(service, resource, status);",
+      "const details = [{ code: 'model_not_found' }]; console.error(service, resource, status, ...details);");
+    expect(await lint(withDetails, loggerPath)).toEqual([]);
+    expect(await lint(withDetails.replaceAll("details", "body"), loggerPath))
+      .toEqual([expect.objectContaining({ ruleId: "no-restricted-syntax" })]);
+  });
+
   it.each([
     `export function other(token: string, status: number): void {
       const source = token;

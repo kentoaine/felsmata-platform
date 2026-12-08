@@ -14,8 +14,21 @@ export type DbRpc = typeof rpcs[number];
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
 const resources = [...tables, ...rpcs, "conversation_token", "conversation", "chat_completions", "voip_push"] as const;
 
-export function logUpstreamStatus(service: typeof services[number], name: typeof resources[number], status: number): void {
+const errorKeys = ["code", "type"] as const;
+type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
+
+export function logUpstreamStatus(
+  service: typeof services[number], name: typeof resources[number], status: number, error?: ErrorFields,
+): void {
   if (!services.includes(service) || !Number.isInteger(status)) return;
   const resource = resources.find((known) => known === name) ?? "unknown";
-  console.error(service, resource, status);
+  const identifiers: Partial<Record<typeof errorKeys[number], string>> = {};
+  if (service === "OpenAI" && resource === "chat_completions") {
+    for (const key of errorKeys) {
+      const value = error?.[key];
+      if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
+    }
+  }
+  const details = Object.keys(identifiers).length ? [identifiers] : [];
+  console.error(service, resource, status, ...details);
 }

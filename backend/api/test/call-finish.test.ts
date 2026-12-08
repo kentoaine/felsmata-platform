@@ -9,6 +9,7 @@ import { calls } from "../src/routes/calls";
 
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const itemId = "0f519a02-efaf-4c0e-be11-5fd1e894b178";
+const taskId = "68114b8d-1449-4aab-915c-bf8d80453ce9";
 const env = { OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k" } as Env;
 
 interface Sent { method: string; table: string; query: string; body: unknown }
@@ -24,15 +25,18 @@ function fakePostgrest(call: { ended_at: string | null; summary: string } | null
     if (init.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
     if (table === "fm_calls") return Promise.resolve(Response.json(row ? [{ ...row, ...(body ?? {}) }] : []));
     if (table === "fm_call_items" && init.method === "POST" && Array.isArray(body)) {
-      return Promise.resolve(Response.json(body.map((item: object) => ({ id: itemId, accepted: null, ...item }))));
+      storedItems = body.map((item: object) => ({ id: crypto.randomUUID(), accepted: null, ...item }));
     }
     if (table === "fm_call_items") return Promise.resolve(Response.json(storedItems));
+    if (table === "fm_tasks" && init.method === "POST") {
+      return Promise.resolve(Response.json([{ id: taskId, goal: "", load: "normal", created_at: "2026-12-08T00:23:00Z", completed_at: null, ...(body ?? {}) }]));
+    }
     return Promise.resolve(Response.json([]));
   });
   return { db, sent };
 }
 
-function finish(db: Db, body: object) {
+function postCall(db: Db, action: "finish" | "apply", body: object) {
   const app = new Hono<AppEnv>()
     .use(async (c, next) => {
       c.set("db", db);
@@ -40,9 +44,13 @@ function finish(db: Db, body: object) {
     })
     .route("/", calls)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
-  return app.request(`/calls/${callId}/finish`, {
+  return app.request(`/calls/${callId}/${action}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, env);
+}
+
+function finish(db: Db, body: object) {
+  return postCall(db, "finish", body);
 }
 
 const extracted = {
@@ -115,6 +123,41 @@ describe("通話の終了処理", () => {
     expect(log.mock.calls).toContainEqual(["OpenAI", "chat_completions", 429]);
   });
 
+  it.each([429, 404])("モデルが %i を返しても、通話中のメモを保存してから通話を終了する", async (status) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubUpstreams({ model: new Response(null, { status }) });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const noted = [{ group: "task", title: "課題を提出する" }, { group: "memory", title: "朝は図書館で勉強する" }];
+    const response = await finish(db, { noted });
+    expect(response.status).toBe(200);
+    const items = noted.map(({ group, title }) => ({
+      call_id: callId, item_group: group, title,
+      detail: { minutes: null, dueAt: null, category: null, goal: null, taskTitle: null, lasting: false },
+    }));
+    expect(await response.json()).toMatchObject({ call: { id: callId, summary: "" }, items, transcript: "" });
+    expect(sent.filter((call) => call.method !== "GET")).toMatchObject([
+      { method: "DELETE", table: "fm_call_items", query: `?call_id=eq.${callId}&accepted=is.null` },
+      { method: "POST", table: "fm_call_items", body: items },
+      { method: "PATCH", table: "fm_calls", body: { summary: "" } },
+    ]);
+  });
+
+  it("出力が途中で切れても、拾ったメモを確認すると25分のタスクになる", async () => {
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: '{"summary":"今日は' } }] }) });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const title = "水理学の課題を解く";
+    const response = await finish(db, { noted: [{ group: "task", title }] });
+    expect(response.status).toBe(200);
+    const body: { items: { id: string }[] } = await response.json();
+    const applied = await postCall(db, "apply", { acceptedIds: body.items.map((item) => item.id) });
+    expect(applied.status).toBe(200);
+    expect(await applied.json()).toEqual({ applied: 1 });
+    expect(sent.find((call) => call.method === "POST" && call.table === "fm_tasks")?.body).toMatchObject({ title, source: "call" });
+    expect(sent.find((call) => call.method === "POST" && call.table === "fm_task_steps")?.body).toEqual([
+      { task_id: taskId, title, minutes: 25, position: 0 },
+    ]);
+  });
+
   it("途中で切れた出力は model_output_invalid として返す", async () => {
     stubUpstreams({ model: Response.json({ choices: [{ message: { content: '{"summary":"今日は' } }] }) });
     const { db } = fakePostgrest({ ended_at: null, summary: "" });
@@ -153,8 +196,10 @@ describe("通話の終了処理", () => {
 
   it("自分の通話でなければ 404 を返す", async () => {
     stubUpstreams();
-    const { db } = fakePostgrest(null);
-    const response = await finish(db, { conversationId: null, noted: [], transcript: "本人: 水理学" });
+    const { db, sent } = fakePostgrest(null);
+    const response = await finish(db, { conversationId: null, noted: [{ group: "task", title: "水理学" }], transcript: "本人: 水理学" });
     expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "call_not_found" });
+    expect(sent.filter((call) => call.method !== "GET")).toEqual([]);
   });
 });

@@ -6,6 +6,9 @@ import { logUpstreamStatus } from "./upstream-log";
 const completion = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
 });
+const errorResponse = z.object({
+  error: z.object({ code: z.unknown().optional(), type: z.unknown().optional() }),
+});
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -31,7 +34,8 @@ export async function askStructured<S extends z.ZodType>(
     }),
   });
   if (!response.ok) {
-    logUpstreamStatus("OpenAI", "chat_completions", response.status);
+    const error = errorResponse.safeParse(await response.json().catch(() => null)).data?.error;
+    logUpstreamStatus("OpenAI", "chat_completions", response.status, error);
     throw new HttpError(502, "model_error");
   }
   const content = completion.safeParse(await response.json()).data?.choices[0]?.message.content ?? "";

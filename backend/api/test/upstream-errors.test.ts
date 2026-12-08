@@ -1,7 +1,9 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
+import { askStructured } from "../src/openai";
 import { calls } from "../src/routes/calls";
 
 afterEach(() => {
@@ -38,6 +40,30 @@ describe("PostgREST の失敗", () => {
       new Db("https://db.example", "", "", () => Promise.resolve(new Response(null, { status: 404 })));
     await expect(db.remove("fm_tasks/private-id", "id=eq.private")).rejects.toMatchObject({ code: "database_error" });
     expect(log.mock.calls).toEqual([["PostgREST", "unknown", 404]]);
+  });
+});
+
+describe("OpenAI の失敗", () => {
+  it.each([
+    {
+      body: JSON.stringify({ error: { code: "model_not_found", type: "invalid_request_error", message: "private message", param: "private param" } }),
+      details: [{ code: "model_not_found", type: "invalid_request_error" }],
+    },
+    {
+      body: JSON.stringify({ error: { code: 123, type: "x".repeat(80) } }),
+      details: [{ type: "x".repeat(64) }],
+    },
+    { body: JSON.stringify({ error: { code: "private message", type: null } }), details: [] },
+    { body: "<html>private response</html>", details: [] },
+  ])("応答から短いエラー識別子だけを記録する (%#)", async ({ body, details }) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = askStructured(
+      { OPENAI_API_KEY: "", OPENAI_MODEL: "test" },
+      { name: "test", system: "private prompt", user: "private input", schema: z.object({ title: z.string() }) },
+      () => Promise.resolve(new Response(body, { status: 404 })),
+    );
+    await expect(result).rejects.toMatchObject({ status: 502, code: "model_error" });
+    expect(log.mock.calls).toEqual([["OpenAI", "chat_completions", 404, ...details]]);
   });
 });
 

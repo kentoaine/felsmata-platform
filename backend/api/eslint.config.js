@@ -3,11 +3,11 @@ import tseslint from "typescript-eslint";
 
 const consoleMember = "MemberExpression[object.name='console']";
 const consoleMessage = "上流の HTTP 失敗は logUpstreamStatus で記録し、エラー・本文・認証情報を出力しないでください。";
-// 上流の HTTP 失敗を本文や認証情報を含めずに記録するため、logUpstreamStatus 直下で列挙値とステータスを渡す console.error だけを許す。
 const upstreamStatusLog = [
   "Program > ExportNamedDeclaration > FunctionDeclaration[id.name='logUpstreamStatus']",
   "BlockStatement > ExpressionStatement",
-  "CallExpression[arguments.length=3][arguments.0.name='service'][arguments.1.name='resource'][arguments.2.name='status']",
+  "CallExpression[arguments.0.name='service'][arguments.1.name='resource'][arguments.2.name='status']" +
+    ":matches([arguments.length=3], [arguments.length=4][arguments.3.type='SpreadElement'][arguments.3.argument.name='details'])",
   "MemberExpression.callee[computed=false][property.name='error']",
 ].join(" > ");
 

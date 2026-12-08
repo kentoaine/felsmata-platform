@@ -214,6 +214,12 @@ export const calls = new Hono<AppEnv>()
         `通話中に拾ったメモ: ${input.noted.map((item) => `${item.group}:${item.title}`).join(" / ") || "なし"}`,
       ].join("\n"),
       user: transcript || "（文字起こしなし）",
+    }).catch((error: unknown) => {
+      if (input.noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
+        const detail = itemDetail.parse({});
+        return { summary: "", items: input.noted.map((item) => ({ ...item, ...detail })) };
+      }
+      throw error;
     });
     const rows = result.items.map((item) => ({
       call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
