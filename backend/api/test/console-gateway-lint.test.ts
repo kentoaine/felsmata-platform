@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 
 const ruleId = "felsmata/console-gateway";
 const placementPath = "src/placement-log.ts";
+const gatewayPath = "src/upstream-log.ts";
+const placementLogger = `type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";
+  export function logPlacementFailure(event: PlacementFailure): void { console.warn(event); }`;
 const cwd = dirname(import.meta.dirname);
 const eslint = new ESLint({
   cwd,
@@ -151,8 +154,22 @@ describe("console の参照は共通のログ関数に限定する", () => {
   });
 
   it("配置失敗ログを別ファイルに追加しても拒否する", async () => {
-    const code = 'export function logPlacementFailure(event: "placement_record_failed"): void { console.warn(event); }';
-    await expectGatewayError(code, placementPath);
+    await expectGatewayError(placementLogger, placementPath);
+  });
+
+  it.each([
+    "console.warn(event); console.warn(event);",
+    "if (event) console.warn(event);",
+    "const warn = console.warn; warn(event);",
+    'console["warn"](event);',
+    "globalThis.console.warn(event);",
+    "console.warn({ event });",
+  ])("配置失敗の警告は関数直下の決まった呼び出しに限る (%s)", async (body) => {
+    await expectGatewayError(placementLogger.replace("console.warn(event);", body), gatewayPath);
+  });
+
+  it("共通のファイルでも別関数からの警告は拒否する", async () => {
+    await expectGatewayError(placementLogger.replace("logPlacementFailure", "other"), gatewayPath);
   });
 
   it("共通のログ関数で同じ内容を二度出力すると拒否する", async () => {
@@ -222,6 +239,67 @@ describe("console の参照は共通のログ関数に限定する", () => {
     const code = `const ${name} = { spyOn(target: Console, key: keyof Console) { return target[key]; } };
       ${name}.spyOn(console, "error");`;
     await expectGatewayError(code, "test/app.test.ts");
+  });
+});
+
+describe("上流エラーの識別子を第4引数に追加する条件", () => {
+  const logger = `
+    const services = ["PostgREST", "OpenAI"] as const;
+    const resources = ["fm_tasks", "chat_completions"] as const;
+    const errorKeys = ["code", "type"] as const;
+    type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
+
+    export function logUpstreamStatus(
+      service: typeof services[number], name: typeof resources[number], status: number, error?: ErrorFields,
+    ): void {
+      if (!services.includes(service) || !Number.isInteger(status)) return;
+      const resource = resources.find((known) => known === name) ?? "unknown";
+      const identifiers: Partial<Record<typeof errorKeys[number], string>> = {};
+      if (service === "OpenAI" && resource === "chat_completions") {
+        for (const key of errorKeys) {
+          const value = error?.[key];
+          if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
+        }
+      }
+      const details = Object.keys(identifiers).length ? [identifiers] : [];
+      console.error(service, resource, status, ...details);
+    }
+  `;
+
+  it("検査した識別子と配置失敗のイベントを同じファイルで記録できる", async () => {
+    expect(await lint(logger + placementLogger, gatewayPath)).toEqual([]);
+    await expectGatewayError(logger, "src/http.ts");
+  });
+
+  it.each([
+    ["Object.keys(identifiers).length ? [identifiers] : []", '[{ authorization: "Bearer x", body: "private" }]'],
+    ["? [identifiers] : []", "? [error] : []"],
+    ["= {};", "= { ...error };"],
+    ['typeof value === "string" && ', ""],
+    ["&& /^[a-zA-Z0-9_.-]+$/.test(value)", ""],
+    ["/^[a-zA-Z0-9_.-]+$/", "/.*/"],
+    ["value.slice(0, 64)", "value.slice(0, 65)"],
+    ["error?.[key]", 'error?.["code"]'],
+    ["const resource =", "error = other; const resource ="],
+    ['["code", "type"]', '["code", "authorization"]'],
+    ["const errorKeys", "export const errorKeys"],
+    ["const errorKeys", "declare const errorKeys"],
+    ['service === "OpenAI" && ', ""],
+    ["for (const key", 'const errorKeys = ["authorization"]; for (const key'],
+    ["const details", 'identifiers.code = "private"; const details'],
+    ["const details", "Object.assign(identifiers, error); const details"],
+    ["const details", "const alias = identifiers; Object.assign(alias, error); const details"],
+    ["const details", "modify(identifiers); const details"],
+    ["const identifiers:", "modify(errorKeys); const identifiers:"],
+    ["const identifiers:", "eval(update); const identifiers:"],
+    ["const identifiers:", "const Object = other; const identifiers:"],
+    ["console.error", "details.push(error); console.error"],
+    ["...details);", "...details); modify(identifiers);"],
+    ["...details);", "...details); return details;"],
+    ["const details", "let details"],
+    ["...details", '{ body: "private" }'],
+  ])("識別子の作り方や渡し方の変更を拒否する (%s → %s)", async (original, replacement) => {
+    await expectGatewayError(logger.replace(original, replacement), gatewayPath);
   });
 });
 

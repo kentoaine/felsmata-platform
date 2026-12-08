@@ -1,5 +1,6 @@
 import { normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import tseslint from "typescript-eslint";
 
 const gatewayFile = fileURLToPath(new URL("../src/upstream-log.ts", import.meta.url));
 const testDirectory = fileURLToPath(new URL("../test/", import.meta.url));
@@ -7,12 +8,52 @@ const globalObjects = new Set(["globalThis", "global", "window", "self"]);
 const loggingModules = new Set(["node:console", "console", "hono/logger"]);
 const typeContexts = new Set(["TSTypeQuery", "TSTypeReference", "TSTypeLiteral", "TSInterfaceBody"]);
 const typeWrappers = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion"]);
-const gatewayCall = [
-  "Program > ExportNamedDeclaration > FunctionDeclaration[id.name='logUpstreamStatus']",
-  "BlockStatement > ExpressionStatement",
-  "CallExpression[optional=false][arguments.length=3][arguments.0.name='service'][arguments.1.name='resource'][arguments.2.name='status']",
-  "MemberExpression.callee[computed=false][optional=false][object.name='console'][property.name='error']",
+const gatewayMember = [
+  "Program > ExportNamedDeclaration > FunctionDeclaration",
+  "BlockStatement.body > ExpressionStatement > CallExpression.expression[optional=false]",
+  "MemberExpression.callee[computed=false][optional=false][object.name='console']",
 ].join(" > ");
+
+const [keyList, identifierFilter, detailsExpression] = tseslint.parser.parseForESLint(`
+  ["code", "type"] as const;
+  if (service === "OpenAI" && resource === "chat_completions") {
+    for (const key of errorKeys) {
+      const value = error?.[key];
+      if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
+    }
+  }
+  Object.keys(identifiers).length ? [identifiers] : [];
+`).ast.body;
+const syntaxMetadata = new Set(["parent", "loc", "range", "raw"]);
+
+function sameSyntax(actual, expected) {
+  if (actual === expected) return true;
+  if (!actual || !expected || typeof actual !== "object" || typeof expected !== "object") return false;
+  if (Array.isArray(expected)) {
+    return Array.isArray(actual) && actual.length === expected.length && expected.every((part, i) => sameSyntax(actual[i], part));
+  }
+  const fields = Object.keys(expected).filter(key => !syntaxMetadata.has(key));
+  return Object.keys(actual).filter(key => !syntaxMetadata.has(key)).length === fields.length &&
+    fields.every(key => Object.hasOwn(actual, key) && sameSyntax(actual[key], expected[key]));
+}
+
+function singleConst(statement, name) {
+  if (statement?.type !== "VariableDeclaration" || statement.declare || statement.kind !== "const" || statement.declarations.length !== 1) return;
+  const [declaration] = statement.declarations;
+  if (declaration.id.type === "Identifier" && declaration.id.name === name) return declaration;
+}
+
+function readsOnlyWithin(variable, regions) {
+  if (variable?.defs.length !== 1) return false;
+  const [definition] = variable.defs;
+  return variable.references.every(ref => {
+    if (ref.init && ref.identifier === definition.name) return true;
+    if (!ref.isReadOnly()) return false;
+    if (ref.identifier.parent.type === "TSTypeQuery") return true;
+    const [start, end] = ref.identifier.range;
+    return regions.some(node => node.range[0] <= start && end <= node.range[1]);
+  });
+}
 
 function unwrap(node) {
   while (typeWrappers.has(node?.type)) node = node.expression;
@@ -50,7 +91,7 @@ export default {
     type: "problem",
     schema: [],
     messages: {
-      gateway: "ログは backend/api/src/upstream-log.ts の logUpstreamStatus を通してください。console を許すファイル別の eslint 例外は足さないでください。",
+      gateway: "ログは backend/api/src/upstream-log.ts の logUpstreamStatus または logPlacementFailure を通してください。console を許すファイル別の eslint 例外は足さないでください。",
     },
   },
   create(context) {
@@ -61,7 +102,51 @@ export default {
     const isGlobalReference = node => unresolvedReferences.has(node) || sourceCode.isGlobalReference(node);
     const referenceFor = node => sourceCode.getScope(node).references.find(ref => ref.identifier === node);
     const report = node => context.report({ node, messageId: "gateway" });
-    let allowedConsole;
+    const allowedConsoles = new Map();
+
+    function hasCheckedDetails(call, fn) {
+      const spread = call.arguments[3];
+      if (spread.type !== "SpreadElement" || spread.argument.type !== "Identifier" || spread.argument.name !== "details") return false;
+      const statements = fn.body.body;
+      const index = statements.indexOf(call.parent);
+      const identifiers = singleConst(statements[index - 3], "identifiers");
+      const filter = statements[index - 2];
+      const details = singleConst(statements[index - 1], "details");
+      if (identifiers?.init?.type !== "ObjectExpression" || identifiers.init.properties.length !== 0 ||
+          !sameSyntax(filter, identifierFilter) || !sameSyntax(details?.init, detailsExpression.expression)) return false;
+
+      const loop = filter.consequent.body[0];
+      const keys = referenceFor(loop.right)?.resolved;
+      const keyStatement = keys?.defs[0]?.parent;
+      if (keyStatement?.parent.type !== "Program" || !sameSyntax(singleConst(keyStatement, "errorKeys")?.init, keyList.expression)) return false;
+
+      const errorRead = loop.body.body[0].declarations[0].init.expression.object;
+      const error = referenceFor(errorRead)?.resolved;
+      const objectKeys = details.init.test.object.callee;
+      const recorded = referenceFor(details.init.consequent.elements[0])?.resolved;
+      const output = referenceFor(spread.argument)?.resolved;
+      const usesEval = sourceCode.scopeManager.scopes.some(scope => scope.references.some(ref => ref.identifier.name === "eval"));
+      return !usesEval && isGlobalReference(objectKeys.object) &&
+        error?.defs[0]?.type === "Parameter" && error.defs[0].name === fn.params[3] &&
+        recorded?.defs[0]?.node === identifiers && output?.defs[0]?.node === details &&
+        readsOnlyWithin(keys, [loop.right]) && readsOnlyWithin(error, [errorRead]) &&
+        readsOnlyWithin(recorded, [filter, details.init]) && readsOnlyWithin(output, [spread.argument]);
+    }
+
+    function isGatewayCall(member) {
+      const call = member.parent;
+      const fn = call.parent.parent.parent;
+      const args = call.arguments;
+      if (member.property.name === "warn" && fn.id?.name === "logPlacementFailure") {
+        if (args.length !== 1 || args[0].type !== "Identifier" || args[0].name !== "event") return false;
+        const event = referenceFor(args[0])?.resolved;
+        return fn.params.length === 1 && event?.defs[0]?.type === "Parameter" && event.defs[0].name === fn.params[0] &&
+          event.references.every(ref => ref.isReadOnly());
+      }
+      if (member.property.name !== "error" || fn.id?.name !== "logUpstreamStatus") return false;
+      if (!["service", "resource", "status"].every((name, i) => args[i]?.type === "Identifier" && args[i].name === name)) return false;
+      return args.length === 3 || (args.length === 4 && hasCheckedDetails(call, fn));
+    }
 
     function isVitestCall(call, name) {
       if (call.type !== "CallExpression") return false;
@@ -128,9 +213,10 @@ export default {
     }
 
     return {
-      [gatewayCall](member) {
-        if (filename === gatewayFile && !allowedConsole && isGlobalReference(member.object)) {
-          allowedConsole = member.object;
+      [gatewayMember](member) {
+        const method = member.property.name;
+        if (filename === gatewayFile && !allowedConsoles.has(method) && isGlobalReference(member.object) && isGatewayCall(member)) {
+          allowedConsoles.set(method, member.object);
         }
       },
       Identifier(node) {
@@ -140,7 +226,7 @@ export default {
           sourceCode.getAncestors(node).some(parent => typeContexts.has(parent.type) || parent.importKind === "type");
         if (typeOnly) return;
         if (node.name === "console") {
-          if (node === allowedConsole) return;
+          if (node === allowedConsoles.get(node.parent.property?.name)) return;
           const target = outerExpression(node);
           const call = target.parent;
           if (isTest && isVitestCall(call, "spyOn") && call.arguments[0] === target) return;

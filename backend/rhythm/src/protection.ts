@@ -1,9 +1,9 @@
 import type { ConditionSignals } from "./condition.js";
 import type { Interval } from "./day.js";
+import { isHeavyLoad } from "./task-estimates.js";
 import { MINUTE, ceilTo, floorTo, parse } from "./time.js";
 
 const MIN_WORK_MINUTES = 20;
-const HEAVY_LOAD = 4;
 const DEFER_AT_FACTOR = 0.8;
 
 export interface ProtectionPolicy {
@@ -84,7 +84,7 @@ export function deferHeavyToday<
   const deferred: string[] = [];
   if (factor > DEFER_AT_FACTOR) return { tasks: todayTasks, forecast, deferred };
 
-  const heavy = tasks.filter(task => (task.load ?? 0) >= HEAVY_LOAD).sort((a, b) => {
+  const heavy = tasks.filter(task => isHeavyLoad(task.load)).sort((a, b) => {
     const aDue = a.dueAt ? parse(a.dueAt) : Infinity;
     const bDue = b.dueAt ? parse(b.dueAt) : Infinity;
     if (aDue !== bDue) return aDue - bDue;

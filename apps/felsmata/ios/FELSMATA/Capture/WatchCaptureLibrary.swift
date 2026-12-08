@@ -1,0 +1,219 @@
+import Foundation
+import Observation
+
+struct CaptureNotice: Identifiable {
+    let id: UUID
+    let finishedAt: Date
+    let text: String
+    let canRetry: Bool
+}
+
+struct CaptureEntry: Codable, Identifiable {
+    let id: UUID
+    let finishedAt: Date
+    let receivedAt: Date?
+    let owner: UUID?
+    var attempt = 0
+    var outcome: CaptureOutcome?
+    var needsReply = false
+
+    var retainedSince: Date { receivedAt ?? finishedAt }
+
+    var isQueuedSuccess: Bool {
+        guard case .success = outcome else { return false }
+        return !needsReply
+    }
+
+    mutating func finish(with result: CaptureOutcome) {
+        attempt = max(1, attempt)
+        outcome = result
+        needsReply = true
+    }
+
+    func recoveringInterruptedAttempt() -> Self? {
+        guard outcome == nil else { return nil }
+        var recovered = self
+        recovered.finish(with: .apiFailed)
+        return recovered
+    }
+}
+
+@Observable
+final class WatchCaptureLibrary {
+    private(set) var owner: UUID?
+    private var lastOwner: UUID?
+    private let directory: URL
+    private var lastOwnerURL: URL { directory.appending(path: "last-owner") }
+    private var entries: [UUID: CaptureEntry] = [:]
+    private var active: Set<UUID> = []
+
+    init(directory: URL, now: Date = .now) {
+        self.directory = directory
+        if let data = try? Data(contentsOf: lastOwnerURL) {
+            lastOwner = try? JSONDecoder().decode(UUID.self, from: data)
+        }
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension == "json" {
+            if let data = try? Data(contentsOf: file),
+               let entry = try? JSONDecoder().decode(CaptureEntry.self, from: data) {
+                do {
+                    try restore(entry, now: now)
+                } catch {
+                    WatchCaptureProcessor.log.error("capture_restore_failed")
+                }
+            }
+        }
+    }
+
+    private func restore(_ entry: CaptureEntry, now: Date) throws {
+        guard entry.owner != nil,
+              now.timeIntervalSince(entry.retainedSince) < WatchCaptureMetadata.retentionInterval else {
+            try remove(entry.id)
+            return
+        }
+        switch entry.outcome {
+        case .noTasks where !entry.needsReply:
+            try remove(entry.id)
+            return
+        case .noTasks, .success:
+            try removeIfPresent(audioURL(entry.id))
+        default:
+            if !FileManager.default.fileExists(atPath: audioURL(entry.id).path) {
+                try remove(entry.id)
+                return
+            }
+        }
+
+        if let interrupted = entry.recoveringInterruptedAttempt() {
+            try save(interrupted)
+        } else {
+            entries[entry.id] = entry
+        }
+    }
+
+    func attach(owner newOwner: UUID?, signingOut: Bool = false) throws {
+        if signingOut {
+            try removeAll()
+            return
+        }
+        guard let newOwner else {
+            owner = nil
+            defer { active.removeAll() }
+            for id in active { try finish(id, outcome: .apiFailed) }
+            return
+        }
+
+        if (lastOwner != nil && lastOwner != newOwner) || entries.values.contains(where: { $0.owner != newOwner }) {
+            try removeAll()
+        }
+        if lastOwner != newOwner {
+            var folder = directory
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try folder.setResourceValues(values)
+            try JSONEncoder().encode(newOwner).write(to: lastOwnerURL, options: .atomic)
+            lastOwner = newOwner
+        }
+        owner = newOwner
+    }
+
+    var notices: [CaptureNotice] {
+        guard let owner else { return [] }
+        let visible = entries.values.filter { $0.owner == owner }
+            .sorted { $0.retainedSince > $1.retainedSince }
+        return visible.map { entry in
+            let processing = active.contains(entry.id)
+            return CaptureNotice(id: entry.id, finishedAt: entry.finishedAt,
+                                 text: processing ? "タスクを探しています" : entry.outcome?.text ?? "録音を受信しました",
+                                 canRetry: !processing && entry.outcome?.isRetryable != false)
+        }
+    }
+
+    var pendingReplies: [CaptureEntry] {
+        guard let owner else { return [] }
+        return entries.values.filter { $0.needsReply && $0.owner == owner }
+    }
+
+    func audioURL(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).m4a") }
+
+    private func metadataURL(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).json") }
+
+    private func removeIfPresent(_ url: URL) throws {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch CocoaError.fileNoSuchFile {
+            return
+        }
+    }
+
+    func remove(_ id: UUID) throws {
+        try removeIfPresent(audioURL(id))
+        try removeIfPresent(metadataURL(id))
+        entries.removeValue(forKey: id)
+        active.remove(id)
+    }
+
+    func removeAll() throws {
+        owner = nil
+        lastOwner = nil
+        try removeIfPresent(lastOwnerURL)
+        try removeIfPresent(directory)
+        entries.removeAll()
+        active.removeAll()
+    }
+
+    private func save(_ entry: CaptureEntry) throws {
+        try JSONEncoder().encode(entry).write(to: metadataURL(entry.id), options: .atomic)
+        entries[entry.id] = entry
+    }
+
+    @discardableResult
+    func receive(file: URL, metadata: WatchCaptureMetadata, receivedAt: Date) throws -> Bool {
+        guard let lastOwner else {
+            try removeIfPresent(file)
+            return false
+        }
+        guard entries[metadata.id] == nil else { return false }
+        let entry = CaptureEntry(id: metadata.id, finishedAt: metadata.finishedAt, receivedAt: receivedAt, owner: lastOwner)
+        // 音声を引き取った瞬間に、再起動しても所有者と録音を復元できるようにする。
+        try JSONEncoder().encode(entry).write(to: metadataURL(entry.id), options: .atomic)
+        try FileManager.default.moveItem(at: file, to: audioURL(entry.id))
+        entries[entry.id] = entry
+        return true
+    }
+
+    func begin(_ id: UUID) throws -> CaptureEntry? {
+        guard let owner, var entry = entries[id], entry.owner == owner,
+              !active.contains(id), entry.outcome?.isRetryable != false else { return nil }
+        entry.attempt += 1
+        entry.outcome = nil
+        entry.needsReply = false
+        try save(entry)
+        active.insert(id)
+        return entry
+    }
+
+    func finish(_ id: UUID, outcome: CaptureOutcome) throws {
+        defer { active.remove(id) }
+        guard var entry = entries[id] else { return }
+        entry.finish(with: outcome)
+        try save(entry)
+        if !outcome.isRetryable { try removeIfPresent(audioURL(id)) }
+    }
+
+    func didQueueReply(_ id: UUID) throws {
+        guard var entry = entries[id], entry.needsReply else { return }
+        if entry.outcome == .noTasks {
+            try remove(id)
+            return
+        }
+        entry.needsReply = false
+        try save(entry)
+        let successes = entries.values.filter { $0.owner == entry.owner && $0.isQueuedSuccess }
+            .sorted { $0.retainedSince > $1.retainedSince }
+        for previous in successes.dropFirst() {
+            try remove(previous.id)
+        }
+    }
+}

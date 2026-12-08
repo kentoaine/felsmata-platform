@@ -1,0 +1,82 @@
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppEnv } from "../src/auth";
+import { Db } from "../src/db";
+import { HttpError } from "../src/http";
+import { focusSessions } from "../src/routes/focus-sessions";
+
+const taskId = "00000000-0000-4000-8000-000000000001";
+const stepId = "00000000-0000-4000-8000-000000000002";
+const sessionId = "00000000-0000-4000-8000-000000000003";
+const startedAt = "2026-12-07T09:00:00+09:00";
+const endedAt = "2026-12-07T09:25:00+09:00";
+const started = { taskId, plannedMinutes: 25, startedAt, completed: false };
+
+function endpoint(visibleTask = true) {
+  const writes: unknown[] = [];
+  const fetcher = vi.fn((url: string, init: RequestInit) => {
+    expect(new URL(url).pathname).toBe("/rest/v1/rpc/fm_upsert_focus_session");
+    expect(init.method).toBe("POST");
+    if (typeof init.body !== "string") throw new Error("expected JSON body");
+    writes.push(JSON.parse(init.body));
+    return Promise.resolve(Response.json(visibleTask ? [{ id: sessionId }] : []));
+  });
+  const db = new Db("https://example.invalid", "", "", fetcher);
+  const app = new Hono<AppEnv>()
+    .use(async (c, next) => { c.set("db", db); await next(); })
+    .route("/v1", focusSessions)
+    .onError((error, c) => error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.body(null, 500));
+  const post = (body: object) => app.request("/v1/focus-sessions", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { post, fetcher, writes };
+}
+
+describe("POST /v1/focus-sessions", () => {
+  beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date(startedAt)); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each([{ label: "完了", completed: true }, { label: "中断", completed: false }])(
+    "開始と$label は同じ startedAt で upsert し、同じ id を返す", async ({ completed }) => {
+      const { post, writes } = endpoint();
+      const start = await post(started);
+      vi.setSystemTime(new Date(endedAt));
+      const end = await post({ ...started, stepId, endedAt, completed });
+      for (const response of [start, end]) {
+        expect(response.status).toBe(201);
+        expect(await response.json()).toEqual({ id: sessionId });
+      }
+      const fields = { p_task_id: taskId, p_planned_minutes: 25, p_started_at: startedAt };
+      expect(writes).toEqual([
+        { ...fields, p_step_id: null, p_ended_at: null, p_completed: false },
+        { ...fields, p_step_id: stepId, p_ended_at: endedAt, p_completed: completed },
+      ]);
+    },
+  );
+
+  it.each([
+    { startedAt: "2026-12-06T00:00:00Z", endedAt: "2026-12-06T04:00:00Z" },
+    { startedAt: "2026-12-07T00:05:00Z", endedAt: "2026-12-07T00:05:00Z" },
+  ])("時刻の許容範囲の境界 %j を受け付ける", async (times) => {
+    const { post } = endpoint();
+    expect((await post({ ...started, ...times, completed: true })).status).toBe(201);
+  });
+
+  it.each([
+    { taskId: "invalid" }, { stepId: "invalid" }, { plannedMinutes: 0 }, { plannedMinutes: 26 },
+    { plannedMinutes: 1.5 }, { startedAt: "09:00" }, { endedAt: "09:25" },
+    { endedAt: "2026-12-06T23:59:59Z" }, { completed: "false" }, { completed: true },
+    { startedAt: "2026-12-05T23:59:59Z" }, { startedAt: "2026-12-07T00:05:01Z" },
+    { endedAt: "2026-12-07T04:00:01Z" },
+  ])("無効な入力 %j は保存しない", async (change) => {
+    const { post, fetcher } = endpoint();
+    expect((await post({ ...started, ...change })).status).toBe(400);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("本人に見えるタスクとステップの組み合わせだけを受け付ける", async () => {
+    const { post, fetcher } = endpoint(false);
+    expect((await post({ ...started, stepId })).status).toBe(404);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});

@@ -20,3 +20,14 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+
+  rls:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql postgresql-contrib
+          pg_config --bindir >> "$GITHUB_PATH"
+      - run: sh backend/supabase/tests/run.sh

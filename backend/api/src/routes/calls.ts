@@ -9,6 +9,7 @@ import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, memoryRow, taskRow, type CallItemRow } from "../models";
 import { askStructured } from "../openai";
 import { logUpstreamStatus } from "../upstream-log";
+import { capture } from "./capture";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
 import { createTask, listTasks } from "./tasks";
@@ -32,7 +33,7 @@ const notedItem = z.object({
 });
 
 const finishCall = z.object({
-  conversationId: z.string().min(1).max(120),
+  conversationId: z.string().min(1).max(120).nullable().default(null),
   noted: notedItem.array().max(30).default([]),
   transcript: z.string().max(40_000).default(""),
 });
@@ -54,7 +55,7 @@ type Extracted = z.infer<typeof extraction>["items"][number];
 
 const conversation = z.object({
   status: z.string(),
-  transcript: z.array(z.object({ role: z.string(), message: z.string().nullable() })),
+  transcript: z.array(z.object({ role: z.string(), message: z.string().nullish() })),
 });
 
 async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S): Promise<z.infer<S>> {
@@ -66,14 +67,22 @@ async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S
   return schema.parse(await response.json());
 }
 
-/** 通話直後は ElevenLabs 側の記録がまだ無いことがある。そのときは空を返し、端末が持っている記録を使う。 */
-async function transcriptOf(env: Env, conversationId: string): Promise<string> {
+/**
+ * 通話直後は ElevenLabs 側の記録がまだ無いことがある。記録が取れない・読めないときは空を返し、端末が持っている記録を使う。
+ * ここで失敗しても、通話の内容を捨てない。
+ */
+async function transcriptOf(env: Env, conversationId: string | null): Promise<string> {
+  if (!conversationId) return "";
   const response = await fetch(`${ELEVENLABS}/conversations/${encodeURIComponent(conversationId)}`, {
     headers: { "xi-api-key": env.ELEVENLABS_API_KEY },
   });
-  if (!response.ok) return "";
-  const data = conversation.parse(await response.json());
-  return data.transcript
+  if (!response.ok) {
+    logUpstreamStatus("ElevenLabs", "conversation", response.status);
+    return "";
+  }
+  const data = conversation.safeParse(await response.json());
+  if (!data.success) return "";
+  return data.data.transcript
     .filter((turn) => turn.message)
     .map((turn) => `${turn.role === "agent" ? "キャラクター" : "本人"}: ${turn.message ?? ""}`)
     .join("\n");
@@ -146,7 +155,7 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, { plan, tasks }, categories, recent, memories, token] = await Promise.all([
+    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, token] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
@@ -165,6 +174,7 @@ export const calls = new Hono<AppEnv>()
         timeZone: c.env.TIME_ZONE,
         profile,
         plan,
+        currentWindow,
         tasks,
         categories: categories.map((category) => category.name),
         recentSummaries: recent.map((item) => item.summary),
@@ -177,11 +187,19 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
-    const [categories, open] = await Promise.all([
+    const [[started], categories, open] = await Promise.all([
+      db.select("fm_calls", `select=*&id=eq.${callId}`, callRow),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
     ]);
+    if (!started) throw new HttpError(404, "call_not_found");
+    if (started.ended_at) {
+      // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。
+      const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow);
+      return c.json({ call: started, items, transcript: "" });
+    }
     const transcript = (await transcriptOf(c.env, input.conversationId)) || input.transcript;
+    if (!transcript.trim() && input.noted.length === 0) throw new HttpError(422, "call_empty");
     const result = await askStructured(c.env, {
       name: "call_outcome",
       schema: extraction,
@@ -197,16 +215,18 @@ export const calls = new Hono<AppEnv>()
       ].join("\n"),
       user: transcript || "（文字起こしなし）",
     });
+    const rows = result.items.map((item) => ({
+      call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
+    }));
+    // 項目を先に残し、通話を「終わった」にするのは最後。途中で落ちたら、やり直しで前回の残りを置き換える。
+    await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
+    const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
     const [call] = await db.update("fm_calls", `id=eq.${callId}`, {
-      conversation_id: input.conversationId,
+      ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
       ended_at: new Date().toISOString(),
       summary: result.summary.slice(0, 400),
     }, callRow);
     if (!call) throw new HttpError(404, "call_not_found");
-    const rows = result.items.map((item) => ({
-      call_id: callId, item_group: item.group, title: item.title.slice(0, 200), detail: detailOf(item),
-    }));
-    const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
     return c.json({ call, items, transcript });
   })
   .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({ acceptedIds: z.uuid().array().max(30) })), async (c) => {
@@ -225,22 +245,4 @@ export const calls = new Hono<AppEnv>()
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);
     return c.json({ calls: recent });
   })
-  .post("/capture/extract", zValidator("json", z.object({ transcript: z.string().trim().min(1).max(20_000) })), async (c) => {
-    const result = await askStructured(c.env, {
-      name: "capture_tasks",
-      schema: z.object({
-        tasks: z.array(z.object({
-          title: z.string(),
-          minutes: z.number().int().min(5).max(600),
-          dueAt: z.string().nullable(),
-        })).max(10),
-      }),
-      system: [
-        "授業や打ち合わせの録音の文字起こしから、本人がやることになった作業だけを取り出す。",
-        "他の人の作業、雑談、すでに終わったことは入れない。話に出ていない締切を作らない。",
-        `いまの日時: ${new Date().toISOString()}（締切は Asia/Tokyo のオフセット付き ISO 8601）`,
-      ].join("\n"),
-      user: c.req.valid("json").transcript,
-    });
-    return c.json(result);
-  });
+  .route("/capture", capture);

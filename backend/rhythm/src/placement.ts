@@ -1,17 +1,18 @@
 import { mergeIntervals, type Interval } from "./day.js";
 import { MINUTE } from "./time.js";
 import type { ScheduledWork } from "./task-dependencies.js";
+import { isHeavyLoad } from "./task-estimates.js";
 import type { RhythmInput, TaskItem } from "./types.js";
 
 interface PlacementWindow { start: number; end: number }
 
 export function hasPreferences(input: RhythmInput): boolean {
-  return !!input.previousWork?.length || input.tasks.some(task => task.projectId || (task.load ?? 0) >= 4);
+  return !!input.previousWork?.length || input.tasks.some(task => task.projectId || isHeavyLoad(task.load));
 }
 
 export function schedulesUndatedWork(input: RhythmInput): boolean {
   return input.tasks.some(task => task.waitingOnOthers || task.prerequisiteTaskIds?.length || task.splittable === false
-    || task.location || task.equipment?.length || task.projectId || (task.load ?? 0) >= 4);
+    || task.location || task.equipment?.length || task.projectId || isHeavyLoad(task.load));
 }
 
 export function usesPlacement(input: RhythmInput): boolean {
@@ -40,7 +41,7 @@ export function readyAt(task: TaskItem, completions: Map<string, number>): numbe
 
 export function transition(previous: TaskItem | undefined, task: TaskItem): number {
   if (!previous) return 0;
-  if ((previous.load ?? 0) >= 4 && (task.load ?? 0) >= 4) return 2;
+  if (isHeavyLoad(previous.load) && isHeavyLoad(task.load)) return 2;
   return previous.projectId && task.projectId !== previous.projectId ? 1 : 0;
 }
 
@@ -48,7 +49,7 @@ export function preferredWindows<T extends PlacementWindow>(input: RhythmInput, 
   work: number, assigned: ScheduledWork[]): T[] {
   const previous = (input.previousWork ?? []).map(entry => ({ taskId: entry.taskId, start: Date.parse(entry.start), end: Date.parse(entry.end) }))
     .filter(entry => entry.start < entry.end);
-  const heavy = new Set(input.tasks.filter(item => (item.load ?? 0) >= 4).map(item => item.id));
+  const heavy = new Set(input.tasks.filter(item => isHeavyLoad(item.load)).map(item => item.id));
   const heavyEnds = new Set(assigned.filter(item => heavy.has(item.taskId)).map(item => item.end));
   const heavyStarts = new Set(assigned.filter(item => heavy.has(item.taskId)).map(item => item.start));
   const heavyTask = heavy.has(task.id);

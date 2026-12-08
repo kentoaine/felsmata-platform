@@ -68,8 +68,9 @@ struct APIClient: Sendable {
         try Self.decoder.decode(Response.self, from: try await perform("GET", path, body: nil))
     }
 
-    func send<Body: Encodable, Response: Decodable>(_ method: String, _ path: String, _ body: Body) async throws -> Response {
-        try Self.decoder.decode(Response.self, from: try await perform(method, path, body: try Self.encoder.encode(body)))
+    func send<Body: Encodable, Response: Decodable>(_ method: String, _ path: String, _ body: Body,
+                                                    timeout: TimeInterval = 30) async throws -> Response {
+        try Self.decoder.decode(Response.self, from: try await perform(method, path, body: try Self.encoder.encode(body), timeout: timeout))
     }
 
     func send<Body: Encodable>(_ method: String, _ path: String, _ body: Body) async throws {
@@ -80,11 +81,11 @@ struct APIClient: Sendable {
         _ = try await perform("DELETE", path, body: nil)
     }
 
-    private func perform(_ method: String, _ path: String, body: Data?) async throws -> Data {
+    private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
         guard let url = URL(string: path, relativeTo: baseURL) else { throw Failure.notConfigured }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.timeoutInterval = 30
+        request.timeoutInterval = timeout
         request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
         if let body {
             request.httpBody = body
@@ -122,6 +123,20 @@ enum Timestamp {
     static func day(_ date: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// 日本国内向けの Worker の TIME_ZONE（Asia/Tokyo）に計画日の読み書きをそろえる。
+    static let planCalendar: Calendar = {
+        guard let tokyo = TimeZone(identifier: "Asia/Tokyo") else {
+            preconditionFailure("計画日に必要な Asia/Tokyo が見つかりません")
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = tokyo
+        return calendar
+    }()
+
+    static func planDay(_ date: Date, calendar: Calendar = planCalendar) -> String {
+        day(date.addingTimeInterval(-4 * 3600), calendar: calendar)
     }
 
     static func date(day: String, calendar: Calendar = .current) -> Date? {

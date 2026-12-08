@@ -1,3 +1,9 @@
+export type TaskLoad = "light" | "normal" | "heavy";
+
+export function isHeavyLoad(load: TaskLoad | number | undefined): boolean {
+  return typeof load === "number" ? load >= 4 : load === "heavy";
+}
+
 /** An estimate of the work described by a task, independent of health and duration. */
 export function cognitiveLoad(title: string, reported?: number | null) {
   if (typeof reported === "number" && Number.isInteger(reported) && reported >= 1 && reported <= 5)

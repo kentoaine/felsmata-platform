@@ -1,3 +1,4 @@
+import { planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -43,6 +44,16 @@ export async function listTasks(db: Db, filter = "status=neq.done"): Promise<Tas
   return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_prep_requests(status)&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
 }
 
+export function initialTaskSteps(taskId: string, title: string, totalMinutes: number) {
+  const parts = splitMinutes(totalMinutes);
+  return parts.map((minutes, position) => ({
+    task_id: taskId,
+    title: parts.length === 1 ? title : `${title}（${String(position + 1)}/${String(parts.length)}）`.slice(0, 120),
+    minutes,
+    position,
+  }));
+}
+
 export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps> {
   const [task] = await db.insert("fm_tasks", {
     title: input.title,
@@ -52,13 +63,7 @@ export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps>
     source: input.source,
   }, taskRow);
   if (!task) throw new HttpError(502, "database_error");
-  const parts = splitMinutes(input.minutes);
-  const steps = await db.insert("fm_task_steps", parts.map((minutes, position) => ({
-    task_id: task.id,
-    title: parts.length === 1 ? input.title : `${input.title}（${String(position + 1)}/${String(parts.length)}）`.slice(0, 120),
-    minutes,
-    position,
-  })), stepRow);
+  const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, input.minutes), stepRow);
   return { ...task, fm_task_steps: steps };
 }
 
@@ -87,12 +92,14 @@ export const tasks = new Hono<AppEnv>()
       ...(patch.dueAt === undefined ? {} : { due_at: patch.dueAt }),
       ...(patch.goal === undefined ? {} : { goal: patch.goal }),
       ...(patch.load === undefined ? {} : { load: patch.load }),
-      ...(patch.status === undefined
-        ? {}
-        : { status: patch.status, completed_at: patch.status === "done" ? new Date().toISOString() : null }),
     };
     const taskId = c.req.valid("param").id;
-    if (Object.keys(values).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, values, taskRow);
+    if (patch.status === "done") {
+      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: values }, z.unknown());
+    } else {
+      const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
+      if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);
+    }
     return c.json(await oneTask(c.var.db, taskId));
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
@@ -126,12 +133,12 @@ export const tasks = new Hono<AppEnv>()
   })
   .patch("/steps/:id", zValidator("param", id), zValidator("json", z.object({ done: z.boolean() })), async (c) => {
     const db = c.var.db;
-    const [step] = await db.update(
-      "fm_task_steps",
-      `id=eq.${c.req.valid("param").id}`,
-      { done_at: c.req.valid("json").done ? new Date().toISOString() : null },
-      stepRow,
-    );
+    const now = new Date().toISOString();
+    const [step] = await db.rpc("fm_set_step_done", {
+      p_step_id: c.req.valid("param").id,
+      p_done_at: c.req.valid("json").done ? now : null,
+      p_plan_date: planDateFor(now, c.env.TIME_ZONE),
+    }, stepRow.array());
     if (!step) throw new HttpError(404, "step_not_found");
     const task = await oneTask(db, step.task_id);
     const allDone = task.fm_task_steps.every((item) => item.done_at !== null);

@@ -16,7 +16,7 @@ struct WatchCallState: Codable, Equatable {
 struct WatchCandidate: Codable, Equatable, Identifiable {
     var id: UUID
     var title: String
-    var minutes: Int
+    var minutes: Int?
 }
 
 enum WatchMessage: Codable, Equatable {
@@ -24,6 +24,7 @@ enum WatchMessage: Codable, Equatable {
     case state(nowTask: String?, call: WatchCallState)
     case startCall, endCall, toggleMic, applyCall, closeCall
     case candidates([WatchCandidate])
+    case captureResult(WatchCaptureReply)
     case keepCandidates(kept: [UUID], dropped: [UUID])
 
     static let key = "message"

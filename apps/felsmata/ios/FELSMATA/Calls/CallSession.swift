@@ -86,6 +86,8 @@ final class CallSession: Identifiable {
         let elapsedMilliseconds: Int64
     }
 
+    /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
+    static let finishTimeout: TimeInterval = 90
     private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
     let id = UUID()
     let kind: CallKind
@@ -98,20 +100,33 @@ final class CallSession: Identifiable {
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
+    /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
+    private(set) var finishFailure: String?
+    private(set) var noted: [NotedItem] = []
+    private(set) var callID: UUID?
 
     @ObservationIgnored private let store: Store
     @ObservationIgnored private var callKitID: UUID?
-    @ObservationIgnored private var callID: UUID?
     @ObservationIgnored private var conversation: Conversation?
     @ObservationIgnored private var disconnectedDuringStart = false
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
-    @ObservationIgnored private var noted: [NotedItem] = []
+    @ObservationIgnored private var unfinished: TranscriptRecord?
     @ObservationIgnored private var answeredTools = Set<String>()
 
     init(kind: CallKind, store: Store, callKitID: UUID? = nil) {
         self.kind = kind
         self.store = store
         self.callKitID = callKitID
+    }
+
+    /// まとめが済んでいない通話を、端末に残した記録からやり直す。
+    init(resuming record: TranscriptRecord, store: Store) {
+        kind = .manual
+        self.store = store
+        phase = .wrappingUp
+        callID = UUID(uuidString: record.callId)
+        noted = record.noted ?? []
+        unfinished = record
     }
 
     func owns(callKitID id: UUID) -> Bool { callKitID == id }
@@ -253,18 +268,43 @@ final class CallSession: Identifiable {
         await conversation?.endConversation()
         conversation = nil
         CallKitService.shared.end(callKitID)
-        guard wasTalking, let callID, let conversationID else {
+        guard wasTalking, let callID, !lines.isEmpty || !noted.isEmpty else {
             phase = lines.isEmpty ? .failed : .review
             return
         }
         let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
-        try? store.database.saveTranscript(callId: callID, text: transcript)
+        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
+        try? store.database.save(record)
         try? store.memory.remember(lines.filter { !$0.fromAI }.map(\.text).suffix(20))
-        let finished: CallFinishResponse? = try? await store.api.send(
-            "POST", "/v1/calls/\(callID.uuidString.lowercased())/finish",
-            CallFinishInput(conversationId: conversationID, noted: noted, transcript: String(transcript.prefix(40_000))))
-        items = finished?.items.compactMap { ReviewItem($0) } ?? []
+        unfinished = record
+        await finish()
+    }
+
+    /// 通話の記録を送り、拾ったものを受け取る。失敗しても記録は端末に残り、同じ内容でやり直せる。
+    func finish() async {
+        guard let callID, let unfinished else { return }
+        phase = .wrappingUp
+        do {
+            let finished: CallFinishResponse = try await store.api.send(
+                "POST", "/v1/calls/\(callID.uuidString.lowercased())/finish",
+                CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: String(unfinished.text.prefix(40_000))),
+                timeout: Self.finishTimeout)
+            items = finished.items.compactMap { ReviewItem($0) }
+            finishFailure = nil
+        } catch {
+            let note = APIClient.Failure.note(for: error)
+            finishFailure = note
+            Self.logger.error("finish_failed note=\(note, privacy: .public)")
+        }
+        await store.refreshCalls()
         phase = .review
+    }
+
+    /// やり直さずに、端末に残した記録を消す。
+    func discard() async {
+        guard let callID else { return }
+        try? store.database.removeTranscript(callId: callID)
+        await store.refreshCalls()
     }
 
     func apply() async {
@@ -275,3 +315,39 @@ final class CallSession: Identifiable {
         await store.load()
     }
 }
+
+#if DEBUG
+extension CallSession {
+    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved。
+    static func sample(_ scene: String, store: Store) -> CallSession {
+        let session = CallSession(kind: .manual, store: store)
+        session.callID = UUID()
+        session.seconds = 185
+        session.caught = [.task, .plan, .task, .memory]
+        session.noted = [
+            NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
+            NotedItem(group: "plan", title: "十八時から二十五分、水理学の課題"),
+            NotedItem(group: "memory", title: "夜は十八時以降に二十五分単位で課題を入れるのが合っている"),
+        ]
+        let long = "わかった、整理するね。今日やるのは水理学の課題、トータルヘルスマネジメント、SDGs研究演習の三つで、木曜までに英語プレゼンのスライド、"
+            + "土曜までに京都ミトのコラボのスライド、来週日曜までに実験レポートとその発表スライドだね。まず水理学の課題、何ができたら終わり？"
+        switch scene {
+        case "long":
+            session.lines = [CallLine(fromAI: false, text: "今日やるべきことをまとめたい"), CallLine(fromAI: true, text: long)]
+            session.aiTalking = true
+            session.phase = .talking
+        case "longest":
+            session.lines = [CallLine(fromAI: false, text: "今日やるべきことをまとめたい"), CallLine(fromAI: true, text: long + long + long)]
+            session.aiTalking = true
+            session.phase = .talking
+        case "unsaved":
+            session.finishFailure = APIClient.Failure.note(for: APIClient.Failure.server(status: 502, code: "model_error"))
+            session.phase = .review
+        default:
+            session.lines = [CallLine(fromAI: true, text: "けんとさん、どうしたの？"), CallLine(fromAI: false, text: "一旦タスクを整理したい")]
+            session.phase = .talking
+        }
+        return session
+    }
+}
+#endif

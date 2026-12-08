@@ -45,9 +45,9 @@ enum ConditionEstimator {
     }
 
     static func recoveryScore(today: DailyMetrics, history: [DailyMetrics]) -> Int? {
-        let past = history.suffix(baselineDays)
-        let hrv = zScore(today.hrv.map(log), past.compactMap { $0.hrv.map(log) }, floor: 0.05)
-        let heart = zScore(today.restingHeartRate, past.compactMap(\.restingHeartRate), floor: 1)
+        let baseline = RecoveryBaseline(history: history)
+        let hrv = zScore(today.hrv.map(log), baseline.hrv.map(log), floor: 0.05)
+        let heart = zScore(today.restingHeartRate, baseline.restingHeartRate, floor: 1)
         let combined: Double
         switch (hrv, heart) {
         case let (hrv?, heart?): combined = 0.6 * hrv - 0.4 * heart

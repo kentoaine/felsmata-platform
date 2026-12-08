@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-export const STEP_MINUTES = 25;
-export const BREAK_MINUTES = 5;
+export { BREAK_MINUTES, STEP_MINUTES } from "@felsmata/rhythm";
 
 const uuid = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });

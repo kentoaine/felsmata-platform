@@ -42,11 +42,13 @@ struct Metric: Identifiable {
     let series: [MetricSeries]
     let segments: [MetricSegment]
     let tiles: [MetricTile]
+    var emptyMessage: String?
 }
 
 enum MetricBuilder {
-    static func metrics(from rows: [DailyMetrics], openTaskCount: Int, calendar: Calendar = .current) -> [Metric] {
-        let today = rows.last { $0.day == Timestamp.day(.now, calendar: calendar) }
+    static func metrics(from rows: [DailyMetrics], openTaskCount: Int, now: Date = .now, calendar: Calendar = .current) -> [Metric] {
+        let day = Timestamp.day(now, calendar: calendar)
+        let today = rows.last { $0.day == day }
         func series(_ id: String, unit: String, decimals: Int = 0, about: String, _ value: (DailyMetrics) -> Double?) -> MetricSeries? {
             let values = rows.compactMap { row -> DayValue? in
                 guard let amount = value(row), let date = Timestamp.date(day: row.day, calendar: calendar) else { return nil }
@@ -91,7 +93,8 @@ enum MetricBuilder {
             segments: [],
             tiles: [MetricTile(symbol: "waveform.path.ecg", value: today?.hrv.map { String(Int($0.rounded())) } ?? "–", name: "HRV ms"),
                     MetricTile(symbol: "heart", value: today?.restingHeartRate.map { String(Int($0.rounded())) } ?? "–", name: "心拍 bpm"),
-                    MetricTile(symbol: "wind", value: today?.respiratoryRate.map { String(Int($0.rounded())) } ?? "–", name: "呼吸 回/分")])
+                    MetricTile(symbol: "wind", value: today?.respiratoryRate.map { String(Int($0.rounded())) } ?? "–", name: "呼吸 回/分")],
+            emptyMessage: RecoveryBaseline(history: rows.filter { $0.day < day }).emptyMessage(for: today))
 
         let scheduleSegments: [MetricSegment] = {
             guard let free = today?.freeMinutes, let fixed = today?.fixedMinutes, free + fixed > 0 else { return [] }
