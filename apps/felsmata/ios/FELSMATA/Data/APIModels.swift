@@ -133,6 +133,8 @@ struct NewTaskInput: Encodable {
     var minutes = 25
     var status = "open"
     var source = "manual"
+    var goal = ""
+    var externalId: String?
 }
 
 struct TaskPatch: Encodable {

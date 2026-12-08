@@ -19,6 +19,8 @@ const newTask = z.object({
   minutes: z.number().int().min(5).max(600).default(25),
   status: z.enum(["inbox", "open"]).default("open"),
   source: z.enum(["manual", "call", "watch", "import"]).default("manual"),
+  goal: z.string().trim().max(200).default(""),
+  externalId: z.string().min(1).max(200).nullable().default(null),
 });
 export type NewTask = z.infer<typeof newTask>;
 
@@ -61,6 +63,8 @@ export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps>
     due_at: input.dueAt,
     status: input.status,
     source: input.source,
+    goal: input.goal,
+    external_id: input.externalId,
   }, taskRow);
   if (!task) throw new HttpError(502, "database_error");
   const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, input.minutes), stepRow);

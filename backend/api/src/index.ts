@@ -5,6 +5,7 @@ import { HttpError } from "./http";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { mcp } from "./routes/mcp";
+import { notion, notionCallback } from "./routes/notion";
 import { oura } from "./routes/oura";
 import { plan } from "./routes/plan";
 import { profile } from "./routes/profile";
@@ -21,11 +22,13 @@ const v1 = new Hono<AppEnv>()
   .route("/", plan)
   .route("/", calls)
   .route("/", schedule)
-  .route("/", oura);
+  .route("/", oura)
+  .route("/", notion);
 
 const app = new Hono<AppEnv>()
   .get("/health", (c) => c.json({ ok: true }))
   .route("/", mcp)
+  .route("/", notionCallback)
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);

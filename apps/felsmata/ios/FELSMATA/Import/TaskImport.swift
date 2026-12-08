@@ -4,19 +4,39 @@ struct ImportCandidate: Identifiable, Equatable {
     let id = UUID()
     var title: String
     var dueAt: Date?
+    var externalId: String?
+    var goal = ""
+    var labels: [String] = []
     var on = true
 
     static func == (lhs: ImportCandidate, rhs: ImportCandidate) -> Bool {
-        lhs.title == rhs.title && lhs.dueAt == rhs.dueAt && lhs.on == rhs.on
+        lhs.title == rhs.title && lhs.dueAt == rhs.dueAt && lhs.externalId == rhs.externalId && lhs.on == rhs.on
     }
 }
 
-struct NotionDatabase: Identifiable, Equatable {
+struct NotionStatus: Decodable, Equatable {
+    var configured: Bool
+    var connected: Bool
+}
+
+struct NotionDatabase: Decodable, Identifiable, Equatable {
     let id: String
     let title: String
 }
 
-/// Google タスクと Notion から、まだ終わっていないタスクの名前と締切だけを読む。読んだ内容はこの端末から直接 FELSMATA に登録する。
+struct NotionRow: Decodable, Equatable {
+    var externalId: String
+    var title: String
+    var dueAt: Date?
+    var goal: String
+    var labels: [String]
+}
+
+private struct NotionDatabaseList: Decodable { var databases: [NotionDatabase] }
+private struct NotionRowList: Decodable { var rows: [NotionRow] }
+private struct NotionAuthorization: Decodable { var url: String }
+
+/// Google タスクは端末から読み、Notion は FELSMATA のサーバーが本人の許可で読む。どちらも未完了の行だけを候補にする。
 enum TaskImport {
     static func googleTasks(accessToken: String) async throws -> [ImportCandidate] {
         let lists = try await json("https://tasks.googleapis.com/tasks/v1/users/@me/lists?maxResults=20", bearer: accessToken)
@@ -33,64 +53,54 @@ enum TaskImport {
         (page["items"] as? [[String: Any]] ?? []).compactMap { item -> ImportCandidate? in
             guard item["status"] as? String != "completed",
                   let title = (item["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else { return nil }
-            return ImportCandidate(title: String(title.prefix(120)), dueAt: (item["due"] as? String).flatMap(Timestamp.parse))
+            return ImportCandidate(title: String(title.prefix(120)), dueAt: (item["due"] as? String).flatMap(Timestamp.parse),
+                                   externalId: (item["id"] as? String).map { "google:\($0)" })
         }
     }
 
-    static func notionDatabases(token: String) async throws -> [NotionDatabase] {
-        let result = try await json("https://api.notion.com/v1/search", bearer: token, notion: true,
-                                    body: ["filter": ["property": "object", "value": "database"], "page_size": 50])
-        return (result["results"] as? [[String: Any]] ?? []).compactMap { database -> NotionDatabase? in
-            guard let id = database["id"] as? String else { return nil }
-            let title = plainText(database["title"])
-            return NotionDatabase(id: id, title: title.isEmpty ? "名前なし" : title)
+    static func candidates(_ rows: [NotionRow]) -> [ImportCandidate] {
+        rows.map { ImportCandidate(title: $0.title, dueAt: $0.dueAt, externalId: $0.externalId, goal: $0.goal, labels: $0.labels) }
+    }
+
+    static func input(for candidate: ImportCandidate, categories: [TaskCategory]) -> NewTaskInput {
+        let category = candidate.labels.lazy.compactMap { label in categories.first { $0.name == label } }.first
+        return NewTaskInput(title: candidate.title, categoryId: category?.serverID, dueAt: candidate.dueAt, source: "import",
+                            goal: String(candidate.goal.prefix(200)), externalId: candidate.externalId)
+    }
+
+    /// サーバーの戻り先が渡す code と state。拒否されたときは取り消しとして扱う。
+    static func notionReply(_ callback: URL) throws -> (code: String, state: String) {
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let value = { (name: String) in items.first { $0.name == name }?.value }
+        if value("error") != nil { throw AuthFailure.cancelled }
+        guard callback.scheme == "felsmata", callback.host == "notion", let code = value("code"), let state = value("state") else {
+            throw AuthFailure.failed
         }
+        return (code, state)
     }
 
-    static func notionTasks(token: String, database: String) async throws -> [ImportCandidate] {
-        parseNotionPages(try await json("https://api.notion.com/v1/databases/\(database)/query", bearer: token, notion: true, body: ["page_size": 100]))
+    @MainActor
+    static func connectNotion(api: APIClient, web: WebAuthorization) async throws {
+        let start: NotionAuthorization = try await api.send("POST", "/v1/notion/authorize", [String: String]())
+        guard let url = URL(string: start.url) else { throw AuthFailure.failed }
+        let reply = try notionReply(try await web.callback(for: url, scheme: "felsmata", ephemeral: false))
+        try await api.send("POST", "/v1/notion/connect", ["code": reply.code, "state": reply.state])
     }
 
-    /// 完了のチェックが付いた行と、ステータスが完了のグループにある行は除く。
-    static func parseNotionPages(_ result: [String: Any]) -> [ImportCandidate] {
-        let doneNames: Set<String> = ["done", "complete", "completed", "完了", "済", "済み"]
-        return (result["results"] as? [[String: Any]] ?? []).compactMap { page -> ImportCandidate? in
-            guard let properties = page["properties"] as? [String: [String: Any]] else { return nil }
-            var title = ""
-            var due: Date?
-            for property in properties.values {
-                switch property["type"] as? String {
-                case "title": title = plainText(property["title"])
-                case "checkbox": if property["checkbox"] as? Bool == true { return nil }
-                case "status":
-                    let name = ((property["status"] as? [String: Any])?["name"] as? String ?? "").lowercased()
-                    if doneNames.contains(name) { return nil }
-                case "date":
-                    if due == nil, let start = (property["date"] as? [String: Any])?["start"] as? String {
-                        due = Timestamp.parse(start) ?? Timestamp.date(day: String(start.prefix(10))).map { $0.addingTimeInterval(86_340) }
-                    }
-                default: break
-                }
-            }
-            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : ImportCandidate(title: String(trimmed.prefix(120)), dueAt: due)
-        }
+    static func notionDatabases(api: APIClient) async throws -> [NotionDatabase] {
+        let list: NotionDatabaseList = try await api.get("/v1/notion/databases")
+        return list.databases
     }
 
-    private static func plainText(_ value: Any?) -> String {
-        (value as? [[String: Any]] ?? []).compactMap { $0["plain_text"] as? String }.joined()
+    static func notionCandidates(api: APIClient, database: String) async throws -> [ImportCandidate] {
+        let list: NotionRowList = try await api.get("/v1/notion/databases/\(database)/rows")
+        return candidates(list.rows)
     }
 
-    private static func json(_ address: String, bearer: String, notion: Bool = false, body: [String: Any]? = nil) async throws -> [String: Any] {
+    private static func json(_ address: String, bearer: String) async throws -> [String: Any] {
         guard let url = URL(string: address) else { throw APIClient.Failure.notConfigured }
         var request = URLRequest(url: url)
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
-        if notion { request.setValue("2022-06-28", forHTTPHeaderField: "Notion-Version") }
-        if let body {
-            request.httpMethod = "POST"
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
               let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -104,8 +114,10 @@ struct TaskImportView: View {
     @Environment(Store.self) private var store
     @Environment(Auth.self) private var auth
     @State private var candidates: [ImportCandidate] = []
-    @State private var notionToken = ""
+    @State private var notion: NotionStatus?
+    @State private var web = WebAuthorization()
     @State private var databases: [NotionDatabase] = []
+    @State private var chosenDatabase: String?
     @State private var busy = false
     @State private var failed = false
     @State private var imported: Int?
@@ -116,34 +128,34 @@ struct TaskImportView: View {
                 source("Google タスク", symbol: "checklist") {
                     await load { try await TaskImport.googleTasks(accessToken: try await auth.googleTasksToken()) }
                 }
-                source("Notion", symbol: "doc.text") {
-                    databases = (try? await TaskImport.notionDatabases(token: notionToken)) ?? []
-                    failed = databases.isEmpty
-                }
-                .disabled(notionToken.isEmpty)
-                .opacity(notionToken.isEmpty ? 0.45 : 1)
+                source("Notion", symbol: "doc.text") { await openNotion() }
+                    .disabled(notion?.configured != true || busy)
+                    .opacity(notion?.configured == true ? 1 : 0.45)
             }
-            SecureField("Notion のインテグレーションのシークレット", text: $notionToken)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .font(.system(size: 14))
-                .padding(.horizontal, 14)
-                .frame(height: 46)
-                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12))
 
             if !databases.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(databases) { database in
-                            Button(database.title) {
-                                Task { await load { try await TaskImport.notionTasks(token: notionToken, database: database.id) } }
+                            Button(database.title.isEmpty ? "—" : database.title) {
+                                chosenDatabase = database.id
+                                Task { await load { try await TaskImport.notionCandidates(api: store.api, database: database.id) } }
                             }
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 13)
                             .frame(height: 36)
-                            .overlay(Capsule().stroke(Theme.line))
+                            .overlay(Capsule().stroke(chosenDatabase == database.id ? Theme.action : Theme.line))
                         }
+                        Button {
+                            Task { await disconnectNotion() }
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(Theme.text3)
+                                .frame(width: 36, height: 36)
+                        }
+                        .accessibilityLabel("Notion の接続を解除")
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -168,10 +180,12 @@ struct TaskImportView: View {
                         Toggle(isOn: $candidate.on) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(candidate.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
-                                if let due = candidate.dueAt {
-                                    Text(TaskMapping.dueText(due, now: .now))
+                                let detail = (candidate.dueAt.map { [TaskMapping.dueText($0, now: .now)] } ?? []) + candidate.labels.prefix(2)
+                                if !detail.isEmpty {
+                                    Text(detail.joined(separator: " · "))
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(Theme.text3)
+                                        .lineLimit(1)
                                 }
                             }
                         }
@@ -198,6 +212,7 @@ struct TaskImportView: View {
                 .accessibilityLabel("\(count)件を取り込む")
             }
         }
+        .task { notion = try? await store.api.get("/v1/notion") }
     }
 
     private func source(_ name: String, symbol: String, action: @escaping () async -> Void) -> some View {
@@ -211,6 +226,43 @@ struct TaskImportView: View {
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                 .overlay(RoundedRectangle(cornerRadius: Theme.buttonRadius).stroke(Theme.line))
         }
+    }
+
+    private func openNotion() async {
+        guard let status = notion, status.configured else { return }
+        if !status.connected {
+            do {
+                try await TaskImport.connectNotion(api: store.api, web: web)
+                notion?.connected = true
+            } catch AuthFailure.cancelled {
+                return
+            } catch {
+                failed = true
+                return
+            }
+        }
+        busy = true
+        defer { busy = false }
+        do {
+            databases = try await TaskImport.notionDatabases(api: store.api)
+            failed = databases.isEmpty
+        } catch let APIClient.Failure.server(status, _) where status == 404 || status == 409 {
+            notion?.connected = false
+            failed = true
+        } catch {
+            failed = true
+        }
+    }
+
+    private func disconnectNotion() async {
+        guard (try? await store.api.delete("/v1/notion")) != nil else {
+            failed = true
+            return
+        }
+        notion?.connected = false
+        databases = []
+        chosenDatabase = nil
+        candidates = []
     }
 
     private func load(_ fetch: () async throws -> [ImportCandidate]) async {
@@ -231,8 +283,7 @@ struct TaskImportView: View {
         defer { busy = false }
         var count = 0
         for candidate in candidates where candidate.on {
-            let input = NewTaskInput(title: candidate.title, dueAt: candidate.dueAt, source: "import")
-            let created: TaskDTO? = try? await store.api.send("POST", "/v1/tasks", input)
+            let created: TaskDTO? = try? await store.api.send("POST", "/v1/tasks", TaskImport.input(for: candidate, categories: store.categories))
             if created != nil { count += 1 }
         }
         candidates = []
