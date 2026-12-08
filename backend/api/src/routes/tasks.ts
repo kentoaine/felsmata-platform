@@ -44,6 +44,16 @@ export async function listTasks(db: Db, filter = "status=neq.done"): Promise<Tas
   return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_prep_requests(status)&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
 }
 
+export function initialTaskSteps(taskId: string, title: string, totalMinutes: number) {
+  const parts = splitMinutes(totalMinutes);
+  return parts.map((minutes, position) => ({
+    task_id: taskId,
+    title: parts.length === 1 ? title : `${title}（${String(position + 1)}/${String(parts.length)}）`.slice(0, 120),
+    minutes,
+    position,
+  }));
+}
+
 export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps> {
   const [task] = await db.insert("fm_tasks", {
     title: input.title,
@@ -53,13 +63,7 @@ export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps>
     source: input.source,
   }, taskRow);
   if (!task) throw new HttpError(502, "database_error");
-  const parts = splitMinutes(input.minutes);
-  const steps = await db.insert("fm_task_steps", parts.map((minutes, position) => ({
-    task_id: task.id,
-    title: parts.length === 1 ? input.title : `${input.title}（${String(position + 1)}/${String(parts.length)}）`.slice(0, 120),
-    minutes,
-    position,
-  })), stepRow);
+  const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, input.minutes), stepRow);
   return { ...task, fm_task_steps: steps };
 }
 

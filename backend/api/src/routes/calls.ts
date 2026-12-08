@@ -9,6 +9,7 @@ import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, memoryRow, taskRow, type CallItemRow } from "../models";
 import { askStructured } from "../openai";
 import { logUpstreamStatus } from "../upstream-log";
+import { capture } from "./capture";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
 import { createTask, listTasks } from "./tasks";
@@ -244,22 +245,4 @@ export const calls = new Hono<AppEnv>()
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);
     return c.json({ calls: recent });
   })
-  .post("/capture/extract", zValidator("json", z.object({ transcript: z.string().trim().min(1).max(20_000) })), async (c) => {
-    const result = await askStructured(c.env, {
-      name: "capture_tasks",
-      schema: z.object({
-        tasks: z.array(z.object({
-          title: z.string(),
-          minutes: z.number().int().min(5).max(600),
-          dueAt: z.string().nullable(),
-        })).max(10),
-      }),
-      system: [
-        "授業や打ち合わせの録音の文字起こしから、本人がやることになった作業だけを取り出す。",
-        "他の人の作業、雑談、すでに終わったことは入れない。話に出ていない締切を作らない。",
-        `いまの日時: ${new Date().toISOString()}（締切は Asia/Tokyo のオフセット付き ISO 8601）`,
-      ].join("\n"),
-      user: c.req.valid("json").transcript,
-    });
-    return c.json(result);
-  });
+  .route("/capture", capture);

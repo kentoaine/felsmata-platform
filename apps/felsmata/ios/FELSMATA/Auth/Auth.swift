@@ -47,14 +47,14 @@ final class Auth {
         state = .signedIn(SignedInUser(id: session.user.id, email: session.user.email))
     }
 
-    func accessToken() async throws -> String {
+    func accessToken(for owner: UUID) async throws -> String {
         guard let client else { throw APIClient.Failure.notConfigured }
-        do {
-            return try await client.auth.session.accessToken
-        } catch {
+        guard let session = try? await client.auth.session else {
             state = .signedOut
             throw APIClient.Failure.signedOut(response: nil)
         }
+        guard session.user.id == owner else { throw APIClient.Failure.signedOut(response: nil) }
+        return session.accessToken
     }
 
     func signInWithGoogle() async {

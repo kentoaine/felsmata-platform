@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 final class AppModel {
     let auth: Auth
     private(set) var store: Store?
+    private(set) var storeOwner: UUID?
     @ObservationIgnored private var voipToken: String?
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
@@ -92,21 +93,30 @@ final class AppModel {
             return
         }
         #endif
-        WatchLink.shared.start()
         await auth.restore()
+        WatchLink.shared.start()
         await openStore()
     }
 
     func openStore() async {
-        guard case .signedIn(let user) = auth.state, let url = auth.config.apiURL,
-              let database = try? LocalDatabase.onDevice(owner: user.id) else {
+        guard case .signedIn(let user) = auth.state else {
+            WatchLink.shared.attach(store: nil, owner: nil)
+            storeOwner = nil
+            store = nil
+            return
+        }
+        guard let url = auth.config.apiURL, let database = try? LocalDatabase.onDevice(owner: user.id) else {
+            WatchLink.shared.attach(store: nil, owner: user.id)
+            storeOwner = nil
             store = nil
             return
         }
         let auth = auth
-        let opened = store ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken() }), database: database)
+        let current = storeOwner == user.id ? store : nil
+        let opened = current ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken(for: user.id) }), database: database)
         store = opened
-        WatchLink.shared.store = opened
+        storeOwner = user.id
+        WatchLink.shared.attach(store: opened, owner: user.id)
         if let answer = waitingAnswer {
             waitingAnswer = nil
             opened.startCall(answer.kind, callKitID: answer.id)
@@ -146,8 +156,10 @@ final class AppModel {
     }
 
     func signOut() async {
+        WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
         try? await store?.api.send("PUT", "/v1/calls/schedule", ["calls": [PlannedCall]()])
         await auth.signOut()
+        storeOwner = nil
         store = nil
     }
 
@@ -210,7 +222,7 @@ struct AppRoot: View {
             }
         }
         .task(id: auth.state) {
-            if model.store == nil, case .signedIn = auth.state { await model.openStore() }
+            if case .signedIn(let user) = auth.state, model.storeOwner != user.id { await model.openStore() }
         }
     }
 }

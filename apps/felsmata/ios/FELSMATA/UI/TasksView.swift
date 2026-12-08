@@ -36,6 +36,21 @@ struct TasksView: View {
                 TaskStateChips(listing: listing, selection: $filter.state)
                     .padding(.vertical, 4)
 
+                let notices = WatchLink.shared.captures.notices
+                if !notices.isEmpty {
+                    sectionTitle("Watch の録音", count: nil)
+                    VStack(spacing: 0) {
+                        ForEach(notices) { notice in
+                            if notice.id != notices.first?.id {
+                                Divider().overlay(Theme.line)
+                            }
+                            recordingRow(notice)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .card()
+                }
+
                 if filter.state == nil, category == nil, !store.inbox.isEmpty {
                     sectionTitle("Inbox", count: String(store.inbox.count))
                     VStack(spacing: 0) {
@@ -89,6 +104,39 @@ struct TasksView: View {
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             if retained == position { retained = nil }
         }
+    }
+
+    private func recordingRow(_ notice: CaptureNotice) -> some View {
+        let date = notice.finishedAt.formatted(.dateTime.month().day().hour().minute().second())
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(date)
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+                Text(notice.text)
+                    .font(.subheadline)
+            }
+            .monospacedDigit()
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            if notice.canRetry {
+                Button { WatchLink.shared.retry(notice.id) } label: {
+                    Text("再試行")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("\(date)の録音を再試行")
+            }
+            Button(role: .destructive) { WatchLink.shared.deleteRecording(notice.id) } label: {
+                Text("削除")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.caution)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(date)の録音を削除")
+        }
+        .padding(.vertical, 4)
     }
 
     private var addBar: some View {
@@ -164,44 +212,6 @@ struct TasksView: View {
         .accessibilityLabel(TaskState.done.accessibilityLabel(countDescription: listing.countDescription(for: .done)))
         .accessibilityValue(filter.showsCompleted ? "展開中" : "折りたたみ中")
         .accessibilityAddTraits(.isHeader)
-    }
-}
-
-private struct InboxRow: View {
-    @Environment(Store.self) private var store
-    let item: InboxItem
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text3)
-                .frame(width: 20)
-            Text(item.title)
-                .font(.system(size: 15, weight: .semibold))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Button {
-                withAnimation { store.drop(item) }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.text3)
-                    .frame(width: 40, height: 44)
-            }
-            .accessibilityLabel("捨てる")
-            Button {
-                withAnimation { store.accept(item) }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: 10))
-            }
-            .accessibilityLabel("追加")
-        }
-        .frame(height: 52)
     }
 }
 
