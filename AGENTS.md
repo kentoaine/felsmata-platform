@@ -22,6 +22,7 @@ FELSMATA アプリ（個人）とブッチング（チーム）を作り直す�
 ## 旧コードの扱い
 
 旧リポジトリのコードは選んで使う。丸ごと持ち込まない。移すのは [docs/rebuild/05_legacy-reuse.md](docs/rebuild/05_legacy-reuse.md) の目録にある機能を、1機能1PRで、テストと一緒に。ルールの全文は [docs/rebuild/04_structure.md](docs/rebuild/04_structure.md)。アプリどうしは直接つながず `backend/` を通す。健康の実測値を WEB と API の応答に出さない。
+iOS から API に送る UUID は `APIClient` が小文字にそろえる。呼び出し側での小文字化は不要。
 
 ## 正の順序
 
