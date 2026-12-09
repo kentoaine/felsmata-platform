@@ -1,4 +1,6 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { cors } from "hono/cors";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
 import type { Env } from "./env";
@@ -6,6 +8,8 @@ import { HttpError } from "./http";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
+import { groups } from "./routes/groups";
+import { groupTasks } from "./routes/group-tasks";
 import { mcp } from "./routes/mcp";
 import { memories } from "./routes/memories";
 import { notion, notionCallback } from "./routes/notion";
@@ -18,8 +22,23 @@ import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
 
+const groupApi = new Hono<AppEnv>().route("/", groups).route("/", groupTasks).onError((error, c) => {
+  if (error instanceof HTTPException && error.status === 400) return c.json({ error: "invalid_input" }, 400);
+  throw error;
+});
+
 const v1 = new Hono<AppEnv>()
+  .use("/groups/*", cors({
+    origin: (origin, c: Context<AppEnv>) => {
+      if (!origin.startsWith("https://") && !origin.startsWith("http://")) return null;
+      const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
+      return allowed ? origin : null;
+    },
+    allowHeaders: ["Authorization", "Content-Type"],
+    allowMethods: ["GET", "POST", "PATCH", "DELETE"],
+  }))
   .use(requireUser)
+  .route("/groups", groupApi)
   .route("/", profile)
   .route("/", tasks)
   .route("/", focusSessions)

@@ -58,6 +58,8 @@ begin
     perform pg_temp.login(actor);
     perform fm_group_accept_invite(repeat('a',64));
     perform pg_temp.login(owner_id);
+    perform fm_group_approve_membership(grp, actor);
+    perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1 and user_id=$2 and status=''active''', 1, array[grp,actor]);
     perform fm_group_set_membership(grp,actor,'active');
   end loop;
   perform pg_temp.login(author_id);
@@ -74,6 +76,9 @@ begin
   perform pg_temp.expect('update fm_group_tasks set title='''' where id=$1', 0, array[team], invalid);
   perform pg_temp.expect('update fm_group_tasks set title=repeat(''題'',121) where id=$1', 0, array[team], invalid);
   perform pg_temp.expect(add_task, 0, array[grp,other_kind], array['23503']);
+  perform pg_temp.expect('select fm_group_assign_task($1,$2,$3)', 0, array[second_group,team,member_id], denied);
+  perform fm_group_assign_task(grp,team,member_id);
+  perform pg_temp.expect('delete from fm_group_task_assignments where task_id=$1 and user_id=$2', 1, array[team,member_id]);
   perform pg_temp.expect(assign, 1, array[team,assignee]);
   perform pg_temp.expect(assign, 0, array[team,outsider], array['23503']);
   perform pg_temp.expect(assign, 0, array[personal,assignee], denied);
@@ -92,6 +97,7 @@ begin
   perform pg_temp.expect('update fm_group_groups set name=''別名'' where id=$1', 0, array[grp], denied);
   perform pg_temp.expect('update fm_group_memberships set role=''owner'' where user_id=$1', 0, array[member_id], denied);
   perform pg_temp.expect('select fm_group_set_membership($1,$2,''active'',''owner'')', 0, array[grp,member_id], denied);
+  perform pg_temp.expect('select fm_group_approve_membership($1,$2)', 0, array[grp,member_id], denied);
   perform pg_temp.expect('insert into fm_group_tasks(group_id,type_id,scope,title,created_by) values ($1,$2,''personal'',''私'',$3)', 0,
     array[grp,kind,author_id], denied);
   perform pg_temp.login(owner_id);
@@ -140,6 +146,7 @@ begin
   end loop;
   perform pg_temp.expect('select fm_group_set_membership($1,$2,''active'',''member'')', 0, array[grp,owner_id], denied);
   perform fm_group_set_membership(grp,assignee,'active','owner');
+  perform fm_group_approve_membership(grp,assignee);
   perform fm_group_set_membership(grp,owner_id,'left');
   perform pg_temp.expect('select group_id from fm_group_memberships where group_id=$1 and user_id=$2 and role=''owner'' and status=''active''', 1,
     array[second_group,owner_id]);

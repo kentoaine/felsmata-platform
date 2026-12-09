@@ -1,0 +1,137 @@
+import { createHash } from "node:crypto";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { afterEach, expect, it, vi } from "vitest";
+import { app } from "../src/index";
+import { createInviteToken } from "../src/routes/groups";
+
+const env = { SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable" };
+const web = "https://web.example.invalid";
+const userId = crypto.randomUUID();
+const groupId = crypto.randomUUID();
+const taskId = crypto.randomUUID();
+const base = `/v1/groups/${groupId}`;
+const { privateKey, publicKey } = await generateKeyPair("ES256");
+const jwks = { keys: [{ ...await exportJWK(publicKey), kid: "local", alg: "ES256" }] };
+const jwt = await new SignJWT({ role: "authenticated" }).setSubject(userId)
+  .setIssuer(`${env.SUPABASE_URL}/auth/v1`).setAudience("authenticated")
+  .setProtectedHeader({ alg: "ES256", kid: "local" }).setExpirationTime("5m").sign(privateKey);
+
+function fakeDb(data: unknown = [], status = 200) {
+  const db = vi.fn((url: URL, init: RequestInit) => {
+    expect(url.origin).toBe(env.SUPABASE_URL);
+    expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${jwt}`);
+    return Response.json(data, { status });
+  });
+  vi.stubGlobal("fetch", (input: string | URL, init: RequestInit) => {
+    const url = new URL(input);
+    return Promise.resolve(url.pathname === "/auth/v1/.well-known/jwks.json" ? Response.json(jwks) : db(url, init));
+  });
+  return db;
+}
+
+function request(method: string, path: string, body?: object | string) {
+  return app.request(path, {
+    method, headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  }, env);
+}
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each([
+  { title: "" }, { title: "題".repeat(121) }, { start_at: "2026-12-11", due_at: "2026-12-10" },
+  { status: "archived" },
+])("タスクの不正な入力 %j は DB に届かない", async (change) => {
+  const db = fakeDb();
+  const res = await request("POST", `${base}/tasks`, { title: "準備", scope: "team", ...change });
+  expect(res.status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+});
+
+it("壊れた JSON を応答に含めずに拒否する", async () => {
+  const db = fakeDb();
+  const token = crypto.randomUUID();
+  const res = await request("POST", "/v1/groups/invites/accept", `{"token":"${token}`);
+  expect(res.status).toBe(400);
+  expect(await res.text()).not.toContain(token);
+  expect(db).not.toHaveBeenCalled();
+});
+
+it.each([
+  [200, "", "pending"], [403, "", "forbidden"],
+  [403, "invite expired", "invite_expired"], [403, "invite revoked", "invite_revoked"],
+] as const)("招待はハッシュだけを RPC に渡し、応答とログを制限する (%i %s)", async (status, reason, code) => {
+  const { token, token_hash } = await createInviteToken();
+  expect(token_hash).toBe(createHash("sha256").update(token).digest("hex"));
+  const db = fakeDb(status === 200 ? "pending" : { message: reason || token }, status);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await request("POST", "/v1/groups/invites/accept", { token });
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual(status === 200 ? { status: code } : { error: code });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname + url.search, init.method, init.body])).toEqual([
+    ["/rest/v1/rpc/fm_group_accept_invite", "POST", JSON.stringify({ p_token_hash: token_hash })],
+  ]);
+  expect(log.mock.calls).toEqual(status === 200 ? [] : [["PostgREST", "fm_group_accept_invite", 403]]);
+});
+
+it.each([204, 404])("招待取消は id だけを要求し、対象行の有無を返す (%i)", async (status) => {
+  const id = crypto.randomUUID();
+  const db = fakeDb(status === 204 ? [{ id }] : []);
+  expect((await request("DELETE", `${base}/invites/${id}`)).status).toBe(status);
+  expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([{
+    group_id: `eq.${groupId}`, id: `eq.${id}`, revoked_at: "is.null", select: "id",
+  }]);
+});
+
+it("開始日だけの変更が保存済みの期限を越えたときも入力エラーになる", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  fakeDb({ code: "23514" }, 400);
+  const res = await request("PATCH", `${base}/tasks/${taskId}`, { start_at: "2026-12-15" });
+  expect(res.status).toBe(400);
+  expect(await res.json()).toEqual({ error: "invalid_input" });
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_tasks", 400]]);
+});
+
+it("タスクの絞り込みをグループと担当を含めて DB に渡す", async () => {
+  const db = fakeDb();
+  const typeId = crypto.randomUUID();
+  expect((await request("GET", `${base}/tasks?scope=team&type_id=${typeId}&status=todo&assignee=${userId}`)).status).toBe(200);
+  expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toMatchObject([{
+    group_id: `eq.${groupId}`, scope: "eq.team", type_id: `eq.${typeId}`, status: "eq.todo", "matched.user_id": `eq.${userId}`,
+  }]);
+});
+
+it("割り当てにグループと対象を明示し、DB の拒否を 403 で返す", async () => {
+  const db = fakeDb({ message: taskId }, 403);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await request("POST", `${base}/tasks/${taskId}/assignments`, { user_id: userId });
+  expect(res.status).toBe(403);
+  expect(await res.json()).toEqual({ error: "forbidden" });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.body])).toEqual([[
+    "/rest/v1/rpc/fm_group_assign_task", JSON.stringify({ p_group_id: groupId, p_task_id: taskId, p_user_id: userId }),
+  ]]);
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_assign_task", 403]]);
+});
+
+it.each<[string, string, string | null]>([
+  ["/v1/groups", web, web], [base, web, web], [base, web + ".other", null],
+  ["/v1/tasks", web, null], ["/v1/groups-other", web, null],
+])("CORS の適用範囲 %s と Origin %s", async (path, origin, expected) => {
+  const res = await app.request(path, { method: "OPTIONS", headers: {
+    Origin: origin, "Access-Control-Request-Method": "PATCH", "Access-Control-Request-Headers": "authorization,content-type",
+  } }, { ...env, BUTCHINGU_WEB_ORIGINS: `https://other.example.invalid, ${web}` });
+  expect(res.headers.get("Access-Control-Allow-Origin")).toBe(expected);
+  if (expected) {
+    expect(res.status).toBe(204);
+    expect(res.headers.get("Access-Control-Allow-Headers")?.toLowerCase()).toContain("authorization");
+    expect(res.headers.get("Access-Control-Allow-Methods")).toContain("PATCH");
+  }
+});
+
+it("未認証の応答もオリジンの設定に従う", async () => {
+  for (const allowed of [undefined, web]) {
+    const res = await app.request("/v1/groups", { headers: { Origin: web } }, { ...env, BUTCHINGU_WEB_ORIGINS: allowed });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(allowed ?? null);
+  }
+});

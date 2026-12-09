@@ -1,6 +1,7 @@
 import type { CallScheduler } from "./scheduler";
 
 export interface Env {
+  BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
