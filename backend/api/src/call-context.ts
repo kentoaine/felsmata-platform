@@ -117,6 +117,20 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
   }
 }
 
+function memoryKey(text: string): string {
+  return text.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function uniqueLocalMemories(memories: MemoryRow[], localMemories: string[]): string[] {
+  const seen = new Set(memories.map((item) => memoryKey(item.body)));
+  return localMemories.filter((item) => {
+    const key = memoryKey(item);
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
   const { plan, timeZone } = input;
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
@@ -128,7 +142,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const memory = [
     ...input.recentSummaries.map((summary) => `前回までの通話: ${summary}`),
     ...input.memories.map((item) => (item.kind === "short" ? `最近のこと: ${item.body}` : `覚えていること: ${item.body}`)),
-    ...input.localMemories.map((item) => `本人の端末の記録: ${item}`),
+    ...uniqueLocalMemories(input.memories, input.localMemories).map((item) => `本人の端末の記録: ${item}`),
     ...(input.preparedNote ? [input.preparedNote] : []),
   ];
   return {
