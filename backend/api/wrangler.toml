@@ -10,6 +10,7 @@ APNS_HOST = "api.push.apple.com"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
 APNS_TEAM_ID = "VNKR8Z6NX4"
 OPENAI_MODEL = "gpt-6-luna"
+BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.kento-kaduno-lp.workers.dev"
 ELEVENLABS_AGENT_ID = "agent_4701m96ry69bf1n9s8vdfk1dxggq"
 
 # ElevenLabs に残った通話の記録（終了済みの会話）を消す。通話の終わりにも1件ずつ消しているので、これは消し損ねを拾う。
@@ -21,6 +22,12 @@ crons = ["*/15 * * * *"]
 name = "OAUTH_LIMITER"
 namespace_id = "1001"
 simple = { limit = 20, period = 60 }
+
+# グループ作成と招待受け入れは、利用者ごとに各操作を1分5回までにする。
+[[ratelimits]]
+name = "GROUP_LIMITER"
+namespace_id = "1002"
+simple = { limit = 5, period = 60 }
 
 [[durable_objects.bindings]]
 name = "CALL_SCHEDULER"

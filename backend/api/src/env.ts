@@ -1,6 +1,7 @@
 import type { CallScheduler } from "./scheduler";
 
 export interface Env {
+  BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
@@ -19,4 +20,5 @@ export interface Env {
   NOTION_CLIENT_SECRET?: string;
   CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
   OAUTH_LIMITER: RateLimit;
+  GROUP_LIMITER: RateLimit;
 }

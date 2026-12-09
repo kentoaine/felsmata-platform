@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { HttpError } from "./http";
 import { logUpstreamStatus, type DbRpc, type DbTable } from "./upstream-log";
 
@@ -34,12 +34,14 @@ export class Db {
     ));
   }
 
-  async update<S extends z.ZodType>(table: DbTable, filter: string, values: object, row: S): Promise<z.infer<S>[]> {
-    return row.array().parse(await this.send("PATCH", { name: table, query: `${filter}&select=*` }, values, "return=representation"));
+  async update<S extends z.ZodType>(table: DbTable, filter: string, values: object, row: S, columns = "*"): Promise<z.infer<S>[]> {
+    return row.array().parse(await this.send("PATCH", { name: table, query: `${filter}&select=${columns}` }, values, "return=representation"));
   }
 
-  async remove(table: DbTable, filter: string): Promise<void> {
-    await this.send("DELETE", { name: table, query: filter });
+  async remove(table: DbTable, filter: string, returning?: "id" | "task_id"): Promise<void> {
+    const query = returning ? `${filter}&select=${returning}` : filter;
+    const rows = await this.send("DELETE", { name: table, query }, undefined, returning ? "return=representation" : undefined);
+    if (returning && z.array(z.object({ [returning]: z.uuid() })).parse(rows).length === 0) throw new HttpError(404, "not_found");
   }
 
   async rpc<S extends z.ZodType>(fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
@@ -60,6 +62,14 @@ export class Db {
     });
     if (!response.ok) {
       logUpstreamStatus("PostgREST", endpoint.name, response.status);
+      if (endpoint.name.startsWith("fm_group_") && response.status === 400) {
+        const failure = z.object({ code: z.literal("23514") }).safeParse(await response.json().catch(() => null));
+        if (failure.success) throw new HttpError(400, "invalid_input");
+      }
+      if (endpoint.name === "fm_group_accept_invite" && response.status === 403) {
+        const failure = z.object({ message: z.enum(["invite expired", "invite revoked"]) }).safeParse(await response.json().catch(() => null));
+        if (failure.success) throw new HttpError(403, failure.data.message === "invite expired" ? "invite_expired" : "invite_revoked");
+      }
       // iOS は 401 をサインアウト扱いする。Worker のキー設定や上流の JWT 拒否で再サインインを促さないよう 502 を返す。
       if (response.status === 401) throw new HttpError(502, "database_unauthorized");
       if (response.status === 403) throw new HttpError(403, "forbidden");
