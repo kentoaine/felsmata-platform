@@ -1,0 +1,186 @@
+\set ON_ERROR_STOP on
+begin;
+insert into auth.users select md5('share-' || actor)::uuid
+  from unnest(array['owner','overall','axes','hidden','waiting','pending','outsider']) actor;
+insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, recovery_score, schedule_score,
+    sleep_band, recovery_band, schedule_band)
+  select md5('share-' || actor)::uuid, fm_private.group_plan_day(now()) - lag, 70, 'good', 60, 50, 40, 'high', 'mid', 'low'
+  from unnest(array['owner','overall','axes','hidden','pending','outsider']) actor, unnest(array[0, 1]) lag;
+insert into public.fm_condition_daily (user_id, day, score, level)
+  values (md5('share-waiting')::uuid, fm_private.group_plan_day(now()) - 1, 30, 'low');
+set local role authenticated;
+create function pg_temp.login(person uuid) returns text language sql as
+$$ select set_config('request.jwt.claim.sub', person::text, true) $$;
+
+create function pg_temp.expect(cmd text, wanted int, ids uuid[] default '{}', errors text[] default '{}',
+    input text default null)
+returns void language plpgsql as $$
+declare actual int;
+begin
+  begin
+    execute cmd using ids[1], ids[2], ids[3], input;
+    get diagnostics actual = row_count;
+  exception when others then
+    if wanted <> 0 or not (sqlstate = any(errors)) then raise; end if;
+    return;
+  end;
+  if actual <> wanted then raise exception '%: 期待 % 件、結果 % 件', cmd, wanted, actual; end if;
+end $$;
+
+do $$
+declare
+  owner_id uuid := md5('share-owner')::uuid; overall_id uuid := md5('share-overall')::uuid;
+  axes_id uuid := md5('share-axes')::uuid; hidden_id uuid := md5('share-hidden')::uuid;
+  waiting_id uuid := md5('share-waiting')::uuid; pending_id uuid := md5('share-pending')::uuid;
+  outsider uuid := md5('share-outsider')::uuid; grp uuid := gen_random_uuid(); other uuid := gen_random_uuid();
+  actor uuid; token text;
+  denied text[] := array['42501']; invalid text[] := array['22023'];
+  shares text := 'select user_id from fm_group_condition_shares($1)';
+  row_of text := 'select 1 from fm_group_condition_shares($1) where user_id=$2 and ';
+  all_null text := 'level is null and sleep_band is null and schedule_band is null and updated_at is null';
+  set_share text := 'select fm_group_set_share($1,$4,''v-test'')';
+begin
+  perform pg_temp.login(owner_id);
+  perform fm_group_create(grp, '共有');
+  perform fm_group_create(other, '共有2');
+  token := fm_group_issue_invite(grp);
+  foreach actor in array array[overall_id, axes_id, hidden_id, waiting_id, pending_id] loop
+    perform pg_temp.login(actor);
+    perform fm_group_accept_invite(token);
+  end loop;
+  perform pg_temp.login(owner_id);
+  foreach actor in array array[overall_id, axes_id, hidden_id, waiting_id] loop
+    perform fm_group_approve_membership(grp, actor);
+  end loop;
+
+  -- 参加しただけでは行を作らず、全員が非公開に見える。
+  perform pg_temp.expect(shares, 5, array[grp]);
+  perform pg_temp.expect(shares || ' where state=''hidden'' and ' || all_null, 5, array[grp]);
+  perform pg_temp.expect(shares || ' where user_id=$2', 0, array[grp, pending_id]);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences', 0);
+
+  perform pg_temp.login(overall_id);
+  perform pg_temp.expect(set_share, 0, array[grp], invalid, 'all');
+  perform pg_temp.expect(set_share, 0, array[grp], invalid, null);
+  perform pg_temp.expect('select fm_group_set_share($1,''overall'',null)', 0, array[grp], invalid);
+  perform pg_temp.expect('select fm_group_set_share($1,''overall'','' '')', 0, array[grp], array['23514']);
+  perform fm_group_set_share(grp, 'overall', 'v-test');
+  perform pg_temp.login(axes_id);
+  perform fm_group_set_share(grp, 'overall', 'v-test');
+  perform fm_group_set_share(grp, 'axes', 'v-test');
+  perform pg_temp.login(waiting_id);
+  perform fm_group_set_share(grp, 'axes', 'v-test');
+  perform pg_temp.login(hidden_id);
+  perform fm_group_set_share(grp, 'hidden', 'v-test');
+  perform pg_temp.expect('select 1 from fm_group_share_preferences', 0);
+
+  foreach actor in array array[owner_id, overall_id, hidden_id] loop
+    perform pg_temp.login(actor);
+    perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band is null and schedule_band is null and updated_at is not null',
+      1, array[grp, overall_id]);
+    perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band=''high'' and schedule_band=''low''',
+      1, array[grp, axes_id]);
+    perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, hidden_id]);
+    perform pg_temp.expect(row_of || 'state=''waiting'' and ' || all_null, 1, array[grp, waiting_id]);
+  end loop;
+
+  -- 本人以外の範囲の行と点数は、表から直接は読めない。表への直接の書き込みも通らない。
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences', 0);
+  perform pg_temp.expect('select 1 from fm_condition_daily where user_id=$1', 0, array[axes_id]);
+  perform pg_temp.login(axes_id);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''axes'' and policy_version=''v-test'' and confirmed_at is not null', 1);
+  perform pg_temp.expect('insert into fm_group_share_preferences(group_id,user_id,scope) values ($1,$2,''hidden'')', 0, array[other, axes_id], denied);
+  perform pg_temp.expect('update fm_group_share_preferences set scope=''overall''', 0, '{}', denied);
+  perform pg_temp.expect('delete from fm_group_share_preferences', 0, '{}', denied);
+
+  -- グループ外・承認待ち・匿名は読めず、範囲も選べない。非公開への変更は誰でも通る。
+  foreach actor in array array[outsider, pending_id] loop
+    perform pg_temp.login(actor);
+    perform pg_temp.expect(shares, 0, array[grp], denied);
+    perform pg_temp.expect(set_share, 0, array[grp], denied, 'overall');
+    perform fm_group_set_share(grp, 'hidden', 'v-test');
+  end loop;
+  perform pg_temp.login(axes_id);
+  perform set_config('request.jwt.claims', '{"is_anonymous":true}', true);
+  perform pg_temp.expect(shares, 0, array[grp], denied);
+  perform pg_temp.expect(set_share, 0, array[grp], denied, 'hidden');
+  perform pg_temp.expect('select fm_group_hide_all_shares()', 0, '{}', denied);
+  perform set_config('request.jwt.claims', '{}', true);
+
+  -- 非公開への変更は次の呼び出しから効く。すべて非公開は本人の全グループに及ぶ。
+  perform fm_group_set_share(grp, 'hidden', null);
+  perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''hidden'' and policy_version is null and confirmed_at is null', 1);
+  perform pg_temp.login(owner_id);
+  token := fm_group_issue_invite(other);
+  perform pg_temp.login(overall_id);
+  perform fm_group_accept_invite(token);
+  perform pg_temp.login(owner_id);
+  perform fm_group_approve_membership(other, overall_id);
+  perform pg_temp.login(overall_id);
+  perform fm_group_set_share(other, 'axes', 'v-test');
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where scope<>''hidden''', 2);
+  perform fm_group_hide_all_shares();
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''hidden''', 2);
+  perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, overall_id]);
+  perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[other, overall_id]);
+
+  -- 脱退・取り外しで行が消え、再参加は非公開から始まる。
+  perform fm_group_set_share(grp, 'overall', 'v-test');
+  perform pg_temp.login(waiting_id);
+  perform fm_group_set_membership(grp, waiting_id, 'left');
+  perform pg_temp.expect('select 1 from fm_group_share_preferences', 0);
+  perform pg_temp.expect(shares, 0, array[grp], denied);
+  perform pg_temp.login(owner_id);
+  perform fm_group_set_membership(grp, overall_id, 'removed');
+  perform pg_temp.login(overall_id);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 0, array[grp]);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 1, array[other]);
+  perform pg_temp.login(owner_id);
+  token := fm_group_issue_invite(grp);
+  foreach actor in array array[overall_id, waiting_id] loop
+    perform pg_temp.login(actor);
+    perform fm_group_accept_invite(token);
+    perform pg_temp.login(owner_id);
+    perform fm_group_approve_membership(grp, actor);
+    perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, actor]);
+  end loop;
+
+  -- 停止したグループは誰も読めず、範囲の行も消える。
+  perform pg_temp.login(overall_id);
+  perform fm_group_set_share(other, 'overall', 'v-test');
+  perform pg_temp.login(owner_id);
+  update fm_group_groups set status = 'stopped' where id = other;
+  perform pg_temp.expect(shares, 0, array[other], denied);
+  perform pg_temp.login(overall_id);
+  perform pg_temp.expect(shares, 0, array[other], denied);
+  perform pg_temp.expect(set_share, 0, array[other], denied, 'overall');
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 0, array[other]);
+end $$;
+reset role;
+
+-- 今日は 4 時区切り（Asia/Tokyo）。backend/rhythm の planDateFor のテストと同じ時刻で固定する。
+select pg_temp.expect('select 1 where fm_private.group_plan_day($4::timestamptz) = ''2026-11-02''', 1, '{}', '{}', '2026-11-03T01:30:00+09:00');
+select pg_temp.expect('select 1 where fm_private.group_plan_day($4::timestamptz) = ''2026-11-02''', 1, '{}', '{}', '2026-11-03T03:59:59+09:00');
+select pg_temp.expect('select 1 where fm_private.group_plan_day($4::timestamptz) = ''2026-11-03''', 1, '{}', '{}', '2026-11-03T04:00:00+09:00');
+select pg_temp.expect('select 1 where fm_private.group_plan_day($4::timestamptz) = ''2026-11-03''', 1, '{}', '{}', '2026-11-03T06:00:00+09:00');
+select pg_temp.expect('select 1 where fm_private.group_plan_day($4::timestamptz) = ''2026-11-03''', 1, '{}', '{}', '2026-11-02T21:00:00Z');
+
+-- 戻りの列と関数の本文に、点数と回復の軸が出てこない。日付は引数に取らない。
+select pg_temp.expect('select 1 from pg_proc where oid=''public.fm_group_condition_shares(uuid)''::regprocedure
+  and (pg_get_function_result(oid) ~* ''score|recovery'' or prosrc ~* ''score|recovery|\*'')', 0);
+select pg_temp.expect('select 1 from pg_proc where proname=''fm_group_condition_shares''', 1);
+select pg_temp.expect('select 1 from unnest(array[''fm_group_condition_shares(uuid)'',''fm_group_set_share(uuid,text,text)'',
+  ''fm_group_hide_all_shares()'',''fm_private.group_plan_day(timestamptz)'']) as f
+  where has_function_privilege(''anon'',f,''execute'')', 0);
+select pg_temp.expect('select 1 where has_function_privilege(''authenticated'',''fm_private.group_plan_day(timestamptz)'',''execute'')', 0);
+select pg_temp.expect('select 1 where has_table_privilege(''anon'',''fm_group_share_preferences'',''select'')
+  or has_table_privilege(''authenticated'',''fm_group_share_preferences'',''insert,update,delete'')', 0);
+select pg_temp.expect('select 1 from pg_policies where tablename=''fm_condition_daily''', 1);
+
+-- アカウントの削除で範囲の行も消える。
+select pg_temp.expect('select 1 from fm_group_share_preferences where user_id=md5(''share-axes'')::uuid', 1);
+delete from auth.users where id = md5('share-axes')::uuid;
+select pg_temp.expect('select 1 from fm_group_share_preferences where user_id=md5(''share-axes'')::uuid', 0);
+rollback;
