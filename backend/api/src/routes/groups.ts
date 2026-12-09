@@ -15,7 +15,6 @@ const member = z.object({
   group_id: uuid, user_id: uuid, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]),
   joined_at: timestamp.nullable(),
 });
-// TODO(Q1): 共有範囲の決定後に、同意した段階の取得を追加する。
 const memberParam = groupParam.extend({ userId: uuid });
 const inviteParam = groupParam.extend({ inviteId: uuid });
 const invite = z.strictObject({ token: z.string().min(1).max(1024) });
