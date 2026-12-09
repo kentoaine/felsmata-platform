@@ -1,0 +1,74 @@
+import * as z from "zod/mini";
+import { apiRequest, readJson } from "./api";
+
+export const statusLabels = { todo: "未着手", doing: "実行中", done: "完了" };
+// -- Q8/Q14 おすすめ案で仮置き。fm_group_* は fm_tasks と独立。owner が管理する種類から1つ選び、個人タスクは作成者の在籍中だけ共有する。
+export interface Task {
+  id: string; groupId: string; kind: "personal" | "team"; title: string; typeId: string;
+  status: keyof typeof statusLabels; startAt?: string | null; dueAt?: string | null;
+  createdBy: string; assigneeIds: string[];
+}
+export interface TaskType { id: string; name: string; color: string }
+export interface Member { id: string; name: string; role: "owner" | "member" }
+export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[] }
+export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
+export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
+export interface TaskRepository {
+  load(groupId: string): Promise<TaskData>;
+  create(groupId: string, draft: TaskDraft): Promise<string>;
+  update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
+  assign(groupId: string, taskId: string, userId: string, selected: boolean): Promise<void>;
+}
+export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
+export const memberInitial = (name: string) => Array.from(name.replace(/^メンバー\s*/, "") || name)[0];
+const colors = new Set(["lavender", "blue", "action", "magenta", "text-2"]);
+export function typeColor(type?: TaskType) {
+  return `var(--${type && colors.has(type.color) ? type.color : "text-2"})`;
+}
+
+const id = z.string(), date = z.nullable(z.iso.date());
+const created = z.object({ id });
+const taskRows = z.object({ tasks: z.array(z.object({
+  id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
+  start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
+})) });
+const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
+const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
+const groupPath = (id: string) => `/v1/groups/${encodeURIComponent(id)}` as const;
+const taskPath = (group: string, id: string) => `${groupPath(group)}/tasks/${encodeURIComponent(id)}` as const;
+const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const taskRepository: TaskRepository = {
+  async load(groupId) {
+    const group = groupPath(groupId);
+    const [{ tasks }, { types }, { members }] = await Promise.all([
+      readJson(apiRequest(`${group}/tasks`), taskRows),
+      readJson(apiRequest(`${group}/task-types`), typeRows),
+      readJson(apiRequest(`${group}/members`), memberRows),
+    ]);
+    return {
+      tasks: tasks.map(row => ({
+        id: row.id, groupId: row.group_id, kind: row.scope, title: row.title, typeId: row.type_id,
+        status: row.status, startAt: row.start_at, dueAt: row.due_at, createdBy: row.created_by,
+        assigneeIds: row.assignments.map(assignment => assignment.user_id),
+      })),
+      types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
+      members: members.filter(row => row.status === "active").map(row => ({
+        // TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
+        id: row.user_id, name: `メンバー ${row.user_id.slice(0, 8)}`, role: row.role,
+      })),
+    };
+  },
+  async create(groupId, draft) {
+    const body = { scope: draft.kind, title: draft.title, type_id: draft.typeId, start_at: draft.startAt, due_at: draft.dueAt };
+    return (await readJson(apiRequest(`${groupPath(groupId)}/tasks`, json("POST", body)), created)).id;
+  },
+  async update(groupId, taskId, patch) {
+    await apiRequest(taskPath(groupId, taskId), json("PATCH", { status: patch.status, start_at: patch.startAt, due_at: patch.dueAt }));
+  },
+  async assign(groupId, taskId, userId, selected) {
+    const path = `${taskPath(groupId, taskId)}/assignments` as const;
+    if (selected) await apiRequest(path, json("POST", { user_id: userId }));
+    else await apiRequest(`${path}/${encodeURIComponent(userId)}`, { method: "DELETE" });
+  },
+};

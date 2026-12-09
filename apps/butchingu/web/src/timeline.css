@@ -1,0 +1,24 @@
+.timeline { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.timeline-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; color: var(--text-2); font-size: var(--caption); }
+.timeline-tools div { display: flex; gap: 4px; margin-inline-start: auto; }
+.timeline-tools button { min-width: 44px; padding: 4px 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
+.timeline-tools button[aria-pressed=true] { border-color: var(--action); color: var(--action); }
+.timeline-scroll { overflow-x: auto; margin-top: 16px; }
+.timeline-grid { display: grid; min-width: 856px; grid-template-columns: 184px minmax(0,1fr); }
+.timeline-row { display: contents; }
+.timeline-name { position: sticky; left: 0; z-index: 1; display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; padding: 6px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.timeline-name i { flex: none; width: 28px; height: 28px; text-align: center; border: 1px solid var(--line); border-radius: var(--radius-avatar); background: var(--surface-2); font-style: normal; }
+.timeline-name i:empty { border-style: dashed; }
+.timeline-ticks { display: grid; grid-template-columns: repeat(var(--ticks), 1fr); text-align: center; font-size: var(--caption); color: var(--text-2); }
+.timeline-ticks small { display: block; }
+.timeline-ticks [aria-current=date] { color: var(--action); }
+.timeline-track { position: relative; display: grid; grid-template-columns: repeat(var(--days), minmax(0, 1fr)); grid-auto-rows: 26px; gap: 4px 0; padding-block: 8px; min-height: 44px; border-block-start: 1px solid var(--line); background: linear-gradient(90deg,var(--line) 1px,var(--surface) 1px) left / calc(100% / var(--ticks)) 100%; }
+.timeline-track::before { content: ""; position: absolute; inset: 0 auto 0 var(--today); border-left: 2px solid var(--action); pointer-events: none; }
+.timeline-track button { position: relative; display: flex; align-items: center; min-width: 0; text-align: start; font-size: var(--meta); }
+.timeline-track button[data-done=true] { opacity: var(--done-opacity); }
+.timeline-track button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-bar { border-radius: var(--radius-small); border: 1px solid var(--tone); background: color-mix(in srgb, var(--tone) 15%, var(--surface)); }
+.timeline-labeled { background: none; border: 0; padding: 0; }
+.timeline-labeled i { flex: 0 0 var(--mark-width); height: 100%; display: grid; place-items: center; font-style: normal; color: var(--tone); }
+.timeline-labeled span { padding-inline: 3px; }
+.timeline > p { margin-top: 8px; font-size: var(--meta); color: var(--text-2); overflow-wrap: anywhere; }
