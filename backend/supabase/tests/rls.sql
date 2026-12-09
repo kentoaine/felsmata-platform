@@ -239,7 +239,7 @@ begin
     then raise exception '反映した件数が違う'; end if;
   if not exists (
     select 1 from public.fm_tasks t join public.fm_categories c on c.id = t.category_id
-    where t.id = new_task and t.status = 'open' and t.source = 'call' and t.goal = '出し終える'
+    where t.id = new_task and t.status = 'open' and t.source = 'call' and t.goal = '出し終える' and t.decompose_failed
       and c.name = '通話の区分' and c.color = colors[existing % 5 + 1] and c.position = existing
   ) or (select count(*) from public.fm_task_steps where task_id = new_task) <> 2
     or not exists (select 1 from public.fm_memories where call_id = call and kind = 'long' and expires_at is null)
@@ -253,6 +253,8 @@ begin
     or (select count(*) from public.fm_tasks where source = 'call') <> 1
     or (select count(*) from public.fm_memories where call_id = call) <> 1
     then raise exception '反映の再送で二重に書いた'; end if;
+  if not exists (select 1 from public.fm_tasks where id = new_task and decompose_failed)
+    then raise exception '反映の再送で未分解のタスクの印が消えた'; end if;
 
   applied := public.fm_apply_call_items(call, array[plan_item], '[]', '[]', plans, jsonb_build_array(plan_memory), colors, true);
   if applied <> 1
@@ -469,6 +471,22 @@ begin
     raise exception 'anon がステップの完了を呼べた';
   exception when insufficient_privilege then null;
   end;
+  if has_function_privilege(current_user, 'public.fm_task_actuals(integer)', 'execute') then
+    raise exception 'anon にタスクの実績を読む関数の実行権限がある';
+  end if;
+  begin
+    perform public.fm_task_actuals(1);
+    raise exception 'anon がタスクの実績を読めた';
+  exception when insufficient_privilege then null;
+  end;
+  if has_function_privilege(current_user, 'public.fm_upsert_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer)', 'execute') then
+    raise exception 'anon に集中の記録を更新する関数の実行権限がある';
+  end if;
+  begin
+    perform public.fm_upsert_focus_session(current_setting('test.placement_task_id')::uuid, null, 25, now(), null, false, 0);
+    raise exception 'anon が集中の記録を更新できた';
+  exception when insufficient_privilege then null;
+  end;
   begin
     perform public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', '{}', false);
     raise exception 'anon が通話の反映を呼べた';
@@ -502,6 +520,8 @@ begin
       and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'outcome', 'done_at', 'created_at')
   ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
+  if exists (select 1 from public.fm_tasks where source <> 'call' and decompose_failed)
+    then raise exception '通話以外で作ったタスクに再分解の印が付いた'; end if;
   if exists (select 1 from public.fm_call_items where id = current_setting('test.call_item_id')::uuid and accepted is not null)
     or exists (select 1 from public.fm_calls where id = current_setting('test.call_id')::uuid and ended_at is not null)
     then raise exception 'B の反映で A の通話が変わった'; end if;

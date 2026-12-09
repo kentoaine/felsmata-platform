@@ -7,7 +7,7 @@ import { buildCallVariables } from "../call-context";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
-import { callItemRow, callRow, categoryRow, taskRow, type CallItemRow, type TaskWithSteps } from "../models";
+import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { schedulerFor } from "../scheduler";
 import { logUpstreamStatus } from "../upstream-log";
@@ -219,10 +219,10 @@ async function decomposeCreated(db: Db, env: Env, created: { id: string; categor
   }
   if (failed.length > 0) {
     try {
-      const marked = await db.update("fm_tasks", `id=in.(${failed.join(",")})`, { decompose_failed: true }, taskRow);
+      const marked = await db.select("fm_tasks", `select=id&id=in.(${failed.join(",")})&decompose_failed=eq.true`, id);
       failed = marked.map((task) => task.id);
     } catch {
-      logUpstreamStatus("PostgREST", "decompose_failed_update", 0);
+      logUpstreamStatus("PostgREST", "decompose_failed_read", 0);
     }
   }
   return { decomposed, failed };
