@@ -148,19 +148,23 @@ struct APIClientUUIDTests {
 
     @Test func applySendsLowercaseUUIDsInThePathAndAcceptedIds() async throws {
         let id = try #require(UUID(uuidString: "0E5A1234-ABCD-4E0F-8000-ABCDEF123456"))
-        let accepted = [id]
+        let secondID = try #require(UUID(uuidString: "AE3412BC-EDCB-4A12-9F00-FEDCBA654321"))
+        let accepted = [id, secondID]
         let api = try client { request in
             #expect(request.url?.path == "/v1/calls/0e5a1234-abcd-4e0f-8000-abcdef123456/apply")
             let body = try #require(request.httpBody)
             let sent = try JSONDecoder().decode([String: [String]].self, from: body)
-            #expect(sent == ["acceptedIds": ["0e5a1234-abcd-4e0f-8000-abcdef123456"]])
+            #expect(sent == ["acceptedIds": ["0e5a1234-abcd-4e0f-8000-abcdef123456", "ae3412bc-edcb-4a12-9f00-fedcba654321"]])
         }
         let _: [String: Int] = try await api.send("POST", "/v1/calls/\(id.uuidString)/apply", ["acceptedIds": accepted])
     }
 
     @Test func preservesKeysAndTextContainingUUIDs() async throws {
         let id = "0E5A1234-ABCD-4E0F-8000-ABCDEF123456"
-        let body = [id: "ABC", "memo": "メモ \(id) です", "quote": "メモ \"\(id)", "id": id]
+        let body = [
+            id: "ABC", "memo": "メモ \(id) です", "quote": "メモ \"\(id)", "id": id,
+            "fieldText": "メモ a:\"\(id)\" です", "arrayText": "メモ [\"\(id)\"] です"
+        ]
         let api = try client { request in
             let data = try #require(request.httpBody)
             let sent = try JSONDecoder().decode([String: String].self, from: data)
@@ -169,5 +173,18 @@ struct APIClientUUIDTests {
             #expect(sent == expected)
         }
         try await api.send("POST", "/v1/calls", body)
+    }
+
+    @Test func sendsLowercaseUUIDsInPathQueryAndNestedObject() async throws {
+        let id = try #require(UUID(uuidString: "0E5A1234-ABCD-4E0F-8000-ABCDEF123456"))
+        let lowercaseID = id.uuidString.lowercased()
+        let api = try client { request in
+            #expect(request.url?.path == "/v1/x/\(lowercaseID)")
+            #expect(request.url?.query == "after=\(lowercaseID)")
+            let body = try #require(request.httpBody)
+            let sent = try JSONDecoder().decode([String: [String: String]].self, from: body)
+            #expect(sent == ["task": ["categoryId": lowercaseID]])
+        }
+        try await api.send("POST", "/v1/x/\(id.uuidString)?after=\(id.uuidString)", ["task": ["categoryId": id]])
     }
 }
