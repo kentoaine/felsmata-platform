@@ -9,4 +9,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: node --test scripts/check-ios-db-errors.test.mjs
       - run: node scripts/check-ios-db-errors.mjs

@@ -134,3 +134,31 @@ struct AppConfigTests {
         #expect(config.signInConfigurationMessage == scenario.message)
     }
 }
+
+extension CallFailureTests {
+    @MainActor
+    @Test func hangUpSendsFinishAfterTranscriptSaveFails() async throws {
+        let url = try #require(URL(string: "https://sample.invalid"))
+        try await confirmation("通話のまとめを1回送る") { finishSent in
+            let api = APIClient(baseURL: url, accessToken: { "" }, transport: { request in
+                let url = try #require(request.url)
+                let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                guard url.lastPathComponent == "finish" else { return (Data(#"{"calls":[]}"#.utf8), response) }
+                #expect(request.httpMethod == "POST")
+                finishSent()
+                let id = url.deletingLastPathComponent().lastPathComponent
+                let finished = #"{"call":{"id":"\#(id)","kind":"manual","started_at":"2026-12-08T00:19:15Z","ended_at":"2026-12-08T00:22:30Z","summary":""},"items":[],"transcript":""}"#
+                return (Data(finished.utf8), response)
+            })
+            let store = Store(api: api, database: try LocalDatabase(path: nil),
+                              sources: DeviceSources(healthMetrics: { _ in [] }, events: { _, _ in [] }, currentPlace: { nil }))
+            let session = CallSession.sample("short", store: store)
+            try await store.database.queue.write { try $0.drop(table: "transcript") }
+
+            await session.hangUp()
+
+            #expect(session.phase == .review)
+            #expect(session.finishFailure == nil)
+        }
+    }
+}
