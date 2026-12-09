@@ -70,6 +70,7 @@
                 <input class="input input-date tnum" id="task-due" type="date" min="2026-12-09">
               </label>
             </div>
+            <p class="note" role="status" data-order-warning="task-start task-due" hidden>開始日を、期限より後にはできません。</p>
             <p class="note-3">タイムラインでは、開始日から期限までの棒で出ます。開始日がないときは期限の日に点で、期限がないときはボードにだけ出ます。</p>
           </div>
 
@@ -90,18 +91,14 @@
             <p class="note-3" data-when="scope:team">誰も選ばなくても追加できます。</p>
 
             <div class="rows is-disabled" data-when="scope:personal">
-              <label class="row check">
-                <input type="checkbox" checked disabled>
-                <span class="avatar" aria-hidden="true">A</span>
-                <span class="row-name">メンバーA（あなた）</span>
-              </label>
+              <label class="row check" data-render="self-assignee"></label>
             </div>
             <p class="note-3" data-when="scope:personal">個人タスクの担当は、作った本人です。</p>
           </div>
         </section>
 
         <div class="actions">
-          <a class="btn btn-primary" href="tasks.html" data-requires-input="task-title" data-icon="plus">追加する</a>
+          <a class="btn btn-primary" href="tasks.html" data-requires-input="task-title" data-requires-order="task-start task-due" data-icon="plus">追加する</a>
           <a class="btn-text" href="tasks.html">やめる</a>
         </div>
       </div>

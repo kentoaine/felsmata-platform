@@ -6,7 +6,7 @@
 <title>タスク｜ブッチング モック</title>
 <link rel="stylesheet" href="mock.css">
 </head>
-<body data-variant-scope="team" data-variant-layout="board" data-variant-tlscale="day" data-variant-levels="off" data-variant-taskstate="todo">
+<body data-variant-scope="team" data-variant-layout="board" data-variant-tlscale="day" data-variant-levels="off" data-variant-taskstate="todo" data-variant-taskedit="yes">
 <div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
 <div class="page">
 <div class="app">
@@ -142,7 +142,7 @@
       <div class="row"><span class="row-name t2">期限</span><span class="tnum" data-slot="due"></span></div>
       <div class="row"><span class="row-name t2">担当</span><span data-slot="who"></span></div>
     </div>
-    <div class="field">
+    <div class="field" data-when="taskedit:yes">
       <span class="section-label">状態</span>
       <div class="picks">
         <label class="pick"><input type="radio" name="taskstate" value="todo" data-state="taskstate"><span class="st" aria-hidden="true"></span>未着手</label>
@@ -150,9 +150,10 @@
         <label class="pick"><input type="radio" name="taskstate" value="done" data-state="taskstate"><span class="st st-done" aria-hidden="true"></span>完了</label>
       </div>
     </div>
+    <p class="note" data-when="taskedit:no">個人タスクの状態を変えられるのは、作った本人だけです（要件 AC-3-05）。</p>
     <div class="actions">
       <button class="btn-text" type="button" data-close>閉じる</button>
-      <button class="btn btn-primary" type="button" data-flash="保存しました">保存</button>
+      <button class="btn btn-primary" type="button" data-when="taskedit:yes" data-flash="保存しました">保存</button>
     </div>
   </div>
 </div>

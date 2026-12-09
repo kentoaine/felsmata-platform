@@ -14,18 +14,18 @@
       <header>
         <h1 class="page-title">ブッチング WEB フェーズ1 モック</h1>
         <p class="note">画面の流れと文言、未決事項の案の見比べを確かめるためのモックです。</p>
-        <p class="note">データはすべて架空で、どこにも送信しません。選んだチームと表示の案だけ、このブラウザに覚えさせます。</p>
+        <p class="note">データはすべて架空で、どこにも送信しません。選んだチーム、表示の案、コネクタの画面で変えた Slack の接続の状態だけ、このブラウザに覚えさせます。</p>
       </header>
 
       <section class="card">
         <div class="card-head"><h2 class="card-title">たどれる流れ</h2></div>
         <div class="rows">
           <div class="row">
-            <span class="flow-name">無理ぽAI</span>
+            <span class="flow-name">会議と無理ぽAI</span>
             <div class="flow">
-              <a href="decline.html?team=product">Slack 接続済みのチーム</a><span class="flow-arrow">・</span>
-              <a href="decline.html?team=seminar">Slack 未接続のチーム</a><span class="flow-arrow">・</span>
-              <a href="decline.html?team=product&amp;ai=on">無理ぽAI あり（同意の見本）</a>
+              <a href="meetings.html?team=product">Slack 接続済みのチーム</a><span class="flow-arrow">・</span>
+              <a href="meetings.html?team=seminar">Slack 未接続のチーム</a><span class="flow-arrow">・</span>
+              <a href="meetings.html?team=product&amp;ai=on">無理ぽAI あり（同意の見本）</a>
             </div>
           </div>
           <div class="row">
@@ -33,8 +33,8 @@
             <div class="flow">
               <a href="login.html">Google でログイン</a><span class="flow-arrow">→</span>
               <a href="groups-new.html">チームを作る</a><span class="flow-arrow">→</span>
-              <a href="members.html#invite">メンバー（招待リンク）</a><span class="flow-arrow">→</span>
-              <a href="dashboard.html">状態</a>
+              <a href="members.html?team=created&amp;invite=fresh#invite">メンバー（発行した直後の招待リンク）</a><span class="flow-arrow">→</span>
+              <a href="dashboard.html?team=created">状態</a>
             </div>
           </div>
           <div class="row">
@@ -56,7 +56,7 @@
             <span class="flow-name">設定</span>
             <div class="flow">
               <a href="settings.html#share">共有設定</a><span class="flow-arrow">・</span>
-              <a href="settings.html?ai=on#ai-consent">無理ぽAI の同意</a><span class="flow-arrow">・</span>
+              <a href="settings.html?ai=on&amp;aiconsent=yes#ai-consent">無理ぽAI の同意（同意している見本）</a><span class="flow-arrow">・</span>
               <a href="settings.html#account">アカウント</a>
             </div>
           </div>
@@ -95,7 +95,7 @@
           <li><a class="strong" href="join.html">招待を受けて参加</a><span class="t3">・</span><a class="strong" href="settings.html#share">共有設定</a><span class="note">要件 Q1</span></li>
           <li><a class="strong" href="members.html">メンバー</a><span class="note">要件 Q6・Q17</span></li>
           <li><a class="strong" href="connectors.html">コネクタ</a><span class="t3">・</span><a class="strong" href="slack-preview.html">投稿される文面</a><span class="note">要件 Q2・Q3・Q9</span></li>
-          <li><a class="strong" href="decline.html">無理ぽAI</a><span class="note">要件 Q4（機能フラグ。決定済み）・Q7・Q11・Q13・Q18（判定）</span></li>
+          <li><a class="strong" href="meetings.html">会議と無理ぽAI</a><span class="note">要件 Q4（機能フラグ。決定済み）・Q7・Q11・Q20（会議の一覧の出どころ）。判定は Q18（決定済み）のとおり毎回</span></li>
           <li><a class="strong" href="tasks.html">タスク</a><span class="t3">・</span><a class="strong" href="task-new.html">タスクを追加</a><span class="note">要件 Q8</span></li>
         </ul>
       </section>

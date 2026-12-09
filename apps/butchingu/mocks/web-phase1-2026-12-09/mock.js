@@ -1,6 +1,7 @@
 /* ブッチング WEB フェーズ1 モックの動き。通信はしない。保存もしない（読み直すと初期の状態に戻る）。
- * 例外は2つだけ: 選んだチームと、コンディションの「表示の案」を localStorage に持ち、ページをまたいで保つ。
- * localStorage が使えないとき（file:// の一部のブラウザ）は、リンクに付けた ?team= で保つ。
+ * 例外は3つだけ: 選んだチーム、コンディションの「表示の案」、チームごとの Slack の接続の状態（コネクタの画面で
+ * 変えたもの）を localStorage に持ち、ページをまたいで保つ。localStorage が使えないとき（file:// の一部のブラウザ）は、
+ * リンクに付けた ?team= と ?slack= で保つ（?slack= は、いまのチームの値だけ）。
  *
  * 参加直後の見本だけ、メンバーB の視点で開く（join.html から ?as=b&joined=<範囲>）。そのあいだは
  * ページ内のリンクにも as と joined を付けて保つ。それ以外はメンバーA の視点。
@@ -26,20 +27,29 @@
  *   data-rebase-now=名前         押したらすぐ、その状態を新しい最初の値にする
  *   data-icon=名前               先頭にインラインの SVG アイコンを入れる（下の ICONS）
  *   data-hash-pane               ページの #share / #ai-consent / #account で、pane の状態を決める（settings.html）
+ *   data-tabpanel                タブのパネル。data-when が同じタブと aria-controls で結ぶ。タブは左右の矢印で移る
+ *   data-requires-order="A B"    日付の欄 A が B より後のあいだ無効。data-order-warning="A B" はそのあいだだけ出す
+ *   data-muripo-send             無理ぽAI の「送る」。見本「送るまでに投稿先が変わった」では、1回目は送らず新しい送り先を見せる
  *
  * サイドバー:
- *   data-nav=名前                左のナビを描く。名前は いまのページの項目（state／tasks／muripo／members／connectors）
+ *   data-nav=名前                左のナビを描く。名前は いまのページの項目（state／tasks／meetings／members／connectors）
  *   data-me                      左下の「あなた」のボタンと、設定・共有設定・ログアウトのメニュー
  *   data-team-switch / data-team-button / data-team-menu  左上のチームの切り替え
  *   data-team-field=name|mark|count|channel|workspace|invite  いまのチームの値を入れる
  *   data-render=名前             いまのチームのダミーデータから中身を作る（下の RENDERERS）
  *   body[data-team-share]        共有設定の初期値を、いまのチームでの自分の範囲にする
  *
- * 無理ぽAI（decline.html）:
+ * 会議と無理ぽAI（meetings.html）:
+ *   data-render="meetings"       今日の会議のカード（時刻順）。各カードに「参加予定」と「無理ぽ」
+ *   data-attend=会議ID           「参加予定」。押すと、その会議に参加予定の表示にする（保存しない）
+ *   data-muripo-meeting=会議ID   「無理ぽ」。その会議を選んだ状態で、送り先の段階に入る（空なら会議を選ばずに入る）
+ *   data-muripo-meeting-field=名前  選んだ会議の値（title／time／count）を入れる
  *   data-muripo-start=ID|meeting  その相手で文面を作り始める。入口は startWriting の1つだけで、
  *                                 そこで判定（Jev の見本 data-variant-judgesample）・機能フラグ・同意を毎回確かめる
- *                                 （同意の画面を通ったかには頼らない）。判定が許可しないときは自動で作らない
+ *                                 （同意の画面を通ったかには頼らない）。判定はフラグにかかわらず毎回行い（要件 Q18、
+ *                                 決定 2026-12-10）、許可しないときは自動で作らない
  *   data-muripo-consent / data-muripo-template / data-muripo-again / data-muripo-skip
+ *   data-step-head               段階が変わったとき、その段階の見出しにフォーカスを移す
  */
 (function () {
   'use strict';
@@ -54,6 +64,7 @@
 
   var TEAM_KEY = 'butchingu-mock-team';
   var VIEW_KEY = 'butchingu-mock-view';
+  var SLACK_KEY = 'butchingu-mock-slack';
   var params = new URLSearchParams(window.location.search);
   var YOU = params.get('as') === 'b' ? 'b' : 'a';
 
@@ -91,20 +102,20 @@
 
   /* 今日のコンディション。1人の今日は、どのチームから見ても同じ。
      非公開の人と、今日の記録がない人は null（サーバーが返さない前提）。 */
-  function today(score, level, sleep, recovery, schedule, busy, at) {
-    return { score: score, level: level, sleep: sleep, recovery: recovery, schedule: schedule, busy: busy, at: at };
+  function today(score, level, sleep, recovery, schedule, at) {
+    return { score: score, level: level, sleep: sleep, recovery: recovery, schedule: schedule, at: at };
   }
   var PEOPLE = {
-    a: { name: 'メンバーA', today: today(62, 'steady', 58, 61, 45, 38, '8:12') },
-    b: { name: 'メンバーB', today: today(41, 'low', 38, 55, 30, 64, '7:40') },
-    c: { name: 'メンバーC', today: today(78, 'good', 74, 70, 80, 20, '9:05') },
+    a: { name: 'メンバーA', today: today(62, 'steady', 58, 61, 45, '8:12') },
+    b: { name: 'メンバーB', today: today(41, 'low', 38, 55, 30, '7:40') },
+    c: { name: 'メンバーC', today: today(78, 'good', 74, 70, 80, '9:05') },
     d: { name: 'メンバーD', today: null },
     e: { name: 'メンバーE', today: null },
-    f: { name: 'メンバーF', today: today(81, 'good', 76, 72, 74, 22, '9:30') },
-    g: { name: 'メンバーG', today: today(55, 'steady', 52, 49, 66, 41, '8:55') },
-    h: { name: 'メンバーH', today: today(74, 'good', 71, 70, 77, 25, '10:02') },
-    i: { name: 'メンバーI', today: today(44, 'low', 62, 47, 22, 72, '7:15') },
-    j: { name: 'メンバーJ', today: today(60, 'steady', 68, 64, 52, 35, '9:48') },
+    f: { name: 'メンバーF', today: today(81, 'good', 76, 72, 74, '9:30') },
+    g: { name: 'メンバーG', today: today(55, 'steady', 52, 49, 66, '8:55') },
+    h: { name: 'メンバーH', today: today(74, 'good', 71, 70, 77, '10:02') },
+    i: { name: 'メンバーI', today: today(44, 'low', 62, 47, 22, '7:15') },
+    j: { name: 'メンバーJ', today: today(60, 'steady', 68, 64, 52, '9:48') },
     k: { name: 'メンバーK', today: null },
     l: { name: 'メンバーL', today: null },
     m: { name: 'メンバーM', today: null }
@@ -116,6 +127,10 @@
   /* start は開始日（任意）、due は期限（任意）。どちらも「月/日」。開始日がないタスクは、タイムラインで期限の日に点で出る。 */
   function task(title, scope, type, who, state, due, start) {
     return { title: title, scope: scope, type: type, who: who, state: state, due: due || null, start: start || null };
+  }
+  /* 今日の会議。時刻は「時:分」。link は会議リンク（ビデオ会議の URL）があるか。出どころは未決（要件 Q20）。 */
+  function meeting(id, start, end, title, who, link) {
+    return { id: id, start: start, end: end, title: title, who: who, link: link };
   }
 
   var TEAMS = [
@@ -133,6 +148,11 @@
         task('第2章の下書き（架空）', 'personal', 'homework', ['a'], 'doing', '12/14', '12/8'),
         task('アンケートの集計（架空）', 'personal', 'homework', ['b'], 'todo', '12/16', '12/14'),
         task('発表の練習（架空）', 'personal', 'other', ['a'], 'todo', '12/10')
+      ],
+      meetings: [
+        meeting('s2', '13:00', '14:00', '週次の進み具合の共有（架空）', ['a', 'b', 'c'], true),
+        meeting('s1', '9:30', '10:00', '朝の進み具合の確認（架空）', ['a', 'b', 'c', 'd', 'e'], true),
+        meeting('s3', '16:00', '16:30', '中間発表の打ち合わせ（架空）', ['a', 'b'], false)
       ]
     },
     {
@@ -145,6 +165,10 @@
         task('週次の振り返り（架空）', 'team', 'regular', ['f'], 'todo', '12/11'),
         task('用語集の更新（架空）', 'team', 'other', [], 'todo', '12/18', '12/15'),
         task('試作の記録（架空）', 'personal', 'homework', ['a'], 'doing', '12/13', '12/9')
+      ],
+      meetings: [
+        meeting('p1', '11:00', '11:30', '画面の文言の読み合わせ（架空）', ['f', 'a', 'g'], true),
+        meeting('p2', '15:00', '15:45', '週次の振り返り（架空）', ['f', 'a', 'g'], false)
       ]
     },
     {
@@ -157,6 +181,10 @@
         task('定例の議事メモ（架空）', 'team', 'regular', ['j'], 'done', '12/8'),
         task('備品の確認（架空）', 'team', 'other', [], 'todo', '12/16', '12/14'),
         task('予算表の確認（架空）', 'personal', 'other', ['i'], 'todo', '12/15')
+      ],
+      meetings: [
+        meeting('c1', '12:15', '12:45', '会場候補の相談（架空）', ['h', 'a', 'i'], true),
+        meeting('c2', '18:00', '19:00', '新歓の企画会議（架空）', ['h', 'a', 'i', 'j'], false)
       ]
     },
     {
@@ -167,7 +195,17 @@
         task('第4回の資料の準備（架空）', 'team', 'homework', ['a'], 'doing', '12/12', '12/9'),
         task('読む範囲の分担（架空）', 'team', 'regular', ['m'], 'todo', '12/11'),
         task('感想の共有（架空）', 'personal', 'other', ['a'], 'todo', '12/10')
+      ],
+      meetings: [
+        meeting('t1', '19:30', '21:00', '第4回 勉強会（架空）', ['a', 'm'], true)
       ]
+    },
+    {
+      id: 'created', name: '架空研究会', mark: '研', token: 'mock-token-0004', justCreated: true,
+      slack: { on: false, workspace: '架空ワークスペース', channel: '#mock-new-team' },
+      members: [member('a', 'owner', 'hidden')],
+      tasks: [],
+      meetings: []
     }
   ];
 
@@ -194,6 +232,8 @@
     meeting: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
     refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
     lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    video: '<rect x="3" y="6.5" width="12.5" height="11" rx="2"/><path d="M15.5 10.5l5-3v9l-5-3"/>',
     leave: '<path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M14 16l4-4-4-4M18 12H8"/>'
   };
 
@@ -231,10 +271,44 @@
     return t.members.some(function (m) { return m.id === id; });
   }
 
-  var myTeams = TEAMS.filter(function (t) { return hasMember(t, YOU); });
-  var team = findTeam(params.get('team')) || findTeam(readStored(TEAM_KEY)) || myTeams[0];
-  if (!hasMember(team, YOU)) team = myTeams[0];
+  /* 「チームを作る」の直後の見本（justCreated）は、そのチームを開いているときだけ一覧に出す。 */
+  var team = findTeam(params.get('team')) || findTeam(readStored(TEAM_KEY));
+  var myTeams = TEAMS.filter(function (t) {
+    return hasMember(t, YOU) && (!t.justCreated || t === team);
+  });
+  if (!team || myTeams.indexOf(team) === -1) team = myTeams[0];
   writeStored(TEAM_KEY, team.id);
+
+  /* Slack の接続の状態は、コネクタの画面と無理ぽAI の送り先で同じものを見る。
+     いまのチームの ?slack= → localStorage のチームごとの値 → チームのダミーデータ、の順。 */
+  function storedSlack() {
+    var raw = readStored(SLACK_KEY);
+    var parsed = null;
+    try {
+      parsed = raw ? JSON.parse(raw) : null;
+    } catch (error) {
+      parsed = null;
+    }
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  }
+
+  function isSlackValue(value) {
+    return value === 'on' || value === 'off';
+  }
+
+  function slackDefault(t) {
+    return t.slack.on ? 'on' : 'off';
+  }
+
+  var slackNow = isSlackValue(params.get('slack')) ? params.get('slack') : storedSlack()[team.id];
+  if (!isSlackValue(slackNow)) slackNow = slackDefault(team);
+
+  function rememberSlack(value) {
+    slackNow = value;
+    var map = storedSlack();
+    map[team.id] = value;
+    writeStored(SLACK_KEY, JSON.stringify(map));
+  }
 
   function currentPage() {
     var parts = window.location.pathname.split('/');
@@ -250,9 +324,37 @@
     var hash = hashAt === -1 ? '' : href.slice(hashAt);
     var path = hashAt === -1 ? href : href.slice(0, hashAt);
     if (!/^[\w-]+\.html(\?|$)/.test(path)) return href;
-    if (!/[?&]team=/.test(path)) path = addParam(path, 'team', teamId);
+    var named = /[?&]team=([\w-]+)/.exec(path);
+    if (!named) path = addParam(path, 'team', teamId);
+    var linkTeam = named ? named[1] : teamId;
+    if (linkTeam === team.id && slackNow !== slackDefault(team) && !/[?&]slack=/.test(path)) path = addParam(path, 'slack', slackNow);
     if (JOINED && !/[?&]as=/.test(path)) path = addParam(addParam(path, 'as', YOU), 'joined', JOINED);
+    if (/^settings\.html/.test(path)) path = withAiSample(path);
     return path + hash;
+  }
+
+  /* 設定画面の「無理ぽAI」へは、いまのページの見本（機能フラグと同意の状態）をそのまま持っていく。
+     左下のメニューからでも、その場の同意の案内からでも、同じ状態の同じ区画に着く。 */
+  function withAiSample(path) {
+    var aiOn = getState('ai') === 'on';
+    var consented = getState('consent') === 'yes' || getState('aiconsent') === 'yes';
+    if (aiOn && !/[?&]ai=/.test(path)) path = addParam(path, 'ai', 'on');
+    if (aiOn && consented && !/[?&]aiconsent=/.test(path)) path = addParam(path, 'aiconsent', 'yes');
+    return path;
+  }
+
+  function teamHref(href, teamId) {
+    var hashAt = href.indexOf('#');
+    var path = hashAt === -1 ? href : href.slice(0, hashAt);
+    return addParam(path, 'team', teamId) + (hashAt === -1 ? '' : href.slice(hashAt));
+  }
+
+  /* リンクの元の行き先を data-href に覚え、チームと Slack の状態を付け直す。 */
+  function relink() {
+    each('a[href]:not([data-joined-link])', function (a) {
+      if (!a.hasAttribute('data-href')) a.setAttribute('data-href', a.getAttribute('href'));
+      a.setAttribute('href', withTeam(a.getAttribute('data-href'), team.id));
+    });
   }
 
   /* ---------- データの読み方 ---------- */
@@ -300,14 +402,14 @@
     return null;
   }
 
-  /* 余裕が少ない順。共有されている人（段階の低い順、同じ段階なら点数の低い順）、更新待ち、非公開。 */
+  /* 余裕が少ない順。共有されている人（段階の低い順、同じ段階なら名前の順）、更新待ち、非公開。
+     点数は並び順に使わない（段階だけを共有した人の点数が、順番から読み取れないように）。 */
   function sorted() {
     var order = { shared: 0, waiting: 1, hidden: 2 };
     return members().sort(function (x, y) {
       if (order[x.state] !== order[y.state]) return order[x.state] - order[y.state];
-      if (x.state !== 'shared') return 0;
-      var rank = LEVELS[x.today.level].rank - LEVELS[y.today.level].rank;
-      return rank !== 0 ? rank : x.today.score - y.today.score;
+      var rank = x.state === 'shared' ? LEVELS[x.today.level].rank - LEVELS[y.today.level].rank : 0;
+      return rank !== 0 ? rank : x.name.localeCompare(y.name, 'ja');
     });
   }
 
@@ -421,7 +523,7 @@
   var NAV = [
     { id: 'state', href: 'dashboard.html', word: '状態', icon: 'state', label: 'コンディション' },
     { id: 'tasks', href: 'tasks.html', word: 'タスク', icon: 'tasks', label: 'タスク' },
-    { id: 'muripo', href: 'decline.html', word: '無理ぽ', icon: 'muripo', label: '無理ぽAI（辞退・日程調整の文面）' },
+    { id: 'meetings', href: 'meetings.html', word: '会議', icon: 'meeting', label: '会議（今日の会議と、無理ぽAI での辞退・日程調整）', accent: true },
     { id: 'members', href: 'members.html', word: 'メンバー', icon: 'members', label: 'メンバーと招待リンク' },
     { id: 'connectors', href: 'connectors.html', word: 'コネクタ', icon: 'connectors', label: 'コネクタ（Slack ほか）と通知' }
   ];
@@ -429,19 +531,20 @@
   function renderNav(el) {
     var here = el.getAttribute('data-nav');
     el.innerHTML = NAV.map(function (item) {
-      return '<a href="' + item.href + '"' + (item.id === 'muripo' ? ' class="nav-muripo"' : '') + ' title="' + item.label + '"' +
+      return '<a href="' + item.href + '"' + (item.accent ? ' class="nav-accent"' : '') + ' title="' + item.label + '"' +
         (item.id === here ? ' aria-current="page"' : '') + '>' + icon(item.icon) + '<span>' + item.word + '</span></a>';
     }).join('');
   }
 
+  /* 名前と「あなた」を分け、どちらも1行に収める（名前が長いときは名前の方だけを省略する）。 */
   function renderMe(el) {
     var me = PEOPLE[YOU];
     var mail = 'member-' + YOU + '@example.invalid';
     el.innerHTML =
       '<details class="menu menu-up me-menu">' +
-      '<summary class="me-button" aria-label="' + esc(me.name) + '（あなた）のメニュー。設定と共有設定">' +
+      '<summary class="me-button" aria-label="' + esc(me.name) + '（あなた）のメニュー。設定と共有設定" title="' + esc(me.name) + '（あなた）">' +
       '<span class="avatar avatar-me" aria-hidden="true">' + YOU.toUpperCase() + '</span>' +
-      '<span class="me-text"><span class="me-name">' + esc(me.name) + '（あなた）</span><span class="me-mail">' + mail + '</span></span>' +
+      '<span class="me-text"><span class="me-line"><span class="me-name">' + esc(me.name) + '</span><span class="me-you">あなた</span></span><span class="me-mail">' + mail + '</span></span>' +
       icon('settings', 'ico-muted') + '</summary>' +
       '<div class="menu-pop me-pop" role="menu">' +
       '<a class="menu-item" role="menuitem" href="settings.html#share">' + icon('share') + '共有設定</a>' +
@@ -459,7 +562,7 @@
     var shared = list.filter(function (m) { return m.state === 'shared'; });
     var count = { good: 0, steady: 0, low: 0, rest: list.length - shared.length };
     shared.forEach(function (m) { count[m.today.level] += 1; });
-    var avg = mean(shared.map(function (m) { return m.today.score; }));
+    var avg = mean(shared.filter(function (m) { return m.axes; }).map(function (m) { return m.today.score; }));
     var keys = [
       { key: 'good', name: LEVELS.good.word },
       { key: 'steady', name: LEVELS.steady.word },
@@ -493,11 +596,8 @@
         ? '<span class="axis-bar" data-when="view:level">' + segHtml(b, axis, true) + '</span>' +
           '<span class="axis-bar" data-when="view:score">' + meterHtml(score, 'ax-' + axis.key) + '<span class="axis-num tnum">' + score + '</span></span>'
         : '<span class="axis-bar">' + segHtml(null, axis, true) + '</span>';
-      var busy = axis.key === 'schedule' && withAxes.length
-        ? '<p class="note tnum axis-extra" data-when="view:score">予定の占有率 ' + mean(withAxes.map(function (m) { return m.today.busy; })) + '%（9–18時・昼休みを除く）</p>'
-        : '';
       return '<div class="axis-block"><div class="axis-row"><span class="axis-title">' + axis.title + '</span>' +
-        '<span class="note tnum">共有 ' + withAxes.length + '人</span>' + word + bar + '</div>' + busy + '</div>';
+        '<span class="note tnum">共有 ' + withAxes.length + '人</span>' + word + bar + '</div></div>';
     }).join('');
     el.innerHTML =
       '<div class="card-head"><h2 class="card-title">余裕の内訳</h2></div>' +
@@ -514,7 +614,7 @@
     } else {
       axes = AXES.map(emptyAxisCell).join('');
     }
-    var score = m.today ? meterHtml(m.today.score, LEVEL_TONE[m.today.level]) + '<span class="axis-num tnum">' + m.today.score + '</span>' : '<span class="note-3">—</span>';
+    var score = m.axes ? meterHtml(m.today.score, LEVEL_TONE[m.today.level]) + '<span class="axis-num tnum">' + m.today.score + '</span>' : '<span class="note-3">—</span>';
     return '<li><a class="mrow" href="member.html?member=' + m.id + '">' +
       '<span class="mcell-name">' + avatarHtml(m) + '<span class="mname">' + esc(m.label) + '</span></span>' +
       '<span class="mcell-status">' + statusHtml(m) + '</span>' +
@@ -574,7 +674,7 @@
     if (m.scope === 'axes') {
       return '<span class="note" data-when="view:level">総合の段階と内訳を共有</span><span class="note" data-when="view:score">総合スコアと内訳を共有</span>';
     }
-    return '<span class="note" data-when="view:level">総合の段階だけを共有</span><span class="note" data-when="view:score">総合スコアだけを共有</span>';
+    return '<span class="note">総合の段階だけを共有</span>';
   }
 
   function renderMemberHead(el) {
@@ -607,7 +707,7 @@
       return;
     }
     html += '<div class="detail-top">' +
-      '<div data-when="view:score">' + gaugeHtml(m.today.score, '総合', 'md') + '</div>' +
+      (m.axes ? '<div data-when="view:score">' + gaugeHtml(m.today.score, '総合', 'md') + '</div>' : '') +
       '<div class="stack-sm">' + levelHtml(m.today.level, 'lg') +
       (m.axes ? '<p>' + headline(m) + '</p>' : '') + '</div></div>';
     if (m.axes) {
@@ -618,8 +718,7 @@
           '<span class="chip ' + BAND_CHIP[b] + '">' + axis.words[b] + '</span>' +
           '<span class="axis-bar" data-when="view:level">' + segHtml(b, axis, true) + '</span>' +
           '<span class="axis-bar" data-when="view:score">' + meterHtml(score, 'ax-' + axis.key) + '<span class="axis-num tnum">' + score + '</span></span></div>';
-      }).join('') + '</div>' +
-        '<p class="note tnum" data-when="view:score">予定の占有率 ' + m.today.busy + '%（9–18時・昼休みを除く）</p>';
+      }).join('') + '</div>';
     } else {
       html += '<p class="note">軸ごとの段階は共有されていません。</p>';
     }
@@ -659,7 +758,18 @@
     return ' data-type="' + t.type + '" data-state="' + t.state + '" data-who="' + (t.who.length ? t.who.join(' ') : 'none') + '" data-open="modal-task"' +
       ' data-task-title="' + esc(t.title) + '" data-task-type="' + type.name + '" data-task-type-class="' + type.chip + '"' +
       ' data-task-scope="' + (t.scope === 'team' ? 'チーム' : '個人') + '" data-task-start="' + (t.start || 'なし') + '" data-task-due="' + dueText(t) + '"' +
-      ' data-task-who="' + esc(whoText) + '" data-task-state="' + t.state + '"';
+      ' data-task-who="' + esc(whoText) + '" data-task-state="' + t.state + '" data-task-edit="' + (canChangeState(t) ? 'yes' : 'no') + '"';
+  }
+
+  /* 要件 AC-3-05: 個人タスクの状態を変えられるのは本人だけ。 */
+  function canChangeState(t) {
+    return t.scope === 'team' || t.who.indexOf(YOU) !== -1;
+  }
+
+  function passesFilter(type, state, who) {
+    return (taskFilter.type === 'all' || type === taskFilter.type) &&
+      (!taskFilter.state || state === taskFilter.state) &&
+      (taskFilter.who === 'all' || who.indexOf(taskFilter.who) !== -1);
   }
 
   function taskHtml(t, options) {
@@ -727,9 +837,13 @@
   /* 見本の期間は 12/7（月）から。今日は 12/9（水）。日の目盛りは 2 週、週の目盛りは 6 週（先の見通し）。 */
   var TL_TODAY = 2;
   var TL_SCALES = {
-    day: { days: 14, cols: 14, reserve: 3 },
-    week: { days: 42, cols: 6, reserve: 9 }
+    day: { days: 14, cols: 14 },
+    week: { days: 42, cols: 6 }
   };
+  /* 題名の幅の見積もり。目盛りの列がいちばん狭いとき（幅 1100px の画面で約 560px）を基準にし、1字 12px と左右の余白で数える。 */
+  var TL_NARROW_TRACK = 560;
+  var TL_CHAR = 12;
+  var TL_LABEL_PAD = 16;
   var WEEKDAY = ['月', '火', '水', '木', '金', '土', '日'];
 
   function dayIndex(md) {
@@ -758,37 +872,60 @@
     return cols.join('');
   }
 
+  function labelDays(t, name) {
+    var days = TL_SCALES[name].days;
+    return Math.ceil((t.title.length * TL_CHAR + TL_LABEL_PAD) / (TL_NARROW_TRACK / days));
+  }
+
+  /* 題名を切らない置き方: 棒の中に収まるなら中、収まらなければ棒の右、右に場所がなければ棒の左。
+     題名が占める日数も段分けに数えるので、隣のタスクと重ならない。 */
+  function placeItem(t, name) {
+    var days = TL_SCALES[name].days;
+    var end = dayIndex(t.due);
+    var point = !t.start;
+    var from = point ? end : Math.max(0, dayIndex(t.start));
+    var to = Math.min(days, end + 1);
+    var need = labelDays(t, name);
+    var side = 'inside';
+    if (point || to - from < need) {
+      if (to + need <= days) side = 'right';
+      else if (from - need >= 0) side = 'left';
+      else if (point) side = days - to >= from ? 'right' : 'left';
+    }
+    return {
+      t: t, point: point, end: end, from: from, to: to, side: side,
+      occFrom: side === 'left' ? Math.max(0, from - need) : from,
+      occTo: side === 'right' ? Math.min(days, to + need) : to
+    };
+  }
+
   /* 1行ぶんの棒と点。重なる期間は段を分ける。 */
   function trackHtml(list, name) {
-    var scale = TL_SCALES[name];
+    var days = TL_SCALES[name].days;
     var items = list.filter(function (t) { return t.due; }).map(function (t) {
-      var end = dayIndex(t.due);
-      var start = t.start ? dayIndex(t.start) : null;
-      return { t: t, start: start, end: end, from: start === null ? end : start, to: start === null ? end + scale.reserve : end + 1 };
-    }).filter(function (it) { return it.end >= 0 && it.from < scale.days; });
-    items.sort(function (x, y) { return x.from - y.from; });
+      return placeItem(t, name);
+    }).filter(function (it) { return it.end >= 0 && it.from < days; });
+    items.sort(function (x, y) { return x.occFrom - y.occFrom; });
     var lanes = [];
     items.forEach(function (it) {
       var lane = 0;
-      while (lane < lanes.length && lanes[lane] > it.from) lane += 1;
-      lanes[lane] = it.to;
+      while (lane < lanes.length && lanes[lane] > it.occFrom) lane += 1;
+      lanes[lane] = it.occTo;
       it.lane = lane;
     });
     var html = items.map(function (it) {
       var t = it.t;
-      var cls = 'tl-item tl-' + t.type + (t.state === 'done' ? ' is-done' : '');
-      var top = 6 + it.lane * 32;
+      var span = it.occTo - it.occFrom;
+      var cls = 'tl-item tl-' + t.type + ' tl-side-' + it.side + (t.state === 'done' ? ' is-done' : '');
+      var style = 'left:' + (it.occFrom / days * 100) + '%;width:' + (span / days * 100) + '%;top:' + (6 + it.lane * 32) + 'px';
       var label = '<span class="tl-label">' + esc(t.title) + '</span>';
+      var basis = 'flex-basis:' + ((it.to - it.from) / span * 100) + '%';
+      var mark = it.point
+        ? '<span class="tl-mark tl-mark-point" style="' + basis + '"><span class="tl-diamond" aria-hidden="true"></span></span>'
+        : '<span class="tl-mark tl-mark-bar" style="' + basis + '">' + (it.side === 'inside' ? label : '') + '</span>';
+      var inner = it.side === 'inside' ? mark : it.side === 'right' ? mark + label : label + mark;
       var title = esc(t.title) + '（' + TYPES[t.type].name + '、' + (t.start ? t.start + '〜' : '開始日なし、期限 ') + t.due + '、' + STATE_WORD[t.state] + '）';
-      if (it.start === null) {
-        var point = (it.end + 0.5) / scale.days * 100;
-        return '<button class="' + cls + ' tl-point" type="button" style="left:' + point + '%;top:' + top + 'px" title="' + title + '"' + taskAttrs(t) + '>' +
-          '<span class="tl-diamond" aria-hidden="true"></span>' + label + '</button>';
-      }
-      var from = Math.max(0, it.start);
-      var left = from / scale.days * 100;
-      var width = (it.end - from + 1) / scale.days * 100;
-      return '<button class="' + cls + ' tl-bar" type="button" style="left:' + left + '%;width:' + width + '%;top:' + top + 'px" title="' + title + '"' + taskAttrs(t) + '>' + label + '</button>';
+      return '<button class="' + cls + '" type="button" style="' + style + '" title="' + title + '"' + taskAttrs(t) + '>' + inner + '</button>';
     }).join('');
     var height = Math.max(1, lanes.length) * 32 + 12;
     return '<div class="tl-track" style="height:' + height + 'px">' + html + '</div>';
@@ -835,17 +972,16 @@
     }).join('');
   }
 
+  /* いまの区分（チーム／個人）と絞り込みに従う。どちらかが変わるたびに applyTaskFilter から描き直す。 */
   function renderTimelineUndated(el) {
-    var html = ['team', 'personal'].map(function (scope) {
-      var list = team.tasks.filter(function (t) {
-        return t.scope === scope && !t.due && (scope === 'team' || t.who.indexOf(YOU) !== -1);
-      });
-      var text = list.length
-        ? '期限のないタスクは、タイムラインに出ません（' + list.length + ' 件: ' + list.map(function (t) { return esc(t.title); }).join('、') + '）。ボードで見られます。'
-        : '期限のないタスクはありません。';
-      return '<span data-when="scope:' + scope + '">' + text + '</span>';
-    }).join('');
-    el.innerHTML = html;
+    var scope = getState('scope');
+    var list = team.tasks.filter(function (t) {
+      return t.scope === scope && !t.due && (scope === 'team' || t.who.indexOf(YOU) !== -1) &&
+        passesFilter(t.type, t.state, t.who.length ? t.who : ['none']);
+    });
+    el.innerHTML = list.length
+      ? '期限のないタスクは、タイムラインに出ません（' + list.length + ' 件: ' + list.map(function (t) { return esc(t.title); }).join('、') + '）。ボードで見られます。'
+      : '期限のないタスクはありません（いまの絞り込み）。';
   }
 
   /* ---------- メンバー（members.html） ---------- */
@@ -874,11 +1010,13 @@
       el.innerHTML = '<p class="empty">ほかに所属しているチームはありません。</p>';
       return;
     }
+    var allHidden = getState('hideall') === 'on';
     el.innerHTML = others.map(function (t) {
       var mine = t.members.filter(function (m) { return m.id === YOU; })[0];
+      var scope = allHidden ? 'hidden' : mine.scope;
       return '<div class="row"><span class="team-mark" aria-hidden="true">' + esc(t.mark) + '</span>' +
-        '<span class="row-grow"><span class="strong">' + esc(t.name) + '</span><span class="chip chip-neutral">' + SCOPE_WORD[mine.scope] + '</span></span>' +
-        '<span class="row-end"><a class="btn-text" href="' + withTeam('settings.html#share', t.id) + '" data-team-pick="' + t.id + '">このチームを開く</a></span></div>';
+        '<span class="row-grow"><span class="strong">' + esc(t.name) + '</span><span class="chip chip-neutral">' + SCOPE_WORD[scope] + '</span></span>' +
+        '<span class="row-end"><a class="btn-text" href="' + teamHref('settings.html#share', t.id) + '" data-team-pick="' + t.id + '">このチームを開く</a></span></div>';
     }).join('');
   }
 
@@ -886,6 +1024,7 @@
     var mine = byId(YOU);
     var lines = [];
     var started = { overall: '総合の段階だけの共有を始めました', axes: '軸の段階までの共有を始めました' };
+    if (getState('hideall') === 'on') lines.push(['いま', 'すべてのチームで非公開にしました']);
     if (mine.scope !== 'hidden') lines.push(['12/9 8:00', started[mine.scope]]);
     lines.push(['12/8 21:30', 'チームに参加しました（非公開）']);
     el.innerHTML = lines.map(function (l) {
@@ -897,6 +1036,29 @@
     el.textContent = 'member-' + YOU + '@example.invalid';
   }
 
+  /* 共有設定の「ほかのメンバーからの見え方」。いまの利用者の今日から、選んだ範囲ごとの見え方を作る。 */
+  function renderSharePreview(el) {
+    var me = PEOPLE[YOU];
+    var data = me.today;
+    var shown = data
+      ? '<span data-when="share:overall axes">' + levelHtml(data.level) + '</span>' +
+        '<span class="inline" data-when="share:axes">' + AXES.map(function (axis) {
+          return '<span class="chip chip-neutral"><span class="axis-name">' + axis.short + '</span>' + axis.words[band(axis, data[axis.key])] + '</span>';
+        }).join('') + '</span>'
+      : '<span data-when="share:overall axes">' + waitingHtml(null, '最新のデータを待っています') + '</span>';
+    el.innerHTML =
+      '<span class="avatar" aria-hidden="true">' + YOU.toUpperCase() + '</span>' +
+      '<span class="row-name">' + esc(me.name) + '</span>' +
+      '<span class="row-grow"><span data-when="share:hidden">' + privateHtml() + '</span>' + shown + '</span>' +
+      '<span class="row-end">' + (data ? '<time class="note-3" data-when="share:overall axes">' + data.at + '</time>' : '') +
+      '<span class="note-3" data-when="share:hidden">—</span></span>';
+  }
+
+  function renderSelfAssignee(el) {
+    el.innerHTML = '<input type="checkbox" checked disabled>' + avatarHtml(byId(YOU)) +
+      '<span class="row-name">' + esc(whoName(YOU)) + '</span>';
+  }
+
   var PANE_BY_HASH = { '#share': 'share', '#ai-consent': 'ai', '#account': 'account' };
 
   function applyHashPane() {
@@ -905,13 +1067,86 @@
     if (pane) body.setAttribute('data-variant-pane', pane);
   }
 
-  /* ---------- 無理ぽAI（decline.html） ---------- */
+  /* ---------- 会議と無理ぽAI（meetings.html） ---------- */
 
-  var muripo = { target: null, opener: null, allowWrite: false, text: '' };
+  var muripo = { target: null, opener: null, allowWrite: false, text: '', meeting: null, channel: '' };
   var typingTimer = null;
+  var attending = {};
 
+  function todaysMeetings() {
+    return (team.meetings || []).slice().sort(function (x, y) { return minutes(x.start) - minutes(y.start); });
+  }
+
+  function findMeeting(id) {
+    return todaysMeetings().filter(function (m) { return m.id === id; })[0] || null;
+  }
+
+  function attendLabel(going) {
+    return going ? '参加予定にしました' : '参加予定';
+  }
+
+  function meetingCard(m) {
+    var people = m.who.map(byId).filter(Boolean);
+    var going = attending[m.id] === true;
+    var link = m.link
+      ? '<span class="chip chip-blue">' + icon('video') + '会議リンクあり</span>'
+      : '<span class="chip chip-muted">会議リンクなし</span>';
+    return '<article class="card meeting" data-meeting-card="' + m.id + '" aria-labelledby="meeting-' + m.id + '">' +
+      '<div class="spread"><span class="meeting-time tnum"><time>' + m.start + '</time>–<time>' + m.end + '</time></span>' + link + '</div>' +
+      '<h3 class="meeting-title" id="meeting-' + m.id + '">' + esc(m.title) + '</h3>' +
+      '<div class="meeting-who"><span class="avatars">' + people.map(function (p) { return avatarHtml(p, 'sm'); }).join('') + '</span>' +
+      '<span class="note">' + esc(people.map(function (p) { return p.label; }).join('、')) + '</span></div>' +
+      '<p class="note meeting-going" data-going-note' + (going ? '' : ' hidden') + '>' + icon('check') + 'あなたは参加予定です</p>' +
+      '<div class="meeting-actions">' +
+      '<button class="btn btn-secondary btn-sm btn-attend" type="button" data-attend="' + m.id + '" aria-pressed="' + going + '">' + icon('check') + '<span data-attend-label>' + attendLabel(going) + '</span></button>' +
+      '<button class="btn btn-sm btn-muripo" type="button" data-muripo-meeting="' + m.id + '">' + icon('muripo') + '無理ぽ</button>' +
+      '</div></article>';
+  }
+
+  function renderMeetings(el) {
+    var list = todaysMeetings();
+    el.innerHTML = list.length ? list.map(meetingCard).join('') : '<p class="empty">今日の会議はありません</p>';
+  }
+
+  function renderMeetingCount(el) {
+    el.textContent = todaysMeetings().length + '件';
+  }
+
+  /* 「参加予定」はその場の表示だけを変える（モックなので保存しない）。 */
+  function toggleAttend(button) {
+    var id = button.getAttribute('data-attend');
+    attending[id] = !attending[id];
+    var card = button.closest('[data-meeting-card]');
+    button.setAttribute('aria-pressed', String(attending[id]));
+    button.querySelector('[data-attend-label]').textContent = attendLabel(attending[id]);
+    card.querySelector('[data-going-note]').hidden = !attending[id];
+  }
+
+  function meetingField(key) {
+    var m = muripo.meeting;
+    if (!m) return '';
+    if (key === 'time') return m.start + '–' + m.end;
+    if (key === 'count') return m.who.length + '人';
+    return m.title;
+  }
+
+  /* 会議のカードの「無理ぽ」から入る。その会議を選んだ状態（予定の名前の欄と、相手の「会議」）で送り先の段階へ。 */
+  function chooseMeeting(id) {
+    muripo.meeting = id ? findMeeting(id) : null;
+    var input = document.getElementById('m-meeting');
+    if (input) input.value = muripo.meeting ? muripo.meeting.title : '';
+    each('[data-muripo-meeting-field]', function (el) {
+      el.textContent = meetingField(el.getAttribute('data-muripo-meeting-field'));
+    });
+    each('[data-render="muripo-people"]', renderMuripoPeople);
+    var chosen = muripo.meeting ? 'meeting' : 'none';
+    applySet('chosen:' + chosen + ';whom:' + (muripo.meeting ? 'meeting' : 'person') + ';slacknote:off;step:to');
+  }
+
+  /* 相手の「人」: 会議を選んでいればその会議の参加者、選んでいなければチームのメンバー（あなたを除く）。 */
   function renderMuripoPeople(el) {
-    var others = members().filter(function (m) { return !m.you; });
+    var ids = muripo.meeting ? muripo.meeting.who : team.members.map(function (m) { return m.id; });
+    var others = ids.map(byId).filter(function (m) { return m && !m.you; });
     el.innerHTML = others.map(function (m) {
       return '<button class="pick-row" type="button" data-muripo-start="' + m.id + '">' + avatarHtml(m) +
         '<span class="row-grow strong">' + esc(m.name) + '</span><span class="chev" aria-hidden="true"></span></button>';
@@ -924,18 +1159,35 @@
     return value || fallback;
   }
 
-  /* 会議名・宛名・候補の日時は、ここ（ブラウザ）で差し込む。AI には種類・宛先の種類・調子・理由の種類だけを渡す前提。 */
+  var REASON_CLAUSE = {
+    busy: '都合がつかなくなり',
+    packed: '予定が立て込んでしまい',
+    low: '今日は余裕が少なく'
+  };
+
+  /* 会議名・宛名・候補の日時は、ここ（ブラウザ）で差し込む。AI には種類・宛先の種類・調子・理由の種類・候補の日時の有無だけを渡す前提。
+     ひな形は理由の種類を使わず、種類と調子だけで決まる。 */
   function draftText(draft) {
     var name = muripo.target === 'meeting' ? 'みなさん' : PEOPLE[muripo.target].name + ' さん';
     var plan = '『' + fieldValue('m-meeting', '今日の予定') + '』';
     var when = fieldValue('m-when', '別の日時');
     var kind = getState('kind');
-    var ai = {
-      decline: name + '、' + plan + 'ですが、都合がつかなくなりました。今回は参加を見送らせてください。決まったことは、あとで共有していただけると助かります。',
-      reschedule: name + '、' + plan + 'の時間に都合がつかなくなりました。日程を変更できますか。' + when + ' でしたら参加できます。ご都合を教えていただけると助かります。',
-      async: name + '、' + plan + 'は、今回は非同期で参加させてください。資料とメモを読んで、あとでコメントを送ります。'
+    var brief = getState('tone') === 'brief';
+    var why = REASON_CLAUSE[getState('reason')];
+    var ai = brief ? {
+      decline: name + '、' + why + '、' + plan + 'は欠席します。決まったことの共有をお願いします。',
+      reschedule: name + '、' + why + '、' + plan + 'の日程を変えられますか。' + when + ' なら参加できます。',
+      async: name + '、' + why + '、' + plan + 'は非同期で参加します。あとでコメントします。'
+    } : {
+      decline: name + '、' + plan + 'ですが、' + why + '、今回は参加を見送らせてください。決まったことは、あとで共有していただけると助かります。',
+      reschedule: name + '、' + plan + 'ですが、' + why + '、日程を変更していただけますか。' + when + ' でしたら参加できます。ご都合を教えていただけると助かります。',
+      async: name + '、' + plan + 'ですが、' + why + '、今回は非同期で参加させてください。資料とメモを読んで、あとでコメントを送ります。'
     };
-    var template = {
+    var template = brief ? {
+      decline: name + '、' + plan + 'は欠席します。',
+      reschedule: name + '、' + plan + 'の日程を変更させてください。候補は ' + when + ' です。',
+      async: name + '、' + plan + 'は非同期で参加します。'
+    } : {
       decline: name + '、' + plan + 'は都合がつかず、欠席させてください。よろしくお願いします。',
       reschedule: name + '、' + plan + 'の日程を変更させてください。候補は ' + when + ' です。ご都合を教えてください。',
       async: name + '、' + plan + 'は非同期で参加させてください。あとでメモを確かめます。'
@@ -943,10 +1195,36 @@
     return (draft === 'ai' ? ai : template)[kind];
   }
 
+  /* 人あての Slack の DM は、要件 Q11 のどちらの案でもフェーズ1では送れない（ア は送れず、イ は Slack の本人の結びつけを入れるまで）。
+     送れるのは、Slack の会議あて（チームの投稿先チャンネル）だけ。 */
+  function canSend() {
+    return getState('via') === 'slack' && muripo.target === 'meeting';
+  }
+
   function destinationText() {
-    var meeting = muripo.target === 'meeting';
     if (getState('via') === 'copy') return 'コピーして、あなたが送ります';
-    return meeting ? 'Slack の ' + team.slack.channel + ' へ' : 'Slack の DM で ' + PEOPLE[muripo.target].name + ' へ';
+    if (!canSend()) return 'Slack の DM では送れないため、コピーして、あなたが送ります';
+    return 'Slack の ' + muripo.channel + ' へ';
+  }
+
+  function updateDestination() {
+    each('[data-muripo-dest]', function (el) { el.textContent = destinationText(); });
+    each('[data-muripo-send-label]', function (el) { el.textContent = muripo.channel + ' に送る'; });
+  }
+
+  /* 「送る」は、画面が見ていた送り先に結びつける（要件 AC-2-46）。見本「送るまでに投稿先が変わった」では、
+     1回目は送らずに新しい送り先を見せ、本人がもう一度押したときだけ送る。 */
+  var MOVED_CHANNEL = '#mock-moved-channel';
+  function pressSend() {
+    if (getState('destsample') === 'moved' && muripo.channel !== MOVED_CHANNEL) {
+      muripo.channel = MOVED_CHANNEL;
+      updateDestination();
+      setState('destmoved', 'on');
+      var status = document.getElementById('muripo-status');
+      if (status) status.textContent = '送り先が変わりました。まだ送っていません。新しい送り先を確かめて、もう一度押してください。';
+      return;
+    }
+    applySet('sent:send;step:done');
   }
 
   function stopTyping() {
@@ -988,11 +1266,11 @@
   function begin(draft) {
     setState('draft', draft);
     muripo.text = getState('draft') === 'self' ? '' : draftText(getState('draft'));
-    each('[data-muripo-dest]', function (el) { el.textContent = destinationText(); });
-    each('[data-muripo-send-label]', function (el) {
-      el.textContent = muripo.target === 'meeting' ? team.slack.channel + ' に送る' : PEOPLE[muripo.target].name + ' に送る';
-    });
+    muripo.channel = team.slack.channel;
+    updateDestination();
+    setState('destmoved', 'off');
     setState('target', muripo.target === 'meeting' ? 'meeting' : 'person');
+    setState('cansend', canSend() ? 'yes' : 'no');
     muripo.allowWrite = true;
     setState('step', 'write');
     muripo.allowWrite = false;
@@ -1005,18 +1283,19 @@
     typeDraft();
   }
 
+  /* 判定は、機能フラグ（Sarashina）が切れていても毎回行う（要件 Q18、決定 2026-12-10）。見本の値を判定の結果にする。 */
   function judgeBeforeWriting() {
-    var judgeNeeded = getState('ai') === 'on' || getState('q18') === 'judge';
-    setState('verdict', judgeNeeded ? getState('judgesample') : 'skipped');
+    setState('verdict', getState('judgesample'));
     return getState('verdict');
   }
 
-  /* 文面づくりの入口はここだけ。判定 → フラグ → 同意の順に、毎回確かめる。 */
+  /* 文面づくりの入口はここだけ。判定 → フラグ → 同意の順に、毎回確かめる（要件 §3.2.6 の 4）。
+     判定は Sarashina の同意を見ないので、初めて使う人もその場の同意にたどり着く。
+     その場で同意したら、ここへ入り直す（判定もやり直す）。 */
   function startWriting(target, opener, forceTemplate) {
     muripo.target = target;
     muripo.opener = opener;
-    var verdict = judgeBeforeWriting();
-    if (verdict === 'deny' || verdict === 'none') {
+    if (judgeBeforeWriting() !== 'allow') {
       begin('self');
       return;
     }
@@ -1033,10 +1312,11 @@
 
   /* 状態を直接書き換えても、同意と判定の許可なしに AI の下書きや文面の画面にはならない。 */
   function guardState(group, value) {
-    var writingAllowed = getState('verdict') === 'allow' || getState('verdict') === 'skipped';
+    var writingAllowed = getState('verdict') === 'allow';
     if (group === 'draft' && value !== 'self' && !writingAllowed) return 'self';
     if (group === 'draft' && value === 'ai' && !(getState('ai') === 'on' && getState('consent') === 'yes' && getState('verdict') === 'allow')) return 'template';
     if (group === 'step' && value === 'write' && !muripo.allowWrite) return 'who';
+    if (group === 'cansend' && value === 'yes' && !canSend()) return 'no';
     return value;
   }
 
@@ -1048,7 +1328,7 @@
     el.innerHTML =
       '<p class="team-menu-label" role="presentation">所属しているチーム</p>' +
       myTeams.map(function (t) {
-        return '<a class="team-item" role="menuitemradio" tabindex="-1" aria-checked="' + (t.id === team.id) + '" href="' + withTeam(target, t.id) + '" data-team-pick="' + t.id + '">' +
+        return '<a class="team-item" role="menuitemradio" tabindex="-1" aria-checked="' + (t.id === team.id) + '" href="' + teamHref(target, t.id) + '" data-team-pick="' + t.id + '">' +
           '<span class="team-mark" aria-hidden="true">' + esc(t.mark) + '</span>' +
           '<span class="team-item-text"><span class="team-item-name">' + esc(t.name) + '</span><span class="team-meta tnum">' + t.members.length + '人</span></span>' +
           '<span class="team-check" aria-hidden="true"></span></a>';
@@ -1077,7 +1357,11 @@
     'other-teams': renderOtherTeams,
     'share-log': renderShareLog,
     account: renderAccount,
-    'muripo-people': renderMuripoPeople
+    'share-preview': renderSharePreview,
+    'self-assignee': renderSelfAssignee,
+    'muripo-people': renderMuripoPeople,
+    meetings: renderMeetings,
+    'meeting-count': renderMeetingCount
   };
 
   function fillTeamFields() {
@@ -1087,7 +1371,8 @@
       count: team.members.length + '人',
       channel: team.slack.channel,
       workspace: team.slack.workspace,
-      invite: 'https://butchingu.example.invalid/join#' + team.token
+      invite: 'https://butchingu.example.invalid/join#' + team.token,
+      you: PEOPLE[YOU].name
     };
     each('[data-team-field]', function (el) {
       var value = values[el.getAttribute('data-team-field')];
@@ -1096,10 +1381,22 @@
     });
   }
 
+  /* 招待リンクの全体は、発行した直後の見本（?invite=fresh。チームを作った直後に付く）だけで見せる。
+     見せたら URL から外すので、ページを開き直しても全体は出ない。 */
+  function applyInviteSample() {
+    if (!body.hasAttribute('data-variant-invite') || params.get('invite') !== 'fresh') return;
+    body.setAttribute('data-variant-invite', 'fresh');
+    params.delete('invite');
+    var query = params.toString();
+    window.history.replaceState(null, '', currentPage() + (query ? '?' + query : '') + window.location.hash);
+  }
+
   function applyTeam() {
     body.setAttribute('data-variant-role', byId(YOU).role);
     if (body.hasAttribute('data-variant-ai') && params.get('ai') === 'on') body.setAttribute('data-variant-ai', 'on');
-    if (body.hasAttribute('data-variant-slack')) body.setAttribute('data-variant-slack', team.slack.on ? 'on' : 'off');
+    if (body.hasAttribute('data-variant-aiconsent') && /^(yes|no)$/.test(params.get('aiconsent') || '')) body.setAttribute('data-variant-aiconsent', params.get('aiconsent'));
+    applyInviteSample();
+    if (body.hasAttribute('data-variant-slack')) body.setAttribute('data-variant-slack', slackNow);
     if (body.hasAttribute('data-team-share')) body.setAttribute('data-variant-share', byId(YOU).scope);
     if (body.hasAttribute('data-variant-view')) {
       var stored = readStored(VIEW_KEY);
@@ -1118,9 +1415,42 @@
     each('[data-icon]', function (el) {
       el.insertAdjacentHTML('afterbegin', icon(el.getAttribute('data-icon')));
     });
-    each('a[href]', function (a) {
-      a.setAttribute('href', withTeam(a.getAttribute('href'), team.id));
+    linkTabs();
+    relink();
+  }
+
+  /* タブと、そのタブのパネル（data-tabpanel を付け、data-when がタブの data-set と同じもの）を id で結ぶ。 */
+  function linkTabs() {
+    each('[role="tab"][data-set]', function (tab) {
+      var spec = tab.getAttribute('data-set').split(';')[0];
+      var key = spec.replace(':', '-');
+      if (!tab.id) tab.id = 'tab-' + key;
+      var panels = Array.prototype.filter.call(document.querySelectorAll('[data-tabpanel][data-when]'), function (el) {
+        return el.getAttribute('data-when') === spec;
+      });
+      var ids = panels.map(function (panel, at) {
+        if (!panel.id) panel.id = 'panel-' + key + (at ? '-' + at : '');
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+        return panel.id;
+      });
+      if (ids.length) tab.setAttribute('aria-controls', ids.join(' '));
     });
+  }
+
+  /* タブの列の中では、左右の矢印・Home・End で隣のタブへ移り、そのタブを選ぶ。 */
+  function onTabKey(event) {
+    var tab = event.target.closest && event.target.closest('[role="tab"]');
+    var list = tab && tab.closest('[role="tablist"]');
+    if (!list || ['ArrowLeft', 'ArrowRight', 'Home', 'End'].indexOf(event.key) === -1) return false;
+    event.preventDefault();
+    var tabs = Array.prototype.slice.call(list.querySelectorAll('[role="tab"]'));
+    var at = tabs.indexOf(tab);
+    var next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+      (at + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+    tabs[next].focus();
+    tabs[next].click();
+    return true;
   }
 
   function teamParts() {
@@ -1234,7 +1564,7 @@
   }
 
   function updateRequirements() {
-    each('[data-requires], [data-requires-input], [data-requires-change]', function (el) {
+    each('[data-requires], [data-requires-input], [data-requires-change], [data-requires-order]', function (el) {
       var ok = true;
       var need = el.getAttribute('data-requires');
       if (need) {
@@ -1246,8 +1576,19 @@
       if (input) ok = ok && document.getElementById(input).value.trim() !== '';
       var change = el.getAttribute('data-requires-change');
       if (change) ok = ok && getState(change) !== baseline[change];
+      var order = el.getAttribute('data-requires-order');
+      if (order) ok = ok && datesInOrder(order);
       setEnabled(el, ok);
     });
+    each('[data-order-warning]', function (el) {
+      el.hidden = datesInOrder(el.getAttribute('data-order-warning'));
+    });
+  }
+
+  /* 「開始日 期限」の2つの日付の欄。両方が入っているときだけ、開始日 ≦ 期限 を求める（要件 AC-3-01）。 */
+  function datesInOrder(ids) {
+    var pair = ids.split(' ').map(function (id) { return document.getElementById(id).value; });
+    return !pair[0] || !pair[1] || pair[0] <= pair[1];
   }
 
   function render() {
@@ -1257,8 +1598,16 @@
     each('[data-set]', function (el) {
       if (el.tagName === 'INPUT') return;
       var on = matches(el.getAttribute('data-set').split(';')[0]);
-      if (el.getAttribute('role') === 'tab') el.setAttribute('aria-selected', String(on));
-      else if (el.classList.contains('pick')) el.setAttribute('aria-pressed', String(on));
+      if (el.getAttribute('role') === 'tab') {
+        el.setAttribute('aria-selected', String(on));
+        el.tabIndex = on ? 0 : -1;
+      } else if (el.classList.contains('pick')) {
+        el.setAttribute('aria-pressed', String(on));
+      }
+    });
+    each('.step[data-mark]', function (el) {
+      if (matches(el.getAttribute('data-mark'))) el.setAttribute('aria-current', 'step');
+      else el.removeAttribute('aria-current');
     });
     each('[data-mark]', function (el) {
       el.classList.toggle('is-on', matches(el.getAttribute('data-mark')));
@@ -1299,10 +1648,27 @@
       var hash = Object.keys(PANE_BY_HASH).filter(function (key) { return PANE_BY_HASH[key] === value; })[0];
       window.history.replaceState(null, '', hash);
     }
-    if (group === 'step') {
-      if (value !== 'write') stopTyping();
-      window.scrollTo(0, 0);
+    if (group === 'slack') {
+      rememberSlack(value);
+      relink();
     }
+    if (group === 'ai' || group === 'consent' || group === 'aiconsent') relink();
+    if (group === 'hideall') {
+      each('[data-render="other-teams"]', renderOtherTeams);
+      each('[data-render="share-log"]', renderShareLog);
+      relink();
+    }
+    if (group === 'step' && value !== 'write') stopTyping();
+  }
+
+  /* 段階が変わったら、段階の表示（data-step-anchor）を画面の上端に合わせ、その段階の見出しにフォーカスを移す。
+     ページの先頭に戻すと、題の右の切り替えの下に新しい段階が隠れて、進んだことが見えなかった。 */
+  function revealStep(value) {
+    var anchor = value === 'list' ? null : document.querySelector('[data-step-anchor]');
+    if (anchor) anchor.scrollIntoView({ block: 'start' });
+    else window.scrollTo(0, 0);
+    var head = document.querySelector('[data-when="step:' + value + '"] [data-step-head]');
+    if (head) head.focus({ preventScroll: true });
   }
 
   function setState(group, value) {
@@ -1310,6 +1676,7 @@
     body.setAttribute('data-variant-' + group, next);
     onStateChange(group, next);
     render();
+    if (group === 'step') revealStep(next);
   }
 
   function applySet(spec) {
@@ -1368,7 +1735,7 @@
 
   function openModal(id, opener) {
     var modal = document.getElementById(id);
-    if (!modal) return;
+    if (!modal || body.classList.contains('modal-open')) return;
     var menu = opener.closest('details');
     if (menu) menu.open = false;
     closeTeamMenu(false);
@@ -1402,18 +1769,17 @@
       if (key === 'type') slot.className = 'chip ' + opener.getAttribute('data-task-type-class');
     });
     body.setAttribute('data-variant-taskstate', opener.getAttribute('data-task-state'));
+    body.setAttribute('data-variant-taskedit', opener.getAttribute('data-task-edit'));
     render();
   }
 
   function applyTaskFilter() {
     if (!document.querySelector('[data-open="modal-task"][data-type]')) return;
     each('.task[data-type], .tl-item[data-type]', function (item) {
-      var who = item.getAttribute('data-who').split(' ');
-      var show = (taskFilter.type === 'all' || item.getAttribute('data-type') === taskFilter.type) &&
-        (!taskFilter.state || item.getAttribute('data-state') === taskFilter.state) &&
-        (taskFilter.who === 'all' || who.indexOf(taskFilter.who) !== -1);
+      var show = passesFilter(item.getAttribute('data-type'), item.getAttribute('data-state'), item.getAttribute('data-who').split(' '));
       item.classList.toggle('is-filtered', !show);
     });
+    each('[data-render="timeline-undated"]', renderTimelineUndated);
     each('[data-count]', function (counter) {
       var column = counter.closest('[data-column]');
       counter.textContent = column.querySelectorAll('.task:not(.is-filtered)').length;
@@ -1424,6 +1790,17 @@
   }
 
   function onMuripoClick(event) {
+    if (event.detail > 1 && event.target.closest('[data-muripo-start], [data-muripo-meeting], [data-muripo-send], .dest')) return true;
+    var attend = event.target.closest('[data-attend]');
+    if (attend) {
+      toggleAttend(attend);
+      return true;
+    }
+    var fromMeeting = event.target.closest('[data-muripo-meeting]');
+    if (fromMeeting) {
+      chooseMeeting(fromMeeting.getAttribute('data-muripo-meeting'));
+      return true;
+    }
     var start = event.target.closest('[data-muripo-start]');
     if (start) {
       startWriting(start.getAttribute('data-muripo-start'), start, false);
@@ -1447,6 +1824,10 @@
     }
     if (event.target.closest('[data-muripo-skip]')) {
       finishTyping(document.getElementById('draft-text'));
+      return true;
+    }
+    if (event.target.closest('[data-muripo-send]')) {
+      pressSend();
       return true;
     }
     return false;
@@ -1495,12 +1876,23 @@
     if (el.hasAttribute('data-open')) openModal(el.getAttribute('data-open'), el);
   });
 
+  /* 後ろを押して閉じるのは、押し始めも後ろだったとき。ダブルクリックの2回目（detail が 2 以上）では閉じない。
+     行をダブルクリックすると、1回目で開いた同意の画面を2回目がすぐ閉じてしまい、進まないように見えたため。 */
+  var pressedOnBackdrop = false;
+  function isBackdrop(target) {
+    return Boolean(target.classList && target.classList.contains('modal-backdrop'));
+  }
+  document.addEventListener('pointerdown', function (event) {
+    pressedOnBackdrop = isBackdrop(event.target);
+  });
   document.addEventListener('click', function (event) {
-    if (event.target.classList && event.target.classList.contains('modal-backdrop')) closeModals();
+    if (isBackdrop(event.target) && pressedOnBackdrop && event.detail < 2) closeModals();
+    pressedOnBackdrop = false;
   });
 
   document.addEventListener('keydown', function (event) {
     if (onTeamKey(event)) return;
+    if (onTabKey(event)) return;
     if (event.key !== 'Escape') return;
     if (body.classList.contains('modal-open')) {
       closeModals();

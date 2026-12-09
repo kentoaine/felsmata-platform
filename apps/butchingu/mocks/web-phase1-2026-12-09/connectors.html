@@ -6,7 +6,7 @@
 <title>コネクタ｜ブッチング モック</title>
 <link rel="stylesheet" href="mock.css">
 </head>
-<body data-variant-slack="off" data-variant-notify="off">
+<body data-variant-slack="off" data-variant-notify="off" data-variant-ack="off">
 <div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
 <div class="page">
 <div class="app">
@@ -33,9 +33,10 @@
         <div class="variant">
           <span class="section-label">状態</span>
           <div class="picks" role="group" aria-label="状態">
-            <button class="pick" type="button" data-set="slack:off;notify:off">未接続</button>
-            <button class="pick" type="button" data-set="slack:on">接続済み</button>
+            <button class="pick" type="button" data-set="slack:off;notify:off;ack:off">未接続</button>
+            <button class="pick" type="button" data-set="slack:on;ack:off">接続済み</button>
           </div>
+          <span class="note-3">ここで変えた状態は、会議の「無理ぽ」の送り先にも出ます</span>
         </div>
       </header>
 
@@ -51,7 +52,7 @@
 
             <div class="stack" data-when="slack:off;role:owner">
               <p class="note">お知らせを出すチャンネルを、Slack の画面で選びます。</p>
-              <div><button class="btn btn-primary" type="button" data-set="slack:on" data-icon="plus">Slack に追加</button></div>
+              <div><button class="btn btn-primary" type="button" data-set="slack:on;ack:off" data-icon="plus">Slack に追加</button></div>
             </div>
             <p class="note" data-when="slack:off;role:member">つなぐのは作成者です。</p>
 
@@ -61,7 +62,7 @@
                 <div class="row"><span class="row-name t2">チャンネル</span><span class="strong" data-team-field="channel">#mock-team-notify</span></div>
               </div>
               <div class="actions" data-when="role:owner">
-                <button class="btn btn-secondary" type="button" data-icon="edit">投稿先を変える</button>
+                <button class="btn btn-secondary" type="button" data-set="notify:off;ack:off" data-flash="投稿先を変えました（見本）" data-icon="edit">投稿先を変える</button>
                 <button class="btn btn-caution" type="button" data-open="modal-disconnect">接続を解除する</button>
               </div>
               <p class="note-3">投稿先を変えると、全員の通知がいったん止まり、各自にもう一度確かめてもらいます。</p>
@@ -151,13 +152,13 @@
                     <span class="post-icon" aria-hidden="true">B</span>
                     <div>
                       <div class="post-meta"><span class="strong">ブッチング</span><span class="chip chip-neutral">アプリ</span><time class="t3">8:05</time></div>
-                      <p class="post-body">メンバーA さんの今日のコンディションは『余裕は少なめ』です。本人が共有を許可しています。欠席や予定変更の連絡ではありません。</p>
+                      <p class="post-body"><span data-team-field="you">メンバーA</span> さんの今日のコンディションは『余裕は少なめ』です。本人が共有を許可しています。欠席や予定変更の連絡ではありません。</p>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <label class="check"><input type="checkbox" id="slack-ack">この文面が、上の投稿先のチャンネルの全員に見えることを確かめました</label>
+              <label class="check"><input type="checkbox" id="slack-ack" data-state="ack">この文面が、上の投稿先のチャンネルの全員に見えることを確かめました</label>
               <p class="note-3">この確認は、いまの投稿先に結びつきます。投稿先が変わったら、通知は止まり、もう一度確かめてもらいます。</p>
             </div>
 
@@ -176,7 +177,7 @@
     <p class="note">このチームのお知らせは、Slack に出なくなります。送る前の通知は取り消します。すでに投稿されたお知らせは消えません。</p>
     <div class="actions">
       <button class="btn-text" type="button" data-close>やめる</button>
-      <button class="btn btn-caution" type="button" data-close data-set="slack:off;notify:off">接続を解除する</button>
+      <button class="btn btn-caution" type="button" data-close data-set="slack:off;notify:off;ack:off">接続を解除する</button>
     </div>
   </div>
 </div>
