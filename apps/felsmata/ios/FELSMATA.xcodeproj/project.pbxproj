@@ -36,6 +36,7 @@
 		55597846638E63641D9368A9 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */; };
 		55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */; };
 		57A146BD2BAA9330CBFB0F4A /* CallCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */; };
+		57D7A97072E84969AD5B8ABB /* CallUnsavedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DDE8492515F4BDA9B02D356 /* CallUnsavedView.swift */; };
 		5813A06EDFDCEAF2561E2AC0 /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */; };
 		5DAE512523E0155629788124 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A56524904AD0804762BFCBE /* LiveKit */; };
 		674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */; };
@@ -155,6 +156,7 @@
 		00BE45D218798D49B140C374 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		0762769AACFEA392036E5241 /* MemorySettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemorySettings.swift; sourceTree = "<group>"; };
 		0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallCaptions.swift; sourceTree = "<group>"; };
+		0DDE8492515F4BDA9B02D356 /* CallUnsavedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallUnsavedView.swift; sourceTree = "<group>"; };
 		0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureAudio.swift; sourceTree = "<group>"; };
 		0F2C078F922DD2FE1A5E56E0 /* WatchModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchModel.swift; sourceTree = "<group>"; };
 		12131F45ED334347BC64FC8E /* ConditionUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionUpload.swift; sourceTree = "<group>"; };
@@ -475,6 +477,7 @@
 			isa = PBXGroup;
 			children = (
 				0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */,
+				0DDE8492515F4BDA9B02D356 /* CallUnsavedView.swift */,
 				4AE4EC9CDC2930048B1F8CF6 /* CallView.swift */,
 				5225E687E8D5CA781CB04262 /* Components.swift */,
 				A85956BE5032756A591301F5 /* ConditionView.swift */,
@@ -718,6 +721,7 @@
 				357AC89B08FCAC47501422DB /* CallPlanner.swift in Sources */,
 				32B692B2C3282D884F15A94D /* CallSession.swift in Sources */,
 				2FF898AC87D7194BF51782FF /* CallTimesSettings.swift in Sources */,
+				57D7A97072E84969AD5B8ABB /* CallUnsavedView.swift in Sources */,
 				C187DEEFDA0CB9E7B5606685 /* CallView.swift in Sources */,
 				19306D967A4D70F958A522A5 /* CaptureSpeech.swift in Sources */,
 				CDCFB0014C6BBD54608BF026 /* Components.swift in Sources */,
