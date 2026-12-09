@@ -135,13 +135,14 @@ describe("todaysPlan の段階と点数の読み取り", () => {
     { at: "2026-12-06T15:30:00Z", planDate: yesterday.day, rows: [{ ...goodYesterday, day: today }], level: "steady", hasConditionToday: false },
     { at: "2026-12-07T03:59:00+09:00", planDate: yesterday.day, rows: [yesterday], level: "low", hasConditionToday: true },
     { at: "2026-12-07T04:00:00+09:00", planDate: today, rows: [steadyToday], level: "steady", hasConditionToday: true },
-  ])("$rows を計画日で照合して $level で計画する", async ({ rows, at = now, planDate = today, level, hasConditionToday, reason }) => {
+    { rows: [{ ...steadyToday, sleep_band: "low", recovery_band: null, schedule_band: "mid" }], level: "steady", hasConditionToday: true, reason: "sleep_heavy_later", axes: { sleep: "low", recovery: null, schedule: "mid" } },
+  ])("$rows を計画日で照合して $level で計画する", async ({ rows, at = now, planDate = today, level, hasConditionToday, reason, axes }) => {
     const db = new Db("https://example.invalid", "", "", (url) => {
       const { pathname, searchParams } = new URL(url);
       if (pathname.endsWith("/fm_profiles")) return Promise.resolve(Response.json([profile]));
       if (pathname.endsWith("/fm_tasks")) return Promise.resolve(Response.json(tasks));
       expect(pathname).toMatch(/\/fm_condition_daily$/);
-      expect(searchParams.get("select")).toBe("day,level,score");
+      expect(searchParams.get("select")).toBe("day,level,score,sleep_band,recovery_band,schedule_band");
       expect(searchParams.get("day")).toBe(`eq.${planDate}`);
       return Promise.resolve(Response.json(rows));
     });
@@ -150,6 +151,7 @@ describe("todaysPlan の段階と点数の読み取り", () => {
     expect(plan.level).toBe(level);
     expect(plan.hasConditionToday).toBe(hasConditionToday);
     expect(plan.reasonKey).toBe(reason);
+    expect(plan.axes).toEqual(axes);
     expect(plan).not.toHaveProperty("score");
     expect(plan).not.toHaveProperty("currentWindow");
   });

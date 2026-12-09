@@ -35,18 +35,19 @@ struct MetricTile: Identifiable {
 struct Metric: Identifiable {
     let id: String
     let symbol: String
-    let score: Int?
-    let note: String
-    let up: Bool
+    /// 今日のこの軸の段階と根拠。まだ出ていなければ `pendingMessage` が入る。
+    let axis: ConditionAxis?
     let color: Color
     let series: [MetricSeries]
     let segments: [MetricSegment]
     let tiles: [MetricTile]
-    var emptyMessage: String?
+
+    var score: Int? { axis?.score }
 }
 
 enum MetricBuilder {
-    static func metrics(from rows: [DailyMetrics], openTaskCount: Int, now: Date = .now, calendar: Calendar = .current) -> [Metric] {
+    static func metrics(from rows: [DailyMetrics], condition: ConditionEstimate?, openTaskCount: Int,
+                        now: Date = .now, calendar: Calendar = .current) -> [Metric] {
         let day = Timestamp.day(now, calendar: calendar)
         let today = rows.last { $0.day == day }
         func series(_ id: String, unit: String, decimals: Int = 0, about: String, _ value: (DailyMetrics) -> Double?) -> MetricSeries? {
@@ -57,10 +58,6 @@ enum MetricBuilder {
             return values.isEmpty ? nil : MetricSeries(id: id, unit: unit, decimals: decimals, about: about, values: values)
         }
 
-        let pastSleep = rows.dropLast().suffix(7).compactMap(\.sleepMinutes)
-        let sleepDifference = today?.sleepMinutes.flatMap { slept -> Double? in
-            pastSleep.isEmpty ? nil : slept - pastSleep.reduce(0, +) / Double(pastSleep.count)
-        }
         let light = today.flatMap { row -> Double? in
             guard let total = row.sleepMinutes, let deep = row.deepMinutes, let rem = row.remMinutes else { return nil }
             return max(0, total - deep - rem)
@@ -73,9 +70,8 @@ enum MetricBuilder {
         }()
 
         let sleep = Metric(
-            id: "睡眠", symbol: "bed.double", score: today?.sleepScore,
-            note: sleepDifference.map { "\(Int(abs($0).rounded()))分" } ?? "", up: (sleepDifference ?? 0) > 0, color: Theme.lavender,
-            series: [series("スコア", unit: "", about: "眠りの長さ・不足の積み重ね・時間帯のそろい方をまとめた目安。") { $0.sleepScore.map(Double.init) },
+            id: "睡眠", symbol: "bed.double", axis: condition?.sleep, color: Theme.lavender,
+            series: [series("スコア", unit: "", about: "ふだんの長さを60として、直近の不足と眠る時間帯のずれで下げた目安。") { $0.sleepScore.map(Double.init) },
                      series("時間", unit: "時間", decimals: 1, about: "眠っていた時間の合計。") { $0.sleepMinutes.map { $0 / 60 } },
                      series("深い睡眠", unit: "分", about: "眠りのなかで最も深い段階の長さ。") { $0.deepMinutes },
                      series("レム", unit: "分", about: "夢を見やすい段階の長さ。") { $0.remMinutes }].compactMap { $0 },
@@ -85,16 +81,15 @@ enum MetricBuilder {
                     MetricTile(symbol: "clock", value: today?.sleepMinutes.map(hoursMinutes) ?? "–", name: "合計")])
 
         let recovery = Metric(
-            id: "回復", symbol: "waveform.path.ecg", score: today?.recoveryScore, note: "", up: false, color: Theme.action,
-            series: [series("スコア", unit: "", about: "HRV と安静時心拍を、ふだんの値と比べた目安。") { $0.recoveryScore.map(Double.init) },
+            id: "回復", symbol: "waveform.path.ecg", axis: condition?.recovery, color: Theme.action,
+            series: [series("スコア", unit: "", about: "HRV と安静時心拍を、ふだんの4週間と比べた目安。ふだん並みが60。") { $0.recoveryScore.map(Double.init) },
                      series("HRV", unit: "ms", decimals: 1, about: "心拍の間隔のゆらぎ。個人差が大きいので、自分のふだんと比べる。") { $0.hrv },
                      series("安静時心拍", unit: "bpm", about: "落ち着いているときの心拍。") { $0.restingHeartRate },
                      series("呼吸", unit: "回/分", decimals: 1, about: "1分あたりの呼吸の回数。") { $0.respiratoryRate }].compactMap { $0 },
             segments: [],
             tiles: [MetricTile(symbol: "waveform.path.ecg", value: today?.hrv.map { String(Int($0.rounded())) } ?? "–", name: "HRV ms"),
                     MetricTile(symbol: "heart", value: today?.restingHeartRate.map { String(Int($0.rounded())) } ?? "–", name: "心拍 bpm"),
-                    MetricTile(symbol: "wind", value: today?.respiratoryRate.map { String(Int($0.rounded())) } ?? "–", name: "呼吸 回/分")],
-            emptyMessage: RecoveryBaseline(history: rows.filter { $0.day < day }).emptyMessage(for: today))
+                    MetricTile(symbol: "wind", value: today?.respiratoryRate.map { String(Int($0.rounded())) } ?? "–", name: "呼吸 回/分")])
 
         let scheduleSegments: [MetricSegment] = {
             guard let free = today?.freeMinutes, let fixed = today?.fixedMinutes, free + fixed > 0 else { return [] }
@@ -102,9 +97,8 @@ enum MetricBuilder {
                     MetricSegment(name: "予定", value: hoursMinutes(fixed), fraction: fixed / (free + fixed), color: Theme.blue)]
         }()
         let schedule = Metric(
-            id: "予定", symbol: "calendar", score: today?.scheduleScore,
-            note: today?.freeMinutes.map { "空き \(hoursMinutes($0))" } ?? "", up: false, color: Theme.blue,
-            series: [series("スコア", unit: "", about: "空き時間と予定の詰まり具合からみた、余裕の目安。") { $0.scheduleScore.map(Double.init) },
+            id: "予定", symbol: "calendar", axis: condition?.schedule, color: Theme.blue,
+            series: [series("スコア", unit: "", about: "予定の件数・合計時間・21時以降の予定・続けて埋まっている長さからみた、ゆとりの目安。") { $0.scheduleScore.map(Double.init) },
                      series("空き", unit: "時間", decimals: 1, about: "起きている時間のうち、予定が入っていない時間。") { $0.freeMinutes.map { $0 / 60 } },
                      series("固定の予定", unit: "時間", decimals: 1, about: "授業や会議など、動かせない予定の合計。") { $0.fixedMinutes.map { $0 / 60 } }].compactMap { $0 },
             segments: scheduleSegments,

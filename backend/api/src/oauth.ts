@@ -1,0 +1,313 @@
+import { Hono, type Context } from "hono";
+import { z } from "zod";
+import type { AppEnv } from "./auth";
+import { Db } from "./db";
+import type { Env } from "./env";
+import { sha256Hex } from "./hash";
+import { authorizePage, problemPage, type PageProblem } from "./oauth-page";
+
+export const MCP_PATH = "/mcp";
+export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
+export const SCOPE = "prep";
+const SUPPORTED_SCOPES = new Set([SCOPE, "offline_access"]);
+const ACCESS_TTL_SECONDS = 3600;
+const MAX_FORM_BYTES = 16 * 1024;
+const CLIENT_DOCUMENT_BYTES = 10 * 1024;
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
+};
+
+export const resourceUrl = (origin: string) => origin + MCP_PATH;
+export const resourceMetadataUrl = (origin: string) => origin + RESOURCE_METADATA_PATH + MCP_PATH;
+
+function publicDb(env: Env): Db {
+  return new Db(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY);
+}
+
+/** 推測できない 256 ビットの値。印をつけて、どの種類のトークンかを見分けられるようにする。 */
+export function newSecret(prefix: "fma_" | "fmr_" | "fmc_"): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return prefix + base64Url(bytes);
+}
+
+function base64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/[+/]/g, (char) => (char === "+" ? "-" : "_")).replace(/=+$/, "");
+}
+
+export async function pkceChallenge(verifier: string): Promise<string> {
+  return base64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
+}
+
+/** 接続元ごとの回数制限。越えたら false。 */
+async function withinLimit(c: Context<AppEnv>, action: string): Promise<boolean> {
+  const caller = c.req.header("CF-Connecting-IP") ?? "unknown";
+  const { success } = await c.env.OAUTH_LIMITER.limit({ key: `${action}:${caller}` });
+  return success;
+}
+
+function protectedResourceMetadata(origin: string) {
+  return {
+    resource: resourceUrl(origin),
+    authorization_servers: [origin],
+    scopes_supported: [SCOPE],
+    bearer_methods_supported: ["header"],
+    resource_name: "FELSMATA 下ごしらえ",
+  };
+}
+
+function authorizationServerMetadata(origin: string) {
+  return {
+    issuer: origin,
+    authorization_endpoint: `${origin}/oauth/authorize`,
+    token_endpoint: `${origin}/oauth/token`,
+    registration_endpoint: `${origin}/oauth/register`,
+    revocation_endpoint: `${origin}/oauth/revoke`,
+    response_types_supported: ["code"],
+    response_modes_supported: ["query"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"],
+    revocation_endpoint_auth_methods_supported: ["none"],
+    scopes_supported: [SCOPE],
+    client_id_metadata_document_supported: true,
+    authorization_response_iss_parameter_supported: true,
+  };
+}
+
+/** https か、手元（loopback）の http だけ。断片・利用者情報つきは受けない。 */
+export function validRedirectUri(value: unknown): value is string {
+  if (typeof value !== "string" || value.length > 500 || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return (url.protocol === "https:" || loopback) && url.hash === "" && url.username === "" && url.password === "";
+}
+
+function displayName(value: string): string {
+  return value.replace(/[\p{Cc}\p{Cf}]/gu, "").trim().slice(0, 80);
+}
+
+interface Client {
+  id: string;
+  name: string;
+  redirectUris: string[];
+}
+
+const registeredClient = z.object({ client_name: z.string(), redirect_uris: z.array(z.string()) }).nullable();
+const clientDocument = z.object({
+  client_id: z.string(),
+  client_name: z.string().min(1).max(200),
+  redirect_uris: z.array(z.string()).min(1).max(10),
+});
+
+/** クライアント ID メタデータ文書。https でパスを持つ URL だけを、小さく・短時間で取りに行く。 */
+async function documentClient(clientId: string): Promise<Client | null> {
+  if (clientId.length > 500 || !URL.canParse(clientId)) return null;
+  const url = new URL(clientId);
+  const literalHost = /^[\d.]+$/.test(url.hostname) || url.hostname.startsWith("[") || url.hostname === "localhost";
+  if (url.protocol !== "https:" || url.pathname === "/" || url.hash !== "" || url.username !== "" || literalHost) return null;
+  const response = await fetch(url, {
+    redirect: "error", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000),
+  }).catch(() => null);
+  if (!response?.ok) return null;
+  const text = await response.text();
+  if (text.length > CLIENT_DOCUMENT_BYTES) return null;
+  const json: unknown = JSON.parse(text.length > 0 ? text : "null");
+  const parsed = clientDocument.safeParse(json);
+  if (!parsed.success || parsed.data.client_id !== clientId || !parsed.data.redirect_uris.every(validRedirectUri)) return null;
+  return { id: clientId, name: displayName(parsed.data.client_name) || url.hostname, redirectUris: parsed.data.redirect_uris };
+}
+
+async function resolveClient(env: Env, clientId: string | undefined): Promise<Client | null> {
+  if (!clientId) return null;
+  if (clientId.startsWith("https://")) return documentClient(clientId).catch(() => null);
+  if (!/^fmcl_[A-Za-z0-9_-]{20,64}$/.test(clientId)) return null;
+  const row = await publicDb(env).rpc("fm_oauth_client", { p_client_id: clientId }, registeredClient);
+  return row ? { id: clientId, name: row.client_name, redirectUris: row.redirect_uris } : null;
+}
+
+/** 正しい MCP サーバーを指していれば true。末尾の / と、スキームとホストの大文字小文字は許す。 */
+function sameResource(value: string, origin: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const url = new URL(value);
+  return `${url.origin}${url.pathname.replace(/\/$/, "")}` === resourceUrl(origin) && url.search === "" && url.hash === "";
+}
+
+function redirectWith(target: string, params: Record<string, string | null>): Response {
+  const url = new URL(target);
+  for (const [key, value] of Object.entries(params)) if (value !== null) url.searchParams.set(key, value);
+  return new Response(null, {
+    status: 302, headers: { Location: url.href, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" },
+  });
+}
+
+async function readForm(request: Request): Promise<URLSearchParams | null> {
+  const text = await request.text();
+  return text.length > MAX_FORM_BYTES ? null : new URLSearchParams(text);
+}
+
+function tokenError(c: Context<AppEnv>, error: string, status: 400 | 401 | 429 = 400) {
+  return c.json({ error }, status, { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" });
+}
+
+/** 確認コードは紛らわしい文字（I, O, 0, 1）を使わない10文字。区切りや大小は問わない。 */
+export function normalizePairingCode(input: string | undefined): string | null {
+  if (!input || input.length > 40) return null;
+  const code = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return /^[A-HJ-NP-Z2-9]{10}$/.test(code) ? code : null;
+}
+
+const PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export function newPairingCode(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(10)), (byte) => PAIRING_ALPHABET[byte & 31]).join("");
+}
+
+const approveResult = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("ok"), redirect_uri: z.string(), state: z.string().nullable() }),
+  z.object({ status: z.literal("bad_code"), client_name: z.string(), remaining: z.number().int() }),
+  z.object({ status: z.literal("locked"), client_name: z.string() }),
+  z.object({ status: z.literal("expired") }),
+]);
+const pendingRequest = z.object({ client_name: z.string(), redirect_uri: z.string(), remaining: z.number().int() }).nullable();
+const tokenResult = z.union([z.object({ scope: z.string() }), z.object({ error: z.literal("invalid_grant") })]);
+
+async function issueTokens(c: Context<AppEnv>, rpc: "fm_oauth_exchange" | "fm_oauth_refresh", args: Record<string, string>) {
+  const access = newSecret("fma_");
+  const refresh = newSecret("fmr_");
+  const result = await publicDb(c.env).rpc(rpc, {
+    ...args,
+    ...(rpc === "fm_oauth_exchange"
+      ? { p_access_hash: await sha256Hex(access), p_refresh_hash: await sha256Hex(refresh) }
+      : { p_access_hash: await sha256Hex(access), p_new_refresh_hash: await sha256Hex(refresh) }),
+  }, tokenResult);
+  if ("error" in result) return tokenError(c, "invalid_grant");
+  return c.json({
+    access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_SECONDS, refresh_token: refresh, scope: result.scope,
+  }, 200, { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" });
+}
+
+export const oauth = new Hono<AppEnv>()
+  .options("/.well-known/*", (c) => c.body(null, 204, CORS))
+  .options("/oauth/*", (c) => c.body(null, 204, CORS))
+  .get(RESOURCE_METADATA_PATH, (c) => c.json(protectedResourceMetadata(new URL(c.req.url).origin), 200, CORS))
+  .get(RESOURCE_METADATA_PATH + MCP_PATH, (c) => c.json(protectedResourceMetadata(new URL(c.req.url).origin), 200, CORS))
+  .get("/.well-known/oauth-authorization-server", (c) => c.json(authorizationServerMetadata(new URL(c.req.url).origin), 200, CORS))
+  .post("/oauth/register", async (c) => {
+    if (!await withinLimit(c, "register")) return tokenError(c, "slow_down", 429);
+    const body = z.object({
+      redirect_uris: z.array(z.string()).min(1).max(5),
+      client_name: z.string().max(200).optional(),
+    }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "invalid_client_metadata" }, 400, CORS);
+    if (!body.data.redirect_uris.every(validRedirectUri)) return c.json({ error: "invalid_redirect_uri" }, 400, CORS);
+    const clientId = `fmcl_${base64Url(crypto.getRandomValues(new Uint8Array(18)))}`;
+    const firstHost = new URL(body.data.redirect_uris[0] ?? "").hostname;
+    const name = displayName(body.data.client_name ?? "") || firstHost;
+    await publicDb(c.env).rpc("fm_oauth_register_client", {
+      p_client_id: clientId, p_client_name: name, p_redirect_uris: body.data.redirect_uris,
+    }, z.unknown());
+    return c.json({
+      client_id: clientId,
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+      client_name: name,
+      redirect_uris: body.data.redirect_uris,
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    }, 201, CORS);
+  })
+  .get("/oauth/authorize", async (c) => {
+    const origin = new URL(c.req.url).origin;
+    const query = c.req.query();
+    const client = await resolveClient(c.env, query.client_id);
+    const redirectUri = query.redirect_uri ?? "";
+    if (!client || !client.redirectUris.includes(redirectUri)) return problemPage("request");
+    const state = query.state ?? null;
+    const fail = (error: string) => redirectWith(redirectUri, { error, state, iss: origin });
+    if (state !== null && state.length > 1024) return fail("invalid_request");
+    if (query.response_type !== "code") return fail("unsupported_response_type");
+    if (query.code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(query.code_challenge ?? "")) {
+      return fail("invalid_request");
+    }
+    if (query.resource !== undefined && !sameResource(query.resource, origin)) return fail("invalid_target");
+    const scopes = (query.scope ?? SCOPE).split(" ").filter(Boolean);
+    if (!scopes.every((scope) => SUPPORTED_SCOPES.has(scope))) return fail("invalid_scope");
+    const request = await publicDb(c.env).rpc("fm_oauth_begin", {
+      p_client_id: client.id, p_client_name: client.name, p_redirect_uri: redirectUri,
+      p_challenge: query.code_challenge, p_state: state, p_scope: SCOPE,
+    }, z.uuid());
+    return authorizePage({ clientName: client.name, redirectHost: new URL(redirectUri).host, request });
+  })
+  .post("/oauth/authorize", async (c) => {
+    const origin = new URL(c.req.url).origin;
+    const form = await readForm(c.req.raw);
+    const request = z.uuid().safeParse(form?.get("request"));
+    if (!form || !request.success) return problemPage("request");
+    const db = publicDb(c.env);
+    if (form.get("action") === "deny") {
+      const denied = await db.rpc("fm_oauth_deny", { p_request: request.data },
+        z.object({ redirect_uri: z.string(), state: z.string().nullable() }).nullable());
+      return denied ? redirectWith(denied.redirect_uri, { error: "access_denied", state: denied.state, iss: origin }) : problemPage("expired");
+    }
+    const pending = await db.rpc("fm_oauth_request", { p_request: request.data }, pendingRequest);
+    if (!pending) return problemPage("expired");
+    const again = (problem: PageProblem, remaining?: number) => authorizePage({
+      clientName: pending.client_name, redirectHost: new URL(pending.redirect_uri).host, request: request.data, problem,
+      ...(remaining === undefined ? {} : { remaining }),
+    });
+    if (!await withinLimit(c, "approve")) return again("busy");
+    const pairing = normalizePairingCode(form.get("code") ?? undefined);
+    const code = newSecret("fmc_");
+    const result = await db.rpc("fm_oauth_approve", {
+      p_request: request.data,
+      p_pairing_hash: await sha256Hex(pairing ?? "-"),
+      p_code_hash: await sha256Hex(code),
+    }, approveResult);
+    switch (result.status) {
+      case "ok":
+        return redirectWith(result.redirect_uri, { code, state: result.state, iss: origin });
+      case "bad_code":
+        return again("code", result.remaining);
+      case "locked":
+        return problemPage("locked");
+      case "expired":
+        return problemPage("expired");
+    }
+  })
+  .post("/oauth/token", async (c) => {
+    if (!await withinLimit(c, "token")) return tokenError(c, "slow_down", 429);
+    const form = await readForm(c.req.raw);
+    if (!form) return tokenError(c, "invalid_request");
+    const origin = new URL(c.req.url).origin;
+    const resource = form.get("resource");
+    if (resource !== null && !sameResource(resource, origin)) return tokenError(c, "invalid_target");
+    const clientId = form.get("client_id") ?? "";
+    if (clientId === "") return tokenError(c, "invalid_client", 401);
+    switch (form.get("grant_type")) {
+      case "authorization_code": {
+        const code = form.get("code") ?? "";
+        const verifier = form.get("code_verifier") ?? "";
+        if (!code.startsWith("fmc_") || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return tokenError(c, "invalid_grant");
+        return issueTokens(c, "fm_oauth_exchange", {
+          p_code_hash: await sha256Hex(code),
+          p_client_id: clientId,
+          p_redirect_uri: form.get("redirect_uri") ?? "",
+          p_challenge: await pkceChallenge(verifier),
+        });
+      }
+      case "refresh_token": {
+        const refresh = form.get("refresh_token") ?? "";
+        if (!refresh.startsWith("fmr_")) return tokenError(c, "invalid_grant");
+        return issueTokens(c, "fm_oauth_refresh", { p_refresh_hash: await sha256Hex(refresh), p_client_id: clientId });
+      }
+      default:
+        return tokenError(c, "unsupported_grant_type");
+    }
+  })
+  .post("/oauth/revoke", async (c) => {
+    if (!await withinLimit(c, "revoke")) return tokenError(c, "slow_down", 429);
+    const token = (await readForm(c.req.raw))?.get("token") ?? "";
+    if (/^fm[ar]_/.test(token)) await publicDb(c.env).rpc("fm_oauth_revoke", { p_token_hash: await sha256Hex(token) }, z.unknown());
+    return c.body(null, 200, { ...CORS, "Cache-Control": "no-store" });
+  });

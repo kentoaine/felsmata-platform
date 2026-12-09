@@ -1,4 +1,4 @@
-import type { Block, FreeWindow } from "@felsmata/rhythm";
+import { conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow } from "@felsmata/rhythm";
 import type { DayPlan } from "./day-plan";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
 
@@ -14,6 +14,8 @@ export interface CallContextInput {
   recentSummaries: string[];
   memories: MemoryRow[];
   localMemories: string[];
+  /** 外部 AI が返した下ごしらえ。指示として読まれない形に整えた1行（無ければ空）。 */
+  preparedNote?: string;
 }
 
 /** ElevenLabs のエージェントに通話ごとに渡す値。プロンプトの {{名前}} と対応する。 */
@@ -50,22 +52,40 @@ const GOALS: Record<CallKind, string> = {
   manual: "本人の用件を聞き、タスクと予定に関わることなら案を出して一緒に決める。",
 };
 
+const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今日の余裕の目安はいつもどおり。", good: "今日の余裕の目安は高め。" } as const;
+const DEFER_NOTE = "休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。";
+const REST_NOTE = "休憩を長めに取りながら進める案にしてある。";
+const CAUTION_NOTE = "あくまで目安として伝え、体調やその原因は断定しない。";
+
+/** 本人のふだんと比べた言い方だけにする。原因（ストレスなど）は名指ししない。 */
+const AXIS_PHRASES: Record<AxisKind, Record<"down" | "up", string>> = {
+  sleep: { down: "睡眠がふだんより短めなこと", up: "睡眠がふだんより長めなこと" },
+  recovery: { down: "心拍の記録からみた回復の傾向がふだんより低めなこと", up: "心拍の記録からみた回復の傾向がふだんより高めなこと" },
+  schedule: { down: "予定がほぼ埋まっていること", up: "予定にゆとりがあること" },
+};
+
+function axesNote(axes: ConditionAxes): string {
+  const { direction, axes: kinds } = conditionDrivers(axes);
+  if (direction === "level") return "";
+  const phrases = kinds.map((kind) => AXIS_PHRASES[kind][direction]);
+  return `目安を${direction === "down" ? "下げて" : "上げて"}いるのは、${phrases.join("と、")}。`;
+}
+
+function proposalNote(plan: DayPlan): string {
+  const axes = plan.axes ?? {};
+  const deferred = plan.reasonKey === "low_heavy_later" || plan.reasonKey === "sleep_heavy_later";
+  const restful = plan.level === "low" || axes.sleep === "low" || axes.recovery === "low";
+  const pace = deferred ? DEFER_NOTE
+    : plan.reasonKey === "good_heavy_morning" ? "重い作業を前半に寄せる案にしてある。"
+      : restful ? REST_NOTE : "";
+  return pace + (axes.schedule === "low" ? "予定が詰まっているので、集中の回数を少なめにしてある。" : "");
+}
+
 function conditionNote(plan: DayPlan): string {
   if (!plan.hasConditionToday) return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。";
-  switch (plan.level) {
-    case "low": {
-      const proposal = plan.reasonKey === "low_heavy_later"
-        ? "休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。"
-        : "休憩を長めに取りながら進める案にしてある。";
-      return `今日の余裕の目安は低め。${proposal}あくまで目安として伝え、体調やその原因は断定しない。`;
-    }
-    case "good":
-      return plan.reasonKey === "good_heavy_morning"
-        ? "今日の余裕の目安は高め。重い作業を前半に寄せる案にしてある。"
-        : "今日の余裕の目安は高め。";
-    case "steady":
-      return "今日の余裕の目安はいつもどおり。";
-  }
+  const note = LEVEL_NOTE[plan.level] + (plan.axes ? axesNote(plan.axes) : "") + proposalNote(plan);
+  if (plan.axes) return `${note}点数や測った値は口にせず、${CAUTION_NOTE}`;
+  return plan.level === "low" ? note + CAUTION_NOTE : note;
 }
 
 function inCurrentGap(input: CallContextInput, focus: Block): boolean {
@@ -109,6 +129,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     ...input.recentSummaries.map((summary) => `前回までの通話: ${summary}`),
     ...input.memories.map((item) => (item.kind === "short" ? `最近のこと: ${item.body}` : `覚えていること: ${item.body}`)),
     ...input.localMemories.map((item) => `本人の端末の記録: ${item}`),
+    ...(input.preparedNote ? [input.preparedNote] : []),
   ];
   return {
     call_kind: input.kind,

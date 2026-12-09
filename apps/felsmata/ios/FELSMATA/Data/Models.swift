@@ -21,6 +21,7 @@ struct TaskItem: Identifiable, Equatable {
     var category: String
     var statusIsDone: Bool
     var prepared = 0
+    var prepNote: PrepNote?
     var subs: [SubTask]
 
     var due: String { TaskMapping.dueText(dueAt, now: .now) }
@@ -122,6 +123,7 @@ enum TaskMapping {
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,
             prepared: task.fmPrepRequests?.filter { $0.status == "done" }.count ?? 0,
+            prepNote: PrepNote.latest(task.fmPrepRequests),
             subs: task.fmTaskSteps.sorted { $0.position < $1.position }
                 .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone) })
     }

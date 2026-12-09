@@ -1,4 +1,5 @@
 import Foundation
+import RegexBuilder
 
 struct APIClient: Sendable {
     enum UnauthorizedResponse: String {
@@ -82,13 +83,21 @@ struct APIClient: Sendable {
     }
 
     private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
-        guard let url = URL(string: path, relativeTo: baseURL) else { throw Failure.notConfigured }
+        let uuid = /[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/
+        let normalizedPath = path.replacing(uuid) { $0.output.lowercased() }
+        guard let url = URL(string: normalizedPath, relativeTo: baseURL) else { throw Failure.notConfigured }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout
         request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
         if let body {
-            request.httpBody = body
+            let jsonUUIDValue = Regex {
+                /(?:^|:|,|\[)\s*"/
+                uuid
+                /"(?!\s*:)/
+            }
+            let json = String(decoding: body, as: UTF8.self)
+            request.httpBody = Data(json.replacing(jsonUUIDValue) { $0.output.lowercased() }.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (data, response) = try await transport(request)

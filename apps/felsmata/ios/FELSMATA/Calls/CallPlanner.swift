@@ -39,43 +39,59 @@ struct CallTiming: Equatable {
     }
 }
 
-enum CallPlanner {
-    static let bufferAfterEvent: TimeInterval = 5 * 60
-    static let checkinSpacing: TimeInterval = 90 * 60
-    static let maxCheckins = 4
+/// `PUT /v1/calls/schedule` の本文。サーバーはこの規則から毎日の朝・夜を置き、予定とその前後を避ける。
+/// 予定はタイトルを送らず時間帯だけ。位置と出やすさの記録は送らず、声かけの候補を選ぶのにだけ使う。
+struct CallRules: Encodable, Equatable {
+    struct Span: Encodable, Equatable {
+        var start: Date
+        var end: Date
+    }
 
-    /// これから 24 時間ぶんの着信の予定。朝と夜の定時、予定が終わった 5 分後の声かけ。
-    static func plan(profile: ProfileDTO, events: [BusyInterval], now: Date, timing: CallTiming,
-                     currentPlace: String?, calendar: Calendar = .current) -> [PlannedCall] {
-        let startOfDay = calendar.startOfDay(for: now)
-        let horizon = now.addingTimeInterval(24 * 3600)
-        func next(_ minutes: Int?) -> Date? {
-            guard let minutes else { return nil }
-            let today = startOfDay.addingTimeInterval(TimeInterval(minutes * 60))
-            let candidate = today > now ? today : today.addingTimeInterval(24 * 3600)
-            return candidate <= horizon ? candidate : nil
-        }
-        let morning = next(profile.morningCallMinutes)
-        let evening = next(profile.eveningCallMinutes)
-        var bedtime = startOfDay.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
+    var timeZone: String
+    var morningMinutes: Int?
+    var eveningMinutes: Int?
+    var bedtimeMinutes: Int
+    var busy: [Span]
+    var checkinAfter: [Date]
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(timeZone, forKey: .timeZone)
+        try container.encode(morningMinutes, forKey: .morningMinutes)
+        try container.encode(eveningMinutes, forKey: .eveningMinutes)
+        try container.encode(bedtimeMinutes, forKey: .bedtimeMinutes)
+        try container.encode(busy, forKey: .busy)
+        try container.encode(checkinAfter, forKey: .checkinAfter)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, checkinAfter
+    }
+}
+
+enum CallPlanner {
+    static let busyDays = 7
+    static let minimumEventForCheckin: TimeInterval = 30 * 60
+    static let maxCheckinCandidates = 12
+
+    /// 今後 7 日の予定の時間帯と、これから 24 時間の声かけの候補（長めの予定が終わる時刻）。
+    /// バッファ・朝夜との距離・間隔はサーバーが決める。ここでは出にくい時間帯と場所を外す。
+    static func rules(profile: ProfileDTO, events: [BusyInterval], now: Date, timing: CallTiming,
+                      currentPlace: String?, calendar: Calendar = .current) -> CallRules {
+        var bedtime = calendar.startOfDay(for: now).addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
         if bedtime <= now { bedtime.addTimeInterval(24 * 3600) }
         let quietUntil = timing.shouldAvoid(place: currentPlace) ? now.addingTimeInterval(2 * 3600) : now
-
-        var checkins: [Date] = []
-        for event in events.sorted(by: { $0.end < $1.end }) where event.end.timeIntervalSince(event.start) >= 30 * 60 {
-            let at = event.end.addingTimeInterval(bufferAfterEvent)
-            let hasRoom = !events.contains { $0.start < at.addingTimeInterval(15 * 60) && $0.end > at }
-            let nearFixedCall = [morning, evening].compactMap { $0 }.contains { abs($0.timeIntervalSince(at)) < 45 * 60 }
-            let spaced = checkins.last.map { at.timeIntervalSince($0) >= checkinSpacing } ?? true
-            guard at > quietUntil, at < bedtime.addingTimeInterval(-3600), at <= horizon,
-                  hasRoom, !nearFixedCall, spaced, timing.isLikelyAnswered(at: at, calendar: calendar) else { continue }
-            checkins.append(at)
-            if checkins.count == maxCheckins { break }
-        }
-
-        let planned = [morning.map { PlannedCall(at: $0, kind: .morning) },
-                       evening.map { PlannedCall(at: $0, kind: .evening) }].compactMap { $0 }
-            + checkins.map { PlannedCall(at: $0, kind: .checkin) }
-        return planned.sorted { $0.at < $1.at }
+        let horizon = now.addingTimeInterval(24 * 3600)
+        let candidates = events
+            .filter { $0.end.timeIntervalSince($0.start) >= minimumEventForCheckin }
+            .map(\.end)
+            .filter { $0 > quietUntil && $0 < bedtime.addingTimeInterval(-3600) && $0 <= horizon
+                && timing.isLikelyAnswered(at: $0, calendar: calendar) }
+        return CallRules(timeZone: calendar.timeZone.identifier,
+                         morningMinutes: profile.morningCallMinutes,
+                         eveningMinutes: profile.eveningCallMinutes,
+                         bedtimeMinutes: profile.bedtimeMinutes,
+                         busy: events.filter { $0.end > now && $0.end > $0.start }.map { CallRules.Span(start: $0.start, end: $0.end) },
+                         checkinAfter: Array(Set(candidates).sorted().prefix(maxCheckinCandidates)))
     }
 }

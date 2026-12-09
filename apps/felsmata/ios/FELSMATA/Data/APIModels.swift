@@ -30,8 +30,21 @@ struct StepDTO: Codable, Equatable, Identifiable {
     var doneAt: String?
 }
 
+struct PrepLinkDTO: Codable, Equatable {
+    var title: String
+    var url: String
+}
+
+/// 外部 AI が返した下ごしらえ。中身は信頼しない入力なので、画面では素の文字とリンクとしてだけ出す。
 struct PrepDTO: Codable, Equatable {
+    var id: UUID?
     var status: String
+    var startsAt: Date?
+    var stepTitle: String?
+    var result: String?
+    var resultLinks: [PrepLinkDTO]?
+    var resultNextStep: String?
+    var completedAt: Date?
 }
 
 struct TaskDTO: Codable, Equatable, Identifiable {
@@ -133,6 +146,8 @@ struct NewTaskInput: Encodable {
     var minutes = 25
     var status = "open"
     var source = "manual"
+    var goal = ""
+    var externalId: String?
 }
 
 struct TaskPatch: Encodable {
@@ -191,18 +206,37 @@ struct ConditionDayDTO: Codable, Equatable {
     var sleepScore: Int?
     var recoveryScore: Int?
     var scheduleScore: Int?
+    var sleepBand: AxisBand?
+    var recoveryBand: AxisBand?
+    var scheduleBand: AxisBand?
 }
 
 struct ConditionDaysResponse: Codable {
     var days: [ConditionDayDTO]
 }
 
-struct ConditionInput: Encodable {
+/// `PUT /v1/condition/:day` の本文。点数と段階だけで、睡眠時間・心拍・HRV などの値は入れない。
+struct ConditionInput: Encodable, Equatable {
     var score: Int
     var level: String
     var sleepScore: Int?
     var recoveryScore: Int?
     var scheduleScore: Int?
+    var sleepBand: AxisBand?
+    var recoveryBand: AxisBand?
+    var scheduleBand: AxisBand?
+
+    init?(_ estimate: ConditionEstimate) {
+        guard let score = estimate.score, let level = estimate.level else { return nil }
+        self.score = score
+        self.level = level
+        sleepScore = estimate.sleep.score
+        recoveryScore = estimate.recovery.score
+        scheduleScore = estimate.schedule.score
+        sleepBand = estimate.sleep.band
+        recoveryBand = estimate.recovery.band
+        scheduleBand = estimate.schedule.band
+    }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -211,10 +245,13 @@ struct ConditionInput: Encodable {
         try container.encode(sleepScore, forKey: .sleepScore)
         try container.encode(recoveryScore, forKey: .recoveryScore)
         try container.encode(scheduleScore, forKey: .scheduleScore)
+        try container.encode(sleepBand, forKey: .sleepBand)
+        try container.encode(recoveryBand, forKey: .recoveryBand)
+        try container.encode(scheduleBand, forKey: .scheduleBand)
     }
 
     enum CodingKeys: String, CodingKey {
-        case score, level, sleepScore, recoveryScore, scheduleScore
+        case score, level, sleepScore, recoveryScore, scheduleScore, sleepBand, recoveryBand, scheduleBand
     }
 }
 
@@ -258,6 +295,8 @@ struct CallDTO: Codable, Equatable, Identifiable {
 struct CallItemDetail: Codable, Equatable {
     var minutes: Int?
     var dueAt: String?
+    var startAt: String?
+    var taskId: UUID?
     var category: String?
     var goal: String?
     var taskTitle: String?
@@ -275,13 +314,34 @@ struct CallItemDTO: Codable, Equatable, Identifiable {
 struct CallFinishResponse: Codable {
     var call: CallDTO
     var items: [CallItemDTO]
-    var transcript: String
     var degraded: Bool?
     var degradedReason: String?
 }
 
 struct CallsResponse: Codable {
     var calls: [CallDTO]
+}
+
+/// 確認画面を閉じた・アプリが落ちたなどで、まだ確かめていない通話の項目。
+struct PendingReview: Codable, Equatable {
+    var call: CallDTO
+    var items: [CallItemDTO]
+}
+
+struct PendingReviewsResponse: Codable {
+    var calls: [PendingReview]
+}
+
+/// 通話のあとに本人が確かめて反映した記憶。サーバーに置き、次の通話とタスクの分け方に使う。
+struct MemoryDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var kind: String
+    var body: String
+    var expiresAt: Date?
+}
+
+struct MemoriesResponse: Codable {
+    var memories: [MemoryDTO]
 }
 
 extension APIClient {
@@ -291,11 +351,6 @@ extension APIClient {
         let response: Response = try await send("POST", "/v1/capture/extract", Input(transcript: transcript, captureId: id))
         return response.createdTasks
     }
-}
-
-struct PlannedCall: Codable, Equatable {
-    var at: Date
-    var kind: CallKind
 }
 
 struct OuraStatus: Codable, Equatable {
@@ -316,19 +371,20 @@ struct OuraSleepResponse: Codable {
     var nights: [OuraNight]
 }
 
-struct McpKeyRow: Codable, Equatable, Identifiable {
+struct McpConnection: Codable, Equatable, Identifiable {
     var id: UUID
-    var label: String
+    var clientName: String
+    var redirectHost: String
     var createdAt: Date
     var lastUsedAt: Date?
 }
 
-struct McpKeysResponse: Codable {
-    var keys: [McpKeyRow]
+struct McpConnectionsResponse: Codable {
+    var serverUrl: String
+    var connections: [McpConnection]
 }
 
-struct McpKeyCreated: Codable {
-    var key: String
-    var row: McpKeyRow
-    var endpoint: String
+struct McpPairing: Codable, Equatable {
+    var code: String
+    var expiresAt: Date
 }
