@@ -17,7 +17,6 @@ struct DeviceSources {
 @Observable
 final class Store {
     static let sleepNeedMinutes = 450.0
-    private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
@@ -54,6 +53,7 @@ final class Store {
     @ObservationIgnored private var events: [BusyInterval] = []
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
+    private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
