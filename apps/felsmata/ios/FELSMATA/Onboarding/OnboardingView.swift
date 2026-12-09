@@ -97,8 +97,8 @@ struct OnboardingView: View {
             .frame(maxWidth: .infinity, minHeight: 54)
             .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
         }
-        .disabled(saving || (step == .about && lifestyle == nil))
-        .opacity(step == .about && lifestyle == nil ? 0.4 : 1)
+        .disabled(saving)
+        .dimmedWhenDisabled(step == .about && lifestyle == nil)
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .accessibilityIdentifier("onboarding-next")

@@ -231,8 +231,7 @@ struct SignInView: View {
                         Button { Task { await auth.signInWithApple() } } label: { Color.clear.contentShape(Rectangle()) }
                             .accessibilityLabel("Appleでサインイン")
                     }
-                    .disabled(appleDisabled)
-                    .opacity(appleDisabled ? 0.5 : 1)
+                    .dimmedWhenDisabled(appleDisabled)
                 Button {
                     Task { await auth.signInWithGoogle() }
                 } label: {
@@ -243,8 +242,7 @@ struct SignInView: View {
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                         .overlay(RoundedRectangle(cornerRadius: Theme.buttonRadius).stroke(Theme.line))
                 }
-                .disabled(googleDisabled)
-                .opacity(googleDisabled ? 0.5 : 1)
+                .dimmedWhenDisabled(googleDisabled)
             }
             if let message = auth.config.signInConfigurationMessage {
                 Text(message)

@@ -257,8 +257,7 @@ struct CallSessionView: View {
                         .frame(maxWidth: .infinity, minHeight: 54)
                         .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                 }
-                .disabled(count == 0)
-                .opacity(count == 0 ? 0.35 : 1)
+                .dimmedWhenDisabled(count == 0)
                 .accessibilityLabel("\(count)件を反映")
             }
 

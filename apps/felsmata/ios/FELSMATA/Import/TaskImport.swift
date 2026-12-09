@@ -129,8 +129,8 @@ struct TaskImportView: View {
                     await load { try await TaskImport.googleTasks(accessToken: try await auth.googleTasksToken()) }
                 }
                 source("Notion", symbol: "doc.text") { await openNotion() }
-                    .disabled(notion?.configured != true || busy)
-                    .opacity(notion?.configured == true ? 1 : 0.45)
+                    .disabled(busy)
+                    .dimmedWhenDisabled(notion?.configured != true)
             }
 
             if !databases.isEmpty {
