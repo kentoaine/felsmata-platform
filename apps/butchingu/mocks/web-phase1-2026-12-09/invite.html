@@ -3,150 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>メンバーと招待｜ブッチング モック</title>
+<meta http-equiv="refresh" content="0; url=members.html#invite">
+<title>メンバーと招待はメンバーへ移りました｜ブッチング モック</title>
 <link rel="stylesheet" href="mock.css">
 </head>
-<body data-variant-q6="open">
+<body>
 <div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
 <div class="page">
-<div class="app">
-  <aside class="sidebar">
-    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
-    <nav class="nav" aria-label="メニュー">
-      <a href="dashboard.html">コンディション</a>
-      <a href="tasks.html">タスク</a>
-      <a href="decline.html">辞退・日程調整の文面</a>
-      <a href="sharing.html">共有設定</a>
-      <a href="slack.html">Slack と通知</a>
-      <a href="invite.html" aria-current="page">メンバーと招待</a>
-    </nav>
-    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
-  </aside>
-
-  <main class="main">
-    <div class="main-inner">
-      <header class="page-head">
-        <h1 class="page-title">メンバーと招待</h1>
-        <div class="variant">
-          <span class="section-label">表示の案</span>
-          <div class="picks" role="group" aria-label="表示の案">
-            <button class="pick" type="button" data-set="q6:open">承認なし</button>
-            <button class="pick" type="button" data-set="q6:approval">承認あり</button>
-          </div>
-          <span class="note-3">どの案にするかは未決です（要件 Q6）</span>
-        </div>
-      </header>
-
-      <div class="stack">
-        <section class="card stack">
-          <h2 class="card-title">招待リンク</h2>
-          <label class="field">
-            <span class="field-label">リンク</span>
-            <input class="input mono" id="invite-link" type="text" readonly value="https://butchingu.example.invalid/join/mock-token-0000">
-          </label>
-          <div class="inline">
-            <span class="note tnum">有効期限 12月16日まで</span>
-            <span class="note t3">・</span>
-            <span class="note tnum">あと 5 人まで</span>
-          </div>
-          <p class="note" data-when="q6:approval">参加の申請が届いたら、あなたが承認するまで、相手には何も見えません。</p>
-          <div class="actions">
-            <button class="btn btn-primary" type="button" data-copy="invite-link">リンクをコピー</button>
-            <button class="btn btn-caution" type="button" data-open="modal-revoke">リンクを無効にする</button>
-          </div>
-          <div data-when="q6:approval">
-            <hr class="divider">
-            <div class="row">
-              <span class="strong">承認待ち</span>
-              <span class="row-end note tnum">0 件</span>
-            </div>
-          </div>
-        </section>
-
-        <section class="card">
-          <div class="card-head"><h2 class="card-title">メンバー</h2><span class="note tnum">4 人</span></div>
-          <div class="rows">
-            <div class="row">
-              <span class="avatar" aria-hidden="true">A</span>
-              <div class="row-grow"><span class="strong">メンバーA（あなた）</span><span class="note">member-a@example.invalid</span></div>
-              <div class="row-end"><span class="chip chip-action">作成者</span></div>
-            </div>
-            <div class="row">
-              <span class="avatar" aria-hidden="true">B</span>
-              <div class="row-grow"><span class="strong">メンバーB</span><span class="note">member-b@example.invalid</span></div>
-              <div class="row-end">
-                <span class="chip chip-neutral">メンバー</span>
-                <details class="menu">
-                  <summary aria-label="メンバーB の操作">…</summary>
-                  <div class="menu-pop"><button class="btn btn-caution btn-sm" type="button" data-open="modal-remove">取り外す</button></div>
-                </details>
-              </div>
-            </div>
-            <div class="row">
-              <span class="avatar" aria-hidden="true">C</span>
-              <div class="row-grow"><span class="strong">メンバーC</span><span class="note">member-c@example.invalid</span></div>
-              <div class="row-end">
-                <span class="chip chip-neutral">メンバー</span>
-                <details class="menu">
-                  <summary aria-label="メンバーC の操作">…</summary>
-                  <div class="menu-pop"><button class="btn btn-caution btn-sm" type="button" data-open="modal-remove">取り外す</button></div>
-                </details>
-              </div>
-            </div>
-            <div class="row">
-              <span class="avatar" aria-hidden="true">D</span>
-              <div class="row-grow"><span class="strong">メンバーD</span><span class="note">member-d@example.invalid</span></div>
-              <div class="row-end">
-                <span class="chip chip-neutral">メンバー</span>
-                <details class="menu">
-                  <summary aria-label="メンバーD の操作">…</summary>
-                  <div class="menu-pop"><button class="btn btn-caution btn-sm" type="button" data-open="modal-remove">取り外す</button></div>
-                </details>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <a class="btn-text" href="dashboard.html">コンディションを見る</a>
-
-        <hr class="divider">
-        <div><button class="btn btn-caution" type="button" data-open="modal-leave">このグループから抜ける</button></div>
-      </div>
-    </div>
+  <main class="center">
+    <section class="card stack">
+      <h1 class="card-title">「メンバーと招待」は「メンバー」になりました</h1>
+      <p class="note">招待リンクも、この画面の中にあります。</p>
+      <a class="btn btn-primary btn-block" href="members.html#invite">メンバーを開く</a>
+    </section>
   </main>
 </div>
-</div>
-
-<div class="modal-backdrop" id="modal-revoke" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="revoke-title">
-    <p class="modal-title" id="revoke-title">このリンクは使えなくなります。</p>
-    <div class="actions">
-      <button class="btn-text" type="button" data-close>やめる</button>
-      <button class="btn btn-caution" type="button" data-close>無効にする</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal-backdrop" id="modal-remove" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="remove-title">
-    <p class="modal-title" id="remove-title">このメンバーをグループから取り外します。</p>
-    <p class="note">取り外すと、その人の段階はこのグループから見えなくなります。</p>
-    <div class="actions">
-      <button class="btn-text" type="button" data-close>やめる</button>
-      <button class="btn btn-caution" type="button" data-close>取り外す</button>
-    </div>
-  </div>
-</div>
-
-<div class="modal-backdrop" id="modal-leave" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="leave-title">
-    <p class="modal-title" id="leave-title">作成者があなた1人のため、抜けられません。</p>
-    <p class="note">別の人を作成者にするか、グループを停止してください。</p>
-    <div class="actions">
-      <button class="btn btn-secondary" type="button" data-close>閉じる</button>
-    </div>
-  </div>
-</div>
-<script src="mock.js"></script>
 </body>
 </html>

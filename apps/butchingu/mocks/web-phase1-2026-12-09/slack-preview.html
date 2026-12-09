@@ -11,21 +11,21 @@
 <div class="page">
 <div class="app">
   <aside class="sidebar">
-    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
-    <nav class="nav" aria-label="メニュー">
-      <a href="dashboard.html">コンディション</a>
-      <a href="tasks.html">タスク</a>
-      <a href="decline.html">辞退・日程調整の文面</a>
-      <a href="sharing.html">共有設定</a>
-      <a href="slack.html" aria-current="page">Slack と通知</a>
-      <a href="invite.html">メンバーと招待</a>
-    </nav>
-    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
+    <div class="team-switch" data-team-switch>
+      <button class="team-button" type="button" data-team-button aria-haspopup="menu" aria-expanded="false" aria-controls="team-menu">
+        <span class="team-mark" aria-hidden="true" data-team-field="mark">ゼ</span>
+        <span class="team-text"><span class="sr-only">チームを切り替える。いまのチーム</span><span class="team-name" data-team-field="name">架空ゼミ 第3班</span><span class="team-meta">ブッチング・<span data-team-field="count">5人</span></span></span>
+        <span class="team-chevron" aria-hidden="true"></span>
+      </button>
+      <div class="team-menu" id="team-menu" role="menu" aria-label="チーム" data-team-menu hidden></div>
+    </div>
+    <nav class="nav" aria-label="メニュー" data-nav="connectors"></nav>
+    <div class="me" data-me></div>
   </aside>
 
   <main class="main">
     <div class="main-inner">
-      <a class="btn-text" href="slack.html">Slack と通知に戻る</a>
+      <a class="btn-text" href="connectors.html" data-icon="back">コネクタに戻る</a>
       <header class="page-head">
         <h1 class="page-title">投稿される文面</h1>
         <div class="variant">
@@ -43,7 +43,7 @@
         <section class="card stack">
           <h2 class="card-title">Slack での見え方</h2>
           <div class="slack">
-            <div class="slack-channel">#mock-team-notify</div>
+            <div class="slack-channel" data-team-field="channel">#mock-team-notify</div>
             <div class="post">
               <span class="post-icon" aria-hidden="true">B</span>
               <div>
@@ -54,7 +54,7 @@
               </div>
             </div>
           </div>
-          <p class="note-3" data-when="q3:2">案2 は、グループに軸の段階まで見せる案（要件 Q1 の B）を選んだときだけ使えます。</p>
+          <p class="note-3" data-when="q3:2">案2 は、チームに軸の段階まで見せる案（要件 Q1 の B）を選んだときだけ使えます。</p>
         </section>
 
         <div class="grid-2">

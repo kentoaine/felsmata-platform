@@ -3,150 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Slack と通知｜ブッチング モック</title>
+<meta http-equiv="refresh" content="0; url=connectors.html">
+<title>Slack と通知はコネクタへ移りました｜ブッチング モック</title>
 <link rel="stylesheet" href="mock.css">
 </head>
-<body data-variant-slack="off" data-variant-notify="off">
+<body>
 <div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
 <div class="page">
-<div class="app">
-  <aside class="sidebar">
-    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
-    <nav class="nav" aria-label="メニュー">
-      <a href="dashboard.html">コンディション</a>
-      <a href="tasks.html">タスク</a>
-      <a href="decline.html">辞退・日程調整の文面</a>
-      <a href="sharing.html">共有設定</a>
-      <a href="slack.html" aria-current="page">Slack と通知</a>
-      <a href="invite.html">メンバーと招待</a>
-    </nav>
-    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
-  </aside>
-
-  <main class="main">
-    <div class="main-inner">
-      <header class="page-head">
-        <div class="stack-sm">
-          <h1 class="page-title">Slack と通知</h1>
-          <div>
-            <p class="note-3">知らせる前に毎回あなたが確かめる方式にするかは未決です（要件 Q2）。</p>
-            <p class="note-3">いつ知らせるかをグループで決めるかは未決です（要件 Q9）。</p>
-          </div>
-        </div>
-        <div class="variant">
-          <span class="section-label">状態</span>
-          <div class="picks" role="group" aria-label="状態">
-            <button class="pick" type="button" data-set="slack:off;notify:off">未接続</button>
-            <button class="pick" type="button" data-set="slack:on">接続済み</button>
-          </div>
-        </div>
-      </header>
-
-      <div class="stack">
-        <section class="card stack">
-          <div class="card-head">
-            <h2 class="card-title">Slack の接続</h2>
-            <span class="note">作成者だけが操作できます</span>
-          </div>
-
-          <div class="stack" data-when="slack:off">
-            <p>グループのお知らせを出すチャンネルを、Slack の画面で選びます。</p>
-            <div><button class="btn btn-primary" type="button" data-set="slack:on">Slack に追加</button></div>
-          </div>
-
-          <div class="stack" data-when="slack:on">
-            <div class="rows">
-              <div class="row"><span class="row-name t2">ワークスペース</span><span class="strong">架空ワークスペース</span><span class="row-end"><span class="chip chip-action">接続済み</span></span></div>
-              <div class="row"><span class="row-name t2">チャンネル</span><span class="strong">#mock-team-notify</span></div>
-            </div>
-            <div class="actions">
-              <button class="btn btn-secondary" type="button">投稿先を変える</button>
-              <button class="btn btn-caution" type="button" data-open="modal-disconnect">接続を解除する</button>
-            </div>
-          </div>
-        </section>
-
-        <section class="card stack">
-          <div class="card-head">
-            <div>
-              <h2 class="card-title">あなたのお知らせ</h2>
-              <p class="note">あなただけの設定です。ほかの人には見えません。</p>
-            </div>
-            <a class="btn-text" href="slack-preview.html">投稿される文面を見る</a>
-          </div>
-
-          <div class="stack" data-disabled-when="slack:off">
-            <label class="switch">
-              <span class="strong">コンディションが下がった日に、チャンネルへ知らせる</span>
-              <input type="checkbox" id="notify-toggle" data-state="notify" role="switch">
-            </label>
-
-            <div class="stack-lg" data-when="notify:on">
-              <hr class="divider">
-              <fieldset class="fieldset">
-                <legend class="section-label">いつ知らせるか</legend>
-                <label class="radio"><input type="radio" name="notify-when" checked>『余裕は少なめ』になった日</label>
-                <label class="radio"><input type="radio" name="notify-when">『余裕は少なめ』が2日続いたら</label>
-              </fieldset>
-
-              <div class="field">
-                <span class="section-label">知らせない時間帯</span>
-                <div class="input-row">
-                  <select class="input tnum" aria-label="始まり">
-                    <option>21:00</option>
-                    <option selected>22:00</option>
-                    <option>23:00</option>
-                  </select>
-                  <span class="t2">〜</span>
-                  <select class="input tnum" aria-label="終わり">
-                    <option>7:00</option>
-                    <option selected>8:00</option>
-                    <option>9:00</option>
-                  </select>
-                </div>
-              </div>
-
-              <div class="spread">
-                <span class="section-label">回数</span>
-                <span class="tnum">1日に最大 1 回</span>
-              </div>
-
-              <div class="stack-sm">
-                <span class="section-label">投稿される文面</span>
-                <div class="slack slack-sm">
-                  <div class="slack-channel">#mock-team-notify</div>
-                  <div class="post">
-                    <span class="post-icon" aria-hidden="true">B</span>
-                    <div>
-                      <div class="post-meta"><span class="strong">ブッチング</span><span class="chip chip-neutral">アプリ</span><time class="t3">8:05</time></div>
-                      <p class="post-body">メンバーA さんの今日のコンディションは『余裕は少なめ』です。本人が共有を許可しています。欠席や予定変更の連絡ではありません。</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <label class="check"><input type="checkbox" id="slack-ack">この文面がチャンネルの全員に見えることを確かめました</label>
-            </div>
-
-            <div data-when="slack:on"><button class="btn btn-primary" type="button" data-requires="slack-ack" data-requires-when="notify-toggle" data-flash="保存しました">保存</button></div>
-          </div>
-        </section>
-      </div>
-    </div>
+  <main class="center">
+    <section class="card stack">
+      <h1 class="card-title">「Slack と通知」は「コネクタ」になりました</h1>
+      <p class="note">左のメニューの「コネクタ」から開きます。</p>
+      <a class="btn btn-primary btn-block" href="connectors.html">コネクタを開く</a>
+    </section>
   </main>
 </div>
-</div>
-
-<div class="modal-backdrop" id="modal-disconnect" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="disconnect-title">
-    <p class="modal-title" id="disconnect-title">Slack との接続を解除します。</p>
-    <p class="note">このグループのお知らせは、Slack に出なくなります。すでに投稿されたお知らせは消えません。</p>
-    <div class="actions">
-      <button class="btn-text" type="button" data-close>やめる</button>
-      <button class="btn btn-caution" type="button" data-close data-set="slack:off;notify:off">接続を解除する</button>
-    </div>
-  </div>
-</div>
-<script src="mock.js"></script>
 </body>
 </html>

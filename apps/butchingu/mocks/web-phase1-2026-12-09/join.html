@@ -27,7 +27,7 @@
         </header>
 
         <fieldset class="fieldset">
-          <legend class="section-label">このグループに見えるもの</legend>
+          <legend class="section-label">このチームに見えるもの</legend>
           <div class="options">
             <label class="option">
               <input type="radio" name="share" value="hidden" data-state="share">
@@ -60,12 +60,13 @@
           </ul>
         </section>
 
-        <p class="note">あとで『共有設定』からいつでも変えられます。</p>
+        <p class="note">あとで『共有設定』（左下のあなたの名前から開きます）で、いつでも変えられます。</p>
 
         <label class="check"><input type="checkbox" id="join-ack">上の内容を確かめました</label>
 
         <div class="stack-sm">
-          <a class="btn btn-primary btn-block" href="dashboard.html" data-requires="join-ack">参加する</a>
+          <a class="btn btn-primary btn-block" href="dashboard.html?team=seminar&amp;as=b&amp;joined=hidden" data-joined-link data-requires="join-ack">参加する</a>
+          <p class="note-3">見本: 参加すると、メンバーB の視点のコンディションの画面に移ります。</p>
           <a class="btn-text" href="login.html">参加しない</a>
         </div>
       </section>

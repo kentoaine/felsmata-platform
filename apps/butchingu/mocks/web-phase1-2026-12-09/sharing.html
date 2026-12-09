@@ -3,131 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>共有設定｜ブッチング モック</title>
+<meta http-equiv="refresh" content="0; url=settings.html#share">
+<title>共有設定は設定画面へ移りました｜ブッチング モック</title>
 <link rel="stylesheet" href="mock.css">
 </head>
-<body data-variant-q1="axes" data-variant-share="axes">
+<body>
 <div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
 <div class="page">
-<div class="app">
-  <aside class="sidebar">
-    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
-    <nav class="nav" aria-label="メニュー">
-      <a href="dashboard.html">コンディション</a>
-      <a href="tasks.html">タスク</a>
-      <a href="decline.html">辞退・日程調整の文面</a>
-      <a href="sharing.html" aria-current="page">共有設定</a>
-      <a href="slack.html">Slack と通知</a>
-      <a href="invite.html">メンバーと招待</a>
-    </nav>
-    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
-  </aside>
-
-  <main class="main">
-    <div class="main-inner">
-      <header class="page-head">
-        <div>
-          <h1 class="page-title">共有設定</h1>
-          <p class="page-sub">あなたのコンディションを、どのグループに、どこまで見せるかを決めます。</p>
-        </div>
-        <div class="variant">
-          <span class="section-label">表示の案</span>
-          <div class="picks" role="group" aria-label="表示の案">
-            <button class="pick" type="button" data-set="q1:overall">段階だけ</button>
-            <button class="pick" type="button" data-set="q1:axes">軸の段階も選べる</button>
-          </div>
-          <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
-        </div>
-      </header>
-
-      <div class="stack">
-        <section class="card stack-lg">
-          <h2 class="card-title">架空ゼミ 第3班</h2>
-          <fieldset class="fieldset">
-            <legend class="section-label">このグループに見えるもの</legend>
-            <div class="options">
-              <label class="option">
-                <input type="radio" name="share" value="hidden" data-state="share">
-                <span class="option-title">非公開</span>
-                <span class="note">あなたのコンディションは誰にも見えません。</span>
-              </label>
-              <label class="option">
-                <input type="radio" name="share" value="overall" data-state="share" data-fallback>
-                <span class="option-title">総合の段階だけ</span>
-                <span class="note">「余裕あり」「いつもどおり」「余裕は少なめ」のどれか。</span>
-              </label>
-              <label class="option" data-when="q1:axes">
-                <input type="radio" name="share" value="axes" data-state="share">
-                <span class="option-title">軸の段階も</span>
-                <span class="note">総合に加えて、睡眠・回復・予定の段階。</span>
-              </label>
-            </div>
-          </fieldset>
-
-          <div class="stack-sm">
-            <h3 class="section-label">ほかのメンバーからの見え方</h3>
-            <div class="rows">
-              <div class="row">
-                <span class="avatar" aria-hidden="true">A</span>
-                <span class="row-name">メンバーA</span>
-                <span class="row-grow">
-                  <span class="level lv-private" data-when="share:hidden"><span class="ring" aria-hidden="true"></span><span class="chip chip-muted">非公開</span></span>
-                  <span class="level lv-steady" data-when="share:overall axes"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-blue">いつもどおり</span></span>
-                  <span class="inline" data-when="share:axes">
-                    <span class="chip chip-neutral"><span class="axis-name">睡眠</span>基準付近</span>
-                    <span class="chip chip-neutral"><span class="axis-name">回復</span>ふだん並み</span>
-                    <span class="chip chip-neutral"><span class="axis-name">予定</span>ゆとり少なめ</span>
-                  </span>
-                </span>
-                <span class="row-end"><time class="note-3" data-when="share:overall axes">8:12</time><span class="note-3" data-when="share:hidden">—</span></span>
-              </div>
-            </div>
-          </div>
-
-          <div><button class="btn btn-primary" type="button" data-requires-change="share" data-flash="保存しました" data-rebase="share">保存</button></div>
-        </section>
-
-        <div class="grid-2">
-          <section class="card stack-sm">
-            <h2 class="card-title">見えないもの</h2>
-            <ul class="list">
-              <li><span class="list-mark" aria-hidden="true"></span>睡眠時間・心拍・HRV などの数値</li>
-              <li><span class="list-mark" aria-hidden="true"></span>点数</li>
-              <li><span class="list-mark" aria-hidden="true"></span>通話の内容とメモ</li>
-            </ul>
-          </section>
-
-          <section class="card stack">
-            <h2 class="card-title">取り消し</h2>
-            <p class="note">すべてのグループで、1回の操作で非公開に戻せます。</p>
-            <div><button class="btn btn-caution" type="button" data-open="modal-hide-all">すべて非公開にする</button></div>
-          </section>
-        </div>
-
-        <section class="card stack-sm">
-          <h2 class="card-title">記録</h2>
-          <ul class="list">
-            <li><time class="note tnum">12/9 8:00</time><span>軸の段階までの共有を始めました</span></li>
-            <li><time class="note tnum">12/8 22:10</time><span>総合の段階だけの共有を始めました</span></li>
-            <li><time class="note tnum">12/8 21:30</time><span>グループに参加しました（非公開）</span></li>
-          </ul>
-        </section>
-      </div>
-    </div>
+  <main class="center">
+    <section class="card stack">
+      <h1 class="card-title">共有設定は、設定画面に移りました</h1>
+      <p class="note">左下のあなたの名前から開きます。</p>
+      <a class="btn btn-primary btn-block" href="settings.html#share">設定を開く</a>
+    </section>
   </main>
 </div>
-</div>
-
-<div class="modal-backdrop" id="modal-hide-all" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="hide-all-title">
-    <p class="modal-title" id="hide-all-title">すべてのグループで、あなたのコンディションが見えなくなります。</p>
-    <p class="note">Slack にすでに投稿されたお知らせは消えません。</p>
-    <div class="actions">
-      <button class="btn-text" type="button" data-close>やめる</button>
-      <button class="btn btn-caution" type="button" data-close data-set="share:hidden" data-rebase-now="share">非公開にする</button>
-    </div>
-  </div>
-</div>
-<script src="mock.js"></script>
 </body>
 </html>
