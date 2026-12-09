@@ -52,7 +52,11 @@ function task(id: string, title: string): TaskWithSteps {
 }
 
 /** タスク・通話の項目・記憶を持つ PostgREST の代わり。反映の関数は DB の関数と同じ書き方で動かす。 */
-function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failRequest?: (table: string, method: string) => boolean } = {}) {
+function fakeDb(options: {
+  memories?: Memory[];
+  endedAt?: string | null;
+  failRequest?: (table: string, method: string, params: URLSearchParams) => boolean;
+} = {}) {
   const tasks = [task(slidesId, "英語プレゼンのスライド作成")];
   const items: Item[] = [];
   const memories: Memory[] = options.memories ?? [];
@@ -64,7 +68,7 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failReq
     const method = init.method ?? "GET";
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
     if (method !== "GET") writes.push({ method, table, body });
-    if (options.failRequest?.(table, method)) return Promise.resolve(new Response(null, { status: 503 }));
+    if (options.failRequest?.(table, method, searchParams)) return Promise.resolve(new Response(null, { status: 503 }));
     const json = (value: unknown) => Promise.resolve(Response.json(value));
     switch (table) {
       case "fm_calls":
@@ -82,7 +86,8 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failReq
           for (const target of targets) Object.assign(target, body);
           return json(targets);
         }
-        return json(ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open"));
+        const matching = ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open");
+        return json(searchParams.get("decompose_failed") === "eq.true" ? matching.filter((row) => row.decompose_failed) : matching);
       }
       case "rpc/fm_replace_task_steps":
         return json(fakeReplaceTaskSteps(tasks, body));
@@ -105,7 +110,10 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failReq
         const args = applyArgs.parse(body);
         const claimed = items.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
         for (const created of args.p_tasks) {
-          tasks.push({ ...task(created.id, created.title), due_at: created.due_at, planned_at: created.planned_at, goal: created.goal, source: "call" });
+          tasks.push({
+            ...task(created.id, created.title), due_at: created.due_at, planned_at: created.planned_at, goal: created.goal,
+            source: "call", decompose_failed: true,
+          });
         }
         for (const step of args.p_steps) {
           tasks.find((row) => row.id === step.task_id)?.fm_task_steps.push({ ...step, id: crypto.randomUUID(), done_at: null });
@@ -121,7 +129,7 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failReq
         }
         for (const item of claimed) item.accepted = true;
         for (const item of items) item.accepted ??= false;
-        return json(claimed.length);
+        return json(items.filter((item) => args.p_item_ids.includes(item.id) && item.accepted === true).length);
       }
       default:
         return json([]);
@@ -330,6 +338,36 @@ describe("通話の内容をタスクと計画に反映する", () => {
     }
   });
 
+  it("分解の応答待ちに apply を再送しても、2 回のタイムアウト後も、作成時の印が残る", async () => {
+    const state = fakeDb();
+    const deadline = new DOMException("model deadline", "TimeoutError");
+    const first = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(first.signal).mockReturnValueOnce(AbortSignal.abort(deadline));
+    const fetchModel = vi.fn((_url: string, { signal }: RequestInit) => {
+      if (!signal) throw new Error("モデルへの問い合わせに signal がない");
+      signal.throwIfAborted();
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => { reject(deadline); }, { once: true });
+      });
+    });
+    vi.stubGlobal("fetch", fetchModel);
+
+    const applying = applyNewTasks(state, ["資料を読む"]);
+    await vi.waitFor(() => { expect(fetchModel).toHaveBeenCalledTimes(1); });
+    const saved = state.tasks.find((row) => row.source === "call");
+    expect(saved?.decompose_failed).toBe(true);
+    const retry = await post(state.db, `/calls/${callId}/apply`, { acceptedIds: state.items.map((item) => item.id) });
+    expect(await retry.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [] });
+    expect(state.tasks.filter((row) => row.source === "call")).toEqual([saved]);
+    expect(saved?.decompose_failed).toBe(true);
+
+    first.abort(deadline);
+    expect(await (await applying).json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
+    expect(timeout.mock.calls).toEqual([[30_000], [30_000]]);
+    expect(fetchModel).toHaveBeenCalledTimes(2);
+    expect(saved?.decompose_failed).toBe(true);
+  });
+
   it("置き換え RPC が一度失敗しても、再試行で歩を一組だけ保存する", async () => {
     let attempts = 0;
     const state = fakeDb({ failRequest: (table) => table === "rpc/fm_replace_task_steps" && ++attempts === 1 });
@@ -342,7 +380,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
   });
 
-  it("複数タスクの一部だけ分けられない場合は、その ID だけを返して記録する", async () => {
+  it("複数タスクの一部だけ分けられない場合は、その印だけが残り、該当する ID を返す", async () => {
     const state = fakeDb();
     const asked = stubModel((user) => {
       const { title } = z.object({ title: z.string() }).parse(JSON.parse(user));
@@ -357,20 +395,41 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(asked).toHaveLength(3);
   });
 
-  it("失敗を記録できなくても反映件数と失敗した ID を返し、更新失敗をログに残す", async () => {
+  it("モデルの応答待ちに別のリクエストが分け直したタスクには、失敗の印を戻さない", async () => {
+    const state = fakeDb();
+    stubModel(() => {
+      const saved = state.tasks.find((row) => row.source === "call");
+      if (saved?.decompose_failed) {
+        fakeReplaceTaskSteps(state.tasks, {
+          p_task_id: saved.id, p_steps: decomposition.steps, p_goal: decomposition.goal, p_load: decomposition.load,
+        });
+      }
+      return { steps: [] };
+    });
+
+    const response = await applyNewTasks(state, ["資料を読む"]);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [] });
+    const saved = state.tasks.find((row) => row.source === "call");
+    expect(saved?.decompose_failed).toBe(false);
+    expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
+  });
+
+  it("失敗の印を読み直せなくても作成時の印と失敗した ID が残り、取得失敗をログに残す", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const state = fakeDb({ failRequest: (table, method) => table === "fm_tasks" && method === "PATCH" });
+    const state = fakeDb({
+      failRequest: (table, method, params) => table === "fm_tasks" && method === "GET" && params.get("decompose_failed") === "eq.true",
+    });
     stubModel({ task_decomposition: { steps: [] } });
     const response = await applyNewTasks(state, ["資料を読む"]);
     const saved = state.tasks.find((row) => row.source === "call");
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
-    expect(saved?.decompose_failed).toBe(false);
+    expect(saved?.decompose_failed).toBe(true);
     expect(log).toHaveBeenCalledWith("PostgREST", "fm_tasks", 503);
-    expect(log).toHaveBeenCalledWith("PostgREST", "decompose_failed_update", 0);
+    expect(log).toHaveBeenCalledWith("PostgREST", "decompose_failed_read", 0);
   });
 
-  it.each(["fm_tasks", "fm_memories"])("%s を読めなくても反映は成功し、作成した全タスクに失敗を記録する", async (table) => {
+  it.each(["fm_tasks", "fm_memories"])("%s を読めなくても反映は成功し、作成した全タスクに印が残る", async (table) => {
     const state = fakeDb({ failRequest: (name, method) => name === table && method === "GET" });
     const asked = stubModel({});
     const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);

@@ -9,6 +9,8 @@ const completion = z.object({
 const errorResponse = z.object({
   error: z.object({ code: z.unknown().optional(), type: z.unknown().optional() }),
 });
+// 長い通話の抽出に30秒を許し、分解を2回試しても iOS の反映期限90秒のうち30秒を残す。
+const MODEL_TIMEOUT_MS = 30_000;
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -18,8 +20,10 @@ export async function askStructured<S extends z.ZodType>(
   request: { name: string; system: string; user: string; schema: S },
   fetcher: Fetcher = (input, init) => fetch(input, init),
 ): Promise<z.infer<S>> {
+  const signal = AbortSignal.timeout(MODEL_TIMEOUT_MS);
   const init: RequestInit = {
     method: "POST",
+    signal,
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: env.OPENAI_MODEL,
@@ -34,18 +38,23 @@ export async function askStructured<S extends z.ZodType>(
     }),
   };
   let response: Response;
+  let body: unknown;
   try {
     response = await fetcher("https://api.openai.com/v1/chat/completions", init);
+    body = await response.json().catch(() => {
+      signal.throwIfAborted();
+      return null;
+    });
   } catch {
     logUpstreamStatus("OpenAI", "chat_completions", 0, { code: "fetch_failed" });
     throw new HttpError(502, "model_error");
   }
   if (!response.ok) {
-    const error = errorResponse.safeParse(await response.json().catch(() => null)).data?.error;
+    const error = errorResponse.safeParse(body).data?.error;
     logUpstreamStatus("OpenAI", "chat_completions", response.status, error);
     throw new HttpError(502, "model_error");
   }
-  const content = completion.safeParse(await response.json().catch(() => null)).data?.choices[0]?.message.content ?? "";
+  const content = completion.safeParse(body).data?.choices[0]?.message.content ?? "";
   const parsed = request.schema.safeParse(jsonOrNull(content));
   if (!parsed.success) {
     logUpstreamStatus("OpenAI", "chat_completions", response.status, { code: "model_output_invalid" });

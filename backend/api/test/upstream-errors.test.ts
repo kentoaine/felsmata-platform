@@ -72,6 +72,24 @@ describe("OpenAI の失敗", () => {
     expect(log.mock.calls).toEqual([["OpenAI", "chat_completions", 0, { code: "fetch_failed" }]]);
   });
 
+  it.each(["fetch", "応答本文"])("%s の待機中に期限を超えたら 502 model_error を返す", async (phase) => {
+    const controller = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+    const expire = () => {
+      const error = new DOMException("model deadline", "TimeoutError");
+      controller.abort(error);
+      return Promise.reject(error);
+    };
+    const response = new Response();
+    vi.spyOn(response, "json").mockImplementation(expire);
+    const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() =>
+      phase === "fetch" ? expire() : Promise.resolve(response));
+
+    await expect(askStructured(env, request, fetcher)).rejects.toMatchObject({ status: 502, code: "model_error" });
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    expect(fetcher.mock.calls[0]?.[1].signal).toBe(controller.signal);
+  });
+
   it.each([
     "<html>private response</html>",
     JSON.stringify({ choices: [{ message: { content: JSON.stringify({ title: 5 }) } }] }),
