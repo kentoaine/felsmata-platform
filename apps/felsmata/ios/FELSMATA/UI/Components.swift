@@ -9,6 +9,11 @@ extension View {
     func screenBackground() -> some View {
         background(Theme.bg.ignoresSafeArea())
     }
+
+    func dimmedWhenDisabled(_ disabled: Bool) -> some View {
+        self.disabled(disabled)
+            .opacity(disabled ? Theme.disabledOpacity : 1)
+    }
 }
 
 struct SettingsButton: View {

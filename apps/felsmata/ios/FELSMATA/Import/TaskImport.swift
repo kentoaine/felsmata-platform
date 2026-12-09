@@ -120,8 +120,7 @@ struct TaskImportView: View {
                     databases = (try? await TaskImport.notionDatabases(token: notionToken)) ?? []
                     failed = databases.isEmpty
                 }
-                .disabled(notionToken.isEmpty)
-                .opacity(notionToken.isEmpty ? 0.45 : 1)
+                .dimmedWhenDisabled(notionToken.isEmpty)
             }
             SecureField("Notion のインテグレーションのシークレット", text: $notionToken)
                 .textInputAutocapitalization(.never)

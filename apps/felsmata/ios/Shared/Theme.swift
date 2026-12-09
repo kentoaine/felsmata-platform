@@ -22,6 +22,7 @@ enum Theme {
                                      center: .center, startRadius: 0, endRadius: 170)
     static let cardRadius: CGFloat = 20
     static let buttonRadius: CGFloat = 12
+    static let disabledOpacity: Double = 0.4
 }
 
 extension Color {
