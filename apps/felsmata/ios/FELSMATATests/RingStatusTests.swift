@@ -21,6 +21,14 @@ struct RingStatusTests {
         #expect(value.lastNote(clock: clock) == "12:04 このiPhoneが未登録")
     }
 
+    @Test func showsTheNextMorningAndEveningAfterShifting() throws {
+        let value = try status("""
+        {"device":true,"next":null,"morning":"2026-12-08T23:10:00.000Z","evening":"2026-12-08T13:00:00.000Z","last":null}
+        """)
+        #expect(value.anchorNote(clock: clock) == "朝 12:04  夜 12:04")
+        #expect(try status(#"{"device":true,"next":null,"morning":null,"evening":null,"last":null}"#).anchorNote(clock: clock) == nil)
+    }
+
     @Test func aRejectedKeyShowsTheStatusAndReasonFromApple() throws {
         let value = try status("""
         {"device":true,"next":null,

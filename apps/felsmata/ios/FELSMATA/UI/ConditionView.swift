@@ -17,7 +17,7 @@ struct ConditionView: View {
     var body: some View {
         let score = store.condition?.score
         let week = MetricBuilder.week(from: store.metrics)
-        let parts = MetricBuilder.metrics(from: store.metrics, openTaskCount: store.openTasks.count)
+        let parts = MetricBuilder.metrics(from: store.metrics, condition: store.condition, openTaskCount: store.openTasks.count)
         ScrollView {
             VStack(spacing: 12) {
                 ScreenHeader(title: "コンディション")
@@ -43,10 +43,18 @@ struct ConditionView: View {
                         .background(badge.color.opacity(0.16), in: Capsule())
                         .padding(.top, 26)
 
-                    Text("睡眠・回復・予定からみた、今日の余裕の目安。")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Theme.text2)
+                    Text(store.condition?.headline ?? "睡眠・回復・予定からみた、今日の余裕の目安。")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
                         .padding(.top, 10)
+                    if store.condition?.scheduleOnly == true {
+                        Text("睡眠と回復はまだ比べられないため、予定だけからの目安")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.text3)
+                            .multilineTextAlignment(.center)
+                            .padding(.top, 4)
+                    }
 
                     HStack(alignment: .bottom, spacing: 8) {
                         ForEach(Array(week.enumerated()), id: \.offset) { index, item in
@@ -91,14 +99,13 @@ struct ConditionView: View {
                             VStack(spacing: 8) {
                                 HStack(spacing: 3) {
                                     Text(part.id).font(.system(size: 15, weight: .semibold))
+                                        .foregroundStyle(Theme.text2)
                                     Spacer()
-                                    if part.up {
-                                        Image(systemName: "arrow.up").font(.system(size: 11, weight: .bold))
+                                    if let axis = part.axis, let word = axis.word {
+                                        AxisWordChip(word: word, band: axis.band)
                                     }
-                                    Text(part.note).font(.system(size: 13, weight: .semibold)).monospacedDigit()
                                 }
-                                .foregroundStyle(Theme.text2)
-                                if let message = part.emptyMessage {
+                                if let message = part.axis?.pendingMessage {
                                     Text(message)
                                         .font(.footnote)
                                         .foregroundStyle(Theme.text2)
@@ -106,6 +113,13 @@ struct ConditionView: View {
                                 } else {
                                     ProgressView(value: Double(part.score ?? 0), total: 100)
                                         .tint(part.color)
+                                    if let basis = part.axis?.basis {
+                                        Text(basis)
+                                            .font(.footnote)
+                                            .foregroundStyle(Theme.text3)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
                                 }
                             }
                             Text(part.score.map(String.init) ?? "–")
@@ -153,5 +167,28 @@ private struct HalfArc: Shape {
         path.addArc(center: CGPoint(x: rect.midX, y: rect.maxY), radius: radius,
                     startAngle: .degrees(180), endAngle: .degrees(360), clockwise: false)
         return path
+    }
+}
+
+/// 軸の段階の言葉。余裕がある側は行動色、少ない側はラベンダー。赤やオレンジは使わない。
+struct AxisWordChip: View {
+    let word: String
+    let band: AxisBand?
+
+    private var color: Color {
+        switch band {
+        case .high: Theme.action
+        case .low: Theme.lavender
+        default: Theme.text2
+        }
+    }
+
+    var body: some View {
+        Text(word)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(color.opacity(0.16), in: Capsule())
     }
 }

@@ -174,6 +174,34 @@ final class AppleSignIn: NSObject, ASAuthorizationControllerDelegate, ASAuthoriz
     }
 }
 
+/// 外部サービスの認可画面を開き、戻り先の URL を受け取る。
+@MainActor
+final class WebAuthorization: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var session: ASWebAuthenticationSession?
+
+    func callback(for url: URL, scheme: String, ephemeral: Bool) async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { callback, error in
+                if let callback {
+                    continuation.resume(returning: callback)
+                } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+                    continuation.resume(throwing: AuthFailure.cancelled)
+                } else {
+                    continuation.resume(throwing: AuthFailure.failed)
+                }
+            }
+            self.session = session
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = ephemeral
+            if !session.start() { continuation.resume(throwing: AuthFailure.failed) }
+        }
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+    }
+}
+
 struct SignInView: View {
     @Environment(Auth.self) private var auth
 

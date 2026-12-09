@@ -17,7 +17,7 @@
 | 番号 | やること | 入力するもの | 終わりの目印 |
 |---|---|---|---|
 | 1 | Worker `felsmata-api` をデプロイ | なし（Enter だけ） | `https://felsmata-api.〜.workers.dev` が表示される |
-| 2 | Worker に値を入れる | 下の表の 6 個を、聞かれた順に貼る | 各行に `Success! Uploaded secret` |
+| 2 | Worker に値を入れる | 下の表の 8 個を、聞かれた順に貼る | 各行に `Success! Uploaded secret` |
 | 3 | 本番 Supabase にテーブルを作る | なし。SQL は自動でクリップボードに入り、SQL Editor が開く。Cmd+V → Run を 2 回 | Table Editor に `fm_profiles` `fm_tasks` `fm_calls` |
 | 4 | ElevenLabs に通話エージェントを作る | ElevenLabs の API キーを 1 回貼る。開いた画面で声とモデルを選んで保存 | エージェントの画面が開く |
 | 5 | アプリの接続先を合わせる | 手順 1 の URL を貼る | `{"ok":true}` と表示される |
@@ -33,9 +33,21 @@
 | `APNS_KEY_ID` | Apple Developer → Keys の Key ID（10 桁） | <https://developer.apple.com/account/resources/authkeys/list> |
 | `OURA_CLIENT_ID` | Oura の開発者ページのアプリ | <https://cloud.ouraring.com/oauth/applications> |
 | `OURA_CLIENT_SECRET` | 同上 | 同上 |
+| `NOTION_CLIENT_ID` | Notion の公開インテグレーションの OAuth Client ID（下の「Notion の取り込み」） | <https://www.notion.so/profile/integrations> |
+| `NOTION_CLIENT_SECRET` | 同上の OAuth Client Secret | 同上 |
 | `APNS_PRIVATE_KEY` | 手元の `AuthKey_XXXX.p8`。パスを聞かれるので Finder からドラッグ | — |
 
-Oura を使わないなら `OURA_*` は空のまま Enter で飛ばせる（設定画面の Oura 連携だけが動かない）。
+Oura を使わないなら `OURA_*` は空のまま Enter で飛ばせる（設定画面の Oura 連携だけが動かない）。`NOTION_*` も同じで、空なら取り込み画面の Notion ボタンが押せないままになる。
+
+### Notion の取り込み（公開インテグレーション）
+
+1. <https://www.notion.so/profile/integrations> で新しいインテグレーションを作り、種類を Public にする。会社名・Web サイト・プライバシーポリシーなどの入力を求められたら、LP の URL を使う（画面の項目は確かめていない）。
+2. Redirect URI に `https://felsmata-api.〜.workers.dev/oauth/notion/callback` を入れる（手順 1 で出た URL の後ろに `/oauth/notion/callback`）。
+3. Capabilities は「コンテンツを読み取る」だけにする。
+4. 出てきた OAuth Client ID と Client Secret を、手順 2 で `NOTION_CLIENT_ID` `NOTION_CLIENT_SECRET` として入れる（あとから入れるときは `scripts/morning.sh 2`）。
+5. 手順 3 で `20261209000400_fm_mcp_oauth.sql` まで流す。
+
+アプリでは 設定 → タスクの取り込み → Notion を押すと Notion の画面が開く。Google アカウントで Notion にログインし、取り込みたいデータベースを選んで許可する。戻ると、選んだデータベースが並ぶ。
 
 ### 手順 4 のあと、エージェントの画面で確かめること
 

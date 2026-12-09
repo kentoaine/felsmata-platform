@@ -147,7 +147,7 @@ function placementReason(input: PlacementInput, focus: PlacedFocus[]): Placement
     const usualIndex = steady.findIndex(({ step }) => step === slot.step);
     const usual = steady[usualIndex];
     if (isHeavyDeferred(slot.step, capacity, now) && usual) {
-      if (index > usualIndex || startsLater(slot, focus, usual, steady)) return "low_heavy_later";
+      if (index > usualIndex || startsLater(slot, focus, usual, steady)) return capacity.shortSleep ? "sleep_heavy_later" : "low_heavy_later";
     }
     if (slot.start < noon && isHeavyPromoted(slot.step, capacity, now)) {
       const promoted = usual ? index < usualIndex || startsLater(usual, steady, slot, focus) : index < steady.length;

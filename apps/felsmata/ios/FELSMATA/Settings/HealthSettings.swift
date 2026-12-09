@@ -1,4 +1,3 @@
-import AuthenticationServices
 import SwiftUI
 
 struct HealthSettings: View {
@@ -87,11 +86,11 @@ struct HealthSettings: View {
 }
 
 @MainActor
-final class OuraConnector: NSObject, ASWebAuthenticationPresentationContextProviding {
+final class OuraConnector {
     enum Failure: Error { case cancelled, failed }
 
     static let redirect = "felstuning-oura://oauth"
-    private var session: ASWebAuthenticationSession?
+    private let web = WebAuthorization()
 
     func authorize(clientID: String) async throws -> String {
         let state = UUID().uuidString
@@ -103,25 +102,16 @@ final class OuraConnector: NSObject, ASWebAuthenticationPresentationContextProvi
                             .init(name: "redirect_uri", value: Self.redirect), .init(name: "scope", value: "daily heartrate"),
                             .init(name: "state", value: state)]
         guard let url = parts.url else { throw Failure.failed }
-        return try await withCheckedThrowingContinuation { continuation in
-            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "felstuning-oura") { callback, error in
-                let items = callback.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
-                if let code = items.first(where: { $0.name == "code" })?.value, items.first(where: { $0.name == "state" })?.value == state {
-                    continuation.resume(returning: code)
-                } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-                    continuation.resume(throwing: Failure.cancelled)
-                } else {
-                    continuation.resume(throwing: Failure.failed)
-                }
-            }
-            self.session = session
-            session.presentationContextProvider = self
-            session.prefersEphemeralWebBrowserSession = true
-            if !session.start() { continuation.resume(throwing: Failure.failed) }
+        let callback: URL
+        do {
+            callback = try await web.callback(for: url, scheme: "felstuning-oura", ephemeral: true)
+        } catch AuthFailure.cancelled {
+            throw Failure.cancelled
         }
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow) ?? ASPresentationAnchor()
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let code = items.first(where: { $0.name == "code" })?.value, items.first(where: { $0.name == "state" })?.value == state else {
+            throw Failure.failed
+        }
+        return code
     }
 }

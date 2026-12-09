@@ -83,6 +83,9 @@ struct MetricDetailView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let axis = metric.axis {
+                        today(axis)
+                    }
                     if let selected {
                         header(selected)
                     }
@@ -153,6 +156,29 @@ struct MetricDetailView: View {
         .padding(.horizontal, 20)
         .background(Theme.surface.ignoresSafeArea())
         .environment(\.locale, Locale(identifier: "ja_JP"))
+    }
+
+    /// 今日の段階と、何と比べてそう言えるか。
+    private func today(_ axis: ConditionAxis) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("今日")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text3)
+                if let word = axis.word {
+                    AxisWordChip(word: word, band: axis.band)
+                }
+            }
+            Text(axis.basis ?? axis.pendingMessage ?? "")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+        .padding(.top, 8)
     }
 
     private func header(_ point: ChartPoint) -> some View {
