@@ -53,6 +53,21 @@ struct CallView: View {
                 }
                 .accessibilityLabel("まとめていない通話 \(store.unfinishedCalls.count)件をやり直す")
             }
+            if let pending = store.pendingReviews.first {
+                let count = store.pendingReviews.reduce(0) { $0 + $1.items.count }
+                Button {
+                    store.resumeReview(pending)
+                } label: {
+                    Label("\(count)", systemImage: "checklist")
+                        .font(.system(size: 14, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.blue)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(Theme.blue.opacity(0.16), in: Capsule())
+                }
+                .accessibilityLabel("まだ確かめていない項目 \(count)件を確かめる")
+            }
             Spacer()
         }
         .frame(maxWidth: .infinity)
@@ -247,7 +262,10 @@ struct CallSessionView: View {
                 .accessibilityLabel("\(count)件を反映")
             }
 
-            Button(session.items.isEmpty ? "閉じる" : "しない") { store.activeCall = nil }
+            Button(session.items.isEmpty ? "閉じる" : "しない") {
+                store.activeCall = nil
+                Task { await session.skipAll() }
+            }
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text3)
                 .frame(maxWidth: .infinity, minHeight: 44)

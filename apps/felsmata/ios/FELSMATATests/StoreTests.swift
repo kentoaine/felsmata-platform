@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FELSMATA
 
@@ -14,20 +15,35 @@ struct TaskImportTests {
         #expect(found.first?.dueAt == Timestamp.parse("2026-12-10T00:00:00Z"))
     }
 
-    @Test func notionPagesSkipDoneRows() {
-        func page(_ title: String, extra: [String: [String: Any]] = [:]) -> [String: Any] {
-            var properties: [String: [String: Any]] = ["Name": ["type": "title", "title": [["plain_text": title]]]]
-            properties.merge(extra) { _, new in new }
-            return ["properties": properties]
-        }
-        let result: [String: Any] = ["results": [
-            page("資料を読む", extra: ["期限": ["type": "date", "date": ["start": "2026-12-09"]]]),
-            page("済んだ行", extra: ["Done": ["type": "checkbox", "checkbox": true]]),
-            page("完了の行", extra: ["Status": ["type": "status", "status": ["name": "Done"]]]),
-        ]]
-        let found = TaskImport.parseNotionPages(result)
-        #expect(found.map(\.title) == ["資料を読む"])
-        #expect(found.first?.dueAt != nil)
+    @Test func googleTasksKeepTheirSourceID() {
+        let found = TaskImport.parseGoogleTasks(["items": [["id": "g-1", "title": "読む", "status": "needsAction"]]])
+        #expect(found.first?.externalId == "google:g-1")
+    }
+
+    @Test func notionRowsBecomeTasksWithGoalAndCategory() throws {
+        let rows = try APIClient.decoder.decode([NotionRow].self, from: Data("""
+        [{"externalId":"notion:p-1","title":"統計の課題","dueAt":"2026-12-15T14:59:00.000Z","goal":"第3章の演習","labels":["授業","統計学"]}]
+        """.utf8))
+        let candidate = try #require(TaskImport.candidates(rows).first)
+        let statistics = TaskCategory(serverID: UUID(), name: "統計学", color: .clear)
+        let input = TaskImport.input(for: candidate, categories: [TaskCategory(serverID: UUID(), name: "研究", color: .clear), statistics])
+        #expect(input.categoryId == statistics.serverID)
+        #expect(input.goal == "第3章の演習")
+        #expect(input.externalId == "notion:p-1")
+        #expect(input.source == "import")
+        #expect(input.dueAt == Timestamp.parse("2026-12-15T14:59:00Z"))
+    }
+
+    @Test func notionReplyNeedsCodeAndState() throws {
+        func url(_ text: String) throws -> URL { try #require(URL(string: text)) }
+        let reply = try TaskImport.notionReply(try url("felsmata://notion?code=c-1&state=s-1"))
+        #expect(reply.code == "c-1" && reply.state == "s-1")
+        let denied = try url("felsmata://notion?error=denied")
+        let noState = try url("felsmata://notion?code=c-1")
+        let otherHost = try url("felsmata://other?code=c-1&state=s-1")
+        #expect(throws: AuthFailure.cancelled) { try TaskImport.notionReply(denied) }
+        #expect(throws: AuthFailure.failed) { try TaskImport.notionReply(noState) }
+        #expect(throws: AuthFailure.failed) { try TaskImport.notionReply(otherHost) }
     }
 }
 

@@ -11,7 +11,7 @@ import { initialTaskSteps } from "../src/routes/tasks";
 
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const itemId = "0f519a02-efaf-4c0e-be11-5fd1e894b178";
-const env = { OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k" } as Env;
+const env = { OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo" } as Env;
 const applyRpc = "rpc/fm_apply_call_items";
 
 interface Sent { method: string; table: string; query: string; body: unknown }
@@ -23,10 +23,13 @@ const applyArgs = z.object({
   p_call_id: z.string(),
   p_item_ids: z.string().array(),
   p_tasks: z.object({
-    item_id: z.string(), id: z.string(), title: z.string(), category: z.string().nullable(), due_at: z.string().nullable(), goal: z.string(),
+    item_id: z.string(), id: z.string(), title: z.string(), category: z.string().nullable(), due_at: z.string().nullable(),
+    planned_at: z.string().nullable(), goal: z.string(), minutes: z.number(),
   }).array(),
   p_steps: z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array(),
-  p_plans: z.object({ item_id: z.string(), task_title: z.string(), due_at: z.string() }).array(),
+  p_plans: z.object({
+    item_id: z.string(), task_id: z.string().nullable(), task_title: z.string().nullable(), due_at: z.string().nullable(), planned_at: z.string().nullable(),
+  }).array(),
   p_memories: z.object({
     item_id: z.string(), kind: z.string(), body: z.string(), expires_at: z.string().nullable(), category: z.string().nullable(),
   }).array(),
@@ -145,15 +148,21 @@ function finish(db: Db, body: object) {
 
 const extracted = {
   summary: "今日は18時から水理学",
-  items: [{ group: "task", title: "水理学の課題を解く", minutes: 25, dueAt: null, category: "授業", goal: null, taskTitle: null, lasting: false }],
+  items: [{
+    group: "task", title: "水理学の課題を解く", minutes: 25, dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
+  }],
 };
+
+const voiceRequests: { method: string; url: string }[] = [];
 
 function stubUpstreams(options: { conversation?: Response | Error; model?: Response | Error } = {}) {
   const asked: { system: string; user: string }[] = [];
+  voiceRequests.length = 0;
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     if (url.includes("elevenlabs")) {
+      voiceRequests.push({ method: init.method ?? "GET", url });
       if (options.conversation instanceof Error) return Promise.reject(options.conversation);
-      return Promise.resolve(options.conversation ?? new Response(null, { status: 404 }));
+      return Promise.resolve(options.conversation ?? new Response(null, { status: 204 }));
     }
     const request = z.object({ messages: z.array(z.object({ content: z.string() })) }).parse(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
     asked.push({ system: request.messages[0]?.content ?? "", user: request.messages[1]?.content ?? "" });
@@ -221,32 +230,37 @@ describe("通話の終了処理", () => {
   });
 
   it.each([
-    ["記録が読めない", Response.json({ status: "processing", transcript: [{ role: "agent", tool_calls: [{}] }, { message: 3 }] })],
-    ["接続に失敗した", new TypeError("fetch failed")],
-  ])("ElevenLabs で%sときも、拾ったメモと端末の文字起こしで続ける", async (_, conversation) => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    ["消せた", new Response(null, { status: 204 })],
+    ["すでに消えていた", new Response(null, { status: 404 })],
+  ])("ElevenLabs から文字起こしを取りに行かず、会話を消す（%s）", async (_, conversation) => {
     const asked = stubUpstreams({ conversation });
     const { db } = fakePostgrest({ ended_at: null, summary: "" });
     const response = await finish(db, { conversationId: "conv_1", noted: [{ group: "task", title: "水理学" }], transcript: "本人: 端末の記録" });
     expect(response.status).toBe(200);
     expect(asked[0]?.user).toBe("本人: 端末の記録");
-    expect(asked[0]?.system).toContain("task:水理学");
+    expect(asked[0]?.system).toContain("0:task:水理学");
+    expect(voiceRequests).toEqual([{ method: "DELETE", url: "https://api.elevenlabs.io/v1/convai/conversations/conv_1" }]);
   });
 
-  it("ElevenLabs の記録では、道具の呼び出しだけの発話（message が null）を飛ばして文字起こしにする", async () => {
-    const asked = stubUpstreams({
-      conversation: Response.json({
-        status: "done",
-        transcript: [
-          { role: "user", message: "まあ一旦それで" },
-          { role: "agent", message: null, tool_calls: [{ tool_name: "note_item" }] },
-          { role: "agent", message: "水理学は十八時からで決まりね" },
-        ],
-      }),
-    });
+  it.each([
+    ["500 を返した", new Response("{}", { status: 500 }), 500],
+    ["接続に失敗した", new TypeError("fetch failed"), 0],
+  ])("ElevenLabs の会話を消せず%sときも、通話のまとめは続け、状態だけを記録する", async (_, conversation, status) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubUpstreams({ conversation });
     const { db } = fakePostgrest({ ended_at: null, summary: "" });
-    await finish(db, { conversationId: "conv_1", noted: [], transcript: "" });
-    expect(asked[0]?.user).toBe("本人: まあ一旦それで\nキャラクター: 水理学は十八時からで決まりね");
+    const response = await finish(db, { conversationId: "conv_1", transcript: "本人: 水理学の課題を今日やる" });
+    expect(response.status).toBe(200);
+    expect(log.mock.calls).toEqual([["ElevenLabs", "conversation", status]]);
+  });
+
+  it("抽出に失敗しても、ElevenLabs の会話は消す", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubUpstreams({ model: new Response("{}", { status: 429 }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { conversationId: "conv_2", transcript: "本人: 水理学" });
+    expect(response.status).toBe(502);
+    expect(voiceRequests.map((request) => request.method)).toEqual(["DELETE"]);
   });
 
   it("抽出に失敗したら理由を返し、通話を終わったことにしない（あとでやり直せる）", async () => {
@@ -295,7 +309,7 @@ describe("通話の終了処理", () => {
     expect(body).toMatchObject({ degraded: true, degradedReason: "model_output_invalid", call: { ended_at: null } });
     const applied = await postCall(db, "apply", { acceptedIds: body.items.map((item) => item.id) });
     expect(applied.status).toBe(200);
-    expect(await applied.json()).toEqual({ applied: 1 });
+    expect(await applied.json()).toMatchObject({ applied: 1 });
     const [args] = applyCalls(sent);
     expect(args?.p_tasks).toMatchObject([{ title, category: null, due_at: null, goal: "" }]);
     expect(args?.p_steps).toEqual([{ task_id: args?.p_tasks[0]?.id, title, minutes: 25, position: 0 }]);
@@ -336,7 +350,7 @@ describe("通話の終了処理", () => {
     const confirmedLine = asked[0]?.system.split("\n").find((line) => line.includes("確認した項目"));
     expect(confirmedLine).toContain(`task:${task.title}`);
     expect(confirmedLine).toContain(`memory:${memory.title}`);
-    expect(asked[0]?.system).toContain("通話中に拾ったメモ（title を変えずに items に含める）: なし");
+    expect(asked[0]?.system).toMatch(/通話中に拾ったメモ（[^）]*）: なし/);
     const writes = sent.filter((call) => call.method !== "GET");
     expect(writes).toMatchObject([
       { method: "DELETE", table: "fm_call_items", query: `?call_id=eq.${callId}&accepted=is.null` },
@@ -426,7 +440,7 @@ describe("通話の終了処理", () => {
     const [first] = await saveDegradedNotes(db, noted);
     assert.isDefined(first);
     const applied = await postCall(db, "apply", { acceptedIds: [first.id] });
-    expect(await applied.json()).toEqual({ applied: 1 });
+    expect(await applied.json()).toMatchObject({ applied: 1 });
 
     const asked = stubUpstreams();
     const beforeRetry = sent.length;
@@ -505,7 +519,7 @@ describe("通話の確認結果の反映", () => {
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, items);
     const response = await postCall(db, "apply", { acceptedIds: items.map((item) => item.id.toUpperCase()) });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ applied: items.length });
+    expect(await response.json()).toMatchObject({ applied: items.length });
     const [args] = applyCalls(sent);
     expect(args?.p_item_ids).toEqual(items.map((item) => item.id));
     expect(args?.p_tasks).toMatchObject(items.map((item) => ({ item_id: item.id, title: item.title })));
@@ -518,7 +532,7 @@ describe("通話の確認結果の反映", () => {
     const items = [{ id: itemId, call_id: callId, item_group: "task", title: "課題を提出する", detail: {}, accepted: null }];
     const { db, sent } = fakePostgrest({ ended_at: endedAt, summary: "" }, items);
     const response = await postCall(db, "apply", { acceptedIds: [] });
-    expect(await response.json()).toEqual({ applied: 0 });
+    expect(await response.json()).toMatchObject({ applied: 0 });
     expect(applyCalls(sent)).toMatchObject([{ p_call_id: callId, p_item_ids: [], p_tasks: [], p_memories: [], p_end_call: true }]);
     expect(items[0]?.accepted).toBe(false);
     const [call] = await db.select("fm_calls", `select=*&id=eq.${callId}`, callRow);
@@ -540,9 +554,9 @@ describe("通話の確認結果の反映", () => {
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, items);
     const acceptedIds = items.map((item) => item.id);
     const first = await postCall(db, "apply", { acceptedIds });
-    expect(await first.json()).toEqual({ applied: 2 });
+    expect(await first.json()).toMatchObject({ applied: 2 });
     const resent = await postCall(db, "apply", { acceptedIds });
-    expect(await resent.json()).toEqual({ applied: 2 });
+    expect(await resent.json()).toMatchObject({ applied: 2 });
     expect(applyCalls(sent).map((args) => args.p_tasks.map((task) => task.title))).toEqual([["課題1", "課題2"], []]);
   });
 
@@ -557,7 +571,7 @@ describe("通話の確認結果の反映", () => {
     expect(call?.ended_at).toBeNull();
 
     const retried = await postCall(db, "apply", { acceptedIds });
-    expect(await retried.json()).toEqual({ applied: 3 });
+    expect(await retried.json()).toMatchObject({ applied: 3 });
     expect(items.map((item) => item.accepted)).toEqual([true, true, true]);
     expect(tableWrites(sent)).toEqual([]);
   });
@@ -576,7 +590,7 @@ describe("通話の確認結果の反映", () => {
     const items = storedTasks(1, false);
     const { db, sent } = fakePostgrest({ ended_at: "2026-12-08T00:22:30Z", summary: "" }, items);
     const response = await postCall(db, "apply", { acceptedIds: items.map((item) => item.id) });
-    expect(await response.json()).toEqual({ applied: 1 });
+    expect(await response.json()).toMatchObject({ applied: 1 });
     expect(items[0]?.accepted).toBe(true);
     expect(applyCalls(sent)[0]?.p_tasks.map((task) => task.title)).toEqual(["課題1"]);
   });
@@ -598,17 +612,18 @@ describe("通話の確認結果の反映", () => {
     const items = [task, plan, lasting, brief, done];
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, items);
     const response = await postCall(db, "apply", { acceptedIds: items.map((entry) => entry.id) });
-    expect(await response.json()).toEqual({ applied: 5 });
+    expect(await response.json()).toMatchObject({ applied: 5 });
 
     const [args] = applyCalls(sent);
     assert.isDefined(args);
     const taskId = args.p_tasks[0]?.id ?? "";
     expect(z.uuid().safeParse(taskId).success).toBe(true);
     expect(args.p_tasks).toEqual([{
-      item_id: task.id, id: taskId, title: task.title, category: "区".repeat(24), due_at: "2026-12-10T09:00:00+09:00", goal: "提出する",
+      item_id: task.id, id: taskId, title: task.title, category: "区".repeat(24), due_at: "2026-12-10T09:00:00+09:00", planned_at: null,
+      goal: "提出する", minutes: 60,
     }]);
     expect(args.p_steps).toEqual(initialTaskSteps(taskId, task.title, 60));
-    expect(args.p_plans).toEqual([{ item_id: plan.id, task_title: "水理学", due_at: "2026-12-09T18:00:00+09:00" }]);
+    expect(args.p_plans).toEqual([{ item_id: plan.id, task_id: null, task_title: "水理学", due_at: "2026-12-09T18:00:00+09:00", planned_at: null }]);
     expect(args.p_memories).toEqual([
       { item_id: plan.id, kind: "short", body: plan.title, expires_at: later(2), category: null },
       { item_id: lasting.id, kind: "long", body: lasting.title, expires_at: null, category: "生活" },

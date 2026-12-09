@@ -157,7 +157,7 @@ final class AppModel {
 
     func signOut() async {
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
-        try? await store?.api.send("PUT", "/v1/calls/schedule", ["calls": [PlannedCall]()])
+        try? await store?.api.delete("/v1/calls/schedule")
         await auth.signOut()
         storeOwner = nil
         store = nil

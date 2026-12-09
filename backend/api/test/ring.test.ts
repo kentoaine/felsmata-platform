@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendVoipPush } from "../src/apns";
 import type { Env } from "../src/env";
-import { CallScheduler } from "../src/scheduler";
+import { callRulesInput, CallScheduler, type CallRulesInput } from "../src/scheduler";
 
 const token = "ab".repeat(32);
 const start = Date.parse("2026-12-08T08:00:00+09:00");
@@ -33,13 +33,22 @@ function scheduler(bindings: Env) {
   const storage = {
     get: (key: string) => Promise.resolve(values.get(key)),
     put: (key: string, value: unknown) => Promise.resolve(void values.set(key, value)),
-    delete: (key: string) => Promise.resolve(values.delete(key)),
+    delete: (keys: string | string[]) => Promise.resolve([keys].flat().filter((key) => values.delete(key)).length),
     setAlarm: (at: number) => Promise.resolve(void (alarmAt = at)),
     deleteAlarm: () => Promise.resolve(void (alarmAt = null)),
   };
   const object = new CallScheduler({ storage } as unknown as DurableObjectState, bindings);
   return { object, alarmAt: () => alarmAt };
 }
+
+/** 朝 8:01、夜なし、予定なし。テストの開始時刻（12/8 8:00）の 1 分後に朝が来る。 */
+function rules(change: Partial<CallRulesInput> = {}) {
+  return callRulesInput.parse({
+    timeZone: "Asia/Tokyo", morningMinutes: 481, eveningMinutes: null, bedtimeMinutes: 1440, busy: [], checkinAfter: [], ...change,
+  });
+}
+
+const DAY = 86_400_000;
 
 function apns(status: number, reason?: string) {
   const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(
@@ -105,19 +114,67 @@ describe("CallScheduler", () => {
     apns(200);
     const { object, alarmAt } = scheduler(await env("KEYSENT000"));
     await object.setDevice(token);
-    await object.setCalls([{ at: new Date(start + 60_000).toISOString(), kind: "morning" }]);
+    await object.setRules(rules());
     expect(alarmAt()).toBe(start + 60_000);
+    const morning = new Date(start + 60_000).toISOString();
     expect(await object.status()).toEqual({
-      device: true, last: null,
-      next: { at: new Date(start + 60_000).toISOString(), kind: "morning", test: false },
+      device: true, last: null, morning, evening: null,
+      next: { at: morning, kind: "morning", test: false },
     });
     vi.setSystemTime(start + 60_000);
     await object.alarm();
-    expect(await object.status()).toEqual({
-      device: true, next: null,
-      last: { at: new Date(start + 60_000).toISOString(), kind: "morning", test: false, outcome: "sent", status: 200, reason: null },
+    expect(await object.status()).toMatchObject({
+      morning: new Date(start + 60_000 + DAY).toISOString(),
+      last: { at: morning, kind: "morning", test: false, outcome: "sent", status: 200, reason: null },
     });
-    expect(alarmAt()).toBeNull();
+  });
+
+  it("アプリが開かれなくても、次の日の朝を自分で置いて毎日鳴らす", async () => {
+    const fetchMock = apns(200);
+    const { object, alarmAt } = scheduler(await env("KEYDAILY00"));
+    await object.setDevice(token);
+    await object.setRules(rules({ eveningMinutes: 1320 }));
+    const rang: string[] = [];
+    for (let ring = 0; ring < 9; ring += 1) {
+      const at = alarmAt();
+      if (at === null) break;
+      vi.setSystemTime(at);
+      await object.alarm();
+      const last = (await object.status()).last;
+      if (last) rang.push(`${last.kind} ${new Date(at).toISOString()}`);
+      if (last?.kind !== "checkin") await object.answered(last?.kind === "evening" ? "evening" : "morning");
+    }
+    expect(rang).toEqual([0, 1, 2, 3, 4].flatMap((day) => [
+      `morning ${new Date(start + 60_000 + day * DAY).toISOString()}`,
+      `evening ${new Date(start + 14 * 3_600_000 + day * DAY).toISOString()}`,
+    ]).slice(0, 9));
+    expect(fetchMock).toHaveBeenCalledTimes(9);
+  });
+
+  it("朝に出なければ 10 分後に 1 回だけ鳴らし直し、出たら鳴らし直さない", async () => {
+    apns(200);
+    const { object, alarmAt } = scheduler(await env("KEYRETRY00"));
+    await object.setDevice(token);
+    await object.setRules(rules());
+    vi.setSystemTime(start + 60_000);
+    await object.alarm();
+    expect((await object.status()).next).toEqual({ at: new Date(start + 660_000).toISOString(), kind: "morning", test: false });
+    expect(alarmAt()).toBe(start + 660_000);
+    vi.setSystemTime(start + 660_000);
+    await object.alarm();
+    expect((await object.status()).next?.at).toBe(new Date(start + 60_000 + DAY).toISOString());
+
+    vi.setSystemTime(start + 60_000 + DAY);
+    await object.alarm();
+    await object.answered("morning");
+    expect((await object.status()).next?.at).toBe(new Date(start + 60_000 + 2 * DAY).toISOString());
+  });
+
+  it("朝の時刻が予定と重なれば、予定のあとへずらして鳴らす", async () => {
+    const { object } = scheduler(await env("KEYSHIFT00"));
+    const busy = [{ start: "2026-12-08T07:50:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
+    await object.setRules(rules({ busy }));
+    expect((await object.status()).morning).toBe(new Date(Date.parse("2026-12-08T09:10:00+09:00")).toISOString());
   });
 
   it("送信の失敗を記録に残す", async () => {
@@ -134,13 +191,15 @@ describe("CallScheduler", () => {
     });
   });
 
-  it("端末が登録されていなければ no_device と記録する", async () => {
+  it("端末が登録されていなければ no_device と記録し、鳴らし直さない", async () => {
     const fetchMock = apns(200);
     const { object } = scheduler(await env("KEYNODEV00"));
-    await object.ringTest(60);
+    await object.setRules(rules());
     vi.setSystemTime(start + 60_000);
     await object.alarm();
-    expect(await object.status()).toMatchObject({ device: false, last: { outcome: "no_device", status: null } });
+    expect(await object.status()).toMatchObject({
+      device: false, last: { outcome: "no_device", status: null }, next: { at: new Date(start + 60_000 + DAY).toISOString() },
+    });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -155,20 +214,29 @@ describe("CallScheduler", () => {
     expect(await object.status()).toMatchObject({ device: false, last: { outcome: "failed", status: 410, reason: "Unregistered" } });
   });
 
-  it("試しの着信は、アプリが予定を送り直しても残り、予定も消さない", async () => {
+  it("試しの着信は、アプリが規則を送り直しても残り、朝も消さない", async () => {
     const { object, alarmAt } = scheduler(await env("KEYKEEP000"));
-    const evening = new Date(start + 3_600_000).toISOString();
-    await object.setCalls([{ at: evening, kind: "evening" }]);
+    const morning = new Date(start + 120_000).toISOString();
+    await object.setRules(rules({ morningMinutes: 482 }));
     const at = await object.ringTest(60);
     expect(at).toBe(new Date(start + 60_000).toISOString());
-    await object.setCalls([{ at: evening, kind: "evening" }]);
+    await object.setRules(rules({ morningMinutes: 482 }));
     expect(alarmAt()).toBe(start + 60_000);
     expect((await object.status()).next).toEqual({ at, kind: "checkin", test: true });
     apns(200);
     await object.setDevice(token);
     vi.setSystemTime(start + 60_000);
     await object.alarm();
-    expect((await object.status()).next).toEqual({ at: evening, kind: "evening", test: false });
-    expect(alarmAt()).toBe(start + 3_600_000);
+    expect((await object.status()).next).toEqual({ at: morning, kind: "morning", test: false });
+    expect(alarmAt()).toBe(start + 120_000);
+  });
+
+  it("サインアウトしたら、規則も端末も外して鳴らさない", async () => {
+    const { object, alarmAt } = scheduler(await env("KEYCLEAR00"));
+    await object.setDevice(token);
+    await object.setRules(rules());
+    await object.clear();
+    expect(alarmAt()).toBeNull();
+    expect(await object.status()).toEqual({ device: false, next: null, morning: null, evening: null, last: null });
   });
 });

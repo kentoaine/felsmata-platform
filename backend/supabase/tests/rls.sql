@@ -164,8 +164,23 @@ begin
     then raise exception '完了後の再計画か翌日更新で配置結果が変わった'; end if;
 end
 $$;
-insert into public.fm_condition_daily (day, score, level) values ('2026-12-07', 62, 'steady');
-insert into public.fm_mcp_keys (label, key_hash) values ('test', encode(extensions.digest('key-a', 'sha256'), 'hex'));
+insert into public.fm_condition_daily (day, score, level, sleep_score, schedule_score, sleep_band, schedule_band)
+  values ('2026-12-07', 62, 'steady', 45, 80, 'low', 'high');
+do $$
+begin
+  begin
+    insert into public.fm_condition_daily (day, score, level, sleep_score, sleep_band) values ('2026-12-08', 50, 'steady', 50, 'short');
+    raise exception '知らない段階を保存できた';
+  exception when check_violation then null;
+  end;
+  begin
+    insert into public.fm_condition_daily (day, score, level, recovery_band) values ('2026-12-08', 50, 'steady', 'low');
+    raise exception '点数のない軸に段階を保存できた';
+  exception when check_violation then null;
+  end;
+end
+$$;
+do $$ begin perform public.fm_mcp_pairing_offer(encode(extensions.digest('PAIRA', 'sha256'), 'hex')); end $$;
 
 do $$
 declare
@@ -263,12 +278,56 @@ begin
 end
 $$;
 
+-- 通話の置き直しは、題名ではなく抽出が指したタスクの id で動き、始める時刻（planned_at）も入る。
+do $$
+declare
+  colors text[] := array['#3EC5AD', '#887DDD', '#7491D0', '#C94EB9', '#E97660'];
+  call uuid;
+  plan_item uuid;
+  task_item uuid;
+  target uuid;
+  new_task uuid := gen_random_uuid();
+  due timestamptz;
+begin
+  select id, due_at into strict target, due from public.fm_tasks where title = 'A のタスク';
+  perform set_config('test.a_task_id', target::text, false);
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '19時から25分') returning id into plan_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'task', '新しい課題') returning id into task_item;
+  if public.fm_apply_call_items(call, array[plan_item, task_item],
+       jsonb_build_array(jsonb_build_object('item_id', task_item, 'id', new_task, 'title', '新しい課題', 'category', null,
+                                            'due_at', '2026-12-14 23:59+09', 'planned_at', '2026-12-09 20:00+09', 'goal', '')),
+       jsonb_build_array(jsonb_build_object('task_id', new_task, 'title', '新しい課題', 'minutes', 25, 'position', 0)),
+       jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_id', target, 'task_title', '題名の違う呼び方',
+                                            'due_at', null, 'planned_at', '2026-12-09 19:00+09')),
+       jsonb_build_array(jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '19時から25分',
+                                            'expires_at', now() + interval '2 days', 'category', null)),
+       colors, true) <> 2
+    then raise exception 'id で指した置き直しを反映できなかった'; end if;
+  if (select planned_at from public.fm_tasks where id = target) is distinct from '2026-12-09 19:00+09'::timestamptz
+    or (select due_at from public.fm_tasks where id = target) is distinct from due
+    then raise exception '始める時刻だけの置き直しで、締切が変わったか時刻が入らなかった'; end if;
+  if (select planned_at from public.fm_tasks where id = new_task) is distinct from '2026-12-09 20:00+09'::timestamptz
+    then raise exception '通話で作ったタスクに始める時刻が入らなかった'; end if;
+  delete from public.fm_tasks where id = new_task;
+end
+$$;
+
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
 do $$
 begin
   if (select count(*) from public.fm_tasks) <> 0 then raise exception 'B に A のタスクが見えている'; end if;
   if exists (select 1 from public.fm_placements) then raise exception 'B に A の配置が見えている'; end if;
-  if (select count(*) from public.fm_mcp_keys) <> 0 then raise exception 'B に A の接続キーが見えている'; end if;
+  if (select count(*) from public.fm_mcp_grants) <> 0 then raise exception 'B に A の接続が見えている'; end if;
+  if exists (select 1 from public.fm_condition_daily) then raise exception 'B に A の余裕の目安が見えている'; end if;
+  begin
+    insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, sleep_band)
+      values ('00000000-0000-0000-0000-00000000000a', '2026-12-09', 40, 'low', 30, 'low');
+    raise exception 'B が A の余裕の目安を書けてしまった';
+  exception when insufficient_privilege then null;
+  end;
+  update public.fm_condition_daily set sleep_band = 'high';
+  if found then raise exception 'B が A の段階を書き換えた'; end if;
   begin
     insert into public.fm_tasks (user_id, title) values ('00000000-0000-0000-0000-00000000000a', '他人として書く');
     raise exception 'B が A として書けてしまった';
@@ -288,6 +347,19 @@ begin
     then raise exception 'B が A の通話の項目を反映できた'; end if;
   if public.fm_apply_call_items(current_setting('test.call_id')::uuid, '{}', '[]', '[]', '[]', '[]', array['#3EC5AD'], true) <> 0
     then raise exception 'B の空の反映が 0 件にならなかった'; end if;
+  declare
+    b_call uuid;
+    b_item uuid;
+  begin
+    insert into public.fm_calls (kind) values ('manual') returning id into b_call;
+    insert into public.fm_call_items (call_id, item_group, title) values (b_call, 'plan', 'A のタスクを動かす') returning id into b_item;
+    perform public.fm_apply_call_items(b_call, array[b_item], '[]', '[]',
+      jsonb_build_array(jsonb_build_object('item_id', b_item, 'task_id', current_setting('test.a_task_id')::uuid,
+                                           'due_at', '2027-01-01 09:00+09', 'planned_at', '2027-01-01 09:00+09')),
+      jsonb_build_array(jsonb_build_object('item_id', b_item, 'kind', 'short', 'body', 'A のタスクを動かす',
+                                           'expires_at', now() + interval '2 days', 'category', null)),
+      array['#3EC5AD'], true);
+  end;
 end
 $$;
 
@@ -375,6 +447,7 @@ set role anon;
 do $$
 declare
   v jsonb;
+  request uuid;
 begin
   begin
     perform count(*) from public.fm_tasks;
@@ -401,16 +474,22 @@ begin
     raise exception 'anon が通話の反映を呼べた';
   exception when insufficient_privilege then null;
   end;
-  v := public.fm_mcp_tasks('key-a');
+  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'prep');
+  if public.fm_oauth_approve(request, encode(extensions.digest('PAIRA', 'sha256'), 'hex'), 'code-a') ->> 'status' <> 'ok'
+    then raise exception '確認コードで A に結びつけられなかった'; end if;
+  if public.fm_oauth_exchange('code-a', 'client-a', 'https://muse.example/cb', repeat('c', 43), 'access-a', 'refresh-a') ? 'error'
+    then raise exception '認可コードをトークンに換えられなかった'; end if;
+  v := public.fm_mcp_tasks('access-a');
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
-  if public.fm_mcp_condition('key-a') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
-  if public.fm_mcp_condition('key-a') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
+  if public.fm_mcp_condition('access-a', '2026-12-07') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
+  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
+  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'sleep_band' then raise exception 'MCP に軸ごとの段階が出ている'; end if;
   begin
     perform public.fm_mcp_tasks('wrong');
-    raise exception '間違ったキーが通った';
+    raise exception '間違ったトークンが通った';
   exception when invalid_authorization_specification then null;
   end;
-  perform public.fm_mcp_add_task('key-a', '外部 AI から');
+  perform public.fm_mcp_add_task('access-a', '外部 AI から');
 end
 $$;
 reset role;
@@ -426,6 +505,46 @@ begin
   if exists (select 1 from public.fm_call_items where id = current_setting('test.call_item_id')::uuid and accepted is not null)
     or exists (select 1 from public.fm_calls where id = current_setting('test.call_id')::uuid and ended_at is not null)
     then raise exception 'B の反映で A の通話が変わった'; end if;
+  if exists (select 1 from public.fm_tasks where id = current_setting('test.a_task_id')::uuid
+               and (planned_at = '2027-01-01 09:00+09' or due_at = '2027-01-01 09:00+09'))
+    then raise exception 'B が id を指して A のタスクの締切や始める時刻を動かせた'; end if;
+end
+$$;
+-- Notion のトークンは本人だけが読める。同じ取り込み元の行は本人の中で一度だけ入る。
+set role authenticated;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+insert into public.fm_notion_tokens (access_token, bot_id) values ('notion-a', 'bot-a');
+insert into public.fm_tasks (title, external_id) values ('Notion から', 'notion:p-1');
+do $$
+begin
+  begin
+    insert into public.fm_tasks (title, external_id) values ('二重', 'notion:p-1');
+    raise exception '同じ取り込み元の行が二重に入った';
+  exception when unique_violation then null;
+  end;
+end
+$$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', false);
+do $$
+begin
+  if exists (select 1 from public.fm_notion_tokens) then raise exception 'B に A の Notion のトークンが見えている'; end if;
+  begin
+    insert into public.fm_notion_tokens (user_id, access_token, bot_id) values ('00000000-0000-0000-0000-00000000000a', 'x', 'x');
+    raise exception 'B が A として Notion のトークンを書けた';
+  exception when insufficient_privilege then null;
+  end;
+  update public.fm_notion_tokens set access_token = 'x';
+  if found then raise exception 'B が A の Notion のトークンを書き換えた'; end if;
+  insert into public.fm_tasks (title, external_id) values ('B の Notion', 'notion:p-1');
+  delete from public.fm_tasks where external_id = 'notion:p-1';
+end
+$$;
+reset role;
+do $$
+begin
+  if (select access_token from public.fm_notion_tokens) <> 'notion-a'
+    or not exists (select 1 from public.fm_tasks where external_id = 'notion:p-1' and title = 'Notion から')
+    then raise exception 'B の操作で A の Notion の接続か取り込みが変わった'; end if;
 end
 $$;
 select 'rls ok' as result;

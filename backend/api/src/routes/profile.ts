@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
-import { categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
+import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
 
 const source = z.enum(["oura", "apple"]);
 
@@ -23,13 +23,21 @@ const profilePatch = z.object({
   })).max(8).optional(),
 });
 
-const conditionInput = z.object({
+const axisScore = z.number().int().min(0).max(100).nullable();
+
+/** 送られるのは点数と段階だけ。睡眠時間・心拍・HRV などの値は受け取らない。 */
+const conditionInput = z.strictObject({
   score: z.number().int().min(0).max(100),
   level: z.enum(["low", "steady", "good"]),
-  sleepScore: z.number().int().min(0).max(100).nullable(),
-  recoveryScore: z.number().int().min(0).max(100).nullable(),
-  scheduleScore: z.number().int().min(0).max(100).nullable(),
-});
+  sleepScore: axisScore,
+  recoveryScore: axisScore,
+  scheduleScore: axisScore,
+  sleepBand: axisBand.nullish(),
+  recoveryBand: axisBand.nullish(),
+  scheduleBand: axisBand.nullish(),
+}).refine((input) => (input.sleepBand == null || input.sleepScore !== null)
+  && (input.recoveryBand == null || input.recoveryScore !== null)
+  && (input.scheduleBand == null || input.scheduleScore !== null), { error: "band_without_score" });
 
 export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
   const [existing] = await db.select("fm_profiles", "select=*", profileRow);
@@ -82,6 +90,9 @@ export const profile = new Hono<AppEnv>()
       sleep_score: input.sleepScore,
       recovery_score: input.recoveryScore,
       schedule_score: input.scheduleScore,
+      sleep_band: input.sleepBand ?? null,
+      recovery_band: input.recoveryBand ?? null,
+      schedule_band: input.scheduleBand ?? null,
       updated_at: new Date().toISOString(),
     }, conditionRow);
     return c.json(saved);
