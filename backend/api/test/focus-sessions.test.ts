@@ -41,18 +41,37 @@ describe("POST /v1/focus-sessions", () => {
       const { post, writes } = endpoint();
       const start = await post(started);
       vi.setSystemTime(new Date(endedAt));
-      const end = await post({ ...started, stepId, endedAt, completed });
+      const end = await post({ ...started, stepId, endedAt, completed, pausedSeconds: 120 });
       for (const response of [start, end]) {
         expect(response.status).toBe(201);
         expect(await response.json()).toEqual({ id: sessionId });
       }
       const fields = { p_task_id: taskId, p_planned_minutes: 25, p_started_at: startedAt };
       expect(writes).toEqual([
-        { ...fields, p_step_id: null, p_ended_at: null, p_completed: false },
-        { ...fields, p_step_id: stepId, p_ended_at: endedAt, p_completed: completed },
+        { ...fields, p_step_id: null, p_ended_at: null, p_completed: false, p_paused_seconds: null },
+        { ...fields, p_step_id: stepId, p_ended_at: endedAt, p_completed: completed, p_paused_seconds: 120 },
       ]);
     },
   );
+
+  it.each([
+    { pause: {}, expected: null },
+    { pause: { pausedSeconds: 0 }, expected: 0 },
+    { pause: { pausedSeconds: 1500 }, expected: 1500 },
+  ])("終了時の一時停止秒 $pause を RPC に渡す", async ({ pause, expected }) => {
+    const { post, writes } = endpoint();
+    expect((await post({ ...started, endedAt, completed: true, ...pause })).status).toBe(201);
+    expect(writes).toMatchObject([{ p_paused_seconds: expected }]);
+  });
+
+  it.each([
+    { endedAt: "2026-12-07T00:00:01.0001Z", status: 400 },
+    { endedAt: "2026-12-07T00:00:01.000900Z", status: 201 },
+  ])("ミリ秒未満を含む終了時刻 $endedAt でも一時停止1秒の上限を確かめる", async ({ endedAt, status }) => {
+    const { post } = endpoint();
+    const response = await post({ ...started, startedAt: "2026-12-07T00:00:00.000900Z", endedAt, pausedSeconds: 1 });
+    expect(response.status).toBe(status);
+  });
 
   it.each([
     { startedAt: "2026-12-06T00:00:00Z", endedAt: "2026-12-06T04:00:00Z" },
@@ -68,6 +87,7 @@ describe("POST /v1/focus-sessions", () => {
     { endedAt: "2026-12-06T23:59:59Z" }, { completed: "false" }, { completed: true },
     { startedAt: "2026-12-05T23:59:59Z" }, { startedAt: "2026-12-07T00:05:01Z" },
     { endedAt: "2026-12-07T04:00:01Z" },
+    { pausedSeconds: -1 }, { pausedSeconds: 0.5 }, { pausedSeconds: 1501, endedAt },
   ])("無効な入力 %j は保存しない", async (change) => {
     const { post, fetcher } = endpoint();
     expect((await post({ ...started, ...change })).status).toBe(400);

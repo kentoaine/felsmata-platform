@@ -14,6 +14,17 @@ import { activeMemories } from "./memories";
 const id = z.object({ id: z.uuid() });
 const timestamp = z.iso.datetime({ offset: true });
 
+const actualsQuery = z.object({
+  limit: z.string().regex(/^\d+$/).pipe(z.coerce.number<string>().int().min(1).max(200)).default(50),
+});
+const taskActualRow = z.object({
+  task_id: z.uuid(),
+  estimated_minutes: z.number().int(),
+  actual_minutes: z.number().int(),
+  sessions: z.number().int(),
+  completed_at: taskRow.shape.completed_at,
+});
+
 const newTask = z.object({
   title: z.string().trim().min(1).max(120),
   categoryId: z.uuid().nullable().default(null),
@@ -133,6 +144,17 @@ export const tasks = new Hono<AppEnv>()
       listTasks(db, "status=eq.done&order=completed_at.desc&limit=30"),
     ]);
     return c.json({ categories, tasks: [...open, ...done] });
+  })
+  .get("/tasks/actuals", zValidator("query", actualsQuery), async (c) => {
+    const { limit } = c.req.valid("query");
+    const rows = await c.var.db.rpc("fm_task_actuals", { p_limit: limit }, taskActualRow.array());
+    return c.json({ actuals: rows.map((row) => ({
+      taskId: row.task_id,
+      estimatedMinutes: row.estimated_minutes,
+      actualMinutes: row.actual_minutes,
+      sessions: row.sessions,
+      completedAt: row.completed_at,
+    })) });
   })
   .post("/tasks", zValidator("json", newTask), async (c) => c.json(await createTask(c.var.db, c.req.valid("json")), 201))
   .patch("/tasks/:id", zValidator("param", id), zValidator("json", taskPatch), async (c) => {

@@ -76,9 +76,11 @@ struct FocusView: View {
                             size: 76, background: Theme.fill, foreground: .white) {
                     running.toggle()
                     if running {
+                        sessionLog.resume()
                         endsAt = Date.now.addingTimeInterval(TimeInterval(left))
                         FocusLiveActivity.start(task: task?.title ?? "", step: sub?.title ?? "", endsAt: endsAt)
                     } else {
+                        sessionLog.pause()
                         FocusLiveActivity.pause(secondsLeft: left)
                     }
                 }
