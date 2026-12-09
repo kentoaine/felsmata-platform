@@ -7,7 +7,25 @@
 <link rel="stylesheet" href="mock.css">
 </head>
 <body data-variant-view="level">
-<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="view:level">段階だけ</button>
+            <button class="pick" type="button" data-set="view:score">点数あり</button>
+          </div>
+          <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
 <div class="page">
 <div class="app">
   <aside class="sidebar">
@@ -28,14 +46,6 @@
       <a class="btn-text" href="dashboard.html" data-icon="back">コンディションに戻る</a>
       <header class="page-head">
         <div class="stack-sm" data-render="member-head"></div>
-        <div class="variant">
-          <span class="section-label">表示の案</span>
-          <div class="picks" role="group" aria-label="表示の案">
-            <button class="pick" type="button" data-set="view:level">段階だけ</button>
-            <button class="pick" type="button" data-set="view:score">点数あり</button>
-          </div>
-          <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
-        </div>
       </header>
 
       <div class="stack">

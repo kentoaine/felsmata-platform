@@ -7,7 +7,33 @@
 <link rel="stylesheet" href="mock.css">
 </head>
 <body data-hash-pane data-variant-pane="share" data-variant-q1="axes" data-variant-share="axes" data-variant-ai="off" data-variant-aiconsent="no" data-variant-hideall="off" data-team-share>
-<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">共有の表示の案</span>
+          <div class="picks" role="group" aria-label="共有の表示の案">
+            <button class="pick" type="button" data-set="q1:overall">段階だけ</button>
+            <button class="pick" type="button" data-set="q1:axes">軸の段階も選べる</button>
+          </div>
+          <span class="note-3">「共有」のタブに効きます。どの案にするかは未決です（要件 Q1）</span>
+        </div>
+        <div class="mock-switch-group">
+          <span class="section-label">無理ぽAI の見本</span>
+          <div class="picks" role="group" aria-label="無理ぽAI の見本">
+            <button class="pick" type="button" data-set="ai:off">準備中（初期）</button>
+            <button class="pick" type="button" data-set="ai:on">無理ぽAI あり</button>
+          </div>
+          <span class="note-3">「無理ぽAI」のタブに効きます</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
 <div class="page">
 <div class="app">
   <aside class="sidebar">
@@ -40,17 +66,7 @@
 
       <!-- 共有設定（チームごと） -->
       <div class="stack" data-when="pane:share" data-tabpanel>
-        <div class="spread">
-          <p class="note">あなたのコンディションを、どのチームに、どこまで見せるかを決めます。</p>
-          <div class="variant">
-            <span class="section-label">表示の案</span>
-            <div class="picks" role="group" aria-label="表示の案">
-              <button class="pick" type="button" data-set="q1:overall">段階だけ</button>
-              <button class="pick" type="button" data-set="q1:axes">軸の段階も選べる</button>
-            </div>
-            <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
-          </div>
-        </div>
+        <p class="note">あなたのコンディションを、どのチームに、どこまで見せるかを決めます。</p>
 
         <section class="card stack-lg">
           <h2 class="card-title" data-team-field="name">架空ゼミ 第3班</h2>
@@ -119,18 +135,9 @@
       <!-- 無理ぽAI の同意（利用者に1つ） -->
       <div class="stack" data-when="pane:ai" data-tabpanel>
         <section class="card stack" id="ai-consent">
-          <div class="spread">
-            <div class="stack-sm">
-              <h2 class="card-title">無理ぽAI の同意<span data-when="ai:on">（Sarashina）</span></h2>
-              <p class="note">無理ぽAI で文面を作るときに使います。チームごとではなく、あなたに1つです。</p>
-            </div>
-            <div class="variant">
-              <span class="section-label">見本</span>
-              <div class="picks" role="group" aria-label="見本">
-                <button class="pick" type="button" data-set="ai:off">準備中（初期）</button>
-                <button class="pick" type="button" data-set="ai:on">無理ぽAI あり</button>
-              </div>
-            </div>
+          <div class="stack-sm">
+            <h2 class="card-title">無理ぽAI の同意<span data-when="ai:on">（Sarashina）</span></h2>
+            <p class="note">無理ぽAI で文面を作るときに使います。チームごとではなく、あなたに1つです。</p>
           </div>
           <div class="inline" data-when="ai:off">
             <span class="chip chip-muted">準備中</span>

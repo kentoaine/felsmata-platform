@@ -7,7 +7,57 @@
 <link rel="stylesheet" href="mock.css">
 </head>
 <body data-variant-ai="off" data-variant-consent="none" data-variant-step="list" data-variant-chosen="none" data-variant-via="copy" data-variant-whom="person" data-variant-target="person" data-variant-kind="decline" data-variant-draft="template" data-variant-result="ok" data-variant-q7="plain" data-variant-typing="off" data-variant-sent="none" data-variant-slack="off" data-variant-slacknote="off" data-variant-judgesample="allow" data-variant-verdict="pending" data-variant-tone="polite" data-variant-reason="busy" data-variant-cansend="no" data-variant-destsample="same" data-variant-destmoved="off">
-<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="ai:off;consent:none;step:list">準備中（初期）</button>
+            <button class="pick" type="button" data-set="ai:on;consent:none;step:list">無理ぽAI あり</button>
+          </div>
+          <span class="note-3" data-when="ai:on">提供元の確認が済んだあとの表示（案）</span>
+        </div>
+        <div class="mock-switch-group" data-when="ai:on">
+          <span class="section-label">AI の下書きの見本</span>
+          <div class="picks" role="group" aria-label="AI の下書きの見本">
+            <button class="pick" type="button" data-set="result:ok">うまくいった場合</button>
+            <button class="pick" type="button" data-set="result:fail">返らなかった場合</button>
+          </div>
+        </div>
+        <div class="mock-switch-group" data-when="ai:on">
+          <span class="section-label">理由の案</span>
+          <div class="picks" role="group" aria-label="理由の案">
+            <button class="pick" type="button" data-set="q7:plain">2つだけ</button>
+            <button class="pick" type="button" data-set="q7:add">『余裕が少ない』を足す</button>
+          </div>
+          <span class="note-3">相手の段階の「理由」に効きます。どの案にするかは未決です（要件 Q7）</span>
+        </div>
+        <div class="mock-switch-group">
+          <span class="section-label">判定の見本</span>
+          <div class="picks" role="group" aria-label="判定の見本">
+            <button class="pick" type="button" data-set="judgesample:allow">生成できます</button>
+            <button class="pick" type="button" data-set="judgesample:deny">条件に当てはまらない</button>
+            <button class="pick" type="button" data-set="judgesample:none">判定が返らない</button>
+          </div>
+          <span class="note-3">判定は Jev（要件 §3.2.8）。次に相手を押したときに効きます</span>
+        </div>
+        <div class="mock-switch-group">
+          <span class="section-label">送り先の見本</span>
+          <div class="picks" role="group" aria-label="送り先の見本">
+            <button class="pick" type="button" data-set="destsample:same">変わらない</button>
+            <button class="pick" type="button" data-set="destsample:moved">送るまでに投稿先が変わった</button>
+          </div>
+          <span class="note-3">Slack の会議あての「送る」に効きます（要件 AC-2-46）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
 <div class="page">
 <div class="app">
   <aside class="sidebar">
@@ -29,40 +79,6 @@
         <div class="stack-sm">
           <h1 class="page-title" data-icon="meeting">会議</h1>
           <p class="page-sub">今日の会議です。出られないときは「無理ぽ」から、辞退・日程調整の文面を作れます。送るのはあなたです。</p>
-        </div>
-        <div class="stack-sm">
-          <div class="variant">
-            <span class="section-label">表示の案</span>
-            <div class="picks" role="group" aria-label="表示の案">
-              <button class="pick" type="button" data-set="ai:off;consent:none;step:list">準備中（初期）</button>
-              <button class="pick" type="button" data-set="ai:on;consent:none;step:list">無理ぽAI あり</button>
-            </div>
-            <span class="note-3" data-when="ai:on">提供元の確認が済んだあとの表示（案）</span>
-          </div>
-          <div class="variant" data-when="ai:on">
-            <span class="section-label">見本</span>
-            <div class="picks" role="group" aria-label="見本">
-              <button class="pick" type="button" data-set="result:ok">うまくいった場合</button>
-              <button class="pick" type="button" data-set="result:fail">返らなかった場合</button>
-            </div>
-          </div>
-          <div class="variant">
-            <span class="section-label">判定の見本</span>
-            <div class="picks" role="group" aria-label="判定の見本">
-              <button class="pick" type="button" data-set="judgesample:allow">生成できます</button>
-              <button class="pick" type="button" data-set="judgesample:deny">条件に当てはまらない</button>
-              <button class="pick" type="button" data-set="judgesample:none">判定が返らない</button>
-            </div>
-            <span class="note-3">判定は Jev（要件 §3.2.8）。次に相手を押したときに効きます</span>
-          </div>
-          <div class="variant">
-            <span class="section-label">送り先の見本</span>
-            <div class="picks" role="group" aria-label="送り先の見本">
-              <button class="pick" type="button" data-set="destsample:same">変わらない</button>
-              <button class="pick" type="button" data-set="destsample:moved">送るまでに投稿先が変わった</button>
-            </div>
-            <span class="note-3">Slack の会議あての「送る」に効きます（要件 AC-2-46）</span>
-          </div>
         </div>
       </header>
 
@@ -196,13 +212,6 @@
                   <label class="pick"><input type="radio" name="reason" value="busy" data-state="reason" data-fallback>都合がつかない</label>
                   <label class="pick"><input type="radio" name="reason" value="packed" data-state="reason">予定が立て込んでいる</label>
                   <label class="pick" data-when="q7:add"><input type="radio" name="reason" value="low" data-state="reason">余裕が少ない</label>
-                </div>
-                <div class="variant variant-inline">
-                  <div class="picks" role="group" aria-label="表示の案">
-                    <button class="pick" type="button" data-set="q7:plain">2つだけ</button>
-                    <button class="pick" type="button" data-set="q7:add">『余裕が少ない』を足す</button>
-                  </div>
-                  <span class="note-3">どの案にするかは未決です（要件 Q7）</span>
                 </div>
                 <p class="note" data-when="q7:add">『余裕が少ない』を選ぶと、その事情が AI に伝わります。</p>
               </div>

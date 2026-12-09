@@ -7,7 +7,25 @@
 <link rel="stylesheet" href="mock.css">
 </head>
 <body data-variant-scope="team" data-variant-levels="off">
-<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="levels:off">並べない</button>
+            <button class="pick" type="button" data-set="levels:on">段階を並べる</button>
+          </div>
+          <span class="note-3">チームのタスクの担当の一覧に効きます。担当の段階を並べるかは決まっていません（要件 AC-3-07）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
 <div class="page">
 <div class="app">
   <aside class="sidebar">
@@ -75,17 +93,7 @@
           </div>
 
           <div class="field">
-            <div class="spread">
-              <span class="field-label">担当</span>
-              <div class="variant" data-when="scope:team">
-                <span class="section-label">表示の案</span>
-                <div class="picks" role="group" aria-label="表示の案">
-                  <button class="pick" type="button" data-set="levels:off">並べない</button>
-                  <button class="pick" type="button" data-set="levels:on">段階を並べる</button>
-                </div>
-                <span class="note-3">担当の段階を並べるかは決まっていません（要件 AC-3-07）</span>
-              </div>
-            </div>
+            <span class="field-label">担当</span>
 
             <div class="rows" data-when="scope:team" data-render="assignees"></div>
             <p class="note-3" data-when="scope:team">誰も選ばなくても追加できます。</p>

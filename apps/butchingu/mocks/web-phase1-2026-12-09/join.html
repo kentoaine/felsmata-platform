@@ -7,19 +7,28 @@
 <link rel="stylesheet" href="mock.css">
 </head>
 <body data-variant-q1="axes" data-variant-share="hidden">
-<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="q1:overall">段階だけ</button>
+            <button class="pick" type="button" data-set="q1:axes">軸の段階も選べる</button>
+          </div>
+          <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
 <div class="page">
   <main class="center">
     <div class="center-wide">
-      <div class="variant">
-        <span class="section-label">表示の案</span>
-        <div class="picks" role="group" aria-label="表示の案">
-          <button class="pick" type="button" data-set="q1:overall">段階だけ</button>
-          <button class="pick" type="button" data-set="q1:axes">軸の段階も選べる</button>
-        </div>
-        <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
-      </div>
-
       <section class="card stack-lg">
         <header class="stack-sm">
           <h1 class="page-title">『架空ゼミ 第3班』に参加する</h1>

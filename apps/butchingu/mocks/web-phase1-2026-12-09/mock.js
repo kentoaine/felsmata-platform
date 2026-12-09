@@ -30,6 +30,7 @@
  *   data-tabpanel                タブのパネル。data-when が同じタブと aria-controls で結ぶ。タブは左右の矢印で移る
  *   data-requires-order="A B"    日付の欄 A が B より後のあいだ無効。data-order-warning="A B" はそのあいだだけ出す
  *   data-muripo-send             無理ぽAI の「送る」。見本「送るまでに投稿先が変わった」では、1回目は送らず新しい送り先を見せる
+ *   details.mock-switch          上端の帯の「モックの切り替え」。そのページの未決の案と見本（data-set）をまとめる。外を押す・Esc で閉じる
  *
  * サイドバー:
  *   data-nav=名前                左のナビを描く。名前は いまのページの項目（state／tasks／meetings／members／connectors）
@@ -840,7 +841,8 @@
     day: { days: 14, cols: 14 },
     week: { days: 42, cols: 6 }
   };
-  /* 題名の幅の見積もり。目盛りの列がいちばん狭いとき（幅 1100px の画面で約 560px）を基準にし、1字 12px と左右の余白で数える。 */
+  /* 題名の幅の見積もり。目盛りの列がいちばん狭いとき（幅 1100px の画面で約 560px）を基準にし、1字 12px と左右の余白で数える。
+     余白 16px の内訳: 棒の外なら、棒との間 6px と題名の下地の左右 4px ずつ。棒の中なら、棒の枠 1px と内側 4px と題名の下地 2px を左右に（mock.css の .tl-label）。 */
   var TL_NARROW_TRACK = 560;
   var TL_CHAR = 12;
   var TL_LABEL_PAD = 16;
@@ -918,7 +920,7 @@
       var span = it.occTo - it.occFrom;
       var cls = 'tl-item tl-' + t.type + ' tl-side-' + it.side + (t.state === 'done' ? ' is-done' : '');
       var style = 'left:' + (it.occFrom / days * 100) + '%;width:' + (span / days * 100) + '%;top:' + (6 + it.lane * 32) + 'px';
-      var label = '<span class="tl-label">' + esc(t.title) + '</span>';
+      var label = '<span class="tl-label"><span class="tl-label-text">' + esc(t.title) + '</span></span>';
       var basis = 'flex-basis:' + ((it.to - it.from) / span * 100) + '%';
       var mark = it.point
         ? '<span class="tl-mark tl-mark-point" style="' + basis + '"><span class="tl-diamond" aria-hidden="true"></span></span>'
@@ -1520,10 +1522,12 @@
     return true;
   }
 
-  /* 小さなメニュー（details）。外を押す・Esc で閉じる。 */
+  /* 小さなメニューと、上端の帯の「モックの切り替え」（どちらも details）。外を押す・Esc で閉じる。 */
+  var DETAILS_MENU = 'details.menu, details.mock-switch';
+
   function closeDetailsMenus(except, returnFocus) {
-    each('details.menu[open]', function (menu) {
-      if (menu === except) return;
+    each(DETAILS_MENU, function (menu) {
+      if (!menu.open || menu === except) return;
       menu.open = false;
       if (returnFocus) menu.querySelector('summary').focus();
     });
@@ -1662,7 +1666,7 @@
   }
 
   /* 段階が変わったら、段階の表示（data-step-anchor）を画面の上端に合わせ、その段階の見出しにフォーカスを移す。
-     ページの先頭に戻すと、題の右の切り替えの下に新しい段階が隠れて、進んだことが見えなかった。 */
+     ページの先頭に戻すと、新しい段階が画面の外に出て、進んだことが見えなかった。 */
   function revealStep(value) {
     var anchor = value === 'list' ? null : document.querySelector('[data-step-anchor]');
     if (anchor) anchor.scrollIntoView({ block: 'start' });
@@ -1843,7 +1847,7 @@
       }
       if (!parts.menu.contains(event.target)) closeTeamMenu(false);
     }
-    closeDetailsMenus(event.target.closest('details.menu'), false);
+    closeDetailsMenus(event.target.closest(DETAILS_MENU), false);
     var pick = event.target.closest('[data-team-pick]');
     if (pick) writeStored(TEAM_KEY, pick.getAttribute('data-team-pick'));
 
