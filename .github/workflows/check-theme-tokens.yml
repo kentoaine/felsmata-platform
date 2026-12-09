@@ -1,4 +1,4 @@
-name: theme color tokens
+name: 色と無効時の薄さのトークン
 
 on:
   pull_request:
@@ -9,4 +9,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: node --test scripts/check-theme-tokens.test.mjs
       - run: node scripts/check-theme-tokens.mjs
