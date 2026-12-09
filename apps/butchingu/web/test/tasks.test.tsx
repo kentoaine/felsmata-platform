@@ -29,7 +29,7 @@ function openTasks() {
     }),
     update: vi.fn(), assign: vi.fn(),
   } satisfies TaskRepository;
-  render(<TasksPage groupId="g" userId="a" repository={repository} />);
+  render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={() => Promise.resolve([])} />);
   return repository;
 }
 

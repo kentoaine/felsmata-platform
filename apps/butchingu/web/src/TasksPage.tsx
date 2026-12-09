@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } from "lucide-react";
+import { CalendarRange, Check, Circle, CircleDot, Columns3, Lock, Plus, SquareCheck } from "lucide-react";
+import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
 import { TaskEditor } from "./TaskEditor";
 import { Timeline } from "./Timeline";
@@ -26,8 +27,36 @@ function TaskCard({ task, type, members, showStatus, onOpen }: {
   </button>;
 }
 
-type Props = { groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository };
-export function TasksPage({ groupId, userId, readOnly, repository = taskRepository }: Props) {
+function MyFelsmataTasks({ load }: { load: ListMyTasks }) {
+  const [tasks, setTasks] = useState<MyTask[] | null>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void load().then(result => { if (active) setTasks(result); }, () => { if (active) setTasks(null); });
+    return () => { active = false; };
+  }, [load, revision]);
+  function reload() {
+    setTasks(undefined);
+    setRevision(value => value + 1);
+  }
+
+  return <section className="my-felsmata-tasks" aria-labelledby="my-felsmata-tasks">
+    <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small><Lock aria-hidden="true" />あなただけに見えます</small></header>
+    {tasks === undefined ? <p role="status">FELSMATA のタスクを読み込み中</p>
+      : tasks === null ? <div role="alert">FELSMATA のタスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
+        : tasks.length ? <ul>{tasks.map(task => {
+          const due = task.dueAt && toLocalDate(task.dueAt);
+          return <li key={task.id}>
+            <span className="task-spread"><small>未完了</small>
+              {due && <time dateTime={due} aria-label={`期限 ${due}`}>{due.slice(5).replace("-", "/")}</time>}</span>
+            <strong>{task.title}</strong>
+          </li>;
+        })}</ul> : <small>未完了のタスクはありません</small>}
+  </section>;
+}
+
+type Props = { groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository; myTasks?: ListMyTasks };
+export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks }: Props) {
   const [data, setData] = useState<TaskData | null>();
   const [revision, setRevision] = useState(0);
   const [kind, setKind] = useState<Task["kind"]>("team");
@@ -101,6 +130,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       })}</div>
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
     </>}
+    {kind === "personal" && <MyFelsmataTasks load={myTasks} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}
