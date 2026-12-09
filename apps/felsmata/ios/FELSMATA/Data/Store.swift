@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// 端末から読むもの。テストとプレビューでは固定の値に差し替える。
@@ -58,6 +59,7 @@ final class Store {
     @ObservationIgnored private var events: [BusyInterval] = []
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
+    static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
@@ -171,7 +173,11 @@ final class Store {
         todayRow.record(estimate)
         byDay[day] = todayRow
         metrics = byDay.values.sorted { $0.day < $1.day }
-        try? database.save(metrics)
+        do {
+            try database.save(metrics)
+        } catch {
+            Self.logger.error("metrics_save_failed")
+        }
 
         if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload) {
             try? await upload.send(using: api) { lastConditionUpload = $0 }
