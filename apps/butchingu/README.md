@@ -18,6 +18,8 @@ FELSMATA アプリの利用者が複数人いるチームのための WEB アプ
 |---|---|
 | [assets/](assets/) | アプリのアイコン、Bot のアバター、ロゴの案 |
 | [mocks/](mocks/) | Slack に出るメッセージの見本（2026-09） |
+| [../../docs/rebuild/butchingu/](../../docs/rebuild/butchingu/) | WEB フェーズ1の要件定義とモック設計書（2026-12-09） |
+| [mocks/web-phase1-2026-12-09/](mocks/web-phase1-2026-12-09/) | WEB フェーズ1のクリックできる静的 HTML モック（2026-12-09） |
 | [docs/sources/](docs/sources/) | 旧アプリから写した現状・API・契約（凍結資料）。出典は [../../docs/sources/README.md](../../docs/sources/README.md) |
 
 コードはまだ置いていない。画面は新しく書く。構成と旧コードの扱いは [../../docs/rebuild/04_structure.md](../../docs/rebuild/04_structure.md)、移す候補は [../../docs/rebuild/05_legacy-reuse.md](../../docs/rebuild/05_legacy-reuse.md) の B6〜B10 と C。

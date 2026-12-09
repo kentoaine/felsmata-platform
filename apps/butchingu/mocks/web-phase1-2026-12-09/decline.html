@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>辞退・日程調整の文面｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-ai="off" data-variant-stage="2" data-variant-q7="plain" data-variant-result="ok" data-variant-draft="fallback">
+<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
+    <nav class="nav" aria-label="メニュー">
+      <a href="dashboard.html">コンディション</a>
+      <a href="tasks.html">タスク</a>
+      <a href="decline.html" aria-current="page">辞退・日程調整の文面</a>
+      <a href="sharing.html">共有設定</a>
+      <a href="slack.html">Slack と通知</a>
+      <a href="invite.html">メンバーと招待</a>
+    </nav>
+    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <div class="page-head">
+        <ol class="steps" aria-label="段階">
+          <li class="step" data-when="ai:on" data-mark="stage:1"><span class="step-dot" aria-hidden="true"></span><span>同意</span></li>
+          <li class="step-line" data-when="ai:on" aria-hidden="true"></li>
+          <li class="step" data-mark="stage:2"><span class="step-dot" aria-hidden="true"></span><span>内容を選ぶ</span></li>
+          <li class="step-line" aria-hidden="true"></li>
+          <li class="step" data-when="ai:on" data-mark="stage:3"><span class="step-dot" aria-hidden="true"></span><span>作成中</span></li>
+          <li class="step-line" data-when="ai:on" aria-hidden="true"></li>
+          <li class="step" data-mark="stage:4"><span class="step-dot" aria-hidden="true"></span><span>確かめて直す</span></li>
+          <li class="step-line" aria-hidden="true"></li>
+          <li class="step" data-mark="stage:5"><span class="step-dot" aria-hidden="true"></span><span>コピー</span></li>
+        </ol>
+        <div class="stack-sm">
+          <div class="variant">
+            <span class="section-label">表示の案</span>
+            <div class="picks" role="group" aria-label="表示の案">
+              <button class="pick" type="button" data-set="ai:off;draft:fallback;stage:2">準備中（初期）</button>
+              <button class="pick" type="button" data-set="ai:on;draft:ai;stage:1">AI の下書きあり</button>
+            </div>
+            <span class="note-3" data-when="ai:on">提供元の確認が済んだあとの表示（案）</span>
+          </div>
+          <div class="variant" data-when="ai:on">
+            <span class="section-label">見本</span>
+            <div class="picks" role="group" aria-label="見本">
+              <button class="pick" type="button" data-set="result:ok">うまくいった場合</button>
+              <button class="pick" type="button" data-set="result:fail">返らなかった場合</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="stack-lg">
+      <!-- 機能フラグ OFF（初期）の1行 -->
+      <section class="card" data-when="ai:off">
+        <p>AI による下書きは準備中です。いまは、ひな形から文面を作れます。</p>
+      </section>
+
+      <!-- 段階1 同意（ai-on だけ） -->
+      <section class="stack fade-in" data-when="ai:on;stage:1">
+        <div>
+          <h1 class="page-title">文面の下書きに AI を使います</h1>
+          <p class="page-sub">この確認は初回だけです。</p>
+        </div>
+        <div class="grid-2">
+          <section class="card stack-sm">
+            <h2 class="card-title">送信先</h2>
+            <p>SB Intuitions の Sarashina</p>
+          </section>
+          <section class="card stack-sm">
+            <h2 class="card-title">送るもの</h2>
+            <ul class="list">
+              <li><span class="list-mark" aria-hidden="true"></span>文の種類</li>
+              <li><span class="list-mark" aria-hidden="true"></span>宛先の種類</li>
+              <li><span class="list-mark" aria-hidden="true"></span>文の調子</li>
+              <li><span class="list-mark" aria-hidden="true"></span>理由の種類</li>
+            </ul>
+          </section>
+          <section class="card stack-sm">
+            <h2 class="card-title">送らないもの</h2>
+            <ul class="list">
+              <li><span class="list-mark" aria-hidden="true"></span>名前、メール</li>
+              <li><span class="list-mark" aria-hidden="true"></span>会議の名前と日時</li>
+              <li><span class="list-mark" aria-hidden="true"></span>コンディションの段階と点数</li>
+              <li><span class="list-mark" aria-hidden="true"></span>あなたが書いた文</li>
+            </ul>
+          </section>
+          <section class="card stack-sm">
+            <h2 class="card-title">知っておくこと</h2>
+            <ul class="list">
+              <li><span class="list-mark" aria-hidden="true"></span>無償版では、送った内容と作られた文が、AI の学習やサービスの開発に使われることがあります。</li>
+              <li><span class="list-mark" aria-hidden="true"></span>無償版では、その利用を止められません。</li>
+              <li><span class="list-mark" aria-hidden="true"></span>送った内容は取り消せません。同意は『共有設定』からいつでもやめられます。</li>
+            </ul>
+          </section>
+        </div>
+        <label class="check"><input type="checkbox" id="decline-ack">上の内容を確かめました</label>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" data-requires="decline-ack" data-set="stage:2">同意して進む</button>
+          <button class="btn-text" type="button" data-set="draft:manual;stage:4">AI を使わずに自分で書く</button>
+        </div>
+      </section>
+
+      <!-- 段階2 内容を選ぶ -->
+      <section class="stack fade-in" data-when="stage:2">
+        <h1 class="page-title">内容を選ぶ</h1>
+        <section class="card stack-lg">
+          <div class="field">
+            <span class="section-label">文の種類</span>
+            <div class="picks">
+              <label class="pick"><input type="radio" name="kind">辞退</label>
+              <label class="pick"><input type="radio" name="kind" checked>日程の変更</label>
+              <label class="pick"><input type="radio" name="kind">非同期での参加</label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="section-label">宛先</span>
+            <div class="picks">
+              <label class="pick"><input type="radio" name="to" checked>個人</label>
+              <label class="pick"><input type="radio" name="to">チャンネル</label>
+            </div>
+          </div>
+          <div class="field">
+            <span class="section-label">文の調子</span>
+            <div class="picks">
+              <label class="pick"><input type="radio" name="tone" checked>丁寧</label>
+              <label class="pick"><input type="radio" name="tone">簡潔</label>
+            </div>
+          </div>
+          <div class="field" data-when="ai:on">
+            <div class="spread">
+              <span class="section-label">理由</span>
+              <div class="variant">
+                <span class="section-label">表示の案</span>
+                <div class="picks" role="group" aria-label="表示の案">
+                  <button class="pick" type="button" data-set="q7:plain">2つだけ</button>
+                  <button class="pick" type="button" data-set="q7:add">理由に『余裕が少ない』を足す</button>
+                </div>
+                <span class="note-3">どの案にするかは未決です（要件 Q7）</span>
+              </div>
+            </div>
+            <div class="picks">
+              <label class="pick"><input type="radio" name="reason" checked>都合がつかない</label>
+              <label class="pick"><input type="radio" name="reason">予定が立て込んでいる</label>
+              <label class="pick" data-when="q7:add"><input type="radio" name="reason">余裕が少ない</label>
+            </div>
+            <p class="note" data-when="q7:add">これを選ぶと、その事情が AI に伝わります。</p>
+          </div>
+
+          <hr class="divider">
+
+          <div class="stack">
+            <span class="section-label" data-when="ai:on">あとで差し込むもの（AI には送りません）</span>
+            <span class="section-label" data-when="ai:off">ひな形に差し込むもの</span>
+            <div class="grid-2">
+              <label class="field"><span class="field-label">会議の名前</span><input class="input" type="text" value="週次の進み具合の共有（架空）"></label>
+              <label class="field"><span class="field-label">宛名</span><input class="input" type="text" value="メンバーC"></label>
+              <label class="field"><span class="field-label">候補の日時</span><input class="input tnum" type="text" value="12/11 15:00、12/12 10:00"></label>
+            </div>
+          </div>
+        </section>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" data-when="ai:on" data-set="stage:3">下書きを作る</button>
+          <button class="btn btn-primary" type="button" data-when="ai:off" data-set="draft:fallback;stage:4">ひな形を出す</button>
+        </div>
+      </section>
+
+      <!-- 段階3 作成中（ai-on だけ） -->
+      <section class="card fade-in" data-when="ai:on;stage:3">
+        <div class="waiting">
+          <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <h1 class="card-title" role="status">下書きを作っています</h1>
+          <p class="note tnum">8 秒たっても返らないときは、ひな形を出します。</p>
+          <button class="btn-text" type="button" data-set="draft:manual;stage:4">やめて自分で書く</button>
+        </div>
+      </section>
+
+      <!-- 段階4 確かめて直す -->
+      <section class="stack fade-in" data-when="stage:4">
+        <h1 class="page-title">確かめて直す</h1>
+        <p class="note" data-when="ai:on;draft:fallback">下書きを作れませんでした。ひな形を出しています。</p>
+        <section class="card stack">
+          <label class="field">
+            <span class="field-label">文面</span>
+            <textarea class="input" id="draft-text"
+              placeholder="メンバーC さん、『週次の進み具合の共有（架空）』について、（ここに用件）。12/11 15:00 か 12/12 10:00 でしたら参加できます。"
+              data-text-ai="メンバーC さん、『週次の進み具合の共有（架空）』の時間に都合がつかなくなりました。日程を変更できますか。12/11 15:00 か 12/12 10:00 でしたら参加できます。ご都合を教えていただけると助かります。"
+              data-text-fallback="メンバーC さん、『週次の進み具合の共有（架空）』の日程を変更させてください。候補は 12/11 15:00、12/12 10:00 です。ご都合を教えてください。"></textarea>
+          </label>
+          <p class="note">送る前に、内容を確かめて直してください。送るのはあなたです。</p>
+        </section>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" data-copy="draft-text" data-set="stage:5">コピー</button>
+          <button class="btn btn-secondary" type="button" data-set="stage:2">作り直す</button>
+        </div>
+      </section>
+
+      <!-- 段階5 コピー -->
+      <section class="card stack fade-in" data-when="stage:5">
+        <h1 class="card-title">コピーしました。Slack やメールに貼り付けて、あなたが送ってください。</h1>
+        <p class="note">ブッチングからは送信しません。カレンダーの出欠も変わりません。</p>
+        <div class="actions">
+          <button class="btn btn-secondary" type="button" data-copy="draft-text">もう一度コピー</button>
+          <a class="btn-text" href="dashboard.html">コンディションに戻る</a>
+        </div>
+      </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

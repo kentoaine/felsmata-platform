@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目次｜ブッチング WEB フェーズ1 モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="page">
+  <main class="main">
+    <div class="main-inner stack-lg">
+      <header>
+        <h1 class="page-title">ブッチング WEB フェーズ1 モック</h1>
+        <p class="note">画面の流れと文言、未決事項の案の見比べを確かめるためのモックです。</p>
+        <p class="note">データはすべて架空で、どこにも保存・送信しません。</p>
+      </header>
+
+      <section class="card">
+        <div class="card-head"><h2 class="card-title">たどれる流れ</h2></div>
+        <div class="rows">
+          <div class="row">
+            <span class="flow-name">作る側</span>
+            <div class="flow">
+              <a href="login.html">Google でログイン</a><span class="flow-arrow">→</span>
+              <a href="groups-new.html">グループを作る</a><span class="flow-arrow">→</span>
+              <a href="invite.html">メンバーと招待</a><span class="flow-arrow">→</span>
+              <a href="dashboard.html">コンディション</a>
+            </div>
+          </div>
+          <div class="row">
+            <span class="flow-name">招かれた側</span>
+            <div class="flow">
+              <a href="join.html">招待を受けて参加</a><span class="flow-arrow">→</span>
+              <a href="dashboard.html">コンディション</a>
+            </div>
+          </div>
+          <div class="row">
+            <span class="flow-name">コンディション</span>
+            <div class="flow">
+              <a href="dashboard.html">コンディション</a><span class="flow-arrow">→</span>
+              <a href="member.html">メンバー詳細</a><span class="flow-arrow">→</span>
+              <a href="dashboard.html">コンディション</a><span class="flow-arrow">→</span>
+              <a href="sharing.html">共有設定</a>
+            </div>
+          </div>
+          <div class="row">
+            <span class="flow-name">Slack</span>
+            <div class="flow">
+              <a href="slack.html">Slack と通知</a><span class="flow-arrow">→</span>
+              <a href="slack-preview.html">投稿される文面</a><span class="flow-arrow">→</span>
+              <a href="slack.html">Slack と通知</a>
+            </div>
+          </div>
+          <div class="row">
+            <span class="flow-name">辞退</span>
+            <div class="flow">
+              <a href="dashboard.html">コンディション</a><span class="flow-arrow">→</span>
+              <a href="decline.html">辞退・日程調整の文面</a>
+            </div>
+          </div>
+          <div class="row">
+            <span class="flow-name">タスク</span>
+            <div class="flow">
+              <a href="tasks.html">タスク</a><span class="flow-arrow">→</span>
+              <a href="task-new.html">タスクを追加</a><span class="flow-arrow">→</span>
+              <a href="tasks.html">タスク</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2 class="card-title">未決の切り替えがある画面</h2></div>
+        <ul class="list">
+          <li><a class="strong" href="dashboard.html">コンディション</a><span class="note">要件 Q1</span></li>
+          <li><a class="strong" href="join.html">招待を受けて参加</a><span class="t3">・</span><a class="strong" href="sharing.html">共有設定</a><span class="note">要件 Q1</span></li>
+          <li><a class="strong" href="invite.html">メンバーと招待</a><span class="note">要件 Q6</span></li>
+          <li><a class="strong" href="slack.html">Slack と通知</a><span class="t3">・</span><a class="strong" href="slack-preview.html">投稿される文面</a><span class="note">要件 Q2・Q3・Q9</span></li>
+          <li><a class="strong" href="decline.html">辞退・日程調整の文面</a><span class="note">要件 Q4（機能フラグ。決定済み）・Q7</span></li>
+          <li><a class="strong" href="tasks.html">タスク</a><span class="t3">・</span><a class="strong" href="task-new.html">タスクを追加</a><span class="note">要件 Q8</span></li>
+        </ul>
+      </section>
+    </div>
+  </main>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

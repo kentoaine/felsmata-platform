@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>コンディション｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-q1="axes">
+<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
+    <nav class="nav" aria-label="メニュー">
+      <a href="dashboard.html" aria-current="page">コンディション</a>
+      <a href="tasks.html">タスク</a>
+      <a href="decline.html">辞退・日程調整の文面</a>
+      <a href="sharing.html">共有設定</a>
+      <a href="slack.html">Slack と通知</a>
+      <a href="invite.html">メンバーと招待</a>
+    </nav>
+    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <header class="page-head">
+        <div>
+          <h1 class="page-title">コンディション</h1>
+          <p class="page-sub tnum">12月9日（水）</p>
+        </div>
+        <div class="variant">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="q1:overall">段階だけ</button>
+            <button class="pick" type="button" data-set="q1:axes">軸の段階も</button>
+          </div>
+          <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
+          <span class="note-3">点数まで出す案は、要件の Q1 を見てください。</span>
+        </div>
+      </header>
+
+      <div class="stack">
+        <section class="card">
+          <div class="card-head"><h2 class="card-title">今日</h2></div>
+          <div class="rows">
+            <a class="row row-link" href="member.html">
+              <span class="avatar" aria-hidden="true">A</span>
+              <span class="row-name">メンバーA（あなた）</span>
+              <span class="row-grow">
+                <span class="level lv-steady"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-blue">いつもどおり</span></span>
+                <span class="inline" data-when="q1:axes">
+                  <span class="chip chip-neutral"><span class="axis-name">睡眠</span>基準付近</span>
+                  <span class="chip chip-neutral"><span class="axis-name">回復</span>ふだん並み</span>
+                  <span class="chip chip-neutral"><span class="axis-name">予定</span>ゆとり少なめ</span>
+                </span>
+              </span>
+              <span class="row-end"><time class="note-3">8:12</time><span class="chev" aria-hidden="true"></span></span>
+            </a>
+            <a class="row row-link" href="member.html">
+              <span class="avatar" aria-hidden="true">B</span>
+              <span class="row-name">メンバーB</span>
+              <span class="row-grow">
+                <span class="level lv-low"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-lavender">余裕は少なめ</span></span>
+                <span class="inline" data-when="q1:axes">
+                  <span class="chip chip-lavender"><span class="axis-name">睡眠</span>短め</span>
+                  <span class="chip chip-neutral"><span class="axis-name">回復</span>ふだん並み</span>
+                  <span class="chip chip-lavender"><span class="axis-name">予定</span>ゆとりほぼなし</span>
+                </span>
+              </span>
+              <span class="row-end"><time class="note-3">7:40</time><span class="chev" aria-hidden="true"></span></span>
+            </a>
+            <a class="row row-link" href="member.html">
+              <span class="avatar" aria-hidden="true">C</span>
+              <span class="row-name">メンバーC</span>
+              <span class="row-grow">
+                <span class="level lv-good"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-action">余裕あり</span></span>
+              </span>
+              <span class="row-end"><time class="note-3">9:05</time><span class="chev" aria-hidden="true"></span></span>
+            </a>
+            <a class="row row-link" href="member.html">
+              <span class="avatar" aria-hidden="true">D</span>
+              <span class="row-name">メンバーD</span>
+              <span class="row-grow">
+                <span class="level lv-private"><span class="ring" aria-hidden="true"></span><span class="chip chip-muted">非公開</span></span>
+              </span>
+              <span class="row-end"><span class="note-3">—</span><span class="chev" aria-hidden="true"></span></span>
+            </a>
+          </div>
+        </section>
+        <p class="note-3">これは今日の余裕の目安で、体の状態を判定するものではありません。</p>
+
+        <div class="grid-2">
+          <section class="card stack">
+            <h2 class="card-title">あなたの共有</h2>
+            <div class="inline">
+              <span class="note">いまの範囲</span>
+              <span class="chip chip-neutral" data-when="q1:axes">軸の段階も</span>
+              <span class="chip chip-neutral" data-when="q1:overall">総合の段階だけ</span>
+            </div>
+            <div><a class="btn btn-secondary" href="sharing.html">共有を変える</a></div>
+          </section>
+          <section class="card stack">
+            <h2 class="card-title">あなたの今日</h2>
+            <span class="level lv-steady"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-blue">いつもどおり</span></span>
+            <div><a class="btn btn-secondary" href="decline.html">辞退・日程調整の文面を用意する</a></div>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>投稿される文面｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-q3="1">
+<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
+    <nav class="nav" aria-label="メニュー">
+      <a href="dashboard.html">コンディション</a>
+      <a href="tasks.html">タスク</a>
+      <a href="decline.html">辞退・日程調整の文面</a>
+      <a href="sharing.html">共有設定</a>
+      <a href="slack.html" aria-current="page">Slack と通知</a>
+      <a href="invite.html">メンバーと招待</a>
+    </nav>
+    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <a class="btn-text" href="slack.html">Slack と通知に戻る</a>
+      <header class="page-head">
+        <h1 class="page-title">投稿される文面</h1>
+        <div class="variant">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="q3:1">案1 段階だけ</button>
+            <button class="pick" type="button" data-set="q3:2">案2 軸つき</button>
+            <button class="pick" type="button" data-set="q3:3">案3 さらに抑える</button>
+          </div>
+          <span class="note-3">どの案にするかは未決です（要件 Q3）</span>
+        </div>
+      </header>
+
+      <div class="stack">
+        <section class="card stack">
+          <h2 class="card-title">Slack での見え方</h2>
+          <div class="slack">
+            <div class="slack-channel">#mock-team-notify</div>
+            <div class="post">
+              <span class="post-icon" aria-hidden="true">B</span>
+              <div>
+                <div class="post-meta"><span class="strong">ブッチング</span><span class="chip chip-neutral">アプリ</span><time class="t3">8:05</time></div>
+                <p class="post-body fade-in" data-when="q3:1">メンバーB さんの今日のコンディションは『余裕は少なめ』です。本人が共有を許可しています。欠席や予定変更の連絡ではありません。</p>
+                <p class="post-body fade-in" data-when="q3:2">メンバーB さんの今日のコンディションは『余裕は少なめ』です（睡眠が短め、予定のゆとりがほぼない）。本人が共有を許可しています。欠席や予定変更の連絡ではありません。</p>
+                <p class="post-body fade-in" data-when="q3:3">メンバーB さんから、今日は余裕が少なめとの共有がありました。欠席や予定変更の連絡ではありません。</p>
+              </div>
+            </div>
+          </div>
+          <p class="note-3" data-when="q3:2">案2 は、グループに軸の段階まで見せる案（要件 Q1 の B）を選んだときだけ使えます。</p>
+        </section>
+
+        <div class="grid-2">
+          <section class="card stack-sm">
+            <h2 class="card-title">この文面に入らないもの</h2>
+            <ul class="list">
+              <li><span class="list-mark" aria-hidden="true"></span>点数、睡眠時間・心拍・HRV などの数値</li>
+              <li><span class="list-mark" aria-hidden="true"></span>会議やタスクの名前</li>
+              <li><span class="list-mark" aria-hidden="true"></span>原因の説明</li>
+              <li><span class="list-mark" aria-hidden="true"></span>どうすべきかの指示</li>
+            </ul>
+          </section>
+          <section class="card stack-sm">
+            <h2 class="card-title">出ないとき</h2>
+            <ul class="list">
+              <li><span class="list-mark" aria-hidden="true"></span>共有を非公開にしているとき</li>
+              <li><span class="list-mark" aria-hidden="true"></span>知らせない時間帯</li>
+              <li><span class="list-mark" aria-hidden="true"></span>同じ日に、すでに1回知らせたあと</li>
+            </ul>
+          </section>
+        </div>
+
+        <p class="note-3">依頼の例にあった、負荷やストレスの度合いを言い切る言い方を使うかは未決で、このモックには入れていません（要件 Q3）。</p>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

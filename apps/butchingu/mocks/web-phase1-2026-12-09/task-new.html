@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タスクを追加｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-scope="team" data-variant-levels="off">
+<div class="mock-bar" role="note"><span>モック｜表示はすべて架空のデータです。保存・送信は行われません。</span><a href="index.html">目次</a></div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div><div class="brand-name">ブッチング</div><div class="brand-group">架空ゼミ 第3班</div></div>
+    <nav class="nav" aria-label="メニュー">
+      <a href="dashboard.html">コンディション</a>
+      <a href="tasks.html" aria-current="page">タスク</a>
+      <a href="decline.html">辞退・日程調整の文面</a>
+      <a href="sharing.html">共有設定</a>
+      <a href="slack.html">Slack と通知</a>
+      <a href="invite.html">メンバーと招待</a>
+    </nav>
+    <div class="me"><span class="me-name">メンバーA（あなた）</span><span class="me-mail">member-a@example.invalid</span><a class="btn-text" href="login.html">ログアウト</a></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <a class="btn-text" href="tasks.html">タスクに戻る</a>
+      <header class="page-head">
+        <h1 class="page-title">タスクを追加</h1>
+      </header>
+
+      <div class="stack">
+        <section class="card stack-lg">
+          <label class="field">
+            <span class="field-label">題名</span>
+            <input class="input" id="task-title" type="text" maxlength="120" placeholder="例: 中間発表の配布資料（架空）" autocomplete="off">
+          </label>
+
+          <div class="field">
+            <span class="field-label">区分</span>
+            <div class="picks">
+              <label class="pick"><input type="radio" name="scope" value="team" data-state="scope">チーム</label>
+              <label class="pick"><input type="radio" name="scope" value="personal" data-state="scope">個人</label>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="spread">
+              <span class="field-label">種類</span>
+              <span class="inline"><span class="note-3">作成者だけ</span><button class="btn-text" type="button" data-open="modal-types">種類を編集</button></span>
+            </div>
+            <div class="picks">
+              <label class="pick"><input type="radio" name="type" checked><span class="dot dot-urgent" aria-hidden="true"></span>緊急</label>
+              <label class="pick"><input type="radio" name="type"><span class="dot dot-homework" aria-hidden="true"></span>宿題</label>
+              <label class="pick"><input type="radio" name="type"><span class="dot dot-regular" aria-hidden="true"></span>定例</label>
+              <label class="pick"><input type="radio" name="type"><span class="dot dot-other" aria-hidden="true"></span>その他</label>
+            </div>
+          </div>
+
+          <label class="field">
+            <span class="field-label">締切（任意）</span>
+            <input class="input input-date tnum" type="date" min="2026-12-09">
+          </label>
+
+          <div class="field">
+            <div class="spread">
+              <span class="field-label">担当</span>
+              <div class="variant" data-when="scope:team">
+                <span class="section-label">表示の案</span>
+                <div class="picks" role="group" aria-label="表示の案">
+                  <button class="pick" type="button" data-set="levels:off">並べない</button>
+                  <button class="pick" type="button" data-set="levels:on">段階を並べる</button>
+                </div>
+                <span class="note-3">担当の段階を並べるかは決まっていません（要件 AC-3-07）</span>
+              </div>
+            </div>
+
+            <div class="rows" data-when="scope:team">
+              <label class="row check">
+                <input type="checkbox" checked>
+                <span class="avatar" aria-hidden="true">A</span>
+                <span class="row-name">メンバーA（あなた）</span>
+                <span class="level lv-steady" data-when="levels:on"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-blue">いつもどおり</span></span>
+              </label>
+              <label class="row check">
+                <input type="checkbox">
+                <span class="avatar" aria-hidden="true">B</span>
+                <span class="row-name">メンバーB</span>
+                <span class="level lv-low" data-when="levels:on"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-lavender">余裕は少なめ</span></span>
+              </label>
+              <label class="row check">
+                <input type="checkbox">
+                <span class="avatar" aria-hidden="true">C</span>
+                <span class="row-name">メンバーC</span>
+                <span class="level lv-good" data-when="levels:on"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="chip chip-action">余裕あり</span></span>
+              </label>
+              <label class="row check">
+                <input type="checkbox">
+                <span class="avatar" aria-hidden="true">D</span>
+                <span class="row-name">メンバーD</span>
+                <span class="level lv-private" data-when="levels:on"><span class="ring" aria-hidden="true"></span><span class="chip chip-muted">非公開</span></span>
+              </label>
+            </div>
+            <p class="note-3" data-when="scope:team">誰も選ばなくても追加できます。</p>
+
+            <div class="rows is-disabled" data-when="scope:personal">
+              <label class="row check">
+                <input type="checkbox" checked disabled>
+                <span class="avatar" aria-hidden="true">A</span>
+                <span class="row-name">メンバーA（あなた）</span>
+              </label>
+            </div>
+            <p class="note-3" data-when="scope:personal">個人タスクの担当は、作った本人です。</p>
+          </div>
+        </section>
+
+        <div class="actions">
+          <a class="btn btn-primary" href="tasks.html" data-requires-input="task-title">追加する</a>
+          <a class="btn-text" href="tasks.html">やめる</a>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+
+<div class="modal-backdrop" id="modal-types" hidden>
+  <div class="modal stack" role="dialog" aria-modal="true" aria-labelledby="types-title">
+    <div>
+      <p class="modal-title" id="types-title">種類を編集</p>
+      <p class="note-3">種類の決め方は未決です（要件 Q8）。</p>
+    </div>
+    <div>
+      <div class="type-row"><span class="dot dot-urgent" aria-hidden="true"></span><span class="grow">緊急</span><button class="btn-text" type="button" aria-label="緊急を上へ">上へ</button><button class="btn-text" type="button" aria-label="緊急を下へ">下へ</button><button class="btn-text" type="button">消す</button></div>
+      <div class="type-row"><span class="dot dot-homework" aria-hidden="true"></span><span class="grow">宿題</span><button class="btn-text" type="button" aria-label="宿題を上へ">上へ</button><button class="btn-text" type="button" aria-label="宿題を下へ">下へ</button><button class="btn-text" type="button">消す</button></div>
+      <div class="type-row"><span class="dot dot-regular" aria-hidden="true"></span><span class="grow">定例</span><button class="btn-text" type="button" aria-label="定例を上へ">上へ</button><button class="btn-text" type="button" aria-label="定例を下へ">下へ</button><button class="btn-text" type="button">消す</button></div>
+      <div class="type-row"><span class="dot dot-other" aria-hidden="true"></span><span class="grow">その他</span><button class="btn-text" type="button" aria-label="その他を上へ">上へ</button><button class="btn-text" type="button" aria-label="その他を下へ">下へ</button><button class="btn-text" type="button">消す</button></div>
+    </div>
+    <label class="field">
+      <span class="field-label">種類を足す</span>
+      <input class="input" type="text" maxlength="20" placeholder="例: 調べもの" autocomplete="off">
+    </label>
+    <div class="actions">
+      <button class="btn-text" type="button" data-close>閉じる</button>
+      <button class="btn btn-primary" type="button" data-flash="保存しました">保存</button>
+    </div>
+  </div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>
