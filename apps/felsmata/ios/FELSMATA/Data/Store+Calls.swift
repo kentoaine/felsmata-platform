@@ -4,7 +4,11 @@ import Foundation
 extension Store {
     /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話と、まだ確かめていない項目を拾う。
     func refreshCalls(now: Date = .now) async {
-        try? database.removeTranscripts(before: now.addingTimeInterval(-Self.transcriptRetention))
+        do {
+            try database.removeTranscripts(before: now.addingTimeInterval(-Self.transcriptRetention))
+        } catch {
+            Self.logger.error("transcript_cleanup_failed")
+        }
         recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
         let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
         unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
