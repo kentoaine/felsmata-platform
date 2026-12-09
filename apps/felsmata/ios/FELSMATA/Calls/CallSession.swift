@@ -277,7 +277,11 @@ final class CallSession: Identifiable {
         }
         let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
         let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
-        try? store.database.save(record)
+        do {
+            try store.database.save(record)
+        } catch {
+            Self.logger.error("transcript_save_failed")
+        }
         try? store.memory.remember(lines.filter { !$0.fromAI }.map(\.text).suffix(20))
         unfinished = record
         await finish()
@@ -309,7 +313,11 @@ final class CallSession: Identifiable {
     /// やり直さずに、端末に残した記録を消す。
     func discard() async {
         guard let callID else { return }
-        try? store.database.removeTranscript(callId: callID)
+        do {
+            try store.database.removeTranscript(callId: callID)
+        } catch {
+            Self.logger.error("transcript_remove_failed")
+        }
         await store.refreshCalls()
     }
 

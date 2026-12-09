@@ -1,0 +1,12 @@
+name: iOS の端末DB書き込みエラー
+
+on:
+  pull_request:
+  push:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node scripts/check-ios-db-errors.mjs

@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// 端末から読むもの。テストとプレビューでは固定の値に差し替える。
@@ -16,6 +17,7 @@ struct DeviceSources {
 @Observable
 final class Store {
     static let sleepNeedMinutes = 450.0
+    private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
@@ -171,7 +173,11 @@ final class Store {
         todayRow.scheduleScore = estimate?.scheduleScore
         byDay[day] = todayRow
         metrics = byDay.values.sorted { $0.day < $1.day }
-        try? database.save(metrics)
+        do {
+            try database.save(metrics)
+        } catch {
+            Self.logger.error("metrics_save_failed")
+        }
 
         if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload) {
             try? await upload.send(using: api) { lastConditionUpload = $0 }
