@@ -80,25 +80,38 @@ describe("buildDayPlan", () => {
     expect(line("manual", input.tasks)).toBe("テストさん、どないしたん？");
   });
 
-  it("本人からかけた通話の第一声には、重複しない問いかけが複数ある", () => {
-    expect(MANUAL_OPENINGS.length).toBeGreaterThanOrEqual(2);
+  it("本人からかけた通話の第一声には、重複しない気さくな問いかけが6つある", () => {
+    expect(MANUAL_OPENINGS).toHaveLength(6);
     expect(new Set(MANUAL_OPENINGS).size).toBe(MANUAL_OPENINGS.length);
     for (const candidate of MANUAL_OPENINGS) {
-      expect(candidate).toMatch(/？$/);
+      expect(candidate).toMatch(/^[^。！？!?]+？$/u);
+      expect(candidate).not.toMatch(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u);
+      expect(candidate).not.toMatch(/です|ます|でしょう/);
+      expect(candidate.match(/\{name\}/g)).toHaveLength(1);
     }
   });
 
-  it("本人からかけた通話は乱数で第一声を選び、名前があれば先頭に付ける", async () => {
+  it("本人からかけた通話は乱数で第一声を選び、候補に合わせて名前を入れる", async () => {
     const plan = await buildDayPlan(input);
     const line = (value: number, displayName: string) => buildCallVariables({
       kind: "manual", now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
       plan, tasks: input.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [],
     }, () => value).opening_line;
 
-    expect(line(0, "")).toBe(MANUAL_OPENINGS[0]);
-    expect(line(1 - Number.EPSILON, "")).toBe(MANUAL_OPENINGS.at(-1));
+    for (const value of [0, 1, NaN, -0.1]) {
+      expect(line(value, "")).toBe("どないしたん？");
+    }
+    expect(line(1 - Number.EPSILON, "")).toBe(MANUAL_OPENINGS.at(-1)?.replace("{name}", ""));
     for (const [index, candidate] of MANUAL_OPENINGS.entries()) {
-      expect(line((index + 0.5) / MANUAL_OPENINGS.length, "テスト")).toBe(`テストさん、${candidate}`);
+      const value = (index + 0.5) / MANUAL_OPENINGS.length;
+      const withName = line(value, "テスト");
+      const withoutName = line(value, "");
+      expect(withName).toBe(candidate.replace("{name}", "テストさん、"));
+      expect(withoutName).toBe(candidate.replace("{name}", ""));
+      const greeting = withoutName.match(/^(?:もしもし|はいはーい|おっ)、/)?.[0] ?? "";
+      expect(withName).toContain(`${greeting}テストさん、`);
+      expect(withName).not.toMatch(/^、|、、/);
+      expect(withoutName).not.toMatch(/^、|、、/);
     }
   });
 });

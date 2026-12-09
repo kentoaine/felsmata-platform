@@ -35,12 +35,12 @@ export interface CallVariables {
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
 
 export const MANUAL_OPENINGS = [
-  "どないしたん？",
-  "おっ、なんかあったん？",
-  "今日は何しゃべろか？",
-  "なんか聞いてほしいことあるん？",
-  "もしもし、どしたん？",
-  "はいはーい、どないしたん？",
+  "{name}どないしたん？",
+  "おっ、{name}なんかあったん？",
+  "おっ、{name}なんか思いついたん？",
+  "{name}なんか聞いてほしいことあるん？",
+  "もしもし、{name}どしたん？",
+  "はいはーい、{name}どないしたん？",
 ] as const;
 
 const GOALS: Record<CallKind, string> = {
@@ -92,7 +92,7 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
       return firstFocus ? `${name}いまちょっと空いてるやん。${firstFocus}を25分だけやらへん？` : `${name}いまちょっと空いてるやん。1つだけ進めへん？`;
     case "manual": {
       const line = MANUAL_OPENINGS[Math.floor(random() * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
-      return `${name}${line}`;
+      return line.replace("{name}", () => name);
     }
   }
 }
