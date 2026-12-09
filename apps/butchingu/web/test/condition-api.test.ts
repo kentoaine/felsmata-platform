@@ -1,0 +1,47 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { apiRequest } from "../src/api";
+import { conditionRepository as repo, todayLabel } from "../src/conditions";
+
+vi.mock("../src/api", { spy: true });
+const request = vi.mocked(apiRequest);
+afterEach(() => request.mockReset());
+const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+const at = "2026-12-10T09:05:00+09:00";
+
+it("グループのコンディションの応答を画面の項目に変換する", async () => {
+  request.mockResolvedValueOnce(Response.json({ members: [
+    { user_id: id, state: "hidden" },
+    { user_id: id, state: "waiting" },
+    { user_id: id, state: "shared", level: "steady", axes: null, updated_at: at },
+    { user_id: id, state: "shared", level: "good", axes: { sleep: "high", schedule: null }, updated_at: at },
+  ] }));
+  const name = "メンバー 0f8fad5b";
+  expect(await repo.load("g/1")).toEqual([
+    { id, name, state: "hidden" },
+    { id, name, state: "waiting" },
+    { id, name, state: "shared", level: "steady", axes: null, updatedAt: at },
+    { id, name, state: "shared", level: "good", axes: { sleep: "high", schedule: null }, updatedAt: at },
+  ]);
+  expect(request).toHaveBeenCalledWith("/v1/groups/g%2F1/conditions");
+});
+
+it("点数・回復の軸・形の合わない行を含む応答を拒む", async () => {
+  const shared = { user_id: id, state: "shared", level: "good", axes: { sleep: "high", schedule: "mid" }, updated_at: at };
+  for (const row of [
+    { ...shared, score: 80 },
+    { ...shared, axes: { ...shared.axes, recovery: "high" } },
+    { ...shared, axes: { ...shared.axes, sleep_score: 70 } },
+    { user_id: id, state: "hidden", level: "good" },
+    { user_id: id, state: "waiting", updated_at: at },
+    { ...shared, level: "great" },
+    { ...shared, updated_at: "yesterday" },
+  ]) {
+    request.mockResolvedValueOnce(Response.json({ members: [row] }));
+    await expect(repo.load("g")).rejects.toThrow();
+  }
+});
+
+it("今日を東京の 4 時で区切る", () => {
+  expect(todayLabel(new Date("2026-12-09T18:59:00Z"))).toBe("12月9日（水）");
+  expect(todayLabel(new Date("2026-12-09T19:00:00Z"))).toBe("12月10日（木）");
+});
