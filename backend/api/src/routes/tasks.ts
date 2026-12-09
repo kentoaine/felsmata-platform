@@ -109,27 +109,13 @@ export async function decomposeTask(
       memories: context.memories,
     }),
   });
-  const pendingIds = task.fm_task_steps.filter((step) => step.done_at === null).map((step) => step.id);
-  const kept = task.fm_task_steps.length - pendingIds.length;
-  const inserted = await db.insert("fm_task_steps", result.steps.map((step, index) => ({
-    task_id: task.id,
-    title: step.title.slice(0, 120),
-    minutes: step.minutes,
-    position: kept + index,
-  })), stepRow);
-  if (pendingIds.length > 0) {
-    try {
-      await db.remove("fm_task_steps", `id=in.(${pendingIds.join(",")})&done_at=is.null`);
-    } catch (error) {
-      await db.remove("fm_task_steps", `id=in.(${inserted.map((step) => step.id).join(",")})`);
-      throw error;
-    }
-  }
-  await db.update("fm_tasks", `id=eq.${task.id}`, {
-    goal: (task.goal || result.goal).slice(0, 200),
-    load: result.load,
-    decompose_failed: false,
-  }, taskRow);
+  const steps = await db.rpc("fm_replace_task_steps", {
+    p_task_id: task.id,
+    p_steps: result.steps.map((step) => ({ title: step.title.slice(0, 120), minutes: step.minutes })),
+    p_goal: result.goal.slice(0, 200),
+    p_load: result.load,
+  }, stepRow.array());
+  if (steps.length === 0) throw new HttpError(404, "task_not_found");
 }
 
 async function oneTask(db: Db, taskId: string): Promise<TaskWithSteps> {

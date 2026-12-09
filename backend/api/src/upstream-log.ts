@@ -9,6 +9,7 @@ const rpcs = [
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
+  "fm_replace_task_steps",
 ] as const;
 
 export type DbTable = typeof tables[number];

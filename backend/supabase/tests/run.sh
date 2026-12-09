@@ -13,3 +13,5 @@ run "$here/bootstrap.sql"
 for f in "$here"/../migrations/*.sql; do run "$f"; done
 run "$here/rls.sql"
 run "$here/mcp_oauth.sql"
+run "$here/replace_task_steps.sql"
+sh "$here/replace_task_steps_concurrent.sh" "$work"

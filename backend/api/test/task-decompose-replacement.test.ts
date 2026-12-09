@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import { HttpError } from "../src/http";
-import { stepRow, taskRow, type StepRow, type TaskWithSteps } from "../src/models";
+import type { StepRow, TaskWithSteps } from "../src/models";
 import { tasks } from "../src/routes/tasks";
+import { fakeReplaceTaskSteps } from "./fake-replace-task-steps";
 
 const taskId = "11111111-1111-4111-8111-111111111111";
 const now = "2026-12-09T08:00:00Z";
@@ -24,25 +25,14 @@ function setup(original: StepRow[], decomposeFailed = true) {
     fm_task_steps: [...original], decompose_failed: decomposeFailed,
   };
   const db = new Db("https://db.example", "", "", (url, init) => {
-    const { pathname, searchParams } = new URL(url);
-    const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
+    const { pathname } = new URL(url);
     if (pathname.endsWith("/fm_memories")) return Promise.resolve(Response.json([]));
-    if (pathname.endsWith("/fm_tasks")) {
-      if (init.method === "PATCH") Object.assign(task, taskRow.partial().parse(body));
+    if (pathname.endsWith("/fm_tasks") && init.method === "GET") {
       return Promise.resolve(Response.json([task]));
     }
-    if (pathname.endsWith("/fm_task_steps") && init.method === "POST") {
-      const rows = stepRow.omit({ id: true, done_at: true }).array().parse(body)
-        .map((row) => ({ ...row, id: crypto.randomUUID(), done_at: null }));
-      task.fm_task_steps.push(...rows);
-      return Promise.resolve(Response.json(rows));
-    }
-    if (pathname.endsWith("/fm_task_steps") && init.method === "DELETE") {
-      const ids = /^in\.\((.+)\)$/.exec(searchParams.get("id") ?? "")?.[1]?.split(",");
-      if (!ids) throw new Error("step IDs required");
-      task.fm_task_steps = task.fm_task_steps.filter((row) =>
-        !ids.includes(row.id) || (searchParams.get("done_at") === "is.null" && row.done_at !== null));
-      return Promise.resolve(new Response(null, { status: 204 }));
+    if (pathname.endsWith("/rpc/fm_replace_task_steps") && init.method === "POST") {
+      const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
+      return Promise.resolve(Response.json(fakeReplaceTaskSteps([task], body)));
     }
     throw new Error("unexpected database request");
   });
@@ -61,34 +51,33 @@ function setup(original: StepRow[], decomposeFailed = true) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("POST /tasks/:id/decompose", () => {
-  it("新しい歩を追加できなければ元の歩と失敗フラグを保つ", async () => {
+  it.each([true, false])("置き換え RPC の失敗時は元の歩と失敗フラグ (%s) を保つ", async (flag) => {
     const original = [step(0, now), step(1, null)];
-    const { db, task, decompose } = setup(original, false);
-    vi.spyOn(db, "insert").mockRejectedValueOnce(new HttpError(502, "database_error"));
-    const remove = vi.spyOn(db, "remove");
-    expect((await decompose()).status).toBe(502);
-    expect(remove).not.toHaveBeenCalled();
+    const { db, task, decompose } = setup(original, flag);
+    vi.spyOn(db, "rpc").mockRejectedValueOnce(new HttpError(502, "database_error"));
+    const response = await decompose();
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "database_error" });
     expect(task.fm_task_steps).toEqual(original);
-    expect(task.decompose_failed).toBe(false);
+    expect(task.decompose_failed).toBe(flag);
   });
 
-  it("元の歩を削除できなければ、追加した歩だけを取り消す", async () => {
-    const original = [step(0, now), step(1, null), step(2, null)];
-    const { db, task, decompose } = setup(original);
-    vi.spyOn(db, "remove").mockRejectedValueOnce(new HttpError(502, "database_error"));
-    expect((await decompose()).status).toBe(502);
-    expect(task.fm_task_steps).toEqual(original);
-    expect(task.decompose_failed).toBe(true);
+  it("置き換え RPC が0行を返したら task_not_found を返す", async () => {
+    const { db, decompose } = setup([]);
+    vi.spyOn(db, "rpc").mockResolvedValueOnce([]);
+    const response = await decompose();
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "task_not_found" });
   });
 
-  it("完了した歩を保ち、新しい歩をその件数から並べて失敗フラグを戻す", async () => {
-    const done = step(0, now);
+  it("完了した歩を保ち、その位置に続けて新しい歩を並べて失敗フラグを戻す", async () => {
+    const done = step(7, now);
     const { decompose } = setup([done, step(1, null), step(2, null)]);
     const response = await decompose();
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       decompose_failed: false, goal: result.goal, load: result.load,
-      fm_task_steps: [done, ...result.steps.map((row, index) => ({ ...row, position: index + 1 }))],
+      fm_task_steps: [done, ...result.steps.map((row, index) => ({ ...row, position: index + 8 }))],
     });
   });
 
@@ -103,12 +92,15 @@ describe("POST /tasks/:id/decompose", () => {
     expect(task.fm_task_steps).toContainEqual(finishing);
   });
 
-  it("未完了の歩が0件なら削除せずに追加する", async () => {
-    const done = step(0, now);
-    const { db, task, decompose } = setup([done]);
-    const remove = vi.spyOn(db, "remove");
+  it("モデルの長いタイトルとゴールを上限まで切り詰め、1回の RPC に渡す", async () => {
+    const { db, model, decompose } = setup([]);
+    const rpc = vi.spyOn(db, "rpc");
+    const answer = { goal: "目".repeat(201), load: "heavy", steps: [{ title: "歩".repeat(121), minutes: 5 }] };
+    model.mockReturnValueOnce(Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
     expect((await decompose()).status).toBe(200);
-    expect(remove).not.toHaveBeenCalled();
-    expect(task.fm_task_steps).toMatchObject([done, ...result.steps]);
+    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc.mock.calls[0]?.slice(0, 2)).toEqual(["fm_replace_task_steps", {
+      p_task_id: taskId, p_steps: [{ title: "歩".repeat(120), minutes: 5 }], p_goal: "目".repeat(200), p_load: "heavy",
+    }]);
   });
 });

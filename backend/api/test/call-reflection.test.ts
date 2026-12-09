@@ -7,6 +7,7 @@ import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
 import type { TaskWithSteps } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
+import { fakeReplaceTaskSteps } from "./fake-replace-task-steps";
 
 const env = {
   OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo",
@@ -83,20 +84,8 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failReq
         }
         return json(ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open"));
       }
-      case "fm_task_steps": {
-        if (method === "DELETE") {
-          const ids = searchParams.get("id");
-          for (const row of tasks) {
-            row.fm_task_steps = row.fm_task_steps.filter((step) =>
-              !ids?.includes(step.id) || (searchParams.has("done_at") && step.done_at !== null));
-          }
-          return Promise.resolve(new Response(null, { status: 204 }));
-        }
-        const rows = z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array().parse(body)
-          .map((step) => ({ ...step, id: crypto.randomUUID(), done_at: null }));
-        for (const step of rows) tasks.find((row) => row.id === step.task_id)?.fm_task_steps.push(step);
-        return json(rows);
-      }
+      case "rpc/fm_replace_task_steps":
+        return json(fakeReplaceTaskSteps(tasks, body));
       case "fm_call_items": {
         if (method === "POST") {
           const rows = z.object({ call_id: z.string(), item_group: z.string(), title: z.string(), detail: z.record(z.string(), z.unknown()) })
@@ -341,12 +330,13 @@ describe("通話の内容をタスクと計画に反映する", () => {
     }
   });
 
-  it("歩の入れ替え後に本体の更新が失敗しても、再試行で歩が重複しない", async () => {
-    const state = fakeDb();
-    vi.spyOn(state.db, "update").mockRejectedValueOnce(new HttpError(502, "database_error"));
+  it("置き換え RPC が一度失敗しても、再試行で歩を一組だけ保存する", async () => {
+    let attempts = 0;
+    const state = fakeDb({ failRequest: (table) => table === "rpc/fm_replace_task_steps" && ++attempts === 1 });
     const asked = stubModel({ task_decomposition: decomposition });
     const response = await applyNewTasks(state, ["資料を読む"]);
     expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
+    expect(attempts).toBe(2);
     expect(asked).toHaveLength(2);
     const saved = state.tasks.find((row) => row.source === "call");
     expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
