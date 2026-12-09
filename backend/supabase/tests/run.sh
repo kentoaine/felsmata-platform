@@ -5,8 +5,12 @@ export LC_ALL=C
 here=$(cd "$(dirname "$0")" && pwd)
 # Unix ソケットのパスには長さの上限があるので、短い場所に作る。
 work=$(mktemp -d "${FM_PG_TMP:-/tmp}/fmpg.XXXXXX")
-trap 'pg_ctl -D "$work/data" -m immediate stop >/dev/null 2>&1; rm -rf "$work"' EXIT
-initdb -D "$work/data" -U postgres --locale=C -A trust >/dev/null
+cleanup() {
+  if [ -f "$work/data/postmaster.pid" ]; then pg_ctl -D "$work/data" -m immediate stop >/dev/null; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+initdb -D "$work/data" -U postgres --locale=C -E UTF8 -A trust >/dev/null
 pg_ctl -D "$work/data" -o "-c listen_addresses='' -k $work" -w start >/dev/null
 run() { psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$1"; }
 run "$here/bootstrap.sql"
@@ -16,3 +20,5 @@ run "$here/mcp_oauth.sql"
 run "$here/task_actuals.sql"
 run "$here/replace_task_steps.sql"
 sh "$here/replace_task_steps_concurrent.sh" "$work"
+run "$here/groups.sql"
+run "$here/group_membership_concurrent.sql"

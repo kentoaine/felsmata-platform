@@ -1,0 +1,167 @@
+\set ON_ERROR_STOP on
+begin;
+insert into auth.users select md5(actor)::uuid from unnest(array['owner','author','assignee','member','outsider']) actor;
+set local role authenticated;
+create function pg_temp.login(person uuid) returns text language sql as
+$$ select set_config('request.jwt.claim.sub', person::text, true) $$;
+
+-- SELECT/更新の件数と、拒否として許容する SQLSTATE を各ケースで明示する。
+create function pg_temp.expect(cmd text, wanted int, ids uuid[] default '{}', errors text[] default '{}')
+returns void language plpgsql as $$
+declare actual int;
+begin
+  begin
+    execute cmd using ids[1], ids[2], ids[3];
+    get diagnostics actual = row_count;
+  exception when others then
+    if wanted <> 0 or not (sqlstate = any(errors)) then raise; end if;
+    return;
+  end;
+  if actual <> wanted then raise exception '%: 期待 % 件、結果 % 件', cmd, wanted, actual; end if;
+end $$;
+
+do $$
+declare
+  owner_id uuid := md5('owner')::uuid; author_id uuid := md5('author')::uuid;
+  assignee uuid := md5('assignee')::uuid; member_id uuid := md5('member')::uuid;
+  outsider uuid := md5('outsider')::uuid; grp uuid := gen_random_uuid(); second_group uuid := gen_random_uuid();
+  shared_owners_group uuid := gen_random_uuid();
+  kind uuid; other_kind uuid; personal uuid; team uuid; revoked uuid; actor uuid; departure text; relation text;
+  denied text[] := array['42501']; invalid text[] := array['23514'];
+  change_status text := 'update fm_group_tasks set status=case status when ''todo'' then ''doing'' when ''doing'' then ''done'' else ''todo'' end where id=$1';
+  assign text := 'insert into fm_group_task_assignments(task_id,user_id) values ($1,$2)';
+  add_task text := 'insert into fm_group_tasks(group_id,type_id,scope,title) values ($1,$2,''team'',''チーム'')';
+  accept_invite text := 'select fm_group_accept_invite(repeat(''a'',64))';
+begin
+  perform pg_temp.login(owner_id);
+  perform fm_group_create(grp, 'グループA');
+  perform fm_group_create(grp, 'グループA');
+  perform fm_group_create(second_group, 'グループB');
+  perform pg_temp.expect('select id from fm_group_groups', 2);
+  perform pg_temp.expect('select user_id from fm_group_memberships where role=''owner'' and status=''active''', 2);
+  perform pg_temp.expect('select fm_group_create(gen_random_uuid(),'''')', 0, '{}', invalid);
+  perform pg_temp.expect('select fm_group_create(gen_random_uuid(),repeat(''名'',41))', 0, '{}', invalid);
+  perform pg_temp.expect('select fm_group_set_membership($1,$2,''left'')', 0, array[grp, owner_id], denied);
+  perform pg_temp.expect('select name from fm_group_task_types where group_id=$1 and name in (''その他'',''宿題'',''定例'',''緊急'')', 4, array[grp]);
+  select id into strict other_kind from fm_group_task_types where group_id=second_group and name='定例';
+  insert into fm_group_task_types(group_id,name) values (grp,'新種類') returning id into strict kind;
+  update fm_group_task_types set name='変更後' where id=kind returning id into strict kind;
+  insert into fm_group_invites(group_id,token_hash,expires_at) values
+    (grp,repeat('a',64),now()+interval '1 day'), (grp,repeat('b',64),now()-interval '1 day');
+  insert into fm_group_invites(group_id,token_hash,expires_at)
+    values (grp,repeat('c',64),now()+interval '1 day') returning id into strict revoked;
+  update fm_group_invites set revoked_at=now() where id=revoked;
+  perform pg_temp.expect('update fm_group_invites set revoked_at=null where id=$1', 0, array[revoked], denied);
+  perform pg_temp.expect('select id from fm_group_invites', 3);
+  perform pg_temp.expect('select token_hash from fm_group_invites', 0, '{}', denied);
+  foreach actor in array array[author_id, assignee, member_id] loop
+    perform pg_temp.login(actor);
+    perform fm_group_accept_invite(repeat('a',64));
+    perform pg_temp.login(owner_id);
+    perform fm_group_set_membership(grp,actor,'active');
+  end loop;
+  perform pg_temp.login(author_id);
+  perform pg_temp.expect('select fm_group_accept_invite(repeat(''b'',64))', 0, '{}', denied);
+  perform pg_temp.expect('select fm_group_accept_invite(repeat(''c'',64))', 0, '{}', denied);
+  insert into fm_group_tasks(group_id,type_id,scope,title,start_at,due_at)
+    values (grp,kind,'team',repeat('題',120),'2026-12-10','2026-12-10') returning id into strict team;
+  insert into fm_group_tasks(group_id,type_id,scope,title) values (grp,kind,'personal','私') returning id into strict personal;
+  perform pg_temp.expect('select user_id from fm_group_task_assignments where task_id=$1 and user_id=$2', 1, array[personal,author_id]);
+  perform pg_temp.expect(change_status, 1, array[team]);
+  perform pg_temp.expect(change_status, 1, array[personal]);
+  perform pg_temp.expect('select id from fm_group_tasks where status=''doing''', 2);
+  perform pg_temp.expect('update fm_group_tasks set start_at=due_at+1 where id=$1', 0, array[team], invalid);
+  perform pg_temp.expect('update fm_group_tasks set title='''' where id=$1', 0, array[team], invalid);
+  perform pg_temp.expect('update fm_group_tasks set title=repeat(''題'',121) where id=$1', 0, array[team], invalid);
+  perform pg_temp.expect(add_task, 0, array[grp,other_kind], array['23503']);
+  perform pg_temp.expect(assign, 1, array[team,assignee]);
+  perform pg_temp.expect(assign, 0, array[team,outsider], array['23503']);
+  perform pg_temp.expect(assign, 0, array[personal,assignee], denied);
+  perform pg_temp.login(assignee);
+  perform pg_temp.expect(change_status, 1, array[team]);
+  perform pg_temp.expect('select id from fm_group_tasks where id=$1 and status=''done''', 1, array[team]);
+  perform pg_temp.expect('update fm_group_tasks set title=''変更'',status=''todo'' where id=$1', 0, array[team], denied);
+  perform pg_temp.login(member_id);
+  perform pg_temp.expect('select id from fm_group_tasks', 2);
+  perform pg_temp.expect(change_status, 0, array[team], denied);
+  perform pg_temp.expect('insert into fm_group_task_types(group_id,name) values ($1,''追加'')', 0, array[grp], denied);
+  perform pg_temp.expect('update fm_group_task_types set name=''変更'' where id=$1', 0, array[kind], denied);
+  perform pg_temp.expect('delete from fm_group_task_types where id=$1', 0, array[kind], denied);
+  perform pg_temp.expect('select id from fm_group_invites', 0);
+  perform pg_temp.expect('insert into fm_group_invites(group_id,token_hash,expires_at) values ($1,repeat(''d'',64),now())', 0, array[grp], denied);
+  perform pg_temp.expect('update fm_group_groups set name=''別名'' where id=$1', 0, array[grp], denied);
+  perform pg_temp.expect('update fm_group_memberships set role=''owner'' where user_id=$1', 0, array[member_id], denied);
+  perform pg_temp.expect('select fm_group_set_membership($1,$2,''active'',''owner'')', 0, array[grp,member_id], denied);
+  perform pg_temp.expect('insert into fm_group_tasks(group_id,type_id,scope,title,created_by) values ($1,$2,''personal'',''私'',$3)', 0,
+    array[grp,kind,author_id], denied);
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect(change_status, 1, array[team]);
+  perform pg_temp.expect('select id from fm_group_tasks where id=$1 and status=''todo''', 1, array[team]);
+  perform pg_temp.expect(change_status, 0, array[personal], denied);
+  perform pg_temp.expect('update fm_group_tasks set title=''変更'' where id=$1', 0, array[personal], denied);
+  perform pg_temp.expect('delete from fm_group_tasks where id=$1', 0, array[personal], denied);
+  perform pg_temp.expect('delete from fm_group_task_assignments where task_id=$1', 0, array[personal], denied);
+  delete from fm_group_task_types where id=kind;
+  select id into strict kind from fm_group_task_types where group_id=grp and name='その他';
+  perform pg_temp.expect('select id from fm_group_tasks where type_id=$1', 2, array[kind]);
+  perform pg_temp.expect('update fm_group_task_types set name=''別名'' where group_id=$1 and id=$2', 0, array[grp,kind], invalid);
+  perform pg_temp.expect('delete from fm_group_task_types where group_id=$1 and id=$2', 0, array[grp,kind]);
+
+  -- 所属なし・取り外し・再申請・自主脱退のそれぞれで、同じ読み書きが閉じる。
+  foreach departure in array array['outsider','removed','pending','left'] loop
+    perform pg_temp.login(owner_id);
+    if departure='removed' then
+      perform pg_temp.expect(assign, 1, array[team,author_id]);
+      perform fm_group_set_membership(grp,author_id,'removed');
+    elsif departure='left' then
+      perform fm_group_set_membership(grp,author_id,'active');
+      perform pg_temp.expect(assign, 1, array[team,author_id]);
+      perform pg_temp.login(author_id);
+      perform fm_group_set_membership(grp,author_id,'left');
+    end if;
+    perform pg_temp.login(case when departure='outsider' then outsider else author_id end);
+    if departure='pending' then
+      perform pg_temp.expect(accept_invite, 1);
+      perform pg_temp.expect(accept_invite, 1);
+    end if;
+    foreach relation in array array['fm_group_groups','fm_group_memberships','fm_group_invites','fm_group_task_types','fm_group_tasks','fm_group_task_assignments'] loop
+      perform pg_temp.expect(format('select 1 from %I',relation), 0);
+    end loop;
+    perform pg_temp.expect(add_task, 0, array[grp,kind], denied);
+    perform pg_temp.expect(change_status, 0, array[team], denied);
+    perform pg_temp.login(owner_id);
+    if departure<>'outsider' then
+      perform pg_temp.expect(format('select user_id from fm_group_memberships where user_id=$1 and status=%L',departure), 1, array[author_id]);
+      perform pg_temp.expect('select id from fm_group_tasks where id=$1', 0, array[personal]);
+      perform pg_temp.expect('select user_id from fm_group_task_assignments where task_id=$1', 0, array[personal]);
+      perform pg_temp.expect('select user_id from fm_group_task_assignments where task_id=$1 and user_id=$2', 0, array[team,author_id]);
+      perform pg_temp.expect('select user_id from fm_group_task_assignments where task_id=$1 and user_id=$2', 1, array[team,assignee]);
+    end if;
+  end loop;
+  perform pg_temp.expect('select fm_group_set_membership($1,$2,''active'',''member'')', 0, array[grp,owner_id], denied);
+  perform fm_group_set_membership(grp,assignee,'active','owner');
+  perform fm_group_set_membership(grp,owner_id,'left');
+  perform pg_temp.expect('select group_id from fm_group_memberships where group_id=$1 and user_id=$2 and role=''owner'' and status=''active''', 1,
+    array[second_group,owner_id]);
+  perform fm_group_create(shared_owners_group,'グループC');
+  insert into fm_group_invites(group_id,token_hash) values (shared_owners_group,repeat('f',64));
+  perform pg_temp.login(assignee);
+  perform fm_group_accept_invite(repeat('f',64));
+  perform pg_temp.login(owner_id);
+  perform fm_group_set_membership(shared_owners_group,assignee,'active','owner');
+  perform pg_temp.login(assignee);
+  update fm_group_groups set status='stopped' where id=grp;
+  perform pg_temp.login(member_id);
+  perform pg_temp.expect('select id from fm_group_tasks where id=$1', 1, array[team]);
+  perform pg_temp.expect(add_task, 0, array[grp,kind], denied);
+  perform pg_temp.expect(accept_invite, 0, '{}', denied);
+end $$;
+reset role;
+select pg_temp.expect('select i.id from fm_group_invites i join fm_group_groups g on g.id=i.group_id where g.name=''グループA'' and i.revoked_at is null', 0);
+delete from auth.users where id=md5('owner')::uuid;
+select pg_temp.expect('select id from fm_group_groups where name=''グループB'' and status=''stopped''', 1);
+select pg_temp.expect('select id from fm_group_groups where name=''グループC'' and status=''active''', 1);
+set local role anon;
+select pg_temp.expect('select fm_group_accept_invite(repeat(''a'',64))', 0, '{}', array['42501']);
+select pg_temp.expect('select id from fm_group_groups', 0, '{}', array['42501']);
+rollback;
