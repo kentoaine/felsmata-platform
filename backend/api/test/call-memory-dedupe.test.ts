@@ -50,6 +50,17 @@ describe("通話に渡す記憶", () => {
     })).toBe("最近のこと: ＭＴＧ  Room Ａ");
   });
 
+  it("正規化前の先頭300コードポイントが同じ端末記録を除き、300字目の絵文字が違う記録は残す", () => {
+    const first299 = "㍉" + "あ".repeat(298);
+    const prefix = first299 + "😀";
+    const serverBody = prefix + "甲".repeat(100);
+    const distinct = first299 + "😁";
+    expect(callMemory({
+      memories: [{ ...long, body: serverBody }],
+      localMemories: [prefix, prefix + "乙".repeat(100), distinct],
+    }).split("\n")).toEqual([`覚えていること: ${serverBody}`, `本人の端末の記録: ${distinct}`]);
+  });
+
   it("本文の一部が一致する文と句点が異なる文を残す", () => {
     expect(callMemory({
       memories: [long], localMemories: ["移動は30分かかる", "30分", "移動は30分。"],
@@ -75,6 +86,7 @@ describe("通話に渡す記憶", () => {
   });
 
   it("通話の要約や下ごしらえと同じ端末の記録も残す", () => {
+    // 要約と下ごしらえは記憶とは役割が異なるため、端末の記録との重複判定から外す。
     expect(callMemory({
       recentSummaries: ["資料は水曜に出す"], preparedNote: "朝は移動予定",
       localMemories: ["資料は水曜に出す", "朝は移動予定"],

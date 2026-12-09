@@ -35,6 +35,8 @@ export interface CallVariables {
 }
 
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
+// 端末の MemoryIndex は本文を先頭300字で切る。
+const LOCAL_MEMORY_LIMIT = 300;
 
 export const MANUAL_OPENINGS = [
   "{name}どないしたん？",
@@ -118,7 +120,8 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
 }
 
 function memoryKey(text: string): string {
-  return text.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const prefix = Array.from(text).slice(0, LOCAL_MEMORY_LIMIT).join("");
+  return prefix.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 function uniqueLocalMemories(memories: MemoryRow[], localMemories: string[]): string[] {
