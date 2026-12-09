@@ -22,7 +22,7 @@ function hasLiteralDimmedOpacity(lines, index) {
   for (const match of lines[index].matchAll(/\.opacity\(/g)) {
     const argument = lines.slice(index).join("\n").slice(match.index + match[0].length);
     let depth = 1;
-    for (const [token] of argument.matchAll(/[()]|\?\s*0\.\d+\s*:\s*1(?=\s*\))/g)) {
+    for (const [token] of argument.matchAll(/[()]|\?\s*0\.\d+\s*:\s*1(?=\s*\))|\?\s*1\s*:\s*0\.\d+(?=\s*\))/g)) {
       if (token === "(") depth++;
       else if (token === ")") depth--;
       else return true;
