@@ -7,7 +7,7 @@ import { buildCallVariables } from "../call-context";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
-import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
+import { callItemRow, callRow, categoryRow, taskRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { schedulerFor } from "../scheduler";
 import { logUpstreamStatus } from "../upstream-log";
@@ -197,19 +197,35 @@ function applyChanges(items: CallItemRow[], now: number) {
 }
 
 /** 通話で作ったタスクを、覚えていることに沿って一歩ずつに分ける。分けられなかったタスクは見積もりどおりの25分の歩のまま残る。 */
-async function decomposeCreated(db: Db, env: Env, created: { id: string; category: string | null; minutes: number }[]): Promise<number> {
-  if (created.length === 0) return 0;
-  const [tasks, { long }] = await Promise.all([
-    listTasks(db, `id=in.(${created.map((task) => task.id).join(",")})`),
-    activeMemories(db, new Date().toISOString()),
-  ]);
-  const results = await Promise.allSettled(tasks.map((task) => {
-    const source = created.find((item) => item.id === task.id);
-    return decomposeTask(db, env, task, {
-      memories: long.map((memory) => memory.body), category: source?.category ?? null, totalMinutes: source?.minutes ?? null,
-    });
-  }));
-  return results.filter((result) => result.status === "fulfilled").length;
+async function decomposeCreated(db: Db, env: Env, created: { id: string; category: string | null; minutes: number }[]) {
+  let failed = created.map((task) => task.id);
+  let decomposed = 0;
+  if (failed.length === 0) return { decomposed, failed };
+  try {
+    const memories = activeMemories(db, new Date().toISOString()).then(({ long }) => long.map((memory) => memory.body));
+    for (let attempt = 0; attempt < 2 && failed.length > 0; attempt++) {
+      const [currentTasks, bodies] = await Promise.all([listTasks(db, `id=in.(${failed.join(",")})`), memories]);
+      const results = await Promise.allSettled(currentTasks.map((task) => {
+        const source = created.find((item) => item.id === task.id);
+        return decomposeTask(db, env, task, {
+          memories: bodies, category: source?.category ?? null, totalMinutes: source?.minutes ?? null,
+        });
+      }));
+      failed = currentTasks.filter((_, index) => results[index]?.status === "rejected").map((task) => task.id);
+      decomposed += currentTasks.length - failed.length;
+    }
+  } catch {
+    logUpstreamStatus("PostgREST", "decompose_context", 0);
+  }
+  if (failed.length > 0) {
+    try {
+      const marked = await db.update("fm_tasks", `id=in.(${failed.join(",")})`, { decompose_failed: true }, taskRow);
+      failed = marked.map((task) => task.id);
+    } catch {
+      logUpstreamStatus("PostgREST", "decompose_failed_update", 0);
+    }
+  }
+  return { decomposed, failed };
 }
 
 export const calls = new Hono<AppEnv>()
@@ -348,8 +364,8 @@ export const calls = new Hono<AppEnv>()
       p_end_call: true,
     }, z.number().int().nullable());
     if (applied === null) throw new HttpError(409, "call_items_changed");
-    const decomposed = await decomposeCreated(db, c.env, changes.p_tasks);
-    return c.json({ applied, decomposed });
+    const { decomposed, failed } = await decomposeCreated(db, c.env, changes.p_tasks);
+    return c.json({ applied, decomposed, decomposeFailed: failed });
   })
   .get("/calls", async (c) => {
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);

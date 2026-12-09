@@ -169,9 +169,29 @@ struct CallFinishTests {
         let retried = await session.apply()
         #expect(retried)
         #expect(session.applyFailure == nil)
+        #expect(session.decomposeFailedCount == 0)
+        let repeated = await session.apply()
+        #expect(!repeated)
         let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
         #expect(requests == Array(repeating: ["acceptedIds": [itemID]], count: 2))
         #expect(await server.finishBodies.count == 1)
+    }
+
+    @Test func appliedTasksThatCouldNotBeDecomposedAreCountedWithoutReapplying() async throws {
+        let items = [(id: itemID, group: "task", title: "水理学の課題を解く"),
+                     (id: UUID().uuidString, group: "task", title: "英語のスライド")]
+        let reply = #"{"applied":2,"decomposed":0,"decomposeFailed":["\#(UUID().uuidString)","\#(UUID().uuidString)"]}"#
+        let server = FinishServer(callID: callID, finishReplies: [(200, finished(items))], applyReplies: [(200, reply)])
+        let session = resumed(try store(server))
+        await session.finish()
+
+        #expect(await session.apply())
+        #expect(session.decomposeFailedCount == 2)
+        #expect(session.applyFailure == nil)
+        let repeated = await session.apply()
+        #expect(!repeated)
+        #expect(session.decomposeFailedCount == 2)
+        #expect(await server.applyBodies.count == 1)
     }
 
     @Test func changedItemsReloadTheReviewFromTheServer() async throws {

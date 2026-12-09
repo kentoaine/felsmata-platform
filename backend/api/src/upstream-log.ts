@@ -9,6 +9,7 @@ const rpcs = [
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
+  "fm_replace_task_steps",
 ] as const;
 
 export type DbTable = typeof tables[number];
@@ -21,7 +22,10 @@ export function logPlacementFailure(event: PlacementFailure): void {
 }
 
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
-const resources = [...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push"] as const;
+const resources = [
+  ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push",
+  "decompose_context", "decompose_failed_update",
+] as const;
 
 const errorKeys = ["code", "type"] as const;
 type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;

@@ -89,7 +89,13 @@ struct CallSessionView: View {
             case .connecting, .talking: talking
             case .wrappingUp: waiting
             case .review:
-                if let reason = session.finishFailure { CallUnsavedView(session: session, reason: reason) } else { review }
+                if session.decomposeFailedCount > 0 {
+                    appliedReview
+                } else if let reason = session.finishFailure {
+                    CallUnsavedView(session: session, reason: reason)
+                } else {
+                    review
+                }
             case .failed: failed
             }
         }
@@ -243,19 +249,11 @@ struct CallSessionView: View {
 
             let count = session.items.filter(\.on).count
             if !session.items.isEmpty {
-                Button {
+                reviewButton("\(count)", symbol: "checkmark") {
                     Task {
-                        guard await session.apply(), store.activeCall === session else { return }
-                        store.tab = .tasks
-                        store.activeCall = nil
+                        guard await session.apply(), session.decomposeFailedCount == 0 else { return }
+                        showTasks()
                     }
-                } label: {
-                    Label("\(count)", systemImage: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                 }
                 .dimmedWhenDisabled(count == 0)
                 .accessibilityLabel("\(count)件を反映")
@@ -270,6 +268,36 @@ struct CallSessionView: View {
                 .frame(maxWidth: .infinity, minHeight: 44)
         }
         .disabled(session.isApplying)
+    }
+
+    private var appliedReview: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("反映しました")
+                .font(.system(size: 24, weight: .bold))
+                .padding(.top, 24)
+            Text("\(session.decomposeFailedCount)件のタスクは25分ずつに分けられませんでした。タスク一覧から分け直せます。")
+                .font(.subheadline)
+                .foregroundStyle(Theme.text2)
+            Spacer()
+            reviewButton("タスクを見る", symbol: "checklist", action: showTasks)
+        }
+    }
+
+    private func showTasks() {
+        guard store.activeCall === session else { return }
+        store.tab = .tasks
+        store.activeCall = nil
+    }
+
+    private func reviewButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 16, weight: .bold))
+                .monospacedDigit()
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+        }
+        .buttonStyle(.plain)
     }
 
     private func reviewSection(_ group: ReviewGroup) -> some View {

@@ -17,7 +17,7 @@ const taskId = "11111111-1111-4111-8111-111111111111";
 const stepIds = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
 const task: TaskWithSteps = {
   id: taskId, title: "発表資料", goal: "原稿を共有する", source: "manual", status: "open", load: "heavy",
-  due_at: null, category_id: null, created_at: now, completed_at: null,
+  due_at: null, category_id: null, created_at: now, completed_at: null, decompose_failed: false,
   fm_task_steps: stepIds.map((id, position) => ({
     id, position, task_id: taskId, title: "原稿を書く", minutes: 25, done_at: null,
   })),

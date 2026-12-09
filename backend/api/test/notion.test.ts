@@ -331,7 +331,7 @@ describe("Notion の行の取り込み", () => {
         if (externalId) saved.add(externalId);
         return Response.json([{
           id: "5f0c2b8e-7a1d-4c3e-9b2a-1d2e3f4a5b6c", user_id: userId, category_id: null, title: "統計の課題", goal: "第3章の演習",
-          due_at: null, load: "normal", status: "open", source: "import", created_at: "2026-12-09T00:00:00Z", completed_at: null,
+          due_at: null, load: "normal", status: "open", source: "import", created_at: "2026-12-09T00:00:00Z", completed_at: null, decompose_failed: false,
         }]);
       }
       if (url.href.startsWith("https://example.test/rest/v1/fm_task_steps")) return Response.json([]);
