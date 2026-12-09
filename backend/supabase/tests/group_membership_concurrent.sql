@@ -4,9 +4,11 @@ insert into auth.users select md5(actor)::uuid from unnest(array['race-owner','r
 set role authenticated;
 select set_config('request.jwt.claim.sub', md5('race-owner')::uuid::text, false);
 select fm_group_create(md5('race-group')::uuid, '同時参加の検査');
-insert into fm_group_invites(group_id, token_hash) values (md5('race-group')::uuid, repeat('e',64));
+do $$ begin
+  perform set_config('test.race_invite',fm_group_issue_invite(md5('race-group')::uuid),false);
+end $$;
 select set_config('request.jwt.claim.sub', md5('race-member')::uuid::text, false);
-select fm_group_accept_invite(repeat('e',64));
+select fm_group_accept_invite(p_token => current_setting('test.race_invite'));
 reset role;
 
 do $$
@@ -17,7 +19,7 @@ declare
     current_setting('port'), current_database(), session_user);
   actors text[] := array['race-owner','race-member'];
   actions text[] := array[format('select fm_group_set_membership(%L,%L,''removed'')',grp,member_id),
-                          'select fm_group_accept_invite(repeat(''e'',64))'];
+                          format('select fm_group_accept_invite(p_token => %L)',current_setting('test.race_invite'))];
   pids int[]; first_actor int; second_actor int; deadline timestamptz;
   expected text[] := array['pending','removed'];
 begin
@@ -29,7 +31,7 @@ begin
   end loop;
   for first_actor in 1..2 loop
     second_actor := 3 - first_actor;
-    perform * from dblink(actors[1], format('select fm_group_set_membership(%L,%L,''active'')',grp,member_id)) as s(v text);
+    perform * from dblink(actors[1], format('select fm_group_approve_membership(%L,%L)',grp,member_id)) as s(v text);
     perform dblink_exec(actors[first_actor], 'begin');
     perform * from dblink(actors[first_actor], actions[first_actor]) as s(v text);
     perform dblink_send_query(actors[second_actor], actions[second_actor]);
