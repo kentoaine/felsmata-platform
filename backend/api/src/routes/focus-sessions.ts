@@ -11,6 +11,13 @@ const focusTimeLimits = {
   maxStartLeadMs: 5 * 60 * 1000,
   maxDurationMs: 4 * 60 * 60 * 1000,
 };
+
+function sessionDurationMs(start: string, end: string): number {
+  const wholeMilliseconds = Date.parse(end) - Date.parse(start);
+  const subMillisecondPart = (time: string) => Number(`0.${time.match(/\.\d{3}(\d+)/)?.[1] ?? "0"}`);
+  return wholeMilliseconds + (subMillisecondPart(end) - subMillisecondPart(start));
+}
+
 const focusSession = z.object({
   taskId: z.uuid(),
   stepId: z.uuid().optional(),
@@ -20,14 +27,20 @@ const focusSession = z.object({
     return ageMs >= -focusTimeLimits.maxStartLeadMs && ageMs <= focusTimeLimits.maxStartAgeMs;
   }, "startedAt is outside the accepted time window"),
   endedAt: timestamp.optional(),
+  pausedSeconds: z.int32().nonnegative().optional(),
   completed: z.boolean(),
 }).refine((input) => !input.completed || input.endedAt !== undefined, {
   path: ["endedAt"], error: "endedAt is required for a completed session",
-}).refine((input) => {
-  if (input.endedAt === undefined) return true;
-  const durationMs = Date.parse(input.endedAt) - Date.parse(input.startedAt);
-  return durationMs >= 0 && durationMs <= focusTimeLimits.maxDurationMs;
-}, { path: ["endedAt"], error: "session duration is outside the accepted range" });
+}).superRefine((input, ctx) => {
+  if (input.endedAt === undefined) return;
+  const durationMs = sessionDurationMs(input.startedAt, input.endedAt);
+  if (!(durationMs >= 0 && durationMs <= focusTimeLimits.maxDurationMs)) {
+    ctx.addIssue({ code: "custom", path: ["endedAt"], message: "session duration is outside the accepted range" });
+  }
+  if (input.pausedSeconds !== undefined && input.pausedSeconds * 1000 > durationMs) {
+    ctx.addIssue({ code: "custom", path: ["pausedSeconds"], message: "pausedSeconds exceeds session duration" });
+  }
+});
 
 export const focusSessions = new Hono<AppEnv>()
   .post("/focus-sessions", zValidator("json", focusSession), async (c) => {
@@ -39,6 +52,7 @@ export const focusSessions = new Hono<AppEnv>()
       p_started_at: input.startedAt,
       p_ended_at: input.endedAt ?? null,
       p_completed: input.completed,
+      p_paused_seconds: input.pausedSeconds ?? null,
     }, idRow.array());
     if (!session) throw new HttpError(404, "task_not_found");
     return c.json(session, 201);

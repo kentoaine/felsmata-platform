@@ -8,7 +8,7 @@ const rpcs = [
   "fm_mcp_prep_claim", "fm_mcp_prep_complete", "fm_mcp_pairing_offer", "fm_queue_prep_requests",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
-  "fm_upsert_focus_session", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
+  "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
 ] as const;
 
 export type DbTable = typeof tables[number];
