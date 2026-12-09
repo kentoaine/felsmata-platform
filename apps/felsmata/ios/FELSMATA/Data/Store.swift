@@ -292,7 +292,7 @@ final class Store {
 
     private func saveStep(_ step: StepChange, in taskID: UUID) async throws -> TaskDTO {
         defer { pendingSteps[taskID]?.removeFirst() }
-        return try await api.send("PATCH", "/v1/steps/\(step.id.uuidString.lowercased())", ["done": step.done])
+        return try await api.send("PATCH", "/v1/steps/\(step.id.uuidString)", ["done": step.done])
     }
 
     func setCategory(_ category: String, for taskID: UUID) {
@@ -300,7 +300,7 @@ final class Store {
               let row = categoryRows.first(where: { $0.name == category }) else { return }
         tasks[t].category = category
         attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString.lowercased())", TaskPatch(categoryId: row.id)))
+            replace(try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)", TaskPatch(categoryId: row.id)))
         }
     }
 
@@ -326,7 +326,7 @@ final class Store {
 
     func decompose(_ taskID: UUID) {
         attempt { [self] in
-            replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString.lowercased())/decompose", [String: String]()))
+            replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString)/decompose", [String: String]()))
             await refreshPlan()
         }
     }
@@ -334,7 +334,7 @@ final class Store {
     func accept(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString.lowercased())", TaskPatch(status: "open")))
+            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open")))
             await refreshPlan()
         }
     }
@@ -342,7 +342,7 @@ final class Store {
     func drop(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
-            try await api.delete("/v1/tasks/\(item.id.uuidString.lowercased())")
+            try await api.delete("/v1/tasks/\(item.id.uuidString)")
             taskRows.removeAll { $0.id == item.id }
         }
     }
@@ -350,7 +350,7 @@ final class Store {
     func delete(_ taskID: UUID) {
         tasks.removeAll { $0.id == taskID }
         attempt { [self] in
-            try await api.delete("/v1/tasks/\(taskID.uuidString.lowercased())")
+            try await api.delete("/v1/tasks/\(taskID.uuidString)")
             taskRows.removeAll { $0.id == taskID }
             await refreshPlan()
         }

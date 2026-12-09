@@ -96,7 +96,7 @@ struct AgentSettings: View {
     private func revoke(_ connection: McpConnection) {
         connections.removeAll { $0.id == connection.id }
         Task {
-            try? await store.api.delete("/v1/mcp/connections/\(connection.id.uuidString.lowercased())")
+            try? await store.api.delete("/v1/mcp/connections/\(connection.id.uuidString)")
             await reload()
         }
     }
