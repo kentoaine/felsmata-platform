@@ -16,7 +16,7 @@ const weekday = new Intl.DateTimeFormat("ja-JP", { weekday: "short", timeZone: "
 export function Timeline({ tasks, types, members, kind = "team", onOpen }: Props) {
   const [scale, setScale] = useState<Scale>("day");
   const names = kind === "team" ? [...members, { id: "", name: "担当なし" }] : members;
-  const { days, todayIndex, ticks, rows, undated } = layoutTimeline(tasks, names, scale, new Date());
+  const { days, todayIndex, ticks, rows, undated, outOfRangeCount } = layoutTimeline(tasks, names, scale, new Date());
   const geometry = { "--days": days, "--ticks": ticks.length, "--today": `${(todayIndex + 0.5) / days * 100}%` };
   return <section className="timeline" aria-label="タスクのタイムライン">
     <header className="timeline-tools">
@@ -45,5 +45,6 @@ export function Timeline({ tasks, types, members, kind = "team", onOpen }: Props
       </div>
     </div>
     {undated.length > 0 && <p>期限のないタスク {undated.length} 件（{undated.map(task => task.title).join("、")}）はボードで見られます。</p>}
+    {outOfRangeCount > 0 && <p>表示期間外のタスク {outOfRangeCount} 件はボードで見られます。</p>}
   </section>;
 }

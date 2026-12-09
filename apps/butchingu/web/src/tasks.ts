@@ -54,6 +54,7 @@ export const taskRepository: TaskRepository = {
       })),
       types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
       members: members.filter(row => row.status === "active").map(row => ({
+        // TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
         id: row.user_id, name: `メンバー ${row.user_id.slice(0, 8)}`, role: row.role,
       })),
     };

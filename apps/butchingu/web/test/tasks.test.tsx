@@ -8,12 +8,14 @@ beforeAll(installTestDialog);
 afterEach(cleanup);
 function openTasks() {
   const dueAt = new Date().toLocaleDateString("sv-SE");
+  const inThreeWeeks = new Date();
+  inThreeWeeks.setDate(inThreeWeeks.getDate() + 21);
   const task: Task = { id: "one", title: "資料をまとめる", groupId: "g", kind: "team", typeId: "urgent",
     status: "doing", createdBy: "a", dueAt, assigneeIds: ["b"] };
   const data: TaskData = {
     members: [{ id: "a", name: "メンバーA", role: "owner" }, { id: "b", name: "メンバーB", role: "member" }],
     types: [{ id: "urgent", name: "緊急", color: "lavender" }, { id: "other", name: "その他", color: "text-2" }],
-    tasks: [task, { ...task, id: "two", title: "日程を確認する", typeId: "other" },
+    tasks: [task, { ...task, id: "two", title: "日程を確認する", typeId: "other", dueAt: inThreeWeeks.toLocaleDateString("sv-SE") },
       { ...task, id: "three", title: "会場を決める", status: "todo" },
       { ...task, id: "four", title: "説明文を書く", assigneeIds: [], dueAt: null },
       { ...task, id: "five", title: "質問を集める", kind: "personal", createdBy: "b", assigneeIds: [] },
@@ -51,6 +53,20 @@ it("ボードとタイムラインの絞り込みを共有し、同じ詳細を�
   expect(screen.getByText("ほかのメンバーの個人タスク")).toBeTruthy();
   fireEvent.change(screen.getByLabelText("担当"), { target: { value: "" } });
   expect(screen.queryByText("以前の個人タスク")).toBeNull();
+});
+
+it("期間外の件数とボードの案内が目盛りと絞り込みに追従する", async () => {
+  openTasks();
+  fireEvent.click(await screen.findByRole("button", { name: "タイムライン" }));
+  const notice = "表示期間外のタスク 1 件はボードで見られます。";
+  expect(screen.getByText(notice)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "週" }));
+  expect(screen.queryByText(/表示期間外/)).toBeNull();
+  expect(screen.getByRole("button", { name: "日程を確認する" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "日" }));
+  expect(screen.getByText(notice)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "緊急" }));
+  expect(screen.queryByText(/表示期間外/)).toBeNull();
 });
 
 it("空白・121字・逆順の日付を拒み、同日の120字のタスクを作成する", async () => {

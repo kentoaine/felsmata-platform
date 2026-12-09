@@ -30,4 +30,18 @@ describe("担当別のタイムライン", () => {
     expect(rows.at(-1)?.items[0]).toMatchObject({ task: point, start: 13, end: 14, point: true });
     expect(omitted).toEqual([undated]);
   });
+  it.each([["day", "2027-01-10", "2027-01-11"], ["week", "2027-02-07", "2027-02-08"]] as const)(
+    "%s の表示期間と重ならないタスクは担当者数によらず1件ずつ数える", (scale, lastDay, nextDay) => {
+      const undated = { ...task, dueAt: null };
+      const { rows, outOfRangeCount, undated: omitted } = layoutTimeline([
+        { ...task, id: "before", dueAt: "2026-12-27" },
+        { ...task, id: "first", dueAt: "2026-12-28" },
+        { ...task, id: "last", startAt: lastDay, dueAt: nextDay },
+        { ...task, id: "after", startAt: null, dueAt: nextDay },
+        undated,
+      ], members, scale, today);
+      expect(outOfRangeCount).toBe(2);
+      expect(omitted).toEqual([undated]);
+      expect(rows[0]?.items.map(item => item.task.id)).toEqual(["first", "last"]);
+    });
 });
