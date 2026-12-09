@@ -4,10 +4,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
+import type { Env } from "../env";
 import { HttpError } from "../http";
 import { categoryRow, stepRow, taskRow, taskWithSteps, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { splitMinutes } from "../pomodoro";
+import { activeMemories } from "./memories";
 
 const id = z.object({ id: z.uuid() });
 const timestamp = z.iso.datetime({ offset: true });
@@ -19,6 +21,8 @@ const newTask = z.object({
   minutes: z.number().int().min(5).max(600).default(25),
   status: z.enum(["inbox", "open"]).default("open"),
   source: z.enum(["manual", "call", "watch", "import"]).default("manual"),
+  goal: z.string().trim().max(200).default(""),
+  externalId: z.string().min(1).max(200).nullable().default(null),
 });
 export type NewTask = z.infer<typeof newTask>;
 
@@ -41,7 +45,9 @@ const decomposition = z.object({
 });
 
 export async function listTasks(db: Db, filter = "status=neq.done"): Promise<TaskWithSteps[]> {
-  return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_prep_requests(status)&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
+  const prepared = "fm_prep_requests(id,status,starts_at,step_title,result,result_links,result_next_step,completed_at)"
+    + "&fm_prep_requests.status=eq.done&fm_prep_requests.order=completed_at.desc&fm_prep_requests.limit=3";
+  return db.select("fm_tasks", `select=*,fm_task_steps(*),${prepared}&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
 }
 
 export function initialTaskSteps(taskId: string, title: string, totalMinutes: number) {
@@ -61,10 +67,57 @@ export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps>
     due_at: input.dueAt,
     status: input.status,
     source: input.source,
+    goal: input.goal,
+    external_id: input.externalId,
   }, taskRow);
   if (!task) throw new HttpError(502, "database_error");
   const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, input.minutes), stepRow);
   return { ...task, fm_task_steps: steps };
+}
+
+export interface DecomposeContext {
+  /** 本人について長く覚えていること（授業・研究・やり方の好みなど）。 */
+  memories: string[];
+  category: string | null;
+  /** 通話などで見積もった合計の分数。分かっていれば、一歩の合計をこれに合わせる。 */
+  totalMinutes?: number | null;
+}
+
+/** タスクを25分以内の一歩に分け、まだ終わっていない一歩を置き換える。終わった一歩は残す。 */
+export async function decomposeTask(
+  db: Db, env: Pick<Env, "OPENAI_API_KEY" | "OPENAI_MODEL">, task: TaskWithSteps, context: DecomposeContext,
+): Promise<void> {
+  const result = await askStructured(env, {
+    name: "task_decomposition",
+    schema: decomposition,
+    system: [
+      "あなたは学生や若手の仕事の段取りを手伝う。",
+      "渡されたタスクを、1つ25分以内で終わる具体的な一歩に分ける。",
+      "memories は本人について覚えていること（授業・ゼミ・研究テーマ・宿題の出し方・やり方の好みなど）。タスクに関係するものがあれば、その授業や研究の中身に触れた一歩にする。",
+      "「関連する資料に目を通す」「情報を集める」「全体を見直す」のような、どのタスクにも当てはまる一般論の一歩は書かない。何を、どれだけやるかが分かる一歩にする。",
+      "最初の一歩は、すぐ始められる小さなものにする。",
+      "currentGoal があれば、その内容を保ってゴールにする。totalMinutes があれば、一歩の合計をおよそその分数にする。",
+      "ゴールは、終わったかどうかを本人が確かめられる形（枚数、項目数、提出など）で書く。",
+      "健康や体調についての助言は書かない。",
+    ].join("\n"),
+    user: JSON.stringify({
+      title: task.title,
+      dueAt: task.due_at,
+      currentGoal: task.goal,
+      category: context.category,
+      totalMinutes: context.totalMinutes ?? null,
+      memories: context.memories,
+    }),
+  });
+  await db.remove("fm_task_steps", `task_id=eq.${task.id}&done_at=is.null`);
+  const kept = task.fm_task_steps.filter((step) => step.done_at !== null).length;
+  await db.insert("fm_task_steps", result.steps.map((step, index) => ({
+    task_id: task.id,
+    title: step.title.slice(0, 120),
+    minutes: step.minutes,
+    position: kept + index,
+  })), stepRow);
+  await db.update("fm_tasks", `id=eq.${task.id}`, { goal: (task.goal || result.goal).slice(0, 200), load: result.load }, taskRow);
 }
 
 async function oneTask(db: Db, taskId: string): Promise<TaskWithSteps> {
@@ -109,26 +162,11 @@ export const tasks = new Hono<AppEnv>()
   .post("/tasks/:id/decompose", zValidator("param", id), async (c) => {
     const db = c.var.db;
     const task = await oneTask(db, c.req.valid("param").id);
-    const result = await askStructured(c.env, {
-      name: "task_decomposition",
-      schema: decomposition,
-      system: [
-        "あなたは学生や若手の仕事の段取りを手伝う。",
-        "渡されたタスクを、1つ25分以内で終わる具体的な一歩に分ける。最初の一歩は「関連する資料に目を通す」のように、すぐ始められる小さなものにする。",
-        "ゴールは、終わったかどうかを本人が確かめられる形（枚数、項目数、提出など）で書く。",
-        "健康や体調についての助言は書かない。",
-      ].join("\n"),
-      user: JSON.stringify({ title: task.title, dueAt: task.due_at, currentGoal: task.goal }),
-    });
-    await db.remove("fm_task_steps", `task_id=eq.${task.id}&done_at=is.null`);
-    const kept = task.fm_task_steps.filter((step) => step.done_at !== null).length;
-    await db.insert("fm_task_steps", result.steps.map((step, index) => ({
-      task_id: task.id,
-      title: step.title.slice(0, 120),
-      minutes: step.minutes,
-      position: kept + index,
-    })), stepRow);
-    await db.update("fm_tasks", `id=eq.${task.id}`, { goal: result.goal.slice(0, 200), load: result.load }, taskRow);
+    const [{ long }, category] = await Promise.all([
+      activeMemories(db, new Date().toISOString()),
+      task.category_id ? db.select("fm_categories", `select=*&id=eq.${task.category_id}`, categoryRow) : Promise.resolve([]),
+    ]);
+    await decomposeTask(db, c.env, task, { memories: long.map((memory) => memory.body), category: category[0]?.name ?? null });
     return c.json(await oneTask(db, task.id));
   })
   .patch("/steps/:id", zValidator("param", id), zValidator("json", z.object({ done: z.boolean() })), async (c) => {

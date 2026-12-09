@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
-import app from "../src/index";
+import { app } from "../src/index";
 import { stepRow, taskRow, taskWithSteps, type StepRow, type TaskRow } from "../src/models";
 import { splitMinutes } from "../src/pomodoro";
 

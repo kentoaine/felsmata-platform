@@ -12,3 +12,4 @@ run() { psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$1"; }
 run "$here/bootstrap.sql"
 for f in "$here"/../migrations/*.sql; do run "$f"; done
 run "$here/rls.sql"
+run "$here/mcp_oauth.sql"
