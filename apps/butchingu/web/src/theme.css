@@ -1,0 +1,24 @@
+/* Shared/Theme.swift の面・文字色・操作色と角丸。文字組みは WEB モックに合わせる。 */
+:root {
+  --bg: #0c0c0e;
+  --surface: #17181b;
+  --surface-2: #202126;
+  --line: rgb(255 255 255 / 8%);
+  --text: #fff;
+  --text-2: #a3a7ae;
+  --action: #3ec5ad;
+  --action-soft: color-mix(in srgb, var(--action) 16%, transparent);
+  --fill: #0f816b;
+  --radius-card: 20px;
+  --radius-button: 12px;
+  --radius-small: 8px;
+  --radius-avatar: 50%;
+  --disabled-opacity: 0.4;
+  --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
+  --body: 15px;
+  --title: 28px;
+  --caption: 13px;
+  --team-name: 16px;
+  --account-name: 14px;
+  --meta: 12px;
+}
