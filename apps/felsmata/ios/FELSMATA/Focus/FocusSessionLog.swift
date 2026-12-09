@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct FocusSessionLog {
     enum Outcome {
@@ -6,6 +7,8 @@ struct FocusSessionLog {
     }
 
     struct Entry: Encodable {
+        private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "focus")
+
         let taskId: UUID
         let stepId: UUID
         let plannedMinutes: Int
@@ -15,7 +18,13 @@ struct FocusSessionLog {
         var completed = false
 
         func send(using api: APIClient) {
-            Task { try? await api.send("POST", "/v1/focus-sessions", self) }
+            Task {
+                do {
+                    try await api.send("POST", "/v1/focus-sessions", self)
+                } catch {
+                    Self.logger.error("focus_session_send_failed")
+                }
+            }
         }
     }
 
