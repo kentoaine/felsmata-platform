@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>会議｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-ai="off" data-variant-consent="none" data-variant-step="list" data-variant-chosen="none" data-variant-via="copy" data-variant-whom="person" data-variant-target="person" data-variant-kind="decline" data-variant-draft="template" data-variant-result="ok" data-variant-q7="plain" data-variant-typing="off" data-variant-sent="none" data-variant-slack="off" data-variant-slacknote="off" data-variant-judgesample="allow" data-variant-verdict="pending" data-variant-tone="polite" data-variant-reason="busy" data-variant-cansend="no" data-variant-destsample="same" data-variant-destmoved="off">
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="ai:off;consent:none;step:list">準備中（初期）</button>
+            <button class="pick" type="button" data-set="ai:on;consent:none;step:list">無理ぽAI あり</button>
+          </div>
+          <span class="note-3" data-when="ai:on">提供元の確認が済んだあとの表示（案）</span>
+        </div>
+        <div class="mock-switch-group" data-when="ai:on">
+          <span class="section-label">AI の下書きの見本</span>
+          <div class="picks" role="group" aria-label="AI の下書きの見本">
+            <button class="pick" type="button" data-set="result:ok">うまくいった場合</button>
+            <button class="pick" type="button" data-set="result:fail">返らなかった場合</button>
+          </div>
+        </div>
+        <div class="mock-switch-group" data-when="ai:on">
+          <span class="section-label">理由の案</span>
+          <div class="picks" role="group" aria-label="理由の案">
+            <button class="pick" type="button" data-set="q7:plain">2つだけ</button>
+            <button class="pick" type="button" data-set="q7:add">『余裕が少ない』を足す</button>
+          </div>
+          <span class="note-3">相手の段階の「理由」に効きます。どの案にするかは未決です（要件 Q7）</span>
+        </div>
+        <div class="mock-switch-group">
+          <span class="section-label">判定の見本</span>
+          <div class="picks" role="group" aria-label="判定の見本">
+            <button class="pick" type="button" data-set="judgesample:allow">生成できます</button>
+            <button class="pick" type="button" data-set="judgesample:deny">条件に当てはまらない</button>
+            <button class="pick" type="button" data-set="judgesample:none">判定が返らない</button>
+          </div>
+          <span class="note-3">判定は Jev（要件 §3.2.8）。次に相手を押したときに効きます</span>
+        </div>
+        <div class="mock-switch-group">
+          <span class="section-label">送り先の見本</span>
+          <div class="picks" role="group" aria-label="送り先の見本">
+            <button class="pick" type="button" data-set="destsample:same">変わらない</button>
+            <button class="pick" type="button" data-set="destsample:moved">送るまでに投稿先が変わった</button>
+          </div>
+          <span class="note-3">Slack の会議あての「送る」に効きます（要件 AC-2-46）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div class="team-switch" data-team-switch>
+      <button class="team-button" type="button" data-team-button aria-haspopup="menu" aria-expanded="false" aria-controls="team-menu">
+        <span class="team-mark" aria-hidden="true" data-team-field="mark">ゼ</span>
+        <span class="team-text"><span class="sr-only">チームを切り替える。いまのチーム</span><span class="team-name" data-team-field="name">架空ゼミ 第3班</span><span class="team-meta">ブッチング・<span data-team-field="count">5人</span></span></span>
+        <span class="team-chevron" aria-hidden="true"></span>
+      </button>
+      <div class="team-menu" id="team-menu" role="menu" aria-label="チーム" data-team-menu hidden></div>
+    </div>
+    <nav class="nav" aria-label="メニュー" data-nav="meetings"></nav>
+    <div class="me" data-me></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner">
+      <header class="page-head">
+        <div class="stack-sm">
+          <h1 class="page-title" data-icon="meeting">会議</h1>
+          <p class="page-sub">今日の会議です。出られないときは「無理ぽ」から、辞退・日程調整の文面を作れます。送るのはあなたです。</p>
+        </div>
+      </header>
+
+      <div class="stack-lg">
+        <!-- 0 今日の会議 -->
+        <section class="stack fade-in" data-when="step:list" aria-labelledby="meetings-title">
+          <div class="spread">
+            <h2 class="card-title" id="meetings-title" data-step-head tabindex="-1">12月9日（水）の会議</h2>
+            <span class="note tnum" data-render="meeting-count"></span>
+          </div>
+          <div class="meetings" data-render="meetings"></div>
+          <p class="note-3">「参加予定」は、この画面の表示だけです。カレンダーの出欠は変わりません。無理ぽは、あなたの申告です。コンディションの段階とは関係なく押せます。</p>
+          <div class="spread">
+            <p class="note-3">会議の一覧をどこから読むか（Google カレンダーから読む／チームで登録する）は未決です（要件 Q20）。この一覧は架空の見本です。</p>
+            <button class="btn-text" type="button" data-muripo-meeting="" data-icon="muripo">一覧にない予定について無理ぽ</button>
+          </div>
+        </section>
+
+        <!-- 無理ぽAI の流れ（会議のカードの「無理ぽ」から） -->
+        <div class="stack" data-when="step:to who write done" data-step-anchor>
+          <div class="flow-context">
+            <span class="inline" data-when="chosen:meeting">
+              <span class="section-label">無理ぽの会議</span>
+              <span class="strong tnum" data-muripo-meeting-field="time"></span>
+              <span class="strong" data-muripo-meeting-field="title"></span>
+            </span>
+            <span class="note" data-when="chosen:none">会議を選ばずに作っています。予定の名前は、相手の段階の右の欄に入れます。</span>
+            <button class="btn-text" type="button" data-set="step:list" data-icon="back">会議の一覧に戻る</button>
+          </div>
+          <ol class="steps" aria-label="段階">
+            <li class="step" data-mark="step:to"><span class="step-dot" aria-hidden="true"></span><span>送り先</span></li>
+            <li class="step-line" aria-hidden="true"></li>
+            <li class="step" data-mark="step:who"><span class="step-dot" aria-hidden="true"></span><span>相手</span></li>
+            <li class="step-line" aria-hidden="true"></li>
+            <li class="step" data-mark="step:write"><span class="step-dot" aria-hidden="true"></span><span>文面</span></li>
+            <li class="step-line" aria-hidden="true"></li>
+            <li class="step" data-mark="step:done"><span class="step-dot" aria-hidden="true"></span><span>完了</span></li>
+          </ol>
+          <div class="inline" data-when="ai:off">
+            <span class="chip chip-muted">準備中</span>
+            <span class="note">AI による下書きは準備中です。いまは、ひな形で文面を作ります。</span>
+          </div>
+        </div>
+
+        <!-- 1 送り先 -->
+        <section class="stack fade-in" data-when="step:to">
+          <h2 class="card-title" data-step-head tabindex="-1">どこから送りますか</h2>
+          <div class="dests">
+            <button class="dest" type="button" data-set="via:slack;step:who" data-when="slack:on">
+              <span class="provider-mark" aria-hidden="true">S</span>
+              <span class="dest-name">Slack</span>
+              <span class="chip chip-action">接続済み</span>
+            </button>
+            <button class="dest dest-off" type="button" data-set="slacknote:on" data-when="slack:off" aria-describedby="slack-off-reason">
+              <span class="provider-mark" aria-hidden="true">S</span>
+              <span class="dest-name">Slack</span>
+              <span class="chip chip-neutral">未接続</span>
+            </button>
+            <button class="dest is-disabled" type="button" disabled>
+              <span class="provider-mark" aria-hidden="true">L</span>
+              <span class="dest-name">LINE</span>
+              <span class="chip chip-muted">準備中</span>
+            </button>
+            <button class="dest is-disabled" type="button" disabled>
+              <span class="provider-mark" aria-hidden="true">D</span>
+              <span class="dest-name">Discord</span>
+              <span class="chip chip-muted">準備中</span>
+            </button>
+            <button class="dest" type="button" data-set="via:copy;step:who">
+              <span class="provider-mark" data-icon="copy"></span>
+              <span class="dest-name">コピーして送る</span>
+              <span class="note">メールなど、ほかの手段で</span>
+            </button>
+          </div>
+          <div class="flow-context" id="slack-off-reason" role="status" data-when="slack:off;slacknote:on">
+            <p class="note">このチームは Slack がつながっていないため、Slack からは送れません。<span data-when="role:owner">コネクタの画面でつなぐと、ここから送れます。</span><span data-when="role:member">つなぐのはチームの作成者です。</span>いまは「コピーして送る」で送れます。</p>
+            <a class="btn btn-secondary btn-sm" href="connectors.html" data-icon="connectors">コネクタを開く</a>
+          </div>
+          <p class="note-3" data-when="slack:off;slacknote:off">このチームは Slack が未接続です。つなぐ場所は<a class="link" href="connectors.html">コネクタ</a>です。</p>
+          <p class="note-3">無理ぽは、あなたの申告です。押すことも送ることも、コンディションの段階とは関係なくできます。</p>
+          <p class="note-3">文面を自動で作るか（AI の下書きでも、ひな形でも）だけは、相手を選んだあとの判定で決まります。作らないときも、ご自身で書いて送れます。</p>
+        </section>
+
+        <!-- 2 相手 -->
+        <section class="stack fade-in" data-when="step:who">
+          <div class="spread">
+            <h2 class="card-title" data-step-head tabindex="-1">誰に送りますか</h2>
+            <button class="btn-text" type="button" data-set="step:to" data-icon="back">送り先を選び直す</button>
+          </div>
+          <div class="muripo-grid">
+            <section class="card stack-sm">
+              <div class="tabs" role="tablist" aria-label="相手">
+                <button class="tab" type="button" role="tab" data-set="whom:person" data-icon="person">人</button>
+                <button class="tab" type="button" role="tab" data-set="whom:meeting" data-icon="meeting">会議</button>
+              </div>
+              <div class="rows" data-when="whom:person" data-tabpanel data-render="muripo-people"></div>
+              <p class="note-3" data-when="whom:person;chosen:meeting">選んだ会議の参加者です。押すと、すぐに文面づくりに入ります。</p>
+              <p class="note-3" data-when="whom:person;chosen:none">押すと、すぐに文面づくりに入ります。</p>
+              <div class="stack-sm" data-when="whom:meeting" data-tabpanel>
+                <button class="pick-row" type="button" data-muripo-start="meeting">
+                  <span class="provider-mark" data-icon="meeting"></span>
+                  <span class="row-grow strong">会議のみなさんへ</span>
+                  <span class="note tnum" data-when="chosen:meeting" data-muripo-meeting-field="count"></span>
+                  <span class="note" data-when="via:slack" data-team-field="channel">#mock-team-notify</span>
+                  <span class="chev" aria-hidden="true"></span>
+                </button>
+                <p class="note-3" data-when="chosen:meeting">予定の名前は、選んだ会議から右の欄に入れています。直すこともできます。</p>
+                <p class="note-3" data-when="chosen:none">予定の名前は右の欄に入れます。</p>
+              </div>
+            </section>
+
+            <section class="card stack">
+              <div class="field">
+                <span class="section-label">種類</span>
+                <div class="picks" role="group" aria-label="種類">
+                  <button class="pick" type="button" data-set="kind:decline">辞退</button>
+                  <button class="pick" type="button" data-set="kind:reschedule">日程の変更</button>
+                  <button class="pick" type="button" data-set="kind:async">非同期で参加</button>
+                </div>
+              </div>
+              <div class="field">
+                <span class="section-label">文の調子</span>
+                <div class="picks">
+                  <label class="pick"><input type="radio" name="tone" value="polite" data-state="tone">丁寧</label>
+                  <label class="pick"><input type="radio" name="tone" value="brief" data-state="tone">簡潔</label>
+                </div>
+              </div>
+              <div class="field" data-when="ai:on">
+                <span class="section-label">理由</span>
+                <div class="picks">
+                  <label class="pick"><input type="radio" name="reason" value="busy" data-state="reason" data-fallback>都合がつかない</label>
+                  <label class="pick"><input type="radio" name="reason" value="packed" data-state="reason">予定が立て込んでいる</label>
+                  <label class="pick" data-when="q7:add"><input type="radio" name="reason" value="low" data-state="reason">余裕が少ない</label>
+                </div>
+                <p class="note" data-when="q7:add">『余裕が少ない』を選ぶと、その事情が AI に伝わります。</p>
+              </div>
+              <hr class="divider">
+              <label class="field"><span class="field-label">予定の名前（任意）</span><input class="input" id="m-meeting" type="text" value=""></label>
+              <label class="field" data-when="kind:reschedule"><span class="field-label">候補の日時（任意）</span><input class="input tnum" id="m-when" type="text" value="12/11 15:00、12/12 10:00"></label>
+              <p class="note-3" data-when="ai:on">予定の名前・相手の名前・日時は AI に送りません。できた文面に、この画面の中で差し込みます。</p>
+            </section>
+          </div>
+        </section>
+
+        <!-- 3 文面 -->
+        <section class="stack fade-in" data-when="step:write">
+          <h2 class="sr-only" data-step-head tabindex="-1">文面</h2>
+          <section class="card stack-sm" aria-label="判定">
+            <div class="inline">
+              <span class="section-label">判定</span>
+              <span class="chip chip-action" data-when="verdict:allow">生成できます</span>
+              <span class="chip chip-neutral" data-when="verdict:deny none">今は生成しません</span>
+            </div>
+            <p class="note" data-when="verdict:allow">今日の段階が、自動で文面を作る条件に当てはまりました。</p>
+            <p class="note" data-when="verdict:deny">今日の段階が、自動で文面を作る条件に当てはまりません。ご自身で書いて送れます。</p>
+            <p class="note" data-when="verdict:none">判定が返らなかったため、自動では作りません。ご自身で書いて送れます。</p>
+            <p class="note-3">判定は、無理ぽAI のスイッチ（機能フラグ）が切れていても毎回行います（要件 Q18、決定 2026-12-10）。</p>
+          </section>
+          <div class="spread">
+            <span class="inline">
+              <span class="chip chip-action" data-when="draft:ai">無理ぽAI の下書き</span>
+              <span class="chip chip-neutral" data-when="draft:template">ひな形</span>
+              <span class="chip chip-neutral" data-when="draft:fallback">ひな形</span>
+              <span class="note" data-when="draft:template">文面に AI は使っていません</span>
+              <span class="note" data-when="draft:fallback">AI の下書きを作れなかったため、ひな形を出しています</span>
+              <span class="chip chip-neutral" data-when="draft:self">自分で書く</span>
+              <span class="note" data-when="draft:self">欄に書いてください</span>
+            </span>
+            <span class="note inline" data-icon="send"><span data-muripo-dest></span></span>
+          </div>
+          <section class="card stack">
+            <textarea class="input draft" id="draft-text" aria-label="文面" readonly></textarea>
+            <div class="spread">
+              <p class="note">送る前に確かめて、必要なら直してください。送るのはあなたです。</p>
+              <button class="btn-text btn-text-sm" type="button" data-muripo-skip data-when="typing:on">全文を出す</button>
+            </div>
+            <p class="sr-only" id="muripo-status" role="status"></p>
+            <p class="note-3" data-when="via:slack;target:person">人あての Slack の DM は、フェーズ1では送れません（要件 Q11 のどちらの案でも。ア は送れず、イ は Slack の本人の結びつけを入れるまで送れない）。コピーして送ってください。</p>
+            <p class="note" data-when="destmoved:on">送り先が変わりました（チームの作成者が投稿先を変えました）。まだ送っていません。新しい送り先を確かめて、もう一度押してください。</p>
+          </section>
+          <div class="spread">
+            <div class="actions" data-disabled-when="typing:on">
+              <button class="btn btn-primary" type="button" data-when="cansend:yes" data-requires-input="draft-text" data-muripo-send data-icon="send"><span data-muripo-send-label>送る</span></button>
+              <button class="btn btn-primary" type="button" data-when="cansend:no" data-requires-input="draft-text" data-copy="draft-text" data-copied-set="sent:copy;step:done" data-icon="copy">コピー</button>
+              <button class="btn btn-secondary" type="button" data-when="cansend:yes" data-copy="draft-text" data-icon="copy">コピー</button>
+              <button class="btn btn-secondary" type="button" data-focus="draft-text" data-icon="edit">編集</button>
+              <button class="btn-text" type="button" data-muripo-again data-icon="refresh">作り直す</button>
+            </div>
+            <button class="btn-text" type="button" data-set="step:who" data-icon="back">相手を選び直す</button>
+          </div>
+        </section>
+
+        <!-- 4 完了 -->
+        <section class="card stack fade-in" data-when="step:done">
+          <h2 class="sr-only" data-step-head tabindex="-1">完了</h2>
+          <div data-when="sent:send" class="stack-sm">
+            <p class="card-title">送りました</p>
+            <p class="note"><span data-muripo-dest></span>。モックのため、実際には送っていません。カレンダーの出欠は変わりません。</p>
+          </div>
+          <div data-when="sent:copy" class="stack-sm">
+            <p class="card-title">コピーしました。Slack やメールに貼り付けて、あなたが送ってください。</p>
+            <p class="note">ブッチングからは送っていません。カレンダーの出欠も変わりません。</p>
+          </div>
+          <div class="actions">
+            <button class="btn btn-secondary" type="button" data-copy="draft-text" data-icon="copy">もう一度コピー</button>
+            <button class="btn-text" type="button" data-set="step:list" data-icon="meeting">会議の一覧に戻る</button>
+            <a class="btn-text" href="dashboard.html" data-icon="state">状態に戻る</a>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+
+<div class="modal-backdrop" id="modal-consent" hidden>
+  <div class="modal modal-wide stack" role="dialog" aria-modal="true" aria-labelledby="consent-title">
+    <div class="stack-sm">
+      <p class="modal-title" id="consent-title">無理ぽAI は、文面づくりに AI を使います</p>
+      <p class="note">この確認は、初めて使うときと、同意の期限が切れたとき・送る内容が変わったときに出ます。</p>
+    </div>
+    <div class="rows">
+      <div class="row"><span class="row-name t2">送信先</span><span>SB Intuitions の Sarashina</span></div>
+      <div class="row"><span class="row-name t2">送るもの</span><span>種類、宛先の種類（人／会議）、文の調子、理由の種類、候補の日時があるかどうか（有無だけ）</span></div>
+      <div class="row"><span class="row-name t2">送らないもの</span><span>名前、メール、予定の名前と日時、コンディションの段階と点数、あなたが書いた文</span></div>
+    </div>
+    <ul class="list">
+      <li><span class="list-mark" aria-hidden="true"></span>無償版では、送った内容と作られた文が、AI の学習やサービスの開発に使われることがあります。その利用は止められません。</li>
+      <li><span class="list-mark" aria-hidden="true"></span><span>送った内容は取り消せません。同意は<a class="link" href="settings.html?ai=on#ai-consent">設定の「無理ぽAI の同意」</a>から、いつでもやめられます。</span></li>
+    </ul>
+    <label class="check"><input type="checkbox" id="consent-ack">上の内容を確かめました</label>
+    <div class="actions">
+      <button class="btn-text" type="button" data-close>やめる</button>
+      <button class="btn-text" type="button" data-muripo-template>AI を使わず、ひな形で作る</button>
+      <button class="btn btn-primary" type="button" data-requires="consent-ack" data-muripo-consent>同意して作る</button>
+    </div>
+  </div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

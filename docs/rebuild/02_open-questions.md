@@ -7,7 +7,7 @@
 1. **作り直す理由。** 旧実装の何を捨てたいか。[00_brief.md](00_brief.md) の「旧実装で起きていたこと」は事実の列挙で、本人の理由ではない。
 2. **範囲。** 旧コードは選んで使う、まで決まった（12-06）。[05_legacy-reuse.md](05_legacy-reuse.md) の候補のうち、どれを移すか。
 3. **仕様の正。** 統合要件 v1.0（301 項目）をそのまま正にするか、絞り直すか。最初に作る範囲はどこまでか。
-4. **技術構成。** Supabase を共有し、ブッチングは WEB にする、まで決まった（12-06）。残りは、WEB の作り方、API をどこで動かすか（旧実装は Cloudflare Workers）、通話（旧実装は ElevenLabs）、計画ロジックの仕組み。
+4. **技術構成。** Supabase を共有し、ブッチングは WEB にする、まで決まった（12-06）。残りは、WEB の作り方（**ブッチングは決定: React の SPA（Vite）を Cloudflare Workers の静的アセットとして出す。2026-12-09、利用者。** [butchingu/01_requirements.md](butchingu/01_requirements.md) の Q10）、API をどこで動かすか（旧実装は Cloudflare Workers）、通話（旧実装は ElevenLabs）、計画ロジックの仕組み。
 5. **リポジトリの中の分け方。** `apps/felsmata/`（iPhone）、`apps/butchingu/`（WEB）、`backend/`（共有）に分けた（[04_structure.md](04_structure.md)）。この分け方でよいか。
 6. **本番の扱い。** 既存の Supabase プロジェクト・利用者・Bundle ID・TestFlight のグループを引き継ぐか、新しく作るか。
 7. **旧リポジトリの扱い。** 未マージの PR 20 本と作業ツリー 43 個を、閉じるか、残すか。旧アプリの配信を続けるか。
@@ -30,6 +30,7 @@
 - 就寝 0 時は全員の初期値か、本人ごとの上限か
 - コンディションのタブを「わたし」と分けるか、置き換えるか
 - ブッチングの初期顧客
+- **決定 2026-12-10（利用者。本人の判断）: ブッチングの Jev の判定は、Sarashina のスイッチ（機能フラグ）が切れていても常に実行する。** 理由: 本人の判断。[butchingu/01_requirements.md](butchingu/01_requirements.md) の Q18（§3.2.8.6）。
 
 ## C. 資料の手入れ
 

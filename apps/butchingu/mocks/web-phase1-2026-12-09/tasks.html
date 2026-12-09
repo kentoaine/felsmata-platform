@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タスク｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-scope="team" data-variant-layout="board" data-variant-tlscale="day" data-variant-levels="off" data-variant-taskstate="todo" data-variant-taskedit="yes">
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="levels:off">並べない</button>
+            <button class="pick" type="button" data-set="levels:on">担当の段階を並べる</button>
+          </div>
+          <span class="note-3">「チーム」のボードに効きます。担当の段階を並べるかは決まっていません（要件 AC-3-07）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div class="team-switch" data-team-switch>
+      <button class="team-button" type="button" data-team-button aria-haspopup="menu" aria-expanded="false" aria-controls="team-menu">
+        <span class="team-mark" aria-hidden="true" data-team-field="mark">ゼ</span>
+        <span class="team-text"><span class="sr-only">チームを切り替える。いまのチーム</span><span class="team-name" data-team-field="name">架空ゼミ 第3班</span><span class="team-meta">ブッチング・<span data-team-field="count">5人</span></span></span>
+        <span class="team-chevron" aria-hidden="true"></span>
+      </button>
+      <div class="team-menu" id="team-menu" role="menu" aria-label="チーム" data-team-menu hidden></div>
+    </div>
+    <nav class="nav" aria-label="メニュー" data-nav="tasks"></nav>
+    <div class="me" data-me></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner main-inner-wide">
+      <header class="page-head">
+        <h1 class="page-title" data-icon="tasks">タスク</h1>
+        <a class="btn btn-primary" href="task-new.html" data-icon="plus">タスクを追加</a>
+      </header>
+
+      <div class="spread">
+        <div class="tabs" role="tablist" aria-label="区分">
+          <button class="tab" type="button" role="tab" data-set="scope:team">チーム</button>
+          <button class="tab" type="button" role="tab" data-set="scope:personal">個人</button>
+        </div>
+        <div class="picks" role="group" aria-label="表示">
+          <button class="pick" type="button" data-set="layout:board" data-icon="board">ボード</button>
+          <button class="pick" type="button" data-set="layout:timeline" data-icon="timeline">タイムライン</button>
+        </div>
+      </div>
+
+      <div class="filters">
+        <div class="picks" role="group" aria-label="種類">
+          <label class="pick"><input type="radio" name="filter-type" value="all" checked>すべて</label>
+          <label class="pick"><input type="radio" name="filter-type" value="urgent"><span class="dot dot-urgent" aria-hidden="true"></span>緊急</label>
+          <label class="pick"><input type="radio" name="filter-type" value="homework"><span class="dot dot-homework" aria-hidden="true"></span>宿題</label>
+          <label class="pick"><input type="radio" name="filter-type" value="regular"><span class="dot dot-regular" aria-hidden="true"></span>定例</label>
+          <label class="pick"><input type="radio" name="filter-type" value="other"><span class="dot dot-other" aria-hidden="true"></span>その他</label>
+        </div>
+        <div class="picks" role="group" aria-label="状態">
+          <button class="pick tnum" type="button" data-filter-state="todo"><span class="st" aria-hidden="true"></span>未着手 <span data-when="scope:team" data-state-count="team:todo"></span><span data-when="scope:personal" data-state-count="personal:todo"></span></button>
+          <button class="pick tnum" type="button" data-filter-state="doing"><span class="st st-half" aria-hidden="true"></span>実行中 <span data-when="scope:team" data-state-count="team:doing"></span><span data-when="scope:personal" data-state-count="personal:doing"></span></button>
+          <button class="pick tnum" type="button" data-filter-state="done"><span class="st st-done" aria-hidden="true"></span>完了 <span data-when="scope:team" data-state-count="team:done"></span><span data-when="scope:personal" data-state-count="personal:done"></span></button>
+        </div>
+        <select class="input" name="filter-who" aria-label="担当" data-render="who-options"></select>
+      </div>
+
+      <!-- ボード: チーム -->
+      <div class="board" data-when="scope:team;layout:board">
+        <section class="card stack-sm" data-column>
+          <div class="spread"><h2 class="card-title">未着手</h2><span class="note tnum" data-count></span></div>
+          <div class="col-tasks" data-col="team:todo"></div>
+        </section>
+        <section class="card stack-sm" data-column>
+          <div class="spread"><h2 class="card-title">実行中</h2><span class="note tnum" data-count></span></div>
+          <div class="col-tasks" data-col="team:doing"></div>
+        </section>
+        <section class="card stack-sm" data-column>
+          <div class="spread"><h2 class="card-title">完了</h2><span class="note tnum" data-count></span></div>
+          <div class="col-tasks" data-col="team:done"></div>
+        </section>
+      </div>
+
+      <!-- ボード: 個人 -->
+      <div class="stack-lg" data-when="scope:personal;layout:board">
+        <div class="board">
+          <section class="card stack-sm" data-column>
+            <div class="spread"><h2 class="card-title">未着手</h2><span class="note tnum" data-count></span></div>
+            <div class="col-tasks" data-col="personal:todo"></div>
+          </section>
+          <section class="card stack-sm" data-column>
+            <div class="spread"><h2 class="card-title">実行中</h2><span class="note tnum" data-count></span></div>
+            <div class="col-tasks" data-col="personal:doing"></div>
+          </section>
+          <section class="card stack-sm" data-column>
+            <div class="spread"><h2 class="card-title">完了</h2><span class="note tnum" data-count></span></div>
+            <div class="col-tasks" data-col="personal:done"></div>
+          </section>
+        </div>
+
+        <section class="card stack-sm">
+          <div class="spread">
+            <h2 class="card-title">ほかのメンバーの個人タスク</h2>
+            <span class="note-3">個人タスクをほかのメンバーに見せるかは未決です（要件 Q8）。</span>
+          </div>
+          <div class="col-tasks" data-render="others-personal"></div>
+        </section>
+      </div>
+
+      <!-- タイムライン -->
+      <section class="card stack" data-when="layout:timeline">
+        <div class="card-head">
+          <div class="tl-legend">
+            <span class="inline"><span class="dot dot-urgent" aria-hidden="true"></span>緊急</span>
+            <span class="inline"><span class="dot dot-homework" aria-hidden="true"></span>宿題</span>
+            <span class="inline"><span class="dot dot-regular" aria-hidden="true"></span>定例</span>
+            <span class="inline"><span class="dot dot-other" aria-hidden="true"></span>その他</span>
+            <span class="inline"><span class="tl-diamond tl-other" aria-hidden="true"></span>開始日なし（期限の日）</span>
+          </div>
+          <div class="picks" role="group" aria-label="目盛り">
+            <button class="pick" type="button" data-set="tlscale:day">日</button>
+            <button class="pick" type="button" data-set="tlscale:week">週</button>
+          </div>
+        </div>
+        <div data-render="timeline"></div>
+        <p class="note-3" data-render="timeline-undated"></p>
+        <p class="note-3" data-when="scope:personal">個人タスクをほかのメンバーに見せるかは未決です（要件 Q8）。</p>
+      </section>
+    </div>
+  </main>
+</div>
+</div>
+
+<div class="modal-backdrop" id="modal-task" hidden>
+  <div class="modal stack" role="dialog" aria-modal="true" aria-labelledby="task-modal-title">
+    <div class="spread">
+      <span class="chip" data-slot="type"></span>
+      <span class="note" data-slot="scope"></span>
+    </div>
+    <p class="modal-title" id="task-modal-title" data-slot="title"></p>
+    <div class="rows">
+      <div class="row"><span class="row-name t2">開始日</span><span class="tnum" data-slot="start"></span></div>
+      <div class="row"><span class="row-name t2">期限</span><span class="tnum" data-slot="due"></span></div>
+      <div class="row"><span class="row-name t2">担当</span><span data-slot="who"></span></div>
+    </div>
+    <div class="field" data-when="taskedit:yes">
+      <span class="section-label">状態</span>
+      <div class="picks">
+        <label class="pick"><input type="radio" name="taskstate" value="todo" data-state="taskstate"><span class="st" aria-hidden="true"></span>未着手</label>
+        <label class="pick"><input type="radio" name="taskstate" value="doing" data-state="taskstate"><span class="st st-half" aria-hidden="true"></span>実行中</label>
+        <label class="pick"><input type="radio" name="taskstate" value="done" data-state="taskstate"><span class="st st-done" aria-hidden="true"></span>完了</label>
+      </div>
+    </div>
+    <p class="note" data-when="taskedit:no">個人タスクの状態を変えられるのは、作った本人だけです（要件 AC-3-05）。</p>
+    <div class="actions">
+      <button class="btn-text" type="button" data-close>閉じる</button>
+      <button class="btn btn-primary" type="button" data-when="taskedit:yes" data-flash="保存しました">保存</button>
+    </div>
+  </div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>

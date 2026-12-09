@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>メンバー詳細｜ブッチング モック</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body data-variant-view="level">
+<div class="mock-bar">
+  <span role="note">モック｜表示はすべて架空のデータです。保存・送信は行われません。</span>
+  <span class="mock-bar-end">
+    <details class="mock-switch">
+      <summary>モックの切り替え</summary>
+      <div class="mock-switch-pop">
+        <div class="mock-switch-group">
+          <span class="section-label">表示の案</span>
+          <div class="picks" role="group" aria-label="表示の案">
+            <button class="pick" type="button" data-set="view:level">段階だけ</button>
+            <button class="pick" type="button" data-set="view:score">点数あり</button>
+          </div>
+          <span class="note-3">どの案にするかは未決です（要件 Q1）</span>
+        </div>
+      </div>
+    </details>
+    <a href="index.html">目次</a>
+  </span>
+</div>
+<div class="page">
+<div class="app">
+  <aside class="sidebar">
+    <div class="team-switch" data-team-switch>
+      <button class="team-button" type="button" data-team-button aria-haspopup="menu" aria-expanded="false" aria-controls="team-menu">
+        <span class="team-mark" aria-hidden="true" data-team-field="mark">ゼ</span>
+        <span class="team-text"><span class="sr-only">チームを切り替える。いまのチーム</span><span class="team-name" data-team-field="name">架空ゼミ 第3班</span><span class="team-meta">ブッチング・<span data-team-field="count">5人</span></span></span>
+        <span class="team-chevron" aria-hidden="true"></span>
+      </button>
+      <div class="team-menu" id="team-menu" role="menu" aria-label="チーム" data-team-menu hidden></div>
+    </div>
+    <nav class="nav" aria-label="メニュー" data-nav="state"></nav>
+    <div class="me" data-me></div>
+  </aside>
+
+  <main class="main">
+    <div class="main-inner main-inner-wide">
+      <a class="btn-text" href="dashboard.html" data-icon="back">コンディションに戻る</a>
+      <header class="page-head">
+        <div class="stack-sm" data-render="member-head"></div>
+      </header>
+
+      <div class="stack">
+        <nav class="stack-sm" aria-label="メンバー">
+          <span class="section-label">メンバー（余裕が少ない順）</span>
+          <div class="picks" data-render="member-picks"></div>
+        </nav>
+
+        <div class="detail-grid">
+          <section class="card stack" data-render="member-detail"></section>
+          <section class="card" data-render="member-tasks"></section>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+</div>
+<script src="mock.js"></script>
+</body>
+</html>
