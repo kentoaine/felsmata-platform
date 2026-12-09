@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 /// 設定は「短い一覧 → くわしい画面」の二段。一覧には項目名と今の状態だけを置く。
 struct SettingsView: View {
@@ -7,6 +8,7 @@ struct SettingsView: View {
     @Environment(Auth.self) private var auth
     @Environment(\.dismiss) private var dismiss
     @State private var confirmErase = false
+    private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "settings")
 
     private var email: String? {
         if case .signedIn(let user) = auth.state { return user.email }
@@ -82,7 +84,11 @@ struct SettingsView: View {
             }
             .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリを消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("消す", role: .destructive) {
-                    try? store.database.eraseAll()
+                    do {
+                        try store.database.eraseAll()
+                    } catch {
+                        Self.logger.error("erase_all_failed")
+                    }
                     Task { await store.refreshDay() }
                 }
                 Button("キャンセル", role: .cancel) {}

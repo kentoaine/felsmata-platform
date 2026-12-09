@@ -1,0 +1,11 @@
+[
+  { "name": "記録がそろっていない", "axes": { "sleep": null, "recovery": null, "schedule": null }, "expected": { "direction": "level", "axes": [] } },
+  { "name": "どれも真ん中", "axes": { "sleep": "mid", "recovery": "mid", "schedule": "mid" }, "expected": { "direction": "level", "axes": [] } },
+  { "name": "睡眠だけ短め", "axes": { "sleep": "low", "recovery": "mid", "schedule": "high" }, "expected": { "direction": "down", "axes": ["sleep"] } },
+  { "name": "回復だけ低め", "axes": { "sleep": "mid", "recovery": "low", "schedule": "mid" }, "expected": { "direction": "down", "axes": ["recovery"] } },
+  { "name": "予定だけほぼなし", "axes": { "sleep": null, "recovery": null, "schedule": "low" }, "expected": { "direction": "down", "axes": ["schedule"] } },
+  { "name": "下げる軸が2つなら睡眠・回復・予定の順", "axes": { "sleep": "high", "recovery": "low", "schedule": "low" }, "expected": { "direction": "down", "axes": ["recovery", "schedule"] } },
+  { "name": "下げる軸があれば上げる軸は言わない", "axes": { "sleep": "high", "recovery": "high", "schedule": "low" }, "expected": { "direction": "down", "axes": ["schedule"] } },
+  { "name": "上げる軸だけ", "axes": { "sleep": "high", "recovery": "mid", "schedule": "high" }, "expected": { "direction": "up", "axes": ["sleep", "schedule"] } },
+  { "name": "欠けた軸は数えない", "axes": { "sleep": null, "recovery": "high", "schedule": "mid" }, "expected": { "direction": "up", "axes": ["recovery"] } }
+]

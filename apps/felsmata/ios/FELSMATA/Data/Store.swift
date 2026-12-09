@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// 端末から読むもの。テストとプレビューでは固定の値に差し替える。
@@ -5,17 +6,22 @@ struct DeviceSources {
     var healthMetrics: (_ days: Int) async -> [DailyMetrics]
     var events: (_ from: Date, _ to: Date) -> [BusyInterval]
     var currentPlace: () -> String?
+    /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
+    var calendarAvailable: () -> Bool = { true }
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
         events: { CalendarReader().events(from: $0, to: $1) },
-        currentPlace: { PlaceReader.shared.currentPlace })
+        currentPlace: { PlaceReader.shared.currentPlace },
+        calendarAvailable: { CalendarReader.isAuthorized })
 }
 
 @MainActor
 @Observable
 final class Store {
     static let sleepNeedMinutes = 450.0
+    /// 送れなかった通話の文字起こしを、やり直しのために端末に置いておく時間。
+    static let transcriptRetention: TimeInterval = 48 * 3600
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
@@ -34,6 +40,7 @@ final class Store {
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
     var unfinishedCalls: [TranscriptRecord] = []
+    var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
     var isLoaded = false
     var failed = false
@@ -52,6 +59,7 @@ final class Store {
     @ObservationIgnored private var events: [BusyInterval] = []
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
+    static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
@@ -107,13 +115,6 @@ final class Store {
         await refreshCalls()
     }
 
-    /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話を拾う。
-    func refreshCalls() async {
-        recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
-        let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
-        unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
-    }
-
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
     func refreshDay(now: Date = .now) async {
         guard let profile else { return }
@@ -132,11 +133,16 @@ final class Store {
         let merged = MetricMerge.merge(apple: await sources.healthMetrics(30), oura: ouraNights, sources: sourcesInUse)
         let day = Timestamp.day(now, calendar: calendar)
         var todayRow = merged.first { $0.day == day } ?? DailyMetrics(day: day)
-        let load = ScheduleLoad.measure(events: events, awakeFrom: awakeFrom, awakeTo: awakeTo)
-        todayRow.fixedMinutes = load.fixedMinutes
-        todayRow.freeMinutes = load.freeMinutes
-        todayRow.longestFreeMinutes = load.longestFreeMinutes
-        todayRow.eventCount = load.eventCount
+        if sources.calendarAvailable() {
+            let load = ScheduleLoad.measure(events: events, awakeFrom: awakeFrom, awakeTo: awakeTo,
+                                            lateFrom: startOfDay.addingTimeInterval(21 * 3600))
+            todayRow.fixedMinutes = load.fixedMinutes
+            todayRow.freeMinutes = load.freeMinutes
+            todayRow.longestFreeMinutes = load.longestFreeMinutes
+            todayRow.eventCount = load.eventCount
+            todayRow.lateEventCount = load.lateEventCount
+            todayRow.longestBusyMinutes = load.longestBusyMinutes
+        }
 
         let stored = (try? database.metrics()) ?? []
         var byDay = Dictionary(uniqueKeysWithValues: stored.map { ($0.day, $0) })
@@ -147,6 +153,8 @@ final class Store {
             updated.fixedMinutes = old?.fixedMinutes
             updated.longestFreeMinutes = old?.longestFreeMinutes
             updated.eventCount = old?.eventCount
+            updated.lateEventCount = old?.lateEventCount
+            updated.longestBusyMinutes = old?.longestBusyMinutes
             updated.score = old?.score
             updated.sleepScore = old?.sleepScore
             updated.recoveryScore = old?.recoveryScore
@@ -155,23 +163,21 @@ final class Store {
         }
         var history: [DailyMetrics] = []
         for var row in byDay.values.filter({ $0.day < day }).sorted(by: { $0.day < $1.day }) {
-            if row.score == nil, let past = ConditionEstimator.estimate(today: row, history: history, sleepNeedMinutes: Self.sleepNeedMinutes) {
-                row.score = past.score
-                row.sleepScore = past.sleepScore
-                row.recoveryScore = past.recoveryScore
-                row.scheduleScore = past.scheduleScore
+            if row.score == nil {
+                row.record(ConditionEstimator.estimate(today: row, history: history, sleepNeedMinutes: Self.sleepNeedMinutes))
                 byDay[row.day] = row
             }
             history.append(row)
         }
         let estimate = ConditionEstimator.estimate(today: todayRow, history: history, sleepNeedMinutes: Self.sleepNeedMinutes)
-        todayRow.score = estimate?.score
-        todayRow.sleepScore = estimate?.sleepScore
-        todayRow.recoveryScore = estimate?.recoveryScore
-        todayRow.scheduleScore = estimate?.scheduleScore
+        todayRow.record(estimate)
         byDay[day] = todayRow
         metrics = byDay.values.sorted { $0.day < $1.day }
-        try? database.save(metrics)
+        do {
+            try database.save(metrics)
+        } catch {
+            Self.logger.error("metrics_save_failed")
+        }
 
         if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload) {
             try? await upload.send(using: api) { lastConditionUpload = $0 }
@@ -198,8 +204,9 @@ final class Store {
     private func scheduleCalls(now: Date) async {
         guard let profile else { return }
         let timing = CallTiming(outcomes: (try? database.callOutcomes()) ?? [])
-        let calls = CallPlanner.plan(profile: profile, events: events, now: now, timing: timing, currentPlace: sources.currentPlace())
-        try? await api.send("PUT", "/v1/calls/schedule", ["calls": calls])
+        let upcoming = sources.events(now, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 24 * 3600)))
+        let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing, currentPlace: sources.currentPlace())
+        try? await api.send("PUT", "/v1/calls/schedule", rules)
     }
 
     private func apply(_ response: TasksResponse) {
@@ -291,7 +298,7 @@ final class Store {
 
     private func saveStep(_ step: StepChange, in taskID: UUID) async throws -> TaskDTO {
         defer { pendingSteps[taskID]?.removeFirst() }
-        return try await api.send("PATCH", "/v1/steps/\(step.id.uuidString.lowercased())", ["done": step.done])
+        return try await api.send("PATCH", "/v1/steps/\(step.id.uuidString)", ["done": step.done])
     }
 
     func setCategory(_ category: String, for taskID: UUID) {
@@ -299,7 +306,7 @@ final class Store {
               let row = categoryRows.first(where: { $0.name == category }) else { return }
         tasks[t].category = category
         attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString.lowercased())", TaskPatch(categoryId: row.id)))
+            replace(try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)", TaskPatch(categoryId: row.id)))
         }
     }
 
@@ -325,7 +332,7 @@ final class Store {
 
     func decompose(_ taskID: UUID) {
         attempt { [self] in
-            replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString.lowercased())/decompose", [String: String]()))
+            replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString)/decompose", [String: String]()))
             await refreshPlan()
         }
     }
@@ -333,7 +340,7 @@ final class Store {
     func accept(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString.lowercased())", TaskPatch(status: "open")))
+            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open")))
             await refreshPlan()
         }
     }
@@ -341,7 +348,7 @@ final class Store {
     func drop(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
-            try await api.delete("/v1/tasks/\(item.id.uuidString.lowercased())")
+            try await api.delete("/v1/tasks/\(item.id.uuidString)")
             taskRows.removeAll { $0.id == item.id }
         }
     }
@@ -349,7 +356,7 @@ final class Store {
     func delete(_ taskID: UUID) {
         tasks.removeAll { $0.id == taskID }
         attempt { [self] in
-            try await api.delete("/v1/tasks/\(taskID.uuidString.lowercased())")
+            try await api.delete("/v1/tasks/\(taskID.uuidString)")
             taskRows.removeAll { $0.id == taskID }
             await refreshPlan()
         }
@@ -360,28 +367,5 @@ final class Store {
         profile = response.profile
         categoryRows = response.categories
         rebuild(now: .now)
-    }
-
-    func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
-        guard activeCall == nil else { return }
-        let session = CallSession(kind: kind, store: self, callKitID: callKitID)
-        activeCall = session
-        Task { await session.start() }
-    }
-
-    func resumeCall(_ record: TranscriptRecord) {
-        guard activeCall == nil else { return }
-        let session = CallSession(resuming: record, store: self)
-        activeCall = session
-        Task { await session.finish() }
-    }
-
-    func callEndedBySystem(_ callKitID: UUID) {
-        guard let session = activeCall, session.owns(callKitID: callKitID) else { return }
-        Task { await session.hangUp() }
-    }
-
-    func recordCallOutcome(kind: CallKind, answered: Bool) {
-        try? database.record(CallOutcome(at: .now, kind: kind.rawValue, answered: answered, place: sources.currentPlace()))
     }
 }

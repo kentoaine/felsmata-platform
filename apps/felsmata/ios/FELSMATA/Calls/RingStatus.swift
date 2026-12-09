@@ -1,6 +1,6 @@
 import Foundation
 
-/// サーバーが着信を鳴らそうとした結果と、次に鳴らす予定。`GET /v1/calls/ring-status` の応答。
+/// サーバーが着信を鳴らそうとした結果と、次に鳴らす予定（予定を避けてずらした後の朝・夜を含む）。`GET /v1/calls/ring-status` の応答。
 struct RingStatus: Codable, Equatable {
     enum Outcome: String, Codable {
         case sent, failed
@@ -24,12 +24,20 @@ struct RingStatus: Codable, Equatable {
 
     var device: Bool
     var next: Planned?
+    var morning: Date?
+    var evening: Date?
     var last: Record?
 
     static let clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }
 
     func nextNote(clock: (Date) -> String = RingStatus.clock) -> String? {
-        next.map { "次 \(clock($0.at))" }
+        guard let next, next.at != morning, next.at != evening else { return nil }
+        return "次 \(clock(next.at))"
+    }
+
+    func anchorNote(clock: (Date) -> String = RingStatus.clock) -> String? {
+        let parts = [morning.map { "朝 \(clock($0))" }, evening.map { "夜 \(clock($0))" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: "  ")
     }
 
     /// 直近の結果を一行で。失敗は APNs のステータスと理由コードをそのまま見せる。

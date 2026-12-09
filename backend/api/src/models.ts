@@ -42,6 +42,8 @@ export const taskRow = z.object({
   title: z.string(),
   goal: z.string(),
   due_at: z.string().nullable(),
+  /** 通話で「この時刻から始める」と本人と決めた時刻。今日の計画で、この時刻以降の空きに先に置く。 */
+  planned_at: z.string().nullish(),
   load: z.enum(["light", "normal", "heavy"]),
   status: z.enum(["inbox", "open", "done"]),
   source: z.enum(["manual", "call", "watch", "import", "mcp"]),
@@ -50,11 +52,26 @@ export const taskRow = z.object({
 });
 export type TaskRow = z.infer<typeof taskRow>;
 
+export const prepRow = z.object({
+  id: uuid,
+  status: z.enum(["pending", "claimed", "done", "expired"]),
+  starts_at: z.string(),
+  step_title: z.string(),
+  result: z.string().nullable(),
+  result_links: z.array(z.object({ title: z.string(), url: z.string() })),
+  result_next_step: z.string().nullable(),
+  completed_at: z.string().nullable(),
+});
+export type PrepRow = z.infer<typeof prepRow>;
+
 export const taskWithSteps = taskRow.extend({
   fm_task_steps: stepRow.array(),
-  fm_prep_requests: z.array(z.object({ status: z.enum(["pending", "claimed", "done"]) })).optional(),
+  fm_prep_requests: prepRow.array().optional(),
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
+
+/** 軸ごとの段階。値の意味は @felsmata/rhythm の AxisBand。 */
+export const axisBand = z.enum(["high", "mid", "low"]);
 
 export const conditionRow = z.object({
   day: z.iso.date(),
@@ -63,6 +80,9 @@ export const conditionRow = z.object({
   sleep_score: z.number().int().nullable(),
   recovery_score: z.number().int().nullable(),
   schedule_score: z.number().int().nullable(),
+  sleep_band: axisBand.nullable(),
+  recovery_band: axisBand.nullable(),
+  schedule_band: axisBand.nullable(),
 });
 export type ConditionRow = z.infer<typeof conditionRow>;
 export type ConditionLevel = ConditionRow["level"];

@@ -9,12 +9,25 @@ struct HomeView: View {
         if store.failed { return "つながらない。あとでもう一度。" }
         guard let task = store.nowTask, let sub = task.nextSub else { return "今日の分は終わり。おつかれさま。" }
         if cheering { return "いいね、その調子。" }
-        if store.condition?.level == "low" { return "今日は軽めでいこう。まず\(sub.minutes)分。" }
+        if store.condition?.level == "low" {
+            return "\(lowReason)今日は軽めでいこう。まず\(sub.minutes)分。"
+        }
         if let event = store.nextEvent, event.start.timeIntervalSinceNow < 90 * 60 {
             let parts = Calendar.current.dateComponents([.hour, .minute], from: event.start)
             return String(format: "%d:%02dに%@。その前に1つ。", parts.hour ?? 0, parts.minute ?? 0, event.title.isEmpty ? "予定" : event.title)
         }
         return "まず\(sub.minutes)分だけやろう。"
+    }
+
+    /// 目安を下げている最初の軸を、キャラクターのひとことの前置きにする。
+    private var lowReason: String {
+        guard let drivers = store.condition?.drivers, drivers.direction == .down else { return "" }
+        switch drivers.axes.first {
+        case .sleep: return "睡眠が短めの日。"
+        case .recovery: return "回復の傾向が低めの日。"
+        case .schedule: return "予定が詰まった日。"
+        case nil: return ""
+        }
     }
 
     private var character: String {

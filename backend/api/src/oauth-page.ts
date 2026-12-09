@@ -1,0 +1,69 @@
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${String(char.charCodeAt(0))};`);
+
+const problems = {
+  code: "コードが違うか、期限が切れています。アプリで新しいコードを出してください。",
+  locked: "試せる回数を超えました。Muse でもう一度つなぎ直してください。",
+  expired: "この画面の期限が切れました。Muse でもう一度つなぎ直してください。",
+  busy: "試す間隔が短すぎます。1分ほど待ってから入れてください。",
+  request: "接続の依頼が正しくありません。Muse でもう一度つなぎ直してください。",
+} as const;
+export type PageProblem = keyof typeof problems;
+
+/** 色は design-harness の tokens（text.primary / text.secondary / surface / surface.muted / border / action.fill）。 */
+const STYLE = `:root{--text:#0B1B2B;--text2:#536673;--surface:#FFFFFF;--muted:#F8FAFF;--border:#D9E4E8;--fill:#108263;--on-fill:#FFFFFF}
+body{margin:0;font-family:-apple-system,"Hiragino Sans",sans-serif;background:var(--muted);color:var(--text);line-height:1.8}
+main{max-width:26rem;margin:0 auto;padding:2.5rem 1.25rem}
+h1{font-size:1.4rem;line-height:1.4;margin:0 0 1rem}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:1.25rem;margin:1rem 0}
+ul{margin:.25rem 0;padding-left:1.2rem}
+label{display:block;font-weight:700;margin-bottom:.5rem}
+input[name=code]{box-sizing:border-box;width:100%;font-size:1.5rem;letter-spacing:.12em;text-align:center;padding:.75rem;border:2px solid var(--border);border-radius:12px;text-transform:uppercase;color:var(--text)}
+button{width:100%;margin-top:1rem;font-size:1.1rem;font-weight:700;border-radius:12px;padding:.9rem}
+.approve{color:var(--on-fill);background:var(--fill);border:0}.deny{color:var(--text);background:transparent;border:1px solid var(--border)}
+.problem{color:var(--text);font-weight:700}.note{font-size:.9rem;color:var(--text2)}`;
+
+function page(title: string, body: string, status: number): Response {
+  const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>${title}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
+  return new Response(html, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    },
+  });
+}
+
+/** 認可画面。誰として許可するかは、本人の iPhone に出た確認コードで決める。 */
+export function authorizePage(input: {
+  clientName: string; redirectHost: string; request: string; problem?: PageProblem; remaining?: number;
+}): Response {
+  const name = escapeHtml(input.clientName);
+  const problem = input.problem
+    ? `<p class="problem" role="alert">${problems[input.problem]}${input.remaining === undefined ? "" : `（あと${String(input.remaining)}回）`}</p>`
+    : "";
+  return page("FELSMATA を AI につなぐ", `<h1>「${name}」に FELSMATA の下ごしらえを任せますか</h1>
+<p class="note">戻り先: ${escapeHtml(input.redirectHost)}</p>
+<div class="card"><strong>渡すもの</strong><ul>
+<li>タスクの題名・ゴール・締切・25分ごとの一歩</li><li>今日の集中の時刻と、余裕の段階（3段階の言葉だけ）</li>
+<li>下ごしらえの依頼と、関係しそうな長期の記憶（授業・研究テーマ・やり方の好み）</li></ul>
+<strong>できること</strong><ul><li>下ごしらえの結果を返す</li><li>Inbox にタスクの候補を入れる（あなたが確かめるまで計画には入りません）</li></ul>
+<p class="note">睡眠や心拍などの数値、通話の内容は渡しません。接続はアプリの「設定 → AIエージェント」からいつでも取り消せます。</p></div>
+<form method="post" action="/oauth/authorize" class="card">${problem}
+<label for="code">FELSMATA アプリに出ている確認コード</label>
+<input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="11" placeholder="XXXXX-XXXXX" required autofocus>
+<input type="hidden" name="request" value="${escapeHtml(input.request)}">
+<button class="approve" type="submit" name="action" value="approve">許可する</button>
+<button class="deny" type="submit" name="action" value="deny" formnovalidate>許可しない</button>
+<p class="note">コードはアプリの「設定 → AIエージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,
+  input.problem ? 400 : 200);
+}
+
+export function problemPage(problem: PageProblem): Response {
+  return page("FELSMATA を AI につなぐ", `<h1>つなげませんでした</h1><p class="problem" role="alert">${problems[problem]}</p>`,
+    problem === "busy" ? 429 : 400);
+}
