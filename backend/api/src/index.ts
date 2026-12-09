@@ -30,7 +30,7 @@ const groupApi = new Hono<AppEnv>().route("/", groups).route("/", groupTasks).on
 const v1 = new Hono<AppEnv>()
   .use("/groups/*", cors({
     origin: (origin, c: Context<AppEnv>) => {
-      if (!origin.startsWith("https://") && !origin.startsWith("http://")) return null;
+      if (!origin.startsWith("https://")) return null;
       const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
       return allowed ? origin : null;
     },

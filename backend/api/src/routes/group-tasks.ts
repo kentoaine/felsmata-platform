@@ -11,7 +11,7 @@ const scopes = z.enum(["personal", "team"]);
 const date = z.iso.date().nullable();
 const timestamp = z.iso.datetime({ offset: true });
 const typeFields = z.strictObject({
-  name: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(40),
   color_token: z.enum(["lavender", "blue", "action", "text-2", "magenta"]).optional(),
   position: z.int32().optional(),
 });

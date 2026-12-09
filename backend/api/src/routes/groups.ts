@@ -1,8 +1,9 @@
 import { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { groupFilter, groupParam, one, validate } from "../group-http";
-import { sha256Hex } from "../hash";
+import { HttpError } from "../http";
 
 const uuid = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });
@@ -19,14 +20,16 @@ const memberParam = groupParam.extend({ userId: uuid });
 const inviteParam = groupParam.extend({ inviteId: uuid });
 const invite = z.strictObject({ token: z.string().min(1).max(1024) });
 
-// TODO(Q17): owner に渡す方式が決まったら、発行時にだけ使う。
-export async function createInviteToken() {
-  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return { token, token_hash: await sha256Hex(token) };
+function limitGroupAction(action: "create" | "accept") {
+  return createMiddleware<AppEnv>(async (c, next) => {
+    const { success } = await c.env.GROUP_LIMITER.limit({ key: `${action}:${c.var.user.userId}` });
+    if (!success) throw new HttpError(429, "rate_limited");
+    await next();
+  });
 }
 
 export const groups = new Hono<AppEnv>()
-  .post("/", validate("json", name.extend({ id: uuid })), async (c) => {
+  .post("/", limitGroupAction("create"), validate("json", name.extend({ id: uuid })), async (c) => {
     const { id, name } = c.req.valid("json");
     const groupId = await c.var.db.rpc("fm_group_create", { p_group_id: id, p_name: name }, uuid);
     return c.json({ id: groupId }, 201);
@@ -59,15 +62,16 @@ export const groups = new Hono<AppEnv>()
     await c.var.db.rpc("fm_group_set_membership", { p_group_id: groupId, p_user_id: c.var.user.userId, p_status: "left" }, z.unknown());
     return c.body(null, 204);
   })
+  // TODO(Q17): 招待の発行経路は owner にリンクを渡す方法が決まってから追加する。
   .delete("/:groupId/invites/:inviteId", validate("param", inviteParam), async (c) => {
     const { groupId, inviteId } = c.req.valid("param");
     const filter = `${groupFilter(groupId)}&id=eq.${inviteId}&revoked_at=is.null`;
     one(await c.var.db.update("fm_group_invites", filter, { revoked_at: new Date().toISOString() }, group.pick({ id: true }), "id"));
     return c.body(null, 204);
   })
-  .post("/invites/accept", validate("json", invite), async (c) => {
-    const hash = await sha256Hex(c.req.valid("json").token);
+  .post("/invites/accept", limitGroupAction("accept"), validate("json", invite), async (c) => {
+    const { token } = c.req.valid("json");
     // TODO(Q6): 承認モードの選択は未決。所属の状態は招待受け入れ関数が返す。
-    const status = await c.var.db.rpc("fm_group_accept_invite", { p_token_hash: hash }, z.enum(["pending", "active"]));
+    const status = await c.var.db.rpc("fm_group_accept_invite", { p_token: token }, z.enum(["pending", "active"]));
     return c.json({ status });
   });
