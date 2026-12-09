@@ -11,3 +11,7 @@ export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}):
   if (!response.ok) throw new Error(`API リクエストに失敗しました (${response.status})`);
   return response;
 }
+
+export async function readJson<T>(response: Promise<Response>, schema: { parse: (input: unknown) => T }): Promise<T> {
+  return schema.parse(await (await response).json());
+}

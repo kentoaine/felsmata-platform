@@ -1,0 +1,108 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } from "lucide-react";
+import { assignees, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
+import { TaskEditor } from "./TaskEditor";
+import { Timeline } from "./Timeline";
+import "./tasks.css";
+
+const states = ["todo", "doing", "done"] as const;
+const stateIcons = { todo: Circle, doing: CircleDot, done: Check };
+
+function Choices({ label, children }: { label: string; children: ReactNode }) {
+  return <div className="task-choices" role="group" aria-label={label}>{children}</div>;
+}
+
+function TaskCard({ task, type, members, showStatus, onOpen }: {
+  task: Task; type?: TaskType; members: Member[]; showStatus: boolean; onOpen: (task: Task) => void;
+}) {
+  const people = members.filter(member => assignees(task).includes(member.id));
+  return <button className="task-card" onClick={() => onOpen(task)}>
+    <span className="task-spread"><small><i style={{ backgroundColor: typeColor(type) }} />{type?.name}</small>
+      {task.dueAt && <time dateTime={task.dueAt} aria-label={`期限 ${task.dueAt}`}>{task.dueAt.slice(5).replace("-", "/")}</time>}</span>
+    <strong>{task.title}</strong>{showStatus && <small>{statusLabels[task.status]}</small>}
+    <span className="task-people">{people.length ? people.map(member =>
+      <span className="task-initial" role="img" title={member.name} aria-label={member.name} key={member.id}>{memberInitial(member.name)}</span>)
+      : <><span className="task-initial unassigned" />担当なし</>}</span>
+  </button>;
+}
+
+type Props = { groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository };
+export function TasksPage({ groupId, userId, readOnly, repository = taskRepository }: Props) {
+  const [data, setData] = useState<TaskData | null>();
+  const [revision, setRevision] = useState(0);
+  const [kind, setKind] = useState<Task["kind"]>("team");
+  const [timeline, setTimeline] = useState(false);
+  const [typeId, setTypeId] = useState("");
+  const [who, setWho] = useState("");
+  const [state, setState] = useState<Task["status"]>();
+  const [editing, setEditing] = useState<Task | "new" | null>(null);
+  useEffect(() => {
+    let active = true;
+    void repository.load(groupId).then(result => {
+      if (active) setData(result.members.some(member => member.id === userId) ? result : null);
+    }, () => { if (active) setData(null); });
+    return () => { active = false; };
+  }, [groupId, repository, revision, userId]);
+  function reload() {
+    setData(undefined);
+    setRevision(value => value + 1);
+  }
+
+  const header = <header className="task-spread"><h1><SquareCheck aria-hidden="true" />タスク</h1>
+    {data && !readOnly && <button className="primary" onClick={() => setEditing("new")}><Plus />タスクを追加</button>}</header>;
+  if (!data) return <main className="content task-page">{header}{data === null
+    ? <div role="alert">タスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
+    : <p role="status">タスクを読み込み中</p>}</main>;
+
+  const { tasks, types } = data;
+  const members = data.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member);
+  const matching = tasks.filter(task => {
+    if (task.groupId !== groupId || task.kind !== kind || (typeId && task.typeId !== typeId)) return false;
+    if (kind === "personal" && !members.some(member => member.id === task.createdBy)) return false;
+    const ids = assignees(task);
+    return !who || (who === "none" ? !ids.length : ids.includes(who));
+  });
+  const visible = matching.filter(task => !state || task.status === state);
+  const others = visible.filter(task => kind === "personal" && task.createdBy !== userId);
+  const rows = kind === "team" ? members : members.filter(member => member.id === userId || others.some(task => task.createdBy === member.id))
+    .sort((a, b) => Number(b.id === userId) - Number(a.id === userId));
+  const card = (task: Task) => <TaskCard key={task.id} task={task} type={types.find(type => type.id === task.typeId)} members={members}
+    showStatus={task.kind === "personal" && task.createdBy !== userId} onOpen={setEditing} />;
+
+  return <main className="content task-page">{header}
+    <div className="task-spread toolbar">
+      <Choices label="区分">{(["team", "personal"] as const).map(value =>
+        <button key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>{value === "team" ? "チーム" : "個人"}</button>)}</Choices>
+      <Choices label="表示">
+        <button aria-pressed={!timeline} onClick={() => setTimeline(false)}><Columns3 />ボード</button>
+        <button aria-pressed={timeline} onClick={() => setTimeline(true)}><CalendarRange />タイムライン</button>
+      </Choices>
+    </div>
+    <div className="task-filters">
+      <Choices label="種類"><button aria-pressed={!typeId} onClick={() => setTypeId("")}>すべて</button>
+        {types.map(type => <button key={type.id} aria-pressed={typeId === type.id} onClick={() => setTypeId(type.id)}>
+          <i style={{ backgroundColor: typeColor(type) }} />{type.name}</button>)}</Choices>
+      <Choices label="状態">{states.map(status => {
+        const Icon = stateIcons[status];
+        return <button key={status} aria-pressed={state === status} onClick={() => setState(state === status ? undefined : status)}>
+          <Icon />{statusLabels[status]} {matching.filter(task => task.status === status).length}</button>;
+      })}</Choices>
+      <select aria-label="担当" value={who} onChange={event => setWho(event.target.value)}>
+        <option value="">全員</option>{members.map(member => <option key={member.id} value={member.id}>{member.name}</option>)}
+        <option value="none">担当なし</option>
+      </select>
+      {/* TODO(Q1): 担当の段階の表示は共有範囲の決定後に扱う。 */}
+    </div>
+    {timeline ? <Timeline tasks={visible} members={rows} types={types} kind={kind} onOpen={setEditing} /> : <>
+      <div className="task-board">{states.map(status => {
+        const column = visible.filter(task => task.status === status && (kind === "team" || task.createdBy === userId));
+        return <section key={status}><header className="task-spread"><h2>{statusLabels[status]}</h2><small>{column.length} 件</small></header>
+          {column.map(card)}{!column.length && <small>タスクはありません</small>}</section>;
+      })}</div>
+      {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
+    </>}
+    {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
+      members={members} types={types} repository={repository} onClose={() => setEditing(null)}
+      onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}
+  </main>;
+}

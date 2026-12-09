@@ -1,0 +1,116 @@
+import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { statusLabels, type Member, type Task, type TaskPatch, type TaskRepository, type TaskType } from "./tasks";
+
+interface Props {
+  task?: Task; kind: Task["kind"]; groupId: string; userId: string; readOnly?: boolean;
+  members: Member[]; types: TaskType[]; repository: TaskRepository;
+  onClose: () => void; onSaved: (kind: Task["kind"]) => void;
+}
+
+function Choices<T extends string>({ label, options, value, change, disabled }: {
+  label: string; options: Record<T, string>; value: T; change: (value: T) => void; disabled?: boolean;
+}) {
+  return <fieldset className="task-choices" disabled={disabled}><legend>{label}</legend>
+    {(Object.keys(options) as T[]).map(id => <label key={id}>
+      <input name={label} type="radio" checked={value === id} onChange={() => change(id)} />{options[id]}
+    </label>)}
+  </fieldset>;
+}
+
+export function TaskEditor({ task, kind: initialKind, groupId, userId, members, types, repository, readOnly, onClose, onSaved }: Props) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  const [saved, setSaved] = useState(task);
+  const [kind, setKind] = useState(task?.kind ?? initialKind);
+  const [title, setTitle] = useState(task?.title ?? "");
+  const [typeId, setType] = useState(task?.typeId ?? types[0]?.id ?? "");
+  const [status, setStatus] = useState(task?.status ?? "todo");
+  const [start, setStart] = useState(task?.startAt ?? "");
+  const [due, setDue] = useState(task?.dueAt ?? "");
+  const [assigned, setAssigned] = useState(task?.assigneeIds ?? []);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const member = members.find(person => person.id === userId);
+  const active = Boolean(member && !readOnly);
+  const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
+  const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
+  const canAssign = active && kind === "team";
+  const reversed = Boolean(start && due && start > due);
+  const tooLong = [...title.trim()].length > 120;
+  const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;
+  function close() {
+    if (saved && saved !== task) onSaved(saved.kind);
+    else onClose();
+  }
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !valid || !(manage || canStatus || canAssign)) return;
+    setBusy(true);
+    setError("");
+    let current = saved;
+    try {
+      if (!current) {
+        const draft = { title: title.trim(), typeId, kind, startAt: start || null, dueAt: due || null };
+        const id = await repository.create(groupId, draft);
+        current = { ...draft, id, groupId, status: "todo", createdBy: userId, assigneeIds: [] };
+        setSaved(current);
+      }
+      const patch: TaskPatch = {};
+      if (canStatus && current.status !== status) patch.status = status;
+      if (manage && (current.startAt ?? "") !== start) patch.startAt = start || null;
+      if (manage && (current.dueAt ?? "") !== due) patch.dueAt = due || null;
+      if (Object.keys(patch).length) {
+        await repository.update(groupId, current.id, patch);
+        current = { ...current, ...patch };
+        setSaved(current);
+      }
+      if (canAssign) for (const { id } of members) {
+        const selected = assigned.includes(id);
+        if (current.assigneeIds.includes(id) === selected) continue;
+        await repository.assign(groupId, current.id, id, selected);
+        current = { ...current, assigneeIds: selected ? [...current.assigneeIds, id] : current.assigneeIds.filter(other => other !== id) };
+        setSaved(current);
+      }
+      onSaved(kind);
+    } catch {
+      setError(current !== task ? "一部を保存しました。残りの変更をもう一度保存してください。" : "保存できませんでした。もう一度お試しください。");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <dialog ref={dialog} className="task-editor" aria-labelledby="task-editor-title" onCancel={event => {
+    event.preventDefault();
+    if (!busy) close();
+  }}>
+    <form onSubmit={event => void save(event)}>
+      <h2 id="task-editor-title">{saved?.title ?? "タスクを追加"}</h2>
+      <fieldset className="task-fields" disabled={busy}>
+        {saved ? <p>{kind === "team" ? "チーム" : "個人"} · {types.find(type => type.id === typeId)?.name}</p> : <>
+          <label>題名<input required value={title} onChange={event => setTitle(event.target.value)} aria-invalid={tooLong} /></label>
+          {tooLong && <small role="alert">題名は120字以内で入力してください。</small>}
+          <Choices label="区分" value={kind} change={setKind} options={{ team: "チーム", personal: "個人" }} />
+          <Choices label="種類" value={typeId} change={setType} options={Object.fromEntries(types.map(type => [type.id, type.name]))} />
+        </>}
+        <div className="task-dates">
+          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!manage} onChange={event => setStart(event.target.value)} /></label>
+          <label>期限<input type="date" value={due} min={start || undefined} disabled={!manage} onChange={event => setDue(event.target.value)} /></label>
+        </div>
+        {reversed && <small role="alert">開始日は期限以前の日付を選んでください。</small>}
+        {kind === "team" ? <fieldset className="task-choices" disabled={!canAssign}><legend>担当</legend>
+          {members.map(person => <label key={person.id}><input type="checkbox" checked={assigned.includes(person.id)}
+            onChange={event => setAssigned(event.target.checked ? [...assigned, person.id] : assigned.filter(id => id !== person.id))} />{person.name}</label>)}
+        </fieldset> : <p>担当 {members.find(person => person.id === (saved?.createdBy ?? userId))?.name}</p>}
+        {saved && <Choices label="状態" value={status} change={setStatus} options={statusLabels} disabled={!canStatus} />}
+        {error && <p role="alert">{error}</p>}
+        <div className="task-actions">
+          <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>
+          {(manage || canStatus || canAssign) && <button className="primary" disabled={!valid}>{saved ? "保存" : "追加する"}</button>}
+        </div>
+      </fieldset>
+    </form>
+  </dialog>;
+}

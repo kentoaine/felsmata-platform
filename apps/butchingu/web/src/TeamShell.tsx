@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
+import { TasksPage } from "./TasksPage";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
@@ -78,6 +79,7 @@ function Menu({ label, description, className, trigger, children }: MenuProps) {
 }
 
 interface Props {
+  userId: string;
   email?: string;
   onSignOut: () => Promise<void>;
   listTeams?: ListTeams;
@@ -94,7 +96,7 @@ const createPath = "/teams/new";
 // TODO(Q1): 共有設定。無理ぽAI の同意も機能フラグの初期 OFF に合わせて準備中とする。
 const settingsSections = new Map([["#share", "共有設定"], ["#ai-consent", "無理ぽAI の同意"]]);
 
-export function TeamShell({ email, onSignOut, listTeams = defaultListTeams }: Props) {
+export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTeams }: Props) {
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
@@ -180,10 +182,12 @@ export function TeamShell({ email, onSignOut, listTeams = defaultListTeams }: Pr
           <button role="menuitem" tabIndex={-1} onClick={() => void onSignOut()}>ログアウト</button>
         </Menu>
       </aside>
-      <main className="content">
+      {team && section === "tasks" && !creating
+        ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
         {!team && !creating && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
-      </main>
+      </main>}
     </div>
   );
 }

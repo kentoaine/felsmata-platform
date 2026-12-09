@@ -1,0 +1,75 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { TaskEditor } from "../src/TaskEditor";
+import type { Member, Task, TaskRepository } from "../src/tasks";
+import { installTestDialog } from "./dialog";
+
+beforeAll(installTestDialog);
+afterEach(cleanup);
+const members: Member[] = [
+  { id: "a", name: "メンバーA", role: "owner" },
+  { id: "b", name: "メンバーB", role: "member" },
+  { id: "c", name: "メンバーC", role: "member" },
+];
+const team: Task = { id: "task", groupId: "group", kind: "team", title: "資料を確認",
+  typeId: "type", status: "todo", startAt: "2026-12-10", dueAt: "2026-12-15", createdBy: "c", assigneeIds: ["b"] };
+function openEditor(task?: Task, userId = "b", readOnly = false) {
+  const repository = {
+    load: vi.fn<TaskRepository["load"]>(), create: vi.fn<TaskRepository["create"]>().mockResolvedValue("created"),
+    assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
+    update: vi.fn<TaskRepository["update"]>().mockResolvedValue(undefined),
+  };
+  const onSaved = vi.fn();
+  render(<TaskEditor kind="team" task={task} groupId="group" members={members} userId={userId} readOnly={readOnly}
+    types={[{ id: "type", name: "定例", color: "action" }]} repository={repository} onSaved={onSaved} onClose={vi.fn()} />);
+  return { repository, onSaved };
+}
+
+it("作成後の割り当てが途中で失敗したら未保存の担当だけを再送する", async () => {
+  const { repository, onSaved } = openEditor();
+  repository.assign.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
+  fireEvent.change(screen.getByLabelText("題名"), { target: { value: "配付物の確認" } });
+  fireEvent.click(screen.getByLabelText("メンバーB"));
+  fireEvent.click(screen.getByLabelText("メンバーC"));
+  fireEvent.click(screen.getByRole("button", { name: "追加する" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("一部を保存");
+  expect(onSaved).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
+  expect(repository.create).toHaveBeenCalledTimes(1);
+  expect(repository.update).not.toHaveBeenCalled();
+  expect(repository.assign.mock.calls).toEqual([
+    ["group", "created", "b", true], ["group", "created", "c", true], ["group", "created", "c", true],
+  ]);
+});
+
+it("チームタスクの担当は状態を変更でき、日付は読み取り専用", async () => {
+  const { repository, onSaved } = openEditor(team);
+  expect(screen.getByLabelText("開始日").matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByLabelText("完了"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
+  expect(repository.update).toHaveBeenCalledWith("group", "task", { status: "done" });
+  expect(repository.assign).not.toHaveBeenCalled();
+});
+
+it("owner はチームタスクの期限と担当を外せる", async () => {
+  const { repository, onSaved } = openEditor(team, "a");
+  fireEvent.change(screen.getByLabelText("期限"), { target: { value: "" } });
+  fireEvent.click(screen.getByLabelText("メンバーB"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
+  expect(repository.update).toHaveBeenCalledWith("group", "task", { dueAt: null });
+  expect(repository.assign).toHaveBeenCalledWith("group", "task", "b", false);
+});
+
+it.each([
+  { task: { ...team, kind: "personal" as const }, user: "a", stopped: false },
+  { task: team, user: team.createdBy, stopped: true },
+])("他の人の個人タスクと停止中のチームの詳細は読むだけ", ({ task, user, stopped }) => {
+  openEditor(task, user, stopped);
+  expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+  for (const input of screen.getByRole("dialog").querySelectorAll("input")) {
+    expect(input.matches(":disabled")).toBe(true);
+  }
+});

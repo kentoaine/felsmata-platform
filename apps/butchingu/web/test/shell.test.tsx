@@ -8,7 +8,7 @@ const teams = [{ id: "a", name: "チームA" }, { id: "b", name: "チームB" }]
 function openShell(path: string, listTeams: ListTeams = () => Promise.resolve(teams)) {
   const onSignOut = vi.fn(() => Promise.resolve());
   render(<MemoryRouter initialEntries={[path]}>
-    <TeamShell listTeams={listTeams} email="member@example.invalid" onSignOut={onSignOut} />
+    <TeamShell userId="a" listTeams={listTeams} email="member@example.invalid" onSignOut={onSignOut} />
   </MemoryRouter>);
   return onSignOut;
 }
@@ -25,7 +25,8 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
     fireEvent.click(link);
     expect(screen.getByRole("heading").textContent).toBe(titles[index]);
     expect(link.getAttribute("aria-current")).toBe("page");
-    expect(screen.getByText("準備中")).toBeTruthy();
+    if (titles[index] === "タスク") expect(screen.getByRole("status").textContent).toContain("読み込み");
+    else expect(screen.getByText("準備中")).toBeTruthy();
   }
 });
 

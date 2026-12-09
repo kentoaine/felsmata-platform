@@ -2,7 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import { auth } from "./auth";
 
-type Account = { email: string; onSignOut: () => Promise<void> };
+type Account = { userId: string; email: string; onSignOut: () => Promise<void> };
 
 export function AuthGate({ children }: { children: (account: Account) => ReactNode }) {
   const [user, setUser] = useState<User | null>();
@@ -39,7 +39,7 @@ export function AuthGate({ children }: { children: (account: Account) => ReactNo
 
   if (user) return <Fragment key={user.id}>
     {error && <p role="alert">{error}</p>}
-    {children({ email: user.email ?? "", onSignOut: changeSession })}
+    {children({ userId: user.id, email: user.email ?? "", onSignOut: changeSession })}
   </Fragment>;
   const loading = Boolean(auth && user === undefined);
   return <main className="login"><section className="login-card">
