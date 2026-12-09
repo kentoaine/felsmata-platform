@@ -36,6 +36,15 @@ export interface CallVariables {
 
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
 
+export const MANUAL_OPENINGS = [
+  "{name}どないしたん？",
+  "おっ、{name}なんかあったん？",
+  "おっ、{name}なんか思いついたん？",
+  "{name}なんか聞いてほしいことあるん？",
+  "もしもし、{name}どしたん？",
+  "はいはーい、{name}どないしたん？",
+] as const;
+
 const GOALS: Record<CallKind, string> = {
   morning: "今日の予定とタスクの進め方を、こちらの案をもとに3分以内で決める。",
   evening: "今日できたことを確かめ、やり残しを明日のどこに置くかを決め、就寝の時刻を確認して早めに切り上げる。",
@@ -90,7 +99,7 @@ function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 }
 
-function opening(input: CallContextInput, firstFocus: string | null): string {
+function opening(input: CallContextInput, firstFocus: string | null, random: () => number): string {
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
   switch (input.kind) {
     case "morning":
@@ -101,12 +110,14 @@ function opening(input: CallContextInput, firstFocus: string | null): string {
       return `${name}おつかれさん。今日の分を一緒に確かめて、明日どこに置くか決めよか。`;
     case "checkin":
       return firstFocus ? `${name}いまちょっと空いてるやん。${firstFocus}を25分だけやらへん？` : `${name}いまちょっと空いてるやん。1つだけ進めへん？`;
-    case "manual":
-      return `${name}どないしたん？`;
+    case "manual": {
+      const line = MANUAL_OPENINGS[Math.floor(random() * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
+      return line.replace("{name}", () => name);
+    }
   }
 }
 
-export function buildCallVariables(input: CallContextInput): CallVariables {
+export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
   const { plan, timeZone } = input;
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
   const focus = plan.blocks.filter((block) => block.kind === "focus");
@@ -123,7 +134,7 @@ export function buildCallVariables(input: CallContextInput): CallVariables {
   return {
     call_kind: input.kind,
     call_goal: GOALS[input.kind],
-    opening_line: opening(input, firstFocus),
+    opening_line: opening(input, firstFocus, random),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     condition_note: conditionNote(plan),

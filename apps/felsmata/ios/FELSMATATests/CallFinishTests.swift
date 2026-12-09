@@ -112,7 +112,7 @@ struct CallFinishTests {
         let body = try #require(await server.finishBodies.first)
         let sent = try JSONDecoder().decode(SentFinish.self, from: body)
         #expect(sent.conversationId == nil)
-        #expect(sent.transcript == "キャラクター: けんとさん、どうしたの？\n本人: 一旦タスクを整理したい")
+        #expect(sent.transcript == "キャラクター: けんとさん、どないしたん？\n本人: 一旦タスクを整理したい")
         #expect(session.finishFailure == nil)
         #expect(session.degradedNote == nil)
         #expect(session.items.map(\.title) == ["水理学の課題を解く"])
