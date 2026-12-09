@@ -366,7 +366,7 @@ extension CallSession {
             session.finishFailure = APIClient.Failure.note(for: APIClient.Failure.server(status: 502, code: "model_error"))
             session.phase = .review
         default:
-            session.lines = [CallLine(fromAI: true, text: "けんとさん、どうしたの？"), CallLine(fromAI: false, text: "一旦タスクを整理したい")]
+            session.lines = [CallLine(fromAI: true, text: "けんとさん、どないしたん？"), CallLine(fromAI: false, text: "一旦タスクを整理したい")]
             session.phase = .talking
         }
         return session
