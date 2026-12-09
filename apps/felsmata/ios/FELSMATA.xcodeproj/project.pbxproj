@@ -12,6 +12,7 @@
 		0710101C1992A0997F01AFDF /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AC3CFEB024C6DBE0F52632 /* OnboardingView.swift */; };
 		0FEBA6B64D6309A4D83092D3 /* CallKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2117BA3C5C63C5560A9014ED /* CallKitService.swift */; };
 		1182FB97F2A1268227D5DFA8 /* ConditionEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B2569E975442EBD274DD4B /* ConditionEstimator.swift */; };
+		11DF9A87F8CD5CCCEA493BD3 /* CallUnsavedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97BD0038C2174139EF1993E0 /* CallUnsavedView.swift */; };
 		161F7C17E1B87D305815EFA2 /* ConditionAxis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6603CC9550598648671E2DF3 /* ConditionAxis.swift */; };
 		19306D967A4D70F958A522A5 /* CaptureSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CECCA6F81AA34BD76F3F1A /* CaptureSpeech.swift */; };
 		1AB7FE36E6D01DBAF17D5252 /* FocusSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = D407948F999C2139358BB9FD /* FocusSupport.swift */; };
@@ -207,6 +208,7 @@
 		94C2909CFCE0CDE46C547397 /* FocusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusView.swift; sourceTree = "<group>"; };
 		95267DA93CE57C974E9878FD /* Skeleton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Skeleton.swift; sourceTree = "<group>"; };
 		965121D68F4DE42BB0C89105 /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSession.swift; sourceTree = "<group>"; };
+		97BD0038C2174139EF1993E0 /* CallUnsavedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallUnsavedView.swift; sourceTree = "<group>"; };
 		994FF32EDF3A3D5A55BD0047 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAApp.swift; sourceTree = "<group>"; };
 		9E728A8DBB4F4451F1C6BB94 /* CalendarReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarReader.swift; sourceTree = "<group>"; };
@@ -492,6 +494,7 @@
 			isa = PBXGroup;
 			children = (
 				0DD4BA76FC95CECC1FDFB87C /* CallCaptions.swift */,
+				97BD0038C2174139EF1993E0 /* CallUnsavedView.swift */,
 				4AE4EC9CDC2930048B1F8CF6 /* CallView.swift */,
 				5225E687E8D5CA781CB04262 /* Components.swift */,
 				A85956BE5032756A591301F5 /* ConditionView.swift */,
@@ -737,6 +740,7 @@
 				38A7EB7E2FFCDEF02024E356 /* CallReview.swift in Sources */,
 				32B692B2C3282D884F15A94D /* CallSession.swift in Sources */,
 				2FF898AC87D7194BF51782FF /* CallTimesSettings.swift in Sources */,
+				11DF9A87F8CD5CCCEA493BD3 /* CallUnsavedView.swift in Sources */,
 				C187DEEFDA0CB9E7B5606685 /* CallView.swift in Sources */,
 				19306D967A4D70F958A522A5 /* CaptureSpeech.swift in Sources */,
 				CDCFB0014C6BBD54608BF026 /* Components.swift in Sources */,
