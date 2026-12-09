@@ -21,7 +21,10 @@ export function logPlacementFailure(event: PlacementFailure): void {
 }
 
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
-const resources = [...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push"] as const;
+const resources = [
+  ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push",
+  "decompose_context", "decompose_failed_update",
+] as const;
 
 const errorKeys = ["code", "type"] as const;
 type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;

@@ -55,7 +55,7 @@ function setup(candidates = [candidate()]) {
   const model = vi.fn(() => modelResult({ tasks: candidates }));
   const saveTasks = vi.fn((body: unknown) => {
     const rows = taskInsert.parse(body).map((row) => taskRow.parse({
-      ...row, source: "watch", status: "inbox", category_id: null, goal: "", load: "normal", completed_at: null, created_at: "2026-12-07T00:00:00Z",
+      ...row, source: "watch", status: "inbox", category_id: null, goal: "", load: "normal", completed_at: null, decompose_failed: false, created_at: "2026-12-07T00:00:00Z",
     }));
     if (rows.some((row) => tasks.some((saved) => saved.id === row.id))) return new Response(null, { status: 409 });
     tasks.push(...rows);
@@ -297,7 +297,7 @@ it("既存の POST /v1/tasks は見積もりを分割し、従来の単一タス
   const { fetcher } = setup();
   const task = {
     id: captureId, title: "資料を送る", due_at: null, category_id: null, status: "open", source: "manual",
-    goal: "", load: "normal", completed_at: null, created_at: "2026-12-07T00:00:00Z",
+    goal: "", load: "normal", completed_at: null, decompose_failed: false, created_at: "2026-12-07T00:00:00Z",
   };
   const inputSteps = [25, 25, 10].map((minutes, position) => ({
     task_id: task.id, title: `資料を送る（${String(position + 1)}/3）`, minutes, position,

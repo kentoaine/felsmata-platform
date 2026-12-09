@@ -5,6 +5,7 @@ import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
+import type { TaskWithSteps } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
 
 const env = {
@@ -26,11 +27,6 @@ const transcript = [
   "本人: あと今週はバイトが多い",
 ].join("\n");
 
-interface Task {
-  id: string; category_id: string | null; title: string; goal: string; due_at: string | null; planned_at: string | null;
-  load: string; status: string; source: string; created_at: string; completed_at: string | null;
-  fm_task_steps: { id: string; task_id: string; title: string; minutes: number; position: number; done_at: string | null }[];
-}
 interface Item { id: string; call_id: string; item_group: string; title: string; detail: Record<string, unknown>; accepted: boolean | null }
 interface Memory { id: string; kind: "short" | "long"; body: string; expires_at: string | null; created_at: string }
 
@@ -47,16 +43,16 @@ const applyArgs = z.object({
   p_memories: z.object({ item_id: z.string(), kind: z.enum(["short", "long"]), body: z.string(), expires_at: z.string().nullable() }).array(),
 });
 
-function task(id: string, title: string): Task {
+function task(id: string, title: string): TaskWithSteps {
   return {
     id, category_id: null, title, goal: "", due_at: null, planned_at: null, load: "normal", status: "open", source: "manual",
-    created_at: "2026-12-01T00:00:00Z", completed_at: null, fm_task_steps: [],
+    created_at: "2026-12-01T00:00:00Z", completed_at: null, decompose_failed: false, fm_task_steps: [],
   };
 }
 
 /** タスク・通話の項目・記憶を持つ PostgREST の代わり。反映の関数は DB の関数と同じ書き方で動かす。 */
-function fakeDb(options: { memories?: Memory[]; endedAt?: string | null } = {}) {
-  const tasks: Task[] = [task(slidesId, "英語プレゼンのスライド作成")];
+function fakeDb(options: { memories?: Memory[]; endedAt?: string | null; failRequest?: (table: string, method: string) => boolean } = {}) {
+  const tasks = [task(slidesId, "英語プレゼンのスライド作成")];
   const items: Item[] = [];
   const memories: Memory[] = options.memories ?? [];
   const call = { id: callId, kind: "evening", conversation_id: null, started_at: "2026-12-09T04:50:00Z", ended_at: options.endedAt ?? null, summary: "" };
@@ -67,6 +63,7 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null } = {}) 
     const method = init.method ?? "GET";
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
     if (method !== "GET") writes.push({ method, table, body });
+    if (options.failRequest?.(table, method)) return Promise.resolve(new Response(null, { status: 503 }));
     const json = (value: unknown) => Promise.resolve(Response.json(value));
     switch (table) {
       case "fm_calls":
@@ -78,17 +75,21 @@ function fakeDb(options: { memories?: Memory[]; endedAt?: string | null } = {}) 
         if (method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
         return json(memories.filter((memory) => memory.kind === searchParams.get("kind")?.slice(3)));
       case "fm_tasks": {
-        if (method === "PATCH") {
-          const target = tasks.find((row) => `eq.${row.id}` === searchParams.get("id"));
-          if (target) Object.assign(target, body);
-          return json(target ? [target] : []);
-        }
         const ids = searchParams.get("id");
+        if (method === "PATCH") {
+          const targets = tasks.filter((row) => ids?.includes(row.id));
+          for (const target of targets) Object.assign(target, body);
+          return json(targets);
+        }
         return json(ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open"));
       }
       case "fm_task_steps": {
         if (method === "DELETE") {
-          for (const row of tasks) row.fm_task_steps = row.fm_task_steps.filter((step) => step.done_at !== null);
+          const ids = searchParams.get("id");
+          for (const row of tasks) {
+            row.fm_task_steps = row.fm_task_steps.filter((step) =>
+              !ids?.includes(step.id) || (searchParams.has("done_at") && step.done_at !== null));
+          }
           return Promise.resolve(new Response(null, { status: 204 }));
         }
         const rows = z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array().parse(body)
@@ -154,20 +155,30 @@ function post(db: Db, path: string, body: object) {
   return app(db).request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, env);
 }
 
+function applyNewTasks(state: ReturnType<typeof fakeDb>, titles: string[]) {
+  const items = titles.map((title) => ({
+    id: crypto.randomUUID(), call_id: callId, title, item_group: "task", detail: { minutes: 50 }, accepted: null,
+  }));
+  state.items.push(...items);
+  return post(state.db, `/calls/${callId}/apply`, { acceptedIds: items.map((item) => item.id) });
+}
+
 const modelRequest = z.object({
   response_format: z.object({ json_schema: z.object({ name: z.string() }) }),
   messages: z.array(z.object({ content: z.string() })),
 });
 
 /** モデルの応答を、問い合わせの種類（抽出・分解）ごとに決めて返す。 */
-function stubModel(answers: Record<string, unknown>) {
+function stubModel(answers: Record<string, unknown> | ((user: string) => unknown)) {
   const asked: { name: string; system: string; user: string }[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     if (url.includes("elevenlabs")) return Promise.resolve(new Response(null, { status: 204 }));
     const request = modelRequest.parse(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
     const name = request.response_format.json_schema.name;
-    asked.push({ name, system: request.messages[0]?.content ?? "", user: request.messages[1]?.content ?? "" });
-    return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(answers[name]) } }] }));
+    const user = request.messages[1]?.content ?? "";
+    asked.push({ name, system: request.messages[0]?.content ?? "", user });
+    const answer = typeof answers === "function" ? answers(user) : answers[name];
+    return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
   });
   return asked;
 }
@@ -222,7 +233,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(extraction?.system).toContain("いまの日時: 2026-12-09T14:00:00+09:00");
 
     const applied = await post(db, `/calls/${callId}/apply`, { acceptedIds: body.items.map((item) => item.id) });
-    expect(await applied.json()).toEqual({ applied: 4, decomposed: 1 });
+    expect(await applied.json()).toEqual({ applied: 4, decomposed: 1, decomposeFailed: [] });
 
     const slides = tasks.find((row) => row.id === slidesId);
     expect(slides).toMatchObject({ due_at: "2026-12-10T09:00:00.000Z", planned_at: "2026-12-09T19:00:00+09:00" });
@@ -296,13 +307,107 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
   it("分解に失敗しても反映は成功し、見積もりどおりの歩が残る", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    stubModel({ call_outcome: outcome, task_decomposition: { steps: [] } });
+    const asked = stubModel({ call_outcome: outcome, task_decomposition: { steps: [] } });
     const { db, tasks } = fakeDb();
     const finished = z.object({ items: z.object({ id: z.string() }).array() })
       .parse(await (await post(db, `/calls/${callId}/finish`, { transcript })).json());
     const applied = await post(db, `/calls/${callId}/apply`, { acceptedIds: finished.items.map((item) => item.id) });
-    expect(await applied.json()).toEqual({ applied: 4, decomposed: 0 });
-    expect(tasks.find((row) => row.title === "水理学のレポート")?.fm_task_steps).toHaveLength(5);
+    const report = tasks.find((row) => row.title === "水理学のレポート");
+    expect(applied.status).toBe(200);
+    expect(await applied.json()).toEqual({ applied: 4, decomposed: 0, decomposeFailed: [report?.id] });
+    expect(report?.decompose_failed).toBe(true);
+    expect(report?.fm_task_steps.map((step) => step.title)).toEqual(
+      [1, 2, 3, 4, 5].map((n) => `水理学のレポート（${String(n)}/5）`),
+    );
+    expect(asked.filter((request) => request.name === "task_decomposition")).toHaveLength(2);
+  });
+
+  it("最初に分けられなかったタスクだけをもう一度分け、成功した分を数える", async () => {
+    const state = fakeDb();
+    let attempts = 0;
+    const asked = stubModel((user) => {
+      const { title } = z.object({ title: z.string() }).parse(JSON.parse(user));
+      if (title === "考察を書く" && ++attempts === 1) return { steps: [] };
+      return decomposition;
+    });
+    const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: 2, decomposed: 2, decomposeFailed: [] });
+    expect(asked).toHaveLength(3);
+    expect(attempts).toBe(2);
+    for (const row of state.tasks.filter((row) => row.source === "call")) {
+      expect(row.decompose_failed).toBe(false);
+      expect(row.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
+    }
+  });
+
+  it("歩の入れ替え後に本体の更新が失敗しても、再試行で歩が重複しない", async () => {
+    const state = fakeDb();
+    vi.spyOn(state.db, "update").mockRejectedValueOnce(new HttpError(502, "database_error"));
+    const asked = stubModel({ task_decomposition: decomposition });
+    const response = await applyNewTasks(state, ["資料を読む"]);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
+    expect(asked).toHaveLength(2);
+    const saved = state.tasks.find((row) => row.source === "call");
+    expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
+  });
+
+  it("複数タスクの一部だけ分けられない場合は、その ID だけを返して記録する", async () => {
+    const state = fakeDb();
+    const asked = stubModel((user) => {
+      const { title } = z.object({ title: z.string() }).parse(JSON.parse(user));
+      return title === "考察を書く" ? { steps: [] } : decomposition;
+    });
+    const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);
+    const succeeded = state.tasks.find((row) => row.title === "資料を読む");
+    const failed = state.tasks.find((row) => row.title === "考察を書く");
+    expect(await response.json()).toEqual({ applied: 2, decomposed: 1, decomposeFailed: [failed?.id] });
+    expect(succeeded?.decompose_failed).toBe(false);
+    expect(failed?.decompose_failed).toBe(true);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("失敗を記録できなくても反映件数と失敗した ID を返し、更新失敗をログに残す", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = fakeDb({ failRequest: (table, method) => table === "fm_tasks" && method === "PATCH" });
+    stubModel({ task_decomposition: { steps: [] } });
+    const response = await applyNewTasks(state, ["資料を読む"]);
+    const saved = state.tasks.find((row) => row.source === "call");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
+    expect(saved?.decompose_failed).toBe(false);
+    expect(log).toHaveBeenCalledWith("PostgREST", "fm_tasks", 503);
+    expect(log).toHaveBeenCalledWith("PostgREST", "decompose_failed_update", 0);
+  });
+
+  it.each(["fm_tasks", "fm_memories"])("%s を読めなくても反映は成功し、作成した全タスクに失敗を記録する", async (table) => {
+    const state = fakeDb({ failRequest: (name, method) => name === table && method === "GET" });
+    const asked = stubModel({});
+    const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);
+    const saved = state.tasks.filter((row) => row.source === "call");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: 2, decomposed: 0, decomposeFailed: saved.map((row) => row.id) });
+    expect(saved.map((row) => row.decompose_failed)).toEqual([true, true]);
+    expect(asked).toHaveLength(0);
+  });
+
+  it("新しいタスクがない反映では分解を呼ばず空の失敗リストを返す", async () => {
+    const state = fakeDb();
+    const asked = stubModel({});
+    const id = crypto.randomUUID();
+    state.items.push({ id, call_id: callId, item_group: "memory", title: "資料は図書館にある", detail: {}, accepted: null });
+    const response = await post(state.db, `/calls/${callId}/apply`, { acceptedIds: [id] });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [] });
+    expect(asked).toHaveLength(0);
+  });
+
+  it("同時反映でもう一方がタスクを作った場合、記憶の取得に失敗しても未作成の ID を返さない", async () => {
+    const state = fakeDb({ failRequest: (table, method) => table === "fm_memories" && method === "GET" });
+    vi.spyOn(state.db, "rpc").mockResolvedValueOnce(1);
+    const response = await applyNewTasks(state, ["資料を読む"]);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [] });
   });
 
   it("確かめていない項目を、通話ごとにあとから返す", async () => {

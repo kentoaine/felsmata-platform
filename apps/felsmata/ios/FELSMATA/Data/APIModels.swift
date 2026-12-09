@@ -58,6 +58,7 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var source: String
     var createdAt: Date
     var completedAt: Date?
+    var decomposeFailed: Bool?
     var fmTaskSteps: [StepDTO]
     var fmPrepRequests: [PrepDTO]?
     var minutes: Int?

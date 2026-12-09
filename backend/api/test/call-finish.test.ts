@@ -76,7 +76,7 @@ function matchesId(id: string, filter: string | null): boolean {
 function openTask(title: string) {
   return {
     id: crypto.randomUUID(), category_id: null, title, goal: "", due_at: null, load: "normal", status: "open", source: "manual",
-    created_at: "2026-12-07T00:00:00Z", completed_at: null, fm_task_steps: [],
+    created_at: "2026-12-07T00:00:00Z", completed_at: null, decompose_failed: false, fm_task_steps: [],
   };
 }
 

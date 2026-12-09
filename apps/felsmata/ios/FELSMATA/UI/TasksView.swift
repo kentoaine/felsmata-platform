@@ -333,19 +333,18 @@ private struct TaskCard: View {
                 PrepNoteView(note: note).padding(.top, 8)
             }
 
-            HStack {
-                if !task.isDone {
-                    Button {
-                        store.decompose(task.id)
-                    } label: {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Theme.text2)
-                            .frame(width: 40, height: 40)
-                            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    .accessibilityLabel("25分ずつに分ける")
+            if !task.isDone && task.decomposeFailed {
+                HStack {
+                    Text("25分ずつに分けられていません")
+                        .font(.caption)
+                        .foregroundStyle(Theme.text2)
+                    Spacer(minLength: 4)
+                    decomposeButton
                 }
+                .padding(.top, 8)
+            }
+            HStack {
+                if !task.isDone && !task.decomposeFailed { decomposeButton }
                 if task.prepared > 0 {
                     HStack(spacing: 5) {
                         Image(systemName: "sparkles")
@@ -380,5 +379,20 @@ private struct TaskCard: View {
         .padding(.leading, 16)
         .padding(.trailing, 14)
         .padding(.bottom, 14)
+    }
+
+    private var decomposeButton: some View {
+        Button { store.decompose(task.id) } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "wand.and.stars")
+                if task.decomposeFailed { Text("分け直す").fixedSize() }
+            }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Theme.text2)
+            .padding(.horizontal, 8)
+            .frame(minWidth: 44, minHeight: 44)
+            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+        }
+        .accessibilityLabel(task.decomposeFailed ? "分け直す" : "25分ずつに分ける")
     }
 }

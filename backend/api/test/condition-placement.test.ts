@@ -20,7 +20,7 @@ const profile = {
 function task(load: TaskWithSteps["load"], dueAt: string | null = null): TaskWithSteps {
   return {
     id: load, title: load, load, due_at: dueAt, status: "open", source: "manual", category_id: null,
-    goal: "", created_at: now, completed_at: null, fm_task_steps: [],
+    goal: "", created_at: now, completed_at: null, decompose_failed: false, fm_task_steps: [],
   };
 }
 

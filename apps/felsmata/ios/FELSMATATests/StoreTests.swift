@@ -101,6 +101,24 @@ struct WireTests {
 
 @MainActor
 struct StoreTests {
+    @Test func decomposeFailureTracksTheLatestTaskResponse() throws {
+        let store = try #require(SampleData.store())
+        let id = UUID()
+        var fields: [String: Any] = [
+            "id": id.uuidString, "title": "資料を読む", "goal": "", "load": "normal",
+            "status": "open", "source": "call", "created_at": "2026-12-09T00:00:00Z", "fm_task_steps": [],
+        ]
+        let responses: [Bool?] = [nil, true, false]
+        for flag in responses {
+            fields["decompose_failed"] = flag
+            let data = try JSONSerialization.data(withJSONObject: fields)
+            let row = try APIClient.decoder.decode(TaskDTO.self, from: data)
+            #expect(row.decomposeFailed == flag)
+            store.mergeTasks([row])
+            #expect(store.task(id)?.decomposeFailed == (flag ?? false))
+        }
+    }
+
     @Test func loadsTasksAndInboxFromTheServer() async throws {
         let store = try #require(SampleData.store())
         await store.load()

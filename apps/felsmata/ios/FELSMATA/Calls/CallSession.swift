@@ -38,6 +38,8 @@ final class CallSession: Identifiable {
     private(set) var degradedNote: String?
     private(set) var applyFailure: String?
     private(set) var isApplying = false
+    private(set) var decomposeFailedCount = 0
+    private var hasApplied = false
     private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
@@ -291,16 +293,20 @@ final class CallSession: Identifiable {
     }
 
     func apply() async -> Bool {
-        struct Response: Decodable { let applied: Int }
-        guard let callID, phase == .review, finishFailure == nil, !isApplying else { return false }
+        struct Response: Decodable {
+            let applied: Int
+            let decomposeFailed: [String]?
+        }
+        guard let callID, phase == .review, finishFailure == nil, !isApplying, !hasApplied else { return false }
         isApplying = true
         defer { isApplying = false }
         applyFailure = nil
         let selected = items.filter(\.on)
         let ids = selected.map { $0.id.uuidString }
+        let response: Response
         do {
-            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids],
-                                                              timeout: Self.finishTimeout)
+            response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids],
+                                                timeout: Self.finishTimeout)
             guard response.applied == selected.count else {
                 applyFailure = "選んだ\(selected.count)件のうち\(response.applied)件だけ反映されました"
                 return false
@@ -317,6 +323,8 @@ final class CallSession: Identifiable {
             Self.logger.error("memory_index_failed")
         }
         await store.load()
+        hasApplied = true
+        decomposeFailedCount = response.decomposeFailed?.count ?? 0
         return true
     }
 }
