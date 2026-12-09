@@ -230,7 +230,7 @@ final class CallSession: Identifiable {
         phase = .wrappingUp
         do {
             let finished: CallFinishResponse = try await store.api.send(
-                "POST", "/v1/calls/\(callID.uuidString.lowercased())/finish",
+                "POST", "/v1/calls/\(callID.uuidString)/finish",
                 CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: String(unfinished.text.prefix(40_000))),
                 timeout: Self.finishTimeout)
             items = finished.items.compactMap { ReviewItem($0) }
@@ -276,7 +276,7 @@ final class CallSession: Identifiable {
     func skipAll() async {
         guard let callID, phase == .review, finishFailure == nil, !items.isEmpty else { return }
         struct Response: Decodable { let applied: Int }
-        let sent: Response? = try? await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply",
+        let sent: Response? = try? await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply",
                                                          ["acceptedIds": [String]()])
         if sent == nil { Self.logger.error("skip_failed") } else { forgetTranscript(callID) }
         await store.refreshCalls()
@@ -289,9 +289,9 @@ final class CallSession: Identifiable {
         defer { isApplying = false }
         applyFailure = nil
         let selected = items.filter(\.on)
-        let ids = selected.map { $0.id.uuidString.lowercased() }
+        let ids = selected.map { $0.id.uuidString }
         do {
-            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": ids],
+            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids],
                                                               timeout: Self.finishTimeout)
             guard response.applied == selected.count else {
                 applyFailure = "選んだ\(selected.count)件のうち\(response.applied)件だけ反映されました"

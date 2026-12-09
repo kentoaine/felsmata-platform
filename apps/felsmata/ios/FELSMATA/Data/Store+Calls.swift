@@ -38,7 +38,7 @@ extension Store {
     }
 
     func forget(_ memory: MemoryDTO) async throws {
-        try await api.delete("/v1/memories/\(memory.id.uuidString.lowercased())")
+        try await api.delete("/v1/memories/\(memory.id.uuidString)")
         for record in try self.memory.all() where record.body == memory.body {
             if let id = record.id { try self.memory.forget(id) }
         }
