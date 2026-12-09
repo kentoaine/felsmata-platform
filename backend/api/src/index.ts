@@ -1,4 +1,4 @@
-import { Hono, type Context } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
@@ -27,16 +27,29 @@ const groupApi = new Hono<AppEnv>().route("/", groups).route("/", groupTasks).on
   throw error;
 });
 
+/** ブッチングの WEB として登録した https の Origin だけを許す（BUTCHINGU_WEB_ORIGINS、カンマ区切り）。 */
+function butchinguWebOrigin(origin: string, c: Context<AppEnv>): string | null {
+  if (!origin.startsWith("https://")) return null;
+  const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
+  return allowed ? origin : null;
+}
+
+const ownTasksReadCors = cors({ origin: butchinguWebOrigin, allowHeaders: ["Authorization"], allowMethods: ["GET"] });
+
+/** WEB には本人のタスクの読み取り（GET とそのプリフライト）だけを開き、書き込みは iOS だけに残す。 */
+const ownTasksRead: MiddlewareHandler<AppEnv> = (c, next) => {
+  const { method } = c.req;
+  const isRead = method === "GET" || (method === "OPTIONS" && c.req.header("Access-Control-Request-Method") === "GET");
+  return isRead ? ownTasksReadCors(c, next) : next();
+};
+
 const v1 = new Hono<AppEnv>()
   .use("/groups/*", cors({
-    origin: (origin, c: Context<AppEnv>) => {
-      if (!origin.startsWith("https://")) return null;
-      const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
-      return allowed ? origin : null;
-    },
+    origin: butchinguWebOrigin,
     allowHeaders: ["Authorization", "Content-Type"],
     allowMethods: ["GET", "POST", "PATCH", "DELETE"],
   }))
+  .use("/tasks", ownTasksRead)
   .use(requireUser)
   .route("/groups", groupApi)
   .route("/", profile)
