@@ -42,53 +42,6 @@ struct ActivationRefreshTests {
     }
 }
 
-struct ConditionEstimatorTests {
-    @Test func sleepScoreFollowsDurationAgainstNeed() {
-        #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07", sleepMinutes: 450), history: [], needMinutes: 450) == 100)
-        #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07", sleepMinutes: 225), history: [], needMinutes: 450) == 0)
-        #expect(ConditionEstimator.sleepScore(today: DailyMetrics(day: "2026-12-07"), history: [], needMinutes: 450) == nil)
-    }
-
-    @Test func sleepDebtLowersTheScore() {
-        let short = (1...7).map { DailyMetrics(day: "2026-11-\(10 + $0)", sleepMinutes: 330) }
-        let enough = (1...7).map { DailyMetrics(day: "2026-11-\(10 + $0)", sleepMinutes: 450) }
-        let today = DailyMetrics(day: "2026-12-07", sleepMinutes: 450)
-        let withDebt = ConditionEstimator.sleepScore(today: today, history: short, needMinutes: 450) ?? 0
-        let rested = ConditionEstimator.sleepScore(today: today, history: enough, needMinutes: 450) ?? 0
-        #expect(withDebt < rested)
-        #expect(rested == 100)
-    }
-
-    @Test func scheduleScoreDropsWhenTheDayIsPacked() {
-        #expect(ConditionEstimator.scheduleScore(DailyMetrics(day: "d", fixedMinutes: 0, longestFreeMinutes: 600)) == 100)
-        #expect(ConditionEstimator.scheduleScore(DailyMetrics(day: "d", fixedMinutes: 672, longestFreeMinutes: 20)) == 0)
-        #expect(ConditionEstimator.scheduleScore(DailyMetrics(day: "d")) == nil)
-    }
-
-    @Test func recoveryIsComparedWithThePersonalBaseline() {
-        let history = (1...28).map { DailyMetrics(day: "2026-11-\($0)", hrv: 50, restingHeartRate: 55) }
-        let usual = ConditionEstimator.recoveryScore(today: DailyMetrics(day: "t", hrv: 50, restingHeartRate: 55), history: history)
-        let strained = ConditionEstimator.recoveryScore(today: DailyMetrics(day: "t", hrv: 30, restingHeartRate: 65), history: history) ?? 100
-        #expect(usual == 70)
-        #expect(strained < 70)
-        #expect(ConditionEstimator.recoveryScore(today: DailyMetrics(day: "t"), history: history) == nil)
-    }
-
-    @Test func levelIsRelativeOnceThereIsABaseline() {
-        #expect(ConditionEstimator.level(score: 50, pastScores: []) == "low")
-        #expect(ConditionEstimator.level(score: 60, pastScores: []) == "steady")
-        #expect(ConditionEstimator.level(score: 80, pastScores: []) == "good")
-        let highBaseline = Array(repeating: 80, count: 10)
-        #expect(ConditionEstimator.level(score: 60, pastScores: highBaseline) == "low")
-        #expect(ConditionEstimator.level(score: 80, pastScores: highBaseline) == "steady")
-        #expect(ConditionEstimator.level(score: 90, pastScores: highBaseline) == "good")
-    }
-
-    @Test func noDataGivesNoEstimate() {
-        #expect(ConditionEstimator.estimate(today: DailyMetrics(day: "t"), history: [], sleepNeedMinutes: 450) == nil)
-    }
-}
-
 struct SleepAndScheduleTests {
     @Test func overlappingSleepRecordsAreCountedOnce() {
         let nights = SleepNights.summarize([
@@ -111,8 +64,21 @@ struct SleepAndScheduleTests {
         let load = ScheduleLoad.measure(events: [
             BusyInterval(start: at(10), end: at(12), title: "a"),
             BusyInterval(start: at(11), end: at(13), title: "b"),
-        ], awakeFrom: at(8), awakeTo: at(0, day: 8))
-        #expect(load == ScheduleLoad(fixedMinutes: 180, freeMinutes: 780, longestFreeMinutes: 660, eventCount: 2))
+        ], awakeFrom: at(8), awakeTo: at(0, day: 8), lateFrom: at(21))
+        #expect(load == ScheduleLoad(fixedMinutes: 180, freeMinutes: 780, longestFreeMinutes: 660, eventCount: 2,
+                                     lateEventCount: 0, longestBusyMinutes: 180))
+    }
+
+    @Test func scheduleLoadJoinsShortGapsAndCountsLateEvents() {
+        let load = ScheduleLoad.measure(events: [
+            BusyInterval(start: at(9), end: at(10), title: "a"),
+            BusyInterval(start: at(10, 10), end: at(11), title: "b"),
+            BusyInterval(start: at(11, 15), end: at(12), title: "c"),
+            BusyInterval(start: at(20, 30), end: at(21, 30), title: "d"),
+        ], awakeFrom: at(8), awakeTo: at(0, day: 8), lateFrom: at(21))
+        #expect(load.longestBusyMinutes == 120)
+        #expect(load.lateEventCount == 1)
+        #expect(load.eventCount == 4)
     }
 }
 
@@ -262,24 +228,33 @@ struct CallPlanningTests {
         (1...count).map { CallOutcome(id: nil, at: at(hour, day: $0), kind: "checkin", answered: false, place: place) }
     }
 
-    @Test func checksInFiveMinutesAfterAnEvent() {
-        let calls = CallPlanner.plan(profile: profile, events: [BusyInterval(start: at(10), end: at(11), title: "授業")],
-                                     now: at(7), timing: CallTiming(), currentPlace: nil, calendar: tokyo)
-        #expect(calls == [PlannedCall(at: at(8), kind: .morning), PlannedCall(at: at(11, 5), kind: .checkin),
-                          PlannedCall(at: at(22), kind: .evening)])
+    private func rules(_ events: [BusyInterval], timing: CallTiming = CallTiming(), place: String? = nil) -> CallRules {
+        CallPlanner.rules(profile: profile, events: events, now: at(7), timing: timing, currentPlace: place, calendar: tokyo)
     }
 
-    @Test func skipsCheckInWhenAnotherEventFollows() {
-        let events = [BusyInterval(start: at(10), end: at(11), title: "a"), BusyInterval(start: at(11, 10), end: at(12), title: "b")]
-        let calls = CallPlanner.plan(profile: profile, events: events, now: at(7), timing: CallTiming(), currentPlace: nil, calendar: tokyo)
-        #expect(calls.filter { $0.kind == .checkin }.map(\.at) == [at(12, 5)])
+    @Test func sendsTheSettingsAndOnlyTheTimesOfEvents() throws {
+        let sent = rules([BusyInterval(start: at(10), end: at(11), title: "授業"), BusyInterval(start: at(5), end: at(6), title: "済んだ予定")])
+        #expect(sent == CallRules(timeZone: "Asia/Tokyo", morningMinutes: 480, eveningMinutes: 1320, bedtimeMinutes: 1440,
+                                  busy: [CallRules.Span(start: at(10), end: at(11))], checkinAfter: [at(11)]))
+        let json = String(decoding: try APIClient.encoder.encode(sent), as: UTF8.self)
+        #expect(!json.contains("授業"))
+    }
+
+    @Test func turnedOffCallsAreSentAsNull() throws {
+        var off = profile
+        off.morningCallMinutes = nil
+        let sent = CallPlanner.rules(profile: off, events: [], now: at(7), timing: CallTiming(), currentPlace: nil, calendar: tokyo)
+        let json = String(decoding: try APIClient.encoder.encode(sent), as: UTF8.self)
+        #expect(json.contains(#""morningMinutes":null"#))
+    }
+
+    @Test func shortEventsAreNotCheckInCandidates() {
+        #expect(rules([BusyInterval(start: at(10), end: at(10, 20), title: "a")]).checkinAfter.isEmpty)
     }
 
     @Test func avoidsHoursThatAreRarelyAnswered() {
         let timing = CallTiming(outcomes: missed(hour: 11, count: 3), calendar: tokyo)
-        let calls = CallPlanner.plan(profile: profile, events: [BusyInterval(start: at(10), end: at(11), title: "授業")],
-                                     now: at(7), timing: timing, currentPlace: nil, calendar: tokyo)
-        #expect(!calls.contains { $0.kind == .checkin })
+        #expect(rules([BusyInterval(start: at(10), end: at(11), title: "授業")], timing: timing).checkinAfter.isEmpty)
     }
 
     @Test func twoMissesAreNotEnoughToAvoidAnHour() {
@@ -292,8 +267,8 @@ struct CallPlanningTests {
         let timing = CallTiming(outcomes: missed(hour: 15, count: 3, place: place), calendar: tokyo)
         #expect(timing.shouldAvoid(place: place))
         #expect(!timing.shouldAvoid(place: "0.000,0.000"))
-        let calls = CallPlanner.plan(profile: profile, events: [BusyInterval(start: at(7, 10), end: at(8, 30), title: "移動")],
-                                     now: at(7), timing: timing, currentPlace: place, calendar: tokyo)
-        #expect(!calls.contains { $0.kind == .checkin })
+        let sent = rules([BusyInterval(start: at(7, 10), end: at(8, 30), title: "移動")], timing: timing, place: place)
+        #expect(sent.checkinAfter.isEmpty)
+        #expect(sent.busy.count == 1)
     }
 }

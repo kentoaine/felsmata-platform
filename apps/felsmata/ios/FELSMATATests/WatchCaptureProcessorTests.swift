@@ -56,7 +56,7 @@ struct WatchCaptureProcessorTests {
             #expect(request.url?.path == "/v1/capture/extract")
             let body = try #require(request.httpBody)
             let input = try JSONDecoder().decode([String: String].self, from: body)
-            #expect(input == ["captureId": captureID.uuidString, "transcript": "メモ"])
+            #expect(input == ["captureId": captureID.uuidString.lowercased(), "transcript": "メモ"])
             let data = Data("""
             {"createdTasks":[{"id":"\(taskID)","title":"作業","goal":"","load":"normal","source":"watch",
               "status":"inbox","created_at":"2026-12-07T09:00:00Z","minutes":40,"fm_task_steps":[

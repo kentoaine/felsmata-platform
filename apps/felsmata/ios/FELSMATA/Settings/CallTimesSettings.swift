@@ -32,7 +32,7 @@ struct CallTimesSettings: View {
                     .tint(Theme.fill)
                     .onChange(of: placeOn) { _, isOn in if isOn { PlaceReader.shared.enable() } }
             } footer: {
-                Text("予定が終わった5分後にも声をかけます。出なかった時間帯と場所はこのiPhoneの中で覚え、同じ場面では控えます。位置はサーバーに送りません。")
+                Text("予定が終わった10分後にも声をかけます。出なかった時間帯と場所はこのiPhoneの中で覚え、同じ場面では控えます。位置はサーバーに送りません。")
             }
             .listRowBackground(Theme.surface2)
             Section {
@@ -42,7 +42,7 @@ struct CallTimesSettings: View {
                     Label("1分後に鳴らす", systemImage: "phone.arrow.down.left.fill")
                 }
                 .accessibilityIdentifier("ring-test")
-                ForEach([ring?.nextNote(), ring?.lastNote(), ringFailure].compactMap { $0 }, id: \.self) { note in
+                ForEach([ring?.anchorNote(), ring?.nextNote(), ring?.lastNote(), ringFailure].compactMap { $0 }, id: \.self) { note in
                     Text(note).font(.footnote).monospacedDigit().foregroundStyle(Theme.text2)
                 }
             } header: {

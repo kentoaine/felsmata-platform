@@ -5,73 +5,6 @@ import LiveKit
 import os
 import SwiftUI
 
-enum ReviewGroup: String, CaseIterable {
-    case task = "タスク候補", plan = "計画の変更案", memory = "覚えておくこと"
-
-    init?(wire: String) {
-        switch wire {
-        case "task": self = .task
-        case "plan": self = .plan
-        case "memory": self = .memory
-        default: return nil
-        }
-    }
-
-    var wire: String {
-        switch self {
-        case .task: "task"
-        case .plan: "plan"
-        case .memory: "memory"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .task: "checkmark.square"
-        case .plan: "arrow.left.arrow.right"
-        case .memory: "lock"
-        }
-    }
-
-    var color: Color {
-        switch self {
-        case .task: Theme.action
-        case .plan: Theme.blue
-        case .memory: Theme.lavender
-        }
-    }
-}
-
-struct ReviewItem: Identifiable, Equatable {
-    let id: UUID
-    let group: ReviewGroup
-    let title: String
-    let note: String
-    var on = true
-
-    init?(_ item: CallItemDTO, calendar: Calendar = .current) {
-        guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
-        id = item.id
-        self.group = group
-        title = item.title
-        let due = item.detail.dueAt.flatMap(Timestamp.parse).map { date in
-            let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
-            return String(format: "%d/%d %d:%02d", parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
-        }
-        switch group {
-        case .task: note = [item.detail.minutes.map { "\($0)分" }, due, item.detail.category].compactMap { $0 }.joined(separator: "・")
-        case .plan: note = due.map { "→ \($0)" } ?? ""
-        case .memory: note = ""
-        }
-    }
-}
-
-struct CallLine: Identifiable, Equatable {
-    let id = UUID()
-    let fromAI: Bool
-    let text: String
-}
-
 /// 1 回の通話。つなぐ → 話す → 終える → 拾ったものを確かめて反映する。
 @MainActor
 @Observable
@@ -120,6 +53,15 @@ final class CallSession: Identifiable {
         self.kind = kind
         self.store = store
         self.callKitID = callKitID
+    }
+
+    /// まとめは済んだが、まだ確かめていない項目を出し直す。
+    init(reviewing pending: PendingReview, store: Store) {
+        kind = CallKind(rawValue: pending.call.kind) ?? .manual
+        self.store = store
+        phase = .review
+        callID = pending.call.id
+        items = pending.items.compactMap { ReviewItem($0) }
     }
 
     /// まとめが済んでいない通話を、端末に残した記録からやり直す。
@@ -278,7 +220,6 @@ final class CallSession: Identifiable {
         let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
         let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
         try? store.database.save(record)
-        try? store.memory.remember(lines.filter { !$0.fromAI }.map(\.text).suffix(20))
         unfinished = record
         await finish()
     }
@@ -289,13 +230,14 @@ final class CallSession: Identifiable {
         phase = .wrappingUp
         do {
             let finished: CallFinishResponse = try await store.api.send(
-                "POST", "/v1/calls/\(callID.uuidString.lowercased())/finish",
+                "POST", "/v1/calls/\(callID.uuidString)/finish",
                 CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: String(unfinished.text.prefix(40_000))),
                 timeout: Self.finishTimeout)
             items = finished.items.compactMap { ReviewItem($0) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
+            if finished.call.endedAt != nil { forgetTranscript(callID) }
         } catch {
             let note = APIClient.Failure.note(for: error)
             degradedNote = nil
@@ -306,10 +248,37 @@ final class CallSession: Identifiable {
         phase = .review
     }
 
+    /// サーバーがまとめ終えたら、端末の文字起こしはもう要らない。字幕だけを残さずに消す。
+    private func forgetTranscript(_ callID: UUID) {
+        do {
+            try store.database.removeTranscript(callId: callID)
+        } catch {
+            Self.logger.error("transcript_remove_failed")
+        }
+        unfinished = nil
+    }
+
+    /// 項目がサーバーで変わっていたら読み直す。文字起こしが端末に残っていればまとめ直し、無ければ確かめていない項目を取り直す。
+    private func reloadItems() async {
+        guard unfinished == nil, let callID else { return await finish() }
+        let pending: PendingReviewsResponse? = try? await store.api.get("/v1/calls/pending")
+        items = pending?.calls.first { $0.call.id == callID }?.items.compactMap { ReviewItem($0) } ?? items
+    }
+
     /// やり直さずに、端末に残した記録を消す。
     func discard() async {
         guard let callID else { return }
         try? store.database.removeTranscript(callId: callID)
+        await store.refreshCalls()
+    }
+
+    /// 反映しないと決めた。全部を見送ったことをサーバーに伝える。届かなければ、通話の画面に確かめていない項目として残る。
+    func skipAll() async {
+        guard let callID, phase == .review, finishFailure == nil, !items.isEmpty else { return }
+        struct Response: Decodable { let applied: Int }
+        let sent: Response? = try? await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply",
+                                                         ["acceptedIds": [String]()])
+        if sent == nil { Self.logger.error("skip_failed") } else { forgetTranscript(callID) }
         await store.refreshCalls()
     }
 
@@ -320,19 +289,25 @@ final class CallSession: Identifiable {
         defer { isApplying = false }
         applyFailure = nil
         let selected = items.filter(\.on)
-        let ids = selected.map { $0.id.uuidString.lowercased() }
+        let ids = selected.map { $0.id.uuidString }
         do {
-            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString.lowercased())/apply", ["acceptedIds": ids])
+            let response: Response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids],
+                                                              timeout: Self.finishTimeout)
             guard response.applied == selected.count else {
                 applyFailure = "選んだ\(selected.count)件のうち\(response.applied)件だけ反映されました"
                 return false
             }
         } catch {
             applyFailure = APIClient.Failure.note(for: error)
-            if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await finish() }
+            if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
             return false
         }
-        try? store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))
+        forgetTranscript(callID)
+        do {
+            try store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))
+        } catch {
+            Self.logger.error("memory_index_failed")
+        }
         await store.load()
         return true
     }
@@ -366,7 +341,7 @@ extension CallSession {
             session.finishFailure = APIClient.Failure.note(for: APIClient.Failure.server(status: 502, code: "model_error"))
             session.phase = .review
         default:
-            session.lines = [CallLine(fromAI: true, text: "けんとさん、どうしたの？"), CallLine(fromAI: false, text: "一旦タスクを整理したい")]
+            session.lines = [CallLine(fromAI: true, text: "けんとさん、どないしたん？"), CallLine(fromAI: false, text: "一旦タスクを整理したい")]
             session.phase = .talking
         }
         return session

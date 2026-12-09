@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCallVariables } from "../src/call-context";
+import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import type { ProfileRow, TaskWithSteps } from "../src/models";
 
@@ -71,13 +71,48 @@ describe("buildDayPlan", () => {
     const line = (kind: "morning" | "evening" | "checkin" | "manual", tasks: TaskWithSteps[]) => buildCallVariables({
       kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, currentWindow: plan.currentWindow, tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [],
-    }).opening_line;
+    }, () => 0).opening_line;
     expect(line("morning", input.tasks)).toMatch(/^テストさん、おはよう。今日は\d{2}:\d{2}に「発表資料」から始める案を作ったで。聞いてくれる？$/);
     expect(line("morning", [])).toBe("テストさん、おはよう。今日の予定を見て案を作ったで。聞いてくれる？");
     expect(line("evening", input.tasks)).toBe("テストさん、おつかれさん。今日の分を一緒に確かめて、明日どこに置くか決めよか。");
     expect(line("checkin", input.tasks)).toMatch(/^テストさん、いまちょっと空いてるやん。\d{2}:\d{2}に「発表資料」を25分だけやらへん？$/);
     expect(line("checkin", [])).toBe("テストさん、いまちょっと空いてるやん。1つだけ進めへん？");
     expect(line("manual", input.tasks)).toBe("テストさん、どないしたん？");
+  });
+
+  it("本人からかけた通話の第一声には、重複しない気さくな問いかけが6つある", () => {
+    expect(MANUAL_OPENINGS).toHaveLength(6);
+    expect(new Set(MANUAL_OPENINGS).size).toBe(MANUAL_OPENINGS.length);
+    for (const candidate of MANUAL_OPENINGS) {
+      expect(candidate).toMatch(/^[^。！？!?]+？$/u);
+      expect(candidate).not.toMatch(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u);
+      expect(candidate).not.toMatch(/です|ます|でしょう/);
+      expect(candidate.match(/\{name\}/g)).toHaveLength(1);
+    }
+  });
+
+  it("本人からかけた通話は乱数で第一声を選び、候補に合わせて名前を入れる", async () => {
+    const plan = await buildDayPlan(input);
+    const line = (value: number, displayName: string) => buildCallVariables({
+      kind: "manual", now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
+      plan, tasks: input.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [],
+    }, () => value).opening_line;
+
+    for (const value of [0, 1, NaN, -0.1]) {
+      expect(line(value, "")).toBe("どないしたん？");
+    }
+    expect(line(1 - Number.EPSILON, "")).toBe(MANUAL_OPENINGS.at(-1)?.replace("{name}", ""));
+    for (const [index, candidate] of MANUAL_OPENINGS.entries()) {
+      const value = (index + 0.5) / MANUAL_OPENINGS.length;
+      const withName = line(value, "テスト");
+      const withoutName = line(value, "");
+      expect(withName).toBe(candidate.replace("{name}", "テストさん、"));
+      expect(withoutName).toBe(candidate.replace("{name}", ""));
+      const greeting = withoutName.match(/^(?:もしもし|はいはーい|おっ)、/)?.[0] ?? "";
+      expect(withName).toContain(`${greeting}テストさん、`);
+      expect(withName).not.toMatch(/^、|、、/);
+      expect(withoutName).not.toMatch(/^、|、、/);
+    }
   });
 });
 
@@ -151,4 +186,34 @@ describe("通話で伝える余裕の目安", () => {
       expect(variables.condition_note).toBe(note);
     },
   );
+});
+
+describe("通話で決めた開始時刻", () => {
+  const english = "22222222-2222-4222-8222-222222222222";
+  const agreedAt = (at: string) => ({ ...task(english, "英語のスライド", null, 2), planned_at: at });
+  const focusOf = (plan: Awaited<ReturnType<typeof buildDayPlan>>, taskId: string) =>
+    plan.blocks.filter((block) => block.kind === "focus" && block.taskId === taskId);
+
+  it("今日の開始時刻を決めたタスクは、その時刻から次の一歩を置き、ほかの一歩と重ねない", async () => {
+    const plan = await buildDayPlan({ ...input, tasks: [...input.tasks, agreedAt("2026-12-07T19:00:00+09:00")] });
+    const [first] = focusOf(plan, english);
+    expect(first?.start).toBe(Date.parse("2026-12-07T19:00:00+09:00"));
+    expect(first?.title).toBe("英語のスライドの一歩1");
+    const sorted = [...plan.blocks].sort((a, b) => a.start - b.start);
+    for (const [index, block] of sorted.entries()) {
+      const next = sorted[index + 1];
+      if (next) expect(block.end).toBeLessThanOrEqual(next.start);
+    }
+  });
+
+  it("決めた時刻が予定と重なるときは、その後の最初の空き（ゼミと昼食のあと）に置く", async () => {
+    const plan = await buildDayPlan({ ...input, tasks: [agreedAt("2026-12-07T11:00:00+09:00")] });
+    expect(focusOf(plan, english)[0]?.start).toBe(Date.parse("2026-12-07T12:30:00+09:00"));
+  });
+
+  it("別の日に決めた開始時刻は、今日の置き方を変えない", async () => {
+    const usual = await buildDayPlan({ ...input, tasks: [...input.tasks, task(english, "英語のスライド", null, 2)] });
+    const other = await buildDayPlan({ ...input, tasks: [...input.tasks, agreedAt("2026-12-08T19:00:00+09:00")] });
+    expect(other.blocks).toEqual(usual.blocks);
+  });
 });

@@ -8,17 +8,22 @@ private actor FinishServer {
     private var finishReplies: [(status: Int, body: String)]
     private var applyReplies: [(status: Int, body: String)]
     private let calls: String
+    private let pending: String
 
-    init(callID: UUID, finishReplies: [(status: Int, body: String)], applyReplies: [(status: Int, body: String)] = []) {
+    init(callID: UUID, finishReplies: [(status: Int, body: String)], applyReplies: [(status: Int, body: String)] = [],
+         pending: String = #"{"calls":[]}"#) {
         self.finishReplies = finishReplies
         self.applyReplies = applyReplies
+        self.pending = pending
         calls = #"{"calls":[{"id":"\#(callID.uuidString.lowercased())","kind":"manual","started_at":"2026-12-08T00:19:15Z","ended_at":null,"summary":""}]}"#
     }
 
     func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path ?? ""
         var reply = (status: 200, body: calls)
-        if path.hasSuffix("/finish") {
+        if path.hasSuffix("/calls/pending") {
+            reply = (status: 200, body: pending)
+        } else if path.hasSuffix("/finish") {
             finishBodies.append(request.httpBody ?? Data())
             reply = finishReplies.isEmpty ? (status: 500, body: "{}") : finishReplies.removeFirst()
         } else if path.hasSuffix("/apply") {
@@ -107,7 +112,7 @@ struct CallFinishTests {
         let body = try #require(await server.finishBodies.first)
         let sent = try JSONDecoder().decode(SentFinish.self, from: body)
         #expect(sent.conversationId == nil)
-        #expect(sent.transcript == "キャラクター: けんとさん、どうしたの？\n本人: 一旦タスクを整理したい")
+        #expect(sent.transcript == "キャラクター: けんとさん、どないしたん？\n本人: 一旦タスクを整理したい")
         #expect(session.finishFailure == nil)
         #expect(session.degradedNote == nil)
         #expect(session.items.map(\.title) == ["水理学の課題を解く"])
@@ -243,5 +248,80 @@ struct CallFinishTests {
         let loaded = try #require(try database.transcripts(callIds: [callID]).first)
         #expect(loaded.conversationId == nil)
         #expect(loaded.noted == nil)
+    }
+
+    @Test func hangUpDoesNotKeepTheSpokenLinesAsMemory() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(200, found)])
+        let store = try store(server)
+        let session = CallSession.sample("short", store: store)
+
+        await session.hangUp()
+        #expect(try store.memory.all().isEmpty)
+    }
+
+    @Test func finishedCallRemovesTheTranscriptFromTheDevice() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(200, found)])
+        let store = try store(server)
+        let session = CallSession.sample("short", store: store)
+        let id = try #require(session.callID)
+
+        await session.hangUp()
+        #expect(session.items.map(\.title) == ["水理学の課題を解く"])
+        #expect(try store.database.transcripts(callIds: [id]).isEmpty)
+    }
+
+    @Test func degradedFinishKeepsTheTranscriptForRetry() async throws {
+        let reply = finished([(id: itemID, group: "task", title: "水理学の課題")], degradedReason: "model_error")
+        let server = FinishServer(callID: callID, finishReplies: [(200, reply)])
+        let store = try store(server)
+        let session = CallSession.sample("short", store: store)
+        let id = try #require(session.callID)
+
+        await session.hangUp()
+        #expect(try store.database.transcripts(callIds: [id]).count == 1)
+    }
+
+    @Test func transcriptsOlderThanTheRetentionAreRemoved() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [])
+        let store = try store(server)
+        let now = Date.now
+        let old = TranscriptRecord(callId: callID.uuidString, at: now.addingTimeInterval(-Store.transcriptRetention - 60), text: "本人: 水理学",
+                                   conversationId: nil, noted: nil)
+        try store.database.save(old)
+
+        await store.refreshCalls(now: now)
+        #expect(try store.database.transcripts(callIds: [callID]).isEmpty)
+        #expect(store.unfinishedCalls.isEmpty)
+    }
+
+    @Test func itemsLeftUncheckedCanBeReviewedAndAppliedLater() async throws {
+        let call = callID.uuidString.lowercased()
+        let pending = #"{"calls":[{"call":{"id":"\#(call)","kind":"evening","started_at":"2026-12-08T00:19:15Z","ended_at":"2026-12-08T00:22:30Z","summary":""},"#
+            + #""items":[{"id":"\#(itemID)","call_id":"\#(call)","item_group":"plan","title":"英語のスライドを19時から","#
+            + #""detail":{"startAt":"2026-12-09T19:00:00+09:00","taskId":"8b0a8e43-5b2f-4f7e-9a51-0d6f0d1c2a11"},"accepted":null}]}]}"#
+        let server = FinishServer(callID: callID, finishReplies: [], applyReplies: [(200, #"{"applied":1,"decomposed":0}"#)], pending: pending)
+        let store = try store(server)
+
+        await store.refreshCalls()
+        let waiting = try #require(store.pendingReviews.first)
+        store.resumeReview(waiting)
+        let session = try #require(store.activeCall)
+        #expect(session.phase == .review)
+        #expect(session.items.map(\.title) == ["英語のスライドを19時から"])
+        #expect(session.items.first?.note.hasPrefix("▶") == true)
+
+        #expect(await session.apply())
+        let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
+        #expect(requests == [["acceptedIds": [itemID]]])
+    }
+
+    @Test func skippingSendsAnEmptySelection() async throws {
+        let server = FinishServer(callID: callID, finishReplies: [(200, found)], applyReplies: [(200, #"{"applied":0,"decomposed":0}"#)])
+        let session = resumed(try store(server))
+        await session.finish()
+
+        await session.skipAll()
+        let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
+        #expect(requests == [["acceptedIds": []]])
     }
 }

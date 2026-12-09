@@ -329,6 +329,10 @@ private struct TaskCard: View {
                     .padding(.top, 8)
             }
 
+            if let note = task.prepNote {
+                PrepNoteView(note: note).padding(.top, 8)
+            }
+
             HStack {
                 if !task.isDone {
                     Button {

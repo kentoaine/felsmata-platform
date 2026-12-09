@@ -1,7 +1,15 @@
 """ElevenLabs に FELSMATA の通話エージェントを作る。
 
-使い方: python3 backend/agent/create_agent.py
-鍵は画面に出さずに入力する。できたエージェントの ID を標準出力に 1 行で出す。
+使い方:
+  python3 backend/agent/create_agent.py                      新しく作る。できたエージェントの ID を標準出力に 1 行で出す。
+  python3 backend/agent/create_agent.py --update AGENT_ID    既存のエージェントに、記録を残さない設定と認証の設定を当て直す。
+  python3 backend/agent/create_agent.py --update AGENT_ID --with-prompt
+                                                             上に加えて、system-prompt.md の指示文も当て直す。
+鍵は画面に出さずに入力する。
+
+通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
+通話の終わりと Worker の定期実行で会話ごと消す。zero_retention_mode は使わない（本人が 2026-10-31 に、Luna を保つため一時保持と通話後削除を承認）。
+通話はサーバーが発行する conversation token で始めるので、エージェント ID だけでは話せないよう認証を必須にする。
 声を変えるときは環境変数 FELSMATA_VOICE_ID、モデルを指定するときは FELSMATA_AGENT_LLM を使う。
 既定の声は「Goro - Kansai/Osaka Dialect」。関西弁の話者から作られた日本語の声で、旧アプリで本人が試聴して選んだ。
 TTS のモデルと数値も、そのとき本人が承認した組み合わせ（音声タグなし）に合わせている。
@@ -16,6 +24,18 @@ import urllib.error
 import urllib.request
 
 API = "https://api.elevenlabs.io/v1/convai"
+
+PRIVACY = {
+    "record_voice": False,
+    "delete_audio": True,
+    "delete_transcript_and_pii": True,
+    "retention_days": 0,
+    "zero_retention_mode": False,
+}
+PLATFORM_SETTINGS = {
+    "auth": {"enable_auth": True},
+    "privacy": PRIVACY,
+}
 HERE = pathlib.Path(__file__).parent
 
 VOICE_ID = "OixLI492Bx532sSKQRim"
@@ -46,7 +66,7 @@ NOTE_TOOL = {
         "properties": {
             "group": {
                 "type": "string",
-                "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=事情や好み",
+                "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=授業・宿題・研究・やり方の好みなど、次の計画に役立つ事情（体調は入れない）",
                 "enum": ["task", "plan", "memory"],
             },
             "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。"},
@@ -56,12 +76,12 @@ NOTE_TOOL = {
 }
 
 
-def post(path: str, body: dict, key: str) -> dict:
+def send(method: str, path: str, body: dict | None, key: str) -> dict:
     request = urllib.request.Request(
         f"{API}/{path}",
-        data=json.dumps(body).encode(),
+        data=None if body is None else json.dumps(body).encode(),
         headers={"xi-api-key": key, "Content-Type": "application/json"},
-        method="POST",
+        method=method,
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -70,10 +90,42 @@ def post(path: str, body: dict, key: str) -> dict:
         sys.exit(f"ElevenLabs が {error.code} を返した（{path}）: {error.read().decode()[:600]}")
 
 
+def post(path: str, body: dict, key: str) -> dict:
+    return send("POST", path, body, key)
+
+
+def check_settings(agent: dict) -> None:
+    """当てた設定が返ってきた設定と一致するかを確かめる。黙って別の設定に置き換わっていたら止める。"""
+    settings = agent.get("platform_settings") or {}
+    privacy = settings.get("privacy") or {}
+    for name, value in PRIVACY.items():
+        if privacy.get(name) != value:
+            sys.exit(f"privacy.{name} が {privacy.get(name)!r} のまま（期待 {value!r}）。")
+    if (settings.get("auth") or {}).get("enable_auth") is not True:
+        sys.exit("auth.enable_auth が true になっていない。")
+
+
+def update(agent_id: str, key: str, with_prompt: bool) -> None:
+    body: dict = {"platform_settings": PLATFORM_SETTINGS}
+    if with_prompt:
+        body["conversation_config"] = {"agent": {"prompt": {"prompt": (HERE / "system-prompt.md").read_text()}}}
+    send("PATCH", f"agents/{agent_id}", body, key)
+    check_settings(send("GET", f"agents/{agent_id}", None, key))
+    sys.stdout.write(f"{agent_id}\n")
+
+
 def main() -> None:
+    args = sys.argv[1:]
+    if args and args[0] not in ("--update",):
+        sys.exit("使い方: create_agent.py [--update AGENT_ID [--with-prompt]]")
+    if args and (len(args) < 2 or any(arg not in ("--with-prompt",) for arg in args[2:])):
+        sys.exit("使い方: create_agent.py [--update AGENT_ID [--with-prompt]]")
     key = getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
     if not key:
         sys.exit("キーが空。")
+    if args:
+        update(args[1], key, "--with-prompt" in args)
+        return
 
     tool = post("tools", {"tool_config": NOTE_TOOL}, key)
     tool_id = tool.get("id")
@@ -111,11 +163,12 @@ def main() -> None:
                 ],
             },
         },
-        "platform_settings": {"privacy": {"record_voice": False, "retention_days": 30}},
+        "platform_settings": PLATFORM_SETTINGS,
     }, key)
     agent_id = agent.get("agent_id")
     if not agent_id:
         sys.exit(f"エージェントの ID が返らなかった: {json.dumps(agent)[:300]}")
+    check_settings(send("GET", f"agents/{agent_id}", None, key))
     sys.stdout.write(f"{agent_id}\n")
 
 

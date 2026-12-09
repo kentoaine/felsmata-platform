@@ -1,10 +1,13 @@
 const tables = [
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
-  "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_keys", "fm_prep_requests",
-  "fm_placements",
+  "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants", "fm_prep_requests",
+  "fm_placements", "fm_notion_tokens",
 ] as const;
 const rpcs = [
-  "fm_save_capture", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_add_task", "fm_mcp_prep_requests", "fm_mcp_prep_done",
+  "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_today", "fm_mcp_add_task",
+  "fm_mcp_prep_claim", "fm_mcp_prep_complete", "fm_mcp_pairing_offer", "fm_queue_prep_requests",
+  "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
+  "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
 ] as const;
 
@@ -18,7 +21,7 @@ export function logPlacementFailure(event: PlacementFailure): void {
 }
 
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
-const resources = [...tables, ...rpcs, "conversation_token", "conversation", "chat_completions", "voip_push"] as const;
+const resources = [...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push"] as const;
 
 const errorKeys = ["code", "type"] as const;
 type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
