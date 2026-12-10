@@ -85,30 +85,44 @@ function stepsCovering(steps: readonly { minutes: number }[], minutes: number): 
   return total;
 }
 
-function todayBudget(task: TaskWithSteps, allocation: DeadlineAllocation | undefined, now: number): number {
-  if (!allocation || task.due_at === null || Date.parse(task.due_at) <= now) return UNDATED_BUDGET_MINUTES;
-  return stepsCovering(undoneSteps(task), allocation.todayMinutes);
+/** 未完了の歩。無いときは仮の1歩(25分)で数える。 */
+function stepsOrProvisional(task: TaskWithSteps): { minutes: number }[] {
+  const undone = undoneSteps(task);
+  return undone.length > 0 ? undone : [{ minutes: STEP_MINUTES }];
 }
 
-/** 日ごとの分数を、未完了の歩の累計に切り上げてそろえる。 */
-function spreadFor(tasks: TaskWithSteps[], allocations: readonly DeadlineAllocation[]): SpreadItem[] {
+function todayBudget(task: TaskWithSteps, allocation: DeadlineAllocation | undefined, now: number): number {
+  if (!allocation || task.due_at === null || Date.parse(task.due_at) <= now) return UNDATED_BUDGET_MINUTES;
+  return stepsCovering(stepsOrProvisional(task), allocation.todayMinutes);
+}
+
+/**
+ * 日ごとの分数を、未完了の歩の累計に切り上げてそろえる。
+ * 今日の分は、配分ではなく実際に置いた集中の分数にする。入りきらなかった分は `unplacedMinutes` に出す。
+ */
+function spreadFor(
+  tasks: TaskWithSteps[], allocations: readonly DeadlineAllocation[], date: string, placedToday: ReadonlyMap<string, number>,
+): SpreadItem[] {
   return allocations.flatMap((allocation) => {
     const task = tasks.find((item) => item.id === allocation.taskId);
     if (!task) return [];
-    const undone = undoneSteps(task);
-    const steps = undone.length > 0 ? undone : [{ minutes: STEP_MINUTES }];
+    const steps = stepsOrProvisional(task);
     let cumulative = 0;
     let previous = 0;
-    const days = allocation.days.flatMap((day) => {
+    const aligned = allocation.days.flatMap((day) => {
       cumulative += day.minutes;
-      const aligned = stepsCovering(steps, cumulative);
-      const minutes = aligned - previous;
-      previous = aligned;
+      const covered = stepsCovering(steps, cumulative);
+      const minutes = covered - previous;
+      previous = covered;
       return minutes > 0 ? [{ date: day.date, minutes }] : [];
     });
+    const placed = placedToday.get(allocation.taskId) ?? 0;
+    const later = aligned.filter((day) => day.date !== date);
+    const days = [...(placed > 0 ? [{ date, minutes: placed }] : []), ...later];
+    const planned = placed + later.reduce((sum, day) => sum + day.minutes, 0);
     return [{
       taskId: allocation.taskId, dueAt: allocation.dueAt, remainingMinutes: allocation.remainingMinutes, days,
-      unplacedMinutes: Math.max(0, allocation.remainingMinutes - previous), horizonComplete: allocation.horizonComplete,
+      unplacedMinutes: Math.max(0, allocation.remainingMinutes - planned), horizonComplete: allocation.horizonComplete,
     }];
   });
 }
@@ -124,7 +138,7 @@ function joinTouching(windows: FreeWindow[]): FreeWindow[] {
 }
 
 function pendingSteps(tasks: TaskWithSteps[], plan: RhythmPlan, now: number): PendingStep[] {
-  const allocations = new Map((plan.deadlineAllocations ?? []).map((item) => [item.taskId, item]));
+  const allocations = new Map((plan.plannedAllocations ?? []).map((item) => [item.taskId, item]));
   return tasks.flatMap((task) => {
     const undone = undoneSteps(task);
     const steps = undone.length > 0
@@ -138,6 +152,14 @@ function pendingSteps(tasks: TaskWithSteps[], plan: RhythmPlan, now: number): Pe
       todayBudgetMinutes: todayBudget(task, allocations.get(task.id), now),
     }));
   });
+}
+
+function focusMinutesByTask(blocks: readonly Block[]): Map<string, number> {
+  const minutes = new Map<string, number>();
+  for (const block of blocks) {
+    if (block.kind === "focus" && block.taskId) minutes.set(block.taskId, (minutes.get(block.taskId) ?? 0) + (block.end - block.start) / MINUTE);
+  }
+  return minutes;
 }
 
 function remainingMinutes(task: TaskWithSteps): number {
@@ -244,10 +266,9 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     ...future,
   });
   const now = Date.parse(input.now);
-  const slots = plan.slots
-    .map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }))
-    .filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE);
-  const windows = future ? joinTouching(slots) : slots;
+  const slots = plan.slots.map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
+  // 配分の境目で刻まれた窓は、短い断片を捨てる前につなぐ。
+  const windows = (future ? joinTouching(slots) : slots).filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE);
   const agreed = new Map(open.flatMap((task) => {
     const at = task.planned_at ? Date.parse(task.planned_at) : Number.NaN;
     return Number.isFinite(at) && localDate(at, input.timeZone) === date ? [[task.id, at] as const] : [];
@@ -280,6 +301,6 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       longBreakMinutes: capacity.longBreakMinutes,
       longBreakEvery: capacity.longBreakEvery,
     },
-    ...(future ? { spread: spreadFor(open, plan.deadlineAllocations ?? []) } : {}),
+    ...(future ? { spread: spreadFor(open, plan.plannedAllocations ?? [], date, focusMinutesByTask(placement.blocks)) } : {}),
   };
 }

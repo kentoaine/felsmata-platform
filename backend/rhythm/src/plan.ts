@@ -120,6 +120,7 @@ export async function buildPlan(input: RhythmInput, chooser?: SlotChooser): Prom
     anchors: anchors(input, resolved, hidden),
     slots,
     ...(deadlineAllocations ? { deadlineAllocations } : {}),
+    ...(forecast ? { plannedAllocations: forecast.allocations } : {}),
     ...(delayed.length ? { delayedTaskProposals: delayed } : {}),
     now: blockedNow ? null : nowAction(input, window, meals, slots, preparation, hidden),
     sleepDebtMinutes: window.debt,

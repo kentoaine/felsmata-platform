@@ -229,6 +229,8 @@ export interface RhythmPlan {
   throughput?: ThroughputEstimate;
   /** Proposed work by deadline. Dates beyond the known calendar horizon are never booked. */
   deadlineAllocations?: DeadlineAllocation[];
+  /** 空き時間ごとの選択(昼寝など)より前の配分。今日の予算を置く側が、選択に左右されずに読める。 */
+  plannedAllocations?: DeadlineAllocation[];
   /** The latest rebuild of this local day that moved deadline work. */
   deadlineChanges?: PlanChange[];
   snapshotId?: string;
