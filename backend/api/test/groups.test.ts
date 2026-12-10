@@ -150,3 +150,32 @@ it("未認証の応答もオリジンの設定に従う", async () => {
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe(allowed ?? null);
   }
 });
+
+it.each([web, web + ".other", undefined])("招待の発行は許可した Origin にだけリンクを返す (%s)", async origin => {
+  const token = crypto.randomUUID();
+  const db = fakeDb(token);
+  const res = await request("POST", `${base}/invites`, undefined, origin);
+  expect(res.status).toBe(201);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual({ token, url: origin === web ? `${web}/join#${token}` : null, expires_in_days: 7 });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.body])).toEqual([
+    ["/rest/v1/rpc/fm_group_issue_invite", JSON.stringify({ p_group_id: groupId })],
+  ]);
+});
+
+it("参加の承認設定を検証して RPC に渡す", async () => {
+  const db = fakeDb(null, 204);
+  const path = `${base}/join-approval`;
+  expect((await request("PATCH", path, { mode: "other" })).status).toBe(400);
+  for (const mode of ["required", "none"]) expect((await request("PATCH", path, { mode })).status).toBe(204);
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.body])).toEqual(["required", "none"].map(mode => [
+    "/rest/v1/rpc/fm_group_set_join_approval", JSON.stringify({ p_group_id: groupId, p_mode: mode }),
+  ]));
+});
+
+it("所属チーム一覧に参加の承認設定を含める", async () => {
+  const group = { id: groupId, name: "研究会", status: "active", created_by: userId, created_at: new Date().toISOString(), join_approval: "required" };
+  fakeDb([group]);
+  const res = await request("GET", "/v1/groups");
+  expect(await res.json()).toEqual({ groups: [group] });
+});

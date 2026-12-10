@@ -4,6 +4,7 @@ import { app } from "../src/index";
 
 export const env = {
   SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable",
+  BUTCHINGU_WEB_ORIGINS: "https://web.example.invalid",
   GROUP_LIMITER: { limit: () => Promise.resolve({ success: true }) },
 };
 export const web = "https://web.example.invalid";
@@ -28,9 +29,9 @@ export function fakeDb(data: unknown = [], status = 200) {
   return db;
 }
 
-export function request(method: string, path: string, body?: object | string) {
+export function request(method: string, path: string, body?: object | string, origin?: string) {
   return app.request(path, {
-    method, headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+    method, headers: { ...(origin && { Origin: origin }), Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
   }, env);
 }

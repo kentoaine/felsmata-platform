@@ -3,13 +3,15 @@ import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug
 import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
+import { JoinPage } from "./JoinPage";
+import { MembersPage } from "./MembersPage";
 import { TasksPage } from "./TasksPage";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
   { path: "tasks", label: "タスク", title: "タスク", Icon: SquareCheck },
   { path: "muripo", label: "無理ぽ", title: "無理ぽAI", Icon: MessageCircle }, // TODO(Q7) TODO(Q11) TODO(Q18) TODO(Q19): 同意と判定
-  { path: "members", label: "メンバー", title: "メンバー", Icon: Users }, // TODO(Q6) TODO(Q17): 招待の承認とリンクの受け渡し
+  { path: "members", label: "メンバー", title: "メンバー", Icon: Users },
   { path: "connectors", label: "コネクタ", title: "コネクタ", Icon: Plug }, // TODO(Q2) TODO(Q3) TODO(Q11): 通知と同意
 ];
 
@@ -126,6 +128,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       <button onClick={() => setAttempt(value => value + 1)}>再試行</button>
     </main>;
   }
+  if (location.pathname === "/join") return <JoinPage teams={teams} listTeams={listTeams} onJoined={updated =>
+    setResult({ loader: listTeams, attempt, teams: updated })} />;
   const creating = location.pathname === createPath;
   const selectedId = creating ? new URLSearchParams(location.search).get("team") : match?.params.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
@@ -187,6 +191,10 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
         : team && section === "condition" && !creating
         ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
+        : team && section === "members" && !creating
+        ? <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
+          setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
+            item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />
         : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
         {!team && !creating && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}

@@ -82,10 +82,9 @@ begin
   perform pg_temp.expect(accept_invite, 0, '{}', denied, revoked_token, 'invite revoked');
   foreach actor in array array[author_id, assignee, member_id] loop
     perform pg_temp.login(actor);
-    if fm_group_accept_invite(p_token => token) is distinct from 'pending' then raise exception '招待は承認待ちであること'; end if;
+    if fm_group_accept_invite(p_token => token) is distinct from 'active' then raise exception '初期設定ではそのまま参加すること'; end if;
     perform pg_temp.login(owner_id);
-    perform fm_group_approve_membership(grp,actor);
-    perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1 and user_id=$2 and status=''active''', 1, array[grp,actor]);
+    perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1 and user_id=$2 and status=''active'' and joined_at is not null', 1, array[grp,actor]);
   end loop;
   if fm_group_accept_invite(p_token => token) is distinct from 'active' then raise exception '在籍中の所属は維持すること'; end if;
   perform pg_temp.login(author_id);
@@ -112,6 +111,7 @@ begin
   perform pg_temp.expect('update fm_group_tasks set title=''変更'',status=''todo'' where id=$1', 0, array[team], denied);
   perform pg_temp.login(member_id);
   perform pg_temp.expect('select id from fm_group_tasks', 2);
+  perform pg_temp.expect('select fm_group_set_join_approval($1,''required'')', 0, array[grp], denied);
   perform pg_temp.expect(change_status, 0, array[team], denied);
   perform pg_temp.expect('insert into fm_group_task_types(group_id,name) values ($1,''追加'')', 0, array[grp], denied);
   perform pg_temp.expect('update fm_group_task_types set name=''変更'' where id=$1', 0, array[kind], denied);
@@ -182,6 +182,11 @@ begin
       perform pg_temp.expect('select user_id from fm_group_task_assignments where task_id=$1 and user_id=$2', 1, array[team,assignee]);
     end if;
   end loop;
+  perform pg_temp.login(author_id);
+  if fm_group_accept_invite(token) is distinct from 'active' then raise exception '自主脱退後は再参加できること'; end if;
+  perform pg_temp.login(owner_id);
+  perform fm_group_set_join_approval(grp, 'required');
+  if fm_group_accept_invite(token) is distinct from 'active' then raise exception '承認ありでも在籍中の所属は維持すること'; end if;
   other_token := fm_group_issue_invite(second_group, interval '30 days');
   perform pg_temp.login(outsider);
   perform fm_group_accept_invite(other_token);
@@ -194,7 +199,15 @@ begin
   perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1', 0, array[grp]);
   perform pg_temp.expect(add_task, 0, array[grp,kind], denied);
   perform pg_temp.expect(change_status, 0, array[team], denied);
-  perform fm_group_accept_invite(token);
+  if fm_group_accept_invite(token) is distinct from 'pending' then raise exception '承認ありの招待は承認待ちであること'; end if;
+  perform pg_temp.login(owner_id);
+  perform fm_group_set_join_approval(grp,'none');
+  perform pg_temp.login(outsider);
+  if fm_group_accept_invite(token) is distinct from 'active' then raise exception '通常の承認待ちは承認なしに変更後に参加できること'; end if;
+  perform pg_temp.login(owner_id);
+  perform fm_group_set_membership(grp,outsider,'removed');
+  perform pg_temp.login(outsider);
+  if fm_group_accept_invite(token) is distinct from 'pending' then raise exception '取り外し後は再承認が必要'; end if;
   perform pg_temp.login(owner_id);
   perform pg_temp.expect('select fm_group_set_role($1,$2,''owner'')', 0, array[grp,outsider], denied);
   perform pg_temp.expect('select fm_group_set_role($1,$2,''member'')', 0, array[grp,owner_id], denied);
@@ -232,7 +245,7 @@ select pg_temp.expect('select id from fm_group_groups where name=''グループB
 select pg_temp.expect('select id from fm_group_groups where name=''グループC'' and status=''active''', 1);
 set local role anon;
 select pg_temp.expect('select fm_group_accept_invite(p_token => ''placeholder'')', 0, '{}', array['42501']);
-select pg_temp.expect('select 1 from unnest(array[''fm_group_accept_invite(text)'',''fm_group_issue_invite(uuid,interval)''])
+select pg_temp.expect('select 1 from unnest(array[''fm_group_accept_invite(text)'',''fm_group_issue_invite(uuid,interval)'',''fm_group_set_join_approval(uuid,text)''])
   as f where has_function_privilege(current_user,f,''execute'')', 0);
 select pg_temp.expect('select count(id) from fm_group_groups', 0, '{}', array['42501']);
 rollback;

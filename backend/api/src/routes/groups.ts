@@ -2,14 +2,16 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { groupFilter, groupParam, one, validate } from "../group-http";
+import { butchinguWebOrigin, groupFilter, groupParam, one, validate } from "../group-http";
 import { HttpError } from "../http";
 
 const uuid = z.uuid();
 const timestamp = z.iso.datetime({ offset: true });
 const name = z.strictObject({ name: z.string().trim().regex(/^.{1,40}$/su) });
+const approvalMode = z.enum(["none", "required"]);
 const group = z.object({
   id: uuid, name: z.string(), status: z.enum(["active", "stopped"]), created_by: uuid.nullable(), created_at: timestamp,
+  join_approval: approvalMode,
 });
 const member = z.object({
   group_id: uuid, user_id: uuid, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]),
@@ -61,7 +63,18 @@ export const groups = new Hono<AppEnv>()
     await c.var.db.rpc("fm_group_set_membership", { p_group_id: groupId, p_user_id: c.var.user.userId, p_status: "left" }, z.unknown());
     return c.body(null, 204);
   })
-  // TODO(Q17): 招待の発行経路は owner にリンクを渡す方法が決まってから追加する。
+  .post("/:groupId/invites", validate("param", groupParam), async (c) => {
+    const { groupId } = c.req.valid("param");
+    const token = await c.var.db.rpc("fm_group_issue_invite", { p_group_id: groupId }, z.string().min(1));
+    const origin = butchinguWebOrigin(c.req.header("Origin") ?? "", c);
+    c.header("Cache-Control", "no-store");
+    return c.json({ token, url: origin ? `${origin}/join#${token}` : null, expires_in_days: 7 }, 201);
+  })
+  .patch("/:groupId/join-approval", validate("param", groupParam), validate("json", z.strictObject({ mode: approvalMode })), async (c) => {
+    const { groupId } = c.req.valid("param");
+    await c.var.db.rpc("fm_group_set_join_approval", { p_group_id: groupId, p_mode: c.req.valid("json").mode }, z.unknown());
+    return c.body(null, 204);
+  })
   .delete("/:groupId/invites/:inviteId", validate("param", inviteParam), async (c) => {
     const { groupId, inviteId } = c.req.valid("param");
     const filter = `${groupFilter(groupId)}&id=eq.${inviteId}&revoked_at=is.null`;
@@ -70,7 +83,6 @@ export const groups = new Hono<AppEnv>()
   })
   .post("/invites/accept", limitGroupAction("accept"), validate("json", invite), async (c) => {
     const { token } = c.req.valid("json");
-    // TODO(Q6): 承認モードの選択は未決。所属の状態は招待受け入れ関数が返す。
     const status = await c.var.db.rpc("fm_group_accept_invite", { p_token: token }, z.enum(["pending", "active"]));
     return c.json({ status });
   });

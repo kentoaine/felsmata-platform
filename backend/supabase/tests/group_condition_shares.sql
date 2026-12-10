@@ -50,6 +50,7 @@ declare
 begin
   perform pg_temp.login(owner_id);
   perform fm_group_create(grp, '共有');
+  perform fm_group_set_join_approval(grp, 'required');
   perform fm_group_create(other, '共有2');
   token := fm_group_issue_invite(grp);
   foreach actor in array array[overall_id, axes_id, hidden_id, waiting_id, pending_id] loop

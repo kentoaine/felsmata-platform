@@ -43,3 +43,6 @@
 @media (max-width: 1100px) {
   .task-board { grid-template-columns: 1fr; }
 }
+
+.member-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.member-list li { padding: 12px 0; border-bottom: 1px solid var(--line); }
