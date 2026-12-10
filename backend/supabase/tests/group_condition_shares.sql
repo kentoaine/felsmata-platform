@@ -117,21 +117,73 @@ begin
     perform pg_temp.as_admin(format(today_of, stamp), overall_id);
     perform pg_temp.expect(row_of || 'state=''waiting'' and ' || all_null, 1, array[grp, overall_id]);
   end loop;
+  -- 返す時刻は DB の今で頭打ちにし、最終更新を未来に見せない。
   foreach stamp in array array['now() + interval ''1 second''', 'now() + interval ''5 minutes'''] loop
     perform pg_temp.as_admin(format(today_of, stamp), overall_id);
-    perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and updated_at=' || stamp, 1, array[grp, overall_id]);
+    perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and updated_at=now()', 1, array[grp, overall_id]);
+    perform pg_temp.expect(shares || ' where updated_at > now()', 0, array[grp]);
   end loop;
+  perform pg_temp.as_admin(format(today_of, 'now() - interval ''1 minute'''), overall_id);
+  perform pg_temp.expect(row_of || 'state=''shared'' and updated_at=now() - interval ''1 minute''', 1, array[grp, overall_id]);
   perform pg_temp.as_admin(format(today_of, 'now()'), overall_id);
   perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and updated_at=now()', 1, array[grp, overall_id]);
 
-  -- 承認を取り消しても、既にある同意の行は残る。新しくは始められず、非公開への変更は通る。
+  -- 本人の範囲は、承認済みの版で共有中なら同意が今も有効と返す。行の無い人は非公開で、同意は要らない。
+  perform pg_temp.login(axes_id);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where group_id=$1 and scope=''axes'' and policy_version=''v-test''
+    and confirmed_at is not null and consent_current', 1, array[grp]);
+  perform pg_temp.login(hidden_id);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null) where group_id=$1 and scope=''hidden'' and policy_version is null
+    and confirmed_at is null and consent_current', 1, array[grp]);
+
+  -- 版を取り下げる（承認済みの表から消す）と、その版で始まった共有は止まる。範囲の行は残り、誰の読み出しでも非公開になる。
   perform pg_temp.as_admin('delete from fm_private.share_policy_versions');
-  perform pg_temp.login(waiting_id);
+  foreach actor in array array[owner_id, overall_id, axes_id, hidden_id] loop
+    perform pg_temp.login(actor);
+    perform pg_temp.expect(shares || ' where state=''hidden'' and ' || all_null, 5, array[grp]);
+  end loop;
+  -- 本人には、もう一度同意が要ることを返す。ほかの人の範囲は、本人の関数からも見えない。
+  perform pg_temp.login(axes_id);
   perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''axes'' and policy_version=''v-test''', 1);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
+    and not consent_current', 1, array[grp]);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null)', 1);
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''hidden'' and consent_current', 1, array[grp]);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null) where scope=''hidden'' and consent_current', 2);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null)', 2);
+  -- 取り下げた版では新しく始められず、非公開への変更は通る。
+  perform pg_temp.login(waiting_id);
   perform pg_temp.expect(set_share, 0, array[grp], not_approved, 'overall');
   perform fm_group_set_share(grp, 'hidden', null);
   perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''hidden''', 1);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''hidden'' and consent_current', 1, array[grp]);
+  -- 承認済みの新しい版で選び直すと（もう一度の同意）、共有が戻る。
+  perform pg_temp.as_admin('insert into fm_private.share_policy_versions values (''v-next'', now())');
+  perform pg_temp.login(overall_id);
+  perform fm_group_set_share(grp, 'overall', 'v-next');
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''overall'' and policy_version=''v-next''
+    and consent_current', 1, array[grp]);
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band is null and updated_at=now()', 1, array[grp, overall_id]);
+  perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
+  -- 取り下げた版を同じ名前で承認し直しても、承認より前の同意では戻らない。本人が選び直すまで非公開のまま。
+  -- テストは一つのトランザクションで now() が変わらないので、取り下げ前の同意を承認より前の時刻にずらす。
+  perform pg_temp.as_admin('update public.fm_group_share_preferences set confirmed_at = now() - interval ''1 minute''
+    where user_id = $1 and policy_version = ''v-test''', axes_id);
   perform pg_temp.as_admin(approve);
+  foreach actor in array array[owner_id, axes_id] loop
+    perform pg_temp.login(actor);
+    perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
+  end loop;
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
+    and not consent_current', 1, array[grp]);
+  perform fm_group_set_share(grp, 'axes', 'v-test');
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
+    and confirmed_at=now() and consent_current', 1, array[grp]);
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band=''high'' and schedule_band=''low''',
+    1, array[grp, axes_id]);
 
   -- 本人以外の範囲の行と点数は、表から直接は読めない。表への直接の書き込みも通らない。
   perform pg_temp.login(owner_id);
@@ -153,11 +205,13 @@ begin
     perform pg_temp.expect(shares, 0, array[grp], denied);
     perform pg_temp.expect(set_share, 0, array[grp], denied, 'overall');
     perform pg_temp.expect('select fm_group_set_share($1,''overall'',''v-other'')', 0, array[grp], denied);
+    perform pg_temp.expect('select 1 from fm_group_my_shares($1)', 0, array[grp]);
     perform fm_group_set_share(grp, 'hidden', 'v-test');
   end loop;
   perform pg_temp.login(axes_id);
   perform set_config('request.jwt.claims', '{"is_anonymous":true}', true);
   perform pg_temp.expect('select 1 from fm_group_share_preferences', 0);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null)', 0, '{}', denied);
   perform pg_temp.expect(shares, 0, array[grp], denied);
   perform pg_temp.expect(set_share, 0, array[grp], denied, 'hidden');
   perform pg_temp.expect('select fm_group_hide_all_shares()', 0, '{}', denied);
@@ -207,14 +261,20 @@ begin
     perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, actor]);
   end loop;
 
-  -- 停止したグループは誰も読めず、範囲の行も消える。
+  -- 停止したグループは誰も読めず、範囲の行も消える。所属は active のまま残るが、本人の範囲の一覧からも外れる。
   perform pg_temp.login(overall_id);
   perform fm_group_set_share(other, 'overall', 'v-test');
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null) where group_id in ($1,$2)', 2, array[grp, other]);
   perform pg_temp.login(owner_id);
   update fm_group_groups set status = 'stopped' where id = other;
   perform pg_temp.expect(shares, 0, array[other], denied);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1)', 0, array[other]);
   perform pg_temp.login(overall_id);
   perform pg_temp.expect(shares, 0, array[other], denied);
+  perform pg_temp.expect('select 1 from fm_group_memberships where group_id=$1 and user_id=$2 and status=''active''', 1, array[other, overall_id]);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1)', 0, array[other]);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null) where group_id=$1', 0, array[other]);
+  perform pg_temp.expect('select 1 from fm_group_my_shares(null) where group_id=$1', 1, array[grp]);
   perform pg_temp.expect(set_share, 0, array[other], denied, 'overall');
   perform pg_temp.expect('select fm_group_set_share($1,''overall'',''v-other'')', 0, array[other], denied);
   perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 0, array[other]);
@@ -233,8 +293,11 @@ select pg_temp.expect('select 1 from pg_proc where oid=''public.fm_group_conditi
   and (pg_get_function_result(oid) ~* ''score|recovery'' or prosrc ~* ''score|recovery|\*'')', 0);
 select pg_temp.expect('select 1 from pg_proc where proname=''fm_group_condition_shares''', 1);
 select pg_temp.expect('select 1 from unnest(array[''fm_group_condition_shares(uuid)'',''fm_group_set_share(uuid,text,text)'',
-  ''fm_group_hide_all_shares()'',''fm_private.group_plan_day(timestamptz)'']) as f
+  ''fm_group_hide_all_shares()'',''fm_group_my_shares(uuid)'',''fm_private.group_plan_day(timestamptz)'']) as f
   where has_function_privilege(''anon'',f,''execute'')', 0);
+select pg_temp.expect('select 1 where has_function_privilege(''authenticated'',''fm_group_my_shares(uuid)'',''execute'')', 1);
+select pg_temp.expect('select 1 from pg_proc where oid=''public.fm_group_my_shares(uuid)''::regprocedure
+  and prosecdef and proconfig = array[''search_path=""'']', 1);
 select pg_temp.expect('select 1 where has_function_privilege(''authenticated'',''fm_private.group_plan_day(timestamptz)'',''execute'')', 0);
 select pg_temp.expect('select 1 where has_table_privilege(''anon'',''fm_group_share_preferences'',''select'')
   or has_table_privilege(''authenticated'',''fm_group_share_preferences'',''insert,update,delete'')', 0);
