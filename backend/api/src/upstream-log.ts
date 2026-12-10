@@ -1,3 +1,5 @@
+import { Errors } from "@fivesheepco/cloudflare-apns2";
+
 const slackTables = ["fm_group_slack_connections"] as const;
 const slackRpcs = [
   "fm_group_role", "fm_group_slack_begin", "fm_group_slack_state_group", "fm_group_slack_complete",
@@ -41,19 +43,31 @@ const resources = [
 ] as const;
 
 const errorKeys = ["code", "type"] as const;
-type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
+type ErrorFields = Partial<Record<typeof errorKeys[number] | "reason", unknown>>;
+
+export function apnsReason(value: unknown): string | undefined {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(value)) return undefined;
+  const reasons: string[] = [
+    ...Object.values(Errors), "UnrelatedKeyIdInToken", "BadEnvironmentKeyIdInToken", "ExpiredToken",
+    "NetworkError", "MissingApnsKey",
+  ];
+  return reasons.includes(value) ? value : undefined;
+}
 
 export function logUpstreamStatus(
   service: typeof services[number], name: typeof resources[number], status: number, error?: ErrorFields,
 ): void {
   if (!services.includes(service) || !Number.isInteger(status)) return;
   const resource = resources.find((known) => known === name) ?? "unknown";
-  const identifiers: Partial<Record<typeof errorKeys[number], string>> = {};
+  const identifiers: Partial<Record<keyof ErrorFields, string>> = {};
   if (service === "OpenAI" && resource === "chat_completions") {
     for (const key of errorKeys) {
       const value = error?.[key];
       if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
     }
+  } else if (service === "APNs" && resource === "voip_push") {
+    const reason = apnsReason(error?.reason);
+    if (reason !== undefined) identifiers.reason = reason;
   }
   const details = Object.keys(identifiers).length ? [identifiers] : [];
   console.error(service, resource, status, ...details);

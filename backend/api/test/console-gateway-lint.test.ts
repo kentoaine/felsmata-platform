@@ -434,22 +434,35 @@ describe("console の参照は共通のログ関数に限定する", () => {
 
 describe("上流エラーの識別子を第4引数に追加する条件", () => {
   const logger = `
+    import { Errors } from "@fivesheepco/cloudflare-apns2";
     const services = ["PostgREST", "OpenAI"] as const;
     const resources = ["fm_tasks", "chat_completions"] as const;
     const errorKeys = ["code", "type"] as const;
-    type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
+    type ErrorFields = Partial<Record<typeof errorKeys[number] | "reason", unknown>>;
+
+    export function apnsReason(value: unknown): string | undefined {
+      if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(value)) return undefined;
+      const reasons: string[] = [
+        ...Object.values(Errors), "UnrelatedKeyIdInToken", "BadEnvironmentKeyIdInToken", "ExpiredToken",
+        "NetworkError", "MissingApnsKey",
+      ];
+      return reasons.includes(value) ? value : undefined;
+    }
 
     export function logUpstreamStatus(
       service: typeof services[number], name: typeof resources[number], status: number, error?: ErrorFields,
     ): void {
       if (!services.includes(service) || !Number.isInteger(status)) return;
       const resource = resources.find((known) => known === name) ?? "unknown";
-      const identifiers: Partial<Record<typeof errorKeys[number], string>> = {};
+      const identifiers: Partial<Record<keyof ErrorFields, string>> = {};
       if (service === "OpenAI" && resource === "chat_completions") {
         for (const key of errorKeys) {
           const value = error?.[key];
           if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
         }
+      } else if (service === "APNs" && resource === "voip_push") {
+        const reason = apnsReason(error?.reason);
+        if (reason !== undefined) identifiers.reason = reason;
       }
       const details = Object.keys(identifiers).length ? [identifiers] : [];
       console.error(service, resource, status, ...details);
@@ -480,6 +493,12 @@ describe("上流エラーの識別子を第4引数に追加する条件", () => 
     ["/^[a-zA-Z0-9_.-]+$/", "/.*/"],
     ["value.slice(0, 64)", "value.slice(0, 65)"],
     ["error?.[key]", 'error?.["code"]'],
+    ["apnsReason(error?.reason)", "error?.reason"],
+    ['service === "APNs" && ', ""],
+    ["/^[A-Za-z0-9_.-]{1,64}$/", "/.*/"],
+    ["reasons.includes(value)", "true"],
+    ['from "@fivesheepco/cloudflare-apns2"', 'from "./reasons"'],
+    ["const services", 'Errors.network = "private"; const services'],
     ["const resource =", "error = other; const resource ="],
     ['["code", "type"]', '["code", "authorization"]'],
     ["const errorKeys", "export const errorKeys"],
