@@ -20,5 +20,6 @@ export interface Env {
   NOTION_CLIENT_SECRET?: string;
   CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
   OAUTH_LIMITER: RateLimit;
+  OAUTH_CODE_HMAC_KEY: string;
   GROUP_LIMITER: RateLimit;
 }

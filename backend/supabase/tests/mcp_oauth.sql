@@ -149,8 +149,12 @@ begin
     then raise exception '返した結果を上書きできた'; end if;
 
   -- 更新トークンは入れ替わり、古いものが再び来たら接続ごと止まる。
+  res := public.fm_oauth_refresh(pg_temp.h('refresh1'), null, pg_temp.h('access2'), pg_temp.h('refresh2'));
+  if res is distinct from '{"error":"invalid_grant"}'::jsonb
+    then raise exception 'client_id が NULL の更新を invalid_grant で拒否できなかった'; end if;
   res := public.fm_oauth_refresh(pg_temp.h('refresh1'), 'fmcl_test', pg_temp.h('access2'), pg_temp.h('refresh2'));
-  if res ? 'error' then raise exception '更新できなかった: %', res; end if;
+  if res is distinct from '{"scope":"prep"}'::jsonb
+    then raise exception 'NULL を拒否した後に同じ更新トークンを使えなかった'; end if;
   if not public.fm_mcp_auth(pg_temp.h('access2')) then raise exception '新しいアクセストークンが使えない'; end if;
   if public.fm_oauth_refresh(pg_temp.h('refresh1'), 'fmcl_test', pg_temp.h('access3'), pg_temp.h('refresh3')) ->> 'error' <> 'invalid_grant'
     then raise exception '使い終えた更新トークンが通った'; end if;

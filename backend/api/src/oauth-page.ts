@@ -40,9 +40,10 @@ window.addEventListener("pageshow", (event) => {
   if (event.persisted) reset();
 });`;
 
-function page(title: string, body: string, status: number, nonce?: string): Response {
+function page(title: string, body: string, status: number, redirectOrigin?: string): Response {
+  const nonce = redirectOrigin ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))) : "";
   const script = nonce ? `<script nonce="${nonce}">${SUBMIT_SCRIPT}</script>` : "";
-  const policy = nonce ? `script-src 'nonce-${nonce}'` : "form-action 'none'";
+  const policy = redirectOrigin ? `script-src 'nonce-${nonce}'; form-action 'self' ${redirectOrigin}` : "form-action 'none'";
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>${title}</title><style>${STYLE}</style></head><body><main>${body}</main>${script}</body></html>`;
@@ -60,14 +61,14 @@ function page(title: string, body: string, status: number, nonce?: string): Resp
 
 /** 認可画面。誰として許可するかは、本人の iPhone に出た確認コードで決める。 */
 export function authorizePage(input: {
-  clientName: string; redirectHost: string; request: string; problem?: "code" | "busy"; remaining?: number;
+  clientName: string; redirect: URL; request: string; problem?: "code" | "busy"; remaining?: number;
 }): Response {
   const name = escapeHtml(input.clientName);
   const problem = input.problem
     ? `<p class="problem" role="alert">${problems[input.problem]}${input.remaining === undefined ? "" : `（あと${String(input.remaining)}回）`}</p>`
     : "";
   return page("FELSMATA を AI につなぐ", `<h1>「${name}」に FELSMATA の下ごしらえを任せますか</h1>
-<p class="note">戻り先: ${escapeHtml(input.redirectHost)}</p>
+<p class="note">戻り先: ${escapeHtml(input.redirect.host)}</p>
 <div class="card"><strong>渡すもの</strong><ul>
 <li>タスクの題名・ゴール・締切・25分ごとの一歩</li><li>今日の集中の時刻と、余裕の段階（3段階の言葉だけ）</li>
 <li>下ごしらえの依頼と、関係しそうな長期の記憶（授業・研究テーマ・やり方の好み）</li></ul>
@@ -80,7 +81,7 @@ export function authorizePage(input: {
 <button class="approve" type="submit" name="action" value="approve">許可する</button>
 <button class="deny" type="submit" name="action" value="deny" formnovalidate>許可しない</button>
 <p class="note">コードはアプリの「設定 → AIエージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,
-  input.problem ? 400 : 200, btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))));
+  input.problem ? 400 : 200, input.redirect.origin);
 }
 
 function appName(name?: string): string {

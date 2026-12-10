@@ -43,6 +43,14 @@ async function sha256Base64Url(value: string): Promise<string> {
 
 export const pkceChallenge = sha256Base64Url;
 
+async function authorizationCode(secret: string, requestId: string, pairing: string): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const message = encoder.encode(`fm-oauth-code:v2:${requestId.toLowerCase()}:${pairing}`);
+  const signature = await crypto.subtle.sign("HMAC", key, message);
+  return "fmc_" + base64Url(new Uint8Array(signature));
+}
+
 /** 接続元ごとの回数制限。越えたら false。 */
 async function withinLimit(c: Context<AppEnv>, action: string): Promise<boolean> {
   const caller = c.req.header("CF-Connecting-IP") ?? "unknown";
@@ -85,6 +93,14 @@ export function validRedirectUri(value: unknown): value is string {
   const url = new URL(value);
   const loopback = url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
   return (url.protocol === "https:" || loopback) && url.hash === "" && url.username === "" && url.password === "";
+}
+
+const CSP_LITERAL_HOSTNAME = /^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i;
+
+function formRedirect(uri: string): URL | null {
+  if (!validRedirectUri(uri)) return null;
+  const redirect = new URL(uri);
+  return CSP_LITERAL_HOSTNAME.test(redirect.hostname) ? redirect : null;
 }
 
 function displayName(value: string): string {
@@ -258,12 +274,13 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
   const query = c.req.query();
   const client = await resolveClient(db, query.client_id);
   const redirectUri = query.redirect_uri ?? "";
+  const redirect = formRedirect(redirectUri);
   const scopes = (query.scope ?? SCOPE).split(" ").filter(Boolean);
   const facts = {
     client_kind: clientKind(query.client_id ?? ""), resource_param: query.resource !== undefined,
     offline_access: scopes.includes("offline_access"),
   };
-  if (!client || !client.redirectUris.includes(redirectUri)) {
+  if (!client || !redirect || !client.redirectUris.includes(redirectUri)) {
     return { ...failure(problemPage("request"), "unknown_client_or_redirect"), ...facts };
   }
   const state = query.state ?? null;
@@ -279,7 +296,7 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
     p_client_id: client.id, p_client_name: client.name, p_redirect_uri: redirectUri,
     p_challenge: query.code_challenge, p_state: state, p_scope: SCOPE,
   }, z.uuid());
-  const response = authorizePage({ clientName: client.name, redirectHost: new URL(redirectUri).host, request });
+  const response = authorizePage({ clientName: client.name, redirect, request });
   return { response, result: "page", ...facts };
 }
 
@@ -297,11 +314,15 @@ async function postAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutco
   }
   const pending = await db.rpc("fm_oauth_request", { p_request: request.data }, pendingRequest);
   if (!pending) return failure(problemPage("expired"), "expired");
-  const page = { clientName: pending.client_name, redirectHost: new URL(pending.redirect_uri).host, request: request.data };
+  const redirect = formRedirect(pending.redirect_uri);
+  if (!redirect) return failure(problemPage("request"), "unknown_client_or_redirect");
+  const page = { clientName: pending.client_name, redirect, request: request.data };
   if (!await withinLimit(c, "approve")) return failure(authorizePage({ ...page, problem: "busy" }), "busy");
+  if (!c.env.OAUTH_CODE_HMAC_KEY) {
+    return failure(c.json({ error: "server_error" }, 500, { "Cache-Control": "no-store" }), "server_error");
+  }
   const pairing = normalizePairingCode(form.get("code") ?? undefined);
-  const code = pairing === null ? newSecret("fmc_")
-    : "fmc_" + await sha256Base64Url(`fm-oauth-code:v1:${request.data.toLowerCase()}:${pairing}`);
+  const code = pairing === null ? newSecret("fmc_") : await authorizationCode(c.env.OAUTH_CODE_HMAC_KEY, request.data, pairing);
   const result = await db.rpc("fm_oauth_approve", {
     p_request: request.data,
     p_pairing_hash: await sha256Hex(pairing ?? "-"),

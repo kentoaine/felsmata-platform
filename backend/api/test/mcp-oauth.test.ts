@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
@@ -12,19 +12,23 @@ const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const PAIRING = newPairingCode();
 const OTHER_PAIRING = (PAIRING.startsWith("A") ? "B" : "A") + PAIRING.slice(1);
+const TEST_HMAC_KEY = "test-only-oauth-code-key";
 const watchLog = () => vi.spyOn(console, "log").mockImplementation(() => undefined);
 
 let db: FakeMcpDb;
 let allowed: boolean;
+let hmacKey: string | undefined;
 let log: ReturnType<typeof watchLog>;
 const env = () => ({
   SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY: "publishable", TIME_ZONE: "Asia/Tokyo",
   OAUTH_LIMITER: { limit: () => Promise.resolve({ success: allowed }) },
+  OAUTH_CODE_HMAC_KEY: hmacKey,
 }) satisfies Partial<Env>;
 
 beforeEach(() => {
   db = new FakeMcpDb();
   allowed = true;
+  hmacKey = TEST_HMAC_KEY;
   log = watchLog();
   vi.stubGlobal("fetch", fakeFetch(db));
 });
@@ -296,6 +300,7 @@ describe("OAuth の入口", () => {
     const request = await openAuthorize(await register());
     allowed = false;
     const busy = await form("/oauth/authorize", { request, code: PAIRING, action: "approve" });
+    expect(busy.headers.get("Content-Security-Policy")?.split("; ")).toContain(`form-action 'self' ${new URL(REDIRECT).origin}`);
     expect(await busy.text()).toContain("間隔が短すぎます");
     expect(db.calls.some((item) => item.name === "fm_oauth_approve")).toBe(false);
     expect((await form("/oauth/token", { grant_type: "refresh_token", refresh_token: "fmr_x", client_id: "c" })).status).toBe(429);
@@ -350,15 +355,19 @@ describe("登録とクライアント ID メタデータの戻り先", () => {
 
   it.each([
     { uris: cursorDocument.redirect_uris, redirect: web, status: 200 },
+    { uris: cursorDocument.redirect_uris, redirect: local, status: 200 },
     { uris: [scheme, web], redirect: web, status: 200 },
     { uris: [scheme, web], redirect: scheme, status: 400 },
     { uris: [scheme], redirect: scheme, status: 400 },
+    { uris: ["https://*.example/callback"], redirect: "https://*.example/callback", status: 400 },
     { uris: [...Array.from({ length: 10 }, () => scheme), web], redirect: web, status: 400 },
   ])("CIMD 文書の件数と戻り先を検証する (%#)", async ({ uris, redirect, status }) => {
     vi.stubGlobal("fetch", fakeFetch(db, (url) => url === clientId ? Response.json({ ...cursorDocument, redirect_uris: uris }) : null));
     const response = await call(`/oauth/authorize?${authorizeQuery(clientId, { redirect_uri: redirect })}`);
     expect(response.status).toBe(status);
     expect(response.headers.get("Location")).toBeNull();
+    const directives = response.headers.get("Content-Security-Policy")?.split("; ");
+    expect(directives).toContain(status === 200 ? `form-action 'self' ${new URL(redirect).origin}` : "form-action 'none'");
     expect(await response.text()).toContain(status === 200 ? "「Cursor」" : "接続の依頼が正しくありません");
   });
 });
@@ -374,7 +383,7 @@ describe("承認フォームの再送", () => {
   it("2回の承認は同じコードを返し、交換は1回に限る", async () => {
     const { clientId, request } = await start();
     const code = approvedCode(await approve(request));
-    const digest = createHash("sha256").update(`fm-oauth-code:v1:${request}:${PAIRING}`).digest("base64url");
+    const digest = createHmac("sha256", TEST_HMAC_KEY).update(`fm-oauth-code:v2:${request.toLowerCase()}:${PAIRING}`).digest("base64url");
     expect(code).toBe(`fmc_${digest}`);
     expect(approvedCode(await approve(request.toUpperCase(), formattedPairing()))).toBe(code);
     expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 303, result: "approved_again" }]);
@@ -383,6 +392,25 @@ describe("承認フォームの再送", () => {
     expect(replay.status).toBe(400);
     expect(await replay.json()).toEqual({ error: "invalid_grant" });
     expect(log.mock.lastCall).toMatchObject([{ invalid_grant_reason: "reused" }]);
+  });
+
+  it("依頼 ID と確認コードが同じでも、鍵が違えば別の認可コードを返す", async () => {
+    const clientId = await register();
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(crypto.randomUUID());
+    const first = await authorizationCode(clientId);
+    hmacKey = "test-only-other-oauth-code-key";
+    expect(await authorizationCode(clientId)).not.toBe(first);
+  });
+
+  it.each([undefined, ""])("鍵が未設定（%j）なら承認を呼ばずに失敗する", async (missingKey) => {
+    const { request } = await start();
+    hmacKey = missingKey;
+    const response = await approve(request);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(await response.json()).toEqual({ error: "server_error" });
+    expect(db.calls.some(({ name }) => name === "fm_oauth_approve")).toBe(false);
+    expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 500, result: "error", error: "server_error" }]);
   });
 
   it("同時に送信した2つの承認の Location が一致する", async () => {
@@ -458,7 +486,7 @@ describe("承認フォームの再送", () => {
     for (let i = 0; i < 2; i++) {
       const response = await call(`/oauth/authorize?${authorizeQuery(clientId)}`);
       const csp = response.headers.get("Content-Security-Policy") ?? "";
-      expect(csp).not.toContain("form-action");
+      expect(csp.split("; ")).toContain(`form-action 'self' ${new URL(REDIRECT).origin}`);
       expect(csp).toContain("default-src 'none'");
       expect(csp).toContain("base-uri 'none'");
       const nonce = /(?:^|;\s*)script-src 'nonce-([^']+)'(?:\s*;|$)/.exec(csp)?.[1] ?? "";

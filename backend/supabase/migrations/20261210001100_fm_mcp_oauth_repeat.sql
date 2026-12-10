@@ -88,3 +88,32 @@ begin
   return jsonb_build_object('scope', r.scope);
 end
 $$;
+
+create or replace function public.fm_oauth_refresh(
+  p_refresh_hash text, p_client_id text, p_access_hash text, p_new_refresh_hash text
+) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  t fm_private.mcp_tokens%rowtype;
+  g public.fm_mcp_grants%rowtype;
+begin
+  select * into t from fm_private.mcp_tokens where token_hash = p_refresh_hash and kind = 'refresh' for update;
+  if not found then
+    return jsonb_build_object('error', 'invalid_grant');
+  end if;
+  select * into g from public.fm_mcp_grants where id = t.grant_id for update;
+  if g.client_id is distinct from p_client_id or g.revoked_at is not null then
+    return jsonb_build_object('error', 'invalid_grant');
+  end if;
+  if t.used_at is not null then
+    update public.fm_mcp_grants set revoked_at = now() where id = g.id;
+    return jsonb_build_object('error', 'invalid_grant');
+  end if;
+  if t.expires_at <= now() then
+    return jsonb_build_object('error', 'invalid_grant');
+  end if;
+  update fm_private.mcp_tokens set used_at = now() where token_hash = p_refresh_hash;
+  perform fm_private.issue_tokens(g.id, p_access_hash, p_new_refresh_hash);
+  return jsonb_build_object('scope', g.scope);
+end
+$$;
