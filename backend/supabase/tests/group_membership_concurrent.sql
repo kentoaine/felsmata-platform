@@ -6,7 +6,9 @@ set role authenticated;
 select set_config('request.jwt.claim.sub', md5('race-owner')::uuid::text, false);
 select fm_group_create(md5('race-group')::uuid, '同時参加の検査');
 do $$ begin
+  set local role postgres;
   perform set_config('test.race_invite',fm_group_issue_invite(md5('race-group')::uuid),false);
+  set local role authenticated;
 end $$;
 select set_config('request.jwt.claim.sub', md5('race-member')::uuid::text, false);
 select fm_group_accept_invite(p_token => current_setting('test.race_invite'));

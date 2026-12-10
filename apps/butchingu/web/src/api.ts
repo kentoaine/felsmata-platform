@@ -6,7 +6,6 @@ export class ApiError extends Error {
   }
 }
 
-export const groupPath = (id: string) => `/v1/groups/${encodeURIComponent(id)}` as const;
 export const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}): Promise<Response> {

@@ -1,9 +1,8 @@
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
-import { butchinguWebOrigin } from "./group-http";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { oauth } from "./oauth";
@@ -29,6 +28,13 @@ const groupApi = new Hono<AppEnv>().route("/", groupShares).route("/", groups).r
   if (error instanceof HTTPException && error.status === 400) return c.json({ error: "invalid_input" }, 400);
   throw error;
 });
+
+/** ブッチングの WEB として登録した https の Origin だけを許す（BUTCHINGU_WEB_ORIGINS、カンマ区切り）。 */
+function butchinguWebOrigin(origin: string, c: Context<AppEnv>): string | null {
+  if (!origin.startsWith("https://")) return null;
+  const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
+  return allowed ? origin : null;
+}
 
 const ownTasksReadCors = cors({ origin: butchinguWebOrigin, allowHeaders: ["Authorization"], allowMethods: ["GET"] });
 

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import { TeamShell } from "../src/TeamShell";
 import { apiRequest } from "../src/api";
-import type { GroupMember } from "../src/members";
+import type { GroupMember } from "../src/tasks";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
@@ -84,4 +84,15 @@ it("一般メンバーには一覧だけが見える", async () => {
   expect(screen.queryByRole("button", { name: /招待リンク|承認|外す/ })).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(request).not.toHaveBeenCalledWith(invitesPath);
+});
+
+it("発行したリンクの URL が null のときは案内を表示し、発行後の一覧を読み直す", async () => {
+  open([me]);
+  await screen.findByText("有効な招待リンクはありません。");
+  request.mockResolvedValueOnce(Response.json({ id: invite.id, url: null }))
+    .mockResolvedValueOnce(Response.json({ invites: [invite] }));
+  fireEvent.click(screen.getByRole("button", { name: "招待リンクを作る" }));
+  await screen.findByText("このサイトでは招待リンクを表示できません。");
+  await screen.findByRole("button", { name: "取り消す" });
+  expect(screen.queryByRole("textbox", { name: "招待リンク" })).toBeNull();
 });

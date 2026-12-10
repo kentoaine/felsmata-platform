@@ -2,7 +2,7 @@
 begin;
 insert into auth.users select md5(actor)::uuid from unnest(array['owner','author','assignee','member','outsider']) actor;
 insert into public.fm_profiles (user_id, onboarded_at)
-  select md5(actor)::uuid, now() from unnest(array['owner','author','assignee','member']) actor;
+  select md5(actor)::uuid, now() from unnest(array['author','assignee','member']) actor;
 set local role authenticated;
 create function pg_temp.login(person uuid) returns text language sql as
 $$ select set_config('request.jwt.claim.sub', person::text, true) $$;
@@ -58,14 +58,19 @@ begin
   perform pg_temp.expect('update fm_group_task_types set color_token=''unlisted'' where id=$1', 0, array[kind], invalid);
   perform pg_temp.expect('select 1 where has_any_column_privilege(''fm_group_invites'',''insert'')', 0);
   perform pg_temp.expect('insert into fm_group_invites(group_id,token_hash) values ($1,repeat(''a'',64))', 0, array[grp], denied);
+  perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day', 'permission denied for function fm_group_issue_invite');
+  reset role;
   perform pg_temp.expect(issue_invite, 0, array[grp], array['22023'], '31 days');
   perform pg_temp.expect(issue_invite, 0, array[grp], array['22023'], '0 days');
   perform pg_temp.expect(issue_invite, 0, array[grp], array['22023'], '-1 day');
   perform pg_temp.expect(issue_invite, 0, array[grp], array['22023'], null);
   revoked_token := fm_group_issue_invite(grp);
+  set local role authenticated;
   update fm_group_invites set revoked_at=now() where group_id=grp returning id into strict revoked;
+  reset role;
   expired_token := fm_group_issue_invite(grp, interval '1 microsecond');
   other_token := fm_group_issue_invite(second_group);
+  set local role authenticated;
   select link.id into strict issued_id from fm_group_issue_invite_link(grp) link;
   perform pg_temp.expect('select id, created_at, expires_at from fm_group_invites where id=$1 and revoked_at is null', 1, array[issued_id]);
   select link.token into strict token from fm_group_issue_invite_link(grp) link;
@@ -80,7 +85,9 @@ begin
   perform pg_temp.expect('select 1 where fm_group_role($1) is not null', 0, array[grp]);
   perform pg_temp.expect('select user_id from fm_group_memberships', 0);
   perform pg_temp.expect('select fm_group_create(gen_random_uuid(),''匿名'')', 0, '{}', denied);
+  reset role;
   perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day');
+  set local role authenticated;
   perform pg_temp.expect(accept_invite, 0, '{}', denied, token);
   perform pg_temp.expect(preview, 0, '{}', denied, token);
   perform set_config('request.jwt.claims','{}',true);
@@ -106,7 +113,7 @@ begin
     perform pg_temp.login(owner_id);
     perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1 and user_id=$2 and status=''active'' and joined_at is not null', 1, array[grp,actor]);
   end loop;
-  if fm_group_accept_invite(p_token => token) is distinct from 'active' then raise exception '在籍中の所属は維持すること'; end if;
+  if fm_group_accept_invite(p_token => token) is distinct from 'active' then raise exception 'アプリ未利用の在籍中の owner は active を返すこと'; end if;
   perform pg_temp.login(author_id);
   insert into fm_group_tasks(group_id,type_id,scope,title,start_at,due_at)
     values (grp,kind,'team',repeat('題',120),'2026-12-10','2026-12-10') returning id into strict team;
@@ -138,7 +145,9 @@ begin
   perform pg_temp.expect('delete from fm_group_task_types where id=$1', 0, array[kind], denied);
   perform pg_temp.expect('select id from fm_group_invites', 0);
   perform pg_temp.expect('insert into fm_group_invites(group_id,token_hash) values ($1,repeat(''a'',64))', 0, array[grp], denied);
+  reset role;
   perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day');
+  set local role authenticated;
   perform pg_temp.expect('update fm_group_groups set name=''別名'' where id=$1', 0, array[grp], denied);
   perform pg_temp.expect('update fm_group_memberships set role=''owner'' where user_id=$1', 0, array[member_id], denied);
   perform pg_temp.expect('select fm_group_set_role($1,$2,''owner'')', 0, array[grp,member_id], denied);
@@ -207,7 +216,9 @@ begin
   perform pg_temp.login(owner_id);
   perform fm_group_set_join_approval(grp, 'required');
   if fm_group_accept_invite(token) is distinct from 'active' then raise exception '承認ありでも在籍中の所属は維持すること'; end if;
+  reset role;
   other_token := fm_group_issue_invite(second_group, interval '30 days');
+  set local role authenticated;
   perform pg_temp.login(outsider);
   perform fm_group_accept_invite(other_token);
   perform pg_temp.login(owner_id);
@@ -223,6 +234,9 @@ begin
   perform pg_temp.login(owner_id);
   perform fm_group_set_join_approval(grp,'none');
   perform pg_temp.login(outsider);
+  update fm_profiles set onboarded_at=null where user_id=outsider;
+  perform pg_temp.expect(accept_invite, 0, '{}', denied, token, 'app required');
+  update fm_profiles set onboarded_at=now() where user_id=outsider;
   if fm_group_accept_invite(token) is distinct from 'active' then raise exception '通常の承認待ちは承認なしに変更後に参加できること'; end if;
   perform pg_temp.login(owner_id);
   perform fm_group_set_membership(grp,outsider,'removed');
@@ -239,7 +253,9 @@ begin
   perform pg_temp.expect('select group_id from fm_group_memberships where group_id=$1 and user_id=$2 and role=''owner'' and status=''active''', 1,
     array[second_group,owner_id]);
   perform fm_group_create(shared_owners_group,'グループC');
+  reset role;
   other_token := fm_group_issue_invite(shared_owners_group);
+  set local role authenticated;
   perform pg_temp.login(assignee);
   perform fm_group_accept_invite(other_token);
   perform pg_temp.login(owner_id);
@@ -248,7 +264,9 @@ begin
   perform pg_temp.login(assignee);
   update fm_group_groups set status='stopped' where id=grp;
   perform pg_temp.expect(preview, 0, '{}', denied, token);
+  reset role;
   perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day');
+  set local role authenticated;
   perform pg_temp.expect('select fm_group_set_membership($1,$2,''removed'')', 0, array[grp,member_id], denied);
   perform pg_temp.expect(approve, 0, array[grp,outsider], denied);
   perform pg_temp.login(member_id);

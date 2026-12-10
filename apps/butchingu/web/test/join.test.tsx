@@ -4,7 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { AuthGate } from "../src/AuthGate";
 import { TeamShell } from "../src/TeamShell";
 import { ApiError, apiRequest } from "../src/api";
-import { InviteEntry, inviteStorageKey } from "../src/InviteEntry";
+import { inviteStorageKey } from "../src/InviteEntry";
 import type { ListTeams } from "../src/teams";
 
 const sdk = vi.hoisted(() => ({
@@ -19,7 +19,7 @@ const oldTeam = { id: "old", name: "既存", join_approval: "none" as const };
 const newTeam = { id: "new", name: "参加先", join_approval: "none" as const };
 
 function open(listTeams: ListTeams, signedIn = true) {
-  const view = render(<BrowserRouter><InviteEntry><AuthGate>{account => <TeamShell {...account} listTeams={listTeams} />}</AuthGate></InviteEntry></BrowserRouter>);
+  const view = render(<BrowserRouter><AuthGate>{account => <TeamShell {...account} listTeams={listTeams} />}</AuthGate></BrowserRouter>);
   const listener = sdk.onAuthStateChange.mock.lastCall?.[0];
   if (!listener) throw new Error("セッションの購読が必要です");
   act(() => listener("INITIAL_SESSION", signedIn ? { user: { id: "me" } } : null));
@@ -33,7 +33,7 @@ afterEach(() => {
 });
 
 it("未ログインでフラグメントを消し、Google から戻って参加を選ぶと新しいチームのタスクを開く", async () => {
-  const listTeams = vi.fn<ListTeams>().mockResolvedValueOnce([oldTeam]).mockResolvedValueOnce([oldTeam]).mockResolvedValueOnce([oldTeam, newTeam]);
+  const listTeams = vi.fn<ListTeams>().mockResolvedValueOnce([oldTeam]).mockResolvedValueOnce([oldTeam, newTeam]);
   history.replaceState(null, "", "/join#example");
   const first = open(listTeams, false);
   expect(location.hash).toBe("");
@@ -45,27 +45,29 @@ it("未ログインでフラグメントを消し、Google から戻って参加
   expect(listTeams).not.toHaveBeenCalled();
   first.unmount();
   history.replaceState(null, "", "/join?code=callback");
-  request.mockResolvedValueOnce(Response.json({ name: newTeam.name }));
-  const preview = open(listTeams);
-  await screen.findByRole("heading", { name: "参加先 に参加します" });
-  expect(screen.getByText(/チーム名はあとから変更でき/)).toBeTruthy();
-  expect(request.mock.calls).toEqual([["/v1/groups/invites/preview", expect.objectContaining({ method: "POST", body: '{"token":"example"}' })]]);
-  expect(sessionStorage.getItem(inviteStorageKey)).toBe("example");
-  preview.unmount();
-  request.mockResolvedValueOnce(Response.json({ name: newTeam.name }));
+  let storedAtPreview: string | null | undefined;
+  request.mockImplementationOnce(() => {
+    storedAtPreview = sessionStorage.getItem(inviteStorageKey);
+    return Promise.resolve(Response.json({ name: newTeam.name }));
+  });
   open(listTeams);
+  await screen.findByRole("heading", { name: "参加先 に参加します" });
+  expect(storedAtPreview).toBeNull();
+  expect(screen.getByText("参加すると、このチームのタスクが見えます。睡眠時間や心拍などの数値、通話の内容は見えません。")).toBeTruthy();
+  expect(request.mock.calls).toEqual([["/v1/groups/invites/preview", expect.objectContaining({ method: "POST", body: '{"token":"example"}' })]]);
+  expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
   const join = await screen.findByRole("button", { name: "参加する" });
   request.mockResolvedValueOnce(Response.json({ status: "active" })).mockResolvedValue(Response.json({}));
   fireEvent.click(join);
   await screen.findByRole("heading", { name: "タスク" });
   expect(location.pathname).toBe("/t/new/tasks");
   expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
-  expect(request.mock.calls[2]).toEqual(["/v1/groups/invites/accept", expect.objectContaining({ method: "POST", body: '{"token":"example"}' })]);
-  expect(listTeams).toHaveBeenCalledTimes(3);
+  expect(request.mock.calls[1]).toEqual(["/v1/groups/invites/accept", expect.objectContaining({ method: "POST", body: '{"token":"example"}' })]);
+  expect(listTeams).toHaveBeenCalledTimes(2);
 });
 
 it.each([
-  ["app_required", "先に iPhone の FELSMATA アプリを使い始めてください。"],
+  ["app_required", "このアカウントでは FELSMATA アプリの利用が見つかりません。iPhone アプリと同じ Google アカウントでログインしているか確かめてください。Apple でログインしている場合は、アプリの設定から Google を連携してください。"],
   ["pending", "owner の承認を待っています。"],
   ["invite_expired", "招待リンクの期限が切れています。新しいリンクを依頼してください。"],
   ["invite_revoked", "招待リンクは取り消されました。新しいリンクを依頼してください。"],
@@ -79,7 +81,7 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "参加する" }));
   expect(await screen.findByText(message)).toBeTruthy();
   expect(location.hash).toBe("");
-  expect(sessionStorage.getItem(inviteStorageKey)).toBe(status === "app_required" ? "example" : null);
+  expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
   if (status === "app_required") expect(screen.getByRole<HTMLButtonElement>("button", { name: "参加する" }).disabled).toBe(true);
   expect(request).toHaveBeenCalledTimes(2);
 });
@@ -114,8 +116,19 @@ it("参加時の通信エラー後に同じリンクで再試行できる", asyn
   open(() => Promise.resolve([]));
   fireEvent.click(await screen.findByRole("button", { name: "参加する" }));
   await screen.findByText("参加できませんでした。もう一度お試しください。");
-  expect(sessionStorage.getItem(inviteStorageKey)).toBe("example");
+  expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "参加する" }));
   await screen.findByText("owner の承認を待っています。");
   expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
+});
+
+it("プレビューの通信失敗後も、保存領域を空にしたまま同じ画面で再試行できる", async () => {
+  request.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(Response.json({ name: newTeam.name }));
+  history.replaceState(null, "", "/join#example");
+  open(() => Promise.resolve([]));
+  const retry = await screen.findByRole("button", { name: "再試行" });
+  expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
+  fireEvent.click(retry);
+  await screen.findByRole("heading", { name: "参加先 に参加します" });
+  expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
 });

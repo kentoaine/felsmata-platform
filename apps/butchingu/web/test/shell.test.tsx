@@ -23,10 +23,11 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
   for (const [index, link] of links.entries()) {
     expect(link.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     fireEvent.click(link);
-    expect(screen.getByRole("heading").textContent).toBe(titles[index]);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(titles[index]);
     expect(link.getAttribute("aria-current")).toBe("page");
     if (titles[index] === "タスク") expect(screen.getByRole("status").textContent).toContain("読み込み");
-    else if ((titles[index] === "コンディション" || titles[index] === "メンバー")) expect(screen.queryByText("準備中")).toBeNull();
+    else if (titles[index] === "コンディション") expect(screen.queryByText("準備中")).toBeNull();
+    else if (titles[index] === "メンバー") expect(screen.queryByText("準備中")).toBeNull();
     else expect(screen.getByText("準備中")).toBeTruthy();
   }
 });

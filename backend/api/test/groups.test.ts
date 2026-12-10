@@ -11,7 +11,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it.each([
   { action: "create", path: "/v1/groups", body: { id: groupId, name: "研究会" }, result: groupId, status: 201 },
-  { action: "accept", path: "/v1/groups/invites/preview", body: { token: crypto.randomUUID() }, result: "研究会", status: 200 },
+  { action: "preview", path: "/v1/groups/invites/preview", body: { token: crypto.randomUUID() }, result: "研究会", status: 200 },
   { action: "accept", path: "/v1/groups/invites/accept", body: { token: crypto.randomUUID() }, result: "pending", status: 200 },
 ])("$action の回数を本人ごとに数え、上限で DB に送る前に 429 を返す", async ({ action, path, body, result, status }) => {
   const db = fakeDb(result);
@@ -90,13 +90,16 @@ it("有効な招待の一覧はグループ内の未取消・期限内の行か�
   ]);
 });
 
-it.each([204, 404])("招待取消は id だけを要求し、対象行の有無を返す (%i)", async (status) => {
+it.each(["active", "revoked", "missing"])("招待取消は有効・取消済みなら204、存在しなければ404を返す (%s)", async (state) => {
   const id = crypto.randomUUID();
-  const db = fakeDb(status === 204 ? [{ id }] : []);
-  expect((await request("DELETE", `${base}/invites/${id}`)).status).toBe(status);
-  expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([{
-    group_id: `eq.${groupId}`, id: `eq.${id}`, revoked_at: "is.null", select: "id",
-  }]);
+  const db = fakeDb(state === "revoked" ? [{ id }] : [])
+    .mockReturnValueOnce(Response.json(state === "active" ? [{ id }] : []));
+  expect((await request("DELETE", `${base}/invites/${id}`)).status).toBe(state === "missing" ? 404 : 204);
+  const target = { group_id: `eq.${groupId}`, id: `eq.${id}`, select: "id" };
+  expect(db.mock.calls.map(([url, init]) => [init.method, Object.fromEntries(url.searchParams)])).toEqual([
+    ["PATCH", { ...target, revoked_at: "is.null" }],
+    ...(state === "active" ? [] : [["GET", { ...target, revoked_at: "not.is.null" }]]),
+  ]);
 });
 
 it.each([
@@ -181,14 +184,14 @@ it("未認証の応答もオリジンの設定に従う", async () => {
   }
 });
 
-it.each([web, web + ".other", undefined])("招待の発行は許可した Origin にだけリンクを返す (%s)", async origin => {
+it.each([web, web + ".other", httpWeb, undefined])("招待の発行は許可した Origin にだけリンクを返す (%s)", async origin => {
   const token = crypto.randomUUID();
   const id = crypto.randomUUID();
   const db = fakeDb([{ id, token }]);
-  const res = await request("POST", `${base}/invites`, undefined, origin);
+  const res = await request("POST", `${base}/invites`, undefined, { origin, bindings: { BUTCHINGU_WEB_ORIGINS: `${httpWeb}, ${web}` } });
   expect(res.status).toBe(201);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
-  expect(await res.json()).toEqual({ id, token, url: origin === web ? `${web}/join#${token}` : null, expires_in_days: 7 });
+  expect(await res.json()).toEqual({ id, url: origin === web ? `${web}/join#${token}` : null, expires_in_days: 7 });
   expect(db.mock.calls.map(([url, init]) => [url.pathname, init.body])).toEqual([
     ["/rest/v1/rpc/fm_group_issue_invite_link", JSON.stringify({ p_group_id: groupId })],
   ]);

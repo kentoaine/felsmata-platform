@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BrowserRouter } from "react-router-dom";
 
 type Listener = (event: string, session: { user: { id: string; email: string } } | null) => void;
 const sdk = vi.hoisted(() => ({
@@ -32,7 +33,7 @@ it.each(["VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY", "VITE_API_BASE_URL"])(
   "%s の未設定時はログイン画面に設定が必要と表示する", async name => {
     vi.stubEnv(name, "");
     const { AuthGate } = await import("../src/AuthGate");
-    render(<AuthGate>{() => <p>保護された画面</p>}</AuthGate>);
+    render(<AuthGate>{() => <p>保護された画面</p>}</AuthGate>, { wrapper: BrowserRouter });
     expect(screen.getByRole("status").textContent).toBe("設定が必要です");
     expect(screen.getByRole("button", { name: "Google でログイン" }).hasAttribute("disabled")).toBe(true);
     expect(screen.queryByText("保護された画面")).toBeNull();
@@ -44,7 +45,7 @@ it("Google ログインを開始し、セッションに従ってアカウント
   const { AuthGate } = await import("../src/AuthGate");
   const { unmount } = render(<AuthGate>{({ email, onSignOut }) =>
     <button onClick={() => void onSignOut()}>{email}</button>
-  }</AuthGate>);
+  }</AuthGate>, { wrapper: BrowserRouter });
   const listener = sdk.subscribe.mock.calls[0]?.[0];
   if (!listener) throw new Error("セッションの購読が必要です");
   act(() => listener("INITIAL_SESSION", null));

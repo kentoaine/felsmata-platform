@@ -35,6 +35,7 @@ begin
   return group_name;
 end $$;
 
+revoke execute on function public.fm_group_issue_invite(uuid, interval) from authenticated;
 revoke all on function public.fm_group_invite_preview(text), public.fm_group_issue_invite_link(uuid) from public, anon;
 grant execute on function public.fm_group_invite_preview(text), public.fm_group_issue_invite_link(uuid) to authenticated;
 
@@ -55,12 +56,12 @@ begin
   select * into invite from public.fm_group_invites where id = invite_id for share;
   if not found or invite.revoked_at is not null then raise insufficient_privilege using message = 'invite revoked'; end if;
   if invite.expires_at <= clock_timestamp() then raise insufficient_privilege using message = 'invite expired'; end if;
-  if not exists (select from public.fm_profiles where user_id = actor and onboarded_at is not null) then
-    raise insufficient_privilege using message = 'app required';
-  end if;
   select * into membership from public.fm_group_memberships
     where group_id = invite.group_id and user_id = actor for update;
   if membership.status = 'active' then return 'active'; end if;
+  if not exists (select from public.fm_profiles where user_id = actor and onboarded_at is not null) then
+    raise insufficient_privilege using message = 'app required';
+  end if;
 
   -- 取り外し後の再申請では left_at を承認まで残し、再送でも承認待ちを維持する。
   if membership.status = 'removed' or (membership.status = 'pending' and membership.left_at is not null) then

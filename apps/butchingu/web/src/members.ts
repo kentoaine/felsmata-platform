@@ -1,15 +1,9 @@
 import * as z from "zod/mini";
-import { ApiError, apiRequest, groupPath, json, readJson } from "./api";
+import { ApiError, apiRequest, json, readJson } from "./api";
+import { groupPath } from "./tasks";
 import type { ApprovalMode } from "./teams";
 
 const status = z.enum(["active", "pending"]);
-const member = z.object({ user_id: z.string(), role: z.enum(["owner", "member"]), status });
-export type GroupMember = z.infer<typeof member>;
-const memberList = z.object({ members: z.array(member) });
-export async function listMembers(groupId: string) {
-  return (await readJson(apiRequest(`${groupPath(groupId)}/members`), memberList)).members;
-}
-
 const memberPath = (groupId: string, userId: string) => `${groupPath(groupId)}/members/${encodeURIComponent(userId)}` as const;
 export function approveMember(groupId: string, userId: string) {
   return apiRequest(`${memberPath(groupId, userId)}/approve`, { method: "POST" });

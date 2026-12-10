@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { butchinguWebOrigin, groupFilter, groupParam, one, validate } from "../group-http";
+import { groupFilter, groupParam, one, validate } from "../group-http";
 import { HttpError } from "../http";
 
 const uuid = z.uuid();
@@ -21,7 +21,7 @@ const memberParam = groupParam.extend({ userId: uuid });
 const inviteParam = groupParam.extend({ inviteId: uuid });
 const invite = z.strictObject({ token: z.string().min(1).max(1024) });
 
-function limitGroupAction(action: "create" | "accept") {
+function limitGroupAction(action: "create" | "accept" | "preview") {
   return createMiddleware<AppEnv>(async (c, next) => {
     const { success } = await c.env.GROUP_LIMITER.limit({ key: `${action}:${c.var.user.userId}` });
     if (!success) throw new HttpError(429, "rate_limited");
@@ -41,7 +41,7 @@ export const groups = new Hono<AppEnv>()
     const status = await c.var.db.rpc("fm_group_accept_invite", { p_token: token }, z.enum(["pending", "active"]));
     return c.json({ status });
   })
-  .post("/invites/preview", limitGroupAction("accept"), validate("json", invite), async (c) => {
+  .post("/invites/preview", limitGroupAction("preview"), validate("json", invite), async (c) => {
     const { token } = c.req.valid("json");
     const name = await c.var.db.rpc("fm_group_invite_preview", { p_token: token }, z.string());
     return c.json({ name });
@@ -83,9 +83,9 @@ export const groups = new Hono<AppEnv>()
     const { groupId } = c.req.valid("param");
     const [{ id, token }] = await c.var.db.rpc("fm_group_issue_invite_link", { p_group_id: groupId },
       z.tuple([z.object({ id: uuid, token: z.string().min(1) })]));
-    const origin = butchinguWebOrigin(c.req.header("Origin") ?? "", c);
+    const origin = c.res.headers.get("Access-Control-Allow-Origin");
     c.header("Cache-Control", "no-store");
-    return c.json({ id, token, url: origin ? `${origin}/join#${token}` : null, expires_in_days: 7 }, 201);
+    return c.json({ id, url: origin ? `${origin}/join#${token}` : null, expires_in_days: 7 }, 201);
   })
   .patch("/:groupId/join-approval", validate("param", groupParam), validate("json", z.strictObject({ mode: approvalMode })), async (c) => {
     const { groupId } = c.req.valid("param");
@@ -94,7 +94,9 @@ export const groups = new Hono<AppEnv>()
   })
   .delete("/:groupId/invites/:inviteId", validate("param", inviteParam), async (c) => {
     const { groupId, inviteId } = c.req.valid("param");
-    const filter = `${groupFilter(groupId)}&id=eq.${inviteId}&revoked_at=is.null`;
-    one(await c.var.db.update("fm_group_invites", filter, { revoked_at: new Date().toISOString() }, group.pick({ id: true }), "id"));
+    const filter = `${groupFilter(groupId)}&id=eq.${inviteId}`;
+    const row = group.pick({ id: true });
+    const updated = await c.var.db.update("fm_group_invites", `${filter}&revoked_at=is.null`, { revoked_at: new Date().toISOString() }, row, "id");
+    if (!updated.length) one(await c.var.db.select("fm_group_invites", `${filter}&revoked_at=not.is.null&select=id`, row));
     return c.body(null, 204);
   });

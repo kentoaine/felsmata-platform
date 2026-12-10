@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Users } from "lucide-react";
-import { approveMember, issueInvite, listInvites, listMembers, removeMember, revokeInvite, setJoinApproval, type GroupMember, type InviteLink } from "./members";
-import { memberName } from "./tasks";
+import { approveMember, issueInvite, listInvites, removeMember, revokeInvite, setJoinApproval, type InviteLink } from "./members";
+import { listGroupMembers, memberName, type GroupMember } from "./tasks";
 import type { ApprovalMode, Team } from "./teams";
 import "./tasks.css";
 
@@ -23,7 +23,7 @@ export function MembersPage({ team, userId, onModeChange }: {
 
   useEffect(() => {
     let active = true;
-    void listMembers(team.id).then(rows => { if (active) setMembers(rows); }, () => { if (active) setMembers(null); });
+    void listGroupMembers(team.id).then(({ members }) => { if (active) setMembers(members); }, () => { if (active) setMembers(null); });
     return () => { active = false; };
   }, [team.id, revision]);
 
