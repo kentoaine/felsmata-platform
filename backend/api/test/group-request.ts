@@ -18,7 +18,8 @@ export function fakeDb(data: unknown = [], status = 200) {
   const db = vi.fn((url: URL, init: RequestInit) => {
     expect(url.origin).toBe(env.SUPABASE_URL);
     expect(new Headers(init.headers).get("Authorization")).toBe(`Bearer ${jwt}`);
-    return status === 204 ? new Response(null, { status }) : Response.json(data, { status });
+    const body: unknown = data instanceof Map ? data.get(url.pathname.replace("/rest/v1/", "")) : data;
+    return status === 204 ? new Response(null, { status }) : Response.json(body, { status });
   });
   vi.stubGlobal("fetch", (input: string | URL, init: RequestInit) => {
     const url = new URL(input);
