@@ -1,0 +1,55 @@
+import { TASK_KIND_TABLE, estimateTask } from "@felsmata/rhythm";
+import { describe, expect, it } from "vitest";
+import { buildCallVariables, type CallContextInput } from "../src/call-context";
+import type { CurrentWeight } from "../src/call-weight";
+
+const now = "2026-12-07T09:30:00+09:00";
+
+function variables(taskWeights: CurrentWeight[]) {
+  const input: CallContextInput = {
+    kind: "manual", now, timeZone: "Asia/Tokyo",
+    profile: {
+      user_id: "00000000-0000-4000-8000-000000000003", display_name: "", life_context: "",
+      bedtime_minutes: 1440, wake_minutes: 450, morning_call_minutes: 480, evening_call_minutes: 1320,
+      metric_sources: {}, onboarded_at: null,
+    },
+    plan: {
+      date: "2026-12-07", level: "steady", blocks: [], events: [], sleepDebtMinutes: 0,
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00",
+    },
+    tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights,
+  };
+  return buildCallVariables(input);
+}
+
+describe("通話の変数: 類型と進め方", () => {
+  it("task_kinds は1行1類型で、固定の分と1単位あたりの分と既定の量での合計を式で渡す", () => {
+    const lines = variables([]).task_kinds.split("\n");
+    expect(lines).toHaveLength(TASK_KIND_TABLE.length);
+    expect(lines[0]).toBe(
+      "スライド作成(単位: 枚): 固定30分+1枚あたり8分(20枚なら合計190分)。聞くこと: "
+      + "スライドは全部で何枚くらいになりそうですか? / 話す内容はもう固まっていますか、それとも構成から考えますか? / 図やグラフを新しく作る枚数はどのくらいですか?",
+    );
+  });
+
+  it("既定の量での合計は見積もりの計算と一致する", () => {
+    const lines = variables([]).task_kinds.split("\n");
+    for (const [index, spec] of TASK_KIND_TABLE.entries()) {
+      const total = estimateTask(spec, null, []).totalMinutes;
+      expect(lines[index]).toContain(`(${String(spec.defaultQuantity)}${spec.unit}なら合計${String(total)}分)`);
+      expect(lines[index]).toMatch(/^.+\(単位: .+\): 固定[0-9.]+分\+1.+あたり[0-9.]+分\(/);
+    }
+  });
+
+  it("task_weights は本人の進め方を工程の名前で渡し、無ければ「まだない」", () => {
+    expect(variables([]).task_weights).toBe("まだない");
+    const weights: CurrentWeight[] = [
+      { kind: "slides", phase_key: "outline", multiplier: 1, skip: true },
+      { kind: "report", phase_key: "draft", multiplier: 0.75, skip: false },
+      { kind: "slides", phase_key: "*", multiplier: 1.5, skip: false },
+      { kind: "slides", phase_key: "@actuals", multiplier: 1.2, skip: false },
+      { kind: "cooking", phase_key: "boil", multiplier: 2, skip: false },
+    ];
+    expect(variables(weights).task_weights).toBe("スライド作成: 構成を決める=省略 / レポート: 下書きを書く=×0.75 / スライド作成: 全体=×1.5");
+  });
+});

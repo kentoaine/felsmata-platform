@@ -67,6 +67,10 @@ export function requireQuantityInRange(spec: TaskKindSpec, quantity: number | nu
   if (quantity !== null && (quantity < 1 || quantity > spec.maxQuantity)) throw new HttpError(422, "quantity_out_of_range");
 }
 
+export async function loadAllWeights(db: Db) {
+  return db.select("fm_task_kind_weights", "select=*", weightRow);
+}
+
 export async function loadWeights(db: Db, kind: TaskKind): Promise<PhaseWeight[]> {
   const rows = await db.select("fm_task_kind_weights", `select=*&kind=eq.${kind}`, weightRow);
   return rows.map((row) => ({ phaseKey: row.phase_key, multiplier: row.multiplier, skip: row.skip }));
@@ -136,6 +140,16 @@ export function clampScale(scale: number): number {
   if (!Number.isFinite(scale)) return 1;
   const stepped = Math.round(clamp(scale, SCALE_RANGE.min, SCALE_RANGE.max) / SCALE_RANGE.step) * SCALE_RANGE.step;
   return Number(stepped.toFixed(2));
+}
+
+const STATED_GAP_MINUTES = 25;
+const STATED_GAP_RATIO = 0.2;
+
+/** 本人が口にした合計と表の見積もりが 25分以上かつ2割以上ずれているときだけ、その比を倍率として返す。 */
+export function statedScale(statedMinutes: number | null, tableMinutes: number): number | null {
+  if (statedMinutes === null || tableMinutes <= 0) return null;
+  const gap = Math.abs(statedMinutes - tableMinutes);
+  return gap >= STATED_GAP_MINUTES && gap >= tableMinutes * STATED_GAP_RATIO ? clampScale(statedMinutes / tableMinutes) : null;
 }
 
 export function clampQuantity(spec: TaskKindSpec, quantity: number | null): number | null {

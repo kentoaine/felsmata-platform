@@ -31,7 +31,7 @@ async function noteFor(day: DayPlanInput) {
   const { currentWindow, ...stored } = plan;
   const variables = buildCallVariables({
     kind: "morning", now: day.now, timeZone: day.timeZone, profile, plan: stored, currentWindow,
-    tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [],
+    tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
   });
   return { plan, note: variables.condition_note };
 }

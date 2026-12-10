@@ -7,11 +7,10 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
 import { categoryRow, stepRow, taskRow, taskWithSteps, type TaskWithSteps } from "../models";
-import { askStructured } from "../openai";
 import { splitMinutes } from "../pomodoro";
 import {
-  classifyTask, estimateFor, isTaskKind, loadWeights, remainingSteps, requireQuantityInRange, savePlan, suggestStepTitles,
-  type PlanSettings, type TaskContext,
+  classifyTask, estimateFor, isTaskKind, loadWeights, remainingSteps, requireQuantityInRange, savePlan, statedScale,
+  suggestStepTitles, type PlanSettings, type TaskContext,
 } from "../task-plan";
 import { activeMemories } from "./memories";
 import { taskKinds } from "./task-kinds";
@@ -58,15 +57,6 @@ const decomposeRequest = z.object({
   quantity: z.number().int().min(1).optional(),
 });
 type DecomposeRequest = z.infer<typeof decomposeRequest>;
-
-const decomposition = z.object({
-  goal: z.string().describe("このタスクが終わったと言える状態を、数や形で確かめられる一文で"),
-  load: z.enum(["light", "normal", "heavy"]),
-  steps: z.array(z.object({
-    title: z.string().describe("25分以内で終わる、動詞で始まる具体的な一歩"),
-    minutes: z.number().int().min(5).max(25),
-  })).min(1).max(12),
-});
 
 export async function listTasks(db: Db, filter = "status=neq.done"): Promise<TaskWithSteps[]> {
   const prepared = "fm_prep_requests(id,status,starts_at,step_title,result,result_links,result_next_step,completed_at)"
@@ -130,49 +120,6 @@ async function createKindTask(db: Db, input: NewTask, kind: TaskKind): Promise<T
   }
 }
 
-export interface DecomposeContext {
-  /** 本人について長く覚えていること（授業・研究・やり方の好みなど）。 */
-  memories: string[];
-  category: string | null;
-  /** 通話などで見積もった合計の分数。分かっていれば、一歩の合計をこれに合わせる。 */
-  totalMinutes?: number | null;
-}
-
-/** タスクを25分以内の一歩に分け、まだ終わっていない一歩を置き換える。終わった一歩は残す。 */
-export async function decomposeTask(
-  db: Db, env: Pick<Env, "OPENAI_API_KEY" | "OPENAI_MODEL">, task: TaskWithSteps, context: DecomposeContext,
-): Promise<void> {
-  const result = await askStructured(env, {
-    name: "task_decomposition",
-    schema: decomposition,
-    system: [
-      "あなたは学生や若手の仕事の段取りを手伝う。",
-      "渡されたタスクを、1つ25分以内で終わる具体的な一歩に分ける。",
-      "memories は本人について覚えていること（授業・ゼミ・研究テーマ・宿題の出し方・やり方の好みなど）。タスクに関係するものがあれば、その授業や研究の中身に触れた一歩にする。",
-      "「関連する資料に目を通す」「情報を集める」「全体を見直す」のような、どのタスクにも当てはまる一般論の一歩は書かない。何を、どれだけやるかが分かる一歩にする。",
-      "最初の一歩は、すぐ始められる小さなものにする。",
-      "currentGoal があれば、その内容を保ってゴールにする。totalMinutes があれば、一歩の合計をおよそその分数にする。",
-      "ゴールは、終わったかどうかを本人が確かめられる形（枚数、項目数、提出など）で書く。",
-      "健康や体調についての助言は書かない。",
-    ].join("\n"),
-    user: JSON.stringify({
-      title: task.title,
-      dueAt: task.due_at,
-      currentGoal: task.goal,
-      category: context.category,
-      totalMinutes: context.totalMinutes ?? null,
-      memories: context.memories,
-    }),
-  });
-  const steps = await db.rpc("fm_replace_task_steps", {
-    p_task_id: task.id,
-    p_steps: result.steps.map((step) => ({ title: step.title.slice(0, 120), minutes: step.minutes })),
-    p_goal: result.goal.slice(0, 200),
-    p_load: result.load,
-  }, stepRow.array());
-  if (steps.length === 0) throw new HttpError(404, "task_not_found");
-}
-
 async function taskContext(db: Db, task: TaskWithSteps): Promise<TaskContext> {
   const [{ long }, category] = await Promise.all([
     activeMemories(db, new Date().toISOString()),
@@ -181,13 +128,27 @@ async function taskContext(db: Db, task: TaskWithSteps): Promise<TaskContext> {
   return { memories: long.map((memory) => memory.body), category: category[0]?.name ?? null };
 }
 
+/** 分類が落ちたら、回数の上限まで同じ問い合わせをやり直す。 */
+async function classifyWithRetry(env: Env, task: TaskWithSteps, context: TaskContext, attempts: number) {
+  let failure: HttpError | undefined;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await classifyTask(env, task, context);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      failure = error;
+    }
+  }
+  throw failure ?? new HttpError(502, "model_error");
+}
+
 /** 本文の類型 > 行の類型 > LLM の分類、の順で類型・量・倍率を決める。 */
 async function chooseSettings(
-  env: Env, task: TaskWithSteps, request: DecomposeRequest, context: TaskContext,
+  env: Env, task: TaskWithSteps, request: DecomposeRequest, context: TaskContext, classifyAttempts: number,
 ): Promise<PlanSettings> {
   const fixed = request.kind === "auto" ? undefined : request.kind ?? (isTaskKind(task.kind) ? task.kind : undefined);
   if (fixed === undefined) {
-    const answer = await classifyTask(env, task, context);
+    const answer = await classifyWithRetry(env, task, context, classifyAttempts);
     const rowQuantity = task.kind ? null : task.quantity ?? null;
     return {
       kind: answer.kind, quantity: request.quantity ?? rowQuantity ?? answer.quantity, scale: answer.scale, source: "llm", goal: answer.goal,
@@ -217,15 +178,32 @@ async function saveSkeleton(db: Db, task: TaskWithSteps, estimate: ReturnType<ty
   return null;
 }
 
-async function decomposeIntoPlan(db: Db, env: Env, task: TaskWithSteps, request: DecomposeRequest): Promise<void> {
+export interface PlanOptions {
+  /** 類型が決まっていないタスクの分類を、失敗したときに試す回数の上限。 */
+  classifyAttempts?: number;
+  /** 本人が通話で口にした合計の分数。表の見積もりと大きく違うときだけ、倍率にして使う。 */
+  statedMinutes?: number | null;
+}
+
+export async function decomposeIntoPlan(
+  db: Db, env: Env, task: TaskWithSteps, request: DecomposeRequest, options: PlanOptions = {},
+): Promise<void> {
   const context = await taskContext(db, task);
-  const settings = await chooseSettings(env, task, request, context);
-  const estimate = estimateFor(taskKindSpec(settings.kind), settings, await loadWeights(db, settings.kind));
-  const saved = await saveSkeleton(db, task, estimate, settings);
+  const settings = await chooseSettings(env, task, request, context, options.classifyAttempts ?? 1);
+  const spec = taskKindSpec(settings.kind);
+  const weights = await loadWeights(db, settings.kind);
+  let planned = settings;
+  let estimate = estimateFor(spec, planned, weights);
+  const scale = settings.source === "table" ? statedScale(options.statedMinutes ?? null, estimate.totalMinutes) : null;
+  if (scale !== null) {
+    planned = { ...settings, scale, source: "stated" };
+    estimate = estimateFor(spec, planned, weights);
+  }
+  const saved = await saveSkeleton(db, task, estimate, planned);
   if (saved === null) return;
   try {
     const suggestion = await suggestStepTitles(env, saved, estimate, context);
-    await savePlan(db, await oneTask(db, task.id), estimate, { ...settings, goal: suggestion.goal }, suggestion.titles);
+    await savePlan(db, await oneTask(db, task.id), estimate, { ...planned, goal: suggestion.goal }, suggestion.titles);
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
   }

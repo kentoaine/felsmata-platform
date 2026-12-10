@@ -1,3 +1,4 @@
+import { estimateTask, taskKindSpec } from "@felsmata/rhythm";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -7,7 +8,7 @@ import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
 import type { TaskWithSteps } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
-import { fakeReplaceTaskSteps } from "./fake-replace-task-steps";
+import { fakeReplaceTaskPlan } from "./fake-replace-task-plan";
 
 const env = {
   OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo",
@@ -35,14 +36,17 @@ const applyArgs = z.object({
   p_item_ids: z.string().array(),
   p_tasks: z.object({
     item_id: z.string(), id: z.string(), title: z.string(), category: z.string().nullable(), due_at: z.string().nullable(),
-    planned_at: z.string().nullable(), goal: z.string(), minutes: z.number(),
+    planned_at: z.string().nullable(), goal: z.string(), kind: z.string().nullable(), quantity: z.number().nullable(),
   }).array(),
   p_steps: z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array(),
   p_plans: z.object({
     item_id: z.string(), task_id: z.string().nullable(), task_title: z.string().nullable(), due_at: z.string().nullable(), planned_at: z.string().nullable(),
   }).array(),
   p_memories: z.object({ item_id: z.string(), kind: z.enum(["short", "long"]), body: z.string(), expires_at: z.string().nullable() }).array(),
+  p_weights: z.object({ item_id: z.string(), kind: z.string(), phase_key: z.string(), multiplier: z.number(), skip: z.boolean() }).array(),
 });
+
+interface WeightRow { kind: string; phase_key: string; multiplier: number; skip: boolean; source: "call" | "actuals"; updated_at: string }
 
 function task(id: string, title: string): TaskWithSteps {
   return {
@@ -54,12 +58,14 @@ function task(id: string, title: string): TaskWithSteps {
 /** タスク・通話の項目・記憶を持つ PostgREST の代わり。反映の関数は DB の関数と同じ書き方で動かす。 */
 function fakeDb(options: {
   memories?: Memory[];
+  weights?: WeightRow[];
   endedAt?: string | null;
   failRequest?: (table: string, method: string, params: URLSearchParams) => boolean;
 } = {}) {
   const tasks = [task(slidesId, "英語プレゼンのスライド作成")];
   const items: Item[] = [];
   const memories: Memory[] = options.memories ?? [];
+  const weights: WeightRow[] = options.weights ?? [];
   const call = { id: callId, kind: "evening", conversation_id: null, started_at: "2026-12-09T04:50:00Z", ended_at: options.endedAt ?? null, summary: "" };
   const writes: { method: string; table: string; body: unknown }[] = [];
   const db = new Db("https://db.example", "", "", (url, init) => {
@@ -89,8 +95,12 @@ function fakeDb(options: {
         const matching = ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open");
         return json(searchParams.get("decompose_failed") === "eq.true" ? matching.filter((row) => row.decompose_failed) : matching);
       }
-      case "rpc/fm_replace_task_steps":
-        return json(fakeReplaceTaskSteps(tasks, body));
+      case "fm_task_kind_weights": {
+        const kind = searchParams.get("kind");
+        return json(weights.filter((row) => kind === null || kind === `eq.${row.kind}`));
+      }
+      case "rpc/fm_replace_task_plan":
+        return json(fakeReplaceTaskPlan(tasks.find((row) => row.id === z.object({ p_task_id: z.string() }).parse(body).p_task_id), body));
       case "fm_call_items": {
         if (method === "POST") {
           const rows = z.object({ call_id: z.string(), item_group: z.string(), title: z.string(), detail: z.record(z.string(), z.unknown()) })
@@ -106,13 +116,13 @@ function fakeDb(options: {
         return json(items.filter((item) => accepted === null
           || (accepted === "is.null" ? item.accepted === null : item.accepted !== null)));
       }
-      case "rpc/fm_apply_call_items": {
+      case "rpc/fm_apply_call_review": {
         const args = applyArgs.parse(body);
         const claimed = items.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
         for (const created of args.p_tasks) {
           tasks.push({
             ...task(created.id, created.title), due_at: created.due_at, planned_at: created.planned_at, goal: created.goal,
-            source: "call", decompose_failed: true,
+            source: "call", decompose_failed: true, kind: created.kind, quantity: created.quantity,
           });
         }
         for (const step of args.p_steps) {
@@ -127,6 +137,13 @@ function fakeDb(options: {
         for (const memory of args.p_memories) {
           memories.push({ id: crypto.randomUUID(), kind: memory.kind, body: memory.body, expires_at: memory.expires_at, created_at: now });
         }
+        for (const weight of args.p_weights.filter((entry) => claimed.some((item) => item.id === entry.item_id))) {
+          const at = weights.findIndex((row) => row.kind === weight.kind && row.phase_key === weight.phase_key);
+          if (at >= 0) weights.splice(at, 1);
+          if (weight.multiplier !== 1 || weight.skip) {
+            weights.push({ kind: weight.kind, phase_key: weight.phase_key, multiplier: weight.multiplier, skip: weight.skip, source: "call", updated_at: now });
+          }
+        }
         for (const item of claimed) item.accepted = true;
         for (const item of items) item.accepted ??= false;
         return json(items.filter((item) => args.p_item_ids.includes(item.id) && item.accepted === true).length);
@@ -135,7 +152,7 @@ function fakeDb(options: {
         return json([]);
     }
   });
-  return { db, tasks, items, memories, writes, call };
+  return { db, tasks, items, memories, weights, writes, call };
 }
 
 function app(db: Db) {
@@ -165,8 +182,10 @@ const modelRequest = z.object({
   messages: z.array(z.object({ content: z.string() })),
 });
 
-/** モデルの応答を、問い合わせの種類（抽出・分解）ごとに決めて返す。 */
-function stubModel(answers: Record<string, unknown> | ((user: string) => unknown)) {
+type Answer = Record<string, unknown> | ((user: string) => object);
+
+/** モデルの応答を、問い合わせの種類（抽出・分類・題名）ごとに決めて返す。関数なら問い合わせの内容から作る。 */
+function stubModel(answers: Record<string, Answer>) {
   const asked: { name: string; system: string; user: string }[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     if (url.includes("elevenlabs")) return Promise.resolve(new Response(null, { status: 204 }));
@@ -174,13 +193,16 @@ function stubModel(answers: Record<string, unknown> | ((user: string) => unknown
     const name = request.response_format.json_schema.name;
     const user = request.messages[1]?.content ?? "";
     asked.push({ name, system: request.messages[0]?.content ?? "", user });
-    const answer = typeof answers === "function" ? answers(user) : answers[name];
-    return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
+    const answer = answers[name];
+    const content = typeof answer === "function" ? answer(user) : answer;
+    return Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] }));
   });
   return asked;
 }
 
-const blank = { minutes: null, dueAt: null, startAt: null, category: null, goal: null, taskId: null, notedIndex: null, lasting: false };
+const blank = {
+  minutes: null, kind: null, quantity: null, weight: null, dueAt: null, startAt: null, category: null, goal: null, taskId: null, notedIndex: null, lasting: false,
+};
 
 const outcome = {
   summary: "英語プレゼンは木曜18時に提出。今日は19時に見出しを25分。水理学のレポートが新しく出た。",
@@ -188,32 +210,39 @@ const outcome = {
     // 題名は既存のタスクと違うが、id で指している。日時はオフセットが抜けている。
     { ...blank, group: "plan", title: "英語プレゼンのスライドを今日19時から25分", minutes: 25,
       dueAt: "2026-12-10T18:00", startAt: "2026-12-09T19:00:00+09:00", taskId: slidesId.toUpperCase() },
-    { ...blank, group: "task", title: "水理学のレポート", minutes: 120, dueAt: "2026-12-14", category: "授業",
+    // 2時間くらいと本人が口にした。表の見積もりより大きく短いので、倍率にして使う。
+    { ...blank, group: "task", title: "水理学のレポート", kind: "report", quantity: 2, minutes: 120, dueAt: "2026-12-14", category: "授業",
       goal: "演習問題3問を解き、考察を1枚にまとめて提出する" },
     { ...blank, group: "memory", title: "ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理", lasting: true },
     { ...blank, group: "memory", title: "今週はバイトが多い" },
   ],
 };
 
-const decomposition = {
-  goal: "別の言い方のゴール",
-  load: "heavy",
-  steps: [
-    { title: "演習問題1を講義ノートの式で解く", minutes: 25 },
-    { title: "演習問題2と3を解く", minutes: 25 },
-    { title: "考察の見出しを3つ書く", minutes: 25 },
-  ],
-};
+const classified = { kind: "report", quantity: 3, scale: 1.2, goal: "分類のゴール" };
+
+/** 題名づけの問い合わせに、工程ごとの歩の数だけ題名を返す。 */
+function titlesFor(user: string) {
+  const { phases } = z.object({
+    phases: z.object({ key: z.string(), name: z.string(), steps: z.number().array() }).array(),
+  }).parse(JSON.parse(user));
+  return { goal: "別の言い方のゴール", phases: phases.map((phase) => ({ key: phase.key, stepTitles: phase.steps.map((_, index) => `${phase.name}の${String(index + 1)}つ目`) })) };
+}
+
+const models = { task_classify: classified, task_step_titles: titlesFor };
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
+function calledTimes(asked: { name: string }[], name: string) {
+  return asked.filter((request) => request.name === name).length;
+}
+
 describe("通話の内容をタスクと計画に反映する", () => {
-  it("題名が違っても id で既存タスクの締切と今日の開始時刻を動かし、新しいタスクは締切・ゴール・分解まで済ませる", async () => {
+  it("題名が違っても id で既存タスクの締切と今日の開始時刻を動かし、新しいタスクは類型・見積もり・工程・歩まで済ませる", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
-    const asked = stubModel({ call_outcome: outcome, task_decomposition: decomposition });
+    const asked = stubModel({ call_outcome: outcome, ...models });
     const { db, tasks, memories } = fakeDb();
 
     const finished = await post(db, `/calls/${callId}/finish`, { conversationId: "conv_1", transcript });
@@ -224,7 +253,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(body.items[0]?.detail).toMatchObject({
       taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-10T09:00:00.000Z", startAt: "2026-12-09T19:00:00+09:00",
     });
-    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: 120 });
+    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: 120, kind: "report", quantity: 2 });
     const extraction = asked.find((request) => request.name === "call_outcome");
     expect(extraction?.system).toContain(`"id":"${slidesId}"`);
     expect(extraction?.system).toContain("いまの日時: 2026-12-09T14:00:00+09:00");
@@ -235,24 +264,143 @@ describe("通話の内容をタスクと計画に反映する", () => {
     const slides = tasks.find((row) => row.id === slidesId);
     expect(slides).toMatchObject({ due_at: "2026-12-10T09:00:00.000Z", planned_at: "2026-12-09T19:00:00+09:00" });
     const report = tasks.find((row) => row.title === "水理学のレポート");
-    expect(report).toMatchObject({ due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", load: "heavy" });
-    expect(report?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
+    expect(report).toMatchObject({
+      due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", kind: "report", quantity: 2,
+      estimate_source: "stated", estimate_scale: 0.5, decompose_failed: false,
+    });
+    const estimate = estimateTask(taskKindSpec("report"), 2, [], 0.5);
+    expect(report?.estimate_minutes).toBe(estimate.totalMinutes);
+    expect(report?.fm_task_phases.map((phase) => phase.phase_key)).toEqual(estimate.phases.map((phase) => phase.key));
+    expect(report?.fm_task_steps.reduce((sum, step) => sum + step.minutes, 0)).toBe(estimate.totalMinutes);
+    expect(report?.fm_task_steps[0]?.title).toBe("課題とテーマを確認するの1つ目");
     expect(memories.map((memory) => `${memory.kind}:${memory.body}`)).toEqual([
       "short:英語プレゼンのスライドを今日19時から25分",
       "long:ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理",
       "short:今週はバイトが多い",
     ]);
 
-    const split = asked.find((request) => request.name === "task_decomposition");
-    const sent = z.object({ title: z.string(), currentGoal: z.string(), totalMinutes: z.number(), category: z.string(), memories: z.string().array() })
-      .parse(JSON.parse(split?.user ?? "{}"));
-    expect(sent).toMatchObject({ title: "水理学のレポート", totalMinutes: 120, category: "授業" });
+    expect(calledTimes(asked, "task_classify")).toBe(0);
+    const titles = asked.find((request) => request.name === "task_step_titles");
+    const sent = z.object({ title: z.string(), goal: z.string(), category: z.string().nullable(), memories: z.string().array() })
+      .parse(JSON.parse(titles?.user ?? "{}"));
+    expect(sent.title).toBe("水理学のレポート");
     expect(sent.memories).toContain("ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理");
-    expect(split?.system).toContain("一般論の一歩は書かない");
+    expect(titles?.system).toContain("一般論の題名は書かない");
+  });
+
+  it.each([
+    ["表と近いときは表のまま", 200, "table", null],
+    ["表との差が25分に満たないときは表のまま", 180, "table", null],
+    ["表との差が2割に満たないときは表のまま", 160, "table", null],
+    ["表より大きく短いときは倍率にする", 100, "stated", 0.55],
+    ["表より大きく長いときは倍率にする", 330, "stated", 1.75],
+    ["倍率は0.5〜3に収める", 600, "stated", 3],
+  ])("本人が口にした時間: %s", async (_, minutes, source, scale) => {
+    // slides 20枚の表の見積もりは190分。
+    const state = fakeDb();
+    stubModel(models);
+    const item = { id: crypto.randomUUID(), call_id: callId, item_group: "task", title: "スライド", detail: { minutes, kind: "slides", quantity: 20 }, accepted: null };
+    state.items.push(item);
+    const response = await post(state.db, `/calls/${callId}/apply`, { acceptedIds: [item.id] });
+    expect(await response.json()).toMatchObject({ decomposed: 1 });
+    const created = state.tasks.find((row) => row.title === "スライド");
+    expect(created).toMatchObject({ kind: "slides", quantity: 20, estimate_source: source, estimate_scale: scale });
+  });
+
+  it("口にした時間が無い類型つきのタスクは、表と本人の重みのまま見積もる", async () => {
+    const state = fakeDb({ weights: [{ kind: "slides", phase_key: "*", multiplier: 1.5, skip: false, source: "call", updated_at: now }] });
+    stubModel(models);
+    const item = { id: crypto.randomUUID(), call_id: callId, item_group: "task", title: "スライド", detail: { kind: "slides", quantity: 20 }, accepted: null };
+    state.items.push(item);
+    await post(state.db, `/calls/${callId}/apply`, { acceptedIds: [item.id] });
+    const created = state.tasks.find((row) => row.title === "スライド");
+    expect(created).toMatchObject({ estimate_source: "table", estimate_scale: null });
+    expect(created?.estimate_minutes).toBe(estimateTask(taskKindSpec("slides"), 20, [{ phaseKey: "*", multiplier: 1.5, skip: false }]).totalMinutes);
+  });
+
+  it("類型が決まっていないタスクは分類してから見積もり、分類の倍率と量を使う", async () => {
+    const state = fakeDb();
+    const asked = stubModel(models);
+    const response = await applyNewTasks(state, ["水理学のレポート"]);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
+    const created = state.tasks.find((row) => row.source === "call");
+    expect(created).toMatchObject({ kind: "report", quantity: 3, estimate_source: "llm", estimate_scale: 1.2, decompose_failed: false });
+    expect(asked.map((request) => request.name)).toEqual(["task_classify", "task_step_titles"]);
+  });
+
+  it("分類が1回落ちても、もう1回試して計画を作る", async () => {
+    const state = fakeDb();
+    let attempts = 0;
+    const asked = stubModel({ ...models, task_classify: () => (++attempts === 1 ? { kind: "unknown" } : classified) });
+    const response = await applyNewTasks(state, ["水理学のレポート"]);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
+    expect(asked.map((request) => request.name)).toEqual(["task_classify", "task_classify", "task_step_titles"]);
+  });
+
+  it("分類が2回とも落ちたら、25分の歩と印を残し、題名は求めない", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = fakeDb();
+    const asked = stubModel({ task_classify: { kind: "unknown" } });
+    const response = await applyNewTasks(state, ["水理学のレポート"]);
+    const saved = state.tasks.find((row) => row.source === "call");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
+    expect(saved?.decompose_failed).toBe(true);
+    expect(saved?.fm_task_steps.map((step) => step.minutes)).toEqual([25, 25]);
+    expect(asked.map((request) => request.name)).toEqual(["task_classify", "task_classify"]);
+  });
+
+  it("題名づけが落ちても、表の骨組みの歩が残り、分けた数に数える", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = fakeDb();
+    stubModel({ task_classify: classified, task_step_titles: { goal: 1 } });
+    const response = await applyNewTasks(state, ["水理学のレポート"]);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
+    const saved = state.tasks.find((row) => row.source === "call");
+    expect(saved?.decompose_failed).toBe(false);
+    expect(saved?.fm_task_steps[0]?.title).toBe("課題とテーマを確認する(1/1)");
+  });
+
+  it("進め方の重みは同じ反映で書かれ、同じ反映で作ったタスクの見積もりに効く", async () => {
+    const state = fakeDb();
+    stubModel(models);
+    const item = (item_group: string, title: string, detail: Record<string, unknown>) => ({ id: crypto.randomUUID(), call_id: callId, item_group, title, detail, accepted: null });
+    const weight = { kind: "slides", phaseKey: "material", change: "skip", multiplier: 1, skip: true };
+    const items = [
+      item("task", "スライド", { kind: "slides", quantity: 20 }),
+      item("memory", "『スライド作成』の『素材を集める』を省略する", { weight }),
+      item("memory", "朝は図書館", { lasting: true }),
+    ];
+    state.items.push(...items);
+    const response = await post(state.db, `/calls/${callId}/apply`, { acceptedIds: items.map((entry) => entry.id) });
+    expect(await response.json()).toEqual({ applied: 3, decomposed: 1, decomposeFailed: [] });
+    expect(state.weights).toMatchObject([{ kind: "slides", phase_key: "material", multiplier: 1, skip: true, source: "call" }]);
+    expect(state.memories.map((memory) => memory.body)).toEqual(["朝は図書館"]);
+    const created = state.tasks.find((row) => row.title === "スライド");
+    expect(created?.fm_task_phases.find((phase) => phase.phase_key === "material")).toMatchObject({ skipped: true, minutes: 0 });
+    expect(created?.estimate_minutes).toBe(estimateTask(taskKindSpec("slides"), 20, [{ phaseKey: "material", multiplier: 1, skip: true }]).totalMinutes);
+  });
+
+  it("restore は重みの行を消し、やり直しの反映では消した行を書き戻さない", async () => {
+    const state = fakeDb({ weights: [{ kind: "slides", phase_key: "material", multiplier: 0.5, skip: true, source: "call", updated_at: now }] });
+    const restore = {
+      id: crypto.randomUUID(), call_id: callId, item_group: "memory", title: "『スライド作成』の『素材を集める』を基準に戻す", accepted: null,
+      detail: { weight: { kind: "slides", phaseKey: "material", change: "restore", multiplier: 1, skip: false } },
+    };
+    state.items.push(restore);
+    const ids = { acceptedIds: [restore.id] };
+    expect(await (await post(state.db, `/calls/${callId}/apply`, ids)).json()).toMatchObject({ applied: 1 });
+    expect(state.weights).toEqual([]);
+
+    // 本人が設定で別の重みを入れたあとに、応答を受け取れなかった端末が同じ反映を送り直す。
+    state.weights.push({ kind: "slides", phase_key: "material", multiplier: 2, skip: false, source: "call", updated_at: now });
+    expect(await (await post(state.db, `/calls/${callId}/apply`, ids)).json()).toMatchObject({ applied: 1 });
+    expect(state.weights).toMatchObject([{ multiplier: 2 }]);
+    expect(state.memories).toEqual([]);
   });
 
   it("文字起こしは応答にも DB にも残さない", async () => {
-    stubModel({ call_outcome: outcome, task_decomposition: decomposition });
+    stubModel({ call_outcome: outcome, ...models });
     const { db, writes } = fakeDb();
     const response = await post(db, `/calls/${callId}/finish`, { conversationId: "conv_1", transcript });
     const text = await response.text();
@@ -302,43 +450,23 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(body.items.map((item) => item.title)).toEqual(["水理学のレポートを仕上げる"]);
   });
 
-  it("分解に失敗しても反映は成功し、見積もりどおりの歩が残る", async () => {
+  it("最初に分けられなかったタスクだけが失敗として残り、成功した分を数える", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const asked = stubModel({ call_outcome: outcome, task_decomposition: { steps: [] } });
-    const { db, tasks } = fakeDb();
-    const finished = z.object({ items: z.object({ id: z.string() }).array() })
-      .parse(await (await post(db, `/calls/${callId}/finish`, { transcript })).json());
-    const applied = await post(db, `/calls/${callId}/apply`, { acceptedIds: finished.items.map((item) => item.id) });
-    const report = tasks.find((row) => row.title === "水理学のレポート");
-    expect(applied.status).toBe(200);
-    expect(await applied.json()).toEqual({ applied: 4, decomposed: 0, decomposeFailed: [report?.id] });
-    expect(report?.decompose_failed).toBe(true);
-    expect(report?.fm_task_steps.map((step) => step.title)).toEqual(
-      [1, 2, 3, 4, 5].map((n) => `水理学のレポート（${String(n)}/5）`),
-    );
-    expect(asked.filter((request) => request.name === "task_decomposition")).toHaveLength(2);
-  });
-
-  it("最初に分けられなかったタスクだけをもう一度分け、成功した分を数える", async () => {
     const state = fakeDb();
-    let attempts = 0;
-    const asked = stubModel((user) => {
-      const { title } = z.object({ title: z.string() }).parse(JSON.parse(user));
-      if (title === "考察を書く" && ++attempts === 1) return { steps: [] };
-      return decomposition;
+    const asked = stubModel({
+      ...models,
+      task_classify: (user: string) => (z.object({ title: z.string() }).parse(JSON.parse(user)).title === "考察を書く" ? { kind: "unknown" } : classified),
     });
     const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ applied: 2, decomposed: 2, decomposeFailed: [] });
-    expect(asked).toHaveLength(3);
-    expect(attempts).toBe(2);
-    for (const row of state.tasks.filter((row) => row.source === "call")) {
-      expect(row.decompose_failed).toBe(false);
-      expect(row.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
-    }
+    const succeeded = state.tasks.find((row) => row.title === "資料を読む");
+    const failed = state.tasks.find((row) => row.title === "考察を書く");
+    expect(await response.json()).toEqual({ applied: 2, decomposed: 1, decomposeFailed: [failed?.id] });
+    expect(succeeded?.decompose_failed).toBe(false);
+    expect(failed?.decompose_failed).toBe(true);
+    expect(calledTimes(asked, "task_classify")).toBe(3);
   });
 
-  it("分解の応答待ちに apply を再送しても、2 回のタイムアウト後も、作成時の印が残る", async () => {
+  it("分類の応答待ちに apply を再送しても、2 回のタイムアウト後も、作成時の印が残る", async () => {
     const state = fakeDb();
     const deadline = new DOMException("model deadline", "TimeoutError");
     const first = new AbortController();
@@ -351,6 +479,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
       });
     });
     vi.stubGlobal("fetch", fetchModel);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const applying = applyNewTasks(state, ["資料を読む"]);
     await vi.waitFor(() => { expect(fetchModel).toHaveBeenCalledTimes(1); });
@@ -363,55 +492,47 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
     first.abort(deadline);
     expect(await (await applying).json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
-    expect(timeout.mock.calls).toEqual([[30_000], [30_000]]);
+    expect(timeout.mock.calls).toEqual([[20_000], [20_000]]);
     expect(fetchModel).toHaveBeenCalledTimes(2);
     expect(saved?.decompose_failed).toBe(true);
   });
 
-  it("置き換え RPC が一度失敗しても、再試行で歩を一組だけ保存する", async () => {
-    let attempts = 0;
-    const state = fakeDb({ failRequest: (table) => table === "rpc/fm_replace_task_steps" && ++attempts === 1 });
-    const asked = stubModel({ task_decomposition: decomposition });
+  it("計画の保存が失敗したら、25分の歩と印を残して失敗に数える", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const state = fakeDb({ failRequest: (table) => table === "rpc/fm_replace_task_plan" });
+    stubModel(models);
     const response = await applyNewTasks(state, ["資料を読む"]);
-    expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
-    expect(attempts).toBe(2);
-    expect(asked).toHaveLength(2);
     const saved = state.tasks.find((row) => row.source === "call");
-    expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
-  });
-
-  it("複数タスクの一部だけ分けられない場合は、その印だけが残り、該当する ID を返す", async () => {
-    const state = fakeDb();
-    const asked = stubModel((user) => {
-      const { title } = z.object({ title: z.string() }).parse(JSON.parse(user));
-      return title === "考察を書く" ? { steps: [] } : decomposition;
-    });
-    const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);
-    const succeeded = state.tasks.find((row) => row.title === "資料を読む");
-    const failed = state.tasks.find((row) => row.title === "考察を書く");
-    expect(await response.json()).toEqual({ applied: 2, decomposed: 1, decomposeFailed: [failed?.id] });
-    expect(succeeded?.decompose_failed).toBe(false);
-    expect(failed?.decompose_failed).toBe(true);
-    expect(asked).toHaveLength(3);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
+    expect(saved?.decompose_failed).toBe(true);
+    expect(saved?.fm_task_phases).toEqual([]);
   });
 
   it("モデルの応答待ちに別のリクエストが分け直したタスクには、失敗の印を戻さない", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     const state = fakeDb();
-    stubModel(() => {
-      const saved = state.tasks.find((row) => row.source === "call");
-      if (saved?.decompose_failed) {
-        fakeReplaceTaskSteps(state.tasks, {
-          p_task_id: saved.id, p_steps: decomposition.steps, p_goal: decomposition.goal, p_load: decomposition.load,
-        });
-      }
-      return { steps: [] };
+    stubModel({
+      task_classify: () => {
+        const saved = state.tasks.find((row) => row.source === "call");
+        if (saved?.decompose_failed) {
+          fakeReplaceTaskPlan(saved, {
+            p_task_id: saved.id, p_done_minutes: 0,
+            p_plan: {
+              kind: "report", quantity: 1, estimate_minutes: 25, estimate_source: "table", estimate_scale: null, load: "normal", goal: "別の分け方",
+              phases: [{ key: "draft", title: "下書き", todo: "", minutes: 25, base_minutes: 25, load: "normal", position: 0, skipped: false }],
+              steps: [{ phase_key: "draft", title: "下書きを書く", minutes: 25 }],
+            },
+          });
+        }
+        return { kind: "unknown" };
+      },
     });
 
     const response = await applyNewTasks(state, ["資料を読む"]);
     expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [] });
     const saved = state.tasks.find((row) => row.source === "call");
     expect(saved?.decompose_failed).toBe(false);
-    expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(decomposition.steps.map((step) => step.title));
+    expect(saved?.fm_task_steps.map((step) => step.title)).toEqual(["下書きを書く"]);
   });
 
   it("失敗の印を読み直せなくても作成時の印と失敗した ID が残り、取得失敗をログに残す", async () => {
@@ -419,7 +540,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     const state = fakeDb({
       failRequest: (table, method, params) => table === "fm_tasks" && method === "GET" && params.get("decompose_failed") === "eq.true",
     });
-    stubModel({ task_decomposition: { steps: [] } });
+    stubModel({ task_classify: { kind: "unknown" } });
     const response = await applyNewTasks(state, ["資料を読む"]);
     const saved = state.tasks.find((row) => row.source === "call");
     expect(response.status).toBe(200);
@@ -430,6 +551,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
   });
 
   it.each(["fm_tasks", "fm_memories"])("%s を読めなくても反映は成功し、作成した全タスクに印が残る", async (table) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     const state = fakeDb({ failRequest: (name, method) => name === table && method === "GET" });
     const asked = stubModel({});
     const response = await applyNewTasks(state, ["資料を読む", "考察を書く"]);
@@ -440,7 +562,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(asked).toHaveLength(0);
   });
 
-  it("新しいタスクがない反映では分解を呼ばず空の失敗リストを返す", async () => {
+  it("新しいタスクがない反映では分類も題名づけも呼ばず空の失敗リストを返す", async () => {
     const state = fakeDb();
     const asked = stubModel({});
     const id = crypto.randomUUID();
