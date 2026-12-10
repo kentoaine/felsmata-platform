@@ -133,11 +133,11 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const accountSettings = location.pathname === "/settings";
   const settings = match?.params.page === "settings" || accountSettings;
   if (team && !creating && (!match || team.id !== match.params.teamId || (!page && !settings))) {
-    const target = accountSettings ? teamPath(team, "settings") + location.hash : teamPath(team, "condition");
+    const target = accountSettings ? teamPath(team, "settings") + location.hash : teamPath(team, "tasks");
     return <Navigate replace to={target} />;
   }
   if (!team && !creating && !accountSettings && location.pathname !== "/") return <Navigate replace to="/" />;
-  const section = settings ? "settings" : page?.path ?? "condition";
+  const section = settings ? "settings" : page?.path ?? "tasks";
   const settingsPath = team ? teamPath(team, "settings") : "/settings";
   const createLink = team ? createPath + "?" + new URLSearchParams({ team: team.id }).toString() : createPath;
   const settingsTitle = settingsSections.get(location.hash) ?? "設定";
