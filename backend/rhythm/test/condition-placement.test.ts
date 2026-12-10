@@ -24,6 +24,35 @@ describe("capacityFor", () => {
   });
 });
 
+describe("capacityFor の eased", () => {
+  const easedRest = { breakMinutes: 10, longBreakEvery: 2, longBreakMinutes: 20 };
+
+  it.each(["low", "steady", "good"] as const)("段階が %s でも集中を最大4回にし、休憩を長めにする", (level) => {
+    expect(capacityFor(level, 60, {}, { eased: true })).toMatchObject({ maxFocusBlocks: Math.min(4, capacityFor(level, 60).maxFocusBlocks), maxFocusMinutes: 100, ...easedRest });
+  });
+
+  it("今日の点数が無い日にも効く", () => {
+    expect(capacityFor(null, null, {}, { eased: true })).toMatchObject({ level: "steady", maxFocusBlocks: 4, ...easedRest });
+  });
+
+  it("eased でないとき、または false のときは今のまま", () => {
+    for (const options of [undefined, {}, { eased: false }]) {
+      expect(capacityFor("good", 88, { sleep: "mid" }, options)).toEqual(capacityFor("good", 88, { sleep: "mid" }));
+    }
+  });
+
+  it("重い作業の位置は動かさず、寝不足の判定も作らない", () => {
+    expect(capacityFor("steady", 60, {}, { eased: true }).heavyPlacement).toBe("unchanged");
+    expect(capacityFor("good", 88, {}, { eased: true }).heavyPlacement).toBe("earlier");
+    expect(capacityFor("steady", 60, {}, { eased: true })).not.toHaveProperty("shortSleep");
+    expect(capacityFor("steady", 60, { sleep: "low" }, { eased: true })).toMatchObject({ shortSleep: true, heavyPlacement: "later" });
+  });
+
+  it("予定が詰まった日は、すでに低い方の上限を保つ", () => {
+    expect(capacityFor("low", 10, { schedule: "low" }, { eased: true }).maxFocusBlocks).toBe(4);
+  });
+});
+
 const tasks = [
   { id: "heavy-b", load: "heavy", dueAt: now + 60 * hour },
   { id: "undated", load: "normal", dueAt: null },

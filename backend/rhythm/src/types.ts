@@ -121,6 +121,8 @@ export interface RhythmInput {
     reserved?: { taskId: string; start: string; end: string }[];
     excluded?: { taskId: string; start: string; end: string }[];
   };
+  /** 今日の締切配分に使う空きの上限（分）。今日の空きを先頭からこの分数までに切る。無ければ切らない。 */
+  todayWorkLimitMinutes?: number;
   /** 同期時刻だけで睡眠の鮮度は判断しない。睡眠自身の終了日時も確認する。 */
   healthObservedAt?: string;
   /** 出典を確認できた当日の途中集計。古い値から達成/未達を決めない。 */
