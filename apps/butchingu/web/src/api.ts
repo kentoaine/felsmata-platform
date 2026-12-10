@@ -1,5 +1,7 @@
 import { apiBase, auth } from "./auth";
 
+export const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
 export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}): Promise<Response> {
   if (!auth || !apiBase) throw new Error("設定が必要です");
   const { data, error } = await auth.getSession();
