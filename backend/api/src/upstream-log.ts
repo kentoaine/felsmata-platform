@@ -24,6 +24,7 @@ const rpcs = [
   "fm_replace_task_steps",
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
+  "fm_group_share_task", "fm_group_unshare_task",
   "fm_group_condition_shares", "fm_group_set_share", "fm_group_hide_all_shares", "fm_group_my_shares",
 ] as const;
 
