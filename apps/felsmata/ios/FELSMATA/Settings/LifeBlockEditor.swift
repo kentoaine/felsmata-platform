@@ -21,13 +21,17 @@ struct LifeBlockEditor: View {
                 Text("名前はこのiPhoneにだけ保存します。")
             }
             .listRowBackground(Theme.surface2)
-            Section("この時間の扱い") {
+            Section {
                 if draft.kind == .coreTime {
                     Text("コアタイムの間もタスクは置きます。")
                 } else {
                     Toggle("タスクを置かない", isOn: $draft.blocksTasks)
                 }
                 Toggle("電話をなるべく避ける", isOn: $draft.blocksCalls)
+            } header: {
+                Text("この時間の扱い")
+            } footer: {
+                Text("空きが見つからないときは設定の時刻に鳴ります。")
             }
             .tint(Theme.fill)
             .listRowBackground(Theme.surface2)
