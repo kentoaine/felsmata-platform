@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendVoipPush } from "../src/apns";
 import type { Env } from "../src/env";
+import { app } from "../src/index";
 import { callRulesInput, CallScheduler, type CallRulesInput } from "../src/scheduler";
+import { fakeDb, request, userId } from "./group-request";
 
 const token = "ab".repeat(32);
 const start = Date.parse("2026-12-08T08:00:00+09:00");
@@ -46,7 +48,8 @@ function scheduler(bindings: Env) {
     setAlarm: (at: number) => Promise.resolve(void (alarmAt = at)),
     deleteAlarm: () => Promise.resolve(void (alarmAt = null)),
   };
-  const object = new CallScheduler({ storage } as unknown as DurableObjectState, bindings);
+  const transaction = (run: (txn: typeof storage) => Promise<void>) => run(storage);
+  const object = new CallScheduler({ storage: { ...storage, transaction } } as unknown as DurableObjectState, bindings);
   return { object, values, alarmAt: () => alarmAt };
 }
 
@@ -134,6 +137,73 @@ describe("VoIP プッシュの送信", () => {
       ["APNs", "voip_push", 0, { reason: "BadDeviceToken" }],
       ["APNs", "voip_push", 0, { reason: "NetworkError" }],
     ]);
+  });
+});
+
+describe("DELETE /v1/devices/voip", () => {
+  const path = "/v1/devices/voip";
+
+  beforeEach(() => {
+    vi.useRealTimers();
+    fakeDb();
+  });
+
+  async function deviceRoutes() {
+    const state = scheduler(await env("KEYREMOVE0"));
+    const bindings = { CALL_SCHEDULER: {
+      idFromName: (name: string) => name,
+      get: (name: string) => {
+        expect(name).toBe(userId);
+        return state.object;
+      },
+    } };
+    const send = (method: "PUT" | "DELETE", value: string) => request(method, path, { token: value }, { bindings });
+    return { ...state, send };
+  }
+
+  it("一致すれば端末と登録時刻を消し、規則・予定・アラーム・送信記録を残す", async () => {
+    const { object, values, alarmAt, send } = await deviceRoutes();
+    await object.ringTest(0);
+    await object.alarm();
+    await object.setRules(rules());
+    const kept = new Map(values);
+    const nextAlarm = alarmAt();
+    expect((await send("PUT", token)).status).toBe(204);
+    expect(values.has("deviceRegisteredAt")).toBe(true);
+    const response = await send("DELETE", token.toUpperCase());
+    expect(response.status).toBe(204);
+    expect(await response.text()).toBe("");
+    expect(values).toEqual(kept);
+    expect(alarmAt()).toBe(nextAlarm);
+  });
+
+  it("古いトークンの解除が遅れても再登録した端末を残す", async () => {
+    const { values, send } = await deviceRoutes();
+    expect((await send("PUT", token)).status).toBe(204);
+    expect((await send("PUT", "cd".repeat(100))).status).toBe(204);
+    const kept = new Map(values);
+    expect((await send("DELETE", token)).status).toBe(204);
+    expect(values).toEqual(kept);
+  });
+
+  it("端末がないときも204を返す", async () => {
+    const { values, send } = await deviceRoutes();
+    expect((await send("DELETE", token)).status).toBe(204);
+    expect(values.size).toBe(0);
+  });
+
+  it.each(["a".repeat(63), "a".repeat(201), "g".repeat(64)])("不正なトークンを応答に含めず400を返す (%#)", async (invalid) => {
+    const { send } = await deviceRoutes();
+    const response = await send("DELETE", invalid);
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain(invalid);
+  });
+
+  it("認証がなければ401を返す", async () => {
+    const response = await app.request(path, {
+      method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }),
+    });
+    expect(response.status).toBe(401);
   });
 });
 

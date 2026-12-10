@@ -105,6 +105,13 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.put({ voipToken: token, deviceRegisteredAt: new Date().toISOString() });
   }
 
+  async removeDevice(token: string): Promise<void> {
+    await this.ctx.storage.transaction(async (txn) => {
+      const current = await txn.get<string>("voipToken");
+      if (current?.toLowerCase() === token.toLowerCase()) await txn.delete(deviceKeys);
+    });
+  }
+
   async setRules(input: z.output<typeof callRulesInput>): Promise<void> {
     const now = Date.now();
     const rules: CallRules = {

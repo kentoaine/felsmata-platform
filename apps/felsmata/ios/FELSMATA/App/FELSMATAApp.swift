@@ -76,10 +76,7 @@ final class AppModel {
         if ProcessInfo.processInfo.arguments.contains("-sampleData") { return }
         #endif
         let callKit = CallKitService.shared
-        callKit.onVoipToken = { [weak self] token in
-            self?.voipToken = token
-            if token != nil { Task { await self?.registerDevice() } }
-        }
+        callKit.onVoipToken = { [weak self] token in self?.updateVoipToken(token) }
         callKit.onAnswer = { [weak self] id, kind in
             guard let self else { return }
             if let store = self.store { store.startCall(kind, callKitID: id) } else { self.waitingAnswer = (id, kind) }
@@ -183,29 +180,52 @@ final class AppModel {
         voipRegistration = .unregistered
     }
 
+    private func updateVoipToken(_ token: String?) {
+        let previous = voipToken
+        voipToken = token
+        if token != nil {
+            Task { await registerDevice() }
+        } else if let previous, let store {
+            queueVoipRegistration {
+                try await store.api.send("DELETE", "/v1/devices/voip", ["token": previous])
+                return .unregistered
+            }
+        }
+    }
+
     func registerDevice(serverDevice: Bool? = nil) async {
         let generation = registrationGeneration
-        while let pending = pendingRegistration {
+        if let pending = pendingRegistration, generation == pending.generation {
             await pending.task.value
-            if generation == pending.generation || generation != registrationGeneration { return }
+            return
         }
         guard !isSigningOut,
               voipRegistration.shouldSend(token: voipToken, hasStore: store != nil, serverDevice: serverDevice),
               let token = voipToken, let store else { return }
+        await queueVoipRegistration {
+            guard generation == self.registrationGeneration else { return .unregistered }
+            try await store.api.send("PUT", "/v1/devices/voip", ["token": token])
+            return .registered(token: token, at: .now)
+        }.value
+    }
+
+    @discardableResult
+    private func queueVoipRegistration(_ operation: @escaping @MainActor () async throws -> VoipRegistration) -> Task<Void, Never> {
+        let generation = registrationGeneration
+        let previous = pendingRegistration?.task
         let task = Task {
-            defer { pendingRegistration = nil }
-            guard generation == registrationGeneration else { return }
+            await previous?.value
             let result: VoipRegistration
             do {
-                try await store.api.send("PUT", "/v1/devices/voip", ["token": token])
-                result = .registered(token: token, at: .now)
+                result = try await operation()
             } catch {
                 result = .failed(reason: APIClient.Failure.note(for: error))
             }
             if generation == registrationGeneration { voipRegistration = result }
+            if generation == pendingRegistration?.generation { pendingRegistration = nil }
         }
         pendingRegistration = (generation, task)
-        await task.value
+        return task
     }
 
     func confirmVoipRegistration(device: Bool, after registration: VoipRegistration) {

@@ -27,7 +27,7 @@
 |---|---|---|---|---|---|
 | A1 | Apple ヘルスケアの読み取りと背景同期 | `Device/HealthReader.swift`、`HealthBackgroundSync.swift`、`DailyHealth.swift`、`SleepEpisodes.swift`、`LocalHRV.swift` | 約 770 行 | Oura の扱いが同じファイルに混ざっている（`HealthReader` に Oura の記述）。Oura を続けるかは未決 | |
 | A2 | ふだんとの差の判定 | `Device/StressSignal.swift`、`StressTuning.swift` | 約 260 行 | 名前に「Stress」。表現ガードレールと [03](03_current-understanding.md) の E4 を決めてから | |
-| A3 | VoIP の着信（PushKit・CallKit） | `Notifications/VoiceNotificationService.swift`、`Calls/CallKitService.swift`、`IncomingCallOutcome.swift` | 約 680 行 | 証明書と Bundle ID に結びつく。本番を引き継ぐかで変わる | |
+| A3 | VoIP の着信（PushKit・CallKit） | `Notifications/VoiceNotificationService.swift`、`Calls/CallKitService.swift`、`IncomingCallOutcome.swift` | 約 680 行 | 証明書と Bundle ID に結びつく。本番を引き継ぐかで変わる | 一部: トークン無効化の解除送信、期限切れ・通話中の着信の扱い（FP-20 PR3） |
 | A4 | 通話の進行と音声の接続 | `Calls/CallCoordinator.swift`（1,237 行）、`ElevenLabsVoiceTransport.swift`、`CallModels.swift`、`VoiceResponseWatchdog.swift`、`CallOutbox.swift` ほか | `Calls/` 全体で 19 ファイル・約 4,400 行 | 1ファイルが大きい。計画の変更（`PlanAdjustment`）や生活の制約まで同じフォルダにある。分けて移す | |
 | A5 | 通話を控える場所の学習 | `Device/CallPlaceController.swift`、`CallPlaceLearning.swift`、`LocationProvider.swift` | 約 500 行 | 位置情報の同意と保存先を新しい方針に合わせる | |
 | A6 | Apple Watch の録音から iPhone で文字起こし | `FELSMATAWatch/`、`FELSMATAWatchShared/`、`Capture/`、`Watch/` | 約 3,000 行 | PR #174 由来。実機での確認状況を先に調べる | |
