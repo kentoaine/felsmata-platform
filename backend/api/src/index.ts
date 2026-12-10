@@ -1,14 +1,16 @@
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
 import type { Env } from "./env";
+import { butchinguWebOrigin } from "./group-http";
 import { HttpError } from "./http";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { groups } from "./routes/groups";
+import { groupSlack } from "./routes/group-slack";
 import { groupShares } from "./routes/group-shares";
 import { groupTasks } from "./routes/group-tasks";
 import { mcp } from "./routes/mcp";
@@ -23,18 +25,15 @@ import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
 
-// `/shares` は groupParam（UUID だけを通す）の `/:groupId` より先に登録する。
-const groupApi = new Hono<AppEnv>().route("/", groupShares).route("/", groups).route("/", groupTasks).onError((error, c) => {
-  if (error instanceof HTTPException && error.status === 400) return c.json({ error: "invalid_input" }, 400);
-  throw error;
-});
-
-/** ブッチングの WEB として登録した https の Origin だけを許す（BUTCHINGU_WEB_ORIGINS、カンマ区切り）。 */
-function butchinguWebOrigin(origin: string, c: Context<AppEnv>): string | null {
-  if (!origin.startsWith("https://")) return null;
-  const allowed = c.env.BUTCHINGU_WEB_ORIGINS?.split(",").some((entry) => entry.trim() === origin);
-  return allowed ? origin : null;
-}
+const groupApi = new Hono<AppEnv>()
+  .route("/", groupShares)
+  .route("/", groupSlack)
+  .route("/", groups)
+  .route("/", groupTasks)
+  .onError((error, c) => {
+    if (error instanceof HTTPException && error.status === 400) return c.json({ error: "invalid_input" }, 400);
+    throw error;
+  });
 
 const ownTasksReadCors = cors({ origin: butchinguWebOrigin, allowHeaders: ["Authorization"], allowMethods: ["GET"] });
 
@@ -49,7 +48,7 @@ const v1 = new Hono<AppEnv>()
   .use("/groups/*", cors({
     origin: butchinguWebOrigin,
     allowHeaders: ["Authorization", "Content-Type"],
-    allowMethods: ["GET", "POST", "PATCH", "DELETE"],
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   }))
   .use("/tasks", ownTasksRead)
   .use(requireUser)

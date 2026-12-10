@@ -1,10 +1,19 @@
+const slackTables = ["fm_group_slack_connections"] as const;
+const slackRpcs = [
+  "fm_group_role", "fm_group_slack_begin", "fm_group_slack_state_group", "fm_group_slack_complete",
+  "fm_group_slack_set_channel", "fm_group_slack_disconnect", "fm_group_slack_token",
+  "fm_group_slack_disable", "fm_group_slack_send_begin", "fm_group_slack_send_finish",
+] as const;
+
 const tables = [
+  ...slackTables,
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants", "fm_prep_requests",
   "fm_placements", "fm_notion_tokens",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments",
 ] as const;
 const rpcs = [
+  ...slackRpcs,
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_today", "fm_mcp_add_task",
   "fm_mcp_prep_claim", "fm_mcp_prep_complete", "fm_mcp_pairing_offer", "fm_queue_prep_requests",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
