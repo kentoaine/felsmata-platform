@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ChartNoAxesColumn, Lock } from "lucide-react";
 import {
-  axisLabels, conditionRepository, levelLabels, sortConditions, stateLabels, timeLabel, todayLabel,
+  axisLabels, conditionRepository, levelLabels, msUntilNextDay, sortConditions, stateLabels, timeLabel, todayLabel,
   type Axes, type Band, type ConditionRepository, type Level, type MemberCondition,
 } from "./conditions";
 import { memberInitial } from "./tasks";
@@ -70,6 +70,11 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
   }, []);
   useEffect(() => {
     if (stopped) return;
+    const timer = setTimeout(reload, msUntilNextDay(new Date()));
+    return () => clearTimeout(timer);
+  }, [revision, stopped]);
+  useEffect(() => {
+    if (stopped) return;
     let active = true;
     void repository.load(groupId).then(members => {
       if (active) setData({ members: sortConditions(members), loadedAt: new Date() });
@@ -102,7 +107,7 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
               {member.name}{member.id === userId && "（あなた）"}</span></th>
             <td><State member={member} /></td>
             {shared && !shared.axes
-              ? <td colSpan={2} className="condition-overall">総合だけを共有</td>
+              ? <td colSpan={2} className="condition-overall">軸の段階なし</td>
               : <><Axis axis="sleep" band={shared?.axes?.sleep} /><Axis axis="schedule" band={shared?.axes?.schedule} /></>}
             <td>{shared ? <time dateTime={shared.updatedAt}>{timeLabel(shared.updatedAt)}</time> : "—"}</td>
           </tr>;

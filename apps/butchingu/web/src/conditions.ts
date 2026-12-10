@@ -53,5 +53,12 @@ export function todayLabel(now: Date) {
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value;
   return `${part("month")}月${part("day")}日（${part("weekday")}）`;
 }
+export function msUntilNextDay(now: Date) {
+  const parts = new Intl.DateTimeFormat("en-US", { ...tokyo, hourCycle: "h23", hour: "numeric", minute: "numeric", second: "numeric" })
+    .formatToParts(new Date(now.getTime() - dayStartsAtHour * 3_600_000));
+  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find(item => item.type === type)?.value);
+  const elapsed = ((part("hour") * 60 + part("minute")) * 60 + part("second")) * 1000 + now.getUTCMilliseconds();
+  return 86_400_000 - elapsed;
+}
 export const timeLabel = (iso: string) =>
   new Intl.DateTimeFormat("ja-JP", { ...tokyo, hour: "numeric", minute: "2-digit" }).format(new Date(iso));

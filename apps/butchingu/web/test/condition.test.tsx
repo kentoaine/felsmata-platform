@@ -40,13 +40,14 @@ it("余裕が少ない順に並べ、更新待ちと非公開を最後に置く"
     ["余裕あり1人", "いつもどおり1人", "余裕は少なめ2人", "非公開・更新待ち2人"]);
 });
 
-it("3つの状態を出し分け、総合だけの人には軸を出さない", async () => {
+it("3つの状態を出し分け、軸の段階が無い人には出ているものだけを言う", async () => {
   open();
   await screen.findByRole("table");
   expect(cells("メンバーB")).toEqual(["余裕あり", "長め", "ゆとりほぼなし", "9:05"]);
   expect(cells("メンバーE")).toEqual(["いつもどおり", "短め", "", "9:05"]);
   expect(cells("メンバーF")).toEqual(["余裕は少なめ", "基準付近", "ゆとり少なめ", "9:05"]);
-  expect(cells("メンバーD")).toEqual(["余裕は少なめ", "総合だけを共有", "8:40"]);
+  expect(cells("メンバーD")).toEqual(["余裕は少なめ", "軸の段階なし", "8:40"]);
+  expect(document.body.textContent).not.toContain("総合だけ");
   expect(cells("メンバーC")).toEqual(["更新待ち", "", "", "—"]);
   expect(cells("メンバーA")).toEqual(["非公開", "", "", "—"]);
   expect(screen.getByRole("cell", { name: "長め" }).getAttribute("title")).toBe("睡眠 長め");
@@ -73,6 +74,35 @@ it("読み込みに失敗したら再試行でき、前面に戻ったときに�
   await screen.findByRole("table");
   expect(repository.load).toHaveBeenCalledTimes(3);
   expect(repository.load).toHaveBeenLastCalledWith("g");
+});
+
+it("開いたまま東京の 4 時を過ぎたら読み直し、見出しの日付を変える", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-09T18:59:00Z"));
+  const repository = open();
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByText(/^12月9日（水）/)).toBeTruthy();
+  expect(repository.load).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(59_999); });
+  expect(repository.load).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(repository.load).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(/^12月10日（木）/)).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(86_399_999); });
+  expect(repository.load).toHaveBeenCalledTimes(2);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(repository.load).toHaveBeenCalledTimes(3);
+  expect(screen.getByText(/^12月11日（金）/)).toBeTruthy();
+});
+
+it("閉じたら 4 時の読み直しを止める", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-09T18:59:00Z"));
+  const repository = open();
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  cleanup();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(repository.load).toHaveBeenCalledTimes(1);
 });
 
 it("停止中のチームでは読み込まない", () => {

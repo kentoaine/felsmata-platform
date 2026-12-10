@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "../src/api";
-import { conditionRepository as repo, todayLabel } from "../src/conditions";
+import { conditionRepository as repo, msUntilNextDay, todayLabel } from "../src/conditions";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
@@ -44,4 +44,11 @@ it("点数・回復の軸・形の合わない行を含む応答を拒む", asyn
 it("今日を東京の 4 時で区切る", () => {
   expect(todayLabel(new Date("2026-12-09T18:59:00Z"))).toBe("12月9日（水）");
   expect(todayLabel(new Date("2026-12-09T19:00:00Z"))).toBe("12月10日（木）");
+});
+
+it("次の東京 4 時までの時間を返す", () => {
+  expect(msUntilNextDay(new Date("2026-12-09T18:59:00Z"))).toBe(60_000);
+  expect(msUntilNextDay(new Date("2026-12-09T19:00:00Z"))).toBe(86_400_000);
+  expect(msUntilNextDay(new Date("2026-12-09T18:59:59.250Z"))).toBe(750);
+  expect(msUntilNextDay(new Date("2026-12-10T03:00:00Z"))).toBe(16 * 3_600_000);
 });

@@ -40,5 +40,5 @@
 .condition-band i { width: 20px; height: 8px; border-radius: 2px; background: var(--track); }
 .condition-band i[data-filled=true] { background: var(--axis); }
 .condition-axis small { display: block; margin-top: 4px; font-size: var(--meta); }
-.condition-overall { color: var(--text-3); font-size: var(--caption); }
+.condition-overall { color: var(--text-2); font-size: var(--caption); }
 .condition-page small.condition-note { font-size: var(--meta); }
