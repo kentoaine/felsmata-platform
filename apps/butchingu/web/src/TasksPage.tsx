@@ -60,7 +60,7 @@ function MyTaskRow({ task, groupTaskId, onShare }: { task: MyTask; groupTaskId?:
   </li>;
 }
 
-function MyFelsmataTasks({ load, group, onShare }: { load: ListMyTasks; group: TaskData; onShare?: ShareTask }) {
+function MyFelsmataTasks({ load, taskLinks, onShare }: { load: ListMyTasks; taskLinks: TaskData["taskLinks"]; onShare?: ShareTask }) {
   const [tasks, setTasks] = useState<MyTask[] | null>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -72,15 +72,13 @@ function MyFelsmataTasks({ load, group, onShare }: { load: ListMyTasks; group: T
     setTasks(undefined);
     setRevision(value => value + 1);
   }
-  const importedIds = new Set(group.tasks.filter(task => task.linkDirection === "to_felsmata").map(task => task.linkedFmTaskId));
 
   return <section className="my-felsmata-tasks" aria-labelledby="my-felsmata-tasks">
     <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small>グループに出したタスクは、題名つきでチームに見えます。</small></header>
     {tasks === undefined ? <p role="status">FELSMATA のタスクを読み込み中</p>
       : tasks === null ? <div role="alert">FELSMATA のタスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
         : tasks.length ? <ul>{tasks.map(task =>
-          <MyTaskRow key={task.id} task={task} groupTaskId={group.taskLinks.get(task.id)}
-            onShare={importedIds.has(task.id) ? undefined : onShare} />)}</ul>
+          <MyTaskRow key={task.id} task={task} groupTaskId={taskLinks.get(task.id)} onShare={onShare} />)}</ul>
           : <small>未完了のタスクはありません</small>}
   </section>;
 }
@@ -178,7 +176,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       })}</div>
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
     </>}
-    {kind === "personal" && <MyFelsmataTasks load={myTasks} group={data} onShare={readOnly ? undefined : toggleShare} />}
+    {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}

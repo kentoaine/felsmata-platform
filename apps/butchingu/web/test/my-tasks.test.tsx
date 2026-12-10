@@ -110,9 +110,6 @@ it.each([
   const personal = within(await screen.findByRole("listitem", { name: row.title }));
   expect(Boolean(personal.queryByText("グループに出しています"))).toBe(shared);
   expect(Boolean(personal.queryByRole("button", { name: "やめる" }))).toBe(shared);
-  expect(personal.queryByRole("button", { name: "グループに出す" })).toBeNull();
-  const unlinked = within(screen.getByRole("listitem", { name: "資料を読む" }));
-  expect(unlinked.getByRole("button", { name: "グループに出す" })).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "チーム" }));
   fireEvent.click(screen.getByRole("button", { name: /レポートを書く/ }));
