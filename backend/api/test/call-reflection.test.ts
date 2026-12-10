@@ -47,7 +47,7 @@ const applyArgs = z.object({
 function task(id: string, title: string): TaskWithSteps {
   return {
     id, category_id: null, title, goal: "", due_at: null, planned_at: null, load: "normal", status: "open", source: "manual",
-    created_at: "2026-12-01T00:00:00Z", completed_at: null, decompose_failed: false, fm_task_steps: [],
+    created_at: "2026-12-01T00:00:00Z", completed_at: null, decompose_failed: false, fm_task_phases: [], fm_task_steps: [],
   };
 }
 

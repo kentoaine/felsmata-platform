@@ -87,7 +87,7 @@ function setup(candidates = [candidate()]) {
     captures.add(id);
     return Response.json(true);
   });
-  const savedTasks = () => tasks.map((t) => ({ ...t, fm_task_steps: steps.filter((s) => s.task_id === t.id) }));
+  const savedTasks = () => tasks.map((t) => ({ ...t, fm_task_phases: [], fm_task_steps: steps.filter((s) => s.task_id === t.id) }));
   const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>((url, init) => {
     const endpoint = url.split("?")[0];
     if (url === openai && init.method === "POST") return Promise.resolve(model());
@@ -308,6 +308,6 @@ it("既存の POST /v1/tasks は見積もりを分割し、従来の単一タス
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: task.title, minutes: 60 }),
   }, {});
   expect(response.status).toBe(201);
-  expect(await response.json()).toEqual({ ...task, fm_task_steps: steps });
+  expect(await response.json()).toEqual({ ...task, fm_task_phases: [], fm_task_steps: steps });
   expect(fetcher.mock.calls[1]).toMatchObject([`${stepsURL}?select=*`, { method: "POST", body: JSON.stringify(inputSteps) }]);
 });

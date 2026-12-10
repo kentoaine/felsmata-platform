@@ -12,7 +12,7 @@ const steps = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-
 const task: TaskWithSteps = {
   id: taskId, title: "統計のレポート", goal: "考察を3段落", source: "manual", status: "open", load: "normal",
   due_at: "2026-12-12T23:59:00+09:00", category_id: null, created_at: "2026-12-01T00:00:00Z", completed_at: null, decompose_failed: false,
-  fm_task_steps: steps.map((id, position) => ({ id, position, task_id: taskId, title: `先行研究を読む${String(position + 1)}`, minutes: 25, done_at: null })),
+  fm_task_phases: [], fm_task_steps: steps.map((id, position) => ({ id, position, task_id: taskId, title: `先行研究を読む${String(position + 1)}`, minutes: 25, done_at: null })),
 };
 const at = (minutes: number) => now + minutes * 60_000;
 const plan = {

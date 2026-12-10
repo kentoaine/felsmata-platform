@@ -13,7 +13,7 @@ function task(id: string, title: string, dueAt: string | null, steps: number): T
   return {
     id, category_id: null, title, goal: "", due_at: dueAt, load: "normal", status: "open", source: "manual",
     created_at: "2026-12-01T00:00:00+09:00", completed_at: null, decompose_failed: false,
-    fm_task_steps: Array.from({ length: steps }, (_, position) => ({
+    fm_task_phases: [], fm_task_steps: Array.from({ length: steps }, (_, position) => ({
       id: `${id.slice(0, 35)}${String(position)}`, task_id: id, title: `${title}の一歩${String(position + 1)}`,
       minutes: 25, position, done_at: null,
     })),

@@ -17,7 +17,7 @@ const profile: ProfileRow = {
 function task(id: string, load: TaskWithSteps["load"]): TaskWithSteps {
   return {
     id, category_id: null, title: id, goal: "", due_at: null, load, status: "open", source: "manual",
-    created_at: "2026-12-01T00:00:00+09:00", completed_at: null, decompose_failed: false, fm_task_steps: [],
+    created_at: "2026-12-01T00:00:00+09:00", completed_at: null, decompose_failed: false, fm_task_phases: [], fm_task_steps: [],
   };
 }
 
