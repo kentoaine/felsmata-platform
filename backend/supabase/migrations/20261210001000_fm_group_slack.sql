@@ -1,7 +1,10 @@
 begin;
 
+-- 要件 §4.3 の connector_connections のうち、フェーズ1の provider = slack の行だけを持つ。
 create table public.fm_group_slack_connections (
+  id uuid not null unique default gen_random_uuid(),
   group_id uuid primary key references public.fm_group_groups on delete cascade,
+  provider text not null default 'slack' check (provider = 'slack'),
   workspace_id text not null,
   workspace_name text not null,
   bot_user_id text not null,
@@ -12,13 +15,16 @@ create table public.fm_group_slack_connections (
   revision bigint not null,
   -- Slack がトークンの失効を返したら入る。無効の間は送らず、owner の再接続を待つ（AC-2-15）。
   disabled_at timestamptz,
+  status text not null generated always as (case when disabled_at is null then 'active' else 'disabled' end) stored,
   updated_at timestamptz not null default now(),
   check ((channel_id is null) = (channel_name is null))
 );
 alter table public.fm_group_slack_connections enable row level security;
 revoke all on public.fm_group_slack_connections from public, anon, authenticated;
--- メンバーが読めるのは、接続済みか・ワークスペース名・投稿先の名前・照合用の revision・無効かどうかだけ（§5.2）。
-grant select (group_id, workspace_name, channel_name, revision, disabled_at) on public.fm_group_slack_connections to authenticated;
+-- メンバーが読めるのは、接続済みか・provider・状態・ワークスペース名・投稿先の名前・照合用の revision・無効かどうかだけ（§5.2）。
+-- 接続の id は返さない。
+grant select (group_id, provider, status, workspace_name, channel_name, revision, disabled_at)
+  on public.fm_group_slack_connections to authenticated;
 create policy member_read on public.fm_group_slack_connections for select to authenticated
   using (public.fm_group_role(group_id) is not null);
 
@@ -124,13 +130,25 @@ begin
   if not found then raise sqlstate 'PT409' using message = 'slack not connected'; end if;
 end $$;
 
-create function public.fm_group_slack_disconnect(p_group_id uuid) returns void
+-- p_revision は API が暗号文と一緒に読んだ revision。いまの接続と合わなければ消さずに 409。
+-- その間に再導入された新しい接続は消さない。暗号文が無い・読み出せなかったときは null で、無条件に消す。
+-- 返す値は Slack のトークンを失効させてよいか。同じワークスペースを複数のグループが同じ Bot でつなげるので、
+-- そのワークスペースの有効な接続がほかのグループに残っている間は false（共有 Bot を失効させない）。
+create function public.fm_group_slack_disconnect(p_group_id uuid, p_revision bigint) returns boolean
 language plpgsql security definer set search_path = '' as $$
+declare removed text;
 begin
   perform fm_private.lock_slack_owner(p_group_id, true);
   delete from fm_private.group_slack_states where group_id = p_group_id;
-  delete from public.fm_group_slack_connections where group_id = p_group_id;
-  if found then perform fm_private.next_slack_revision(p_group_id); end if;
+  if p_revision is not null
+    and (select revision from public.fm_group_slack_connections where group_id = p_group_id) is distinct from p_revision then
+    raise sqlstate 'PT409' using message = 'slack connection changed';
+  end if;
+  delete from public.fm_group_slack_connections where group_id = p_group_id returning workspace_id into removed;
+  if removed is null then return false; end if;
+  perform fm_private.next_slack_revision(p_group_id);
+  return not exists (select from public.fm_group_slack_connections
+    where workspace_id = removed and disabled_at is null);
 end $$;
 
 -- Slack がトークンの失効を返したら、接続を無効にする。Worker の service role だけが呼ぶ。
@@ -199,12 +217,12 @@ $$;
 
 revoke all on function public.fm_group_slack_begin(uuid,text), public.fm_group_slack_state_group(text),
   public.fm_group_slack_complete(text,text,text,text,text), public.fm_group_slack_set_channel(uuid,text,text),
-  public.fm_group_slack_disconnect(uuid), public.fm_group_slack_disable(uuid,bigint),
+  public.fm_group_slack_disconnect(uuid,bigint), public.fm_group_slack_disable(uuid,bigint),
   public.fm_group_slack_send_begin(uuid,uuid,bigint), public.fm_group_slack_send_finish(uuid,text),
   public.fm_group_slack_token(uuid) from public, anon, authenticated;
 grant execute on function public.fm_group_slack_begin(uuid,text), public.fm_group_slack_state_group(text),
   public.fm_group_slack_complete(text,text,text,text,text), public.fm_group_slack_set_channel(uuid,text,text),
-  public.fm_group_slack_disconnect(uuid),
+  public.fm_group_slack_disconnect(uuid,bigint),
   public.fm_group_slack_send_begin(uuid,uuid,bigint), public.fm_group_slack_send_finish(uuid,text) to authenticated;
 grant execute on function public.fm_group_slack_token(uuid), public.fm_group_slack_disable(uuid,bigint) to service_role;
 

@@ -29,35 +29,51 @@ function redirectUri(c: Context<SlackEnv>) {
 
 // メンバーにも owner にも同じものだけを返す（§5.2）。照合用の revision は流れB の「送る」が使う。
 const connection = z.object({
-  workspace_name: z.string(), channel_name: z.string().nullable(), revision: z.number().int(), disabled_at: z.string().nullable(),
+  provider: z.literal("slack"), status: z.enum(["active", "disabled"]),
+  workspace_name: z.string(), channel_name: z.string().nullable(), revision: z.number().int(),
 });
 async function readConnection(db: Db, groupId: string) {
-  const query = `${groupFilter(groupId)}&select=workspace_name,channel_name,revision,disabled_at`;
+  const query = `${groupFilter(groupId)}&select=provider,status,workspace_name,channel_name,revision`;
   const [row] = await db.select("fm_group_slack_connections", query, connection);
   if (!row) return null;
-  return { connected: true, provider: "slack", workspace_name: row.workspace_name, channel_name: row.channel_name,
-    revision: row.revision, status: row.disabled_at ? "reconnect_required" : "active" } as const;
-}
-
-/**
- * 暗号文の読み出しと、失効による接続の無効化に使う service role の窓口。
- * 本人の確認（owner か active なメンバーか）を本人の JWT で済ませてから使う。鍵が無いときは、本人の確認より前に 503 にする。
- */
-function serviceDb(c: Context<SlackEnv>) {
-  const key = c.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new HttpError(503, "slack_not_configured");
-  return new Db(c.env.SUPABASE_URL, key);
+  return { connected: true, provider: row.provider, workspace_name: row.workspace_name, channel_name: row.channel_name,
+    revision: row.revision, status: row.status === "disabled" ? "reconnect_required" : "active" } as const;
 }
 
 const stored = z.object({
   token_cipher: z.string(), workspace_id: z.string(), channel_id: slack.channelId.nullable(), revision: z.number().int(),
 });
-async function storedCredential(c: Context<SlackEnv>, reader: Db, groupId: string) {
-  const [row] = await reader.rpc("fm_group_slack_token", { p_group_id: groupId }, stored.array());
-  if (!row) throw new HttpError(409, "slack_not_connected");
+
+/**
+ * service role の窓口。呼べるのはトークンの読み出し（fm_group_slack_token）と、失効による接続の無効化
+ * （fm_group_slack_disable）の2つだけ（本人の 2026-12-10 20:01 の決定）。
+ * 本人の確認（owner か active なメンバーか）を本人の JWT で済ませてから使う。鍵が無いときは、本人の確認より前に 503 にする。
+ */
+function serviceDb(c: Context<SlackEnv>) {
+  const key = c.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) throw new HttpError(503, "slack_not_configured");
+  const db = new Db(c.env.SUPABASE_URL, key);
+  return {
+    token: async (groupId: string) => {
+      const [row] = await db.rpc("fm_group_slack_token", { p_group_id: groupId }, stored.array());
+      return row ?? null;
+    },
+    disable: async (groupId: string, tokenRevision: number) => {
+      await db.rpc("fm_group_slack_disable", { p_group_id: groupId, p_revision: tokenRevision }, z.unknown());
+    },
+  };
+}
+type ServiceDb = ReturnType<typeof serviceDb>;
+
+async function credentialOf(c: Context<SlackEnv>, groupId: string, row: z.infer<typeof stored>) {
   const { token, workspaceId } = await slack.decryptToken(c.var.slack.key, groupId, row.token_cipher);
   if (workspaceId !== row.workspace_id) throw new HttpError(502, "invalid_slack_token");
   return { token, channelId: row.channel_id, revision: row.revision };
+}
+async function storedCredential(c: Context<SlackEnv>, service: ServiceDb, groupId: string) {
+  const row = await service.token(groupId);
+  if (!row) throw new HttpError(409, "slack_not_connected");
+  return credentialOf(c, groupId, row);
 }
 
 async function requireRole(c: Context<SlackEnv>, groupId: string, write: boolean) {
@@ -66,9 +82,6 @@ async function requireRole(c: Context<SlackEnv>, groupId: string, write: boolean
 }
 
 const reconnectRequired = (error: unknown) => error instanceof HttpError && error.code === "slack_reconnect_required";
-async function disable(service: Db, groupId: string, tokenRevision: number) {
-  await service.rpc("fm_group_slack_disable", { p_group_id: groupId, p_revision: tokenRevision }, z.unknown());
-}
 
 async function ownerChannels(c: Context<SlackEnv>, groupId: string) {
   const service = serviceDb(c);
@@ -77,7 +90,7 @@ async function ownerChannels(c: Context<SlackEnv>, groupId: string) {
   try {
     return await slack.channels(token);
   } catch (error) {
-    if (reconnectRequired(error)) await disable(service, groupId, revision);
+    if (reconnectRequired(error)) await service.disable(groupId, revision);
     throw error;
   }
 }
@@ -151,14 +164,18 @@ export const groupSlack = new Hono<SlackEnv>()
     }, z.unknown());
     return c.body(null, 204);
   })
-  // 停止したグループでも owner は解除できる。Slack 側の失効に失敗しても、取り出せなくても、DB からは消す。
+  // 停止したグループでも owner は解除できる。Slack 側の失効に失敗しても、復号できなくても、DB からは消す。
+  // 読んだ revision の接続だけを消し（合わなければ 409）、同じワークスペースの有効な接続がほかに無いときだけ失効させる。
+  // 暗号文の読み出し自体が失敗したときは revision が分からないので、revision なし（null）で無条件に消し、失効はさせない。
   .delete(base, validate("param", groupParam), async c => {
     const { groupId } = c.req.valid("param");
     const service = serviceDb(c);
     await requireRole(c, groupId, false);
-    const credential = await storedCredential(c, service, groupId).catch(() => null);
-    await c.var.db.rpc("fm_group_slack_disconnect", { p_group_id: groupId }, z.unknown());
-    if (credential) await slack.revoke(credential.token).catch(() => undefined);
+    const row = await service.token(groupId).catch(() => null);
+    const credential = row && await credentialOf(c, groupId, row).catch(() => null);
+    const revocable = await c.var.db.rpc("fm_group_slack_disconnect",
+      { p_group_id: groupId, p_revision: row?.revision ?? null }, z.boolean());
+    if (revocable && credential) await slack.revoke(credential.token).catch(() => undefined);
     return c.body(null, 204);
   })
   .post(`${base}/messages`, limitSend, validate("param", groupParam), validate("json", message), async c => {
@@ -195,7 +212,7 @@ export const groupSlack = new Hono<SlackEnv>()
       throw error;
     } finally {
       await c.var.db.rpc("fm_group_slack_send_finish", { p_send_id: sendId, p_result: result }, z.unknown());
-      if (revokedRevision !== null) await disable(service, groupId, revokedRevision);
+      if (revokedRevision !== null) await service.disable(groupId, revokedRevision);
     }
   })
   .onError((error, c) => {

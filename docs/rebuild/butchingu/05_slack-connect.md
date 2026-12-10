@@ -9,15 +9,55 @@ Bot のスコープは `chat:write`、`channels:read`、`groups:read`。owner �
 
 API は10分間有効な state のハッシュを本人とグループに結び付ける。導入時に Bot の種別とワークスペース・Bot ユーザーの ID を照合し、state を一度だけ消費する。トークンは AES-256-GCM で暗号化し、グループ ID を追加認証データに含めて非公開の表に保存する。再導入したら投稿先を選び直す。
 
-暗号文を取り出す関数 `fm_group_slack_token` と、接続を無効にする関数 `fm_group_slack_disable` は `service_role` だけが実行できる（`authenticated`・`anon` は拒否。メンバーが PostgREST から他のメンバーの Slack 連携を止められないようにする）。API は Worker の secret `SUPABASE_SERVICE_ROLE_KEY` で作った別の窓口をこの2つの関数にだけ使い、ほかの経路では使わない。呼ぶ前に、本人の JWT で owner か active なメンバーかを確かめる。鍵が未設定の間、送信・解除・チャンネルの照会は 503 `slack_not_configured` を返す。
+## 前提の変更: Worker が service role の鍵を持つ
 
-メンバーにも owner にも、接続済みか・provider・ワークスペース名・投稿先の名前・照合用の `revision`・状態（`active`／`reconnect_required`）だけを返す。ワークスペースの ID、Bot ユーザーの ID、導入した人、チャンネルの ID は、API の応答にも PostgREST の select（列の権限）にも出さない。owner の投稿先の選択は、Slack から読んだチャンネルの一覧で行う。`revision` は導入・投稿先の変更・解除のたびに上がり、解除して再導入しても前の値には戻らない。
+〔本人の 2026-12-10 20:01 の決定〕Worker（`felsmata-api`）は `SUPABASE_SERVICE_ROLE_KEY` を持つ。DB の関数だけで済ませる案（専用ロールなど）は採らなかった。これまでの「Worker はサービスキーを持たない」という前提（`01_requirements.md` §10.5 の 6、§11.4 の b）はこの決定で変わった。適用済みの migration（`20261207000200_fm_mcp.sql`、`20261209000400_fm_mcp_oauth.sql`）の冒頭の注記は、書いた時点の前提のまま残している（適用済みなので書き換えない）。
 
-解除は owner だけ（停止したグループでもできる。導入・投稿先の変更・送信は停止で止まる）。owner を確かめ、暗号文を取り出し、DB の接続と暗号文を消してから、Slack の `auth.revoke` でトークンを失効させる。`auth.revoke` が失敗しても、暗号文を取り出せない・復号できないときも、DB からは消して 204 を返す。トークンと Slack の応答本文はログに出さない。
+使う範囲は Slack のトークンの読み出し（`fm_group_slack_token`）と無効化（`fm_group_slack_disable`）だけ。
+
+- コードの場所: `backend/api/src/routes/group-slack.ts` の `serviceDb`。この2つの RPC を呼ぶ関数だけを返し、Db そのものは外に渡さない。`backend/api/test/service-role.test.ts` が、鍵が `env.ts` と `group-slack.ts` の外に出てこないことと、呼ぶ RPC がこの2つだけであることをソースから確かめる。
+- 使う経路は3つ: 解除（`DELETE /v1/groups/:groupId/slack`。読み出し）、送信（`POST …/slack/messages`。読み出しと、失効を受けたときの無効化）、チャンネルの照会（`GET …/slack/channels` と `PUT …/slack/channel`。読み出しと、失効を受けたときの無効化）。
+- 呼ぶ前に、本人の JWT で確かめる。解除とチャンネルの照会は owner か（`fm_group_role`）、送信は active なメンバーか（`fm_group_slack_send_begin`）。
+- 鍵が未設定の間、この3つの経路は本人の確認より前に 503 `slack_not_configured` を返す。
+- DB では、この2つの関数は `service_role` だけが実行できる（`authenticated`・`anon` は拒否。メンバーが PostgREST から他のメンバーの Slack 連携を止められないようにする）。
+- この鍵を定期のジョブに使うか（Q12 の b）は、この決定では決まっていない。
+
+## 接続の表
+
+`fm_group_slack_connections` は、要件 §4.3 の `connector_connections` のうち provider = slack の行だけを持つ。列は `id`（uuid、一意）、`provider`（`slack` だけ）、`status`（`disabled_at` から作る `active`／`disabled`）、`revision`、`disabled_at` ほか。要件 §4.3 の status の値は `active`／`revoked` で、この表の `disabled` と名前が違う。接続 ID の照合（AC-2-46）は入れていない（保留）。
+
+メンバーにも owner にも、接続済みか・provider・ワークスペース名・投稿先の名前・照合用の `revision`・状態だけを返す。API の応答の状態は `active`／`reconnect_required`（DB の `disabled` を WEB の言葉に直したもの）。接続の `id`、ワークスペースの ID、Bot ユーザーの ID、導入した人、チャンネルの ID は、API の応答にも PostgREST の select（列の権限）にも出さない。owner の投稿先の選択は、Slack から読んだチャンネルの一覧で行う。`revision` は導入・投稿先の変更・解除のたびに上がり、解除して再導入しても前の値には戻らない。
+
+## 解除と共有 Bot
+
+同じワークスペースを複数のグループがつなげる（同じ Slack アプリの Bot なので、Slack が同じトークンを返すおそれがある。実際にそう動くかは確かめていない）。解除では、そのワークスペースの最後の1件のときだけトークンを失効させる。
+
+解除は owner だけ（停止したグループでもできる。導入・投稿先の変更・送信は停止で止まる）。
+
+1. owner を確かめ、service role の窓口で暗号文と `revision` を読む。
+2. `fm_group_slack_disconnect` に読んだ `revision` を渡す。DB はいまの接続の `revision` と一致するときだけ接続と暗号文を消す。合わなければ（その間に再導入された）消さずに 409 を返し、Slack にも何もしない。
+3. DB は消したあと、同じワークスペース（`workspace_id`）の有効な接続（`disabled_at` が空）がほかのグループに残っているかを同じトランザクションで調べ、残っていなければ true を返す。無効の接続は数えない。
+4. API は true のときだけ Slack の `auth.revoke` でトークンを失効させる。
+
+`auth.revoke` が失敗しても、復号できないときも、DB からは消して 204 を返す（復号できないときは失効させられない）。暗号文が無いときは `revision` を空（null）で渡し、接続が無ければ何も消さずに 204。暗号文の読み出しそのもの（service role の RPC）が失敗したときも、`revision` を空（null）で渡す。DB は `revision` が空なら照合せずに接続を消し、API は `auth.revoke` を呼ばずに 204 を返す（トークンが無いので失効させられない）。`revision` が空のときは 409 にならないので、読み出しのあとに再導入された接続も消える（その接続のトークンは失効させない）。トークン、Slack の応答本文、読み出しの失敗の中身はログにも応答にも出さない。
+
+DB の判定と `auth.revoke` の呼び出しの間に、別のグループが同じワークスペースを導入し直すと、その新しい接続のトークンが失効することがある（DB のトランザクションの外なので防げない）。その接続は送信で `slack_reconnect_required` になり、owner の再導入で戻る。
+
+## トークンの失効
 
 Slack がトークンの失効（`token_revoked`・`token_expired`・`invalid_auth`・`account_inactive`・`not_authed`）を返したら、接続を無効にし（`disabled_at`）、409 `slack_reconnect_required` を返す。無効にするときは、失効を受けたトークンと一緒に読んだ `revision` を `fm_group_slack_disable` に渡し、いまの接続の `revision` と一致したときだけ無効にする（その間に再導入・投稿先の変更があった新しい接続は巻き込まない）。送信のときは、本人の記録を failed にしてから、service role の窓口で無効にする（本人の JWT で呼ぶ `fm_group_slack_send_finish` は本人の記録の結果を書くだけで、接続には触らない）。無効の間は送らない。WEB は「再接続してください」と出し、owner は再導入で戻す。Slack の 429 は `Retry-After` の秒数を応答のヘッダと本文の `retry_after` で返し、自動で待って再送はしない。
 
-流れA は「表示名さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。」の文面を作る（`conditionNoticeText`。AC-2-08、2026-12-10 13:25 の決定）。受けるのは low だけで、good・steady は例外にする。段階の言葉は WEB のコンディション画面の low と同じ。会議名、回復の見込み、軸、数値は入れない。表示名の Slack 記法は無害にする。本人が選んだときに軸を添える形は、本人の答えを待つので入れていない。自動投稿は Jev の判定を待つので、どこからも呼び出していない。
+## 流れA の文面
+
+流れA は「表示名さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。」の文面を作る（`conditionNoticeText`。AC-2-08、`01_requirements.md` §3.2.3）。根拠は次の3つ。
+
+1. 前の決定「欠席や予定変更の連絡ではありません。会議名は入れない」を「会議の参加は厳しいかも」に変える。〔決定 2026-12-10 12:56、利用者、質問カード〕
+2. 「会議の参加は厳しいかも」と、コンディションの段階（Q3 の 1、段階だけ）の両方を書く。回復の見通しは入れない。〔決定 2026-12-10 13:25、利用者、チャット〕
+3. 「本人が共有を許可しています。」は入れない。一言と段階だけ。〔本人の 2026-12-10 20:01 の決定〕
+
+受けるのは low だけで、good・steady は例外にする（AC-2-08）。段階の言葉は WEB のコンディション画面の low と同じ。会議名、回復の見込み、軸、数値は入れない。表示名の Slack 記法は無害にする。本人が選んだときに軸を添える形は、本人の答えを待つので入れていない。自動投稿は Jev の判定を待つので、どこからも呼び出していない。
+
+## 流れB の送信
 
 流れB の辞退文は本人が「送る」を押したときにだけ投稿する（`POST /v1/groups/:groupId/slack/messages`。グループの active なメンバーが送れる。所属外と停止中のグループは送れない）。
 

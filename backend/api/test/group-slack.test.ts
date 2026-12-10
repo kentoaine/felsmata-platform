@@ -15,7 +15,7 @@ const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encr
 const bot = { workspaceId: "T1", token: "test-credential" };
 const cipher = await encryptToken(key, groupId, bot);
 const grant = { access_token: bot.token, token_type: "bot", bot_user_id: "U1", team: { id: "T1", name: "Workspace" }, ok: true };
-const visible = { workspace_name: "Workspace", channel_name: "first", revision: 3, disabled_at: null };
+const visible = { provider: "slack", status: "active", workspace_name: "Workspace", channel_name: "first", revision: 3 };
 const stored = [{ token_cipher: cipher, workspace_id: "T1", channel_id: "C1", revision: 3 }];
 const send = (method: string, path: string, body?: object, origin = web, extra: object = {}) =>
   request(method, path, body, { bindings: { ...bindings, ...extra }, origin });
@@ -27,7 +27,8 @@ function mockServices(rows: Record<string, unknown>, ...replies: Response[]) {
     expect(new Headers(init.headers).get("apikey")).toBe(serviceKey);
     if (url.pathname === "/rest/v1/rpc/fm_group_slack_disable") return Response.json(null);
     expect(url.pathname).toBe("/rest/v1/rpc/fm_group_slack_token");
-    return Response.json(rows["service:token"] ?? stored);
+    const token = rows["service:token"];
+    return token instanceof Response ? token : Response.json(token ?? stored);
   });
   const provider = vi.fn((url: URL, init: RequestInit) => {
     expect(url.origin).toBe("https://slack.com");
@@ -134,8 +135,8 @@ it("接続情報は接続済みか・provider・ワークスペース名・投�
   const res = await send("GET", base);
   expect(await res.json()).toEqual({ connected: true, provider: "slack", workspace_name: "Workspace", channel_name: "first",
     revision: 3, status: "active" });
-  expect(db.mock.calls[0]?.[0].searchParams.get("select")).toBe("workspace_name,channel_name,revision,disabled_at");
-  mockServices({ fm_group_slack_connections: [{ ...visible, disabled_at: new Date().toISOString() }] });
+  expect(db.mock.calls[0]?.[0].searchParams.get("select")).toBe("provider,status,workspace_name,channel_name,revision");
+  mockServices({ fm_group_slack_connections: [{ ...visible, status: "disabled" }] });
   expect(await (await send("GET", base)).json()).toMatchObject({ status: "reconnect_required" });
   mockServices({ fm_group_slack_connections: [] });
   expect(await (await send("GET", base)).json()).toEqual({ connected: false });
@@ -341,15 +342,41 @@ it("Slack が拒んだら、トークン・本文・Slack の応答本文を応�
   }
 });
 
-const disconnecting = { "rpc/fm_group_role": "owner", "rpc/fm_group_slack_disconnect": null };
-it("解除は owner を確かめてから暗号文を取り出し、DB から消して Slack のトークンを失効させる", async () => {
+const disconnecting = { "rpc/fm_group_role": "owner", "rpc/fm_group_slack_disconnect": true };
+it("解除は owner を確かめてから暗号文を取り出し、読んだ revision の接続を DB から消して Slack のトークンを失効させる", async () => {
   const { db, provider, service } = mockServices(disconnecting, Response.json({ ok: true, revoked: true }));
   expect((await send("DELETE", base)).status).toBe(204);
   expect(dbPaths(db)).toEqual(["rpc/fm_group_role", "rpc/fm_group_slack_disconnect"]);
   expect(lastBody(db, "rpc/fm_group_role")).toBe(JSON.stringify({ p_group_id: groupId, p_write: false }));
+  expect(lastBody(db, "rpc/fm_group_slack_disconnect")).toBe(JSON.stringify({ p_group_id: groupId, p_revision: 3 }));
   expect(service).toHaveBeenCalledOnce();
   expect(provider.mock.calls.map(([url]) => url.pathname)).toEqual(["/api/auth.revoke"]);
   expect(new Headers(provider.mock.calls[0]?.[1].headers).get("Authorization")).toBe("Bearer " + bot.token);
+});
+
+// 同じワークスペースを複数のグループが同じ Bot でつなげる。失効させてよいか（ほかのグループの有効な接続が無いか）は DB が返す。
+// 他グループの接続が無効（disabled）なだけなら、DB は true を返す（group_slack.sql で確かめる）。
+it.each([
+  ["ほかのグループに同じワークスペースの有効な接続が残る", false, 0],
+  ["最後の1件", true, 1],
+] as const)("解除: %s なら、DB の答え（%s）のとおり auth.revoke を %i 回呼ぶ", async (_case, revocable, revokes) => {
+  const { db, provider } = mockServices({ ...disconnecting, "rpc/fm_group_slack_disconnect": revocable },
+    Response.json({ ok: true, revoked: true }));
+  expect((await send("DELETE", base)).status).toBe(204);
+  expect(dbPaths(db)).toContain("rpc/fm_group_slack_disconnect");
+  expect(provider.mock.calls.filter(([url]) => url.pathname === "/api/auth.revoke")).toHaveLength(revokes);
+});
+
+it("解除: 読んだ revision がいまの接続と合わない（間に再導入された）なら 409 で、Slack のトークンは失効させない", async () => {
+  const { provider } = mockServices({ "rpc/fm_group_role": "owner" });
+  const services = fetch;
+  vi.stubGlobal("fetch", (input: string, init: RequestInit) => new URL(input).pathname === "/rest/v1/rpc/fm_group_slack_disconnect"
+    ? Promise.resolve(Response.json({ code: "PT409", message: "slack connection changed" }, { status: 409 }))
+    : services(input, init));
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await send("DELETE", base);
+  expect([res.status, await res.json()]).toEqual([409, { error: "conflict" }]);
+  expect(provider).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -365,6 +392,20 @@ it.each([
   expect(dbPaths(db)).toContain("rpc/fm_group_slack_disconnect");
   const logged = JSON.stringify(log.mock.calls);
   for (const secret of [bot.token, cipher, "sensitive-slack-detail", serviceKey]) expect(logged).not.toContain(secret);
+});
+
+it("解除: 暗号文の読み出し自体が失敗したら、revision なしで DB から消して 204、Slack のトークンは失効させない", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const failure = Response.json({ code: "XX000", message: "sensitive-service-detail" }, { status: 500 });
+  const { db, provider, service } = mockServices({ ...disconnecting, "service:token": failure });
+  const res = await send("DELETE", base);
+  const body = await res.text();
+  expect([res.status, body]).toEqual([204, ""]);
+  expect(service).toHaveBeenCalledOnce();
+  expect(dbPaths(db)).toEqual(["rpc/fm_group_role", "rpc/fm_group_slack_disconnect"]);
+  expect(lastBody(db, "rpc/fm_group_slack_disconnect")).toBe(JSON.stringify({ p_group_id: groupId, p_revision: null }));
+  expect(provider).not.toHaveBeenCalled();
+  expect(JSON.stringify(log.mock.calls)).not.toContain("sensitive-service-detail");
 });
 
 it("owner 以外は解除できず、暗号文も取り出さない", async () => {

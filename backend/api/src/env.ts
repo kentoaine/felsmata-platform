@@ -4,7 +4,7 @@ export interface Env {
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;
   SLACK_TOKEN_KEY?: string;
-  /** Slack の暗号文の取り出し（fm_group_slack_token）にだけ使う。ほかの経路では使わない。 */
+  /** Slack のトークンの読み出しと無効化（fm_group_slack_token・fm_group_slack_disable）にだけ使う。ほかの経路では使わない。 */
   SUPABASE_SERVICE_ROLE_KEY?: string;
   BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;
