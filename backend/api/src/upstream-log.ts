@@ -16,6 +16,7 @@ const rpcs = [
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
   "fm_group_role", "fm_group_slack_begin", "fm_group_slack_state_group", "fm_group_slack_complete",
   "fm_group_slack_set_channel", "fm_group_slack_disconnect", "fm_group_slack_token",
+  "fm_group_slack_disable", "fm_group_slack_send_begin", "fm_group_slack_send_finish",
   "fm_group_condition_shares", "fm_group_set_share", "fm_group_hide_all_shares",
 ] as const;
 

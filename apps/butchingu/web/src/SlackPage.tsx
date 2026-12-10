@@ -29,7 +29,7 @@ function ChannelPicker({ groupId, saved, busy, save }: {
   groupId: string; saved: string | null; busy: boolean; save: (channel: Channel) => void;
 }) {
   const [channels, setChannels] = useState<Channel[] | null>();
-  const [id, setId] = useState(saved ?? "");
+  const [id, setId] = useState("");
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
@@ -43,13 +43,14 @@ function ChannelPicker({ groupId, saved, busy, save }: {
     {channels === null ? <p role="alert">チャンネルを読み込めませんでした。</p> : <p>チャンネルに Bot を追加してください。</p>}
     <button disabled={busy} onClick={() => setAttempt(n => n + 1)}>チャンネルを再読み込み</button>
   </>;
-  const selected = channels.find(ch => ch.id === id);
+  const savedId = channels.find(ch => ch.name === saved)?.id ?? "";
+  const selected = channels.find(ch => ch.id === (id || savedId));
   return <>
     <label>投稿先のチャンネル<select disabled={busy} value={selected?.id ?? ""} onChange={e => setId(e.target.value)}>
       <option value="">チャンネルを選択</option>
       {channels.map(ch => <option key={ch.id} value={ch.id}>#{ch.name}</option>)}
     </select></label>
-    <button className="primary" disabled={busy || !selected || id === saved}
+    <button className="primary" disabled={busy || !selected || selected.id === savedId}
       onClick={() => { if (selected) save(selected); }}>投稿先を保存</button>
   </>;
 }
@@ -86,6 +87,11 @@ export function SlackPage({ groupId, userId, stopped }: { groupId: string; userI
   const connection = data?.connection;
   const connected = connection && "workspace_name" in connection ? connection : null;
   const manage = data?.owner && !stopped;
+  const reconnect = connected?.status === "reconnect_required";
+  const install = <button className="primary" disabled={busy} onClick={() => void act(async () => {
+    const url = await slack.install(groupId);
+    if (mounted.current) window.location.assign(url);
+  })}>{reconnect ? "Slack に再接続" : "Slack に追加"}</button>;
   return <main className="content"><h1><Plug aria-hidden="true" />コネクタ</h1>
     <section className="slack-card" aria-label="Slack"><h2>Slack</h2>
       {error && <p role="alert">{error}</p>}
@@ -93,20 +99,17 @@ export function SlackPage({ groupId, userId, stopped }: { groupId: string; userI
       {data && (connected ? <>
         <p>ワークスペース <strong>{connected.workspace_name}</strong></p>
         <p>現在の投稿先 {connected.channel_name ? `#${connected.channel_name}` : "未設定"}</p>
-        {manage && <>
-          <ChannelPicker groupId={groupId} saved={connected.channel_id} busy={busy} save={channel => void act(async () => {
+        {reconnect && <p role="status">Slack との接続が切れています。再接続してください。</p>}
+        {manage && (reconnect ? install
+          : <ChannelPicker groupId={groupId} saved={connected.channel_name} busy={busy} save={channel => void act(async () => {
             await slack.setChannel(groupId, channel);
-            setData({ ...data, connection: { ...connected, channel_id: channel.id, channel_name: channel.name } });
-          })} />
-          <button disabled={busy} onClick={() => void act(async () => {
-            await slack.disconnect(groupId);
-            setData({ ...data, connection: { connected: false } });
-          })}>接続を解除</button>
-        </>}
-      </> : manage ? <button className="primary" disabled={busy} onClick={() => void act(async () => {
-        const url = await slack.install(groupId);
-        if (mounted.current) window.location.assign(url);
-      })}>Slack に追加</button> : <p>{stopped ? "停止中のチームです。" : "owner が接続できます。"}</p>)}
+            setData({ ...data, connection: { ...connected, channel_name: channel.name } });
+          })} />)}
+        {data.owner && <button disabled={busy} onClick={() => void act(async () => {
+          await slack.disconnect(groupId);
+          setData({ ...data, connection: { connected: false } });
+        })}>接続を解除</button>}
+      </> : manage ? install : <p>{stopped ? "停止中のチームです。" : "owner が接続できます。"}</p>)}
     </section>
   </main>;
 }

@@ -6,8 +6,9 @@ type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 type Endpoint = { name: DbTable; query: string } | { name: DbRpc };
 
 /**
- * PostgREST への薄い窓口。サービスキーは持たない。
+ * PostgREST への薄い窓口。
  * 利用者のトークン（MCP では公開キー）で呼ぶので、見える範囲は RLS と DB の関数が決める。
+ * 例外は Slack の暗号文の取り出しだけで、そこでは service role の鍵で作る（routes/group-slack.ts）。
  */
 export class Db {
   constructor(

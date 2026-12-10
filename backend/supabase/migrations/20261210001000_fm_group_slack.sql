@@ -8,12 +8,17 @@ create table public.fm_group_slack_connections (
   channel_id text check (channel_id ~ '^[CG][A-Z0-9]+$'),
   channel_name text,
   installed_by uuid references auth.users on delete set null,
+  -- 導入・投稿先の変更・解除のたびに上がる。流れB の「送る」が、画面の見ていた接続と照合する（AC-2-46）。
+  revision bigint not null,
+  -- Slack がトークンの失効を返したら入る。無効の間は送らず、owner の再接続を待つ（AC-2-15）。
+  disabled_at timestamptz,
   updated_at timestamptz not null default now(),
   check ((channel_id is null) = (channel_name is null))
 );
 alter table public.fm_group_slack_connections enable row level security;
 revoke all on public.fm_group_slack_connections from public, anon, authenticated;
-grant select on public.fm_group_slack_connections to authenticated;
+-- メンバーが読めるのは、接続済みか・ワークスペース名・投稿先の名前・照合用の revision・無効かどうかだけ（§5.2）。
+grant select (group_id, workspace_name, channel_name, revision, disabled_at) on public.fm_group_slack_connections to authenticated;
 create policy member_read on public.fm_group_slack_connections for select to authenticated
   using (public.fm_group_role(group_id) is not null);
 
@@ -27,18 +32,49 @@ create table fm_private.group_slack_states (
   user_id uuid not null references auth.users on delete cascade,
   expires_at timestamptz not null
 );
+-- revision は接続の行を消しても戻さない。解除のあとに再導入しても、解除前の画面からの送信は照合で止まる。
+create table fm_private.group_slack_revisions (
+  group_id uuid primary key references public.fm_group_groups on delete cascade,
+  revision bigint not null
+);
 alter table fm_private.group_slack_tokens enable row level security;
 alter table fm_private.group_slack_states enable row level security;
-revoke all on fm_private.group_slack_tokens, fm_private.group_slack_states from public, anon, authenticated;
+alter table fm_private.group_slack_revisions enable row level security;
+revoke all on fm_private.group_slack_tokens, fm_private.group_slack_states, fm_private.group_slack_revisions
+  from public, anon, authenticated;
+
+-- 流れB の「送る」の記録（§4.3 の muripo_sends）。本文・宛名・グループは持たない。本人だけが読める（AC-2-33）。
+create table public.fm_muripo_sends (
+  user_id uuid not null references auth.users on delete cascade,
+  send_id uuid not null,
+  provider text not null check (provider = 'slack'),
+  result text not null check (result in ('sending', 'sent', 'rejected_changed', 'failed', 'unknown')),
+  created_at timestamptz not null default now(),
+  primary key (user_id, send_id)
+);
+alter table public.fm_muripo_sends enable row level security;
+revoke all on public.fm_muripo_sends from public, anon, authenticated;
+grant select on public.fm_muripo_sends to authenticated;
+create policy own_read on public.fm_muripo_sends for select to authenticated
+  using (user_id = (select fm_private.group_user_id()));
 
 -- 所属の変更と同じ順でグループをロックし、停止・解除と導入を直列化する。
-create function fm_private.lock_slack_owner(p_group_id uuid) returns void
+-- 解除だけは停止したグループでも owner に許す（§5.2）。導入と投稿先の変更は止める。
+create function fm_private.lock_slack_owner(p_group_id uuid, p_allow_stopped boolean default false) returns void
 language plpgsql set search_path = '' as $$
 begin
   perform from public.fm_group_groups where id = p_group_id for update;
-  if public.fm_group_role(p_group_id, true) is distinct from 'owner' then raise insufficient_privilege; end if;
+  if public.fm_group_role(p_group_id, not p_allow_stopped) is distinct from 'owner' then raise insufficient_privilege; end if;
 end $$;
-revoke all on function fm_private.lock_slack_owner(uuid) from public, anon, authenticated;
+
+create function fm_private.next_slack_revision(p_group_id uuid) returns bigint
+language sql set search_path = '' as $$
+  insert into fm_private.group_slack_revisions values (p_group_id, 1)
+    on conflict (group_id) do update set revision = fm_private.group_slack_revisions.revision + 1
+    returning revision
+$$;
+revoke all on function fm_private.lock_slack_owner(uuid, boolean), fm_private.next_slack_revision(uuid)
+  from public, anon, authenticated;
 
 create function public.fm_group_slack_begin(p_group_id uuid, p_state_hash text) returns void
 language plpgsql security definer set search_path = '' as $$
@@ -69,11 +105,11 @@ begin
   delete from fm_private.group_slack_states where state_hash = p_state_hash and group_id = gid
     and user_id = fm_private.group_user_id() and expires_at > clock_timestamp();
   if not found then raise insufficient_privilege; end if;
-  insert into public.fm_group_slack_connections (group_id, workspace_id, workspace_name, bot_user_id, installed_by)
-    values (gid, p_workspace_id, p_workspace_name, p_bot_user_id, fm_private.group_user_id())
+  insert into public.fm_group_slack_connections (group_id, workspace_id, workspace_name, bot_user_id, installed_by, revision)
+    values (gid, p_workspace_id, p_workspace_name, p_bot_user_id, fm_private.group_user_id(), fm_private.next_slack_revision(gid))
     on conflict (group_id) do update set workspace_id = excluded.workspace_id, workspace_name = excluded.workspace_name,
       bot_user_id = excluded.bot_user_id, installed_by = excluded.installed_by, updated_at = clock_timestamp(),
-      channel_id = null, channel_name = null;
+      channel_id = null, channel_name = null, revision = excluded.revision, disabled_at = null;
   insert into fm_private.group_slack_tokens values (gid, p_token_cipher)
     on conflict (group_id) do update set token_cipher = excluded.token_cipher;
   return gid;
@@ -84,30 +120,92 @@ language plpgsql security definer set search_path = '' as $$
 begin
   perform fm_private.lock_slack_owner(p_group_id);
   update public.fm_group_slack_connections set channel_id = p_channel_id, channel_name = p_channel_name,
-    updated_at = clock_timestamp() where group_id = p_group_id;
+    revision = fm_private.next_slack_revision(p_group_id), updated_at = clock_timestamp() where group_id = p_group_id;
   if not found then raise sqlstate 'PT409' using message = 'slack not connected'; end if;
 end $$;
 
 create function public.fm_group_slack_disconnect(p_group_id uuid) returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  perform fm_private.lock_slack_owner(p_group_id);
+  perform fm_private.lock_slack_owner(p_group_id, true);
   delete from fm_private.group_slack_states where group_id = p_group_id;
   delete from public.fm_group_slack_connections where group_id = p_group_id;
+  if found then perform fm_private.next_slack_revision(p_group_id); end if;
 end $$;
 
-create function public.fm_group_slack_token(p_group_id uuid) returns text
-language plpgsql stable security definer set search_path = '' as $$
+-- Slack がトークンの失効を返したら、接続を無効にする。Worker の service role だけが呼ぶ。
+-- 呼ぶ前に API が本人の JWT で owner（チャンネルの照会）か active なメンバー（送信の照合）かを確かめる。
+-- p_revision は失効を受けたトークンと一緒に読んだ revision。いまの接続と合うときだけ無効にし、
+-- その間に再導入・投稿先の変更があった新しい接続は巻き込まない。
+create function public.fm_group_slack_disable(p_group_id uuid, p_revision bigint) returns void
+language plpgsql security definer set search_path = '' as $$
 begin
-  if public.fm_group_role(p_group_id, true) is null then raise insufficient_privilege; end if;
-  return (select token_cipher from fm_private.group_slack_tokens where group_id = p_group_id);
+  perform from public.fm_group_groups where id = p_group_id for update;
+  update public.fm_group_slack_connections set disabled_at = clock_timestamp()
+    where group_id = p_group_id and revision = p_revision and disabled_at is null;
 end $$;
+
+-- 流れB の「送る」の始まり。送信操作の ID を本人の行として先に書き、同じ ID の2回目は1回目の結果を返す。
+-- 返す result: send（送ってよい）／ rejected_changed（いまの接続・投稿先・revision と合わない）／
+-- 同じ ID の2回目なら記録済みの結果（sending・sent・failed・unknown・rejected_changed）。
+create function public.fm_group_slack_send_begin(p_group_id uuid, p_send_id uuid, p_revision bigint)
+returns table (result text, channel_name text, revision bigint, disabled boolean)
+language plpgsql security definer set search_path = '' as $$
+#variable_conflict use_column
+declare
+  uid uuid := fm_private.group_user_id();
+  conn public.fm_group_slack_connections;
+  prior text;
+begin
+  -- 投稿先の変更・解除（グループ行の for update）と直列にする。
+  perform from public.fm_group_groups where id = p_group_id for share;
+  if public.fm_group_role(p_group_id, true) is null then raise insufficient_privilege; end if;
+  select * into conn from public.fm_group_slack_connections c where c.group_id = p_group_id;
+  insert into public.fm_muripo_sends (user_id, send_id, provider, result) values (uid, p_send_id, 'slack', 'sending')
+    on conflict do nothing;
+  if not found then
+    select s.result into prior from public.fm_muripo_sends s where s.user_id = uid and s.send_id = p_send_id;
+    return query select prior, conn.channel_name, conn.revision, conn.disabled_at is not null;
+    return;
+  end if;
+  if conn.group_id is null or conn.disabled_at is not null or conn.channel_id is null or conn.revision <> p_revision then
+    update public.fm_muripo_sends s set result = 'rejected_changed' where s.user_id = uid and s.send_id = p_send_id;
+    return query select 'rejected_changed'::text, conn.channel_name, conn.revision, conn.disabled_at is not null;
+    return;
+  end if;
+  return query select 'send'::text, conn.channel_name, conn.revision, false;
+end $$;
+
+-- 送信の結果を本人の送信中の記録に残すだけ。接続には触らない（失効による無効化は service role の fm_group_slack_disable）。
+create function public.fm_group_slack_send_finish(p_send_id uuid, p_result text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if p_result not in ('sent', 'rejected_changed', 'failed', 'unknown') then
+    raise sqlstate '23514' using message = 'invalid send result';
+  end if;
+  update public.fm_muripo_sends set result = p_result
+    where user_id = fm_private.group_user_id() and send_id = p_send_id and result = 'sending';
+  if not found then raise insufficient_privilege; end if;
+end $$;
+
+-- 暗号文の取り出しは Worker の service role だけ。呼ぶ前に API が本人の owner／active メンバーを確かめる。
+create function public.fm_group_slack_token(p_group_id uuid)
+returns table (token_cipher text, workspace_id text, channel_id text, revision bigint)
+language sql stable security definer set search_path = '' as $$
+  select t.token_cipher, c.workspace_id, c.channel_id, c.revision
+  from fm_private.group_slack_tokens t join public.fm_group_slack_connections c on c.group_id = t.group_id
+  where t.group_id = p_group_id
+$$;
 
 revoke all on function public.fm_group_slack_begin(uuid,text), public.fm_group_slack_state_group(text),
   public.fm_group_slack_complete(text,text,text,text,text), public.fm_group_slack_set_channel(uuid,text,text),
-  public.fm_group_slack_disconnect(uuid), public.fm_group_slack_token(uuid) from public, anon, authenticated;
+  public.fm_group_slack_disconnect(uuid), public.fm_group_slack_disable(uuid,bigint),
+  public.fm_group_slack_send_begin(uuid,uuid,bigint), public.fm_group_slack_send_finish(uuid,text),
+  public.fm_group_slack_token(uuid) from public, anon, authenticated;
 grant execute on function public.fm_group_slack_begin(uuid,text), public.fm_group_slack_state_group(text),
   public.fm_group_slack_complete(text,text,text,text,text), public.fm_group_slack_set_channel(uuid,text,text),
-  public.fm_group_slack_disconnect(uuid), public.fm_group_slack_token(uuid) to authenticated;
+  public.fm_group_slack_disconnect(uuid),
+  public.fm_group_slack_send_begin(uuid,uuid,bigint), public.fm_group_slack_send_finish(uuid,text) to authenticated;
+grant execute on function public.fm_group_slack_token(uuid), public.fm_group_slack_disable(uuid,bigint) to service_role;
 
 commit;

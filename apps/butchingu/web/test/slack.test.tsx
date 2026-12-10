@@ -11,9 +11,9 @@ vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
 const group = "00000000-0000-4000-8000-000000000001";
 const base = `/v1/groups/${group}/slack`;
-const installed = { workspace_name: "サンプル", channel_id: null, channel_name: null };
+const installed = { connected: true, provider: "slack", workspace_name: "サンプル", channel_name: null, revision: 1, status: "active" };
 const member = (role: string) => ({ members: [{ user_id: "me", role, status: "active" }] });
-function open() { render(<SlackPage groupId={group} userId="me" stopped={false} />); }
+function open(stopped = false) { render(<SlackPage groupId={group} userId="me" stopped={stopped} />); }
 afterEach(() => {
   cleanup();
   request.mockReset();
@@ -32,7 +32,7 @@ it.each(["owner", "member"])("未接続なら owner だけに導入ボタンを�
 });
 
 it("member は接続と投稿先を確認できる", async () => {
-  request.mockResolvedValueOnce(Response.json({ ...installed, channel_name: "team", channel_id: "C1" }))
+  request.mockResolvedValueOnce(Response.json({ ...installed, channel_name: "team" }))
     .mockResolvedValueOnce(Response.json(member("member")));
   open();
   await screen.findByText("サンプル");
@@ -58,6 +58,38 @@ it("owner が Bot の追加後に候補を更新し、投稿先を保存して�
   fireEvent.click(screen.getByRole("button", { name: "接続を解除" }));
   await screen.findByRole("button", { name: "Slack に追加" });
   expect(request).toHaveBeenCalledWith(base, { method: "DELETE" });
+});
+
+it("保存済みの投稿先は名前で選ばれ、同じ投稿先は保存しない", async () => {
+  request.mockResolvedValueOnce(Response.json({ ...installed, channel_name: "team" })).mockResolvedValueOnce(Response.json(member("owner")))
+    .mockResolvedValueOnce(Response.json({ channels: [{ id: "C0", name: "other" }, { id: "C1", name: "team" }] }));
+  open();
+  const select = await screen.findByRole<HTMLSelectElement>("combobox");
+  expect(select.value).toBe("C1");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "投稿先を保存" }).disabled).toBe(true);
+  fireEvent.change(select, { target: { value: "C0" } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "投稿先を保存" }).disabled).toBe(false);
+});
+
+it("停止中のチームでも owner は解除だけできる", async () => {
+  request.mockResolvedValueOnce(Response.json({ ...installed, channel_name: "team" })).mockResolvedValueOnce(Response.json(member("owner")))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }));
+  open(true);
+  fireEvent.click(await screen.findByRole("button", { name: "接続を解除" }));
+  await screen.findByText("停止中のチームです。");
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(request).toHaveBeenCalledWith(base, { method: "DELETE" });
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("トークンが失効した接続は再接続を案内し、owner に再接続を出す", async () => {
+  request.mockResolvedValueOnce(Response.json({ ...installed, channel_name: "team", status: "reconnect_required" }))
+    .mockResolvedValueOnce(Response.json(member("owner")));
+  open();
+  expect(await screen.findByText("Slack との接続が切れています。再接続してください。")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Slack に再接続" })).toBeTruthy();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it("導入 URL は Slack の OAuth に限る", async () => {

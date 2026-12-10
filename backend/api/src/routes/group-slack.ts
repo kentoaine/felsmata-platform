@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import type { Db } from "../db";
+import { Db } from "../db";
 import { butchinguWebOrigin, groupFilter, groupParam, validate } from "../group-http";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
@@ -15,38 +15,105 @@ const configured = createMiddleware<SlackEnv>(async (c, next) => {
   await next();
 });
 
+const limitSend = createMiddleware<SlackEnv>(async (c, next) => {
+  const { success } = await c.env.GROUP_LIMITER.limit({ key: `slack-send:${c.var.user.userId}` });
+  if (!success) throw new HttpError(429, "rate_limited");
+  await next();
+});
+
 function redirectUri(c: Context<SlackEnv>) {
   const origin = butchinguWebOrigin(c.req.header("Origin") ?? "", c);
   if (!origin) throw new HttpError(400, "invalid_origin");
   return origin + "/slack/callback";
 }
 
+// メンバーにも owner にも同じものだけを返す（§5.2）。照合用の revision は流れB の「送る」が使う。
 const connection = z.object({
-  group_id: z.uuid(), workspace_id: z.string(), workspace_name: z.string(), bot_user_id: z.string(),
-  channel_id: slack.channelId.nullable(), channel_name: z.string().nullable(),
-  installed_by: z.uuid().nullable(), updated_at: z.string(),
+  workspace_name: z.string(), channel_name: z.string().nullable(), revision: z.number().int(), disabled_at: z.string().nullable(),
 });
 async function readConnection(db: Db, groupId: string) {
-  const [row] = await db.select("fm_group_slack_connections", groupFilter(groupId), connection);
-  return row;
+  const query = `${groupFilter(groupId)}&select=workspace_name,channel_name,revision,disabled_at`;
+  const [row] = await db.select("fm_group_slack_connections", query, connection);
+  if (!row) return null;
+  return { connected: true, provider: "slack", workspace_name: row.workspace_name, channel_name: row.channel_name,
+    revision: row.revision, status: row.disabled_at ? "reconnect_required" : "active" } as const;
 }
 
-async function credential(c: Context<SlackEnv>, groupId: string) {
-  const cipher = await c.var.db.rpc("fm_group_slack_token", { p_group_id: groupId }, z.string().nullable());
-  if (!cipher) throw new HttpError(409, "slack_not_connected");
-  return slack.decryptToken(c.var.slack.key, groupId, cipher);
+/**
+ * 暗号文の読み出しと、失効による接続の無効化に使う service role の窓口。
+ * 本人の確認（owner か active なメンバーか）を本人の JWT で済ませてから使う。鍵が無いときは、本人の確認より前に 503 にする。
+ */
+function serviceDb(c: Context<SlackEnv>) {
+  const key = c.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!key) throw new HttpError(503, "slack_not_configured");
+  return new Db(c.env.SUPABASE_URL, key);
+}
+
+const stored = z.object({
+  token_cipher: z.string(), workspace_id: z.string(), channel_id: slack.channelId.nullable(), revision: z.number().int(),
+});
+async function storedCredential(c: Context<SlackEnv>, reader: Db, groupId: string) {
+  const [row] = await reader.rpc("fm_group_slack_token", { p_group_id: groupId }, stored.array());
+  if (!row) throw new HttpError(409, "slack_not_connected");
+  const { token, workspaceId } = await slack.decryptToken(c.var.slack.key, groupId, row.token_cipher);
+  if (workspaceId !== row.workspace_id) throw new HttpError(502, "invalid_slack_token");
+  return { token, channelId: row.channel_id, revision: row.revision };
+}
+
+async function requireRole(c: Context<SlackEnv>, groupId: string, write: boolean) {
+  const role = await c.var.db.rpc("fm_group_role", { p_group_id: groupId, p_write: write }, z.string().nullable());
+  if (role !== "owner") throw new HttpError(403, "forbidden");
+}
+
+const reconnectRequired = (error: unknown) => error instanceof HttpError && error.code === "slack_reconnect_required";
+async function disable(service: Db, groupId: string, tokenRevision: number) {
+  await service.rpc("fm_group_slack_disable", { p_group_id: groupId, p_revision: tokenRevision }, z.unknown());
 }
 
 async function ownerChannels(c: Context<SlackEnv>, groupId: string) {
-  const role = await c.var.db.rpc("fm_group_role", { p_group_id: groupId, p_write: true }, z.string().nullable());
-  if (role !== "owner") throw new HttpError(403, "forbidden");
-  const { token } = await credential(c, groupId);
-  return slack.channels(token);
+  const service = serviceDb(c);
+  await requireRole(c, groupId, true);
+  const { token, revision } = await storedCredential(c, service, groupId);
+  try {
+    return await slack.channels(token);
+  } catch (error) {
+    if (reconnectRequired(error)) await disable(service, groupId, revision);
+    throw error;
+  }
 }
+
+async function senderName(c: Context<SlackEnv>) {
+  const [profile] = await c.var.db.select("fm_profiles", `user_id=eq.${c.var.user.userId}&select=display_name`,
+    z.object({ display_name: z.string() }));
+  return profile?.display_name ?? "";
+}
+
+type Destination = { channel_name: string | null; revision: number | null; disabled: boolean };
+function destinationChanged(c: Context<SlackEnv>, current: Destination) {
+  if (current.disabled) throw new HttpError(409, "slack_reconnect_required");
+  const destination = current.revision === null ? null : { channel_name: current.channel_name, revision: current.revision };
+  return c.json({ error: "slack_destination_changed", destination }, 409);
+}
+
+type SendResult = "sent" | "rejected_changed" | "failed" | "unknown";
+function failedSend(error: unknown): SendResult {
+  if (!(error instanceof HttpError)) return "failed";
+  if (error.code === "slack_delivery_unknown") return "unknown";
+  if (error.code === "slack_not_connected") return "rejected_changed";
+  return "failed";
+}
+
+const sendState = z.object({
+  result: z.enum(["send", "sending", "sent", "failed", "unknown", "rejected_changed"]),
+  channel_name: z.string().nullable(), revision: z.number().int().nullable(), disabled: z.boolean(),
+});
 
 const callback = z.strictObject({ code: z.string().min(1).max(4096), state: z.string().regex(/^[a-f0-9]{64}$/u) });
 const destination = z.strictObject({ channel_id: slack.channelId, channel_name: z.string().min(1).max(256) });
-const message = z.strictObject({ text: z.string().regex(/^.{1,2000}$/su).refine(text => text.trim().length > 0) });
+const message = z.strictObject({
+  sendId: z.uuid(), revision: z.number().int().positive(),
+  text: z.string().regex(/^.{1,2000}$/su).refine(text => text.trim().length > 0),
+});
 const base = "/:groupId/slack";
 export const groupSlack = new Hono<SlackEnv>()
   .post("/slack/complete", configured, validate("json", callback), async (c) => {
@@ -84,15 +151,56 @@ export const groupSlack = new Hono<SlackEnv>()
     }, z.unknown());
     return c.body(null, 204);
   })
+  // 停止したグループでも owner は解除できる。Slack 側の失効に失敗しても、取り出せなくても、DB からは消す。
   .delete(base, validate("param", groupParam), async c => {
-    await c.var.db.rpc("fm_group_slack_disconnect", { p_group_id: c.req.valid("param").groupId }, z.unknown());
+    const { groupId } = c.req.valid("param");
+    const service = serviceDb(c);
+    await requireRole(c, groupId, false);
+    const credential = await storedCredential(c, service, groupId).catch(() => null);
+    await c.var.db.rpc("fm_group_slack_disconnect", { p_group_id: groupId }, z.unknown());
+    if (credential) await slack.revoke(credential.token).catch(() => undefined);
     return c.body(null, 204);
   })
-  .post(`${base}/messages`, validate("param", groupParam), validate("json", message), async c => {
+  .post(`${base}/messages`, limitSend, validate("param", groupParam), validate("json", message), async c => {
     const { groupId } = c.req.valid("param");
-    const { token, workspaceId } = await credential(c, groupId);
-    const row = await readConnection(c.var.db, groupId);
-    if (!row?.channel_id || row.workspace_id !== workspaceId) throw new HttpError(409, "slack_channel_not_configured");
-    await slack.postMessage(token, row.channel_id, c.req.valid("json").text);
-    return c.body(null, 204);
+    const { sendId, revision, text } = c.req.valid("json");
+    const service = serviceDb(c);
+    const name = await senderName(c);
+    // send_begin が本人の JWT で active なメンバーかを確かめる。ここを通ったあとだけ service role を使う。
+    const [state] = await c.var.db.rpc("fm_group_slack_send_begin",
+      { p_group_id: groupId, p_send_id: sendId, p_revision: revision }, z.tuple([sendState]));
+    if (state.result === "sent") return c.body(null, 204);
+    if (state.result === "sending") throw new HttpError(409, "slack_send_in_progress");
+    if (state.result === "failed") throw new HttpError(502, "slack_request_failed");
+    if (state.result === "unknown") throw new HttpError(502, "slack_delivery_unknown");
+    if (state.result === "rejected_changed") return destinationChanged(c, state);
+    let result: SendResult = "failed";
+    let tokenRevision: number | null = null;
+    let revokedRevision: number | null = null;
+    try {
+      const credential = await storedCredential(c, service, groupId);
+      if (credential.revision !== revision || !credential.channelId) {
+        result = "rejected_changed";
+        const current = await readConnection(c.var.db, groupId);
+        return destinationChanged(c, { channel_name: current?.channel_name ?? null, revision: current?.revision ?? null,
+          disabled: current?.status === "reconnect_required" });
+      }
+      tokenRevision = credential.revision;
+      await slack.postMessage(credential.token, credential.channelId, slack.memberMessage(name, text));
+      result = "sent";
+      return c.body(null, 204);
+    } catch (error) {
+      result = failedSend(error);
+      if (reconnectRequired(error)) revokedRevision = tokenRevision;
+      throw error;
+    } finally {
+      await c.var.db.rpc("fm_group_slack_send_finish", { p_send_id: sendId, p_result: result }, z.unknown());
+      if (revokedRevision !== null) await disable(service, groupId, revokedRevision);
+    }
+  })
+  .onError((error, c) => {
+    if (error instanceof slack.SlackRateLimited) {
+      return c.json({ error: error.code, retry_after: error.retryAfter }, 429, { "Retry-After": String(error.retryAfter) });
+    }
+    throw error;
   });

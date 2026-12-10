@@ -1,26 +1,34 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { sha256Hex } from "../src/hash";
-import { conditionNoticeText, decryptToken, encryptToken } from "../src/slack";
+import { conditionNoticeText, decryptToken, encryptToken, escapeText } from "../src/slack";
 import { env, fakeDb, request, userId, web } from "./group-request";
 
 const groupId = crypto.randomUUID();
 const base = `/v1/groups/${groupId}/slack`;
 const state = "d".repeat(64);
 const bytes = crypto.getRandomValues(new Uint8Array(32));
+const serviceKey = "service-fixture";
 const bindings = { SLACK_CLIENT_ID: "client", SLACK_CLIENT_SECRET: "fixture", SLACK_TOKEN_KEY: btoa(String.fromCharCode(...bytes)),
-  BUTCHINGU_WEB_ORIGINS: web };
+  BUTCHINGU_WEB_ORIGINS: web, SUPABASE_SERVICE_ROLE_KEY: serviceKey };
 const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
 const bot = { workspaceId: "T1", token: "test-credential" };
 const cipher = await encryptToken(key, groupId, bot);
 const grant = { access_token: bot.token, token_type: "bot", bot_user_id: "U1", team: { id: "T1", name: "Workspace" }, ok: true };
-const row = { group_id: groupId, workspace_id: "T1", workspace_name: "Workspace", bot_user_id: "U1",
-  channel_id: "C1", channel_name: "first", installed_by: userId, updated_at: new Date().toISOString() };
-const send = (method: string, path: string, body?: object, origin = web) => request(method, path, body, { bindings, origin });
+const visible = { workspace_name: "Workspace", channel_name: "first", revision: 3, disabled_at: null };
+const stored = [{ token_cipher: cipher, workspace_id: "T1", channel_id: "C1", revision: 3 }];
+const send = (method: string, path: string, body?: object, origin = web, extra: object = {}) =>
+  request(method, path, body, { bindings: { ...bindings, ...extra }, origin });
 
 function mockServices(rows: Record<string, unknown>, ...replies: Response[]) {
   const db = fakeDb(new Map(Object.entries(rows)));
   const dbFetch = fetch;
+  const service = vi.fn((url: URL, init: RequestInit) => {
+    expect(new Headers(init.headers).get("apikey")).toBe(serviceKey);
+    if (url.pathname === "/rest/v1/rpc/fm_group_slack_disable") return Response.json(null);
+    expect(url.pathname).toBe("/rest/v1/rpc/fm_group_slack_token");
+    return Response.json(rows["service:token"] ?? stored);
+  });
   const provider = vi.fn((url: URL, init: RequestInit) => {
     expect(url.origin).toBe("https://slack.com");
     expect(init.redirect).toBe("error");
@@ -28,10 +36,17 @@ function mockServices(rows: Record<string, unknown>, ...replies: Response[]) {
     if (!response) return Promise.reject(new DOMException("Timeout", "TimeoutError"));
     return Promise.resolve(response);
   });
-  vi.stubGlobal("fetch", (input: string, init: RequestInit) =>
-    new URL(input).origin === env.SUPABASE_URL ? dbFetch(input, init) : provider(new URL(input), init));
-  return { db, provider };
+  vi.stubGlobal("fetch", (input: string, init: RequestInit) => {
+    const url = new URL(input);
+    if (url.origin !== env.SUPABASE_URL) return provider(url, init);
+    if (new Headers(init.headers).get("Authorization") === `Bearer ${serviceKey}`) return Promise.resolve(service(url, init));
+    return dbFetch(input, init);
+  });
+  return { db, provider, service };
 }
+const dbPaths = (db: { mock: { calls: [URL, ...unknown[]][] } }) => db.mock.calls.map(([url]) => url.pathname.replace("/rest/v1/", ""));
+const lastBody = (db: ReturnType<typeof fakeDb>, path: string) =>
+  db.mock.calls.filter(([url]) => url.pathname === "/rest/v1/" + path).at(-1)?.[1].body;
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("32バイトの state は URL に、ハッシュだけを DB に渡す", async () => {
@@ -48,7 +63,7 @@ it("32バイトの state は URL に、ハッシュだけを DB に渡す", asyn
 });
 
 it("設定不足と許可外 Origin では DB・Slack に渡さない", async () => {
-  const { db, provider } = mockServices({});
+  const { db, provider, service } = mockServices({});
   for (const [method, path] of [["GET", base], ["POST", base + "/install"]] as const) {
     const res = await request(method, path);
     expect([res.status, await res.json()]).toEqual([503, { error: "slack_not_configured" }]);
@@ -59,22 +74,33 @@ it("設定不足と許可外 Origin では DB・Slack に渡さない", async ()
   }
   expect(db).not.toHaveBeenCalled();
   expect(provider).not.toHaveBeenCalled();
+  expect(service).not.toHaveBeenCalled();
 });
 
+it("service role の鍵が無いと、送信・解除・チャンネルの照会は DB と Slack に渡さず 503", async () => {
+  const { db, provider, service } = mockServices({});
+  const missing = { SUPABASE_SERVICE_ROLE_KEY: undefined };
+  for (const [method, path, body] of [["POST", base + "/messages", { sendId: crypto.randomUUID(), revision: 3, text: "見送ります。" }],
+    ["DELETE", base, undefined], ["GET", base + "/channels", undefined]] as const) {
+    const res = await send(method, path, body, web, missing);
+    expect([res.status, await res.json()]).toEqual([503, { error: "slack_not_configured" }]);
+  }
+  expect(db).not.toHaveBeenCalled();
+  expect(service).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+});
+
+const message = (text = "今回は参加を見送ります。", sendId: string = crypto.randomUUID()) => ({ sendId, revision: 3, text });
 const stateRows = { "rpc/fm_group_slack_state_group": groupId, "rpc/fm_group_slack_complete": groupId };
 const complete = () => send("POST", "/v1/groups/slack/complete", { code: "example-code", state });
 it("state・送信権限を DB が拒んだら Slack を呼ばず、応答やログに入力を出さない", async () => {
   const db = fakeDb({ message: "sensitive database detail" }, 403);
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
   expect((await complete()).status).toBe(403);
-  const res = await send("POST", base + "/messages", { text: "私用の文面" });
+  const res = await send("POST", base + "/messages", message("私用の文面"));
   expect([res.status, await res.json()]).toEqual([403, { error: "forbidden" }]);
-  expect(db.mock.calls.map(([url]) => url.pathname)).toEqual([
-    "/rest/v1/rpc/fm_group_slack_state_group", "/rest/v1/rpc/fm_group_slack_token",
-  ]);
-  expect(log.mock.calls).toEqual([
-    ["PostgREST", "fm_group_slack_state_group", 403], ["PostgREST", "fm_group_slack_token", 403],
-  ]);
+  expect(dbPaths(db)).toEqual(["rpc/fm_group_slack_state_group", "fm_profiles"]);
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_slack_state_group", 403], ["PostgREST", "fm_profiles", 403]]);
 });
 
 it("正しい Bot を確かめてからグループに結び付けた暗号文だけを保存する", async () => {
@@ -102,10 +128,15 @@ it.each([["bot","T2","U1"], ["bot","T1","U2"], ["user","T1","U1"]])("Bot の照�
     expect(db).toHaveBeenCalledTimes(1);
   });
 
-const connected = { "rpc/fm_group_slack_token": cipher, fm_group_slack_connections: [row], "rpc/fm_group_role": "owner" };
-it("メンバーに公開する接続情報に暗号文を含めない", async () => {
-  mockServices({ fm_group_slack_connections: [{ ...row, token_cipher: cipher }] });
-  expect(await (await send("GET", base)).json()).toEqual(row);
+const connected = { fm_group_slack_connections: [visible], "rpc/fm_group_role": "owner" };
+it("接続情報は接続済みか・provider・ワークスペース名・投稿先の名前・照合用の revision だけを返す", async () => {
+  const { db } = mockServices({ fm_group_slack_connections: [visible] });
+  const res = await send("GET", base);
+  expect(await res.json()).toEqual({ connected: true, provider: "slack", workspace_name: "Workspace", channel_name: "first",
+    revision: 3, status: "active" });
+  expect(db.mock.calls[0]?.[0].searchParams.get("select")).toBe("workspace_name,channel_name,revision,disabled_at");
+  mockServices({ fm_group_slack_connections: [{ ...visible, disabled_at: new Date().toISOString() }] });
+  expect(await (await send("GET", base)).json()).toMatchObject({ status: "reconnect_required" });
   mockServices({ fm_group_slack_connections: [] });
   expect(await (await send("GET", base)).json()).toEqual({ connected: false });
 });
@@ -118,9 +149,21 @@ it("チャンネルを全ページ取得し、owner 以外は照会できない"
   expect(await (await send("GET", base + "/channels")).json()).toEqual({ channels });
   expect(services.provider.mock.calls[1]?.[0].searchParams.get("cursor")).toBe("page2");
   expect(services.provider.mock.calls[0]?.[0].searchParams.get("types")).toBe("public_channel,private_channel");
-  const { provider } = mockServices({ "rpc/fm_group_role": "member" });
+  expect(services.service).toHaveBeenCalledOnce();
+  const { provider, service } = mockServices({ "rpc/fm_group_role": "member" });
   expect((await send("GET", base + "/channels")).status).toBe(403);
+  expect(service).not.toHaveBeenCalled();
   expect(provider).not.toHaveBeenCalled();
+});
+
+it("チャンネルの照会でトークンの失効が返ったら、owner を確かめたうえで、トークンと一緒に読んだ revision の接続だけを service role で無効にする", async () => {
+  const { db, service } = mockServices({ ...connected, "service:token": [{ ...stored[0], revision: 7 }] },
+    Response.json({ ok: false, error: "token_revoked" }));
+  const res = await send("GET", base + "/channels");
+  expect([res.status, await res.json()]).toEqual([409, { error: "slack_reconnect_required" }]);
+  expect(dbPaths(db)).toEqual(["rpc/fm_group_role"]);
+  expect(dbPaths(service)).toEqual(["rpc/fm_group_slack_token", "rpc/fm_group_slack_disable"]);
+  expect(service.mock.calls[1]?.[1].body).toBe(JSON.stringify({ p_group_id: groupId, p_revision: 7 }));
 });
 
 it("投稿先は参加中のチャンネルから選び、Slack の名前を保存する", async () => {
@@ -133,68 +176,224 @@ it("投稿先は参加中のチャンネルから選び、Slack の名前を保�
   expect((await send("PUT", base + "/channel", selected)).status).toBe(400);
 });
 
-it("送信は設定済みのチャンネルに1回だけ。未設定・不正な本文では送信しない", async () => {
+const begun = (result: string, extra: object = {}) =>
+  ({ "rpc/fm_group_slack_send_begin": [{ result, channel_name: "first", revision: 3, disabled: false, ...extra }] });
+const sending = { ...begun("send"), "rpc/fm_group_slack_send_finish": null, fm_profiles: [{ display_name: "サンプル" }], ...connected };
+const finishResult = (db: ReturnType<typeof fakeDb>) => {
+  const body = lastBody(db, "rpc/fm_group_slack_send_finish");
+  return typeof body === "string" ? z.object({ p_result: z.string() }).parse(JSON.parse(body)).p_result : null;
+};
+
+it("送信は確かめた投稿先に1回だけ、送り主の表示名を付けて送り、記録に結果を残す", async () => {
   const text = "あ".repeat(2000);
-  const { provider } = mockServices(connected, Response.json({ ok: true }));
-  expect((await send("POST", base + "/messages", { text })).status).toBe(204);
+  const sendId = crypto.randomUUID();
+  const { db, provider, service } = mockServices(sending, Response.json({ ok: true }));
+  expect((await send("POST", base + "/messages", message(text, sendId))).status).toBe(204);
   expect(provider).toHaveBeenCalledOnce();
   expect(provider.mock.calls[0]?.[0].pathname).toBe("/api/chat.postMessage");
   const body = provider.mock.calls[0]?.[1].body;
-  expect(typeof body === "string" && JSON.parse(body)).toMatchObject({ channel: "C1", text });
-  const empty = mockServices({ ...connected, fm_group_slack_connections: [{ ...row, channel_id: null, channel_name: null }] });
-  expect((await send("POST", base + "/messages", { text })).status).toBe(409);
-  for (const invalid of ["", " ", text + "あ"]) expect((await send("POST", base + "/messages", { text: invalid })).status).toBe(400);
-  expect(empty.provider).not.toHaveBeenCalled();
-});
-
-it.each(["5xx", "timeout"])("投稿の結果が不明なら再送しない %s", async failure => {
-  const { provider } = mockServices(connected, ...(failure === "5xx" ? [new Response(null, { status: 503 })] : []));
-  const res = await send("POST", base + "/messages", { text: "今回は参加を見送ります。" });
-  expect([res.status, await res.json()]).toEqual([502, { error: "slack_delivery_unknown" }]);
+  expect(typeof body === "string" && JSON.parse(body)).toMatchObject({ channel: "C1",
+    text: `サンプル さんからの連絡（ブッチングから送信）\n${text}`, mrkdwn: false });
+  expect(dbPaths(db)).toEqual(["fm_profiles", "rpc/fm_group_slack_send_begin", "rpc/fm_group_slack_send_finish"]);
+  expect(db.mock.calls[0]?.[0].search).toBe(`?user_id=eq.${userId}&select=display_name`);
+  expect(lastBody(db, "rpc/fm_group_slack_send_begin")).toBe(JSON.stringify({ p_group_id: groupId, p_send_id: sendId, p_revision: 3 }));
+  expect(lastBody(db, "rpc/fm_group_slack_send_finish")).toBe(JSON.stringify({ p_send_id: sendId, p_result: "sent" }));
+  expect(dbPaths(service)).toEqual(["rpc/fm_group_slack_token"]);
+  for (const invalid of ["", " ", text + "あ"]) expect((await send("POST", base + "/messages", message(invalid))).status).toBe(400);
   expect(provider).toHaveBeenCalledOnce();
 });
 
-it.each([["low", "余裕は少なめ"], ["steady", "いつもどおり"], ["good", "余裕あり"]] as const)(
-  "流れAの文面は参加の一言とコンディションの段階だけ %s", (level, label) => {
-    const text = conditionNoticeText("サンプル", level);
-    expect(text).toBe(`サンプルさんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『${label}』です。`);
-    for (const word of ["回復", "戻", "良くな", "よくな", "見込", "明日", "睡眠", "心拍", "HRV", "予定", "軸", "点", "会議名"]) {
-      expect(text).not.toContain(word);
-    }
-    expect(text).not.toMatch(/[0-9０-９]/u);
-  });
-
-it("流れAの段階は決まった語彙以外を受けない", () => {
-  expect(() => conditionNoticeText("サンプル", "unknown" as never)).toThrow();
+it("表示名と本文の Slack 記法は無害にし、表示名が空なら「メンバー」にする", async () => {
+  const text = "<!channel> <!here> <@U123> <https://example.invalid|ここ> & 見送ります";
+  const { provider } = mockServices({ ...sending, fm_profiles: [{ display_name: "<!everyone>" }] }, Response.json({ ok: true }));
+  expect((await send("POST", base + "/messages", message(text))).status).toBe(204);
+  const body = provider.mock.calls[0]?.[1].body;
+  const posted = z.object({ text: z.string() }).parse(JSON.parse(typeof body === "string" ? body : "{}")).text;
+  for (const raw of ["<!channel>", "<!here>", "<@U123>", "<https://", "<!everyone>", "<", ">"]) expect(posted).not.toContain(raw);
+  expect(posted).toBe("&lt;!everyone&gt; さんからの連絡（ブッチングから送信）\n"
+    + "&lt;!channel&gt; &lt;!here&gt; &lt;@U123&gt; &lt;https://example.invalid|ここ&gt; &amp; 見送ります");
+  for (const profiles of [[{ display_name: "  " }], []]) {
+    const empty = mockServices({ ...sending, fm_profiles: profiles }, Response.json({ ok: true }));
+    expect((await send("POST", base + "/messages", message("見送ります。"))).status).toBe(204);
+    const sent = empty.provider.mock.calls[0]?.[1].body;
+    expect(typeof sent === "string" && JSON.parse(sent)).toMatchObject({ text: "メンバー さんからの連絡（ブッチングから送信）\n見送ります。" });
+  }
 });
 
-it("未接続のグループでは送らない", async () => {
-  const { provider } = mockServices({ ...connected, "rpc/fm_group_slack_token": null });
-  const res = await send("POST", base + "/messages", { text: "今回は参加を見送ります。" });
-  expect([res.status, await res.json()]).toEqual([409, { error: "slack_not_connected" }]);
+it("回数の上限を超えたら、DB と Slack に渡す前に 429", async () => {
+  const limit = vi.fn(() => Promise.resolve({ success: false }));
+  const { db, provider, service } = mockServices(sending);
+  const res = await send("POST", base + "/messages", message(), web, { GROUP_LIMITER: { limit } });
+  expect([res.status, await res.json()]).toEqual([429, { error: "rate_limited" }]);
+  expect(limit).toHaveBeenCalledWith({ key: `slack-send:${userId}` });
+  expect(db).not.toHaveBeenCalled();
+  expect(service).not.toHaveBeenCalled();
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("本文は文字列だけを受け、余分な項目を拒む", async () => {
-  const { db, provider } = mockServices(connected);
-  for (const body of [{ text: 1 }, { text: null }, {}, { text: "見送ります。", channel: "C2" }]) {
+it.each([["sent", 204, null], ["sending", 409, { error: "slack_send_in_progress" }], ["failed", 502, { error: "slack_request_failed" }],
+  ["unknown", 502, { error: "slack_delivery_unknown" }]] as const)(
+  "同じ送信操作の ID の2回目は Slack に送らず、1回目の結果を返す %s", async (result, status, error) => {
+    const { db, provider, service } = mockServices({ ...sending, ...begun(result) });
+    const res = await send("POST", base + "/messages", message());
+    expect(res.status).toBe(status);
+    if (error) expect(await res.json()).toEqual(error);
+    expect(provider).not.toHaveBeenCalled();
+    expect(service).not.toHaveBeenCalled();
+    expect(dbPaths(db)).not.toContain("rpc/fm_group_slack_send_finish");
+  });
+
+it("接続・投稿先・revision が画面と合わなければ送らず、いまの投稿先を返す", async () => {
+  const changed = mockServices({ ...sending, ...begun("rejected_changed", { channel_name: "next", revision: 4 }) });
+  const res = await send("POST", base + "/messages", message());
+  expect([res.status, await res.json()]).toEqual([409, { error: "slack_destination_changed",
+    destination: { channel_name: "next", revision: 4 } }]);
+  expect(changed.provider).not.toHaveBeenCalled();
+  expect(changed.service).not.toHaveBeenCalled();
+  const gone = mockServices({ ...sending, ...begun("rejected_changed", { channel_name: null, revision: null }) });
+  expect(await (await send("POST", base + "/messages", message())).json()).toEqual({ error: "slack_destination_changed", destination: null });
+  expect(gone.provider).not.toHaveBeenCalled();
+  const disabled = mockServices({ ...sending, ...begun("rejected_changed", { disabled: true }) });
+  const off = await send("POST", base + "/messages", message());
+  expect([off.status, await off.json()]).toEqual([409, { error: "slack_reconnect_required" }]);
+  expect(disabled.provider).not.toHaveBeenCalled();
+  expect(disabled.service).not.toHaveBeenCalled();
+});
+
+it("照合のあとに投稿先が変わったら送らず、記録は rejected_changed", async () => {
+  const { db, provider } = mockServices({ ...sending, "service:token": [{ ...stored[0], revision: 4 }],
+    fm_group_slack_connections: [{ ...visible, channel_name: "next", revision: 4 }] });
+  const res = await send("POST", base + "/messages", message());
+  expect([res.status, await res.json()]).toEqual([409, { error: "slack_destination_changed",
+    destination: { channel_name: "next", revision: 4 } }]);
+  expect(provider).not.toHaveBeenCalled();
+  expect(finishResult(db)).toBe("rejected_changed");
+});
+
+it.each(["5xx", "timeout"])("投稿の結果が不明なら unknown を記録し、再送しない %s", async failure => {
+  const { db, provider } = mockServices(sending, ...(failure === "5xx" ? [new Response(null, { status: 503 })] : []));
+  const res = await send("POST", base + "/messages", message());
+  expect([res.status, await res.json()]).toEqual([502, { error: "slack_delivery_unknown" }]);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(finishResult(db)).toBe("unknown");
+});
+
+it.each(["token_revoked", "invalid_auth", "account_inactive", "not_authed"])(
+  "Slack がトークンの失効 %s を返したら、記録は failed、接続は service role で無効にして再接続を求める", async error => {
+    const { db, provider, service } = mockServices({ ...sending, "service:token": [{ ...stored[0], revision: 5 }] },
+      Response.json({ ok: false, error }));
+    const res = await send("POST", base + "/messages", { ...message(), revision: 5 });
+    expect([res.status, await res.json()]).toEqual([409, { error: "slack_reconnect_required" }]);
+    expect(provider).toHaveBeenCalledOnce();
+    expect(finishResult(db)).toBe("failed");
+    expect(dbPaths(db)).not.toContain("rpc/fm_group_slack_disable");
+    expect(dbPaths(service)).toEqual(["rpc/fm_group_slack_token", "rpc/fm_group_slack_disable"]);
+    expect(service.mock.calls[1]?.[1].body).toBe(JSON.stringify({ p_group_id: groupId, p_revision: 5 }));
+  });
+
+it("送信の照合を DB が拒んだら、接続の無効化も暗号文の読み出しもしない", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { db, provider, service } = mockServices(sending);
+  db.mockImplementation((url: URL) => url.pathname.endsWith("/fm_group_slack_send_begin")
+    ? Response.json({ message: "denied" }, { status: 403 }) : Response.json(sending.fm_profiles));
+  expect((await send("POST", base + "/messages", message())).status).toBe(403);
+  expect(dbPaths(db)).toEqual(["fm_profiles", "rpc/fm_group_slack_send_begin"]);
+  expect(service).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("Slack の 429 は Retry-After の秒数を返し、待って再送しない", async () => {
+  const { db, provider } = mockServices(sending, new Response(null, { status: 429, headers: { "Retry-After": "30" } }));
+  const res = await send("POST", base + "/messages", message());
+  expect([res.status, res.headers.get("Retry-After"), await res.json()])
+    .toEqual([429, "30", { error: "slack_rate_limited", retry_after: 30 }]);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(finishResult(db)).toBe("failed");
+});
+
+it("本文と照合の値だけを受け、余分な項目を拒む", async () => {
+  const { db, provider } = mockServices(sending);
+  const valid = message();
+  for (const body of [{ ...valid, text: 1 }, { ...valid, text: null }, {}, { text: "見送ります。" }, { ...valid, sendId: "x" },
+    { ...valid, revision: 0 }, { ...valid, revision: "3" }, { ...valid, channel: "C2" }, { ...valid, channelId: "C1" }]) {
     expect((await send("POST", base + "/messages", body)).status).toBe(400);
   }
   expect(db).not.toHaveBeenCalled();
   expect(provider).not.toHaveBeenCalled();
 });
 
-it("Slack が拒んだら、トークンと Slack の応答本文を応答・ログに出さない", async () => {
+it("Slack が拒んだら、トークン・本文・Slack の応答本文を応答・ログに出さない", async () => {
   const detail = "channel_not_found sensitive-slack-detail";
+  const text = "私用の文面です。";
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const { provider } = mockServices(connected, Response.json({ ok: false, error: detail }));
-  const res = await send("POST", base + "/messages", { text: "今回は参加を見送ります。" });
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const { db, provider } = mockServices(sending, Response.json({ ok: false, error: detail }));
+  const res = await send("POST", base + "/messages", message(text));
   const body = await res.text();
   expect([res.status, JSON.parse(body)]).toEqual([502, { error: "slack_request_failed" }]);
   expect(provider).toHaveBeenCalledOnce();
-  const logged = JSON.stringify(log.mock.calls);
-  for (const secret of [bot.token, cipher, detail]) {
+  expect(finishResult(db)).toBe("failed");
+  expect(lastBody(db, "rpc/fm_group_slack_send_finish")).not.toContain(text);
+  const logged = JSON.stringify([log.mock.calls, warn.mock.calls]);
+  for (const secret of [bot.token, cipher, detail, text, serviceKey]) {
     expect(body).not.toContain(secret);
     expect(logged).not.toContain(secret);
   }
+});
+
+const disconnecting = { "rpc/fm_group_role": "owner", "rpc/fm_group_slack_disconnect": null };
+it("解除は owner を確かめてから暗号文を取り出し、DB から消して Slack のトークンを失効させる", async () => {
+  const { db, provider, service } = mockServices(disconnecting, Response.json({ ok: true, revoked: true }));
+  expect((await send("DELETE", base)).status).toBe(204);
+  expect(dbPaths(db)).toEqual(["rpc/fm_group_role", "rpc/fm_group_slack_disconnect"]);
+  expect(lastBody(db, "rpc/fm_group_role")).toBe(JSON.stringify({ p_group_id: groupId, p_write: false }));
+  expect(service).toHaveBeenCalledOnce();
+  expect(provider.mock.calls.map(([url]) => url.pathname)).toEqual(["/api/auth.revoke"]);
+  expect(new Headers(provider.mock.calls[0]?.[1].headers).get("Authorization")).toBe("Bearer " + bot.token);
+});
+
+it.each([
+  ["Slack の失効が失敗", {}, [Response.json({ ok: false, error: "sensitive-slack-detail" })]],
+  ["Slack に届かない", {}, []],
+  ["復号できない", { "service:token": [{ ...stored[0], token_cipher: "broken.cipher" }] }, []],
+  ["暗号文が無い", { "service:token": [] }, []],
+] as const)("解除は %s ときも DB から消して 204、トークンをログに出さない", async (_case, rows, replies) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { db } = mockServices({ ...disconnecting, ...rows }, ...replies);
+  const res = await send("DELETE", base);
+  expect(res.status).toBe(204);
+  expect(dbPaths(db)).toContain("rpc/fm_group_slack_disconnect");
+  const logged = JSON.stringify(log.mock.calls);
+  for (const secret of [bot.token, cipher, "sensitive-slack-detail", serviceKey]) expect(logged).not.toContain(secret);
+});
+
+it("owner 以外は解除できず、暗号文も取り出さない", async () => {
+  const { db, provider, service } = mockServices({ ...disconnecting, "rpc/fm_group_role": "member" });
+  expect((await send("DELETE", base)).status).toBe(403);
+  expect(dbPaths(db)).toEqual(["rpc/fm_group_role"]);
+  expect(service).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+});
+
+// voice.md（~/felsmata-design-harness/principles/voice.md）のチェック用の正規表現と、絵文字の検査。
+const voiceForbidden = /！|!"|必ず|治す|診断|若返|寿命が伸び|唯一無二|世界初|老化を停止/u;
+it("流れAの文面は「会議の参加は厳しいかも」と段階だけで、voice.md の禁止語・！・絵文字を含まない", () => {
+  const text = conditionNoticeText("サンプル", "low");
+  expect(text).toBe("サンプルさんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。");
+  for (const word of ["回復", "戻", "良くな", "よくな", "見込", "明日", "睡眠", "心拍", "HRV", "予定", "軸", "点", "会議名"]) {
+    expect(text).not.toContain(word);
+  }
+  expect(text).not.toMatch(/[0-9０-９]/u);
+  expect(text).not.toMatch(voiceForbidden);
+  expect(text).not.toMatch(/!|\p{Extended_Pictographic}/u);
+});
+
+it("流れAは low だけを受け、good・steady・未知の段階は例外にする", () => {
+  for (const level of ["good", "steady", "unknown"]) expect(() => conditionNoticeText("サンプル", level as never)).toThrow();
+});
+
+it("流れAの表示名は Slack 記法を無害にする", () => {
+  const text = conditionNoticeText("<!channel> & <@U1>", "low");
+  expect(text.startsWith(`${escapeText("<!channel> & <@U1>")}さんは`)).toBe(true);
+  for (const raw of ["<!channel>", "<@U1>", "<", ">"]) expect(text).not.toContain(raw);
 });

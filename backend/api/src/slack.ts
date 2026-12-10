@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Env } from "./env";
 import { HttpError } from "./http";
-import { conditionRow, type ConditionLevel } from "./models";
 
 const api = "https://slack.com/api/";
 const encoder = new TextEncoder();
@@ -31,16 +30,35 @@ export function authorizationUrl(clientId: string, redirectUri: string, state: s
   return url.href;
 }
 
+/** Slack の 429。待って再送はせず、秒数を呼び出し元に返す（AC-2-13）。 */
+export class SlackRateLimited extends HttpError {
+  constructor(readonly retryAfter: number) {
+    super(429, "slack_rate_limited");
+  }
+}
+
+// Slack がトークンの失効・Bot の取り外しを示すときの error。接続を無効にして再接続を待つ（AC-2-15）。
+const revokedErrors = new Set(["token_revoked", "token_expired", "invalid_auth", "account_inactive", "not_authed"]);
+
+function retryAfter(header: string | null) {
+  const seconds = Number(header);
+  return Number.isInteger(seconds) && seconds > 0 ? Math.min(seconds, 3600) : 60;
+}
+
 async function slackRequest(url: URL, init: RequestInit, posting = false): Promise<unknown> {
   const unavailable = () => new HttpError(502, posting ? "slack_delivery_unknown" : "slack_unavailable");
   const response = await fetch(url.href, { ...init, redirect: "error", signal: AbortSignal.timeout(10000) })
     .catch(() => { throw unavailable(); });
   if (response.status >= 500) throw unavailable();
+  if (response.status === 429) throw new SlackRateLimited(retryAfter(response.headers.get("Retry-After")));
   if (!response.ok) throw new HttpError(502, "slack_request_failed");
   const body: unknown = await response.json().catch(() => { throw unavailable(); });
-  const status = z.object({ ok: z.boolean() }).safeParse(body);
+  const status = z.object({ ok: z.boolean(), error: z.string().optional() }).safeParse(body);
   if (!status.success) throw unavailable();
-  if (!status.data.ok) throw new HttpError(502, "slack_request_failed");
+  if (!status.data.ok) {
+    if (revokedErrors.has(status.data.error ?? "")) throw new HttpError(409, "slack_reconnect_required");
+    throw new HttpError(502, "slack_request_failed");
+  }
   return body;
 }
 
@@ -106,11 +124,29 @@ export async function postMessage(token: string, channel: string, text: string) 
   }, true);
 }
 
-// 段階の言葉は WEB のコンディション画面（apps/butchingu/web/src/conditions.ts）と同じ。
-const levelLabels: Record<ConditionLevel, string> = { good: "余裕あり", steady: "いつもどおり", low: "余裕は少なめ" };
+/** 解除したトークンを Slack 側でも失効させる。 */
+export async function revoke(token: string) {
+  await slackRequest(new URL("auth.revoke", api), { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+}
 
-// 流れA の文面。会議名・回復の見込み・軸・数値は入れない（docs/rebuild/butchingu/05_slack-connect.md）。
-export function conditionNoticeText(displayName: string, level: ConditionLevel) {
-  const label = levelLabels[conditionRow.shape.level.parse(level)];
-  return `${displayName}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『${label}』です。`;
+/**
+ * Slack の制御文字を無害にする。`<!channel>`・`<!here>`・`<@U…>`・`<url|文字>` は `<` `>` で囲むので、
+ * Slack の仕様どおり `&` `<` `>` を実体参照にすれば、`mrkdwn: false` に頼らずに文字のまま出る。
+ */
+export function escapeText(text: string) {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+/** 流れB の本文。送り主は Bot なので、本人の表示名を前に付ける（§3.2.6 の〔案〕）。 */
+export function memberMessage(displayName: string, text: string) {
+  const name = displayName.trim() || "メンバー";
+  return `${escapeText(name)} さんからの連絡（ブッチングから送信）\n${escapeText(text)}`;
+}
+
+// 流れA の文面（AC-2-08、13:25 の決定）。「会議の参加は厳しいかも」と段階だけで、受けるのは low だけ。
+// 段階の言葉は WEB のコンディション画面（apps/butchingu/web/src/conditions.ts）の low と同じ。
+// 会議名・回復の見込み・軸・数値は入れない（docs/rebuild/butchingu/05_slack-connect.md）。
+export function conditionNoticeText(displayName: string, level: "low") {
+  z.literal("low").parse(level);
+  return `${escapeText(displayName)}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。`;
 }

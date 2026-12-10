@@ -4,7 +4,7 @@ import { apiRequest, readJson } from "./api";
 const path = (groupId: string) => `/v1/groups/${encodeURIComponent(groupId)}/slack` as const;
 const connection = z.union([
   z.object({ connected: z.literal(false) }),
-  z.object({ workspace_name: z.string(), channel_id: z.nullable(z.string()), channel_name: z.nullable(z.string()) }),
+  z.object({ workspace_name: z.string(), channel_name: z.nullable(z.string()), status: z.enum(["active", "reconnect_required"]) }),
 ]);
 const channel = z.object({ id: z.string(), name: z.string() });
 export type Connection = z.infer<typeof connection>;
