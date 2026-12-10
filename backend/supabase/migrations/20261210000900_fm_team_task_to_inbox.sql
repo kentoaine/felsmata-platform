@@ -41,6 +41,29 @@ begin
   return inbox_id;
 end $$;
 
+-- 2026-12-10 21:55 JST 本人決定: 担当の1人が完了すると、全員の個人タスクも完了になる。
+-- 取り込んだタスク（to_felsmata）の完了も、個人側からグループ側へ、グループ側から全員の個人側へ伝える。
+-- 000800 は適用済みで、to_group に限る版と限らない版がありうるため、向きを限らない形でここで置き換える。
+create or replace function fm_private.sync_linked_done() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_table_name = 'fm_tasks' then
+    update public.fm_group_tasks g set status = 'done' from public.fm_group_task_links l
+      where l.fm_task_id = new.id and l.group_task_id = g.id and g.status <> 'done';
+  else
+    -- fm_complete_task と同じ後始末を、操作した人ではなくリンク先の本人の配置に適用する。
+    with completed as (
+      update public.fm_tasks t set status = 'done', completed_at = coalesce(t.completed_at, now())
+        from public.fm_group_task_links l
+        where l.group_task_id = new.id and l.fm_task_id = t.id and t.status <> 'done'
+        returning t.id, t.user_id
+    )
+    update public.fm_placements p set outcome = 'dropped' from completed c
+      where p.task_id = c.id and p.user_id = c.user_id and p.outcome = 'pending';
+  end if;
+  return new;
+end $$;
+
 revoke all on function public.fm_group_plan_task(uuid) from public, anon;
 grant execute on function public.fm_group_plan_task(uuid) to authenticated;
 
