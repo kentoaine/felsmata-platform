@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 /**
- * 20261209000400_fm_mcp_oauth.sql の関数を、Worker の試験に要る分だけ手元で真似る。
  * SQL そのものの振る舞いは backend/supabase/tests/mcp_oauth.sql が確かめる。
  */
 export const SUPABASE_URL = "https://example.supabase.co";
@@ -78,15 +77,25 @@ export class FakeMcpDb {
         return id;
       }
       case "fm_oauth_request": {
-        const r = this.requests.get(text(args, "p_request"));
-        return r && !r.codeHash && r.expiresAt > Date.now()
+        const r = this.requests.get(text(args, "p_request").toLowerCase());
+        return r && r.expiresAt > Date.now()
           ? { client_name: r.clientName, redirect_uri: r.redirectUri, remaining: Math.max(0, 5 - r.attempts) } : null;
       }
       case "fm_oauth_approve": {
-        const r = this.requests.get(text(args, "p_request"));
-        if (!r || r.codeHash || r.expiresAt <= Date.now()) return { status: "expired" };
-        if (r.attempts >= 5) return { status: "locked", client_name: r.clientName };
+        const r = this.requests.get(text(args, "p_request").toLowerCase());
+        if (!r || r.expiresAt <= Date.now()) return { status: "expired" };
+        if (r.attempts >= 5) return r.codeHash ? { status: "expired" } : { status: "locked", client_name: r.clientName };
         r.attempts += 1;
+        const codeHash = text(args, "p_code_hash");
+        if (r.codeHash) {
+          if (r.codeHash !== codeHash) return { status: "expired" };
+          if (r.grantId) {
+            const grant = this.grants.get(r.grantId);
+            return grant && !grant.revoked ? { status: "connected", client_name: r.clientName } : { status: "expired" };
+          }
+          if ((r.codeExpiresAt ?? 0) <= Date.now()) return { status: "expired" };
+          return { status: "ok", redirect_uri: r.redirectUri, state: r.state, repeat: true };
+        }
         const offer = this.pairing.get(text(args, "p_pairing_hash"));
         if (!offer || offer.expiresAt <= Date.now()) {
           return r.attempts >= 5 ? { status: "locked", client_name: r.clientName }
@@ -94,28 +103,33 @@ export class FakeMcpDb {
         }
         this.pairing.delete(text(args, "p_pairing_hash"));
         r.userId = offer.userId;
-        r.codeHash = text(args, "p_code_hash");
+        r.codeHash = codeHash;
         r.codeExpiresAt = Date.now() + 120_000;
-        return { status: "ok", redirect_uri: r.redirectUri, state: r.state };
+        return { status: "ok", redirect_uri: r.redirectUri, state: r.state, repeat: false };
       }
       case "fm_oauth_deny": {
-        const id = text(args, "p_request");
+        const id = text(args, "p_request").toLowerCase();
         const r = this.requests.get(id);
+        if (!r || r.codeHash || r.expiresAt <= Date.now()) return null;
         this.requests.delete(id);
-        return r ? { redirect_uri: r.redirectUri, state: r.state } : null;
+        return { redirect_uri: r.redirectUri, state: r.state };
       }
       case "fm_oauth_exchange": {
         const r = [...this.requests.values()].find((item) => item.codeHash === text(args, "p_code_hash"));
-        if (!r?.userId) return { error: "invalid_grant" };
+        if (!r?.userId) return { error: "invalid_grant", reason: "not_found" };
         if (r.grantId) {
           const used = this.grants.get(r.grantId);
           if (used) used.revoked = true;
-          return { error: "invalid_grant" };
+          return { error: "invalid_grant", reason: "reused" };
         }
-        if ((r.codeExpiresAt ?? 0) <= Date.now() || r.clientId !== args.p_client_id || r.redirectUri !== args.p_redirect_uri
-          || r.challenge !== args.p_challenge) {
+        let reason: string | undefined;
+        if ((r.codeExpiresAt ?? 0) <= Date.now()) reason = "expired";
+        else if (r.clientId !== args.p_client_id) reason = "client_mismatch";
+        else if (r.redirectUri !== args.p_redirect_uri) reason = "redirect_mismatch";
+        else if (r.challenge !== args.p_challenge) reason = "pkce_mismatch";
+        if (reason) {
           r.codeExpiresAt = Date.now() - 1;
-          return { error: "invalid_grant" };
+          return { error: "invalid_grant", reason };
         }
         const grant = { id: crypto.randomUUID(), userId: r.userId, clientId: r.clientId, revoked: false };
         this.grants.set(grant.id, grant);

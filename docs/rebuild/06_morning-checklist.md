@@ -37,6 +37,8 @@
 | `NOTION_CLIENT_SECRET` | 同上の OAuth Client Secret | 同上 |
 | `APNS_PRIVATE_KEY` | 手元の `AuthKey_XXXX.p8`。パスを聞かれるので Finder からドラッグ | — |
 
+MCP 認可用の Worker secret `OAUTH_CODE_HMAC_KEY` は手順 2 の一覧に無い。API を出す前に、`backend/api` で `npx wrangler secret put OAUTH_CODE_HMAC_KEY` を実行して入れる（値は `openssl rand -base64 32` などで作ったランダムな文字列）。未設定だと、同意画面の「許可する」が 500 で止まる。
+
 Oura を使わないなら `OURA_*` は空のまま Enter で飛ばせる（設定画面の Oura 連携だけが動かない）。`NOTION_*` も同じで、空なら取り込み画面の Notion ボタンが押せないままになる。
 
 ### Notion の取り込み（公開インテグレーション）

@@ -58,3 +58,57 @@ export function logUpstreamStatus(
   const details = Object.keys(identifiers).length ? [identifiers] : [];
   console.error(service, resource, status, ...details);
 }
+
+const oauthRoutes = ["register", "authorize_get", "authorize_post", "token"] as const;
+const oauthResults = ["registered", "page", "approved", "approved_again", "connected", "denied", "issued", "error"] as const;
+const oauthErrors = [
+  "slow_down", "invalid_client_metadata", "invalid_redirect_uri", "unknown_client_or_redirect", "invalid_request",
+  "unsupported_response_type", "invalid_target", "invalid_scope", "bad_form", "expired", "busy", "bad_code", "locked",
+  "invalid_client", "invalid_grant", "unsupported_grant_type", "server_error",
+] as const;
+const oauthGrantTypes = ["authorization_code", "refresh_token", "other"] as const;
+const oauthClientKinds = ["registered", "document", "unknown"] as const;
+const oauthSchemes = ["basic", "other"] as const;
+const oauthGrantReasons = ["not_found", "reused", "expired", "client_mismatch", "redirect_mismatch", "pkce_mismatch"] as const;
+const oauthFlags = ["client_id_in_form", "authorization_header", "resource_param", "offline_access"] as const;
+const oauthCounts = ["redirect_uris_sent", "redirect_uris_accepted"] as const;
+
+export type OauthRequestEntry = {
+  route: typeof oauthRoutes[number];
+  status: number;
+  result: typeof oauthResults[number];
+  error?: typeof oauthErrors[number];
+  grant_type?: typeof oauthGrantTypes[number];
+  client_kind?: typeof oauthClientKinds[number];
+  authorization_scheme?: typeof oauthSchemes[number];
+  invalid_grant_reason?: string;
+  client_id_in_form?: boolean;
+  authorization_header?: boolean;
+  resource_param?: boolean;
+  offline_access?: boolean;
+  redirect_uris_sent?: number;
+  redirect_uris_accepted?: number;
+};
+
+export function logOauthRequest(entry: OauthRequestEntry): void {
+  const { status } = entry;
+  if (!Number.isInteger(status) || status < 100 || status > 599) return;
+  const word = (allowed: readonly string[], value: unknown): string => allowed.find((known) => known === value) ?? "unknown";
+  const record: Record<string, string | number | boolean> = {
+    event: "oauth_request", route: word(oauthRoutes, entry.route), status, result: word(oauthResults, entry.result),
+  };
+  if (entry.error !== undefined) record.error = word(oauthErrors, entry.error);
+  if (record.error === "invalid_grant") record.invalid_grant_reason = word(oauthGrantReasons, entry.invalid_grant_reason);
+  if (entry.grant_type !== undefined) record.grant_type = word(oauthGrantTypes, entry.grant_type);
+  if (entry.client_kind !== undefined) record.client_kind = word(oauthClientKinds, entry.client_kind);
+  if (entry.authorization_scheme !== undefined) record.authorization_scheme = word(oauthSchemes, entry.authorization_scheme);
+  for (const field of oauthFlags) {
+    const value: unknown = entry[field];
+    if (value !== undefined) record[field] = value === true;
+  }
+  for (const field of oauthCounts) {
+    const count = entry[field];
+    if (count !== undefined && Number.isInteger(count) && count >= 0 && count <= 99) record[field] = count;
+  }
+  console.log(record);
+}

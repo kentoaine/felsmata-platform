@@ -18,6 +18,7 @@ export class Db {
     private readonly publishableKey: string,
     private readonly bearer: string = publishableKey,
     private readonly fetcher: Fetcher = (input, init) => fetch(input, init),
+    private readonly failureLog: "upstream" | "oauth_request" = "upstream",
   ) {}
 
   async select<S extends z.ZodType>(table: DbTable, query: string, row: S): Promise<z.infer<S>[]> {
@@ -64,7 +65,7 @@ export class Db {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) {
-      logUpstreamStatus("PostgREST", endpoint.name, response.status);
+      if (this.failureLog === "upstream") logUpstreamStatus("PostgREST", endpoint.name, response.status);
       if (endpoint.name.startsWith("fm_group_") && response.status === 400) {
         // PostgREST は既定の表に無い SQLSTATE を 400 で返す。FMC01 は承認していない同意の版で共有を始めようとしたとき。
         const failure = z.object({ code: z.enum(["23514", "FMC01"]) }).safeParse(await response.json().catch(() => null));
