@@ -63,8 +63,10 @@ export class Db {
     if (!response.ok) {
       logUpstreamStatus("PostgREST", endpoint.name, response.status);
       if (endpoint.name.startsWith("fm_group_") && response.status === 400) {
-        const failure = z.object({ code: z.literal("23514") }).safeParse(await response.json().catch(() => null));
-        if (failure.success) throw new HttpError(400, "invalid_input");
+        // PostgREST は既定の表に無い SQLSTATE を 400 で返す。FMC01 は承認していない同意の版で共有を始めようとしたとき。
+        const failure = z.object({ code: z.enum(["23514", "FMC01"]) }).safeParse(await response.json().catch(() => null));
+        if (failure.success && failure.data.code === "23514") throw new HttpError(400, "invalid_input");
+        if (failure.success) throw new HttpError(409, "consent_version_not_approved");
       }
       if (endpoint.name === "fm_group_accept_invite" && response.status === 403) {
         const failure = z.object({ message: z.enum(["invite expired", "invite revoked"]) }).safeParse(await response.json().catch(() => null));

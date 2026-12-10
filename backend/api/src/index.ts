@@ -9,6 +9,7 @@ import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { groups } from "./routes/groups";
+import { groupShares } from "./routes/group-shares";
 import { groupTasks } from "./routes/group-tasks";
 import { mcp } from "./routes/mcp";
 import { memories } from "./routes/memories";
@@ -22,7 +23,8 @@ import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
 
-const groupApi = new Hono<AppEnv>().route("/", groups).route("/", groupTasks).onError((error, c) => {
+// `/shares` は groupParam（UUID だけを通す）の `/:groupId` より先に登録する。
+const groupApi = new Hono<AppEnv>().route("/", groupShares).route("/", groups).route("/", groupTasks).onError((error, c) => {
   if (error instanceof HTTPException && error.status === 400) return c.json({ error: "invalid_input" }, 400);
   throw error;
 });
