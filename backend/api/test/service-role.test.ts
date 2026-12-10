@@ -2,7 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect, it } from "vitest";
 
-// service role の鍵は Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定だけに使う（本人の 2026-12-10 20:01 の決定）。
+// service role の鍵は Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定だけに使う。
+// 20:01 の決定は3つ（トークンの読み出し・書き込み（導入）・無効化）。set_channel は拡張（本人の確認待ち）。
 const src = join(import.meta.dirname, "..", "src");
 const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
   .filter(path => path.endsWith(".ts"))

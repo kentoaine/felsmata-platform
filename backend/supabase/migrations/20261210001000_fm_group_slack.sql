@@ -265,7 +265,8 @@ revoke all on function public.fm_group_slack_begin(uuid,text), public.fm_group_s
 grant execute on function public.fm_group_slack_begin(uuid,text), public.fm_group_slack_state_group(text),
   public.fm_group_slack_disconnect(uuid,bigint),
   public.fm_group_slack_send_begin(uuid,uuid,bigint), public.fm_group_slack_send_finish(uuid,text) to authenticated;
--- service role（Worker）だけ: Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定（本人の 2026-12-10 20:01 の決定の範囲）。
+-- service role（Worker）だけ: Slack のトークンの読み出し・書き込み（導入）・無効化の3つ〔本人の 2026-12-10 20:01 の決定〕と、
+-- 投稿先の設定（拡張。本人の確認待ち）。
 grant execute on function public.fm_group_slack_token(uuid), public.fm_group_slack_disable(uuid,bigint),
   public.fm_group_slack_complete(uuid,text,text,text,text,text),
   public.fm_group_slack_set_channel(uuid,uuid,bigint,text,text) to service_role;

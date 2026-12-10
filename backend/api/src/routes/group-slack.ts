@@ -49,7 +49,8 @@ type Channel = { revision: number; id: string; name: string };
 
 /**
  * service role の窓口。呼べるのは Slack のトークンの読み出し（fm_group_slack_token）・書き込み（導入。fm_group_slack_complete）・
- * 失効による無効化（fm_group_slack_disable）と、投稿先の設定（fm_group_slack_set_channel）の4つだけ（本人の 2026-12-10 20:01 の決定）。
+ * 失効による無効化（fm_group_slack_disable）と、投稿先の設定（fm_group_slack_set_channel）の4つだけ。
+ * 20:01 の決定は3つ（トークンの読み出し・書き込み（導入）・無効化）。set_channel は拡張（本人の確認待ち）。
  * 本人の確認（owner か active なメンバーか）を本人の JWT で済ませてから使う。鍵が無いときは、本人の確認より前に 503 にする。
  * 導入と投稿先の設定は、Slack で確かめた値（auth.test の team・users.conversations のチャンネル）だけを渡し、DB も本人の ID で owner を確かめる。
  */

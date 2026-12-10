@@ -10,7 +10,8 @@ type Endpoint = { name: DbTable; query: string } | { name: DbRpc };
  * 利用者のトークン（MCP では公開キー）で呼ぶので、見える範囲は RLS と DB の関数が決める。
  * 例外は Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定（fm_group_slack_token・
  * fm_group_slack_complete・fm_group_slack_disable・fm_group_slack_set_channel）だけで、
- * そこでは service role の鍵で作る（routes/group-slack.ts。本人の 2026-12-10 20:01 の決定）。
+ * そこでは service role の鍵で作る（routes/group-slack.ts）。20:01 の決定は3つ（トークンの読み出し・書き込み（導入）・無効化）。
+ * set_channel は拡張（本人の確認待ち）。
  */
 export class Db {
   constructor(
