@@ -5,12 +5,15 @@ insert into auth.users values (md5('links-owner')::uuid), (md5('links-peer')::uu
 
 insert into fm_group_groups (id, name, created_by) values
   (md5('links-group')::uuid, '共有テスト', md5('links-owner')::uuid),
-  (md5('links-other')::uuid, '別グループ', md5('links-owner')::uuid);
+  (md5('links-other')::uuid, '別グループ', md5('links-owner')::uuid),
+  (md5('links-inbox')::uuid, 'Inbox のテスト', md5('links-owner')::uuid);
 insert into fm_group_memberships (group_id, user_id, role, status) values
   (md5('links-group')::uuid, md5('links-owner')::uuid, 'owner', 'active'),
   (md5('links-other')::uuid, md5('links-owner')::uuid, 'owner', 'active'),
   (md5('links-group')::uuid, md5('links-peer')::uuid, 'member', 'active'),
-  (md5('links-other')::uuid, md5('links-peer')::uuid, 'member', 'pending');
+  (md5('links-other')::uuid, md5('links-peer')::uuid, 'member', 'pending'),
+  (md5('links-inbox')::uuid, md5('links-owner')::uuid, 'owner', 'active'),
+  (md5('links-inbox')::uuid, md5('links-peer')::uuid, 'member', 'active');
 
 -- 反対側から既に完了した行に書き戻したら、最終状態が同じでも検出する。
 create function pg_temp.reject_done_rewrite() returns trigger language plpgsql as $$
@@ -181,6 +184,73 @@ begin
     raise exception 'to_felsmata のチーム側だけを完了できない';
   end if;
 end $$;
+
+set local role authenticated;
+do $$
+declare
+  owner_id uuid := md5('links-owner')::uuid;
+  peer_id uuid := md5('links-peer')::uuid;
+  grp uuid := md5('links-inbox')::uuid;
+  dated uuid; undated uuid; personal uuid; inbox_id uuid; other_id uuid;
+  plan text := 'select fm_group_plan_task($1)';
+begin
+  perform pg_temp.login(owner_id);
+  insert into fm_group_tasks (group_id, scope, title, due_at) values (grp, 'team', '資料を読む', date '2026-12-11')
+    returning id into dated;
+  insert into fm_group_tasks (group_id, scope, title) values (grp, 'team', '日程を決める') returning id into undated;
+  insert into fm_group_tasks (group_id, scope, title) values (grp, 'personal', '個人用') returning id into personal;
+  perform pg_temp.expect_denied(plan, personal);
+  perform fm_group_assign_task(grp, dated, peer_id);
+  perform fm_group_assign_task(grp, undated, peer_id);
+  perform pg_temp.expect_denied(plan, dated);
+  perform fm_group_assign_task(grp, dated, owner_id);
+
+  perform pg_temp.login(peer_id);
+  if exists (select from fm_tasks where source = 'team') then raise exception '担当の割り当てだけで取り込まれた'; end if;
+  inbox_id := fm_group_plan_task(dated);
+  if fm_group_plan_task(dated) is distinct from inbox_id
+      or (select count(*) from fm_tasks where source = 'team') <> 1
+      or not exists (select from fm_tasks where id = inbox_id and user_id = peer_id and title = '資料を読む'
+        and due_at = timestamptz '2026-12-10 15:00Z' and status = 'inbox' and source = 'team')
+      or (select count(*) from fm_task_steps where task_id = inbox_id and user_id = peer_id and title = '資料を読む') <> 1
+      or not exists (select from fm_group_task_links where fm_task_id = inbox_id and group_task_id = dated
+        and user_id = peer_id and direction = 'to_felsmata') then raise exception '取り込み内容または再送結果が違う'; end if;
+
+  perform pg_temp.login(owner_id);
+  if exists (select from fm_tasks where source = 'team') then raise exception '別の担当にも取り込まれた'; end if;
+  update fm_group_tasks set status = 'done' where id = dated;
+  begin
+    perform fm_group_plan_task(dated);
+    raise exception '完了済みを新規に取り込めた';
+  exception when invalid_parameter_value then null;
+  end;
+  perform pg_temp.login(peer_id);
+  if not exists (select from fm_tasks where id = inbox_id and status = 'done') then raise exception 'グループ側の完了が伝わらない'; end if;
+
+  insert into fm_tasks (title, source) select '取り込み済み', 'team' from generate_series(1, 18);
+  insert into fm_tasks (title, source, created_at) values ('昨日以前', 'team', now() - interval '25 hours'), ('別の出どころ', 'mcp', now());
+  other_id := fm_group_plan_task(undated);
+  if fm_group_plan_task(undated) is distinct from other_id
+      or not exists (select from fm_tasks where id = other_id and due_at is null) then raise exception '20件目の再送または期限なしの取り込みに失敗'; end if;
+  perform fm_complete_task(other_id, '{}');
+  if not exists (select from fm_group_tasks where id = undated and status = 'done') then raise exception '個人側の完了が伝わらない'; end if;
+
+  delete from fm_group_task_assignments where task_id = undated and user_id = peer_id;
+  perform pg_temp.expect_denied(plan, undated);
+  if exists (select from fm_group_task_links where group_task_id = undated)
+      or not exists (select from fm_tasks where id = other_id) then raise exception '担当解除後のリンクまたは個人タスクが違う'; end if;
+  insert into fm_group_tasks (group_id, scope, title) values (grp, 'team', '上限超過') returning id into undated;
+  perform fm_group_assign_task(grp, undated, peer_id);
+  begin
+    perform fm_group_plan_task(undated);
+    raise exception '21件目を取り込めた';
+  exception when program_limit_exceeded then null;
+  end;
+  perform pg_temp.login(owner_id);
+  update fm_group_groups set status = 'stopped' where id = grp;
+  perform pg_temp.login(peer_id);
+  perform pg_temp.expect_denied(plan, dated);
+end $$;
 reset role;
 
 do $$ begin
@@ -189,7 +259,8 @@ do $$ begin
       or has_function_privilege('anon', 'fm_group_share_task(uuid,uuid)', 'execute')
       or has_function_privilege('authenticated', 'fm_private.mirror_task_source(uuid)', 'execute')
       or has_function_privilege('anon', 'fm_private.mirror_task_source(uuid)', 'execute')
-      or has_function_privilege('anon', 'fm_group_unshare_task(uuid)', 'execute') then
+      or has_function_privilege('anon', 'fm_group_unshare_task(uuid)', 'execute')
+      or has_function_privilege('anon', 'fm_group_plan_task(uuid)', 'execute') then
     raise exception 'リンクの表または関数の権限が広すぎる';
   end if;
 end $$;

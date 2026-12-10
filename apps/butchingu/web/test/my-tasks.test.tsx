@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { apiRequest } from "../src/api";
 import { listMyTasks, type ListMyTasks } from "../src/myTasks";
 import { TasksPage } from "../src/TasksPage";
-import { taskRepository, type TaskRepository } from "../src/tasks";
+import { taskRepository, type TaskData, type TaskRepository } from "../src/tasks";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
@@ -34,10 +34,11 @@ it("知らない状態のタスクが混ざっても、区画全体は失敗せ�
   await expect(listMyTasks()).rejects.toThrow();
 });
 
-function openPersonal(myTasks: ListMyTasks, readOnly = false, taskLinks = new Map<string, string>()) {
+function openPersonal(myTasks: ListMyTasks, readOnly = false, taskLinks: TaskData["taskLinks"] = new Map()) {
   const repository = {
     ...taskRepository,
     load: vi.fn<TaskRepository["load"]>(() => Promise.resolve({ taskLinks, tasks: [], types: [], members: [{ id: "a", name: "メンバーA", role: "owner" }] })),
+    plan: vi.fn<TaskRepository["plan"]>(),
   } satisfies TaskRepository;
   render(<TasksPage groupId="g" userId="a" readOnly={readOnly} repository={repository} myTasks={myTasks} />);
   return repository;
@@ -135,19 +136,30 @@ it("操作に失敗した行で案内し、もう一度押せる", async () => {
   expect(repository.load).toHaveBeenCalledTimes(1);
   request.mockResolvedValueOnce(Response.json({ group_task_id: "mirror" }, { status: 201 }));
   repository.load.mockResolvedValueOnce({ tasks: [], members: [{ id: "a", name: "メンバーA", role: "owner" }],
-    types: [], taskLinks: new Map([[row.id, "mirror"]]) });
+    types: [], taskLinks: new Map([[row.id, { id: "mirror", kind: "personal" }]]) });
   fireEvent.click(share);
   expect(await first.findByRole("button", { name: "やめる" })).toBeTruthy();
   expect(first.queryByRole("alert")).toBeNull();
 });
 
 it("停止中は共有の印を残し、出す・やめるのどちらのボタンも表示しない", async () => {
-  openPersonal(personalTasks, true, new Map([[row.id, "mirror"]]));
+  openPersonal(personalTasks, true, new Map([[row.id, { id: "mirror", kind: "personal" }]]));
   fireEvent.click(await screen.findByRole("button", { name: "個人" }));
   const section = within(screen.getByRole("region", { name: "FELSMATA のタスク" }));
   expect(await section.findByText("グループに出しています")).toBeTruthy();
   expect(section.getAllByRole("listitem")).toHaveLength(2);
   expect(section.queryAllByRole("button")).toHaveLength(0);
+});
+
+it("担当したチームタスクを取り込んだ行は、そのグループへ出す操作と共有済みの印を表示しない", async () => {
+  respondWithGroup([{ ...sharedTask, scope: "team" }]);
+  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const first = within(await screen.findByRole("listitem", { name: row.title }));
+  const second = within(screen.getByRole("listitem", { name: "資料を読む" }));
+  expect(first.queryByRole("button")).toBeNull();
+  expect(first.queryByText("グループに出しています")).toBeNull();
+  expect(second.getByRole("button", { name: "グループに出す" })).toBeTruthy();
 });
 
 it("出したタスクがこのグループの一覧に無ければ、共有済みと表示せず行に案内する", async () => {

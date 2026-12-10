@@ -74,8 +74,11 @@ function MyFelsmataTasks({ load, taskLinks, onShare }: { load: ListMyTasks; task
     <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small>グループに出したタスクは、題名つきでチームに見えます。</small></header>
     {tasks === undefined ? <p role="status">FELSMATA のタスクを読み込み中</p>
       : tasks === null ? <div role="alert">FELSMATA のタスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
-        : tasks.length ? <ul>{tasks.map(task =>
-          <MyTaskRow key={task.id} task={task} groupTaskId={taskLinks.get(task.id)} onShare={onShare} />)}</ul>
+        : tasks.length ? <ul>{tasks.map(task => {
+          const link = taskLinks.get(task.id);
+          return <MyTaskRow key={task.id} task={task} groupTaskId={link?.kind === "personal" ? link.id : undefined}
+            onShare={link?.kind === "team" ? undefined : onShare} />;
+        })}</ul>
           : <small>未完了のタスクはありません</small>}
   </section>;
 }
@@ -115,7 +118,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     if (groupTaskId) await repository.unshare(groupId, groupTaskId);
     else await repository.share(groupId, fmTaskId);
     const data = await refresh();
-    if (data && data.taskLinks.has(fmTaskId) !== (groupTaskId === undefined)) {
+    if (data && (data.taskLinks.get(fmTaskId)?.kind === "personal") !== (groupTaskId === undefined)) {
       throw new Error("グループの一覧に共有操作が反映されていません");
     }
   };

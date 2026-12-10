@@ -10,7 +10,8 @@ export interface Task {
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
-export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, string> }
+type TaskLink = Pick<Task, "id" | "kind">;
+export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, TaskLink> }
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
 export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
 export interface TaskRepository {
@@ -19,6 +20,7 @@ export interface TaskRepository {
   unshare(groupId: string, groupTaskId: string): Promise<void>;
   create(groupId: string, draft: TaskDraft): Promise<string>;
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
+  plan(groupId: string, taskId: string): Promise<string>;
   assign(groupId: string, taskId: string, userId: string, selected: boolean): Promise<void>;
 }
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
@@ -34,7 +36,7 @@ const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
 const taskRows = z.object({ tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
-  start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })), linked_fm_task_id: z.nullable(id),
+  start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })), linked_fm_task_id: z.optional(z.nullable(id)),
 })) });
 const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
 export type GroupMember = z.infer<typeof memberRows>["members"][number];
@@ -53,9 +55,9 @@ export const taskRepository: TaskRepository = {
       readJson(apiRequest(`${group}/task-types`), typeRows),
       listGroupMembers(groupId),
     ]);
-    const taskLinks = new Map<string, string>();
+    const taskLinks = new Map<string, TaskLink>();
     for (const row of tasks) {
-      if (row.linked_fm_task_id) taskLinks.set(row.linked_fm_task_id, row.id);
+      if (row.linked_fm_task_id) taskLinks.set(row.linked_fm_task_id, { id: row.id, kind: row.scope });
     }
     return {
       taskLinks,
@@ -82,6 +84,10 @@ export const taskRepository: TaskRepository = {
   },
   async update(groupId, taskId, patch) {
     await apiRequest(taskPath(groupId, taskId), json("PATCH", { status: patch.status, start_at: patch.startAt, due_at: patch.dueAt }));
+  },
+  async plan(groupId, taskId) {
+    const response = apiRequest(`${taskPath(groupId, taskId)}/plan`, { method: "POST" });
+    return (await readJson(response, z.object({ fm_task_id: id }))).fm_task_id;
   },
   async assign(groupId, taskId, userId, selected) {
     const path = `${taskPath(groupId, taskId)}/assignments` as const;

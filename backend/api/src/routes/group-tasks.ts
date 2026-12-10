@@ -91,6 +91,12 @@ export const groupTasks = new Hono<AppEnv>()
     const values = { ...c.req.valid("json"), group_id: c.req.valid("param").groupId };
     return c.json(one(await c.var.db.insert("fm_group_tasks", values, taskRow)), 201);
   })
+  .post("/:groupId/tasks/:id/plan", validate("param", itemParam), async (c) => {
+    const params = c.req.valid("param");
+    one(await c.var.db.select("fm_group_tasks", `${itemFilter(params)}&select=id`, z.object({ id: uuid })));
+    const id = await c.var.db.rpc("fm_group_plan_task", { p_group_task_id: params.id }, uuid);
+    return c.json({ fm_task_id: id }, 201);
+  })
   .patch("/:groupId/tasks/:id", validate("param", itemParam), validate("json", taskPatch), async (c) =>
     c.json(await updateTask(c.var.db, c.req.valid("param"), c.req.valid("json"))))
   .patch("/:groupId/tasks/:id/status", validate("param", itemParam), validate("json", z.strictObject({ status: statuses })), async (c) =>
