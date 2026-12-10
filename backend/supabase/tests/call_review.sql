@@ -101,6 +101,23 @@ begin
   if (select count(*) from public.fm_task_kind_weights where kind = 'report') <> 1
     or (select multiplier from public.fm_task_kind_weights where kind = 'report' and phase_key = 'draft') <> 1.5
     then raise exception 'あとの重みが残らなかった'; end if;
+
+  -- 承認しなかった項目の重みは書かず、あとで承認したときに初めて書く。
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '調べるのを省く') returning id into weight_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '朝は図書館') returning id into memory_item;
+  perform public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]',
+    jsonb_build_array(jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '朝は図書館', 'expires_at', null, 'category', null)),
+    jsonb_build_array(jsonb_build_object('item_id', weight_item, 'kind', 'report', 'phase_key', 'research', 'multiplier', 1, 'skip', true)),
+    colors, true);
+  if exists (select 1 from public.fm_task_kind_weights where kind = 'report' and phase_key = 'research')
+    then raise exception '承認しなかった項目の重みが書かれた'; end if;
+  if public.fm_apply_call_review(call, array[weight_item], '[]', '[]', '[]', '[]',
+    jsonb_build_array(jsonb_build_object('item_id', weight_item, 'kind', 'report', 'phase_key', 'research', 'multiplier', 1, 'skip', true)),
+    colors, true) <> 1
+    then raise exception 'あとから承認した重みの反映に失敗した'; end if;
+  if not exists (select 1 from public.fm_task_kind_weights where kind = 'report' and phase_key = 'research' and skip)
+    then raise exception 'あとから承認した重みが書かれなかった'; end if;
 end
 $$;
 

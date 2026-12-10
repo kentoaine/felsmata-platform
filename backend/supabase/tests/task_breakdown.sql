@@ -65,6 +65,9 @@ begin
   perform public.fm_replace_task_plan(task, plan, done_minutes);
   if (select count(*) from public.fm_task_phases where task_id = task) <> 2
     then raise exception '完了の歩が残る工程が消えた'; end if;
+  if (select position from public.fm_task_phases where task_id = task and phase_key = 'outline')
+     <= (select position from public.fm_task_phases where task_id = task and phase_key = 'build')
+    then raise exception '計画から外れて残った工程が、計画の工程より前に並んだ'; end if;
   -- 完了の歩が無い工程は、計画から外れると消える。
   perform public.fm_replace_task_plan(other_task, jsonb_set(plan, '{steps}',
     jsonb_build_array(jsonb_build_object('phase_key', 'build', 'title', 'x', 'minutes', 15))), 0);

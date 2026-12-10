@@ -170,6 +170,8 @@ begin
     end if;
   end loop;
 
+  -- 完了の切り替え(fm_set_step_done)が歩の行だけを掴むので、合計を数える前に同じ行を掴んで待つ。
+  perform 1 from public.fm_task_steps s where s.task_id = p_task_id for update;
   select coalesce(pg_catalog.sum(s.minutes), 0) into done_total
     from public.fm_task_steps s where s.task_id = p_task_id and s.done_at is not null;
   if done_total <> p_done_minutes then
@@ -192,6 +194,10 @@ begin
   delete from public.fm_task_phases p
     where p.task_id = p_task_id and not (p.phase_key = any (phase_keys))
       and not exists (select 1 from public.fm_task_steps s where s.phase_id = p.id);
+
+  -- 完了した歩が残っているために消せなかった古い工程は、計画の工程のあとに並べる。
+  update public.fm_task_phases p set position = 1000 + p.position
+    where p.task_id = p_task_id and not (p.phase_key = any (phase_keys)) and p.position < 1000;
 
   select coalesce(pg_catalog.max(s.position), -1) into last_position
     from public.fm_task_steps s where s.task_id = p_task_id;
