@@ -2,6 +2,8 @@
 begin;
 insert into auth.users select md5('share-' || actor)::uuid
   from unnest(array['owner','overall','axes','hidden','waiting','pending','outsider']) actor;
+insert into public.fm_profiles (user_id, onboarded_at)
+  select md5('share-' || actor)::uuid, now() from unnest(array['overall','axes','hidden','waiting','pending']) actor;
 insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, recovery_score, schedule_score,
     sleep_band, recovery_band, schedule_band)
   select md5('share-' || actor)::uuid, fm_private.group_plan_day(now()) - lag, 70, 'good', 60, 50, 40, 'high', 'mid', 'low'
@@ -50,8 +52,11 @@ declare
 begin
   perform pg_temp.login(owner_id);
   perform fm_group_create(grp, '共有');
+  perform fm_group_set_join_approval(grp, 'required');
   perform fm_group_create(other, '共有2');
+  reset role;
   token := fm_group_issue_invite(grp);
+  set local role authenticated;
   foreach actor in array array[overall_id, axes_id, hidden_id, waiting_id, pending_id] loop
     perform pg_temp.login(actor);
     perform fm_group_accept_invite(token);
@@ -242,7 +247,9 @@ begin
   perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
   perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''hidden'' and policy_version is null and confirmed_at is null', 1);
   perform pg_temp.login(owner_id);
+  reset role;
   token := fm_group_issue_invite(other);
+  set local role authenticated;
   perform pg_temp.login(overall_id);
   perform fm_group_accept_invite(token);
   perform pg_temp.login(owner_id);
@@ -272,7 +279,9 @@ begin
   perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 0, array[grp]);
   perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 1, array[other]);
   perform pg_temp.login(owner_id);
+  reset role;
   token := fm_group_issue_invite(grp);
+  set local role authenticated;
   foreach actor in array array[overall_id, waiting_id] loop
     perform pg_temp.login(actor);
     perform fm_group_accept_invite(token);
