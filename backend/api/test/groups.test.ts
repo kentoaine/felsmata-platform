@@ -159,24 +159,38 @@ it("割り当てにグループと対象を明示し、DB の拒否を 403 で�
   expect(log.mock.calls).toEqual([["PostgREST", "fm_group_assign_task", 403]]);
 });
 
-it("個人タスクを共有し、同じ本文を再送しても RPC が返す同じ ID を 201 で返す", async () => {
-  const db = fakeDb(taskId);
+it("同じグループへの共有と再送は、どちらも同じ ID を 201 で返す", async () => {
+  const db = fakeDb([{ id: taskId }]);
   for (let attempt = 0; attempt < 2; attempt++) {
+    db.mockReturnValueOnce(Response.json(taskId));
     const res = await request("POST", `${base}/task-links`, { fm_task_id: fmTaskId });
     expect(res.status).toBe(201);
     expect(await res.json()).toEqual({ group_task_id: taskId });
   }
-  const call = ["/rest/v1/rpc/fm_group_share_task", "POST", JSON.stringify({ p_group_id: groupId, p_fm_task_id: fmTaskId })];
-  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.method, init.body])).toEqual([call, call]);
+  const share = ["/rest/v1/rpc/fm_group_share_task", {}, "POST", JSON.stringify({ p_group_id: groupId, p_fm_task_id: fmTaskId })];
+  const mirror = ["/rest/v1/fm_group_tasks", { group_id: `eq.${groupId}`, id: `eq.${taskId}`, select: "id" }, "GET", undefined];
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, Object.fromEntries(url.searchParams), init.method, init.body]))
+    .toEqual([share, mirror, share, mirror]);
 });
 
-it("他人の個人タスクの共有を DB が拒否したら 403 を返す", async () => {
-  fakeDb({ code: "42501" }, 403);
+it("共有 RPC が別グループのタスク ID を返したら 409 を返す", async () => {
+  const db = fakeDb([]);
+  db.mockReturnValueOnce(Response.json(taskId));
+  const res = await request("POST", `${base}/task-links`, { fm_task_id: fmTaskId });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "already_shared_to_another_group" });
+});
+
+it.each([
+  ["42501", 403, "forbidden"], ["23505", 409, "conflict"],
+] as const)("共有 RPC の拒否 %s を %i で返す", async (code, status, error) => {
+  const db = fakeDb({ code }, status);
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const res = await request("POST", `${base}/task-links`, { fm_task_id: fmTaskId });
-  expect(res.status).toBe(403);
-  expect(await res.json()).toEqual({ error: "forbidden" });
-  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_share_task", 403]]);
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual({ error });
+  expect(db).toHaveBeenCalledTimes(1);
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_share_task", status]]);
 });
 
 it("グループタスクの ID で共有を外し、空の 204 を返す", async () => {
@@ -199,21 +213,31 @@ it.each([
   expect(db).not.toHaveBeenCalled();
 });
 
-it("同じグループのタスクと本人のリンクを一括で読み、他人の分は null で返す", async () => {
+it("同じグループのタスクと本人のリンクを一括で読み、共有・取り込みの向きか null を返す", async () => {
   const own = {
     id: taskId, group_id: groupId, title: "準備", scope: "personal", type_id: crypto.randomUUID(), status: "todo",
     start_at: null, due_at: null, created_by: userId, created_at: "2026-12-10T00:00:00Z", completed_at: null,
     assignments: [{ user_id: userId }],
   };
+  const inbox = { ...own, id: crypto.randomUUID(), scope: "team", created_by: memberId };
+  const inboxId = crypto.randomUUID();
   const peer = { ...own, id: crypto.randomUUID(), created_by: memberId, assignments: [{ user_id: memberId }] };
-  const db = fakeDb([{ ...own, links: [{ fm_task_id: fmTaskId }] }, { ...peer, links: [] }]);
+  const db = fakeDb([
+    { ...own, links: [{ fm_task_id: fmTaskId, direction: "to_group" }] },
+    { ...inbox, links: [{ fm_task_id: inboxId, direction: "to_felsmata" }] },
+    { ...peer, links: [] },
+  ]);
   const res = await request("GET", `${base}/tasks`);
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ tasks: [{ ...own, linked_fm_task_id: fmTaskId }, { ...peer, linked_fm_task_id: null }] });
+  expect(await res.json()).toEqual({ tasks: [
+    { ...own, linked_fm_task_id: fmTaskId, linked_direction: "to_group" },
+    { ...inbox, linked_fm_task_id: inboxId, linked_direction: "to_felsmata" },
+    { ...peer, linked_fm_task_id: null, linked_direction: null },
+  ] });
   expect(db.mock.calls.map(([url]) => [url.pathname, Object.fromEntries(url.searchParams)])).toEqual([
     ["/rest/v1/fm_group_tasks", {
       group_id: `eq.${groupId}`, "links.user_id": `eq.${userId}`, order: "created_at.asc,id.asc",
-      select: "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id)",
+      select: "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id,direction)",
     }],
   ]);
 });

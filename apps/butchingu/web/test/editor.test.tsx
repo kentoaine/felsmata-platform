@@ -14,6 +14,7 @@ const members: Member[] = [
 const team: Task = { id: "task", groupId: "group", kind: "team", title: "資料を確認",
   typeId: "type", status: "todo", startAt: "2026-12-10", dueAt: "2026-12-15", createdBy: "c", assigneeIds: ["b"] };
 const importedTeam: Task = { ...team, linkedFmTaskId: "fm-task", linkDirection: "to_felsmata" };
+const planNote = "取り込んだあとの題名・期限の変更はこちらには反映されません";
 function openEditor(task?: Task, userId = "b", readOnly = false) {
   const repository = {
     share: vi.fn(), unshare: vi.fn(),
@@ -99,10 +100,11 @@ it("担当本人が Inbox に入れる操作を選び、失敗したら保存と
   const { repository, onSaved } = openEditor(team);
   repository.plan.mockRejectedValueOnce(new Error());
   expect(repository.plan).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "FELSMATA の Inbox に入れる" }));
+  fireEvent.click(screen.getByRole("button", { name: "FELSMATA の Inbox に入れる", description: planNote }));
   expect((await screen.findByRole("alert")).textContent).toBe("Inbox に入れられませんでした。");
   fireEvent.click(screen.getByRole("button", { name: "再試行" }));
   expect((await screen.findByRole("status")).textContent).toBe("入れました。FELSMATA で確認してください");
+  expect(screen.getByText(planNote)).toBeTruthy();
   expect(repository.plan.mock.calls).toEqual([["group", "task"], ["group", "task"]]);
   expect(repository.update).not.toHaveBeenCalled();
   expect(onSaved).not.toHaveBeenCalled();
@@ -115,9 +117,14 @@ it.each([
   { task: team, user: "b", stopped: true },
   { task: { ...team, kind: "personal" as const, createdBy: "b" }, user: "b", stopped: false },
   { task: { ...team, status: "done" as const }, user: "b", stopped: false },
-  { task: importedTeam, user: "b", stopped: false },
-  { task: { ...team, linkedFmTaskId: "shared", linkDirection: "to_group" as const }, user: "b", stopped: false },
 ])("対象外のタスクには取り込みの操作を表示しない ($user, $task.kind, $task.status, stopped=$stopped)", ({ task, user, stopped }) => {
   openEditor(task, user, stopped);
   expect(screen.queryByRole("button", { name: "FELSMATA の Inbox に入れる" })).toBeNull();
+});
+
+it.each(["to_group", "to_felsmata"] as const)("リンク済みなら再取り込みを表示せず、取り込んだ方向だけに案内を表示する (%s)", linkDirection => {
+  openEditor({ ...team, linkedFmTaskId: "linked-task", linkDirection });
+  expect(screen.getByRole("status").textContent).toBe("入れました。FELSMATA で確認してください");
+  expect(screen.queryByRole("button", { name: "FELSMATA の Inbox に入れる" })).toBeNull();
+  expect(Boolean(screen.queryByText(planNote))).toBe(linkDirection === "to_felsmata");
 });

@@ -123,11 +123,12 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
             onChange={event => setAssigned(event.target.checked ? [...assigned, person.id] : assigned.filter(id => id !== person.id))} />{person.name}</label>)}
         </fieldset> : <p>担当 {members.find(person => person.id === (saved?.createdBy ?? userId))?.name}</p>}
         {saved && <Choices label="状態" value={status} change={setStatus} options={statusLabels} disabled={!canStatus} />}
+        {canPlan && (!alreadyPlanned || saved.linkDirection === "to_felsmata") && <small id="task-plan-note">取り込んだあとの題名・期限の変更はこちらには反映されません</small>}
         {canPlan && (alreadyPlanned
           ? <p role="status">入れました。FELSMATA で確認してください</p>
           : <div className="task-actions">
             {planFailed && <span role="alert">Inbox に入れられませんでした。</span>}
-            <button type="button" onClick={() => void plan()}>{planFailed ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
+            <button type="button" aria-describedby="task-plan-note" onClick={() => void plan()}>{planFailed ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
           </div>)}
         {error && <p role="alert">{error}</p>}
         <div className="task-actions">

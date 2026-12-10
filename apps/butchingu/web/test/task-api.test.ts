@@ -29,6 +29,15 @@ it.each([
   await expect(listTeams()).rejects.toThrow();
 });
 
+it("リンクの向きが省略された旧 API 応答はグループへの共有として扱う", async () => {
+  request.mockResolvedValueOnce(Response.json({ tasks: [{ id: "t", group_id: "g", scope: "team", title: "準備", type_id: "k",
+    status: "doing", start_at: null, due_at: null, created_by: "m", assignments: [], linked_fm_task_id: "shared" }] }))
+    .mockResolvedValueOnce(Response.json({ types: [] })).mockResolvedValueOnce(Response.json({ members: [] }));
+  const { tasks, taskLinks } = await repo.load("g");
+  expect(tasks[0]).toMatchObject({ linkedFmTaskId: "shared", linkDirection: "to_group" });
+  expect(taskLinks.get("shared")).toBe("t");
+});
+
 it("作成・期限の解除・担当の追加と解除を PR2 の個別の経路へ送る", async () => {
   const path = "/v1/groups/g/tasks";
   request.mockResolvedValueOnce(Response.json({ id: "t" })).mockResolvedValue(new Response(null, { status: 204 }));

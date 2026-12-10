@@ -33,7 +33,7 @@ begin
   end if;
 
   insert into public.fm_tasks (user_id, title, due_at, status, source)
-    values (actor, task.title, task.due_at::timestamp at time zone 'Asia/Tokyo', 'inbox', 'team')
+    values (actor, task.title, (task.due_at + time '23:59') at time zone 'Asia/Tokyo', 'inbox', 'team')
     returning id into inbox_id;
   insert into public.fm_task_steps (user_id, task_id, title) values (actor, inbox_id, task.title);
   insert into public.fm_group_task_links (user_id, fm_task_id, group_task_id, direction)
@@ -41,23 +41,21 @@ begin
   return inbox_id;
 end $$;
 
-revoke all on function public.fm_group_plan_task(uuid) from public, anon;
-grant execute on function public.fm_group_plan_task(uuid) to authenticated;
-
--- 本人が Inbox に取り込んだチームタスクも、完了だけを両側に反映する。
+-- 2026-12-10 21:55 JST 本人決定: 担当の1人が完了すると、全員の個人タスクも完了になる。
+-- 取り込んだタスク（to_felsmata）の完了も、個人側からグループ側へ、グループ側から全員の個人側へ伝える。
+-- 000800 は適用済みで、to_group に限る版と限らない版がありうるため、向きを限らない形でここで置き換える。
 create or replace function fm_private.sync_linked_done() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   if tg_table_name = 'fm_tasks' then
     update public.fm_group_tasks g set status = 'done' from public.fm_group_task_links l
-      where l.fm_task_id = new.id and l.group_task_id = g.id and g.status <> 'done'
-        and (l.direction = 'to_group' or (l.direction = 'to_felsmata' and new.source = 'team'));
+      where l.fm_task_id = new.id and l.group_task_id = g.id and g.status <> 'done';
   else
+    -- fm_complete_task と同じ後始末を、操作した人ではなくリンク先の本人の配置に適用する。
     with completed as (
       update public.fm_tasks t set status = 'done', completed_at = coalesce(t.completed_at, now())
         from public.fm_group_task_links l
         where l.group_task_id = new.id and l.fm_task_id = t.id and t.status <> 'done'
-          and (l.direction = 'to_group' or (l.direction = 'to_felsmata' and t.source = 'team'))
         returning t.id, t.user_id
     )
     update public.fm_placements p set outcome = 'dropped' from completed c
@@ -65,5 +63,8 @@ begin
   end if;
   return new;
 end $$;
+
+revoke all on function public.fm_group_plan_task(uuid) from public, anon;
+grant execute on function public.fm_group_plan_task(uuid) to authenticated;
 
 commit;
