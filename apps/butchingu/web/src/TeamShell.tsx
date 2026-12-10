@@ -3,8 +3,10 @@ import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
-import { CreateTeamPage } from "./CreateTeamPage";
 import { TasksPage } from "./TasksPage";
+import { CreateTeamPage } from "./CreateTeamPage";
+import { JoinPage } from "./JoinPage";
+import { MembersPage } from "./MembersPage";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
@@ -128,6 +130,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       <button onClick={() => setAttempt(value => value + 1)}>再試行</button>
     </main>;
   }
+  if (location.pathname === "/join") return <JoinPage teams={teams} listTeams={listTeams} onJoined={updated =>
+    setResult({ loader: listTeams, attempt, teams: updated })} />;
   const creating = location.pathname === createPath;
   const selectedId = creating ? new URLSearchParams(location.search).get("team") : match?.params.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
@@ -190,6 +194,10 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       }} />
         : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        : team && section === "members"
+        ? <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
+          setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
+            item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />
         : team && section === "condition"
         ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : <main className="content">

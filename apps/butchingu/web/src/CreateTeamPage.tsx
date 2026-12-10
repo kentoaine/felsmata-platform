@@ -6,8 +6,8 @@ import "./tasks.css";
 
 function creationErrorMessage(error: unknown) {
   if (error instanceof ApiError) {
-    if (error.status === 429) return "短時間に作りすぎました。1分ほど待ってからお試しください。";
-    if (error.status === 403) return "このアカウントではチームを作成できません。";
+    if (error.response.status === 429) return "短時間に作りすぎました。1分ほど待ってからお試しください。";
+    if (error.response.status === 403) return "このアカウントではチームを作成できません。";
   }
   return "作成できませんでした。もう一度お試しください。";
 }

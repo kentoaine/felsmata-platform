@@ -1,10 +1,17 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
+import { InviteEntry } from "./InviteEntry";
 import { auth } from "./auth";
 
 type Account = { userId: string; email: string; onSignOut: () => Promise<void> };
 
-export function AuthGate({ children }: { children: (account: Account) => ReactNode }) {
+type AuthGateProps = { children: (account: Account) => ReactNode };
+
+export function AuthGate({ children }: AuthGateProps) {
+  return <InviteEntry><SessionGate>{children}</SessionGate></InviteEntry>;
+}
+
+function SessionGate({ children }: AuthGateProps) {
   const [user, setUser] = useState<User | null>();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);

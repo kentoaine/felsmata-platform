@@ -2,6 +2,7 @@
 -- どちらが先に確定しても、範囲の行は残らない。
 create extension if not exists dblink;
 insert into auth.users select md5(actor)::uuid from unnest(array['share-race-owner','share-race-member']) actor;
+insert into fm_profiles (user_id, onboarded_at) values (md5('share-race-member')::uuid, now());
 insert into fm_private.share_policy_versions values ('v-race', now());
 
 do $$
@@ -26,7 +27,9 @@ begin
     for order_first in 1..2 loop
       grp := gen_random_uuid();
       perform * from dblink('owner', format('select fm_group_create(%L,''同時共有'')', grp)) as s(v text);
+      perform dblink_exec('owner', 'begin; set local role postgres');
       token := (select t from dblink('owner', format('select fm_group_issue_invite(%L)', grp)) as s(t text));
+      perform dblink_exec('owner', 'set local role authenticated; commit');
       perform * from dblink('member', format('select fm_group_accept_invite(p_token => %L)', token)) as s(v text);
       perform * from dblink('owner', format('select fm_group_approve_membership(%L,%L)', grp, member_id)) as s(v text);
 

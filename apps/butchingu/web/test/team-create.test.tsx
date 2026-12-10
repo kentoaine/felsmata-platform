@@ -8,11 +8,11 @@ import type { ListTeams } from "../src/teams";
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
 const id = "f487180d-70d7-4a43-8fea-2024a99f11da";
-const existing = { id: "a", name: "既存チーム" };
+const existing = { id: "a", name: "既存チーム", join_approval: "none" as const };
 
 async function openForm(name: string) {
   const uuid = vi.spyOn(crypto, "randomUUID").mockReturnValue(id);
-  const listTeams = vi.fn<ListTeams>().mockResolvedValueOnce([existing]).mockResolvedValue([existing, { id, name }]);
+  const listTeams = vi.fn<ListTeams>().mockResolvedValueOnce([existing]).mockResolvedValue([existing, { id, name, join_approval: "none" as const }]);
   render(<MemoryRouter initialEntries={["/teams/new"]}>
     <TeamShell userId="user" listTeams={listTeams} onSignOut={vi.fn()} />
   </MemoryRouter>);
@@ -111,7 +111,7 @@ it.each([
   [403, "このアカウントではチームを作成できません。"],
   [500, "作成できませんでした。もう一度お試しください。"],
 ] as const)("作成時の HTTP %i に対応する案内を表示する", async (status, message) => {
-  request.mockRejectedValueOnce(new ApiError(status));
+  request.mockRejectedValueOnce(new ApiError(new Response(null, { status })));
   const { input, button } = await openForm("開発");
   fireEvent.change(input, { target: { value: "開発" } });
   fireEvent.click(button);

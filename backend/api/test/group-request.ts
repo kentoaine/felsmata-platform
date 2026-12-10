@@ -28,9 +28,10 @@ export function fakeDb(data: unknown = [], status = 200) {
   return db;
 }
 
-export function request(method: string, path: string, body?: object | string) {
+export function request(method: string, path: string, body?: object | string,
+    options: { bindings?: object; origin?: string } = {}) {
   return app.request(path, {
-    method, headers: { Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
+    method, headers: { ...(options.origin ? { Origin: options.origin } : {}), Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
-  }, env);
+  }, { ...env, ...options.bindings });
 }
