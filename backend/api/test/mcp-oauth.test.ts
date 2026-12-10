@@ -12,7 +12,7 @@ const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const PAIRING = newPairingCode();
 const OTHER_PAIRING = (PAIRING.startsWith("A") ? "B" : "A") + PAIRING.slice(1);
-const TEST_HMAC_KEY = "test-only-oauth-code-key";
+const TEST_HMAC_KEY = "test-only-oauth-code-key-fixture";
 const watchLog = () => vi.spyOn(console, "log").mockImplementation(() => undefined);
 
 let db: FakeMcpDb;
@@ -354,12 +354,33 @@ describe("登録とクライアント ID メタデータの戻り先", () => {
   });
 
   it.each([
+    "https://app_client.example/callback",
+    "https://app.example./callback",
+    "https://.app.example/callback",
+    "https://app..example/callback",
+    "https://app.*.example/callback",
+    "http://[::1]:1234/callback",
+  ])("登録済みの %s が CSP のホスト文法に合わなければ問題画面を返す", async (redirect) => {
+    const registered = await registerMetadata({ redirect_uris: [redirect] });
+    expect(registered.status).toBe(201);
+    const body: { client_id: string } = await registered.json();
+    const response = await call(`/oauth/authorize?${authorizeQuery(body.client_id, { redirect_uri: redirect })}`);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.get("Content-Security-Policy")?.split("; ")).toContain("form-action 'none'");
+    expect(await response.text()).toContain("接続の依頼が正しくありません");
+    expect(log.mock.lastCall).toMatchObject([{ result: "error", error: "unknown_client_or_redirect" }]);
+  });
+
+  it.each([
     { uris: cursorDocument.redirect_uris, redirect: web, status: 200 },
     { uris: cursorDocument.redirect_uris, redirect: local, status: 200 },
+    { uris: cursorDocument.redirect_uris, redirect: "http://127.0.0.1:8787/callback", status: 200 },
     { uris: [scheme, web], redirect: web, status: 200 },
     { uris: [scheme, web], redirect: scheme, status: 400 },
     { uris: [scheme], redirect: scheme, status: 400 },
     { uris: ["https://*.example/callback"], redirect: "https://*.example/callback", status: 400 },
+    { uris: ["https://*.example/callback"], redirect: "https://app.example/callback", status: 400 },
     { uris: [...Array.from({ length: 10 }, () => scheme), web], redirect: web, status: 400 },
   ])("CIMD 文書の件数と戻り先を検証する (%#)", async ({ uris, redirect, status }) => {
     vi.stubGlobal("fetch", fakeFetch(db, (url) => url === clientId ? Response.json({ ...cursorDocument, redirect_uris: uris }) : null));
@@ -398,19 +419,30 @@ describe("承認フォームの再送", () => {
     const clientId = await register();
     vi.spyOn(crypto, "randomUUID").mockReturnValue(crypto.randomUUID());
     const first = await authorizationCode(clientId);
-    hmacKey = "test-only-other-oauth-code-key";
+    hmacKey = `${TEST_HMAC_KEY}-other`;
     expect(await authorizationCode(clientId)).not.toBe(first);
   });
 
-  it.each([undefined, ""])("鍵が未設定（%j）なら承認を呼ばずに失敗する", async (missingKey) => {
+  it.each([
+    { label: "未設定", key: undefined },
+    { label: "空文字", key: "" },
+    { label: "31 文字", key: TEST_HMAC_KEY.slice(0, 31) },
+  ])("鍵が $label なら承認を呼ばずに 500 を返す", async ({ key }) => {
     const { request } = await start();
-    hmacKey = missingKey;
+    hmacKey = key;
     const response = await approve(request);
     expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Location")).toBeNull();
     expect(await response.json()).toEqual({ error: "server_error" });
     expect(db.calls.some(({ name }) => name === "fm_oauth_approve")).toBe(false);
     expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 500, result: "error", error: "server_error" }]);
+  });
+
+  it("32 文字の鍵で承認できる", async () => {
+    expect(TEST_HMAC_KEY).toHaveLength(32);
+    const { request } = await start();
+    approvedCode(await approve(request));
   });
 
   it("同時に送信した2つの承認の Location が一致する", async () => {
