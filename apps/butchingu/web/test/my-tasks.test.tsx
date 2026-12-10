@@ -1,12 +1,18 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { apiRequest } from "../src/api";
 import { listMyTasks, type ListMyTasks } from "../src/myTasks";
 import { TasksPage } from "../src/TasksPage";
 import { taskRepository, type TaskRepository } from "../src/tasks";
+import { installTestDialog } from "./dialog";
 
 vi.mock("../src/api", { spy: true });
+vi.mock("../src/auth", () => ({
+  apiBase: "https://api.example.invalid",
+  auth: { getSession: () => Promise.resolve({ data: { session: { access_token: "" } }, error: null }) },
+}));
 const request = vi.mocked(apiRequest);
+beforeAll(installTestDialog);
 afterEach(() => {
   request.mockReset();
   cleanup();
@@ -91,6 +97,26 @@ function respondWithGroup(tasks: (typeof sharedTask)[]) {
     .mockResolvedValueOnce(Response.json({ members: [{ user_id: "a", role: "owner", status: "active" }] }));
 }
 
+it.each([
+  { direction: "to_felsmata", shared: false },
+  { direction: "to_group", shared: true },
+  { direction: undefined, shared: true },
+])("linked_direction=$direction の共有表示と期限・担当の編集権限", async ({ direction, shared }) => {
+  const groupTask = { ...sharedTask, scope: "team", linked_direction: direction };
+  respondWithGroup([groupTask]);
+  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const personal = within(await screen.findByRole("listitem", { name: row.title }));
+  expect(Boolean(personal.queryByText("グループに出しています"))).toBe(shared);
+  expect(Boolean(personal.queryByRole("button", { name: "やめる" }))).toBe(shared);
+
+  fireEvent.click(screen.getByRole("button", { name: "チーム" }));
+  fireEvent.click(screen.getByRole("button", { name: /レポートを書く/ }));
+  const editor = within(screen.getByRole("dialog"));
+  expect(editor.getByLabelText("期限").matches(":disabled")).toBe(shared);
+  expect(editor.getByRole("checkbox", { name: /あなた/ }).matches(":disabled")).toBe(shared);
+});
+
 it("1件を出し、やめるたびに一覧を読み直してボードと本人の行に反映する", async () => {
   respondWithGroup([]);
   render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
@@ -119,6 +145,22 @@ it("1件を出し、やめるたびに一覧を読み直してボードと本人
     ...groupReads, ["/v1/groups/g/task-links", "POST", JSON.stringify({ fm_task_id: row.id })], ...groupReads,
     ["/v1/groups/g/task-links/mirror", "DELETE", undefined], ...groupReads,
   ]);
+});
+
+it.each([
+  ["POST", 409, "このタスクは別のグループに出しているため、ここには出せません。"],
+  ["POST", 500, "共有状況を更新できませんでした。もう一度お試しください。"],
+  ["DELETE", 409, "共有状況を更新できませんでした。もう一度お試しください。"],
+  ["GET", 409, "共有状況を更新できませんでした。もう一度お試しください。"],
+] as const)("%s が %i なら、その操作に応じた理由を行に表示する", async (method, status, message) => {
+  respondWithGroup(method === "DELETE" ? [sharedTask] : []);
+  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const first = within(await screen.findByRole("listitem", { name: row.title }));
+  if (method === "GET") request.mockResolvedValueOnce(new Response(null, { status: 201 }));
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status })));
+  fireEvent.click(first.getByRole("button", { name: method === "DELETE" ? "やめる" : "グループに出す" }));
+  expect((await first.findByRole("alert")).textContent).toBe(message);
 });
 
 it("操作に失敗した行で案内し、もう一度押せる", async () => {

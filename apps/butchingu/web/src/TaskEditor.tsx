@@ -38,8 +38,9 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const active = Boolean(member && !readOnly);
   const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
   const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
-  const canEditDates = manage && !saved?.linkedFmTaskId;
-  const canAssign = active && kind === "team" && !saved?.linkedFmTaskId;
+  const sharedToGroup = saved?.linkDirection === "to_group";
+  const canEditDates = manage && !sharedToGroup;
+  const canAssign = active && kind === "team" && !sharedToGroup;
   const reversed = Boolean(start && due && start > due);
   const tooLong = [...title.trim()].length > 120;
   const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;

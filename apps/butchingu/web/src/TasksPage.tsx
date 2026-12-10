@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } from "lucide-react";
+import { ApiRequestError } from "./api";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
 import { TaskEditor } from "./TaskEditor";
@@ -31,16 +32,18 @@ type ShareTask = (fmTaskId: string, groupTaskId?: string) => Promise<void>;
 
 function MyTaskRow({ task, groupTaskId, onShare }: { task: MyTask; groupTaskId?: string; onShare?: ShareTask }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [error, setError] = useState("");
   const due = task.dueAt && toLocalDate(task.dueAt);
   async function toggleShare() {
     if (!onShare || busy) return;
     setBusy(true);
-    setFailed(false);
+    setError("");
     try {
       await onShare(task.id, groupTaskId);
-    } catch {
-      setFailed(true);
+    } catch (cause) {
+      setError(cause instanceof ApiRequestError && cause.method === "POST" && cause.status === 409
+        ? "このタスクは別のグループに出しているため、ここには出せません。"
+        : "共有状況を更新できませんでした。もう一度お試しください。");
     } finally {
       setBusy(false);
     }
@@ -53,7 +56,7 @@ function MyTaskRow({ task, groupTaskId, onShare }: { task: MyTask; groupTaskId?:
       {groupTaskId && <small>グループに出しています</small>}
       {onShare && <button disabled={busy} onClick={() => void toggleShare()}>{groupTaskId ? "やめる" : "グループに出す"}</button>}
     </div>}
-    {failed && <small role="alert">共有状況を更新できませんでした。もう一度お試しください。</small>}
+    {error && <small role="alert">{error}</small>}
   </li>;
 }
 

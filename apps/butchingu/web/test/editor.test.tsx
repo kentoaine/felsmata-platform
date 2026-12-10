@@ -54,8 +54,11 @@ it("チームタスクの担当は状態を変更でき、日付は読み取り�
   expect(repository.assign).not.toHaveBeenCalled();
 });
 
-it("owner はチームタスクの期限と担当を外せる", async () => {
-  const { repository, onSaved } = openEditor(team, "a");
+it.each([
+  { who: "owner", userId: "a", task: team },
+  { who: "取り込んだ作成者", userId: "b", task: { ...team, createdBy: "b", linkedFmTaskId: "fm-task", linkDirection: "to_felsmata" as const } },
+])("$who はチームタスクの期限と担当を外せる", async ({ task, userId }) => {
+  const { repository, onSaved } = openEditor(task, userId);
   fireEvent.change(screen.getByLabelText("期限"), { target: { value: "" } });
   fireEvent.click(screen.getByLabelText("メンバーB"));
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -65,7 +68,7 @@ it("owner はチームタスクの期限と担当を外せる", async () => {
 });
 
 it("自分がグループに出したタスクは状態だけを編集・保存できる", async () => {
-  const { repository, onSaved } = openEditor({ ...team, kind: "personal", linkedFmTaskId: "fm-task" }, team.createdBy);
+  const { repository, onSaved } = openEditor({ ...team, kind: "personal", linkedFmTaskId: "fm-task", linkDirection: "to_group" }, team.createdBy);
   expect(screen.getByRole("heading", { name: team.title })).toBeTruthy();
   expect(screen.getByText("個人 · 定例")).toBeTruthy();
   expect(screen.queryByLabelText("題名")).toBeNull();
