@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { CalendarRange, Check, Circle, CircleDot, Columns3, Lock, Plus, SquareCheck } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } from "lucide-react";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
 import { TaskEditor } from "./TaskEditor";
@@ -27,7 +27,37 @@ function TaskCard({ task, type, members, showStatus, onOpen }: {
   </button>;
 }
 
-function MyFelsmataTasks({ load }: { load: ListMyTasks }) {
+type ShareTask = (fmTaskId: string, groupTaskId?: string) => Promise<void>;
+
+function MyTaskRow({ task, groupTaskId, onShare }: { task: MyTask; groupTaskId?: string; onShare?: ShareTask }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const due = task.dueAt && toLocalDate(task.dueAt);
+  async function toggleShare() {
+    if (!onShare || busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await onShare(task.id, groupTaskId);
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <li aria-labelledby={`fm-task-${task.id}`}>
+    <span className="task-spread"><small>未完了</small>
+      {due && <time dateTime={due} aria-label={`期限 ${due}`}>{due.slice(5).replace("-", "/")}</time>}</span>
+    <strong id={`fm-task-${task.id}`}>{task.title}</strong>
+    {(groupTaskId || onShare) && <div className="task-actions">
+      {groupTaskId && <small>グループに出しています</small>}
+      {onShare && <button disabled={busy} onClick={() => void toggleShare()}>{groupTaskId ? "やめる" : "グループに出す"}</button>}
+    </div>}
+    {failed && <small role="alert">共有状況を更新できませんでした。もう一度お試しください。</small>}
+  </li>;
+}
+
+function MyFelsmataTasks({ load, taskLinks, onShare }: { load: ListMyTasks; taskLinks: TaskData["taskLinks"]; onShare?: ShareTask }) {
   const [tasks, setTasks] = useState<MyTask[] | null>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -41,41 +71,54 @@ function MyFelsmataTasks({ load }: { load: ListMyTasks }) {
   }
 
   return <section className="my-felsmata-tasks" aria-labelledby="my-felsmata-tasks">
-    <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small><Lock aria-hidden="true" />あなただけに見えます</small></header>
+    <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small>グループに出したタスクは、題名つきでチームに見えます。</small></header>
     {tasks === undefined ? <p role="status">FELSMATA のタスクを読み込み中</p>
       : tasks === null ? <div role="alert">FELSMATA のタスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
-        : tasks.length ? <ul>{tasks.map(task => {
-          const due = task.dueAt && toLocalDate(task.dueAt);
-          return <li key={task.id}>
-            <span className="task-spread"><small>未完了</small>
-              {due && <time dateTime={due} aria-label={`期限 ${due}`}>{due.slice(5).replace("-", "/")}</time>}</span>
-            <strong>{task.title}</strong>
-          </li>;
-        })}</ul> : <small>未完了のタスクはありません</small>}
+        : tasks.length ? <ul>{tasks.map(task =>
+          <MyTaskRow key={task.id} task={task} groupTaskId={taskLinks.get(task.id)} onShare={onShare} />)}</ul>
+          : <small>未完了のタスクはありません</small>}
   </section>;
 }
 
 type Props = { groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository; myTasks?: ListMyTasks };
 export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks }: Props) {
   const [data, setData] = useState<TaskData | null>();
-  const [revision, setRevision] = useState(0);
+  const loads = useRef({ started: 0, applied: 0 });
   const [kind, setKind] = useState<Task["kind"]>("team");
   const [timeline, setTimeline] = useState(false);
   const [typeId, setTypeId] = useState("");
   const [who, setWho] = useState("");
   const [state, setState] = useState<Task["status"]>();
   const [editing, setEditing] = useState<Task | "new" | null>(null);
-  useEffect(() => {
-    let active = true;
-    void repository.load(groupId).then(result => {
-      if (active) setData(result.members.some(member => member.id === userId) ? result : null);
-    }, () => { if (active) setData(null); });
-    return () => { active = false; };
-  }, [groupId, repository, revision, userId]);
-  function reload() {
+  const refresh = useCallback(async () => {
+    const request = ++loads.current.started;
+    try {
+      const result = await repository.load(groupId);
+      if (request > loads.current.applied) {
+        loads.current.applied = request;
+        setData(result.members.some(member => member.id === userId) ? result : null);
+      }
+      return result;
+    } catch (error) {
+      if (request > loads.current.applied) throw error;
+    }
+  }, [groupId, repository, userId]);
+  const reload = useCallback(() => {
     setData(undefined);
-    setRevision(value => value + 1);
-  }
+    void refresh().catch(() => setData(null));
+  }, [refresh]);
+  useEffect(() => {
+    reload();
+    return () => { loads.current.applied = loads.current.started; };
+  }, [reload]);
+  const toggleShare: ShareTask = async (fmTaskId, groupTaskId) => {
+    if (groupTaskId) await repository.unshare(groupId, groupTaskId);
+    else await repository.share(groupId, fmTaskId);
+    const data = await refresh();
+    if (data && data.taskLinks.has(fmTaskId) !== (groupTaskId === undefined)) {
+      throw new Error("グループの一覧に共有操作が反映されていません");
+    }
+  };
 
   const header = <header className="task-spread"><h1><SquareCheck aria-hidden="true" />タスク</h1>
     {data && !readOnly && <button className="primary" onClick={() => setEditing("new")}><Plus />タスクを追加</button>}</header>;
@@ -130,7 +173,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       })}</div>
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
     </>}
-    {kind === "personal" && <MyFelsmataTasks load={myTasks} />}
+    {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}

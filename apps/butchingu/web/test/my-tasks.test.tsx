@@ -3,7 +3,7 @@ import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { apiRequest } from "../src/api";
 import { listMyTasks, type ListMyTasks } from "../src/myTasks";
 import { TasksPage } from "../src/TasksPage";
-import type { TaskRepository } from "../src/tasks";
+import { taskRepository, type TaskRepository } from "../src/tasks";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
@@ -34,16 +34,16 @@ it("知らない状態のタスクが混ざっても、区画全体は失敗せ�
   await expect(listMyTasks()).rejects.toThrow();
 });
 
-function openPersonal(myTasks: ListMyTasks) {
+function openPersonal(myTasks: ListMyTasks, readOnly = false, taskLinks = new Map<string, string>()) {
   const repository = {
-    load: vi.fn<TaskRepository["load"]>(() => Promise.resolve({ tasks: [], types: [], members: [{ id: "a", name: "メンバーA", role: "owner" }] })),
-    create: vi.fn(), update: vi.fn(), assign: vi.fn(),
+    ...taskRepository,
+    load: vi.fn<TaskRepository["load"]>(() => Promise.resolve({ taskLinks, tasks: [], types: [], members: [{ id: "a", name: "メンバーA", role: "owner" }] })),
   } satisfies TaskRepository;
-  render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={myTasks} />);
+  render(<TasksPage groupId="g" userId="a" readOnly={readOnly} repository={repository} myTasks={myTasks} />);
   return repository;
 }
 
-it("個人の表示にだけ、本人だけに見える読むだけの区画を出す", async () => {
+it("個人の表示にだけ、未完了のタスクとグループに出す操作を表示する", async () => {
   const outerTz = process.env.TZ;
   process.env.TZ = "Asia/Tokyo";
   onTestFinished(() => {
@@ -60,10 +60,10 @@ it("個人の表示にだけ、本人だけに見える読むだけの区画を�
   fireEvent.click(screen.getByRole("button", { name: "個人" }));
   const section = within(await screen.findByRole("region", { name: "FELSMATA のタスク" }));
   expect(await section.findByText("レポートを書く")).toBeTruthy();
-  expect(section.getByText("あなただけに見えます")).toBeTruthy();
+  expect(section.getByText(/題名つきでチームに見えます/)).toBeTruthy();
   expect(section.getByLabelText("期限 2026-12-12").textContent).toBe("12/12");
   expect(section.getAllByText("未完了")).toHaveLength(2);
-  expect(section.queryAllByRole("button")).toHaveLength(0);
+  expect(section.getAllByRole("button", { name: "グループに出す" })).toHaveLength(2);
   expect(repository.load.mock.calls).toEqual([["g"]]);
 });
 
@@ -77,4 +77,86 @@ it("読み込めないときは区画の中で知らせ、再試行できる", a
   fireEvent.click(section.getByRole("button", { name: "再試行" }));
   expect(await section.findByText("未完了のタスクはありません")).toBeTruthy();
   expect(myTasks).toHaveBeenCalledTimes(2);
+});
+
+const personalTasks: ListMyTasks = () => Promise.resolve([
+  { id: row.id, title: row.title, dueAt: row.due_at }, { id: "t2", title: "資料を読む", dueAt: null },
+]);
+const sharedTask = { id: "mirror", group_id: "g", scope: "personal", title: row.title, type_id: "k", status: "todo",
+  start_at: null, due_at: null, created_by: "a", assignments: [], linked_fm_task_id: row.id };
+
+function respondWithGroup(tasks: (typeof sharedTask)[]) {
+  request.mockResolvedValueOnce(Response.json({ tasks }))
+    .mockResolvedValueOnce(Response.json({ types: [{ id: "k", name: "その他", color_token: "text-2" }] }))
+    .mockResolvedValueOnce(Response.json({ members: [{ user_id: "a", role: "owner", status: "active" }] }));
+}
+
+it("1件を出し、やめるたびに一覧を読み直してボードと本人の行に反映する", async () => {
+  respondWithGroup([]);
+  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const section = within(screen.getByRole("region", { name: "FELSMATA のタスク" }));
+  const first = within(await section.findByRole("listitem", { name: row.title }));
+  const second = within(section.getByRole("listitem", { name: "資料を読む" }));
+  request.mockResolvedValueOnce(Response.json({ group_task_id: sharedTask.id }, { status: 201 }));
+  respondWithGroup([sharedTask]);
+  const share = first.getByRole("button", { name: "グループに出す" });
+  fireEvent.click(share);
+  expect(share.matches(":disabled")).toBe(true);
+  expect(await first.findByText("グループに出しています")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /レポートを書く/ })).toBeTruthy();
+  expect(second.getByRole("button", { name: "グループに出す" })).toBeTruthy();
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  respondWithGroup([]);
+  const unshare = first.getByRole("button", { name: "やめる" });
+  fireEvent.click(unshare);
+  expect(unshare.matches(":disabled")).toBe(true);
+  expect(await first.findByRole("button", { name: "グループに出す" })).toBeTruthy();
+  expect(first.queryByText("グループに出しています")).toBeNull();
+  expect(screen.queryByRole("button", { name: /レポートを書く/ })).toBeNull();
+  const groupReads = ["tasks", "task-types", "members"].map(path => [`/v1/groups/g/${path}`, "GET", undefined]);
+  expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? "GET", init?.body])).toEqual([
+    ...groupReads, ["/v1/groups/g/task-links", "POST", JSON.stringify({ fm_task_id: row.id })], ...groupReads,
+    ["/v1/groups/g/task-links/mirror", "DELETE", undefined], ...groupReads,
+  ]);
+});
+
+it("操作に失敗した行で案内し、もう一度押せる", async () => {
+  const repository = openPersonal(personalTasks);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const first = within(await screen.findByRole("listitem", { name: row.title }));
+  const second = within(screen.getByRole("listitem", { name: "資料を読む" }));
+  request.mockRejectedValueOnce(new Error("共有に失敗"));
+  const share = first.getByRole("button", { name: "グループに出す" });
+  fireEvent.click(share);
+  expect((await first.findByRole("alert")).textContent).toContain("もう一度お試しください");
+  expect(second.queryByRole("alert")).toBeNull();
+  expect(share.matches(":disabled")).toBe(false);
+  expect(repository.load).toHaveBeenCalledTimes(1);
+  request.mockResolvedValueOnce(Response.json({ group_task_id: "mirror" }, { status: 201 }));
+  repository.load.mockResolvedValueOnce({ tasks: [], members: [{ id: "a", name: "メンバーA", role: "owner" }],
+    types: [], taskLinks: new Map([[row.id, "mirror"]]) });
+  fireEvent.click(share);
+  expect(await first.findByRole("button", { name: "やめる" })).toBeTruthy();
+  expect(first.queryByRole("alert")).toBeNull();
+});
+
+it("停止中は共有の印を残し、出す・やめるのどちらのボタンも表示しない", async () => {
+  openPersonal(personalTasks, true, new Map([[row.id, "mirror"]]));
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const section = within(screen.getByRole("region", { name: "FELSMATA のタスク" }));
+  expect(await section.findByText("グループに出しています")).toBeTruthy();
+  expect(section.getAllByRole("listitem")).toHaveLength(2);
+  expect(section.queryAllByRole("button")).toHaveLength(0);
+});
+
+it("出したタスクがこのグループの一覧に無ければ、共有済みと表示せず行に案内する", async () => {
+  openPersonal(personalTasks);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const first = within(await screen.findByRole("listitem", { name: row.title }));
+  request.mockResolvedValueOnce(Response.json({ group_task_id: "another-mirror" }, { status: 201 }));
+  fireEvent.click(first.getByRole("button", { name: "グループに出す" }));
+  expect(await first.findByRole("alert")).toBeTruthy();
+  expect(first.queryByText("グループに出しています")).toBeNull();
+  expect(first.getByRole("button", { name: "グループに出す" }).matches(":disabled")).toBe(false);
 });

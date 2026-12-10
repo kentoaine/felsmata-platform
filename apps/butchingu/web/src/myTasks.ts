@@ -1,7 +1,6 @@
 import * as z from "zod/mini";
 import { apiRequest, readJson } from "./api";
 
-// -- 本人の fm_tasks を読むだけ。fm_group_tasks とは混ぜず、グループの API も通らない（T-A〜T-D は未決）。
 export interface MyTask { id: string; title: string; dueAt: string | null }
 export type ListMyTasks = () => Promise<MyTask[]>;
 

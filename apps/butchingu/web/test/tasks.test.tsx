@@ -13,6 +13,7 @@ function openTasks() {
   const task: Task = { id: "one", title: "資料をまとめる", groupId: "g", kind: "team", typeId: "urgent",
     status: "doing", createdBy: "a", dueAt, assigneeIds: ["b"] };
   const data: TaskData = {
+    taskLinks: new Map(),
     members: [{ id: "a", name: "メンバーA", role: "owner" }, { id: "b", name: "メンバーB", role: "member" }],
     types: [{ id: "urgent", name: "緊急", color: "lavender" }, { id: "other", name: "その他", color: "text-2" }],
     tasks: [task, { ...task, id: "two", title: "日程を確認する", typeId: "other", dueAt: inThreeWeeks.toLocaleDateString("sv-SE") },
@@ -27,7 +28,7 @@ function openTasks() {
       data.tasks.push({ ...draft, id: "new", groupId, status: "todo", createdBy: "a", assigneeIds: [] });
       return Promise.resolve("new");
     }),
-    update: vi.fn(), assign: vi.fn(),
+    update: vi.fn(), assign: vi.fn(), share: vi.fn(), unshare: vi.fn(),
   } satisfies TaskRepository;
   render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={() => Promise.resolve([])} />);
   return repository;
