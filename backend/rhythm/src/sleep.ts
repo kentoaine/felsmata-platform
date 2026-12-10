@@ -1,4 +1,4 @@
-import { MINUTE, addDays, atLocal, floorTo, localDate, localMinuteOfDay, median, parse } from "./time.js";
+import { MINUTE, addDays, atLocal, floorTo, localDate, localMinuteOfDay, median, parse, planDateFor } from "./time.js";
 import type { CalendarEvent, Profile, RhythmInput, SleepPlanning, SleepRecord } from "./types.js";
 
 /** 成人の一般的な目安（AASM/SRS 2015）。個人の必要量を観測値から診断しない。 */
@@ -60,8 +60,10 @@ export function habitualWakeMinute(sleep: SleepRecord[], timeZone: string): numb
     .sort((a, b) => b.date.localeCompare(a.date)).slice(0, 14);
   return records.length < 3 ? null : clockMedian(records.map((r) => localMinuteOfDay(parse(r.end), timeZone)));
 }
-export function firstFixedEvent(events: CalendarEvent[], date: string, timeZone: string): CalendarEvent | undefined {
-  return events.filter((e) => e.fixed && !e.allDay && e.category !== "free" && localDate(parse(e.start), timeZone) === date)
+export function firstFixedEvent(input: RhythmInput, date = input.date): CalendarEvent | undefined {
+  const eventDate = (start: string) => input.reserveMorningPrep
+    ? planDateFor(start, input.timeZone) : localDate(parse(start), input.timeZone);
+  return input.events.filter((e) => e.fixed && !e.allDay && e.category !== "free" && eventDate(e.start) === date)
     .sort((a, b) => parse(a.start) - parse(b.start))[0];
 }
 const validClock = (minute: number | undefined): minute is number => minute !== undefined && Number.isFinite(minute) && minute >= 0 && minute < 1440;
@@ -81,7 +83,7 @@ function bedtimeBeforeWake(wake: number, minute: number, timeZone: string): numb
 function wakeSelection(input: RhythmInput, date: string): { at: number; source: SleepPlanning["wakeSource"]; conflict?: WakeOverrideConflict } {
   const { profile, timeZone } = input, habitual = sleepBaseline(input).wakeMinute;
   const override = datedWakeMinute(input, date);
-  const first = firstFixedEvent(input.events, date, timeZone);
+  const first = firstFixedEvent(input, date);
   const byEvent = first ? parse(first.start) - profile.prepMinutes * MINUTE : Number.POSITIVE_INFINITY;
   if (override !== undefined) {
     const at = atLocal(date, override, timeZone);

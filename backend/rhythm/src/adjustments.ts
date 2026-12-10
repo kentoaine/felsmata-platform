@@ -1,11 +1,11 @@
-import { busyBetween, firstGap, mealTimes, type Interval, type MealTimes } from "./day.js";
+import { busyBetween, firstGap, mealTimes, morningPrep, type Interval, type MealTimes } from "./day.js";
 import { calendarHolds } from "./calendar-context.js";
 import { allocateDeadlines } from "./deadlines.js";
 import { workingIntervals } from "./slots.js";
 import { resourcesCover } from "./placement.js";
 import { prerequisitesPlaced, readyTaskGraph, type ScheduledWork } from "./task-dependencies.js";
 import { datedWakeMinute, sleepNeed, sleepWindow, type SleepWindow } from "./sleep.js";
-import { MINUTE, addDays, atLocal, iso, localDate, parse } from "./time.js";
+import { MINUTE, PLAN_DAY_START_MINUTE, addDays, atLocal, iso, localDate, parse } from "./time.js";
 import type { ActionKind, FreeSlot, PlanAdjustment, RhythmInput, SlotCandidate, SlotChoice } from "./types.js";
 
 const BLOCKS = new Set<ActionKind>(["task", "nap", "walk"]);
@@ -20,6 +20,7 @@ export function canonicalAdjustments(input: RhythmInput): PlanAdjustment[] {
 export interface ResolvedDay {
   window: SleepWindow;
   meals: MealTimes;
+  morningPrep: Interval | null;
   preparation: Interval | null;
   charge: number | null;
   reattach: number | null;
@@ -79,8 +80,17 @@ export function resolveAdjustedDay(input: RhythmInput): ResolvedDay {
     || window.wakeTomorrow - window.latestBedtime < (sleepNeed(input.profile) + input.profile.sleepLatencyMinutes) * MINUTE
     || window.windDown < window.wakeToday || window.windDown >= window.latestBedtime;
 
-  const meals = mealTimes(input, window.wakeToday, window.windDown, window.latestBedtime,
-    Object.fromEntries(MEALS.flatMap((kind) => { const at = anchorTime(anchors.get(kind)); return at === undefined ? [] : [[kind, at]]; })));
+  const mealPins: Partial<Record<typeof MEALS[number], number>> = {};
+  for (const kind of MEALS) {
+    const moved = anchorTime(anchors.get(kind));
+    const minute = input.mealClockMinutes?.[kind];
+    if (moved !== undefined) mealPins[kind] = moved;
+    else if (minute !== undefined) {
+      const date = minute < PLAN_DAY_START_MINUTE ? addDays(input.date, 1) : input.date;
+      mealPins[kind] = atLocal(date, minute, input.timeZone);
+    }
+  }
+  const meals = mealTimes(input, window.wakeToday, window.windDown, window.latestBedtime, mealPins);
   const protectedMeals = mealIntervals(meals);
   const busy = busyBetween(input.events, window.wakeToday, window.wakeTomorrow);
   for (const [index, kind] of MEALS.entries()) {
@@ -94,6 +104,7 @@ export function resolveAdjustedDay(input: RhythmInput): ResolvedDay {
   const bathStart = bathPin ?? firstGap([...busy, ...protectedMeals], from, to, 30);
   const preparation: Interval | null = bathStart === null ? null : [bathStart, bathStart + 30 * MINUTE];
   const state: ResolvedDay = { window, meals, preparation, anchors, cancelled, conflicts: new Set(),
+    morningPrep: morningPrep(input, window.wakeToday),
     allocationEnd: Math.min(window.windDown,
       window.wakeTomorrow - (sleepNeed(input.profile) + input.profile.sleepLatencyMinutes) * MINUTE - preparationLead),
     charge: anchorTime(anchors.get("charge")) ?? preparation?.[0] ?? null,
@@ -156,6 +167,7 @@ function existingAdjustmentConflicts(input: RhythmInput, state: ResolvedDay): Se
       if (block && other.interval && overlaps(block, other.interval)) { conflicts.add(pin.targetId); conflicts.add(other.pin.targetId); }
     }
     if (pin.kind === "task") {
+      if (block && state.morningPrep && overlaps(block, state.morningPrep)) conflicts.add(pin.targetId);
       if (block && rest.some(hold => overlaps(hold, block))) conflicts.add(pin.targetId);
       const task = input.tasks.find((item) => item.id === pin.taskId);
       const allocated = pinBlocks.filter((other) => other.pin.kind === "task" && other.pin.taskId === pin.taskId)

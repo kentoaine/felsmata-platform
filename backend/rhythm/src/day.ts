@@ -4,6 +4,15 @@ import type { CalendarEvent, RhythmInput } from "./types.js";
 
 export type Interval = [start: number, end: number];
 
+export function morningPrep(input: RhythmInput, wakeToday: number): Interval | null {
+  if (!input.reserveMorningPrep || input.profile.prepMinutes === 0) return null;
+  const first = firstFixedEvent(input);
+  if (!first) return null;
+  const end = parse(first.start);
+  const start = Math.max(wakeToday, end - input.profile.prepMinutes * MINUTE);
+  return start < end ? [start, end] : null;
+}
+
 /** 時間拘束する終日予定は塞ぐ。終日の締切メモ（fixed:false）と「空き」は塞がない。 */
 export function busyBetween(events: CalendarEvent[], from: number, to: number): Interval[] {
   return events
@@ -81,7 +90,7 @@ export function mealTimes(input: RhythmInput, wakeToday: number, windDown: numbe
   // 深夜就寝の日の夕食候補は翌暦日に入る。翌日分の予定も切り落とさない。
   const busy = busyBetween(input.events, Math.min(atLocal(date, 0, timeZone), wakeToday),
     Math.max(atLocal(addDays(date, 1), 0, timeZone), bedtime));
-  const first = firstFixedEvent(input.events, date, timeZone);
+  const first = firstFixedEvent(input);
   let breakfast = ceilTo(wakeToday + 30 * MINUTE, 15);
   let breakfastQuick = false;
   if (first && breakfast + 15 * MINUTE > parse(first.start)) {

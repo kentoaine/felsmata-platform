@@ -34,6 +34,7 @@ export function freeIntervals(input: RhythmInput, wakeToday: number, windDown: n
 
 export function workingIntervals(input: RhythmInput, resolved: ResolvedDay, pins: FreeSlot[]) {
   const reserved: Interval[] = pins.map(pin => [parse(pin.start), parse(pin.end)]);
+  if (resolved.morningPrep) reserved.push(resolved.morningPrep);
   if (resolved.preparation) reserved.push(resolved.preparation);
   const free = freeIntervals(input, resolved.window.wakeToday, resolved.allocationEnd, resolved.meals, reserved);
   const shield = dayShield(input, resolved.window, free);

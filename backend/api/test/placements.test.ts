@@ -44,23 +44,98 @@ function requestBody(init: RequestInit): unknown {
   return JSON.parse(init.body) as unknown;
 }
 
-function planRequests(open: TaskWithSteps[], failingWrite?: string) {
+function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; dayProfile?: typeof profile } = {}) {
   const writes: { path: string; method?: string; query: URLSearchParams; body: unknown }[] = [];
   const db = new Db("https://example.invalid", "", "", (url, init) => {
     const { pathname, searchParams } = new URL(url);
     const path = pathname.replace("/rest/v1/", "");
     if (init.method === "GET") {
-      const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [profile] : path === "fm_memories" ? []
+      const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [options.dayProfile ?? profile] : path === "fm_memories" ? []
         : [{ day: date, level: "good", score: 80 }];
       return Promise.resolve(Response.json(rows));
     }
     writes.push({ path, method: init.method, query: searchParams, body: requestBody(init) });
-    if (path === failingWrite) return Promise.resolve(new Response(null, { status: 500 }));
+    if (path === options.failingWrite) return Promise.resolve(new Response(null, { status: 500 }));
     if (path === "rpc/fm_queue_prep_requests") return Promise.resolve(Response.json(0));
     return Promise.resolve(path === "rpc/fm_record_placements" ? new Response(null, { status: 204 }) : Response.json([]));
   });
-  return { writes, today: (at = now) => api(db)("/v1/plan/today", "POST", { now: at, events: [], sleep: [] }) };
+  return { writes, today: (at = now, fields: object = {}) => api(db)("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
 }
+
+describe("POST /v1/plan/today の食事と支度", () => {
+  const morning = "2026-12-07T08:00:00+09:00";
+  const event = { start: "2026-12-07T09:00:00+09:00", end: "2026-12-07T10:00:00+09:00", title: "予定" };
+  const events = [event];
+
+  async function readPlan(request: Response | Promise<Response>): Promise<DayPlan> {
+    const response = await request;
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  it("食事と支度を省いた要求では従来の応答を返す", async () => {
+    const { today } = planRequests([noSteps]);
+    expect(await readPlan(today(morning, { events }))).toEqual({
+      date, level: "good", hasConditionToday: true, events,
+      blocks: [{ kind: "focus", start: Date.parse("2026-12-07T08:35:00+09:00"), end: Date.parse(event.start),
+        taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title }],
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
+    });
+  });
+
+  it.each([
+    ["breakfast", 20], ["lunch", 30], ["dinner", 45],
+  ] as const)("8:35 に指定した %s の間に集中を置かない", async (kind, minutes) => {
+    const { today } = planRequests([noSteps]);
+    const mealStart = Date.parse("2026-12-07T08:35:00+09:00");
+    const plan = await readPlan(today(morning, { events, meals: { [kind]: 8 * 60 + 35 } }));
+    const focus = plan.blocks.filter((block) => block.kind === "focus");
+    expect(focus).toHaveLength(1);
+    expect(focus.every((block) => block.end <= mealStart || block.start >= mealStart + minutes * 60_000)).toBe(true);
+  });
+
+  it("9時の予定に支度を60分指定すると、8時から9時の集中は予定後に移る", async () => {
+    const { today } = planRequests([noSteps]);
+    const plan = await readPlan(today(morning, { events, prepMinutes: 60 }));
+    expect(plan.blocks.filter((block) => block.kind === "focus").map((block) => block.start))
+      .toEqual([Date.parse(event.end)]);
+  });
+
+  it("予定のない日は支度を180分指定しても同じ計画を返す", async () => {
+    const { today } = planRequests([noSteps]);
+    const usual = await readPlan(today(morning));
+    expect(usual.blocks.some((block) => block.kind === "focus")).toBe(true);
+    expect(await readPlan(today(morning, { prepMinutes: 180 }))).toEqual(usual);
+  });
+
+  it("明日9時の予定から逆算する就寝時刻にも支度の分数を反映する", async () => {
+    const { today } = planRequests([]);
+    const events = [{ start: "2026-12-08T09:00:00+09:00", end: "2026-12-08T10:00:00+09:00", title: "予定" }];
+    const usual = await readPlan(today(morning, { events }));
+    expect(usual.bedtimeAt).toBe("2026-12-08T00:00:00+09:00");
+    const plan = await readPlan(today(morning, { events, prepMinutes: 180 }));
+    expect(plan.bedtimeAt).toBe("2026-12-07T22:15:00+09:00");
+  });
+
+  it("東京の0時は前の計画日の続きとして、その夜の夕食が終わる0:45まで集中を待つ", async () => {
+    const { today } = planRequests([noSteps], { dayProfile: { ...profile, wake_minutes: 720, bedtime_minutes: 1680 } });
+    const midnight = "2026-12-07T15:00:00Z";
+    const usual = await readPlan(today(midnight));
+    expect(usual.blocks[0]?.start).toBe(Date.parse("2026-12-08T00:00:00+09:00"));
+    const plan = await readPlan(today(midnight, { meals: { dinner: 0 } }));
+    expect(plan.date).toBe(date);
+    expect(plan.blocks.filter((block) => block.kind === "focus").map((block) => block.start))
+      .toEqual([Date.parse("2026-12-08T00:45:00+09:00")]);
+  });
+
+  it.each([
+    { meals: { breakfast: -1 } }, { meals: { lunch: 1440 } }, { meals: { dinner: 12.5 } },
+    { prepMinutes: -1 }, { prepMinutes: 181 }, { prepMinutes: 0.5 },
+  ])("範囲外または整数でない指定 %j は400になる", async (fields) => {
+    const { today } = planRequests([]);
+    expect((await today(morning, fields)).status).toBe(400);
+  });
+});
 
 describe("POST /v1/plan/today の配置記録", () => {
   it("再計画ごとに実在する集中ステップの配置だけを1回にまとめ、確定済みの扱いをDBに委ねる", async () => {
@@ -107,7 +182,7 @@ describe("POST /v1/plan/today の配置記録", () => {
     { path: "fm_placements", event: "placement_missed_update_failed" },
     { path: "rpc/fm_record_placements", event: "placement_record_failed" },
   ])("$path の書き込みに失敗したら $event だけを記録して計画を返す", async ({ path, event }) => {
-    const { writes, today } = planRequests([task], path);
+    const { writes, today } = planRequests([task], { failingWrite: path });
     const response = await today();
     expect(response.status).toBe(200);
     const day: DayPlan = await response.json();

@@ -46,12 +46,57 @@ describe("calendar occupancy", () => {
 });
 
 describe("protected daily routines", () => {
+  const at = (clock: string) => `2026-11-02T${clock}:00+09:00`;
+  const event = (id: string, start: string, end: string): CalendarEvent => ({
+    id, title: "予定", start: at(start), end: at(end), fixed: true, category: "unknown",
+  });
+
   it("reflects a meal time heard in a call rather than inventing an on-time meal", async () => {
     const at = "2026-11-02T13:30:00+09:00";
-    const plan = await buildPlan(student({ now: "2026-11-02T14:00:00+09:00", meals: { lunch: { eaten: true, at } } }));
+    const plan = await buildPlan(student({ now: "2026-11-02T14:00:00+09:00", events: [], mealClockMinutes: { lunch: 12 * 60 },
+      meals: { lunch: { eaten: true, at } } }));
     expect(plan.anchors.find(anchor => anchor.kind === "lunch")?.at).toBe(at);
+    expect(plan.slots.some(slot => overlap(slot.start, slot.end, at, "2026-11-02T14:00:00+09:00"))).toBe(false);
+    expect(plan.slots.some(slot => overlap(slot.start, slot.end, "2026-11-02T12:00:00+09:00", "2026-11-02T12:30:00+09:00"))).toBe(true);
     expect(plan.now?.title).not.toBe("昼ごはんを食べよう");
   });
+
+  it("places local meal clocks on the Tokyo plan day beginning at 04:00", async () => {
+    const plan = await buildPlan(student({ now: "2026-11-03T03:59:00+09:00",
+      mealClockMinutes: { breakfast: 240, lunch: 0, dinner: 239 } }));
+    expect(plan.anchors.find(a => a.kind === "breakfast")?.at).toBe("2026-11-02T04:00:00+09:00");
+    expect(plan.anchors.find(a => a.kind === "lunch")?.at).toBe("2026-11-03T00:00:00+09:00");
+    expect(plan.anchors.find(a => a.kind === "dinner")?.at).toBe("2026-11-03T03:59:00+09:00");
+  });
+
+  it("reserves preparation from actual wake to the first fixed event only", async () => {
+    const input = student({ now: at("08:20"), tasks: [], mealClockMinutes: { breakfast: 10 * 60 },
+      sleep: [{ date: "2026-11-02", start: at("00:20"), end: at("08:20"), source: "call" }],
+      events: [event("later", "15:00", "15:30"), event("previous-plan", "01:00", "01:30"),
+        { ...event("movable", "06:00", "06:30"), fixed: false }, { ...event("free", "07:00", "07:30"), category: "free" },
+        event("first", "09:00", "10:00")] });
+    const original = await buildPlan(input);
+    const reserved = await buildPlan({ ...input, reserveMorningPrep: true });
+    const zero = await buildPlan({ ...input, reserveMorningPrep: true, profile: { ...input.profile, prepMinutes: 0 } });
+    expect(original.slots.some(s => overlap(s.start, s.end, at("08:20"), at("09:00")))).toBe(true);
+    expect(reserved.anchors.find(a => a.kind === "wake")?.at).toBe(at("08:20"));
+    expect(reserved.slots.some(s => overlap(s.start, s.end, at("08:20"), at("09:00")))).toBe(false);
+    expect(reserved.slots.some(s => overlap(s.start, s.end, at("14:00"), at("15:00")))).toBe(true);
+    expect(zero.slots).toEqual(original.slots);
+  });
+
+  it("uses the same Tokyo plan day for waking, breakfast and morning preparation", async () => {
+    const input = student({ now: at("04:00"), sleep: [], tasks: [],
+      events: [event("night", "01:00", "01:30"), event("morning", "09:00", "10:00")] });
+    const original = await buildPlan(input);
+    const reserved = await buildPlan({ ...input, reserveMorningPrep: true });
+    expect(original.anchors.find(a => a.kind === "wake")?.at).toBe(at("00:00"));
+    expect(reserved.anchors.find(a => a.kind === "wake")?.at).toBe(at("07:30"));
+    expect(reserved.anchors.find(a => a.kind === "breakfast")?.at).toBe(at("08:00"));
+    expect(reserved.slots[0]?.start).toBe(at("07:30"));
+    expect(reserved.slots[0]?.end).toBe(at("08:00"));
+  });
+
   it("uses 25 minutes for an unestimated task without refilling completed tasks", async () => {
     const task = { id: "new", title: "メール返信" } as TaskItem;
     const plan = await buildPlan(student({ tasks: [task], sleep: [] }));

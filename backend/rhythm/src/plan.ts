@@ -144,9 +144,7 @@ function adjustmentConflictQuestion(input: RhythmInput, resolved: ResolvedDay): 
 }
 
 /** 計画の日付。深夜（朝4時まで）は前日の計画の続きとして扱う。 */
-export function planDateFor(now: string, timeZone: string): string {
-  return localDate(parse(now) - 4 * 60 * MINUTE, timeZone);
-}
+export { planDateFor } from "./time.js";
 
 async function applyChoices(input: RhythmInput, slots: FreeSlot[], debt: number, chooser: SlotChooser): Promise<void> {
   const now = parse(input.now);

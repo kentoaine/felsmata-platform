@@ -103,13 +103,17 @@ describe("dated plan moves and allocation accounting", () => {
 describe("resolved anchors, protection and current action", () => {
   it("moves dinner before allocation and presents the meal at its new time", async () => {
     const adjustment = move("dinner", "20:45", "19:30");
-    const input = day({ adjustments: [adjustment] });
+    const input = day({ mealClockMinutes: { dinner: 20 * 60 + 45 }, adjustments: [adjustment] });
     expect(planAdjustmentConflicts(input, adjustment)).toBe(false);
     const plan = await buildPlan({ ...input, now: at("19:35") }, taskChooser);
     expect(plan.anchors.find((a) => a.kind === "dinner")).toMatchObject({ at: at("19:30"), targetId: adjustment.targetId });
     expect(chosen(plan).every((c) => !overlaps(c.start, c.end, at("19:30"), at("20:15")))).toBe(true);
     expect(plan.now).toMatchObject({ kind: "dinner", start: at("19:30") });
     expect(input.meals).toEqual({});
+
+    const actual = await buildPlan({ ...input, meals: { dinner: { eaten: true, at: at("16:30") } } });
+    expect(actual.slots.some(s => overlaps(s.start, s.end, at("16:30"), at("17:15")))).toBe(false);
+    expect(actual.slots.some(s => overlaps(s.start, s.end, at("19:30"), at("20:15")))).toBe(true);
   });
 
   it("moves tonight's bedtime and recomputes wind-down, dinner, bathing, caffeine and now", async () => {
