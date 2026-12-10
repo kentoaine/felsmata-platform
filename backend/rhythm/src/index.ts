@@ -4,6 +4,10 @@ export {
   BREAK_MINUTES, STEP_MINUTES, capacityFor, isHeavyDeferred, isHeavyPromoted, orderForCondition,
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";
+export {
+  DEFAULT_PLACEMENT_HABIT, placementHabit,
+  type DayLevel, type FocusSample, type PlacementHabit, type PlacementHabitInput, type PlacementSample,
+} from "./placement-habit.js";
 export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
 export { addDays, atLocal, iso as localIso, localDate } from "./time.js";
 export { placeBlocks, type Block, type FreeWindow, type PendingStep } from "./focus-blocks.js";
