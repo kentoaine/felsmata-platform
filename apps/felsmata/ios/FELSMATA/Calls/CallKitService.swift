@@ -22,7 +22,17 @@ enum IncomingCallPlan: Equatable {
             return
         }
         let remaining = deadline.timeIntervalSince(now)
-        self = remaining <= 0 ? .endImmediately : .ring(seconds: min(60, max(1, remaining)))
+        // APNs は expiration: 0 で遅れて届かないため、期限超過は端末の時計のずれとみなす。
+        // 「1 分ほど」のずれの数倍を吸収できる 5 分まで許容し、それを超えたら期限切れにする。
+        let clockSkewTolerance: TimeInterval = 5 * 60
+        let ringDuration: TimeInterval = 60
+        if remaining < -clockSkewTolerance {
+            self = .endImmediately
+        } else if remaining <= 0 {
+            self = .ring(seconds: ringDuration)
+        } else {
+            self = .ring(seconds: min(ringDuration, max(1, remaining)))
+        }
     }
 }
 
@@ -183,13 +193,20 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     private func startRingTimeout(_ id: UUID, incoming: IncomingCall, until deadline: ContinuousClock.Instant) {
         Task { [weak self] in
-            do {
-                try await Task.sleep(until: deadline, clock: .continuous)
-            } catch { return }
-            guard let self, self.ringing[id] === incoming else { return }
+            guard await Self.ringTimeoutElapsed(until: deadline),
+                  let self, self.ringing[id] === incoming else { return }
             self.ringing[id] = nil
             self.provider.reportCall(with: id, endedAt: .now, reason: .unanswered)
             self.onOutcome?(incoming.kind, false)
+        }
+    }
+
+    static func ringTimeoutElapsed(until deadline: ContinuousClock.Instant) async -> Bool {
+        do {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            return !Task.isCancelled
+        } catch {
+            return false
         }
     }
 

@@ -66,8 +66,9 @@ final class AppModel {
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
 
-    init() {
+    init(store: Store? = nil) {
         auth = Auth()
+        self.store = store
     }
 
     /// PushKit は起動の処理の中で登録する。VoIP プッシュでアプリが起こされたとき、着信を CallKit に渡す相手が先に居るようにする。
@@ -180,16 +181,17 @@ final class AppModel {
         voipRegistration = .unregistered
     }
 
-    private func updateVoipToken(_ token: String?) {
+    @discardableResult
+    func updateVoipToken(_ token: String?) -> Task<Void, Never>? {
         let previous = voipToken
         voipToken = token
         if token != nil {
-            Task { await registerDevice() }
-        } else if let previous, let store {
-            queueVoipRegistration {
-                try await store.api.send("DELETE", "/v1/devices/voip", ["token": previous])
-                return .unregistered
-            }
+            return Task { await registerDevice() }
+        }
+        guard let previous, let store else { return nil }
+        return queueVoipRegistration(onFailure: VoipRegistration.unregisterFailed) {
+            try await store.api.send("DELETE", "/v1/devices/voip", ["token": previous])
+            return .unregistered
         }
     }
 
@@ -202,15 +204,15 @@ final class AppModel {
         guard !isSigningOut,
               voipRegistration.shouldSend(token: voipToken, hasStore: store != nil, serverDevice: serverDevice),
               let token = voipToken, let store else { return }
-        await queueVoipRegistration {
+        await queueVoipRegistration(onFailure: VoipRegistration.failed) {
             guard generation == self.registrationGeneration else { return .unregistered }
             try await store.api.send("PUT", "/v1/devices/voip", ["token": token])
             return .registered(token: token, at: .now)
         }.value
     }
 
-    @discardableResult
-    private func queueVoipRegistration(_ operation: @escaping @MainActor () async throws -> VoipRegistration) -> Task<Void, Never> {
+    private func queueVoipRegistration(onFailure: @escaping (String) -> VoipRegistration,
+                                       _ operation: @escaping @MainActor () async throws -> VoipRegistration) -> Task<Void, Never> {
         let generation = registrationGeneration
         let previous = pendingRegistration?.task
         let task = Task {
@@ -219,7 +221,7 @@ final class AppModel {
             do {
                 result = try await operation()
             } catch {
-                result = .failed(reason: APIClient.Failure.note(for: error))
+                result = onFailure(APIClient.Failure.note(for: error))
             }
             if generation == registrationGeneration { voipRegistration = result }
             if generation == pendingRegistration?.generation { pendingRegistration = nil }

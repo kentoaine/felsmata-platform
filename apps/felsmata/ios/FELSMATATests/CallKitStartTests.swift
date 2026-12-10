@@ -77,13 +77,21 @@ struct CallKitStartTests {
 struct IncomingCallPlanTests {
     private let now = Date(timeIntervalSince1970: 0)
 
-    @Test func endsAtOrAfterTheDeadline() {
-        #expect(IncomingCallPlan(expiresAt: "1969-12-31T23:59:59Z", isBusy: false, now: now) == .endImmediately)
-        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:00.000Z", isBusy: false, now: now) == .endImmediately)
+    @Test(arguments: [0, 1, 60, 300])
+    func ringsForSixtySecondsWithinClockSkewTolerance(secondsAfterDeadline: TimeInterval) {
+        let plan = IncomingCallPlan(expiresAt: "1970-01-01T00:00:00Z", isBusy: false,
+                                    now: now.addingTimeInterval(secondsAfterDeadline))
+        #expect(plan == .ring(seconds: 60))
+    }
+
+    @Test func endsBeyondClockSkewTolerance() {
+        let plan = IncomingCallPlan(expiresAt: "1970-01-01T00:00:00Z", isBusy: false, now: now.addingTimeInterval(301))
+        #expect(plan == .endImmediately)
     }
 
     @Test func endsWhileAnotherCallIsActiveOrRinging() {
         #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:50Z", isBusy: true, now: now) == .endImmediately)
+        #expect(IncomingCallPlan(expiresAt: "1969-12-31T23:59:00Z", isBusy: true, now: now) == .endImmediately)
         #expect(IncomingCallPlan(expiresAt: nil, isBusy: true, now: now) == .endImmediately)
     }
 
@@ -101,5 +109,22 @@ struct IncomingCallPlanTests {
         #expect(IncomingCallPlan(expiresAt: nil, isBusy: false, now: now) == .ring(seconds: 40))
         #expect(IncomingCallPlan(expiresAt: "invalid", isBusy: false, now: now) == .ring(seconds: 40))
         #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12Z?", isBusy: false, now: now) == .ring(seconds: 40))
+    }
+}
+
+@MainActor
+struct RingTimeoutTests {
+    @Test func elapsedAfterRingingUntilDeadline() async {
+        let deadline = ContinuousClock.now + .milliseconds(5)
+        let elapsed = await CallKitService.ringTimeoutElapsed(until: deadline)
+        #expect(elapsed)
+        #expect(ContinuousClock.now >= deadline)
+    }
+
+    @Test func cancellationDoesNotCountAsElapsed() async {
+        let timeout = Task { await CallKitService.ringTimeoutElapsed(until: .now + .seconds(1)) }
+        timeout.cancel()
+        let elapsed = await timeout.value
+        #expect(!elapsed)
     }
 }
