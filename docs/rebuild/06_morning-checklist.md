@@ -2,7 +2,7 @@
 
 作成: 2026-12-07 未明。最初の利用者が朝に承認と入力をまとめて済ませるための手順。終わった行は消してよい。
 
-ターミナルで次を実行すると、番号つきのメニューが出る。上から順に進める。
+ターミナルで次を実行すると、番号つきのメニューが出る。上から順に進める。ただし MCP 接続を本番に出すときは、下の「MCP 接続を本番に出す順番」に従う。
 
 ```bash
 ~/felsmata-platform/scripts/morning.sh
@@ -37,7 +37,14 @@
 | `NOTION_CLIENT_SECRET` | 同上の OAuth Client Secret | 同上 |
 | `APNS_PRIVATE_KEY` | 手元の `AuthKey_XXXX.p8`。パスを聞かれるので Finder からドラッグ | — |
 
-MCP 認可用の Worker secret `OAUTH_CODE_HMAC_KEY` は手順 2 の一覧に無い。API を出す前に、`backend/api` で `npx wrangler secret put OAUTH_CODE_HMAC_KEY` を実行して入れる（値は `openssl rand -base64 32` などで作ったランダムな文字列）。未設定だと、同意画面の「許可する」が 500 で止まる。
+MCP 認可用の Worker secret `OAUTH_CODE_HMAC_KEY` は手順 2 の一覧に無い。Worker をデプロイする前に、`backend/api` で `npx wrangler secret put OAUTH_CODE_HMAC_KEY` を実行して入れる（値は `openssl rand -base64 32` などで作った 32 文字以上のランダムな文字列）。未設定、または 32 文字未満だと、同意画面の「許可する」が 500 で止まる。
+
+MCP 接続を本番に出す順番（番号はメニューの番号。メニューの並びとは違う）:
+
+1. 手順 3 で migration を当てる
+2. `OAUTH_CODE_HMAC_KEY` を入れる（上の段落）
+3. 手順 1 で Worker をデプロイする
+4. Cloudflare の Workers Logs で `event: oauth_request` の行が出て、URL や IP が出ていないことを確かめる
 
 Oura を使わないなら `OURA_*` は空のまま Enter で飛ばせる（設定画面の Oura 連携だけが動かない）。`NOTION_*` も同じで、空なら取り込み画面の Notion ボタンが押せないままになる。
 
