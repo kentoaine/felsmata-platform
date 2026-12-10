@@ -6,12 +6,13 @@ struct WorkStyleSettings: View {
     @State private var weights: [TaskWeightDTO] = []
     @State private var specs: [TaskKindDTO] = []
     @State private var loaded = false
-    @State private var failed = false
+    @State private var loadFailed = false
+    @State private var resetFailed = false
 
     var body: some View {
         SettingsPage(title: "進め方") {
             Section {
-                if weights.isEmpty {
+                if weights.isEmpty && !loadFailed {
                     Text(loaded ? "基準のままです" : "読み込んでいます").foregroundStyle(Theme.text3)
                 }
                 ForEach(weights) { weight in
@@ -32,9 +33,11 @@ struct WorkStyleSettings: View {
                             .font(.subheadline.weight(.semibold))
                             .buttonStyle(.borderless)
                             .frame(minHeight: 44)
+                            .accessibilityLabel("\(WorkStyle.kindLabel(weight.kind, in: specs) ?? weight.kind)の\(WorkStyle.phaseName(kind: weight.kind, phaseKey: weight.phaseKey, in: specs) ?? weight.phaseKey)を元に戻す")
                     }
                 }
-                if failed { Text("読み込めませんでした").foregroundStyle(Theme.text3) }
+                if loadFailed { Text("読み込めませんでした").foregroundStyle(Theme.text3) }
+                if resetFailed { Text("戻せませんでした。もう一度試してください").foregroundStyle(Theme.text2) }
             } footer: {
                 Text("通話で承認した変更が並びます。変えるのは通話のときだけで、ここでは基準に戻せます。")
             }
@@ -47,9 +50,9 @@ struct WorkStyleSettings: View {
         Task {
             do {
                 try await store.resetTaskWeight(kind: weight.kind, phaseKey: weight.phaseKey)
-                failed = false
+                resetFailed = false
             } catch {
-                failed = true
+                resetFailed = true
             }
             await reload()
         }
@@ -58,9 +61,9 @@ struct WorkStyleSettings: View {
     private func reload() async {
         do {
             weights = try await store.taskWeights()
-            failed = false
+            loadFailed = false
         } catch {
-            failed = true
+            loadFailed = true
         }
         if specs.isEmpty { specs = await store.taskKinds() ?? [] }
         loaded = true

@@ -10,9 +10,10 @@ struct WorkStyleRow: View {
     var body: some View {
         if let kind = WorkStyle.kindLabel(weight.kind, in: specs),
            let phase = WorkStyle.phaseName(kind: weight.kind, phaseKey: weight.phaseKey, in: specs) {
-            HStack(spacing: 6) {
-                chip(kind, color: Theme.text2)
-                chip(phase, color: Theme.text2)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(kind) / \(phase)")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text2)
                 chip(WorkStyle.chip(change: weight.change, multiplier: weight.multiplier), color: Theme.blue)
             }
             .accessibilityElement(children: .ignore)
@@ -28,7 +29,7 @@ struct WorkStyleRow: View {
             .monospacedDigit()
             .foregroundStyle(color)
             .lineLimit(1)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, 12)
             .frame(minHeight: 28)
             .overlay(Capsule().stroke(Theme.line))
     }

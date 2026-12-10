@@ -30,12 +30,12 @@ enum WorkStyle {
         return specs.first { $0.kind == kind }?.phases.first { $0.key == phaseKey }?.name
     }
 
-    /// 倍率は反映後の値。「短め ×0.56」のように、いまの効き方を数字で見せる。
+    /// 変化の向きと、反映後の倍率を分けて見せる。向きは承認する中身、倍率はそのあとの効き方。
     static func chip(change: String, multiplier: Double) -> String {
         switch change {
         case "skip": "省略"
-        case "shorter": "短め ×\(number(multiplier))"
-        case "longer": "長め ×\(number(multiplier))"
+        case "shorter": "短めに → ×\(number(multiplier))"
+        case "longer": "長めに → ×\(number(multiplier))"
         case "restore": "基準に戻す"
         default: "変更"
         }

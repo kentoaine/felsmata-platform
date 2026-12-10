@@ -52,6 +52,12 @@ private func json(_ input: NewTaskInput) throws -> [String: Any] {
 }
 
 struct TaskAddDraftTests {
+    @Test func quantityKeepsOnlyAsciiDigits() {
+        #expect(TaskAddDraft.asciiDigits("２０") == "20")
+        #expect(TaskAddDraft.asciiDigits("五½ 3a") == "3")
+        #expect(TaskAddDraft.asciiDigits("") == "")
+    }
+
     @Test func plainDraftSendsNoKindOrQuantity() throws {
         var draft = TaskAddDraft()
         draft.title = "  メール返信 "
@@ -186,6 +192,24 @@ struct TaskAddStoreTests {
         let paths = await server.requests.map(\.path)
         #expect(paths.contains("/v1/tasks/\(id.uuidString.lowercased())/decompose"))
         #expect(store.tasks.map(\.title) == ["具体化した題名"])
+    }
+
+    @Test func stepsAreLockedWhileTheBackgroundRefinementRuns() async throws {
+        let id = UUID()
+        let server = AddServer(taskID: id)
+        let store = try store(server)
+        var draft = TaskAddDraft()
+        draft.title = "ゼミ発表"
+        draft.kind = .fixed("slides")
+
+        let background = try await store.addTask(draft.input(categoryID: nil))
+        #expect(store.redecomposing.contains(id))
+        let before = await server.requests.count
+        store.decompose(id)
+        await background.value
+        let paths = await server.requests.map(\.path)
+        #expect(paths.dropFirst(before).filter { $0.hasSuffix("/decompose") }.count == 1)
+        #expect(store.redecomposing.isEmpty)
     }
 
     @Test func failedRefinementKeepsTheSkeletonWithoutRaisingAnError() async throws {

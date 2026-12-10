@@ -5,7 +5,8 @@ struct ShareSettings: View {
     @Environment(Store.self) private var store
     @State private var rows: [Row] = []
     @State private var loaded = false
-    @State private var failed = false
+    @State private var loadFailed = false
+    @State private var hideFailed = false
     @State private var confirmsHide = false
 
     struct Row: Identifiable, Equatable {
@@ -17,7 +18,7 @@ struct ShareSettings: View {
     var body: some View {
         SettingsPage(title: "チームへの共有") {
             Section {
-                if rows.isEmpty {
+                if rows.isEmpty && !loadFailed {
                     Text(loaded ? "チームには何も見せていません" : "読み込んでいます").foregroundStyle(Theme.text3)
                 }
                 ForEach(rows) { row in
@@ -29,14 +30,18 @@ struct ShareSettings: View {
                     .frame(minHeight: 44)
                     .accessibilityElement(children: .combine)
                 }
-                if failed { Text("読み込めませんでした").foregroundStyle(Theme.text3) }
+                if loadFailed {
+                    Text("読み込めませんでした").foregroundStyle(Theme.text3)
+                    Button("もう一度読み込む") { Task { await reload() } }.frame(minHeight: 44)
+                }
             } footer: {
                 Text("見せられるのは目安の段階だけです。点数や心拍などの数値、睡眠の時刻は見せません。")
             }
             .listRowBackground(Theme.surface2)
             Section {
                 Button("すべて非公開にする", role: .destructive) { confirmsHide = true }
-                    .disabled(!rows.contains { $0.share.isShared })
+                    .disabled(loaded && !loadFailed && !rows.contains { $0.share.isShared })
+                if hideFailed { Text("非公開にできませんでした。もう一度試してください").foregroundStyle(Theme.text2) }
             } footer: {
                 Text("すべてのチームで、目安を見せるのをやめます。見せ直す操作は、WEB の設定からできます。")
             }
@@ -48,9 +53,9 @@ struct ShareSettings: View {
                 Task {
                     do {
                         try await store.hideAllShares()
-                        failed = false
+                        hideFailed = false
                     } catch {
-                        failed = true
+                        hideFailed = true
                     }
                     await reload()
                 }
@@ -72,9 +77,9 @@ struct ShareSettings: View {
             rows = status.shares.compactMap { share in
                 names[share.groupId].map { Row(id: share.groupId, name: $0, share: share) }
             }
-            failed = false
+            loadFailed = false
         } catch {
-            failed = true
+            loadFailed = true
         }
         loaded = true
     }

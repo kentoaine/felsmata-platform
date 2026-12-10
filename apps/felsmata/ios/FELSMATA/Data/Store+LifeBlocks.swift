@@ -38,6 +38,7 @@ extension Store {
         rebuild(now: now, replaceEmptyTimeline: true)
         return Task {
             async let calls: Void = scheduleCalls(now: now)
+            await refreshLookahead(now: now)
             await refreshPlan(now: now)
             await calls
         }

@@ -96,7 +96,10 @@ struct TasksView: View {
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
         .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) { showsAddSheet = true } }
-        .sheet(isPresented: $showsAddSheet) { TaskAddSheet(category: category) }
+        .sheet(isPresented: $showsAddSheet) { TaskAddSheet(category: category) { added in
+            filter.state = nil
+            if category != nil, added != category { category = added }
+        } }
         .onChange(of: filter.state) { retained = nil }
         .onChange(of: category) { retained = nil }
         .onChange(of: store.tab) { retained = nil }

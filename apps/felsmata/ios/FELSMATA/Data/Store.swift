@@ -62,6 +62,8 @@ final class Store {
     @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var events: [BusyInterval] = []
     @ObservationIgnored var lookahead = Lookahead()
+    /// 歩を作り直している最中のタスク。この間は歩の id が変わるので、チェック・集中・分け直しを受けない。
+    @ObservationIgnored var redecomposing: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
@@ -284,13 +286,14 @@ final class Store {
     // MARK: - 操作
 
     func startFocus(on taskID: UUID) {
-        guard let task = task(taskID), let sub = task.nextSub else { return }
+        guard !redecomposing.contains(taskID), let task = task(taskID), let sub = task.nextSub else { return }
         focus = FocusTarget(taskID: task.id, subID: sub.id)
     }
 
     @discardableResult
     func toggle(sub subID: UUID, in taskID: UUID) -> Task<Void, Never>? {
-        guard let t = tasks.firstIndex(where: { $0.id == taskID }),
+        guard !redecomposing.contains(taskID),
+              let t = tasks.firstIndex(where: { $0.id == taskID }),
               let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return nil }
         let done = !tasks[t].subs[s].done
         tasks[t].setStep(subID, done: done)
@@ -350,6 +353,7 @@ final class Store {
     }
 
     func decompose(_ taskID: UUID) {
+        guard !redecomposing.contains(taskID) else { return }
         attempt { [self] in
             replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString)/decompose", [String: String]()))
             await refreshPlan()

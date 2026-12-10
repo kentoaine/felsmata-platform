@@ -94,6 +94,7 @@ final class CallSession: Identifiable {
                 callKitID = id
             }
             stage = .api
+            await store.ensureLookahead(now: .now)
             let day = store.dayInput()
             let query = [store.nowTask?.title, store.nextEvent?.title, "最近の気がかり 予定 睡眠"].compactMap { $0 }.joined(separator: " ")
             let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", CallStartInput(

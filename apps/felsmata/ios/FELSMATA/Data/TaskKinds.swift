@@ -84,6 +84,12 @@ struct TaskAddDraft: Equatable {
         return nil
     }
 
+    /// 全角の数字は半角に直し、0〜9 以外は落とす。貼り付けや外付けキーボードで混ざる全角・漢数字を保存できない状態で残さない。
+    static func asciiDigits(_ text: String) -> String {
+        let half = text.applyingTransform(.fullwidthToHalfwidth, reverse: false) ?? text
+        return half.filter { ("0"..."9").contains($0) }
+    }
+
     /// 空欄は「既定の量」として扱う。数字以外が混ざったときは nil。
     var quantity: Int? {
         let digits = quantityText.trimmingCharacters(in: .whitespaces)

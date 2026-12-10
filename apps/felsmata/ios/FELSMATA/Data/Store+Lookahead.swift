@@ -25,4 +25,9 @@ extension Store {
         let events = sources.events(window.lowerBound, window.upperBound)
         lookahead = Lookahead(day: day, easeToday: ease, future: FutureBusy.input(calendarEvents: events, blocks: lifeBlocks, now: now))
     }
+
+    /// 起動直後の着信などで今日の分が未計算なら、通話の本文を組む前に読み直す。
+    func ensureLookahead(now: Date) async {
+        if lookahead.day != Timestamp.day(now) { await refreshLookahead(now: now) }
+    }
 }

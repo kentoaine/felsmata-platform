@@ -14,9 +14,9 @@ struct WorkStyleTests {
 
     @Test func chipsShowReflectedValues() {
         #expect(WorkStyle.chip(change: "skip", multiplier: 1) == "省略")
-        #expect(WorkStyle.chip(change: "shorter", multiplier: 0.75) == "短め ×0.75")
-        #expect(WorkStyle.chip(change: "longer", multiplier: 1.5) == "長め ×1.5")
-        #expect(WorkStyle.chip(change: "longer", multiplier: 2) == "長め ×2")
+        #expect(WorkStyle.chip(change: "shorter", multiplier: 0.75) == "短めに → ×0.75")
+        #expect(WorkStyle.chip(change: "longer", multiplier: 1.5) == "長めに → ×1.5")
+        #expect(WorkStyle.chip(change: "longer", multiplier: 0.75) == "長めに → ×0.75")
         #expect(WorkStyle.chip(change: "restore", multiplier: 1) == "基準に戻す")
     }
 
