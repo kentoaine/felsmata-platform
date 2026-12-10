@@ -2,12 +2,11 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${S
 
 const problems = {
   code: "コードが違うか、期限が切れています。アプリで新しいコードを出してください。",
-  locked: "試せる回数を超えました。Muse でもう一度つなぎ直してください。",
-  expired: "この画面の期限が切れました。Muse でもう一度つなぎ直してください。",
+  locked: "試せる回数を超えました。",
+  expired: "この画面の期限が切れました。",
   busy: "試す間隔が短すぎます。1分ほど待ってから入れてください。",
-  request: "接続の依頼が正しくありません。Muse でもう一度つなぎ直してください。",
+  request: "接続の依頼が正しくありません。",
 } as const;
-export type PageProblem = keyof typeof problems;
 
 /** 色は design-harness の tokens（text.primary / text.secondary / surface / surface.muted / border / action.fill）。 */
 const STYLE = `:root{--text:#0B1B2B;--text2:#536673;--surface:#FFFFFF;--muted:#F8FAFF;--border:#D9E4E8;--fill:#108263;--on-fill:#FFFFFF}
@@ -19,13 +18,34 @@ ul{margin:.25rem 0;padding-left:1.2rem}
 label{display:block;font-weight:700;margin-bottom:.5rem}
 input[name=code]{box-sizing:border-box;width:100%;font-size:1.5rem;letter-spacing:.12em;text-align:center;padding:.75rem;border:2px solid var(--border);border-radius:12px;text-transform:uppercase;color:var(--text)}
 button{width:100%;margin-top:1rem;font-size:1.1rem;font-weight:700;border-radius:12px;padding:.9rem}
+.submitting{opacity:.65;pointer-events:none}
 .approve{color:var(--on-fill);background:var(--fill);border:0}.deny{color:var(--text);background:transparent;border:1px solid var(--border)}
 .problem{color:var(--text);font-weight:700}.note{font-size:.9rem;color:var(--text2)}`;
 
-function page(title: string, body: string, status: number): Response {
+const SUBMIT_SCRIPT = `const form = document.querySelector("form");
+let timer;
+function reset() {
+  clearTimeout(timer);
+  form.classList.remove("submitting");
+}
+form.addEventListener("submit", (event) => {
+  if (form.classList.contains("submitting")) {
+    event.preventDefault();
+    return;
+  }
+  form.classList.add("submitting");
+  timer = setTimeout(reset, 5000);
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) reset();
+});`;
+
+function page(title: string, body: string, status: number, nonce?: string): Response {
+  const script = nonce ? `<script nonce="${nonce}">${SUBMIT_SCRIPT}</script>` : "";
+  const policy = nonce ? `script-src 'nonce-${nonce}'` : "form-action 'none'";
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>${title}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
+<title>${title}</title><style>${STYLE}</style></head><body><main>${body}</main>${script}</body></html>`;
   return new Response(html, {
     status,
     headers: {
@@ -33,14 +53,14 @@ function page(title: string, body: string, status: number): Response {
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
       "X-Frame-Options": "DENY",
-      "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      "Content-Security-Policy": `default-src 'none'; style-src 'unsafe-inline'; ${policy}; frame-ancestors 'none'; base-uri 'none'`,
     },
   });
 }
 
 /** 認可画面。誰として許可するかは、本人の iPhone に出た確認コードで決める。 */
 export function authorizePage(input: {
-  clientName: string; redirectHost: string; request: string; problem?: PageProblem; remaining?: number;
+  clientName: string; redirectHost: string; request: string; problem?: "code" | "busy"; remaining?: number;
 }): Response {
   const name = escapeHtml(input.clientName);
   const problem = input.problem
@@ -60,10 +80,18 @@ export function authorizePage(input: {
 <button class="approve" type="submit" name="action" value="approve">許可する</button>
 <button class="deny" type="submit" name="action" value="deny" formnovalidate>許可しない</button>
 <p class="note">コードはアプリの「設定 → AIエージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,
-  input.problem ? 400 : 200);
+  input.problem ? 400 : 200, btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))));
 }
 
-export function problemPage(problem: PageProblem): Response {
-  return page("FELSMATA を AI につなぐ", `<h1>つなげませんでした</h1><p class="problem" role="alert">${problems[problem]}</p>`,
-    problem === "busy" ? 429 : 400);
+function appName(name?: string): string {
+  return name ? `「${escapeHtml(name)}」` : "つなごうとしていた AI アプリ";
+}
+
+export function problemPage(problem: "request" | "expired" | "locked", name?: string): Response {
+  return page("FELSMATA を AI につなぐ",
+    `<h1>つなげませんでした</h1><p class="problem" role="alert">${problems[problem]}${appName(name)}でもう一度つなぎ直してください。</p>`, 400);
+}
+
+export function connectedPage(name: string): Response {
+  return page("FELSMATA への接続", `<h1>許可済みです</h1><p>${appName(name)}に戻ってください。この画面は閉じてかまいません。</p>`, 200);
 }

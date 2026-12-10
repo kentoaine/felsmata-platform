@@ -31,7 +31,7 @@ async function expectGatewayError(code: string, filePath?: string, count = 1) {
   expect(messages).toHaveLength(count);
   for (const message of messages ?? []) {
     expect(message.severity).toBe(2);
-    expect(message.message).toMatch(/backend\/api\/src\/upstream-log\.ts.*logUpstreamStatus/);
+    expect(message.message).toMatch(/backend\/api\/src\/upstream-log\.ts.*logUpstreamStatus.*logPlacementFailure.*logOauthRequest/);
   }
 }
 
@@ -286,6 +286,10 @@ describe("console の参照は共通のログ関数に限定する", () => {
 
   it("配置失敗ログを別ファイルに追加しても拒否する", async () => {
     await expectGatewayError(placementLogger, placementPath);
+  });
+
+  it("共通ファイル以外の logOauthRequest からの出力を拒否する", async () => {
+    await expectGatewayError('export function logOauthRequest(): void { console.log({ event: "oauth_request" }); }');
   });
 
   it.each([

@@ -83,7 +83,7 @@ describe.each([["3引数", logger], ["4引数", withDetails]])("%s の上流ロ�
     ["ログの後へ移動", source.replace(guard, "").replace(/(console\.error\([^;]+;)/, `$1\n${guard}`)],
     ["先頭に別の文を挿入", source.replace(guard, `inspect();\n${guard}`)],
     ["resource の後に別の文を挿入", source.replace(resourceLookup, `${resourceLookup}\ninspect();`)],
-    ["末尾に別の文を追加", source.trimEnd().replace(/}$/, "inspect(); }")],
+    ["末尾に別の文を追加", source.replace(/(console\.error\([^;]+;)(\s*})/, "$1\ninspect();$2")],
     ["ログの文を削除", source.replace(/console\.error\([^;]+;/, "")],
   ])("ガードと文の並びを固定する（%s）", async (_change, code) => {
     expect(await lint(code, loggerPath)).toContainEqual(gatewayError);
@@ -133,7 +133,7 @@ describe.each([["3引数", logger], ["4引数", withDetails]])("%s の上流ロ�
   });
 });
 
-describe.each(["logPlacementFailure", "logUpstreamStatus"])("%s の宣言", name => {
+describe.each(["logPlacementFailure", "logUpstreamStatus", "logOauthRequest"])("%s の宣言", name => {
   it.each([
     ["オーバーロード", `export function ${name}(value: string): void;`],
     ["declare function", `export declare function ${name}(value: string): void;`],
@@ -175,4 +175,33 @@ it.each([
   ["status, ...details);", "status);"],
 ])("4引数版で %s を %s に変えると拒否する", async (original, replacement) => {
   expect(await lint(withDetails.replace(original, replacement), loggerPath)).toContainEqual(gatewayError);
+});
+
+describe("OAuth ログの項目と出力", () => {
+  it.each([
+    ["entry: OauthRequestEntry", "entry: OauthRequestEntry, extra: string"],
+    ["invalid_grant_reason?: string", "invalid_grant_reason?: unknown"],
+    ["console.log(record);", "console.log(entry);"],
+    ["console.log(record);", "console.log(record); console.log(record);"],
+    ["console.log(record);", 'console.log(record.result + entry.result);'],
+    ["const oauthErrors =", "let oauthErrors ="],
+    ['["basic", "other"] as const', '["basic", "other"]'],
+    ['["basic", "other"] as const', '["basic", externalValue] as const'],
+    ['["basic", "other"] as const', '["basic", "other", "unlisted"] as const'],
+  ])("%s の変更を拒否する", async (original, replacement) => {
+    const code = withDetails.replace(original, replacement);
+    expect(await lint(code, loggerPath)).toContainEqual(gatewayError);
+  });
+
+  it("列挙値の関数外での参照を拒否する", async () => {
+    expect(await lint(withDetails + "\ninspect(oauthGrantReasons);", loggerPath)).toContainEqual(gatewayError);
+  });
+
+  it("上流ログと OAuth ログがともに不正ならそれぞれの本体を一度ずつ報告する", async () => {
+    const code = withDetails.replace("status, ...details);", "details);").replace("console.log(record);", "console.log(entry);");
+    const messages = (await lint(code, loggerPath))?.filter(message => message.ruleId === "felsmata/console-gateway");
+    expect(messages).toHaveLength(2);
+    const lines = code.split("\n");
+    expect(messages?.map(message => lines[message.line - 1]?.[message.column - 1])).toEqual(["{", "{"]);
+  });
 });

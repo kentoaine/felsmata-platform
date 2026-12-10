@@ -2,6 +2,13 @@ name = "felsmata-api"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
 
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+invocation_logs = false
+
 # 秘密の値は `wrangler secret put` で入れる。ここには公開してよい設定だけを書く。
 [vars]
 TIME_ZONE = "Asia/Tokyo"
