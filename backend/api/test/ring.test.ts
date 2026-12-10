@@ -321,6 +321,49 @@ describe("CallScheduler", () => {
     expect(alarmAt()).toBe(at + DAY + 10 * 60_000);
   });
 
+  it.each([
+    { status: 0, reason: "NetworkError" },
+    { status: 429, reason: "TooManyRequests" },
+    { status: 503, reason: "ServiceUnavailable" },
+  ])("夜の着信が $reason なら10分後に鳴らし直し、再び失敗しても翌日まで鳴らさない", async ({ status, reason }) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    if (status === 0) vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
+    else apns(status, reason);
+    const { object, alarmAt } = scheduler(await env("KEYRETRYPM"));
+    await object.setDevice(token);
+    await object.setRules(rules({ morningMinutes: null, eveningMinutes: 1320 }));
+    const at = start + 14 * 3_600_000;
+    vi.setSystemTime(at);
+    await object.alarm();
+    const failure = { kind: "evening", outcome: "failed", status, reason };
+    expect((await object.status()).last).toMatchObject(failure);
+    const retryAt = at + 10 * 60_000;
+    expect(alarmAt()).toBe(retryAt);
+
+    vi.setSystemTime(retryAt);
+    await object.alarm();
+    expect((await object.status()).last).toMatchObject({ ...failure, at: new Date(retryAt).toISOString() });
+    expect(alarmAt()).toBe(at + DAY);
+  });
+
+  it.each([
+    { status: 410, reason: "Unregistered" },
+    { status: 503, reason: "BadDeviceToken" },
+    { status: 0, reason: "MissingApnsKey" },
+  ])("朝の着信が $status $reason なら翌日まで鳴らさない", async ({ status, reason }) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const bindings = status === 0 ? await env("", "x") : await env("KEYNORETRY");
+    if (status !== 0) apns(status, reason);
+    const { object, alarmAt } = scheduler(bindings);
+    await object.setDevice(token);
+    await object.setRules(rules());
+    const at = start + 60_000;
+    vi.setSystemTime(at);
+    await object.alarm();
+    expect((await object.status()).last).toMatchObject({ kind: "morning", outcome: "failed", status, reason });
+    expect(alarmAt()).toBe(at + DAY);
+  });
+
   it("朝の時刻が予定と重なれば、予定のあとへずらして鳴らす", async () => {
     const { object } = scheduler(await env("KEYSHIFT00"));
     const busy = [{ start: "2026-12-08T07:50:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
