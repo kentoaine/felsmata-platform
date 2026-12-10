@@ -34,17 +34,33 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const [assigned, setAssigned] = useState(task?.assigneeIds ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [planState, setPlanState] = useState<"idle" | "failed" | "added">("idle");
   const member = members.find(person => person.id === userId);
   const active = Boolean(member && !readOnly);
   const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
   const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
+  const canPlan = active && saved?.kind === "team" && saved.status !== "done" && saved.assigneeIds.includes(userId);
+  const alreadyPlanned = Boolean(saved?.linkedFmTaskId) || planState === "added";
   const canAssign = active && kind === "team";
   const reversed = Boolean(start && due && start > due);
   const tooLong = [...title.trim()].length > 120;
   const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;
   function close() {
-    if (saved && saved !== task) onSaved(saved.kind);
+    if (saved && (saved !== task || planState === "added")) onSaved(saved.kind);
     else onClose();
+  }
+  async function plan() {
+    if (!canPlan || busy || alreadyPlanned) return;
+    setBusy(true);
+    setPlanState("idle");
+    try {
+      await repository.plan(groupId, saved.id);
+      setPlanState("added");
+    } catch {
+      setPlanState("failed");
+    } finally {
+      setBusy(false);
+    }
   }
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -105,6 +121,12 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
             onChange={event => setAssigned(event.target.checked ? [...assigned, person.id] : assigned.filter(id => id !== person.id))} />{person.name}</label>)}
         </fieldset> : <p>担当 {members.find(person => person.id === (saved?.createdBy ?? userId))?.name}</p>}
         {saved && <Choices label="状態" value={status} change={setStatus} options={statusLabels} disabled={!canStatus} />}
+        {canPlan && (alreadyPlanned
+          ? <p role="status">入れました。FELSMATA で確認してください</p>
+          : <div className="task-actions">
+            {planState === "failed" && <span role="alert">Inbox に入れられませんでした。</span>}
+            <button type="button" onClick={() => void plan()}>{planState === "failed" ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
+          </div>)}
         {error && <p role="alert">{error}</p>}
         <div className="task-actions">
           <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>

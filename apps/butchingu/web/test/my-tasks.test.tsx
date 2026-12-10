@@ -37,7 +37,7 @@ it("知らない状態のタスクが混ざっても、区画全体は失敗せ�
 function openPersonal(myTasks: ListMyTasks) {
   const repository = {
     load: vi.fn<TaskRepository["load"]>(() => Promise.resolve({ tasks: [], types: [], members: [{ id: "a", name: "メンバーA", role: "owner" }] })),
-    create: vi.fn(), update: vi.fn(), assign: vi.fn(),
+    create: vi.fn(), update: vi.fn(), assign: vi.fn(), plan: vi.fn(),
   } satisfies TaskRepository;
   render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={myTasks} />);
   return repository;

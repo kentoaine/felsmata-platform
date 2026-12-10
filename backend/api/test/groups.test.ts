@@ -210,3 +210,47 @@ it("未認証の応答もオリジンの設定に従う", async () => {
     expect(res.headers.get("Access-Control-Allow-Origin")).toBe(allowed ?? null);
   }
 });
+
+it("URL のグループに属するタスクを Inbox に入れ、本人のタスク ID を返す", async () => {
+  const db = fakeDb(fmTaskId);
+  db.mockReturnValueOnce(Response.json([{ id: taskId }]));
+  const res = await request("POST", `${base}/tasks/${taskId}/plan`);
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({ fm_task_id: fmTaskId });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, Object.fromEntries(url.searchParams), init.method, init.body])).toEqual([
+    ["/rest/v1/fm_group_tasks", { group_id: `eq.${groupId}`, id: `eq.${taskId}`, select: "id" }, "GET", undefined],
+    ["/rest/v1/rpc/fm_group_plan_task", {}, "POST", JSON.stringify({ p_group_task_id: taskId })],
+  ]);
+});
+
+it("URL のグループにタスクがなければ取り込みを呼ばない", async () => {
+  const db = fakeDb([]);
+  expect((await request("POST", `${base}/tasks/${taskId}/plan`)).status).toBe(404);
+  expect(db).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["42501", 403, 403, "forbidden"], ["22023", 400, 400, "invalid_input"], ["54000", 413, 429, "rate_limited"],
+] as const)("取り込みの拒否 %s を API のエラーに変換する", async (code, upstream, status, error) => {
+  const db = fakeDb({ code }, upstream);
+  db.mockReturnValueOnce(Response.json([{ id: taskId }]));
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await request("POST", `${base}/tasks/${taskId}/plan`);
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual({ error });
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_plan_task", upstream]]);
+});
+
+it("個人タスクの一覧は team を返し、作成時の source=team は拒否する", async () => {
+  const db = fakeDb();
+  expect((await request("POST", "/v1/tasks", { title: "準備", source: "team" })).status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+  const row = {
+    id: fmTaskId, title: "準備", status: "inbox", source: "team", category_id: null, goal: "", due_at: null,
+    load: "normal", decompose_failed: false, created_at: "2026-12-10T00:00:00Z", completed_at: null, fm_task_steps: [],
+  };
+  db.mockImplementation(url => Response.json(url.searchParams.get("status") === "neq.done" ? [row] : []));
+  const list = await request("GET", "/v1/tasks");
+  expect(list.status).toBe(200);
+  expect(await list.json()).toEqual({ categories: [], tasks: [row] });
+});
