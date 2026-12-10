@@ -15,6 +15,7 @@ const team: Task = { id: "task", groupId: "group", kind: "team", title: "資料�
   typeId: "type", status: "todo", startAt: "2026-12-10", dueAt: "2026-12-15", createdBy: "c", assigneeIds: ["b"] };
 function openEditor(task?: Task, userId = "b", readOnly = false) {
   const repository = {
+    share: vi.fn(), unshare: vi.fn(),
     load: vi.fn<TaskRepository["load"]>(), create: vi.fn<TaskRepository["create"]>().mockResolvedValue("created"),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
     update: vi.fn<TaskRepository["update"]>().mockResolvedValue(undefined),
@@ -61,6 +62,20 @@ it("owner はチームタスクの期限と担当を外せる", async () => {
   await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
   expect(repository.update).toHaveBeenCalledWith("group", "task", { dueAt: null });
   expect(repository.assign).toHaveBeenCalledWith("group", "task", "b", false);
+});
+
+it("自分がグループに出したタスクは状態だけを編集・保存できる", async () => {
+  const { repository, onSaved } = openEditor({ ...team, kind: "personal", linkedFmTaskId: "fm-task" }, team.createdBy);
+  expect(screen.getByRole("heading", { name: team.title })).toBeTruthy();
+  expect(screen.getByText("個人 · 定例")).toBeTruthy();
+  expect(screen.queryByLabelText("題名")).toBeNull();
+  expect(screen.queryByRole("group", { name: "種類" })).toBeNull();
+  for (const label of ["開始日", "期限"]) expect(screen.getByLabelText(label).matches(":disabled")).toBe(true);
+  fireEvent.click(screen.getByLabelText("実行中"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("personal"));
+  expect(repository.update.mock.calls).toEqual([["group", "task", { status: "doing" }]]);
+  expect(repository.assign).not.toHaveBeenCalled();
 });
 
 it.each([

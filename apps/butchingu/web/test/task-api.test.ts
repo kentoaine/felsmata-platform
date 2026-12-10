@@ -10,12 +10,13 @@ afterEach(() => request.mockReset());
 it("グループの API 応答を画面の項目に変換し、承認待ちは担当の候補から除く", async () => {
   request.mockResolvedValueOnce(Response.json({ groups: [{ id: "g", name: "チームA", status: "active" }] }))
     .mockResolvedValueOnce(Response.json({ tasks: [{ id: "t", group_id: "g", scope: "team", title: "準備", type_id: "k",
-      status: "doing", start_at: null, due_at: "2026-12-12", created_by: "m", assignments: [{ user_id: "m" }] }] }))
+      status: "doing", start_at: null, due_at: "2026-12-12", created_by: "m", assignments: [{ user_id: "m" }], linked_fm_task_id: null }] }))
     .mockResolvedValueOnce(Response.json({ types: [{ id: "k", name: "宿題", color_token: "blue" }] }))
     .mockResolvedValueOnce(Response.json({ members: [{ user_id: "m", role: "owner", status: "active" }, { user_id: "p", role: "member", status: "pending" }] }));
   expect(await listTeams()).toEqual([{ id: "g", name: "チームA", status: "active" }]);
   expect(await repo.load("g")).toEqual({
-    tasks: [{ id: "t", groupId: "g", kind: "team", title: "準備", typeId: "k", status: "doing", startAt: null, dueAt: "2026-12-12", createdBy: "m", assigneeIds: ["m"] }],
+    tasks: [{ id: "t", groupId: "g", kind: "team", title: "準備", typeId: "k", status: "doing", startAt: null, dueAt: "2026-12-12", createdBy: "m", assigneeIds: ["m"], linkedFmTaskId: null }],
+    taskLinks: new Map(),
     types: [{ id: "k", name: "宿題", color: "blue" }], members: [{ id: "m", name: "メンバー m", role: "owner" }],
   });
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/groups", "/v1/groups/g/tasks", "/v1/groups/g/task-types", "/v1/groups/g/members"]);

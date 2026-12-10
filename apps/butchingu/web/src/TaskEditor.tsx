@@ -38,7 +38,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const active = Boolean(member && !readOnly);
   const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
   const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
-  const canAssign = active && kind === "team";
+  const canEditDates = manage && !saved?.linkedFmTaskId;
+  const canAssign = active && kind === "team" && !saved?.linkedFmTaskId;
   const reversed = Boolean(start && due && start > due);
   const tooLong = [...title.trim()].length > 120;
   const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;
@@ -61,8 +62,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
       }
       const patch: TaskPatch = {};
       if (canStatus && current.status !== status) patch.status = status;
-      if (manage && (current.startAt ?? "") !== start) patch.startAt = start || null;
-      if (manage && (current.dueAt ?? "") !== due) patch.dueAt = due || null;
+      if (canEditDates && (current.startAt ?? "") !== start) patch.startAt = start || null;
+      if (canEditDates && (current.dueAt ?? "") !== due) patch.dueAt = due || null;
       if (Object.keys(patch).length) {
         await repository.update(groupId, current.id, patch);
         current = { ...current, ...patch };
@@ -96,8 +97,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
           <Choices label="種類" value={typeId} change={setType} options={Object.fromEntries(types.map(type => [type.id, type.name]))} />
         </>}
         <div className="task-dates">
-          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!manage} onChange={event => setStart(event.target.value)} /></label>
-          <label>期限<input type="date" value={due} min={start || undefined} disabled={!manage} onChange={event => setDue(event.target.value)} /></label>
+          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEditDates} onChange={event => setStart(event.target.value)} /></label>
+          <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEditDates} onChange={event => setDue(event.target.value)} /></label>
         </div>
         {reversed && <small role="alert">開始日は期限以前の日付を選んでください。</small>}
         {kind === "team" ? <fieldset className="task-choices" disabled={!canAssign}><legend>担当</legend>
