@@ -26,6 +26,7 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
     expect(screen.getByRole("heading").textContent).toBe(titles[index]);
     expect(link.getAttribute("aria-current")).toBe("page");
     if (titles[index] === "タスク") expect(screen.getByRole("status").textContent).toContain("読み込み");
+    else if (titles[index] === "コンディション") expect(screen.queryByText("準備中")).toBeNull();
     else expect(screen.getByText("準備中")).toBeTruthy();
   }
 });

@@ -20,6 +20,8 @@ export interface TaskRepository {
   assign(groupId: string, taskId: string, userId: string, selected: boolean): Promise<void>;
 }
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
+// TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
+export const memberName = (userId: string) => `メンバー ${userId.slice(0, 8)}`;
 export const memberInitial = (name: string) => Array.from(name.replace(/^メンバー\s*/, "") || name)[0];
 const colors = new Set(["lavender", "blue", "action", "magenta", "text-2"]);
 export function typeColor(type?: TaskType) {
@@ -54,8 +56,7 @@ export const taskRepository: TaskRepository = {
       })),
       types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
       members: members.filter(row => row.status === "active").map(row => ({
-        // TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
-        id: row.user_id, name: `メンバー ${row.user_id.slice(0, 8)}`, role: row.role,
+        id: row.user_id, name: memberName(row.user_id), role: row.role,
       })),
     };
   },

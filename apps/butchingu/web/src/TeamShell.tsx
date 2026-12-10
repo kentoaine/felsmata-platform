@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode 
 import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
+import { ConditionPage } from "./ConditionPage";
 import { TasksPage } from "./TasksPage";
 
 const navigation = [
@@ -184,6 +185,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       </aside>
       {team && section === "tasks" && !creating
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        : team && section === "condition" && !creating
+        ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
         {!team && !creating && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
