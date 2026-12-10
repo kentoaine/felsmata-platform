@@ -17,6 +17,9 @@ put() {
 
 step1() {
   say "1. Worker felsmata-api をデプロイする"
+  say "MCP 接続の本番の順番: 手順 3（migration）→ OAUTH_CODE_HMAC_KEY を入れる → 手順 1（このデプロイ）→ ログの確認。"
+  say "デプロイ前に backend/api で npx wrangler secret list を実行し、OAUTH_CODE_HMAC_KEY の名前を確認する。値は表示されない。"
+  say "一覧に名前がなければ、同じディレクトリで npx wrangler secret put OAUTH_CODE_HMAC_KEY を実行して登録する（値は 32 文字以上）。"
   (cd $api && npm ci --silent && npx tsc --noEmit && npx vitest run && npx wrangler deploy)
   say "上に出た https://felsmata-api.〜.workers.dev を控える（手順 5 で使う）。"
 }

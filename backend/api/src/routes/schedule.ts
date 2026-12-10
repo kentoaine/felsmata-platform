@@ -4,9 +4,15 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { callRulesInput, schedulerFor } from "../scheduler";
 
+const voipDevice = zValidator("json", z.object({ token: z.string().regex(/^[0-9a-f]{64,200}$/i) }));
+
 export const schedule = new Hono<AppEnv>()
-  .put("/devices/voip", zValidator("json", z.object({ token: z.string().regex(/^[0-9a-f]{64,200}$/i) })), async (c) => {
+  .put("/devices/voip", voipDevice, async (c) => {
     await schedulerFor(c.env, c.var.user.userId).setDevice(c.req.valid("json").token);
+    return c.body(null, 204);
+  })
+  .delete("/devices/voip", voipDevice, async (c) => {
+    await schedulerFor(c.env, c.var.user.userId).removeDevice(c.req.valid("json").token);
     return c.body(null, 204);
   })
   .put("/calls/schedule", zValidator("json", callRulesInput), async (c) => {

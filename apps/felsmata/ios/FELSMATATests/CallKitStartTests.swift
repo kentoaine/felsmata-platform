@@ -73,3 +73,58 @@ struct CallKitStartTests {
         }
     }
 }
+
+struct IncomingCallPlanTests {
+    private let now = Date(timeIntervalSince1970: 0)
+
+    @Test(arguments: [0, 1, 60, 300])
+    func ringsForSixtySecondsWithinClockSkewTolerance(secondsAfterDeadline: TimeInterval) {
+        let plan = IncomingCallPlan(expiresAt: "1970-01-01T00:00:00Z", isBusy: false,
+                                    now: now.addingTimeInterval(secondsAfterDeadline))
+        #expect(plan == .ring(seconds: 60))
+    }
+
+    @Test func endsBeyondClockSkewTolerance() {
+        let plan = IncomingCallPlan(expiresAt: "1970-01-01T00:00:00Z", isBusy: false, now: now.addingTimeInterval(301))
+        #expect(plan == .endImmediately)
+    }
+
+    @Test func endsWhileAnotherCallIsActiveOrRinging() {
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:50Z", isBusy: true, now: now) == .endImmediately)
+        #expect(IncomingCallPlan(expiresAt: "1969-12-31T23:59:00Z", isBusy: true, now: now) == .endImmediately)
+        #expect(IncomingCallPlan(expiresAt: nil, isBusy: true, now: now) == .endImmediately)
+    }
+
+    @Test func ringsForTheRemainingTimeIncludingFractionalSeconds() {
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12.500Z", isBusy: false, now: now) == .ring(seconds: 12.5))
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12Z", isBusy: false, now: now) == .ring(seconds: 12))
+    }
+
+    @Test func limitsRingingToOneThroughSixtySeconds() {
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:00.125Z", isBusy: false, now: now) == .ring(seconds: 1))
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:02:00Z", isBusy: false, now: now) == .ring(seconds: 60))
+    }
+
+    @Test func ringsForFortySecondsWhenTheDeadlineIsMissingOrUnreadable() {
+        #expect(IncomingCallPlan(expiresAt: nil, isBusy: false, now: now) == .ring(seconds: 40))
+        #expect(IncomingCallPlan(expiresAt: "invalid", isBusy: false, now: now) == .ring(seconds: 40))
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12Z?", isBusy: false, now: now) == .ring(seconds: 40))
+    }
+}
+
+@MainActor
+struct RingTimeoutTests {
+    @Test func elapsedAfterRingingUntilDeadline() async {
+        let deadline = ContinuousClock.now + .milliseconds(5)
+        let elapsed = await CallKitService.ringTimeoutElapsed(until: deadline)
+        #expect(elapsed)
+        #expect(ContinuousClock.now >= deadline)
+    }
+
+    @Test func cancellationDoesNotCountAsElapsed() async {
+        let timeout = Task { await CallKitService.ringTimeoutElapsed(until: .now + .seconds(1)) }
+        timeout.cancel()
+        let elapsed = await timeout.value
+        #expect(!elapsed)
+    }
+}

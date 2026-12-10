@@ -5,6 +5,37 @@ import LiveKit
 import LiveKitWebRTC
 import PushKit
 
+enum IncomingCallPlan: Equatable {
+    case endImmediately
+    case ring(seconds: TimeInterval)
+
+    init(expiresAt: String?, isBusy: Bool, now: Date) {
+        guard !isBusy else {
+            self = .endImmediately
+            return
+        }
+        let fractional = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        guard let expiresAt,
+              let deadline = expiresAt.wholeMatch(of: fractional)?.output
+                ?? expiresAt.wholeMatch(of: Date.ISO8601FormatStyle())?.output else {
+            self = .ring(seconds: 40)
+            return
+        }
+        let remaining = deadline.timeIntervalSince(now)
+        // APNs は expiration: 0 で遅れて届かないため、期限超過は端末の時計のずれとみなす。
+        // 「1 分ほど」のずれの数倍を吸収できる 5 分まで許容し、それを超えたら期限切れにする。
+        let clockSkewTolerance: TimeInterval = 5 * 60
+        let ringDuration: TimeInterval = 60
+        if remaining < -clockSkewTolerance {
+            self = .endImmediately
+        } else if remaining <= 0 {
+            self = .ring(seconds: ringDuration)
+        } else {
+            self = .ring(seconds: min(ringDuration, max(1, remaining)))
+        }
+    }
+}
+
 @MainActor
 final class OutgoingCallStarts {
     enum StartError: Error { case interrupted, timedOut }
@@ -42,19 +73,27 @@ final class OutgoingCallStarts {
 @MainActor
 final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preconcurrency PKPushRegistryDelegate {
     static let shared = CallKitService()
-    static let ringSeconds: TimeInterval = 40
 
     var onAnswer: ((UUID, CallKind) -> Void)?
     var onEnd: ((UUID) -> Void)?
     var onOutcome: ((CallKind, Bool) -> Void)?
-    var onVoipToken: ((String) -> Void)?
+    var onVoipToken: ((String?) -> Void)?
 
     private let provider: CXProvider
     private let controller = CXCallController()
     private let outgoingStarts = OutgoingCallStarts()
     private var registry: PKPushRegistry?
-    private var ringing: [UUID: CallKind] = [:]
+    private var reportsInFlight = Set<UUID>()
+    private var ringing: [UUID: IncomingCall] = [:]
     private var active = Set<UUID>()
+
+    @MainActor
+    private final class IncomingCall {
+        let kind: CallKind
+        var ringDeadline: ContinuousClock.Instant?
+
+        init(kind: CallKind) { self.kind = kind }
+    }
 
     override private init() {
         let configuration = CXProviderConfiguration()
@@ -106,31 +145,68 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     // MARK: - PushKit
 
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        guard type == .voIP else { return }
         onVoipToken?(pushCredentials.token.map { String(format: "%02x", $0) }.joined())
     }
 
-    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {}
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        guard type == .voIP else { return }
+        onVoipToken?(nil)
+    }
 
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
                       for type: PKPushType, completion: @escaping () -> Void) {
         let kind = (payload.dictionaryPayload["kind"] as? String).flatMap(CallKind.init(rawValue:)) ?? .checkin
-        let id = (payload.dictionaryPayload["callId"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
+        let incoming = IncomingCall(kind: kind)
+        let callID = (payload.dictionaryPayload["callId"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
+        let isDuplicate = reportsInFlight.contains(callID) || ringing[callID] != nil || active.contains(callID)
+        let id = isDuplicate ? UUID() : callID
+        let expiresAt = payload.dictionaryPayload["expiresAt"] as? String
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: "FELSMATA")
         update.localizedCallerName = "FELSMATA"
         update.hasVideo = false
-        ringing[id] = kind
         provider.reportNewIncomingCall(with: id, update: update) { [weak self] error in
             Task { @MainActor in
-                if error != nil { self?.ringing[id] = nil }
-                completion()
+                defer { completion() }
+                guard let self else { return }
+                self.reportsInFlight.remove(id)
+                guard let deadline = incoming.ringDeadline else {
+                    if error == nil { self.provider.reportCall(with: id, endedAt: .now, reason: .unanswered) }
+                    return
+                }
+                guard self.ringing[id] === incoming else { return }
+                guard error == nil else {
+                    self.ringing[id] = nil
+                    return
+                }
+                self.startRingTimeout(id, incoming: incoming, until: deadline)
             }
         }
+        reportsInFlight.insert(id)
+        let plan = IncomingCallPlan(expiresAt: expiresAt, isBusy: !active.isEmpty || !ringing.isEmpty, now: .now)
+        if case .ring(let seconds) = plan {
+            incoming.ringDeadline = .now + .seconds(seconds)
+            ringing[id] = incoming
+        }
+    }
+
+    private func startRingTimeout(_ id: UUID, incoming: IncomingCall, until deadline: ContinuousClock.Instant) {
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.ringSeconds))
-            guard let self, let kind = self.ringing.removeValue(forKey: id) else { return }
+            guard await Self.ringTimeoutElapsed(until: deadline),
+                  let self, self.ringing[id] === incoming else { return }
+            self.ringing[id] = nil
             self.provider.reportCall(with: id, endedAt: .now, reason: .unanswered)
-            self.onOutcome?(kind, false)
+            self.onOutcome?(incoming.kind, false)
+        }
+    }
+
+    static func ringTimeoutElapsed(until deadline: ContinuousClock.Instant) async -> Bool {
+        do {
+            try await Task.sleep(until: deadline, clock: .continuous)
+            return !Task.isCancelled
+        } catch {
+            return false
         }
     }
 
@@ -163,16 +239,16 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     }
 
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        guard let kind = ringing.removeValue(forKey: action.callUUID), (try? prepareAudio()) != nil else { return action.fail() }
+        guard let call = ringing.removeValue(forKey: action.callUUID), (try? prepareAudio()) != nil else { return action.fail() }
         active.insert(action.callUUID)
-        onOutcome?(kind, true)
-        onAnswer?(action.callUUID, kind)
+        onOutcome?(call.kind, true)
+        onAnswer?(action.callUUID, call.kind)
         action.fulfill()
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         outgoingStarts.interrupt(action.callUUID)
-        if let kind = ringing.removeValue(forKey: action.callUUID) { onOutcome?(kind, false) }
+        if let call = ringing.removeValue(forKey: action.callUUID) { onOutcome?(call.kind, false) }
         if active.remove(action.callUUID) != nil { onEnd?(action.callUUID) }
         action.fulfill()
     }

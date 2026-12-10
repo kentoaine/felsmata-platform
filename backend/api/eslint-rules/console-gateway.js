@@ -21,22 +21,34 @@ const restrictedGlobals = new Set(["eval", "Function", "Reflect", "Object"]);
 const loggingModules = new Set(["node:console", "console", "hono/logger"]);
 const typeContexts = new Set(["TSTypeQuery", "TSTypeReference", "TSTypeLiteral", "TSInterfaceBody"]);
 const typeWrappers = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression"]);
-const gatewayNames = new Set(["logPlacementFailure", "logUpstreamStatus"]);
-const gatewayBuiltins = new Set(["Number", "Object", "Array", "String", "JSON", "Math"]);
-const [placementAlias, placementSignature, errorFieldsAlias, keyList, upstreamSignature, statusOutput] = tseslint.parser.parseForESLint(`
+const gatewayNames = new Set(["logPlacementFailure", "logUpstreamStatus", "logOauthRequest"]);
+const gatewayBuiltins = new Set(["Number", "Object", "Array", "String", "JSON", "Math", "undefined"]);
+const [placementAlias, placementSignature, errorFieldsAlias, keyList, apnsImport, apnsReasonSignature, upstreamSignature, statusOutput] = tseslint.parser.parseForESLint(`
   type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";
   function logPlacementFailure(event: PlacementFailure): void { console.warn(event); }
-  type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
+  type ErrorFields = Partial<Record<typeof errorKeys[number] | "reason", unknown>>;
   ["code", "type"] as const;
+  import { Errors } from "@fivesheepco/cloudflare-apns2";
+  export function apnsReason(value: unknown): string | undefined {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(value)) return undefined;
+    const reasons: string[] = [
+      ...Object.values(Errors), "UnrelatedKeyIdInToken", "BadEnvironmentKeyIdInToken", "ExpiredToken",
+      "NetworkError", "MissingApnsKey",
+    ];
+    return reasons.includes(value) ? value : undefined;
+  }
   function logUpstreamStatus(service: typeof services[number], name: typeof resources[number], status: number, error?: ErrorFields): void {
     if (!services.includes(service) || !Number.isInteger(status)) return;
     const resource = resources.find((known) => known === name) ?? "unknown";
-    const identifiers: Partial<Record<typeof errorKeys[number], string>> = {};
+    const identifiers: Partial<Record<keyof ErrorFields, string>> = {};
     if (service === "OpenAI" && resource === "chat_completions") {
       for (const key of errorKeys) {
         const value = error?.[key];
         if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
       }
+    } else if (service === "APNs" && resource === "voip_push") {
+      const reason = apnsReason(error?.reason);
+      if (reason !== undefined) identifiers.reason = reason;
     }
     const details = Object.keys(identifiers).length ? [identifiers] : [];
     console.error(service, resource, status, ...details);
@@ -45,6 +57,63 @@ const [placementAlias, placementSignature, errorFieldsAlias, keyList, upstreamSi
 `).ast.body;
 const detailedUpstreamBody = upstreamSignature.body.body;
 const statusOnlyBody = [detailedUpstreamBody[0], detailedUpstreamBody[1], statusOutput];
+const oauthSyntax = tseslint.parser.parseForESLint(`
+  const oauthRoutes = ["register", "authorize_get", "authorize_post", "token"] as const;
+  const oauthResults = ["registered", "page", "approved", "approved_again", "connected", "denied", "issued", "error"] as const;
+  const oauthErrors = [
+    "slow_down", "invalid_client_metadata", "invalid_redirect_uri", "unknown_client_or_redirect", "invalid_request",
+    "unsupported_response_type", "invalid_target", "invalid_scope", "bad_form", "expired", "busy", "bad_code", "locked",
+    "invalid_client", "invalid_grant", "unsupported_grant_type", "server_error",
+  ] as const;
+  const oauthGrantTypes = ["authorization_code", "refresh_token", "other"] as const;
+  const oauthClientKinds = ["registered", "document", "unknown"] as const;
+  const oauthSchemes = ["basic", "other"] as const;
+  const oauthGrantReasons = ["not_found", "reused", "expired", "client_mismatch", "redirect_mismatch", "pkce_mismatch"] as const;
+  const oauthFlags = ["client_id_in_form", "authorization_header", "resource_param", "offline_access"] as const;
+  const oauthCounts = ["redirect_uris_sent", "redirect_uris_accepted"] as const;
+
+  export type OauthRequestEntry = {
+    route: typeof oauthRoutes[number];
+    status: number;
+    result: typeof oauthResults[number];
+    error?: typeof oauthErrors[number];
+    grant_type?: typeof oauthGrantTypes[number];
+    client_kind?: typeof oauthClientKinds[number];
+    authorization_scheme?: typeof oauthSchemes[number];
+    invalid_grant_reason?: string;
+    client_id_in_form?: boolean;
+    authorization_header?: boolean;
+    resource_param?: boolean;
+    offline_access?: boolean;
+    redirect_uris_sent?: number;
+    redirect_uris_accepted?: number;
+  };
+
+  export function logOauthRequest(entry: OauthRequestEntry): void {
+    const { status } = entry;
+    if (!Number.isInteger(status) || status < 100 || status > 599) return;
+    const word = (allowed: readonly string[], value: unknown): string => allowed.find((known) => known === value) ?? "unknown";
+    const record: Record<string, string | number | boolean> = {
+      event: "oauth_request", route: word(oauthRoutes, entry.route), status, result: word(oauthResults, entry.result),
+    };
+    if (entry.error !== undefined) record.error = word(oauthErrors, entry.error);
+    if (record.error === "invalid_grant") record.invalid_grant_reason = word(oauthGrantReasons, entry.invalid_grant_reason);
+    if (entry.grant_type !== undefined) record.grant_type = word(oauthGrantTypes, entry.grant_type);
+    if (entry.client_kind !== undefined) record.client_kind = word(oauthClientKinds, entry.client_kind);
+    if (entry.authorization_scheme !== undefined) record.authorization_scheme = word(oauthSchemes, entry.authorization_scheme);
+    for (const field of oauthFlags) {
+      const value: unknown = entry[field];
+      if (value !== undefined) record[field] = value === true;
+    }
+    for (const field of oauthCounts) {
+      const count = entry[field];
+      if (count !== undefined && Number.isInteger(count) && count >= 0 && count <= 99) record[field] = count;
+    }
+    console.log(record);
+  }
+`, { sourceType: "module" }).ast.body;
+const oauthLists = oauthSyntax.filter(statement => statement.type === "VariableDeclaration");
+const [oauthAlias, oauthSignature] = oauthSyntax.filter(statement => statement.type === "ExportNamedDeclaration");
 const syntaxMetadata = new Set(["parent", "loc", "range", "raw"]);
 
 function isExportedGateway(fn) {
@@ -167,7 +236,7 @@ export default {
     type: "problem",
     schema: [],
     messages: {
-      gateway: "ログは backend/api/src/upstream-log.ts の logUpstreamStatus または logPlacementFailure を通してください。console を許すファイル別の eslint 例外は足さないでください。",
+      gateway: "ログは backend/api/src/upstream-log.ts の logUpstreamStatus、logPlacementFailure、logOauthRequest を通してください。console を許すファイル別の eslint 例外は足さないでください。",
     },
   },
   create(context) {
@@ -180,10 +249,10 @@ export default {
     const referenceFor = node => sourceCode.getScope(node).references.find(ref => ref.identifier === node);
     const inTypeContext = node => sourceCode.getAncestors(node).some(parent => typeContexts.has(parent.type) || parent.importKind === "type");
     const allowedConsoles = new Set();
-    let rejectedUpstream;
+    const rejectedUpstream = new Set();
 
     function report(node) {
-      if (rejectedUpstream && sourceCode.getAncestors(node).includes(rejectedUpstream)) return;
+      if (rejectedUpstream.size && sourceCode.getAncestors(node).some(ancestor => rejectedUpstream.has(ancestor))) return;
       context.report({ node, messageId: "gateway" });
     }
 
@@ -202,12 +271,17 @@ export default {
           report(definition.name);
           continue;
         }
-        const output = name === "logUpstreamStatus" ? checkedUpstreamConsole(fn) : checkedPlacementConsole(fn);
+        const checks = {
+          logUpstreamStatus: checkedUpstreamConsole,
+          logPlacementFailure: checkedPlacementConsole,
+          logOauthRequest: checkedOauthConsole,
+        };
+        const output = checks[name](fn);
         if (output && isGlobalReference(output)) {
           allowedConsoles.add(output);
-        } else if (name === "logUpstreamStatus") {
+        } else if (name !== "logPlacementFailure") {
           report(fn.body);
-          rejectedUpstream = fn;
+          rejectedUpstream.add(fn);
         }
       }
       for (const variable of variables) {
@@ -242,9 +316,15 @@ export default {
       if (keys && (!topLevelConstArray(keys) || !sameSyntax(keys.defs[0].node.init, keyList.expression))) return;
       if (arity === 4) {
         const loopKeys = body[3].consequent.body[0].right;
+        const reasonCall = body[3].alternate.consequent.body[0].declarations[0].init;
+        const reason = referenceFor(reasonCall.callee)?.resolved;
+        const declaration = reason?.defs[0]?.node.parent;
+        const errors = sourceCode.getScope(fn).upper.set.get("Errors");
         const objectKeys = body[4].declarations[0].init.test.object.callee;
         if (!hasTopLevelType(fn.params[3], errorFieldsAlias) || !isGlobalReference(objectKeys.object) ||
-            referenceFor(loopKeys)?.resolved !== keys || !readsOnlyWithin(keys, [loopKeys])) return;
+            referenceFor(loopKeys)?.resolved !== keys || !readsOnlyWithin(keys, [loopKeys]) ||
+            !sameSyntax(declaration, apnsReasonSignature) || !readsOnlyWithin(reason, [reasonCall]) ||
+            !sameSyntax(errors?.defs[0]?.parent, apnsImport) || !readsOnlyWithin(errors, [declaration])) return;
       } else if (keys && !readsOnlyWithin(keys, [])) return;
       return body.at(-1).expression.callee.object;
     }
@@ -261,6 +341,21 @@ export default {
           event.references.every(ref => ref.isReadOnly())) {
         return call.callee.object;
       }
+    }
+
+    function checkedOauthConsole(fn) {
+      if (!sameSyntax(fn, oauthSignature.declaration)) return;
+      const alias = referenceFor(fn.params[0].typeAnnotation.typeAnnotation.typeName)?.resolved;
+      const exported = alias?.defs[0]?.node.parent;
+      if (alias?.defs.length !== 1 || exported?.parent.type !== "Program" || !sameSyntax(exported, oauthAlias)) return;
+
+      const bindings = sourceCode.getScope(fn).upper.set;
+      for (const expected of oauthLists) {
+        const name = expected.declarations[0].id.name;
+        const list = bindings.get(name);
+        if (!topLevelConstArray(list) || !sameSyntax(list.defs[0].parent, expected) || !readsOnlyWithin(list, [fn])) return;
+      }
+      return fn.body.body.at(-1).expression.callee.object;
     }
 
     function isVitestCall(call, name) {

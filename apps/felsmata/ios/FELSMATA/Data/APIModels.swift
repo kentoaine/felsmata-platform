@@ -162,6 +162,7 @@ struct BusyInterval: Codable, Equatable {
     var start: Date
     var end: Date
     var title: String
+    var noTaskOnly: Bool?
 }
 
 struct SleepNight: Codable, Equatable {
@@ -169,12 +170,6 @@ struct SleepNight: Codable, Equatable {
     var start: Date
     var end: Date
     var asleepMinutes: Int?
-}
-
-struct DayInput: Encodable {
-    var now: Date
-    var events: [BusyInterval]
-    var sleep: [SleepNight]
 }
 
 struct PlanBlock: Codable, Equatable {

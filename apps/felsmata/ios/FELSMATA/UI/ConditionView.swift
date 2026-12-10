@@ -105,21 +105,9 @@ struct ConditionView: View {
                                         AxisWordChip(word: word, band: axis.band)
                                     }
                                 }
-                                if let message = part.axis?.pendingMessage {
-                                    Text(message)
-                                        .font(.footnote)
-                                        .foregroundStyle(Theme.text2)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                } else {
-                                    ProgressView(value: Double(part.score ?? 0), total: 100)
+                                if let score = part.score {
+                                    ProgressView(value: Double(score), total: 100)
                                         .tint(part.color)
-                                    if let basis = part.axis?.basis {
-                                        Text(basis)
-                                            .font(.footnote)
-                                            .foregroundStyle(Theme.text3)
-                                            .lineLimit(2)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
                                 }
                             }
                             Text(part.score.map(String.init) ?? "–")

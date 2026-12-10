@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { groupFilter, groupParam, one, validate } from "../group-http";
+import { HttpError } from "../http";
 
 const uuid = z.uuid();
 const itemParam = groupParam.extend({ id: uuid });
@@ -25,7 +26,9 @@ const taskRow = z.object({
   start_at: date, due_at: date, created_by: uuid, created_at: timestamp, completed_at: timestamp.nullable(),
 });
 const assignee = z.strictObject({ user_id: uuid });
-const taskListRow = taskRow.extend({ assignments: z.array(assignee) });
+const shareTask = z.strictObject({ fm_task_id: uuid });
+const taskLink = shareTask.extend({ direction: z.enum(["to_group", "to_felsmata"]) });
+const taskListRow = taskRow.extend({ assignments: z.array(assignee), links: z.array(taskLink) });
 const taskQuery = z.strictObject({
   scope: scopes.optional(), type_id: uuid.optional(), status: statuses.optional(),
   assignee: z.union([uuid, z.literal("none")]).optional(),
@@ -63,9 +66,9 @@ export const groupTasks = new Hono<AppEnv>()
   })
   .get("/:groupId/tasks", validate("param", groupParam), validate("query", taskQuery), async (c) => {
     const { assignee: user, ...fields } = c.req.valid("query");
-    const filters = [groupFilter(c.req.valid("param").groupId)];
+    const filters = [groupFilter(c.req.valid("param").groupId), `links.user_id=eq.${c.var.user.userId}`];
     for (const [column, value] of Object.entries(fields)) filters.push(`${column}=eq.${value}`);
-    let select = "*,assignments:fm_group_task_assignments(user_id)";
+    let select = "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id,direction)";
     if (user === "none") filters.push("assignments=is.null");
     else if (user) {
       // 一致する担当で親を絞り、表示用の assignments には全員を残す。
@@ -73,11 +76,33 @@ export const groupTasks = new Hono<AppEnv>()
       filters.push(`matched.user_id=eq.${user}`);
     }
     const query = `select=${select}&${filters.join("&")}&order=created_at.asc,id.asc`;
-    return c.json({ tasks: await c.var.db.select("fm_group_tasks", query, taskListRow) });
+    const rows = await c.var.db.select("fm_group_tasks", query, taskListRow);
+    return c.json({ tasks: rows.map(({ links: [link], ...task }) => ({
+      ...task, linked_fm_task_id: link?.fm_task_id ?? null, linked_direction: link?.direction ?? null,
+    })) });
+  })
+  .post("/:groupId/task-links", validate("param", groupParam), validate("json", shareTask), async (c) => {
+    const { groupId } = c.req.valid("param");
+    const id = await c.var.db.rpc("fm_group_share_task", {
+      p_group_id: groupId, p_fm_task_id: c.req.valid("json").fm_task_id,
+    }, uuid);
+    const rows = await c.var.db.select("fm_group_tasks", `${itemFilter({ groupId, id })}&select=id`, z.object({ id: uuid }));
+    if (!rows.length) throw new HttpError(409, "already_shared_to_another_group");
+    return c.json({ group_task_id: id }, 201);
+  })
+  .delete("/:groupId/task-links/:groupTaskId", validate("param", groupParam.extend({ groupTaskId: uuid })), async (c) => {
+    await c.var.db.rpc("fm_group_unshare_task", { p_group_task_id: c.req.valid("param").groupTaskId }, z.unknown());
+    return c.body(null, 204);
   })
   .post("/:groupId/tasks", validate("param", groupParam), validate("json", taskCreate), async (c) => {
     const values = { ...c.req.valid("json"), group_id: c.req.valid("param").groupId };
     return c.json(one(await c.var.db.insert("fm_group_tasks", values, taskRow)), 201);
+  })
+  .post("/:groupId/tasks/:id/plan", validate("param", itemParam), async (c) => {
+    const params = c.req.valid("param");
+    one(await c.var.db.select("fm_group_tasks", `${itemFilter(params)}&select=id`, z.object({ id: uuid })));
+    const id = await c.var.db.rpc("fm_group_plan_task", { p_group_task_id: params.id }, uuid);
+    return c.json({ fm_task_id: id }, 201);
   })
   .patch("/:groupId/tasks/:id", validate("param", itemParam), validate("json", taskPatch), async (c) =>
     c.json(await updateTask(c.var.db, c.req.valid("param"), c.req.valid("json"))))

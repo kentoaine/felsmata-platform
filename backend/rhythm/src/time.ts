@@ -1,6 +1,7 @@
 // タイムゾーンを考えた時刻の計算。Workers でも Node でも動くよう Intl だけを使う。
 
 export const MINUTE = 60_000;
+export const PLAN_DAY_START_MINUTE = 4 * 60;
 
 const partsFormatter = new Map<string, Intl.DateTimeFormat>();
 
@@ -35,6 +36,10 @@ export function localMinuteOfDay(epoch: number, timeZone: string): number {
 export function localDate(epoch: number, timeZone: string): string {
   const p = localParts(epoch, timeZone);
   return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+}
+
+export function planDateFor(now: string, timeZone: string): string {
+  return localDate(parse(now) - PLAN_DAY_START_MINUTE * MINUTE, timeZone);
 }
 
 function offsetMs(epoch: number, timeZone: string): number {

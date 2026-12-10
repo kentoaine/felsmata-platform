@@ -3,6 +3,7 @@ import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
+import { SlackPage } from "./SlackPage";
 import { TasksPage } from "./TasksPage";
 import { CreateTeamPage } from "./CreateTeamPage";
 import { JoinPage } from "./JoinPage";
@@ -13,7 +14,7 @@ const navigation = [
   { path: "tasks", label: "タスク", title: "タスク", Icon: SquareCheck },
   { path: "muripo", label: "無理ぽ", title: "無理ぽAI", Icon: MessageCircle }, // TODO(Q7) TODO(Q11) TODO(Q18) TODO(Q19): 同意と判定
   { path: "members", label: "メンバー", title: "メンバー", Icon: Users }, // TODO(Q6) TODO(Q17): 招待の承認とリンクの受け渡し
-  { path: "connectors", label: "コネクタ", title: "コネクタ", Icon: Plug }, // TODO(Q2) TODO(Q3) TODO(Q11): 通知と同意
+  { path: "connectors", label: "コネクタ", title: "コネクタ", Icon: Plug },
 ];
 
 interface MenuProps {
@@ -200,6 +201,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
             item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />
         : team && section === "condition"
         ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
+        : team && section === "connectors" && !creating
+        ? <SlackPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
         {!team && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}

@@ -2,7 +2,7 @@
 .task-page h2 { margin: 0; font-size: var(--team-name); }
 .task-page :is(input, select) { color: var(--text); font: inherit; accent-color: var(--action); }
 .task-page :is(select, input:not([type=radio], [type=checkbox])) { background: var(--surface-2); padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-small); }
-.task-page button svg, .my-felsmata-tasks small svg { flex: none; width: 1em; height: 1em; }
+.task-page button svg { flex: none; width: 1em; height: 1em; }
 .task-page small, .task-card time, .my-felsmata-tasks time { color: var(--text-2); font-size: var(--caption); }
 .task-spread, .task-choices, .task-filters, .task-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .task-spread { justify-content: space-between; }
@@ -21,7 +21,7 @@
 .task-card, .my-felsmata-tasks li { display: grid; gap: 6px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); text-align: start; overflow-wrap: anywhere; }
 .task-card:hover { border-color: var(--text-2); }
 .my-felsmata-tasks ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.task-card small, .task-people, .my-felsmata-tasks header small { display: inline-flex; align-items: center; gap: 6px; }
+.task-card small, .task-people { display: inline-flex; align-items: center; gap: 6px; }
 .task-card strong, .my-felsmata-tasks strong { line-height: 1.5; }
 .task-people { flex-wrap: wrap; color: var(--text-2); font-size: var(--meta); }
 .task-initial { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: var(--radius-avatar); border: 1px solid var(--line); background: var(--surface); }

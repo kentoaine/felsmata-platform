@@ -5,6 +5,7 @@ import { env, fakeDb, request, userId, web } from "./group-request";
 const memberId = crypto.randomUUID();
 const groupId = crypto.randomUUID();
 const taskId = crypto.randomUUID();
+const fmTaskId = crypto.randomUUID();
 const base = `/v1/groups/${groupId}`;
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -158,6 +159,89 @@ it("割り当てにグループと対象を明示し、DB の拒否を 403 で�
   expect(log.mock.calls).toEqual([["PostgREST", "fm_group_assign_task", 403]]);
 });
 
+it("同じグループへの共有と再送は、どちらも同じ ID を 201 で返す", async () => {
+  const db = fakeDb([{ id: taskId }]);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    db.mockReturnValueOnce(Response.json(taskId));
+    const res = await request("POST", `${base}/task-links`, { fm_task_id: fmTaskId });
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({ group_task_id: taskId });
+  }
+  const share = ["/rest/v1/rpc/fm_group_share_task", {}, "POST", JSON.stringify({ p_group_id: groupId, p_fm_task_id: fmTaskId })];
+  const mirror = ["/rest/v1/fm_group_tasks", { group_id: `eq.${groupId}`, id: `eq.${taskId}`, select: "id" }, "GET", undefined];
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, Object.fromEntries(url.searchParams), init.method, init.body]))
+    .toEqual([share, mirror, share, mirror]);
+});
+
+it("共有 RPC が別グループのタスク ID を返したら 409 を返す", async () => {
+  const db = fakeDb([]);
+  db.mockReturnValueOnce(Response.json(taskId));
+  const res = await request("POST", `${base}/task-links`, { fm_task_id: fmTaskId });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "already_shared_to_another_group" });
+});
+
+it.each([
+  ["42501", 403, "forbidden"], ["23505", 409, "conflict"],
+] as const)("共有 RPC の拒否 %s を %i で返す", async (code, status, error) => {
+  const db = fakeDb({ code }, status);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await request("POST", `${base}/task-links`, { fm_task_id: fmTaskId });
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual({ error });
+  expect(db).toHaveBeenCalledTimes(1);
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_share_task", status]]);
+});
+
+it("グループタスクの ID で共有を外し、空の 204 を返す", async () => {
+  const db = fakeDb(null, 204);
+  const res = await request("DELETE", `${base}/task-links/${taskId}`);
+  expect(res.status).toBe(204);
+  expect(await res.text()).toBe("");
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.method, init.body])).toEqual([
+    ["/rest/v1/rpc/fm_group_unshare_task", "POST", JSON.stringify({ p_group_task_id: taskId })],
+  ]);
+});
+
+it.each([
+  ["POST", `${base}/task-links`, { fm_task_id: "invalid" }],
+  ["POST", `${base}/task-links`, { fm_task_id: fmTaskId, user_id: memberId }],
+  ["DELETE", `${base}/task-links/invalid`, undefined],
+] as const)("共有の不正な入力 %s %s %j は DB に届かない", async (method, path, body) => {
+  const db = fakeDb();
+  expect((await request(method, path, body)).status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+});
+
+it("同じグループのタスクと本人のリンクを一括で読み、共有・取り込みの向きか null を返す", async () => {
+  const own = {
+    id: taskId, group_id: groupId, title: "準備", scope: "personal", type_id: crypto.randomUUID(), status: "todo",
+    start_at: null, due_at: null, created_by: userId, created_at: "2026-12-10T00:00:00Z", completed_at: null,
+    assignments: [{ user_id: userId }],
+  };
+  const inbox = { ...own, id: crypto.randomUUID(), scope: "team", created_by: memberId };
+  const inboxId = crypto.randomUUID();
+  const peer = { ...own, id: crypto.randomUUID(), created_by: memberId, assignments: [{ user_id: memberId }] };
+  const db = fakeDb([
+    { ...own, links: [{ fm_task_id: fmTaskId, direction: "to_group" }] },
+    { ...inbox, links: [{ fm_task_id: inboxId, direction: "to_felsmata" }] },
+    { ...peer, links: [] },
+  ]);
+  const res = await request("GET", `${base}/tasks`);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ tasks: [
+    { ...own, linked_fm_task_id: fmTaskId, linked_direction: "to_group" },
+    { ...inbox, linked_fm_task_id: inboxId, linked_direction: "to_felsmata" },
+    { ...peer, linked_fm_task_id: null, linked_direction: null },
+  ] });
+  expect(db.mock.calls.map(([url]) => [url.pathname, Object.fromEntries(url.searchParams)])).toEqual([
+    ["/rest/v1/fm_group_tasks", {
+      group_id: `eq.${groupId}`, "links.user_id": `eq.${userId}`, order: "created_at.asc,id.asc",
+      select: "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id,direction)",
+    }],
+  ]);
+});
+
 const httpWeb = "http://web.example.invalid";
 
 it.each<[string, string, string | null]>([
@@ -212,4 +296,48 @@ it("所属チーム一覧に参加の承認設定を含める", async () => {
   fakeDb([group]);
   const res = await request("GET", "/v1/groups");
   expect(await res.json()).toEqual({ groups: [group] });
+});
+
+it("URL のグループに属するタスクを Inbox に入れ、本人のタスク ID を返す", async () => {
+  const db = fakeDb(fmTaskId);
+  db.mockReturnValueOnce(Response.json([{ id: taskId }]));
+  const res = await request("POST", `${base}/tasks/${taskId}/plan`);
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({ fm_task_id: fmTaskId });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, Object.fromEntries(url.searchParams), init.method, init.body])).toEqual([
+    ["/rest/v1/fm_group_tasks", { group_id: `eq.${groupId}`, id: `eq.${taskId}`, select: "id" }, "GET", undefined],
+    ["/rest/v1/rpc/fm_group_plan_task", {}, "POST", JSON.stringify({ p_group_task_id: taskId })],
+  ]);
+});
+
+it("URL のグループにタスクがなければ取り込みを呼ばない", async () => {
+  const db = fakeDb([]);
+  expect((await request("POST", `${base}/tasks/${taskId}/plan`)).status).toBe(404);
+  expect(db).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["42501", 403, 403, "forbidden"], ["22023", 400, 400, "invalid_input"], ["54000", 413, 429, "rate_limited"],
+] as const)("取り込みの拒否 %s を API のエラーに変換する", async (code, upstream, status, error) => {
+  const db = fakeDb({ code }, upstream);
+  db.mockReturnValueOnce(Response.json([{ id: taskId }]));
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await request("POST", `${base}/tasks/${taskId}/plan`);
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual({ error });
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_plan_task", upstream]]);
+});
+
+it("個人タスクの一覧は team を返し、作成時の source=team は拒否する", async () => {
+  const db = fakeDb();
+  expect((await request("POST", "/v1/tasks", { title: "準備", source: "team" })).status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+  const row = {
+    id: fmTaskId, title: "準備", status: "inbox", source: "team", category_id: null, goal: "", due_at: null,
+    load: "normal", decompose_failed: false, created_at: "2026-12-10T00:00:00Z", completed_at: null, fm_task_steps: [],
+  };
+  db.mockImplementation(url => Response.json(url.searchParams.get("status") === "neq.done" ? [row] : []));
+  const list = await request("GET", "/v1/tasks");
+  expect(list.status).toBe(200);
+  expect(await list.json()).toEqual({ categories: [], tasks: [row] });
 });

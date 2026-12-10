@@ -5,8 +5,10 @@ import { planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-r
 import type { Env } from "./env";
 
 const RING_SECONDS = 60;
+const MAX_RING_RECORDS = 10;
 const LATE_LIMIT_MS = 10 * 60_000;
 const BUSY_KEPT_MS = 86_400_000;
+const deviceKeys = ["voipToken", "deviceRegisteredAt"];
 
 function knownTimeZone(timeZone: string): boolean {
   try {
@@ -55,10 +57,12 @@ export interface RingRecord {
 
 export interface RingStatus {
   device: boolean;
+  deviceRegisteredAt: string | null;
   next: { at: string; kind: RingKind; test: boolean } | null;
   morning: string | null;
   evening: string | null;
   last: RingRecord | null;
+  rings: RingRecord[];
 }
 
 type Done = Partial<Record<AnchorKind, string>>;
@@ -83,6 +87,16 @@ function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind !== "checkin";
 }
 
+function shouldRetry(result: PushResult | null): boolean {
+  if (!result) return false;
+  if (result.ok) return true;
+  return !result.unregistered && (
+    (result.status === 0 && result.reason === "NetworkError")
+    || result.status === 429
+    || result.status >= 500
+  );
+}
+
 function nextAnchorAt(calls: Stored[], kind: AnchorKind): string | null {
   const anchor = calls.find((call) => call.kind === kind && call.date !== undefined);
   return anchor ? new Date(anchor.at).toISOString() : null;
@@ -98,7 +112,14 @@ export function schedulerFor(env: Pick<Env, "CALL_SCHEDULER">, userId: string): 
  */
 export class CallScheduler extends DurableObject<Env> {
   async setDevice(token: string): Promise<void> {
-    await this.ctx.storage.put("voipToken", token);
+    await this.ctx.storage.put({ voipToken: token, deviceRegisteredAt: new Date().toISOString() });
+  }
+
+  async removeDevice(token: string): Promise<void> {
+    await this.ctx.storage.transaction(async (txn) => {
+      const current = await txn.get<string>("voipToken");
+      if (current?.toLowerCase() === token.toLowerCase()) await txn.delete(deviceKeys);
+    });
   }
 
   async setRules(input: z.output<typeof callRulesInput>): Promise<void> {
@@ -117,7 +138,7 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
-    await this.ctx.storage.delete(["rules", "done", "voipToken", "calls"]);
+    await this.ctx.storage.delete(["rules", "done", "calls", ...deviceKeys]);
     await this.ctx.storage.deleteAlarm();
   }
 
@@ -137,12 +158,17 @@ export class CallScheduler extends DurableObject<Env> {
   async status(): Promise<RingStatus> {
     const calls = upcoming(await this.stored(), Date.now());
     const next = calls[0];
+    const registration = await this.ctx.storage.get<string>(deviceKeys);
+    const device = registration.has("voipToken");
+    const newestFirst = (await this.storedRings()).slice().reverse();
     return {
-      device: (await this.ctx.storage.get<string>("voipToken")) !== undefined,
+      device,
+      deviceRegisteredAt: device ? registration.get("deviceRegisteredAt") ?? null : null,
       next: next ? { at: new Date(next.at).toISOString(), kind: next.kind, test: next.test === true } : null,
       morning: nextAnchorAt(calls, "morning"),
       evening: nextAnchorAt(calls, "evening"),
-      last: (await this.ctx.storage.get<RingRecord>("lastRing")) ?? null,
+      last: newestFirst[0] ?? null,
+      rings: newestFirst,
     };
   }
 
@@ -158,7 +184,8 @@ export class CallScheduler extends DurableObject<Env> {
     const kept = calls.filter((call) => call.at > now && (call.test || call.retry));
     const call = due.at(-1);
     if (call) {
-      const token = await this.ctx.storage.get<string>("voipToken");
+      const registration = await this.ctx.storage.get<string>(deviceKeys);
+      const token = registration.get("voipToken");
       const result = token
         ? await sendVoipPush(this.env, token, {
             callId: crypto.randomUUID(),
@@ -166,9 +193,13 @@ export class CallScheduler extends DurableObject<Env> {
             expiresAt: new Date(now + RING_SECONDS * 1000).toISOString(),
           })
         : null;
-      await this.ctx.storage.put("lastRing", ringRecord(call, now, result));
-      if (result && !result.ok && result.unregistered) await this.ctx.storage.delete("voipToken");
-      const retryAt = result && isAnchor(call.kind) && call.date !== undefined
+      const rings = await this.storedRings();
+      await this.ctx.storage.put("rings", [...rings, ringRecord(call, now, result)].slice(-MAX_RING_RECORDS));
+      if (result && !result.ok && result.unregistered) {
+        const current = await this.ctx.storage.get<string>(deviceKeys);
+        if (deviceKeys.every((key) => current.get(key) === registration.get(key))) await this.ctx.storage.delete(deviceKeys);
+      }
+      const retryAt = isAnchor(call.kind) && call.date !== undefined && !call.retry && shouldRetry(result)
         ? retryAfter(await this.ctx.storage.get<CallRules>("rules"), now)
         : null;
       if (retryAt !== null) kept.push({ at: retryAt, kind: call.kind, retry: true });
@@ -189,6 +220,13 @@ export class CallScheduler extends DurableObject<Env> {
 
   private async stored(): Promise<Stored[]> {
     return (await this.ctx.storage.get<Stored[]>("calls")) ?? [];
+  }
+
+  private async storedRings(): Promise<RingRecord[]> {
+    const rings = await this.ctx.storage.get<RingRecord[]>("rings");
+    if (rings) return rings;
+    const last = await this.ctx.storage.get<RingRecord>("lastRing");
+    return last ? [last] : [];
   }
 
   private async save(calls: Stored[]): Promise<void> {

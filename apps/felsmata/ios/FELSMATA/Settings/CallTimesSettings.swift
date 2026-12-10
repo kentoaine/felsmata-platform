@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CallTimesSettings: View {
+    @Environment(AppModel.self) private var model
     @Environment(Store.self) private var store
     @State private var morningOn = true
     @State private var morning = ClockTime.date(minutes: 480)
@@ -9,6 +10,8 @@ struct CallTimesSettings: View {
     @State private var placeOn = PlaceReader.shared.isEnabled
     @State private var ring: RingStatus?
     @State private var ringFailure: String?
+    @State private var statusFailure: String?
+    @State private var ringRevision = 0
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -42,7 +45,8 @@ struct CallTimesSettings: View {
                     Label("1分後に鳴らす", systemImage: "phone.arrow.down.left.fill")
                 }
                 .accessibilityIdentifier("ring-test")
-                ForEach([ring?.anchorNote(), ring?.nextNote(), ring?.lastNote(), ringFailure].compactMap { $0 }, id: \.self) { note in
+                ForEach([model.voipRegistration.note(), ring?.serverRegistrationNote(), ring?.anchorNote(),
+                         ring?.nextNote(), ring?.lastNote(), ringFailure, statusFailure].compactMap { $0 }, id: \.self) { note in
                     Text(note).font(.footnote).monospacedDigit().foregroundStyle(Theme.text2)
                 }
             } header: {
@@ -52,7 +56,7 @@ struct CallTimesSettings: View {
             }
             .listRowBackground(Theme.surface2)
         }
-        .task(id: scenePhase) {
+        .task(id: scenePhase == .active ? ringRevision : nil) {
             if scenePhase == .active { await readRing() }
         }
         .onAppear {
@@ -73,7 +77,25 @@ struct CallTimesSettings: View {
     }
 
     private func readRing() async {
-        if let status: RingStatus = try? await store.api.get("/v1/calls/ring-status") { ring = status }
+        let path = "/v1/calls/ring-status"
+        do {
+            let status: RingStatus = try await store.api.get(path)
+            guard !Task.isCancelled, model.store === store else { return }
+            ring = status
+            statusFailure = nil
+            guard !status.device else { return }
+
+            await model.registerDevice(serverDevice: false)
+            guard !Task.isCancelled, model.store === store else { return }
+            let registration = model.voipRegistration
+            let updated: RingStatus = try await store.api.get(path)
+            guard !Task.isCancelled, model.store === store else { return }
+            model.confirmVoipRegistration(device: updated.device, after: registration)
+            ring = updated
+        } catch {
+            guard !Task.isCancelled, model.store === store else { return }
+            statusFailure = "着信状況の確認に失敗（\(APIClient.Failure.note(for: error))）"
+        }
     }
 
     private func ringSoon() async {
@@ -83,6 +105,6 @@ struct CallTimesSettings: View {
         } catch {
             ringFailure = APIClient.Failure.note(for: error)
         }
-        await readRing()
+        ringRevision += 1
     }
 }

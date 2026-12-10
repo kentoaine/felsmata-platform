@@ -1,6 +1,7 @@
 import {
   atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, placeBlocks, planDateFor,
-  type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmPlan,
+  type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type MealClockMinutes,
+  type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmPlan,
 } from "@felsmata/rhythm";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type TaskWithSteps,
@@ -29,6 +30,8 @@ export interface DayPlanInput {
   profile: ProfileRow;
   events: BusyInterval[];
   sleep: SleepNight[];
+  meals?: MealClockMinutes;
+  prepMinutes?: number;
   tasks: TaskWithSteps[];
   level?: ConditionLevel | null;
   score?: number | null;
@@ -110,7 +113,7 @@ function placeAgreed(input: { steps: PendingStep[]; agreed: Map<string, number>;
 /** 締切からの逆算と睡眠の時刻は rhythm に任せ、その空き時間に 25 分の集中を並べる。 */
 export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { currentWindow?: FreeWindow }> {
   const date = planDateFor(input.now, input.timeZone);
-  const events: CalendarEvent[] = input.events.map((event, index) => ({
+  const events: CalendarEvent[] = input.events.filter((event) => !event.noTaskOnly).map((event, index) => ({
     id: `event-${String(index)}`,
     title: event.title,
     start: event.start,
@@ -127,8 +130,11 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       ...DEFAULT_PROFILE,
       defaultWakeMinute: input.profile.wake_minutes,
       preferredBedtimeMinute: input.profile.bedtime_minutes % 1440,
+      prepMinutes: input.prepMinutes ?? DEFAULT_PROFILE.prepMinutes,
     },
+    reserveMorningPrep: input.prepMinutes !== undefined,
     events,
+    noTaskIntervals: input.events.filter((event) => event.noTaskOnly),
     sleep: input.sleep.map((night) => ({ ...night, source: "wearable" as const })),
     tasks: open.map((task) => ({
       id: task.id,
@@ -137,6 +143,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       ...(task.due_at === null ? {} : { dueAt: task.due_at }),
     })),
     meals: {},
+    mealClockMinutes: input.meals,
   });
   const now = Date.parse(input.now);
   const hasConditionToday = input.level != null && Number.isFinite(input.score);

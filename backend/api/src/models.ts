@@ -47,7 +47,7 @@ export const taskRow = z.object({
   load: z.enum(["light", "normal", "heavy"]),
   decompose_failed: z.boolean(),
   status: z.enum(["inbox", "open", "done"]),
-  source: z.enum(["manual", "call", "watch", "import", "mcp"]),
+  source: z.enum(["manual", "call", "watch", "import", "mcp", "team"]),
   created_at: z.string(),
   completed_at: z.string().nullable(),
 });
@@ -118,7 +118,9 @@ export const memoryRow = z.object({
 });
 export type MemoryRow = z.infer<typeof memoryRow>;
 
-export const busyInterval = z.object({ start: timestamp, end: timestamp, title: z.string().max(80).default("") });
+export const busyInterval = z.object({
+  start: timestamp, end: timestamp, title: z.string().max(80).default(""), noTaskOnly: z.boolean().optional(),
+});
 export type BusyInterval = z.infer<typeof busyInterval>;
 
 export const sleepNight = z.object({

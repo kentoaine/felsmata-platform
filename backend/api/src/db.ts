@@ -6,8 +6,12 @@ type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 type Endpoint = { name: DbTable; query: string } | { name: DbRpc };
 
 /**
- * PostgREST への薄い窓口。サービスキーは持たない。
+ * PostgREST への薄い窓口。
  * 利用者のトークン（MCP では公開キー）で呼ぶので、見える範囲は RLS と DB の関数が決める。
+ * 例外は Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定（fm_group_slack_token・
+ * fm_group_slack_complete・fm_group_slack_disable・fm_group_slack_set_channel）だけで、
+ * そこでは service role の鍵で作る（routes/group-slack.ts）。20:01 の決定は3つ（トークンの読み出し・書き込み（導入）・無効化）。
+ * set_channel は拡張（本人の確認待ち）。
  */
 export class Db {
   constructor(
@@ -15,6 +19,7 @@ export class Db {
     private readonly publishableKey: string,
     private readonly bearer: string = publishableKey,
     private readonly fetcher: Fetcher = (input, init) => fetch(input, init),
+    private readonly failureLog: "upstream" | "oauth_request" = "upstream",
   ) {}
 
   async select<S extends z.ZodType>(table: DbTable, query: string, row: S): Promise<z.infer<S>[]> {
@@ -61,8 +66,12 @@ export class Db {
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
     if (!response.ok) {
-      logUpstreamStatus("PostgREST", endpoint.name, response.status);
-      if (endpoint.name.startsWith("fm_group_") && response.status === 400) {
+      if (this.failureLog === "upstream") logUpstreamStatus("PostgREST", endpoint.name, response.status);
+      if (endpoint.name === "fm_group_plan_task") {
+        const failure = z.object({ code: z.string() }).safeParse(await response.json().catch(() => null));
+        if (failure.success && failure.data.code === "22023") throw new HttpError(400, "invalid_input");
+        if (failure.success && failure.data.code === "54000") throw new HttpError(429, "rate_limited");
+      } else if (endpoint.name.startsWith("fm_group_") && response.status === 400) {
         // PostgREST は既定の表に無い SQLSTATE を 400 で返す。FMC01 は承認していない同意の版で共有を始めようとしたとき。
         const failure = z.object({ code: z.enum(["23514", "FMC01"]) }).safeParse(await response.json().catch(() => null));
         if (failure.success && failure.data.code === "23514") throw new HttpError(400, "invalid_input");

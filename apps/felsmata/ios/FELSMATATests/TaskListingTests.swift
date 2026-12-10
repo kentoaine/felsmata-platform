@@ -38,6 +38,11 @@ struct TaskListingTests {
         TaskListing(tasks: tasks, category: category, state: state, now: now, calendar: calendar, retained: retained)
     }
 
+    @Test func inboxSymbolDistinguishesTeamFromUnknownSources() {
+        #expect(TaskMapping.inboxSymbol(source: "team") == "person.2")
+        #expect(TaskMapping.inboxSymbol(source: "unknown") == "plus")
+    }
+
     @Test func stateUsesTaskStatusAndStepCompletion() {
         #expect(task().state == .notStarted)
         #expect(task(steps: [false, false]).state == .notStarted)

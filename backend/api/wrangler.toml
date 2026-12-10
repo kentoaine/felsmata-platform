@@ -2,6 +2,18 @@ name = "felsmata-api"
 main = "src/index.ts"
 compatibility_date = "2026-10-01"
 
+[observability]
+# OAuth の state などが URL のクエリからログやトレースに残るのを防ぐ。
+redact_query_string = true
+enabled = true
+head_sampling_rate = 1
+
+[observability.logs]
+invocation_logs = false
+
+[observability.traces]
+enabled = false
+
 # 秘密の値は `wrangler secret put` で入れる。ここには公開してよい設定だけを書く。
 [vars]
 TIME_ZONE = "Asia/Tokyo"
@@ -10,7 +22,8 @@ APNS_HOST = "api.push.apple.com"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
 APNS_TEAM_ID = "VNKR8Z6NX4"
 OPENAI_MODEL = "gpt-6-luna"
-BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.kento-kaduno-lp.workers.dev"
+# 旧オリジンの許可は一時的なもの。切り替えが済んだら削除する。
+BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev,https://butchingu-web.kento-kaduno-lp.workers.dev"
 ELEVENLABS_AGENT_ID = "agent_4701m96ry69bf1n9s8vdfk1dxggq"
 
 # ElevenLabs に残った通話の記録（終了済みの会話）を消す。通話の終わりにも1件ずつ消しているので、これは消し損ねを拾う。

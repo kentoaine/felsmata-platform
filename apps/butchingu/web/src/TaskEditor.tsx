@@ -34,17 +34,35 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const [assigned, setAssigned] = useState(task?.assigneeIds ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [planFailed, setPlanFailed] = useState(false);
   const member = members.find(person => person.id === userId);
   const active = Boolean(member && !readOnly);
   const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
   const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
-  const canAssign = active && kind === "team";
+  const sharedToGroup = saved?.linkDirection === "to_group";
+  const canEditDates = manage && !sharedToGroup;
+  const canAssign = active && kind === "team" && !sharedToGroup;
+  const canPlan = active && saved?.kind === "team" && saved.status !== "done" && saved.assigneeIds.includes(userId);
+  const alreadyPlanned = Boolean(saved?.linkedFmTaskId);
   const reversed = Boolean(start && due && start > due);
   const tooLong = [...title.trim()].length > 120;
   const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;
   function close() {
     if (saved && saved !== task) onSaved(saved.kind);
     else onClose();
+  }
+  async function plan() {
+    if (!canPlan || busy || alreadyPlanned) return;
+    setBusy(true);
+    setPlanFailed(false);
+    try {
+      const linkedFmTaskId = await repository.plan(groupId, saved.id);
+      setSaved({ ...saved, linkedFmTaskId, linkDirection: "to_felsmata" });
+    } catch {
+      setPlanFailed(true);
+    } finally {
+      setBusy(false);
+    }
   }
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -61,8 +79,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
       }
       const patch: TaskPatch = {};
       if (canStatus && current.status !== status) patch.status = status;
-      if (manage && (current.startAt ?? "") !== start) patch.startAt = start || null;
-      if (manage && (current.dueAt ?? "") !== due) patch.dueAt = due || null;
+      if (canEditDates && (current.startAt ?? "") !== start) patch.startAt = start || null;
+      if (canEditDates && (current.dueAt ?? "") !== due) patch.dueAt = due || null;
       if (Object.keys(patch).length) {
         await repository.update(groupId, current.id, patch);
         current = { ...current, ...patch };
@@ -96,8 +114,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
           <Choices label="種類" value={typeId} change={setType} options={Object.fromEntries(types.map(type => [type.id, type.name]))} />
         </>}
         <div className="task-dates">
-          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!manage} onChange={event => setStart(event.target.value)} /></label>
-          <label>期限<input type="date" value={due} min={start || undefined} disabled={!manage} onChange={event => setDue(event.target.value)} /></label>
+          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEditDates} onChange={event => setStart(event.target.value)} /></label>
+          <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEditDates} onChange={event => setDue(event.target.value)} /></label>
         </div>
         {reversed && <small role="alert">開始日は期限以前の日付を選んでください。</small>}
         {kind === "team" ? <fieldset className="task-choices" disabled={!canAssign}><legend>担当</legend>
@@ -105,6 +123,13 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
             onChange={event => setAssigned(event.target.checked ? [...assigned, person.id] : assigned.filter(id => id !== person.id))} />{person.name}</label>)}
         </fieldset> : <p>担当 {members.find(person => person.id === (saved?.createdBy ?? userId))?.name}</p>}
         {saved && <Choices label="状態" value={status} change={setStatus} options={statusLabels} disabled={!canStatus} />}
+        {canPlan && (!alreadyPlanned || saved.linkDirection === "to_felsmata") && <small id="task-plan-note">取り込んだあとの題名・期限の変更はこちらには反映されません</small>}
+        {canPlan && (alreadyPlanned
+          ? <p role="status">入れました。FELSMATA で確認してください</p>
+          : <div className="task-actions">
+            {planFailed && <span role="alert">Inbox に入れられませんでした。</span>}
+            <button type="button" aria-describedby="task-plan-note" onClick={() => void plan()}>{planFailed ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
+          </div>)}
         {error && <p role="alert">{error}</p>}
         <div className="task-actions">
           <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>

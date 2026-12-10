@@ -1,7 +1,8 @@
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
-import { pkceChallenge } from "../src/oauth";
+import { newPairingCode, pkceChallenge } from "../src/oauth";
 import { FakeMcpDb, fakeFetch, SUPABASE_URL } from "./fake-mcp-db";
 
 const ORIGIN = "https://api.felsmata.test";
@@ -9,34 +10,47 @@ const REDIRECT = "https://muse.example/oauth/callback";
 // RFC 7636 付録 B の組。
 const VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
-const PAIRING = "ABCDE23456";
+const PAIRING = newPairingCode();
+const OTHER_PAIRING = (PAIRING.startsWith("A") ? "B" : "A") + PAIRING.slice(1);
+const TEST_HMAC_KEY = "test-only-oauth-code-key-fixture";
+const watchLog = () => vi.spyOn(console, "log").mockImplementation(() => undefined);
 
 let db: FakeMcpDb;
 let allowed: boolean;
+let hmacKey: string | undefined;
+let log: ReturnType<typeof watchLog>;
 const env = () => ({
   SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY: "publishable", TIME_ZONE: "Asia/Tokyo",
   OAUTH_LIMITER: { limit: () => Promise.resolve({ success: allowed }) },
+  OAUTH_CODE_HMAC_KEY: hmacKey,
 }) satisfies Partial<Env>;
 
 beforeEach(() => {
   db = new FakeMcpDb();
   allowed = true;
+  hmacKey = TEST_HMAC_KEY;
+  log = watchLog();
   vi.stubGlobal("fetch", fakeFetch(db));
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 const call = (path: string, init: RequestInit = {}) => app.request(`${ORIGIN}${path}`, init, env());
-const form = (path: string, fields: Record<string, string>) => call(path, {
-  method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(fields).toString(),
+const form = (path: string, fields: Record<string, string>, headers: Record<string, string> = {}) => call(path, {
+  method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers }, body: new URLSearchParams(fields).toString(),
 });
 
-async function register(): Promise<string> {
-  const response = await call("/oauth/register", {
+function registerMetadata(metadata: object) {
+  return call("/oauth/register", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ client_name: "Muse", redirect_uris: [REDIRECT], application_type: "web" }),
+    body: JSON.stringify(metadata),
   });
+}
+
+async function register(name = "Muse"): Promise<string> {
+  const response = await registerMetadata({ client_name: name, redirect_uris: [REDIRECT], application_type: "web" });
   expect(response.status).toBe(201);
   const body: { client_id: string; token_endpoint_auth_method: string } = await response.json();
   expect(body.token_endpoint_auth_method).toBe("none");
@@ -50,26 +64,49 @@ function authorizeQuery(clientId: string, extra: Record<string, string> = {}) {
   }).toString();
 }
 
-async function openAuthorize(clientId: string): Promise<string> {
-  const page = await call(`/oauth/authorize?${authorizeQuery(clientId)}`);
+async function openAuthorize(clientId: string, name = "Muse", extra: Record<string, string> = {}): Promise<string> {
+  const page = await call(`/oauth/authorize?${authorizeQuery(clientId, extra)}`);
   expect(page.status).toBe(200);
   const html = await page.text();
-  expect(html).toContain("「Muse」");
+  expect(html).toContain(`「${name}」`);
   expect(html).toContain("muse.example");
   expect(html).toContain("心拍");
   return /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
 }
 
+function approve(request: string, code = PAIRING) {
+  return form("/oauth/authorize", { request, code, action: "approve" });
+}
+
+function approvedCode(approved: Response, state = "xyz"): string {
+  expect(approved.status).toBe(303);
+  const location = new URL(approved.headers.get("Location") ?? "");
+  expect(`${location.origin}${location.pathname}`).toBe(REDIRECT);
+  expect(location.searchParams.get("state")).toBe(state);
+  expect(location.searchParams.get("iss")).toBe(ORIGIN);
+  const code = location.searchParams.get("code") ?? "";
+  expect(code).toMatch(/^fmc_[A-Za-z0-9_-]{43}$/);
+  return code;
+}
+
+function formattedPairing() {
+  return `${PAIRING.slice(0, 5)}-${PAIRING.slice(5)}`.toLowerCase();
+}
+
 async function authorizationCode(clientId: string): Promise<string> {
   db.offerPairing(PAIRING);
   const request = await openAuthorize(clientId);
-  const approved = await form("/oauth/authorize", { request, code: "abcde-23456", action: "approve" });
-  expect(approved.status).toBe(302);
-  const location = new URL(approved.headers.get("Location") ?? "");
-  expect(`${location.origin}${location.pathname}`).toBe(REDIRECT);
-  expect(location.searchParams.get("state")).toBe("xyz");
-  expect(location.searchParams.get("iss")).toBe(ORIGIN);
-  return location.searchParams.get("code") ?? "";
+  return approvedCode(await approve(request, formattedPairing()));
+}
+
+function exchange(code: string, fields: Record<string, string>, headers: Record<string, string> = {}) {
+  return form("/oauth/token", {
+    grant_type: "authorization_code", code, code_verifier: VERIFIER, redirect_uri: REDIRECT, ...fields,
+  }, headers);
+}
+
+function basic(clientId: string) {
+  return { Authorization: `Basic ${btoa(encodeURIComponent(clientId) + ":")}` };
 }
 
 interface Tokens { access_token: string; refresh_token: string; expires_in: number; token_type: string }
@@ -215,22 +252,27 @@ describe("OAuth の入口", () => {
 
   it("確認コードを間違えると残りの回数を示し、5回で締め出す", async () => {
     db.offerPairing(PAIRING);
-    const request = await openAuthorize(await register());
-    const wrong = await form("/oauth/authorize", { request, code: "ZZZZZ-ZZZZZ", action: "approve" });
+    const request = await openAuthorize(await register("Cursor"), "Cursor");
+    const wrong = await approve(request, OTHER_PAIRING);
     expect(wrong.status).toBe(400);
     expect(await wrong.text()).toContain("あと4回");
-    for (let attempt = 0; attempt < 4; attempt++) await form("/oauth/authorize", { request, code: "ZZZZZ-ZZZZZ", action: "approve" });
+    for (let attempt = 0; attempt < 4; attempt++) await approve(request, OTHER_PAIRING);
     const locked = await form("/oauth/authorize", { request, code: PAIRING, action: "approve" });
     expect(locked.status).toBe(400);
-    expect(await locked.text()).toContain("回数を超えました");
+    const html = await locked.text();
+    expect(html).toContain("回数を超えました");
+    expect(html).toContain("「Cursor」でもう一度つなぎ直してください。");
+    expect(html).not.toContain("Muse");
   });
 
   it("許可しないを選ぶと access_denied で戻す", async () => {
     const request = await openAuthorize(await register());
     const denied = await form("/oauth/authorize", { request, action: "deny" });
+    expect(denied.status).toBe(303);
     const location = new URL(denied.headers.get("Location") ?? "");
     expect(location.searchParams.get("error")).toBe("access_denied");
     expect(location.searchParams.get("state")).toBe("xyz");
+    expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 303, result: "denied" }]);
   });
 
   it("登録のない戻り先には戻さず、PKCE なしや別のリソースはエラーで戻す", async () => {
@@ -239,6 +281,7 @@ describe("OAuth の入口", () => {
     expect(unknown.status).toBe(400);
     expect(unknown.headers.get("Location")).toBeNull();
     const plain = await call(`/oauth/authorize?${authorizeQuery(clientId, { code_challenge_method: "plain" })}`);
+    expect(plain.status).toBe(302);
     expect(new URL(plain.headers.get("Location") ?? "").searchParams.get("error")).toBe("invalid_request");
     const other = await call(`/oauth/authorize?${authorizeQuery(clientId, { resource: "https://other.example/mcp" })}`);
     expect(new URL(other.headers.get("Location") ?? "").searchParams.get("error")).toBe("invalid_target");
@@ -257,6 +300,7 @@ describe("OAuth の入口", () => {
     const request = await openAuthorize(await register());
     allowed = false;
     const busy = await form("/oauth/authorize", { request, code: PAIRING, action: "approve" });
+    expect(busy.headers.get("Content-Security-Policy")?.split("; ")).toContain(`form-action 'self' ${new URL(REDIRECT).origin}`);
     expect(await busy.text()).toContain("間隔が短すぎます");
     expect(db.calls.some((item) => item.name === "fm_oauth_approve")).toBe(false);
     expect((await form("/oauth/token", { grant_type: "refresh_token", refresh_token: "fmr_x", client_id: "c" })).status).toBe(429);
@@ -268,6 +312,389 @@ describe("OAuth の入口", () => {
     expect(sent).not.toContain(issued.access_token);
     expect(sent).not.toContain(issued.refresh_token);
     expect(sent).not.toContain(PAIRING);
+  });
+});
+
+describe("登録とクライアント ID メタデータの戻り先", () => {
+  const scheme = "cursor://anysphere.cursor-mcp/oauth/callback";
+  const web = "https://www.cursor.com/agents/mcp/oauth/callback";
+  const local = "http://localhost:8787/callback";
+  const clientId = "https://cursor.com/oauth/mcp-client.json";
+  const cursorDocument = {
+    client_id: clientId, client_name: "Cursor", client_uri: "https://cursor.com", logo_uri: "https://example.test/logo.svg",
+    redirect_uris: [web, "https://www.cursor.com/bot/mcp/oauth/callback", "https://grok.com/connectors-oauth-exchange-code/",
+      local, "http://127.0.0.1:8787/callback"],
+    grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none",
+    client_ip_ranges_uri: "https://cursor.com/oauth/mcp-client-ip-ranges.json",
+  };
+
+  it("混在する3件のうち2件を登録して返し、先頭の受理ホストを代替名にする", async () => {
+    const response = await registerMetadata({ redirect_uris: [scheme, web, local] });
+    expect(response.status).toBe(201);
+    const body: { client_id: string } = await response.json();
+    expect(body).toMatchObject({ client_name: "www.cursor.com", redirect_uris: [web, local] });
+    expect(db.clients.get(body.client_id)).toEqual({ client_name: "www.cursor.com", redirect_uris: [web, local] });
+    expect(log.mock.calls).toEqual([[{
+      event: "oauth_request", route: "register", status: 201, result: "registered", redirect_uris_sent: 3, redirect_uris_accepted: 2,
+    }]]);
+    const denied = await call(`/oauth/authorize?${authorizeQuery(body.client_id, { redirect_uri: scheme })}`);
+    expect(denied.status).toBe(400);
+    expect(denied.headers.get("Location")).toBeNull();
+    expect(await denied.text()).toContain("接続の依頼が正しくありません");
+  });
+
+  it.each([
+    { uris: [scheme], error: "invalid_redirect_uri" },
+    { uris: [scheme, scheme, scheme, scheme, scheme, web], error: "invalid_client_metadata" },
+  ])("$error の場合は登録 RPC を呼ばない", async ({ uris, error }) => {
+    const response = await registerMetadata({ redirect_uris: uris });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+    expect(db.calls).toHaveLength(0);
+  });
+
+  it.each([
+    "https://app_client.example/callback",
+    "https://app.example./callback",
+    "https://.app.example/callback",
+    "https://app..example/callback",
+    "https://app.*.example/callback",
+    "http://[::1]:1234/callback",
+  ])("登録済みの %s が CSP のホスト文法に合わなければ問題画面を返す", async (redirect) => {
+    const registered = await registerMetadata({ redirect_uris: [redirect] });
+    expect(registered.status).toBe(201);
+    const body: { client_id: string } = await registered.json();
+    const response = await call(`/oauth/authorize?${authorizeQuery(body.client_id, { redirect_uri: redirect })}`);
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Location")).toBeNull();
+    expect(response.headers.get("Content-Security-Policy")?.split("; ")).toContain("form-action 'none'");
+    expect(await response.text()).toContain("接続の依頼が正しくありません");
+    expect(log.mock.lastCall).toMatchObject([{ result: "error", error: "unknown_client_or_redirect" }]);
+  });
+
+  it.each([
+    { uris: cursorDocument.redirect_uris, redirect: web, status: 200 },
+    { uris: cursorDocument.redirect_uris, redirect: local, status: 200 },
+    { uris: cursorDocument.redirect_uris, redirect: "http://127.0.0.1:8787/callback", status: 200 },
+    { uris: [scheme, web], redirect: web, status: 200 },
+    { uris: [scheme, web], redirect: scheme, status: 400 },
+    { uris: [scheme], redirect: scheme, status: 400 },
+    { uris: ["https://*.example/callback"], redirect: "https://*.example/callback", status: 400 },
+    { uris: ["https://*.example/callback"], redirect: "https://app.example/callback", status: 400 },
+    { uris: [...Array.from({ length: 10 }, () => scheme), web], redirect: web, status: 400 },
+  ])("CIMD 文書の件数と戻り先を検証する (%#)", async ({ uris, redirect, status }) => {
+    vi.stubGlobal("fetch", fakeFetch(db, (url) => url === clientId ? Response.json({ ...cursorDocument, redirect_uris: uris }) : null));
+    const response = await call(`/oauth/authorize?${authorizeQuery(clientId, { redirect_uri: redirect })}`);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("Location")).toBeNull();
+    const directives = response.headers.get("Content-Security-Policy")?.split("; ");
+    expect(directives).toContain(status === 200 ? `form-action 'self' ${new URL(redirect).origin}` : "form-action 'none'");
+    expect(await response.text()).toContain(status === 200 ? "「Cursor」" : "接続の依頼が正しくありません");
+  });
+});
+
+describe("承認フォームの再送", () => {
+  async function start() {
+    const clientId = await register("Cursor");
+    const request = await openAuthorize(clientId, "Cursor");
+    db.offerPairing(PAIRING);
+    return { clientId, request };
+  }
+
+  it("2回の承認は同じコードを返し、交換は1回に限る", async () => {
+    const { clientId, request } = await start();
+    const code = approvedCode(await approve(request));
+    const digest = createHmac("sha256", TEST_HMAC_KEY).update(`fm-oauth-code:v2:${request.toLowerCase()}:${PAIRING}`).digest("base64url");
+    expect(code).toBe(`fmc_${digest}`);
+    expect(approvedCode(await approve(request.toUpperCase(), formattedPairing()))).toBe(code);
+    expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 303, result: "approved_again" }]);
+    expect((await exchange(code, { client_id: clientId })).status).toBe(200);
+    const replay = await exchange(code, { client_id: clientId });
+    expect(replay.status).toBe(400);
+    expect(await replay.json()).toEqual({ error: "invalid_grant" });
+    expect(log.mock.lastCall).toMatchObject([{ invalid_grant_reason: "reused" }]);
+  });
+
+  it("依頼 ID と確認コードが同じでも、鍵が違えば別の認可コードを返す", async () => {
+    const clientId = await register();
+    vi.spyOn(crypto, "randomUUID").mockReturnValue(crypto.randomUUID());
+    const first = await authorizationCode(clientId);
+    hmacKey = `${TEST_HMAC_KEY}-other`;
+    expect(await authorizationCode(clientId)).not.toBe(first);
+  });
+
+  it.each([
+    { label: "未設定", key: undefined },
+    { label: "空文字", key: "" },
+    { label: "31 文字", key: TEST_HMAC_KEY.slice(0, 31) },
+  ])("鍵が $label なら承認を呼ばずに 500 を返す", async ({ key }) => {
+    const { request } = await start();
+    hmacKey = key;
+    const response = await approve(request);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Location")).toBeNull();
+    expect(await response.json()).toEqual({ error: "server_error" });
+    expect(db.calls.some(({ name }) => name === "fm_oauth_approve")).toBe(false);
+    expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 500, result: "error", error: "server_error" }]);
+  });
+
+  it("32 文字の鍵で承認できる", async () => {
+    expect(TEST_HMAC_KEY).toHaveLength(32);
+    const { request } = await start();
+    approvedCode(await approve(request));
+  });
+
+  it("同時に送信した2つの承認の Location が一致する", async () => {
+    const { request } = await start();
+    const [one, two] = await Promise.all([approve(request), approve(request)]);
+    expect([one.status, two.status]).toEqual([303, 303]);
+    expect(one.headers.get("Location")).toBeTruthy();
+    expect(two.headers.get("Location")).toBe(one.headers.get("Location"));
+  });
+
+  it.each(["確認コード違い", "認可コードの期限切れ", "PKCE 不一致", "接続の取消し"])("%s のあと再送しても期限切れになる", async (cause) => {
+    const { clientId, request } = await start();
+    const code = approvedCode(await approve(request));
+    let pairing = PAIRING;
+    switch (cause) {
+      case "確認コード違い":
+        pairing = OTHER_PAIRING;
+        break;
+      case "認可コードの期限切れ":
+        db.expireCodes();
+        break;
+      case "PKCE 不一致": {
+        const failed = await exchange(code, { client_id: clientId, code_verifier: crypto.randomUUID() + crypto.randomUUID() });
+        expect(await failed.json()).toEqual({ error: "invalid_grant" });
+        expect(log.mock.lastCall).toMatchObject([{ invalid_grant_reason: "pkce_mismatch" }]);
+        break;
+      }
+      case "接続の取消し": {
+        const issued: Tokens = await (await exchange(code, { client_id: clientId })).json();
+        expect((await form("/oauth/revoke", { token: issued.refresh_token })).status).toBe(200);
+        break;
+      }
+    }
+    const again = await approve(request, pairing);
+    expect(again.status).toBe(400);
+    expect(again.headers.get("Location")).toBeNull();
+    const html = await again.text();
+    expect(html).toContain("期限が切れました");
+    expect(html).toContain("つなごうとしていた AI アプリ");
+    expect(html).not.toContain("Muse");
+  });
+
+  it("交換済みの依頼を再送すると、接続元を示す許可済みページになる", async () => {
+    const { clientId, request } = await start();
+    const code = approvedCode(await approve(request));
+    expect((await exchange(code, { client_id: clientId })).status).toBe(200);
+    db.expireCodes();
+    const connected = await approve(request);
+    expect(connected.status).toBe(200);
+    expect(connected.headers.get("Location")).toBeNull();
+    expect(connected.headers.get("Content-Security-Policy")).toContain("form-action 'none'");
+    const html = await connected.text();
+    expect(html).toContain("許可済みです");
+    expect(html).toContain("「Cursor」に戻ってください。この画面は閉じてかまいません。");
+    expect(html).not.toContain("Muse");
+    expect(log.mock.lastCall).toEqual([{ event: "oauth_request", route: "authorize_post", status: 200, result: "connected" }]);
+  });
+
+  it.each([undefined, "other"])("action が %s の場合は承認を呼ばない", async (action) => {
+    const { request } = await start();
+    const response = await form("/oauth/authorize", { request, code: PAIRING, ...(action ? { action } : {}) });
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Content-Security-Policy")).toContain("form-action 'none'");
+    const html = await response.text();
+    expect(html).toContain("つなごうとしていた AI アプリ");
+    expect(html).not.toContain("Muse");
+    expect(db.calls.some(({ name }) => name === "fm_oauth_approve")).toBe(false);
+  });
+
+  it("フォームごとに異なる nonce でスクリプトを許可し、別ホストへ戻れる", async () => {
+    const clientId = await register("Cursor");
+    const nonces: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const response = await call(`/oauth/authorize?${authorizeQuery(clientId)}`);
+      const csp = response.headers.get("Content-Security-Policy") ?? "";
+      expect(csp.split("; ")).toContain(`form-action 'self' ${new URL(REDIRECT).origin}`);
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).toContain("base-uri 'none'");
+      const nonce = /(?:^|;\s*)script-src 'nonce-([^']+)'(?:\s*;|$)/.exec(csp)?.[1] ?? "";
+      expect(atob(nonce.replace(/-/g, "+").replace(/_/g, "/"))).toHaveLength(16);
+      const html = await response.text();
+      expect(html).toContain(`<script nonce="${nonce}">`);
+      expect(html).not.toContain("Muse");
+      nonces.push(nonce);
+    }
+    expect(nonces[0]).not.toBe(nonces[1]);
+  });
+
+  it("古い承認 RPC の ok に repeat がなくても承認できる", async () => {
+    const { request } = await start();
+    const rpc = db.rpc.bind(db);
+    vi.spyOn(db, "rpc").mockImplementation((name, args) => name === "fm_oauth_approve"
+      ? { status: "ok", redirect_uri: REDIRECT, state: "xyz" } : rpc(name, args));
+    approvedCode(await approve(request));
+    expect(log.mock.lastCall).toMatchObject([{ result: "approved" }]);
+  });
+});
+
+describe("トークンエンドポイントのクライアント識別", () => {
+  it.each(["Basic のみ", "form と Basic", "form と Bearer"])("%s で登録済みクライアントを受け付ける", async (method) => {
+    const clientId = await register();
+    const code = await authorizationCode(clientId);
+    const headers = method === "form と Bearer" ? { Authorization: `Bearer ${crypto.randomUUID()}` } : basic(clientId);
+    const fields: Record<string, string> = method === "Basic のみ" ? {} : { client_id: clientId };
+    expect((await exchange(code, fields, headers)).status).toBe(200);
+    expect(log.mock.lastCall).toMatchObject([{
+      authorization_header: true, authorization_scheme: method === "form と Bearer" ? "other" : "basic",
+      client_id_in_form: method !== "Basic のみ", client_kind: "registered",
+    }]);
+  });
+
+  it("Basic の URL 符号化された CIMD クライアント ID で交換できる", async () => {
+    const clientId = "https://muse.example/oauth/client.json";
+    vi.stubGlobal("fetch", fakeFetch(db, (url) => url === clientId
+      ? Response.json({ client_id: clientId, client_name: "Muse", redirect_uris: [REDIRECT] }) : null));
+    const code = await authorizationCode(clientId);
+    expect((await exchange(code, {}, basic(clientId))).status).toBe(200);
+    expect(log.mock.lastCall).toMatchObject([{ authorization_scheme: "basic", client_kind: "document" }]);
+  });
+
+  it("Basic の client_id を form-urlencoded として復号し、secret 内のコロンを無視する", async () => {
+    const response = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: "fmr_" + crypto.randomUUID() },
+      { Authorization: "Basic " + btoa("client+with%2Bspace::") });
+    expect(await response.json()).toEqual({ error: "invalid_grant" });
+    expect(db.calls.at(-1)).toMatchObject({ name: "fm_oauth_refresh", args: { p_client_id: "client with+space" } });
+  });
+
+  it("form と Basic が不一致ならコードを消費せず、同じコードでやり直せる", async () => {
+    const clientId = await register();
+    const code = await authorizationCode(clientId);
+    const response = await exchange(code, { client_id: clientId }, basic(crypto.randomUUID()));
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "invalid_client" });
+    expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="FELSMATA"');
+    expect(db.calls.some(({ name }) => name === "fm_oauth_exchange")).toBe(false);
+    expect((await exchange(code, {}, basic(clientId))).status).toBe(200);
+  });
+
+  it.each([
+    { kind: "base64", encoded: "!" }, { kind: "コロンなし", encoded: btoa("client") },
+    { kind: "ID の % 符号化", encoded: btoa("%zz:") }, { kind: "secret の % 符号化", encoded: btoa("client:%zz") },
+    { kind: "未符号化の URL", encoded: btoa("https://example.test/client.json:") }, { kind: "空", encoded: btoa(":") },
+    { kind: "長すぎる ID", encoded: btoa("a".repeat(501) + ":") }, { kind: "非 ASCII", encoded: btoa("%C3%A9:") },
+  ])("不正な Basic ($kind) で form の ID にフォールバックしない", async ({ encoded }) => {
+    const response = await form("/oauth/token", { grant_type: "authorization_code", client_id: crypto.randomUUID() },
+      { Authorization: `Basic ${encoded}` });
+    expect(response.status).toBe(401);
+    expect(response.headers.get("WWW-Authenticate")).toBe('Basic realm="FELSMATA"');
+    expect(await response.json()).toEqual({ error: "invalid_client" });
+    expect(db.calls).toHaveLength(0);
+  });
+
+  it("form と Basic のどちらにも client_id がない場合は 401", async () => {
+    const response = await form("/oauth/token", { grant_type: "refresh_token" });
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: "invalid_client" });
+    expect(response.headers.get("WWW-Authenticate")).toBeNull();
+    expect(db.calls).toHaveLength(0);
+  });
+
+  it("Basic のみでも refresh_token を更新できる", async () => {
+    const clientId = await register();
+    const issued = await tokens(clientId);
+    const response = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: issued.refresh_token }, basic(clientId));
+    const refreshed: Tokens = await response.json();
+    expect(response.status).toBe(200);
+    expect(refreshed.refresh_token).toMatch(/^fmr_/);
+    expect(refreshed.refresh_token).not.toBe(issued.refresh_token);
+  });
+});
+
+describe("OAuth リクエストのログ", () => {
+  it("4経路で各1行、リクエストの分類だけを記録する", async () => {
+    const clientId = await register();
+    const state = crypto.randomUUID();
+    const ip = "192.0.2.40";
+    const request = await openAuthorize(clientId, "Muse", { scope: "prep offline_access", state });
+    db.offerPairing(PAIRING);
+    const code = approvedCode(await approve(request, formattedPairing()), state);
+    const auth = basic(clientId);
+    const response = await exchange(code, { scope: "prep offline_access", resource: `${ORIGIN}/mcp` },
+      { ...auth, "CF-Connecting-IP": ip });
+    expect(response.status).toBe(200);
+    const issued: Tokens = await response.json();
+    expect(log.mock.calls).toEqual([
+      [{ event: "oauth_request", route: "register", status: 201, result: "registered", redirect_uris_sent: 1, redirect_uris_accepted: 1 }],
+      [{ event: "oauth_request", route: "authorize_get", status: 200, result: "page", client_kind: "registered",
+        resource_param: true, offline_access: true }],
+      [{ event: "oauth_request", route: "authorize_post", status: 303, result: "approved" }],
+      [{ event: "oauth_request", route: "token", status: 200, result: "issued", grant_type: "authorization_code",
+        client_id_in_form: false, authorization_header: true, authorization_scheme: "basic",
+        client_kind: "registered", resource_param: true, offline_access: true }],
+    ]);
+    const output = JSON.stringify(log.mock.calls);
+    for (const value of [PAIRING, formattedPairing(), request, code, issued.access_token, issued.refresh_token,
+      VERIFIER, CHALLENGE, clientId, REDIRECT, state, auth.Authorization, ip]) {
+      expect(output.includes(value)).toBe(false);
+    }
+  });
+
+  it.each(["理由がない旧 RPC", "定義外の理由"])("%s の invalid_grant は unknown と記録する", async (kind) => {
+    const clientId = await register();
+    const code = await authorizationCode(clientId);
+    const reason = crypto.randomUUID();
+    vi.spyOn(db, "rpc").mockReturnValue(kind === "理由がない旧 RPC" ? { error: "invalid_grant" } : { error: "invalid_grant", reason });
+    const response = await exchange(code, { client_id: clientId });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_grant" });
+    expect(log.mock.lastCall).toEqual([{
+      event: "oauth_request", route: "token", status: 400, result: "error", error: "invalid_grant",
+      grant_type: "authorization_code", authorization_header: false, client_id_in_form: true,
+      client_kind: "registered", resource_param: false, offline_access: false, invalid_grant_reason: "unknown",
+    }]);
+  });
+
+  it("RPC の通信例外を 500 の server_error として一度だけ記録する", async () => {
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("connection unavailable")));
+    const response = await registerMetadata({ redirect_uris: [REDIRECT] });
+    expect(response.status).toBe(500);
+    expect(log.mock.calls).toEqual([[{ event: "oauth_request", route: "register", status: 500, result: "error", error: "server_error" }]]);
+  });
+
+  it("PostgREST が 503 のとき観測対象の登録は OAuth ログ1行、取消しは上流ログ1行を出す", async () => {
+    const issued = await tokens(await register());
+    const upstream = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    log.mockClear();
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: 503 })));
+
+    const failed = await registerMetadata({ redirect_uris: [REDIRECT] });
+    expect(failed.status).toBe(502);
+    expect(await failed.json()).toEqual({ error: "database_error" });
+    expect(log.mock.calls).toEqual([[{ event: "oauth_request", route: "register", status: 500, result: "error", error: "server_error" }]]);
+    expect(upstream).not.toHaveBeenCalled();
+    log.mockClear();
+
+    const revoked = await form("/oauth/revoke", { token: issued.refresh_token });
+    expect(revoked.status).toBe(502);
+    expect(await revoked.json()).toEqual({ error: "database_error" });
+    expect(log).not.toHaveBeenCalled();
+    expect(upstream.mock.calls).toEqual([["PostgREST", "fm_oauth_revoke", 503]]);
+  });
+
+  it("RPC の応答がスキーマに合わない場合も値を記録・返送しない", async () => {
+    const clientId = await register();
+    const value = crypto.randomUUID();
+    vi.spyOn(db, "rpc").mockReturnValue({ client_name: [value], redirect_uris: [REDIRECT] });
+    log.mockClear();
+    const response = await call(`/oauth/authorize?${authorizeQuery(clientId)}`);
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "unexpected_data" });
+    expect(log.mock.calls).toEqual([[{ event: "oauth_request", route: "authorize_get", status: 500, result: "error", error: "server_error" }]]);
+    expect(JSON.stringify(log.mock.calls).includes(value)).toBe(false);
   });
 });
 

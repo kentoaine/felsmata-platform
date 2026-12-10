@@ -1,7 +1,7 @@
 import { ApnsClient, ApnsError, Notification, Priority, PushType } from "@fivesheepco/cloudflare-apns2";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
-import { logUpstreamStatus } from "./upstream-log";
+import { apnsReason, logUpstreamStatus } from "./upstream-log";
 
 export interface VoipPush {
   callId: string;
@@ -42,22 +42,20 @@ export function voipNotification(deviceToken: string, push: VoipPush, topic: str
   });
 }
 
-/** 鍵の読み込みと署名の失敗は DOMException、通信の失敗は TypeError で届く。鍵の値は結果に含めない。 */
-function failureBeforeApns(error: unknown): PushResult {
-  const reason = error instanceof DOMException ? "InvalidSigningKey" : "NetworkError";
-  return { ok: false, status: 0, reason, unregistered: false };
+function pushFailure(status: number, reason: string | undefined): PushResult {
+  logUpstreamStatus("APNs", "voip_push", status, { reason });
+  const unregistered = status === 410 || reason === "Unregistered" || reason === "BadDeviceToken";
+  return { ok: false, status, reason: reason ?? "UnknownError", unregistered };
 }
 
 export async function sendVoipPush(env: Env, deviceToken: string, push: VoipPush): Promise<PushResult> {
-  if (!DEVICE_TOKEN.test(deviceToken)) return { ok: false, status: 0, reason: "BadDeviceToken", unregistered: true };
-  if (!env.APNS_KEY_ID || !env.APNS_PRIVATE_KEY) return { ok: false, status: 0, reason: "MissingApnsKey", unregistered: false };
+  if (!DEVICE_TOKEN.test(deviceToken)) return pushFailure(0, "BadDeviceToken");
+  if (!env.APNS_KEY_ID || !env.APNS_PRIVATE_KEY) return pushFailure(0, "MissingApnsKey");
   try {
     await clientFor(env).send(voipNotification(deviceToken, push, env.APNS_VOIP_TOPIC));
     return { ok: true };
   } catch (error) {
-    if (!(error instanceof ApnsError)) return failureBeforeApns(error);
-    logUpstreamStatus("APNs", "voip_push", error.statusCode);
-    const unregistered = error.statusCode === 410 || error.reason === "Unregistered" || error.reason === "BadDeviceToken";
-    return { ok: false, status: error.statusCode, reason: error.reason, unregistered };
+    if (error instanceof ApnsError) return pushFailure(error.statusCode, apnsReason(error.reason));
+    return pushFailure(0, error instanceof DOMException ? "InvalidSigningKey" : "NetworkError");
   }
 }
