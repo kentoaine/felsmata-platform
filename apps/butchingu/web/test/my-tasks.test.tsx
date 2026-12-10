@@ -1,12 +1,18 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { apiRequest } from "../src/api";
+import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
+import { ApiError, ApiRequestError, apiRequest } from "../src/api";
 import { listMyTasks, type ListMyTasks } from "../src/myTasks";
 import { TasksPage } from "../src/TasksPage";
-import { taskRepository, type TaskData, type TaskRepository } from "../src/tasks";
+import { taskRepository, type TaskRepository } from "../src/tasks";
+import { installTestDialog } from "./dialog";
 
 vi.mock("../src/api", { spy: true });
+vi.mock("../src/auth", () => ({
+  apiBase: "https://api.example.invalid",
+  auth: { getSession: () => Promise.resolve({ data: { session: { access_token: "" } }, error: null }) },
+}));
 const request = vi.mocked(apiRequest);
+beforeAll(installTestDialog);
 afterEach(() => {
   request.mockReset();
   cleanup();
@@ -34,7 +40,7 @@ it("知らない状態のタスクが混ざっても、区画全体は失敗せ�
   await expect(listMyTasks()).rejects.toThrow();
 });
 
-function openPersonal(myTasks: ListMyTasks, readOnly = false, taskLinks: TaskData["taskLinks"] = new Map()) {
+function openPersonal(myTasks: ListMyTasks, readOnly = false, taskLinks = new Map<string, string>()) {
   const repository = {
     ...taskRepository,
     load: vi.fn<TaskRepository["load"]>(() => Promise.resolve({ taskLinks, tasks: [], types: [], members: [{ id: "a", name: "メンバーA", role: "owner" }] })),
@@ -92,6 +98,29 @@ function respondWithGroup(tasks: (typeof sharedTask)[]) {
     .mockResolvedValueOnce(Response.json({ members: [{ user_id: "a", role: "owner", status: "active" }] }));
 }
 
+it.each([
+  { direction: "to_felsmata", shared: false },
+  { direction: "to_group", shared: true },
+  { direction: undefined, shared: true },
+])("linked_direction=$direction の共有表示と期限・担当の編集権限", async ({ direction, shared }) => {
+  const groupTask = { ...sharedTask, scope: "team", linked_direction: direction };
+  respondWithGroup([groupTask]);
+  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const personal = within(await screen.findByRole("listitem", { name: row.title }));
+  expect(Boolean(personal.queryByText("グループに出しています"))).toBe(shared);
+  expect(Boolean(personal.queryByRole("button", { name: "やめる" }))).toBe(shared);
+  expect(personal.queryByRole("button", { name: "グループに出す" })).toBeNull();
+  const unlinked = within(screen.getByRole("listitem", { name: "資料を読む" }));
+  expect(unlinked.getByRole("button", { name: "グループに出す" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "チーム" }));
+  fireEvent.click(screen.getByRole("button", { name: /レポートを書く/ }));
+  const editor = within(screen.getByRole("dialog"));
+  expect(editor.getByLabelText("期限").matches(":disabled")).toBe(shared);
+  expect(editor.getByRole("checkbox", { name: /あなた/ }).matches(":disabled")).toBe(shared);
+});
+
 it("1件を出し、やめるたびに一覧を読み直してボードと本人の行に反映する", async () => {
   respondWithGroup([]);
   render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
@@ -122,6 +151,31 @@ it("1件を出し、やめるたびに一覧を読み直してボードと本人
   ]);
 });
 
+it("共有リクエストの失敗を両方のエラー型で判定でき、元の応答を参照できる", async () => {
+  const response = new Response(null, { status: 409 });
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(response));
+  const share = taskRepository.share("g", row.id);
+  await expect(share).rejects.toBeInstanceOf(ApiError);
+  await expect(share).rejects.toBeInstanceOf(ApiRequestError);
+  await expect(share).rejects.toMatchObject({ method: "POST", status: 409, response });
+});
+
+it.each([
+  ["POST", 409, "このタスクは別のグループに出しているため、ここには出せません。"],
+  ["POST", 500, "共有状況を更新できませんでした。もう一度お試しください。"],
+  ["DELETE", 409, "共有状況を更新できませんでした。もう一度お試しください。"],
+  ["GET", 409, "共有状況を更新できませんでした。もう一度お試しください。"],
+] as const)("%s が %i なら、その操作に応じた理由を行に表示する", async (method, status, message) => {
+  respondWithGroup(method === "DELETE" ? [sharedTask] : []);
+  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  const first = within(await screen.findByRole("listitem", { name: row.title }));
+  if (method === "GET") request.mockResolvedValueOnce(new Response(null, { status: 201 }));
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status })));
+  fireEvent.click(first.getByRole("button", { name: method === "DELETE" ? "やめる" : "グループに出す" }));
+  expect((await first.findByRole("alert")).textContent).toBe(message);
+});
+
 it("操作に失敗した行で案内し、もう一度押せる", async () => {
   const repository = openPersonal(personalTasks);
   fireEvent.click(await screen.findByRole("button", { name: "個人" }));
@@ -136,30 +190,19 @@ it("操作に失敗した行で案内し、もう一度押せる", async () => {
   expect(repository.load).toHaveBeenCalledTimes(1);
   request.mockResolvedValueOnce(Response.json({ group_task_id: "mirror" }, { status: 201 }));
   repository.load.mockResolvedValueOnce({ tasks: [], members: [{ id: "a", name: "メンバーA", role: "owner" }],
-    types: [], taskLinks: new Map([[row.id, { id: "mirror", kind: "personal" }]]) });
+    types: [], taskLinks: new Map([[row.id, "mirror"]]) });
   fireEvent.click(share);
   expect(await first.findByRole("button", { name: "やめる" })).toBeTruthy();
   expect(first.queryByRole("alert")).toBeNull();
 });
 
 it("停止中は共有の印を残し、出す・やめるのどちらのボタンも表示しない", async () => {
-  openPersonal(personalTasks, true, new Map([[row.id, { id: "mirror", kind: "personal" }]]));
+  openPersonal(personalTasks, true, new Map([[row.id, "mirror"]]));
   fireEvent.click(await screen.findByRole("button", { name: "個人" }));
   const section = within(screen.getByRole("region", { name: "FELSMATA のタスク" }));
   expect(await section.findByText("グループに出しています")).toBeTruthy();
   expect(section.getAllByRole("listitem")).toHaveLength(2);
   expect(section.queryAllByRole("button")).toHaveLength(0);
-});
-
-it("担当したチームタスクを取り込んだ行は、そのグループへ出す操作と共有済みの印を表示しない", async () => {
-  respondWithGroup([{ ...sharedTask, scope: "team" }]);
-  render(<TasksPage groupId="g" userId="a" myTasks={personalTasks} />);
-  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
-  const first = within(await screen.findByRole("listitem", { name: row.title }));
-  const second = within(screen.getByRole("listitem", { name: "資料を読む" }));
-  expect(first.queryByRole("button")).toBeNull();
-  expect(first.queryByText("グループに出しています")).toBeNull();
-  expect(second.getByRole("button", { name: "グループに出す" })).toBeTruthy();
 });
 
 it("出したタスクがこのグループの一覧に無ければ、共有済みと表示せず行に案内する", async () => {

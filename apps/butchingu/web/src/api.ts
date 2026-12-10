@@ -1,8 +1,14 @@
 import { apiBase, auth } from "./auth";
 
-export class ApiError extends Error {
-  constructor(readonly response: Response) {
-    super(`API リクエストに失敗しました (${response.status})`);
+export class ApiRequestError extends Error {
+  constructor(readonly method: string, readonly status: number) {
+    super(`API リクエストに失敗しました (${status})`);
+  }
+}
+
+export class ApiError extends ApiRequestError {
+  constructor(readonly response: Response, method = "GET") {
+    super(method, response.status);
   }
 }
 
@@ -16,7 +22,7 @@ export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}):
   headers.set("Authorization", `Bearer ${data.session.access_token}`);
   const endpoint = `${apiBase}/${path.replace(/^\/+/, "")}`;
   const response = await fetch(endpoint, { ...init, headers, redirect: "error" });
-  if (!response.ok) throw new ApiError(response);
+  if (!response.ok) throw new ApiError(response, init.method);
   return response;
 }
 

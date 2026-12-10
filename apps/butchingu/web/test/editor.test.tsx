@@ -13,6 +13,7 @@ const members: Member[] = [
 ];
 const team: Task = { id: "task", groupId: "group", kind: "team", title: "資料を確認",
   typeId: "type", status: "todo", startAt: "2026-12-10", dueAt: "2026-12-15", createdBy: "c", assigneeIds: ["b"] };
+const importedTeam: Task = { ...team, linkedFmTaskId: "fm-task", linkDirection: "to_felsmata" };
 function openEditor(task?: Task, userId = "b", readOnly = false) {
   const repository = {
     share: vi.fn(), unshare: vi.fn(),
@@ -55,8 +56,12 @@ it("チームタスクの担当は状態を変更でき、日付は読み取り�
   expect(repository.assign).not.toHaveBeenCalled();
 });
 
-it.each([null, "inbox-task"])("owner はチームタスクの期限と担当を外せる (link=%s)", async linkedFmTaskId => {
-  const { repository, onSaved } = openEditor({ ...team, assigneeIds: ["a", "b"], linkedFmTaskId }, "a");
+it.each([
+  { who: "owner", userId: "a", task: team },
+  { who: "取り込んだ owner", userId: "a", task: { ...importedTeam, assigneeIds: ["a", "b"] } },
+  { who: "取り込んだ作成者", userId: "b", task: { ...importedTeam, createdBy: "b" } },
+])("$who はチームタスクの期限と担当を外せる", async ({ task, userId }) => {
+  const { repository, onSaved } = openEditor(task, userId);
   fireEvent.change(screen.getByLabelText("期限"), { target: { value: "" } });
   fireEvent.click(screen.getByLabelText("メンバーB"));
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -66,7 +71,7 @@ it.each([null, "inbox-task"])("owner はチームタスクの期限と担当を�
 });
 
 it("自分がグループに出したタスクは状態だけを編集・保存できる", async () => {
-  const { repository, onSaved } = openEditor({ ...team, kind: "personal", linkedFmTaskId: "fm-task" }, team.createdBy);
+  const { repository, onSaved } = openEditor({ ...team, kind: "personal", linkedFmTaskId: "fm-task", linkDirection: "to_group" }, team.createdBy);
   expect(screen.getByRole("heading", { name: team.title })).toBeTruthy();
   expect(screen.getByText("個人 · 定例")).toBeTruthy();
   expect(screen.queryByLabelText("題名")).toBeNull();
@@ -101,6 +106,8 @@ it("担当本人が Inbox に入れる操作を選び、失敗したら保存と
   expect(repository.plan.mock.calls).toEqual([["group", "task"], ["group", "task"]]);
   expect(repository.update).not.toHaveBeenCalled();
   expect(onSaved).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
+  expect(onSaved).toHaveBeenCalledWith("team");
 });
 
 it.each([
@@ -108,7 +115,8 @@ it.each([
   { task: team, user: "b", stopped: true },
   { task: { ...team, kind: "personal" as const, createdBy: "b" }, user: "b", stopped: false },
   { task: { ...team, status: "done" as const }, user: "b", stopped: false },
-  { task: { ...team, linkedFmTaskId: "imported" }, user: "b", stopped: false },
+  { task: importedTeam, user: "b", stopped: false },
+  { task: { ...team, linkedFmTaskId: "shared", linkDirection: "to_group" as const }, user: "b", stopped: false },
 ])("対象外のタスクには取り込みの操作を表示しない ($user, $task.kind, $task.status, stopped=$stopped)", ({ task, user, stopped }) => {
   openEditor(task, user, stopped);
   expect(screen.queryByRole("button", { name: "FELSMATA の Inbox に入れる" })).toBeNull();

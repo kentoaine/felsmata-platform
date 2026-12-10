@@ -6,12 +6,11 @@ export const statusLabels = { todo: "未着手", doing: "実行中", done: "完�
 export interface Task {
   id: string; groupId: string; kind: "personal" | "team"; title: string; typeId: string;
   status: keyof typeof statusLabels; startAt?: string | null; dueAt?: string | null;
-  createdBy: string; assigneeIds: string[]; linkedFmTaskId?: string | null;
+  createdBy: string; assigneeIds: string[]; linkedFmTaskId?: string | null; linkDirection?: "to_group" | "to_felsmata" | null;
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
-type TaskLink = Pick<Task, "id" | "kind">;
-export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, TaskLink> }
+export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, string> }
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
 export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
 export interface TaskRepository {
@@ -36,7 +35,8 @@ const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
 const taskRows = z.object({ tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
-  start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })), linked_fm_task_id: z.optional(z.nullable(id)),
+  start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
+  linked_fm_task_id: z.nullable(id), linked_direction: z.optional(z.nullable(z.enum(["to_group", "to_felsmata"]))),
 })) });
 const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
 export type GroupMember = z.infer<typeof memberRows>["members"][number];
@@ -50,22 +50,23 @@ export { groupPath };
 export const taskRepository: TaskRepository = {
   async load(groupId) {
     const group = groupPath(groupId);
-    const [{ tasks }, { types }, { members }] = await Promise.all([
+    const [{ tasks: rows }, { types }, { members }] = await Promise.all([
       readJson(apiRequest(`${group}/tasks`), taskRows),
       readJson(apiRequest(`${group}/task-types`), typeRows),
       listGroupMembers(groupId),
     ]);
-    const taskLinks = new Map<string, TaskLink>();
-    for (const row of tasks) {
-      if (row.linked_fm_task_id) taskLinks.set(row.linked_fm_task_id, { id: row.id, kind: row.scope });
+    const tasks = rows.map(row => ({
+      id: row.id, groupId: row.group_id, kind: row.scope, title: row.title, typeId: row.type_id,
+      status: row.status, startAt: row.start_at, dueAt: row.due_at, createdBy: row.created_by,
+      assigneeIds: row.assignments.map(assignment => assignment.user_id),
+      linkedFmTaskId: row.linked_fm_task_id, linkDirection: row.linked_fm_task_id ? (row.linked_direction ?? "to_group") : null,
+    }));
+    const taskLinks = new Map<string, string>();
+    for (const task of tasks) {
+      if (task.linkDirection === "to_group" && task.linkedFmTaskId) taskLinks.set(task.linkedFmTaskId, task.id);
     }
     return {
-      taskLinks,
-      tasks: tasks.map(row => ({
-        id: row.id, groupId: row.group_id, kind: row.scope, title: row.title, typeId: row.type_id,
-        status: row.status, startAt: row.start_at, dueAt: row.due_at, createdBy: row.created_by,
-        assigneeIds: row.assignments.map(assignment => assignment.user_id), linkedFmTaskId: row.linked_fm_task_id,
-      })),
+      taskLinks, tasks,
       types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
       members: members.filter(row => row.status === "active").map(row => ({
         id: row.user_id, name: memberName(row.user_id), role: row.role,

@@ -34,32 +34,32 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const [assigned, setAssigned] = useState(task?.assigneeIds ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [planState, setPlanState] = useState<"idle" | "failed" | "added">("idle");
+  const [planFailed, setPlanFailed] = useState(false);
   const member = members.find(person => person.id === userId);
   const active = Boolean(member && !readOnly);
   const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
   const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
-  const sharedFromFelsmata = saved?.kind === "personal" && Boolean(saved.linkedFmTaskId);
-  const canEditDates = manage && !sharedFromFelsmata;
-  const canAssign = active && kind === "team";
+  const sharedToGroup = saved?.linkDirection === "to_group";
+  const canEditDates = manage && !sharedToGroup;
+  const canAssign = active && kind === "team" && !sharedToGroup;
   const canPlan = active && saved?.kind === "team" && saved.status !== "done" && saved.assigneeIds.includes(userId);
-  const alreadyPlanned = Boolean(saved?.linkedFmTaskId) || planState === "added";
+  const alreadyPlanned = Boolean(saved?.linkedFmTaskId);
   const reversed = Boolean(start && due && start > due);
   const tooLong = [...title.trim()].length > 120;
   const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;
   function close() {
-    if (saved && (saved !== task || planState === "added")) onSaved(saved.kind);
+    if (saved && saved !== task) onSaved(saved.kind);
     else onClose();
   }
   async function plan() {
     if (!canPlan || busy || alreadyPlanned) return;
     setBusy(true);
-    setPlanState("idle");
+    setPlanFailed(false);
     try {
-      await repository.plan(groupId, saved.id);
-      setPlanState("added");
+      const linkedFmTaskId = await repository.plan(groupId, saved.id);
+      setSaved({ ...saved, linkedFmTaskId, linkDirection: "to_felsmata" });
     } catch {
-      setPlanState("failed");
+      setPlanFailed(true);
     } finally {
       setBusy(false);
     }
@@ -126,8 +126,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
         {canPlan && (alreadyPlanned
           ? <p role="status">入れました。FELSMATA で確認してください</p>
           : <div className="task-actions">
-            {planState === "failed" && <span role="alert">Inbox に入れられませんでした。</span>}
-            <button type="button" onClick={() => void plan()}>{planState === "failed" ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
+            {planFailed && <span role="alert">Inbox に入れられませんでした。</span>}
+            <button type="button" onClick={() => void plan()}>{planFailed ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
           </div>)}
         {error && <p role="alert">{error}</p>}
         <div className="task-actions">
