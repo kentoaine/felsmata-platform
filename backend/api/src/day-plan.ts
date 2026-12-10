@@ -1,6 +1,7 @@
 import {
   atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, placeBlocks, planDateFor,
-  type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmPlan,
+  type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type MealClockMinutes,
+  type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmPlan,
 } from "@felsmata/rhythm";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type TaskWithSteps,
@@ -29,6 +30,8 @@ export interface DayPlanInput {
   profile: ProfileRow;
   events: BusyInterval[];
   sleep: SleepNight[];
+  meals?: MealClockMinutes;
+  prepMinutes?: number;
   tasks: TaskWithSteps[];
   level?: ConditionLevel | null;
   score?: number | null;
@@ -127,7 +130,9 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       ...DEFAULT_PROFILE,
       defaultWakeMinute: input.profile.wake_minutes,
       preferredBedtimeMinute: input.profile.bedtime_minutes % 1440,
+      prepMinutes: input.prepMinutes ?? DEFAULT_PROFILE.prepMinutes,
     },
+    reserveMorningPrep: input.prepMinutes !== undefined,
     events,
     sleep: input.sleep.map((night) => ({ ...night, source: "wearable" as const })),
     tasks: open.map((task) => ({
@@ -137,6 +142,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       ...(task.due_at === null ? {} : { dueAt: task.due_at }),
     })),
     meals: {},
+    mealClockMinutes: input.meals,
   });
   const now = Date.parse(input.now);
   const hasConditionToday = input.level != null && Number.isFinite(input.score);

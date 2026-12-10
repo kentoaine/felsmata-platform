@@ -67,6 +67,8 @@ export interface MealStatus {
   at?: string;
 }
 
+export type MealClockMinutes = Partial<Record<"breakfast" | "lunch" | "dinner", number>>;
+
 export interface Profile {
   /** 目標睡眠時間（分）。7時間（420分）を下回らない。 */
   sleepNeedMinutes: number;
@@ -97,6 +99,7 @@ export interface RhythmInput {
   timeZone: string;
   now: string;
   profile: Profile;
+  reserveMorningPrep?: boolean;
   /** 今日と明日の予定。 */
   events: CalendarEvent[];
   /** 新しい順でなくてよい。最大14日分を想定。 */
@@ -131,6 +134,7 @@ export interface RhythmInput {
     weatherCode?: number;
   };
   meals: { breakfast?: MealStatus; lunch?: MealStatus; dinner?: MealStatus };
+  mealClockMinutes?: MealClockMinutes;
   /** 本人がこの計画の日だけ変更した提案。実績・恒久的なプロフィールとは別。 */
   adjustments?: PlanAdjustment[];
   protection?: ProtectionPolicy;
