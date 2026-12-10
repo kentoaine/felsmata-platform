@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import {
   axisLabels, conditionRepository, levelLabels, stateLabels, timeLabel, type Band, type ConditionRepository, type MemberCondition,
 } from "./conditions";
+import { useDayRefresh } from "./dayRefresh";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
 import { listMyTasks as defaultListMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
@@ -12,7 +13,7 @@ import type { Team } from "./teams";
 import "./condition.css";
 import "./tasks.css";
 
-type Loaded = { data: TaskData; condition?: MemberCondition };
+type Loaded = { data: TaskData; condition?: MemberCondition; conditionFailed: boolean };
 interface Props {
   team: Team; userId: string; memberId: string;
   conditions?: ConditionRepository; tasks?: TaskRepository; loadMyCondition?: LoadMyCondition; myTasks?: ListMyTasks;
@@ -37,13 +38,13 @@ function TodayShared({ condition }: { condition: MemberCondition }) {
   </>;
 }
 
-function OwnToday({ load }: { load: LoadMyCondition }) {
+function OwnToday({ load, tick }: { load: LoadMyCondition; tick: number }) {
   const [today, setToday] = useState<MyCondition | null | "failed">();
   useEffect(() => {
     let active = true;
     void load().then(result => { if (active) setToday(result); }, () => { if (active) setToday("failed"); });
     return () => { active = false; };
-  }, [load]);
+  }, [load, tick]);
   if (today === undefined) return <p role="status">読み込み中</p>;
   if (today === "failed") return <p role="alert">今日の目安を読み込めませんでした。</p>;
   if (today === null) return <p>{stateLabels.waiting}</p>;
@@ -80,14 +81,16 @@ export function MemberDetailPage({
   const [revision, setRevision] = useState(0);
   const stopped = team.status === "stopped";
   const self = memberId === userId;
+  const tick = useDayRefresh(!stopped);
   useEffect(() => {
     if (stopped) return;
     let active = true;
-    void Promise.all([tasks.load(team.id), conditions.load(team.id)]).then(([data, list]) => {
-      if (active) setLoaded({ data, condition: list.find(item => item.id === memberId) });
+    const others = self ? Promise.resolve(undefined) : conditions.load(team.id).catch(() => null);
+    void Promise.all([tasks.load(team.id), others]).then(([data, list]) => {
+      if (active) setLoaded({ data, condition: list?.find(item => item.id === memberId), conditionFailed: list === null });
     }, () => { if (active) setLoaded(null); });
     return () => { active = false; };
-  }, [team.id, memberId, tasks, conditions, revision, stopped]);
+  }, [team.id, memberId, self, tasks, conditions, revision, tick, stopped]);
 
   const back = <Link className="member-back" to={`/t/${encodeURIComponent(team.id)}/members`}><ArrowLeft aria-hidden="true" />メンバーに戻る</Link>;
   const title = <h1><Users aria-hidden="true" />{self ? "あなた" : memberName(memberId)}</h1>;
@@ -102,13 +105,15 @@ export function MemberDetailPage({
   }
   const assigned = loaded.data.tasks.filter((task: Task) => task.groupId === team.id && task.kind === "team" && task.assigneeIds.includes(memberId));
   return <main className="content task-page">{back}
-    <header className="task-spread"><div className="task-people">
-      <span className="task-initial" aria-hidden="true">{memberInitial(member.name)}</span>{title}</div>
+    <header className="task-spread">{title}<div className="task-people">
+      <span className="task-initial" aria-hidden="true">{memberInitial(member.name)}</span></div>
       <small>{member.role === "owner" ? "作成者" : "メンバー"}</small></header>
     <section className="other-tasks" aria-labelledby="member-today"><h2 id="member-today">今日</h2>
-      {self ? <OwnToday load={loadMyCondition} />
-        : loaded.condition ? <TodayShared condition={loaded.condition} /> : <p>{stateLabels.hidden}</p>}
-      <small>本人が選んだ共有範囲です。これは今日の余裕の目安で、体の状態を判定するものではありません。</small>
+      {self ? <OwnToday load={loadMyCondition} tick={tick} />
+        : loaded.conditionFailed ? <p role="alert">今日の目安を読み込めませんでした。</p>
+          : loaded.condition ? <TodayShared condition={loaded.condition} /> : <p>{stateLabels.hidden}</p>}
+      {self ? <small>チームに見える範囲は <Link to={`/t/${encodeURIComponent(team.id)}/settings#share`}>共有設定</Link> で選べます。体の状態を判定するものではありません。</small>
+        : <small>本人が選んだ共有範囲です。これは今日の余裕の目安で、体の状態を判定するものではありません。</small>}
     </section>
     <section className="other-tasks" aria-labelledby="member-tasks"><h2 id="member-tasks">担当のチームタスク</h2>
       {assigned.length ? <ul className="member-list">{assigned.map(task => <li key={task.id} className="task-spread">

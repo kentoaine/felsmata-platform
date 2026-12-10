@@ -230,7 +230,7 @@ it("個人タスクを類型と量つきで追加する。見込みは量に合�
   fireEvent.click(await screen.findByRole("button", { name: "個人タスクを追加" }));
   const form = await screen.findByRole("form", { name: "個人タスクを追加" });
   fireEvent.change(within(form).getByLabelText("タイトル"), { target: { value: "ゼミ発表スライド" } });
-  fireEvent.change(within(form).getByLabelText("締切"), { target: { value: "2026-12-18" } });
+  fireEvent.change(within(form).getByLabelText("期限"), { target: { value: "2026-12-18" } });
   await waitFor(() => expect(within(form).getByLabelText("類型").querySelectorAll("option")).toHaveLength(3));
   fireEvent.change(within(form).getByLabelText("類型"), { target: { value: "slides" } });
   expect(within(form).getByLabelText<HTMLInputElement>(/量/).value).toBe("20");
@@ -263,4 +263,19 @@ it("類型を決めないときは kind も quantity も送らない。作成の
   fireEvent.click(within(form).getByRole("button", { name: "追加" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create).toHaveBeenLastCalledWith({ title: "買い物", dueDate: "" });
+});
+
+it("量の表記だけが変わっても見込みは計算中のまま止まらない", async () => {
+  const estimate = vi.fn(() => Promise.resolve({ totalMinutes: 180, capped: false, phases: [] }));
+  const repository = { ...taskRepository, load: () => Promise.resolve({ taskLinks: new Map<string, string>(), tasks: [], types: [],
+    members: [{ id: "a", name: "メンバーA", role: "owner" as const }] }) } satisfies TaskRepository;
+  render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={() => Promise.resolve([])}
+    taskAdd={{ create: vi.fn(), loadKinds: () => Promise.resolve(kinds), estimate }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "個人" }));
+  fireEvent.click(await screen.findByRole("button", { name: "個人タスクを追加" }));
+  const form = await screen.findByRole("form", { name: "個人タスクを追加" });
+  fireEvent.change(within(form).getByLabelText("類型"), { target: { value: "slides" } });
+  expect((await within(form).findByRole("status", { name: "見込み" })).textContent).toContain("約3時間");
+  fireEvent.change(within(form).getByLabelText(/量/), { target: { value: "020" } });
+  expect(within(form).getByRole("status", { name: "見込み" }).textContent).toContain("約3時間");
 });

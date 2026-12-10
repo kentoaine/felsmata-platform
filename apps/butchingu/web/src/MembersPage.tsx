@@ -109,8 +109,9 @@ export function MembersPage({ team, userId, onModeChange }: {
     {members === undefined ? <p role="status">メンバーを読み込み中</p>
       : members === null ? <div role="alert">メンバーを読み込めませんでした。<button onClick={reload}>再試行</button></div>
       : <ul className="member-list">{members.map(member => <li key={member.user_id} className="task-spread">
-        <Link to={`/t/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`}>
-          {member.user_id === userId ? "あなた" : memberName(member.user_id)}</Link>
+        {member.status === "pending" ? <span>{memberName(member.user_id)}</span>
+          : <Link to={`/t/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`}>
+            {member.user_id === userId ? "あなた" : memberName(member.user_id)}</Link>}
         <div className="task-actions"><small>{member.status === "pending" ? "承認待ち" : "参加中"}</small>
           {owner && member.user_id !== userId && <>
             {member.status === "pending" && <button disabled={busy} onClick={() => void change(() => updateMember(member.user_id, true))}>承認</button>}

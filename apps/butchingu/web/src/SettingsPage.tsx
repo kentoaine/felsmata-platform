@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Lock, Settings } from "lucide-react";
 import { levelLabels } from "./conditions";
+import { useDayRefresh } from "./dayRefresh";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
 import { currentPolicyVersion, policyTexts } from "./sharePolicy";
 import {
@@ -10,6 +11,7 @@ import {
 import type { Team } from "./teams";
 import "./tasks.css";
 
+const confirmedDate = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", dateStyle: "medium", timeStyle: "short" });
 const scopeLabels: Record<ShareScope, string> = { hidden: "非公開", overall: "総合の段階だけ", axes: "軸の段階も" };
 const scopeNotes = {
   hidden: "あなたのコンディションは誰にも見えません。",
@@ -86,7 +88,7 @@ function ShareCard({ team, api, onChanged }: { team: Team; api: SettingsApi; onC
     {share.scope !== "hidden" && !share.consent_current && <p role="status">同意文が新しくなりました。続けて共有するには、もう一度同意してください。</p>}
     <fieldset className="task-choices share-options" disabled={busy}><legend>このチームに見えるもの</legend>
       {(["hidden", "overall"] as const).map(value => <label key={value}>
-        <input name="share" type="radio" checked={choice === value} onChange={() => { setChoice(value); setSaved(false); }} />
+        <input name="share" type="radio" checked={choice === value} onChange={() => { setChoice(value); setSaved(false); setFailure(undefined); setAgreed(false); }} />
         <span><strong>{scopeLabels[value]}</strong><br /><small>{scopeNotes[value]}</small></span>
       </label>)}
     </fieldset>
@@ -95,6 +97,12 @@ function ShareCard({ team, api, onChanged }: { team: Team; api: SettingsApi; onC
       <p>{text}</p>
       <label><input type="checkbox" checked={agreed} onChange={event => setAgreed(event.target.checked)} />上の内容に同意します</label>
     </div>}
+    <small>見えないもの: 点数、睡眠時間や心拍などの測った値、理由。</small>
+    {share.scope === "overall" && share.consent_current && share.policy_version && policyTexts[share.policy_version] && <details>
+      <summary>同意した内容</summary>
+      <p>{policyTexts[share.policy_version]}</p>
+      {share.confirmed_at && <small>同意した日時 <time dateTime={share.confirmed_at}>{confirmedDate.format(new Date(share.confirmed_at))}</time></small>}
+    </details>}
     {failure && <p role="alert">{failureText[failure]}</p>}
     {saved && <p role="status">保存しました</p>}
     <div className="task-actions">
@@ -110,8 +118,10 @@ function OtherTeams({ teams, current, shares }: { teams: readonly Team[]; curren
     {shares === undefined ? <p role="status">読み込み中</p>
       : shares === null ? <p role="alert">ほかのチームの範囲を読み込めませんでした。</p>
         : <ul className="member-list">{others.map(team => {
-          const scope = shares.find(share => share.group_id === team.id)?.scope ?? "hidden";
-          return <li key={team.id} className="task-spread"><span>{team.name}</span><small>{scopeLabels[scope]}</small></li>;
+          const row = shares.find(share => share.group_id === team.id);
+          const scope = row?.scope ?? "hidden";
+          return <li key={team.id} className="task-spread"><span>{team.name}</span>
+            <small>{scope !== "hidden" && !row?.consent_current ? "もう一度同意が必要（いまは見えていません）" : scopeLabels[scope]}</small></li>;
         })}</ul>}
   </section>;
 }
@@ -150,11 +160,12 @@ function HideAll({ api, onDone }: { api: SettingsApi; onDone: () => void }) {
 
 function Account({ email, onSignOut, load }: { email?: string; onSignOut: () => Promise<void>; load: LoadMyCondition }) {
   const [today, setToday] = useState<MyCondition | null | "failed">();
+  const tick = useDayRefresh();
   useEffect(() => {
     let active = true;
     void load().then(result => { if (active) setToday(result); }, () => { if (active) setToday("failed"); });
     return () => { active = false; };
-  }, [load]);
+  }, [load, tick]);
   return <section className="other-tasks" id="account"><h2>アカウント</h2>
     <p>ログイン中 <strong>{email}</strong></p>
     <div><h3>今日のあなたの余裕</h3>

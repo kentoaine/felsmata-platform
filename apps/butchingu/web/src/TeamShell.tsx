@@ -193,7 +193,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
           <button role="menuitem" tabIndex={-1} onClick={() => void onSignOut()}>ログアウト</button>
         </Menu>
       </aside>
-      {settings ? <SettingsPage team={team} teams={teams} email={email} hash={location.hash} title={settingsTitle} onSignOut={onSignOut} />
+      {settings ? <SettingsPage team={team} teams={teams} email={email} hash={settingsSections.has(location.hash) ? location.hash : ""} title={settingsTitle} onSignOut={onSignOut} />
         : creating ? <CreateTeamPage onCreated={created => {
         setAttempt(value => value + 1);
         void navigate(teamPath(created, "tasks"), { replace: true });

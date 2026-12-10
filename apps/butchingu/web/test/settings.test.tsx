@@ -98,3 +98,27 @@ it("無理ぽAI の同意は準備中のまま", () => {
   open(api(), "#ai-consent");
   expect(screen.getByText("準備中")).toBeTruthy();
 });
+
+it("同意が切れたほかのチームは共有中と出さない", async () => {
+  open(api({ listShares: () => Promise.resolve([{ group_id: "h", scope: "overall" as const, consent_current: false }]) }));
+  expect((await screen.findByText("ゼミ")).parentElement?.textContent).toContain("もう一度同意が必要");
+});
+
+it("保存に失敗したあと選び直すと失敗の文と同意のチェックを消す", async () => {
+  open(api({ saveShare: () => Promise.reject(new Error()) }));
+  fireEvent.click(await screen.findByRole("radio", { name: /総合の段階だけ/ }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "上の内容に同意します" }));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await screen.findByText(/保存できませんでした/);
+  fireEvent.click(screen.getByRole("radio", { name: /非公開/ }));
+  expect(screen.queryByText(/保存できませんでした/)).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: /総合の段階だけ/ }));
+  expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "上の内容に同意します" }).checked).toBe(false);
+});
+
+it("共有中は見えないものと同意した内容を読み返せる", async () => {
+  open(api({ getShare: () => Promise.resolve({ scope: "overall" as const, policy_version: currentPolicyVersion, confirmed_at: "2026-12-11T00:00:00Z", consent_current: true }) }));
+  expect(await screen.findByText(/見えないもの/)).toBeTruthy();
+  expect(screen.getByText("同意した内容")).toBeTruthy();
+  expect(screen.getByText(/今日の余裕の目安の段階/)).toBeTruthy();
+});

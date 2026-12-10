@@ -31,7 +31,7 @@
 .task-editor::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .task-editor h2, .task-editor label { overflow-wrap: anywhere; }
 .task-editor h2 { font-size: var(--title); margin-bottom: 16px; }
-.task-editor fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.task-editor fieldset, .share-options { border: 0; padding: 0; margin: 0; min-width: 0; }
 .task-fields, .task-fields > label, .task-dates label { display: grid; gap: 6px; }
 .task-fields { gap: 16px; }
 .team-create { max-width: 480px; }
@@ -49,9 +49,10 @@
 .member-list li { padding: 12px 0; border-bottom: 1px solid var(--line); }
 
 .share-options { display: grid; gap: 8px; }
-.share-options label { align-items: flex-start; }
+.share-options label { display: flex; gap: 8px; align-items: flex-start; }
 .share-consent { display: grid; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
 .share-consent p { margin: 0; line-height: 1.7; }
-.member-back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); width: fit-content; }
+.content > a.member-back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); width: fit-content; }
 .my-task-add { padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
+.task-page h3 { margin: 0; font-size: var(--body); }
 .my-task-add ul { margin: 4px 0 0; padding-left: 20px; }

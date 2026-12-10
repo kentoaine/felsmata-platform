@@ -14,7 +14,7 @@ export function MyTaskAdd({ onCreated, create = defaultCreate, loadKinds = defau
   const [due, setDue] = useState("");
   const [kind, setKind] = useState("");
   const [quantity, setQuantity] = useState("");
-  const [result, setResult] = useState<WorkEstimate | null>();
+  const [estimated, setEstimated] = useState<{ kind: string; amount: number; value: WorkEstimate | null }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -26,19 +26,20 @@ export function MyTaskAdd({ onCreated, create = defaultCreate, loadKinds = defau
   const chosen = kinds?.find(item => item.kind === kind);
   const amount = Number(quantity);
   const inRange = Boolean(chosen) && Number.isInteger(amount) && amount >= 1 && chosen !== undefined && amount <= chosen.maxQuantity;
+  const result = estimated && chosen && estimated.kind === chosen.kind && estimated.amount === amount ? estimated.value : undefined;
   const trimmed = title.trim();
   const valid = trimmed !== "" && [...trimmed].length <= 120 && (!kind || inRange);
 
   useEffect(() => {
     if (!chosen || !inRange) return;
     let active = true;
-    void estimate(chosen.kind, amount).then(value => { if (active) setResult(value); }, () => { if (active) setResult(null); });
+    const key = { kind: chosen.kind, amount };
+    void estimate(key.kind, amount).then(value => { if (active) setEstimated({ ...key, value }); }, () => { if (active) setEstimated({ ...key, value: null }); });
     return () => { active = false; };
   }, [chosen, inRange, amount, estimate]);
 
   function pick(value: string) {
     setKind(value);
-    setResult(undefined);
     setQuantity(String(kinds?.find(item => item.kind === value)?.defaultQuantity ?? ""));
   }
   async function submit(event: FormEvent) {
@@ -48,7 +49,7 @@ export function MyTaskAdd({ onCreated, create = defaultCreate, loadKinds = defau
     setError("");
     try {
       await create({ title: trimmed, dueDate: due, ...(kind ? { kind, quantity: amount } : {}) });
-      setTitle(""); setDue(""); setKind(""); setQuantity(""); setResult(undefined);
+      setTitle(""); setDue(""); setKind(""); setQuantity(""); setEstimated(undefined);
       onCreated();
     } catch {
       setError("追加できませんでした。もう一度お試しください。");
@@ -59,7 +60,7 @@ export function MyTaskAdd({ onCreated, create = defaultCreate, loadKinds = defau
 
   return <form className="task-fields my-task-add" aria-label="個人タスクを追加" onSubmit={event => void submit(event)}>
     <label>タイトル<input value={title} maxLength={120} onChange={event => setTitle(event.target.value)} /></label>
-    <label>締切<input type="date" value={due} onChange={event => setDue(event.target.value)} /></label>
+    <label>期限<input type="date" value={due} onChange={event => setDue(event.target.value)} /></label>
     <label>類型
       <select value={kind} disabled={!kinds} onChange={event => pick(event.target.value)}>
         <option value="">決めない</option>
@@ -69,7 +70,7 @@ export function MyTaskAdd({ onCreated, create = defaultCreate, loadKinds = defau
     {kinds === null && <small role="status">類型を読み込めませんでした。類型を決めずに追加できます。</small>}
     {chosen && <label>量（{chosen.unit}）
       <input type="number" inputMode="numeric" min={1} max={chosen.maxQuantity} step={1} value={quantity}
-        aria-invalid={!inRange} onChange={event => { setQuantity(event.target.value); setResult(undefined); }} />
+        aria-invalid={!inRange} onChange={event => setQuantity(event.target.value)} />
     </label>}
     {chosen && !inRange && <small role="alert">1 から {chosen.maxQuantity} までの整数で入れてください。</small>}
     {chosen && inRange && <div role="status" aria-label="見込み">

@@ -29,6 +29,8 @@ it("owner は承認待ちのメンバーを承認し、取り外せる", async (
   expect(list.getByText("あなた")).toBeTruthy();
   expect(list.getByText("メンバー other")).toBeTruthy();
   expect(list.getByText("承認待ち")).toBeTruthy();
+  expect(list.getByText("メンバー other").closest("a")).toBeNull();
+  expect(list.getByText("あなた").closest("a")?.getAttribute("href")).toBe("/t/g/members/me");
   request.mockResolvedValueOnce(new Response(null, { status: 204 }))
     .mockResolvedValueOnce(Response.json({ members: [me, { ...other, status: "active" }] }));
   fireEvent.click(list.getByRole("button", { name: "承認" }));
