@@ -94,7 +94,9 @@ begin
     perform dblink_exec('w_admin', 'insert into fm_private.share_policy_versions values (''v-withdraw'', now())');
     grp := gen_random_uuid();
     perform * from dblink('w_owner', format('select fm_group_create(%L,''同時取り下げ'')', grp)) as s(v text);
+    perform dblink_exec('w_owner', 'begin; set local role postgres');
     token := (select t from dblink('w_owner', format('select fm_group_issue_invite(%L)', grp)) as s(t text));
+    perform dblink_exec('w_owner', 'set local role authenticated; commit');
     perform * from dblink('w_member', format('select fm_group_accept_invite(p_token => %L)', token)) as s(v text);
     perform * from dblink('w_owner', format('select fm_group_approve_membership(%L,%L)', grp, member_id)) as s(v text);
     share_sql := format('select fm_group_set_share(%L,''axes'',''v-withdraw'')', grp);
