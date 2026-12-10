@@ -296,6 +296,7 @@ begin
   perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
 
   -- 脱退・取り外しで行が消え、再参加は非公開から始まる。
+  perform pg_temp.login(overall_id);
   perform fm_group_set_share(grp, 'overall', 'v-test');
   perform pg_temp.login(waiting_id);
   perform fm_group_set_membership(grp, waiting_id, 'left');

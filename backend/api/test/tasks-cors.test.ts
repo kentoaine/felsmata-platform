@@ -102,6 +102,20 @@ it("未認証の GET は 401 のまま、許可した Origin には読める形�
   expect(res.headers.get("Access-Control-Allow-Origin")).toBe(web);
 });
 
+it("WEB からの POST は、断られる 4xx の応答にも CORS の見出しが付き、WEB がエラーを読める", async () => {
+  fakeDb();
+  for (const path of ["/v1/tasks", "/v1/tasks/estimate"]) {
+    const res = await app.request(path, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${jwt}`, Origin: web, "Content-Type": "application/json" },
+      body: "{}",
+    }, allowedEnv);
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect(res.status).toBeLessThan(500);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(web);
+  }
+});
+
 it("WEB の Origin を付けた DELETE の応答に CORS の見出しを付けず、iOS の DELETE は変わらない", async () => {
   const db = fakeDb();
   const fromWeb = await authed("DELETE", `/v1/tasks/${taskId}`, web);

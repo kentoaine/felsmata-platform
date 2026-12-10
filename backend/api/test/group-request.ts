@@ -3,7 +3,7 @@ import { expect, vi } from "vitest";
 import { app } from "../src/index";
 
 export const env = {
-  SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable",
+  SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable", TIME_ZONE: "Asia/Tokyo",
   GROUP_LIMITER: { limit: () => Promise.resolve({ success: true }) },
 };
 export const web = "https://web.example.invalid";
