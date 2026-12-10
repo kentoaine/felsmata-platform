@@ -82,6 +82,19 @@ describe("assessLoad", () => {
     });
   });
 
+  it.each([
+    ["2026-12-11T12:00:00+09:00", []],
+    ["2026-12-11T23:58:59+09:00", []],
+    ["2026-12-11T23:59:00+09:00", ["team"]],
+    ["2026-12-12T00:00:00+09:00", ["team"]],
+  ] as const)("O7 assesses the imported December 11 deadline at %s", (instant, overdue) => {
+    const load = assessLoad({
+      now: parse(instant), knownThrough: parse("2026-12-12T00:00:00+09:00"),
+      tasks: [task("team", 30, "2026-12-11T14:59:00Z")], capacity: [], held: [], allocations: [],
+    });
+    expect(load.overdueTaskIds).toEqual(overdue);
+  });
+
   it("O8 leaves a deadline beyond knownThrough unassessed", () => {
     expect(assessLoad(forecast([task("later", 30, at(9, "17:00"))], []))).toMatchObject({
       level: "not_assessed", unassessedTaskIds: ["later"], checkpoints: [], shortageMinutes: 0,

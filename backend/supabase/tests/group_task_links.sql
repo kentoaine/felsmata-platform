@@ -1,7 +1,16 @@
 \set ON_ERROR_STOP on
 begin;
 set local timezone = 'UTC';
-insert into auth.users values (md5('links-owner')::uuid), (md5('links-peer')::uuid);
+insert into auth.users values (md5('links-owner')::uuid), (md5('links-peer')::uuid), (md5('links-former')::uuid);
+
+do $$ begin
+  if has_function_privilege('anon', 'public.fm_group_plan_task(uuid)', 'execute') then
+    raise exception 'anon が Inbox 取り込み関数を実行できる';
+  end if;
+  if not has_function_privilege('authenticated', 'public.fm_group_plan_task(uuid)', 'execute') then
+    raise exception 'authenticated が Inbox 取り込み関数を実行できない';
+  end if;
+end $$;
 
 -- 反対側から既に完了した行に書き戻したら、最終状態が同じでも検出する。
 create function pg_temp.reject_done_rewrite() returns trigger language plpgsql as $$
@@ -118,6 +127,7 @@ declare
   peer_id uuid := md5('links-peer')::uuid;
   grp uuid := gen_random_uuid();
   dated uuid; undated uuid; personal uuid; inbox_id uuid; other_id uuid; invite text;
+  former_id uuid := md5('links-former')::uuid;
   plan text := 'select fm_group_plan_task($1)';
 begin
   perform pg_temp.login(owner_id);
@@ -137,13 +147,37 @@ begin
   perform pg_temp.expect_denied(plan, dated);
   perform fm_group_assign_task(grp, dated, owner_id);
 
+  -- 通常の脱退で消える担当をテスト用に残し、取り込み関数自身の在籍確認を検査する。
+  reset role;
+  insert into fm_group_memberships (group_id, user_id, role, status) values (grp, former_id, 'member', 'active');
+  perform fm_group_assign_task(grp, dated, former_id);
+  update fm_group_task_assignments set team_group_id = null where task_id = dated and user_id = former_id;
+  perform pg_temp.login(former_id);
+  perform fm_group_set_membership(grp, former_id, 'left');
+  if not exists (select from fm_group_task_assignments where task_id = dated and user_id = former_id) then
+    raise exception '脱退後の担当行がテストに用意されていない';
+  end if;
+  set local role authenticated;
+  perform pg_temp.expect_denied(plan, dated);
+
   perform pg_temp.login(peer_id);
   if exists (select from fm_tasks where source = 'team') then raise exception '担当の割り当てだけで取り込まれた'; end if;
   inbox_id := fm_group_plan_task(dated);
+  if not exists (select from pg_locks where pid = pg_backend_pid() and locktype = 'advisory' and granted
+      and mode = 'ExclusiveLock' and objsubid = 1
+      and ((classid::bigint << 32) | objid::bigint) = hashtextextended('fm_group_plan_task:' || peer_id::text, 0)) then
+    raise exception '取り込み後に本人の advisory lock が残っていない';
+  end if;
+  if not exists (select from fm_tasks i join fm_group_tasks g on g.id = dated
+      where i.id = inbox_id and (i.due_at at time zone 'Asia/Tokyo')::date = g.due_at
+        and i.due_at = timestamptz '2026-12-11 14:59Z'
+        and i.due_at > timestamptz '2026-12-11 12:00+09' and i.due_at <= timestamptz '2026-12-12 00:00+09') then
+    raise exception '取り込んだ期限の東京日付または期限切れの境界が違う';
+  end if;
   if fm_group_plan_task(dated) is distinct from inbox_id
       or (select count(*) from fm_tasks where source = 'team') <> 1
       or not exists (select from fm_tasks where id = inbox_id and user_id = peer_id and title = '資料を読む'
-        and due_at = timestamptz '2026-12-10 15:00Z' and status = 'inbox' and source = 'team')
+        and status = 'inbox' and source = 'team')
       or (select count(*) from fm_task_steps where task_id = inbox_id and user_id = peer_id and title = '資料を読む') <> 1
       or not exists (select from fm_group_task_links where fm_task_id = inbox_id and group_task_id = dated
         and user_id = peer_id and direction = 'to_felsmata') then raise exception '取り込み内容または再送結果が違う'; end if;
@@ -183,14 +217,50 @@ begin
   perform pg_temp.login(peer_id);
   perform pg_temp.expect_denied(plan, dated);
 end $$;
+-- 2026-12-10 本人決定: 担当が2人いるチームタスクは、1人が自分の Inbox 側を完了すると全員の個人タスクが完了になる。
+do $$
+declare
+  owner_id uuid := md5('links-owner')::uuid;
+  peer_id uuid := md5('links-former')::uuid;
+  grp uuid := gen_random_uuid();
+  shared uuid; owner_inbox uuid; peer_inbox uuid; invite text;
+begin
+  perform pg_temp.login(owner_id);
+  perform fm_group_create(grp, '担当2人のテスト');
+  invite := fm_group_issue_invite(grp);
+  perform pg_temp.login(peer_id);
+  perform fm_group_accept_invite(invite);
+  perform pg_temp.login(owner_id);
+  perform fm_group_approve_membership(grp, peer_id);
+  insert into fm_group_tasks (group_id, scope, title) values (grp, 'team', '2人で進める') returning id into shared;
+  perform fm_group_assign_task(grp, shared, owner_id);
+  perform fm_group_assign_task(grp, shared, peer_id);
+  owner_inbox := fm_group_plan_task(shared);
+  perform pg_temp.login(peer_id);
+  peer_inbox := fm_group_plan_task(shared);
+  insert into fm_placements (task_id, plan_date, load, placed_at, outcome)
+    values (peer_inbox, current_date, 'normal', now(), 'pending'), (peer_inbox, current_date - 1, 'normal', now(), 'missed');
+
+  perform pg_temp.login(owner_id);
+  perform fm_complete_task(owner_inbox, '{}');
+  if not exists (select from fm_group_tasks where id = shared and status = 'done') then
+    raise exception '担当の完了がグループのタスクに伝わらない';
+  end if;
+  perform pg_temp.login(peer_id);
+  if not exists (select from fm_tasks where id = peer_inbox and status = 'done' and completed_at is not null)
+      or not exists (select from fm_placements where task_id = peer_inbox and outcome = 'dropped')
+      or not exists (select from fm_placements where task_id = peer_inbox and outcome = 'missed')
+      or exists (select from fm_placements where task_id = peer_inbox and outcome = 'pending') then
+    raise exception '1人の完了がもう1人の個人タスクと配置に伝わらない';
+  end if;
+end $$;
 reset role;
 
 do $$ begin
   if has_table_privilege('anon', 'fm_group_task_links', 'select,insert,update,delete,truncate')
       or has_table_privilege('authenticated', 'fm_group_task_links', 'insert,update,delete,truncate')
       or has_function_privilege('anon', 'fm_group_share_task(uuid,uuid)', 'execute')
-      or has_function_privilege('anon', 'fm_group_unshare_task(uuid)', 'execute')
-      or has_function_privilege('anon', 'fm_group_plan_task(uuid)', 'execute') then
+      or has_function_privilege('anon', 'fm_group_unshare_task(uuid)', 'execute') then
     raise exception 'リンクの表または関数の権限が広すぎる';
   end if;
 end $$;

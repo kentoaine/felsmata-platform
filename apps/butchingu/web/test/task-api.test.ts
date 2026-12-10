@@ -15,12 +15,23 @@ it("グループの API 応答を画面の項目に変換し、承認待ちは�
     .mockResolvedValueOnce(Response.json({ members: [{ user_id: "m", role: "owner", status: "active" }, { user_id: "p", role: "member", status: "pending" }] }));
   expect(await listTeams()).toEqual([{ id: "g", name: "チームA", status: "active" }]);
   expect(await repo.load("g")).toEqual({
-    tasks: [{ id: "t", groupId: "g", kind: "team", title: "準備", typeId: "k", status: "doing", startAt: null, dueAt: "2026-12-12", createdBy: "m", linkedFmTaskId: "fm-task", assigneeIds: ["m"] }],
+    tasks: [{ id: "t", groupId: "g", kind: "team", title: "準備", typeId: "k", status: "doing", startAt: null, dueAt: "2026-12-12", createdBy: "m", linkedFmTaskId: "fm-task", linkDirection: "to_group", assigneeIds: ["m"] }],
     types: [{ id: "k", name: "宿題", color: "blue" }], members: [{ id: "m", name: "メンバー m", role: "owner" }],
   });
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/groups", "/v1/groups/g/tasks", "/v1/groups/g/task-types", "/v1/groups/g/members"]);
   request.mockResolvedValueOnce(Response.json({ groups: null }));
   await expect(listTeams()).rejects.toThrow();
+});
+
+it.each([
+  { linked_fm_task_id: "shared", linked_direction: "to_group" },
+  { linked_fm_task_id: "imported", linked_direction: "to_felsmata" },
+  { linked_fm_task_id: null, linked_direction: null },
+])("タスクのリンクの向き $linked_direction を取得する", async link => {
+  request.mockResolvedValueOnce(Response.json({ tasks: [{ id: "t", group_id: "g", scope: "team", title: "準備", type_id: "k",
+    status: "doing", start_at: null, due_at: null, created_by: "m", assignments: [], ...link }] }))
+    .mockResolvedValueOnce(Response.json({ types: [] })).mockResolvedValueOnce(Response.json({ members: [] }));
+  expect((await repo.load("g")).tasks[0]).toMatchObject({ linkedFmTaskId: link.linked_fm_task_id, linkDirection: link.linked_direction });
 });
 
 it("作成・期限の解除・担当の追加と解除を PR2 の個別の経路へ送る", async () => {

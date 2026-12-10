@@ -6,7 +6,7 @@ export const statusLabels = { todo: "未着手", doing: "実行中", done: "完�
 export interface Task {
   id: string; groupId: string; kind: "personal" | "team"; title: string; typeId: string;
   status: keyof typeof statusLabels; startAt?: string | null; dueAt?: string | null;
-  createdBy: string; assigneeIds: string[]; linkedFmTaskId?: string | null;
+  createdBy: string; assigneeIds: string[]; linkedFmTaskId?: string | null; linkDirection?: "to_group" | "to_felsmata" | null;
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
@@ -33,7 +33,8 @@ const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
 const taskRows = z.object({ tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
-  linked_fm_task_id: z.optional(z.nullable(id)), start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
+  linked_fm_task_id: z.nullable(id), linked_direction: z.optional(z.nullable(z.enum(["to_group", "to_felsmata"]))),
+  start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
 })) });
 const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
 const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
@@ -53,7 +54,8 @@ export const taskRepository: TaskRepository = {
       tasks: tasks.map(row => ({
         id: row.id, groupId: row.group_id, kind: row.scope, title: row.title, typeId: row.type_id,
         status: row.status, startAt: row.start_at, dueAt: row.due_at, createdBy: row.created_by,
-        linkedFmTaskId: row.linked_fm_task_id, assigneeIds: row.assignments.map(assignment => assignment.user_id),
+        linkedFmTaskId: row.linked_fm_task_id, linkDirection: row.linked_fm_task_id ? (row.linked_direction ?? "to_group") : null,
+        assigneeIds: row.assignments.map(assignment => assignment.user_id),
       })),
       types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
       members: members.filter(row => row.status === "active").map(row => ({

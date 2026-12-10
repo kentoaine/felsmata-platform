@@ -12,9 +12,17 @@ cleanup() {
 trap cleanup EXIT
 initdb -D "$work/data" -U postgres --locale=C -E UTF8 -A trust >/dev/null
 pg_ctl -D "$work/data" -o "-c listen_addresses='' -k $work" -w start >/dev/null
-run() { psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q -f "$1"; }
+local_psql() { psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q "$@"; }
+run() { local_psql -f "$1"; }
 run "$here/bootstrap.sql"
-for f in "$here"/../migrations/*.sql; do run "$f"; done
+for f in "$here"/../migrations/*.sql; do
+  if [ "${f##*/}" = "20261210000900_fm_team_task_to_inbox.sql" ]; then
+    local_psql -c 'alter default privileges in schema public grant execute on functions to anon' \
+      -f "$f" -c 'alter default privileges in schema public revoke execute on functions from anon'
+  else
+    run "$f"
+  fi
+done
 run "$here/rls.sql"
 run "$here/mcp_oauth.sql"
 run "$here/task_actuals.sql"

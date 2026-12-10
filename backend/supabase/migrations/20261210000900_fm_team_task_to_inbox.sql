@@ -33,7 +33,7 @@ begin
   end if;
 
   insert into public.fm_tasks (user_id, title, due_at, status, source)
-    values (actor, task.title, task.due_at::timestamp at time zone 'Asia/Tokyo', 'inbox', 'team')
+    values (actor, task.title, (task.due_at + time '23:59') at time zone 'Asia/Tokyo', 'inbox', 'team')
     returning id into inbox_id;
   insert into public.fm_task_steps (user_id, task_id, title) values (actor, inbox_id, task.title);
   insert into public.fm_group_task_links (user_id, fm_task_id, group_task_id, direction)

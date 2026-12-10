@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { groupFilter, groupParam, one, validate } from "../group-http";
+import { HttpError } from "../http";
 
 const uuid = z.uuid();
 const itemParam = groupParam.extend({ id: uuid });
@@ -25,7 +26,8 @@ const taskRow = z.object({
   start_at: date, due_at: date, created_by: uuid, created_at: timestamp, completed_at: timestamp.nullable(),
 });
 const assignee = z.strictObject({ user_id: uuid });
-const taskLink = z.strictObject({ fm_task_id: uuid });
+const shareTask = z.strictObject({ fm_task_id: uuid });
+const taskLink = shareTask.extend({ direction: z.enum(["to_group", "to_felsmata"]) });
 const taskListRow = taskRow.extend({ assignments: z.array(assignee), links: z.array(taskLink) });
 const taskQuery = z.strictObject({
   scope: scopes.optional(), type_id: uuid.optional(), status: statuses.optional(),
@@ -66,7 +68,7 @@ export const groupTasks = new Hono<AppEnv>()
     const { assignee: user, ...fields } = c.req.valid("query");
     const filters = [groupFilter(c.req.valid("param").groupId), `links.user_id=eq.${c.var.user.userId}`];
     for (const [column, value] of Object.entries(fields)) filters.push(`${column}=eq.${value}`);
-    let select = "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id)";
+    let select = "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id,direction)";
     if (user === "none") filters.push("assignments=is.null");
     else if (user) {
       // 一致する担当で親を絞り、表示用の assignments には全員を残す。
@@ -75,12 +77,17 @@ export const groupTasks = new Hono<AppEnv>()
     }
     const query = `select=${select}&${filters.join("&")}&order=created_at.asc,id.asc`;
     const rows = await c.var.db.select("fm_group_tasks", query, taskListRow);
-    return c.json({ tasks: rows.map(({ links, ...task }) => ({ ...task, linked_fm_task_id: links[0]?.fm_task_id ?? null })) });
+    return c.json({ tasks: rows.map(({ links: [link], ...task }) => ({
+      ...task, linked_fm_task_id: link?.fm_task_id ?? null, linked_direction: link?.direction ?? null,
+    })) });
   })
-  .post("/:groupId/task-links", validate("param", groupParam), validate("json", taskLink), async (c) => {
+  .post("/:groupId/task-links", validate("param", groupParam), validate("json", shareTask), async (c) => {
+    const { groupId } = c.req.valid("param");
     const id = await c.var.db.rpc("fm_group_share_task", {
-      p_group_id: c.req.valid("param").groupId, p_fm_task_id: c.req.valid("json").fm_task_id,
+      p_group_id: groupId, p_fm_task_id: c.req.valid("json").fm_task_id,
     }, uuid);
+    const rows = await c.var.db.select("fm_group_tasks", `${itemFilter({ groupId, id })}&select=id`, z.object({ id: uuid }));
+    if (!rows.length) throw new HttpError(409, "already_shared_to_another_group");
     return c.json({ group_task_id: id }, 201);
   })
   .delete("/:groupId/task-links/:groupTaskId", validate("param", groupParam.extend({ groupTaskId: uuid })), async (c) => {
