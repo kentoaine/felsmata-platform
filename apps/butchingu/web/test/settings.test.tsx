@@ -1,0 +1,100 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { ApiError } from "../src/api";
+import { SettingsPage, type SettingsApi } from "../src/SettingsPage";
+import { currentPolicyVersion } from "../src/sharePolicy";
+
+afterEach(cleanup);
+
+const team = { id: "g", name: "研究会", join_approval: "none" as const };
+const other = { id: "h", name: "ゼミ", join_approval: "none" as const };
+const hidden = { scope: "hidden" as const, policy_version: null, confirmed_at: null, consent_current: true };
+
+function api(overrides: Partial<SettingsApi> = {}): SettingsApi {
+  return {
+    getShare: vi.fn(() => Promise.resolve(hidden)),
+    saveShare: vi.fn(() => Promise.resolve()),
+    listShares: vi.fn(() => Promise.resolve([{ group_id: "g", scope: "hidden" as const, consent_current: true },
+      { group_id: "h", scope: "overall" as const, consent_current: true }])),
+    hideAllShares: vi.fn(() => Promise.resolve(new Response(null, { status: 204 }))),
+    loadMyCondition: vi.fn(() => Promise.resolve({ day: "2026-12-11", level: "steady" as const, score: 72, updatedAt: "2026-12-11T01:00:00Z" })),
+    ...overrides,
+  };
+}
+const open = (services: SettingsApi, hash = "#share") => render(<SettingsPage team={team} teams={[team, other]} email="member@example.invalid"
+  hash={hash} title="共有設定" onSignOut={vi.fn(() => Promise.resolve())} api={services} />);
+const conflict = (error: string) => new ApiError(Response.json({ error }, { status: 409 }), "PATCH");
+
+it("段階だけを選ぶには同意が要り、同意すると版つきで保存する。軸の選択肢は出さない", async () => {
+  const services = api();
+  open(services);
+  const save = await screen.findByRole("button", { name: "保存" });
+  expect(screen.queryByText("軸の段階も")).toBeNull();
+  expect(save.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("radio", { name: /総合の段階だけ/ }));
+  expect(screen.getByText(/今日の余裕の目安の段階/)).toBeTruthy();
+  expect(save.hasAttribute("disabled")).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "上の内容に同意します" }));
+  fireEvent.click(save);
+  await screen.findByText("保存しました");
+  expect(services.saveShare).toHaveBeenCalledWith("g", { scope: "overall", policyVersion: currentPolicyVersion });
+  expect(screen.getByText("ゼミ").parentElement?.textContent).toContain("総合の段階だけ");
+});
+
+it("共有を非公開に戻すときは同意を求めない", async () => {
+  const services = api({ getShare: vi.fn(() => Promise.resolve({ scope: "overall" as const, policy_version: currentPolicyVersion, confirmed_at: "2026-12-11T00:00:00Z", consent_current: true })) });
+  open(services);
+  fireEvent.click(await screen.findByRole("radio", { name: /非公開/ }));
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  await waitFor(() => expect(services.saveShare).toHaveBeenCalledWith("g", "hidden"));
+});
+
+it("同意が古いときは再同意を求める", async () => {
+  open(api({ getShare: () => Promise.resolve({ scope: "overall", policy_version: "old", confirmed_at: "2026-12-10T00:00:00Z", consent_current: false }) }));
+  expect(await screen.findByText(/もう一度同意してください/)).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "上の内容に同意します" })).toBeTruthy();
+});
+
+it("同意の版がまだ承認されていないときは準備中と伝える", async () => {
+  open(api({ saveShare: () => Promise.reject(conflict("consent_version_not_approved")) }));
+  fireEvent.click(await screen.findByRole("radio", { name: /総合の段階だけ/ }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("準備中");
+});
+
+it("版が許さない範囲は理由を出す", async () => {
+  open(api({ saveShare: () => Promise.reject(conflict("share_scope_not_allowed")) }));
+  fireEvent.click(await screen.findByRole("radio", { name: /総合の段階だけ/ }));
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("選べません");
+});
+
+it("すべて非公開にするには確認を挟み、実行後に範囲を読み直す", async () => {
+  const services = api();
+  open(services);
+  fireEvent.click(await screen.findByRole("button", { name: /すべて非公開にする/ }));
+  expect(services.hideAllShares).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "非公開にする" }));
+  await screen.findByText("すべてのチームを非公開にしました。");
+  expect(services.hideAllShares).toHaveBeenCalledOnce();
+  await waitFor(() => expect(services.getShare).toHaveBeenCalledTimes(2));
+});
+
+it("アカウントには本人の段階と点数を出し、記録が無い日は更新待ちと出す", async () => {
+  const services = api();
+  const view = open(services, "#account");
+  expect(await screen.findByText("member@example.invalid")).toBeTruthy();
+  expect((await screen.findByText(/72点/)).textContent).toContain("いつもどおり");
+  expect(screen.queryByText("このチームに見えるもの")).toBeNull();
+  view.unmount();
+  open(api({ loadMyCondition: () => Promise.resolve(null) }), "#account");
+  expect(await screen.findByText("更新待ち")).toBeTruthy();
+});
+
+it("無理ぽAI の同意は準備中のまま", () => {
+  open(api(), "#ai-consent");
+  expect(screen.getByText("準備中")).toBeTruthy();
+});
