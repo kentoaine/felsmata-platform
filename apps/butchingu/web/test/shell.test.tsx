@@ -38,6 +38,14 @@ it("チームを開くと、そのチームのタスク画面になる", async (
   expect(tasks.getAttribute("href")).toBe("/t/b/tasks");
 });
 
+it("状態の深いリンクから開くと、タスクへ移らずに状態の画面のままになる", async () => {
+  openShell("/t/a/condition");
+  await screen.findByRole("heading", { name: "コンディション" });
+  const condition = screen.getByRole("link", { name: "状態", current: "page" });
+  expect(condition.getAttribute("href")).toBe("/t/a/condition");
+  expect(screen.getByRole("link", { name: "タスク" }).getAttribute("aria-current")).toBeNull();
+});
+
 it("深いリンクから開き、チームを替えても表示中のタスク画面を保つ", async () => {
   openShell("/t/a/tasks");
   await screen.findByRole("heading", { name: "タスク" });
