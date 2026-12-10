@@ -39,7 +39,7 @@ declare
   axes_id uuid := md5('share-axes')::uuid; hidden_id uuid := md5('share-hidden')::uuid;
   waiting_id uuid := md5('share-waiting')::uuid; pending_id uuid := md5('share-pending')::uuid;
   outsider uuid := md5('share-outsider')::uuid; grp uuid := gen_random_uuid(); other uuid := gen_random_uuid();
-  actor uuid; token text; stamp text;
+  actor uuid; token text; stamp text; version text;
   denied text[] := array['42501']; invalid text[] := array['22023']; not_approved text[] := array['FMC01'];
   approve text := 'insert into fm_private.share_policy_versions values (''v-test'', now())';
   today_of text := 'update public.fm_condition_daily set updated_at = %s where user_id = $1 and day = fm_private.group_plan_day(now())';
@@ -75,6 +75,15 @@ begin
   perform fm_group_set_share(grp, 'hidden', null);
   perform pg_temp.expect('select 1 from fm_group_share_preferences', 0);
 
+  -- 承認する版は 1〜256 字で、前後に空白・タブ・改行を持たない。
+  foreach version in array array['', ' v', E'v\t', E'\nv', E'v\r', repeat('a', 257)] loop
+    perform pg_temp.expect('select pg_temp.as_admin(format(''insert into fm_private.share_policy_versions values (%L, now())'', $4))',
+      0, '{}', array['23514'], version);
+  end loop;
+  perform pg_temp.as_admin(format('insert into fm_private.share_policy_versions values (%L, now()), (%L, now())',
+    repeat('a', 256), 'v 2026-12'));
+  perform pg_temp.as_admin('delete from fm_private.share_policy_versions');
+
   perform pg_temp.as_admin(approve);
   perform pg_temp.expect(set_share, 0, array[grp], invalid, 'all');
   perform pg_temp.expect(set_share, 0, array[grp], invalid, null);
@@ -103,10 +112,14 @@ begin
     perform pg_temp.expect(row_of || 'state=''waiting'' and ' || all_null, 1, array[grp, waiting_id]);
   end loop;
 
-  -- 有限でない・未来の updated_at の行は、記録の無い日として返す。
-  foreach stamp in array array['''infinity''', '''-infinity''', 'now() + interval ''1 minute''', '''10000-01-01'''] loop
+  -- 有限でない・5 分より先の updated_at の行は、記録の無い日として返す。5 分までの先は時計の差として通す。
+  foreach stamp in array array['''infinity''', '''-infinity''', 'now() + interval ''5 minutes 1 second''', '''10000-01-01'''] loop
     perform pg_temp.as_admin(format(today_of, stamp), overall_id);
     perform pg_temp.expect(row_of || 'state=''waiting'' and ' || all_null, 1, array[grp, overall_id]);
+  end loop;
+  foreach stamp in array array['now() + interval ''1 second''', 'now() + interval ''5 minutes'''] loop
+    perform pg_temp.as_admin(format(today_of, stamp), overall_id);
+    perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and updated_at=' || stamp, 1, array[grp, overall_id]);
   end loop;
   perform pg_temp.as_admin(format(today_of, 'now()'), overall_id);
   perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and updated_at=now()', 1, array[grp, overall_id]);
@@ -134,10 +147,12 @@ begin
   perform pg_temp.expect('delete from fm_private.share_policy_versions', 0, '{}', denied);
 
   -- グループ外・承認待ち・匿名は読めず、範囲も選べない。非公開への変更は誰でも通る。
+  -- 承認されていない版でも 42501 で断り、版が承認済みかどうかを漏らさない。
   foreach actor in array array[outsider, pending_id] loop
     perform pg_temp.login(actor);
     perform pg_temp.expect(shares, 0, array[grp], denied);
     perform pg_temp.expect(set_share, 0, array[grp], denied, 'overall');
+    perform pg_temp.expect('select fm_group_set_share($1,''overall'',''v-other'')', 0, array[grp], denied);
     perform fm_group_set_share(grp, 'hidden', 'v-test');
   end loop;
   perform pg_temp.login(axes_id);
@@ -201,6 +216,7 @@ begin
   perform pg_temp.login(overall_id);
   perform pg_temp.expect(shares, 0, array[other], denied);
   perform pg_temp.expect(set_share, 0, array[other], denied, 'overall');
+  perform pg_temp.expect('select fm_group_set_share($1,''overall'',''v-other'')', 0, array[other], denied);
   perform pg_temp.expect('select 1 from fm_group_share_preferences where group_id=$1', 0, array[other]);
 end $$;
 reset role;
