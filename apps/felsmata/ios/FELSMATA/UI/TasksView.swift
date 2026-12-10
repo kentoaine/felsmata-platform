@@ -8,6 +8,7 @@ struct TasksView: View {
     @State private var openID: UUID?
     @State private var retained: TaskListing.CardPosition?
     @State private var draft = ""
+    @State private var showsAddSheet = false
 
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
@@ -94,7 +95,8 @@ struct TasksView: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
-        .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) }
+        .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) { showsAddSheet = true } }
+        .sheet(isPresented: $showsAddSheet) { TaskAddSheet(category: category) }
         .onChange(of: filter.state) { retained = nil }
         .onChange(of: category) { retained = nil }
         .onChange(of: store.tab) { retained = nil }
@@ -233,6 +235,10 @@ private struct TaskCard: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text2)
                         .monospacedDigit()
+                        if !task.phases.isEmpty && !task.isDone {
+                            PhaseBandBar(segments: task.phaseBands)
+                                .padding(.top, 3)
+                        }
                     }
                     Spacer(minLength: 0)
                     HStack(spacing: 5) {
@@ -269,6 +275,8 @@ private struct TaskCard: View {
                 if let name { store.setCategory(name, for: task.id) }
             }
             .padding(.vertical, 12)
+
+            TaskPhasesView(task: task)
 
             ForEach(task.subs) { sub in
                 Button {

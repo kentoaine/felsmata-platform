@@ -322,13 +322,17 @@ final class Store {
     }
 
     func addCategory(_ name: String) {
-        guard !categories.contains(where: { $0.name == name }) else { return }
+        attempt { [self] in _ = try await createCategory(name) }
+    }
+
+    /// 同じ名前があればそれを返し、なければサーバーに作る。返した名前でそのまま選べる。
+    func createCategory(_ name: String) async throws -> String {
+        if categories.contains(where: { $0.name == name }) { return name }
         let color = TaskMapping.palette[categories.count % TaskMapping.palette.count]
-        attempt { [self] in
-            let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
-            categoryRows.append(created)
-            rebuild(now: .now)
-        }
+        let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
+        categoryRows.append(created)
+        rebuild(now: .now)
+        return created.name
     }
 
     func add(title: String, minutes: Int = 25, category: String? = nil) {

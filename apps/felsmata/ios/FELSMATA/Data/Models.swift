@@ -9,6 +9,7 @@ struct SubTask: Identifiable, Equatable {
     var title: String
     var minutes: Int
     var done = false
+    var phaseId: UUID?
 }
 
 struct TaskItem: Identifiable, Equatable {
@@ -24,6 +25,7 @@ struct TaskItem: Identifiable, Equatable {
     var prepared = 0
     var prepNote: PrepNote?
     var subs: [SubTask]
+    var phases: [TaskPhase] = []
 
     var due: String { TaskMapping.dueText(dueAt, now: .now) }
     var isDone: Bool { state == .done }
@@ -127,7 +129,9 @@ enum TaskMapping {
             prepared: task.fmPrepRequests?.filter { $0.status == "done" }.count ?? 0,
             prepNote: PrepNote.latest(task.fmPrepRequests),
             subs: task.fmTaskSteps.sorted { $0.position < $1.position }
-                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone) })
+                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone, phaseId: $0.phaseId) },
+            phases: (task.fmTaskPhases ?? []).sorted { $0.position < $1.position }
+                .map { TaskPhase(id: $0.id, name: $0.title, minutes: $0.minutes, skipped: $0.skipped) })
     }
 
     static func inboxSymbol(source: String) -> String {

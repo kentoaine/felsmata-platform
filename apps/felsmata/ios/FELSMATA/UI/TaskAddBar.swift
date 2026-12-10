@@ -5,9 +5,17 @@ struct TaskAddBar: View {
     @Environment(Store.self) private var store
     @Binding var draft: String
     let submit: () -> Void
+    let openSheet: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
+            Button(action: openSheet) {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.text2)
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("詳しく追加")
             TextField("タスクを追加", text: $draft)
                 .font(.system(size: 15))
                 .submitLabel(.done)
@@ -23,7 +31,7 @@ struct TaskAddBar: View {
             }
             .accessibilityLabel("話して登録")
         }
-        .padding(.leading, 16)
+        .padding(.leading, 4)
         .padding(.trailing, 6)
         .frame(height: 50)
         .background(Theme.surface2, in: Capsule())

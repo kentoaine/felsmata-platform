@@ -1,0 +1,227 @@
+import SwiftUI
+
+/// プラスボタンから開く追加シート。類型の表が読めないときは、題名・区分・締切だけで追加する。
+struct TaskAddSheet: View {
+    private struct EstimateKey: Equatable {
+        var kind: String?
+        var quantity: Int?
+    }
+
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: TaskAddDraft
+    @State private var kinds: [TaskKindDTO] = []
+    @State private var estimate: TaskEstimateDTO?
+    @State private var isAddingCategory = false
+    @State private var newCategory = ""
+    @State private var isSaving = false
+    @State private var saveFailed = false
+    @FocusState private var titleFocused: Bool
+
+    init(category: String?) {
+        var draft = TaskAddDraft()
+        draft.category = category
+        _draft = State(initialValue: draft)
+    }
+
+    private var spec: TaskKindDTO? { kinds.first { $0.kind == draft.fixedKind } }
+
+    private var estimateKey: EstimateKey {
+        EstimateKey(kind: draft.fixedKind, quantity: draft.quantityIsValid(in: spec) ? draft.quantity : nil)
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    TextField("タスクの名前", text: $draft.title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .focused($titleFocused)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 50)
+                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                    categorySection
+                    dueSection
+                    if !kinds.isEmpty { kindSection }
+                    if saveFailed {
+                        Text("追加できませんでした。もう一度試してください")
+                            .font(.footnote)
+                            .foregroundStyle(Theme.text2)
+                    }
+                }
+                .padding(20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .screenBackground()
+            .navigationTitle("タスクを追加")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("追加") { Task { await save() } }
+                        .disabled(!draft.canSave(spec: spec) || isSaving)
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .task {
+            titleFocused = true
+            kinds = await store.taskKinds() ?? []
+        }
+        .task(id: estimateKey) { await refreshEstimate() }
+    }
+
+    private var categorySection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("区分")
+            HStack(spacing: 4) {
+                CategoryBar(selection: draft.category) { draft.category = $0 }
+                Button {
+                    isAddingCategory.toggle()
+                } label: {
+                    Image(systemName: isAddingCategory ? "xmark" : "plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text2)
+                        .frame(width: 44, height: 44)
+                }
+                .accessibilityLabel(isAddingCategory ? "区分の追加をやめる" : "区分を追加")
+            }
+            if isAddingCategory {
+                HStack(spacing: 8) {
+                    TextField("区分の名前", text: $newCategory)
+                        .submitLabel(.done)
+                        .onSubmit { Task { await addCategory() } }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                    Button("作る") { Task { await addCategory() } }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.text2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .disabled(newCategory.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+        }
+    }
+
+    private var dueSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            sectionTitle("締切")
+            HStack {
+                Toggle("日付を決める", isOn: $draft.hasDue)
+                    .font(.system(size: 15, weight: .semibold))
+                    .tint(Theme.fill)
+                if draft.hasDue {
+                    DatePicker("締切の日", selection: $draft.due, displayedComponents: .date)
+                        .labelsHidden()
+                }
+            }
+            .frame(minHeight: 44)
+        }
+    }
+
+    private var kindSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("類型")
+            TaskKindPicker(kinds: kinds, selection: $draft.kind) { kind in
+                if case .fixed(let key) = kind, let chosen = kinds.first(where: { $0.kind == key }) {
+                    draft.quantityText = String(chosen.defaultQuantity)
+                } else {
+                    draft.quantityText = ""
+                }
+            }
+            if let spec {
+                quantityRow(spec)
+                estimateRow
+            }
+        }
+    }
+
+    private func quantityRow(_ spec: TaskKindDTO) -> some View {
+        HStack(spacing: 8) {
+            TextField(String(spec.defaultQuantity), text: $draft.quantityText)
+                .keyboardType(.numberPad)
+                .font(.system(size: 17, weight: .semibold))
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 96)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                .onChange(of: draft.quantityText) { _, text in
+                    let digits = text.filter(\.isNumber)
+                    if digits != text { draft.quantityText = digits }
+                }
+            Text(spec.unit)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.text2)
+            Spacer(minLength: 0)
+            Text("上限 \(spec.maxQuantity)")
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(draft.quantityIsValid(in: spec) ? Theme.text3 : Theme.text2)
+        }
+    }
+
+    @ViewBuilder
+    private var estimateRow: some View {
+        if let estimate {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(estimate.text)
+                    .font(.system(size: 28, weight: .bold))
+                    .monospacedDigit()
+                PhaseBandBar(segments: estimate.phases.map {
+                    PhaseBandSegment(id: UUID(), name: $0.name, minutes: $0.minutes, doneMinutes: 0, skipped: $0.skipped)
+                }, height: 8)
+                Text(estimate.phases.filter { !$0.skipped }.map(\.name).joined(separator: " / "))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text3)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(Theme.text3)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// 入力が止まってから呼ぶ。量が範囲外のときは古い見込みを残さない。
+    private func refreshEstimate() async {
+        guard let kind = estimateKey.kind else {
+            estimate = nil
+            return
+        }
+        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+        let result = await store.estimate(kind: kind, quantity: estimateKey.quantity)
+        guard !Task.isCancelled else { return }
+        estimate = result
+    }
+
+    private func addCategory() async {
+        let name = newCategory.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        do {
+            draft.category = try await store.createCategory(name)
+            newCategory = ""
+            isAddingCategory = false
+        } catch {
+            saveFailed = true
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        saveFailed = false
+        defer { isSaving = false }
+        let categoryID = store.categories.first { $0.name == draft.category }?.serverID
+        do {
+            try await store.addTask(draft.input(categoryID: categoryID))
+            dismiss()
+        } catch {
+            saveFailed = true
+        }
+    }
+}
