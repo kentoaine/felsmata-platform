@@ -167,7 +167,7 @@ it.each(['["PostgREST", "OpenAI"]', '["fm_tasks", "chat_completions"]'])("列挙
 it.each([
   ["error?: ErrorFields", "error: ErrorFields"],
   ["error?: ErrorFields", "error?: unknown"],
-  ["type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;", "type ErrorFields = object;"],
+  ['type ErrorFields = Partial<Record<typeof errorKeys[number] | "reason", unknown>>;', "type ErrorFields = object;"],
   ["logUpstreamStatus(", "logUpstreamStatus<ErrorFields>("],
   ["const errorKeys =", "let errorKeys ="],
   ['["code", "type"] as const', '["code", "type"]'],

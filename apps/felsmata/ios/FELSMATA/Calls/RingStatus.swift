@@ -23,12 +23,18 @@ struct RingStatus: Codable, Equatable {
     }
 
     var device: Bool
+    var deviceRegisteredAt: Date?
     var next: Planned?
     var morning: Date?
     var evening: Date?
     var last: Record?
+    var rings: [Record]?
 
     static let clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }
+
+    func serverRegistrationNote(clock: (Date) -> String = RingStatus.clock) -> String? {
+        deviceRegisteredAt.map { "サーバーの登録 \(clock($0))" }
+    }
 
     func nextNote(clock: (Date) -> String = RingStatus.clock) -> String? {
         guard let next, next.at != morning, next.at != evening else { return nil }

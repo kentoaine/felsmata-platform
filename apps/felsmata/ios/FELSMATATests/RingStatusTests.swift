@@ -46,16 +46,31 @@ struct RingStatusTests {
         try APIClient.decoder.decode(RingStatus.self, from: Data(json.utf8))
     }
 
-    @Test func readsTheStatusAsTheServerSendsIt() throws {
+    @Test func readsTheStatusWithoutRegistrationTimeOrHistory() throws {
         let value = try status("""
         {"device":true,"next":{"at":"2026-12-08T03:04:00.000Z","kind":"checkin","test":true},
          "last":{"at":"2026-12-08T03:00:00.000Z","kind":"morning","test":false,"outcome":"no_device","status":null,"reason":null}}
         """)
         #expect(value.device)
+        #expect(value.rings == nil)
+        #expect(value.serverRegistrationNote(clock: clock) == nil)
         #expect(value.next?.test == true)
         #expect(value.last?.outcome == .noDevice)
         #expect(value.nextNote(clock: clock) == "次 12:04")
         #expect(value.lastNote(clock: clock) == "12:04 このiPhoneが未登録")
+    }
+
+    @Test func readsRingHistoryAndShowsTheServerRegistrationTime() throws {
+        let value = try status("""
+        {"device":true,"deviceRegisteredAt":"2026-12-08T03:04:00.000Z",
+         "rings":[
+           {"at":"2026-12-08T03:05:00.000Z","kind":"checkin","test":true,"outcome":"sent","status":200,"reason":null},
+           {"at":"2026-12-08T03:00:00.000Z","kind":"morning","test":false,"outcome":"no_device","status":null,"reason":null}
+         ]}
+        """)
+        #expect(value.deviceRegisteredAt?.ISO8601Format() == "2026-12-08T03:04:00Z")
+        #expect(value.rings?.map(\.outcome) == [.sent, .noDevice])
+        #expect(value.serverRegistrationNote(clock: clock) == "サーバーの登録 12:04")
     }
 
     @Test func showsTheNextMorningAndEveningAfterShifting() throws {
@@ -84,8 +99,10 @@ struct RingStatusTests {
     }
 
     @Test func nothingIsShownBeforeTheFirstRing() throws {
-        let value = try status(#"{"device":false,"next":null,"last":null}"#)
+        let value = try status(#"{"device":false,"deviceRegisteredAt":null,"next":null,"last":null,"rings":[]}"#)
         #expect(value.lastNote(clock: clock) == nil)
+        #expect(value.serverRegistrationNote(clock: clock) == nil)
+        #expect(value.rings == [])
         #expect(try status(#"{"device":true,"next":null,"last":{"at":"2026-12-08T03:04:00Z","kind":"evening","test":false,"outcome":"sent","status":200,"reason":null}}"#)
             .lastNote(clock: clock) == "12:04 送信済み")
     }

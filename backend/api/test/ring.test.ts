@@ -31,14 +31,23 @@ function scheduler(bindings: Env) {
   const values = new Map<string, unknown>();
   let alarmAt: number | null = null;
   const storage = {
-    get: (key: string) => Promise.resolve(values.get(key)),
-    put: (key: string, value: unknown) => Promise.resolve(void values.set(key, value)),
+    get: (key: string | string[]) => {
+      const result = typeof key === "string" ? values.get(key) : new Map([...values].filter(([name]) => key.includes(name)));
+      return Promise.resolve(structuredClone(result));
+    },
+    put: (key: string | Record<string, unknown>, value?: unknown) => {
+      if (typeof key === "string") values.set(key, structuredClone(value));
+      else {
+        for (const [name, entry] of Object.entries(key)) values.set(name, structuredClone(entry));
+      }
+      return Promise.resolve();
+    },
     delete: (keys: string | string[]) => Promise.resolve([keys].flat().filter((key) => values.delete(key)).length),
     setAlarm: (at: number) => Promise.resolve(void (alarmAt = at)),
     deleteAlarm: () => Promise.resolve(void (alarmAt = null)),
   };
   const object = new CallScheduler({ storage } as unknown as DurableObjectState, bindings);
-  return { object, alarmAt: () => alarmAt };
+  return { object, values, alarmAt: () => alarmAt };
 }
 
 /** 朝 8:01、夜なし、予定なし。テストの開始時刻（12/8 8:00）の 1 分後に朝が来る。 */
@@ -87,25 +96,44 @@ describe("VoIP プッシュの送信", () => {
     expect(JSON.parse(init.body as string)).toEqual({ aps: {}, callId: "c", kind: "morning", callerName: "FELSMATA", expiresAt: push.expiresAt });
   });
 
-  it("APNs が鍵を拒んだら、ステータスと理由コードを返してログに残す", async () => {
+  it.each(["InvalidProviderToken", "BadEnvironmentKeyIdInToken"])("APNs が鍵を拒んだら、理由 %s を返してログに残す", async (reason) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    apns(403, "InvalidProviderToken");
+    apns(403, reason);
     const result = await sendVoipPush(await env("KEYREJECT0"), token, push);
-    expect(result).toEqual({ ok: false, status: 403, reason: "InvalidProviderToken", unregistered: false });
-    expect(log.mock.calls).toEqual([["APNs", "voip_push", 403]]);
+    expect(result).toEqual({ ok: false, status: 403, reason, unregistered: false });
+    expect(log.mock.calls).toEqual([["APNs", "voip_push", 403, { reason }]]);
   });
 
+  it.each([token, push.callId, "KEYPRIVATE", "private reason", "r".repeat(65)])(
+    "APNs が理由に識別子や自由文を返しても、記録やログには含めない (%#)", async (reason) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      apns(400, reason);
+      const result = await sendVoipPush(await env("KEYPRIVATE"), token, push);
+      expect(result).toMatchObject({ ok: false, status: 400, reason: "UnknownError" });
+      expect(log.mock.calls).toEqual([["APNs", "voip_push", 400]]);
+    });
+
   it("鍵が PEM として読めないときは、APNs に送らず InvalidSigningKey にする", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fetchMock = apns(200);
     const result = await sendVoipPush(await env("KEYBROKEN0", "AuthKey"), token, push);
     expect(result).toEqual({ ok: false, status: 0, reason: "InvalidSigningKey", unregistered: false });
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(log.mock.calls).toEqual([["APNs", "voip_push", 0, { reason: "InvalidSigningKey" }]]);
   });
 
-  it("鍵が入っていないときは MissingApnsKey、通信できないときは NetworkError にする", async () => {
+  it("鍵の不足・無効な端末・通信の失敗は分類名だけを残す", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await sendVoipPush(await env("", "x"), token, push)).toMatchObject({ status: 0, reason: "MissingApnsKey" });
-    vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
-    expect(await sendVoipPush(await env("KEYOFFLINE"), token, push)).toMatchObject({ status: 0, reason: "NetworkError" });
+    const bindings = await env("KEYOFFLINE");
+    expect(await sendVoipPush(bindings, "short-token", push)).toMatchObject({ status: 0, reason: "BadDeviceToken" });
+    vi.stubGlobal("fetch", () => Promise.reject(new TypeError(`fetch failed for ${token}`)));
+    expect(await sendVoipPush(bindings, token, push)).toMatchObject({ status: 0, reason: "NetworkError" });
+    expect(log.mock.calls).toEqual([
+      ["APNs", "voip_push", 0, { reason: "MissingApnsKey" }],
+      ["APNs", "voip_push", 0, { reason: "BadDeviceToken" }],
+      ["APNs", "voip_push", 0, { reason: "NetworkError" }],
+    ]);
   });
 });
 
@@ -118,15 +146,47 @@ describe("CallScheduler", () => {
     expect(alarmAt()).toBe(start + 60_000);
     const morning = new Date(start + 60_000).toISOString();
     expect(await object.status()).toEqual({
-      device: true, last: null, morning, evening: null,
+      device: true, deviceRegisteredAt: new Date(start).toISOString(), last: null, rings: [], morning, evening: null,
       next: { at: morning, kind: "morning", test: false },
     });
     vi.setSystemTime(start + 60_000);
     await object.alarm();
+    const record = { at: morning, kind: "morning", test: false, outcome: "sent", status: 200, reason: null };
     expect(await object.status()).toMatchObject({
       morning: new Date(start + 60_000 + DAY).toISOString(),
-      last: { at: morning, kind: "morning", test: false, outcome: "sent", status: 200, reason: null },
+      last: record, rings: [record],
     });
+  });
+
+  it("古い形式の lastRing は初回の追記後も履歴に残す", async () => {
+    const { object, values } = scheduler(await env("KEYLEGACY0"));
+    const previous = { at: new Date(start - DAY).toISOString(), kind: "evening", test: false, outcome: "sent", status: 200, reason: null };
+    values.set("lastRing", previous);
+    values.set("voipToken", token);
+    expect(await object.status()).toMatchObject({ device: true, deviceRegisteredAt: null, last: previous, rings: [previous] });
+    apns(200);
+    const at = await object.ringTest(60);
+    vi.setSystemTime(Date.parse(at));
+    await object.alarm();
+    const recent = { at, kind: "checkin", test: true, outcome: "sent", status: 200, reason: null };
+    expect(await object.status()).toMatchObject({ last: recent, rings: [recent, previous] });
+    expect(values.get("rings")).toEqual([previous, recent]);
+  });
+
+  it("古い記録から捨てて10件を保存し、新しい順に返す", async () => {
+    const { object, values } = scheduler(await env("KEYHISTORY"));
+    const attempts = [];
+    for (let i = 0; i < 12; i++) {
+      const at = await object.ringTest(60);
+      vi.setSystemTime(Date.parse(at));
+      await object.alarm();
+      attempts.push({ at, kind: "checkin", test: true, outcome: "no_device", status: null, reason: null });
+    }
+    expect(values.get("rings")).toEqual(attempts.slice(-10));
+    expect(values.has("lastRing")).toBe(false);
+    const status = await object.status();
+    expect(status.rings).toEqual(attempts.slice(-10).reverse());
+    expect(status.last).toEqual(attempts.at(-1));
   });
 
   it("アプリが開かれなくても、次の日の朝を自分で置いて毎日鳴らす", async () => {
@@ -170,6 +230,27 @@ describe("CallScheduler", () => {
     expect((await object.status()).next?.at).toBe(new Date(start + 60_000 + 2 * DAY).toISOString());
   });
 
+  it.each([
+    { kind: "morning", at: start + 60_000, morningMinutes: 481, eveningMinutes: null },
+    { kind: "evening", at: start + 14 * 3_600_000, morningMinutes: null, eveningMinutes: 1320 },
+  ])("$kind は APNs が拒否した日は鳴らし直さず、送信できた日だけ10分後に鳴らし直す", async ({ kind, at, morningMinutes, eveningMinutes }) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    apns(403, "InvalidProviderToken");
+    const { object, alarmAt } = scheduler(await env("KEYANCHORS"));
+    await object.setDevice(token);
+    await object.setRules(rules({ morningMinutes, eveningMinutes }));
+    vi.setSystemTime(at);
+    await object.alarm();
+    expect((await object.status()).last).toMatchObject({ kind, outcome: "failed", status: 403 });
+    expect(alarmAt()).toBe(at + DAY);
+
+    apns(200);
+    vi.setSystemTime(at + DAY);
+    await object.alarm();
+    expect((await object.status()).last).toMatchObject({ kind, outcome: "sent" });
+    expect(alarmAt()).toBe(at + DAY + 10 * 60_000);
+  });
+
   it("朝の時刻が予定と重なれば、予定のあとへずらして鳴らす", async () => {
     const { object } = scheduler(await env("KEYSHIFT00"));
     const busy = [{ start: "2026-12-08T07:50:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
@@ -198,12 +279,13 @@ describe("CallScheduler", () => {
     vi.setSystemTime(start + 60_000);
     await object.alarm();
     expect(await object.status()).toMatchObject({
-      device: false, last: { outcome: "no_device", status: null }, next: { at: new Date(start + 60_000 + DAY).toISOString() },
+      device: false, deviceRegisteredAt: null, last: { outcome: "no_device", status: null },
+      next: { at: new Date(start + 60_000 + DAY).toISOString() },
     });
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("APNs が端末のトークンを無効と答えたら、トークンを捨てる", async () => {
+  it("410 で登録時刻を消し、再登録した時刻を返す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(410, "Unregistered");
     const { object } = scheduler(await env("KEYGONE000"));
@@ -211,7 +293,31 @@ describe("CallScheduler", () => {
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
     await object.alarm();
-    expect(await object.status()).toMatchObject({ device: false, last: { outcome: "failed", status: 410, reason: "Unregistered" } });
+    expect(await object.status()).toMatchObject({
+      device: false, deviceRegisteredAt: null, last: { outcome: "failed", status: 410, reason: "Unregistered" },
+    });
+    await object.setDevice(token);
+    expect(await object.status()).toMatchObject({ device: true, deviceRegisteredAt: new Date(start + 60_000).toISOString() });
+  });
+
+  it.each([
+    { kind: "同じ", renewed: token, registeredAt: start + 61_000 },
+    { kind: "別の", renewed: "cd".repeat(32), registeredAt: start + 60_000 },
+  ])("送信中に $kind トークンを登録し直した場合、前の送信への410で消さない", async ({ renewed, registeredAt }) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { object } = scheduler(await env("KEYREPLACE"));
+    await object.ringTest(60);
+    vi.setSystemTime(start + 60_000);
+    await object.setDevice(token);
+    apns(410).mockImplementationOnce(async () => {
+      vi.setSystemTime(registeredAt);
+      await object.setDevice(renewed);
+      return Response.json({ reason: "Unregistered" }, { status: 410 });
+    });
+    await object.alarm();
+    expect(await object.status()).toMatchObject({
+      device: true, deviceRegisteredAt: new Date(registeredAt).toISOString(), last: { status: 410 },
+    });
   });
 
   it("試しの着信は、アプリが規則を送り直しても残り、朝も消さない", async () => {
@@ -237,6 +343,8 @@ describe("CallScheduler", () => {
     await object.setRules(rules());
     await object.clear();
     expect(alarmAt()).toBeNull();
-    expect(await object.status()).toEqual({ device: false, next: null, morning: null, evening: null, last: null });
+    expect(await object.status()).toEqual({
+      device: false, deviceRegisteredAt: null, next: null, morning: null, evening: null, last: null, rings: [],
+    });
   });
 });

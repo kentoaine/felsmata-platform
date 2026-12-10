@@ -22,21 +22,33 @@ const loggingModules = new Set(["node:console", "console", "hono/logger"]);
 const typeContexts = new Set(["TSTypeQuery", "TSTypeReference", "TSTypeLiteral", "TSInterfaceBody"]);
 const typeWrappers = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "TSInstantiationExpression"]);
 const gatewayNames = new Set(["logPlacementFailure", "logUpstreamStatus"]);
-const gatewayBuiltins = new Set(["Number", "Object", "Array", "String", "JSON", "Math"]);
-const [placementAlias, placementSignature, errorFieldsAlias, keyList, upstreamSignature, statusOutput] = tseslint.parser.parseForESLint(`
+const gatewayBuiltins = new Set(["Number", "Object", "Array", "String", "JSON", "Math", "undefined"]);
+const [placementAlias, placementSignature, errorFieldsAlias, keyList, apnsImport, apnsReasonSignature, upstreamSignature, statusOutput] = tseslint.parser.parseForESLint(`
   type PlacementFailure = "placement_record_failed" | "placement_missed_update_failed";
   function logPlacementFailure(event: PlacementFailure): void { console.warn(event); }
-  type ErrorFields = Partial<Record<typeof errorKeys[number], unknown>>;
+  type ErrorFields = Partial<Record<typeof errorKeys[number] | "reason", unknown>>;
   ["code", "type"] as const;
+  import { Errors } from "@fivesheepco/cloudflare-apns2";
+  export function apnsReason(value: unknown): string | undefined {
+    if (typeof value !== "string" || !/^[A-Za-z0-9_.-]{1,64}$/.test(value)) return undefined;
+    const reasons: string[] = [
+      ...Object.values(Errors), "UnrelatedKeyIdInToken", "BadEnvironmentKeyIdInToken", "ExpiredToken",
+      "NetworkError", "MissingApnsKey",
+    ];
+    return reasons.includes(value) ? value : undefined;
+  }
   function logUpstreamStatus(service: typeof services[number], name: typeof resources[number], status: number, error?: ErrorFields): void {
     if (!services.includes(service) || !Number.isInteger(status)) return;
     const resource = resources.find((known) => known === name) ?? "unknown";
-    const identifiers: Partial<Record<typeof errorKeys[number], string>> = {};
+    const identifiers: Partial<Record<keyof ErrorFields, string>> = {};
     if (service === "OpenAI" && resource === "chat_completions") {
       for (const key of errorKeys) {
         const value = error?.[key];
         if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
       }
+    } else if (service === "APNs" && resource === "voip_push") {
+      const reason = apnsReason(error?.reason);
+      if (reason !== undefined) identifiers.reason = reason;
     }
     const details = Object.keys(identifiers).length ? [identifiers] : [];
     console.error(service, resource, status, ...details);
@@ -242,9 +254,15 @@ export default {
       if (keys && (!topLevelConstArray(keys) || !sameSyntax(keys.defs[0].node.init, keyList.expression))) return;
       if (arity === 4) {
         const loopKeys = body[3].consequent.body[0].right;
+        const reasonCall = body[3].alternate.consequent.body[0].declarations[0].init;
+        const reason = referenceFor(reasonCall.callee)?.resolved;
+        const declaration = reason?.defs[0]?.node.parent;
+        const errors = sourceCode.getScope(fn).upper.set.get("Errors");
         const objectKeys = body[4].declarations[0].init.test.object.callee;
         if (!hasTopLevelType(fn.params[3], errorFieldsAlias) || !isGlobalReference(objectKeys.object) ||
-            referenceFor(loopKeys)?.resolved !== keys || !readsOnlyWithin(keys, [loopKeys])) return;
+            referenceFor(loopKeys)?.resolved !== keys || !readsOnlyWithin(keys, [loopKeys]) ||
+            !sameSyntax(declaration, apnsReasonSignature) || !readsOnlyWithin(reason, [reasonCall]) ||
+            !sameSyntax(errors?.defs[0]?.parent, apnsImport) || !readsOnlyWithin(errors, [declaration])) return;
       } else if (keys && !readsOnlyWithin(keys, [])) return;
       return body.at(-1).expression.callee.object;
     }

@@ -45,8 +45,8 @@ struct CallTimesSettings: View {
                     Label("1分後に鳴らす", systemImage: "phone.arrow.down.left.fill")
                 }
                 .accessibilityIdentifier("ring-test")
-                ForEach([model.voipRegistration.note(), ring?.anchorNote(), ring?.nextNote(),
-                         ring?.lastNote(), ringFailure, statusFailure].compactMap { $0 }, id: \.self) { note in
+                ForEach([model.voipRegistration.note(), ring?.serverRegistrationNote(), ring?.anchorNote(),
+                         ring?.nextNote(), ring?.lastNote(), ringFailure, statusFailure].compactMap { $0 }, id: \.self) { note in
                     Text(note).font(.footnote).monospacedDigit().foregroundStyle(Theme.text2)
                 }
             } header: {
