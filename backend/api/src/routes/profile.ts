@@ -39,6 +39,15 @@ const conditionInput = z.strictObject({
   && (input.recoveryBand == null || input.recoveryScore !== null)
   && (input.scheduleBand == null || input.scheduleScore !== null), { error: "band_without_score" });
 
+/** 本人の今日の目安。軸の点数・段階や実測値は含めない。 */
+const todayRow = z.object({ score: z.number().int(), level: z.enum(["low", "steady", "good"]), updated_at: z.string() });
+const PLAN_DAY_SHIFT_MS = (9 - 4) * 60 * 60 * 1000;
+
+/** 計画の1日は日本時間の 04:00 に切り替わる（DB の fm_private.group_plan_day と同じ）。 */
+function planDay(at: Date): string {
+  return new Date(at.getTime() + PLAN_DAY_SHIFT_MS).toISOString().slice(0, 10);
+}
+
 export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
   const [existing] = await db.select("fm_profiles", "select=*", profileRow);
   if (existing) return existing;
@@ -80,6 +89,12 @@ export const profile = new Hono<AppEnv>()
   .get("/condition", async (c) => {
     const days = await c.var.db.select("fm_condition_daily", "select=*&order=day.desc&limit=370", conditionRow);
     return c.json({ days });
+  })
+  .get("/condition/today", async (c) => {
+    const day = planDay(new Date());
+    const [row] = await c.var.db.select("fm_condition_daily", `select=score,level,updated_at&day=eq.${day}`, todayRow);
+    c.header("Cache-Control", "no-store");
+    return c.json({ day, level: row?.level ?? null, score: row?.score ?? null, updated_at: row?.updated_at ?? null });
   })
   .put("/condition/:day", zValidator("param", z.object({ day: z.iso.date() })), zValidator("json", conditionInput), async (c) => {
     const input = c.req.valid("json");

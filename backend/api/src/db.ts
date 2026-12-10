@@ -72,9 +72,10 @@ export class Db {
         if (failure.success && failure.data.code === "22023") throw new HttpError(400, "invalid_input");
         if (failure.success && failure.data.code === "54000") throw new HttpError(429, "rate_limited");
       } else if (endpoint.name.startsWith("fm_group_") && response.status === 400) {
-        // PostgREST は既定の表に無い SQLSTATE を 400 で返す。FMC01 は承認していない同意の版で共有を始めようとしたとき。
-        const failure = z.object({ code: z.enum(["23514", "FMC01"]) }).safeParse(await response.json().catch(() => null));
+        // PostgREST は既定の表に無い SQLSTATE を 400 で返す。FMC01 は承認していない同意の版で共有を始めようとしたとき、FMC02 は承認した版が許さない範囲を選んだとき。
+        const failure = z.object({ code: z.enum(["23514", "FMC01", "FMC02"]) }).safeParse(await response.json().catch(() => null));
         if (failure.success && failure.data.code === "23514") throw new HttpError(400, "invalid_input");
+        if (failure.success && failure.data.code === "FMC02") throw new HttpError(409, "share_scope_not_allowed");
         if (failure.success) throw new HttpError(409, "consent_version_not_approved");
       }
       if ((endpoint.name === "fm_group_accept_invite" || endpoint.name === "fm_group_invite_preview") && response.status === 403) {
