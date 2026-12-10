@@ -12,7 +12,7 @@
 - Q3: Slack は段階だけ。軸つきは本人が選んだときだけ。回復の軸は出さない。
 - Q5: 全員が iPhone 利用者。閲覧のみは置かない。
 - Q2: Slack 通知は事前の同意つきで自動。
-- Q19: Jev の判定をフェーズ1に入れる。本人の「送る」にも判定をかける。止めるのは自動の生成だけ。
+- Q19: Jev の判定をフェーズ1に入れる。本人が自分で書いた辞退文は送れる。止まるのは AI の下書きだけ〔決定 2026-12-10 08:37。このブランチの `01_requirements.md` はこの決定より古く、Q19 を未決のまま書いている〕。
 - Q18: 判定が「だめ」のときは、ひな形も出さず空欄。
 
 ---
@@ -115,13 +115,26 @@ A を推す理由: 新しく送るデータが無く、消すべき写しも生�
 | `group_id` | uuid、`fm_group_groups` 参照、on delete cascade | |
 | `user_id` | uuid、`auth.users` 参照、on delete cascade | 主キーは（group_id, user_id）。グループごとに1行（AC-1-08） |
 | `scope` | text、`hidden`／`overall`／`axes`、既定 `hidden` | Q1 の3つ |
-| `policy_version` | text、null 可 | 同意したときの文言の版。文言は〔未決 U3〕 |
+| `policy_version` | text、null 可 | 同意したときの文言の版。`hidden` 以外では、下の「承認済みの版」の表にある版だけ。文言は〔未決 U3〕 |
 | `confirmed_at` | timestamptz、null 可 | `hidden` 以外を選んだ時刻 |
 | `updated_at` | timestamptz、既定 now() | |
 
 - **行が無い＝非公開。** 参加しただけでは行を作らない（AC-1-07）。既定値を非公開にすることは要件のおすすめどおりだが、利用者の明示は無い〔未決 U4〕。最も狭い側なので、この前提で進める。
 - RLS: 本人の行だけ SELECT。INSERT・UPDATE・DELETE の権限は `authenticated` に与えず、書き込みは下の関数だけ（`fm_group_memberships` と同じ形。`fm_group_core.sql` L116-118）。
 - 点数・段階の値はこの表に入れない。
+
+### 版の表で、共有を始めてよいかを決める 〔案〕`fm_private.share_policy_versions`
+
+| 列 | 型・制約 | 補足 |
+|---|---|---|
+| `version` | text、主キー | 承認済みの同意文の版 |
+| `approved_at` | timestamptz、not null | 承認した時刻 |
+
+- **最初は空。** `authenticated` からは読めず書けない（`fm_private` に置く）。
+- `fm_group_set_share` は、`hidden` 以外を選ぶとき、`p_policy_version` がこの表にある版のときだけ通す。無い版なら専用の SQLSTATE を raise し、API はそれを 409 に写す（§6）。
+- `hidden` への変更と `fm_group_hide_all_shares()` は、版にかかわらずいつでも通す。
+- 同意文の中身と、どの版を承認済みにするかは利用者が決める〔未決 U3〕。決まるまで、この表に行を入れない。**行が無い間は、DB の上で誰も共有を始められない。** WEB の C6 を通らずに `fm_group_set_share` を PostgREST から直接呼んでも同じ。
+- 行を入れるのは、利用者が版を承認したときの移行（または運用の手順）だけ。どちらで入れるかは U3 と一緒に決める。
 
 ### どの画面で選ぶか
 
@@ -167,7 +180,7 @@ A を推す理由: 新しく送るデータが無く、消すべき写しも生�
 
 - `public.fm_group_set_share(p_group_id uuid, p_scope text, p_policy_version text)`
   - 本人の行だけを upsert する。
-  - `hidden` 以外は、active メンバーで、グループが `active` のときだけ。
+  - `hidden` 以外は、active メンバーで、グループが `active` で、`p_policy_version` が承認済みの版の表（§4）にあるときだけ。
   - `hidden` にする操作は、いつでも通す。
 - `public.fm_group_hide_all_shares()`: 本人の全グループの行を `hidden` にする。
 
@@ -183,7 +196,7 @@ A を推す理由: 新しく送るデータが無く、消すべき写しも生�
 | `GET /v1/groups/:groupId/conditions` | グループの今日の段階（関数を呼ぶ） |
 | `GET /v1/groups/:groupId/share` | 自分の範囲 |
 | `PATCH /v1/groups/:groupId/share` | 自分の範囲を変える |
-| `GET /v1/groups/shares` | 自分の全グループの範囲（WEB の「ほかのチーム」、iPhone の一覧） |
+| `GET /v1/groups/shares` | 自分の範囲の一覧（WEB の「ほかのチーム」、iPhone の一覧）。行が無いグループは非公開として扱う |
 | `POST /v1/groups/shares/hide-all` | すべて非公開にする |
 
 `/shares` は `/:groupId` より先に登録する（`groupParam` は UUID だけを通すため）。
@@ -199,7 +212,7 @@ type ConditionsResponse = {
     | { user_id: string; state: "hidden" }
     | { user_id: string; state: "waiting" }
     | { user_id: string; state: "shared"; level: Level;
-        axes: { sleep: Band | null; schedule: Band | null } | null;  // 範囲が overall なら null
+        axes: { sleep: Band | null; schedule: Band | null } | null;  // 軸の段階が両方とも無いとき null
         updated_at: string }
   >;
 };
@@ -208,11 +221,16 @@ type SharePatch = { scope: Scope; policy_version: string };
 type SharesResponse = { shares: Array<{ group_id: string } & ShareResponse> };
 ```
 
+- `axes` が null になるのは、範囲が `overall` の人と、範囲が `axes` でも今日の軸の段階が両方とも無い人。C1 の関数は範囲を返さないので、この2つは同じ形になる。
+- 範囲を返さないのは、返すと「軸まで選んだのに記録が無い」ことまで他の人に見えるため。狭い側に倒す。
+- そのため C7 の表示は「総合だけを共有」と言い切らず、出ているものだけを言う（例:「軸の段階なし」）。
+
 | 場合 | 応答 |
 |---|---|
 | 入力の不正 | 400 `invalid_input` |
 | トークンなし・不正 | 401 `missing_token`／`invalid_token`（`backend/api/src/auth.ts` L50-58） |
 | メンバーでない・pending・グループが停止 | 403 `forbidden`（関数の `insufficient_privilege` が `backend/api/src/db.ts` L75 で 403 になる） |
+| 共有を始めるときの版が承認済みの表に無い（§4） | 409（例 `consent_version_not_approved`）。U3 が決まるまでは、`hidden` 以外の変更はすべてこれになる |
 | DB の応答が型に合わない | 502 `unexpected_data`（`index.ts` L60） |
 
 - 応答に `score` を含めない（AC-1-10）。
@@ -271,7 +289,7 @@ type SharesResponse = { shares: Array<{ group_id: string } & ShareResponse> };
 
 | 層 | 場所 | 確かめること |
 |---|---|---|
-| DB | `backend/supabase/tests/group_condition_shares.sql`（新設）。`run.sh` L23-24 の並びに足す。書き方は `groups.sql` の `pg_temp.login`・`pg_temp.expect` | 既定（行なし）は hidden。overall は level だけ、axes は sleep・schedule も。hidden の人は今日の行があっても全列 null。今日の行なしは waiting。前日の行は出ない。グループ外・pending・left・removed・匿名は拒否。停止したグループは拒否。hidden への変更が次の呼び出しで効く。脱退・停止で行が消え、再参加は hidden。戻りの列名に `score`・`recovery` が無い。他人の範囲の行は SELECT できず、表への直接の書き込みは拒否。`fm_condition_daily` を他人が直接読めないまま |
+| DB | `backend/supabase/tests/group_condition_shares.sql`（新設）。`run.sh` L23-24 の並びに足す。書き方は `groups.sql` の `pg_temp.login`・`pg_temp.expect` | 既定（行なし）は hidden。overall は level だけ、axes は sleep・schedule も。hidden の人は今日の行があっても全列 null。今日の行なしは waiting。前日の行は出ない。グループ外・pending・left・removed・匿名は拒否。停止したグループは拒否。hidden への変更が次の呼び出しで効く。承認済みの版の表に無い版では共有を始められず（表が空の間はすべて）、表にある版なら通る。hidden への変更は版にかかわらず通る。脱退・停止で行が消え、再参加は hidden。戻りの列名に `score`・`recovery` が無い。他人の範囲の行は SELECT できず、表への直接の書き込みは拒否。`fm_condition_daily` を他人が直接読めないまま |
 | API | `backend/api/test/group-shares.test.ts`（`groups.test.ts` の `fakeDb`・`request` の形） | 応答の形。`score` を含む行が DB から来たら 502。不正な scope は 400 で DB に届かない。403 の写し。`/shares` が `/:groupId` に食われない。許可した WEB の Origin からの PATCH のプリフライトが通る |
 | iOS | `apps/felsmata/ios/FELSMATATests/` | 共有の一覧の復号、「すべて非公開」が `POST /v1/groups/shares/hide-all` を呼ぶ、失敗時に表示を戻す。既存の `ConditionPlacementTests.swift` の送信条件のテストは変えない。背景送信を入れる場合は、同じ日に二重に送らないこと、4 時前に当日ぶんを送らないこと |
 | WEB | `apps/butchingu/web/test/`（vitest。`tasks.test.tsx` の形） | 3つの state の表示、並び順、overall の人に軸が出ない、点数と回復が DOM に無い、禁止語が無い、範囲の変更後に読み直す、失敗時の表示 |
@@ -287,7 +305,7 @@ type SharesResponse = { shares: Array<{ group_id: string } & ShareResponse> };
 
 | # | PR | 目的 | 触るファイル | テスト | 依存する未決 | 目安 |
 |---|---|---|---|---|---|---|
-| C1 | backend: 共有範囲と読み取り関数 | §4 の表、§5 の関数3つ、§9 のトリガー | `backend/supabase/migrations/2026121000xx_fm_group_condition_shares.sql`、`backend/supabase/tests/group_condition_shares.sql`、`run.sh` | §10 DB | なし（今日だけ・回復なし・既定は非公開の、最も狭い形で作る） | 5〜7 時間 |
+| C1 | backend: 共有範囲と読み取り関数 | §4 の表と承認済みの版の表（空）、§5 の関数3つ、§9 のトリガー | `backend/supabase/migrations/2026121000xx_fm_group_condition_shares.sql`、`backend/supabase/tests/group_condition_shares.sql`、`run.sh` | §10 DB | なし（今日だけ・回復なし・既定は非公開の、最も狭い形で作る） | 5〜7 時間 |
 | C2 | backend: API | §6 の5本 | `backend/api/src/routes/group-shares.ts`、`index.ts`、`upstream-log.ts`、`backend/api/test/group-shares.test.ts` | §10 API | なし。C1 のあと | 3〜4 時間 |
 | C3 | iOS: 設定の説明文（M1） | 共有できる事実に文言を合わせる | `Settings/HealthSettings.swift` L20、`Settings/SettingsView.swift` L70 | 文言の単体テスト（禁止語） | **U3** | 1〜2 時間 |
 | C4 | iOS: 共有の状態と停止（M3） | どのグループにどの範囲で出ているかの表示、「すべて非公開にする」 | `Settings/` に1画面、`Data/APIModels.swift` | §10 iOS | **U10**。C2 のあと | 4〜6 時間 |
@@ -297,7 +315,7 @@ type SharesResponse = { shares: Array<{ group_id: string } & ShareResponse> };
 | C8 | backend＋WEB: 表示名 | メンバーの名前を出す | 移行1本、`groups.ts`、`tasks.ts`（WEB） | DB・API・WEB | **U9** | 3〜4 時間 |
 | C9 | backend: Jev の入力の組み立て | §8 の関数 | `backend/api/src/judge-facts.ts`（新設）、テスト | 入力を固定する単体テスト | **U6**、Q19 の残り、Q20 | 4〜6 時間 |
 
-- 共有が実際に始まる入口は C6 だけ。C6 は C3（説明文）のあとに出す。
+- 共有を始められるかは、DB の承認済みの版の表（§4）で決まる。表は空で作るので、U3 が決まって利用者が版を承認し、表に行が入るまでは、C6 を通っても PostgREST から直接呼んでも共有は始まらない。C6 は C3（説明文）のあとに出す。
 - C7 は先に出しても、全員が「非公開」と出るだけで漏れない。
 
 ## 12. 未決事項
@@ -310,11 +328,12 @@ type SharesResponse = { shares: Array<{ group_id: string } & ShareResponse> };
 |---|---|---|---|---|
 | U1 | 健康データ由来の値（段階）を、他人に見せる形でサーバーに置く扱い。法務の確認はしていない | ア 既存の表を関数で出し、確認が済むまで本番で有効にしない（実装が進む／確認待ちが残る）／イ 確認まで実装も止める（最も慎重／全部止まる）／ウ 写しの表にする（点数と物理的に分かれる／同期と消し忘れ） | ア。新しく置くデータが無く、既定が非公開なので、実装だけなら誰の段階も出ない | PR は止めない。**本番への適用を止める** |
 | U2 | グループに見せる段階の保存期間（Q15） | 今日だけ（推測されにくい／傾向が見えない）／7日／30日（傾向が見える／体調の履歴に近づく） | 今日だけ。広げるのは後からできるが、狭めても見せたものは戻らない | 止めない（C1 は今日だけで作る） |
-| U3 | 同意の文言と版、取り消しの見せ方。iPhone の説明文の直し方 | ア 利用者が文言を確定してから出す／イ 仮の文言で出して後で版を上げる（早い／同意の前提が弱い） | ア。同意は文言が前提。文案は C3・C6 の PR で出し、利用者が確定する | **C3、C6** |
-| U4 | 共有範囲の既定値 | 非公開（安全／共有が始まるまで1手間）／総合の段階（手間なし／本人が選ぶ前に出る） | 非公開。Q1 の「本人が選ぶ」に合う | 止めない（非公開で作る） |
-| U5 | 回復の軸を WEB に出すか（Q3 は Slack だけの決定） | 出さない（推測につながりにくい／モックと要件 §3.1.1 B の3軸とずれる）／軸を選んだ人は出す（モックどおり／HRV と心拍に由来）／回復だけ別に選べる（細かい／選択肢が4つ） | 出さない。Slack と同じ線にそろう。後から足すのは列1つ | 止めない（C1・C7 は出さない形）。「出す」なら小さな追加 PR |
+| U3 | 同意の文言と版、取り消しの見せ方。iPhone の説明文の直し方 | ア 利用者が文言を確定してから出す／イ 仮の文言で出して後で版を上げる（早い／同意の前提が弱い） | ア。同意は文言が前提。文案は C3・C6 の PR で出し、利用者が確定する。DB では、承認済みの版の表（§4）に行が入るまで共有を始められないので、ア が仕組みで守られる。どの版を承認済みにするかも利用者が決める | **C3、C6**。版の表への行の追加 |
+| U4 | 共有範囲の既定値 | 非公開（安全／共有が始まるまで1手間）／総合の段階（手間なし／本人が選ぶ前に出る） | 非公開。Q1 の「本人が選ぶ」に合う。Q1 で答えが出ている可能性があり、利用者に確かめる（それまで未決のまま） | 止めない（非公開で作る） |
+| U5 | 回復の軸を WEB に出すか（Q3 は Slack だけの決定） | 出さない（推測につながりにくい／モックと要件 §3.1.1 B の3軸とずれる）／軸を選んだ人は出す（モックどおり／HRV と心拍に由来）／回復だけ別に選べる（細かい／選択肢が4つ） | 出さない。Slack と同じ線にそろう。後から足すのは列1つ。Q3「回復の軸は出さない」で答えが出ている可能性があり、利用者に確かめる（それまで未決のまま） | 止めない（C1・C7 は出さない形）。「出す」なら小さな追加 PR |
 | U6 | Jev の「ベースライン」の中身と計算場所 | ア 端末で計算済みの段階を使い、サーバーは直近の段階の並びを数えるだけ（新しい送信なし／粗い）／イ サーバーが点数の履歴から計算し直す（細かい／計算が2か所）／ウ iPhone から基準値を新しく送る（正確／「新たに送らない」に反する） | ア | **C9** |
 | U7 | 鮮度: 何日前までを出すか、背景で送るか | ア 今日だけ出し、開かない日は「更新待ち」（正直／通知と判定が動かない日がある）／イ 前日の段階を「昨日」と明示して出す（空きが減る／古い値で判断される）／ウ 背景で送る（HealthKit の背景配信、定期の背景処理、サイレントプッシュ。新しい／実機での確認と審査上の説明が要り、確実には動かない） | ア で始め、利用の様子を見て ウ を決める | **C5** |
+| U8 | 欠番（計画の元の出力にも U8 の論点は無い） | — | — | — |
 | U9 | メンバーの表示名をグループに出すか（`tasks.ts` L57-58 の TODO） | `fm_profiles.display_name` を出す（分かりやすい／iPhone 用に入れた名前がチームに出る）／グループ用の名前を別に持つ／出さない | `display_name` を、範囲の設定とは別に、参加の時点で見えるものとして同意の文言に書く | **C8** |
 | U10 | iPhone で共有範囲を扱う範囲 | ア 見る＋すべて非公開（持ち主の端末に止める道／画面1つ）／イ iPhone でも範囲を選べる／ウ iPhone には置かない（WEB だけ） | ア | **C4** |
 | — | Q19 の残り（条件の中身、Jev への同意の文言）、Q20、Q12 | 要件 §12 のとおり | 決めない | **C9**、通知と無理ぽの PR（この計画の外） |
