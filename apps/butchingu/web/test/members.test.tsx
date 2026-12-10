@@ -37,7 +37,9 @@ it("owner は承認待ちのメンバーを承認し、取り外せる", async (
     .mockResolvedValueOnce(Response.json({ members: [me] }));
   fireEvent.click(screen.getByRole("button", { name: "外す" }));
   await waitFor(() => expect(screen.queryByText("メンバー other")).toBeNull());
-  expect(request.mock.calls.filter(([url]) => url !== invitesPath)).toEqual([
+  const memberCalls = () => request.mock.calls.filter(([url]) => url !== invitesPath);
+  await waitFor(() => expect(memberCalls()).toHaveLength(5));
+  expect(memberCalls()).toEqual([
     [path], [path + "/other/approve", { method: "POST" }], [path], [path + "/other", { method: "DELETE" }], [path],
   ]);
 });
