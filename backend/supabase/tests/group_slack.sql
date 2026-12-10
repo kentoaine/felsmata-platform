@@ -13,6 +13,24 @@ create function pg_temp.revision(gid uuid) returns bigint language sql as
 $$ select revision from public.fm_group_slack_connections where group_id = gid $$;
 create function pg_temp.send(gid uuid, sid uuid, rev bigint) returns text language sql as
 $$ select result from public.fm_group_slack_send_begin(gid, sid, rev) $$;
+-- 導入の完了と投稿先の設定は Worker の service role だけが呼ぶ。API と同じく、本人の ID を引数で渡す。
+create function pg_temp.complete(actor text, hash text, workspace text default 'T1', cipher text default 'cipher')
+returns uuid language plpgsql as $$
+declare caller text := current_user; gid uuid;
+begin
+  set local role service_role;
+  gid := public.fm_group_slack_complete(md5('slack-' || actor)::uuid, hash, workspace, 'workspace', 'U1', cipher);
+  execute format('set local role %I', caller);
+  return gid;
+end $$;
+create function pg_temp.set_channel(actor text, gid uuid, channel text, name text, rev bigint default null)
+returns void language plpgsql as $$
+declare caller text := current_user; read_revision bigint := coalesce(rev, pg_temp.revision(gid));
+begin
+  set local role service_role;
+  perform public.fm_group_slack_set_channel(md5('slack-' || actor)::uuid, gid, read_revision, channel, name);
+  execute format('set local role %I', caller);
+end $$;
 select pg_temp.login('owner');
 select public.fm_group_create(md5('slack-group')::uuid, 'Slack test');
 insert into public.fm_group_memberships(group_id, user_id, role, status) values
@@ -23,23 +41,32 @@ do $$
 declare
   gid uuid := md5('slack-group')::uuid;
   h text := repeat('a',64);
-  complete text := 'select public.fm_group_slack_complete($2,''T1'',''workspace'',''U1'',''cipher'')';
   first_revision bigint;
 begin
   perform public.fm_group_slack_begin(gid,h);
-  perform pg_temp.login('other');
-  perform pg_temp.denied(complete,gid,h);
-  perform pg_temp.login('owner');
-  if public.fm_group_slack_complete(h,'T1','workspace','U1','first') <> gid then raise exception 'wrong group'; end if;
+  -- owner でも、導入の完了と投稿先の設定を PostgREST から直接は呼べない。
+  perform pg_temp.denied('select public.fm_group_slack_complete(md5(''slack-owner'')::uuid,$2,''T1'',''w'',''U1'',''c'')',gid,h);
+  perform pg_temp.denied('select public.fm_group_slack_set_channel(md5(''slack-owner'')::uuid,$1,1,''C1'',''general'')',gid);
+  -- service role でも、state を始めた本人でなければ（同じグループの別の owner でも）完了しない。
+  perform pg_temp.denied('select pg_temp.complete(''other'',$2)',gid,h);
+  if pg_temp.complete('owner',h,'T1','first') <> gid then raise exception 'wrong group'; end if;
   first_revision := pg_temp.revision(gid);
-  perform pg_temp.denied(complete,gid,h);
-  perform public.fm_group_slack_set_channel(gid,'C1','general');
+  perform pg_temp.denied('select pg_temp.complete(''owner'',$2)',gid,h);
+  -- 投稿先は、DB でも本人が owner かを確かめる。
+  perform pg_temp.denied('select pg_temp.set_channel(''member'',$1,''C1'',''general'')',gid);
+  perform pg_temp.set_channel('owner',gid,'C1','general');
   if pg_temp.revision(gid) <> first_revision + 1
       or not exists (select from public.fm_group_slack_connections where group_id = gid and channel_name = 'general') then
     raise exception 'channel change did not raise revision';
   end if;
+  -- 一覧を読んだときの revision が古ければ（その間に再導入・投稿先の変更があれば）書かずに 409。
+  begin
+    perform pg_temp.set_channel('owner',gid,'C2','stale',first_revision);
+    raise exception 'stale channel list was saved';
+  exception when sqlstate 'PT409' then null;
+  end;
   perform public.fm_group_slack_begin(gid,h);
-  execute complete using gid,h;
+  perform pg_temp.complete('owner',h);
   if pg_temp.revision(gid) <> first_revision + 2 then raise exception 'reinstall did not raise revision'; end if;
   perform pg_temp.login('member');
   if not exists (select from public.fm_group_slack_connections where group_id = gid and channel_name is null) then
@@ -47,10 +74,11 @@ begin
   end if;
   -- メンバーに見せるのは provider・状態・名前・revision だけ。接続の id、見せない列と暗号文は、PostgREST の select でも関数でも読めない。
   if not exists (select from public.fm_group_slack_connections
-      where group_id = gid and provider = 'slack' and status = 'active' and disabled_at is null) then
+      where group_id = gid and provider = 'slack' and status = 'active') then
     raise exception 'provider and status not readable';
   end if;
   perform pg_temp.denied('select id from public.fm_group_slack_connections',gid);
+  perform pg_temp.denied('select disabled_at from public.fm_group_slack_connections',gid);
   perform pg_temp.denied('select public.fm_group_slack_token($1)',gid);
   perform pg_temp.denied('select workspace_id from public.fm_group_slack_connections',gid);
   perform pg_temp.denied('select channel_id from public.fm_group_slack_connections',gid);
@@ -58,7 +86,7 @@ begin
   perform pg_temp.denied('select installed_by from public.fm_group_slack_connections',gid);
   perform pg_temp.denied('select * from public.fm_group_slack_connections',gid);
   perform pg_temp.denied('select public.fm_group_slack_begin($1,$2)',gid,h);
-  perform pg_temp.denied('select public.fm_group_slack_set_channel($1,''C1'',''new'')',gid);
+  perform pg_temp.denied('select public.fm_group_slack_set_channel(md5(''slack-member'')::uuid,$1,1,''C1'',''new'')',gid);
   perform pg_temp.denied(format('select public.fm_group_slack_disconnect($1,%s)', pg_temp.revision(gid)),gid);
   perform pg_temp.denied(format('select public.fm_group_slack_disable($1,%s)', pg_temp.revision(gid)),gid);
   perform pg_temp.denied('select * from fm_private.group_slack_tokens',gid);
@@ -76,6 +104,8 @@ end $$;
 reset role;
 set local role anon;
 select pg_temp.denied('select public.fm_group_slack_token($1)', md5('slack-group')::uuid);
+select pg_temp.denied('select public.fm_group_slack_complete(md5(''slack-owner'')::uuid,$2,''T1'',''w'',''U1'',''c'')',
+  md5('slack-group')::uuid, repeat('a',64));
 select pg_temp.denied('select group_id from public.fm_group_slack_connections', md5('slack-group')::uuid);
 reset role;
 set local role service_role;
@@ -97,7 +127,7 @@ declare
   stale uuid := gen_random_uuid();
   got record;
 begin
-  perform public.fm_group_slack_set_channel(gid,'C1','general');
+  perform pg_temp.set_channel('owner',gid,'C1','general');
   rev := pg_temp.revision(gid);
   perform pg_temp.login('member');
   if pg_temp.send(gid, first_send, rev) <> 'send' then raise exception 'send not allowed'; end if;
@@ -146,13 +176,13 @@ begin
   end;
   perform public.fm_group_slack_send_finish(revoked, 'failed');
   if (select result from public.fm_muripo_sends where send_id = revoked) <> 'failed'
-      or (select disabled_at from public.fm_group_slack_connections) is not null then
+      or (select status from public.fm_group_slack_connections) <> 'active' then
     raise exception 'member send_finish touched the connection';
   end if;
   perform pg_temp.denied(format('select public.fm_group_slack_disable($1,%s)', rev),gid);
   perform pg_temp.login('owner');
   perform pg_temp.denied(format('select public.fm_group_slack_disable($1,%s)', rev),gid);
-  if (select disabled_at from public.fm_group_slack_connections) is not null then raise exception 'authenticated disabled the connection'; end if;
+  if (select status from public.fm_group_slack_connections) <> 'active' then raise exception 'authenticated disabled the connection'; end if;
 end $$;
 reset role;
 select set_config('slack_test.revision', pg_temp.revision(md5('slack-group')::uuid)::text, true);
@@ -176,7 +206,7 @@ reset role;
 do $$
 begin
   if (select disabled_at from public.fm_group_slack_connections) is null
-      or (select status from public.fm_group_slack_connections) <> 'disabled' then
+      or (select status from public.fm_group_slack_connections) <> 'revoked' then
     raise exception 'current revision was not disabled';
   end if;
 end $$;
@@ -190,12 +220,19 @@ declare
   got record;
 begin
   perform pg_temp.login('member');
+  if (select status from public.fm_group_slack_connections) <> 'revoked' then raise exception 'member cannot see revoked'; end if;
   select * into got from public.fm_group_slack_send_begin(gid, gen_random_uuid(), rev);
   if got.result <> 'rejected_changed' or not got.disabled then raise exception 'disabled connection still sends'; end if;
   perform pg_temp.login('owner');
+  -- 無効の接続には投稿先を設定しない。
+  begin
+    perform pg_temp.set_channel('owner',gid,'C1','general');
+    raise exception 'channel set on a revoked connection';
+  exception when sqlstate 'PT409' then null;
+  end;
   perform public.fm_group_slack_begin(gid, repeat('e',64));
-  perform public.fm_group_slack_complete(repeat('e',64),'T1','workspace','U1','cipher');
-  if (select disabled_at from public.fm_group_slack_connections) is not null then raise exception 'reinstall did not enable'; end if;
+  perform pg_temp.complete('owner', repeat('e',64));
+  if (select status from public.fm_group_slack_connections) <> 'active' then raise exception 'reinstall did not enable'; end if;
 end $$;
 reset role;
 update fm_private.group_slack_states set expires_at = now() where group_id = md5('slack-group')::uuid;
@@ -205,7 +242,7 @@ declare
   gid uuid := md5('slack-group')::uuid;
   before_disconnect bigint := pg_temp.revision(gid);
 begin
-  perform pg_temp.denied('select public.fm_group_slack_complete($2,''T1'',''team'',''U1'',''cipher'')',gid,repeat('a',64));
+  perform pg_temp.denied('select pg_temp.complete(''owner'',$2)',gid,repeat('a',64));
   perform public.fm_group_slack_begin(gid, repeat('b',64));
   -- 読んだ revision が古ければ（その間に再導入されていれば）消さずに 409。
   begin
@@ -215,17 +252,18 @@ begin
   end;
   if pg_temp.revision(gid) is distinct from before_disconnect then raise exception 'stale disconnect removed the connection'; end if;
   if not public.fm_group_slack_disconnect(gid, before_disconnect) then raise exception 'only connection was not revocable'; end if;
-  perform pg_temp.denied('select public.fm_group_slack_complete($2,''T1'',''team'',''U1'',''cipher'')',gid,repeat('b',64));
+  -- 接続を消した解除は、導入の途中の state も消す。
+  perform pg_temp.denied('select pg_temp.complete(''owner'',$2)',gid,repeat('b',64));
   if exists (select from public.fm_group_slack_connections) then raise exception 'disconnect failed'; end if;
   -- 解除前の revision は再導入しても使えない。
   perform public.fm_group_slack_begin(gid, repeat('f',64));
-  perform public.fm_group_slack_complete(repeat('f',64),'T1','team','U1','cipher');
+  perform pg_temp.complete('owner', repeat('f',64));
   if pg_temp.revision(gid) <= before_disconnect + 1 then raise exception 'revision reused after disconnect'; end if;
 end $$;
 reset role;
 
 -- 共有 Bot: 同じワークスペースの有効な接続がほかのグループに残る間は、解除しても失効させない（false）。
--- 最後の有効な接続の解除で true。無効（disabled）の接続は残っていても数えない。接続が無いときは false。
+-- 最後の有効な接続の解除で true。無効（revoked）の接続は残っていても数えない。接続が無いときは false。
 set local role authenticated;
 do $$
 declare
@@ -240,7 +278,7 @@ begin
     i := i + 1;
     perform public.fm_group_create(g, 'Shared ' || i);
     perform public.fm_group_slack_begin(g, repeat(i::text, 64));
-    perform public.fm_group_slack_complete(repeat(i::text, 64), 'T9', 'shared', 'U9', 'cipher');
+    perform pg_temp.complete('owner', repeat(i::text, 64), 'T9');
   end loop;
   if public.fm_group_slack_disconnect(a, pg_temp.revision(a)) then raise exception 'revocable while other groups share the bot'; end if;
   if pg_temp.revision(a) is not null then raise exception 'shared disconnect did not remove the connection'; end if;
@@ -260,9 +298,44 @@ begin
   if public.fm_group_slack_disconnect(b, null) then raise exception 'empty disconnect was revocable'; end if;
   -- 暗号文を読み出せず revision が分からない（null）ときは、無条件に消す。
   perform public.fm_group_slack_begin(b, repeat('4', 64));
-  perform public.fm_group_slack_complete(repeat('4', 64), 'T9', 'shared', 'U9', 'cipher');
+  perform pg_temp.complete('owner', repeat('4', 64), 'T9');
   if not public.fm_group_slack_disconnect(b, null) then raise exception 'unknown revision disconnect was not revocable'; end if;
   if pg_temp.revision(b) is not null then raise exception 'unknown revision disconnect kept the connection'; end if;
+end $$;
+
+-- 照合していないワークスペース ID: 誰でもグループを作れるが、authenticated は導入を完了できないので、
+-- 本物のグループと同じワークスペース ID の偽の接続を作って、その最後の解除の失効を止めることはできない。
+do $$
+declare
+  real_group uuid := md5('slack-real')::uuid;
+  fake_group uuid := md5('slack-fake')::uuid;
+begin
+  perform pg_temp.login('owner');
+  perform public.fm_group_create(real_group, 'Real');
+  perform public.fm_group_slack_begin(real_group, repeat('5', 64));
+  perform pg_temp.complete('owner', repeat('5', 64), 'T7');
+  perform pg_temp.login('outsider');
+  perform public.fm_group_create(fake_group, 'Fake');
+  perform public.fm_group_slack_begin(fake_group, repeat('6', 64));
+  perform pg_temp.denied('select public.fm_group_slack_complete(md5(''slack-outsider'')::uuid,$2,''T7'',''w'',''U1'',''c'')',
+    fake_group, repeat('6', 64));
+  perform pg_temp.denied('select public.fm_group_slack_set_channel(md5(''slack-outsider'')::uuid,$1,1,''C1'',''x'')', fake_group);
+  if pg_temp.revision(fake_group) is not null then raise exception 'authenticated created a connection'; end if;
+  perform pg_temp.login('owner');
+  if not public.fm_group_slack_disconnect(real_group, pg_temp.revision(real_group)) then
+    raise exception 'fake workspace blocked the last disconnect';
+  end if;
+end $$;
+
+-- 接続が無いときの解除は、導入の途中の state を消さない（そのコールバックは通る）。
+do $$
+declare pending uuid := md5('slack-pending')::uuid;
+begin
+  perform pg_temp.login('owner');
+  perform public.fm_group_create(pending, 'Pending');
+  perform public.fm_group_slack_begin(pending, repeat('7', 64));
+  if public.fm_group_slack_disconnect(pending, null) then raise exception 'empty disconnect was revocable'; end if;
+  if pg_temp.complete('owner', repeat('7', 64), 'T8') <> pending then raise exception 'pending install failed'; end if;
 end $$;
 reset role;
 
@@ -276,13 +349,15 @@ declare
 begin
   perform pg_temp.login('owner');
   perform pg_temp.denied('select public.fm_group_slack_begin($1,$2)',gid,repeat('c',64));
-  perform pg_temp.denied('select public.fm_group_slack_set_channel($1,''C1'',''general'')',gid);
+  perform pg_temp.denied('select pg_temp.set_channel(''owner'',$1,''C1'',''general'')',gid);
   perform pg_temp.login('member');
   perform pg_temp.denied(format('select public.fm_group_slack_send_begin($1,%L,%s)', gen_random_uuid(), rev),gid);
   perform pg_temp.denied(format('select public.fm_group_slack_disconnect($1,%s)', rev),gid);
   perform pg_temp.login('owner');
   perform public.fm_group_slack_disconnect(gid, rev);
-  if exists (select from public.fm_group_slack_connections) then raise exception 'stopped group could not disconnect'; end if;
+  if exists (select from public.fm_group_slack_connections where group_id = gid) then
+    raise exception 'stopped group could not disconnect';
+  end if;
 end $$;
 reset role;
 update public.fm_group_groups set status = 'active' where id = md5('slack-group')::uuid;
@@ -293,6 +368,5 @@ reset role;
 update public.fm_group_memberships set role = 'member'
   where group_id = md5('slack-group')::uuid and user_id = md5('slack-owner')::uuid;
 set local role authenticated;
-select pg_temp.denied('select public.fm_group_slack_complete($2,''T1'',''team'',''U1'',''cipher'')',
-  md5('slack-group')::uuid, repeat('c',64));
+select pg_temp.denied('select pg_temp.complete(''owner'',$2)', md5('slack-group')::uuid, repeat('c',64));
 rollback;

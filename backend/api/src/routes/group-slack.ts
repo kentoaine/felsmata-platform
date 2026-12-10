@@ -29,7 +29,7 @@ function redirectUri(c: Context<SlackEnv>) {
 
 // メンバーにも owner にも同じものだけを返す（§5.2）。照合用の revision は流れB の「送る」が使う。
 const connection = z.object({
-  provider: z.literal("slack"), status: z.enum(["active", "disabled"]),
+  provider: z.literal("slack"), status: z.enum(["active", "revoked"]),
   workspace_name: z.string(), channel_name: z.string().nullable(), revision: z.number().int(),
 });
 async function readConnection(db: Db, groupId: string) {
@@ -37,22 +37,27 @@ async function readConnection(db: Db, groupId: string) {
   const [row] = await db.select("fm_group_slack_connections", query, connection);
   if (!row) return null;
   return { connected: true, provider: row.provider, workspace_name: row.workspace_name, channel_name: row.channel_name,
-    revision: row.revision, status: row.status === "disabled" ? "reconnect_required" : "active" } as const;
+    revision: row.revision, status: row.status === "revoked" ? "reconnect_required" : "active" } as const;
 }
 
 const stored = z.object({
   token_cipher: z.string(), workspace_id: z.string(), channel_id: slack.channelId.nullable(), revision: z.number().int(),
 });
 
+type Installed = { state: string; workspaceId: string; workspaceName: string; botUserId: string; cipher: string };
+type Channel = { revision: number; id: string; name: string };
+
 /**
- * service role の窓口。呼べるのはトークンの読み出し（fm_group_slack_token）と、失効による接続の無効化
- * （fm_group_slack_disable）の2つだけ（本人の 2026-12-10 20:01 の決定）。
+ * service role の窓口。呼べるのは Slack のトークンの読み出し（fm_group_slack_token）・書き込み（導入。fm_group_slack_complete）・
+ * 失効による無効化（fm_group_slack_disable）と、投稿先の設定（fm_group_slack_set_channel）の4つだけ（本人の 2026-12-10 20:01 の決定）。
  * 本人の確認（owner か active なメンバーか）を本人の JWT で済ませてから使う。鍵が無いときは、本人の確認より前に 503 にする。
+ * 導入と投稿先の設定は、Slack で確かめた値（auth.test の team・users.conversations のチャンネル）だけを渡し、DB も本人の ID で owner を確かめる。
  */
 function serviceDb(c: Context<SlackEnv>) {
   const key = c.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!key) throw new HttpError(503, "slack_not_configured");
   const db = new Db(c.env.SUPABASE_URL, key);
+  const userId = c.var.user.userId;
   return {
     token: async (groupId: string) => {
       const [row] = await db.rpc("fm_group_slack_token", { p_group_id: groupId }, stored.array());
@@ -60,6 +65,13 @@ function serviceDb(c: Context<SlackEnv>) {
     },
     disable: async (groupId: string, tokenRevision: number) => {
       await db.rpc("fm_group_slack_disable", { p_group_id: groupId, p_revision: tokenRevision }, z.unknown());
+    },
+    complete: async (installed: Installed) => db.rpc("fm_group_slack_complete", { p_user_id: userId,
+      p_state_hash: installed.state, p_workspace_id: installed.workspaceId, p_workspace_name: installed.workspaceName,
+      p_bot_user_id: installed.botUserId, p_token_cipher: installed.cipher }, z.uuid()),
+    setChannel: async (groupId: string, channel: Channel) => {
+      await db.rpc("fm_group_slack_set_channel", { p_user_id: userId, p_group_id: groupId, p_revision: channel.revision,
+        p_channel_id: channel.id, p_channel_name: channel.name }, z.unknown());
     },
   };
 }
@@ -83,12 +95,12 @@ async function requireRole(c: Context<SlackEnv>, groupId: string, write: boolean
 
 const reconnectRequired = (error: unknown) => error instanceof HttpError && error.code === "slack_reconnect_required";
 
-async function ownerChannels(c: Context<SlackEnv>, groupId: string) {
-  const service = serviceDb(c);
+// 一覧と一緒に、それを読んだトークンの revision を返す。投稿先の設定は、その revision の接続にだけ書く。
+async function ownerChannels(c: Context<SlackEnv>, service: ServiceDb, groupId: string) {
   await requireRole(c, groupId, true);
   const { token, revision } = await storedCredential(c, service, groupId);
   try {
-    return await slack.channels(token);
+    return { revision, channels: await slack.channels(token) };
   } catch (error) {
     if (reconnectRequired(error)) await service.disable(groupId, revision);
     throw error;
@@ -129,15 +141,17 @@ const message = z.strictObject({
 });
 const base = "/:groupId/slack";
 export const groupSlack = new Hono<SlackEnv>()
+  // 本人の JWT で state と owner を確かめ、Slack の auth.test で照合した team だけを service role で保存する。
   .post("/slack/complete", configured, validate("json", callback), async (c) => {
     const redirect = redirectUri(c);
+    const service = serviceDb(c);
     const { code, state } = c.req.valid("json");
     const hash = await sha256Hex(state);
     const groupId = await c.var.db.rpc("fm_group_slack_state_group", { p_state_hash: hash }, z.uuid());
     const grant = await slack.exchange(c.var.slack, code, redirect);
     const cipher = await slack.encryptToken(c.var.slack.key, groupId, { workspaceId: grant.team.id, token: grant.access_token });
-    const id = await c.var.db.rpc("fm_group_slack_complete", { p_state_hash: hash, p_workspace_id: grant.team.id,
-      p_workspace_name: grant.team.name, p_bot_user_id: grant.bot_user_id, p_token_cipher: cipher }, z.uuid());
+    const id = await service.complete({ state: hash, workspaceId: grant.team.id, workspaceName: grant.team.name,
+      botUserId: grant.bot_user_id, cipher });
     return c.json({ group_id: id });
   })
   .use(`${base}/*`, configured)
@@ -151,17 +165,18 @@ export const groupSlack = new Hono<SlackEnv>()
   })
   .get(base, validate("param", groupParam), async c =>
     c.json(await readConnection(c.var.db, c.req.valid("param").groupId) ?? { connected: false }))
-  .get(`${base}/channels`, validate("param", groupParam), async c =>
-    c.json({ channels: await ownerChannels(c, c.req.valid("param").groupId) }))
+  .get(`${base}/channels`, validate("param", groupParam), async c => {
+    const { channels } = await ownerChannels(c, serviceDb(c), c.req.valid("param").groupId);
+    return c.json({ channels });
+  })
   .put(`${base}/channel`, validate("param", groupParam), validate("json", destination), async c => {
     const { groupId } = c.req.valid("param");
     const selected = c.req.valid("json");
-    const list = await ownerChannels(c, groupId);
-    const channel = list.find(row => row.id === selected.channel_id);
+    const service = serviceDb(c);
+    const { revision, channels } = await ownerChannels(c, service, groupId);
+    const channel = channels.find(row => row.id === selected.channel_id);
     if (!channel) throw new HttpError(400, "invalid_slack_channel");
-    await c.var.db.rpc("fm_group_slack_set_channel", {
-      p_group_id: groupId, p_channel_id: channel.id, p_channel_name: channel.name,
-    }, z.unknown());
+    await service.setChannel(groupId, { revision, id: channel.id, name: channel.name });
     return c.body(null, 204);
   })
   // 停止したグループでも owner は解除できる。Slack 側の失効に失敗しても、復号できなくても、DB からは消す。
