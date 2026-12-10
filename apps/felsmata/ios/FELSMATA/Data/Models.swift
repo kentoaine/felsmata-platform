@@ -165,7 +165,8 @@ enum Timeline {
         events.first { $0.start > now }
     }
 
-    static func slots(plan: DayPlanDTO, taskTitles: [UUID: String], now: Date, calendar: Calendar = .current) -> [Slot] {
+    static func slots(plan: DayPlanDTO, taskTitles: [UUID: String], now: Date, calendar: Calendar = .current,
+                      sentSchedule: LifeBlockSchedule.Plan? = nil, lifeBlocks: [LifeBlock] = []) -> [Slot] {
         struct Entry {
             var start: Date
             var end: Date
@@ -174,7 +175,8 @@ enum Timeline {
             var taskID: UUID?
         }
         let day = dayRange(containing: now, calendar: calendar)
-        var entries = events(plan.events, in: day).map {
+        let displayEvents = sentSchedule?.displayEvents(plan.events, currentBlocks: lifeBlocks) ?? plan.events
+        var entries = events(displayEvents, in: day).map {
             Entry(start: $0.start, end: $0.end, kind: .fixed, name: $0.title.isEmpty ? "予定" : $0.title)
         }
         for block in plan.blocks {
@@ -207,5 +209,22 @@ enum Timeline {
 
     static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = .current) -> Bool {
         !slots.isEmpty || planDate == Timestamp.day(now, calendar: calendar)
+    }
+}
+
+extension LifeBlockSchedule.Plan {
+    /// 応答は送信順。題も両端も同じカレンダーの予定があっても、後ろに足した帯だけに名前を戻す。
+    fileprivate func displayEvents(_ echoed: [BusyInterval], currentBlocks: [LifeBlock]) -> [BusyInterval] {
+        let localStart = events.count - localBlocks.count
+        return echoed.enumerated().compactMap { index, event in
+            let offset = index - localStart
+            guard event.title.isEmpty, localBlocks.indices.contains(offset) else { return event }
+            let sent = localBlocks[offset]
+            guard event.start == sent.start, event.end == sent.end else { return event }
+            guard let current = currentBlocks.first(where: { $0.id == sent.blockID }),
+                  current.blocksTasks, current.schedule == sent.schedule else { return nil }
+            let name = current.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return BusyInterval(start: event.start, end: event.end, title: name.isEmpty ? "置かない時間" : name)
+        }
     }
 }

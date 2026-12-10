@@ -7,7 +7,7 @@ actor SampleServer {
     private var categories: [CategoryDTO]
     private var tasks: [TaskDTO]
     private(set) var requests: [String] = []
-    private let now: Date
+    let now: Date
     private var offline: Bool
 
     private static let encoder: JSONEncoder = {
@@ -116,7 +116,9 @@ actor SampleServer {
             }
             return try reply(["error": "step_not_found"], status: 404)
         case ("POST", "plan", 3):
-            return try reply(plan())
+            struct Input: Decodable { var events: [BusyInterval] }
+            let input = try APIClient.decoder.decode(Input.self, from: body)
+            return try reply(plan(events: input.events))
         case ("GET", "calls", 2):
             return try reply(CallsResponse(calls: [CallDTO(id: UUID(), kind: "morning", startedAt: now.addingTimeInterval(-7200),
                                                            endedAt: now.addingTimeInterval(-6960), summary: "")]))
@@ -125,7 +127,7 @@ actor SampleServer {
         }
     }
 
-    private func plan() -> DayPlanDTO {
+    private func plan(events: [BusyInterval]) -> DayPlanDTO {
         let hour = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
         func at(_ minutes: Int) -> Date { hour.addingTimeInterval(TimeInterval(minutes * 60)) }
         func block(_ kind: String, _ start: Int, _ length: Int, task: Int? = nil) -> PlanBlock {
@@ -139,13 +141,20 @@ actor SampleServer {
             date: Timestamp.day(now), level: "steady",
             blocks: [block("focus", 0, 25, task: 0), block("break", 25, 5), block("focus", 150, 25, task: 1),
                      block("break", 175, 5), block("focus", 180, 25, task: 1), block("break", 205, 15)],
-            events: [BusyInterval(start: at(-60), end: at(-5), title: "講義"), BusyInterval(start: at(30), end: at(90), title: "チームMTG"),
-                     BusyInterval(start: at(300), end: at(420), title: "実験")],
+            events: events,
             windDownAt: bedtime.addingTimeInterval(-3600), bedtimeAt: bedtime, sleepDebtMinutes: 40)
     }
 }
 
 enum SampleData {
+    private static func calendarEvents(now: Date) -> [BusyInterval] {
+        let hour = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
+        func at(_ minutes: Int) -> Date { hour.addingTimeInterval(TimeInterval(minutes * 60)) }
+        return [BusyInterval(start: at(-60), end: at(-5), title: "講義"),
+                BusyInterval(start: at(30), end: at(90), title: "チームMTG"),
+                BusyInterval(start: at(300), end: at(420), title: "実験")]
+    }
+
     /// 60 日ぶんの、それらしく揺れる健康の値。
     static func metrics(now: Date = .now, days: Int = 60) -> [DailyMetrics] {
         var state: UInt64 = 42
@@ -175,9 +184,10 @@ enum SampleData {
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: {
             try await server.respond(to: $0)
         })
+        let events = calendarEvents(now: server.now)
         return Store(api: api, database: database, sources: DeviceSources(
             healthMetrics: { days in metrics(days: max(days, 60)) },
-            events: { _, _ in [] },
+            events: { start, end in events.filter { $0.end > start && $0.start < end } },
             currentPlace: { nil }))
     }
 }
