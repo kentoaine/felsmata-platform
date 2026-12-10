@@ -79,6 +79,7 @@ export interface Delivery {
 /**
  * 登録された環境で送る。APNs が 400 BadDeviceToken と答えたときだけ、もう一方の環境で 1 回送る。
  * 400 は APNs が受け取りを断った確定の応答で、端末には届いていないので、二重に鳴らない。
+ * 両方が BadDeviceToken なら最初の失敗を返す。もう一方が別の理由で失敗したときは、その結果をそのまま返す。
  */
 export async function deliverVoipPush(env: Env, device: VoipDevice, push: VoipPush): Promise<Delivery> {
   const first = await sendVoipPush(env, device.token, device.environment, push);
@@ -86,5 +87,6 @@ export async function deliverVoipPush(env: Env, device: VoipDevice, push: VoipPu
   const other = device.environment === "production" ? "sandbox" : "production";
   const second = await sendVoipPush(env, device.token, other, push);
   if (second.ok) return { result: second, environment: other };
-  return { result: { ...first, unregistered: second.unregistered }, environment: device.environment };
+  const bothRejected = second.status === 400 && second.reason === "BadDeviceToken";
+  return { result: bothRejected ? first : second, environment: device.environment };
 }

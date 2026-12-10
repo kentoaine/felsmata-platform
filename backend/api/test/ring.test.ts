@@ -575,17 +575,8 @@ describe("CallScheduler の APNs 環境", () => {
     });
   });
 
-  it.each<[string, Answer | "network"]>([
-    ["403 BadEnvironmentKeyIdInToken", [403, "BadEnvironmentKeyIdInToken"]],
-    ["通信失敗", "network"],
-  ])("もう一方が %s なら端末を残し、最初の 400 BadDeviceToken を記録して鳴らし直さない", async (_name, other) => {
-    if (other === "network") {
-      apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] }).mockImplementation((url) => url.includes("sandbox")
-        ? Promise.reject(new TypeError("fetch failed"))
-        : Promise.resolve(Response.json({ reason: "BadDeviceToken" }, { status: 400 })));
-    } else {
-      apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: other });
-    }
+  it("もう一方が 403 BadEnvironmentKeyIdInToken なら端末を残し、その失敗を記録する（鳴らし直さない）", async () => {
+    apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [403, "BadEnvironmentKeyIdInToken"] });
     const { object, alarmAt } = scheduler(await env("KEYENVOTHER"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
@@ -593,9 +584,54 @@ describe("CallScheduler の APNs 環境", () => {
     vi.setSystemTime(at);
     await object.alarm();
     expect(await object.status()).toMatchObject({
-      device: true, deviceEnvironment: "production", last: { outcome: "failed", status: 400, reason: "BadDeviceToken" },
+      device: true, deviceEnvironment: "production", last: { outcome: "failed", status: 403, reason: "BadEnvironmentKeyIdInToken" },
     });
     expect(alarmAt()).toBe(at + DAY);
+  });
+
+  it.each<[string, () => void]>([
+    ["通信失敗", () => apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] }).mockImplementation((url) => url.includes("sandbox")
+      ? Promise.reject(new TypeError("fetch failed"))
+      : Promise.resolve(Response.json({ reason: "BadDeviceToken" }, { status: 400 })))],
+    ["503", () => apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [503, "ServiceUnavailable"] })],
+  ])("もう一方が %s なら端末を残し、その失敗を記録して10分後に鳴らし直す", async (_name, arrange) => {
+    arrange();
+    const { object, alarmAt } = scheduler(await env("KEYENVTRANS"));
+    await object.setDevice(token, "production");
+    await object.setRules(rules());
+    const at = start + 60_000;
+    vi.setSystemTime(at);
+    await object.alarm();
+    const status = await object.status();
+    expect(status).toMatchObject({ device: true, deviceEnvironment: "production", last: { outcome: "failed" } });
+    expect(status.last?.reason).not.toBe("BadDeviceToken");
+    expect(alarmAt()).toBe(at + 10 * 60_000);
+  });
+
+  it("もう一方が 410 なら端末を消し、410 を記録する", async () => {
+    apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [410, "Unregistered"] });
+    const { object } = await ringOnce("production", "KEYENV410B");
+    await object.alarm();
+    expect(await object.status()).toMatchObject({ device: false, last: { outcome: "failed", status: 410, reason: "Unregistered" } });
+  });
+
+  it("sandbox で登録した端末が sandbox で BadDeviceToken なら、production で送って production を覚える", async () => {
+    const fetchMock = apnsByEnvironment({ production: [200], sandbox: [400, "BadDeviceToken"] });
+    const { object } = await ringOnce("sandbox", "KEYENVREV00");
+    await object.alarm();
+    expect(hostsOf(fetchMock)).toEqual(["api.sandbox.push.apple.com", "api.push.apple.com"]);
+    expect(await object.status()).toMatchObject({ device: true, deviceEnvironment: "production", last: { outcome: "sent" } });
+  });
+
+  it("送信中に届いた試しの着信は、アラームの書き戻しで消えない", async () => {
+    const { object } = await ringOnce("production", "KEYENVTEST0");
+    const fetchMock = apnsByEnvironment({ production: [200], sandbox: [200] });
+    fetchMock.mockImplementation(async () => {
+      await object.ringTest(60);
+      return new Response(null, { status: 200 });
+    });
+    await object.alarm();
+    expect((await object.status()).next).toMatchObject({ kind: "checkin", test: true });
   });
 
   it.each<[number, string]>([[403, "InvalidProviderToken"], [410, "Unregistered"], [503, "ServiceUnavailable"]])(

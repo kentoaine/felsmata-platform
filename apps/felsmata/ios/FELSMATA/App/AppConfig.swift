@@ -1,6 +1,7 @@
 import Foundation
 
-/// APNs の宛先。entitlement の aps-environment と同じビルド設定（APS_ENVIRONMENT）から決める。
+/// APNs の宛先の申告。ビルド設定（APS_ENVIRONMENT）から決める。
+/// Release を開発署名で実機に入れると署名後の aps-environment とずれるが、サーバーは BadDeviceToken のときもう一方の環境で送り直す。
 enum PushEnvironment: String, Encodable, Equatable {
     case sandbox, production
 

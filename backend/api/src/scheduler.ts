@@ -188,8 +188,8 @@ export class CallScheduler extends DurableObject<Env> {
       if (isAnchor(kind) && date !== undefined && date > (done[kind] ?? "")) done[kind] = date;
     }
     await this.ctx.storage.put("done", done);
-    const kept = calls.filter((call) => call.at > now && (call.test || call.retry));
     const call = due.at(-1);
+    let retryAt: number | null = null;
     if (call) {
       const registration = await this.ctx.storage.get<string>(deviceKeys);
       const token = registration.get("voipToken");
@@ -209,11 +209,13 @@ export class CallScheduler extends DurableObject<Env> {
       } else if (delivery?.result.ok && delivery.environment !== environment) {
         if (await this.registrationUnchanged(registration)) await this.ctx.storage.put("voipEnvironment", delivery.environment);
       }
-      const retryAt = isAnchor(call.kind) && call.date !== undefined && !call.retry && shouldRetry(result)
-        ? retryAfter(await this.ctx.storage.get<CallRules>("rules"), now)
-        : null;
-      if (retryAt !== null) kept.push({ at: retryAt, kind: call.kind, retry: true });
+      if (isAnchor(call.kind) && call.date !== undefined && !call.retry && shouldRetry(result)) {
+        retryAt = retryAfter(await this.ctx.storage.get<CallRules>("rules"), now);
+      }
     }
+    // 送信の間に届いた試しの着信や応答を消さないよう、保存済みの予定から読み直す。
+    const kept = upcoming(await this.stored(), now).filter((c) => c.at > now && (c.test || c.retry));
+    if (retryAt !== null && call) kept.push({ at: retryAt, kind: call.kind, retry: true });
     await this.replan(kept, now);
   }
 
