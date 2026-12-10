@@ -1,6 +1,8 @@
 \set ON_ERROR_STOP on
 begin;
 insert into auth.users select md5(actor)::uuid from unnest(array['owner','author','assignee','member','outsider']) actor;
+insert into public.fm_profiles (user_id, onboarded_at)
+  select md5(actor)::uuid, now() from unnest(array['owner','author','assignee','member']) actor;
 set local role authenticated;
 create function pg_temp.login(person uuid) returns text language sql as
 $$ select set_config('request.jwt.claim.sub', person::text, true) $$;
@@ -27,12 +29,13 @@ declare
   assignee uuid := md5('assignee')::uuid; member_id uuid := md5('member')::uuid;
   outsider uuid := md5('outsider')::uuid; grp uuid := gen_random_uuid(); second_group uuid := gen_random_uuid();
   shared_owners_group uuid := gen_random_uuid();
-  kind uuid; other_kind uuid; personal uuid; team uuid; revoked uuid; actor uuid; departure text; relation text;
+  kind uuid; other_kind uuid; personal uuid; team uuid; revoked uuid; issued_id uuid; actor uuid; departure text; relation text;
   denied text[] := array['42501']; invalid text[] := array['23514'];
   change_status text := 'update fm_group_tasks set status=case status when ''todo'' then ''doing'' when ''doing'' then ''done'' else ''todo'' end where id=$1';
   assign text := 'insert into fm_group_task_assignments(task_id,user_id) values ($1,$2)';
   add_task text := 'insert into fm_group_tasks(group_id,type_id,scope,title) values ($1,$2,''team'',''チーム'')';
   token text; expired_token text; revoked_token text; other_token text; token_hash text;
+  preview text := 'select fm_group_invite_preview($4)';
   accept_invite text := 'select fm_group_accept_invite(p_token => $4)';
   issue_invite text := 'select fm_group_issue_invite($1,$4::interval)';
   approve text := 'select fm_group_approve_membership($1,$2)';
@@ -62,11 +65,16 @@ begin
   revoked_token := fm_group_issue_invite(grp);
   update fm_group_invites set revoked_at=now() where group_id=grp returning id into strict revoked;
   expired_token := fm_group_issue_invite(grp, interval '1 microsecond');
-  token := fm_group_issue_invite(grp);
+  other_token := fm_group_issue_invite(second_group);
+  select link.id into strict issued_id from fm_group_issue_invite_link(grp) link;
+  perform pg_temp.expect('select id, created_at, expires_at from fm_group_invites where id=$1 and revoked_at is null', 1, array[issued_id]);
+  select link.token into strict token from fm_group_issue_invite_link(grp) link;
+  perform pg_temp.expect('select id from fm_group_invites where id=$1 and revoked_at is not null', 1, array[issued_id]);
+  perform pg_temp.expect('select 1 where fm_group_invite_preview($4)=''グループB''', 1, '{}', '{}', other_token);
   token_hash := encode(sha256(convert_to(token,'UTF8')),'hex');
   perform set_config('test.invite_hash',token_hash,true);
   perform pg_temp.expect('update fm_group_invites set revoked_at=null where id=$1', 0, array[revoked], denied);
-  perform pg_temp.expect('select id from fm_group_invites', 3);
+  perform pg_temp.expect('select id from fm_group_invites', 5);
   perform pg_temp.expect('select token_hash from fm_group_invites', 0, '{}', denied);
   perform set_config('request.jwt.claims','{"is_anonymous":true}',true);
   perform pg_temp.expect('select 1 where fm_group_role($1) is not null', 0, array[grp]);
@@ -74,7 +82,19 @@ begin
   perform pg_temp.expect('select fm_group_create(gen_random_uuid(),''匿名'')', 0, '{}', denied);
   perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day');
   perform pg_temp.expect(accept_invite, 0, '{}', denied, token);
+  perform pg_temp.expect(preview, 0, '{}', denied, token);
   perform set_config('request.jwt.claims','{}',true);
+  perform pg_temp.login(outsider);
+  perform pg_temp.expect('select 1 where fm_group_invite_preview($4)=''グループA''', 1, '{}', '{}', token);
+  perform pg_temp.expect(preview, 0, '{}', denied, expired_token, 'invite expired');
+  perform pg_temp.expect(preview, 0, '{}', denied, revoked_token, 'invite revoked');
+  perform pg_temp.expect(preview, 0, '{}', denied, token_hash);
+  perform pg_temp.expect(accept_invite, 0, '{}', denied, token, 'app required');
+  insert into fm_profiles (user_id) values (outsider);
+  perform pg_temp.expect(accept_invite, 0, '{}', denied, token, 'app required');
+  perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1', 0, array[grp]);
+  update fm_profiles set onboarded_at=now() where user_id=outsider;
+  perform pg_temp.expect('select * from fm_group_issue_invite_link($1)', 0, array[grp], denied);
   perform pg_temp.login(author_id);
   perform pg_temp.expect('select fm_group_accept_invite(p_token_hash => $4)', 0, '{}', array['42883'], token_hash);
   perform pg_temp.expect(accept_invite, 0, '{}', denied, token_hash);
@@ -227,6 +247,7 @@ begin
   perform fm_group_set_role(shared_owners_group,assignee,'owner');
   perform pg_temp.login(assignee);
   update fm_group_groups set status='stopped' where id=grp;
+  perform pg_temp.expect(preview, 0, '{}', denied, token);
   perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day');
   perform pg_temp.expect('select fm_group_set_membership($1,$2,''removed'')', 0, array[grp,member_id], denied);
   perform pg_temp.expect(approve, 0, array[grp,outsider], denied);
@@ -245,7 +266,7 @@ select pg_temp.expect('select id from fm_group_groups where name=''グループB
 select pg_temp.expect('select id from fm_group_groups where name=''グループC'' and status=''active''', 1);
 set local role anon;
 select pg_temp.expect('select fm_group_accept_invite(p_token => ''placeholder'')', 0, '{}', array['42501']);
-select pg_temp.expect('select 1 from unnest(array[''fm_group_accept_invite(text)'',''fm_group_issue_invite(uuid,interval)'',''fm_group_set_join_approval(uuid,text)''])
+select pg_temp.expect('select 1 from unnest(array[''fm_group_accept_invite(text)'',''fm_group_invite_preview(text)'',''fm_group_issue_invite_link(uuid)'',''fm_group_issue_invite(uuid,interval)'',''fm_group_set_join_approval(uuid,text)''])
   as f where has_function_privilege(current_user,f,''execute'')', 0);
 select pg_temp.expect('select count(id) from fm_group_groups', 0, '{}', array['42501']);
 rollback;

@@ -1,28 +1,44 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { inviteStorageKey } from "./InviteEntry";
-import { acceptInvite } from "./members";
+import { acceptInvite, inviteFailure, previewInvite } from "./members";
 import type { ListTeams, Team } from "./teams";
 
 const messages = {
   pending: "owner の承認を待っています。",
   invite_expired: "招待リンクの期限が切れています。新しいリンクを依頼してください。",
   invite_revoked: "招待リンクは取り消されました。新しいリンクを依頼してください。",
+  app_required: "先に iPhone の FELSMATA アプリを使い始めてください。",
   invalid: "招待リンクが無効です。リンクを確認してください。",
 };
+
+function clearInvite(token: string | null) {
+  if (sessionStorage.getItem(inviteStorageKey) === token) sessionStorage.removeItem(inviteStorageKey);
+}
 
 export function JoinPage({ teams, listTeams, onJoined }: {
   teams: readonly Team[]; listTeams: ListTeams; onJoined: (teams: readonly Team[]) => void;
 }) {
   const navigate = useNavigate();
-  const token = useRef<string | null>(null);
+  const [token] = useState(() => sessionStorage.getItem(inviteStorageKey));
+  const [name, setName] = useState("");
+  const [notice, setNotice] = useState<keyof typeof messages>();
   const [message, setMessage] = useState("");
   useEffect(() => {
-    const saved = sessionStorage.getItem(inviteStorageKey);
-    sessionStorage.removeItem(inviteStorageKey);
-    if (saved) token.current = saved;
-    if (!token.current) setMessage(messages.invalid);
-  }, []);
+    if (!token) { setNotice("invalid"); return; }
+    let active = true;
+    void previewInvite(token).then(result => { if (active) setName(result.name); }, async error => {
+      const failure = await inviteFailure(error);
+      if (!active) return;
+      if (failure) {
+        if (failure !== "app_required") clearInvite(token);
+        setNotice(failure);
+      } else {
+        setMessage("招待を確認できませんでした。ページを再読み込みしてください。");
+      }
+    });
+    return () => { active = false; };
+  }, [token]);
   const [busy, setBusy] = useState(false);
   const [joined, setJoined] = useState(false);
   const [choices, setChoices] = useState<readonly Team[]>([]);
@@ -45,26 +61,35 @@ export function JoinPage({ teams, listTeams, onJoined }: {
     let accepted = joined;
     try {
       if (!accepted) {
-        const invite = token.current;
-        token.current = null;
-        if (!invite) { setMessage(messages.invalid); return; }
-        const status = await acceptInvite(invite);
-        if (status !== "active") { setMessage(messages[status]); return; }
+        if (!token || !name || notice) return;
+        const { status } = await acceptInvite(token);
+        clearInvite(token);
+        if (status === "pending") { setNotice(status); return; }
         accepted = true;
         setJoined(true);
       }
       await openTeam();
-    } catch {
-      setMessage(accepted ? "参加しました。チーム一覧を読み込めませんでした。" : "参加できませんでした。招待リンクをもう一度開いてください。");
+    } catch (error) {
+      const failure = accepted ? undefined : await inviteFailure(error);
+      if (failure) {
+        if (failure !== "app_required") clearInvite(token);
+        setNotice(failure);
+      } else {
+        setMessage(accepted ? "参加しました。チーム一覧を読み込めませんでした。" : "参加できませんでした。もう一度お試しください。");
+      }
     } finally {
       setBusy(false);
     }
   }
 
+  const showInvite = name && !joined && (!notice || notice === "app_required");
   return <main className="login"><section className="login-card">
-    <h1>チームに参加</h1>
-    {message ? <p role="status">{message}</p> : <p>参加すると、このチームのタスクが見えます。睡眠時間や心拍などの数値、通話の内容は見えません。</p>}
-    {!message && <button disabled={busy} onClick={() => void join()}>参加する</button>}
+    <h1>{showInvite ? `${name} に参加します` : "チームに参加"}</h1>
+    {showInvite && <p>参加すると、このチームのタスクが見えます。睡眠時間や心拍などの数値、通話の内容は見えません。チーム名はあとから変更でき、参加したチームを抜けることもできます。</p>}
+    {notice ? <p role="status">{messages[notice]}</p> : message ? <p role="status">{message}</p>
+      : !name && <p role="status">招待を確認しています。</p>}
+    {showInvite &&
+      <button disabled={busy || !!notice} onClick={() => void join()}>参加する</button>}
     {message && joined && !choices.length && <button disabled={busy} onClick={() => void join()}>チーム一覧を読み直す</button>}
     {choices.map(team => <Link key={team.id} to={`/t/${encodeURIComponent(team.id)}/tasks`} replace>{team.name}</Link>)}
   </section></main>;

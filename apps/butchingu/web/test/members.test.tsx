@@ -7,12 +7,17 @@ import type { GroupMember } from "../src/members";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
+const invitesPath = "/v1/groups/g/invites";
+const invite = { id: "link", created_at: "2026-12-10T01:00:00Z", expires_at: "2026-12-17T01:00:00Z" };
 const path = "/v1/groups/g/members";
 const me: GroupMember = { user_id: "me", role: "owner", status: "active" };
 const other: GroupMember = { user_id: "other", role: "member", status: "pending" };
 
-function open(members: GroupMember[]) {
-  request.mockResolvedValueOnce(Response.json({ members }));
+function open(members: GroupMember[], invites: typeof invite[] = []) {
+  request.mockImplementation((url) => {
+    if (url === invitesPath) return Promise.resolve(Response.json({ invites }));
+    throw new Error("想定外のリクエスト");
+  }).mockResolvedValueOnce(Response.json({ members }));
   render(<MemoryRouter initialEntries={["/t/g/members"]}><TeamShell userId="me" onSignOut={vi.fn()}
     listTeams={() => Promise.resolve([{ id: "g", name: "研究会", join_approval: "none" }])} /></MemoryRouter>);
 }
@@ -32,7 +37,7 @@ it("owner は承認待ちのメンバーを承認し、取り外せる", async (
     .mockResolvedValueOnce(Response.json({ members: [me] }));
   fireEvent.click(screen.getByRole("button", { name: "外す" }));
   await waitFor(() => expect(screen.queryByText("メンバー other")).toBeNull());
-  expect(request.mock.calls).toEqual([
+  expect(request.mock.calls.filter(([url]) => url !== invitesPath)).toEqual([
     [path], [path + "/other/approve", { method: "POST" }], [path], [path + "/other", { method: "DELETE" }], [path],
   ]);
 });
@@ -47,7 +52,7 @@ it("owner は承認設定を保存し、発行したリンクを閉じるまで�
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle.checked).toBe(true));
   expect(request).toHaveBeenCalledWith("/v1/groups/g/join-approval", expect.objectContaining({ method: "PATCH", body: '{"mode":"required"}' }));
-  request.mockResolvedValueOnce(Response.json({ url }));
+  request.mockResolvedValueOnce(Response.json({ id: invite.id, url }));
   fireEvent.click(screen.getByRole("button", { name: "招待リンクを作る" }));
   expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "招待リンク" })).value).toBe(url);
   expect(request).toHaveBeenCalledWith("/v1/groups/g/invites", { method: "POST" });
@@ -59,9 +64,22 @@ it("owner は承認設定を保存し、発行したリンクを閉じるまで�
   expect(screen.getByRole("button", { name: "招待リンクを作る" })).toBeTruthy();
 });
 
+it("owner は発行済みのリンクを日時で確認し、選んだリンクを取り消せる", async () => {
+  open([me], [invite]);
+  const revoke = await screen.findByRole("button", { name: "取り消す" });
+  expect(Array.from(revoke.closest("li")?.querySelectorAll("time") ?? [], time => time.dateTime))
+    .toEqual([invite.created_at, invite.expires_at]);
+  request.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(Response.json({ invites: [] }));
+  fireEvent.click(revoke);
+  await screen.findByText("有効な招待リンクはありません。");
+  expect(request).toHaveBeenCalledWith(invitesPath + "/link", { method: "DELETE" });
+  expect(screen.queryByRole("button", { name: "取り消す" })).toBeNull();
+});
+
 it("一般メンバーには一覧だけが見える", async () => {
   open([{ ...me, role: "member" }, { ...other, status: "active" }]);
   await screen.findByText("メンバー other");
   expect(screen.queryByRole("button", { name: /招待リンク|承認|外す/ })).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(request).not.toHaveBeenCalledWith(invitesPath);
 });

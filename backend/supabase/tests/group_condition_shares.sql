@@ -2,6 +2,8 @@
 begin;
 insert into auth.users select md5('share-' || actor)::uuid
   from unnest(array['owner','overall','axes','hidden','waiting','pending','outsider']) actor;
+insert into public.fm_profiles (user_id, onboarded_at)
+  select md5('share-' || actor)::uuid, now() from unnest(array['overall','axes','hidden','waiting','pending']) actor;
 insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, recovery_score, schedule_score,
     sleep_band, recovery_band, schedule_band)
   select md5('share-' || actor)::uuid, fm_private.group_plan_day(now()) - lag, 70, 'good', 60, 50, 40, 'high', 'mid', 'low'

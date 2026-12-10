@@ -68,9 +68,9 @@ export class Db {
         if (failure.success && failure.data.code === "23514") throw new HttpError(400, "invalid_input");
         if (failure.success) throw new HttpError(409, "consent_version_not_approved");
       }
-      if (endpoint.name === "fm_group_accept_invite" && response.status === 403) {
-        const failure = z.object({ message: z.enum(["invite expired", "invite revoked"]) }).safeParse(await response.json().catch(() => null));
-        if (failure.success) throw new HttpError(403, failure.data.message === "invite expired" ? "invite_expired" : "invite_revoked");
+      if ((endpoint.name === "fm_group_accept_invite" || endpoint.name === "fm_group_invite_preview") && response.status === 403) {
+        const failure = z.object({ message: z.enum(["invite expired", "invite revoked", "app required"]) }).safeParse(await response.json().catch(() => null));
+        if (failure.success) throw new HttpError(403, failure.data.message.replace(" ", "_"));
       }
       // iOS は 401 をサインアウト扱いする。Worker のキー設定や上流の JWT 拒否で再サインインを促さないよう 502 を返す。
       if (response.status === 401) throw new HttpError(502, "database_unauthorized");

@@ -36,6 +36,16 @@ export const groups = new Hono<AppEnv>()
     return c.json({ id: groupId }, 201);
   })
   .get("/", async (c) => c.json({ groups: await c.var.db.select("fm_group_groups", "select=*&order=created_at,id", group) }))
+  .post("/invites/accept", limitGroupAction("accept"), validate("json", invite), async (c) => {
+    const { token } = c.req.valid("json");
+    const status = await c.var.db.rpc("fm_group_accept_invite", { p_token: token }, z.enum(["pending", "active"]));
+    return c.json({ status });
+  })
+  .post("/invites/preview", limitGroupAction("accept"), validate("json", invite), async (c) => {
+    const { token } = c.req.valid("json");
+    const name = await c.var.db.rpc("fm_group_invite_preview", { p_token: token }, z.string());
+    return c.json({ name });
+  })
   .get("/:groupId", validate("param", groupParam), async (c) => {
     const { groupId } = c.req.valid("param");
     return c.json(one(await c.var.db.select("fm_group_groups", `id=eq.${groupId}`, group)));
@@ -63,12 +73,19 @@ export const groups = new Hono<AppEnv>()
     await c.var.db.rpc("fm_group_set_membership", { p_group_id: groupId, p_user_id: c.var.user.userId, p_status: "left" }, z.unknown());
     return c.body(null, 204);
   })
+  .get("/:groupId/invites", validate("param", groupParam), async (c) => {
+    const filter = groupFilter(c.req.valid("param").groupId);
+    const query = `${filter}&select=id,created_at,expires_at&revoked_at=is.null&expires_at=gt.${new Date().toISOString()}&order=created_at.desc,id`;
+    const invites = await c.var.db.select("fm_group_invites", query, z.object({ id: uuid, created_at: timestamp, expires_at: timestamp }));
+    return c.json({ invites });
+  })
   .post("/:groupId/invites", validate("param", groupParam), async (c) => {
     const { groupId } = c.req.valid("param");
-    const token = await c.var.db.rpc("fm_group_issue_invite", { p_group_id: groupId }, z.string().min(1));
+    const [{ id, token }] = await c.var.db.rpc("fm_group_issue_invite_link", { p_group_id: groupId },
+      z.tuple([z.object({ id: uuid, token: z.string().min(1) })]));
     const origin = butchinguWebOrigin(c.req.header("Origin") ?? "", c);
     c.header("Cache-Control", "no-store");
-    return c.json({ token, url: origin ? `${origin}/join#${token}` : null, expires_in_days: 7 }, 201);
+    return c.json({ id, token, url: origin ? `${origin}/join#${token}` : null, expires_in_days: 7 }, 201);
   })
   .patch("/:groupId/join-approval", validate("param", groupParam), validate("json", z.strictObject({ mode: approvalMode })), async (c) => {
     const { groupId } = c.req.valid("param");
@@ -80,9 +97,4 @@ export const groups = new Hono<AppEnv>()
     const filter = `${groupFilter(groupId)}&id=eq.${inviteId}&revoked_at=is.null`;
     one(await c.var.db.update("fm_group_invites", filter, { revoked_at: new Date().toISOString() }, group.pick({ id: true }), "id"));
     return c.body(null, 204);
-  })
-  .post("/invites/accept", limitGroupAction("accept"), validate("json", invite), async (c) => {
-    const { token } = c.req.valid("json");
-    const status = await c.var.db.rpc("fm_group_accept_invite", { p_token: token }, z.enum(["pending", "active"]));
-    return c.json({ status });
   });

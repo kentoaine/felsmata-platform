@@ -12,6 +12,7 @@ const rpcs = [
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
   "fm_replace_task_steps",
+  "fm_group_issue_invite_link", "fm_group_invite_preview",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
   "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_condition_shares", "fm_group_set_share", "fm_group_hide_all_shares",

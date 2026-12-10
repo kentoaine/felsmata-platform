@@ -3,6 +3,41 @@ begin;
 alter table public.fm_group_groups add column join_approval text not null default 'none'
   check (join_approval in ('none', 'required'));
 
+grant select (created_at) on public.fm_group_invites to authenticated;
+
+create function public.fm_group_issue_invite_link(p_group_id uuid) returns table(id uuid, token text)
+language plpgsql security definer set search_path = '' as $$
+declare new_id uuid;
+begin
+  token := public.fm_group_issue_invite(p_group_id);
+  select v.id into strict new_id from public.fm_group_invites v
+    where v.group_id = p_group_id and v.token_hash = encode(sha256(convert_to(token, 'UTF8')), 'hex');
+  update public.fm_group_invites v set revoked_at = now()
+    where v.group_id = p_group_id and v.id <> new_id and v.revoked_at is null and v.expires_at > clock_timestamp();
+  id := new_id;
+  return next;
+end $$;
+
+create function public.fm_group_invite_preview(p_token text) returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  group_name text;
+  revoked timestamptz;
+  expiry timestamptz;
+begin
+  if fm_private.group_user_id() is null then raise insufficient_privilege; end if;
+  select g.name, v.revoked_at, v.expires_at into group_name, revoked, expiry
+    from public.fm_group_groups g join public.fm_group_invites v on v.group_id = g.id
+    where v.token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex') and g.status = 'active';
+  if not found then raise insufficient_privilege; end if;
+  if revoked is not null then raise insufficient_privilege using message = 'invite revoked'; end if;
+  if expiry <= clock_timestamp() then raise insufficient_privilege using message = 'invite expired'; end if;
+  return group_name;
+end $$;
+
+revoke all on function public.fm_group_invite_preview(text), public.fm_group_issue_invite_link(uuid) from public, anon;
+grant execute on function public.fm_group_invite_preview(text), public.fm_group_issue_invite_link(uuid) to authenticated;
+
 create or replace function public.fm_group_accept_invite(p_token text) returns text
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -20,6 +55,9 @@ begin
   select * into invite from public.fm_group_invites where id = invite_id for share;
   if not found or invite.revoked_at is not null then raise insufficient_privilege using message = 'invite revoked'; end if;
   if invite.expires_at <= clock_timestamp() then raise insufficient_privilege using message = 'invite expired'; end if;
+  if not exists (select from public.fm_profiles where user_id = actor and onboarded_at is not null) then
+    raise insufficient_privilege using message = 'app required';
+  end if;
   select * into membership from public.fm_group_memberships
     where group_id = invite.group_id and user_id = actor for update;
   if membership.status = 'active' then return 'active'; end if;

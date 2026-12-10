@@ -2,6 +2,7 @@
 -- どちらが先に確定しても、範囲の行は残らない。
 create extension if not exists dblink;
 insert into auth.users select md5(actor)::uuid from unnest(array['share-race-owner','share-race-member']) actor;
+insert into fm_profiles (user_id, onboarded_at) values (md5('share-race-member')::uuid, now());
 insert into fm_private.share_policy_versions values ('v-race', now());
 
 do $$
