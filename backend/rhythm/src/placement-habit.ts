@@ -24,6 +24,7 @@ const LOADS: readonly TaskLoad[] = ["light", "normal", "heavy"];
 export interface PlacementSample {
   planDate: string;
   load: TaskLoad;
+  firstPlacedAt: number;
   placedAt: number;
   outcome: "pending" | "done" | "missed" | "dropped";
   doneAt: number | null;
@@ -61,7 +62,7 @@ export const DEFAULT_PLACEMENT_HABIT: PlacementHabit = {
 };
 
 function validDateAndTimeZone(date: string, timeZone: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || typeof timeZone !== "string") return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < "1970-01-01" || typeof timeZone !== "string") return false;
   const midnight = new Date(`${date}T00:00:00Z`);
   if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date) return false;
   try {
@@ -109,8 +110,8 @@ function focusBoundary({ timeZone, focusSessions }: PlacementHabitInput, history
   return { boundaryMinute, sessions };
 }
 
-function countedPlacement({ load, outcome, placedAt, doneAt }: PlacementSample): boolean {
-  if (!LOADS.includes(load) || !validTime(placedAt)) return false;
+function countedPlacement({ load, outcome, firstPlacedAt, placedAt, doneAt }: PlacementSample): boolean {
+  if (!LOADS.includes(load) || !validTime(firstPlacedAt) || !validTime(placedAt)) return false;
   if (outcome === "done") return validTime(doneAt);
   return outcome === "missed" && (doneAt === null || validTime(doneAt));
 }
@@ -134,7 +135,7 @@ function focusBlockLimit(dailyDone: readonly number[]): number | null {
 }
 
 export function placementHabit(input: PlacementHabitInput): PlacementHabit {
-  if (!validDateAndTimeZone(input.date, input.timeZone)) return DEFAULT_PLACEMENT_HABIT;
+  if (!validDateAndTimeZone(input.date, input.timeZone)) return structuredClone(DEFAULT_PLACEMENT_HABIT);
   const historyDays = new Set(Array.from({ length: HISTORY_DAYS }, (_, i) => addDays(input.date, -1 - i)));
   const { boundaryMinute, sessions } = focusBoundary(input, historyDays);
   const byDay = new Map<string, PlacementSample[]>(Array.from(historyDays, day => [day, []]));
@@ -155,7 +156,7 @@ export function placementHabit(input: PlacementHabitInput): PlacementHabit {
     const heavy = placements.filter(sample => sample.load === "heavy");
     if (heavy.length > 0) heavyDays++;
     for (const sample of heavy) {
-      const side = planMinuteOfDay(sample.placedAt, input.timeZone) < boundaryMinute ? first : second;
+      const side = planMinuteOfDay(sample.firstPlacedAt, input.timeZone) < boundaryMinute ? first : second;
       side.total++;
       if (sample.outcome === "done") side.done++;
     }

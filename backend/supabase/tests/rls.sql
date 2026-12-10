@@ -33,11 +33,15 @@ begin
   if not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
     then raise exception '今日の配置がないときの取り消しで前日の配置が変わった'; end if;
   perform public.fm_record_placements('2026-12-07', '2026-12-07 08:00+09', jsonb_build_array(today));
+  if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-07'
+                   and first_placed_at = placed_at and placed_at = '2026-12-07 09:00+09')
+    then raise exception '初回の配置時刻を保存できなかった'; end if;
   today := today || '{"load":"heavy","placed_at":"2026-12-07 10:00+09"}';
   perform public.fm_record_placements('2026-12-07', '2026-12-07 08:30+09', jsonb_build_array(today));
   if (select count(*) from public.fm_placements) <> 2 or not exists (
-    select 1 from public.fm_placements where plan_date = '2026-12-07' and outcome = 'pending'
-      and load = 'heavy' and placed_at = '2026-12-07 10:00+09' and done_at is null
+    select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-07' and outcome = 'pending'
+      and first_placed_at = '2026-12-07 09:00+09' and placed_at = '2026-12-07 10:00+09'
+      and load = 'heavy' and done_at is null
   ) then raise exception '再計画で当日の配置を更新できなかった'; end if;
 
   perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
@@ -140,12 +144,14 @@ begin
   perform public.fm_record_placements('2026-12-10', '2026-12-10 09:15+09', '[]');
   if (select count(*) from public.fm_placements where plan_date = '2026-12-10' and outcome = 'dropped') <> 2
     then raise exception '空の再計画で当日のステップを取り下げられなかった'; end if;
+  replaced_block := replaced_block || '{"placed_at":"2026-12-10 09:45+09"}';
   perform public.fm_record_placements('2026-12-10', '2026-12-10 09:30+09', jsonb_build_array(kept_block, replaced_block));
-  if not exists (select 1 from public.fm_placements where id = replaced_placement and outcome = 'pending')
-    then raise exception '計画に戻したステップが元の配置に戻らなかった'; end if;
+  if not exists (select 1 from public.fm_placements where id = replaced_placement and outcome = 'pending'
+                   and first_placed_at = '2026-12-10 10:00+09' and placed_at = '2026-12-10 09:45+09')
+    then raise exception '取り下げた配置を初回時刻を保って前倒しできなかった'; end if;
   delete from public.fm_task_steps where id = replaced and done_at is null;
   if not exists (select 1 from public.fm_placements where id = replaced_placement and step_id is null and task_id = task
-                   and outcome = 'dropped' and placed_at = '2026-12-10 10:00+09')
+                   and outcome = 'dropped' and placed_at = '2026-12-10 09:45+09')
     then raise exception '再分解で消したステップの配置履歴が残らなかった'; end if;
 
   perform public.fm_complete_task(task, '{"title":"完了したタスク","load":"light","due_at":null}');
@@ -319,7 +325,8 @@ select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b
 do $$
 begin
   if (select count(*) from public.fm_tasks) <> 0 then raise exception 'B に A のタスクが見えている'; end if;
-  if exists (select 1 from public.fm_placements) then raise exception 'B に A の配置が見えている'; end if;
+  perform first_placed_at from public.fm_placements;
+  if found then raise exception 'B に A の初回配置時刻が見えている'; end if;
   if (select count(*) from public.fm_mcp_grants) <> 0 then raise exception 'B に A の接続が見えている'; end if;
   if exists (select 1 from public.fm_condition_daily) then raise exception 'B に A の余裕の目安が見えている'; end if;
   begin
@@ -398,6 +405,7 @@ declare
   own_task uuid;
   own_step uuid;
   other_own_task uuid;
+  first_placed timestamptz;
 begin
   insert into public.fm_tasks (title) values ('B のタスク') returning id into own_task;
   insert into public.fm_task_steps (task_id, title) values (own_task, 'B のステップ') returning id into own_step;
@@ -441,6 +449,12 @@ begin
   if exists (select 1 from public.fm_placements) then raise exception 'RPC で A のステップを B の配置として書けた'; end if;
   if exists (select 1 from public.fm_set_step_done(current_setting('test.placement_step_id')::uuid, now(), '2026-12-07'))
     then raise exception 'B が A のステップを完了にできた'; end if;
+
+  insert into public.fm_placements (task_id, step_id, plan_date, load, placed_at)
+    values (own_task, own_step, '2026-12-07', 'light', '2026-12-07 09:00+09')
+    returning first_placed_at into first_placed;
+  if first_placed is distinct from timestamptz '2026-12-07 09:00+09'
+    then raise exception '直接追加した配置の初回時刻が placed_at と一致しない'; end if;
 end
 $$;
 
@@ -517,7 +531,8 @@ begin
     then raise exception 'B が RPC で A の配置を書けた'; end if;
   if exists (
     select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fm_placements'
-      and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'outcome', 'done_at', 'created_at')
+      and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'first_placed_at',
+                              'outcome', 'done_at', 'created_at')
   ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
   if exists (select 1 from public.fm_tasks where source <> 'call' and decompose_failed)

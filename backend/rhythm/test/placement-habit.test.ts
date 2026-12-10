@@ -16,14 +16,15 @@ function tokyoTime(day: string, time: string): number {
   return Date.parse(`${day}T${time}:00+09:00`);
 }
 
-// placedAt は最後に置いた時刻。再計画のたびに上書きされうる。
-function lastPlacement(day: string, time: string, outcome: PlacementSample["outcome"] = "done"): PlacementSample {
-  const placedAt = tokyoTime(day, time);
-  return { planDate: day, placedAt, load: "heavy", outcome, doneAt: outcome === "done" ? placedAt + 1_500_000 : null };
+// 初回は両方とも同じ配置時刻。再計画で置き直すと placedAt だけが変わる。
+function placement(day: string, time: string, outcome: PlacementSample["outcome"] = "done"): PlacementSample {
+  const firstPlacedAt = tokyoTime(day, time);
+  return { planDate: day, firstPlacedAt, placedAt: firstPlacedAt, load: "heavy", outcome,
+    doneAt: outcome === "done" ? firstPlacedAt + 1_500_000 : null };
 }
 
 function side(time: string, total: number, done: number, days = 5): PlacementSample[] {
-  return Array.from({ length: total }, (_, i) => lastPlacement(feb(1 + i % days), time, i < done ? "done" : "missed"));
+  return Array.from({ length: total }, (_, i) => placement(feb(1 + i % days), time, i < done ? "done" : "missed"));
 }
 
 function session(day: string, time: string): FocusSample {
@@ -49,7 +50,7 @@ describe("placementHabit", () => {
   });
 
   it("日付の形式・暦日・タイムゾーンが不正なら、履歴があっても既定値を返す", () => {
-    const history = { placements: [lastPlacement(feb(28), "09:00")], focusSessions: [session(feb(28), "09:00")] };
+    const history = { placements: [placement(feb(28), "09:00")], focusSessions: [session(feb(28), "09:00")] };
     for (const date of ["", "2026-3-01", "2026-03-01T00:00:00Z", "2026-02-29", "2026-13-01"]) {
       expect(habit({ ...history, date })).toEqual(DEFAULT_PLACEMENT_HABIT);
     }
@@ -58,8 +59,25 @@ describe("placementHabit", () => {
     }
   });
 
+  it("不正な入力の返り値とその basis を書き換えても、次の呼び出しは既定値を返す", () => {
+    const invalid = { date: "invalid" };
+    const result = habit(invalid);
+    result.boundaryMinute = 600;
+    result.basis.days = 7;
+    expect(habit(invalid)).toMatchObject({ boundaryMinute: 720, basis: { days: 0 } });
+  });
+
+  it("1970年より前の日付を弾き、0000〜0099年を1900年代の履歴に結び付けない", () => {
+    const placements = ["1899-12-31", "1998-12-31", "1968-12-31", "1969-12-31"]
+      .map(day => placement(day, "09:00"));
+    for (const date of ["0000-01-01", "0099-01-01", "1969-01-01"]) {
+      expect(habit({ date, placements })).toEqual(DEFAULT_PLACEMENT_HABIT);
+    }
+    expect(habit({ date: "1970-01-01", placements }).basis.days).toBe(1);
+  });
+
   it("28日前と前日を含み、29日前と当日を除く", () => {
-    const placed = lastPlacement(feb(1), "09:00");
+    const placed = placement(feb(1), "09:00");
     for (const [day, included] of [["2026-01-31", 0], [feb(1), 1], [feb(28), 1], [empty.date, 0]] as const) {
       const placements = [{ ...placed, planDate: day }];
       expect(habit({ placements, focusSessions: [session(day, "09:00")] }).basis)
@@ -76,7 +94,7 @@ describe("placementHabit", () => {
   });
 
   it("pending と dropped だけなら既定値を返す", () => {
-    const placements = [lastPlacement(feb(1), "09:00", "pending"), lastPlacement(feb(2), "13:00", "dropped")];
+    const placements = [placement(feb(1), "09:00", "pending"), placement(feb(2), "13:00", "dropped")];
     expect(habit({ placements })).toEqual(DEFAULT_PLACEMENT_HABIT);
   });
 
@@ -89,7 +107,7 @@ describe("placementHabit", () => {
     expect(direction(side("09:00", 7, 7), side("13:00", 8, 0))).toBe("unchanged");
     expect(direction(side("09:00", 8, 8), side("13:00", 7, 0))).toBe("unchanged");
     const fourDays = [...side("09:00", 8, 8, 4), ...side("13:00", 8, 0, 4)];
-    const placements = [...fourDays, { ...lastPlacement(feb(5), "09:00"), load: "light" as const }];
+    const placements = [...fourDays, { ...placement(feb(5), "09:00"), load: "light" as const }];
     expect(habit({ placements }).heavyPlacement).toBe("unchanged");
   });
 
@@ -111,7 +129,7 @@ describe("placementHabit", () => {
 
   it("向きには steady と段階の行がない日を数え、上限には low と good も数える", () => {
     const placements = [...side("09:00", 8, 8), ...side("13:00", 8, 0),
-      lastPlacement(feb(6), "13:00"), lastPlacement(feb(7), "13:00")];
+      placement(feb(6), "13:00"), placement(feb(7), "13:00")];
     const levels: DayLevel[] = [
       { day: feb(1), level: "steady" }, { day: feb(6), level: "low" }, { day: feb(7), level: "good" },
     ];
@@ -121,7 +139,7 @@ describe("placementHabit", () => {
   });
 
   it("段階の行がない日は向きに数え、null の行や steady と low が混在する日は順序によらず除く", () => {
-    const placements = [lastPlacement(feb(1), "09:00"), lastPlacement(feb(2), "13:00"), lastPlacement(feb(3), "13:00")];
+    const placements = [placement(feb(1), "09:00"), placement(feb(2), "13:00"), placement(feb(3), "13:00")];
     const nullLevel: DayLevel = { day: feb(2), level: "steady" };
     Reflect.set(nullLevel, "level", null);
     const duplicates: DayLevel[] = [{ day: feb(3), level: "steady" }, { day: feb(3), level: "low" }];
@@ -130,19 +148,29 @@ describe("placementHabit", () => {
     }
   });
 
-  it("再計画で前半から後半へ置き直した重い作業の missed を後半に数える現状を固定する（偏りの是正は含まない）", () => {
+  it("前半に最初に置かれ、後半へ置き直され、計画日を過ぎて missed になった重い作業は前半に数える", () => {
     const day = feb(1);
-    const replanned = lastPlacement(day, "09:00", "pending");
-    replanned.placedAt = tokyoTime(day, "13:00");
-    replanned.outcome = "missed";
-    const completed: PlacementSample = { ...lastPlacement(day, "10:00"), load: "light" };
-    expect(habit({ placements: [completed, replanned] }).basis)
-      .toEqual({ days: 1, heavyFirst: 0, heavySecond: 1, sessions: 0 });
+    const replanned = { ...placement(day, "09:00", "pending"), placedAt: tokyoTime(day, "13:00") };
+    const completed: PlacementSample = { ...placement(day, "10:00"), load: "light" };
+    expect(habit({ date: day, placements: [completed, replanned] }).basis)
+      .toEqual({ days: 0, heavyFirst: 0, heavySecond: 0, sessions: 0 });
+
+    // 翌日の計画を取得すると、前日の pending が missed になる。
+    const missed: PlacementSample = { ...replanned, outcome: "missed" };
+    expect(habit({ date: feb(2), placements: [completed, missed] }).basis)
+      .toEqual({ days: 1, heavyFirst: 1, heavySecond: 0, sessions: 0 });
+  });
+
+  it("初回配置時刻が不正なら、直近の配置時刻が有効でも集計から外す", () => {
+    const sample = placement(feb(1), "09:00");
+    for (const firstPlacedAt of [NaN, Number.MAX_VALUE]) {
+      expect(habit({ placements: [{ ...sample, firstPlacedAt }] })).toEqual(DEFAULT_PLACEMENT_HABIT);
+    }
   });
 
   it("missed だけの日を10日足しても向きとその件数は変わらない", () => {
     const placements = [...side("09:00", 8, 8), ...side("13:00", 8, 0)];
-    const missed = Array.from({ length: 10 }, (_, i) => lastPlacement(feb(6 + i), "09:00", "missed"));
+    const missed = Array.from({ length: 10 }, (_, i) => placement(feb(6 + i), "09:00", "missed"));
     expect(habit({ placements: [...placements, ...missed] })).toMatchObject({
       heavyPlacement: "earlier", basis: { days: 15, heavyFirst: 8, heavySecond: 8 },
     });
@@ -186,13 +214,13 @@ describe("placementHabit", () => {
   });
 
   it("翌暦日の1:30に置いた重い作業は計画日の後半に数える", () => {
-    const placements = [{ ...lastPlacement(empty.date, "01:30"), planDate: feb(28) }];
+    const placements = [{ ...placement(empty.date, "01:30"), planDate: feb(28) }];
     expect(habit({ placements }).basis).toMatchObject({ days: 1, heavyFirst: 0, heavySecond: 1 });
   });
 
   it("03:59 の配置は前の計画日の後半に、04:00 の配置は当日の前半に数える", () => {
-    const before = { ...lastPlacement(feb(2), "03:59"), planDate: feb(1) };
-    const at = lastPlacement(feb(2), "04:00");
+    const before = { ...placement(feb(2), "03:59"), planDate: feb(1) };
+    const at = placement(feb(2), "04:00");
     const placements = [before, at];
     expect(habit({ date: feb(2), placements }).basis).toMatchObject({ days: 1, heavyFirst: 0, heavySecond: 1 });
     expect(habit({ date: feb(3), placements }).basis).toMatchObject({ days: 2, heavyFirst: 1, heavySecond: 1 });
@@ -200,8 +228,8 @@ describe("placementHabit", () => {
 
   it("配置のある7日以上で75パーセンタイルに2を足し、4〜12に収める（8日なら昇順の6番目）", () => {
     const cap = (dailyDone: number[]) => habit({ placements: dailyDone.flatMap((done, i) =>
-      done === 0 ? [lastPlacement(feb(i + 1), "09:00", "missed")] :
-        Array.from({ length: done }, () => lastPlacement(feb(i + 1), "09:00"))),
+      done === 0 ? [placement(feb(i + 1), "09:00", "missed")] :
+        Array.from({ length: done }, () => placement(feb(i + 1), "09:00"))),
     }).maxFocusBlocks;
     expect(cap([1, 1, 2, 3, 7, 9])).toBeNull();
     expect(cap([0, 1, 1, 2, 3, 7, 9])).toBe(9);
@@ -211,7 +239,7 @@ describe("placementHabit", () => {
   });
 
   it("UTC の日付をまたぐ配置と集中記録を指定のタイムゾーンで判定する", () => {
-    const placements = [lastPlacement(feb(1), "04:00"), lastPlacement(empty.date, "04:00")];
+    const placements = [placement(feb(1), "04:00"), placement(empty.date, "04:00")];
     const focusSessions = [session(feb(1), "04:00"), session(feb(1), "04:30"), session(empty.date, "04:00")];
     expect(habit({ placements, focusSessions }).basis).toEqual({ days: 1, heavyFirst: 1, heavySecond: 0, sessions: 2 });
     expect(habit({ timeZone: "UTC", placements, focusSessions }).basis)
@@ -219,8 +247,8 @@ describe("placementHabit", () => {
   });
 
   it("NaN・完了時刻の欠落・未知の負荷と結果を集計から外す", () => {
-    const valid = lastPlacement(feb(1), "09:00");
-    const other = lastPlacement(feb(2), "13:00");
+    const valid = placement(feb(1), "09:00");
+    const other = placement(feb(2), "13:00");
     const unknownLoad = { ...other };
     const unknownOutcome = { ...other };
     Reflect.set(unknownLoad, "load", "other");
