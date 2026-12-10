@@ -34,6 +34,7 @@
 .task-editor fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .task-fields, .task-fields > label, .task-dates label { display: grid; gap: 6px; }
 .task-fields { gap: 16px; }
+.team-create { max-width: 480px; }
 .task-editor legend { margin-bottom: 6px; }
 .task-editor .task-choices label { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius-small); }
 .task-editor .task-choices label:has(:checked) { border-color: var(--action); }
@@ -43,3 +44,6 @@
 @media (max-width: 1100px) {
   .task-board { grid-template-columns: 1fr; }
 }
+
+.member-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.member-list li { padding: 12px 0; border-bottom: 1px solid var(--line); }

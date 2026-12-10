@@ -1,11 +1,14 @@
 -- AC-1-19: 使い捨て DB の二接続で、招待の受け入れと取り外しのロック待ちを両順序で確認する。
 create extension dblink;
 insert into auth.users select md5(actor)::uuid from unnest(array['race-owner','race-member']) actor;
+insert into fm_profiles (user_id, onboarded_at) values (md5('race-member')::uuid, now());
 set role authenticated;
 select set_config('request.jwt.claim.sub', md5('race-owner')::uuid::text, false);
 select fm_group_create(md5('race-group')::uuid, '同時参加の検査');
 do $$ begin
+  set local role postgres;
   perform set_config('test.race_invite',fm_group_issue_invite(md5('race-group')::uuid),false);
+  set local role authenticated;
 end $$;
 select set_config('request.jwt.claim.sub', md5('race-member')::uuid::text, false);
 select fm_group_accept_invite(p_token => current_setting('test.race_invite'));

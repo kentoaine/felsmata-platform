@@ -154,6 +154,47 @@ it.each(["5xx", "timeout"])("投稿の結果が不明なら再送しない %s", 
   expect(provider).toHaveBeenCalledOnce();
 });
 
-it("流れAの文面には表示名と参加の見通しだけを入れる", () => {
-  expect(conditionNoticeText("サンプル")).toBe("サンプルさんは今日、会議の参加は厳しいかもしれません。");
+it.each([["low", "余裕は少なめ"], ["steady", "いつもどおり"], ["good", "余裕あり"]] as const)(
+  "流れAの文面は参加の一言とコンディションの段階だけ %s", (level, label) => {
+    const text = conditionNoticeText("サンプル", level);
+    expect(text).toBe(`サンプルさんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『${label}』です。`);
+    for (const word of ["回復", "戻", "良くな", "よくな", "見込", "明日", "睡眠", "心拍", "HRV", "予定", "軸", "点", "会議名"]) {
+      expect(text).not.toContain(word);
+    }
+    expect(text).not.toMatch(/[0-9０-９]/u);
+  });
+
+it("流れAの段階は決まった語彙以外を受けない", () => {
+  expect(() => conditionNoticeText("サンプル", "unknown" as never)).toThrow();
+});
+
+it("未接続のグループでは送らない", async () => {
+  const { provider } = mockServices({ ...connected, "rpc/fm_group_slack_token": null });
+  const res = await send("POST", base + "/messages", { text: "今回は参加を見送ります。" });
+  expect([res.status, await res.json()]).toEqual([409, { error: "slack_not_connected" }]);
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("本文は文字列だけを受け、余分な項目を拒む", async () => {
+  const { db, provider } = mockServices(connected);
+  for (const body of [{ text: 1 }, { text: null }, {}, { text: "見送ります。", channel: "C2" }]) {
+    expect((await send("POST", base + "/messages", body)).status).toBe(400);
+  }
+  expect(db).not.toHaveBeenCalled();
+  expect(provider).not.toHaveBeenCalled();
+});
+
+it("Slack が拒んだら、トークンと Slack の応答本文を応答・ログに出さない", async () => {
+  const detail = "channel_not_found sensitive-slack-detail";
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { provider } = mockServices(connected, Response.json({ ok: false, error: detail }));
+  const res = await send("POST", base + "/messages", { text: "今回は参加を見送ります。" });
+  const body = await res.text();
+  expect([res.status, JSON.parse(body)]).toEqual([502, { error: "slack_request_failed" }]);
+  expect(provider).toHaveBeenCalledOnce();
+  const logged = JSON.stringify(log.mock.calls);
+  for (const secret of [bot.token, cipher, detail]) {
+    expect(body).not.toContain(secret);
+    expect(logged).not.toContain(secret);
+  }
 });

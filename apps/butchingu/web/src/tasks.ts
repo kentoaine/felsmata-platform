@@ -1,5 +1,5 @@
 import * as z from "zod/mini";
-import { apiRequest, readJson } from "./api";
+import { apiRequest, json, readJson } from "./api";
 
 export const statusLabels = { todo: "未着手", doing: "実行中", done: "完了" };
 // -- Q8/Q14 おすすめ案で仮置き。fm_group_* は fm_tasks と独立。owner が管理する種類から1つ選び、個人タスクは作成者の在籍中だけ共有する。
@@ -35,11 +35,13 @@ const taskRows = z.object({ tasks: z.array(z.object({
   start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
 })) });
 const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
+export type GroupMember = z.infer<typeof memberRows>["members"][number];
 const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
 const groupPath = (id: string) => `/v1/groups/${encodeURIComponent(id)}` as const;
 export const listGroupMembers = (groupId: string) => readJson(apiRequest(`${groupPath(groupId)}/members`), memberRows);
 const taskPath = (group: string, id: string) => `${groupPath(group)}/tasks/${encodeURIComponent(id)}` as const;
-const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export { groupPath };
 
 export const taskRepository: TaskRepository = {
   async load(groupId) {

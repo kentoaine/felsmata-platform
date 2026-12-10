@@ -1,10 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
-import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
+import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
 import { SlackPage } from "./SlackPage";
 import { TasksPage } from "./TasksPage";
+import { CreateTeamPage } from "./CreateTeamPage";
+import { JoinPage } from "./JoinPage";
+import { MembersPage } from "./MembersPage";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
@@ -92,8 +95,8 @@ interface TeamResult {
   teams: readonly Team[] | null;
 }
 
-const teamPath = (team: Team, page: string) => `/t/${encodeURIComponent(team.id)}/${page}`;
-// TODO(Q5): チーム作成・参加の前に確認する iPhone アプリの利用条件。
+const teamPath = (team: Pick<Team, "id">, page: string) => `/t/${encodeURIComponent(team.id)}/${page}`;
+// TODO(Q5): iPhone アプリの利用条件の確認は、参加側は #50 で実装済み、作成側は未実装。
 const createPath = "/teams/new";
 // TODO(Q1): 共有設定。無理ぽAI の同意も機能フラグの初期 OFF に合わせて準備中とする。
 const settingsSections = new Map([["#share", "共有設定"], ["#ai-consent", "無理ぽAI の同意"]]);
@@ -102,6 +105,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
+  const navigate = useNavigate();
   const match = useMatch("/t/:teamId/:page?");
   useEffect(() => {
     let active = true;
@@ -127,6 +131,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       <button onClick={() => setAttempt(value => value + 1)}>再試行</button>
     </main>;
   }
+  if (location.pathname === "/join") return <JoinPage teams={teams} listTeams={listTeams} onJoined={updated =>
+    setResult({ loader: listTeams, attempt, teams: updated })} />;
   const creating = location.pathname === createPath;
   const selectedId = creating ? new URLSearchParams(location.search).get("team") : match?.params.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
@@ -134,16 +140,15 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const accountSettings = location.pathname === "/settings";
   const settings = match?.params.page === "settings" || accountSettings;
   if (team && !creating && (!match || team.id !== match.params.teamId || (!page && !settings))) {
-    const target = accountSettings ? teamPath(team, "settings") + location.hash : teamPath(team, "condition");
+    const target = accountSettings ? teamPath(team, "settings") + location.hash : teamPath(team, "tasks");
     return <Navigate replace to={target} />;
   }
   if (!team && !creating && !accountSettings && location.pathname !== "/") return <Navigate replace to="/" />;
-  const section = settings ? "settings" : page?.path ?? "condition";
+  const section = settings ? "settings" : page?.path ?? "tasks";
   const settingsPath = team ? teamPath(team, "settings") : "/settings";
   const createLink = team ? createPath + "?" + new URLSearchParams({ team: team.id }).toString() : createPath;
   const settingsTitle = settingsSections.get(location.hash) ?? "設定";
-  const heading = creating ? { title: "チームを作成", Icon: Plus }
-    : settings ? { title: settingsTitle, Icon: Settings } : page ?? { title: "チーム", Icon: Users };
+  const heading = settings ? { title: settingsTitle, Icon: Settings } : page ?? { title: "チーム", Icon: Users };
   const caption = team?.memberCount === undefined ? "ブッチング" : `ブッチング・${team.memberCount}人`;
   return (
     <div className="shell">
@@ -184,15 +189,23 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
           <button role="menuitem" tabIndex={-1} onClick={() => void onSignOut()}>ログアウト</button>
         </Menu>
       </aside>
-      {team && section === "tasks" && !creating
+      {creating ? <CreateTeamPage onCreated={created => {
+        setAttempt(value => value + 1);
+        void navigate(teamPath(created, "tasks"), { replace: true });
+      }} />
+        : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
-        : team && section === "condition" && !creating
+        : team && section === "members"
+        ? <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
+          setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
+            item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />
+        : team && section === "condition"
         ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : team && section === "connectors" && !creating
         ? <SlackPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
-        {!team && !creating && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
+        {!team && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
       </main>}
     </div>
   );

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Env } from "./env";
 import { HttpError } from "./http";
+import { conditionRow, type ConditionLevel } from "./models";
 
 const api = "https://slack.com/api/";
 const encoder = new TextEncoder();
@@ -105,6 +106,11 @@ export async function postMessage(token: string, channel: string, text: string) 
   }, true);
 }
 
-export function conditionNoticeText(displayName: string) {
-  return `${displayName}さんは今日、会議の参加は厳しいかもしれません。`;
+// 段階の言葉は WEB のコンディション画面（apps/butchingu/web/src/conditions.ts）と同じ。
+const levelLabels: Record<ConditionLevel, string> = { good: "余裕あり", steady: "いつもどおり", low: "余裕は少なめ" };
+
+// 流れA の文面。会議名・回復の見込み・軸・数値は入れない（docs/rebuild/butchingu/05_slack-connect.md）。
+export function conditionNoticeText(displayName: string, level: ConditionLevel) {
+  const label = levelLabels[conditionRow.shape.level.parse(level)];
+  return `${displayName}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『${label}』です。`;
 }
