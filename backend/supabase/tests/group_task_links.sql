@@ -90,7 +90,6 @@ begin
   end if;
 
   select id into strict other_type from fm_group_task_types where group_id = grp and name = '定例';
-  perform set_config('fm_private.mirror_sync', 'on', true);
   perform pg_temp.expect_denied('update fm_group_tasks set title = ''別の題名'' where id = $1', mirror);
   perform pg_temp.expect_denied('update fm_group_tasks set type_id = $2 where id = $1', mirror, other_type);
   perform pg_temp.expect_denied('update fm_group_tasks set start_at = date ''2026-12-10'' where id = $1', mirror);
