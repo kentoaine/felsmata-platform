@@ -4,7 +4,9 @@ begin;
 -- 承認したら管理者の権限で入れる: insert into fm_private.share_policy_versions values ('<版>', now());
 -- 範囲の行は版を外部キーで結ばないので、承認を取り消しても既存の同意の行は消えず、書き換わらない。
 create table fm_private.share_policy_versions (
-  version text primary key,
+  -- API の policyVersion（1〜256 字）と同じ長さで、前後に空白・タブ・改行を持たない。
+  version text primary key
+    check (char_length(version) between 1 and 256 and version = btrim(version, E' \t\r\n')),
   approved_at timestamptz not null
 );
 alter table fm_private.share_policy_versions enable row level security;
@@ -56,15 +58,17 @@ begin
     from public.fm_group_memberships m
     left join public.fm_group_share_preferences p on p.group_id = m.group_id and p.user_id = m.user_id
     -- updated_at は本人が直接書ける。有限でない・未来の時刻の行は、記録の無い日（waiting）として扱う。
+    -- updated_at は API（Worker）の時計で書かれるので、DB の時計との差を 5 分まで許す。
     left join public.fm_condition_daily d
       on p.scope in ('overall', 'axes') and d.user_id = m.user_id and d.day = today
-        and isfinite(d.updated_at) and d.updated_at <= now()
+        and isfinite(d.updated_at) and d.updated_at <= now() + interval '5 minutes'
     where m.group_id = p_group_id and m.status = 'active'
     order by m.user_id;
 end $$;
 
 -- 非公開への変更はいつでも通す。行が無ければ既に非公開なので何もしない。
 -- 共有を始められるのは、承認した版（fm_private.share_policy_versions）を渡したときだけ。未承認は FMC01 で断る。
+-- 版は所属を確かめてから調べ、グループ外の人には版が承認済みかどうかを返さない。
 create function public.fm_group_set_share(p_group_id uuid, p_scope text, p_policy_version text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -79,12 +83,12 @@ begin
     return;
   end if;
   if p_policy_version is null then raise invalid_parameter_value; end if;
-  if not exists (select from fm_private.share_policy_versions v where v.version = p_policy_version) then
-    raise exception 'consent version not approved' using errcode = 'FMC01';
-  end if;
   -- 脱退・取り外し・停止（グループの行を更新する）と直列にし、消した直後に同意が書き戻らないようにする。
   perform from public.fm_group_groups where id = p_group_id for share;
   if public.fm_group_role(p_group_id, true) is null then raise insufficient_privilege; end if;
+  if not exists (select from fm_private.share_policy_versions v where v.version = p_policy_version) then
+    raise exception 'consent version not approved' using errcode = 'FMC01';
+  end if;
   insert into public.fm_group_share_preferences (group_id, user_id, scope, policy_version, confirmed_at)
     values (p_group_id, actor, p_scope, p_policy_version, now())
     on conflict (group_id, user_id) do update set scope = excluded.scope,
