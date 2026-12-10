@@ -93,6 +93,7 @@ interface TeamResult {
 }
 
 const teamPath = (team: Pick<Team, "id">, page: string) => `/t/${encodeURIComponent(team.id)}/${page}`;
+// TODO(Q5): iPhone アプリの利用条件の確認は、参加側は #50 で実装済み、作成側は未実装。
 const createPath = "/teams/new";
 // TODO(Q1): 共有設定。無理ぽAI の同意も機能フラグの初期 OFF に合わせて準備中とする。
 const settingsSections = new Map([["#share", "共有設定"], ["#ai-consent", "無理ぽAI の同意"]]);

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { TeamShell } from "../src/TeamShell";
-import { apiRequest } from "../src/api";
+import { ApiError, apiRequest } from "../src/api";
 import type { ListTeams } from "../src/teams";
 
 vi.mock("../src/api", { spy: true });
@@ -59,7 +59,7 @@ it("作成に失敗しても、入力した名前と同じ ID で再送できる
   const { input, button, listTeams, uuid } = await openForm(name);
   fireEvent.change(input, { target: { value: name } });
   fireEvent.click(button);
-  expect((await screen.findByRole("alert")).textContent).toContain("もう一度");
+  expect((await screen.findByRole("alert")).textContent).toBe("作成できませんでした。もう一度お試しください。");
   expect(listTeams).toHaveBeenCalledTimes(1);
   fireEvent.click(button);
   await screen.findByRole("heading", { name: "タスク" });
@@ -67,4 +67,53 @@ it("作成に失敗しても、入力した名前と同じ ID で再送できる
   const body = JSON.stringify({ id, name });
   expect(posts.map(([path, init]) => [path, init?.body])).toEqual([["/v1/groups", body], ["/v1/groups", body]]);
   expect(uuid).toHaveBeenCalledOnce();
+});
+
+it("作成後にメニューから開き直すと名前は空で、2回目は別の ID を送る", async () => {
+  request.mockResolvedValueOnce(Response.json({ id }, { status: 201 })).mockRejectedValue(new Error());
+  const { input, button, uuid } = await openForm("開発");
+  fireEvent.change(input, { target: { value: "開発" } });
+  fireEvent.click(button);
+  await screen.findByRole("heading", { name: "タスク" });
+
+  const secondId = "d9e793ee-6b1f-4d14-93a1-cf1596e7c996";
+  uuid.mockReturnValueOnce(secondId);
+  fireEvent.click(screen.getByRole("button", { name: "チームを切り替え" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "チームを作成" }));
+  const nextInput = await screen.findByRole<HTMLInputElement>("textbox", { name: "グループ名" });
+  expect(nextInput.value).toBe("");
+  expect(nextInput.disabled).toBe(false);
+  fireEvent.change(nextInput, { target: { value: "企画" } });
+  fireEvent.click(screen.getByRole("button", { name: "作成" }));
+  await screen.findByRole("alert");
+  const posts = request.mock.calls.filter(([, init]) => init?.method === "POST");
+  expect(posts.map(([, init]) => init?.body)).toEqual([
+    JSON.stringify({ id, name: "開発" }), JSON.stringify({ id: secondId, name: "企画" }),
+  ]);
+});
+
+it("失敗後は名前が固定され、同じ ID と同じ名前で再送する", async () => {
+  request.mockRejectedValue(new Error());
+  const { input, button } = await openForm("開発");
+  fireEvent.change(input, { target: { value: " 開発 " } });
+  fireEvent.click(button);
+  await screen.findByRole("alert");
+  expect(input.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByDisplayValue("開発")).toBe(input);
+  fireEvent.click(screen.getByRole("button", { name: "もう一度送る" }));
+  await screen.findByRole("alert");
+  const body = JSON.stringify({ id, name: "開発" });
+  expect(request.mock.calls.map(([, init]) => init?.body)).toEqual([body, body]);
+});
+
+it.each([
+  [429, "短時間に作りすぎました。1分ほど待ってからお試しください。"],
+  [403, "このアカウントではチームを作成できません。"],
+  [500, "作成できませんでした。もう一度お試しください。"],
+] as const)("作成時の HTTP %i に対応する案内を表示する", async (status, message) => {
+  request.mockRejectedValueOnce(new ApiError(status));
+  const { input, button } = await openForm("開発");
+  fireEvent.change(input, { target: { value: "開発" } });
+  fireEvent.click(button);
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
 });

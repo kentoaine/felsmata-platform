@@ -2,6 +2,12 @@ import { apiBase, auth } from "./auth";
 
 export const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
+export class ApiError extends Error {
+  constructor(readonly status: number) {
+    super(`API リクエストに失敗しました (${status})`);
+  }
+}
+
 export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}): Promise<Response> {
   if (!auth || !apiBase) throw new Error("設定が必要です");
   const { data, error } = await auth.getSession();
@@ -10,7 +16,7 @@ export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}):
   headers.set("Authorization", `Bearer ${data.session.access_token}`);
   const endpoint = `${apiBase}/${path.replace(/^\/+/, "")}`;
   const response = await fetch(endpoint, { ...init, headers, redirect: "error" });
-  if (!response.ok) throw new Error(`API リクエストに失敗しました (${response.status})`);
+  if (!response.ok) throw new ApiError(response.status);
   return response;
 }
 
