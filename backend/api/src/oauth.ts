@@ -95,12 +95,12 @@ export function validRedirectUri(value: unknown): value is string {
   return (url.protocol === "https:" || loopback) && url.hash === "" && url.username === "" && url.password === "";
 }
 
-const CSP_LITERAL_HOSTNAME = /^(?:[a-z0-9._-]+|\[[a-f0-9:]+\])$/i;
+const CSP_HOST_PART = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/i;
 
 function formRedirect(uri: string): URL | null {
   if (!validRedirectUri(uri)) return null;
   const redirect = new URL(uri);
-  return CSP_LITERAL_HOSTNAME.test(redirect.hostname) ? redirect : null;
+  return CSP_HOST_PART.test(redirect.hostname) ? redirect : null;
 }
 
 function displayName(value: string): string {
@@ -318,11 +318,12 @@ async function postAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutco
   if (!redirect) return failure(problemPage("request"), "unknown_client_or_redirect");
   const page = { clientName: pending.client_name, redirect, request: request.data };
   if (!await withinLimit(c, "approve")) return failure(authorizePage({ ...page, problem: "busy" }), "busy");
-  if (!c.env.OAUTH_CODE_HMAC_KEY) {
+  const hmacKey = c.env.OAUTH_CODE_HMAC_KEY;
+  if (!hmacKey || hmacKey.length < 32) {
     return failure(c.json({ error: "server_error" }, 500, { "Cache-Control": "no-store" }), "server_error");
   }
   const pairing = normalizePairingCode(form.get("code") ?? undefined);
-  const code = pairing === null ? newSecret("fmc_") : await authorizationCode(c.env.OAUTH_CODE_HMAC_KEY, request.data, pairing);
+  const code = pairing === null ? newSecret("fmc_") : await authorizationCode(hmacKey, request.data, pairing);
   const result = await db.rpc("fm_oauth_approve", {
     p_request: request.data,
     p_pairing_hash: await sha256Hex(pairing ?? "-"),
