@@ -52,9 +52,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 @Observable
 final class AppModel {
     let auth: Auth
-    private(set) var store: Store?
+    private(set) var store: Store? {
+        didSet { if oldValue !== store { resetVoipRegistration() } }
+    }
     private(set) var storeOwner: UUID?
-    @ObservationIgnored private var voipToken: String?
+    private(set) var voipRegistration = VoipRegistration.unregistered
+    @ObservationIgnored private var voipToken: String? {
+        didSet { if oldValue != voipToken { resetVoipRegistration() } }
+    }
+    @ObservationIgnored private var registrationGeneration = 0
+    @ObservationIgnored private var pendingRegistration: (generation: Int, task: Task<Void, Never>)?
+    @ObservationIgnored private var isSigningOut = false
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
 
@@ -70,7 +78,7 @@ final class AppModel {
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in
             self?.voipToken = token
-            Task { await self?.registerDevice() }
+            if token != nil { Task { await self?.registerDevice() } }
         }
         callKit.onAnswer = { [weak self] id, kind in
             guard let self else { return }
@@ -121,19 +129,22 @@ final class AppModel {
             waitingAnswer = nil
             opened.startCall(answer.kind, callKitID: answer.id)
         }
+        async let registration: Void = registerDevice()
         await refresh(.load)
         if let taskID = waitingFocus {
             waitingFocus = nil
             opened.startFocus(on: taskID)
         }
-        await registerDevice()
+        await registration
         await ContextualEmbedder.requestAssets()
         try? opened.memory.reindex()
     }
 
     func becameActive() async {
         PlaceReader.shared.refresh()
+        async let registration: Void = registerDevice()
         await refresh(.activation)
+        await registration
     }
 
     func refresh(_ trigger: LifecycleRefresh.Trigger) async {
@@ -156,16 +167,51 @@ final class AppModel {
     }
 
     func signOut() async {
+        guard !isSigningOut else { return }
+        isSigningOut = true
+        defer { isSigningOut = false }
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
+        await pendingRegistration?.task.value
         try? await store?.api.delete("/v1/calls/schedule")
         await auth.signOut()
         storeOwner = nil
         store = nil
     }
 
-    private func registerDevice() async {
-        guard let voipToken, let store else { return }
-        try? await store.api.send("PUT", "/v1/devices/voip", ["token": voipToken])
+    private func resetVoipRegistration() {
+        registrationGeneration += 1
+        voipRegistration = .unregistered
+    }
+
+    func registerDevice(serverDevice: Bool? = nil) async {
+        let generation = registrationGeneration
+        while let pending = pendingRegistration {
+            await pending.task.value
+            if generation == pending.generation || generation != registrationGeneration { return }
+        }
+        guard !isSigningOut,
+              voipRegistration.shouldSend(token: voipToken, hasStore: store != nil, serverDevice: serverDevice),
+              let token = voipToken, let store else { return }
+        let task = Task {
+            defer { pendingRegistration = nil }
+            guard generation == registrationGeneration else { return }
+            let result: VoipRegistration
+            do {
+                try await store.api.send("PUT", "/v1/devices/voip", ["token": token])
+                result = .registered(token: token, at: .now)
+            } catch {
+                result = .failed(reason: APIClient.Failure.note(for: error))
+            }
+            if generation == registrationGeneration { voipRegistration = result }
+        }
+        pendingRegistration = (generation, task)
+        await task.value
+    }
+
+    func confirmVoipRegistration(device: Bool, after registration: VoipRegistration) {
+        if !device, case .registered = registration, voipRegistration == registration {
+            voipRegistration = .unregistered
+        }
     }
 }
 
