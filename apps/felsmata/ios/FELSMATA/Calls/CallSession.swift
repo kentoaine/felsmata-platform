@@ -318,7 +318,7 @@ final class CallSession: Identifiable {
         }
         forgetTranscript(callID)
         do {
-            try store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))
+            try store.memory.remember(selected.filter { $0.group == .memory && !$0.isWorkStyle }.map(\.title))
         } catch {
             Self.logger.error("memory_index_failed")
         }

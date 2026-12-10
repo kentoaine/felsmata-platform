@@ -42,13 +42,18 @@ struct ReviewItem: Identifiable, Equatable {
     let group: ReviewGroup
     let title: String
     let note: String
+    /// 「進め方」の変更。持つ項目は覚えておくこととは分けて出し、端末の記憶には入れない。
+    let weight: WeightChangeDTO?
     var on = true
+
+    var isWorkStyle: Bool { group == .memory && weight != nil }
 
     init?(_ item: CallItemDTO, calendar: Calendar = .current) {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
         id = item.id
         self.group = group
         title = item.title
+        weight = group == .memory ? item.detail.weight : nil
         let stamp = { (text: String?) in
             text.flatMap(Timestamp.parse).map { date in
                 let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)

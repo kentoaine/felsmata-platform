@@ -81,6 +81,7 @@ struct CallView: View {
 struct CallSessionView: View {
     @Environment(Store.self) private var store
     @Bindable var session: CallSession
+    @State private var kindSpecs: [TaskKindDTO] = []
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -102,6 +103,10 @@ struct CallSessionView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
         .screenBackground()
+        .task(id: session.items.contains(where: \.isWorkStyle)) {
+            guard session.items.contains(where: \.isWorkStyle), kindSpecs.isEmpty else { return }
+            kindSpecs = await store.taskKinds() ?? []
+        }
     }
 
     private var status: (text: String, symbol: String) {
@@ -231,9 +236,12 @@ struct CallSessionView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(ReviewGroup.allCases, id: \.self) { group in
-                        if session.items.contains(where: { $0.group == group }) {
+                        if session.items.contains(where: { $0.group == group && !$0.isWorkStyle }) {
                             reviewSection(group)
                         }
+                    }
+                    if session.items.contains(where: \.isWorkStyle) {
+                        reviewSection(.memory, workStyle: true)
                     }
                 }
             }
@@ -300,19 +308,24 @@ struct CallSessionView: View {
         .buttonStyle(.plain)
     }
 
-    private func reviewSection(_ group: ReviewGroup) -> some View {
-        let firstID = session.items.first { $0.group == group }?.id
+    private func reviewSection(_ group: ReviewGroup, workStyle: Bool = false) -> some View {
+        let belongs = { (item: ReviewItem) in item.group == group && item.isWorkStyle == workStyle }
+        let firstID = session.items.first(where: belongs)?.id
         return VStack(alignment: .leading, spacing: 8) {
-            Label(group.rawValue, systemImage: group.symbol)
+            Label(workStyle ? "進め方" : group.rawValue, systemImage: workStyle ? "slider.horizontal.3" : group.symbol)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(group.color)
+                .foregroundStyle(workStyle ? Theme.blue : group.color)
             VStack(spacing: 0) {
                 ForEach($session.items) { $item in
-                    if item.group == group {
+                    if belongs(item) {
                         if item.id != firstID { Divider().overlay(Theme.line) }
                         Toggle(isOn: $item.on) {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item.title).font(.system(size: 15, weight: .semibold))
+                                if let weight = item.weight {
+                                    WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
+                                } else {
+                                    Text(item.title).font(.system(size: 15, weight: .semibold))
+                                }
                                 if !item.note.isEmpty {
                                     Text(item.note)
                                         .font(.system(size: 12, weight: .semibold))
