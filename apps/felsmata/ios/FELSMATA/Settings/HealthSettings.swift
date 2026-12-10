@@ -6,6 +6,7 @@ struct HealthSettings: View {
     @State private var oura: OuraStatus?
     @State private var connector = OuraConnector()
     @State private var failed = false
+    @State private var readsCycle = CycleSettings.isEnabled
 
     var body: some View {
         SettingsPage(title: "ヘルスケアと Oura") {
@@ -18,6 +19,12 @@ struct HealthSettings: View {
                 }
             } footer: {
                 Text("睡眠・心拍変動・安静時心拍・呼吸数を読みます。数値はこのiPhoneの中に置き、サーバーには目安の点数だけを送ります。")
+            }
+            .listRowBackground(Theme.surface2)
+            Section {
+                Toggle("月経の記録を使う", isOn: $readsCycle)
+            } footer: {
+                Text("オンにするまで読みません。前日と当日に、今日は負荷を抑える日にするかどうかの判断だけに使います。日付や記録はこのiPhoneの中で扱い、サーバーには送らず、保存もしません。")
             }
             .listRowBackground(Theme.surface2)
             Section {
@@ -63,6 +70,13 @@ struct HealthSettings: View {
             .listRowBackground(Theme.surface2)
         }
         .task { await reload() }
+        .onChange(of: readsCycle) { _, enabled in
+            Task {
+                if enabled { try? await CycleReader().requestAccess() }
+                CycleSettings.isEnabled = enabled
+                await store.refreshDay()
+            }
+        }
         .onChange(of: sources) { _, chosen in
             guard chosen != store.profile?.metricSources else { return }
             Task {

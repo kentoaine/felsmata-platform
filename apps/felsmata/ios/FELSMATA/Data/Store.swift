@@ -8,12 +8,14 @@ struct DeviceSources {
     var currentPlace: () -> String?
     /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
     var calendarAvailable: () -> Bool = { true }
+    var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
         events: { CalendarReader().events(from: $0, to: $1) },
         currentPlace: { PlaceReader.shared.currentPlace },
-        calendarAvailable: { CalendarReader.isAuthorized })
+        calendarAvailable: { CalendarReader.isAuthorized },
+        cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] })
 }
 
 @MainActor
@@ -59,6 +61,7 @@ final class Store {
     @ObservationIgnored private var pendingSteps: [UUID: [StepChange]] = [:]
     @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var events: [BusyInterval] = []
+    @ObservationIgnored var lookahead = Lookahead()
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
@@ -190,6 +193,7 @@ final class Store {
             try? await upload.send(using: api) { lastConditionUpload = $0 }
         }
         condition = estimate
+        await refreshLookahead(now: now)
         await refreshPlan(now: now)
         await scheduleCalls(now: now)
     }

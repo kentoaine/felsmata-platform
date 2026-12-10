@@ -69,6 +69,9 @@ struct HomeView: View {
                     .padding(.top, 4)
 
                 VStack(spacing: 0) {
+                    if let pacing = store.plan?.pacing, pacing.eased {
+                        PacingStrip(pacing: pacing)
+                    }
                     if let message = ConditionReason.message(for: store.plan?.reasonKey) {
                         Text(message)
                             .font(.footnote)

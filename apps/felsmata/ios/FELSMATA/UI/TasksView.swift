@@ -239,6 +239,9 @@ private struct TaskCard: View {
                             PhaseBandBar(segments: task.phaseBands)
                                 .padding(.top, 3)
                         }
+                        if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }) {
+                            SpreadStrip(spread: spread).padding(.top, 4)
+                        }
                     }
                     Spacer(minLength: 0)
                     HStack(spacing: 5) {

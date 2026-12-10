@@ -8,7 +8,12 @@ extension Store {
             guard let start = row.sleepStart, let end = row.sleepEnd else { return nil }
             return SleepNight(date: row.day, start: start, end: end, asleepMinutes: row.sleepMinutes.map { Int($0) })
         }
-        return (DayInput(now: now, events: schedule.events, sleep: sleep, routine: lifeRoutine), schedule)
+        var input = DayInput(now: now, events: schedule.events, sleep: sleep, routine: lifeRoutine)
+        if lookahead.day == Timestamp.day(now) {
+            input.easeToday = lookahead.easeToday ? true : nil
+            input.future = lookahead.future
+        }
+        return (input, schedule)
     }
 
     func dayInput(now: Date = .now) -> DayInput {
