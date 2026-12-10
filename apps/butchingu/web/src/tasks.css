@@ -2,8 +2,8 @@
 .task-page h2 { margin: 0; font-size: var(--team-name); }
 .task-page :is(input, select) { color: var(--text); font: inherit; accent-color: var(--action); }
 .task-page :is(select, input:not([type=radio], [type=checkbox])) { background: var(--surface-2); padding: 6px 12px; border: 1px solid var(--line); border-radius: var(--radius-small); }
-.task-page :is(button, small) svg { flex: none; width: 1em; height: 1em; }
-.task-page small, .task-page time { color: var(--text-2); font-size: var(--caption); }
+.task-page button svg, .my-felsmata-tasks small svg { flex: none; width: 1em; height: 1em; }
+.task-page small, .task-card time, .my-felsmata-tasks time { color: var(--text-2); font-size: var(--caption); }
 .task-spread, .task-choices, .task-filters, .task-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .task-spread { justify-content: space-between; }
 .task-filters { gap: 12px 16px; }

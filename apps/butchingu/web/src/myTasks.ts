@@ -6,7 +6,7 @@ export interface MyTask { id: string; title: string; dueAt: string | null }
 export type ListMyTasks = () => Promise<MyTask[]>;
 
 const rows = z.object({ tasks: z.array(z.object({
-  id: z.string(), title: z.string(), due_at: z.nullable(z.iso.datetime({ offset: true })), status: z.enum(["inbox", "open", "done"]),
+  id: z.string(), title: z.string(), due_at: z.nullable(z.iso.datetime({ offset: true })), status: z.string(),
 })) });
 
 export const listMyTasks: ListMyTasks = async () => (await readJson(apiRequest("/v1/tasks"), rows)).tasks

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "../src/api";
-import { listMyTasks, type ListMyTasks } from "../src/myTasks";
+import { listMyTasks, toLocalDate, type ListMyTasks } from "../src/myTasks";
 import { TasksPage } from "../src/TasksPage";
 import type { TaskRepository } from "../src/tasks";
 
@@ -25,7 +25,12 @@ it("本人の GET /v1/tasks から未完了だけを題名と期限にして返�
     { id: "t4", title: "期限なし", dueAt: null },
   ]);
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/tasks"]);
-  request.mockResolvedValueOnce(Response.json({ tasks: [{ ...row, status: "todo" }] }));
+});
+
+it("知らない状態のタスクが混ざっても、区画全体は失敗せず未完了だけを返す", async () => {
+  request.mockResolvedValueOnce(Response.json({ tasks: [row, { ...row, id: "t5", title: "保留", status: "paused" }] }));
+  expect(await listMyTasks()).toEqual([{ id: "t1", title: "レポートを書く", dueAt: "2026-12-12T12:00:00+00:00" }]);
+  request.mockResolvedValueOnce(Response.json({ tasks: [{ ...row, status: 1 }] }));
   await expect(listMyTasks()).rejects.toThrow();
 });
 
@@ -49,7 +54,9 @@ it("個人の表示にだけ、本人だけに見える読むだけの区画を�
   const section = within(await screen.findByRole("region", { name: "FELSMATA のタスク" }));
   expect(await section.findByText("レポートを書く")).toBeTruthy();
   expect(section.getByText("あなただけに見えます")).toBeTruthy();
-  expect(section.getByLabelText("期限 2026-12-12").textContent).toBe("12/12");
+  const due = toLocalDate(row.due_at);
+  expect(due).toMatch(/^2026-12-1[23]$/);
+  expect(section.getByLabelText(`期限 ${due}`).textContent).toBe(`12/${due.slice(8)}`);
   expect(section.getAllByText("未完了")).toHaveLength(2);
   expect(section.queryAllByRole("button")).toHaveLength(0);
   expect(repository.load.mock.calls).toEqual([["g"]]);
