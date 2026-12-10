@@ -5,6 +5,7 @@ import type { TaskWithSteps } from "../src/models";
 import {
   cleanPrepResult, preparedNotes, preparedNotesForPrompt, prepResult, prepRowsFor, relevantMemories,
 } from "../src/prep";
+import { usualPacing } from "./usual-pacing";
 
 const now = Date.parse("2026-12-09T08:00:00+09:00");
 const taskId = "11111111-1111-4111-8111-111111111111";
@@ -16,7 +17,7 @@ const task: TaskWithSteps = {
 };
 const at = (minutes: number) => now + minutes * 60_000;
 const plan = {
-  date: "2026-12-09", level: "steady", events: [], windDownAt: "", bedtimeAt: "", sleepDebtMinutes: 0,
+  date: "2026-12-09", level: "steady", events: [], windDownAt: "", bedtimeAt: "", sleepDebtMinutes: 0, pacing: usualPacing,
   blocks: [
     { kind: "focus", start: at(10), end: at(35), taskId, stepId: steps[0], title: "先行研究を読む1" },
     { kind: "focus", start: at(60), end: at(85), taskId, stepId: steps[1], title: "先行研究を読む2" },

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { busyInterval, type ProfileRow, type TaskWithSteps } from "../src/models";
+import { usualPacing } from "./usual-pacing";
 
 const profile: ProfileRow = {
   user_id: "00000000-0000-4000-8000-000000000001", display_name: "テスト", life_context: "",
@@ -195,6 +196,7 @@ describe("チェックインの第一声", () => {
         date: "2026-12-07", level: "low", hasConditionToday: true, reasonKey: "low_heavy_later", events: [],
         blocks: [{ kind: "focus", taskId: heavy.id, title: heavy.title, start: noon, end: noon + 25 * 60_000 }],
         windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
+        pacing: usualPacing,
       },
       tasks: [heavy], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });

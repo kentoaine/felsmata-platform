@@ -63,6 +63,7 @@ const GOALS: Record<CallKind, string> = {
 const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今日の余裕の目安はいつもどおり。", good: "今日の余裕の目安は高め。" } as const;
 const DEFER_NOTE = "休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。";
 const REST_NOTE = "休憩を長めに取りながら進める案にしてある。";
+const EASED_NOTE = "集中を4回までにし、休憩を長めに取る案にしてある。理由は説明しない。";
 const CAUTION_NOTE = "あくまで目安として伝え、体調やその原因は断定しない。";
 
 /** 本人のふだんと比べた言い方だけにする。原因（ストレスなど）は名指ししない。 */
@@ -86,11 +87,14 @@ function proposalNote(plan: DayPlan): string {
   const pace = deferred ? DEFER_NOTE
     : plan.reasonKey === "good_heavy_morning" ? "重い作業を前半に寄せる案にしてある。"
       : restful ? REST_NOTE : "";
-  return pace + (axes.schedule === "low" ? "予定が詰まっているので、集中の回数を少なめにしてある。" : "");
+  return pace + (axes.schedule === "low" ? "予定が詰まっているので、集中の回数を少なめにしてある。" : "")
+    + (plan.pacing.eased ? EASED_NOTE : "");
 }
 
 function conditionNote(plan: DayPlan): string {
-  if (!plan.hasConditionToday) return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。";
+  if (!plan.hasConditionToday) {
+    return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" + (plan.pacing.eased ? EASED_NOTE : "");
+  }
   const note = LEVEL_NOTE[plan.level] + (plan.axes ? axesNote(plan.axes) : "") + proposalNote(plan);
   if (plan.axes) return `${note}点数や測った値は口にせず、${CAUTION_NOTE}`;
   return plan.level === "low" ? note + CAUTION_NOTE : note;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { DayPlan } from "./day-plan";
+import { stepLoad, type DayPlan } from "./day-plan";
 import type { Db } from "./db";
 import type { TaskWithSteps } from "./models";
 import { logPlacementFailure } from "./upstream-log";
@@ -8,11 +8,12 @@ export async function recordPlacements(db: Db, plan: DayPlan, tasks: TaskWithSte
   const placements = plan.blocks.flatMap((block) => {
     if (block.kind !== "focus" || !block.stepId) return [];
     const task = tasks.find((item) => item.id === block.taskId);
+    const step = task?.fm_task_steps.find((item) => item.id === block.stepId);
     // 未分解タスクのブロックには仮の stepId が入る。記録は実在するステップだけに結び付ける。
-    if (!task?.fm_task_steps.some((step) => step.id === block.stepId)) return [];
+    if (!task || !step) return [];
     return [{
-      task_id: task.id, step_id: block.stepId,
-      load: task.load, placed_at: new Date(block.start).toISOString(),
+      task_id: task.id, step_id: step.id,
+      load: stepLoad(task, step), placed_at: new Date(block.start).toISOString(),
     }];
   });
 

@@ -80,6 +80,7 @@ describe("POST /v1/plan/today の食事と支度", () => {
       blocks: [{ kind: "focus", start: Date.parse("2026-12-07T08:35:00+09:00"), end: Date.parse(event.start),
         taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title }],
       windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
+      pacing: { eased: false, maxFocusBlocks: 12, breakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 },
     });
   });
 
@@ -278,5 +279,60 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
       { pathname: "/rest/v1/rpc/fm_set_step_done", method: "POST", body: { p_step_id: step.id, p_done_at: doneAt, p_plan_date: date } },
       { pathname: "/rest/v1/fm_tasks", method: "PATCH", body: { status: "done", completed_at: doneAt } },
     ]);
+  });
+});
+
+describe("POST /v1/plan/today の抑える日と先の予定", () => {
+  const phaseId = "55555555-5555-4555-8555-555555555555";
+  const dated = { ...task, due_at: "2026-12-14T18:00:00+09:00" };
+  const phased: TaskWithSteps = {
+    ...task, load: "heavy",
+    fm_task_phases: [{
+      id: phaseId, task_id: taskId, phase_key: "outline", title: "構成", todo: "", minutes: 50, base_minutes: 50,
+      load: "light", position: 0, skipped: false,
+    }],
+    fm_task_steps: task.fm_task_steps.map((step) => ({ ...step, phase_id: phaseId })),
+  };
+
+  async function planOf(request: Response | Promise<Response>): Promise<DayPlan> {
+    const response = await request;
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  it("easeToday を受けて pacing に返し、集中を4回までにする。印も理由も保存しない", async () => {
+    const { today, writes } = planRequests([task, noSteps]);
+    const body = await planOf(today(now, { easeToday: true }));
+    expect(body.pacing).toEqual({ eased: true, maxFocusBlocks: 4, breakMinutes: 10, longBreakMinutes: 20, longBreakEvery: 2 });
+    expect(body).not.toHaveProperty("spread");
+    expect(JSON.stringify(writes)).not.toMatch(/easeToday|eased/);
+  });
+
+  it("future を受けて spread を返し、noTaskOnly の生活ブロックと題名なしの予定を通す", async () => {
+    const { today } = planRequests([dated]);
+    const body = await planOf(today(now, {
+      future: { through: "2026-12-20", busy: [
+        { start: "2026-12-08T09:00:00+09:00", end: "2026-12-08T12:00:00+09:00", noTaskOnly: true },
+        { start: "2026-12-09T13:00:00+09:00", end: "2026-12-09T14:00:00+09:00" },
+      ] },
+    }));
+    expect(body.spread).toEqual([expect.objectContaining({ taskId, unplacedMinutes: 0, remainingMinutes: 50, horizonComplete: true })]);
+    expect(body.spread?.[0]?.days.reduce((sum, day) => sum + day.minutes, 0)).toBe(50);
+  });
+
+  it.each([
+    ["日付でない through", { through: "来週", busy: [] }],
+    ["501件の予定", { through: "2026-12-20", busy: Array.from({ length: 501 }, () => ({ start: now, end: now })) }],
+  ])("future が不正なとき(%s)は 400", async (_, future) => {
+    expect((await planRequests([task]).today(now, { future })).status).toBe(400);
+  });
+
+  it("歩の重さは工程の重さで記録し、タスクの重さは使わない", async () => {
+    const { today, writes } = planRequests([phased, noSteps]);
+    await today(now);
+    const write = writes.find((item) => item.path === "rpc/fm_record_placements");
+    const placements = (write?.body as { p_placements: { task_id: string; load: string }[] }).p_placements;
+    expect(placements).toHaveLength(2);
+    expect(placements.map((item) => item.load)).toEqual(["light", "light"]);
   });
 });
