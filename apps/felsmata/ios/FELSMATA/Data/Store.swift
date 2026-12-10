@@ -33,6 +33,8 @@ final class Store {
     private(set) var completedPageIsFull = false
     var inbox: [InboxItem] = []
     var timeline: [Slot] = []
+    var lifeBlocks: [LifeBlock] = []
+    var lifeRoutine = LifeRoutine()
 
     var profile: ProfileDTO?
     var plan: DayPlanDTO?
@@ -57,6 +59,9 @@ final class Store {
     @ObservationIgnored private var pendingSteps: [UUID: [StepChange]] = [:]
     @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var events: [BusyInterval] = []
+    @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
+    @ObservationIgnored private var planRequest = 0
+    @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
@@ -99,6 +104,8 @@ final class Store {
 
     func load() async {
         do {
+            lifeBlocks = try database.lifeBlocks()
+            lifeRoutine = try database.lifeRoutine()
             async let me: MeResponse = api.get("/v1/me")
             async let list: TasksResponse = api.get("/v1/tasks")
             let (meResponse, taskResponse) = try await (me, list)
@@ -187,26 +194,43 @@ final class Store {
         await scheduleCalls(now: now)
     }
 
-    func dayInput(now: Date = .now) -> DayInput {
-        DayInput(now: now, events: Array(events.prefix(60)), sleep: metrics.suffix(14).compactMap { row in
+    private func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
+        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now)
+        let sleep = metrics.suffix(14).compactMap { row -> SleepNight? in
             guard let start = row.sleepStart, let end = row.sleepEnd else { return nil }
             return SleepNight(date: row.day, start: start, end: end, asleepMinutes: row.sleepMinutes.map { Int($0) })
-        })
+        }
+        return (DayInput(now: now, events: schedule.events, sleep: sleep, routine: lifeRoutine), schedule)
+    }
+
+    func dayInput(now: Date = .now) -> DayInput {
+        planRequestBody(now: now).input
     }
 
     func refreshPlan(now: Date = .now) async {
-        guard let day: DayPlanDTO = try? await api.send("POST", "/v1/plan/today", dayInput(now: now)) else { return }
+        planRequest += 1
+        let request = planRequest
+        let body = planRequestBody(now: now)
+        guard let day: DayPlanDTO = try? await api.send("POST", "/v1/plan/today", body.input), request == planRequest else { return }
         plan = day
+        sentSchedule = body.schedule
         rebuild(now: now)
         await FocusReminders.schedule(plan: day, taskTitles: Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) }), now: now)
     }
 
-    private func scheduleCalls(now: Date) async {
+    func scheduleCalls(now: Date) async {
         guard let profile else { return }
         let timing = CallTiming(outcomes: (try? database.callOutcomes()) ?? [])
         let upcoming = sources.events(now, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 24 * 3600)))
-        let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing, currentPlace: sources.currentPlace())
-        try? await api.send("PUT", "/v1/calls/schedule", rules)
+        let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
+                                      currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks)
+        let previous = callScheduleWrite
+        let write = Task<Void, Never> {
+            await previous?.value
+            try? await api.send("PUT", "/v1/calls/schedule", rules)
+        }
+        callScheduleWrite = write
+        await write.value
     }
 
     private func apply(_ response: TasksResponse) {
@@ -216,7 +240,7 @@ final class Store {
         rebuild(now: .now)
     }
 
-    private func rebuild(now: Date) {
+    func rebuild(now: Date, replaceEmptyTimeline: Bool = false) {
         categories = categoryRows.map { TaskCategory(serverID: $0.id, name: $0.name, color: Color(hexString: $0.color)) }
         let planned = Set(plan?.blocks.compactMap(\.taskId) ?? [])
         tasks = taskRows.filter { $0.status != "inbox" }
@@ -231,8 +255,8 @@ final class Store {
             .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
         guard let plan else { return }
         let taskTitles = Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) })
-        let slots = Timeline.slots(plan: plan, taskTitles: taskTitles, now: now)
-        if Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
+        let slots = Timeline.slots(plan: plan, taskTitles: taskTitles, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
+        if replaceEmptyTimeline || Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
             timeline = slots
         }
     }

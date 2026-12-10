@@ -1,0 +1,30 @@
+import Foundation
+
+struct DayInput: Encodable {
+    struct Meals: Encodable {
+        let breakfast: Int?
+        let lunch: Int?
+        let dinner: Int?
+
+        init?(_ routine: LifeRoutine) {
+            guard routine.breakfast != nil || routine.lunch != nil || routine.dinner != nil else { return nil }
+            breakfast = routine.breakfast
+            lunch = routine.lunch
+            dinner = routine.dinner
+        }
+    }
+
+    let now: Date
+    let events: [BusyInterval]
+    let sleep: [SleepNight]
+    let meals: Meals?
+    let prepMinutes: Int?
+
+    init(now: Date, events: [BusyInterval], sleep: [SleepNight], routine: LifeRoutine = LifeRoutine()) {
+        self.now = now
+        self.events = events
+        self.sleep = sleep
+        meals = Meals(routine)
+        prepMinutes = routine.prepMinutes
+    }
+}

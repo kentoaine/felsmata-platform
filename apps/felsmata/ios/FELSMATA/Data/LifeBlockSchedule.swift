@@ -1,0 +1,77 @@
+import Foundation
+
+enum LifeBlockSchedule {
+    struct Occurrence: Equatable {
+        let blockID: UUID
+        let schedule: LifeBlock.Schedule
+        let start: Date
+        let end: Date
+    }
+
+    struct Plan {
+        var events: [BusyInterval]
+        var localBlocks: [Occurrence]
+    }
+
+    private static let maxEvents = 60
+    private static let maxBusy = 400
+
+    static func plan(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date) -> Plan {
+        var result = Plan(events: Array(calendarEvents.prefix(maxEvents)), localBlocks: [])
+        let calendar = Timestamp.planCalendar
+        guard result.events.count < maxEvents,
+              let midnight = Timestamp.date(day: Timestamp.planDay(now), calendar: calendar),
+              let start = calendar.date(byAdding: .hour, value: 4, to: midnight),
+              let end = calendar.date(byAdding: .day, value: 1, to: start) else { return result }
+
+        let occurrences = occurrences(of: blocks.filter(\.blocksTasks), in: start..<end)
+        result.localBlocks = Array(occurrences.prefix(maxEvents - result.events.count))
+        result.events += result.localBlocks.map { BusyInterval(start: $0.start, end: $0.end, title: "") }
+        return result
+    }
+
+    static func callBusy(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date) -> [CallRules.Span] {
+        let until = now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 24 * 3600))
+        var busy = Array(calendarEvents.lazy
+            .filter { $0.end > now && $0.start < until && $0.end > $0.start }
+            .prefix(maxBusy)
+            .map { CallRules.Span(start: $0.start, end: $0.end) })
+        let available = maxBusy - busy.count
+        guard available > 0 else { return busy }
+        let occurrences = occurrences(of: blocks.filter(\.blocksCalls), in: now..<until)
+        busy += occurrences.prefix(available).map { CallRules.Span(start: $0.start, end: $0.end) }
+        return busy
+    }
+
+    private static func occurrences(of blocks: [LifeBlock], in window: Range<Date>) -> [Occurrence] {
+        let calendar = Timestamp.planCalendar
+        let firstDay = calendar.startOfDay(for: window.lowerBound)
+        let lastDay = calendar.startOfDay(for: window.upperBound)
+        let days = calendar.dateComponents([.day], from: firstDay, to: lastDay).day ?? 0
+        // 直前の日に始まり、窓の中まで続く帯も拾う。
+        let startDays = (-1...days).compactMap { calendar.date(byAdding: .day, value: $0, to: firstDay) }
+
+        return blocks.filter(\.isValid).flatMap { block -> [Occurrence] in
+            func clipped(_ start: Date, _ end: Date) -> Occurrence? {
+                // 端末に残す照合用の両端も、API の日時と同じ秒単位にそろえる。
+                let lower = Date(timeIntervalSince1970: max(start, window.lowerBound).timeIntervalSince1970.rounded(.down))
+                let upper = Date(timeIntervalSince1970: min(end, window.upperBound).timeIntervalSince1970.rounded(.down))
+                guard lower < upper else { return nil }
+                return Occurrence(blockID: block.id, schedule: block.schedule, start: lower, end: upper)
+            }
+
+            switch block.schedule {
+            case let .once(start, end):
+                return clipped(start, end).map { [$0] } ?? []
+            case let .weekly(weekdays, startMinute, endMinute):
+                let endOffset = endMinute < startMinute ? endMinute + 24 * 60 : endMinute
+                return startDays.compactMap { day in
+                    guard weekdays.contains(calendar.component(.weekday, from: day)),
+                          let start = calendar.date(byAdding: .minute, value: startMinute, to: day),
+                          let end = calendar.date(byAdding: .minute, value: endOffset, to: day) else { return nil }
+                    return clipped(start, end)
+                }
+            }
+        }.sorted { $0.start < $1.start }
+    }
+}
