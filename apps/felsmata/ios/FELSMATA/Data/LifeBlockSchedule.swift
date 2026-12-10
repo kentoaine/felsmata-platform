@@ -26,7 +26,7 @@ enum LifeBlockSchedule {
 
         let occurrences = occurrences(of: blocks.filter(\.blocksTasks), in: start..<end)
         result.localBlocks = Array(occurrences.prefix(maxEvents - result.events.count))
-        result.events += result.localBlocks.map { BusyInterval(start: $0.start, end: $0.end, title: "") }
+        result.events += result.localBlocks.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: true) }
         return result
     }
 

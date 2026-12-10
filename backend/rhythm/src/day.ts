@@ -4,12 +4,15 @@ import type { CalendarEvent, RhythmInput } from "./types.js";
 
 export type Interval = [start: number, end: number];
 
+export function intervalsBetween(intervals: { start: string; end: string }[], from: number, to: number): Interval[] {
+  return intervals
+    .map(({ start, end }): Interval => [Math.max(from, parse(start)), Math.min(to, parse(end))])
+    .filter(([start, end]) => end > start);
+}
+
 /** 時間拘束する終日予定は塞ぐ。終日の締切メモ（fixed:false）と「空き」は塞がない。 */
 export function busyBetween(events: CalendarEvent[], from: number, to: number): Interval[] {
-  return events
-    .filter((e) => e.category !== "free" && (!e.allDay || e.fixed))
-    .map((e): Interval => [Math.max(from, parse(e.start)), Math.min(to, parse(e.end))])
-    .filter(([start, end]) => end > start);
+  return intervalsBetween(events.filter((e) => e.category !== "free" && (!e.allDay || e.fixed)), from, to);
 }
 
 /** 日付をまたぐ予定も当日と重なる部分を塞ぐ。終日予定の end は排他的。 */

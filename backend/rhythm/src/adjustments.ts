@@ -1,4 +1,4 @@
-import { busyBetween, firstGap, mealTimes, type Interval, type MealTimes } from "./day.js";
+import { busyBetween, firstGap, intervalsBetween, mealTimes, type Interval, type MealTimes } from "./day.js";
 import { calendarHolds } from "./calendar-context.js";
 import { allocateDeadlines } from "./deadlines.js";
 import { workingIntervals } from "./slots.js";
@@ -145,6 +145,7 @@ function existingAdjustmentConflicts(input: RhythmInput, state: ResolvedDay): Se
   const pinBlocks = pins.map((pin) => ({ pin, interval: blockInterval(pin) }));
   const busy = busyBetween(input.events, dayStart, dayEnd);
   const { rest, travel } = calendarHolds(input, w.wakeToday, state.allocationEnd, [...busy, ...mealBlocks]);
+  const noTasks = [...rest, ...intervalsBetween(input.noTaskIntervals ?? [], dayStart, dayEnd)];
 
   const eligible = new Set(readyTaskGraph(input).tasks.map(t => t.id));
   for (let i = 0; i < pinBlocks.length; i++) {
@@ -156,7 +157,7 @@ function existingAdjustmentConflicts(input: RhythmInput, state: ResolvedDay): Se
       if (block && other.interval && overlaps(block, other.interval)) { conflicts.add(pin.targetId); conflicts.add(other.pin.targetId); }
     }
     if (pin.kind === "task") {
-      if (block && rest.some(hold => overlaps(hold, block))) conflicts.add(pin.targetId);
+      if (block && noTasks.some(hold => overlaps(hold, block))) conflicts.add(pin.targetId);
       const task = input.tasks.find((item) => item.id === pin.taskId);
       const allocated = pinBlocks.filter((other) => other.pin.kind === "task" && other.pin.taskId === pin.taskId)
         .reduce((total, other) => total + (other.interval ? (other.interval[1] - other.interval[0]) / MINUTE : 0), 0);

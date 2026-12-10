@@ -14,7 +14,7 @@ struct LifeBlockDatabaseTests {
             #expect(block.blocksCalls)
         }
         let coreTime = LifeBlock(kind: .coreTime, blocksTasks: true, blocksCalls: false, schedule: weekly)
-        #expect(!coreTime.blocksTasks && coreTime.blocksCalls)
+        #expect(!coreTime.blocksTasks && !coreTime.blocksCalls)
         let tasksOnly = LifeBlock(kind: .experiment, blocksTasks: true, blocksCalls: false, schedule: weekly)
         #expect(tasksOnly.blocksTasks && !tasksOnly.blocksCalls)
     }
@@ -35,7 +35,7 @@ struct LifeBlockDatabaseTests {
         #expect(try database.lifeBlocks() == [other])
     }
 
-    @Test func legacyCoreTimeFlagsStayOutOfPlanEventsAndNormalizeOnSave() throws {
+    @Test func legacyCoreTimeNormalizesOnlyTheTaskFlagOnSave() throws {
         let database = try LocalDatabase(path: nil)
         try database.save(LifeBlock(kind: .coreTime, schedule: once))
         try database.queue.write { db in
@@ -43,13 +43,13 @@ struct LifeBlockDatabaseTests {
         }
 
         let loaded = try #require(try database.lifeBlocks().first)
-        #expect(!loaded.blocksTasks && loaded.blocksCalls)
+        #expect(!loaded.blocksTasks && !loaded.blocksCalls)
         let plan = LifeBlockSchedule.plan(calendarEvents: [], blocks: [loaded], now: Date(timeIntervalSince1970: 0))
         #expect(plan.events.isEmpty)
 
         try database.save(loaded)
         let flagsNormalized = try database.queue.read { db in
-            try Bool.fetchOne(db, sql: "SELECT blocksTasks = 0 AND blocksCalls = 1 FROM lifeSpan")
+            try Bool.fetchOne(db, sql: "SELECT blocksTasks = 0 AND blocksCalls = 0 FROM lifeSpan")
         }
         #expect(flagsNormalized == true)
     }

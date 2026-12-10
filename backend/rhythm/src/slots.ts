@@ -1,4 +1,4 @@
-import { busyBetween, gaps, type Interval, type MealTimes } from "./day.js";
+import { busyBetween, gaps, intervalsBetween, type Interval, type MealTimes } from "./day.js";
 import { calendarHolds } from "./calendar-context.js";
 import { MINUTE, ceilTo, durationJa, iso, localMinuteOfDay, localParts, parse } from "./time.js";
 import { schedulesUndatedWork } from "./placement.js";
@@ -29,7 +29,8 @@ export function freeIntervals(input: RhythmInput, wakeToday: number, windDown: n
     [meals.dinner, meals.dinner + 45 * MINUTE],
   ];
   const { rest, travel } = calendarHolds(input, wakeToday, windDown, busy);
-  return gaps([...busy, ...rest, ...travel, ...preparation], wakeToday, windDown, MIN_SLOT_MINUTES);
+  const noTasks = intervalsBetween(input.noTaskIntervals ?? [], wakeToday, windDown);
+  return gaps([...busy, ...noTasks, ...rest, ...travel, ...preparation], wakeToday, windDown, MIN_SLOT_MINUTES);
 }
 
 export function workingIntervals(input: RhythmInput, resolved: ResolvedDay, pins: FreeSlot[]) {

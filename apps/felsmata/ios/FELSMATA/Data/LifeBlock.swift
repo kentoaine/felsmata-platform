@@ -5,7 +5,6 @@ struct LifeBlock: Codable, Equatable, Identifiable {
         case coreTime, experiment, leisure, other
 
         func blocksTasks(_ requested: Bool) -> Bool { self != .coreTime && requested }
-        func blocksCalls(_ requested: Bool) -> Bool { self == .coreTime || requested }
     }
 
     enum Schedule: Codable, Equatable {
@@ -27,7 +26,7 @@ struct LifeBlock: Codable, Equatable, Identifiable {
         self.kind = kind
         self.name = name
         self.blocksTasks = kind.blocksTasks(blocksTasks)
-        self.blocksCalls = kind.blocksCalls(blocksCalls)
+        self.blocksCalls = blocksCalls
         self.schedule = schedule
     }
 

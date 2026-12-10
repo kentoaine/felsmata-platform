@@ -99,6 +99,7 @@ export interface RhythmInput {
   profile: Profile;
   /** 今日と明日の予定。 */
   events: CalendarEvent[];
+  noTaskIntervals?: { start: string; end: string }[];
   /** 新しい順でなくてよい。最大14日分を想定。 */
   sleep: SleepRecord[];
   /** 昨夜の就寝だけを本人が答えた場合の日時。睡眠時間や起床時刻は推定しない。 */

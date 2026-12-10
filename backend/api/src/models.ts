@@ -118,7 +118,9 @@ export const memoryRow = z.object({
 });
 export type MemoryRow = z.infer<typeof memoryRow>;
 
-export const busyInterval = z.object({ start: timestamp, end: timestamp, title: z.string().max(80).default("") });
+export const busyInterval = z.object({
+  start: timestamp, end: timestamp, title: z.string().max(80).default(""), noTaskOnly: z.boolean().optional(),
+});
 export type BusyInterval = z.infer<typeof busyInterval>;
 
 export const sleepNight = z.object({

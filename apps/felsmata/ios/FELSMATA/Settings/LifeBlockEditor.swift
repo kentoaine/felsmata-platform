@@ -23,11 +23,11 @@ struct LifeBlockEditor: View {
             .listRowBackground(Theme.surface2)
             Section("この時間の扱い") {
                 if draft.kind == .coreTime {
-                    Text("コアタイムの間もタスクは置きます。電話はかけません。")
+                    Text("コアタイムの間もタスクは置きます。")
                 } else {
                     Toggle("タスクを置かない", isOn: $draft.blocksTasks)
-                    Toggle("電話をかけない", isOn: $draft.blocksCalls)
                 }
+                Toggle("電話をなるべく避ける", isOn: $draft.blocksCalls)
             }
             .tint(Theme.fill)
             .listRowBackground(Theme.surface2)
@@ -97,7 +97,7 @@ struct LifeBlockDraft {
     }
     var name: String
     private var taskChoice: Bool
-    private var callChoice: Bool
+    var blocksCalls: Bool
     private var weeklyChoice: Bool?
     var weekdays: Set<Int>
     var start: Date
@@ -106,11 +106,6 @@ struct LifeBlockDraft {
     var blocksTasks: Bool {
         get { kind.blocksTasks(taskChoice) }
         set { taskChoice = kind.blocksTasks(newValue) }
-    }
-
-    var blocksCalls: Bool {
-        get { kind.blocksCalls(callChoice) }
-        set { callChoice = kind.blocksCalls(newValue) }
     }
 
     var isWeekly: Bool {
@@ -127,7 +122,7 @@ struct LifeBlockDraft {
         kind = block.kind
         name = block.name
         taskChoice = block.blocksTasks
-        callChoice = block.blocksCalls
+        blocksCalls = block.blocksCalls
         switch block.schedule {
         case let .weekly(days, startMinute, endMinute):
             weeklyChoice = isNew ? nil : true
