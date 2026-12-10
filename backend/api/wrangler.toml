@@ -18,7 +18,6 @@ enabled = false
 [vars]
 TIME_ZONE = "Asia/Tokyo"
 SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
-APNS_HOST = "api.push.apple.com"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
 APNS_TEAM_ID = "VNKR8Z6NX4"
 OPENAI_MODEL = "gpt-6-luna"

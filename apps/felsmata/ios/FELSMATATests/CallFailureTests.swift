@@ -133,6 +133,21 @@ struct AppConfigTests {
         #expect(config.canSignInWithGoogle == scenario.google)
         #expect(config.signInConfigurationMessage == scenario.message)
     }
+
+    @Test(arguments: [
+        ("development", PushEnvironment.sandbox),
+        ("production", .production),
+        ("", .production),
+        ("$(APS_ENVIRONMENT)", .production),
+        ("staging", .production),
+    ])
+    func pushEnvironmentFollowsTheApsEntitlement(value: String, expected: PushEnvironment) {
+        #expect(AppConfig(info: ["APS_ENVIRONMENT": value]).pushEnvironment == expected)
+    }
+
+    @Test func pushEnvironmentIsProductionWhenUnset() {
+        #expect(AppConfig(info: [:]).pushEnvironment == .production)
+    }
 }
 
 extension CallFailureTests {

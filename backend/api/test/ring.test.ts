@@ -21,7 +21,6 @@ function jwtPart(part: string): unknown {
 
 async function env(keyId: string, privateKey?: string): Promise<Env> {
   return {
-    APNS_HOST: "api.push.apple.com",
     APNS_VOIP_TOPIC: "com.felsmata.app.voip",
     APNS_TEAM_ID: "TEAM000000",
     APNS_KEY_ID: keyId,
@@ -69,6 +68,21 @@ function apns(status: number, reason?: string) {
   return fetchMock;
 }
 
+type Answer = [status: number, reason?: string];
+
+/** 宛先の環境（production / sandbox）ごとに答えを変える。呼ばれた宛先は calls に残る。 */
+function apnsByEnvironment(answers: Record<"production" | "sandbox", Answer>) {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<Response>>((url) => {
+    const [status, reason] = answers[url.startsWith("https://api.sandbox.push.apple.com:443/") ? "sandbox" : "production"];
+    return Promise.resolve(reason ? Response.json({ reason }, { status }) : new Response(null, { status }));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+const hostsOf = (fetchMock: { mock: { calls: [string, RequestInit][] } }) =>
+  fetchMock.mock.calls.map(([url]) => new URL(url).hostname);
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(start);
@@ -83,7 +97,7 @@ afterEach(() => {
 describe("VoIP プッシュの送信", () => {
   it("Apple の決まりどおりのヘッダと宛先で送る", async () => {
     const fetchMock = apns(200);
-    const result = await sendVoipPush(await env("KEYHEADERS"), token, { ...push, kind: "morning" });
+    const result = await sendVoipPush(await env("KEYHEADERS"), token, "production", { ...push, kind: "morning" });
     expect(result).toEqual({ ok: true });
     const [url, init] = fetchMock.mock.calls[0] ?? ["", {}];
     const headers = new Headers(init.headers);
@@ -102,7 +116,7 @@ describe("VoIP プッシュの送信", () => {
   it.each(["InvalidProviderToken", "BadEnvironmentKeyIdInToken"])("APNs が鍵を拒んだら、理由 %s を返してログに残す", async (reason) => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(403, reason);
-    const result = await sendVoipPush(await env("KEYREJECT0"), token, push);
+    const result = await sendVoipPush(await env("KEYREJECT0"), token, "production", push);
     expect(result).toEqual({ ok: false, status: 403, reason, unregistered: false });
     expect(log.mock.calls).toEqual([["APNs", "voip_push", 403, { reason }]]);
   });
@@ -111,7 +125,7 @@ describe("VoIP プッシュの送信", () => {
     "APNs が理由に識別子や自由文を返しても、記録やログには含めない (%#)", async (reason) => {
       const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
       apns(400, reason);
-      const result = await sendVoipPush(await env("KEYPRIVATE"), token, push);
+      const result = await sendVoipPush(await env("KEYPRIVATE"), token, "production", push);
       expect(result).toMatchObject({ ok: false, status: 400, reason: "UnknownError" });
       expect(log.mock.calls).toEqual([["APNs", "voip_push", 400]]);
     });
@@ -119,7 +133,7 @@ describe("VoIP プッシュの送信", () => {
   it("鍵が PEM として読めないときは、APNs に送らず InvalidSigningKey にする", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const fetchMock = apns(200);
-    const result = await sendVoipPush(await env("KEYBROKEN0", "AuthKey"), token, push);
+    const result = await sendVoipPush(await env("KEYBROKEN0", "AuthKey"), token, "production", push);
     expect(result).toEqual({ ok: false, status: 0, reason: "InvalidSigningKey", unregistered: false });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(log.mock.calls).toEqual([["APNs", "voip_push", 0, { reason: "InvalidSigningKey" }]]);
@@ -127,16 +141,59 @@ describe("VoIP プッシュの送信", () => {
 
   it("鍵の不足・無効な端末・通信の失敗は分類名だけを残す", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(await sendVoipPush(await env("", "x"), token, push)).toMatchObject({ status: 0, reason: "MissingApnsKey" });
+    expect(await sendVoipPush(await env("", "x"), token, "production", push)).toMatchObject({ status: 0, reason: "MissingApnsKey" });
     const bindings = await env("KEYOFFLINE");
-    expect(await sendVoipPush(bindings, "short-token", push)).toMatchObject({ status: 0, reason: "BadDeviceToken" });
+    expect(await sendVoipPush(bindings, "short-token", "production", push)).toMatchObject({ status: 0, reason: "BadDeviceToken" });
     vi.stubGlobal("fetch", () => Promise.reject(new TypeError(`fetch failed for ${token}`)));
-    expect(await sendVoipPush(bindings, token, push)).toMatchObject({ status: 0, reason: "NetworkError" });
+    expect(await sendVoipPush(bindings, token, "production", push)).toMatchObject({ status: 0, reason: "NetworkError" });
     expect(log.mock.calls).toEqual([
       ["APNs", "voip_push", 0, { reason: "MissingApnsKey" }],
       ["APNs", "voip_push", 0, { reason: "BadDeviceToken" }],
       ["APNs", "voip_push", 0, { reason: "NetworkError" }],
     ]);
+  });
+});
+
+describe("VoIP プッシュの宛先", () => {
+  it("sandbox のトークンは sandbox の APNs に送る", async () => {
+    const fetchMock = apns(200);
+    expect(await sendVoipPush(await env("KEYSANDBOX"), token, "sandbox", push)).toEqual({ ok: true });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(`https://api.sandbox.push.apple.com:443/3/device/${token}`);
+  });
+});
+
+describe("PUT /v1/devices/voip の環境", () => {
+  const path = "/v1/devices/voip";
+
+  beforeEach(() => {
+    vi.useRealTimers();
+    fakeDb();
+  });
+
+  async function register(body: Record<string, unknown>) {
+    const state = scheduler(await env("KEYREGISTER"));
+    const bindings = { CALL_SCHEDULER: { idFromName: (name: string) => name, get: () => state.object } };
+    const response = await request("PUT", path, body, { bindings });
+    return { ...state, response };
+  }
+
+  it("environment を省くと production で保存する", async () => {
+    const { response, values } = await register({ token });
+    expect(response.status).toBe(204);
+    expect(values.get("voipEnvironment")).toBe("production");
+  });
+
+  it("environment: sandbox を保存し、状態に出す", async () => {
+    const { response, values, object } = await register({ token, environment: "sandbox" });
+    expect(response.status).toBe(204);
+    expect(values.get("voipEnvironment")).toBe("sandbox");
+    expect(await object.status()).toMatchObject({ device: true, deviceEnvironment: "sandbox" });
+  });
+
+  it("不正な environment は 400 で、何も保存しない", async () => {
+    const { response, values } = await register({ token, environment: "dev" });
+    expect(response.status).toBe(400);
+    expect(values.size).toBe(0);
   });
 });
 
@@ -211,12 +268,12 @@ describe("CallScheduler", () => {
   it("時刻が来たら送り、結果を直近の記録として返す", async () => {
     apns(200);
     const { object, alarmAt } = scheduler(await env("KEYSENT000"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules());
     expect(alarmAt()).toBe(start + 60_000);
     const morning = new Date(start + 60_000).toISOString();
     expect(await object.status()).toEqual({
-      device: true, deviceRegisteredAt: new Date(start).toISOString(), last: null, rings: [], morning, evening: null,
+      device: true, deviceRegisteredAt: new Date(start).toISOString(), deviceEnvironment: "production", last: null, rings: [], morning, evening: null,
       next: { at: morning, kind: "morning", test: false },
     });
     vi.setSystemTime(start + 60_000);
@@ -262,7 +319,7 @@ describe("CallScheduler", () => {
   it("アプリが開かれなくても、次の日の朝を自分で置いて毎日鳴らす", async () => {
     const fetchMock = apns(200);
     const { object, alarmAt } = scheduler(await env("KEYDAILY00"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules({ eveningMinutes: 1320 }));
     const rang: string[] = [];
     for (let ring = 0; ring < 9; ring += 1) {
@@ -284,7 +341,7 @@ describe("CallScheduler", () => {
   it("朝に出なければ 10 分後に 1 回だけ鳴らし直し、出たら鳴らし直さない", async () => {
     apns(200);
     const { object, alarmAt } = scheduler(await env("KEYRETRY00"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules());
     vi.setSystemTime(start + 60_000);
     await object.alarm();
@@ -307,7 +364,7 @@ describe("CallScheduler", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(403, "InvalidProviderToken");
     const { object, alarmAt } = scheduler(await env("KEYANCHORS"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes, eveningMinutes }));
     vi.setSystemTime(at);
     await object.alarm();
@@ -330,7 +387,7 @@ describe("CallScheduler", () => {
     if (status === 0) vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
     else apns(status, reason);
     const { object, alarmAt } = scheduler(await env("KEYRETRYPM"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes: null, eveningMinutes: 1320 }));
     const at = start + 14 * 3_600_000;
     vi.setSystemTime(at);
@@ -355,7 +412,7 @@ describe("CallScheduler", () => {
     const bindings = status === 0 ? await env("", "x") : await env("KEYNORETRY");
     if (status !== 0) apns(status, reason);
     const { object, alarmAt } = scheduler(bindings);
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules());
     const at = start + 60_000;
     vi.setSystemTime(at);
@@ -375,7 +432,7 @@ describe("CallScheduler", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(403, "InvalidProviderToken");
     const { object } = scheduler(await env("KEYFAILED0"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
     await object.alarm();
@@ -402,14 +459,14 @@ describe("CallScheduler", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(410, "Unregistered");
     const { object } = scheduler(await env("KEYGONE000"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
     await object.alarm();
     expect(await object.status()).toMatchObject({
       device: false, deviceRegisteredAt: null, last: { outcome: "failed", status: 410, reason: "Unregistered" },
     });
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     expect(await object.status()).toMatchObject({ device: true, deviceRegisteredAt: new Date(start + 60_000).toISOString() });
   });
 
@@ -421,10 +478,10 @@ describe("CallScheduler", () => {
     const { object } = scheduler(await env("KEYREPLACE"));
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     apns(410).mockImplementationOnce(async () => {
       vi.setSystemTime(registeredAt);
-      await object.setDevice(renewed);
+      await object.setDevice(renewed, "production");
       return Response.json({ reason: "Unregistered" }, { status: 410 });
     });
     await object.alarm();
@@ -443,7 +500,7 @@ describe("CallScheduler", () => {
     expect(alarmAt()).toBe(start + 60_000);
     expect((await object.status()).next).toEqual({ at, kind: "checkin", test: true });
     apns(200);
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     vi.setSystemTime(start + 60_000);
     await object.alarm();
     expect((await object.status()).next).toEqual({ at: morning, kind: "morning", test: false });
@@ -452,12 +509,125 @@ describe("CallScheduler", () => {
 
   it("サインアウトしたら、規則も端末も外して鳴らさない", async () => {
     const { object, alarmAt } = scheduler(await env("KEYCLEAR00"));
-    await object.setDevice(token);
+    await object.setDevice(token, "production");
     await object.setRules(rules());
     await object.clear();
     expect(alarmAt()).toBeNull();
     expect(await object.status()).toEqual({
-      device: false, deviceRegisteredAt: null, next: null, morning: null, evening: null, last: null, rings: [],
+      device: false, deviceRegisteredAt: null, deviceEnvironment: null, next: null, morning: null, evening: null, last: null, rings: [],
     });
+  });
+});
+
+describe("CallScheduler の APNs 環境", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  async function ringOnce(environment: "sandbox" | "production", key: string) {
+    const state = scheduler(await env(key));
+    await state.object.setDevice(token, environment);
+    await state.object.ringTest(60);
+    vi.setSystemTime(start + 60_000);
+    return state;
+  }
+
+  it("sandbox で登録した端末には、sandbox にだけ 1 回送る", async () => {
+    const fetchMock = apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] });
+    const { object } = await ringOnce("sandbox", "KEYENVSAND");
+    await object.alarm();
+    expect(hostsOf(fetchMock)).toEqual(["api.sandbox.push.apple.com"]);
+    expect(await object.status()).toMatchObject({ deviceEnvironment: "sandbox", last: { outcome: "sent" } });
+  });
+
+  it("環境を持たない古い登録は production に送る", async () => {
+    const fetchMock = apnsByEnvironment({ production: [200], sandbox: [400, "BadDeviceToken"] });
+    const { object, values } = scheduler(await env("KEYENVOLD0"));
+    values.set("voipToken", token);
+    values.set("deviceRegisteredAt", new Date(start).toISOString());
+    await object.ringTest(60);
+    vi.setSystemTime(start + 60_000);
+    await object.alarm();
+    expect(hostsOf(fetchMock)).toEqual(["api.push.apple.com"]);
+    expect(await object.status()).toMatchObject({ deviceEnvironment: "production", last: { outcome: "sent" } });
+  });
+
+  it("production が BadDeviceToken で sandbox が通れば、端末を残して sandbox を覚える", async () => {
+    const fetchMock = apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] });
+    const { object } = await ringOnce("production", "KEYENVFALL");
+    await object.alarm();
+    expect(hostsOf(fetchMock)).toEqual(["api.push.apple.com", "api.sandbox.push.apple.com"]);
+    expect(await object.status()).toMatchObject({ device: true, deviceEnvironment: "sandbox", last: { outcome: "sent", status: 200 } });
+
+    await object.ringTest(60);
+    vi.setSystemTime(start + 120_000);
+    await object.alarm();
+    expect(hostsOf(fetchMock).slice(2)).toEqual(["api.sandbox.push.apple.com"]);
+  });
+
+  it("両方の環境で BadDeviceToken なら端末を消し、最初の失敗を記録する", async () => {
+    const fetchMock = apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [400, "BadDeviceToken"] });
+    const { object } = await ringOnce("production", "KEYENVBOTH");
+    await object.alarm();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await object.status()).toMatchObject({
+      device: false, deviceEnvironment: null, last: { outcome: "failed", status: 400, reason: "BadDeviceToken" },
+    });
+  });
+
+  it.each<[string, Answer | "network"]>([
+    ["403 BadEnvironmentKeyIdInToken", [403, "BadEnvironmentKeyIdInToken"]],
+    ["通信失敗", "network"],
+  ])("もう一方が %s なら端末を残し、最初の 400 BadDeviceToken を記録して鳴らし直さない", async (_name, other) => {
+    if (other === "network") {
+      apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] }).mockImplementation((url) => url.includes("sandbox")
+        ? Promise.reject(new TypeError("fetch failed"))
+        : Promise.resolve(Response.json({ reason: "BadDeviceToken" }, { status: 400 })));
+    } else {
+      apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: other });
+    }
+    const { object, alarmAt } = scheduler(await env("KEYENVOTHER"));
+    await object.setDevice(token, "production");
+    await object.setRules(rules());
+    const at = start + 60_000;
+    vi.setSystemTime(at);
+    await object.alarm();
+    expect(await object.status()).toMatchObject({
+      device: true, deviceEnvironment: "production", last: { outcome: "failed", status: 400, reason: "BadDeviceToken" },
+    });
+    expect(alarmAt()).toBe(at + DAY);
+  });
+
+  it.each<[number, string]>([[403, "InvalidProviderToken"], [410, "Unregistered"], [503, "ServiceUnavailable"]])(
+    "%i では別の環境を試さない", async (status, reason) => {
+      const fetchMock = apnsByEnvironment({ production: [status, reason], sandbox: [200] });
+      const { object } = await ringOnce("production", "KEYENVONCE0");
+      await object.alarm();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+  it("別の環境へ送っている間に登録し直されたら、覚えた環境で上書きしない", async () => {
+    const { object } = await ringOnce("production", "KEYENVRACE0");
+    const fetchMock = apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] });
+    fetchMock.mockImplementation(async (url) => {
+      if (!url.includes("sandbox")) return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+      vi.setSystemTime(start + 61_000);
+      await object.setDevice(token, "production");
+      return new Response(null, { status: 200 });
+    });
+    await object.alarm();
+    expect(await object.status()).toMatchObject({ device: true, deviceEnvironment: "production" });
+  });
+
+  it("朝の着信が別の環境で通ったときも、10分後の鳴らし直しを置く", async () => {
+    apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] });
+    const { object, alarmAt } = scheduler(await env("KEYENVMORN0"));
+    await object.setDevice(token, "production");
+    await object.setRules(rules());
+    const at = start + 60_000;
+    vi.setSystemTime(at);
+    await object.alarm();
+    expect((await object.status()).last).toMatchObject({ kind: "morning", outcome: "sent" });
+    expect(alarmAt()).toBe(at + 10 * 60_000);
   });
 });

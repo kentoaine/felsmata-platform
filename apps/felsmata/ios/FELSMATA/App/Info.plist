@@ -62,6 +62,8 @@
 	<string>$(SUPABASE_ANON_KEY)</string>
 	<key>FELSMATA_API_URL</key>
 	<string>$(FELSMATA_API_URL)</string>
+	<key>APS_ENVIRONMENT</key>
+	<string>$(APS_ENVIRONMENT)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

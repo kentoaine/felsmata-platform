@@ -1,4 +1,4 @@
-import { ApnsClient, ApnsError, Notification, Priority, PushType } from "@fivesheepco/cloudflare-apns2";
+import { ApnsClient, ApnsError, Host, Notification, Priority, PushType } from "@fivesheepco/cloudflare-apns2";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import { apnsReason, logUpstreamStatus } from "./upstream-log";
@@ -12,18 +12,23 @@ export interface VoipPush {
 /** status は APNs の HTTP ステータス。APNs に届く前に失敗したときは 0。reason は APNs の理由コードか、こちらで付けた分類名。 */
 export type PushResult = { ok: true } | { ok: false; status: number; reason: string; unregistered: boolean };
 
+/** 端末のトークンがどちらの APNs 用か。Debug ビルド（aps-environment=development）は sandbox、TestFlight と App Store は production。 */
+export type ApnsEnvironment = "sandbox" | "production";
+
+const HOSTS: Record<ApnsEnvironment, Host> = { sandbox: Host.development, production: Host.production };
+
 const DEVICE_TOKEN = /^[0-9a-f]{64,200}$/i;
 const clients = new Map<string, ApnsClient>();
 
-function clientFor(env: Env): ApnsClient {
-  const key = `${env.APNS_TEAM_ID}:${env.APNS_KEY_ID}:${env.APNS_HOST}`;
+function clientFor(env: Env, environment: ApnsEnvironment): ApnsClient {
+  const key = `${env.APNS_TEAM_ID}:${env.APNS_KEY_ID}:${environment}`;
   let client = clients.get(key);
   if (!client) {
     client = new ApnsClient({
       team: env.APNS_TEAM_ID,
       keyId: env.APNS_KEY_ID,
       signingKey: env.APNS_PRIVATE_KEY.replace(/\\n/g, "\n"),
-      host: env.APNS_HOST,
+      host: HOSTS[environment],
       defaultTopic: env.APNS_VOIP_TOPIC,
     });
     clients.set(key, client);
@@ -48,14 +53,38 @@ function pushFailure(status: number, reason: string | undefined): PushResult {
   return { ok: false, status, reason: reason ?? "UnknownError", unregistered };
 }
 
-export async function sendVoipPush(env: Env, deviceToken: string, push: VoipPush): Promise<PushResult> {
+export async function sendVoipPush(env: Env, deviceToken: string, environment: ApnsEnvironment, push: VoipPush): Promise<PushResult> {
   if (!DEVICE_TOKEN.test(deviceToken)) return pushFailure(0, "BadDeviceToken");
   if (!env.APNS_KEY_ID || !env.APNS_PRIVATE_KEY) return pushFailure(0, "MissingApnsKey");
   try {
-    await clientFor(env).send(voipNotification(deviceToken, push, env.APNS_VOIP_TOPIC));
+    await clientFor(env, environment).send(voipNotification(deviceToken, push, env.APNS_VOIP_TOPIC));
     return { ok: true };
   } catch (error) {
     if (error instanceof ApnsError) return pushFailure(error.statusCode, apnsReason(error.reason));
     return pushFailure(0, error instanceof DOMException ? "InvalidSigningKey" : "NetworkError");
   }
+}
+
+export interface VoipDevice {
+  token: string;
+  environment: ApnsEnvironment;
+}
+
+export interface Delivery {
+  result: PushResult;
+  /** 実際に送った（通った）環境。通ったときは保存して次回から使う。 */
+  environment: ApnsEnvironment;
+}
+
+/**
+ * 登録された環境で送る。APNs が 400 BadDeviceToken と答えたときだけ、もう一方の環境で 1 回送る。
+ * 400 は APNs が受け取りを断った確定の応答で、端末には届いていないので、二重に鳴らない。
+ */
+export async function deliverVoipPush(env: Env, device: VoipDevice, push: VoipPush): Promise<Delivery> {
+  const first = await sendVoipPush(env, device.token, device.environment, push);
+  if (first.ok || first.status !== 400 || first.reason !== "BadDeviceToken") return { result: first, environment: device.environment };
+  const other = device.environment === "production" ? "sandbox" : "production";
+  const second = await sendVoipPush(env, device.token, other, push);
+  if (second.ok) return { result: second, environment: other };
+  return { result: { ...first, unregistered: second.unregistered }, environment: device.environment };
 }

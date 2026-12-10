@@ -24,6 +24,7 @@ struct RingStatus: Codable, Equatable {
 
     var device: Bool
     var deviceRegisteredAt: Date?
+    var deviceEnvironment: String?
     var next: Planned?
     var morning: Date?
     var evening: Date?
@@ -33,7 +34,10 @@ struct RingStatus: Codable, Equatable {
     static let clock: (Date) -> String = { $0.formatted(date: .omitted, time: .shortened) }
 
     func serverRegistrationNote(clock: (Date) -> String = RingStatus.clock) -> String? {
-        deviceRegisteredAt.map { "サーバーの登録 \(clock($0))" }
+        deviceRegisteredAt.map { at in
+            let environment = deviceEnvironment.map { "（\($0)）" } ?? ""
+            return "サーバーの登録 \(clock(at))\(environment)"
+        }
     }
 
     func nextNote(clock: (Date) -> String = RingStatus.clock) -> String? {
@@ -63,6 +67,11 @@ struct RingStatus: Codable, Equatable {
 
 struct RingTestInput: Encodable {
     var afterSeconds: Int
+}
+
+struct VoipDeviceInput: Encodable {
+    var token: String
+    var environment: PushEnvironment
 }
 
 enum VoipRegistration: Equatable {

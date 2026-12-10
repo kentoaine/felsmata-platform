@@ -13,7 +13,6 @@ export interface Env {
   TIME_ZONE: string;
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
-  APNS_HOST: string;
   APNS_VOIP_TOPIC: string;
   APNS_PRIVATE_KEY: string;
   APNS_KEY_ID: string;
