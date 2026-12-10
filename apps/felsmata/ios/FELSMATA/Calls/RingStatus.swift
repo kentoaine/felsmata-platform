@@ -58,3 +58,29 @@ struct RingStatus: Codable, Equatable {
 struct RingTestInput: Encodable {
     var afterSeconds: Int
 }
+
+enum VoipRegistration: Equatable {
+    case unregistered
+    case registered(token: String, at: Date)
+    case failed(reason: String)
+
+    private static let renewalInterval: TimeInterval = 12 * 3600
+
+    func shouldSend(token: String?, hasStore: Bool, serverDevice: Bool? = nil, now: Date = .now) -> Bool {
+        guard let token, !token.isEmpty, hasStore else { return false }
+        switch self {
+        case .unregistered, .failed:
+            return true
+        case .registered(let previous, let at):
+            return token != previous || serverDevice == false || now.timeIntervalSince(at) >= Self.renewalInterval
+        }
+    }
+
+    func note(clock: (Date) -> String = RingStatus.clock) -> String {
+        switch self {
+        case .unregistered: "このiPhoneは未登録"
+        case .registered(_, let at): "このiPhoneの登録 \(clock(at)) 済み"
+        case .failed(let reason): "このiPhoneの登録に失敗（\(reason)）"
+        }
+    }
+}

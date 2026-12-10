@@ -47,7 +47,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     var onAnswer: ((UUID, CallKind) -> Void)?
     var onEnd: ((UUID) -> Void)?
     var onOutcome: ((CallKind, Bool) -> Void)?
-    var onVoipToken: ((String) -> Void)?
+    var onVoipToken: ((String?) -> Void)?
 
     private let provider: CXProvider
     private let controller = CXCallController()
@@ -106,10 +106,14 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     // MARK: - PushKit
 
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        guard type == .voIP else { return }
         onVoipToken?(pushCredentials.token.map { String(format: "%02x", $0) }.joined())
     }
 
-    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {}
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        guard type == .voIP else { return }
+        onVoipToken?(nil)
+    }
 
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
                       for type: PKPushType, completion: @escaping () -> Void) {
