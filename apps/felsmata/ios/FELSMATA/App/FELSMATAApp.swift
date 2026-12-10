@@ -66,8 +66,8 @@ final class AppModel {
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
 
-    init(store: Store? = nil) {
-        auth = Auth()
+    init(store: Store? = nil, config: AppConfig = .bundle) {
+        auth = Auth(config: config)
         self.store = store
     }
 
@@ -206,7 +206,7 @@ final class AppModel {
               let token = voipToken, let store else { return }
         await queueVoipRegistration(onFailure: VoipRegistration.failed) {
             guard generation == self.registrationGeneration else { return .unregistered }
-            try await store.api.send("PUT", "/v1/devices/voip", ["token": token])
+            try await store.api.send("PUT", "/v1/devices/voip", VoipDeviceInput(token: token, environment: self.auth.config.pushEnvironment))
             return .registered(token: token, at: .now)
         }.value
     }

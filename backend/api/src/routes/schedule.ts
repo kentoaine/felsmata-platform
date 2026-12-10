@@ -4,11 +4,14 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { callRulesInput, schedulerFor } from "../scheduler";
 
-const voipDevice = zValidator("json", z.object({ token: z.string().regex(/^[0-9a-f]{64,200}$/i) }));
+const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
+const voipDevice = zValidator("json", z.object({ token }));
+const voipRegistration = zValidator("json", z.object({ token, environment: z.enum(["sandbox", "production"]).default("production") }));
 
 export const schedule = new Hono<AppEnv>()
-  .put("/devices/voip", voipDevice, async (c) => {
-    await schedulerFor(c.env, c.var.user.userId).setDevice(c.req.valid("json").token);
+  .put("/devices/voip", voipRegistration, async (c) => {
+    const { token, environment } = c.req.valid("json");
+    await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment);
     return c.body(null, 204);
   })
   .delete("/devices/voip", voipDevice, async (c) => {

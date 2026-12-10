@@ -82,6 +82,13 @@ struct RingStatusTests {
         #expect(value.serverRegistrationNote(clock: clock) == "サーバーの登録 12:04")
     }
 
+    @Test func showsTheServerEnvironmentNextToTheRegistrationTime() throws {
+        let sandbox = try status(#"{"device":true,"deviceRegisteredAt":"2026-12-08T03:04:00.000Z","deviceEnvironment":"sandbox","next":null,"last":null}"#)
+        #expect(sandbox.serverRegistrationNote(clock: clock) == "サーバーの登録 12:04（sandbox）")
+        let noEnvironment = try status(#"{"device":true,"deviceRegisteredAt":"2026-12-08T03:04:00.000Z","deviceEnvironment":null,"next":null,"last":null}"#)
+        #expect(noEnvironment.serverRegistrationNote(clock: clock) == "サーバーの登録 12:04")
+    }
+
     @Test func showsTheNextMorningAndEveningAfterShifting() throws {
         let value = try status("""
         {"device":true,"next":null,"morning":"2026-12-08T23:10:00.000Z","evening":"2026-12-08T13:00:00.000Z","last":null}
@@ -139,6 +146,8 @@ private actor Sent {
 
 private actor VoipDeviceServer {
     private(set) var events: [String] = []
+    private(set) var putEnvironments: [String] = []
+    private(set) var deleteBodies: [[String: String]] = []
     let putDuringDelete = XCTestExpectation(description: "PUT before the DELETE response")
     private var deleting = false
     private let deleteStatus: @Sendable () async -> Int
@@ -156,6 +165,8 @@ private actor VoipDeviceServer {
         let token = try #require(body["token"])
         let method = try #require(request.httpMethod)
         events.append("\(method) \(token)")
+        if method == "PUT" { putEnvironments.append(try #require(body["environment"])) }
+        if method == "DELETE" { deleteBodies.append(body) }
         var status = 200
         if method == "DELETE" {
             deleting = true
@@ -172,10 +183,10 @@ private actor VoipDeviceServer {
 
 @MainActor
 struct AppModelVoipTokenTests {
-    private func model(_ server: VoipDeviceServer) throws -> AppModel {
+    private func model(_ server: VoipDeviceServer, config: AppConfig = AppConfig(info: [:])) throws -> AppModel {
         let url = try #require(URL(string: "https://sample.invalid"))
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
-        return AppModel(store: Store(api: api, database: try LocalDatabase(path: nil)))
+        return AppModel(store: Store(api: api, database: try LocalDatabase(path: nil)), config: config)
     }
 
     @Test func invalidationDeletesThePreviouslyRegisteredTokenOnlyOnce() async throws {
@@ -191,6 +202,17 @@ struct AppModelVoipTokenTests {
 
         #expect(await server.events == ["PUT aa", "DELETE aa", "DELETE 200"])
         #expect(model.voipRegistration == .unregistered)
+    }
+
+    @Test(arguments: [("development", "sandbox"), ("production", "production")])
+    func registrationSendsTheEnvironmentOfTheBuild(aps: String, expected: String) async throws {
+        let server = VoipDeviceServer()
+        let model = try model(server, config: AppConfig(info: ["APS_ENVIRONMENT": aps]))
+        await model.updateVoipToken("aa")?.value
+        await model.updateVoipToken(nil)?.value
+
+        #expect(await server.putEnvironments == [expected])
+        #expect(await server.deleteBodies == [["token": "aa"]])
     }
 
     @Test func failedDeletionShowsTheReasonForUnregistrationFailure() async throws {

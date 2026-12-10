@@ -1,5 +1,15 @@
 import Foundation
 
+/// APNs の宛先の申告。ビルド設定（APS_ENVIRONMENT）から決める。
+/// Release を開発署名で実機に入れると署名後の aps-environment とずれるが、サーバーは BadDeviceToken のときもう一方の環境で送り直す。
+enum PushEnvironment: String, Encodable, Equatable {
+    case sandbox, production
+
+    init(apsEnvironment: String?) {
+        self = apsEnvironment == "development" ? .sandbox : .production
+    }
+}
+
 /// Info.plist（中身は `Config/App.xcconfig`）から読む接続先。値が未設定のときは nil を返す。
 struct AppConfig: Equatable {
     var supabaseURL: URL?
@@ -7,6 +17,7 @@ struct AppConfig: Equatable {
     var googleClientID: String?
     var googleServerClientID: String?
     var apiURL: URL?
+    var pushEnvironment: PushEnvironment
 
     static var bundle: AppConfig { AppConfig(info: Bundle.main.infoDictionary ?? [:]) }
 
@@ -16,6 +27,7 @@ struct AppConfig: Equatable {
         googleClientID = Self.value(info["GIDClientID"] as? String)
         googleServerClientID = Self.value(info["GIDServerClientID"] as? String)
         apiURL = Self.url(info["FELSMATA_API_URL"] as? String)
+        pushEnvironment = PushEnvironment(apsEnvironment: info["APS_ENVIRONMENT"] as? String)
     }
 
     var hasSupabase: Bool { supabaseURL != nil && supabaseAnonKey != nil }
