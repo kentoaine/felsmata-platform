@@ -211,7 +211,7 @@ const outcome = {
     { ...blank, group: "plan", title: "英語プレゼンのスライドを今日19時から25分", minutes: 25,
       dueAt: "2026-12-10T18:00", startAt: "2026-12-09T19:00:00+09:00", taskId: slidesId.toUpperCase() },
     // 2時間くらいと本人が口にした。表の見積もりより大きく短いので、倍率にして使う。
-    { ...blank, group: "task", title: "水理学のレポート", kind: "report", quantity: 2, minutes: 120, dueAt: "2026-12-14", category: "授業",
+    { ...blank, group: "task", title: "水理学のレポート", kind: "report", quantity: 2000, minutes: 120, dueAt: "2026-12-14", category: "授業",
       goal: "演習問題3問を解き、考察を1枚にまとめて提出する" },
     { ...blank, group: "memory", title: "ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理", lasting: true },
     { ...blank, group: "memory", title: "今週はバイトが多い" },
@@ -253,7 +253,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(body.items[0]?.detail).toMatchObject({
       taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-10T09:00:00.000Z", startAt: "2026-12-09T19:00:00+09:00",
     });
-    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: 120, kind: "report", quantity: 2 });
+    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: 120, kind: "report", quantity: 2000 });
     const extraction = asked.find((request) => request.name === "call_outcome");
     expect(extraction?.system).toContain(`"id":"${slidesId}"`);
     expect(extraction?.system).toContain("いまの日時: 2026-12-09T14:00:00+09:00");
@@ -265,10 +265,10 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(slides).toMatchObject({ due_at: "2026-12-10T09:00:00.000Z", planned_at: "2026-12-09T19:00:00+09:00" });
     const report = tasks.find((row) => row.title === "水理学のレポート");
     expect(report).toMatchObject({
-      due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", kind: "report", quantity: 2,
+      due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", kind: "report", quantity: 2000,
       estimate_source: "stated", estimate_scale: 0.5, decompose_failed: false,
     });
-    const estimate = estimateTask(taskKindSpec("report"), 2, [], 0.5);
+    const estimate = estimateTask(taskKindSpec("report"), 2000, [], 0.5);
     expect(report?.estimate_minutes).toBe(estimate.totalMinutes);
     expect(report?.fm_task_phases.map((phase) => phase.phase_key)).toEqual(estimate.phases.map((phase) => phase.key));
     expect(report?.fm_task_steps.reduce((sum, step) => sum + step.minutes, 0)).toBe(estimate.totalMinutes);

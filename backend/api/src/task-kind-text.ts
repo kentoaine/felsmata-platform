@@ -2,6 +2,7 @@ import { TASK_KIND_TABLE, estimateTask, taskKindSpec, type TaskKindSpec } from "
 import { ALL_PHASES, type CurrentWeight } from "./call-weight";
 import { isTaskKind } from "./task-plan";
 
+const PER_MANY = 1000;
 const round = (value: number, digits = 1) => String(Number(value.toFixed(digits)));
 
 /** 暗算でずれないよう、固定の分と1単位あたりの分を式のまま渡す。 */
@@ -9,7 +10,8 @@ function baseline(spec: TaskKindSpec): string {
   const fixed = spec.phases.reduce((sum, phase) => sum + phase.fixedMinutes, 0);
   const perUnit = spec.phases.reduce((sum, phase) => sum + phase.minutesPerUnit, 0);
   const total = estimateTask(spec, null, []).totalMinutes;
-  return `固定${round(fixed)}分+1${spec.unit}あたり${round(perUnit)}分(${String(spec.defaultQuantity)}${spec.unit}なら合計${String(total)}分)`;
+  const rate = perUnit < 1 ? `${String(PER_MANY)}${spec.unit}あたり${round(perUnit * PER_MANY)}分` : `1${spec.unit}あたり${round(perUnit)}分`;
+  return `固定${round(fixed)}分+${rate}(${String(spec.defaultQuantity)}${spec.unit}なら、工程ごとに5分単位に丸めて合計${String(total)}分)`;
 }
 
 /** 通話のエージェントに渡す、類型ごとの基準と聞く質問。1行1類型。 */

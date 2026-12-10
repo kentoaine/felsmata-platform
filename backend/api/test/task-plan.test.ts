@@ -5,7 +5,8 @@ import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import { HttpError } from "../src/http";
 import type { StepRow, TaskWithSteps } from "../src/models";
-import { tasks } from "../src/routes/tasks";
+import type { Env } from "../src/env";
+import { decomposeIntoPlan, tasks } from "../src/routes/tasks";
 import { fakeReplaceTaskPlan } from "./fake-replace-task-plan";
 
 const now = "2026-12-09T08:00:00Z";
@@ -17,6 +18,10 @@ interface Options {
   rows?: TaskWithSteps[];
   weights?: object[];
   failPlan?: boolean;
+  /** 計画の保存が通信断(HttpError でない失敗)で落ちる。 */
+  planNetworkError?: boolean;
+  /** 計画を保存したあとの読み直しが落ちる。 */
+  failReadAfterPlan?: boolean;
   /** 計画を保存する直前に呼ぶ。完了の変化を再現する。 */
   beforePlan?: (task: TaskWithSteps) => void;
   answers?: Record<string, object | undefined>;
@@ -34,6 +39,7 @@ function taskRow(overrides: Partial<TaskWithSteps> = {}): TaskWithSteps {
 function setup(options: Options = {}) {
   const rows = options.rows ?? [];
   const rpcBodies: unknown[] = [];
+  let planned = false;
   const db = new Db("https://db.example", "", "", (url, init) => {
     const { pathname, search } = new URL(url);
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
@@ -43,12 +49,15 @@ function setup(options: Options = {}) {
     if (target === "fm_replace_task_plan") {
       rpcBodies.push(body);
       if (options.failPlan) return Promise.resolve(new Response("{}", { status: 500 }));
+      if (options.planNetworkError) return Promise.reject(new TypeError("fetch failed"));
+      planned = true;
       const args = body as { p_task_id: string };
       const task = rows.find((row) => row.id === args.p_task_id);
       if (task) options.beforePlan?.(task);
       return Promise.resolve(Response.json(fakeReplaceTaskPlan(task, body)));
     }
     if (target === "fm_tasks" && init.method === "GET") {
+      if (options.failReadAfterPlan && planned) return Promise.resolve(new Response("{}", { status: 503 }));
       const id = /id=eq\.([0-9a-f-]+)/.exec(search)?.[1];
       return Promise.resolve(Response.json(rows.filter((row) => id === undefined || row.id === id)));
     }
@@ -176,6 +185,35 @@ describe("POST /tasks", () => {
     expect(rows[0]?.fm_task_steps).toHaveLength(1);
   });
 
+  it("計画の保存に失敗しても、本人が選んだ類型と量は行に残る", async () => {
+    const { post, rows } = setup({ failPlan: true });
+    await post("/tasks", { title: "レポート", kind: "report", quantity: 3000 });
+    expect(rows[0]).toMatchObject({ kind: "report", quantity: 3000, decompose_failed: true });
+  });
+
+  it("通信断のような HttpError でない失敗でも、歩の無いタスクを残さず、25分の一歩と失敗フラグを付けてから投げ直す", async () => {
+    const { post, rows } = setup({ planNetworkError: true });
+    await expect(post("/tasks", { title: "ゼミ発表スライド", kind: "slides", quantity: 20 })).rejects.toThrow(TypeError);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ decompose_failed: true });
+    expect(rows[0]?.fm_task_steps.map((step) => step.minutes)).toEqual([25]);
+  });
+
+  it("計画を保存できたあとの読み直しが落ちても、保存した計画に25分の一歩と失敗フラグを重ねない", async () => {
+    const { post, rows } = setup({ failReadAfterPlan: true });
+    const response = await post("/tasks", { title: "ゼミ発表スライド", kind: "slides", quantity: 20 });
+    expect(response.status).toBeGreaterThanOrEqual(500);
+    expect(rows[0]?.decompose_failed).toBe(false);
+    expect(rows[0]?.fm_task_steps.every((step) => step.phase_id !== null)).toBe(true);
+  });
+
+  it("auto に量を付けるときは、どの類型の上限も超える量を422で断る", async () => {
+    const { post, rows } = setup();
+    expect((await post("/tasks", { title: "資料", kind: "auto", quantity: 20001 })).status).toBe(422);
+    expect((await post("/tasks", { title: "資料", kind: "auto", quantity: 2000 })).status).toBe(201);
+    expect(rows).toHaveLength(1);
+  });
+
   it.each(TASK_KINDS)("類型 %s を既定の量で保存できる", async (kind) => {
     const { post } = setup();
     const response = await post("/tasks", { title: "課題", kind });
@@ -210,15 +248,61 @@ describe("POST /tasks/:id/decompose", () => {
     expect(saved.fm_task_steps[0]?.title).toMatch(/^.+\(1\/\d+\)$/);
   });
 
-  it("類型が無ければ分類し、量と倍率を切って llm として保存する", async () => {
+  it("類型が無ければ分類し、範囲外の量は既定の量に任せ、倍率は切って llm として保存する", async () => {
     const row = taskRow({ title: "経済学のレポート" });
-    const { post, model } = setup({ rows: [row], answers: { task_classify: { ...classification, quantity: 9999, scale: 9 } } });
+    const { post, model } = setup({ rows: [row], answers: { task_classify: { ...classification, quantity: 99999, scale: 9 } } });
     const response = await post(`/tasks/${row.id}/decompose`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
-      kind: "report", quantity: taskKindSpec("report").maxQuantity, estimate_scale: 3, estimate_source: "llm", goal: classification.goal,
+      kind: "report", quantity: taskKindSpec("report").defaultQuantity, estimate_scale: 3, estimate_source: "llm", goal: classification.goal,
     });
     expect(model).toHaveBeenCalledTimes(2);
+  });
+
+  it("auto で作った行の量が分類された類型の範囲外なら、その量を捨てて LLM の量を使い、422にしない", async () => {
+    const row = taskRow({ title: "ゼミの資料", quantity: 2000, decompose_failed: true });
+    const { post } = setup({ rows: [row], answers: { task_classify: { ...classification, kind: "slides", quantity: 12, scale: 1 } } });
+    const response = await post(`/tasks/${row.id}/decompose`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ kind: "slides", quantity: 12, decompose_failed: false });
+  });
+
+  it("auto で作った行の量が、分類された類型の範囲に収まるなら使う", async () => {
+    const row = taskRow({ title: "経済学のレポート", quantity: 2000, decompose_failed: true });
+    const { post } = setup({ rows: [row], answers: { task_classify: { ...classification, quantity: null, scale: 1 } } });
+    expect(await (await post(`/tasks/${row.id}/decompose`)).json()).toMatchObject({ kind: "report", quantity: 2000 });
+  });
+
+  it("口にした時間が重みなしの基準と同じなら倍率にせず、承認済みの省略がそのまま効く", async () => {
+    const row = taskRow({ title: "レポート", kind: "report", quantity: 2000, estimate_source: "table" });
+    const skip = [{ kind: "report", phase_key: "research", multiplier: 1, skip: true, source: "call", updated_at: now }];
+    const { db, rows } = setup({ rows: [row], weights: skip });
+    const table = estimateTask(taskKindSpec("report"), 2000, []).totalMinutes;
+    await decomposeIntoPlan(db, {} as Env, row, {}, { statedMinutes: table });
+    const weighted = estimateTask(taskKindSpec("report"), 2000, [{ phaseKey: "research", multiplier: 1, skip: true }]).totalMinutes;
+    expect(weighted).toBeLessThan(table);
+    expect(rows[0]).toMatchObject({ estimate_source: "table", estimate_scale: null, estimate_minutes: weighted });
+  });
+
+  it("口にした時間が重みなしの基準と大きく違えば、その比を倍率にする", async () => {
+    const row = taskRow({ title: "レポート", kind: "report", quantity: 2000, estimate_source: "table" });
+    const { db, rows } = setup({ rows: [row] });
+    await decomposeIntoPlan(db, {} as Env, row, {}, { statedMinutes: 570 });
+    expect(rows[0]).toMatchObject({ estimate_source: "stated", estimate_scale: 2 });
+  });
+
+  it("類型を変えて分け直すと、新しい見積もりに無い工程の完了分は先頭から引き、歩の合計が見積もりを超えない", async () => {
+    const phaseId = crypto.randomUUID();
+    const row = slidesTask();
+    Object.assign(row, {
+      fm_task_phases: [{ id: phaseId, task_id: row.id, phase_key: "build", title: "スライドを作る", todo: "", minutes: 100, base_minutes: 100, load: "normal", position: 2, skipped: false }],
+    });
+    row.fm_task_steps = [{ id: crypto.randomUUID(), task_id: row.id, title: "作る", minutes: 25, position: 0, done_at: now, phase_id: phaseId }];
+    const { post } = setup({ rows: [row] });
+    const response = await post(`/tasks/${row.id}/decompose`, { kind: "report", quantity: 2000 });
+    expect(response.status).toBe(200);
+    const saved = await response.json<TaskWithSteps>();
+    expect(saved.fm_task_steps.reduce((sum, step) => sum + step.minutes, 0)).toBe(saved.estimate_minutes);
   });
 
   it("分類に失敗したら502 model_error を返し、タスクを変えない", async () => {

@@ -1,4 +1,4 @@
-import { TASK_KINDS, atLocal, localIso, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import { MAX_TASK_MINUTES, TASK_KINDS, atLocal, localIso, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -14,7 +14,7 @@ import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps
 import { askStructured } from "../openai";
 import { schedulerFor } from "../scheduler";
 import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
-import { clampQuantity, loadAllWeights } from "../task-plan";
+import { inRangeQuantity, loadAllWeights } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
 import { preparedNotes, preparedNotesForPrompt } from "../prep";
@@ -63,7 +63,7 @@ const extraction = z.object({
       "task=新しくやること / plan=既存タスクの締切や、いつやるかの合意 / memory=次回以降の計画や分解に役立つ本人の事情や好み",
     ),
     title: z.string().describe("画面に1行で出す短い文"),
-    minutes: z.number().int().min(5).max(600).nullable().describe(
+    minutes: z.number().int().min(5).max(MAX_TASK_MINUTES).nullable().describe(
       "task のとき、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数。そうでなければ null。plan のときは今回やると決めた分数",
     ),
     kind: z.enum(TASK_KINDS).nullable().describe("task のとき、類型の一覧でもっとも近いもの。当てはまらなければ null"),
@@ -128,7 +128,7 @@ function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: stri
     detail: {
       minutes: item.minutes,
       kind,
-      quantity: kind === null ? null : clampQuantity(taskKindSpec(kind), item.quantity),
+      quantity: kind === null ? null : inRangeQuantity(taskKindSpec(kind), item.quantity),
       weight: reflected?.weight ?? null,
       dueAt: normalizeDateTime(item.dueAt, timeZone),
       startAt: normalizeDateTime(item.startAt, timeZone),
@@ -142,7 +142,7 @@ function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: stri
 }
 
 const itemDetail = z.object({
-  minutes: z.number().int().min(5).max(600).nullable().catch(null).default(null),
+  minutes: z.number().int().min(5).max(MAX_TASK_MINUTES).nullable().catch(null).default(null),
   kind: z.enum(TASK_KINDS).nullable().catch(null).default(null),
   quantity: z.number().int().min(1).nullable().catch(null).default(null),
   weight: callWeight.nullable().catch(null).default(null),
@@ -362,7 +362,8 @@ export const calls = new Hono<AppEnv>()
     const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
     const coveredNotes = new Set(result.items.flatMap((item) => (item.notedIndex === null ? [] : [item.notedIndex])));
     // 番号を付けずに title だけ言い換えた同じ内容は見分けられず、メモと2行になって残る。
-    const modelTitles = new Set(rows.map((row) => titleKey(row.title)));
+    // 重みの項目は題名を書き換えるので、書き換える前の題名でもメモと突き合わせる。
+    const modelTitles = new Set([...rows.map((row) => titleKey(row.title)), ...result.items.filter((item) => item.group === "memory" && item.weight !== null).map((item) => titleKey(item.title))]);
     const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
     const floor = noted.filter((item, index) => !coveredNotes.has(index) && !modelTitles.has(titleKey(item.title))
       && !(item.group === "task" && openTitles.has(titleKey(item.title))));

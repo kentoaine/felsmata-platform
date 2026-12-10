@@ -99,7 +99,10 @@ export function doneMinutes(task: TaskWithSteps) {
 
 export function remainingSteps(task: TaskWithSteps, estimate: TaskEstimate, titles?: ReadonlyMap<string, readonly string[]>) {
   const done = doneMinutes(task);
-  return { doneTotal: done.total, steps: planSteps(estimate, done, titles) };
+  const known = new Set(estimate.phases.map((phase) => phase.key));
+  const byPhase = new Map([...done.byPhase].filter(([key]) => known.has(key)));
+  const orphaned = [...done.byPhase].reduce((sum, [key, minutes]) => sum + (known.has(key) ? 0 : minutes), 0);
+  return { doneTotal: done.total, steps: planSteps(estimate, { byPhase, unassigned: done.unassigned + orphaned }, titles) };
 }
 
 /** 骨組み(工程と歩)を fm_replace_task_plan で保存する。完了した歩の合計が読んだときと変わっていれば conflict。 */
@@ -152,8 +155,11 @@ export function statedScale(statedMinutes: number | null, tableMinutes: number):
   return gap >= STATED_GAP_MINUTES && gap >= tableMinutes * STATED_GAP_RATIO ? clampScale(statedMinutes / tableMinutes) : null;
 }
 
-export function clampQuantity(spec: TaskKindSpec, quantity: number | null): number | null {
-  return quantity === null ? null : clamp(Math.round(quantity), 1, spec.maxQuantity);
+/** LLM の量が類型の範囲に収まるときだけ使う。範囲外を最大に切ると、字数のような大きな量が別の量になるので、既定の量に任せる。 */
+export function inRangeQuantity(spec: TaskKindSpec, quantity: number | null): number | null {
+  if (quantity === null) return null;
+  const rounded = Math.round(quantity);
+  return rounded >= 1 && rounded <= spec.maxQuantity ? rounded : null;
 }
 
 /** 類型が決まっていないタスクの類型・量・倍率を LLM に決めさせる。分数は求めない。 */
@@ -187,7 +193,7 @@ export async function classifyTask(
   const spec = taskKindSpec(result.kind);
   return {
     kind: result.kind,
-    quantity: clampQuantity(spec, result.quantity),
+    quantity: inRangeQuantity(spec, result.quantity),
     scale: clampScale(result.scale),
     goal: result.goal.slice(0, GOAL_CHARS),
   };

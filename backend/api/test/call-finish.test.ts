@@ -595,10 +595,21 @@ describe("進め方の変更(weight)", () => {
     ]);
   });
 
-  it("task の項目は類型と量を持ち、量は類型の上限に切る", async () => {
+  it("task の項目は類型と量を持ち、類型の範囲を超えた量は切らずに外す", async () => {
     const task = { ...extracted.items[0], kind: "slides", quantity: 20 };
     const { items } = await finishWith([task, { ...task, title: "多すぎる", quantity: 5000 }, { ...task, title: "類型なしの量", kind: null }]);
-    expect(items.map((item) => [item.detail.kind, item.detail.quantity])).toEqual([["slides", 20], ["slides", 100], [null, null]]);
+    expect(items.map((item) => [item.detail.kind, item.detail.quantity])).toEqual([["slides", 20], ["slides", null], [null, null]]);
+  });
+
+  it("モデルが weight で題名を書き換えても、同じ題名のメモは別の行として重ならない", async () => {
+    const title = "スライドの素材集めは省く";
+    const weighted = memory({ kind: "slides", phaseKey: "material", change: "skip" }, title);
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ ...extracted, items: [weighted] }) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { noted: [{ group: "memory", title }], transcript: "本人: 素材集めは省く" });
+    const body: { items: { item_group: string; title: string }[] } = await response.json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]?.title).toContain("素材を集める");
   });
 
   it("抽出の問い合わせに、類型・工程の一覧といまの進め方を入れる", async () => {

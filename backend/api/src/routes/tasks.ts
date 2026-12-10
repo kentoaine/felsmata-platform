@@ -1,4 +1,4 @@
-import { TASK_KINDS, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import { TASK_KINDS, TASK_KIND_TABLE, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -9,8 +9,8 @@ import { HttpError } from "../http";
 import { categoryRow, stepRow, taskRow, taskWithSteps, type TaskWithSteps } from "../models";
 import { splitMinutes } from "../pomodoro";
 import {
-  classifyTask, estimateFor, isTaskKind, loadWeights, remainingSteps, requireQuantityInRange, savePlan, statedScale,
-  suggestStepTitles, type PlanSettings, type TaskContext,
+  classifyTask, estimateFor, inRangeQuantity, isTaskKind, loadWeights, remainingSteps, requireQuantityInRange, savePlan, statedScale,
+  suggestStepTitles, type PlanSettings, type SaveOutcome, type TaskContext,
 } from "../task-plan";
 import { activeMemories } from "./memories";
 import { taskKinds } from "./task-kinds";
@@ -91,6 +91,8 @@ async function insertTask(db: Db, input: NewTask, extra: object = {}) {
 
 /** 類型を決めないタスク。`kind: "auto"` は分類を /decompose に任せるので、失敗フラグを立てて返す。 */
 export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps> {
+  if (input.kind === "auto" && input.quantity !== undefined && input.quantity > Math.max(...TASK_KIND_TABLE.map((spec) => spec.maxQuantity)))
+    throw new HttpError(422, "quantity_out_of_range");
   const task = await insertTask(db, input, input.kind === "auto" ? { decompose_failed: true, quantity: input.quantity ?? null } : {});
   const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, input.minutes), stepRow);
   return { ...task, fm_task_steps: steps, fm_task_phases: [] };
@@ -101,17 +103,24 @@ async function createKindTask(db: Db, input: NewTask, kind: TaskKind): Promise<T
   const spec = taskKindSpec(kind);
   const quantity = input.quantity ?? null;
   requireQuantityInRange(spec, quantity);
-  const task = await insertTask(db, input);
+  const task = await insertTask(db, input, { kind, quantity });
+  let saved: SaveOutcome | undefined;
   try {
     const settings: PlanSettings = { kind, quantity, scale: null, source: "table", goal: input.goal };
     const estimate = estimateFor(spec, settings, await loadWeights(db, kind));
-    const saved = await savePlan(db, { ...task, fm_task_steps: [], fm_task_phases: [] }, estimate, settings);
-    if (saved === "saved") return await oneTask(db, task.id);
+    saved = await savePlan(db, { ...task, fm_task_steps: [], fm_task_phases: [] }, estimate, settings);
   } catch (error) {
+    const failed = await keepAsFailed(db, task, input.title);
     if (!(error instanceof HttpError)) throw error;
+    return failed;
   }
+  return saved === "saved" ? oneTask(db, task.id) : keepAsFailed(db, task, input.title);
+}
+
+/** 骨組みを保存できなかったタスクに、25分の一歩と失敗の印を付ける。それも書けなければタスクごと消す。 */
+async function keepAsFailed(db: Db, task: z.infer<typeof taskRow>, title: string): Promise<TaskWithSteps> {
   try {
-    const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, 25), stepRow);
+    const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, title, 25), stepRow);
     const [failed] = await db.update("fm_tasks", `id=eq.${task.id}`, { decompose_failed: true }, taskRow);
     return { ...(failed ?? task), fm_task_steps: steps, fm_task_phases: [] };
   } catch (error) {
@@ -150,9 +159,9 @@ async function chooseSettings(
   if (fixed === undefined) {
     const answer = await classifyWithRetry(env, task, context, classifyAttempts);
     const rowQuantity = task.kind ? null : task.quantity ?? null;
-    return {
-      kind: answer.kind, quantity: request.quantity ?? rowQuantity ?? answer.quantity, scale: answer.scale, source: "llm", goal: answer.goal,
-    };
+    const spec = taskKindSpec(answer.kind);
+    const quantity = [request.quantity ?? null, rowQuantity, answer.quantity].map((value) => inRangeQuantity(spec, value)).find((value) => value !== null) ?? null;
+    return { kind: answer.kind, quantity, scale: answer.scale, source: "llm", goal: answer.goal };
   }
   const same = task.kind === fixed;
   return {
@@ -194,7 +203,8 @@ export async function decomposeIntoPlan(
   const weights = await loadWeights(db, settings.kind);
   let planned = settings;
   let estimate = estimateFor(spec, planned, weights);
-  const scale = settings.source === "table" ? statedScale(options.statedMinutes ?? null, estimate.totalMinutes) : null;
+  // 口にした時間は、エージェントが持つ重みなしの基準と比べる。重みを掛けた後と比べると、承認した省略や短縮を打ち消してしまう。
+  const scale = settings.source === "table" ? statedScale(options.statedMinutes ?? null, estimateFor(spec, planned, []).totalMinutes) : null;
   if (scale !== null) {
     planned = { ...settings, scale, source: "stated" };
     estimate = estimateFor(spec, planned, weights);

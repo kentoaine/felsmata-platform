@@ -27,7 +27,7 @@ describe("通話の変数: 類型と進め方", () => {
     const lines = variables([]).task_kinds.split("\n");
     expect(lines).toHaveLength(TASK_KIND_TABLE.length);
     expect(lines[0]).toBe(
-      "スライド作成(単位: 枚): 固定30分+1枚あたり8分(20枚なら合計190分)。聞くこと: "
+      "スライド作成(単位: 枚): 固定30分+1枚あたり8分(20枚なら、工程ごとに5分単位に丸めて合計190分)。聞くこと: "
       + "スライドは全部で何枚くらいになりそうですか? / 話す内容はもう固まっていますか、それとも構成から考えますか? / 図やグラフを新しく作る枚数はどのくらいですか?",
     );
   });
@@ -36,9 +36,16 @@ describe("通話の変数: 類型と進め方", () => {
     const lines = variables([]).task_kinds.split("\n");
     for (const [index, spec] of TASK_KIND_TABLE.entries()) {
       const total = estimateTask(spec, null, []).totalMinutes;
-      expect(lines[index]).toContain(`(${String(spec.defaultQuantity)}${spec.unit}なら合計${String(total)}分)`);
+      expect(lines[index]).toContain(`(${String(spec.defaultQuantity)}${spec.unit}なら、工程ごとに5分単位に丸めて合計${String(total)}分)`);
       expect(lines[index]).toMatch(/^.+\(単位: .+\): 固定[0-9.]+分\+1.+あたり[0-9.]+分\(/);
     }
+  });
+
+  it("字数のように1単位あたりの分が小さい類型は、1000単位あたりで渡し、量と単位が連結して読めない", () => {
+    const report = variables([]).task_kinds.split("\n").find((line) => line.startsWith("レポート"));
+    expect(report).toContain("固定75分+1000字あたり105分(2000字なら、工程ごとに5分単位に丸めて合計285分)");
+    expect(report).not.toContain("11000字");
+    expect(report).not.toContain("21000字");
   });
 
   it("task_weights は本人の進め方を工程の名前で渡し、無ければ「まだない」", () => {
