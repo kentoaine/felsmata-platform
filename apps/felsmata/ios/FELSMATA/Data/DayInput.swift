@@ -19,6 +19,8 @@ struct DayInput: Encodable {
     let sleep: [SleepNight]
     let meals: Meals?
     let prepMinutes: Int?
+    var easeToday: Bool?
+    var future: FutureInput?
 
     init(now: Date, events: [BusyInterval], sleep: [SleepNight], routine: LifeRoutine = LifeRoutine()) {
         self.now = now
@@ -27,4 +29,10 @@ struct DayInput: Encodable {
         meals = Meals(routine)
         prepMinutes = routine.prepMinutes
     }
+}
+
+/// 数日先の空き。題名は入れない。
+struct FutureInput: Encodable, Equatable {
+    var through: String
+    var busy: [BusyInterval]
 }

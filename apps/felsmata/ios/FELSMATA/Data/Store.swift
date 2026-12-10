@@ -58,7 +58,7 @@ final class Store {
     private typealias StepChange = (id: UUID, done: Bool)
     @ObservationIgnored private var pendingSteps: [UUID: [StepChange]] = [:]
     @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var events: [BusyInterval] = []
+    @ObservationIgnored private(set) var events: [BusyInterval] = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
@@ -192,19 +192,6 @@ final class Store {
         condition = estimate
         await refreshPlan(now: now)
         await scheduleCalls(now: now)
-    }
-
-    private func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now)
-        let sleep = metrics.suffix(14).compactMap { row -> SleepNight? in
-            guard let start = row.sleepStart, let end = row.sleepEnd else { return nil }
-            return SleepNight(date: row.day, start: start, end: end, asleepMinutes: row.sleepMinutes.map { Int($0) })
-        }
-        return (DayInput(now: now, events: schedule.events, sleep: sleep, routine: lifeRoutine), schedule)
-    }
-
-    func dayInput(now: Date = .now) -> DayInput {
-        planRequestBody(now: now).input
     }
 
     func refreshPlan(now: Date = .now) async {

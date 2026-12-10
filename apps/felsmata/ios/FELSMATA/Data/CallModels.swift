@@ -1,0 +1,100 @@
+import Foundation
+
+enum CallKind: String, Codable {
+    case morning, evening, checkin, manual
+}
+
+/// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶を足す。
+struct CallStartInput: Encodable {
+    var kind: CallKind
+    var day: DayInput
+    var localMemories: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, localMemories
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(localMemories, forKey: .localMemories)
+        try day.encode(to: encoder)
+    }
+}
+
+struct CallStartResponse: Codable {
+    var callId: UUID
+    var conversationToken: String
+    var variables: [String: String]
+}
+
+struct NotedItem: Codable, Equatable {
+    var group: String
+    var title: String
+}
+
+struct CallFinishInput: Encodable {
+    var conversationId: String?
+    var noted: [NotedItem]
+    var transcript: String
+}
+
+struct CallDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var kind: String
+    var startedAt: Date
+    var endedAt: Date?
+    var summary: String
+}
+
+struct CallItemDetail: Codable, Equatable {
+    var minutes: Int?
+    var dueAt: String?
+    var startAt: String?
+    var taskId: UUID?
+    var category: String?
+    var goal: String?
+    var taskTitle: String?
+    var lasting: Bool?
+    var kind: String?
+    var quantity: Int?
+    var weight: WeightChangeDTO?
+}
+
+/// 通話で本人が決めた「進め方」の変更。倍率と省略は反映後の値で届く。
+struct WeightChangeDTO: Codable, Equatable {
+    var kind: String
+    var phaseKey: String
+    var change: String
+    var multiplier: Double
+    var skip: Bool
+}
+
+struct CallItemDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var callId: UUID
+    var itemGroup: String
+    var title: String
+    var detail: CallItemDetail
+}
+
+struct CallFinishResponse: Codable {
+    var call: CallDTO
+    var items: [CallItemDTO]
+    var degraded: Bool?
+    var degradedReason: String?
+}
+
+struct CallsResponse: Codable {
+    var calls: [CallDTO]
+}
+
+/// 確認画面を閉じた・アプリが落ちたなどで、まだ確かめていない通話の項目。
+struct PendingReview: Codable, Equatable {
+    var call: CallDTO
+    var items: [CallItemDTO]
+}
+
+struct PendingReviewsResponse: Codable {
+    var calls: [PendingReview]
+}

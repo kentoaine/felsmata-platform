@@ -94,7 +94,7 @@ struct TasksView: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
-        .safeAreaInset(edge: .bottom) { addBar }
+        .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) }
         .onChange(of: filter.state) { retained = nil }
         .onChange(of: category) { retained = nil }
         .onChange(of: store.tab) { retained = nil }
@@ -137,32 +137,6 @@ struct TasksView: View {
             .accessibilityLabel("\(date)の録音を削除")
         }
         .padding(.vertical, 4)
-    }
-
-    private var addBar: some View {
-        HStack(spacing: 8) {
-            TextField("タスクを追加", text: $draft)
-                .font(.system(size: 15))
-                .submitLabel(.done)
-                .onSubmit(addDraft)
-            Button {
-                store.startCall()
-            } label: {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.fill, in: Circle())
-            }
-            .accessibilityLabel("話して登録")
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .frame(height: 50)
-        .background(Theme.surface2, in: Capsule())
-        .overlay(Capsule().stroke(Theme.line))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 
     private func addDraft() {

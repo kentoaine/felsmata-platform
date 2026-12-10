@@ -97,7 +97,7 @@ final class CallSession: Identifiable {
             let day = store.dayInput()
             let query = [store.nowTask?.title, store.nextEvent?.title, "最近の気がかり 予定 睡眠"].compactMap { $0 }.joined(separator: " ")
             let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", CallStartInput(
-                kind: kind, now: day.now, events: day.events, sleep: day.sleep,
+                kind: kind, day: day,
                 localMemories: (try? store.memory.search(query)) ?? []))
             guard phase == .connecting else { return }
             callID = response.callId
