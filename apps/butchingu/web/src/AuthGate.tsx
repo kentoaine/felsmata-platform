@@ -26,7 +26,7 @@ export function AuthGate({ children }: { children: (account: Account) => ReactNo
       const result = user
         ? await auth.signOut({ scope: "local" })
         : await auth.signInWithOAuth({ provider: "google", options: {
-          redirectTo: window.location.origin + window.location.pathname,
+          redirectTo: window.location.origin + (window.location.pathname === "/slack/callback" ? "/" : window.location.pathname),
           queryParams: { prompt: "select_account" },
         } });
       if (result.error) throw result.error;

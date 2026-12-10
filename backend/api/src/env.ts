@@ -1,6 +1,9 @@
 import type { CallScheduler } from "./scheduler";
 
 export interface Env {
+  SLACK_CLIENT_ID?: string;
+  SLACK_CLIENT_SECRET?: string;
+  SLACK_TOKEN_KEY?: string;
   BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;
   SUPABASE_URL: string;

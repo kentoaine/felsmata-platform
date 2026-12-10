@@ -37,6 +37,7 @@ const taskRows = z.object({ tasks: z.array(z.object({
 const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
 const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
 const groupPath = (id: string) => `/v1/groups/${encodeURIComponent(id)}` as const;
+export const listGroupMembers = (groupId: string) => readJson(apiRequest(`${groupPath(groupId)}/members`), memberRows);
 const taskPath = (group: string, id: string) => `${groupPath(group)}/tasks/${encodeURIComponent(id)}` as const;
 const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -46,7 +47,7 @@ export const taskRepository: TaskRepository = {
     const [{ tasks }, { types }, { members }] = await Promise.all([
       readJson(apiRequest(`${group}/tasks`), taskRows),
       readJson(apiRequest(`${group}/task-types`), typeRows),
-      readJson(apiRequest(`${group}/members`), memberRows),
+      listGroupMembers(groupId),
     ]);
     return {
       tasks: tasks.map(row => ({
