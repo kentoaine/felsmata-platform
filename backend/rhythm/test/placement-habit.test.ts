@@ -152,8 +152,8 @@ describe("placementHabit", () => {
     const day = feb(1);
     const replanned = { ...placement(day, "09:00", "pending"), placedAt: tokyoTime(day, "13:00") };
     const completed: PlacementSample = { ...placement(day, "10:00"), load: "light" };
-    expect(habit({ date: day, placements: [completed, replanned] }).basis)
-      .toEqual({ days: 0, heavyFirst: 0, heavySecond: 0, sessions: 0 });
+    expect(habit({ date: feb(2), placements: [completed, replanned] }).basis)
+      .toEqual({ days: 1, heavyFirst: 0, heavySecond: 0, sessions: 0 });
 
     // 翌日の計画を取得すると、前日の pending が missed になる。
     const missed: PlacementSample = { ...replanned, outcome: "missed" };

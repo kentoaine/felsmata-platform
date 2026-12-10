@@ -151,7 +151,7 @@ begin
     then raise exception '取り下げた配置を初回時刻を保って前倒しできなかった'; end if;
   delete from public.fm_task_steps where id = replaced and done_at is null;
   if not exists (select 1 from public.fm_placements where id = replaced_placement and step_id is null and task_id = task
-                   and outcome = 'dropped' and placed_at = '2026-12-10 09:45+09')
+                   and outcome = 'dropped' and first_placed_at = '2026-12-10 10:00+09' and placed_at = '2026-12-10 09:45+09')
     then raise exception '再分解で消したステップの配置履歴が残らなかった'; end if;
 
   perform public.fm_complete_task(task, '{"title":"完了したタスク","load":"light","due_at":null}');
@@ -455,6 +455,27 @@ begin
     returning first_placed_at into first_placed;
   if first_placed is distinct from timestamptz '2026-12-07 09:00+09'
     then raise exception '直接追加した配置の初回時刻が placed_at と一致しない'; end if;
+end
+$$;
+
+do $$
+declare
+  own_task uuid;
+  placement_id uuid;
+  original_time timestamptz := '2026-12-21 09:00+09';
+  first_placed timestamptz;
+begin
+  insert into public.fm_tasks (title) values ('初回時刻を確認するタスク') returning id into own_task;
+  insert into public.fm_placements (task_id, plan_date, load, placed_at, first_placed_at)
+    values (own_task, '2026-12-21', 'light', original_time, original_time - interval '1 hour')
+    returning id, first_placed_at into strict placement_id, first_placed;
+  if first_placed is distinct from original_time
+    then raise exception '本人が INSERT で placed_at と異なる初回時刻を指定できた'; end if;
+
+  update public.fm_placements set first_placed_at = original_time + interval '1 hour'
+    where id = placement_id returning first_placed_at into strict first_placed;
+  if first_placed is distinct from original_time
+    then raise exception '本人が UPDATE で配置の初回時刻を書き換えられた'; end if;
 end
 $$;
 
