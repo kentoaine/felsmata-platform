@@ -87,6 +87,16 @@ function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind !== "checkin";
 }
 
+function shouldRetry(result: PushResult | null): boolean {
+  if (!result) return false;
+  if (result.ok) return true;
+  return !result.unregistered && (
+    (result.status === 0 && result.reason === "NetworkError")
+    || result.status === 429
+    || result.status >= 500
+  );
+}
+
 function nextAnchorAt(calls: Stored[], kind: AnchorKind): string | null {
   const anchor = calls.find((call) => call.kind === kind && call.date !== undefined);
   return anchor ? new Date(anchor.at).toISOString() : null;
@@ -189,7 +199,7 @@ export class CallScheduler extends DurableObject<Env> {
         const current = await this.ctx.storage.get<string>(deviceKeys);
         if (deviceKeys.every((key) => current.get(key) === registration.get(key))) await this.ctx.storage.delete(deviceKeys);
       }
-      const retryAt = result?.ok && isAnchor(call.kind) && call.date !== undefined
+      const retryAt = isAnchor(call.kind) && call.date !== undefined && !call.retry && shouldRetry(result)
         ? retryAfter(await this.ctx.storage.get<CallRules>("rules"), now)
         : null;
       if (retryAt !== null) kept.push({ at: retryAt, kind: call.kind, retry: true });
