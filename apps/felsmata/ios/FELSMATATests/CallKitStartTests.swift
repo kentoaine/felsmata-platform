@@ -73,3 +73,33 @@ struct CallKitStartTests {
         }
     }
 }
+
+struct IncomingCallPlanTests {
+    private let now = Date(timeIntervalSince1970: 0)
+
+    @Test func endsAtOrAfterTheDeadline() {
+        #expect(IncomingCallPlan(expiresAt: "1969-12-31T23:59:59Z", isBusy: false, now: now) == .endImmediately)
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:00.000Z", isBusy: false, now: now) == .endImmediately)
+    }
+
+    @Test func endsWhileAnotherCallIsActiveOrRinging() {
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:50Z", isBusy: true, now: now) == .endImmediately)
+        #expect(IncomingCallPlan(expiresAt: nil, isBusy: true, now: now) == .endImmediately)
+    }
+
+    @Test func ringsForTheRemainingTimeIncludingFractionalSeconds() {
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12.500Z", isBusy: false, now: now) == .ring(seconds: 12.5))
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12Z", isBusy: false, now: now) == .ring(seconds: 12))
+    }
+
+    @Test func limitsRingingToOneThroughSixtySeconds() {
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:00.125Z", isBusy: false, now: now) == .ring(seconds: 1))
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:02:00Z", isBusy: false, now: now) == .ring(seconds: 60))
+    }
+
+    @Test func ringsForFortySecondsWhenTheDeadlineIsMissingOrUnreadable() {
+        #expect(IncomingCallPlan(expiresAt: nil, isBusy: false, now: now) == .ring(seconds: 40))
+        #expect(IncomingCallPlan(expiresAt: "invalid", isBusy: false, now: now) == .ring(seconds: 40))
+        #expect(IncomingCallPlan(expiresAt: "1970-01-01T00:00:12Z?", isBusy: false, now: now) == .ring(seconds: 40))
+    }
+}
