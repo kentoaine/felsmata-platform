@@ -73,14 +73,6 @@ struct CallOutcome: Codable, Equatable, FetchableRecord, MutablePersistableRecor
     }
 }
 
-extension LifeBlock: FetchableRecord, PersistableRecord {
-    static let databaseTableName = "lifeSpan"
-}
-
-extension LifeRoutine: FetchableRecord, PersistableRecord {
-    static let databaseTableName = "lifeRoutine"
-}
-
 final class LocalDatabase: Sendable {
     let queue: DatabaseQueue
 
@@ -138,21 +130,6 @@ final class LocalDatabase: Sendable {
             // 本人が確かめて反映した記憶はサーバー（fm_memories）にあり、設定の画面から見て消せる。
             try MemoryRecord.deleteAll(db)
         }
-        migrator.registerMigration("v4") { db in
-            try db.create(table: LifeBlock.databaseTableName) { table in
-                table.primaryKey("id", .blob)
-                table.column("kind", .text).notNull()
-                table.column("name", .text).notNull()
-                table.column("blocksTasks", .boolean).notNull()
-                table.column("blocksCalls", .boolean).notNull()
-                table.column("schedule", .text).notNull()
-            }
-            try db.create(table: LifeRoutine.databaseTableName) { table in
-                for column in ["breakfast", "lunch", "dinner", "prepMinutes"] {
-                    table.column(column, .integer)
-                }
-            }
-        }
         try migrator.migrate(queue)
     }
 
@@ -207,43 +184,12 @@ final class LocalDatabase: Sendable {
         try queue.read { db in try CallOutcome.order(Column("at").desc).limit(400).fetchAll(db) }
     }
 
-    func lifeBlocks() throws -> [LifeBlock] {
-        try queue.read { db in try LifeBlock.order(Column.rowID).fetchAll(db) }
-    }
-
-    func save(_ block: LifeBlock) throws {
-        guard block.isValid else { throw LifeSettingsError.invalidSchedule }
-        try queue.write { db in try block.save(db) }
-    }
-
-    func removeLifeBlock(id: UUID) throws {
-        _ = try queue.write { db in try LifeBlock.deleteOne(db, key: id) }
-    }
-
-    func lifeRoutine() throws -> LifeRoutine {
-        try queue.read { db in try LifeRoutine.fetchOne(db) ?? LifeRoutine() }
-    }
-
-    func save(_ routine: LifeRoutine) throws {
-        guard routine.isValid else { throw LifeSettingsError.invalidRoutine }
-        try queue.write { db in
-            try LifeRoutine.deleteAll(db)
-            if routine != LifeRoutine() { try routine.insert(db) }
-        }
-    }
-
     func eraseAll() throws {
         try queue.write { db in
             try DailyMetrics.deleteAll(db)
             try TranscriptRecord.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try CallOutcome.deleteAll(db)
-            try LifeBlock.deleteAll(db)
-            try LifeRoutine.deleteAll(db)
         }
     }
-}
-
-enum LifeSettingsError: Error {
-    case invalidSchedule, invalidRoutine
 }

@@ -77,7 +77,7 @@ enum CallPlanner {
     /// 今後 7 日の予定の時間帯と、これから 24 時間の声かけの候補（長めの予定が終わる時刻）。
     /// バッファ・朝夜との距離・間隔はサーバーが決める。ここでは出にくい時間帯と場所を外す。
     static func rules(profile: ProfileDTO, events: [BusyInterval], now: Date, timing: CallTiming,
-                      currentPlace: String?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
+                      currentPlace: String?, calendar: Calendar = .current) -> CallRules {
         var bedtime = calendar.startOfDay(for: now).addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
         if bedtime <= now { bedtime.addTimeInterval(24 * 3600) }
         let quietUntil = timing.shouldAvoid(place: currentPlace) ? now.addingTimeInterval(2 * 3600) : now
@@ -91,7 +91,7 @@ enum CallPlanner {
                          morningMinutes: profile.morningCallMinutes,
                          eveningMinutes: profile.eveningCallMinutes,
                          bedtimeMinutes: profile.bedtimeMinutes,
-                         busy: LifeBlockSchedule.callBusy(calendarEvents: events, blocks: lifeBlocks, now: now),
+                         busy: events.filter { $0.end > now && $0.end > $0.start }.map { CallRules.Span(start: $0.start, end: $0.end) },
                          checkinAfter: Array(Set(candidates).sorted().prefix(maxCheckinCandidates)))
     }
 }

@@ -40,7 +40,6 @@ struct SettingsView: View {
                 }
                 Section("生活") {
                     link("起床・就寝", "bed.double.fill", Theme.lavender, value: sleepTimes) { SleepSettings() }
-                    link("生活の時間帯", "clock.fill", Theme.fill) { LifeBlockSettings() }
                     link("集中", "timer", Theme.blue, value: FocusShield.isOn ? "制限あり" : nil) { FocusSettings() }
                 }
                 Section("連携") {
@@ -83,10 +82,10 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-close")
                 }
             }
-            .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリ・生活の時間帯・食事と支度の設定を消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
+            .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリを消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("消す", role: .destructive) {
                     do {
-                        try store.eraseLocalRecords()
+                        try store.database.eraseAll()
                     } catch {
                         Self.logger.error("erase_all_failed")
                     }
