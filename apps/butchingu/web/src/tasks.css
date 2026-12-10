@@ -52,3 +52,6 @@
 .share-options label { align-items: flex-start; }
 .share-consent { display: grid; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
 .share-consent p { margin: 0; line-height: 1.7; }
+.member-back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); width: fit-content; }
+.my-task-add { padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
+.my-task-add ul { margin: 4px 0 0; padding-left: 20px; }

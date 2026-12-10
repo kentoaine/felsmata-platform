@@ -8,6 +8,7 @@ import { TasksPage } from "./TasksPage";
 import { CreateTeamPage } from "./CreateTeamPage";
 import { JoinPage } from "./JoinPage";
 import { MembersPage } from "./MembersPage";
+import { MemberDetailPage } from "./MemberDetailPage";
 import { SettingsPage } from "./SettingsPage";
 
 const navigation = [
@@ -107,7 +108,9 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
-  const params = useMatch("/t/:teamId/:page?")?.params;
+  const detail = useMatch("/t/:teamId/members/:memberId");
+  const shallow = useMatch("/t/:teamId/:page?");
+  const params = detail ? { teamId: detail.params.teamId, page: "members" } : shallow?.params;
   useEffect(() => {
     let active = true;
     async function load() {
@@ -197,6 +200,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       }} />
         : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        : team && section === "members" && detail
+        ? <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team} userId={userId} memberId={detail.params.memberId ?? ""} />
         : team && section === "members"
         ? <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
           setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
