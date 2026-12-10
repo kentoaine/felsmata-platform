@@ -16,7 +16,7 @@ afterEach(cleanup);
 
 it("所属チームの枠と5つのナビを表示し、各画面へ移動できる", async () => {
   openShell("/");
-  await screen.findByRole("heading", { name: "コンディション" });
+  await screen.findByRole("heading", { name: "タスク" });
   const links = within(screen.getByRole("navigation")).getAllByRole("link");
   expect(links.map(link => link.textContent)).toEqual(["状態", "タスク", "無理ぽ", "メンバー", "コネクタ"]);
   const titles = ["コンディション", "タスク", "無理ぽAI", "メンバー", "コネクタ"];
@@ -29,6 +29,21 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
     else if (titles[index] === "コンディション") expect(screen.queryByText("準備中")).toBeNull();
     else expect(screen.getByText("準備中")).toBeTruthy();
   }
+});
+
+it("チームを開くと、そのチームのタスク画面になる", async () => {
+  openShell("/t/b");
+  await screen.findByRole("heading", { name: "タスク" });
+  const tasks = screen.getByRole("link", { name: "タスク", current: "page" });
+  expect(tasks.getAttribute("href")).toBe("/t/b/tasks");
+});
+
+it("状態の深いリンクから開くと、タスクへ移らずに状態の画面のままになる", async () => {
+  openShell("/t/a/condition");
+  await screen.findByRole("heading", { name: "コンディション" });
+  const condition = screen.getByRole("link", { name: "状態", current: "page" });
+  expect(condition.getAttribute("href")).toBe("/t/a/condition");
+  expect(screen.getByRole("link", { name: "タスク" }).getAttribute("aria-current")).toBeNull();
 });
 
 it("深いリンクから開き、チームを替えても表示中のタスク画面を保つ", async () => {
@@ -81,7 +96,7 @@ it("チーム一覧の失敗から再試行し、所属外のURLを既定のチ�
   const listTeams = vi.fn<ListTeams>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(teams);
   openShell("/t/missing/connectors", listTeams);
   fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
-  await screen.findByRole("heading", { name: "コンディション" });
-  expect(screen.getByRole("link", { name: "状態" }).getAttribute("href")).toBe("/t/a/condition");
+  await screen.findByRole("heading", { name: "タスク" });
+  expect(screen.getByRole("link", { name: "タスク" }).getAttribute("href")).toBe("/t/a/tasks");
   expect(listTeams).toHaveBeenCalledTimes(2);
 });
