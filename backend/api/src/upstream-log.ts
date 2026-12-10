@@ -3,7 +3,6 @@ const tables = [
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants", "fm_prep_requests",
   "fm_placements", "fm_notion_tokens",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments",
-  "fm_group_share_preferences",
 ] as const;
 const rpcs = [
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_today", "fm_mcp_add_task",
@@ -14,7 +13,7 @@ const rpcs = [
   "fm_replace_task_steps",
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
-  "fm_group_condition_shares", "fm_group_set_share", "fm_group_hide_all_shares",
+  "fm_group_condition_shares", "fm_group_set_share", "fm_group_hide_all_shares", "fm_group_my_shares",
 ] as const;
 
 export type DbTable = typeof tables[number];
