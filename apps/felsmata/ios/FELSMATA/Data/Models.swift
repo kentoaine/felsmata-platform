@@ -136,6 +136,7 @@ enum TaskMapping {
         case "watch": "mic"
         case "mcp": "sparkles"
         case "import": "tray.and.arrow.down"
+        case "team": "person.2"
         default: "plus"
         }
     }
