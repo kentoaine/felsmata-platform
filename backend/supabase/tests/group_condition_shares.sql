@@ -168,10 +168,34 @@ begin
   perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band is null and updated_at=now()', 1, array[grp, overall_id]);
   perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
   -- 取り下げた版を同じ名前で承認し直しても、承認より前の同意では戻らない。本人が選び直すまで非公開のまま。
-  -- テストは一つのトランザクションで now() が変わらないので、取り下げ前の同意を承認より前の時刻にずらす。
-  perform pg_temp.as_admin('update public.fm_group_share_preferences set confirmed_at = now() - interval ''1 minute''
-    where user_id = $1 and policy_version = ''v-test''', axes_id);
-  perform pg_temp.as_admin(approve);
+  -- 承認の時刻は DB が付けるので、過去の時刻を書いて入れ直しても、過去の時刻に書き換えても同じ。
+  foreach stamp in array array[
+    'insert into fm_private.share_policy_versions values (''v-test'', now() - interval ''1 day'')',
+    'update fm_private.share_policy_versions set approved_at = now() - interval ''1 day'' where version = ''v-test''',
+    'update fm_private.share_policy_versions set approved_at = ''-infinity'' where version = ''v-test'''] loop
+    perform pg_temp.as_admin(stamp);
+    foreach actor in array array[owner_id, axes_id] loop
+      perform pg_temp.login(actor);
+      perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
+    end loop;
+    perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
+      and not consent_current', 1, array[grp]);
+  end loop;
+  perform fm_group_set_share(grp, 'axes', 'v-test');
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
+    and confirmed_at > now() and consent_current', 1, array[grp]);
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band=''high'' and schedule_band=''low''',
+    1, array[grp, axes_id]);
+  -- 値の変わらない更新では承認の時刻が動かず、有効な同意は止まらない。
+  perform pg_temp.as_admin('update fm_private.share_policy_versions set approved_at = approved_at, version = version');
+  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good''', 1, array[grp, axes_id]);
+  -- 同意より前に承認した別の版を、取り下げた版の名前に付け替えても、承認し直しとして扱い、古い同意は戻らない。
+  perform pg_temp.as_admin('insert into fm_private.share_policy_versions values (''v-rename'', now())');
+  perform pg_temp.login(axes_id);
+  perform fm_group_set_share(grp, 'axes', 'v-test');
+  perform pg_temp.as_admin('delete from fm_private.share_policy_versions where version = ''v-test''');
+  perform pg_temp.as_admin('update fm_private.share_policy_versions set version = ''v-test'' where version = ''v-rename''');
   foreach actor in array array[owner_id, axes_id] loop
     perform pg_temp.login(actor);
     perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
@@ -179,11 +203,7 @@ begin
   perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
     and not consent_current', 1, array[grp]);
   perform fm_group_set_share(grp, 'axes', 'v-test');
-  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and policy_version=''v-test''
-    and confirmed_at=now() and consent_current', 1, array[grp]);
-  perform pg_temp.login(owner_id);
-  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band=''high'' and schedule_band=''low''',
-    1, array[grp, axes_id]);
+  perform pg_temp.expect('select 1 from fm_group_my_shares($1) where scope=''axes'' and consent_current', 1, array[grp]);
 
   -- 本人以外の範囲の行と点数は、表から直接は読めない。表への直接の書き込みも通らない。
   perform pg_temp.login(owner_id);
@@ -306,6 +326,13 @@ select pg_temp.expect('select 1 from pg_class where oid=''fm_private.share_polic
 select pg_temp.expect('select 1 from pg_policies where schemaname=''fm_private'' and tablename=''share_policy_versions''', 0);
 select pg_temp.expect('select 1 from unnest(array[''anon'',''authenticated'']) as r
   where has_table_privilege(r,''fm_private.share_policy_versions'',''select,insert,update,delete,truncate,references,trigger'')', 0);
+-- 承認の時刻は、書いた値（now() や過去の時刻）ではなく、DB が承認した時刻になっている。
+select pg_temp.expect('select 1 from fm_private.share_policy_versions', 2);
+select pg_temp.expect('select 1 from fm_private.share_policy_versions where approved_at <= now()', 0);
+select pg_temp.expect('select 1 from pg_proc where oid=''fm_private.stamp_policy_approval()''::regprocedure
+  and prosecdef and proconfig = array[''search_path=""'']', 1);
+select pg_temp.expect('select 1 from unnest(array[''public'',''anon'',''authenticated'']) as r
+  where has_function_privilege(r,''fm_private.stamp_policy_approval()'',''execute'')', 0);
 
 -- アカウントの削除で範囲の行も消える。
 select pg_temp.expect('select 1 from fm_group_share_preferences where user_id=md5(''share-axes'')::uuid', 1);

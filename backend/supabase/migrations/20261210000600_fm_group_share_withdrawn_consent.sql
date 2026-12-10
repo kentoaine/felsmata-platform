@@ -6,6 +6,24 @@ begin;
 -- 同意が有効なのは、範囲の行の confirmed_at がその版の approved_at 以降のときだけ。
 -- 取り下げた版を同じ名前で承認し直すと approved_at が新しくなり、古い同意は無効のまま残る。
 
+-- approved_at は承認する人が書かず、DB が承認した時刻に固定する。過去の時刻を書いて入れ直すと、
+-- 取り下げ前の同意が confirmed_at >= approved_at を満たして生き返るため。
+-- UPDATE では、行が少しでも変わったら（approved_at だけでなく version の付け替えも）承認し直しとして固定する。
+-- version を取り下げた版の名前に付け替えたときも、その名前の古い同意を生き返らせないため。
+-- 固定で有効な同意が無効になる向き（本人がもう一度同意するまで非公開）は安全側で、生き返る向きは起こさない。
+-- 値の変わらない UPDATE だけは元の時刻を残し、有効な同意を理由なく止めない。
+create function fm_private.stamp_policy_approval() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op = 'INSERT' or new is distinct from old then
+    new.approved_at := clock_timestamp();
+  end if;
+  return new;
+end $$;
+create trigger fm_share_policy_approved_at before insert or update on fm_private.share_policy_versions
+  for each row execute function fm_private.stamp_policy_approval();
+revoke all on function fm_private.stamp_policy_approval() from public, anon, authenticated;
+
 -- 返す updated_at は DB の今を超えない（5 分先までの時計の差は通すが、最終更新を未来に見せない）。
 create or replace function public.fm_group_condition_shares(p_group_id uuid)
 returns table (user_id uuid, state text, level text, sleep_band text, schedule_band text, updated_at timestamptz)
@@ -36,8 +54,10 @@ begin
     order by m.user_id;
 end $$;
 
--- 000500 からの変更は、版の行を for share で読むことだけ。取り下げ（行の削除）と直列にし、
+-- 000500 からの変更は2つ。版の行を for share で読み、取り下げ（行の削除）と直列にし、
 -- 取り下げの確定より後に、取り下げた版で共有が始まらないようにする。所属の確認は版より先のまま。
+-- confirmed_at はロックを取ったあとの clock_timestamp() にする。now()（トランザクションの開始時刻）だと、
+-- ロックを待つあいだに承認し直された版で confirmed_at < approved_at になり、成功しても共有されない。
 create or replace function public.fm_group_set_share(p_group_id uuid, p_scope text, p_policy_version text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -60,7 +80,7 @@ begin
     raise exception 'consent version not approved' using errcode = 'FMC01';
   end if;
   insert into public.fm_group_share_preferences (group_id, user_id, scope, policy_version, confirmed_at)
-    values (p_group_id, actor, p_scope, p_policy_version, now())
+    values (p_group_id, actor, p_scope, p_policy_version, clock_timestamp())
     on conflict (group_id, user_id) do update set scope = excluded.scope,
       policy_version = excluded.policy_version, confirmed_at = excluded.confirmed_at, updated_at = now();
 end $$;

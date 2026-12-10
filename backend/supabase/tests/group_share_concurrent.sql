@@ -57,7 +57,7 @@ begin
       end if;
       if ending <> 'stopped' and (select status from fm_group_memberships where group_id = grp and user_id = member_id)
           is distinct from ending then raise exception '%: 所属が外れなかった', ending; end if;
-      if ending = 'stopped' and (select status from fm_group_groups where id = grp) <> 'stopped' then
+      if ending = 'stopped' and (select status from fm_group_groups where id = grp) is distinct from 'stopped' then
         raise exception 'グループが停止しなかった';
       end if;
     end loop;
@@ -113,7 +113,7 @@ begin
         raise exception '共有が先: 範囲の行が無い';
       end if;
       if (select state from dblink('w_owner', format('select state from fm_group_condition_shares(%L) where user_id = %L',
-          grp, member_id)) as s(state text)) <> 'hidden' then
+          grp, member_id)) as s(state text)) is distinct from 'hidden' then
         raise exception '共有が先: 取り下げた版の共有が見えた';
       end if;
     else
