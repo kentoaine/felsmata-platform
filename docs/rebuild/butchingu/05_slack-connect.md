@@ -13,7 +13,7 @@ API は10分間有効な state のハッシュを本人とグループに結び�
 
 〔本人の 2026-12-10 20:01 の決定〕Worker（`felsmata-api`）は `SUPABASE_SERVICE_ROLE_KEY` を持つ。DB の関数だけで済ませる案（専用ロールなど）は採らなかった。これまでの「Worker はサービスキーを持たない」という前提（`01_requirements.md` §10.5 の 6、§11.4 の b）はこの決定で変わった。適用済みの migration（`20261207000200_fm_mcp.sql`、`20261209000400_fm_mcp_oauth.sql`）の冒頭の注記は、書いた時点の前提のまま残している（適用済みなので書き換えない）。
 
-使う範囲は Slack のトークンの読み出し（`fm_group_slack_token`）・書き込み（導入。`fm_group_slack_complete`）・無効化（`fm_group_slack_disable`）と、投稿先の設定（`fm_group_slack_set_channel`）の4つだけ。
+20:01 の決定でこの鍵を使う範囲は、Slack のトークンの読み出し（`fm_group_slack_token`）・書き込み（導入。`fm_group_slack_complete`）・無効化（`fm_group_slack_disable`）の3つ。現実装では投稿先の設定（`fm_group_slack_set_channel`）も `service_role` に限っており、この拡張は本人の確認待ち。
 
 - コードの場所: `backend/api/src/routes/group-slack.ts` の `serviceDb`。この4つの RPC を呼ぶ関数だけを返し、Db そのものは外に渡さない。`backend/api/test/service-role.test.ts` が、鍵が `env.ts` と `group-slack.ts` の外に出てこないことと、呼ぶ RPC がこの4つだけであることをソースから確かめる（文字列の検査で、鍵名を組み立てて別のファイルから読む形までは止められない）。
 - 使う経路は5つ: 解除（`DELETE /v1/groups/:groupId/slack`。読み出し）、送信（`POST …/slack/messages`。読み出しと、失効を受けたときの無効化）、チャンネルの照会（`GET …/slack/channels`。読み出しと、失効を受けたときの無効化）、導入のコールバック（`POST /v1/groups/slack/complete`。書き込み）、投稿先の設定（`PUT …/slack/channel`。読み出し・投稿先の設定と、失効を受けたときの無効化）。
@@ -29,7 +29,7 @@ API は10分間有効な state のハッシュを本人とグループに結び�
 - **導入の始まり（`begin`）は `authenticated` のまま。** state を本人とグループに結び付けるだけで、接続は作らない。接続を作る `complete` が service role だけなので、`begin` を直接呼んでも偽の接続はできない。
 - **ワークスペースごとに直列にした。** 有効な接続の数を変える `complete`・`disconnect`・`disable` は、`pg_advisory_xact_lock` でワークスペースのロックを取ってから判定する。2グループが同時に解除しても、ちょうど1つだけが「最後の1件」になる。
 - **ロックの順序は「ワークスペース → グループの行」で、`fm_private.lock_slack` の1か所にまとめた。** `begin`・`set_channel` はワークスペースを渡さず行だけをロックする。`disconnect` は対象のワークスペースをロックの前に読み、ロックを取ってから読み直し、変わっていれば 409。`disable` は失効を受けた `revision` の接続のワークスペースをロックする。
-- service role の RPC は2つから4つに増えた。増えた2つも Slack のトークンの書き込みと、そのトークンで確かめた投稿先の設定で、20:01 の決定の範囲（Slack のトークン）に入る。
+- service role の RPC は2つから4つに増えた。追加した `complete` は導入時にトークンを書き込むため、20:01 の決定に含まれる。`set_channel` を service role に限るのは拡張（本人の確認待ち）。
 
 ## 接続の表
 

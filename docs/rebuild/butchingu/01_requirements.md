@@ -1208,7 +1208,7 @@ Slack の仕様に関する記述は、旧ブッチングの記録と一般的�
 4. **`AGENTS.md` の「いまはコードがなく」は古い。** `backend/api/`（Hono の API）、`backend/supabase/migrations/`（12 本）、`apps/felsmata/ios/` が既にある。`00_brief.md` L11 も同じ（`goal.fable.md` の (e)-4 が指摘済み）。
 5. **MCP は総合の段階だけを外に出している**（`fm_mcp_condition`）。「段階だけを出す」の実装済みの前例。
 6. **いまの API には、利用者のトークンなしで DB を広く読む資格がない。** 環境の定義（`backend/api/src/env.ts`）に Supabase の管理用の鍵（RLS を素通しする鍵）はない。Supabase について持っているのは公開用の鍵だけ（APNs・OpenAI・ElevenLabs・Oura などの外部サービスの秘密は別にある）。定期のジョブで他人の行を扱うには、新しい取り決めが要る（§11.4、Q12）。
-   - 前提の変更: Worker（`felsmata-api`）は `SUPABASE_SERVICE_ROLE_KEY` を持つ。〔本人の 2026-12-10 20:01 の決定〕使うのは Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定（`fm_group_slack_token`・`fm_group_slack_complete`・`fm_group_slack_disable`・`fm_group_slack_set_channel`）だけで、呼ぶ前に本人の JWT で owner か active なメンバーかを確かめる。経路は解除・送信・チャンネルの照会・導入のコールバック・投稿先の設定（`docs/rebuild/butchingu/05_slack-connect.md`）。この鍵を定期のジョブに使うか（Q12 の b）は、この決定では決まっていない。
+   - 前提の変更: Worker（`felsmata-api`）は `SUPABASE_SERVICE_ROLE_KEY` を持ち、Slack のトークンの読み出し・書き込み（導入）・無効化（`fm_group_slack_token`・`fm_group_slack_complete`・`fm_group_slack_disable`）に使う。〔本人の 2026-12-10 20:01 の決定〕現実装では投稿先の設定（`fm_group_slack_set_channel`）も `service_role` に限っており、この拡張は本人の確認待ち。この4つの関数を呼ぶ前に、本人の JWT で owner か active なメンバーかを確かめる。経路は解除・送信・チャンネルの照会・導入のコールバック・投稿先の設定（`docs/rebuild/butchingu/05_slack-connect.md`）。この鍵を定期のジョブに使うか（Q12 の b）は、この決定では決まっていない。
 
 ---
 
@@ -1268,7 +1268,7 @@ Hono を使うことは決定済み。それ以外は、決めるのは利用者
 | 案 | 長所 | 短所 |
 |---|---|---|
 | a ジョブ専用の鍵と、それでだけ呼べる SECURITY DEFINER の関数 | 読める範囲が関数で決まる。既存の MCP の流儀（ハッシュ化したトークンで絞る）と同じ | 関数を1つずつ書く |
-| b Supabase の管理用の鍵を Worker の秘密に入れる | 書くものが少ない | RLS をすべて素通しする鍵が API に入る。鍵そのものは Slack のトークンのために Worker に入った〔本人の 2026-12-10 20:01 の決定〕が、使い道はトークンの読み出し・書き込み（導入）・無効化と投稿先の設定の4つの関数に限っている。ジョブに広げるかは Q12 で決める |
+| b Supabase の管理用の鍵を Worker の秘密に入れる | 書くものが少ない | RLS をすべて素通しする鍵が API に入る。Worker は Slack のトークンの読み出し・書き込み（導入）・無効化のためにこの鍵を持つ〔本人の 2026-12-10 20:01 の決定〕。投稿先の設定も `service_role` に限る現実装は拡張（本人の確認待ち）。ジョブに広げるかは Q12 で決める |
 
 おすすめ: **a。**
 
@@ -1303,7 +1303,7 @@ E2E を最初から入れるか、主要な流れ1本にとどめるかは、実
 
 | 置き場所 | 向くもの | 注意 |
 |---|---|---|
-| Worker の秘密（`wrangler secret put`） | `SLACK_CLIENT_ID`、`SLACK_CLIENT_SECRET`、`SLACK_SIGNING_SECRET`、`SARASHINA_API_KEY`、`TOKEN_ENCRYPTION_KEY`、ジョブ用の鍵。判定はフェーズ1に入る（Q19 ①、決定 2026-12-10）ので `TYPESAFE_API_KEY`（モデルの版 `JEV_MODEL` は秘密ではないので設定値）。`SUPABASE_SERVICE_ROLE_KEY`（Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定だけ。本人の 2026-12-10 20:01 の決定。`05_slack-connect.md`） | 既存の流儀（`wrangler.toml` L5）。投入は secret-broker を通す。値を読んだり表示したりしない |
+| Worker の秘密（`wrangler secret put`） | `SLACK_CLIENT_ID`、`SLACK_CLIENT_SECRET`、`SLACK_SIGNING_SECRET`、`SARASHINA_API_KEY`、`TOKEN_ENCRYPTION_KEY`、ジョブ用の鍵。判定はフェーズ1に入る（Q19 ①、決定 2026-12-10）ので `TYPESAFE_API_KEY`（モデルの版 `JEV_MODEL` は秘密ではないので設定値）。`SUPABASE_SERVICE_ROLE_KEY` は Slack のトークンの読み出し・書き込み（導入）・無効化に使う〔本人の 2026-12-10 20:01 の決定〕。投稿先の設定も `service_role` に限る拡張は本人の確認待ち（`05_slack-connect.md`）。 | 既存の流儀（`wrangler.toml` L5）。投入は secret-broker を通す。値を読んだり表示したりしない |
 | DB（暗号文） | グループごとの Slack の資格情報 | 鍵は Worker の秘密。DB だけでも Worker だけでも復号できない |
 | Supabase Vault | DB の中で秘密を使う処理があるとき | 11.4 のウを採らないなら要らない。使えるかは確かめていない |
 | secret-broker | 人とエージェントが値を扱うときの経路 | 保管場所ではなく、投入の手順 |
@@ -1530,7 +1530,7 @@ RLS のテストで必ず確かめること:
 5. iPhone アプリに Apple でログインしている利用者がいるか。
 6. Supabase のプロジェクトの設定（Google のクライアントの許可、手動の本人確認の追加、メールの一致による自動の結びつけの条件、pg_cron と Vault が使えるか）。
 7. 本番の Supabase に、旧ブッチングの表やスキーマが残っているか。
-8. 既存の定期実行と Durable Object が、どの資格で DB を読んでいるか。API の環境の定義に管理用の鍵がないことだけを確かめた（その後、本人の 2026-12-10 20:01 の決定で、Slack のトークンの読み出し・書き込み（導入）・無効化と投稿先の設定に限って `SUPABASE_SERVICE_ROLE_KEY` が入った。§10.5 の 6）。
+8. 既存の定期実行と Durable Object が、どの資格で DB を読んでいるか。API の環境の定義に管理用の鍵がないことだけを確かめた。その後、本人の 2026-12-10 20:01 の決定で、Worker は Slack のトークンの読み出し・書き込み（導入）・無効化のために `SUPABASE_SERVICE_ROLE_KEY` を持つようになった。投稿先の設定も `service_role` に限る拡張は本人の確認待ち（§10.5 の 6）。
 9. Cloudflare Workers から Sarashina への通信が 403 にならないか。有償プランの価格。提供元の事前同意（第16条）の手続き。
 10. Slack の仕様の現在の内容（スコープ、Incoming Webhook の挙動、レート制限の数字）。旧ブッチングの記録と一般的な知識で書いた。
 11. Cloudflare の静的アセットの配信と Pages の、現在の推奨。Hono の型つきクライアントが、いまの `index.ts` でそのまま使えるか。
