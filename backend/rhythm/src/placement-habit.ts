@@ -60,6 +60,19 @@ export const DEFAULT_PLACEMENT_HABIT: PlacementHabit = {
   basis: { days: 0, heavyFirst: 0, heavySecond: 0, sessions: 0 },
 };
 
+function validDateAndTimeZone(date: string, timeZone: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || typeof timeZone !== "string") return false;
+  const midnight = new Date(`${date}T00:00:00Z`);
+  if (!Number.isFinite(midnight.getTime()) || midnight.toISOString().slice(0, 10) !== date) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}
+
 function validTime(value: number | null): value is number {
   return typeof value === "number" && Number.isFinite(new Date(value).getTime());
 }
@@ -112,15 +125,16 @@ function heavyPreference(first: SideCount, second: SideCount, days: number): Pla
   return difference > 0 ? "earlier" : "later";
 }
 
-function focusBlockLimit(dailyDone: number[]): number | null {
+function focusBlockLimit(dailyDone: readonly number[]): number | null {
   if (dailyDone.length < MIN_CAPACITY_DAYS) return null;
   // 最近順位法。昇順で ceil(0.75 × 日数) 番目の完了数を取る。
   const rank = Math.ceil(DONE_PERCENTILE * dailyDone.length);
-  const count = dailyDone.sort((a, b) => a - b)[rank - 1];
+  const count = [...dailyDone].sort((a, b) => a - b)[rank - 1];
   return count === undefined ? null : Math.max(MIN_BLOCKS, Math.min(MAX_BLOCKS, count + EXTRA_BLOCKS));
 }
 
 export function placementHabit(input: PlacementHabitInput): PlacementHabit {
+  if (!validDateAndTimeZone(input.date, input.timeZone)) return DEFAULT_PLACEMENT_HABIT;
   const historyDays = new Set(Array.from({ length: HISTORY_DAYS }, (_, i) => addDays(input.date, -1 - i)));
   const { boundaryMinute, sessions } = focusBoundary(input, historyDays);
   const byDay = new Map<string, PlacementSample[]>(Array.from(historyDays, day => [day, []]));
