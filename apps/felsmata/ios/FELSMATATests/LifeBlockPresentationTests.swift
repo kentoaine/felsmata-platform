@@ -23,20 +23,21 @@ struct LifeBlockPresentationTests {
         #expect(draft.blocksCalls)
     }
 
-    @Test func editingCoreTimeKeepsTasksAvailableAndCallsBlocked() {
+    @Test func editingCoreTimeKeepsTasksAvailableAndAllowsChangingTheCallPreference() {
         let block = LifeBlock(kind: .experiment, blocksTasks: true, blocksCalls: false,
                               schedule: .once(start: at(10), end: at(11)))
         var draft = LifeBlockDraft(block: block)
         draft.kind = .coreTime
         #expect(!draft.blocksTasks)
-        #expect(draft.blocksCalls)
+        #expect(!draft.blocksCalls)
 
         draft.blocksTasks = true
-        draft.blocksCalls = false
-        #expect(!draft.blocksTasks)
-        #expect(draft.blocksCalls)
-        #expect(!draft.block.blocksTasks)
+        draft.blocksCalls = true
         #expect(draft.block.blocksCalls)
+        draft.blocksCalls = false
+        #expect(!draft.block.blocksTasks)
+        #expect(!draft.block.blocksCalls)
+        #expect(!LifeBlockDraft(block: draft.block).blocksCalls)
     }
 
     private func dayBody(_ routine: LifeRoutine) throws -> [String: Any] {

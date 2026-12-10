@@ -162,6 +162,7 @@ struct BusyInterval: Codable, Equatable {
     var start: Date
     var end: Date
     var title: String
+    var noTaskOnly: Bool?
 }
 
 struct SleepNight: Codable, Equatable {

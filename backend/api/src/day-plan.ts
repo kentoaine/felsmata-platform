@@ -113,7 +113,7 @@ function placeAgreed(input: { steps: PendingStep[]; agreed: Map<string, number>;
 /** 締切からの逆算と睡眠の時刻は rhythm に任せ、その空き時間に 25 分の集中を並べる。 */
 export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { currentWindow?: FreeWindow }> {
   const date = planDateFor(input.now, input.timeZone);
-  const events: CalendarEvent[] = input.events.map((event, index) => ({
+  const events: CalendarEvent[] = input.events.filter((event) => !event.noTaskOnly).map((event, index) => ({
     id: `event-${String(index)}`,
     title: event.title,
     start: event.start,
@@ -134,6 +134,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     },
     reserveMorningPrep: input.prepMinutes !== undefined,
     events,
+    noTaskIntervals: input.events.filter((event) => event.noTaskOnly),
     sleep: input.sleep.map((night) => ({ ...night, source: "wearable" as const })),
     tasks: open.map((task) => ({
       id: task.id,

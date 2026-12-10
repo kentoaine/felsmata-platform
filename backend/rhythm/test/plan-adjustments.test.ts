@@ -101,6 +101,19 @@ describe("dated plan moves and allocation accounting", () => {
 });
 
 describe("resolved anchors, protection and current action", () => {
+  it("置かない帯へのタスク移動は衝突として扱い、就寝との重なりは許す", async () => {
+    const sleep = move("sleep", "23:45", "22:30");
+    const input = day({ noTaskIntervals: [
+      { start: at("17:00"), end: at("18:00") },
+      { start: at("02:00", "2026-11-03"), end: at("03:00", "2026-11-03") },
+    ] });
+    expect(planAdjustmentConflicts(input, move("task", "08:20", "17:00", "17:50", "09:10"))).toBe(true);
+    expect(planAdjustmentConflicts(input, sleep)).toBe(false);
+    const plan = await buildPlan({ ...input, adjustments: [sleep] });
+    expect(plan.sleepPlanning).toMatchObject({ conflictingEventIds: [], needsReplanning: false });
+    expect(plan.questions?.some((q) => q.question.includes("睡眠と予定が重なっています"))).toBe(false);
+  });
+
   it("moves dinner before allocation and presents the meal at its new time", async () => {
     const adjustment = move("dinner", "20:45", "19:30");
     const input = day({ mealClockMinutes: { dinner: 20 * 60 + 45 }, adjustments: [adjustment] });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
-import type { ProfileRow, TaskWithSteps } from "../src/models";
+import { busyInterval, type ProfileRow, type TaskWithSteps } from "../src/models";
 
 const profile: ProfileRow = {
   user_id: "00000000-0000-4000-8000-000000000001", display_name: "テスト", life_context: "",
@@ -38,6 +38,38 @@ const input: DayPlanInput = {
 };
 
 describe("buildDayPlan", () => {
+  const overnight = { start: "2026-12-08T02:00:00+09:00", end: "2026-12-08T03:00:00+09:00", title: "" };
+
+  it("翌日2時の置かない帯で就寝と寝る準備を早めず、同じ時刻の無題のカレンダー予定は考慮する", async () => {
+    const morning = { ...input, now: "2026-12-07T08:00:00+09:00", sleep: [] };
+    const baseline = await buildDayPlan({ ...morning, events: [] });
+    const blocked = await buildDayPlan({ ...morning, events: [busyInterval.parse({ ...overnight, noTaskOnly: true })] });
+    expect(baseline).toMatchObject({
+      bedtimeAt: "2026-12-08T00:00:00+09:00", windDownAt: "2026-12-07T23:00:00+09:00",
+    });
+    expect(blocked).toMatchObject({ bedtimeAt: baseline.bedtimeAt, windDownAt: baseline.windDownAt });
+    const focus = blocked.blocks.filter((block) => block.kind === "focus");
+    expect(focus.length).toBeGreaterThan(0);
+    for (const block of focus) {
+      expect(block.end <= Date.parse(overnight.start) || block.start >= Date.parse(overnight.end)).toBe(true);
+    }
+    const calendar = await buildDayPlan({ ...morning, events: [overnight] });
+    expect(calendar).toMatchObject({
+      bedtimeAt: "2026-12-07T17:15:00+09:00", windDownAt: "2026-12-07T16:15:00+09:00",
+    });
+  });
+
+  it("深夜が作業時間のときも、2時から3時の置かない帯を避けてタスクを置く", async () => {
+    const late = {
+      ...input, now: overnight.start, sleep: [],
+      profile: { ...profile, wake_minutes: 14 * 60, bedtime_minutes: 6 * 60 + 30 },
+    };
+    const focusStarts = async (events: DayPlanInput["events"]) => (await buildDayPlan({ ...late, events })).blocks
+      .filter((block) => block.kind === "focus").map((block) => block.start);
+    expect((await focusStarts([]))[0]).toBe(Date.parse(overnight.start));
+    expect((await focusStarts([{ ...overnight, noTaskOnly: true }]))[0]).toBe(Date.parse(overnight.end));
+  });
+
   it("予定と重ならない空き時間に 25分の集中を置き、就寝の前に終える", async () => {
     const plan = await buildDayPlan(input);
     const focus = plan.blocks.filter((block) => block.kind === "focus");
