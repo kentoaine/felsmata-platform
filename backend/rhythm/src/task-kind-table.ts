@@ -3,6 +3,7 @@ import type { TaskKind, TaskKindSpec } from "./task-kinds.js";
 /**
  * 類型ごとの基準時間。工程の分数は「固定 + 1単位あたり × 量」。
  * 出典のある数字は調査・指針の値、それ以外は実務の目安で、本人の重みと実績で補正する前提。
+ * sources が空の類型(slides・rehearsal・proposal・coordination)は、調査データに数字が無く、実務の目安か本人の目安による。
  * slides は本人の目安「20枚で約3時間」に合わせ、発表練習は rehearsal に分けている。
  */
 export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
@@ -14,10 +15,7 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       { key: "build", name: "スライドを作る", todo: "決めた骨子に沿って、1枚ずつスライドに起こす。", fixedMinutes: 5, minutesPerUnit: 4.5, skippable: false, load: "normal" },
       { key: "review", name: "見直す", todo: "誤字と体裁をそろえ、話の流れを通して確かめる。", fixedMinutes: 10, minutesPerUnit: 1, skippable: false, load: "light" },
     ],
-    sources: [
-      { title: "SlideGenius: What are the average production rates for creating PowerPoint slides?", url: "https://www.slidegenius.com/cm-faq-question/what-are-the-average-production-rates-for-creating-powerpoint-slides" },
-      { title: "ライフハッカー・ジャパン: 直前にプレゼン資料を作る方法", url: "https://www.lifehacker.jp/article/2210-how-to-make-a-last-minute-presentation-deck/" },
-    ],
+    sources: [],
     hearingQuestions: [
       "スライドは全部で何枚くらいになりそうですか?",
       "話す内容はもう固まっていますか、それとも構成から考えますか?",
@@ -25,13 +23,13 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
     ],
   },
   {
-    kind: "report", label: "レポート", unit: "1000字", defaultQuantity: 2, maxQuantity: 20,
+    kind: "report", label: "レポート", unit: "字", defaultQuantity: 2000, maxQuantity: 20000,
     phases: [
       { key: "theme", name: "課題とテーマを確認する", todo: "設問・字数・締切・書式を確かめ、問いを1文にする。", fixedMinutes: 20, minutesPerUnit: 0, skippable: true, load: "light" },
-      { key: "research", name: "資料を集めて読む", todo: "文献を探し、必要なところを読んでメモを取る。", fixedMinutes: 30, minutesPerUnit: 40, skippable: true, load: "normal" },
-      { key: "outline", name: "構成を決める", todo: "序論・本論・結論の見出しと、各段落の主張を箇条書きにする。", fixedMinutes: 10, minutesPerUnit: 5, skippable: true, load: "normal" },
-      { key: "draft", name: "下書きを書く", todo: "構成に沿って最後まで書き切る。", fixedMinutes: 0, minutesPerUnit: 45, skippable: false, load: "heavy" },
-      { key: "polish", name: "見直して体裁を整える", todo: "推敲し、引用・参考文献・誤字・書式を確かめる。", fixedMinutes: 15, minutesPerUnit: 15, skippable: false, load: "light" },
+      { key: "research", name: "資料を集めて読む", todo: "文献を探し、必要なところを読んでメモを取る。", fixedMinutes: 30, minutesPerUnit: 0.04, skippable: true, load: "normal" },
+      { key: "outline", name: "構成を決める", todo: "序論・本論・結論の見出しと、各段落の主張を箇条書きにする。", fixedMinutes: 10, minutesPerUnit: 0.005, skippable: true, load: "normal" },
+      { key: "draft", name: "下書きを書く", todo: "構成に沿って最後まで書き切る。", fixedMinutes: 0, minutesPerUnit: 0.045, skippable: false, load: "heavy" },
+      { key: "polish", name: "見直して体裁を整える", todo: "推敲し、引用・参考文献・誤字・書式を確かめる。", fixedMinutes: 15, minutesPerUnit: 0.015, skippable: false, load: "light" },
     ],
     sources: [
       { title: "Steps for writing assignments - my.UQ - University of Queensland", url: "https://my.uq.edu.au/information-and-services/student-support/study-skills/assignment-writing/steps-writing-assignments?p=4" },
@@ -113,10 +111,7 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       { key: "questions", name: "想定質問を考える", todo: "聞かれそうなことを書き出し、答えを短く用意する。", fixedMinutes: 10, minutesPerUnit: 0.5, skippable: true, load: "light" },
       { key: "fix", name: "直しを入れる", todo: "通して気づいた詰まりや時間超過を、資料と話し方で直す。", fixedMinutes: 5, minutesPerUnit: 0.5, skippable: true, load: "light" },
     ],
-    sources: [
-      { title: "Simon Willison: How long does it usually take you to prepare a presentation?", url: "https://simonwillison.net/2013/Nov/13/how-long-does-it" },
-      { title: "琉球大学 ラーニング・サポートデスク「パワーポイントで発表しよう!」(2021)", url: "https://www.lib.u-ryukyu.ac.jp/lib_uploadfile/learning_support/2021/2021-011_ppt_presen.pdf" },
-    ],
+    sources: [],
     hearingQuestions: [
       "発表は何分ですか?",
       "通しで何回くらい練習しますか?",
@@ -151,10 +146,7 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       { key: "draft", name: "書く", todo: "構成に沿って最後まで書き切る。", fixedMinutes: 0, minutesPerUnit: 40, skippable: false, load: "heavy" },
       { key: "polish", name: "見直して整える", todo: "読み返して直し、誤字・数字・書式を確かめる。", fixedMinutes: 10, minutesPerUnit: 10, skippable: false, load: "light" },
     ],
-    sources: [
-      { title: "Steps for writing assignments - my.UQ - University of Queensland", url: "https://my.uq.edu.au/information-and-services/student-support/study-skills/assignment-writing/steps-writing-assignments?p=4" },
-      { title: "Assignment Calculator - Leeds Beckett University Library", url: "https://library.leedsbeckett.ac.uk/apps/assignmentcalc" },
-    ],
+    sources: [],
     hearingQuestions: [
       "何ページくらいになりそうですか?",
       "材料はもう集まっていますか、これから集めますか?",
@@ -188,9 +180,7 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       { key: "followup", name: "返事を確認して調整する", todo: "返事を読み、食い違いがあれば候補を出し直す。", fixedMinutes: 0, minutesPerUnit: 4, skippable: true, load: "normal" },
       { key: "share", name: "決まったことを共有して記録する", todo: "決まった内容を関係者に伝え、予定に入れる。", fixedMinutes: 5, minutesPerUnit: 2, skippable: true, load: "light" },
     ],
-    sources: [
-      { title: "ビジネスメール実態調査2026(一般社団法人日本ビジネスメール協会)", url: "https://businessmail.or.jp/research/2026-result/" },
-    ],
+    sources: [],
     hearingQuestions: [
       "何人(何団体)と調整しますか?",
       "日程の調整が必要ですか、それとも依頼や連絡だけですか?",

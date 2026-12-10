@@ -57,12 +57,22 @@ describe("estimateTask", () => {
     const estimate = estimateTask(toy, 400, [{ phaseKey: "*", multiplier: 4, skip: false }], 3);
     expect(estimate.capped).toBe(true);
     expect(estimate.totalMinutes).toBeLessThanOrEqual(MAX_TASK_MINUTES);
-    expect(estimate.totalMinutes).toBeGreaterThan(MAX_TASK_MINUTES - 5 * toy.phases.length);
+    expect(estimate.totalMinutes).toBe(MAX_TASK_MINUTES);
     expect(estimate.phases.every(entry => entry.minutes % 5 === 0 && entry.minutes >= 5)).toBe(true);
     const [first, second, third] = minutesOf(estimate);
-    expect(first).toBe(second);
+    expect(Math.abs((first ?? 0) - (second ?? 0))).toBeLessThanOrEqual(5);
     expect((first ?? 0) / (third ?? 1)).toBeCloseTo(1610 / 400, 0);
     expect(estimateTask(toy, 100, []).capped).toBe(false);
+  });
+
+  it("fills a capped plan back up to exactly 2,400 minutes and never shrinks as the quantity grows", () => {
+    let previous = 0;
+    for (let quantity = 1; quantity <= 120; quantity++) {
+      const estimate = estimateTask(toy, quantity, [{ phaseKey: "*", multiplier: 1.5, skip: false }]);
+      if (estimate.capped) expect(estimate.totalMinutes).toBe(MAX_TASK_MINUTES);
+      expect(estimate.totalMinutes).toBeGreaterThanOrEqual(previous);
+      previous = estimate.totalMinutes;
+    }
   });
 
   it("keeps minimal phases at 5 minutes when the cap shrinks a lopsided plan", () => {

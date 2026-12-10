@@ -37,7 +37,7 @@ function multiplierOf(weights: ReadonlyMap<string, PhaseWeight>, key: string): n
   return multiplier !== undefined && Number.isFinite(multiplier) && multiplier > 0 ? multiplier : 1;
 }
 
-/** 合計が上限を超えたとき、全工程を同じ比で縮めて上限に収める。丸めで増えた分は大きい工程から引く。 */
+/** 合計が上限を超えたとき、全工程を同じ比で縮めて上限に収める。丸めで増えた分は大きい工程から引き、切り捨てで減った分は大きい工程から5分ずつ戻して、合計を上限にそろえる。 */
 function shrinkToLimit(raw: readonly number[], limit: number): number[] {
   const total = raw.reduce((sum, minutes) => sum + minutes, 0);
   const minutes = raw.map(value => (value === 0 ? 0 : Math.max(ROUND_TO, Math.floor(value * limit / total / ROUND_TO) * ROUND_TO)));
@@ -48,6 +48,13 @@ function shrinkToLimit(raw: readonly number[], limit: number): number[] {
     if (current <= ROUND_TO) break;
     minutes[largest] = current - ROUND_TO;
     excess -= ROUND_TO;
+  }
+  const order = minutes.map((value, index) => index).filter(index => (minutes[index] ?? 0) > 0)
+    .sort((a, b) => (raw[b] ?? 0) - (raw[a] ?? 0));
+  for (let turn = 0; excess <= -ROUND_TO && order.length > 0; turn++) {
+    const index = order[turn % order.length] ?? 0;
+    minutes[index] = (minutes[index] ?? 0) + ROUND_TO;
+    excess += ROUND_TO;
   }
   return minutes;
 }

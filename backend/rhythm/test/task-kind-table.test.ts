@@ -39,11 +39,22 @@ describe("task kind table", () => {
       expect(sum(atMax.phases.map(entry => entry.baseMinutes))).toBeLessThanOrEqual(MAX_TASK_MINUTES);
       expect(estimateTask(spec, 1, []).totalMinutes).toBeGreaterThanOrEqual(5);
     });
-    it("lists sources with a url and asks at least one question", () => {
-      expect(spec.sources.length).toBeGreaterThan(0);
+    it("lists only sources with a url and asks at least one question", () => {
       for (const source of spec.sources) expect(source.url).toMatch(/^https:\/\//u);
       expect(spec.hearingQuestions.length).toBeGreaterThan(0);
     });
+  });
+
+  it("shows no source for the kinds whose numbers have no research behind them", () => {
+    const unsourced = TASK_KIND_TABLE.filter(spec => spec.sources.length === 0).map(spec => spec.kind);
+    expect(unsourced).toEqual(["slides", "rehearsal", "proposal", "coordination"]);
+  });
+
+  it("counts a report in characters, so 2,000 characters is the default and 21,000 is out of range", () => {
+    const report = taskKindSpec("report");
+    expect(report.unit).toBe("字");
+    expect(estimateTask(report, null, []).totalMinutes).toBe(285);
+    expect(() => estimateTask(report, 21000, [])).toThrow(RangeError);
   });
 
   it("puts 20 slides at about three hours, as the person estimated", () => {
