@@ -25,7 +25,8 @@ const taskRow = z.object({
   start_at: date, due_at: date, created_by: uuid, created_at: timestamp, completed_at: timestamp.nullable(),
 });
 const assignee = z.strictObject({ user_id: uuid });
-const taskListRow = taskRow.extend({ assignments: z.array(assignee) });
+const taskLink = z.strictObject({ fm_task_id: uuid });
+const taskListRow = taskRow.extend({ assignments: z.array(assignee), links: z.array(taskLink) });
 const taskQuery = z.strictObject({
   scope: scopes.optional(), type_id: uuid.optional(), status: statuses.optional(),
   assignee: z.union([uuid, z.literal("none")]).optional(),
@@ -63,9 +64,9 @@ export const groupTasks = new Hono<AppEnv>()
   })
   .get("/:groupId/tasks", validate("param", groupParam), validate("query", taskQuery), async (c) => {
     const { assignee: user, ...fields } = c.req.valid("query");
-    const filters = [groupFilter(c.req.valid("param").groupId)];
+    const filters = [groupFilter(c.req.valid("param").groupId), `links.user_id=eq.${c.var.user.userId}`];
     for (const [column, value] of Object.entries(fields)) filters.push(`${column}=eq.${value}`);
-    let select = "*,assignments:fm_group_task_assignments(user_id)";
+    let select = "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id)";
     if (user === "none") filters.push("assignments=is.null");
     else if (user) {
       // 一致する担当で親を絞り、表示用の assignments には全員を残す。
@@ -73,7 +74,18 @@ export const groupTasks = new Hono<AppEnv>()
       filters.push(`matched.user_id=eq.${user}`);
     }
     const query = `select=${select}&${filters.join("&")}&order=created_at.asc,id.asc`;
-    return c.json({ tasks: await c.var.db.select("fm_group_tasks", query, taskListRow) });
+    const rows = await c.var.db.select("fm_group_tasks", query, taskListRow);
+    return c.json({ tasks: rows.map(({ links, ...task }) => ({ ...task, linked_fm_task_id: links[0]?.fm_task_id ?? null })) });
+  })
+  .post("/:groupId/task-links", validate("param", groupParam), validate("json", taskLink), async (c) => {
+    const id = await c.var.db.rpc("fm_group_share_task", {
+      p_group_id: c.req.valid("param").groupId, p_fm_task_id: c.req.valid("json").fm_task_id,
+    }, uuid);
+    return c.json({ group_task_id: id }, 201);
+  })
+  .delete("/:groupId/task-links/:groupTaskId", validate("param", groupParam.extend({ groupTaskId: uuid })), async (c) => {
+    await c.var.db.rpc("fm_group_unshare_task", { p_group_task_id: c.req.valid("param").groupTaskId }, z.unknown());
+    return c.body(null, 204);
   })
   .post("/:groupId/tasks", validate("param", groupParam), validate("json", taskCreate), async (c) => {
     const values = { ...c.req.valid("json"), group_id: c.req.valid("param").groupId };
