@@ -29,6 +29,10 @@ const sharePatch = z.discriminatedUnion("scope", [
   z.strictObject({ scope: z.enum(["overall", "axes"]), policy_version: policyVersion }),
 ]);
 const membership = z.object({ group_id: uuid });
+// 停止したグループでは所属が active のまま残るので、グループも active のものだけに絞る。
+const activeMembership = "select=group_id,active_group:fm_group_groups!inner()&status=eq.active&active_group.status=eq.active";
+// PostgREST の行数の上限（Supabase の既定）。所属と範囲を別々に取るので、片方だけ切れたまま組み合わせない。
+const listLimit = 1000;
 
 function toMember(row: z.infer<typeof conditionRow>) {
   if (row.state !== "shared") return { user_id: row.user_id, state: row.state };
@@ -47,10 +51,12 @@ const noStore = createMiddleware<AppEnv>(async (c, next) => {
 export const groupShares = new Hono<AppEnv>()
   .get("/shares", noStore, async (c) => {
     const own = `user_id=eq.${c.var.user.userId}`;
+    const limit = `limit=${String(listLimit)}`;
     const [groups, rows] = await Promise.all([
-      c.var.db.select("fm_group_memberships", `select=group_id&${own}&status=eq.active&order=group_id`, membership),
-      c.var.db.select("fm_group_share_preferences", `select=group_id,${shareColumns}&${own}`, shareRow.extend({ group_id: uuid })),
+      c.var.db.select("fm_group_memberships", `${activeMembership}&${own}&order=group_id&${limit}`, membership),
+      c.var.db.select("fm_group_share_preferences", `select=group_id,${shareColumns}&${own}&${limit}`, shareRow.extend({ group_id: uuid })),
     ]);
+    if (groups.length >= listLimit || rows.length >= listLimit) throw new HttpError(502, "database_error");
     const shares = new Map(rows.map(({ group_id, ...share }) => [group_id, share]));
     return c.json({ shares: groups.map(({ group_id }) => ({ group_id, ...(shares.get(group_id) ?? hiddenShare) })) });
   })
@@ -66,7 +72,7 @@ export const groupShares = new Hono<AppEnv>()
   .get("/:groupId/share", noStore, validate("param", groupParam), async (c) => {
     const filter = `${groupFilter(c.req.valid("param").groupId)}&user_id=eq.${c.var.user.userId}`;
     const [groups, [row]] = await Promise.all([
-      c.var.db.select("fm_group_memberships", `select=group_id&${filter}&status=eq.active`, membership),
+      c.var.db.select("fm_group_memberships", `${activeMembership}&${filter}`, membership),
       c.var.db.select("fm_group_share_preferences", `select=${shareColumns}&${filter}`, shareRow),
     ]);
     if (groups.length === 0) throw new HttpError(403, "forbidden");

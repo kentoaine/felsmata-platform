@@ -92,6 +92,10 @@ function queries(db: ReturnType<typeof fakeDb>) {
   return db.mock.calls.map(([url]) => [url.pathname, Object.fromEntries(url.searchParams)]);
 }
 
+const activeGroup = {
+  select: "group_id,active_group:fm_group_groups!inner()", status: "eq.active", "active_group.status": "eq.active",
+};
+
 it("自分の範囲を本人の行で読み、行が無ければ非公開として返す", async () => {
   const confirmed = { scope: "axes", policy_version: "v1", confirmed_at: updatedAt };
   const own = { group_id: `eq.${groupId}`, user_id: `eq.${userId}` };
@@ -102,13 +106,13 @@ it("自分の範囲を本人の行で読み、行が無ければ非公開とし�
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(await res.json()).toEqual(expected);
     expect(queries(db)).toEqual([
-      ["/rest/v1/fm_group_memberships", { select: "group_id", ...own, status: "eq.active" }],
+      ["/rest/v1/fm_group_memberships", { ...activeGroup, ...own }],
       ["/rest/v1/fm_group_share_preferences", { select: "scope,policy_version,confirmed_at", ...own }],
     ]);
   }
 });
 
-it("active なメンバーでないグループの自分の範囲は 403 にする", async () => {
+it("active なメンバーでないグループ・停止したグループ（所属が active のまま残る）の自分の範囲は 403 にする", async () => {
   fakeDb(shareTables([], []));
   const res = await request("GET", `${base}/share`);
   expect(res.status).toBe(403);
@@ -169,9 +173,27 @@ it("/shares は /:groupId に食われず、自分の active な全グループ�
   ] });
   const own = { user_id: `eq.${userId}` };
   expect(queries(db)).toEqual([
-    ["/rest/v1/fm_group_memberships", { select: "group_id", ...own, status: "eq.active", order: "group_id" }],
-    ["/rest/v1/fm_group_share_preferences", { select: "group_id,scope,policy_version,confirmed_at", ...own }],
+    ["/rest/v1/fm_group_memberships", { ...activeGroup, ...own, order: "group_id", limit: "1000" }],
+    ["/rest/v1/fm_group_share_preferences", { select: "group_id,scope,policy_version,confirmed_at", ...own, limit: "1000" }],
   ]);
+});
+
+it("停止したグループ（所属が active のまま残る）は自分の範囲の一覧に出さない", async () => {
+  fakeDb(shareTables([], []));
+  const res = await request("GET", "/v1/groups/shares");
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ shares: [] });
+});
+
+const hiddenRow = () => ({ group_id: crypto.randomUUID(), scope: "hidden", policy_version: null, confirmed_at: null });
+it.each([
+  ["所属", [], Array.from({ length: 1000 }, () => ({ group_id: crypto.randomUUID() }))],
+  ["範囲", Array.from({ length: 1000 }, hiddenRow), []],
+])("%sの行が行数の上限に達したら、切れた一覧を組み合わせずに 502 にする", async (_, preferences, memberships) => {
+  fakeDb(shareTables(preferences, memberships));
+  const res = await request("GET", "/v1/groups/shares");
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ error: "database_error" });
 });
 
 it("自分の範囲の一覧に余分な列が来たら 502 にする", async () => {
