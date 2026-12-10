@@ -1,4 +1,4 @@
-import { planDateFor } from "@felsmata/rhythm";
+import { TASK_KINDS, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -9,7 +9,12 @@ import { HttpError } from "../http";
 import { categoryRow, stepRow, taskRow, taskWithSteps, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { splitMinutes } from "../pomodoro";
+import {
+  classifyTask, estimateFor, isTaskKind, loadWeights, remainingSteps, requireQuantityInRange, savePlan, suggestStepTitles,
+  type PlanSettings, type TaskContext,
+} from "../task-plan";
 import { activeMemories } from "./memories";
+import { taskKinds } from "./task-kinds";
 
 const id = z.object({ id: z.uuid() });
 const timestamp = z.iso.datetime({ offset: true });
@@ -34,6 +39,8 @@ const newTask = z.object({
   source: z.enum(["manual", "call", "watch", "import"]).default("manual"),
   goal: z.string().trim().max(200).default(""),
   externalId: z.string().min(1).max(200).nullable().default(null),
+  kind: z.enum([...TASK_KINDS, "auto"]).optional(),
+  quantity: z.number().int().min(1).optional(),
 });
 export type NewTask = z.infer<typeof newTask>;
 
@@ -46,6 +53,12 @@ const taskPatch = z.object({
   status: z.enum(["inbox", "open", "done"]).optional(),
 });
 
+const decomposeRequest = z.object({
+  kind: z.enum([...TASK_KINDS, "auto"]).optional(),
+  quantity: z.number().int().min(1).optional(),
+});
+type DecomposeRequest = z.infer<typeof decomposeRequest>;
+
 const decomposition = z.object({
   goal: z.string().describe("このタスクが終わったと言える状態を、数や形で確かめられる一文で"),
   load: z.enum(["light", "normal", "heavy"]),
@@ -57,8 +70,8 @@ const decomposition = z.object({
 
 export async function listTasks(db: Db, filter = "status=neq.done"): Promise<TaskWithSteps[]> {
   const prepared = "fm_prep_requests(id,status,starts_at,step_title,result,result_links,result_next_step,completed_at)"
-    + "&fm_prep_requests.status=eq.done&fm_prep_requests.order=completed_at.desc&fm_prep_requests.limit=3";
-  return db.select("fm_tasks", `select=*,fm_task_steps(*),${prepared}&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
+    + "&fm_prep_requests.status=eq.done&fm_prep_requests.order=completed_at.desc&fm_prep_requests.limit=3&fm_task_phases.order=position.asc";
+  return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_task_phases(*),${prepared}&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
 }
 
 export function initialTaskSteps(taskId: string, title: string, totalMinutes: number) {
@@ -71,7 +84,7 @@ export function initialTaskSteps(taskId: string, title: string, totalMinutes: nu
   }));
 }
 
-export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps> {
+async function insertTask(db: Db, input: NewTask, extra: object = {}) {
   const [task] = await db.insert("fm_tasks", {
     title: input.title,
     category_id: input.categoryId,
@@ -80,10 +93,41 @@ export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps>
     source: input.source,
     goal: input.goal,
     external_id: input.externalId,
+    ...extra,
   }, taskRow);
   if (!task) throw new HttpError(502, "database_error");
+  return task;
+}
+
+/** 類型を決めないタスク。`kind: "auto"` は分類を /decompose に任せるので、失敗フラグを立てて返す。 */
+export async function createTask(db: Db, input: NewTask): Promise<TaskWithSteps> {
+  const task = await insertTask(db, input, input.kind === "auto" ? { decompose_failed: true, quantity: input.quantity ?? null } : {});
   const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, input.minutes), stepRow);
-  return { ...task, fm_task_steps: steps };
+  return { ...task, fm_task_steps: steps, fm_task_phases: [] };
+}
+
+/** 類型を指定したタスク。表と本人の重みから骨組みを作る。保存に失敗しても、25分の一歩とフラグを残す。 */
+async function createKindTask(db: Db, input: NewTask, kind: TaskKind): Promise<TaskWithSteps> {
+  const spec = taskKindSpec(kind);
+  const quantity = input.quantity ?? null;
+  requireQuantityInRange(spec, quantity);
+  const task = await insertTask(db, input);
+  try {
+    const settings: PlanSettings = { kind, quantity, scale: null, source: "table", goal: input.goal };
+    const estimate = estimateFor(spec, settings, await loadWeights(db, kind));
+    const saved = await savePlan(db, { ...task, fm_task_steps: [], fm_task_phases: [] }, estimate, settings);
+    if (saved === "saved") return await oneTask(db, task.id);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+  }
+  try {
+    const steps = await db.insert("fm_task_steps", initialTaskSteps(task.id, input.title, 25), stepRow);
+    const [failed] = await db.update("fm_tasks", `id=eq.${task.id}`, { decompose_failed: true }, taskRow);
+    return { ...(failed ?? task), fm_task_steps: steps, fm_task_phases: [] };
+  } catch (error) {
+    await db.remove("fm_tasks", `id=eq.${task.id}`).catch(() => undefined);
+    throw error;
+  }
 }
 
 export interface DecomposeContext {
@@ -129,6 +173,64 @@ export async function decomposeTask(
   if (steps.length === 0) throw new HttpError(404, "task_not_found");
 }
 
+async function taskContext(db: Db, task: TaskWithSteps): Promise<TaskContext> {
+  const [{ long }, category] = await Promise.all([
+    activeMemories(db, new Date().toISOString()),
+    task.category_id ? db.select("fm_categories", `select=*&id=eq.${task.category_id}`, categoryRow) : Promise.resolve([]),
+  ]);
+  return { memories: long.map((memory) => memory.body), category: category[0]?.name ?? null };
+}
+
+/** 本文の類型 > 行の類型 > LLM の分類、の順で類型・量・倍率を決める。 */
+async function chooseSettings(
+  env: Env, task: TaskWithSteps, request: DecomposeRequest, context: TaskContext,
+): Promise<PlanSettings> {
+  const fixed = request.kind === "auto" ? undefined : request.kind ?? (isTaskKind(task.kind) ? task.kind : undefined);
+  if (fixed === undefined) {
+    const answer = await classifyTask(env, task, context);
+    const rowQuantity = task.kind ? null : task.quantity ?? null;
+    return {
+      kind: answer.kind, quantity: request.quantity ?? rowQuantity ?? answer.quantity, scale: answer.scale, source: "llm", goal: answer.goal,
+    };
+  }
+  const same = task.kind === fixed;
+  return {
+    kind: fixed,
+    quantity: request.quantity ?? (same ? task.quantity ?? null : null),
+    scale: same ? task.estimate_scale ?? null : null,
+    source: same ? task.estimate_source ?? "table" : "table",
+    goal: "",
+  };
+}
+
+/** 完了した歩の合計が読んだときから変わっていたら、1回だけ読み直して保存する。保存するものが無ければ null。 */
+async function saveSkeleton(db: Db, task: TaskWithSteps, estimate: ReturnType<typeof estimateFor>, settings: PlanSettings) {
+  let current = task;
+  for (const attempt of [1, 2]) {
+    if (remainingSteps(current, estimate).steps.length === 0) return null;
+    const outcome = await savePlan(db, current, estimate, settings);
+    if (outcome === "saved") return current;
+    if (outcome === "missing") throw new HttpError(404, "task_not_found");
+    if (attempt === 2) throw new HttpError(409, "task_changed");
+    current = await oneTask(db, task.id);
+  }
+  return null;
+}
+
+async function decomposeIntoPlan(db: Db, env: Env, task: TaskWithSteps, request: DecomposeRequest): Promise<void> {
+  const context = await taskContext(db, task);
+  const settings = await chooseSettings(env, task, request, context);
+  const estimate = estimateFor(taskKindSpec(settings.kind), settings, await loadWeights(db, settings.kind));
+  const saved = await saveSkeleton(db, task, estimate, settings);
+  if (saved === null) return;
+  try {
+    const suggestion = await suggestStepTitles(env, saved, estimate, context);
+    await savePlan(db, await oneTask(db, task.id), estimate, { ...settings, goal: suggestion.goal }, suggestion.titles);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+  }
+}
+
 async function oneTask(db: Db, taskId: string): Promise<TaskWithSteps> {
   const [task] = await listTasks(db, `id=eq.${taskId}`);
   if (!task) throw new HttpError(404, "task_not_found");
@@ -156,7 +258,14 @@ export const tasks = new Hono<AppEnv>()
       completedAt: row.completed_at,
     })) });
   })
-  .post("/tasks", zValidator("json", newTask), async (c) => c.json(await createTask(c.var.db, c.req.valid("json")), 201))
+  .post("/tasks", zValidator("json", newTask), async (c) => {
+    const input = c.req.valid("json");
+    if (input.kind === undefined && input.quantity !== undefined) throw new HttpError(422, "kind_required");
+    const created = input.kind === undefined || input.kind === "auto"
+      ? await createTask(c.var.db, input)
+      : await createKindTask(c.var.db, input, input.kind);
+    return c.json(created, 201);
+  })
   .patch("/tasks/:id", zValidator("param", id), zValidator("json", taskPatch), async (c) => {
     const patch = c.req.valid("json");
     const values = {
@@ -180,13 +289,11 @@ export const tasks = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .post("/tasks/:id/decompose", zValidator("param", id), async (c) => {
+    const request = decomposeRequest.safeParse(await c.req.json().catch(() => ({})));
+    if (!request.success) throw new HttpError(400, "invalid_input");
     const db = c.var.db;
     const task = await oneTask(db, c.req.valid("param").id);
-    const [{ long }, category] = await Promise.all([
-      activeMemories(db, new Date().toISOString()),
-      task.category_id ? db.select("fm_categories", `select=*&id=eq.${task.category_id}`, categoryRow) : Promise.resolve([]),
-    ]);
-    await decomposeTask(db, c.env, task, { memories: long.map((memory) => memory.body), category: category[0]?.name ?? null });
+    await decomposeIntoPlan(db, c.env, task, request.data);
     return c.json(await oneTask(db, task.id));
   })
   .patch("/steps/:id", zValidator("param", id), zValidator("json", z.object({ done: z.boolean() })), async (c) => {
@@ -220,4 +327,5 @@ export const tasks = new Hono<AppEnv>()
   .delete("/categories/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_categories", `id=eq.${c.req.valid("param").id}`);
     return c.body(null, 204);
-  });
+  })
+  .route("/", taskKinds);
