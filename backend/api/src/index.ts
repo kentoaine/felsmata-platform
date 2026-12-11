@@ -35,14 +35,18 @@ const groupApi = new Hono<AppEnv>()
     throw error;
   });
 
-const ownTasksReadCors = cors({ origin: butchinguWebOrigin, allowHeaders: ["Authorization"], allowMethods: ["GET"] });
-
-/** WEB には本人のタスクの読み取り（GET とそのプリフライト）だけを開き、書き込みは iOS だけに残す。 */
-const ownTasksRead: MiddlewareHandler<AppEnv> = (c, next) => {
-  const { method } = c.req;
-  const isRead = method === "GET" || (method === "OPTIONS" && c.req.header("Access-Control-Request-Method") === "GET");
-  return isRead ? ownTasksReadCors(c, next) : next();
-};
+/**
+ * WEB には本人のデータのうち、個人タスクの追加に要る読み書きと、本人の今日の目安の読み取りだけを開く
+ * （12-11 の決定 F）。パスごとに許す方法を決め、それ以外（PATCH・DELETE・/tasks/:id/*）は閉じたままにする。
+ */
+function ownDataForWeb(methods: string[]): MiddlewareHandler<AppEnv> {
+  const allowed = cors({ origin: butchinguWebOrigin, allowHeaders: ["Authorization", "Content-Type"], allowMethods: methods });
+  return (c, next) => {
+    const { method } = c.req;
+    const requested = method === "OPTIONS" ? c.req.header("Access-Control-Request-Method") : method;
+    return requested !== undefined && methods.includes(requested) ? allowed(c, next) : next();
+  };
+}
 
 const v1 = new Hono<AppEnv>()
   .use("/groups/*", cors({
@@ -50,7 +54,10 @@ const v1 = new Hono<AppEnv>()
     allowHeaders: ["Authorization", "Content-Type"],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   }))
-  .use("/tasks", ownTasksRead)
+  .use("/tasks", ownDataForWeb(["GET", "POST"]))
+  .use("/tasks/estimate", ownDataForWeb(["POST"]))
+  .use("/task-kinds", ownDataForWeb(["GET"]))
+  .use("/condition/today", ownDataForWeb(["GET"]))
   .use(requireUser)
   .route("/groups", groupApi)
   .route("/", profile)

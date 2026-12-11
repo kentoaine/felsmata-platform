@@ -1,6 +1,8 @@
 import { conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow } from "@felsmata/rhythm";
+import type { CurrentWeight } from "./call-weight";
 import type { DayPlan } from "./day-plan";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
+import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
 export interface CallContextInput {
   kind: CallKind;
@@ -14,6 +16,8 @@ export interface CallContextInput {
   recentSummaries: string[];
   memories: MemoryRow[];
   localMemories: string[];
+  /** 本人が通話で決めた、類型ごとの進め方。 */
+  taskWeights: CurrentWeight[];
   /** 外部 AI が返した下ごしらえ。指示として読まれない形に整えた1行（無ければ空）。 */
   preparedNote?: string;
 }
@@ -32,6 +36,8 @@ export interface CallVariables {
   categories: string;
   bedtime: string;
   memory: string;
+  task_kinds: string;
+  task_weights: string;
 }
 
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
@@ -57,6 +63,7 @@ const GOALS: Record<CallKind, string> = {
 const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今日の余裕の目安はいつもどおり。", good: "今日の余裕の目安は高め。" } as const;
 const DEFER_NOTE = "休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。";
 const REST_NOTE = "休憩を長めに取りながら進める案にしてある。";
+const EASED_NOTE = "集中を4回までにし、休憩を長めに取る案にしてある。理由は説明しない。";
 const CAUTION_NOTE = "あくまで目安として伝え、体調やその原因は断定しない。";
 
 /** 本人のふだんと比べた言い方だけにする。原因（ストレスなど）は名指ししない。 */
@@ -80,11 +87,14 @@ function proposalNote(plan: DayPlan): string {
   const pace = deferred ? DEFER_NOTE
     : plan.reasonKey === "good_heavy_morning" ? "重い作業を前半に寄せる案にしてある。"
       : restful ? REST_NOTE : "";
-  return pace + (axes.schedule === "low" ? "予定が詰まっているので、集中の回数を少なめにしてある。" : "");
+  return pace + (axes.schedule === "low" ? "予定が詰まっているので、集中の回数を少なめにしてある。" : "")
+    + (plan.pacing.eased ? EASED_NOTE : "");
 }
 
 function conditionNote(plan: DayPlan): string {
-  if (!plan.hasConditionToday) return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。";
+  if (!plan.hasConditionToday) {
+    return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" + (plan.pacing.eased ? EASED_NOTE : "");
+  }
   const note = LEVEL_NOTE[plan.level] + (plan.axes ? axesNote(plan.axes) : "") + proposalNote(plan);
   if (plan.axes) return `${note}点数や測った値は口にせず、${CAUTION_NOTE}`;
   return plan.level === "low" ? note + CAUTION_NOTE : note;
@@ -171,5 +181,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     categories: input.categories.join("、") || "未設定",
     bedtime: at(plan.bedtimeAt),
     memory: memory.length > 0 ? memory.join("\n") : "まだ記録はない",
+    task_kinds: taskKindsForCall(),
+    task_weights: taskWeightsText(input.taskWeights, false) || "まだない",
   };
 }

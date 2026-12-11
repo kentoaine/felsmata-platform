@@ -6,6 +6,7 @@ export const STEP_MINUTES = 25;
 export const BREAK_MINUTES = 5;
 const NEAR_DEADLINE_MS = 48 * 60 * MINUTE;
 const PACKED_DAY_MAX_FOCUS_BLOCKS = 6;
+const EASED_DAY_MAX_FOCUS_BLOCKS = 4;
 
 const placementByLevel = {
   low: { maxFocusBlocks: 6, heavyPlacement: "later" },
@@ -21,18 +22,25 @@ export type PlacementReasonKey = "low_heavy_later" | "good_heavy_morning" | "sle
  * - 睡眠が短めの日は、全体の段階にかかわらず重い作業を後半に置き、休憩を長めにする。
  * - 回復の傾向がふだんより低めの日は休憩を長めにし、重い作業を前半に寄せない。
  * - 予定のゆとりがほぼない日は、集中の数を低めの日と同じ上限にする。
+ * - 端末が抑える日と伝えた日（eased）は、理由を問わず集中を最大4回にし、休憩を長めにする。
+ *   今日の目安が無い日にも効く。重い作業の位置は動かさない。
  */
-export function capacityFor(level: PlacementLevel | null | undefined, score: number | null | undefined, axes: ConditionAxes = {}) {
+export function capacityFor(
+  level: PlacementLevel | null | undefined, score: number | null | undefined, axes: ConditionAxes = {},
+  options: { eased?: boolean } = {},
+) {
   const known = Number.isFinite(score);
   const effectiveLevel = known ? level ?? "steady" : "steady";
   const policy = placementByLevel[effectiveLevel];
   const shortSleep = known && axes.sleep === "low";
   const lowRecovery = known && axes.recovery === "low";
   const packed = known && axes.schedule === "low";
-  const restful = effectiveLevel === "low" || shortSleep || lowRecovery;
+  const eased = options.eased === true;
+  const restful = effectiveLevel === "low" || shortSleep || lowRecovery || eased;
   const heavyPlacement = shortSleep ? "later"
     : lowRecovery && policy.heavyPlacement === "earlier" ? "unchanged" : policy.heavyPlacement;
-  const maxFocusBlocks = packed ? Math.min(policy.maxFocusBlocks, PACKED_DAY_MAX_FOCUS_BLOCKS) : policy.maxFocusBlocks;
+  const packedBlocks = packed ? Math.min(policy.maxFocusBlocks, PACKED_DAY_MAX_FOCUS_BLOCKS) : policy.maxFocusBlocks;
+  const maxFocusBlocks = eased ? Math.min(packedBlocks, EASED_DAY_MAX_FOCUS_BLOCKS) : packedBlocks;
   return {
     level: effectiveLevel,
     maxFocusBlocks,

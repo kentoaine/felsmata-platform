@@ -32,6 +32,13 @@ export const dayInput = z.object({
     dinner: mealMinute.optional(),
   }).optional(),
   prepMinutes: z.number().int().min(0).max(180).optional(),
+  /** 端末が「今日は抑える」と判断したときの印。理由は受け取らず、保存もしない。 */
+  easeToday: z.boolean().optional(),
+  /** 明日から `through`（その日を含む）までの予定。題名は要らない。今日から14日より先は切る。 */
+  future: z.object({
+    through: z.iso.date(),
+    busy: busyInterval.array().max(500),
+  }).optional(),
 });
 export type DayInput = z.infer<typeof dayInput>;
 

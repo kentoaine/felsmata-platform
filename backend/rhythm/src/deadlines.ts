@@ -46,6 +46,17 @@ function minutes(start: number, end: number): number {
   return Math.max(0, Math.floor((end - start) / MINUTE));
 }
 
+/** Keep only the first `limit` minutes of today's windows. Without a limit the windows are untouched. */
+function withinWorkLimit(windows: DatedInterval[], limit: number | undefined): DatedInterval[] {
+  if (limit === undefined) return windows;
+  let left = Math.max(0, limit);
+  return windows.sort((a, b) => a.start - b.start).flatMap(window => {
+    const use = Math.min(left, minutes(window.start, window.end));
+    left -= use;
+    return use > 0 ? [{ ...window, end: window.start + use * MINUTE }] : [];
+  });
+}
+
 function singleBlock(free: DatedInterval[], held: DatedInterval[], work: number): DatedInterval[] {
   if (work === 0) return [];
   const [pin] = held;
@@ -118,8 +129,8 @@ function allocate(input: RhythmInput, todayIntervals: Interval[], nextWake: numb
     Math.max(Date.parse(range.start), futureFrom), Math.min(Date.parse(range.end), knownThrough)];
   const future = mergeIntervals((horizon?.intervals ?? []).map(futureRange).filter(([start, end]) => start < end));
   let pool = [
-    ...todayIntervals.map(([s, end]) => ({ date: input.date, start: Math.max(s, ceilTo(now, 5)), end }))
-      .filter(window => minutes(window.start, window.end) >= 20),
+    ...withinWorkLimit(todayIntervals.map(([s, end]) => ({ date: input.date, start: Math.max(s, ceilTo(now, 5)), end }))
+      .filter(window => minutes(window.start, window.end) >= 20), input.todayWorkLimitMinutes),
     ...future.flatMap(([start, end]) => futureDays(start, end)),
   ];
   const fixed = todayReservations.map(r => ({ ...r, date: input.date, start: Math.max(r.start, now) }));

@@ -54,6 +54,8 @@ PLACEHOLDERS = {
     "categories": "FELSMATA、Lab",
     "bedtime": "0:00",
     "memory": "まだ記録はない",
+    "task_kinds": "スライド作成(単位: 枚): 固定30分+1枚あたり8分(20枚なら合計190分)。聞くこと: スライドは全部で何枚くらいになりそうですか?",
+    "task_weights": "まだない",
 }
 
 NOTE_TOOL = {

@@ -130,3 +130,28 @@ describe("deadline allocation in the published daily plan", () => {
     expect(i.tasks[0]?.remainingMinutes).toBe(90);
   });
 });
+
+describe("today work limit", () => {
+  const today = (limit?: number) => input({ now: at(2, "13:00"), todayWorkLimitMinutes: limit,
+    events: [{ id: "busy", title: "予定", ...range(2, "16:00", "19:00"), category: "lab", fixed: true }],
+    tasks: [{ id: "r", title: "レポート", remainingMinutes: 200, dueAt: at(3, "17:00") }],
+    futureAvailability: { knownThrough: at(4, "00:00"), intervals: [range(3, "09:00", "10:00")] } });
+
+  it("does not change the allocation without a limit", async () => {
+    const plan = await buildPlan(today(), chooseWork);
+    const same = await buildPlan({ ...today(), todayWorkLimitMinutes: undefined }, chooseWork);
+    expect(same.deadlineAllocations).toEqual(plan.deadlineAllocations);
+    expect(plan.deadlineAllocations![0]!.todayMinutes).toBe(140);
+  });
+
+  it("cuts today's free time from the front so the allocation stays within it and the overflow moves on", async () => {
+    const [allocation] = (await buildPlan(today(100), chooseWork)).deadlineAllocations!;
+    expect(allocation).toMatchObject({ todayMinutes: 100, unplacedMinutes: 40 });
+    expect(allocation!.days).toEqual([{ date: "2026-11-02", minutes: 100 }, { date: "2026-11-03", minutes: 60 }]);
+  });
+
+  it("allows no work today at a limit of zero", async () => {
+    const [allocation] = (await buildPlan(today(0), chooseWork)).deadlineAllocations!;
+    expect(allocation).toMatchObject({ todayMinutes: 0, unplacedMinutes: 140 });
+  });
+});

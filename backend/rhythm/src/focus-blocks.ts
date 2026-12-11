@@ -99,6 +99,7 @@ function scheduleFocus({ capacity, now, noon, steps, windows }: PlacementInput):
     ? [...steps].sort(compareDeadlines)
     : ordered;
   const scheduled = new Set<PendingStep>();
+  const orderIndex = new Map(steps.map((step, index) => [step, index]));
   const spent = new Map<string, number>();
   const focus: PlacedFocus[] = [];
   let focusMinutes = 0;
@@ -107,11 +108,14 @@ function scheduleFocus({ capacity, now, noon, steps, windows }: PlacementInput):
     let cursor = Math.max(window.start, now);
     while (focus.length < capacity.maxFocusBlocks) {
       const candidates = cursor < noon ? ordered : afternoon;
-      const step = candidates.find((candidate) =>
+      const fits = (candidate: PendingStep) =>
         !scheduled.has(candidate) && candidate.minutes <= capacity.blockMinutes
         && (spent.get(candidate.taskId) ?? 0) + candidate.minutes <= candidate.todayBudgetMinutes
         && focusMinutes + candidate.minutes <= capacity.maxFocusMinutes
-        && cursor + candidate.minutes * MINUTE <= window.end);
+        && cursor + candidate.minutes * MINUTE <= window.end;
+      // 同じタスクでは、置ける前の歩があるうちは後ろの歩を選ばない(重さで並べ替えても、歩の順は入力の順)。
+      const step = candidates.find((candidate) => fits(candidate) && !steps.some((other) =>
+        other.taskId === candidate.taskId && (orderIndex.get(other) ?? 0) < (orderIndex.get(candidate) ?? 0) && fits(other)));
       if (!step) break;
       scheduled.add(step);
       const rest = (focus.length + 1) % capacity.longBreakEvery === 0 ? capacity.longBreakMinutes : capacity.breakMinutes;

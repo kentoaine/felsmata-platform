@@ -17,10 +17,10 @@ type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 /** 構造化出力で 1 回だけ問い合わせる。会話の内容はどこにも保存しない。 */
 export async function askStructured<S extends z.ZodType>(
   env: Pick<Env, "OPENAI_API_KEY" | "OPENAI_MODEL">,
-  request: { name: string; system: string; user: string; schema: S },
+  request: { name: string; system: string; user: string; schema: S; timeoutMs?: number },
   fetcher: Fetcher = (input, init) => fetch(input, init),
 ): Promise<z.infer<S>> {
-  const signal = AbortSignal.timeout(MODEL_TIMEOUT_MS);
+  const signal = AbortSignal.timeout(request.timeoutMs ?? MODEL_TIMEOUT_MS);
   const init: RequestInit = {
     method: "POST",
     signal,
