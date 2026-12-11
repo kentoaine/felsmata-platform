@@ -18,6 +18,7 @@ afterEach(() => {
   cleanup();
   request.mockReset();
   window.history.replaceState(null, "", "/");
+  window.sessionStorage.clear();
 });
 
 it.each(["owner", "member"])("未接続なら owner だけに導入ボタンを表示する %s", async role => {
@@ -102,11 +103,33 @@ it("導入 URL は Slack の OAuth に限る", async () => {
 
 it("Slack の戻りは直ちに履歴から消し、Google の戻りは維持する", () => {
   window.history.replaceState(null, "", "/slack/callback?code=example&state=once");
-  expect(takeSlackCallback()).toEqual({ code: "example", state: "once" });
+  expect(takeSlackCallback()).toEqual({ code: "example", state: "once", fromUrl: true });
   expect(window.location.search).toBe("");
   window.history.replaceState(null, "", "/?code=google");
   expect(takeSlackCallback()).toBeNull();
   expect(window.location.search).toBe("?code=google");
+});
+
+it("ログインをはさんで /slack/callback に戻っても、残した code と state で続けられる", () => {
+  window.history.replaceState(null, "", "/slack/callback?code=example&state=once");
+  takeSlackCallback();
+  window.history.replaceState(null, "", "/slack/callback?code=google");
+  expect(takeSlackCallback()).toEqual({ code: "example", state: "once", fromUrl: false });
+  expect(window.location.search).toBe("?code=google");
+});
+
+it("Slack が戻り先の不一致で断ったら、直す場所を出し、残した code を消す", async () => {
+  vi.resetModules();
+  window.history.replaceState(null, "", "/slack/callback?code=example&state=once");
+  const { SlackCallbackPage } = await import("../src/SlackPage");
+  const { hasPendingSlackCallback } = await import("../src/slack-callback");
+  const api = await import("../src/api");
+  vi.mocked(api.apiRequest).mockRejectedValueOnce(new api.ApiError(Response.json({ error: "slack_redirect_mismatch" }, { status: 502 }), "POST"));
+  render(<MemoryRouter initialEntries={["/slack/callback"]}><Routes>
+    <Route path="/slack/callback" element={<SlackCallbackPage />} />
+  </Routes></MemoryRouter>);
+  expect(await screen.findByText(/Redirect URLs/)).toBeTruthy();
+  expect(hasPendingSlackCallback()).toBe(false);
 });
 
 it("コールバックは1回だけ完了し、応答のグループのコネクタへ戻す", async () => {

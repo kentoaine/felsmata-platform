@@ -40,6 +40,18 @@ export class SlackRateLimited extends HttpError {
 // Slack がトークンの失効・Bot の取り外しを示すときの error。接続を無効にして再接続を待つ（AC-2-15）。
 const revokedErrors = new Set(["token_revoked", "token_expired", "invalid_auth", "account_inactive", "not_authed"]);
 
+// 導入（oauth.v2.access）で Slack が断った理由。画面で「どこを直せばよいか」を出し分けるため、3つの種類にまとめて返す。
+const oauthErrors = new Map([
+  ["bad_redirect_uri", "slack_redirect_mismatch"],
+  ["oauth_authorization_url_mismatch", "slack_redirect_mismatch"],
+  ["invalid_code", "slack_code_expired"],
+  ["code_already_used", "slack_code_expired"],
+  ["code_expired", "slack_code_expired"],
+  ["invalid_client_id", "slack_app_misconfigured"],
+  ["bad_client_secret", "slack_app_misconfigured"],
+  ["invalid_client", "slack_app_misconfigured"],
+]);
+
 function retryAfter(header: string | null) {
   const seconds = Number(header);
   return Number.isInteger(seconds) && seconds > 0 ? Math.min(seconds, 3600) : 60;
@@ -56,8 +68,9 @@ async function slackRequest(url: URL, init: RequestInit, posting = false): Promi
   const status = z.object({ ok: z.boolean(), error: z.string().optional() }).safeParse(body);
   if (!status.success) throw unavailable();
   if (!status.data.ok) {
-    if (revokedErrors.has(status.data.error ?? "")) throw new HttpError(409, "slack_reconnect_required");
-    throw new HttpError(502, "slack_request_failed");
+    const error = status.data.error ?? "";
+    if (revokedErrors.has(error)) throw new HttpError(409, "slack_reconnect_required");
+    throw new HttpError(502, oauthErrors.get(error) ?? "slack_request_failed");
   }
   return body;
 }

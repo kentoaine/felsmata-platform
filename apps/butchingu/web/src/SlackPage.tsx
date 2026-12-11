@@ -1,26 +1,61 @@
 import { useEffect, useRef, useState } from "react";
 import { Plug } from "lucide-react";
 import { Link, Navigate } from "react-router-dom";
+import { apiErrorCode } from "./api";
 import { slack, type Channel, type Connection } from "./slack";
-import { slackCallback } from "./slack-callback";
+import { forgetSlackCallback, takeSlackCallback } from "./slack-callback";
 import { listGroupMembers } from "./tasks";
 
+/** API の失敗の名前ごとに、だれが何を直せばよいかを出す。 */
+export function slackProblem(code: string | null): string {
+  switch (code) {
+    case "slack_redirect_mismatch":
+      return "Slack アプリに、このページのアドレスが戻り先として登録されていません。Slack アプリの設定（OAuth & Permissions の Redirect URLs）に、いま開いているアドレスの /slack/callback を足してください。";
+    case "invalid_origin":
+      return "このアドレスからは Slack をつなげません。いつも使っているブッチングのアドレスから開き直してください。";
+    case "slack_not_configured":
+      return "サーバーに Slack アプリの設定が入っていません。管理者が設定を確かめる必要があります。";
+    case "slack_app_misconfigured":
+      return "Slack アプリの ID か秘密の値がサーバーの設定と合いません。管理者が設定を確かめる必要があります。";
+    case "slack_code_expired":
+      return "Slack からの許可の期限が切れました。コネクタの画面から、もう一度「Slack に追加」を押してください。";
+    case "slack_reconnect_required":
+      return "Slack との接続が切れています。再接続してください。";
+    case "rate_limited":
+    case "slack_rate_limited":
+      return "操作が続いたため、少し待ってからもう一度お試しください。";
+    case "forbidden":
+      return "この操作は owner だけができます。";
+    case "slack_unavailable":
+      return "Slack に届きませんでした。少し待ってからもう一度お試しください。";
+    default:
+      return "操作を完了できませんでした。接続の状態を確認してください。";
+  }
+}
+
 export function SlackCallbackPage() {
+  const [callback] = useState(takeSlackCallback);
   const [groupId, setGroupId] = useState("");
-  const [failed, setFailed] = useState(false);
+  const [problem, setProblem] = useState("");
   const completion = useRef<ReturnType<typeof slack.complete> | null>(null);
   useEffect(() => {
-    if (!slackCallback?.code || !slackCallback.state) return;
+    if (!callback?.code || !callback.state) {
+      forgetSlackCallback();
+      return;
+    }
     let active = true;
-    completion.current ??= slack.complete(slackCallback.code, slackCallback.state);
+    completion.current ??= slack.complete(callback.code, callback.state).finally(forgetSlackCallback);
     void completion.current.then(({ group_id }) => { if (active) setGroupId(group_id); },
-      () => { if (active) setFailed(true); });
+      async (error: unknown) => {
+        const code = await apiErrorCode(error);
+        if (active) setProblem(slackProblem(code));
+      });
     return () => { active = false; };
-  }, []);
+  }, [callback]);
   if (groupId) return <Navigate replace to={`/t/${groupId}/connectors`} />;
   return <main className="content"><h1>Slack の接続</h1>
-    {failed || !slackCallback?.code || !slackCallback.state
-      ? <><p role="alert">接続を完了できませんでした。チームのコネクタからもう一度お試しください。</p><Link to="/">チームに戻る</Link></>
+    {problem || !callback?.code || !callback.state
+      ? <><p role="alert">{problem || "接続を完了できませんでした。チームのコネクタからもう一度お試しください。"}</p><Link to="/">チームに戻る</Link></>
       : <p role="status">接続を確認しています。</p>}
   </main>;
 }
@@ -71,7 +106,10 @@ export function SlackPage({ groupId, userId, stopped }: { groupId: string; userI
     void Promise.all([slack.connection(groupId), listGroupMembers(groupId)]).then(([connection, { members }]) => {
       const owner = members.some(m => m.user_id === userId && m.role === "owner" && m.status === "active");
       if (active) setData({ connection, owner });
-    }, () => { if (active) setError("Slack の接続を読み込めませんでした。"); });
+    }, async (failure: unknown) => {
+      const code = await apiErrorCode(failure);
+      if (active) setError(code === "slack_not_configured" ? slackProblem(code) : "Slack の接続を読み込めませんでした。");
+    });
     return () => { active = false; };
   }, [groupId, userId, attempt]);
 
@@ -80,7 +118,10 @@ export function SlackPage({ groupId, userId, stopped }: { groupId: string; userI
     setBusy(true);
     setError("");
     try { await operation(); }
-    catch { if (mounted.current) setError("操作を完了できませんでした。接続の状態を確認してください。"); }
+    catch (failure: unknown) {
+      const code = await apiErrorCode(failure);
+      if (mounted.current) setError(slackProblem(code));
+    }
     finally { if (mounted.current) setBusy(false); }
   }
 

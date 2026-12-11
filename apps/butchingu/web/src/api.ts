@@ -12,6 +12,13 @@ export class ApiError extends ApiRequestError {
   }
 }
 
+/** API が返した `{ error }` の名前。読めなければ null。 */
+export async function apiErrorCode(error: unknown): Promise<string | null> {
+  if (!(error instanceof ApiError)) return null;
+  const body: unknown = await error.response.clone().json().catch(() => null);
+  return typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : null;
+}
+
 export const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}): Promise<Response> {
