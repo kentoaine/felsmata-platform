@@ -75,6 +75,15 @@ it("承認していない同意の版での共有の開始（FMC01）を 409 で
   expect(log.mock.calls).toEqual([["PostgREST", "fm_group_set_share", 400]]);
 });
 
+it("承認した版が許さない範囲（FMC02）を 409 share_scope_not_allowed で写し、DB の文言を出さない", async () => {
+  fakeDb({ code: "FMC02", message: "share scope not allowed by the consent version", details: null, hint: null }, 400);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const res = await request("PATCH", `${base}/share`, { scope: "axes", policy_version: "v1" });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "share_scope_not_allowed" });
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_set_share", 400]]);
+});
+
 it.each(["infinity", "0044-03-15T00:00:00+00:00 BC", "not-a-time"])("読めない更新時刻 %s の人だけを waiting にし、他の人は返す", async (time) => {
   fakeDb([{ user_id: memberA, ...shared, updated_at: time }, { user_id: memberB, ...shared }]);
   const res = await request("GET", `${base}/conditions`);

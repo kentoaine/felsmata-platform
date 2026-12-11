@@ -1,0 +1,156 @@
+\set ON_ERROR_STOP on
+begin;
+insert into auth.users values ('00000000-0000-0000-0000-0000000000c1'), ('00000000-0000-0000-0000-0000000000c2');
+
+set local role authenticated;
+set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000c1';
+do $$
+declare
+  colors text[] := array['#3EC5AD', '#887DDD', '#7491D0', '#C94EB9', '#E97660'];
+  call uuid;
+  task_item uuid;
+  weight_item uuid;
+  restore_item uuid;
+  memory_item uuid;
+  plan_item uuid;
+  dup_item uuid;
+  new_task uuid := gen_random_uuid();
+  tasks jsonb;
+  steps jsonb;
+  memories jsonb;
+  weights jsonb;
+  skip_weight jsonb;
+begin
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'task', 'スライド') returning id into task_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '構成を省略する') returning id into weight_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '作る工程を基準に戻す') returning id into restore_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '長く覚えること') returning id into memory_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '予定を動かす') returning id into plan_item;
+
+  tasks := jsonb_build_array(jsonb_build_object('item_id', task_item, 'id', new_task, 'title', 'スライド', 'category', null,
+    'due_at', null, 'goal', '', 'kind', 'slides', 'quantity', 20));
+  steps := jsonb_build_array(jsonb_build_object('task_id', new_task, 'title', 'スライド', 'minutes', 25, 'position', 0));
+  skip_weight := jsonb_build_object('item_id', weight_item, 'kind', 'slides', 'phase_key', 'material', 'multiplier', 1, 'skip', true);
+  weights := jsonb_build_array(skip_weight,
+    jsonb_build_object('item_id', restore_item, 'kind', 'slides', 'phase_key', 'build', 'multiplier', 1, 'skip', false));
+  memories := jsonb_build_array(
+    jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '長く覚えること', 'expires_at', null, 'category', null),
+    jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '予定を動かす', 'expires_at', now() + interval '2 days', 'category', null));
+  insert into public.fm_task_kind_weights (kind, phase_key, multiplier, skip, source) values ('slides', 'build', 0.5, false, 'call');
+
+  -- 記憶か重みのどちらか1件がなければ、何も書かずに null を返す。
+  if public.fm_apply_call_review(call, array[task_item, weight_item], tasks, steps, '[]', '[]', '[]', colors, true) is not null
+    then raise exception '重みの行が無い項目の反映が通った'; end if;
+  if public.fm_apply_call_review(call, array[weight_item], '[]', '[]', '[]', jsonb_build_array(memories -> 0 || jsonb_build_object('item_id', weight_item)), weights, colors, true) is not null
+    then raise exception '記憶と重みの両方にある項目の反映が通った'; end if;
+  if public.fm_apply_call_review(call, array[task_item], tasks, steps, '[]', '[]', jsonb_build_array(skip_weight || jsonb_build_object('item_id', task_item)), colors, true) is not null
+    then raise exception 'task の項目に重みが付いた反映が通った'; end if;
+  if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', '[]', '[]', jsonb_build_array(skip_weight || jsonb_build_object('item_id', plan_item)), colors, true) is not null
+    then raise exception 'plan の項目が重みだけで通った'; end if;
+  if public.fm_apply_call_review(call, array[weight_item, gen_random_uuid()], '[]', '[]', '[]', '[]', weights, colors, true) is not null
+    then raise exception '通話の項目でない ID が混ざった反映が通った'; end if;
+  begin
+    perform public.fm_apply_call_review(call, array[weight_item], '[]', '[]', '[]', '[]',
+      jsonb_build_array(skip_weight || '{"multiplier":9}'), colors, true);
+    raise exception '範囲外の倍率で反映できた';
+  exception when check_violation then null;
+  end;
+  begin
+    perform public.fm_apply_call_review(call, array[weight_item], '[]', '[]', '[]', '[]',
+      jsonb_build_array(skip_weight || '{"phase_key":"*"}'), colors, true);
+    raise exception '類型全体の省略で反映できた';
+  exception when check_violation then null;
+  end;
+  if exists (select 1 from public.fm_call_items where call_id = call and accepted is not null)
+    or exists (select 1 from public.fm_tasks where source = 'call')
+    or exists (select 1 from public.fm_task_kind_weights where phase_key = 'material')
+    or (select multiplier from public.fm_task_kind_weights where phase_key = 'build') <> 0.5
+    then raise exception '失敗した反映で書き込みが残った'; end if;
+
+  if public.fm_apply_call_review(call, array[task_item, weight_item, restore_item, memory_item, plan_item], tasks, steps, '[]', memories, weights, colors, true) <> 5
+    then raise exception '反映した件数が違う'; end if;
+  if not exists (select 1 from public.fm_tasks where id = new_task and kind = 'slides' and quantity = 20 and decompose_failed and source = 'call')
+    then raise exception 'タスクに類型と量が書かれなかった'; end if;
+  if not exists (select 1 from public.fm_task_kind_weights where kind = 'slides' and phase_key = 'material' and skip and multiplier = 1 and source = 'call')
+    then raise exception '省略の重みが書かれなかった'; end if;
+  if exists (select 1 from public.fm_task_kind_weights where kind = 'slides' and phase_key = 'build')
+    then raise exception '基準に戻した重みの行が消えなかった'; end if;
+  if (select count(*) from public.fm_memories where call_id = call) <> 2
+    or exists (select 1 from public.fm_memories where call_id = call and body in ('構成を省略する', '作る工程を基準に戻す'))
+    then raise exception '重みの項目が記憶にも入った'; end if;
+
+  -- 反映の再送では、あとから変わった重みを書き戻さない。
+  update public.fm_task_kind_weights set multiplier = 2, skip = false where kind = 'slides' and phase_key = 'material';
+  insert into public.fm_task_kind_weights (kind, phase_key, multiplier, skip, source) values ('slides', 'build', 0.75, false, 'call');
+  if public.fm_apply_call_review(call, array[task_item, weight_item, restore_item, memory_item, plan_item], tasks, steps, '[]', memories, weights, colors, true) <> 5
+    then raise exception '再送の件数が違う'; end if;
+  if (select multiplier from public.fm_task_kind_weights where phase_key = 'material') <> 2
+    or (select multiplier from public.fm_task_kind_weights where phase_key = 'build') <> 0.75
+    or (select count(*) from public.fm_tasks where source = 'call') <> 1
+    then raise exception '再送で重みまたはタスクを書き戻した'; end if;
+
+  -- 同じ(類型, 工程)の重みが複数あっても、項目の順であとのものが残る。
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '短くする') returning id into dup_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '長くする') returning id into weight_item;
+  if public.fm_apply_call_review(call, array[dup_item, weight_item], '[]', '[]', '[]', '[]', jsonb_build_array(
+      jsonb_build_object('item_id', dup_item, 'kind', 'report', 'phase_key', 'draft', 'multiplier', 0.75, 'skip', false),
+      jsonb_build_object('item_id', weight_item, 'kind', 'report', 'phase_key', 'draft', 'multiplier', 1.5, 'skip', false)), colors, true) <> 2
+    then raise exception '同じ工程の重みの反映に失敗した'; end if;
+  if (select count(*) from public.fm_task_kind_weights where kind = 'report') <> 1
+    or (select multiplier from public.fm_task_kind_weights where kind = 'report' and phase_key = 'draft') <> 1.5
+    then raise exception 'あとの重みが残らなかった'; end if;
+
+  -- 承認しなかった項目の重みは書かず、あとで承認したときに初めて書く。
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '調べるのを省く') returning id into weight_item;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '朝は図書館') returning id into memory_item;
+  perform public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]',
+    jsonb_build_array(jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '朝は図書館', 'expires_at', null, 'category', null)),
+    jsonb_build_array(jsonb_build_object('item_id', weight_item, 'kind', 'report', 'phase_key', 'research', 'multiplier', 1, 'skip', true)),
+    colors, true);
+  if exists (select 1 from public.fm_task_kind_weights where kind = 'report' and phase_key = 'research')
+    then raise exception '承認しなかった項目の重みが書かれた'; end if;
+  if public.fm_apply_call_review(call, array[weight_item], '[]', '[]', '[]', '[]',
+    jsonb_build_array(jsonb_build_object('item_id', weight_item, 'kind', 'report', 'phase_key', 'research', 'multiplier', 1, 'skip', true)),
+    colors, true) <> 1
+    then raise exception 'あとから承認した重みの反映に失敗した'; end if;
+  if not exists (select 1 from public.fm_task_kind_weights where kind = 'report' and phase_key = 'research' and skip)
+    then raise exception 'あとから承認した重みが書かれなかった'; end if;
+end
+$$;
+
+-- 別の利用者の重みには触れない。
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+do $$
+declare
+  colors text[] := array['#3EC5AD'];
+  call uuid;
+  item uuid;
+begin
+  if exists (select 1 from public.fm_task_kind_weights) then raise exception '別の利用者の重みが見える'; end if;
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'memory', '基準に戻す') returning id into item;
+  perform public.fm_apply_call_review(call, array[item], '[]', '[]', '[]', '[]', jsonb_build_array(
+    jsonb_build_object('item_id', item, 'kind', 'slides', 'phase_key', 'material', 'multiplier', 1, 'skip', false)), colors, true);
+end
+$$;
+select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', true);
+do $$
+begin
+  if not exists (select 1 from public.fm_task_kind_weights where kind = 'slides' and phase_key = 'material')
+    then raise exception '別の利用者の基準に戻す操作で重みが消えた'; end if;
+end
+$$;
+
+set local role anon;
+do $$
+begin
+  if has_function_privilege(current_user, 'public.fm_apply_call_review(uuid,uuid[],jsonb,jsonb,jsonb,jsonb,jsonb,text[],boolean)', 'execute') then
+    raise exception 'anon に反映の実行権限がある';
+  end if;
+end
+$$;
+rollback;
+select 'call review ok' as result;

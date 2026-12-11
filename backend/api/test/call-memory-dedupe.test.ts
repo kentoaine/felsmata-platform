@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, type CallContextInput } from "../src/call-context";
 import type { MemoryRow } from "../src/models";
+import { usualPacing } from "./usual-pacing";
 
 const now = "2026-12-07T09:30:00+09:00";
 const long: MemoryRow = {
@@ -20,9 +21,9 @@ function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMem
     },
     plan: {
       date: "2026-12-07", level: "steady", blocks: [], events: [], sleepDebtMinutes: 0,
-      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00",
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", pacing: usualPacing,
     },
-    tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], ...input,
+    tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [], ...input,
   }).memory;
 }
 

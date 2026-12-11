@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { busyInterval, type ProfileRow, type TaskWithSteps } from "../src/models";
+import { usualPacing } from "./usual-pacing";
 
 const profile: ProfileRow = {
   user_id: "00000000-0000-4000-8000-000000000001", display_name: "テスト", life_context: "",
@@ -13,7 +14,7 @@ function task(id: string, title: string, dueAt: string | null, steps: number): T
   return {
     id, category_id: null, title, goal: "", due_at: dueAt, load: "normal", status: "open", source: "manual",
     created_at: "2026-12-01T00:00:00+09:00", completed_at: null, decompose_failed: false,
-    fm_task_steps: Array.from({ length: steps }, (_, position) => ({
+    fm_task_phases: [], fm_task_steps: Array.from({ length: steps }, (_, position) => ({
       id: `${id.slice(0, 35)}${String(position)}`, task_id: id, title: `${title}の一歩${String(position + 1)}`,
       minutes: 25, position, done_at: null,
     })),
@@ -88,7 +89,7 @@ describe("buildDayPlan", () => {
     const plan = await buildDayPlan(input);
     const variables = buildCallVariables({
       kind: "morning", now: input.now, timeZone: input.timeZone, profile, plan, tasks: input.tasks,
-      categories: ["Lab"], recentSummaries: ["レポートは水曜に出す"], memories: [], localMemories: ["移動は30分"],
+      categories: ["Lab"], recentSummaries: ["レポートは水曜に出す"], memories: [], localMemories: ["移動は30分"], taskWeights: [],
     });
     expect(variables.opening_line).toContain("発表資料");
     expect(variables.proposed_plan).toContain("25分");
@@ -102,7 +103,7 @@ describe("buildDayPlan", () => {
     const plan = await buildDayPlan(input);
     const line = (kind: "morning" | "evening" | "checkin" | "manual", tasks: TaskWithSteps[]) => buildCallVariables({
       kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, currentWindow: plan.currentWindow, tasks,
-      categories: [], recentSummaries: [], memories: [], localMemories: [],
+      categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     }, () => 0).opening_line;
     expect(line("morning", input.tasks)).toMatch(/^テストさん、おはよう。今日は\d{2}:\d{2}に「発表資料」から始める案を作ったで。聞いてくれる？$/);
     expect(line("morning", [])).toBe("テストさん、おはよう。今日の予定を見て案を作ったで。聞いてくれる？");
@@ -127,7 +128,7 @@ describe("buildDayPlan", () => {
     const plan = await buildDayPlan(input);
     const line = (value: number, displayName: string) => buildCallVariables({
       kind: "manual", now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
-      plan, tasks: input.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [],
+      plan, tasks: input.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     }, () => value).opening_line;
 
     for (const value of [0, 1, NaN, -0.1]) {
@@ -155,7 +156,7 @@ async function checkinFor(day: DayPlanInput) {
   const plan = await buildDayPlan(day);
   const variables = buildCallVariables({
     kind: "checkin", now: day.now, timeZone: day.timeZone, profile: day.profile, plan, currentWindow: plan.currentWindow,
-    tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [],
+    tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
   });
   return { plan, variables };
 }
@@ -195,8 +196,9 @@ describe("チェックインの第一声", () => {
         date: "2026-12-07", level: "low", hasConditionToday: true, reasonKey: "low_heavy_later", events: [],
         blocks: [{ kind: "focus", taskId: heavy.id, title: heavy.title, start: noon, end: noon + 25 * 60_000 }],
         windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
+        pacing: usualPacing,
       },
-      tasks: [heavy], categories: [], recentSummaries: [], memories: [], localMemories: [],
+      tasks: [heavy], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });
     expect(variables.opening_line).toBe(`テストさん、いまちょっと空いてるやん。${invitation}`);
   });
