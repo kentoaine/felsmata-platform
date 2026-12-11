@@ -65,6 +65,8 @@ struct TasksView: View {
                     .card()
                 }
 
+                if filter.state == nil, category == nil { TeamOffersSection() }
+
                 ForEach(listing.sections) { section in
                     Section {
                         if filter.showsCards(in: section.kind) {
