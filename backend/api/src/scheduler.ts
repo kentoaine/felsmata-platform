@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { deliverVoipPush, type ApnsEnvironment, type PushResult } from "./apns";
-import { planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
+import { placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
 import type { Env } from "./env";
 
 const RING_SECONDS = 60;
@@ -32,7 +32,7 @@ export const callRulesInput = z.object({
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
 
-type RingKind = "morning" | "evening" | "checkin";
+type RingKind = "morning" | "evening" | "checkin" | "nudge";
 
 interface Stored {
   at: number;
@@ -85,7 +85,7 @@ export function ringRecord(call: Stored, now: number, result: PushResult | null)
 }
 
 function isAnchor(kind: RingKind): kind is AnchorKind {
-  return kind !== "checkin";
+  return kind === "morning" || kind === "evening";
 }
 
 function shouldRetry(result: PushResult | null): boolean {
@@ -142,9 +142,24 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now);
   }
 
+  /** 通話で合意した開始時刻（エポックミリ秒）。DB の planned_at を API が読んで渡す。 */
+  async setAgreed(starts: number[]): Promise<void> {
+    await this.ctx.storage.put("agreed", starts);
+    const now = Date.now();
+    await this.replan(await this.kept(now), now);
+  }
+
+  /** 集中を始めた。合意した時刻の電話のうち、これで始めたことになるものを置かない。 */
+  async focusStarted(at: number): Promise<void> {
+    const now = Date.now();
+    const starts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
+    await this.ctx.storage.put("focusStarts", [...starts.filter((started) => started > now - BUSY_KEPT_MS), at]);
+    await this.replan(await this.kept(now), now);
+  }
+
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
-    await this.ctx.storage.delete(["rules", "done", "calls", ...deviceKeys]);
+    await this.ctx.storage.delete(["rules", "done", "calls", "agreed", "focusStarts", ...deviceKeys]);
     await this.ctx.storage.deleteAlarm();
   }
 
@@ -225,11 +240,13 @@ export class CallScheduler extends DurableObject<Env> {
     return deviceKeys.every((key) => current.get(key) === registration.get(key));
   }
 
-  /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から置き直す。 */
+  /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から、合意した時刻の電話は合意と集中の記録から置き直す。 */
   private async replan(kept: Stored[], now: number): Promise<void> {
     const rules = await this.ctx.storage.get<CallRules>("rules");
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
-    await this.save([...kept, ...(rules ? planCalls(rules, now, done) : [])]);
+    const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
+    const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
+    await this.save([...kept, ...(rules ? planCalls(rules, now, done) : []), ...placeNudges(agreed, focusStarts, now)]);
   }
 
   private async kept(now: number): Promise<Stored[]> {

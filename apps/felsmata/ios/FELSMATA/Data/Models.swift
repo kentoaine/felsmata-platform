@@ -17,6 +17,7 @@ struct TaskItem: Identifiable, Equatable {
     var title: String
     var goal = ""
     var dueAt: Date?
+    var plannedAt: Date?
     var completedAt: Date?
     var isPlannedToday: Bool
     var category: String
@@ -28,6 +29,7 @@ struct TaskItem: Identifiable, Equatable {
     var phases: [TaskPhase] = []
 
     var due: String { TaskMapping.dueText(dueAt, now: .now) }
+    var start: String? { TaskMapping.startText(plannedAt, now: .now) }
     var isDone: Bool { state == .done }
     var doneCount: Int { subs.filter(\.done).count }
     var minutesLeft: Int { subs.filter { !$0.done }.reduce(0) { $0 + $1.minutes } }
@@ -118,10 +120,20 @@ enum TaskMapping {
         return "\(parts.month ?? 0)/\(parts.day ?? 0)"
     }
 
+    /// 合意した開始時刻。過ぎたものは出さない。今日・明日は時刻だけ、それより先は日付も。
+    static func startText(_ start: Date?, now: Date, calendar: Calendar = .current) -> String? {
+        guard let start, start > now else { return nil }
+        let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: start)
+        let time = String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        if calendar.isDate(start, inSameDayAs: now) { return time }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(start, inSameDayAs: tomorrow) { return "明日 \(time)" }
+        return "\(parts.month ?? 0)/\(parts.day ?? 0) \(time)"
+    }
+
     static func item(_ task: TaskDTO, categories: [CategoryDTO], plannedToday: Set<UUID>) -> TaskItem {
         let statusIsDone = task.status == "done"
         return TaskItem(
-            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, completedAt: task.completedAt,
+            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, plannedAt: task.plannedAt, completedAt: task.completedAt,
             isPlannedToday: plannedToday.contains(task.id),
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,

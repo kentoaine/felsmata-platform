@@ -189,22 +189,25 @@ private struct NowCard: View {
 
                 HStack(spacing: 14) {
                     Label(task.due, systemImage: "flag")
-                    HStack(spacing: 4) {
-                        ForEach(task.subs) { item in
-                            Capsule()
-                                .fill(item.done ? Theme.action : Theme.track)
-                                .frame(width: 16, height: 5)
-                        }
-                        Text("\(task.doneCount)/\(task.subs.count)")
-                            .padding(.leading, 3)
+                    if let start = task.start {
+                        Label(start, systemImage: "play.fill")
+                            .foregroundStyle(Theme.action)
+                            .accessibilityLabel("\(start)に始める")
                     }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(task.subs.count)個中\(task.doneCount)個完了")
+                    Label("\(task.minutesLeft)分", systemImage: "clock")
+                    Text("\(task.doneCount)/\(task.subs.count)")
+                        .accessibilityLabel("\(task.subs.count)個中\(task.doneCount)個完了")
                 }
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.text2)
                 .monospacedDigit()
+                .lineLimit(1)
                 .padding(.top, 8)
+
+                if !task.phases.isEmpty {
+                    PhaseBandBar(segments: task.phaseBands)
+                        .padding(.top, 8)
+                }
 
                 HStack(spacing: 10) {
                     Image(systemName: "arrow.turn.down.right")

@@ -208,7 +208,7 @@ final class Store {
         plan = day
         sentSchedule = body.schedule
         rebuild(now: now)
-        await FocusReminders.schedule(plan: day, taskTitles: Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) }), now: now)
+        await FocusReminders.schedule(plan: day, tasks: taskRows, now: now)
     }
 
     func scheduleCalls(now: Date) async {

@@ -47,6 +47,7 @@ PLACEHOLDERS = {
     "opening_line": "おつかれさん。いま5分で、次の25分を決めよか。",
     "user_name": "テスト",
     "now_local": "14:00",
+    "today_local": "2026-12-12（土）",
     "condition_note": "いつもどおりの余裕がある。",
     "schedule": "16:00-17:00 ミーティング",
     "proposed_plan": "14:10 発表資料の作成「スライドの見出しを3つ」25分",
@@ -71,7 +72,15 @@ NOTE_TOOL = {
                 "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=授業・宿題・研究・やり方の好みなど、次の計画に役立つ事情（体調は入れない）",
                 "enum": ["task", "plan", "memory"],
             },
-            "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。"},
+            "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。日時は書かない。"},
+            "due": {
+                "type": "string",
+                "description": "task・plan で締切が決まったとき。「2026-12-15 18:00」の形。時刻を言わなかったら「2026-12-15」。決まっていなければ空文字。",
+            },
+            "start": {
+                "type": "string",
+                "description": "task・plan でそれをやり始める時刻を合意したとき。「2026-12-12 19:00」の形。合意していなければ空文字。",
+            },
         },
         "required": ["group", "title"],
     },
@@ -107,10 +116,22 @@ def check_settings(agent: dict) -> None:
         sys.exit("auth.enable_auth が true になっていない。")
 
 
+def update_note_tool(agent: dict, key: str) -> None:
+    """エージェントにつないだ note_item を、NOTE_TOOL の定義（締切と始める時刻の欄）にそろえる。"""
+    prompt = ((agent.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
+    for tool_id in prompt.get("tool_ids") or []:
+        tool = send("GET", f"tools/{tool_id}", None, key)
+        if (tool.get("tool_config") or {}).get("name") == NOTE_TOOL["name"]:
+            send("PATCH", f"tools/{tool_id}", {"tool_config": NOTE_TOOL}, key)
+            return
+    sys.exit("エージェントに note_item のツールがつながっていない。")
+
+
 def update(agent_id: str, key: str, with_prompt: bool) -> None:
     body: dict = {"platform_settings": PLATFORM_SETTINGS}
     if with_prompt:
         body["conversation_config"] = {"agent": {"prompt": {"prompt": (HERE / "system-prompt.md").read_text()}}}
+        update_note_tool(send("GET", f"agents/{agent_id}", None, key), key)
     send("PATCH", f"agents/{agent_id}", body, key)
     check_settings(send("GET", f"agents/{agent_id}", None, key))
     sys.stdout.write(f"{agent_id}\n")

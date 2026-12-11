@@ -6,6 +6,7 @@ import { Db } from "../src/db";
 import { app } from "../src/index";
 import { stepRow, taskRow, taskWithSteps, type StepRow, type TaskRow } from "../src/models";
 import { splitMinutes } from "../src/pomodoro";
+import { fakeScheduler } from "./fake-scheduler";
 
 const userId = "a0e1c50e-3d82-4004-af0a-6507d10dbb39";
 const captureId = "9468d61c-fa19-4234-b650-26a639ab1639";
@@ -30,7 +31,7 @@ afterEach(() => vi.unstubAllGlobals());
 function request(input: { transcript: string; captureId?: string } = { transcript, captureId }) {
   return app.request("/v1/capture/extract", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
-  }, {});
+  }, fakeScheduler().bindings);
 }
 
 function candidate(title = "資料を送る", minutes = 60) {
@@ -96,6 +97,7 @@ function setup(candidates = [candidate()]) {
       const id = query.get("capture_id")?.slice(3).toLowerCase() ?? "";
       return Promise.resolve(Response.json(captures.has(id) ? [{ capture_id: id }] : []));
     }
+    if (endpoint === tasksURL && init.method === "GET" && query.get("select") === "planned_at") return Promise.resolve(Response.json([]));
     if (endpoint === tasksURL && init.method === "GET") return Promise.resolve(Response.json(savedTasks()));
     if (endpoint === tasksURL && init.method === "DELETE") {
       const id = query.get("id")?.slice(3);
@@ -223,7 +225,7 @@ describe("POST /v1/capture/extract", () => {
     const db = setup([candidate(), candidate("確認する", 10)]);
     const first = await createdTasks(await request());
     for (const [index, task] of first.entries()) {
-      const deletion = await app.request(`/v1/tasks/${task.id}`, { method: "DELETE" }, {});
+      const deletion = await app.request(`/v1/tasks/${task.id}`, { method: "DELETE" }, fakeScheduler().bindings);
       expect(deletion.status).toBe(204);
       expect(await createdTasks(await request())).toEqual(first.slice(index + 1));
     }
@@ -283,13 +285,15 @@ describe("POST /v1/capture/extract", () => {
     const [task] = await createdTasks(await request());
     if (!task) throw new Error("missing task");
     const adopted = { ...taskWithSteps.parse(task), status: "open" };
-    db.fetcher.mockClear().mockResolvedValueOnce(Response.json([adopted])).mockResolvedValueOnce(Response.json([adopted]));
+    db.fetcher.mockClear().mockResolvedValueOnce(Response.json([adopted])).mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([adopted]));
     const response = await app.request(`/v1/tasks/${task.id}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "open" }),
-    }, {});
+    }, fakeScheduler().bindings);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(adopted);
-    expect(db.fetcher.mock.calls.map(([, init]) => init.method)).toEqual(["PATCH", "GET"]);
+    expect(db.fetcher.mock.calls.map(([url, init]) => `${String(init.method)} ${new URL(url).searchParams.get("select") ?? ""}`))
+      .toEqual(["PATCH *", "GET planned_at", expect.stringMatching(/^GET \*/)]);
   });
 });
 

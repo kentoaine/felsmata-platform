@@ -8,10 +8,13 @@ import { HttpError } from "../src/http";
 import { callItemRow, callRow } from "../src/models";
 import { calls } from "../src/routes/calls";
 import { initialTaskSteps } from "../src/routes/tasks";
+import { fakeScheduler } from "./fake-scheduler";
 
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const itemId = "0f519a02-efaf-4c0e-be11-5fd1e894b178";
-const env = { OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo" } as Env;
+const scheduler = fakeScheduler();
+const env = {
+  CALL_SCHEDULER: scheduler.CALL_SCHEDULER, OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo" } as unknown as Env;
 const applyRpc = "rpc/fm_apply_call_review";
 
 interface Sent { method: string; table: string; query: string; body: unknown }
@@ -135,6 +138,7 @@ function postCall(db: Db, action: "finish" | "apply", body: object) {
   const app = new Hono<AppEnv>()
     .use(async (c, next) => {
       c.set("db", db);
+      c.set("user", { userId: "user-1", accessToken: "" });
       await next();
     })
     .route("/", calls)
@@ -316,6 +320,42 @@ describe("通話の終了処理", () => {
     const [args] = applyCalls(sent);
     expect(args?.p_tasks).toMatchObject([{ title, category: null, due_at: null, goal: "" }]);
     expect(args?.p_steps).toEqual([{ task_id: args?.p_tasks[0]?.id, title, minutes: 25, position: 0 }]);
+  });
+
+  it("抽出に失敗しても、メモの締切と始める時刻をタスクに反映する（「いつでも」にしない）", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    stubUpstreams({ model: new Response(null, { status: 429 }) });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, {
+      noted: [{ group: "task", title: "英語のスライドを作る", dueAt: "2026-12-15", startAt: "2026-12-12 19:00" }],
+    });
+    const body: { items: { id: string; detail: object }[] } = await response.json();
+    expect(body.items[0]?.detail).toMatchObject({ dueAt: "2026-12-15T14:59:00.000Z", startAt: "2026-12-12T10:00:00.000Z" });
+    await postCall(db, "apply", { acceptedIds: body.items.map((item) => item.id) });
+    expect(applyCalls(sent)[0]?.p_tasks).toMatchObject([
+      { title: "英語のスライドを作る", due_at: "2026-12-15T14:59:00.000Z", planned_at: "2026-12-12T10:00:00.000Z" },
+    ]);
+  });
+
+  it("モデルがメモと同じ項目の日時を落としたら、メモの日時で補い、モデルの日時は上書きしない", async () => {
+    const result = {
+      summary: extracted.summary,
+      items: [
+        { ...extracted.items[0], title: "英語のスライドを作る", notedIndex: 0 },
+        { ...extracted.items[0], title: "数学の課題", notedIndex: 1, dueAt: "2026-12-20T18:00:00+09:00" },
+      ],
+    };
+    const asked = stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { noted: [
+      { group: "task", title: "英語のスライド", dueAt: "2026-12-15 18:00", startAt: null },
+      { group: "task", title: "数学", dueAt: "2026-12-14", startAt: null },
+    ] });
+    expect(asked[0]?.system).toContain("0:task:英語のスライド[締切 2026-12-15 18:00]");
+    expect(await response.json()).toMatchObject({ items: [
+      { title: "英語のスライドを作る", detail: { dueAt: "2026-12-15T09:00:00.000Z", startAt: null } },
+      { title: "数学の課題", detail: { dueAt: "2026-12-20T18:00:00+09:00" } },
+    ] });
   });
 
   it.each([

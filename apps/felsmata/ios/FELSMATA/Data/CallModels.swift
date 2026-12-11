@@ -1,7 +1,7 @@
 import Foundation
 
 enum CallKind: String, Codable {
-    case morning, evening, checkin, manual
+    case morning, evening, checkin, nudge, manual
 }
 
 /// `POST /v1/calls` の本文。計画の入力（`DayInput`）と同じ項目に、通話の種類と端末の記憶を足す。
@@ -31,6 +31,9 @@ struct CallStartResponse: Codable {
 struct NotedItem: Codable, Equatable {
     var group: String
     var title: String
+    /// キャラクターが拾った締切と始める時刻（「2026-12-15」「2026-12-12 19:00」）。日付への直しは backend が本人のタイムゾーンで行う。
+    var dueAt: String?
+    var startAt: String?
 }
 
 struct CallFinishInput: Encodable {

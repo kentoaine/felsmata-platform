@@ -100,10 +100,27 @@ struct CallFinishTests {
         #expect(session.noted.count == 30)
     }
 
+    @Test func notedItemsKeepTheAgreedDueAndStartForTasksOnly() throws {
+        let session = resumed(try store(FinishServer(callID: callID, finishReplies: [])))
+        func note(_ body: [String: String]) {
+            _ = session.handleTool(name: "note_item", parameters: (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+        }
+
+        note(["group": "task", "title": "英語のスライドを作る", "due": "2026-12-15", "start": " 2026-12-12 19:00 "])
+        note(["group": "plan", "title": "数学の課題", "due": "", "start": "2026-12-13 10:00"])
+        note(["group": "memory", "title": "午前は研究室", "due": "2026-12-15"])
+        #expect(session.noted == [
+            NotedItem(group: "task", title: "英語のスライドを作る", dueAt: "2026-12-15", startAt: "2026-12-12 19:00"),
+            NotedItem(group: "plan", title: "数学の課題", dueAt: nil, startAt: "2026-12-13 10:00"),
+            NotedItem(group: "memory", title: "午前は研究室"),
+        ])
+    }
+
     @Test func clippingCountsUtf16AndKeepsGraphemesWhole() {
         #expect("あいう".clipped(toUTF16: 2) == "あい")
         #expect("a👨‍👩‍👧b".clipped(toUTF16: 3) == "a")
-        #expect("a👨‍👩‍👧b".clipped(toUTF16: 9) == "a👨‍👩‍👧b")
+        #expect("a👨‍👩‍👧b".clipped(toUTF16: 9) == "a👨‍👩‍👧")
+        #expect("a👨‍👩‍👧b".clipped(toUTF16: 10) == "a👨‍👩‍👧b")
     }
 
     @Test func failedFinishKeepsTheReasonAndTheCallForRetry() async throws {

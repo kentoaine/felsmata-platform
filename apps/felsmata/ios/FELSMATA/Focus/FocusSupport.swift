@@ -96,22 +96,46 @@ enum FocusReminders {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
     }
 
-    static func schedule(plan: DayPlanDTO, taskTitles: [UUID: String], now: Date = .now) async {
+    static let agreedBody = "決めた時間やで。5分たっても始めてなかったら電話するな。"
+
+    struct Reminder: Equatable {
+        var taskID: UUID
+        var at: Date
+        var title: String
+        var body: String
+    }
+
+    /// 通話で合意した開始時刻（今日以外も）を先に、残りは今日の計画の集中の始まりを、タスクごとに1件。
+    static func reminders(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now, limit: Int = 12) -> [Reminder] {
+        let soon = now.addingTimeInterval(60)
+        let open = tasks.filter { $0.status == "open" }
+        let agreed = open.compactMap { task in
+            task.plannedAt.flatMap { $0 > soon ? Reminder(taskID: task.id, at: $0, title: task.title, body: agreedBody) : nil }
+        }
+        let titles = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0.title) })
+        var seen = Set(agreed.map(\.taskID))
+        let planned = plan.blocks.compactMap { block -> Reminder? in
+            guard block.kind == "focus", block.startDate > soon, let taskID = block.taskId, let title = titles[taskID],
+                  seen.insert(taskID).inserted else { return nil }
+            return Reminder(taskID: taskID, at: block.startDate, title: title, body: block.title)
+        }
+        return Array((agreed + planned).sorted { $0.at < $1.at }.prefix(limit))
+    }
+
+    static func schedule(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now) async {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: pending)
         guard await center.notificationSettings().authorizationStatus == .authorized else { return }
-        var seen = Set<UUID>()
-        for block in plan.blocks where block.kind == "focus" && block.startDate > now.addingTimeInterval(60) {
-            guard let taskID = block.taskId, seen.insert(taskID).inserted, seen.count <= 8 else { continue }
+        for reminder in reminders(plan: plan, tasks: tasks, now: now) {
             let content = UNMutableNotificationContent()
-            content.title = taskTitles[taskID] ?? block.title
-            content.body = block.title
+            content.title = reminder.title
+            content.body = reminder.body
             content.sound = .default
             content.categoryIdentifier = category
-            content.userInfo = ["taskId": taskID.uuidString]
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: block.startDate.timeIntervalSince(now), repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: prefix + taskID.uuidString, content: content, trigger: trigger))
+            content.userInfo = ["taskId": reminder.taskID.uuidString]
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: reminder.at.timeIntervalSince(now), repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: prefix + reminder.taskID.uuidString, content: content, trigger: trigger))
         }
     }
 

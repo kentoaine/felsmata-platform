@@ -1,8 +1,11 @@
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { afterEach, expect, it, vi } from "vitest";
 import { app } from "../src/index";
+import { fakeScheduler } from "./fake-scheduler";
 
-const env = { SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable" };
+const env = {
+  SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable", CALL_SCHEDULER: fakeScheduler().CALL_SCHEDULER,
+};
 const web = "https://web.example.invalid";
 const httpWeb = "http://web.example.invalid";
 const allowedEnv = { ...env, BUTCHINGU_WEB_ORIGINS: `${httpWeb}, ${web}` };
@@ -123,5 +126,6 @@ it("WEB の Origin を付けた DELETE の応答に CORS の見出しを付け�
   const fromApp = await authed("DELETE", `/v1/tasks/${taskId}`);
   expect(fromApp.status).toBe(204);
   expect(fromApp.headers.get("Access-Control-Allow-Origin")).toBeNull();
-  expect(db).toHaveBeenCalledTimes(2);
+  expect(db.mock.calls.map(([url, init]) => `${String(init.method)} ${url.searchParams.get("select") ?? ""}`))
+    .toEqual(["DELETE ", "GET planned_at", "DELETE ", "GET planned_at"]);
 });

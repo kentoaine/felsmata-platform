@@ -12,6 +12,11 @@ export const RETRY_AFTER_MS = 10 * MINUTE;
 const CHECKIN_NEAR_ANCHOR_MS = 45 * MINUTE;
 const CHECKIN_SPACING_MS = 90 * MINUTE;
 const MAX_CHECKINS = 4;
+/** 合意した開始時刻から、取りかかっていなければ電話するまでの長さ。 */
+export const NUDGE_AFTER_MS = 5 * MINUTE;
+/** 合意した時刻のこれだけ前からの集中は、その合意どおりに始めたとみなす。 */
+export const NUDGE_EARLY_START_MS = 30 * MINUTE;
+const MAX_NUDGES = 20;
 
 /** 朝・夜を設定時刻からずらしてよい範囲。朝は起こさないよう前にずらさない。夜は就寝時刻を越えない。 */
 const SHIFT = {
@@ -33,7 +38,7 @@ export interface CallRules {
   checkinAfter: number[];
 }
 
-export interface Placed { at: number; kind: AnchorKind | "checkin"; date?: string }
+export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string }
 
 /** 予定とその前後のバッファに、鳴っている間が少しでも重なれば空いていない。区間は始まりを含み終わりを含まない。 */
 export function isFree(busy: Span[], at: number): boolean {
@@ -98,6 +103,20 @@ export function planCalls(rules: CallRules, now: number, done: Partial<Record<An
   return [nextAnchor(rules, "morning", now, done.morning), nextAnchor(rules, "evening", now, done.evening), ...placeCheckins(rules, now)]
     .filter((call): call is Placed => call !== null)
     .sort((a, b) => a.at - b.at);
+}
+
+/**
+ * 通話で合意した開始時刻（タスクの planned_at）ごとに、その5分後の電話を置く。
+ * 合意の30分前から電話の時刻までに集中を始めていれば置かない。予定は避けない（本人がその時刻にやると決めたため）。
+ */
+export function placeNudges(agreed: readonly number[], focusStarts: readonly number[], now: number): Placed[] {
+  return [...new Set(agreed)]
+    .map((start) => ({ start, at: start + NUDGE_AFTER_MS }))
+    .filter(({ start, at }) => at > now
+      && !focusStarts.some((started) => started >= start - NUDGE_EARLY_START_MS && started <= at))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, MAX_NUDGES)
+    .map(({ at }) => ({ at, kind: "nudge" as const }));
 }
 
 /** 鳴らし直しも予定を避ける。避けられないときは鳴らし直さない。 */

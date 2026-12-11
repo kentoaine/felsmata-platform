@@ -231,6 +231,11 @@ private struct TaskCard: View {
                             .strikethrough(task.isDone)
                         HStack(spacing: 10) {
                             Label(task.due, systemImage: "flag")
+                            if !task.isDone, let start = task.start {
+                                Label(start, systemImage: "play.fill")
+                                    .foregroundStyle(Theme.action)
+                                    .accessibilityLabel("\(start)に始める")
+                            }
                             if !task.isDone {
                                 Label("\(task.minutesLeft)分", systemImage: "clock")
                             }

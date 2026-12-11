@@ -180,6 +180,7 @@ final class CallSession: Identifiable {
     /// backend の calls.ts（MAX_NOTED_ITEMS・題名・transcript の max）と同じ。
     static let notedLimit = 30
     static let notedTitleLimit = 200
+    static let notedTimeLimit = 40
     static let transcriptLimit = 40_000
 
     /// 通話中にキャラクターが「これは拾った」と知らせてくる。画面に印を出し、終了後の確認に回す。
@@ -187,6 +188,8 @@ final class CallSession: Identifiable {
         struct Note: Decodable {
             var group: String
             var title: String
+            var due: String?
+            var start: String?
         }
         guard name == "note_item", let note = try? JSONDecoder().decode(Note.self, from: parameters),
               let group = ReviewGroup(wire: note.group) else { return "unknown" }
@@ -194,7 +197,12 @@ final class CallSession: Identifiable {
         guard !title.isEmpty else { return "ignored" }
         guard !noted.contains(where: { $0.group == note.group && $0.title == title }) else { return "noted" }
         guard noted.count < Self.notedLimit else { return "ignored" }
-        noted.append(NotedItem(group: note.group, title: title))
+        let time = { (text: String?) in
+            text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).clipped(toUTF16: Self.notedTimeLimit) }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        let isMemory = group == .memory
+        noted.append(NotedItem(group: note.group, title: title,
+                               dueAt: isMemory ? nil : time(note.due), startAt: isMemory ? nil : time(note.start)))
         withAnimation(.easeOut(duration: 0.28)) { caught.append(group) }
         return "noted"
     }
