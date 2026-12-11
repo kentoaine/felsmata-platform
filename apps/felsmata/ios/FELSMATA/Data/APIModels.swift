@@ -28,6 +28,7 @@ struct StepDTO: Codable, Equatable, Identifiable {
     var minutes: Int
     var position: Int
     var doneAt: String?
+    var phaseId: UUID?
 }
 
 struct PrepLinkDTO: Codable, Equatable {
@@ -62,6 +63,25 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var fmTaskSteps: [StepDTO]
     var fmPrepRequests: [PrepDTO]?
     var minutes: Int?
+    var kind: String?
+    var quantity: Int?
+    var estimateMinutes: Int?
+    var estimateSource: String?
+    var fmTaskPhases: [PhaseDTO]?
+}
+
+/// 類型つきのタスクの工程。分数は本人の重みを掛けたあとの値。
+struct PhaseDTO: Codable, Equatable, Identifiable {
+    var id: UUID
+    var taskId: UUID
+    var phaseKey: String
+    var title: String
+    var todo: String
+    var minutes: Int
+    var baseMinutes: Int
+    var load: String
+    var position: Int
+    var skipped: Bool
 }
 
 struct MeResponse: Codable {
@@ -149,6 +169,9 @@ struct NewTaskInput: Encodable {
     var source = "manual"
     var goal = ""
     var externalId: String?
+    /// 10類型のどれか、または "auto"。nil なら送らず、これまで通りの追加になる。
+    var kind: String?
+    var quantity: Int?
 }
 
 struct TaskPatch: Encodable {
@@ -193,6 +216,30 @@ struct DayPlanDTO: Codable, Equatable {
     var bedtimeAt: Date
     var sleepDebtMinutes: Int
     var reasonKey: String?
+    var pacing: PacingDTO?
+    var spread: [SpreadDTO]?
+}
+
+struct PacingDTO: Codable, Equatable {
+    var eased: Bool
+    var maxFocusBlocks: Int
+    var breakMinutes: Int
+    var longBreakMinutes: Int
+    var longBreakEvery: Int
+}
+
+struct SpreadDayDTO: Codable, Equatable {
+    var date: String
+    var minutes: Int
+}
+
+struct SpreadDTO: Codable, Equatable {
+    var taskId: UUID
+    var dueAt: Date?
+    var remainingMinutes: Int
+    var days: [SpreadDayDTO]
+    var unplacedMinutes: Int
+    var horizonComplete: Bool
 }
 
 struct ConditionDayDTO: Codable, Equatable {
@@ -249,83 +296,6 @@ struct ConditionInput: Encodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case score, level, sleepScore, recoveryScore, scheduleScore, sleepBand, recoveryBand, scheduleBand
     }
-}
-
-enum CallKind: String, Codable {
-    case morning, evening, checkin, manual
-}
-
-struct CallStartInput: Encodable {
-    var kind: CallKind
-    var now: Date
-    var events: [BusyInterval]
-    var sleep: [SleepNight]
-    var localMemories: [String]
-}
-
-struct CallStartResponse: Codable {
-    var callId: UUID
-    var conversationToken: String
-    var variables: [String: String]
-}
-
-struct NotedItem: Codable, Equatable {
-    var group: String
-    var title: String
-}
-
-struct CallFinishInput: Encodable {
-    var conversationId: String?
-    var noted: [NotedItem]
-    var transcript: String
-}
-
-struct CallDTO: Codable, Equatable, Identifiable {
-    var id: UUID
-    var kind: String
-    var startedAt: Date
-    var endedAt: Date?
-    var summary: String
-}
-
-struct CallItemDetail: Codable, Equatable {
-    var minutes: Int?
-    var dueAt: String?
-    var startAt: String?
-    var taskId: UUID?
-    var category: String?
-    var goal: String?
-    var taskTitle: String?
-    var lasting: Bool?
-}
-
-struct CallItemDTO: Codable, Equatable, Identifiable {
-    var id: UUID
-    var callId: UUID
-    var itemGroup: String
-    var title: String
-    var detail: CallItemDetail
-}
-
-struct CallFinishResponse: Codable {
-    var call: CallDTO
-    var items: [CallItemDTO]
-    var degraded: Bool?
-    var degradedReason: String?
-}
-
-struct CallsResponse: Codable {
-    var calls: [CallDTO]
-}
-
-/// 確認画面を閉じた・アプリが落ちたなどで、まだ確かめていない通話の項目。
-struct PendingReview: Codable, Equatable {
-    var call: CallDTO
-    var items: [CallItemDTO]
-}
-
-struct PendingReviewsResponse: Codable {
-    var calls: [PendingReview]
 }
 
 /// 通話のあとに本人が確かめて反映した記憶。サーバーに置き、次の通話とタスクの分け方に使う。

@@ -94,10 +94,11 @@ final class CallSession: Identifiable {
                 callKitID = id
             }
             stage = .api
+            await store.ensureLookahead(now: .now)
             let day = store.dayInput()
             let query = [store.nowTask?.title, store.nextEvent?.title, "最近の気がかり 予定 睡眠"].compactMap { $0 }.joined(separator: " ")
             let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", CallStartInput(
-                kind: kind, now: day.now, events: day.events, sleep: day.sleep,
+                kind: kind, day: day,
                 localMemories: (try? store.memory.search(query)) ?? []))
             guard phase == .connecting else { return }
             callID = response.callId
@@ -176,6 +177,11 @@ final class CallSession: Identifiable {
             .store(in: &subscriptions)
     }
 
+    /// backend の calls.ts（MAX_NOTED_ITEMS・題名・transcript の max）と同じ。
+    static let notedLimit = 30
+    static let notedTitleLimit = 200
+    static let transcriptLimit = 40_000
+
     /// 通話中にキャラクターが「これは拾った」と知らせてくる。画面に印を出し、終了後の確認に回す。
     func handleTool(name: String, parameters: Data) -> String {
         struct Note: Decodable {
@@ -184,7 +190,11 @@ final class CallSession: Identifiable {
         }
         guard name == "note_item", let note = try? JSONDecoder().decode(Note.self, from: parameters),
               let group = ReviewGroup(wire: note.group) else { return "unknown" }
-        noted.append(NotedItem(group: note.group, title: String(note.title.prefix(200))))
+        let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines).clipped(toUTF16: Self.notedTitleLimit)
+        guard !title.isEmpty else { return "ignored" }
+        guard !noted.contains(where: { $0.group == note.group && $0.title == title }) else { return "noted" }
+        guard noted.count < Self.notedLimit else { return "ignored" }
+        noted.append(NotedItem(group: note.group, title: title))
         withAnimation(.easeOut(duration: 0.28)) { caught.append(group) }
         return "noted"
     }
@@ -237,7 +247,7 @@ final class CallSession: Identifiable {
         do {
             let finished: CallFinishResponse = try await store.api.send(
                 "POST", "/v1/calls/\(callID.uuidString)/finish",
-                CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: String(unfinished.text.prefix(40_000))),
+                CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit)),
                 timeout: Self.finishTimeout)
             items = finished.items.compactMap { ReviewItem($0) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
@@ -318,7 +328,7 @@ final class CallSession: Identifiable {
         }
         forgetTranscript(callID)
         do {
-            try store.memory.remember(selected.filter { $0.group == .memory }.map(\.title))
+            try store.memory.remember(selected.filter { $0.group == .memory && !$0.isWorkStyle }.map(\.title))
         } catch {
             Self.logger.error("memory_index_failed")
         }

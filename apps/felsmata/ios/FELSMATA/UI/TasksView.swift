@@ -8,6 +8,7 @@ struct TasksView: View {
     @State private var openID: UUID?
     @State private var retained: TaskListing.CardPosition?
     @State private var draft = ""
+    @State private var showsAddSheet = false
 
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
@@ -94,7 +95,11 @@ struct TasksView: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
-        .safeAreaInset(edge: .bottom) { addBar }
+        .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) { showsAddSheet = true } }
+        .sheet(isPresented: $showsAddSheet) { TaskAddSheet(category: category) { added in
+            filter.state = nil
+            if category != nil, added != category { category = added }
+        } }
         .onChange(of: filter.state) { retained = nil }
         .onChange(of: category) { retained = nil }
         .onChange(of: store.tab) { retained = nil }
@@ -137,32 +142,6 @@ struct TasksView: View {
             .accessibilityLabel("\(date)の録音を削除")
         }
         .padding(.vertical, 4)
-    }
-
-    private var addBar: some View {
-        HStack(spacing: 8) {
-            TextField("タスクを追加", text: $draft)
-                .font(.system(size: 15))
-                .submitLabel(.done)
-                .onSubmit(addDraft)
-            Button {
-                store.startCall()
-            } label: {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.fill, in: Circle())
-            }
-            .accessibilityLabel("話して登録")
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 6)
-        .frame(height: 50)
-        .background(Theme.surface2, in: Capsule())
-        .overlay(Capsule().stroke(Theme.line))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 8)
     }
 
     private func addDraft() {
@@ -259,6 +238,13 @@ private struct TaskCard: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text2)
                         .monospacedDigit()
+                        if !task.phases.isEmpty && !task.isDone {
+                            PhaseBandBar(segments: task.phaseBands)
+                                .padding(.top, 3)
+                        }
+                        if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }) {
+                            SpreadStrip(spread: spread).padding(.top, 4)
+                        }
                     }
                     Spacer(minLength: 0)
                     HStack(spacing: 5) {
@@ -295,6 +281,8 @@ private struct TaskCard: View {
                 if let name { store.setCategory(name, for: task.id) }
             }
             .padding(.vertical, 12)
+
+            TaskPhasesView(task: task)
 
             ForEach(task.subs) { sub in
                 Button {

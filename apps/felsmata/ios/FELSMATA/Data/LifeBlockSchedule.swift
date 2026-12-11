@@ -43,7 +43,7 @@ enum LifeBlockSchedule {
         return busy
     }
 
-    private static func occurrences(of blocks: [LifeBlock], in window: Range<Date>) -> [Occurrence] {
+    static func occurrences(of blocks: [LifeBlock], in window: Range<Date>) -> [Occurrence] {
         let calendar = Timestamp.planCalendar
         let firstDay = calendar.startOfDay(for: window.lowerBound)
         let lastDay = calendar.startOfDay(for: window.upperBound)

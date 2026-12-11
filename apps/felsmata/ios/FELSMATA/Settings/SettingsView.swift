@@ -37,6 +37,7 @@ struct SettingsView: View {
                 Section("会話") {
                     link("電話の時刻", "phone.fill", Theme.fill, value: callTimes) { CallTimesSettings() }
                     link("会話のメモリ", "brain.head.profile", Theme.lavender) { MemorySettings() }
+                    link("進め方", "slider.horizontal.3", Theme.blue) { WorkStyleSettings() }
                 }
                 Section("生活") {
                     link("起床・就寝", "bed.double.fill", Theme.lavender, value: sleepTimes) { SleepSettings() }
@@ -52,6 +53,7 @@ struct SettingsView: View {
                             .navigationTitle("タスクの取り込み")
                     }
                     link("AIエージェント", "sparkles", Theme.lavender) { AgentSettings() }
+                    link("チームへの共有", "person.2.fill", Theme.fill) { ShareSettings() }
                 }
                 Section {
                     Button(role: .destructive) { confirmErase = true } label: {
@@ -68,7 +70,7 @@ struct SettingsView: View {
                 } header: {
                     Text("データ")
                 } footer: {
-                    Text("健康の数値と通話の文字起こしは、このiPhoneの中にだけあります。")
+                    Text(SettingsCopy.dataFooter)
                 }
                 .listRowBackground(Theme.surface2)
             }

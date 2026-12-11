@@ -8,12 +8,14 @@ struct DeviceSources {
     var currentPlace: () -> String?
     /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
     var calendarAvailable: () -> Bool = { true }
+    var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
         events: { CalendarReader().events(from: $0, to: $1) },
         currentPlace: { PlaceReader.shared.currentPlace },
-        calendarAvailable: { CalendarReader.isAuthorized })
+        calendarAvailable: { CalendarReader.isAuthorized },
+        cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] })
 }
 
 @MainActor
@@ -58,7 +60,10 @@ final class Store {
     private typealias StepChange = (id: UUID, done: Bool)
     @ObservationIgnored private var pendingSteps: [UUID: [StepChange]] = [:]
     @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var events: [BusyInterval] = []
+    @ObservationIgnored private(set) var events: [BusyInterval] = []
+    @ObservationIgnored var lookahead = Lookahead()
+    /// 歩を作り直している最中のタスク。この間は歩の id が変わるので、チェック・集中・分け直しを受けない。
+    @ObservationIgnored var redecomposing: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
@@ -190,21 +195,9 @@ final class Store {
             try? await upload.send(using: api) { lastConditionUpload = $0 }
         }
         condition = estimate
+        await refreshLookahead(now: now)
         await refreshPlan(now: now)
         await scheduleCalls(now: now)
-    }
-
-    private func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now)
-        let sleep = metrics.suffix(14).compactMap { row -> SleepNight? in
-            guard let start = row.sleepStart, let end = row.sleepEnd else { return nil }
-            return SleepNight(date: row.day, start: start, end: end, asleepMinutes: row.sleepMinutes.map { Int($0) })
-        }
-        return (DayInput(now: now, events: schedule.events, sleep: sleep, routine: lifeRoutine), schedule)
-    }
-
-    func dayInput(now: Date = .now) -> DayInput {
-        planRequestBody(now: now).input
     }
 
     func refreshPlan(now: Date = .now) async {
@@ -293,13 +286,14 @@ final class Store {
     // MARK: - 操作
 
     func startFocus(on taskID: UUID) {
-        guard let task = task(taskID), let sub = task.nextSub else { return }
+        guard !redecomposing.contains(taskID), let task = task(taskID), let sub = task.nextSub else { return }
         focus = FocusTarget(taskID: task.id, subID: sub.id)
     }
 
     @discardableResult
     func toggle(sub subID: UUID, in taskID: UUID) -> Task<Void, Never>? {
-        guard let t = tasks.firstIndex(where: { $0.id == taskID }),
+        guard !redecomposing.contains(taskID),
+              let t = tasks.firstIndex(where: { $0.id == taskID }),
               let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return nil }
         let done = !tasks[t].subs[s].done
         tasks[t].setStep(subID, done: done)
@@ -335,13 +329,17 @@ final class Store {
     }
 
     func addCategory(_ name: String) {
-        guard !categories.contains(where: { $0.name == name }) else { return }
+        attempt { [self] in _ = try await createCategory(name) }
+    }
+
+    /// 同じ名前があればそれを返し、なければサーバーに作る。返した名前でそのまま選べる。
+    func createCategory(_ name: String) async throws -> String {
+        if categories.contains(where: { $0.name == name }) { return name }
         let color = TaskMapping.palette[categories.count % TaskMapping.palette.count]
-        attempt { [self] in
-            let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
-            categoryRows.append(created)
-            rebuild(now: .now)
-        }
+        let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
+        categoryRows.append(created)
+        rebuild(now: .now)
+        return created.name
     }
 
     func add(title: String, minutes: Int = 25, category: String? = nil) {
@@ -355,6 +353,7 @@ final class Store {
     }
 
     func decompose(_ taskID: UUID) {
+        guard !redecomposing.contains(taskID) else { return }
         attempt { [self] in
             replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString)/decompose", [String: String]()))
             await refreshPlan()
