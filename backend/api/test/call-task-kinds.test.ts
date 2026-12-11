@@ -2,6 +2,7 @@ import { TASK_KIND_TABLE, estimateTask } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, type CallContextInput } from "../src/call-context";
 import type { CurrentWeight } from "../src/call-weight";
+import { usualPacing } from "./usual-pacing";
 
 const now = "2026-12-07T09:30:00+09:00";
 
@@ -15,7 +16,7 @@ function variables(taskWeights: CurrentWeight[]) {
     },
     plan: {
       date: "2026-12-07", level: "steady", blocks: [], events: [], sleepDebtMinutes: 0,
-      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00",
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", pacing: usualPacing,
     },
     tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights,
   };
