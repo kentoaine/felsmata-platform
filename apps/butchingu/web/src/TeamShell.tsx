@@ -8,6 +8,8 @@ import { TasksPage } from "./TasksPage";
 import { CreateTeamPage } from "./CreateTeamPage";
 import { JoinPage } from "./JoinPage";
 import { MembersPage } from "./MembersPage";
+import { MemberDetailPage } from "./MemberDetailPage";
+import { SettingsPage } from "./SettingsPage";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
@@ -99,14 +101,16 @@ const teamPath = (team: Pick<Team, "id">, page: string) => `/t/${encodeURICompon
 // TODO(Q5): iPhone アプリの利用条件の確認は、参加側は #50 で実装済み、作成側は未実装。
 const createPath = "/teams/new";
 // TODO(Q1): 共有設定。無理ぽAI の同意も機能フラグの初期 OFF に合わせて準備中とする。
-const settingsSections = new Map([["#share", "共有設定"], ["#ai-consent", "無理ぽAI の同意"]]);
+const settingsSections = new Map([["#share", "共有設定"], ["#account", "アカウント"], ["#ai-consent", "無理ぽAI の同意"]]);
 
 export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTeams }: Props) {
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
-  const match = useMatch("/t/:teamId/:page?");
+  const detail = useMatch("/t/:teamId/members/:memberId");
+  const shallow = useMatch("/t/:teamId/:page?");
+  const params = detail ? { teamId: detail.params.teamId, page: "members" } : shallow?.params;
   useEffect(() => {
     let active = true;
     async function load() {
@@ -134,12 +138,12 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   if (location.pathname === "/join") return <JoinPage teams={teams} listTeams={listTeams} onJoined={updated =>
     setResult({ loader: listTeams, attempt, teams: updated })} />;
   const creating = location.pathname === createPath;
-  const selectedId = creating ? new URLSearchParams(location.search).get("team") : match?.params.teamId;
+  const selectedId = creating ? new URLSearchParams(location.search).get("team") : params?.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
-  const page = navigation.find(item => item.path === match?.params.page);
+  const page = navigation.find(item => item.path === params?.page);
   const accountSettings = location.pathname === "/settings";
-  const settings = match?.params.page === "settings" || accountSettings;
-  if (team && !creating && (!match || team.id !== match.params.teamId || (!page && !settings))) {
+  const settings = params?.page === "settings" || accountSettings;
+  if (team && !creating && (!params || team.id !== params.teamId || (!page && !settings))) {
     const target = accountSettings ? teamPath(team, "settings") + location.hash : teamPath(team, "tasks");
     return <Navigate replace to={target} />;
   }
@@ -148,7 +152,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const settingsPath = team ? teamPath(team, "settings") : "/settings";
   const createLink = team ? createPath + "?" + new URLSearchParams({ team: team.id }).toString() : createPath;
   const settingsTitle = settingsSections.get(location.hash) ?? "設定";
-  const heading = settings ? { title: settingsTitle, Icon: Settings } : page ?? { title: "チーム", Icon: Users };
+  const heading = page ?? { title: "チーム", Icon: Users };
   const caption = team?.memberCount === undefined ? "ブッチング" : `ブッチング・${team.memberCount}人`;
   return (
     <div className="shell">
@@ -189,12 +193,15 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
           <button role="menuitem" tabIndex={-1} onClick={() => void onSignOut()}>ログアウト</button>
         </Menu>
       </aside>
-      {creating ? <CreateTeamPage onCreated={created => {
+      {settings ? <SettingsPage team={team} teams={teams} email={email} hash={settingsSections.has(location.hash) ? location.hash : ""} title={settingsTitle} onSignOut={onSignOut} />
+        : creating ? <CreateTeamPage onCreated={created => {
         setAttempt(value => value + 1);
         void navigate(teamPath(created, "tasks"), { replace: true });
       }} />
         : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        : team && section === "members" && detail
+        ? <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team} userId={userId} memberId={detail.params.memberId ?? ""} />
         : team && section === "members"
         ? <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
           setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
@@ -205,7 +212,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
         ? <SlackPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
-        {!team && !settings ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
+        {!team ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
       </main>}
     </div>
   );

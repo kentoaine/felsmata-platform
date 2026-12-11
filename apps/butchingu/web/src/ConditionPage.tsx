@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { ChartNoAxesColumn, Lock } from "lucide-react";
 import {
-  axisLabels, conditionRepository, levelLabels, msUntilNextDay, sortConditions, stateLabels, timeLabel, todayLabel,
+  axisLabels, conditionRepository, levelLabels, sortConditions, stateLabels, timeLabel, todayLabel,
   type Axes, type Band, type ConditionRepository, type Level, type MemberCondition,
 } from "./conditions";
+import { useDayRefresh } from "./dayRefresh";
 import { memberInitial } from "./tasks";
 import "./condition.css";
 
@@ -54,33 +55,25 @@ function Summary({ members }: { members: MemberCondition[] }) {
   </section>;
 }
 
-type Loaded = { members: MemberCondition[]; loadedAt: Date };
+type Loaded = { members: MemberCondition[]; loadedAt: Date; tick: number };
 type Props = { groupId: string; userId: string; stopped?: boolean; repository?: ConditionRepository };
 export function ConditionPage({ groupId, userId, stopped, repository = conditionRepository }: Props) {
-  const [data, setData] = useState<Loaded | null>();
+  const [loaded, setData] = useState<Loaded | { tick: number; failed: true }>();
   const [revision, setRevision] = useState(0);
   function reload() {
     setData(undefined);
     setRevision(value => value + 1);
   }
-  useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === "visible") reload(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, []);
-  useEffect(() => {
-    if (stopped) return;
-    const timer = setTimeout(reload, msUntilNextDay(new Date()));
-    return () => clearTimeout(timer);
-  }, [revision, stopped]);
+  const tick = useDayRefresh(!stopped);
+  const data = loaded?.tick === tick ? ("failed" in loaded ? null : loaded) : undefined;
   useEffect(() => {
     if (stopped) return;
     let active = true;
     void repository.load(groupId).then(members => {
-      if (active) setData({ members: sortConditions(members), loadedAt: new Date() });
-    }, () => { if (active) setData(null); });
+      if (active) setData({ members: sortConditions(members), loadedAt: new Date(), tick });
+    }, () => { if (active) setData({ tick, failed: true }); });
     return () => { active = false; };
-  }, [groupId, repository, revision, stopped]);
+  }, [groupId, repository, revision, tick, stopped]);
 
   const updates = data?.members.flatMap(member => member.state === "shared" ? [Date.parse(member.updatedAt)] : []) ?? [];
   const latest = updates.length ? new Date(Math.max(...updates)).toISOString() : undefined;

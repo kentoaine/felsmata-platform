@@ -3,6 +3,7 @@ import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } 
 import { ApiRequestError } from "./api";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
+import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { TaskEditor } from "./TaskEditor";
 import { Timeline } from "./Timeline";
 import "./tasks.css";
@@ -60,9 +61,12 @@ function MyTaskRow({ task, groupTaskId, onShare }: { task: MyTask; groupTaskId?:
   </li>;
 }
 
-function MyFelsmataTasks({ load, taskLinks, onShare }: { load: ListMyTasks; taskLinks: TaskData["taskLinks"]; onShare?: ShareTask }) {
+function MyFelsmataTasks({ load, taskLinks, onShare, add }: {
+  load: ListMyTasks; taskLinks: TaskData["taskLinks"]; onShare?: ShareTask; add?: MyTaskAddServices;
+}) {
   const [tasks, setTasks] = useState<MyTask[] | null>();
   const [revision, setRevision] = useState(0);
+  const [adding, setAdding] = useState(false);
   useEffect(() => {
     let active = true;
     void load().then(result => { if (active) setTasks(result); }, () => { if (active) setTasks(null); });
@@ -75,6 +79,9 @@ function MyFelsmataTasks({ load, taskLinks, onShare }: { load: ListMyTasks; task
 
   return <section className="my-felsmata-tasks" aria-labelledby="my-felsmata-tasks">
     <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small>グループに出したタスクは、題名つきでチームに見えます。</small></header>
+    {add && (adding
+      ? <MyTaskAdd {...add} onCreated={() => { setAdding(false); reload(); }} />
+      : <div className="task-actions"><button onClick={() => setAdding(true)}><Plus />個人タスクを追加</button></div>)}
     {tasks === undefined ? <p role="status">FELSMATA のタスクを読み込み中</p>
       : tasks === null ? <div role="alert">FELSMATA のタスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
         : tasks.length ? <ul>{tasks.map(task =>
@@ -83,8 +90,10 @@ function MyFelsmataTasks({ load, taskLinks, onShare }: { load: ListMyTasks; task
   </section>;
 }
 
-type Props = { groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository; myTasks?: ListMyTasks };
-export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks }: Props) {
+type Props = {
+  groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository; myTasks?: ListMyTasks; taskAdd?: MyTaskAddServices;
+};
+export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks, taskAdd = {} }: Props) {
   const [data, setData] = useState<TaskData | null>();
   const loads = useRef({ started: 0, applied: 0 });
   const [kind, setKind] = useState<Task["kind"]>("team");
@@ -176,7 +185,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       })}</div>
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
     </>}
-    {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} />}
+    {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} add={readOnly ? undefined : taskAdd} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}
