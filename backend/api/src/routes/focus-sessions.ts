@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
 import { schedulerFor } from "../scheduler";
+import { markLinkedTeamTasksDoing } from "../team-progress";
 
 const timestamp = z.iso.datetime({ offset: true });
 const idRow = z.object({ id: z.uuid() });
@@ -56,6 +57,11 @@ export const focusSessions = new Hono<AppEnv>()
       p_paused_seconds: input.pausedSeconds ?? null,
     }, idRow.array());
     if (!session) throw new HttpError(404, "task_not_found");
-    if (input.endedAt === undefined) await schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt));
+    if (input.endedAt === undefined) {
+      await Promise.all([
+        schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt)),
+        markLinkedTeamTasksDoing(c.var.db, input.taskId),
+      ]);
+    }
     return c.json(session, 201);
   });

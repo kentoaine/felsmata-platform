@@ -12,7 +12,7 @@ const tables = [
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants", "fm_prep_requests",
   "fm_placements", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
-  "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments",
+  "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
 ] as const;
 const rpcs = [
   ...slackRpcs,

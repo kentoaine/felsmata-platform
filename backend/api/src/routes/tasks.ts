@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
+import { markLinkedTeamTasksDoing } from "../team-progress";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
@@ -275,6 +276,7 @@ export const tasks = new Hono<AppEnv>()
       if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);
     }
     if (patch.plannedAt !== undefined || patch.status !== undefined) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
+    if (patch.status === "open") await markLinkedTeamTasksDoing(c.var.db, taskId);
     return c.json(await oneTask(c.var.db, taskId));
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
