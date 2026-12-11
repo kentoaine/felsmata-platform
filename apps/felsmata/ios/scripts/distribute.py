@@ -86,7 +86,7 @@ def main() -> None:
         sys.exit(f"{number} は Apple の処理で止まった（{build['state']}）。Apple からのメールを確かめる。")
 
     if build["internal"] != "IN_BETA_TESTING":
-        call(key, f"betaGroups/{group}/relationships/builds", {"data": [{"type": "builds", "id": build["id"]}]})
+        call(key, f"builds/{build['id']}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": group}]})
         build = find_build(key, app_id, number)
     if build is None or build["internal"] != "IN_BETA_TESTING":
         sys.exit(f"{number} をグループに入れたが、テスト中にならなかった。App Store Connect で状態を確かめる。")

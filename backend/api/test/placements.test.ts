@@ -7,6 +7,7 @@ import type { TaskWithSteps } from "../src/models";
 import { logPlacementFailure } from "../src/upstream-log";
 import { plan } from "../src/routes/plan";
 import { tasks } from "../src/routes/tasks";
+import { fakeScheduler } from "./fake-scheduler";
 
 vi.mock("../src/upstream-log");
 
@@ -36,7 +37,7 @@ function api(db: Db) {
   }).route("/v1", plan).route("/v1", tasks);
   return (path: string, method: string, body: object) => app.request(path, {
     method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }, { TIME_ZONE: "Asia/Tokyo" });
+  }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings });
 }
 
 function requestBody(init: RequestInit): unknown {
@@ -205,6 +206,7 @@ describe("PATCH /v1/tasks/:id の配置記録", () => {
     const writes: unknown[] = [];
     const db = new Db("https://example.invalid", "", "", (url, init) => {
       const { pathname, searchParams } = new URL(url);
+      if (init.method === "GET" && searchParams.get("select") === "planned_at") return Promise.resolve(Response.json([]));
       if (init.method === "GET") {
         expect(pathname).toBe("/rest/v1/fm_tasks");
         expect(searchParams.get("id")).toBe(`eq.${taskId}`);

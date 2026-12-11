@@ -23,6 +23,7 @@
 		23D225853EDCB6BFB97A30AD /* FELSMATALiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6E5FE2444466BEBD02FA67F5 /* FELSMATALiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		24011C598DC752B584EFEC50 /* Store+Lookahead.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56F9C41268E0550163546103 /* Store+Lookahead.swift */; };
 		25719D027AC23AC5C255B3A0 /* TaskListing.swift in Sources */ = {isa = PBXBuildFile; fileRef = D922AC54351E898F355AC54D /* TaskListing.swift */; };
+		2689079056E36D66A6E04DB1 /* AgreedStartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38C471254C69435264090AFF /* AgreedStartTests.swift */; };
 		27B7181DD25A9212799962F0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */; };
 		2A209C78B294CB6AACBAA89B /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00BE45D218798D49B140C374 /* Theme.swift */; };
 		2B5610571998AEE61E10C76C /* RingStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6B34B3312772C2D9DFBB252 /* RingStatusTests.swift */; };
@@ -223,6 +224,7 @@
 		35F243C563EC1810C90F7EBB /* RingStatus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingStatus.swift; sourceTree = "<group>"; };
 		364C19EE51FC84BEA009CA84 /* LogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogicTests.swift; sourceTree = "<group>"; };
 		36B07601B15EDCF9A03E34E7 /* Auth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Auth.swift; sourceTree = "<group>"; };
+		38C471254C69435264090AFF /* AgreedStartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgreedStartTests.swift; sourceTree = "<group>"; };
 		3905FF499A26AC3AE57E62EB /* InboxRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxRow.swift; sourceTree = "<group>"; };
 		3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFinishTests.swift; sourceTree = "<group>"; };
 		44CBFFAE540D09CC824C1AD1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -366,6 +368,7 @@
 		0A06DE097B08AD22139625CF /* FELSMATATests */ = {
 			isa = PBXGroup;
 			children = (
+				38C471254C69435264090AFF /* AgreedStartTests.swift */,
 				A6AFEAFB781B36D388483A09 /* CallFailureTests.swift */,
 				3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */,
 				CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */,
@@ -928,6 +931,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				2689079056E36D66A6E04DB1 /* AgreedStartTests.swift in Sources */,
 				D6B27ED82CE6D39F35BAA949 /* CallFailureTests.swift in Sources */,
 				674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */,
 				55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */,

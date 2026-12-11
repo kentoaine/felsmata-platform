@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { isFree, nextAnchor, placeAnchor, placeCheckins, planCalls, retryAfter, type CallRules, type Span } from "../src/call-rules";
+import {
+  isFree, nextAnchor, placeAnchor, placeCheckins, placeNudges, planCalls, retryAfter, type CallRules, type Span,
+} from "../src/call-rules";
 
 function at(hour: number, minute = 0, day = 8): number {
   return Date.parse(`2026-12-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}:00+09:00`);
@@ -111,5 +113,22 @@ describe("鳴らし直しとバッファ", () => {
     expect(isFree([span(at(9), at(10))], at(10, 9))).toBe(false);
     expect(isFree([span(at(9), at(10))], at(8, 47))).toBe(true);
     expect(isFree([span(at(9), at(10))], at(8, 48))).toBe(false);
+  });
+});
+
+describe("合意した時刻の取りかかりの電話", () => {
+  it("合意した開始時刻の5分後に置き、過ぎたものと同じ時刻の重なりは置かない", () => {
+    expect(placeNudges([at(19), at(14), at(19)], [], at(14, 6))).toEqual([{ at: at(19, 5), kind: "nudge" }]);
+  });
+
+  it("合意の30分前から電話の時刻までに集中を始めていれば置かない", () => {
+    expect(placeNudges([at(19)], [at(18, 30)], at(12))).toEqual([]);
+    expect(placeNudges([at(19)], [at(19, 4)], at(12))).toEqual([]);
+    expect(placeNudges([at(19)], [at(18, 29), at(19, 6)], at(12))).toEqual([{ at: at(19, 5), kind: "nudge" }]);
+  });
+
+  it("予定と重なっていても、本人が決めた時刻なので置く", () => {
+    expect(placeNudges([at(19)], [], at(12))).toEqual([{ at: at(19, 5), kind: "nudge" }]);
+    expect(isFree([span(at(19), at(20))], at(19, 5))).toBe(false);
   });
 });

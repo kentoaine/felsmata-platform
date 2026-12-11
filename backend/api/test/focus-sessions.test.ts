@@ -4,6 +4,7 @@ import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import { HttpError } from "../src/http";
 import { focusSessions } from "../src/routes/focus-sessions";
+import { fakeScheduler } from "./fake-scheduler";
 
 const taskId = "00000000-0000-4000-8000-000000000001";
 const stepId = "00000000-0000-4000-8000-000000000002";
@@ -22,14 +23,15 @@ function endpoint(visibleTask = true) {
     return Promise.resolve(Response.json(visibleTask ? [{ id: sessionId }] : []));
   });
   const db = new Db("https://example.invalid", "", "", fetcher);
+  const scheduler = fakeScheduler();
   const app = new Hono<AppEnv>()
-    .use(async (c, next) => { c.set("db", db); await next(); })
+    .use(async (c, next) => { c.set("db", db); c.set("user", { userId: "user-1", accessToken: "" }); await next(); })
     .route("/v1", focusSessions)
     .onError((error, c) => error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.body(null, 500));
   const post = (body: object) => app.request("/v1/focus-sessions", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  return { post, fetcher, writes };
+  }, scheduler.bindings);
+  return { post, fetcher, writes, scheduler };
 }
 
 describe("POST /v1/focus-sessions", () => {
@@ -53,6 +55,14 @@ describe("POST /v1/focus-sessions", () => {
       ]);
     },
   );
+
+  it("始めたときだけ着信の予定に知らせ、終わりの記録では知らせない", async () => {
+    const { post, scheduler } = endpoint();
+    await post(started);
+    vi.setSystemTime(new Date(endedAt));
+    await post({ ...started, endedAt, completed: true });
+    expect(scheduler.focusStarts).toEqual([Date.parse(startedAt)]);
+  });
 
   it.each([
     { pause: {}, expected: null },

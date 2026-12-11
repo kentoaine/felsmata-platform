@@ -9,10 +9,13 @@ import { HttpError } from "../src/http";
 import type { TaskWithSteps } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
 import { fakeReplaceTaskPlan } from "./fake-replace-task-plan";
+import { fakeScheduler } from "./fake-scheduler";
 
+const scheduler = fakeScheduler();
 const env = {
+  CALL_SCHEDULER: scheduler.CALL_SCHEDULER,
   OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo",
-} as Env;
+} as unknown as Env;
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const slidesId = "8b0a8e43-5b2f-4f7e-9a51-0d6f0d1c2a11";
 const now = "2026-12-09T05:00:00.000Z";
@@ -92,6 +95,9 @@ function fakeDb(options: {
           for (const target of targets) Object.assign(target, body);
           return json(targets);
         }
+        if (searchParams.get("select") === "planned_at") {
+          return json(tasks.flatMap((row) => (row.status === "open" && row.planned_at ? [{ planned_at: row.planned_at }] : [])));
+        }
         const matching = ids ? tasks.filter((row) => ids.includes(row.id)) : tasks.filter((row) => row.status === "open");
         return json(searchParams.get("decompose_failed") === "eq.true" ? matching.filter((row) => row.decompose_failed) : matching);
       }
@@ -159,6 +165,7 @@ function app(db: Db) {
   return new Hono<AppEnv>()
     .use(async (c, next) => {
       c.set("db", db);
+      c.set("user", { userId: "user-1", accessToken: "" });
       await next();
     })
     .route("/", calls)
@@ -263,6 +270,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
     const slides = tasks.find((row) => row.id === slidesId);
     expect(slides).toMatchObject({ due_at: "2026-12-10T09:00:00.000Z", planned_at: "2026-12-09T19:00:00+09:00" });
+    expect(scheduler.agreed.at(-1)).toEqual([Date.parse("2026-12-09T19:00:00+09:00")]);
     const report = tasks.find((row) => row.title === "水理学のレポート");
     expect(report).toMatchObject({
       due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", kind: "report", quantity: 2000,

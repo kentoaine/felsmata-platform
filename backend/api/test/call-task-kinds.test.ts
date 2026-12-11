@@ -61,3 +61,42 @@ describe("通話の変数: 類型と進め方", () => {
     expect(variables(weights).task_weights).toBe("スライド作成: 構成を決める=省略 / レポート: 下書きを書く=×0.75 / スライド作成: 全体=×1.5");
   });
 });
+
+describe("通話の変数: 取りかかりの電話", () => {
+  const base = variables([]);
+  const input = (tasks: { title: string; planned_at: string | null }[]): CallContextInput => ({
+    kind: "nudge", now, timeZone: "Asia/Tokyo",
+    profile: {
+      user_id: "00000000-0000-4000-8000-000000000003", display_name: "", life_context: "",
+      bedtime_minutes: 1440, wake_minutes: 450, morning_call_minutes: 480, evening_call_minutes: 1320,
+      metric_sources: {}, onboarded_at: null,
+    },
+    plan: {
+      date: "2026-12-07", level: "steady", blocks: [], events: [], sleepDebtMinutes: 0,
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", pacing: usualPacing,
+    },
+    tasks: tasks.map((task, index) => ({
+      id: `00000000-0000-4000-8000-00000000001${String(index)}`, category_id: null, title: task.title, goal: "", due_at: null,
+      planned_at: task.planned_at, load: "normal", status: "open", source: "call", created_at: now, completed_at: null,
+      decompose_failed: false, fm_task_steps: [], fm_task_phases: [],
+    })),
+    categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+  });
+
+  it("いちばん近くに始めると決めたタスクの名前と時刻で切り出し、今日の日付も渡す", () => {
+    const result = buildCallVariables(input([
+      { title: "英語のスライドを作る", planned_at: "2026-12-07T00:25:00Z" },
+      { title: "数学の課題", planned_at: "2026-12-07T00:00:00Z" },
+      { title: "明日の発表", planned_at: "2026-12-08T00:25:00Z" },
+    ]));
+    expect(result.opening_line).toBe("09:25から「英語のスライドを作る」やるって決めてたやろ。いまから25分だけ一緒に始めよか？");
+    expect(result.call_goal).toContain("合意した時刻");
+    expect(result.today_local).toBe("2026-12-07（月）");
+    expect(base.today_local).toBe("2026-12-07（月）");
+  });
+
+  it("近くに決めた時刻のタスクがなければ、名前を出さずに切り出す", () => {
+    expect(buildCallVariables(input([{ title: "数学の課題", planned_at: null }])).opening_line)
+      .toBe("決めてた時間過ぎてるで。いまから25分だけ始めよか？");
+  });
+});

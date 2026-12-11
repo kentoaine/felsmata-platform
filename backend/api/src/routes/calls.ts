@@ -2,6 +2,7 @@ import { MAX_TASK_MINUTES, TASK_KINDS, atLocal, localIso, taskKindSpec, type Tas
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { buildCallVariables } from "../call-context";
 import {
@@ -39,14 +40,18 @@ const DATE_TIME_EXAMPLE = "2026-12-10T18:00:00+09:00";
 const id = z.object({ id: z.uuid() });
 
 const startCall = dayInput.extend({
-  kind: z.enum(["morning", "evening", "checkin", "manual"]),
+  kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
   localMemories: z.array(z.string().max(300)).max(12).default([]),
 });
 
 const notedItem = z.object({
   group: z.enum(["task", "plan", "memory"]),
   title: z.string().trim().min(1).max(200),
+  /** 通話中にキャラクターが拾った締切と始める時刻。題名に書かせず、欄で受け取る。 */
+  dueAt: z.string().max(40).nullable().default(null),
+  startAt: z.string().max(40).nullable().default(null),
 });
+type NotedItem = z.infer<typeof notedItem>;
 const confirmedItem = callItemRow.pick({ item_group: true, title: true });
 
 const finishCall = z.object({
@@ -162,7 +167,7 @@ function extractionPrompt(input: {
   lasting: string[];
   weights: CurrentWeight[];
   confirmed: z.infer<typeof confirmedItem>[];
-  noted: z.infer<typeof notedItem>[];
+  noted: NotedItem[];
 }): string {
   const tasks = input.open.map((task) => JSON.stringify({ id: task.id, title: task.title, dueAt: task.due_at, goal: task.goal }));
   return [
@@ -184,9 +189,29 @@ function extractionPrompt(input: {
     `類型の一覧（kind=ラベル 工程: key=名前）:\n${taskKindsForExtraction()}`,
     `いまの進め方（kind/工程の key=変更）: ${taskWeightsText(input.weights, true) || "まだない"}`,
     `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${input.confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,
-    `通話中に拾ったメモ（番号:種類:内容。同じ内容の項目には notedIndex にその番号を入れ、必ず items に含める）: ${
-      input.noted.map((item, index) => `${String(index)}:${item.group}:${item.title}`).join(" / ") || "なし"}`,
+    `通話中に拾ったメモ（番号:種類:内容[締切・始める時刻]。同じ内容の項目には notedIndex にその番号を入れ、必ず items に含める。メモの締切と始める時刻は dueAt と startAt に写す）: ${
+      input.noted.map((item, index) => `${String(index)}:${item.group}:${item.title}${notedTimes(item)}`).join(" / ") || "なし"}`,
   ].join("\n");
+}
+
+function notedTimes(item: NotedItem): string {
+  const times = [item.dueAt ? `締切 ${item.dueAt}` : null, item.startAt ? `始める ${item.startAt}` : null].filter(Boolean);
+  return times.length > 0 ? `[${times.join("・")}]` : "";
+}
+
+/** メモの締切と始める時刻を、抽出が落とした欄にだけ補う。 */
+function withNotedTimes<R extends { detail: { dueAt: string | null; startAt: string | null } }>(
+  row: R, note: NotedItem | undefined, timeZone: string,
+): R {
+  if (!note) return row;
+  return {
+    ...row,
+    detail: {
+      ...row.detail,
+      dueAt: row.detail.dueAt ?? normalizeDateTime(note.dueAt, timeZone),
+      startAt: row.detail.startAt ?? normalizeDateTime(note.startAt, timeZone),
+    },
+  };
 }
 
 interface CreatedTask { id: string; kind: TaskKind | null; statedMinutes: number | null }
@@ -357,7 +382,10 @@ export const calls = new Hono<AppEnv>()
     if (outcome.status === "rejected") throw outcome.reason;
     const result = outcome.value;
     const openById = new Map(open.map((task) => [task.id.toLowerCase(), task]));
-    const rows = lastWeightOnly(result.items.map((item) => ({ call_id: callId, ...rowOf(item, openById, c.env.TIME_ZONE, weights) })))
+    const rows = lastWeightOnly(result.items.map((item) => ({
+      call_id: callId,
+      ...withNotedTimes(rowOf(item, openById, c.env.TIME_ZONE, weights), item.notedIndex === null ? undefined : noted[item.notedIndex], c.env.TIME_ZONE),
+    })))
       .filter((row) => row.title.length > 0 && !confirmedKeys.has(itemKey(row.item_group, row.title)));
     const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
     const coveredNotes = new Set(result.items.flatMap((item) => (item.notedIndex === null ? [] : [item.notedIndex])));
@@ -370,7 +398,13 @@ export const calls = new Hono<AppEnv>()
     for (const item of floor) {
       const key = itemKey(item.group, item.title);
       if (rowKeys.has(key)) continue;
-      rows.push({ call_id: callId, item_group: item.group, title: item.title, detail: itemDetail.parse({}) });
+      rows.push({
+        call_id: callId, item_group: item.group, title: item.title,
+        detail: itemDetail.parse({
+          dueAt: item.group === "memory" ? null : normalizeDateTime(item.dueAt, c.env.TIME_ZONE),
+          startAt: item.group === "memory" ? null : normalizeDateTime(item.startAt, c.env.TIME_ZONE),
+        }),
+      });
       rowKeys.add(key);
     }
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
@@ -406,7 +440,11 @@ export const calls = new Hono<AppEnv>()
       p_end_call: true,
     }, z.number().int().nullable());
     if (applied === null) throw new HttpError(409, "call_items_changed");
-    const { decomposed, failed } = await planCreated(db, c.env, changes.created);
+    // 反映は済んでいる。合意した時刻の電話を置けなくても、アプリが次に着信の規則を送るときに置き直す。
+    const [{ decomposed, failed }] = await Promise.all([
+      planCreated(db, c.env, changes.created),
+      syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
+    ]);
     return c.json({ applied, decomposed, decomposeFailed: failed });
   })
   .get("/calls", async (c) => {

@@ -1,6 +1,7 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { callRulesInput, schedulerFor } from "../scheduler";
 
@@ -20,6 +21,7 @@ export const schedule = new Hono<AppEnv>()
   })
   .put("/calls/schedule", zValidator("json", callRulesInput), async (c) => {
     await schedulerFor(c.env, c.var.user.userId).setRules(c.req.valid("json"));
+    await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.body(null, 204);
   })
   .delete("/calls/schedule", async (c) => {

@@ -54,6 +54,8 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var title: String
     var goal: String
     var dueAt: Date?
+    /// 通話で合意した、始める時刻。
+    var plannedAt: Date?
     var load: String
     var status: String
     var source: String

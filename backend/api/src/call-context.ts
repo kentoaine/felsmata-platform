@@ -29,6 +29,8 @@ export interface CallVariables {
   opening_line: string;
   user_name: string;
   now_local: string;
+  /** 「明日」「金曜」を日付に直すための今日の日付（例 2026-12-12（土））。 */
+  today_local: string;
   condition_note: string;
   schedule: string;
   proposed_plan: string;
@@ -57,6 +59,7 @@ const GOALS: Record<CallKind, string> = {
   morning: "今日の予定とタスクの進め方を、こちらの案をもとに3分以内で決める。",
   evening: "今日できたことを確かめ、やり残しを明日のどこに置くかを決め、就寝の時刻を確認して早めに切り上げる。",
   checkin: "いまの空き時間に何を1つやるかを決めて、すぐ始められる状態にする。",
+  nudge: "合意した時刻を過ぎてもまだ始めていないタスクを、いまから25分だけ始められる状態にする。いま無理なら責めずに理由を1つだけ聞き、次にいつやるかを決め直して plan として start を拾う。",
   manual: "本人の用件を聞き、タスクと予定に関わることなら案を出して一緒に決める。",
 };
 
@@ -107,8 +110,31 @@ function inCurrentGap(input: CallContextInput, focus: Block): boolean {
     && focus.start - now <= CHECKIN_MAX_LEAD_MS && focus.end <= window.end;
 }
 
+function localDay(iso: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("ja-JP", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", weekday: "short",
+  }).formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}（${part("weekday")}）`;
+}
+
 function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
+}
+
+const NUDGE_LOOKBACK_MS = 60 * 60_000;
+const NUDGE_LOOKAHEAD_MS = 10 * 60_000;
+
+/** 取りかかりの電話の相手のタスク。いまの1時間前から10分後までに始めると合意した、いちばん近いもの。 */
+function agreedTask(input: CallContextInput): (TaskWithSteps & { planned_at: string }) | undefined {
+  const now = Date.parse(input.now);
+  return input.tasks
+    .flatMap((task) => (task.planned_at ? [{ ...task, planned_at: task.planned_at }] : []))
+    .filter((task) => {
+      const at = Date.parse(task.planned_at);
+      return at >= now - NUDGE_LOOKBACK_MS && at <= now + NUDGE_LOOKAHEAD_MS;
+    })
+    .sort((a, b) => Date.parse(b.planned_at) - Date.parse(a.planned_at))[0];
 }
 
 function opening(input: CallContextInput, firstFocus: string | null, random: () => number): string {
@@ -120,6 +146,12 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
         : `${name}おはよう。今日の予定を見て案を作ったで。聞いてくれる？`;
     case "evening":
       return `${name}おつかれさん。今日の分を一緒に確かめて、明日どこに置くか決めよか。`;
+    case "nudge": {
+      const agreed = agreedTask(input);
+      return agreed
+        ? `${name}${clock(agreed.planned_at, input.timeZone)}から「${agreed.title}」やるって決めてたやろ。いまから25分だけ一緒に始めよか？`
+        : `${name}決めてた時間過ぎてるで。いまから25分だけ始めよか？`;
+    }
     case "checkin":
       return firstFocus ? `${name}いまちょっと空いてるやん。${firstFocus}を25分だけやらへん？` : `${name}いまちょっと空いてるやん。1つだけ進めへん？`;
     case "manual": {
@@ -164,6 +196,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     opening_line: opening(input, firstFocus, random),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
+    today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan),
     schedule: plan.events.length > 0
       ? plan.events.map((event) => `${at(event.start)}-${at(event.end)} ${event.title || "予定"}`).join(" / ")

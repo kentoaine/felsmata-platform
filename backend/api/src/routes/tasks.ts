@@ -2,6 +2,7 @@ import { TASK_KINDS, TASK_KIND_TABLE, planDateFor, taskKindSpec, type TaskKind }
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
@@ -50,6 +51,8 @@ const taskPatch = z.object({
   goal: z.string().max(200).optional(),
   load: z.enum(["light", "normal", "heavy"]).optional(),
   status: z.enum(["inbox", "open", "done"]).optional(),
+  /** その作業を始めると決めた時刻。通知と、取りかかっていなければ5分後の電話に使う。 */
+  plannedAt: timestamp.nullable().optional(),
 });
 
 const decomposeRequest = z.object({
@@ -262,6 +265,7 @@ export const tasks = new Hono<AppEnv>()
       ...(patch.dueAt === undefined ? {} : { due_at: patch.dueAt }),
       ...(patch.goal === undefined ? {} : { goal: patch.goal }),
       ...(patch.load === undefined ? {} : { load: patch.load }),
+      ...(patch.plannedAt === undefined ? {} : { planned_at: patch.plannedAt }),
     };
     const taskId = c.req.valid("param").id;
     if (patch.status === "done") {
@@ -270,10 +274,12 @@ export const tasks = new Hono<AppEnv>()
       const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
       if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);
     }
+    if (patch.plannedAt !== undefined || patch.status !== undefined) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json(await oneTask(c.var.db, taskId));
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_tasks", `id=eq.${c.req.valid("param").id}`);
+    await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.body(null, 204);
   })
   .post("/tasks/:id/decompose", zValidator("param", id), async (c) => {
