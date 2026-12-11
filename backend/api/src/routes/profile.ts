@@ -89,7 +89,9 @@ export const profile = new Hono<AppEnv>()
     const day = planDateFor(new Date().toISOString(), c.env.TIME_ZONE);
     const [row] = await c.var.db.select("fm_condition_daily", `select=score,level,updated_at&day=eq.${day}`, todayRow);
     c.header("Cache-Control", "no-store");
-    return c.json({ day, level: row?.level ?? null, score: row?.score ?? null, updated_at: row?.updated_at ?? null });
+    // updated_at は本人が直接書ける。WEB は ISO の時刻だけを読めるので、読めない行は記録が無い日と同じに返す。
+    const readable = row && z.iso.datetime({ offset: true }).safeParse(row.updated_at).success ? row : undefined;
+    return c.json({ day, level: readable?.level ?? null, score: readable?.score ?? null, updated_at: readable?.updated_at ?? null });
   })
   .put("/condition/:day", zValidator("param", z.object({ day: z.iso.date() })), zValidator("json", conditionInput), async (c) => {
     const input = c.req.valid("json");
