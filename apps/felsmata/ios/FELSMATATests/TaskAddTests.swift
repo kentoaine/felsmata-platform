@@ -103,6 +103,18 @@ struct TaskAddDraftTests {
         #expect(!draft.canSave(spec: nil))
     }
 
+    @Test func titleMustFitTheServerLimitInUtf16() {
+        var draft = TaskAddDraft()
+        draft.title = String(repeating: "あ", count: 120)
+        #expect(draft.canSave(spec: nil))
+        draft.title = String(repeating: "あ", count: 121)
+        #expect(!draft.canSave(spec: nil))
+        draft.title = String(repeating: "👍", count: 61)
+        #expect(!draft.canSave(spec: nil))
+        draft.title = String(repeating: "👍", count: 60)
+        #expect(draft.canSave(spec: nil))
+    }
+
     @Test func deadlineIsTheEndOfTheChosenDay() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))

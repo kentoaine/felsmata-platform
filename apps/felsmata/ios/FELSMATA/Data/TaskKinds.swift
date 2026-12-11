@@ -62,6 +62,21 @@ struct TaskPhase: Equatable, Identifiable {
     var skipped: Bool
 }
 
+extension String {
+    /// サーバーの zod の max は UTF-16 の単位で数える。書記素の途中では切らずに、その長さに収まる先頭を返す。
+    func clipped(toUTF16 limit: Int) -> String {
+        var used = 0
+        var result = ""
+        for character in self {
+            let width = character.utf16.count
+            if used + width > limit { break }
+            used += width
+            result.append(character)
+        }
+        return result
+    }
+}
+
 /// 追加シートの入力。類型を選ばなければこれまで通りの追加（25分ずつ）になる。
 struct TaskAddDraft: Equatable {
     enum Kind: Equatable {
@@ -76,6 +91,9 @@ struct TaskAddDraft: Equatable {
     var due = Date()
     var kind = Kind.none
     var quantityText = ""
+
+    /// backend の tasks.ts（title の max）と同じ。
+    static let titleLimit = 120
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -104,7 +122,7 @@ struct TaskAddDraft: Equatable {
     }
 
     func canSave(spec: TaskKindDTO?) -> Bool {
-        !trimmedTitle.isEmpty && (fixedKind == nil || quantityIsValid(in: spec))
+        !trimmedTitle.isEmpty && trimmedTitle.utf16.count <= Self.titleLimit && (fixedKind == nil || quantityIsValid(in: spec))
     }
 
     func dueAt(calendar: Calendar = .current) -> Date? {

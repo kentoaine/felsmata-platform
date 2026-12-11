@@ -79,6 +79,33 @@ struct CallFinishTests {
                      sources: DeviceSources(healthMetrics: { _ in [] }, events: { _, _ in [] }, currentPlace: { nil }))
     }
 
+    @Test func notedItemsStayWithinTheServerLimits() throws {
+        let server = FinishServer(callID: callID, finishReplies: [])
+        let session = resumed(try store(server))
+        func note(_ group: String, _ title: String) -> String {
+            let body = ["group": group, "title": title]
+            return session.handleTool(name: "note_item", parameters: (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+        }
+
+        #expect(note("task", "   ") == "ignored")
+        #expect(note("task", " 水理学の課題 ") == "noted")
+        #expect(note("task", "水理学の課題") == "noted")
+        #expect(session.noted == [NotedItem(group: "task", title: "水理学の課題")])
+
+        #expect(note("memory", String(repeating: "👨‍👩‍👧", count: 100)).isEmpty == false)
+        let emoji = try #require(session.noted.last)
+        #expect(emoji.title.utf16.count <= 200)
+
+        for index in 0..<40 { _ = note("task", "項目\(index)") }
+        #expect(session.noted.count == 30)
+    }
+
+    @Test func clippingCountsUtf16AndKeepsGraphemesWhole() {
+        #expect("あいう".clipped(toUTF16: 2) == "あい")
+        #expect("a👨‍👩‍👧b".clipped(toUTF16: 3) == "a")
+        #expect("a👨‍👩‍👧b".clipped(toUTF16: 9) == "a👨‍👩‍👧b")
+    }
+
     @Test func failedFinishKeepsTheReasonAndTheCallForRetry() async throws {
         let server = FinishServer(callID: callID, finishReplies: [(502, #"{"error":"model_error"}"#), (200, found)])
         let store = try store(server)

@@ -43,6 +43,10 @@ struct TaskAddSheet: View {
                     TextField("タスクの名前", text: $draft.title)
                         .font(.system(size: 17, weight: .semibold))
                         .focused($titleFocused)
+                        .onChange(of: draft.title) { _, text in
+                            let clipped = text.clipped(toUTF16: TaskAddDraft.titleLimit)
+                            if clipped != text { draft.title = clipped }
+                        }
                         .padding(.horizontal, 16)
                         .frame(minHeight: 50)
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
@@ -101,7 +105,8 @@ struct TaskAddSheet: View {
                         .submitLabel(.done)
                         .focused($categoryFocused)
                         .onChange(of: newCategory) { _, text in
-                            if text.count > Self.categoryNameLimit { newCategory = String(text.prefix(Self.categoryNameLimit)) }
+                            let clipped = text.clipped(toUTF16: Self.categoryNameLimit)
+                            if clipped != text { newCategory = clipped }
                         }
                         .onSubmit { Task { await addCategory() } }
                         .padding(.horizontal, 12)
