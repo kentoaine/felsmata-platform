@@ -40,6 +40,14 @@ it("記録が無い日は、段階・点数・更新時刻が null", async () =>
   expect(await res.json()).toEqual({ day: "2026-12-11", level: null, score: null, updated_at: null });
 });
 
+it.each(["infinity", "2026-12-11 01:02"])("更新時刻が ISO の時刻として読めない行は、記録が無い日と同じに返す (%s)", async (bad) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(jstFourOclock));
+  fakeDb([{ score: 72, level: "steady", updated_at: bad }]);
+  const res = await request("GET", "/v1/condition/today");
+  expect(await res.json()).toEqual({ day: "2026-12-11", level: null, score: null, updated_at: null });
+});
+
 it("軸の点数・段階や実測値が DB の行に混ざっていても応答に出さない", async () => {
   fakeDb([{ score: 40, level: "low", updated_at: updatedAt, sleep_score: 10, sleep_band: "low", recovery_score: 20, sleep_hours: 5 }]);
   const body = await (await request("GET", "/v1/condition/today")).json();
