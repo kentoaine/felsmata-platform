@@ -267,7 +267,36 @@ begin
   perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, overall_id]);
   perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[other, overall_id]);
 
+  -- 版ごとの許す範囲。空・未知の値・null の版は入れられない。
+  foreach stamp in array array['array[]::text[]', 'array[''all'']', 'array[''overall'',''hidden'']', 'null'] loop
+    perform pg_temp.expect('select pg_temp.as_admin(format(''insert into fm_private.share_policy_versions values (''''v-bad'''', now(), %s)'', $4))',
+      0, '{}', array['23514', '23502'], stamp);
+  end loop;
+  -- 'overall' だけを許す版では、'axes' を選べず（FMC02）、行も書かれない。'overall' と非公開は通る。
+  perform pg_temp.as_admin('insert into fm_private.share_policy_versions (version, approved_at, scopes) values (''v-overall'', now(), array[''overall''])');
+  perform pg_temp.login(axes_id);
+  perform pg_temp.expect('select fm_group_set_share($1,''axes'',''v-overall'')', 0, array[grp], array['FMC02']);
+  perform pg_temp.expect('select 1 from fm_group_share_preferences where scope=''hidden''', 1);
+  perform pg_temp.expect('select fm_group_set_share($1,''axes'',''v-other'')', 0, array[grp], not_approved);
+  perform pg_temp.expect('select fm_group_set_share($1,''all'',''v-overall'')', 0, array[grp], invalid);
+  perform pg_temp.expect('select fm_group_set_share($1,''overall'',null)', 0, array[grp], invalid);
+  perform fm_group_set_share(grp, 'overall', 'v-overall');
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band is null and schedule_band is null',
+    1, array[grp, axes_id]);
+  -- 範囲の行が 'axes' のまま版が許さないとき（管理者の直接の書き込み）も、軸の段階は返さない。
+  perform pg_temp.as_admin(format('update public.fm_group_share_preferences set scope=''axes'' where user_id=%L and group_id=%L',
+    axes_id, grp));
+  perform pg_temp.expect(row_of || 'state=''shared'' and level=''good'' and sleep_band is null and schedule_band is null',
+    1, array[grp, axes_id]);
+  perform pg_temp.login(axes_id);
+  perform fm_group_set_share(grp, 'hidden', 'v-overall');
+  perform pg_temp.as_admin('delete from fm_private.share_policy_versions where version = ''v-overall''');
+  perform pg_temp.login(owner_id);
+  perform pg_temp.expect(row_of || 'state=''hidden'' and ' || all_null, 1, array[grp, axes_id]);
+
   -- 脱退・取り外しで行が消え、再参加は非公開から始まる。
+  perform pg_temp.login(overall_id);
   perform fm_group_set_share(grp, 'overall', 'v-test');
   perform pg_temp.login(waiting_id);
   perform fm_group_set_membership(grp, waiting_id, 'left');
@@ -338,6 +367,8 @@ select pg_temp.expect('select 1 from unnest(array[''anon'',''authenticated'']) a
 -- 承認の時刻は、書いた値（now() や過去の時刻）ではなく、DB が承認した時刻になっている。
 select pg_temp.expect('select 1 from fm_private.share_policy_versions', 2);
 select pg_temp.expect('select 1 from fm_private.share_policy_versions where approved_at <= now()', 0);
+-- scopes を省いて入れた版は、今までどおり両方の範囲を許す。
+select pg_temp.expect('select 1 from fm_private.share_policy_versions where scopes = array[''overall'',''axes'']', 2);
 select pg_temp.expect('select 1 from pg_proc where oid=''fm_private.stamp_policy_approval()''::regprocedure
   and prosecdef and proconfig = array[''search_path=""'']', 1);
 select pg_temp.expect('select 1 from unnest(array[''public'',''anon'',''authenticated'']) as r
