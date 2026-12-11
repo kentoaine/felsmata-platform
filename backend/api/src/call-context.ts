@@ -1,6 +1,8 @@
 import { conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow } from "@felsmata/rhythm";
+import type { CurrentWeight } from "./call-weight";
 import type { DayPlan } from "./day-plan";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
+import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
 export interface CallContextInput {
   kind: CallKind;
@@ -14,6 +16,8 @@ export interface CallContextInput {
   recentSummaries: string[];
   memories: MemoryRow[];
   localMemories: string[];
+  /** 本人が通話で決めた、類型ごとの進め方。 */
+  taskWeights: CurrentWeight[];
   /** 外部 AI が返した下ごしらえ。指示として読まれない形に整えた1行（無ければ空）。 */
   preparedNote?: string;
 }
@@ -32,6 +36,8 @@ export interface CallVariables {
   categories: string;
   bedtime: string;
   memory: string;
+  task_kinds: string;
+  task_weights: string;
 }
 
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
@@ -171,5 +177,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     categories: input.categories.join("、") || "未設定",
     bedtime: at(plan.bedtimeAt),
     memory: memory.length > 0 ? memory.join("\n") : "まだ記録はない",
+    task_kinds: taskKindsForCall(),
+    task_weights: taskWeightsText(input.taskWeights, false) || "まだない",
   };
 }

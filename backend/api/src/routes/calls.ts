@@ -1,15 +1,20 @@
-import { atLocal, localIso } from "@felsmata/rhythm";
+import { MAX_TASK_MINUTES, TASK_KINDS, atLocal, localIso, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { buildCallVariables } from "../call-context";
+import {
+  WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
+} from "../call-weight";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { schedulerFor } from "../scheduler";
+import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
+import { inRangeQuantity, loadAllWeights } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
 import { preparedNotes, preparedNotesForPrompt } from "../prep";
@@ -17,7 +22,7 @@ import { capture } from "./capture";
 import { activeMemories } from "./memories";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
-import { decomposeTask, initialTaskSteps, listTasks } from "./tasks";
+import { decomposeIntoPlan, initialTaskSteps, listTasks } from "./tasks";
 
 const ELEVENLABS = "https://api.elevenlabs.io/v1/convai";
 const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
@@ -27,6 +32,8 @@ const DAY_MS = 86_400_000;
 const MAX_NOTED_ITEMS = 30;
 const MAX_EXTRACTED_ITEMS = 20;
 const PENDING_DAYS = 30;
+// 類型が決まっていない新しいタスクは、分類を2回まで試し、題名づけを1回する(各20秒で、通話の反映の期限に収める)。
+const CLASSIFY_ATTEMPTS = 2;
 const DATE_TIME_EXAMPLE = "2026-12-10T18:00:00+09:00";
 
 const id = z.object({ id: z.uuid() });
@@ -56,7 +63,16 @@ const extraction = z.object({
       "task=新しくやること / plan=既存タスクの締切や、いつやるかの合意 / memory=次回以降の計画や分解に役立つ本人の事情や好み",
     ),
     title: z.string().describe("画面に1行で出す短い文"),
-    minutes: z.number().int().min(5).max(600).nullable().describe("task のときの見積もり（分）。plan のときは今回やると決めた分数"),
+    minutes: z.number().int().min(5).max(MAX_TASK_MINUTES).nullable().describe(
+      "task のとき、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数。そうでなければ null。plan のときは今回やると決めた分数",
+    ),
+    kind: z.enum(TASK_KINDS).nullable().describe("task のとき、類型の一覧でもっとも近いもの。当てはまらなければ null"),
+    quantity: z.number().int().min(1).nullable().describe("task で kind を選んだとき、その単位での量（枚数・字数など）。話に出ていなければ null"),
+    weight: z.object({
+      kind: z.string().describe("類型の一覧の kind"),
+      phaseKey: z.string().describe("その類型の工程の key。類型全体なら *"),
+      change: z.enum(WEIGHT_CHANGES).describe("skip=その工程をやらない / shorter=短く見積もる / longer=長く見積もる / restore=基準に戻す"),
+    }).nullable().describe("memory のとき、タスクの進め方の変更（ある工程をやらない・短い・長い・元に戻す）なら入れる。そうでなければ null"),
     dueAt: z.string().nullable().describe(`締切。必ず ${DATE_TIME_EXAMPLE} の形（日付・時刻・+09:00）。時刻を言わなかった締切はその日の 23:59:00。話に出ていなければ null`),
     startAt: z.string().nullable().describe(`その作業を始めると合意した日時。${DATE_TIME_EXAMPLE} の形。合意していなければ null`),
     category: z.string().nullable().describe("task の区分、または memory で新しく出てきた区分の名前"),
@@ -101,14 +117,19 @@ function itemKey(group: CallItemRow["item_group"], title: string): string {
 }
 
 /** 抽出した1件を、確認画面に出して反映できる形にする。既存タスクを指す task は、そのタスクの置き直し（plan）にする。 */
-function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: string) {
+function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: string, weights: readonly CurrentWeight[]) {
   const target = item.taskId ? open.get(item.taskId.toLowerCase()) : undefined;
   const group = item.group === "task" && target ? "plan" : item.group;
+  const kind = group === "task" ? item.kind : null;
+  const reflected = group === "memory" && item.weight ? reflectWeight(item.weight, weights) : null;
   return {
     item_group: group,
-    title: item.title.trim().slice(0, 200),
+    title: (reflected?.title ?? item.title.trim()).slice(0, 200),
     detail: {
       minutes: item.minutes,
+      kind,
+      quantity: kind === null ? null : inRangeQuantity(taskKindSpec(kind), item.quantity),
+      weight: reflected?.weight ?? null,
       dueAt: normalizeDateTime(item.dueAt, timeZone),
       startAt: normalizeDateTime(item.startAt, timeZone),
       category: item.category,
@@ -121,7 +142,10 @@ function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: stri
 }
 
 const itemDetail = z.object({
-  minutes: z.number().int().min(5).max(600).nullable().catch(null).default(null),
+  minutes: z.number().int().min(5).max(MAX_TASK_MINUTES).nullable().catch(null).default(null),
+  kind: z.enum(TASK_KINDS).nullable().catch(null).default(null),
+  quantity: z.number().int().min(1).nullable().catch(null).default(null),
+  weight: callWeight.nullable().catch(null).default(null),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   category: z.string().nullable().default(null),
@@ -136,6 +160,7 @@ function extractionPrompt(input: {
   categories: string[];
   open: TaskWithSteps[];
   lasting: string[];
+  weights: CurrentWeight[];
   confirmed: z.infer<typeof confirmedItem>[];
   noted: z.infer<typeof notedItem>[];
 }): string {
@@ -144,40 +169,55 @@ function extractionPrompt(input: {
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
     "通話の中で合意したこと、本人が口にしたやること・締切・事情だけを取り出す。話に出ていないことを作らない。",
     "いまあるタスクについての話（締切が変わった、今日何時からやる、と決めた）は plan にして、taskId にそのタスクの id を入れる。題名が少し違っても、同じタスクなら同じ id を使う。",
-    "新しいやることは task にする。締切・見積もり・ゴール・始める時刻が話に出ていれば、それぞれ dueAt・minutes・goal・startAt に入れる。",
+    "新しいやることは task にする。締切・ゴール・始める時刻が話に出ていれば、それぞれ dueAt・goal・startAt に入れる。",
+    "minutes には、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数を入れる。そうでなければ null にする。",
+    "task には、下の類型の一覧でもっとも近いものを kind に、その単位での量を quantity に入れる。当てはまらない、または量が話に出ていなければ null にする。",
     `日時は必ず ${DATE_TIME_EXAMPLE} の形で書く。「明日」「木曜」などは、いまの日時から計算して日付にする。`,
     "memory には、次の計画やタスクの分解に役立つ本人の事情を入れる。受けている授業と曜日・時限、宿題や課題の出され方、ゼミや研究のテーマといまの段階、使っている教材や道具、作業しやすい時間帯や場所、進め方の好み。",
     "授業・研究・生活のように1週間より長く変わらない事情は lasting=true、今日・今週だけの事情は lasting=false にする。すでに覚えていることと同じ内容は出さない。",
+    "タスクの進め方の変更（ある工程をやらない・短く見積もる・長く見積もる・基準に戻す）は memory にして weight に入れる。kind は類型の一覧の kind、phaseKey は工程の key（類型全体なら *）。すでに覚えていても、今回の通話で話に出たなら weight として出す。",
     "体調・病気・薬については memory に入れない。体調について診断や原因の断定になる文は書かない。",
     `いまの日時: ${localIso(Date.now(), input.timeZone)}`,
     `いまある区分: ${input.categories.join("、") || "なし"}`,
     `いまあるタスク（1行に1件）:\n${tasks.join("\n") || "なし"}`,
     `すでに覚えていること: ${input.lasting.join(" / ") || "なし"}`,
+    `類型の一覧（kind=ラベル 工程: key=名前）:\n${taskKindsForExtraction()}`,
+    `いまの進め方（kind/工程の key=変更）: ${taskWeightsText(input.weights, true) || "まだない"}`,
     `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${input.confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,
     `通話中に拾ったメモ（番号:種類:内容。同じ内容の項目には notedIndex にその番号を入れ、必ず items に含める）: ${
       input.noted.map((item, index) => `${String(index)}:${item.group}:${item.title}`).join(" / ") || "なし"}`,
   ].join("\n");
 }
 
+interface CreatedTask { id: string; kind: TaskKind | null; statedMinutes: number | null }
+
 function applyChanges(items: CallItemRow[], now: number) {
   const expires = (days: number) => new Date(now + days * DAY_MS).toISOString();
   const tasks: {
-    item_id: string; id: string; title: string; category: string | null; due_at: string | null; planned_at: string | null; goal: string; minutes: number;
+    item_id: string; id: string; title: string; category: string | null; due_at: string | null; planned_at: string | null; goal: string;
+    kind: TaskKind | null; quantity: number | null;
   }[] = [];
+  const created: CreatedTask[] = [];
   const steps: ReturnType<typeof initialTaskSteps> = [];
   const plans: { item_id: string; task_id: string | null; task_title: string | null; due_at: string | null; planned_at: string | null }[] = [];
   const memories: { item_id: string; kind: "short" | "long"; body: string; expires_at: string | null; category: string | null }[] = [];
+  const weights: { item_id: string; kind: string; phase_key: string; multiplier: number; skip: boolean }[] = [];
   for (const item of items) {
     const detail = itemDetail.parse(item.detail);
     const category = (detail.category ?? "").trim().slice(0, 24) || null;
     if (item.item_group === "task") {
       const taskId = crypto.randomUUID();
       const title = item.title.slice(0, 120);
-      const minutes = detail.minutes ?? 25;
       tasks.push({
-        item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, planned_at: detail.startAt, goal: (detail.goal ?? "").slice(0, 200), minutes,
+        item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, planned_at: detail.startAt, goal: (detail.goal ?? "").slice(0, 200),
+        kind: detail.kind, quantity: detail.kind === null ? null : detail.quantity,
       });
-      steps.push(...initialTaskSteps(taskId, title, minutes));
+      created.push({ id: taskId, kind: detail.kind, statedMinutes: detail.minutes });
+      steps.push(...initialTaskSteps(taskId, title, detail.minutes ?? 25));
+    } else if (item.item_group === "memory" && detail.weight) {
+      weights.push({
+        item_id: item.id, kind: detail.weight.kind, phase_key: detail.weight.phaseKey, multiplier: detail.weight.multiplier, skip: detail.weight.skip,
+      });
     } else if (item.item_group === "plan") {
       if ((detail.taskId ?? detail.taskTitle) && (detail.dueAt ?? detail.startAt)) {
         plans.push({ item_id: item.id, task_id: detail.taskId, task_title: detail.taskTitle, due_at: detail.dueAt, planned_at: detail.startAt });
@@ -193,27 +233,24 @@ function applyChanges(items: CallItemRow[], now: number) {
       });
     }
   }
-  return { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories };
+  return { created, args: { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories, p_weights: weights } };
 }
 
-/** 通話で作ったタスクを、覚えていることに沿って一歩ずつに分ける。分けられなかったタスクは見積もりどおりの25分の歩のまま残る。 */
-async function decomposeCreated(db: Db, env: Env, created: { id: string; category: string | null; minutes: number }[]) {
+/**
+ * 通話で作ったタスクを、類型と本人の進め方に沿って工程と歩に分ける。
+ * 分けられなかったタスクは25分の歩と作成時の印のまま残る。
+ */
+async function planCreated(db: Db, env: Env, created: CreatedTask[]) {
   let failed = created.map((task) => task.id);
   let decomposed = 0;
   if (failed.length === 0) return { decomposed, failed };
   try {
-    const memories = activeMemories(db, new Date().toISOString()).then(({ long }) => long.map((memory) => memory.body));
-    for (let attempt = 0; attempt < 2 && failed.length > 0; attempt++) {
-      const [currentTasks, bodies] = await Promise.all([listTasks(db, `id=in.(${failed.join(",")})`), memories]);
-      const results = await Promise.allSettled(currentTasks.map((task) => {
-        const source = created.find((item) => item.id === task.id);
-        return decomposeTask(db, env, task, {
-          memories: bodies, category: source?.category ?? null, totalMinutes: source?.minutes ?? null,
-        });
-      }));
-      failed = currentTasks.filter((_, index) => results[index]?.status === "rejected").map((task) => task.id);
-      decomposed += currentTasks.length - failed.length;
-    }
+    const current = await listTasks(db, `id=in.(${failed.join(",")})`);
+    const results = await Promise.allSettled(current.map((task) => decomposeIntoPlan(db, env, task, {}, {
+      classifyAttempts: CLASSIFY_ATTEMPTS, statedMinutes: created.find((item) => item.id === task.id)?.statedMinutes ?? null,
+    })));
+    failed = current.filter((_, index) => results[index]?.status === "rejected").map((task) => task.id);
+    decomposed = current.length - failed.length;
   } catch {
     logUpstreamStatus("PostgREST", "decompose_context", 0);
   }
@@ -233,13 +270,14 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, prepared, token] = await Promise.all([
+    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, prepared, taskWeights, token] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", "select=*&summary=neq.&order=started_at.desc&limit=3", callRow),
       activeMemories(db, nowIso),
       preparedNotes(db, Date.parse(input.now)),
+      loadAllWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
     ]);
     const [call] = await db.insert("fm_calls", { kind: input.kind }, callRow);
@@ -260,6 +298,7 @@ export const calls = new Hono<AppEnv>()
         recentSummaries: recent.map((item) => item.summary),
         memories: [...memories.long, ...memories.short.slice(0, 8)],
         localMemories: input.localMemories,
+        taskWeights,
         preparedNote: preparedNotesForPrompt(prepared),
       }),
     }, 201);
@@ -268,12 +307,13 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
-    const [[started], categories, open, confirmed, memories] = await Promise.all([
+    const [[started], categories, open, confirmed, memories, weights] = await Promise.all([
       db.select("fm_calls", `select=*&id=eq.${callId}`, callRow),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
       db.select("fm_call_items", `select=item_group,title&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
       activeMemories(db, new Date().toISOString()),
+      loadAllWeights(db),
     ]);
     if (!started) throw new HttpError(404, "call_not_found");
     // 文字起こしは ElevenLabs から取りに行かない。端末が送ってきた分だけを使い、向こうの記録はここで消す。
@@ -301,6 +341,7 @@ export const calls = new Hono<AppEnv>()
           categories: categories.map((category) => category.name),
           open,
           lasting: memories.long.map((memory) => memory.body),
+          weights,
           confirmed,
           noted,
         }),
@@ -316,12 +357,13 @@ export const calls = new Hono<AppEnv>()
     if (outcome.status === "rejected") throw outcome.reason;
     const result = outcome.value;
     const openById = new Map(open.map((task) => [task.id.toLowerCase(), task]));
-    const rows = result.items.map((item) => ({ call_id: callId, ...rowOf(item, openById, c.env.TIME_ZONE) }))
+    const rows = lastWeightOnly(result.items.map((item) => ({ call_id: callId, ...rowOf(item, openById, c.env.TIME_ZONE, weights) })))
       .filter((row) => row.title.length > 0 && !confirmedKeys.has(itemKey(row.item_group, row.title)));
     const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
     const coveredNotes = new Set(result.items.flatMap((item) => (item.notedIndex === null ? [] : [item.notedIndex])));
     // 番号を付けずに title だけ言い換えた同じ内容は見分けられず、メモと2行になって残る。
-    const modelTitles = new Set(rows.map((row) => titleKey(row.title)));
+    // 重みの項目は題名を書き換えるので、書き換える前の題名でもメモと突き合わせる。
+    const modelTitles = new Set([...rows.map((row) => titleKey(row.title)), ...result.items.filter((item) => item.group === "memory" && item.weight !== null).map((item) => titleKey(item.title))]);
     const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
     const floor = noted.filter((item, index) => !coveredNotes.has(index) && !modelTitles.has(titleKey(item.title))
       && !(item.group === "task" && openTitles.has(titleKey(item.title))));
@@ -356,15 +398,15 @@ export const calls = new Hono<AppEnv>()
     const wanted = new Set(ids);
     const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow);
     const changes = applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now());
-    const applied = await db.rpc("fm_apply_call_items", {
+    const applied = await db.rpc("fm_apply_call_review", {
       p_call_id: callId,
       p_item_ids: ids,
-      ...changes,
+      ...changes.args,
       p_category_colors: CATEGORY_COLORS,
       p_end_call: true,
     }, z.number().int().nullable());
     if (applied === null) throw new HttpError(409, "call_items_changed");
-    const { decomposed, failed } = await decomposeCreated(db, c.env, changes.p_tasks);
+    const { decomposed, failed } = await planCreated(db, c.env, changes.created);
     return c.json({ applied, decomposed, decomposeFailed: failed });
   })
   .get("/calls", async (c) => {

@@ -12,11 +12,11 @@ import { initialTaskSteps } from "../src/routes/tasks";
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const itemId = "0f519a02-efaf-4c0e-be11-5fd1e894b178";
 const env = { OPENAI_API_KEY: "k", OPENAI_MODEL: "m", ELEVENLABS_API_KEY: "k", ELEVENLABS_AGENT_ID: "agent_1", TIME_ZONE: "Asia/Tokyo" } as Env;
-const applyRpc = "rpc/fm_apply_call_items";
+const applyRpc = "rpc/fm_apply_call_review";
 
 interface Sent { method: string; table: string; query: string; body: unknown }
 interface Failure { method: string; table: string; nth: number }
-interface FakeOptions { failures?: Failure[]; openTasks?: string[] }
+interface FakeOptions { failures?: Failure[]; openTasks?: string[]; weights?: object[] }
 interface StoredItem { id: string; accepted: boolean | null; item_group?: string }
 
 const applyArgs = z.object({
@@ -24,7 +24,7 @@ const applyArgs = z.object({
   p_item_ids: z.string().array(),
   p_tasks: z.object({
     item_id: z.string(), id: z.string(), title: z.string(), category: z.string().nullable(), due_at: z.string().nullable(),
-    planned_at: z.string().nullable(), goal: z.string(), minutes: z.number(),
+    planned_at: z.string().nullable(), goal: z.string(), kind: z.string().nullable(), quantity: z.number().nullable(),
   }).array(),
   p_steps: z.object({ task_id: z.string(), title: z.string(), minutes: z.number(), position: z.number() }).array(),
   p_plans: z.object({
@@ -33,6 +33,7 @@ const applyArgs = z.object({
   p_memories: z.object({
     item_id: z.string(), kind: z.string(), body: z.string(), expires_at: z.string().nullable(), category: z.string().nullable(),
   }).array(),
+  p_weights: z.object({ item_id: z.string(), kind: z.string(), phase_key: z.string(), multiplier: z.number(), skip: z.boolean() }).array(),
   p_category_colors: z.string().array(),
   p_end_call: z.boolean(),
 });
@@ -46,7 +47,7 @@ function applyItems(storedItems: StoredItem[], body: unknown, endCall: () => voi
   if (args.p_item_ids.some((id) => !storedItems.some((item) => item.id === id))) return null;
   const claim = storedItems.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
   const described = claim.every((item) => {
-    const entries: { item_id: string }[] = item.item_group === "task" ? args.p_tasks : args.p_memories;
+    const entries: { item_id: string }[] = item.item_group === "task" ? args.p_tasks : [...args.p_memories, ...args.p_weights];
     return entries.filter((entry) => entry.item_id === item.id).length === 1;
   });
   if (!described) return null;
@@ -83,7 +84,7 @@ function openTask(title: string) {
 function fakePostgrest(
   call: { ended_at: string | null; summary: string } | null,
   storedItems: StoredItem[] = [],
-  { failures = [], openTasks = [] }: FakeOptions = {},
+  { failures = [], openTasks = [], weights = [] }: FakeOptions = {},
 ) {
   const sent: Sent[] = [];
   const counts = new Map<string, number>();
@@ -123,6 +124,7 @@ function fakePostgrest(
         if (row && row.ended_at === null) row.ended_at = new Date(Date.now()).toISOString();
       })));
     }
+    if (table === "fm_task_kind_weights") return Promise.resolve(Response.json(weights));
     if (table === "fm_tasks" && method === "GET") return Promise.resolve(Response.json(openTasks.map(openTask)));
     return Promise.resolve(Response.json([]));
   });
@@ -149,7 +151,8 @@ function finish(db: Db, body: object) {
 const extracted = {
   summary: "今日は18時から水理学",
   items: [{
-    group: "task", title: "水理学の課題を解く", minutes: 25, dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
+    group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null,
+    dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
   }],
 };
 
@@ -511,6 +514,130 @@ describe("通話の終了処理", () => {
   });
 });
 
+const weightRowOf = (kind: string, phase_key: string, multiplier: number, skip = false) => ({
+  kind, phase_key, multiplier, skip, source: "call", updated_at: "2026-12-01T00:00:00Z",
+});
+
+describe("進め方の変更(weight)", () => {
+  const memory = (weight: object | null, title = "進め方を変える") => ({
+    ...extracted.items[0], group: "memory", title, minutes: null, category: null, goal: null, weight,
+  });
+
+  async function finishWith(items: object[], options: FakeOptions = {}) {
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ ...extracted, items }) } }] }) });
+    const state = fakePostgrest({ ended_at: null, summary: "" }, [], options);
+    const response = await finish(state.db, { transcript: "本人: 進め方を変えたい" });
+    expect(response.status).toBe(200);
+    const body: { items: { id: string; item_group: string; title: string; detail: Record<string, unknown> }[] } = await response.json();
+    return { ...state, items: body.items };
+  }
+
+  it.each([
+    ["skip", "『スライド作成』の『素材を集める』を省略する", { multiplier: 1, skip: true }],
+    ["shorter", "『スライド作成』の『素材を集める』を短めに見積もる", { multiplier: 0.75, skip: false }],
+    ["longer", "『スライド作成』の『素材を集める』を長めに見積もる", { multiplier: 1.5, skip: false }],
+    ["restore", "『スライド作成』の『素材を集める』を基準に戻す", { multiplier: 1, skip: false }],
+  ])("%s は題名を決まった形に書き換え、反映後の値を detail に入れる", async (change, title, effect) => {
+    const { items } = await finishWith([memory({ kind: "slides", phaseKey: "material", change })]);
+    expect(items).toMatchObject([{ item_group: "memory", title, detail: { weight: { kind: "slides", phaseKey: "material", change, ...effect } } }]);
+  });
+
+  it("いまの倍率に掛け、0.25〜4 に切って小数2桁にする", async () => {
+    const current = { weights: [weightRowOf("slides", "build", 0.4), weightRowOf("slides", "outline", 3), weightRowOf("slides", "*", 1.1)] };
+    const { items } = await finishWith([
+      memory({ kind: "slides", phaseKey: "build", change: "shorter" }, "a"),
+      memory({ kind: "slides", phaseKey: "outline", change: "longer" }, "b"),
+      memory({ kind: "slides", phaseKey: "*", change: "shorter" }, "c"),
+    ], current);
+    expect(items.map((item) => item.detail.weight)).toMatchObject([
+      { phaseKey: "build", multiplier: 0.3 },
+      { phaseKey: "outline", multiplier: 4 },
+      { phaseKey: "*", multiplier: 0.83 },
+    ]);
+    expect(items[2]?.title).toBe("『スライド作成』全体を短めに見積もる");
+  });
+
+  it("省略済みの工程をもう一度省略しても倍率はそのままで、短くすると省略は外れる", async () => {
+    const current = { weights: [weightRowOf("slides", "material", 0.5, true)] };
+    const skipped = await finishWith([memory({ kind: "slides", phaseKey: "material", change: "skip" })], current);
+    expect(skipped.items[0]?.detail.weight).toMatchObject({ multiplier: 0.5, skip: true });
+    const shorter = await finishWith([memory({ kind: "slides", phaseKey: "material", change: "shorter" })], current);
+    expect(shorter.items[0]?.detail.weight).toMatchObject({ multiplier: 0.38, skip: false });
+  });
+
+  it.each([
+    ["表に無い類型", { kind: "cooking", phaseKey: "build", change: "shorter" }],
+    ["表に無い工程", { kind: "slides", phaseKey: "polish", change: "shorter" }],
+    ["省略できない工程の省略", { kind: "slides", phaseKey: "build", change: "skip" }],
+    ["類型全体の省略", { kind: "slides", phaseKey: "*", change: "skip" }],
+  ])("%s は weight を捨て、題名はそのままのふつうの記憶として残す", async (_, weight) => {
+    const { items } = await finishWith([memory(weight, "スライドは素材集めを飛ばす")]);
+    expect(items).toMatchObject([{ item_group: "memory", title: "スライドは素材集めを飛ばす", detail: { weight: null } }]);
+  });
+
+  it("task と plan の項目に付いた weight は捨てる", async () => {
+    const weight = { kind: "slides", phaseKey: "material", change: "skip" };
+    const { items } = await finishWith([
+      { ...extracted.items[0], weight },
+      { ...extracted.items[0], group: "plan", title: "今日やる", weight },
+    ]);
+    expect(items.map((item) => item.detail.weight)).toEqual([null, null]);
+  });
+
+  it("同じ(類型, 工程)が複数あれば最後の1件だけ残す", async () => {
+    const { items } = await finishWith([
+      memory({ kind: "slides", phaseKey: "material", change: "shorter" }, "a"),
+      memory({ kind: "slides", phaseKey: "outline", change: "shorter" }, "b"),
+      memory({ kind: "slides", phaseKey: "material", change: "longer" }, "c"),
+    ]);
+    expect(items.map((item) => item.title)).toEqual([
+      "『スライド作成』の『構成を決める』を短めに見積もる", "『スライド作成』の『素材を集める』を長めに見積もる",
+    ]);
+  });
+
+  it("task の項目は類型と量を持ち、類型の範囲を超えた量は切らずに外す", async () => {
+    const task = { ...extracted.items[0], kind: "slides", quantity: 20 };
+    const { items } = await finishWith([task, { ...task, title: "多すぎる", quantity: 5000 }, { ...task, title: "類型なしの量", kind: null }]);
+    expect(items.map((item) => [item.detail.kind, item.detail.quantity])).toEqual([["slides", 20], ["slides", null], [null, null]]);
+  });
+
+  it("モデルが weight で題名を書き換えても、同じ題名のメモは別の行として重ならない", async () => {
+    const title = "スライドの素材集めは省く";
+    const weighted = memory({ kind: "slides", phaseKey: "material", change: "skip" }, title);
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ ...extracted, items: [weighted] }) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { noted: [{ group: "memory", title }], transcript: "本人: 素材集めは省く" });
+    const body: { items: { item_group: string; title: string }[] } = await response.json();
+    expect(body.items).toHaveLength(1);
+    expect(body.items[0]?.title).toContain("素材を集める");
+  });
+
+  it("抽出の問い合わせに、類型・工程の一覧といまの進め方を入れる", async () => {
+    const asked = stubUpstreams();
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { weights: [weightRowOf("slides", "material", 1, true)] });
+    await finish(db, { transcript: "本人: 進め方を変えたい" });
+    const system = asked[0]?.system ?? "";
+    expect(system).toContain("slides=スライド作成(単位: 枚) 工程: outline=構成を決める(省略不可)、material=素材を集める、");
+    expect(system).toContain("いまの進め方（kind/工程の key=変更）: slides/material=省略");
+    expect(system).toContain("すでに覚えていても、今回の通話で話に出たなら weight として出す");
+    expect(system).toContain("本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ");
+  });
+
+  it("apply は weight を p_weights に入れて p_memories に入れず、task の類型と量を p_tasks に入れる", async () => {
+    const state = await finishWith([
+      { ...extracted.items[0], kind: "slides", quantity: 20, minutes: 190 },
+      memory({ kind: "slides", phaseKey: "material", change: "skip" }),
+      { ...memory(null, "朝は図書館"), lasting: true },
+    ]);
+    const response = await postCall(state.db, "apply", { acceptedIds: state.items.map((item) => item.id) });
+    expect(await response.json()).toMatchObject({ applied: 3 });
+    const [args] = applyCalls(state.sent);
+    expect(args?.p_tasks).toMatchObject([{ kind: "slides", quantity: 20 }]);
+    expect(args?.p_weights).toEqual([{ item_id: state.items[1]?.id, kind: "slides", phase_key: "material", multiplier: 1, skip: true }]);
+    expect(args?.p_memories.map((entry) => entry.body)).toEqual(["朝は図書館"]);
+  });
+});
+
 describe("通話の確認結果の反映", () => {
   it("メモ30件と抽出項目20件を大文字の ID で選んでも、50件すべてをタスクとして反映する", async () => {
     const items = Array.from({ length: 50 }, (_, index) => ({
@@ -620,7 +747,7 @@ describe("通話の確認結果の反映", () => {
     expect(z.uuid().safeParse(taskId).success).toBe(true);
     expect(args.p_tasks).toEqual([{
       item_id: task.id, id: taskId, title: task.title, category: "区".repeat(24), due_at: "2026-12-10T09:00:00+09:00", planned_at: null,
-      goal: "提出する", minutes: 60,
+      goal: "提出する", kind: null, quantity: null,
     }]);
     expect(args.p_steps).toEqual(initialTaskSteps(taskId, task.title, 60));
     expect(args.p_plans).toEqual([{ item_id: plan.id, task_id: null, task_title: "水理学", due_at: "2026-12-09T18:00:00+09:00", planned_at: null }]);

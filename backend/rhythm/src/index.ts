@@ -1,6 +1,11 @@
 export * from "./types.js";
 export { cognitiveLoad, personalizedEstimate, type EffortSample } from "./task-estimates.js";
 export {
+  MAX_TASK_MINUTES, TASK_KINDS, estimateTask, planSteps, splitPhaseMinutes,
+  type PhaseWeight, type TaskEstimate, type TaskKind, type TaskKindSpec, type TaskPhaseSpec,
+} from "./task-kinds.js";
+export { TASK_KIND_TABLE, taskKindSpec } from "./task-kind-table.js";
+export {
   BREAK_MINUTES, STEP_MINUTES, capacityFor, isHeavyDeferred, isHeavyPromoted, orderForCondition,
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";

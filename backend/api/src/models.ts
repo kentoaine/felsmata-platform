@@ -33,6 +33,7 @@ export const stepRow = z.object({
   minutes: z.number().int(),
   position: z.number().int(),
   done_at: z.string().nullable(),
+  phase_id: uuid.nullish(),
 });
 export type StepRow = z.infer<typeof stepRow>;
 
@@ -50,8 +51,27 @@ export const taskRow = z.object({
   source: z.enum(["manual", "call", "watch", "import", "mcp", "team"]),
   created_at: z.string(),
   completed_at: z.string().nullable(),
+  kind: z.string().nullish(),
+  quantity: z.number().int().nullish(),
+  estimate_minutes: z.number().int().nullish(),
+  estimate_source: z.enum(["table", "llm", "stated"]).nullish(),
+  estimate_scale: z.number().nullish(),
 });
 export type TaskRow = z.infer<typeof taskRow>;
+
+export const phaseRow = z.object({
+  id: uuid,
+  task_id: uuid,
+  phase_key: z.string(),
+  title: z.string(),
+  todo: z.string(),
+  minutes: z.number().int(),
+  base_minutes: z.number().int(),
+  load: z.enum(["light", "normal", "heavy"]),
+  position: z.number().int(),
+  skipped: z.boolean(),
+});
+export type PhaseRow = z.infer<typeof phaseRow>;
 
 export const prepRow = z.object({
   id: uuid,
@@ -67,6 +87,7 @@ export type PrepRow = z.infer<typeof prepRow>;
 
 export const taskWithSteps = taskRow.extend({
   fm_task_steps: stepRow.array(),
+  fm_task_phases: phaseRow.array().default([]),
   fm_prep_requests: prepRow.array().optional(),
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
