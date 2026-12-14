@@ -139,11 +139,14 @@ def update(agent_id: str, key: str, with_prompt: bool) -> None:
 
 def main() -> None:
     args = sys.argv[1:]
+    key_from_stdin = "--key-from-stdin" in args
+    if key_from_stdin:
+        args.remove("--key-from-stdin")
     if args and args[0] not in ("--update",):
         sys.exit("使い方: create_agent.py [--update AGENT_ID [--with-prompt]]")
     if args and (len(args) < 2 or any(arg not in ("--with-prompt",) for arg in args[2:])):
         sys.exit("使い方: create_agent.py [--update AGENT_ID [--with-prompt]]")
-    key = getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
+    key = sys.stdin.readline().strip() if key_from_stdin else getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
     if not key:
         sys.exit("キーが空。")
     if args:
