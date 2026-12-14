@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import FELSMATA
 
-struct CallStartBodyTests {
+struct CallStartInputTests {
     @Test func startBodyCarriesEveryFieldOfTheDayInput() throws {
         let routine = LifeRoutine(breakfast: 420, lunch: 720, dinner: 1140, prepMinutes: 30)
         let day = DayInput(now: Date(timeIntervalSince1970: 1_800_000_000), events: [], sleep: [], routine: routine)
