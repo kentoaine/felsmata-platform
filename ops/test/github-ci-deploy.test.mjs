@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { generateKeyPairSync } from "node:crypto";
 import { runCiDeploy } from "../ci-deploy.mjs";
-import { setupVault } from "../cli.mjs";
+import { importEnvToVault, setupVault } from "../cli.mjs";
 import { execute } from "../broker/process.mjs";
 import { runBrokeredOperation } from "../broker/runner.mjs";
 import { MemoryVault } from "../broker/vault.mjs";
@@ -191,6 +191,29 @@ test("vault setup は既存の値を保ち、任意スキップ・新規生成�
   assert.ok((await vault.get("OAUTH_CODE_HMAC_KEY")).length >= 32);
   assert.equal(await vault.has("SLACK_TOKEN_KEY"), false);
   assert.equal(answers.length, 0);
+});
+
+test("vault import-env は既知鍵だけを検証して取り込み、既存を保護し未知鍵を除外する", async () => {
+  const vault = new MemoryVault({ OPENAI_API_KEY: "existing-openai" });
+  const envFile = [
+    "# comment",
+    "OPENAI_API_KEY=new-openai",
+    "export GEMINI_API_KEY='dummy-gemini'",
+    'ANTHROPIC_API_KEY="dummy-anthropic"',
+    "SARASHINA_API_KEY=dummy-sarashina",
+    "TYPESAFE_API_KEY=dummy-jev",
+    "VITE_SUPABASE_URL=https://example.invalid",
+    "UNRELATED_KEY=ignored"
+  ].join("\n");
+  const first = await importEnvToVault({ filePath: "/dummy/.env", vault, readEnv: async () => envFile });
+  assert.deepEqual(first.saved, ["GEMINI_API_KEY", "ANTHROPIC_API_KEY", "SARASHINA_API_KEY", "TYPESAFE_API_KEY"]);
+  assert.deepEqual(first.skippedExisting, ["OPENAI_API_KEY"]);
+  assert.deepEqual(first.ignoredUnknown, ["VITE_SUPABASE_URL", "UNRELATED_KEY"]);
+  assert.equal(await vault.get("OPENAI_API_KEY"), "existing-openai");
+  assert.equal(await vault.get("SARASHINA_API_KEY"), "dummy-sarashina");
+  const second = await importEnvToVault({ filePath: "/dummy/.env", vault, overwrite: true, readEnv: async () => "OPENAI_API_KEY=rotated-openai\n" });
+  assert.deepEqual(second.saved, ["OPENAI_API_KEY"]);
+  assert.equal(await vault.get("OPENAI_API_KEY"), "rotated-openai");
 });
 
 test("Actions の権限・固定 SHA・本番ゲート・ステップ限定の4鍵を検査する", async () => {

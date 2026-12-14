@@ -6,8 +6,9 @@ import { generateSecretValue, getSecretSpec, loadCatalog, validateSecretValue, v
 
 test("実際の Worker と WEB の全キーにカタログが一致する", () => {
   const catalog = loadCatalog();
-  assert.equal(catalog.length, 20);
+  assert.equal(catalog.length, 25);
   assert.equal(catalog.filter(s => s.required && s.target === "worker-secret").length, 6);
+  assert.equal(catalog.filter(s => s.target === "vault-only").length, 5);
   assert.deepEqual(verifyCatalogSync(resolve(import.meta.dirname, "../..")), []);
 });
 

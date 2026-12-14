@@ -13,7 +13,7 @@ import { readMigrations } from "./deploy/supabase-migrate.mjs";
 const root = resolve(import.meta.dirname, "..");
 const usage = `使い方: node ops/cli.mjs <コマンド>
   catalog check | secrets scan | migrations check
-  vault setup | vault status | vault set <鍵名> | vault import-file <鍵名> <PEMパス> | vault generate <鍵名>
+  vault setup | vault status | vault set <鍵名> | vault import-file <鍵名> <PEMパス> | vault import-env <ENVパス> [--overwrite] | vault generate <鍵名>
   run secrets:status | run secrets:sync-github | run secrets:sync-worker [--allow-partial]
   run db:migrate-plan | run db:migrate-baseline --through <最終適用版> | run db:migrate-apply
   run worker:deploy-api | run worker:deploy-web | run deploy:backend [--without-web]
@@ -60,6 +60,31 @@ export async function setupVault({ vault, ask = prompt, tell = console.error, re
   return { saved };
 }
 
+export async function importEnvToVault({ filePath, vault, overwrite = false, readEnv = path => readFile(path, "utf8") }) {
+  const byName = new Map(loadCatalog().filter(item => item.target !== "web-build-var").map(item => [item.name, item]));
+  const parsed = new Map();
+  const ignoredUnknown = [];
+  for (const rawLine of (await readEnv(filePath)).split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = /^(?:export\s+)?([A-Z][A-Z0-9_]*)=(.*)$/.exec(line);
+    if (!match) continue;
+    const [, name, rawValue] = match;
+    if (!byName.has(name)) { ignoredUnknown.push(name); continue; }
+    let value = rawValue.trim();
+    if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) value = value.slice(1, -1).replaceAll("\\n", "\n");
+    else if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) value = value.slice(1, -1);
+    parsed.set(name, validateSecretValue(byName.get(name), value));
+  }
+  const saved = [], skippedExisting = [];
+  for (const [name, value] of parsed) {
+    if (!overwrite && await vault.has(name)) { skippedExisting.push(name); continue; }
+    await vault.set(name, value, { overwrite });
+    saved.push(name);
+  }
+  return { saved, skippedExisting, ignoredUnknown };
+}
+
 function parseFlags(args) {
   const options = {};
   const flags = new Map([["--without-web", "withoutWeb"], ["--allow-partial", "allowPartial"], ["--with-prompt", "withPrompt"], ["--through", "through"]]);
@@ -95,6 +120,9 @@ async function main([group, action, ...args]) {
     return setupVault({ vault });
   }
   if (action === "status" && !args.length) return vault.status(loadCatalog().filter(s => s.target !== "web-build-var").map(s => s.name));
+  if (action === "import-env" && (args.length === 1 || (args.length === 2 && args[1] === "--overwrite"))) {
+    return importEnvToVault({ filePath: args[0], vault, overwrite: args[1] === "--overwrite" });
+  }
   if (!["set", "import-file", "generate"].includes(action) || args.length !== (action === "import-file" ? 2 : 1)) throw new Error(usage);
   const spec = getSecretSpec(args[0]);
   if (spec.target === "web-build-var") throw new Error("公開変数はビルド時に設定します。");

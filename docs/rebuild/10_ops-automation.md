@@ -4,7 +4,7 @@
 
 ## 鍵と審査の境界
 
-- [鍵カタログ](../../ops/secrets/catalog.json) に Worker 用14種、デプロイ専用3種、WEB 公開変数3種を定義する。Mac の Keychain サービスは `com.felsmata.ops-broker`。DB 接続文字列は psql、Cloudflare 認証情報は認証を伴う Wrangler、ElevenLabs の鍵は同期スクリプトの標準入力に渡る。
+- [鍵カタログ](../../ops/secrets/catalog.json) に Worker 用14種、デプロイ専用3種、Keychain 保管用の予備プロバイダー鍵5種（Sarashina / Jev / Slack 署名 / Gemini / Claude）、WEB 公開変数3種を定義する。Mac の Keychain サービスは `com.felsmata.ops-broker`。DB 接続文字列は psql、Cloudflare 認証情報は認証を伴う Wrangler、ElevenLabs の鍵は同期スクリプトの標準入力に渡る。
 - エージェントが CLI に渡せるのは定義済みの操作名と引数だけ。審査先は loopback に限定し、リダイレクトを拒否する。審査対象は操作、対象、Git SHA、鍵名、未適用 SQL または更新内容。審査拒否、通信・形式エラー、30秒のタイムアウトでは対象操作を停止する。
 - この境界は CLI を通る操作に適用される。同じ macOS アカウントの任意コードを隔離する機能はない。運用には、本人が内容を確認したチェックアウト、依存パッケージ、ローカル LLM を使う。
 - `~/.local/state/felsmata-ops/audit.jsonl` に、許可・終了時刻、操作、Git SHA、要求した鍵名、判定理由、終了コード、取得できた Version ID を記録する。ディレクトリは `0700`、ファイルは `0600`。子プロセスの診断、CLI の結果、監査の文字列は既知の値・エンコード表現・トークン形式をマスクする。
@@ -20,6 +20,8 @@ GitHub の `production` Environment に同期するのは Cloudflare 認証2種�
    ```sh
    node ops/cli.mjs catalog check
    node ops/cli.mjs vault setup
+   # 手元の一時 .env ファイル（リポジトリ外）から登録済みカタログ鍵を一括取り込みする場合（取り込み後は一時ファイルを削除）
+   # node ops/cli.mjs vault import-env /path/to/local.env
    node ops/cli.mjs vault status
    ```
 
@@ -38,6 +40,11 @@ GitHub の `production` Environment に同期するのは Cloudflare 認証2種�
    | `SLACK_CLIENT_ID`、`SLACK_CLIENT_SECRET` | Slack 連携時 | 対象 App の Basic Information → App Credentials。[Slack API](https://api.slack.com/apps) |
    | `SLACK_TOKEN_KEY` | Slack 連携時 | 既存環境を管理する本人の保管先（32バイトの Base64）。新規環境なら `vault setup` で生成 |
    | `SUPABASE_SERVICE_ROLE_KEY` | Slack 連携時 | Project Settings → API Keys の service_role。[Supabase Dashboard](https://supabase.com/dashboard) |
+   | `SARASHINA_API_KEY` | 任意（Keychain 保管） | Sarashina（ブッチング相談文生成）の API キー |
+   | `TYPESAFE_API_KEY` | 任意（Keychain 保管） | Jev（ブッチング会議参加判定・Typesafe）の API キー |
+   | `SLACK_SIGNING_SECRET` | 任意（Keychain 保管） | Slack API → Your Apps → Basic Information の Signing Secret |
+   | `GEMINI_API_KEY` | 任意（Keychain 保管） | Google AI Studio の Gemini API キー |
+   | `ANTHROPIC_API_KEY` | 任意（Keychain 保管） | Anthropic Console の Claude API キー |
 
 3. GitHub の対象リポジトリ `kentoaine/felsmata-platform` で、初回マージの前に次を設定する。
 

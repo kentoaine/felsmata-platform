@@ -1,6 +1,6 @@
 const mask = "[REDACTED]";
 const privateKey = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g;
-const tokens = /(?:sk-|sbp_|sb_secret_)[A-Za-z0-9._-]+|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
+const tokens = /(?:sk-|sbp_|sb_secret_)[A-Za-z0-9._-]+|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g;
 
 export function secretVariants(secretValues) {
   const variants = new Set();

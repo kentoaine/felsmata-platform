@@ -16,7 +16,9 @@ test("秘密形式ごとにファイル名とルールのみを報告する", ()
   const dummy = "a".repeat(35);
   const cases = [
     ["-----BEGIN " + "RSA PRIVATE KEY-----", "private-key"],
+    ["sk-ant-" + dummy, "anthropic-token"],
     ...["sk-", "sk-proj-", "sk-live-", "sk-svcacct-"].map(prefix => [prefix + dummy, "openai-token"]),
+    ["AIza" + "A".repeat(35), "google-api-key"],
     ["sbp_" + dummy, "supabase-token"], ["sb_secret_" + dummy, "supabase-secret"],
     ["xoxb-" + dummy, "slack-token"], ["ghp_" + dummy, "github-token"], ["github_pat_" + dummy, "github-pat"],
     ["postgresql://test:" + dummy + "@db.example.org/db", "postgres-password"],

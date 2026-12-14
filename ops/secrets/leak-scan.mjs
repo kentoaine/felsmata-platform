@@ -4,7 +4,9 @@ import { execute } from "../broker/process.mjs";
 
 const contentRules = [
   ["private-key", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/],
-  ["openai-token", /\bsk-(?:proj-|live-|svcacct-)?[A-Za-z0-9_-]{20,}\b/],
+  ["anthropic-token", /\bsk-ant-[A-Za-z0-9_-]{20,}\b/],
+  ["openai-token", /\bsk-(?!ant-)(?:proj-|live-|svcacct-)?[A-Za-z0-9_-]{20,}\b/],
+  ["google-api-key", /\bAIza[0-9A-Za-z_-]{35}\b/],
   ["supabase-token", /\bsbp_[A-Za-z0-9]{20,}\b/],
   ["supabase-secret", /\bsb_secret_[A-Za-z0-9_-]{20,}\b/],
   ["slack-token", /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/],
