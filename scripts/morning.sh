@@ -2,6 +2,7 @@
 # 朝の一括手順。番号を選ぶと、その手順だけを実行する。値は画面に出さない。
 # 使い方: scripts/morning.sh        （メニュー）
 #         scripts/morning.sh 3      （手順 3 だけ）
+# Keychain とローカル審査を使う自動デプロイ: node ops/cli.mjs run deploy:backend
 set -eu
 root=${0:A:h:h}
 api=$root/backend/api
@@ -91,6 +92,7 @@ run() {
   esac
 }
 
+say "自動デプロイは node ops/cli.mjs run deploy:backend（初回設定は docs/rebuild/10_ops-automation.md）。"
 if [[ $# -gt 0 ]]; then
   run $1
   exit

@@ -1,3 +1,4 @@
+import { exportPKCS8, generateKeyPair } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendVoipPush } from "../src/apns";
 import type { Env } from "../src/env";
@@ -10,9 +11,8 @@ const start = Date.parse("2026-12-08T08:00:00+09:00");
 const push = { callId: "c", kind: "evening", expiresAt: "2026-12-08T08:01:00Z" } as const;
 
 async function throwawayKey(): Promise<string> {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]) as CryptoKeyPair;
-  const bytes = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey) as ArrayBuffer);
-  return ["-----BEGIN PRIVATE KEY-----", btoa(String.fromCharCode(...bytes)), "-----END PRIVATE KEY-----", ""].join("\n");
+  const { privateKey } = await generateKeyPair("ES256", { extractable: true });
+  return exportPKCS8(privateKey);
 }
 
 function jwtPart(part: string): unknown {

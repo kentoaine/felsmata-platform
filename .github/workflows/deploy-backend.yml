@@ -1,0 +1,74 @@
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/supabase/migrations/**'
+      - 'backend/api/**'
+      - 'backend/rhythm/**'
+      - 'apps/butchingu/web/**'
+      - 'ops/**'
+  workflow_dispatch:
+    inputs:
+      target:
+        description: デプロイ対象
+        type: choice
+        options: [all, db, api, web]
+        default: all
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-backend-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.repository == 'kentoaine/felsmata-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql postgresql-contrib
+          pg_config --bindir >> "$GITHUB_PATH"
+      - run: node ops/cli.mjs catalog check
+      - run: node ops/cli.mjs secrets scan
+      - run: node --test ops/test/*.test.mjs
+      - run: sh backend/supabase/tests/run.sh
+
+  deploy:
+    needs: verify
+    if: github.repository == 'kentoaine/felsmata-platform' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - run: npm ci
+        working-directory: backend/api
+      - run: npm ci
+        working-directory: apps/butchingu/web
+      - name: Deploy
+        env:
+          DEPLOY_TARGET: ${{ inputs.target || 'all' }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: node ops/ci-deploy.mjs --target "$DEPLOY_TARGET"
