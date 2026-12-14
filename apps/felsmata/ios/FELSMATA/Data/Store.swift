@@ -34,6 +34,7 @@ final class Store {
     var tasks: [TaskItem] = []
     private(set) var completedPageIsFull = false
     var inbox: [InboxItem] = []
+    var teamOffers: [TeamTaskDTO] = []
     var timeline: [Slot] = []
     var lifeBlocks: [LifeBlock] = []
     var lifeRoutine = LifeRoutine()
@@ -125,6 +126,7 @@ final class Store {
         }
         await refreshDay()
         await refreshCalls()
+        await refreshTeamOffers()
     }
 
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。

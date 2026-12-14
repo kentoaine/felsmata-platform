@@ -16,6 +16,7 @@ const started = { taskId, plannedMinutes: 25, startedAt, completed: false };
 function endpoint(visibleTask = true) {
   const writes: unknown[] = [];
   const fetcher = vi.fn((url: string, init: RequestInit) => {
+    if (new URL(url).pathname === "/rest/v1/fm_group_task_links") return Promise.resolve(Response.json([]));
     expect(new URL(url).pathname).toBe("/rest/v1/rpc/fm_upsert_focus_session");
     expect(init.method).toBe("POST");
     if (typeof init.body !== "string") throw new Error("expected JSON body");

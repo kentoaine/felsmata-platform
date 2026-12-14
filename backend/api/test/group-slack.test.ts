@@ -116,6 +116,22 @@ it("導入のコールバックで本人の JWT での state・owner の確認�
   expect(service).not.toHaveBeenCalled();
 });
 
+it.each([
+  ["bad_redirect_uri", "slack_redirect_mismatch"],
+  ["oauth_authorization_url_mismatch", "slack_redirect_mismatch"],
+  ["invalid_code", "slack_code_expired"],
+  ["code_already_used", "slack_code_expired"],
+  ["bad_client_secret", "slack_app_misconfigured"],
+  ["invalid_client_id", "slack_app_misconfigured"],
+  ["something_new", "slack_request_failed"],
+])("導入で Slack が %s と断ったら、直す場所が分かる %s を返し、保存しない", async (slackError, code) => {
+  const { provider, service } = mockServices(stateRows, Response.json({ ok: false, error: slackError }));
+  const res = await complete();
+  expect([res.status, await res.json()]).toEqual([502, { error: code }]);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(service).not.toHaveBeenCalled();
+});
+
 it("正しい Bot を確かめてから、グループに結び付けた暗号文だけを service role の窓口で本人の ID と一緒に保存する", async () => {
   const { db, provider, service } = mockServices(stateRows, Response.json(grant),
     Response.json({ ok: true, team_id: "T1", user_id: "U1" }));

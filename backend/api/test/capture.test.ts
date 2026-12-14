@@ -286,14 +286,14 @@ describe("POST /v1/capture/extract", () => {
     if (!task) throw new Error("missing task");
     const adopted = { ...taskWithSteps.parse(task), status: "open" };
     db.fetcher.mockClear().mockResolvedValueOnce(Response.json([adopted])).mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([adopted]));
+      .mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([adopted]));
     const response = await app.request(`/v1/tasks/${task.id}`, {
       method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "open" }),
     }, fakeScheduler().bindings);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(adopted);
     expect(db.fetcher.mock.calls.map(([url, init]) => `${String(init.method)} ${new URL(url).searchParams.get("select") ?? ""}`))
-      .toEqual(["PATCH *", "GET planned_at", expect.stringMatching(/^GET \*/)]);
+      .toEqual(["PATCH *", "GET planned_at", "GET group_task_id", expect.stringMatching(/^GET \*/)]);
   });
 });
 
