@@ -37,7 +37,7 @@ step2() {
   else
     say "  ファイルが見つからない。あとでもう一度 scripts/morning.sh 2"
   fi
-  say "NOTION_* は Notion の公開インテグレーションの値。作り方と戻り先の URL は docs/rebuild/06_morning-checklist.md の「Notion の取り込み」。"
+  say "NOTION_* は Notion の公開インテグレーションの値。戻り先の URL は API の OAuth コールバックと一致させる。"
   say "APNS_TEAM_ID・OPENAI_MODEL・ELEVENLABS_AGENT_ID は秘密ではないので wrangler.toml の [vars] にある。"
 }
 

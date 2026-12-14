@@ -173,7 +173,7 @@ export interface PlanTarget {
   title?: string;
 }
 
-/** 根拠の文献（docs/research の2文書に対応）。 */
+/** 計画の根拠に使った文献。 */
 export type EvidenceKey =
   | "watson2015" | "vanDongen2003" | "belenky2003" | "phillips2017" | "windred2024"
   | "haghayegh2019" | "stutz2019" | "craven2022"

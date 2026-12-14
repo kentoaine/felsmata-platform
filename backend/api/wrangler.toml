@@ -21,8 +21,7 @@ SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
 APNS_TEAM_ID = "VNKR8Z6NX4"
 OPENAI_MODEL = "gpt-6-luna"
-# 旧オリジンの許可は一時的なもの。切り替えが済んだら削除する。
-BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev,https://butchingu-web.kento-kaduno-lp.workers.dev"
+BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev"
 ELEVENLABS_AGENT_ID = "agent_4701m96ry69bf1n9s8vdfk1dxggq"
 
 # ElevenLabs に残った通話の記録（終了済みの会話）を消す。通話の終わりにも1件ずつ消しているので、これは消し損ねを拾う。

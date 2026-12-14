@@ -28,7 +28,7 @@ const failures = [];
 const files = [];
 walk(ROOT, files);
 
-const sourceRoot = /^(apps\/[^/]+\/(ios|src)|backend)(\/|$)/;
+const sourceRoot = /^(apps\/[^/]+\/(ios|src|web)|backend)(\/|$)/;
 const forbiddenSegment = /^(mocks?|prototypes?)$/i;
 
 for (const path of files) {
@@ -37,7 +37,7 @@ for (const path of files) {
   const parts = name.split("/");
   if (parts.some((part) => forbiddenSegment.test(part))) {
     failures.push(
-      `${name} はアプリのソースの中にあります。モックとプロトタイプは apps/<name>/mocks/<内容>-<日付>/ に置き、ios・src・backend の中には置かないでください。`,
+      `${name} はアプリのソースの中にあります。画面の試作と検討資料は非公開の資料庫で管理してください。`,
     );
   }
 }

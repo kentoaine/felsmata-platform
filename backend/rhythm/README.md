@@ -2,7 +2,7 @@
 
 FELSMATA の生活リズムのエンジン。今日の予定・睡眠の記録・抱えているタスク・食事の状況から、1日の計画（起床と就寝の目安、食事の時刻、空き時間の使い方、今やること）を作る。Cloudflare Worker から読み込んで使う前提の、ランタイムに依存しない TypeScript。
 
-旧 FELSMATA-app の `packages/felsmata-rhythm` から移した（[目録 B1](../../docs/rebuild/05_legacy-reuse.md)）。根拠の文献は `src/evidence.ts` にある。
+根拠の文献は [src/evidence.ts](src/evidence.ts) にある。
 
 ## 使い方
 

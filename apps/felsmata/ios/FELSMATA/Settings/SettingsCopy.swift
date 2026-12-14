@@ -1,7 +1,7 @@
 import Foundation
 
 /// 設定の説明文。何を端末に置き、何を送り、何を保存しないかを、事実のとおりに書く。
-/// 健康に関する言い方は docs/legal/expression-guardrails.md に従い、診断・治療・効果を断定しない。
+/// 健康に関する文言では診断・治療・効果を断定しない。
 enum SettingsCopy {
     static let healthFooter = """
     睡眠・心拍・心拍変動・呼吸数を読みます。心拍などの数値はこのiPhoneの中に置きます。\

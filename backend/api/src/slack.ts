@@ -143,9 +143,9 @@ export function memberMessage(displayName: string, text: string) {
   return `${escapeText(name)} さんからの連絡（ブッチングから送信）\n${escapeText(text)}`;
 }
 
-// 流れA の文面（AC-2-08、13:25 の決定）。「会議の参加は厳しいかも」と段階だけで、受けるのは low だけ。
+// チーム通知の文面。「会議の参加は厳しいかも」と段階だけで、受けるのは low だけ。
 // 段階の言葉は WEB のコンディション画面（apps/butchingu/web/src/conditions.ts）の low と同じ。
-// 会議名・回復の見込み・軸・数値は入れない（docs/rebuild/butchingu/05_slack-connect.md）。
+// 会議名・回復の見込み・軸・数値は入れない。
 export function conditionNoticeText(displayName: string, level: "low") {
   z.literal("low").parse(level);
   return `${escapeText(displayName)}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。`;

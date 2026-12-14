@@ -9,4 +9,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: node --test scripts/check-repository-content.test.mjs
+      - run: node scripts/check-repository-content.mjs
       - run: node scripts/check-no-copied-prototypes.mjs

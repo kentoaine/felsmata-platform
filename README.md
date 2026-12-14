@@ -1,26 +1,24 @@
-# felsmata-platform
+# FELSMATA とブッチング
 
-FELSMATA アプリ（個人の予定とタスク）とブッチング（FELSMATA 利用者のチーム）を、1つのリポジトリで作り直すための場所。
+FELSMATA で個人の予定とタスクを組み立て、ブッチングでチームの作業を調整します。両方のアプリが同じ API とデータベースを使います。
 
-2026-12-06 時点ではコードを置いていない。作り直しに必要なコンテキストと素材を、次のように分けて置いた。
-
-| 層 | 場所 | 中身 |
+| 開発対象 | 入り口 | 主な実装 |
 |---|---|---|
-| FELSMATA アプリ（個人・iPhone） | [apps/felsmata/](apps/felsmata/) | 資料、キャラクターの素材、モック |
-| ブッチング（チーム・WEB） | [apps/butchingu/](apps/butchingu/) | 資料、アイコンとロゴの案、モック |
-| 共有バックエンド | [backend/](backend/) | 2つが共有する Supabase・API・MCP の置き場所 |
-| 作り直しの前提 | [docs/rebuild/](docs/rebuild/) | 目的と範囲、旧資産の地図、未決事項、最新版の言語化、構成と旧コードの扱い、移す候補の目録 |
-| 事業コンテキスト | [docs/felsmata-context/](docs/felsmata-context/) | 現在の正、置き換わった前提、判断原則、ブッチングとの関係 |
-| 両アプリ共通の凍結資料 | [docs/sources/](docs/sources/) | 統合要件 v1.0 と判定表（写した時点のもの） |
+| FELSMATA | [iOS と Apple Watch](apps/felsmata/README.md) | SwiftUI、予定、タスク、コンディション、通話 |
+| ブッチング | [Web](apps/butchingu/README.md) | React、Vite、グループ、タスク、共有設定 |
+| 共有機能 | [バックエンド](backend/README.md) | Cloudflare Workers、Supabase、計画ロジック、MCP |
 
-読む順番と各ファイルの用途は [docs/README.md](docs/README.md)、AI 向けの指示は [AGENTS.md](AGENTS.md)。
+## 開発時の確認
 
-## 関連リポジトリ
+[開発ルール](AGENTS.md) を読み、対象のディレクトリでテストします。リポジトリ直下では以下を実行できます。
 
-| リポジトリ | 役割 |
-|---|---|
-| `kentoaine/FELSMATA-app` | 旧 FELSMATA アプリ（SwiftUI、Cloudflare Worker、Supabase） |
-| `kentoaine/butchingu` | 旧ブッチング（SwiftUI、Cloudflare Workers） |
-| `kentoaine/felsmata-design-harness` | 両アプリ共通の UI 原則・トークン・レビュー基準 |
-| `kentoaine/FELSMATA` | 会社の戦略・ブランド資料。分担は [docs/company.md](docs/company.md) |
-| `kentoaine/FELSMATA-lp` | 公開 LP |
+```sh
+node --test scripts/*.test.mjs
+node scripts/check-repository-content.mjs
+node scripts/check-no-copied-prototypes.mjs
+node scripts/check-ios-db-errors.mjs
+node scripts/check-swift-file-length.mjs
+node scripts/check-theme-tokens.mjs
+```
+
+アプリの実装、テスト、動作に必要なリソース、設定例と開発手順を管理します。個人の記録、事業資料、過去の要件、試作、録画は持ち込まないでください。Issue や PR の再現例にも架空のデータを使います。
