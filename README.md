@@ -22,3 +22,9 @@ node scripts/check-theme-tokens.mjs
 ```
 
 アプリの実装、テスト、動作に必要なリソース、設定例と開発手順を管理します。個人の記録、事業資料、過去の要件、試作、録画は持ち込まないでください。Issue や PR の再現例にも架空のデータを使います。
+
+## 配信の入口
+
+リポジトリ直下で `node ops/cli.mjs catalog check` を実行すると、[登録項目の定義](ops/secrets/catalog.json) とアプリの設定を照合できます。`node ops/cli.mjs vault status` は鍵の登録有無だけを表示します。どちらも配信は行いません。
+
+本番への反映が承認された場合は、[配信用 CLI](ops/cli.mjs) で対象の操作を選びます。`node ops/cli.mjs run deploy:backend` は DB・API・Web をまとめて更新します。

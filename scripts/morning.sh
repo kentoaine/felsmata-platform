@@ -92,7 +92,7 @@ run() {
   esac
 }
 
-say "自動デプロイは node ops/cli.mjs run deploy:backend（初回設定は docs/rebuild/10_ops-automation.md）。"
+say "配信前の確認手順は README.md の「配信の入口」を参照してください。"
 if [[ $# -gt 0 ]]; then
   run $1
   exit
