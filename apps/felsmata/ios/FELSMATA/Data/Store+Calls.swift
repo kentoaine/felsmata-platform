@@ -7,7 +7,7 @@ extension Store {
         let previous = callScheduleWrite
         let write = Task<Void, Never> {
             await previous?.value
-            guard let profile else { return }
+            guard !Task.isCancelled, let profile else { return }
             do {
                 let timing = try database.callTiming(now: now)
                 let from = now.addingTimeInterval(-EventEnd.callDelay)
@@ -17,6 +17,7 @@ extension Store {
                 let possible = rules.checkinAfter.map { ScheduledCalls.Ring(at: $0.addingTimeInterval(EventEnd.callDelay), kind: "checkin") }
                 let safe = EventEnd.times(events: upcoming, calls: possible, profile: profile, blocks: lifeBlocks, now: now)
                 try await EventEnd.cancelPending(keeping: safe, database: database)
+                try Task.checkCancellation()
                 let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
                 let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
                 try await EventEnd.schedule(dates, database: database)
@@ -25,7 +26,7 @@ extension Store {
             }
         }
         callScheduleWrite = write
-        await write.value
+        await withTaskCancellationHandler { await write.value } onCancel: { write.cancel() }
     }
 
     func sendEventTasks() async {

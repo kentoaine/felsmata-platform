@@ -46,6 +46,8 @@
 	<string>キャラクターとの通話に使います。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>電話に出やすい場所と出にくい場所を、このiPhoneの中だけで覚えるために使います。位置はサーバーに送りません。</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>アプリを閉じていても、電話に出やすい場所への出入りをこのiPhoneの中だけで覚えるために使います。位置はサーバーに送りません。</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

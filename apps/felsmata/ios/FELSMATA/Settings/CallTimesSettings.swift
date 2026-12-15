@@ -169,6 +169,7 @@ private struct CallLearningSettings: View {
 
 private struct CallPlaceSettings: View {
     @Environment(Store.self) private var store
+    @AppStorage("requestedAlwaysLocation") private var requestedAlways = false
     @State private var failure: String?
     @State private var removing = false
     private let reader = PlaceReader.shared
@@ -203,6 +204,17 @@ private struct CallPlaceSettings: View {
                 if reader.point == nil {
                     Button("現在地を確認", systemImage: "location") { reader.refresh() }
                 }
+                if reader.authorization == .authorizedWhenInUse, !requestedAlways {
+                    Button("出入りを覚える（常に許可）", systemImage: "location.circle") {
+                        requestedAlways = true
+                        reader.enableAlways()
+                    }
+                } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link(destination: url) {
+                        Label(reader.canMonitor ? "出入りを覚える・オン" : "出入りを覚える・オフ", systemImage: "location.circle")
+                    }
+                }
+                if reader.regionFailure { Text("出入りを確認できませんでした") }
             } else if reader.authorization == .notDetermined {
                 Button("使用中の現在地を許可", systemImage: "location") { reader.enable() }
             } else if let url = URL(string: UIApplication.openSettingsURLString) {

@@ -94,6 +94,7 @@ final class AppModel {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-sampleData") { return }
         #endif
+        PlaceReader.shared.storeWhenReady = { [weak self] in await self?.readyStore() }
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in self?.updateVoipToken(token) }
         callKit.onAnswer = { [weak self] id, kind in
@@ -192,24 +193,11 @@ final class AppModel {
         return store
     }
 
-    func respondToEvent(id: String, owner: UUID, reply: EventEnd.Reply, text: String?) async {
-        do {
-            let opened = store?.database.owner == owner ? store : nil
-            let db = try opened?.database ?? LocalDatabase.onDevice(owner: owner)
-            guard try EventEnd.respond(id: id, reply: reply, text: text, database: db) else { return }
-            guard let store = await readyStore(), store.database.owner == owner else { return }
-            if reply == .call { store.startCall() }
-            if reply == .add { await store.sendEventTasks() }
-            await store.scheduleCalls(now: .now)
-        } catch {
-            Store.logger.error("event_reply_failed")
-        }
-    }
-
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
         defer { isSigningOut = false }
+        PlaceReader.shared.attach(nil)
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
         await pendingRegistration?.task.value
         await store?.callScheduleWrite?.value

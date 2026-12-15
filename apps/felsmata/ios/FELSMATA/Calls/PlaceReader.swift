@@ -75,6 +75,10 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     static let shared = PlaceReader()
     private let manager = CLLocationManager()
     private weak var store: Store?
+    @ObservationIgnored var storeWhenReady: @MainActor () async -> Store? = { nil }
+    private let visits = PlaceVisits()
+    private(set) var regionFailure = false
+    private(set) var canMonitor = false
     private(set) var places: [SavedPlace] = []
     private(set) var point: CLLocation?
     private(set) var authorization: CLAuthorizationStatus = .notDetermined
@@ -92,18 +96,19 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     var currentPlace: PlaceReading? {
-        guard isEnabled, let point, let place = SavedPlace.nearest(to: point, in: places) else { return nil }
-        return PlaceReading(label: place.label, measuredAt: point.timestamp)
+        isEnabled ? visits.reading(point: point, places: places) : nil
     }
 
     var isEnabled: Bool { authorization == .authorizedWhenInUse || authorization == .authorizedAlways }
 
     func attach(_ store: Store?) {
         self.store = store
+        visits.clear()
         point = nil
         places = []
+        readPermission()
         reload()
-        refresh()
+        if isEnabled, store != nil { manager.requestLocation() }
     }
 
     func reload() {
@@ -114,17 +119,58 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
             places = []
             failed = true
         }
+        if let last = visits.last, !places.contains(where: { $0.id == last.id }) { visits.clear() }
+        syncRegions()
         reschedule()
     }
 
     func enable() { manager.requestWhenInUseAuthorization() }
 
-    func refresh() {
+    func enableAlways() {
+        guard authorization == .authorizedWhenInUse else { return }
+        manager.requestAlwaysAuthorization()
+    }
+
+    private func readPermission() {
         authorization = manager.authorizationStatus
-        if isEnabled, store != nil { manager.requestLocation() }
+        canMonitor = authorization == .authorizedAlways && manager.accuracyAuthorization == .fullAccuracy
+            && CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
+    }
+
+    func refresh() {
+        readPermission()
+        guard store != nil else { return }
+        syncRegions()
+        if !canMonitor, visits.last != nil {
+            visits.clear()
+            reschedule()
+        }
+        if isEnabled { manager.requestLocation() }
         else if point != nil {
             point = nil
             reschedule()
+        }
+    }
+
+    private func syncRegions() {
+        let changes = RegionChanges(current: manager.monitoredRegions, places: places, authorized: canMonitor && store != nil)
+        if !canMonitor || places.isEmpty || !changes.start.isEmpty { regionFailure = false }
+        for region in changes.stop { manager.stopMonitoring(for: region) }
+        for region in changes.start { manager.startMonitoring(for: region) }
+    }
+
+    func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
+        if region?.identifier.hasPrefix(PlaceCrossing.prefix) != false { regionFailure = true }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { crossed(region, entered: true) }
+    func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { crossed(region, entered: false) }
+
+    private func crossed(_ region: CLRegion, entered: Bool) {
+        guard let change = PlaceCrossing(identifier: region.identifier, entered: entered) else { return }
+        RegionWake().run { [weak self] in
+            guard let self, let store = await self.storeWhenReady(), store === self.store, !Task.isCancelled else { return }
+            await self.visits.receive(change, authorized: self.canMonitor, places: self.places, store: store)
         }
     }
 

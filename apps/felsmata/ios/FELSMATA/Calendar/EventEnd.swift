@@ -120,3 +120,19 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
         }
     }
 }
+
+extension AppModel {
+    func respondToEvent(id: String, owner: UUID, reply: EventEnd.Reply, text: String?) async {
+        do {
+            let opened = store?.database.owner == owner ? store : nil
+            let db = try opened?.database ?? LocalDatabase.onDevice(owner: owner)
+            guard try EventEnd.respond(id: id, reply: reply, text: text, database: db) else { return }
+            guard let store = await readyStore(), store.database.owner == owner else { return }
+            if reply == .call { store.startCall() }
+            if reply == .add { await store.sendEventTasks() }
+            await store.scheduleCalls(now: .now)
+        } catch {
+            Store.logger.error("event_reply_failed")
+        }
+    }
+}
