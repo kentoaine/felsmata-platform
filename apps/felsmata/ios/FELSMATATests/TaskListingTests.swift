@@ -52,7 +52,21 @@ struct TaskListingTests {
         bottom.phases = [TaskPhase(id: UUID(), name: "見直し", minutes: 25 * stepCount, skipped: false)]
         store.tasks = [task("準備"), task("整理"), task("作成"), bottom]
 
-        let view = TasksView().environment(store).dynamicTypeSize(.large)
+        func configured<Content: View>(_ content: Content) -> some View {
+            content.environment(store)
+                .dynamicTypeSize(.large)
+                .environment(\.accessibilityEnabled, true)
+        }
+
+        let bottomID = bottom.id
+        weak var bottomView: UIView?
+        let view = configured(TasksView { card in
+            if card.task.id == bottomID {
+                CardAccessibilityHost(content: configured(card)) { bottomView = $0 }
+            } else {
+                card
+            }
+        })
         let host = UIHostingController(rootView: view)
         host.safeAreaRegions = []
         host.view.frame = CGRect(x: 0, y: 0, width: 375, height: height)
@@ -63,52 +77,86 @@ struct TaskListingTests {
         defer { window.isHidden = true }
         host.view.layoutIfNeeded()
 
-        let collapsed = accessibilityElements(in: host.view)
-        let inputTop = try #require(collapsed.first { $0.accessibilityLabel == "詳しく追加" }).accessibilityFrame.minY
+        let input = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "詳しく追加" })
+        let inputTop = input.accessibilityFrame.minY
         try #require(inputTop > 0)
         let visible = CGRect(x: 0, y: 0, width: host.view.bounds.width, height: inputTop)
+
+        func fullyVisible(_ element: NSObject) -> Bool {
+            let frame = element.accessibilityFrame
+            return !frame.isEmpty && visible.contains(frame)
+        }
+
+        let card = try #require(bottomView)
+        let collapsed = accessibilityElements(in: card)
+        #expect(!collapsed.contains { $0.accessibilityLabel?.contains("手順") == true })
         let header = try #require(collapsed.first { $0.accessibilityLabel?.contains(bottom.title) == true })
         #expect(header.accessibilityCustomActions?.contains { $0.name == "完了にする" } == true)
-        try #require(visible.contains(header.accessibilityFrame))
+        let initialTop = header.accessibilityFrame.minY
+        try #require(fullyVisible(header))
         try #require(header.accessibilityActivate())
 
         let fitsEntireCard = stepCount == 2
         let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let elements = accessibilityElements(in: host.view)
+            let elements = accessibilityElements(in: card)
             let detail = elements.first { element in
                 let label = element.accessibilityLabel ?? ""
                 return fitsEntireCard ? label == "25分" : label.contains("手順")
             }
-            return detail.map { visible.contains($0.accessibilityFrame) } == true
+            return detail.map(fullyVisible) == true
         }, object: nil)
         let result = await XCTWaiter.fulfillment(of: [revealed], timeout: 3)
         #expect(result == .completed)
 
-        let expanded = accessibilityElements(in: host.view)
+        try #require(card.window === window)
+        let expanded = accessibilityElements(in: card)
         let openHeader = try #require(expanded.first { $0.accessibilityLabel?.contains(bottom.title) == true })
         let phase = try #require(expanded.first { $0.accessibilityLabel?.contains("見直し") == true })
-        let step = try #require(expanded.first { $0.accessibilityLabel?.contains("手順") == true })
-        #expect(visible.contains(openHeader.accessibilityFrame))
-        #expect(visible.contains(phase.accessibilityFrame))
-        #expect(visible.contains(step.accessibilityFrame))
+        #expect(openHeader.accessibilityFrame.minY < initialTop)
+        #expect(fullyVisible(openHeader))
+        #expect(fullyVisible(phase))
+        let steps = expanded.filter { $0.accessibilityLabel?.contains("手順") == true }
+        let requiredSteps = fitsEntireCard ? stepCount : 1
+        try #require(steps.count >= requiredSteps)
+        for step in steps.prefix(requiredSteps) {
+            #expect(fullyVisible(step))
+        }
         if fitsEntireCard {
             let start = try #require(expanded.first { $0.accessibilityLabel == "25分" })
-            #expect(visible.contains(start.accessibilityFrame))
+            #expect(fullyVisible(start))
         }
 
         try #require(openHeader.accessibilityActivate())
         host.view.layoutIfNeeded()
-        #expect(!accessibilityElements(in: host.view).contains { $0.accessibilityLabel?.contains("手順") == true })
+        let closed = accessibilityElements(in: card)
+        #expect(closed.contains { $0.accessibilityLabel?.contains(bottom.title) == true })
+        #expect(!closed.contains { $0.accessibilityLabel?.contains("手順") == true })
     }
 
-    @MainActor private func accessibilityElements(in root: NSObject) -> [NSObject] {
-        if root.isAccessibilityElement { return [root] }
-        let count = root.accessibilityElementCount()
-        if count > 0, count != NSNotFound {
-            return (0..<count).compactMap { root.accessibilityElement(at: $0) as? NSObject }
-                .flatMap { accessibilityElements(in: $0) }
+    private struct CardAccessibilityHost<Content: View>: UIViewControllerRepresentable {
+        let content: Content
+        let onMount: (UIView) -> Void
+
+        func makeUIViewController(context: Context) -> UIHostingController<Content> {
+            let host = UIHostingController(rootView: content)
+            host.safeAreaRegions = []
+            onMount(host.view)
+            return host
         }
-        return (root as? UIView)?.subviews.flatMap { accessibilityElements(in: $0) } ?? []
+
+        func updateUIViewController(_ host: UIHostingController<Content>, context: Context) {
+            host.rootView = content
+        }
+
+        func sizeThatFits(_ proposal: ProposedViewSize, uiViewController host: UIHostingController<Content>,
+                          context: Context) -> CGSize? {
+            guard let width = proposal.width, width.isFinite else { return nil }
+            return host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        }
+    }
+
+    @MainActor private func accessibilityElements(in view: UIView) -> [NSObject] {
+        (view.accessibilityElements as? [NSObject] ?? []).filter(\.isAccessibilityElement)
     }
 
     @Test func stateUsesTaskStatusAndStepCompletion() {

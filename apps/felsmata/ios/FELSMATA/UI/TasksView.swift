@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct TasksView: View {
+struct TasksView<CardContent: View>: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var filter = TaskListFilter()
@@ -9,6 +9,12 @@ struct TasksView: View {
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
     @State private var showsAddSheet = false
+
+    private let cardContent: (TaskCard) -> CardContent
+
+    init(@ViewBuilder cardContent: @escaping (TaskCard) -> CardContent = { $0 }) {
+        self.cardContent = cardContent
+    }
 
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
@@ -72,7 +78,7 @@ struct TasksView: View {
                         if filter.showsCards(in: section.kind) {
                             ForEach(section.tasks) { task in
                                 let undo = displayedCompletion?.taskID == task.id ? displayedCompletion?.unfinished : nil
-                                TaskCard(task: task, isOpen: openID == task.id, undo: undo) {
+                                let card = TaskCard(task: task, isOpen: openID == task.id, undo: undo) {
                                     withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
                                         if retained?.taskID != task.id { retained = nil }
@@ -83,7 +89,8 @@ struct TasksView: View {
                                 } retain: { direct in
                                     retained = section.position(of: task, direct: direct)
                                 }
-                                .padding(.bottom, 8)
+                                cardContent(card)
+                                    .padding(.bottom, 8)
                             }
                         }
                     } header: {
