@@ -166,6 +166,18 @@ describe("POST /tasks", () => {
     expect(await response.json()).toMatchObject({ quantity: spec.defaultQuantity });
   });
 
+  it("実績の補正前には通話の重みを残し、工程ごとに丸めた分数を計画と一緒に保存する", async () => {
+    const actuals = { kind: "slides", phase_key: "@actuals", multiplier: 1.37, skip: false, source: "actuals", updated_at: now };
+    const { post, rpcBodies } = setup({ weights: [...weightRows, actuals] });
+    const response = await post("/tasks", { title: "資料", kind: "slides", quantity: 11 });
+    const spec = taskKindSpec("slides");
+    const call = { phaseKey: "*", multiplier: 1.5, skip: false };
+    const base = estimateTask(spec, 11, [call]).totalMinutes;
+    const total = estimateTask(spec, 11, [call, { phaseKey: "@actuals", multiplier: 1.37, skip: false }]).totalMinutes;
+    expect(rpcBodies[0]).toMatchObject({ p_plan: { estimate_before_actuals: base, estimate_minutes: total } });
+    expect(await response.json()).toMatchObject({ estimate_minutes: total });
+  });
+
   it("auto は分類を待たず、失敗フラグを立てた今の形で即201を返す", async () => {
     const { post, model } = setup();
     const response = await post("/tasks", { title: "何か", kind: "auto", minutes: 30 });

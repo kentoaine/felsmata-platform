@@ -10,11 +10,11 @@ export {
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";
 export {
-  DEFAULT_PLACEMENT_HABIT, placementHabit,
+  DEFAULT_PLACEMENT_HABIT, PLACEMENT_HISTORY_DAYS, placementHabit,
   type DayLevel, type FocusSample, type PlacementHabit, type PlacementHabitInput, type PlacementSample,
 } from "./placement-habit.js";
 export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
-export { addDays, atLocal, iso as localIso, localDate, localMinuteOfDay, PLAN_DAY_START_MINUTE } from "./time.js";
+export { addDays, atLocal, iso as localIso, localDate, localMinuteOfDay, PLAN_DAY_START_MINUTE, planDayStart } from "./time.js";
 export { placeBlocks, type Block, type FreeWindow, type PendingStep } from "./focus-blocks.js";
 export * from "./model.js";
 export {

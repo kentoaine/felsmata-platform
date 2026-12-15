@@ -1,8 +1,9 @@
-import { TASK_KINDS, TASK_KIND_TABLE, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import { TASK_KINDS, TASK_KIND_TABLE, personalizedEstimate, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
+import { clampMultiplier } from "../call-weight";
 import { markLinkedTeamTasksDoing } from "../team-progress";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
@@ -12,8 +13,9 @@ import { categoryRow, stepRow, taskRow, taskWithSteps, type TaskWithSteps } from
 import { splitMinutes } from "../pomodoro";
 import {
   classifyTask, estimateFor, inRangeQuantity, isTaskKind, loadWeights, remainingSteps, requireQuantityInRange, savePlan, statedScale,
-  suggestStepTitles, type PlanSettings, type SaveOutcome, type TaskContext,
+  suggestStepTitles, weightRow, type PlanSettings, type SaveOutcome, type TaskContext,
 } from "../task-plan";
+import { logUpstreamStatus } from "../upstream-log";
 import { activeMemories } from "./memories";
 import { taskKinds } from "./task-kinds";
 
@@ -30,6 +32,28 @@ const taskActualRow = z.object({
   sessions: z.number().int(),
   completed_at: taskRow.shape.completed_at,
 });
+
+// 100分を基準にして、整数分で返る中央値を DB の小数第2位までの倍率にする。
+const MINUTES_PER_UNIT_MULTIPLIER = 100;
+async function updateActualsWeight(db: Db, task: TaskWithSteps): Promise<void> {
+  if (task.status !== "done" || !task.completed_at || !isTaskKind(task.kind) || task.decompose_failed) return;
+  let resource: "fm_task_actuals" | "fm_task_kind_weights" = "fm_task_actuals";
+  try {
+    const rows = await db.rpc("fm_task_actuals", { p_limit: 200, p_kind: task.kind }, taskActualRow.array());
+    if (!rows.some((row) => row.task_id === task.id)) return;
+    const minutes = personalizedEstimate(MINUTES_PER_UNIT_MULTIPLIER, rows.map((row) => ({
+      estimatedMinutes: row.estimated_minutes, actualMinutes: row.actual_minutes,
+    })));
+    if (minutes === undefined) return;
+    resource = "fm_task_kind_weights";
+    await db.upsert("fm_task_kind_weights", "user_id,kind,phase_key", {
+      kind: task.kind, phase_key: "@actuals", source: "actuals", skip: false,
+      multiplier: clampMultiplier(minutes / MINUTES_PER_UNIT_MULTIPLIER), updated_at: new Date().toISOString(),
+    }, weightRow);
+  } catch (error) {
+    if (!(error instanceof HttpError)) logUpstreamStatus("PostgREST", resource, 0);
+  }
+}
 
 const newTask = z.object({
   title: z.string().trim().min(1).max(120),
@@ -209,8 +233,11 @@ export async function decomposeIntoPlan(
   const weights = await loadWeights(db, settings.kind);
   let planned = settings;
   let estimate = estimateFor(spec, planned, weights);
-  // 口にした時間は、エージェントが持つ重みなしの基準と比べる。重みを掛けた後と比べると、承認した省略や短縮を打ち消してしまう。
-  const scale = settings.source === "table" ? statedScale(options.statedMinutes ?? null, estimateFor(spec, planned, []).totalMinutes) : null;
+  // 表の分数で合意しても承認済みの省略は残す。補正済みの案に同意したときは、同じ倍率を二度掛けない。
+  const stated = options.statedMinutes ?? null;
+  const tableScale = settings.source === "table" ? statedScale(stated, estimateFor(spec, planned, []).totalMinutes) : null;
+  const scale = tableScale !== null && estimate.beforeActualsMinutes !== estimate.totalMinutes
+    ? statedScale(stated, estimate.totalMinutes) : tableScale;
   if (scale !== null) {
     planned = { ...settings, scale, source: "stated" };
     estimate = estimateFor(spec, planned, weights);
@@ -288,7 +315,9 @@ export const tasks = new Hono<AppEnv>()
     }
     if (patch.plannedAt !== undefined || patch.status !== undefined) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     if (patch.status === "open") await markLinkedTeamTasksDoing(c.var.db, taskId);
-    return c.json(await oneTask(c.var.db, taskId));
+    const task = await oneTask(c.var.db, taskId);
+    if (patch.status === "done") await updateActualsWeight(c.var.db, task);
+    return c.json(task);
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_tasks", `id=eq.${c.req.valid("param").id}`);
@@ -320,7 +349,9 @@ export const tasks = new Hono<AppEnv>()
         completed_at: allDone ? new Date().toISOString() : null,
       }, taskRow);
     }
-    return c.json(await oneTask(db, task.id));
+    const result = await oneTask(db, task.id);
+    if (allDone && task.status !== "done") await updateActualsWeight(db, result);
+    return c.json(result);
   })
   .post("/categories", zValidator("json", z.object({
     name: z.string().trim().min(1).max(24),

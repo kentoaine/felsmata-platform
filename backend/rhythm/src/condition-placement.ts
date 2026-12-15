@@ -65,7 +65,7 @@ const priority = { nearDeadline: 0, earlier: 1, unchanged: 2, later: 3 };
 
 function placementFor(task: PlacementTask, capacity: PlacementCapacity, now: number): keyof typeof priority {
   if (task.dueAt !== null && task.dueAt <= now + NEAR_DEADLINE_MS) return "nearDeadline";
-  if (capacity.heavyPlacement === "later" && task.load === "light") return "earlier";
+  if ((capacity.level === "low" || capacity.shortSleep) && task.load === "light") return "earlier";
   return isHeavyLoad(task.load) ? capacity.heavyPlacement : "unchanged";
 }
 

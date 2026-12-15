@@ -1,4 +1,4 @@
-import { DEFAULT_PROFILE } from "@felsmata/rhythm";
+import { DEFAULT_PLACEMENT_HABIT, DEFAULT_PROFILE } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables } from "../src/call-context";
 import { buildDayPlan, stepLoad, type DayPlanInput } from "../src/day-plan";
@@ -101,15 +101,30 @@ describe("締切までの配分(future)", () => {
     }
   });
 
-  it("今日の上限(集中の最大分)を配分にも効かせ、今日の分が上限を超えず、あふれた分は翌日以降か unplaced に出る", async () => {
+  it.each([
+    { easeToday: true }, { habit: { ...DEFAULT_PLACEMENT_HABIT, maxFocusBlocks: 4 } },
+  ])("今日の上限を配分にも効かせ、あふれた分は翌日以降か unplaced に出る %j", async (limit) => {
     const tasks = [task("a", "2026-12-12T18:00:00+09:00", steps(16))];
-    const plan = await buildDayPlan({ ...base, tasks, easeToday: true, future: future("2026-12-25") });
+    const plan = await buildDayPlan({ ...base, tasks, ...limit, future: future("2026-12-25") });
     const item = first(plan.spread);
     expect(plan.pacing.maxFocusBlocks).toBe(4);
     expect(item.days[0]).toEqual({ date: "2026-12-11", minutes: 100 });
     expect(taskMinutes(plan, "a")).toBe(100);
     const later = item.days.filter((day) => day.date > "2026-12-11").reduce((sum, day) => sum + day.minutes, 0);
     expect(100 + later + item.unplacedMinutes).toBe(400);
+  });
+
+  it("学んだ上限で今日の配分が尽きても、合意済みの一歩を明日以降に重ねて数えない", async () => {
+    const tasks = [
+      task("urgent", "2026-12-12T17:00:00+09:00", steps(16)),
+      { ...task("agreed", "2026-12-14T18:00:00+09:00", [25]), planned_at: "2026-12-11T13:00:00+09:00" },
+    ];
+    const habit = { ...DEFAULT_PLACEMENT_HABIT, maxFocusBlocks: 4 };
+    const plan = await buildDayPlan({ ...base, tasks, habit, future: future("2026-12-25") });
+    expect(focusOf(plan)).toHaveLength(4);
+    expect(plan.spread?.find((item) => item.taskId === "agreed")).toMatchObject({
+      days: [{ date: plan.date, minutes: 25 }], remainingMinutes: 25, unplacedMinutes: 0,
+    });
   });
 
   it("先の日の空きは、日ごとに先頭から250分に切り、明日から through までを覆う", () => {

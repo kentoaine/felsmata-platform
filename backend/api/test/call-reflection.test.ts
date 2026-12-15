@@ -327,6 +327,20 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(created?.estimate_minutes).toBe(estimateTask(taskKindSpec("slides"), 20, [{ phaseKey: "*", multiplier: 1.5, skip: false }]).totalMinutes);
   });
 
+  it("補正済みの所要時間に同意したときに実績の倍率を二度掛けない", async () => {
+    const state = fakeDb({ weights: [
+      { kind: "slides", phase_key: "material", multiplier: 1, skip: true, source: "call", updated_at: now },
+      { kind: "slides", phase_key: "@actuals", multiplier: 2, skip: false, source: "actuals", updated_at: now },
+    ] });
+    stubModel(models);
+    const item = { id: crypto.randomUUID(), call_id: callId, item_group: "task", title: "資料", detail: { kind: "slides", quantity: 20, minutes: 330 }, accepted: null };
+    state.items.push(item);
+    await post(state.db, `/calls/${callId}/apply`, { acceptedIds: [item.id] });
+    expect(state.tasks.find((row) => row.source === "call")).toMatchObject({
+      estimate_source: "table", estimate_scale: null, estimate_minutes: 330,
+    });
+  });
+
   it("類型が決まっていないタスクは分類してから見積もり、分類の倍率と量を使う", async () => {
     const state = fakeDb();
     const asked = stubModel(models);

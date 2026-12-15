@@ -34,10 +34,11 @@ begin
       jsonb_build_object('phase_key', 'build', 'title', '作る(1/2)', 'minutes', 15),
       jsonb_build_object('phase_key', 'build', 'title', '作る(2/2)', 'minutes', 15)));
 
+  plan := plan || '{"estimate_before_actuals":40}';
   returned := public.fm_replace_task_plan(task, plan, 0);
   if returned is distinct from '{"steps":4}'::jsonb then raise exception '計画を保存できなかった: %', returned; end if;
   if not exists (select from public.fm_tasks where id = task and kind = 'slides' and quantity = 20
-      and estimate_minutes = 60 and estimate_source = 'table' and estimate_scale is null and load = 'heavy'
+      and estimate_minutes = 60 and estimate_before_actuals = 40 and estimate_source = 'table' and estimate_scale is null and load = 'heavy'
       and goal = '発表の目標' and not decompose_failed)
     then raise exception 'タスクの類型・見積もりが書かれなかった'; end if;
   if (select count(*) from public.fm_task_steps where task_id = task and phase_id is not null) <> 4
@@ -81,8 +82,9 @@ begin
 
   -- 完了済みの分数が合わなければ、何も変えずに conflict を返す。
   select count(*) into step_total from public.fm_task_steps where task_id = task;
-  returned := public.fm_replace_task_plan(task, plan, done_minutes + 5);
+  returned := public.fm_replace_task_plan(task, plan || '{"estimate_before_actuals":90}', done_minutes + 5);
   if returned is distinct from '{"conflict":true}'::jsonb
+    or (select estimate_before_actuals from public.fm_tasks where id = task) is distinct from 40
     or (select count(*) from public.fm_task_steps where task_id = task) <> step_total
     then raise exception '完了分の不一致で conflict にならなかった: %', returned; end if;
 
@@ -95,6 +97,8 @@ begin
     (plan - 'kind'), (jsonb_set(plan, '{kind}', '"Bad Kind"')), (jsonb_set(plan, '{quantity}', '0')),
     (jsonb_set(plan, '{quantity}', '1.5')), (jsonb_set(plan, '{estimate_minutes}', '4')),
     (jsonb_set(plan, '{estimate_minutes}', '2401')), (jsonb_set(plan, '{estimate_source}', '"guess"')),
+    (plan || '{"estimate_before_actuals":4}'), (plan || '{"estimate_before_actuals":2401}'),
+    (plan || '{"estimate_before_actuals":1.5}'), (plan || '{"estimate_before_actuals":"20"}'),
     (jsonb_set(plan, '{load}', '"huge"')), (jsonb_set(plan, '{goal}', '1')),
     (jsonb_set(plan, '{phases}', '[]')),
     (jsonb_set(plan, '{phases}', (select jsonb_agg(plan -> 'phases' -> 0) from generate_series(1, 2)))),

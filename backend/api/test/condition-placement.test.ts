@@ -1,4 +1,4 @@
-import { capacityFor } from "@felsmata/rhythm";
+import { DEFAULT_PLACEMENT_HABIT, capacityFor } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { Db } from "../src/db";
@@ -27,6 +27,85 @@ function task(load: TaskWithSteps["load"], dueAt: string | null = null): TaskWit
 const day: DayPlanInput = {
   now, profile, timeZone, events: [], sleep: [], tasks: [task("normal"), task("heavy"), task("light")],
 };
+
+describe("今日の余裕と配置の傾向", () => {
+  const earlier = { ...DEFAULT_PLACEMENT_HABIT, heavyPlacement: "earlier", boundaryMinute: 840 } as const;
+  const later = { ...earlier, heavyPlacement: "later" } as const;
+  const at = (time: string) => `2026-12-07T${time}:00+09:00`;
+  const focus = async (input: DayPlanInput) => (await buildDayPlan(input)).blocks.filter((block) => block.kind === "focus");
+
+  it.each([
+    { level: "low", habit: earlier },
+    { level: "good", habit: later },
+    { level: "steady", axes: { sleep: "low" }, habit: earlier },
+    { level: "good", axes: { sleep: "low" }, habit: earlier },
+    { level: "good", axes: { recovery: "low" }, habit: earlier },
+    { level: "steady", axes: { recovery: "low" }, habit: earlier },
+  ] as const)("今日の判断を優先し、境目も変えない %j", async ({ habit, ...today }) => {
+    const input = { ...day, score: 60, ...today };
+    expect(await buildDayPlan({ ...input, habit })).toEqual(await buildDayPlan(input));
+  });
+
+  it.each([
+    { level: "steady", maximum: 10 }, { level: "low", maximum: 6 },
+    { level: "good", axes: { schedule: "low" }, maximum: 6 }, { level: "steady", easeToday: true, maximum: 4 },
+  ] as const)("実績が多くても今日の上限を上げない %j", async ({ maximum, ...today }) => {
+    const tasks = Array.from({ length: 13 }, (_, i) => ({ ...task("normal"), id: String(i) }));
+    const input = { ...day, tasks, score: 60, ...today };
+    const plan = await buildDayPlan({ ...input, habit: { ...DEFAULT_PLACEMENT_HABIT, maxFocusBlocks: 12 } });
+    expect(plan).toEqual(await buildDayPlan(input));
+    expect(plan.pacing.maxFocusBlocks).toBe(maximum);
+    expect(plan.blocks.filter((block) => block.kind === "focus")).toHaveLength(maximum);
+  });
+
+  it("前半に寄せるのは学んだ境目より前だけ。目安のない日も体調の説明は付けない", async () => {
+    const input = { ...day, habit: earlier };
+    const first = await buildDayPlan({ ...input, now: at("13:00") });
+    expect(first.hasConditionToday).toBe(false);
+    expect(first.reasonKey).toBeUndefined();
+    expect(first.blocks[0]?.taskId).toBe("heavy");
+    expect((await focus({ ...input, now: at("14:00") }))[0]?.taskId).toBe("normal");
+  });
+
+  it("後半に寄せるのは重い作業だけ。48時間以内の締切と、それ以外の作業の順を保つ", async () => {
+    const heavy = { ...task("heavy", "2026-12-09T09:00:00+09:00"), id: "due" };
+    const blocks = await focus({ ...day, habit: later, tasks: [...day.tasks, heavy] });
+    expect(blocks.map((block) => block.taskId)).toEqual(["due", "normal", "light", "heavy"]);
+    expect(blocks.at(-1)?.start).toBeGreaterThanOrEqual(Date.parse(at("14:00")));
+  });
+
+  it("合意した一歩を先に置き、置かない時間には後半寄りの提案も入れない", async () => {
+    const blocked = { start: at("13:45"), end: at("15:10"), title: "", noTaskOnly: true };
+    const fixed = { ...task("heavy"), id: "agreed", planned_at: at("10:00") };
+    const blocks = await focus({ ...day, tasks: [fixed, task("heavy")], habit: later, events: [blocked] });
+    expect(blocks[0]).toMatchObject({ taskId: fixed.id, start: Date.parse(fixed.planned_at) });
+    expect(blocks[1]?.start).toBeGreaterThanOrEqual(Date.parse(blocked.end));
+    const inside = { ...fixed, planned_at: at("14:00") };
+    const input = { ...day, tasks: [inside], events: [blocked] };
+    expect(await focus({ ...input, habit: earlier })).toEqual(await focus(input));
+    expect((await focus(input))[0]?.start).toBeGreaterThanOrEqual(Date.parse(blocked.end));
+  });
+
+  it("学んだ上限を超える約束も今日の上限内で守り、新たな候補を足さない", async () => {
+    const agreed = ["09:00", "10:00", "11:00", "13:00", "14:00"].map((time) => ({
+      ...task("heavy"), id: time, planned_at: at(time),
+    }));
+    const input = { ...day, tasks: [...agreed, task("normal")], habit: { ...later, maxFocusBlocks: 4 } };
+    const plan = await buildDayPlan(input);
+    expect(plan.pacing.maxFocusBlocks).toBe(5);
+    expect(plan.blocks.filter((b) => b.kind === "focus").map((b) => b.start)).toEqual(agreed.map((t) => Date.parse(t.planned_at)));
+    expect(await focus({ ...input, easeToday: true })).toHaveLength(4);
+  });
+
+  it("日付が変わっても同じ計画日なら、合意時刻を前半に引き寄せない", async () => {
+    const agreed = { ...task("heavy"), planned_at: "2026-12-08T00:15:00+09:00" };
+    const late = { ...profile, wake_minutes: 720, bedtime_minutes: 1680 };
+    const input = { ...day, profile: late, now: at("12:45"), tasks: [task("normal"), agreed] };
+    const blocks = await focus({ ...input, habit: earlier });
+    expect(blocks).toEqual(await focus(input));
+    expect(blocks.find((block) => block.taskId === agreed.id)?.start).toBe(Date.parse(agreed.planned_at));
+  });
+});
 
 function step(id: number, load: PendingStep["load"] = "heavy"): PendingStep {
   return {
@@ -141,7 +220,9 @@ describe("todaysPlan の段階と点数の読み取り", () => {
       const { pathname, searchParams } = new URL(url);
       if (pathname.endsWith("/fm_profiles")) return Promise.resolve(Response.json([profile]));
       if (pathname.endsWith("/fm_tasks")) return Promise.resolve(Response.json(tasks));
+      if (pathname.endsWith("/fm_placements") || pathname.endsWith("/fm_focus_sessions")) return Promise.resolve(Response.json([]));
       expect(pathname).toMatch(/\/fm_condition_daily$/);
+      if (searchParams.get("select") === "day,level") return Promise.resolve(Response.json([]));
       expect(searchParams.get("select")).toBe("day,level,score,sleep_band,recovery_band,schedule_band");
       expect(searchParams.get("day")).toBe(`eq.${planDate}`);
       return Promise.resolve(Response.json(rows));
