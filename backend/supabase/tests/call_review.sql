@@ -118,6 +118,23 @@ begin
     then raise exception 'あとから承認した重みの反映に失敗した'; end if;
   if not exists (select 1 from public.fm_task_kind_weights where kind = 'report' and phase_key = 'research' and skip)
     then raise exception 'あとから承認した重みが書かれなかった'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title, detail)
+    values (call, 'memory', '朝の電話を止める', '{"callRule":{"kind":"stopMorning"}}') returning id into memory_item;
+  insert into public.fm_call_items (call_id, item_group, title, detail)
+    values (call, 'memory', '夜の電話を止める', '{"callRule":{"kind":"stopEvening"}}') returning id into dup_item;
+  if public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]',
+    jsonb_build_array(memories -> 0 || jsonb_build_object('item_id', memory_item)), '[]', colors, true) is not null
+    then raise exception '電話の規則を自由文の記憶にできた'; end if;
+  for attempt in 1..2 loop
+    if public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 1
+      then raise exception '電話の規則の承認か再送に失敗した'; end if;
+  end loop;
+  if (select accepted from public.fm_call_items where id = memory_item) is distinct from true
+    or (select accepted from public.fm_call_items where id = dup_item) is distinct from false
+    or exists (select 1 from public.fm_memories where call_id = call)
+    then raise exception '電話の規則の承認結果が一致しない'; end if;
 end
 $$;
 
