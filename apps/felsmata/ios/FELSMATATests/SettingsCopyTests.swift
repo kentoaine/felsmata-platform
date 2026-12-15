@@ -27,6 +27,9 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.dataFooter.contains("サーバーに保存しません"))
         #expect(!SettingsCopy.dataFooter.contains("通話の文字起こしは、このiPhoneの中にだけ"))
         #expect(SettingsCopy.healthFooter.contains("保存しません"))
+        #expect(SettingsCopy.healthFooter.contains("実測値はこのiPhoneから送りません"))
+        #expect(SettingsCopy.healthUsage.contains("睡眠の時刻や長さ"))
+        #expect(SettingsCopy.healthUsage.contains("休息の提案"))
         #expect(SettingsCopy.healthFooter.contains("選んだチームにだけ"))
     }
 

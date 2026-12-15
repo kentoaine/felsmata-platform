@@ -33,7 +33,7 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>睡眠・心拍・心拍変動・呼吸数を読み取り、今日の余裕の目安と計画の組み方に使います。月経の記録は、設定でオンにしたときだけ読み取ります。心拍などの数値と月経の記録の日付は、このiPhoneの中に置きます。サーバーに送るのは、目安の点数と段階、計画を作るときの睡眠の時刻と長さ、「今日は負荷を抑える」の印です。睡眠の時刻と長さ、印は保存しません。</string>
+	<string>睡眠・心拍・心拍変動・呼吸数を読み取り、今日の余裕の目安と計画の組み方に使います。月経の記録は、設定でオンにしたときだけ読み取ります。睡眠の時刻や長さ、心拍などの実測値と月経の記録の日付は、このiPhoneの中に置きます。サーバーには、目安の点数と段階、休息の提案や負荷を抑えるための印を送ります。印は保存しません。</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>FELSMATAはヘルスケアデータへの書き込みを行いません。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>

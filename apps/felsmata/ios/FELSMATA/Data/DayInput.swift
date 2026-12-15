@@ -16,16 +16,16 @@ struct DayInput: Encodable {
 
     let now: Date
     let events: [FutureBusyInterval]
-    let sleep: [SleepNight]
+    let offerRest: Bool?
     let meals: Meals?
     let prepMinutes: Int?
     var easeToday: Bool?
     var future: FutureInput?
 
-    init(now: Date, events: [BusyInterval], sleep: [SleepNight], routine: LifeRoutine = LifeRoutine()) {
+    init(now: Date, events: [BusyInterval], offerRest: Bool = false, routine: LifeRoutine = LifeRoutine()) {
         self.now = now
         self.events = events.map { FutureBusyInterval(start: $0.start, end: $0.end, noTaskOnly: $0.noTaskOnly) }
-        self.sleep = sleep
+        self.offerRest = offerRest ? true : nil
         meals = Meals(routine)
         prepMinutes = routine.prepMinutes
     }

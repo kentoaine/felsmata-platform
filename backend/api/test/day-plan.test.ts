@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../src/models";
+import { dayInput } from "../src/routes/plan";
 import { usualPacing } from "./usual-pacing";
 
 const profile: ProfileRow = {
@@ -290,6 +291,23 @@ describe("朝に確かめる休息の案", () => {
     const plan = await buildDayPlan(low);
     expect(plan.sleepDebtMinutes).toBeLessThan(60);
     expect(plan.proposedRest).toEqual({ start: at("12:30"), end: at("12:50") });
+  });
+
+  it("睡眠の記録を省ける。旧版の入力は保ち、印には真偽値だけ受け付ける", () => {
+    const day = { now: input.now, events: [] };
+    expect(dayInput.parse(day)).toEqual({ ...day, sleep: [] });
+    expect(dayInput.parse({ ...day, sleep: sleep(391) }).sleep).toEqual(sleep(391));
+    expect(dayInput.safeParse({ ...day, offerRest: 390 }).success).toBe(false);
+  });
+
+  it("実測時刻・分数の代わりに端末の印だけで、同じ休息案と就寝前の余白を確保する", async () => {
+    const measured = await buildDayPlan({ ...input, sleep: sleep(390) });
+    const local = await buildDayPlan({ ...input, sleep: [], offerRest: true });
+    expect(local.sleepDebtMinutes).toBe(0);
+    expect(local.proposedRest).toBeDefined();
+    expect(local.proposedRest).toEqual(measured.proposedRest);
+    expect(local.windDownAt).toEqual(measured.windDownAt);
+    expect(local.blocks).toEqual(measured.blocks);
   });
 
   it("受け入れた時間には合意済みの作業も置かず、次の通話の固定予定には載せない", async () => {

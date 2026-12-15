@@ -26,7 +26,7 @@ const task = {
 
 async function start(options: {
   kind?: CallKind; consent?: string | null; key?: string; level?: string; history?: object[]; version?: string;
-  reply?: () => Response; sleepBand?: string;
+  reply?: () => Response; sleepBand?: string; offerRest?: boolean;
 } = {}) {
   const userId = crypto.randomUUID();
   const kind = options.kind ?? "morning";
@@ -65,7 +65,7 @@ async function start(options: {
   vi.stubGlobal("fetch", upstream);
   const response = await app.request("/v1/calls", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ now, kind, sleep: [], events: [], localMemories: ["架空の記憶"],
+    body: JSON.stringify({ now, kind, offerRest: options.offerRest, events: [], localMemories: ["架空の記憶"],
       future: { through: "2026-12-17", busy: [] } }),
   }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings, TYPESAFE_API_KEY: options.key ?? "fixture", JEV_MODEL: options.version });
   expect(response.status).toBe(201);
@@ -106,6 +106,12 @@ it("作業を1件に絞る朝も、休息は別に1回だけ提案し本人の�
   expect(result.call_goal).toContain("受け入れたときだけ");
   expect(result.proposed_plan.split(" / ")).toHaveLength(1);
   expect(result.sent[0]?.[1].body).not.toMatch(/sleep|休息|low/);
+});
+
+it("睡眠時刻がなくても端末の印で休息を提案し、印はJevに渡さない", async () => {
+  const result = await start({ offerRest: true });
+  expect(result.call_goal).toContain("休息の案");
+  expect(result.sent[0]?.[1].body).not.toMatch(/offerRest|sleep|休息/);
 });
 
 it("境界の0.75は採用し、数を絞ることを最初に伝える", async () => {

@@ -42,7 +42,7 @@ struct LifeBlockScheduleTests {
         let result = LifeBlockSchedule.plan(calendarEvents: calendar, blocks: blocks, now: at(7))
         #expect(result.events == calendar + [BusyInterval(start: at(9), end: at(10), title: "", noTaskOnly: true)])
         #expect(result.localBlocks == [.init(blockID: blocks[1].id, schedule: schedule, start: at(9), end: at(10))])
-        let input = DayInput(now: at(7), events: result.events, sleep: [])
+        let input = DayInput(now: at(7), events: result.events)
         let json = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
         let events = try #require(json["events"] as? [[String: Any]])
         #expect(events.allSatisfy { $0["title"] == nil })

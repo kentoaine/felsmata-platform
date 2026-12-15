@@ -24,7 +24,8 @@ const mealMinute = z.number().int().min(0).max(1439);
 export const dayInput = z.object({
   now: z.iso.datetime({ offset: true }),
   events: busyInterval.array().max(60),
-  sleep: sleepNight.array().max(21),
+  sleep: sleepNight.array().max(21).default([]),
+  offerRest: z.boolean().optional(),
   meals: z.object({
     breakfast: mealMinute.optional(),
     lunch: mealMinute.optional(),
