@@ -84,10 +84,11 @@ actor SampleServer {
         case ("GET", "tasks", 2):
             return try reply(TasksResponse(categories: categories, tasks: tasks))
         case ("POST", "tasks", 2):
-            struct New: Decodable { var title: String; var categoryId: UUID?; var minutes: Int? }
-            let new = try JSONDecoder().decode(New.self, from: body)
+            struct New: Decodable { var title: String; var categoryId: UUID?; var minutes: Int?; var dueAt: Date?; var plannedAt: Date? }
+            let new = try APIClient.decoder.decode(New.self, from: body)
             let id = UUID()
-            let created = TaskDTO(id: id, categoryId: new.categoryId, title: new.title, goal: "", dueAt: nil, load: "normal", status: "open",
+            let created = TaskDTO(id: id, categoryId: new.categoryId, title: new.title, goal: "", dueAt: new.dueAt,
+                                  plannedAt: new.plannedAt, load: "normal", status: "open",
                                   source: "manual", createdAt: now, completedAt: nil,
                                   fmTaskSteps: [StepDTO(id: UUID(), taskId: id, title: new.title, minutes: new.minutes ?? 25, position: 0, doneAt: nil)])
             tasks.append(created)

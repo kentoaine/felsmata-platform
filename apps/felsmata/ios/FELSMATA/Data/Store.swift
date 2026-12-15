@@ -345,16 +345,6 @@ final class Store {
         return created.name
     }
 
-    func add(title: String, minutes: Int = 25, category: String? = nil) {
-        let calendar = Calendar.current
-        let endOfToday = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: .now))?.addingTimeInterval(-60)
-        let categoryID = categoryRows.first { $0.name == category }?.id
-        attempt { [self] in
-            replace(try await api.send("POST", "/v1/tasks", NewTaskInput(title: title, categoryId: categoryID, dueAt: endOfToday, minutes: minutes)))
-            await refreshPlan()
-        }
-    }
-
     func decompose(_ taskID: UUID) {
         guard !redecomposing.contains(taskID) else { return }
         attempt { [self] in

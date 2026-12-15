@@ -57,7 +57,12 @@ struct TaskCard: View {
                             .foregroundStyle(task.isDone ? Theme.text3 : .white)
                             .strikethrough(task.isDone)
                         HStack(spacing: 10) {
-                            Label(task.due, systemImage: "flag")
+                            if let due = task.dueAt {
+                                let timed = ClockTime.minutes(due) != 23 * 60 + 59
+                                Label(TaskMapping.dueText(due, now: .now, includingTime: timed), systemImage: "flag")
+                            } else if task.isDone || task.start == nil {
+                                Label(task.due, systemImage: "flag")
+                            }
                             if !task.isDone, let start = task.start {
                                 Label(start, systemImage: "play.fill")
                                     .foregroundStyle(Theme.action)

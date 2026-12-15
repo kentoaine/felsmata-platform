@@ -8,7 +8,6 @@ struct TasksView: View {
     @State private var openID: UUID?
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
-    @State private var draft = ""
     @State private var showsAddSheet = false
 
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
@@ -104,7 +103,12 @@ struct TasksView: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
-        .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) { showsAddSheet = true } }
+        .safeAreaInset(edge: .bottom) {
+            TaskAddBar(category: category, added: { id in
+                filter.state = nil
+                withAnimation(listAnimation) { scrollPosition.scrollTo(id: id) }
+            }) { showsAddSheet = true }
+        }
         .sheet(isPresented: $showsAddSheet) { TaskAddSheet(category: category) { added in
             filter.state = nil
             if category != nil, added != category { category = added }
@@ -151,14 +155,6 @@ struct TasksView: View {
             .accessibilityLabel("\(date)の録音を削除")
         }
         .padding(.vertical, 4)
-    }
-
-    private func addDraft() {
-        let title = draft.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { return }
-        store.add(title: title, category: category)
-        draft = ""
-        filter.state = nil
     }
 
     private func sectionTitle(_ title: String, count: String?) -> some View {

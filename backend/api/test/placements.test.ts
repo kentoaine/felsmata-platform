@@ -29,7 +29,7 @@ const profile = {
   morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
 };
 
-function api(db: Db) {
+function api(db: Db, scheduler = fakeScheduler()) {
   const app = new Hono<AppEnv>().use("*", async (c, next) => {
     c.set("db", db);
     c.set("user", { userId, accessToken: "" });
@@ -37,13 +37,43 @@ function api(db: Db) {
   }).route("/v1", plan).route("/v1", tasks);
   return (path: string, method: string, body: object) => app.request(path, {
     method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings });
+  }, { TIME_ZONE: "Asia/Tokyo", ...scheduler.bindings });
 }
 
 function requestBody(init: RequestInit): unknown {
   if (typeof init.body !== "string") throw new Error("expected JSON request body");
   return JSON.parse(init.body) as unknown;
 }
+
+describe("POST /v1/tasks の日時", () => {
+  it.each([[true, true], [true, false], [false, true]])("開始指定 %s、同期可能 %s で、保存の成否を正しく返す", async (start, available) => {
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    const scheduler = fakeScheduler();
+    const writes: unknown[] = [];
+    const db = new Db("https://example.invalid", "", "", (url, init) => {
+      if (init.method === "GET") {
+        return Promise.resolve(available ? Response.json([{ planned_at: at }]) : new Response(null, { status: 503 }));
+      }
+      if (new URL(url).pathname.endsWith("/fm_tasks")) {
+        writes.push(requestBody(init));
+        return Promise.resolve(Response.json([{ ...task, due_at: start ? null : at, planned_at: start ? at : null }]));
+      }
+      return Promise.resolve(Response.json(task.fm_task_steps.slice(0, 1)));
+    });
+    const when = start ? { plannedAt: at } : { dueAt: at };
+    const response = await api(db, scheduler)("/v1/tasks", "POST", { title: task.title, ...when });
+    expect(response.status).toBe(201);
+    expect(writes).toMatchObject([{ title: task.title, due_at: start ? null : at }]);
+    if (start) expect(writes[0]).toMatchObject({ planned_at: at });
+    else expect(writes[0]).not.toHaveProperty("planned_at");
+    expect(scheduler.agreed).toEqual(start && available ? [[Date.parse(at)]] : []);
+  });
+
+  it("開始時刻の形式が不正なら保存しない", async () => {
+    const db = new Db("https://example.invalid", "", "", () => { throw new Error("unexpected write"); });
+    expect((await api(db)("/v1/tasks", "POST", { title: task.title, plannedAt: "13時" })).status).toBe(400);
+  });
+});
 
 function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; dayProfile?: typeof profile } = {}) {
   const writes: { path: string; method?: string; query: URLSearchParams; body: unknown }[] = [];

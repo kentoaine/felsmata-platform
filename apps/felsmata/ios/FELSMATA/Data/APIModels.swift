@@ -166,6 +166,7 @@ struct NewTaskInput: Encodable {
     var title: String
     var categoryId: UUID?
     var dueAt: Date?
+    var plannedAt: Date?
     var minutes = 25
     var status = "open"
     var source = "manual"
