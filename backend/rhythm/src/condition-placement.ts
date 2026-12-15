@@ -4,7 +4,7 @@ import { MINUTE } from "./time.js";
 
 export const STEP_MINUTES = 25;
 export const BREAK_MINUTES = 5;
-const NEAR_DEADLINE_MS = 48 * 60 * MINUTE;
+export const NEAR_DEADLINE_MS = 48 * 60 * MINUTE;
 const PACKED_DAY_MAX_FOCUS_BLOCKS = 6;
 const EASED_DAY_MAX_FOCUS_BLOCKS = 4;
 

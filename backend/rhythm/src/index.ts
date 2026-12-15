@@ -24,7 +24,7 @@ export type { ProtectedDay, ProtectionPolicy } from "./protection.js";
 export type { LoadAssessment, LoadCheckpoint, LoadLevel } from "./overload.js";
 export type { ButchingCandidate } from "./butching.js";
 export type { LifeDefense, ProtectedBlock } from "./defense.js";
-export { buildPlan, planDateFor, futureWorkday } from "./plan.js";
+export { buildPlan, planDateFor, futureWorkday, chooseTaskQuestion, taskQuestionScore } from "./plan.js";
 export { planAdjustmentConflicts } from "./adjustments.js";
 export { planChanges } from "./plan-changes.js";
 export { delayedTaskProposals, estimateThroughput, type DelayedTaskProposal, type ThroughputEstimate } from "./planning-history.js";

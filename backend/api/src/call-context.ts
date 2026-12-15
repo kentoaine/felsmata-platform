@@ -1,4 +1,4 @@
-import { conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow } from "@felsmata/rhythm";
+import { chooseTaskQuestion, conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow, type TaskQuestion } from "@felsmata/rhythm";
 import type { CurrentWeight } from "./call-weight";
 import type { DayPlan } from "./day-plan";
 import type { CallStyle } from "./jev";
@@ -13,6 +13,7 @@ export interface CallContextInput {
   profile: ProfileRow;
   plan: DayPlan;
   currentWindow?: FreeWindow;
+  taskQuestions?: TaskQuestion[];
   tasks: TaskWithSteps[];
   categories: string[];
   recentSummaries: string[];
@@ -205,6 +206,16 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const deferWork = (input.kind === "checkin" || input.kind === "nudge") && plan.events.some((event) =>
     event.noTaskOnly && Date.parse(event.start) < now + 25 * 60_000 && Date.parse(event.end) > now);
   let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input);
+  if (input.kind === "morning" || input.kind === "manual") {
+    const placed = new Set(focus.flatMap(block => block.taskId ? [block.taskId] : []));
+    const candidates = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId)
+      && ((input.style !== "one_only" && input.style !== "reduce") || placed.has(q.taskId)));
+    const selected = chooseTaskQuestion(candidates, now, placed);
+    if (selected) {
+      const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
+      goal += `${when}「${taskTitle.get(selected.taskId) ?? ""}」について未確認なら一度だけ。${selected.question}答えに合わせて今日の案を直し、合意を待つ。`;
+    }
+  }
   if (input.kind === "morning" && plan.proposedRest) {
     const { start, end } = plan.proposedRest;
     const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;

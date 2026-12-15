@@ -1,6 +1,7 @@
 import type { LifeDefense } from "./defense.js";
 import type { DelayedTaskProposal, ThroughputEstimate } from "./planning-history.js";
 import type { ProtectionPolicy } from "./protection.js";
+import type { TaskKind } from "./task-kinds.js";
 
 // 生活リズムのエンジンの入出力。時刻はすべて ISO 8601（オフセット付き）の文字列でやり取りし、
 // 内部ではエポックミリ秒で計算する。
@@ -44,6 +45,7 @@ export interface TaskItem {
   /** 残りの見積もり（分）。 */
   remainingMinutes: number;
   remainingEstimated?: boolean;
+  planningGaps?: { estimate: boolean; missingQuantityFor?: TaskKind; breakdown: boolean };
   /** 1 is the highest priority; used to break equal deadlines. */
   priority?: number;
   load?: number;
@@ -293,11 +295,19 @@ export interface SleepPlanning {
 }
 
 export type DataFreshness = "fresh" | "stale" | "missing";
-export interface PlanningQuestion {
+export interface TaskQuestion {
+  topic: "task";
+  taskId: string;
+  dueAt?: string;
+  gap: "estimate" | "quantity" | "deadline" | "breakdown";
+  question: string;
+}
+
+export type PlanningQuestion = TaskQuestion | {
   topic: "calendar" | "sleep" | "weather" | "bathing" | "meals" | "activity";
   mealSlots?: ("breakfast" | "lunch" | "dinner")[];
   question: string;
-}
+};
 
 /** 空き時間ごとに候補から1つを選ぶ。AI でもルールでもよい。 */
 export interface SlotChooser {

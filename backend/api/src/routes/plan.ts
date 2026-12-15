@@ -1,4 +1,4 @@
-import { planDateFor, type FreeWindow } from "@felsmata/rhythm";
+import { planDateFor, type FreeWindow, type TaskQuestion } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -44,7 +44,7 @@ export type DayInput = z.infer<typeof dayInput>;
 
 export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
-): Promise<{ plan: DayPlan; tasks: TaskWithSteps[]; currentWindow?: FreeWindow }> {
+): Promise<{ plan: DayPlan; tasks: TaskWithSteps[]; currentWindow?: FreeWindow; taskQuestions: TaskQuestion[] }> {
   const today = planDateFor(input.now, env.TIME_ZONE);
   const [profile, tasks, rows] = await Promise.all([
     loadProfile(db, userId),
@@ -53,11 +53,11 @@ export async function todaysPlan(
   ]);
   const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
-  const { currentWindow, ...plan } = await buildDayPlan({
+  const { currentWindow, taskQuestions, ...plan } = await buildDayPlan({
     ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   });
-  return { plan, tasks, currentWindow };
+  return { plan, tasks, currentWindow, taskQuestions };
 }
 
 export const plan = new Hono<AppEnv>()

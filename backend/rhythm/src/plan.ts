@@ -1,5 +1,7 @@
 import { busyBetween, type Interval, type MealTimes } from "./day.js";
+import { NEAR_DEADLINE_MS } from "./condition-placement.js";
 import { readyTaskGraph } from "./task-dependencies.js";
+import { taskKindSpec } from "./task-kind-table.js";
 import { allocateDeadlines } from "./deadlines.js";
 import { buildLifeDefense } from "./defense.js";
 import { deferHeavyToday, increasesShortage } from "./protection.js";
@@ -10,7 +12,7 @@ import { automaticAllocationInput, canonicalAdjustments, isPlanBlock, pinnedSlot
 import { sleepFreshness, weatherFreshness } from "./freshness.js";
 import { datedWakeMinute, sleepNeed, type SleepWindow } from "./sleep.js";
 import { MINUTE, addDays, atLocal, durationJa, hm, iso, localDate, localMinuteOfDay, parse } from "./time.js";
-import type { ActionKind, Anchor, FreeSlot, NowAction, PlanningQuestion, RhythmInput, RhythmPlan, SlotChooser, TaskItem } from "./types.js";
+import type { ActionKind, Anchor, FreeSlot, NowAction, PlanningQuestion, RhythmInput, RhythmPlan, SlotChooser, TaskItem, TaskQuestion } from "./types.js";
 
 function selectedWork(slots: FreeSlot[]) {
   return slots.flatMap(({ chosen }) => chosen?.choice === "task" && chosen.taskId
@@ -210,8 +212,51 @@ function earlierThanReportedBedtime(input: RhythmInput, window: SleepWindow): bo
   return nextNight - window.latestBedtime >= BEDTIME_ADVANCE_TO_CONFIRM_MINUTES * MINUTE;
 }
 
+type Level = 1 | 2 | 3;
+const taskChecks: Record<TaskQuestion["gap"], { uncertainty: Level; burden: Level; question: string }> = {
+  estimate: { uncertainty: 3, burden: 1, question: "まず25分の案やで。ひと枠で収まりそう？" },
+  quantity: { uncertainty: 2, burden: 3, question: "このくらいの量で合ってる？" },
+  deadline: { uncertainty: 1, burden: 1, question: "今日は一歩だけ進める案やで。今日中の締切はある？" },
+  breakdown: { uncertainty: 3, burden: 2, question: "まず準備に5分だけ取る案やで。そこから始められそう？" },
+};
+
+export function taskQuestionScore(candidate: TaskQuestion, now: number, placed: boolean): number {
+  const until = candidate.dueAt ? Date.parse(candidate.dueAt) - now : Infinity;
+  const urgent = until >= 0 && until <= NEAR_DEADLINE_MS;
+  if (!placed && candidate.dueAt && !urgent) return 0;
+  const impact: Level = urgent ? 3 : placed ? 2 : 1;
+  const relevance: Level = placed || (urgent && until <= 24 * 60 * MINUTE) ? 3 : urgent ? 2 : 1;
+  const { uncertainty, burden } = taskChecks[candidate.gap];
+  return impact * uncertainty * relevance / burden;
+}
+
+export function chooseTaskQuestion(questions: readonly TaskQuestion[], now: number, placed: ReadonlySet<string>): TaskQuestion | undefined {
+  return questions.map(q => ({
+    q, score: taskQuestionScore(q, now, placed.has(q.taskId)), due: q.dueAt ? Date.parse(q.dueAt) : Infinity,
+  })).filter(row => row.score > 0)
+    .sort((a, b) => b.score - a.score || a.due - b.due || a.q.taskId.localeCompare(b.q.taskId, "en")
+      || a.q.gap.localeCompare(b.q.gap, "en"))[0]?.q;
+}
+
 function followUpQuestions(input: RhythmInput, window: SleepWindow, meals: MealTimes, preparation: Interval | null, cancelled: Set<ActionKind>): PlanningQuestion[] {
   const questions: PlanningQuestion[] = [];
+  const now = parse(input.now);
+  for (const { id, dueAt, planningGaps, remainingMinutes } of input.tasks) {
+    if (!planningGaps || remainingMinutes <= 0) continue;
+    const add = (gap: TaskQuestion["gap"], proposal = "") => {
+      questions.push({ topic: "task", taskId: id, dueAt, gap, question: proposal + taskChecks[gap].question });
+    };
+    if (!dueAt) add("deadline");
+    else if (Date.parse(dueAt) >= now && Date.parse(dueAt) <= now + NEAR_DEADLINE_MS) {
+      if (planningGaps.missingQuantityFor) {
+        const spec = taskKindSpec(planningGaps.missingQuantityFor);
+        const amount = spec.kind === "exam" ? `講義${String(spec.defaultQuantity)}回分`
+          : `${String(spec.defaultQuantity)}${spec.kind === "coordination" ? "人" : spec.unit}`;
+        add("quantity", `ひとまず全体で${amount}と見てるで。`);
+      } else if (planningGaps.estimate) add("estimate");
+    }
+    if (planningGaps.breakdown) add("breakdown");
+  }
   for (const conflict of window.wakeConflicts) {
     const clock = `${Math.floor(conflict.wakeMinute / 60)}:${String(conflict.wakeMinute % 60).padStart(2, "0")}`;
     questions.push({ topic: "sleep", question: conflict.nonexistentTime

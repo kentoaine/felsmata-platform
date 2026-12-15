@@ -154,5 +154,6 @@ describe("todaysPlan の段階と点数の読み取り", () => {
     expect(plan.axes).toEqual(axes);
     expect(plan).not.toHaveProperty("score");
     expect(plan).not.toHaveProperty("currentWindow");
+    expect(plan).not.toHaveProperty("taskQuestions");
   });
 });

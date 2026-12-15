@@ -83,6 +83,8 @@ it("合意の30分前から5分後までの実績を区分にし、次の1つだ
   const result = await start({ history });
   expect(result.history[0]?.searchParams.getAll("planned_at")).toEqual(["gte.2026-12-08T00:00:00.000Z", "lte.2026-12-14T23:55:00.000Z"]);
   expect(result.call_goal).toContain("次の1つだけ");
+  expect(result.call_goal).toContain("「架空の課題」");
+  expect(result.call_goal).toContain("ひと枠で収まりそう？");
   expect(result.proposed_plan.split(" / ")).toHaveLength(1);
   expect(result.sent).toHaveLength(1);
   const [url, init] = result.sent[0] ?? [];
