@@ -137,8 +137,9 @@ function agreedTask(input: CallContextInput): (TaskWithSteps & { planned_at: str
     .sort((a, b) => Date.parse(b.planned_at) - Date.parse(a.planned_at))[0];
 }
 
-function opening(input: CallContextInput, firstFocus: string | null, random: () => number): string {
+function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean): string {
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
+  if (deferWork) return `${name}次に作業できる時間を一緒に決めよか？`;
   if (input.style === "reduce") {
     const greeting = input.kind === "morning" ? "おはよう。" : input.kind === "evening" ? "おつかれさん。" : "";
     return `${name}${greeting}やることを少し絞ってみよか？`;
@@ -200,7 +201,10 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const fixed = plan.events.filter((event) => !event.noTaskOnly);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
   const proposals = focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`);
-  let goal = callGoal(input);
+  const now = Date.parse(input.now);
+  const deferWork = (input.kind === "checkin" || input.kind === "nudge") && plan.events.some((event) =>
+    event.noTaskOnly && Date.parse(event.start) < now + 25 * 60_000 && Date.parse(event.end) > now);
+  let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input);
   if (input.kind === "morning" && plan.proposedRest) {
     const { start, end } = plan.proposedRest;
     const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;
@@ -220,7 +224,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   return {
     call_kind: input.kind,
     call_goal: goal,
-    opening_line: opening(input, firstFocus, random),
+    opening_line: opening(input, firstFocus, random, deferWork),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),

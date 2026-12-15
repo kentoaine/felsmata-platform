@@ -162,6 +162,42 @@ async function checkinFor(day: DayPlanInput) {
   return { plan, variables };
 }
 
+describe("端末で承認した作業の除外時間", () => {
+  const start = "2026-12-07T09:30:00+09:00";
+  const end = "2026-12-07T10:30:00+09:00";
+  const before = { start, end, noTaskOnly: true, title: "" };
+  const tasks = [{ ...normal, planned_at: start }];
+
+  async function variables(kind: "morning" | "checkin" | "nudge", blocked: boolean) {
+    const events = blocked ? [...input.events, before] : input.events;
+    const plan = await buildDayPlan({ ...input, events, tasks });
+    return buildCallVariables({
+      kind, now: start, timeZone: input.timeZone, profile, plan, currentWindow: plan.currentWindow, tasks,
+      categories: [], recentSummaries: [], memories: [], taskWeights: [],
+      localMemories: blocked ? ["作業を置かない時間 9:30から60分"] : [],
+    });
+  }
+
+  it("朝の予定の直前を案から外し、固定の予定の時刻を変えず、解除で戻す", async () => {
+    const original = await variables("morning", false);
+    expect(original.proposed_plan).toContain("09:30 資料の整理");
+    const blocked = await variables("morning", true);
+    expect(blocked.proposed_plan).not.toContain("09:30");
+    expect(blocked.proposed_plan).toContain("資料の整理");
+    expect(blocked.schedule).toBe(original.schedule);
+    expect(blocked.memory).toBe("本人の端末の記録: 作業を置かない時間 9:30から60分");
+    expect(JSON.stringify(blocked)).not.toMatch(/ゼミ|研究室/);
+    expect(await variables("morning", false)).toEqual(original);
+  });
+
+  it.each(["checkin", "nudge"] as const)("%s の第一声で今すぐの作業に誘わない", async (kind) => {
+    const blocked = await variables(kind, true);
+    expect(blocked.opening_line).toContain("次に作業できる時間");
+    expect(blocked.call_goal).toContain("いまの作業は提案せず");
+    expect(blocked.proposed_plan).not.toContain("09:30");
+  });
+});
+
 describe("チェックインの第一声", () => {
   it.each([
     { label: "固定予定を挟む", events: input.events },

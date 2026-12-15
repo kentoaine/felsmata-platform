@@ -18,6 +18,33 @@ struct CallStartInputTests {
         #expect(callBody["prepMinutes"] as? Int == 30)
     }
 
+    @MainActor @Test func onlyUpcomingTaskOnlyRulesReachCallMemoryAsTimes() throws {
+        let now = try #require(Timestamp.parse("2026-12-07T09:00:00+09:00"))
+        let store = try #require(SampleData.store())
+        let weekly = LifeBlock.Schedule.weekly(weekdays: [2], startMinute: 570, endMinute: 600)
+        let approved = LifeBlock(kind: .other, name: "端末だけの名前", blocksCalls: false, schedule: weekly)
+        store.lifeBlocks = [approved, LifeBlock(kind: .other, name: "通話も避ける", schedule: weekly),
+                            LifeBlock(kind: .other, name: "休息", schedule: .once(start: now, end: now.addingTimeInterval(1200))),
+                            LifeBlock(kind: .other, blocksCalls: false, schedule: .weekly(weekdays: [2], startMinute: 420, endMinute: 480))]
+        let call = store.callStartInput(kind: .morning, now: now)
+        #expect(call.localMemories == ["作業を置かない時間 9:30から30分"])
+        let json = String(decoding: try APIClient.encoder.encode(call), as: UTF8.self)
+        for value in ["端末だけの名前", "通話も避ける", "休息", "title", "place", "location"] {
+            #expect(!json.contains(value))
+        }
+        store.lifeBlocks.removeFirst()
+        #expect(store.callStartInput(kind: .morning, now: now).localMemories.isEmpty)
+    }
+
+    @MainActor @Test func nextDayPrefixAndRemainingMinutesUseTheActualCallClock() throws {
+        let now = try #require(Timestamp.parse("2026-12-07T23:00:00+09:00"))
+        let store = try #require(SampleData.store())
+        store.lifeBlocks = [LifeBlock(kind: .other, blocksCalls: false, schedule: .weekly(weekdays: [3], startMinute: 0, endMinute: 60))]
+        #expect(store.callStartInput(kind: .manual, now: now).localMemories == ["作業を置かない時間 翌0:00から60分"])
+        let after = now.addingTimeInterval(90 * 60)
+        #expect(store.callStartInput(kind: .manual, now: after).localMemories == ["作業を置かない時間 0:30から30分"])
+    }
+
     @Test func unsetOptionalDayFieldsAreNotSent() throws {
         let day = DayInput(now: .now, events: [])
         let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(day)) as? [String: Any])
