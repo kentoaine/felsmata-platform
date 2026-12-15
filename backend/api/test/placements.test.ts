@@ -5,6 +5,7 @@ import type { DayPlan } from "../src/day-plan";
 import { Db } from "../src/db";
 import type { TaskWithSteps } from "../src/models";
 import { logPlacementFailure } from "../src/upstream-log";
+import { calls } from "../src/routes/calls";
 import { plan } from "../src/routes/plan";
 import { tasks } from "../src/routes/tasks";
 import { fakeScheduler } from "./fake-scheduler";
@@ -34,7 +35,7 @@ function api(db: Db) {
     c.set("db", db);
     c.set("user", { userId, accessToken: "" });
     await next();
-  }).route("/v1", plan).route("/v1", tasks);
+  }).route("/v1", plan).route("/v1", tasks).route("/v1", calls);
   return (path: string, method: string, body: object) => app.request(path, {
     method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings });
@@ -52,14 +53,18 @@ function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; d
     const path = pathname.replace("/rest/v1/", "");
     if (init.method === "GET") {
       const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [options.dayProfile ?? profile]
-        : [{ day: date, level: "good", score: 80 }];
+        : path === "fm_condition_daily" ? [{ day: date, level: "good", score: 80 }] : [];
       return Promise.resolve(Response.json(rows));
     }
     writes.push({ path, method: init.method, query: searchParams, body: requestBody(init) });
+    if (path === "fm_calls") return Promise.resolve(Response.json([{
+      id: crypto.randomUUID(), kind: "morning", conversation_id: null, started_at: now, ended_at: null, summary: "",
+    }]));
     if (path === options.failingWrite) return Promise.resolve(new Response(null, { status: 500 }));
     return Promise.resolve(path === "rpc/fm_record_placements" ? new Response(null, { status: 204 }) : Response.json([]));
   });
-  return { writes, today: (at = now, fields: object = {}) => api(db)("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
+  const request = api(db);
+  return { writes, request, today: (at = now, fields: object = {}) => request("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
 }
 
 describe("POST /v1/plan/today の食事と支度", () => {
@@ -194,6 +199,7 @@ describe("POST /v1/plan/today の配置記録", () => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.mocked(logPlacementFailure).mockClear();
 });
@@ -286,6 +292,16 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
 describe("POST /v1/plan/today の抑える日と先の予定", () => {
   const phaseId = "55555555-5555-4555-8555-555555555555";
   const dated = { ...task, due_at: "2026-12-14T18:00:00+09:00" };
+  it("朝の通話だけでも当日の配置と先の配分を記録する", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
+    const { request, writes } = planRequests([dated]);
+    const future = { through: "2026-12-14", busy: [] };
+    expect((await request("/v1/calls", "POST", { now, kind: "morning", events: [], sleep: [], future })).status).toBe(201);
+    const saved = writes.find((write) => write.path === "rpc/fm_replace_day_assignments")?.body;
+    expect(saved).toHaveProperty("p_placements.0.task_id", taskId);
+    expect(saved).toHaveProperty("p_assignments.0.task_id", taskId);
+  });
+
   const phased: TaskWithSteps = {
     ...task, load: "heavy",
     fm_task_phases: [{
@@ -309,8 +325,8 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     expect(JSON.stringify(writes)).not.toMatch(/easeToday|eased/);
   });
 
-  it("future を受けて spread を返し、noTaskOnly の生活ブロックと題名なしの予定を通す", async () => {
-    const { today } = planRequests([dated]);
+  it("future の生活ブロックと題名なしの予定を通し、当日の配置と先の日の配分をまとめて保存する", async () => {
+    const { today, writes } = planRequests([dated]);
     const body = await planOf(today(now, {
       future: { through: "2026-12-20", busy: [
         { start: "2026-12-08T09:00:00+09:00", end: "2026-12-08T12:00:00+09:00", noTaskOnly: true },
@@ -319,6 +335,14 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     }));
     expect(body.spread).toEqual([expect.objectContaining({ taskId, unplacedMinutes: 0, remainingMinutes: 50, horizonComplete: true })]);
     expect(body.spread?.[0]?.days.reduce((sum, day) => sum + day.minutes, 0)).toBe(50);
+    const days = body.spread?.[0]?.days.filter((day) => day.date > date);
+    expect(days?.length).toBeGreaterThan(0);
+    expect(writes.find((write) => write.path === "rpc/fm_replace_day_assignments")?.body).toEqual({
+      p_plan_date: date, p_now: now, p_placements: body.blocks.filter((item) => item.kind === "focus").map((item) => ({
+        task_id: taskId, step_id: item.stepId, load: "heavy", placed_at: new Date(item.start).toISOString(),
+      })),
+      p_assignments: days?.map((day) => ({ task_id: taskId, plan_date: day.date, minutes: day.minutes })),
+    });
   });
 
   it.each([

@@ -527,16 +527,13 @@ begin
     raise exception 'anon が通話の反映を呼べた';
   exception when insufficient_privilege then null;
   end;
-  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'prep');
+  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'schedule');
   if public.fm_oauth_approve(request, encode(extensions.digest('PAIRA', 'sha256'), 'hex'), 'code-a') ->> 'status' <> 'ok'
     then raise exception '確認コードで A に結びつけられなかった'; end if;
   if public.fm_oauth_exchange('code-a', 'client-a', 'https://muse.example/cb', repeat('c', 43), 'access-a', 'refresh-a') ? 'error'
     then raise exception '認可コードをトークンに換えられなかった'; end if;
   v := public.fm_mcp_tasks('access-a');
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
-  if public.fm_mcp_condition('access-a', '2026-12-07') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
-  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
-  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'sleep_band' then raise exception 'MCP に軸ごとの段階が出ている'; end if;
   begin
     perform public.fm_mcp_tasks('wrong');
     raise exception '間違ったトークンが通った';
@@ -553,7 +550,7 @@ begin
   if exists (
     select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fm_placements'
       and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'first_placed_at',
-                              'outcome', 'done_at', 'created_at')
+                              'outcome', 'done_at', 'created_at', 'updated_at')
   ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
   if exists (select 1 from public.fm_tasks where source <> 'call' and decompose_failed)

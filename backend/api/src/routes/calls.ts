@@ -13,6 +13,7 @@ import type { Env } from "../env";
 import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
+import { recordPlacements } from "../placements";
 import { schedulerFor } from "../scheduler";
 import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
 import { inRangeQuantity, loadAllWeights } from "../task-plan";
@@ -303,7 +304,10 @@ export const calls = new Hono<AppEnv>()
       loadAllWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
     ]);
-    const [call] = await db.insert("fm_calls", { kind: input.kind }, callRow);
+    const [[call]] = await Promise.all([
+      db.insert("fm_calls", { kind: input.kind }, callRow),
+      recordPlacements(db, plan, tasks, input.now),
+    ]);
     if (!call) throw new HttpError(502, "database_error");
     if (input.kind === "morning" || input.kind === "evening") await schedulerFor(c.env, c.var.user.userId).answered(input.kind);
     return c.json({

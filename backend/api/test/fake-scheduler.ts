@@ -3,6 +3,7 @@ export function fakeScheduler() {
   const agreed: number[][] = [];
   const focusStarts: number[] = [];
   const stub = {
+    answered: () => Promise.resolve(),
     setAgreed: (starts: number[]) => {
       agreed.push(starts);
       return Promise.resolve();

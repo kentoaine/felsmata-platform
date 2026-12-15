@@ -23,7 +23,7 @@ owner=$(db -c 'insert into auth.users (id) values (gen_random_uuid()) returning 
 db -c "set role authenticated; set request.jwt.claim.sub = '$owner';
   select public.fm_mcp_pairing_offer(repeat('a', 64))" >/dev/null
 request=$(db -c "set role anon; select public.fm_oauth_begin(
-  'fmcl_test', 'Client', 'https://client.example/cb', repeat('b', 43), null, 'prep')")
+  'fmcl_test', 'Client', 'https://client.example/cb', repeat('b', 43), null, 'schedule')")
 
 approve() {
   export PGAPPNAME="$1"
