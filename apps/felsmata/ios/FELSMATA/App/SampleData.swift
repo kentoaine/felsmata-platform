@@ -73,8 +73,14 @@ actor SampleServer {
         case ("GET", "me", 2):
             return try reply(MeResponse(profile: profile, categories: categories))
         case ("PUT", "me", 2):
-            struct Patch: Decodable { var displayName: String?; var bedtimeMinutes: Int?; var wakeMinutes: Int?; var onboarded: Bool? }
+            struct Patch: Decodable {
+                var displayName: String?; var bedtimeMinutes: Int?; var wakeMinutes: Int?; var onboarded: Bool?
+                var morningCallMinutes: Int?; var eveningCallMinutes: Int?
+            }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
+            let keys = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            if keys?["morningCallMinutes"] != nil { profile.morningCallMinutes = patch.morningCallMinutes }
+            if keys?["eveningCallMinutes"] != nil { profile.eveningCallMinutes = patch.eveningCallMinutes }
             profile.displayName = patch.displayName ?? profile.displayName
             profile.bedtimeMinutes = patch.bedtimeMinutes ?? profile.bedtimeMinutes
             profile.wakeMinutes = patch.wakeMinutes ?? profile.wakeMinutes
@@ -128,9 +134,15 @@ actor SampleServer {
             }
             return try reply(["error": "step_not_found"], status: 404)
         case ("POST", "plan", 3):
-            struct Input: Decodable { var events: [BusyInterval] }
+            struct Input: Decodable { var events: [FutureBusyInterval] }
             let input = try APIClient.decoder.decode(Input.self, from: body)
-            return try reply(plan(events: input.events))
+            return try reply(plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
+        case ("PUT", "calls", 3):
+            return try reply(["calls": [String]()])
+        case ("POST", "calls", 4) where parts.last == "apply":
+            struct Review: Decodable { let acceptedIds: [UUID] }
+            let selection = try JSONDecoder().decode(Review.self, from: body)
+            return try reply(["applied": selection.acceptedIds.count])
         case ("GET", "calls", 2):
             return try reply(CallsResponse(calls: [CallDTO(id: UUID(), kind: "morning", startedAt: now.addingTimeInterval(-7200),
                                                            endedAt: now.addingTimeInterval(-6960), summary: "")]))

@@ -44,6 +44,7 @@ struct ReviewItem: Identifiable, Equatable {
     let note: String
     /// 「進め方」の変更。持つ項目は覚えておくこととは分けて出し、端末の記憶には入れない。
     let weight: WeightChangeDTO?
+    let callRule: CallPreference?
     var on = true
 
     var isWorkStyle: Bool { group == .memory && weight != nil }
@@ -52,8 +53,17 @@ struct ReviewItem: Identifiable, Equatable {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
         id = item.id
         self.group = group
-        title = item.title
         weight = group == .memory ? item.detail.weight : nil
+        if group == .memory, let proposal = item.detail.callRule {
+            guard weight == nil, let rule = CallPreference(proposal) else { return nil }
+            callRule = rule
+            title = rule.title
+            note = rule.note
+            on = false
+            return
+        }
+        callRule = nil
+        title = item.title
         let stamp = { (text: String?) in
             text.flatMap(Timestamp.parse).map { date in
                 let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)

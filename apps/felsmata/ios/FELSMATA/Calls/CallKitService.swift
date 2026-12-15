@@ -76,7 +76,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     var onAnswer: ((UUID, CallKind) -> Void)?
     var onEnd: ((UUID) -> Void)?
-    var onOutcome: ((CallKind, Bool) -> Void)?
+    var onUnanswered: ((CallKind, CallOutcome.Response) -> Void)?
     var onVoipToken: ((String?) -> Void)?
 
     private let provider: CXProvider
@@ -197,7 +197,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
                   let self, self.ringing[id] === incoming else { return }
             self.ringing[id] = nil
             self.provider.reportCall(with: id, endedAt: .now, reason: .unanswered)
-            self.onOutcome?(incoming.kind, false)
+            self.onUnanswered?(incoming.kind, .timedOut)
         }
     }
 
@@ -241,14 +241,13 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
         guard let call = ringing.removeValue(forKey: action.callUUID), (try? prepareAudio()) != nil else { return action.fail() }
         active.insert(action.callUUID)
-        onOutcome?(call.kind, true)
         onAnswer?(action.callUUID, call.kind)
         action.fulfill()
     }
 
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
         outgoingStarts.interrupt(action.callUUID)
-        if let call = ringing.removeValue(forKey: action.callUUID) { onOutcome?(call.kind, false) }
+        if let call = ringing.removeValue(forKey: action.callUUID) { onUnanswered?(call.kind, .declined) }
         if active.remove(action.callUUID) != nil { onEnd?(action.callUUID) }
         action.fulfill()
     }

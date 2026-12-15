@@ -62,6 +62,7 @@ struct CallItemDetail: Codable, Equatable {
     var kind: String?
     var quantity: Int?
     var weight: WeightChangeDTO?
+    var callRule: CallRuleDTO?
 }
 
 /// 通話で本人が決めた「進め方」の変更。倍率と省略は反映後の値で届く。

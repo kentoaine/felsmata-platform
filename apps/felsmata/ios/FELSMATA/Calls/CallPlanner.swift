@@ -1,41 +1,116 @@
 import Foundation
 
-/// 電話に出た・出なかったの記録から、出やすい時間帯と場所を見積もる。記録はこのiPhoneの中にだけある。
-struct CallTiming: Equatable {
-    struct Stat: Equatable {
-        var answered = 0
-        var total = 0
+struct CallTiming {
+    enum Feature: String, CaseIterable {
+        case base = "基本", morning = "朝", beforeNoon = "昼前", afternoon = "午後", evening = "夕方", night = "夜"
+        case home = "自宅", work = "学校・職場", away = "出先", unknown = "不明", event = "予定の後", recent = "断った後"
 
-        var rate: Double { Double(answered + 1) / Double(total + 2) }
-        var isReliablyLow: Bool { total >= 3 && rate < 0.35 }
-    }
+        static func band(_ hour: Int) -> Self {
+            switch hour {
+            case 6..<9: .morning
+            case 9..<12: .beforeNoon
+            case 12..<17: .afternoon
+            case 17..<20: .evening
+            default: .night
+            }
+        }
 
-    private(set) var byHour: [Int: Stat] = [:]
-    private(set) var byPlace: [String: Stat] = [:]
+        static func place(_ label: PlaceLabel?) -> Self {
+            switch label {
+            case .home: .home
+            case .work: .work
+            case .away: .away
+            case nil: .unknown
+            }
+        }
 
-    init(outcomes: [CallOutcome] = [], calendar: Calendar = .current) {
-        for outcome in outcomes {
-            let hour = calendar.component(.hour, from: outcome.at)
-            byHour[hour, default: Stat()].total += 1
-            if outcome.answered { byHour[hour, default: Stat()].answered += 1 }
-            if let place = outcome.place {
-                byPlace[place, default: Stat()].total += 1
-                if outcome.answered { byPlace[place, default: Stat()].answered += 1 }
+        var prior: Double { self == .base ? 0.6 : (self == .recent ? -0.8 : 0) }
+        var rate: Double {
+            switch self {
+            case .base, .unknown: 0.08
+            case .event: 0.12
+            case .recent: 0.20
+            case .home, .work, .away: 0.65
+            default: 0.70
             }
         }
     }
 
-    func isLikelyAnswered(at date: Date, calendar: Calendar = .current) -> Bool {
-        !(byHour[calendar.component(.hour, from: date)]?.isReliablyLow ?? false)
+    private struct Sample {
+        var at: Date
+        var place: PlaceLabel?
+        var event: Bool
+        var accepted: Bool
+        var strength: Double
+        var declined = false
+        var notification = false
     }
 
-    func shouldAvoid(place: String?) -> Bool {
-        place.flatMap { byPlace[$0] }?.isReliablyLow ?? false
+    static let threshold = 0.58
+    private(set) var counts: [Feature: Int] = [:]
+    private(set) var replies: [EventEnd.Reply: Int] = [:]
+    private(set) var responses: [CallOutcome.Response: Int] = [:]
+    private(set) var notifiedEnds = Set<Int>()
+    private(set) var lastCheckin = Date.distantPast
+    private(set) var answeredBands = Set<Feature>()
+    private var weights: [Feature: Double] = [:]
+    private var declinedAt: Date?
+    private let calendar: Calendar
+
+    init(outcomes: [CallOutcome] = [], notifications: [EventEnd] = [], now: Date = .now, calendar: Calendar = .current) {
+        self.calendar = calendar
+        var samples: [Sample] = []
+        for row in outcomes where row.at <= now {
+            responses[row.response, default: 0] += 1
+            if row.kind == CallKind.checkin.rawValue { lastCheckin = max(lastCheckin, row.at) }
+            if row.response == .answered { answeredBands.insert(.band(calendar.component(.hour, from: row.at))) }
+            samples.append(Sample(at: row.at, place: row.place, event: row.kind == CallKind.checkin.rawValue,
+                                  accepted: row.response == .answered, strength: row.response == .timedOut ? 0.20 : 1,
+                                  declined: row.response == .declined || row.response == .badTime))
+        }
+        for row in notifications where row.at <= now {
+            notifiedEnds.insert(Int(row.at.timeIntervalSince1970 - EventEnd.delay))
+            guard let reply = row.outcome(now: now) else { continue }
+            if reply == .call { answeredBands.insert(.band(calendar.component(.hour, from: row.at))) }
+            replies[reply, default: 0] += 1
+            let strength = switch reply {
+            case .call: 0.5
+            case .add: 0.24
+            case .none: 0.20
+            case .ignored: 0.05
+            }
+            samples.append(Sample(at: row.at, event: true, accepted: reply == .call || reply == .add,
+                                  strength: strength, notification: true))
+        }
+        for sample in samples.sorted(by: { $0.at < $1.at }) {
+            let terms = features(at: sample.at, place: sample.place, event: sample.event, notification: sample.notification)
+            let error = (sample.accepted ? 1.0 : 0) - probability(terms)
+            for term in terms {
+                let w = weight(term)
+                let next = w + term.rate * sample.strength * (error - 0.2 * (w - term.prior))
+                weights[term] = min(term == .recent ? 0 : 1.4, max(-1.4, next))
+                counts[term, default: 0] += 1
+            }
+            if sample.declined { declinedAt = sample.at }
+        }
     }
 
-    /// 約 100 m 四方に丸めた場所の名前。
-    static func placeKey(latitude: Double, longitude: Double) -> String {
-        String(format: "%.3f,%.3f", latitude, longitude)
+    func weight(_ feature: Feature) -> Double { weights[feature] ?? feature.prior }
+
+    private func features(at: Date, place: PlaceLabel?, event: Bool, notification: Bool) -> [Feature] {
+        var terms: [Feature] = [.base, .band(calendar.component(.hour, from: at))]
+        if !notification { terms.append(.place(place)) }
+        if event { terms.append(.event) }
+        if let declinedAt, (0..<7200).contains(at.timeIntervalSince(declinedAt)) { terms.append(.recent) }
+        return terms
+    }
+
+    private func probability(_ terms: [Feature]) -> Double {
+        1 / (1 + exp(-terms.reduce(0.0) { $0 + weight($1) }))
+    }
+
+    func score(at: Date, place: PlaceLabel?) -> Double {
+        probability(features(at: at, place: place, event: true, notification: false))
     }
 }
 
@@ -52,6 +127,7 @@ struct CallRules: Encodable, Equatable {
     var eveningMinutes: Int?
     var bedtimeMinutes: Int
     var busy: [Span]
+    var avoidCalls: [Span] = []
     var checkinAfter: [Date]
 
     func encode(to encoder: Encoder) throws {
@@ -61,37 +137,61 @@ struct CallRules: Encodable, Equatable {
         try container.encode(eveningMinutes, forKey: .eveningMinutes)
         try container.encode(bedtimeMinutes, forKey: .bedtimeMinutes)
         try container.encode(busy, forKey: .busy)
+        if !avoidCalls.isEmpty { try container.encode(avoidCalls, forKey: .avoidCalls) }
         try container.encode(checkinAfter, forKey: .checkinAfter)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, checkinAfter
+        case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, avoidCalls, checkinAfter
     }
 }
 
 enum CallPlanner {
     static let busyDays = 7
-    static let minimumEventForCheckin: TimeInterval = 30 * 60
-    static let maxCheckinCandidates = 12
+    static let minimumEventForCheckin: TimeInterval = 3600
 
-    /// 今後 7 日の予定の時間帯と、これから 24 時間の声かけの候補（長めの予定が終わる時刻）。
-    /// バッファ・朝夜との距離・間隔はサーバーが決める。ここでは出にくい時間帯と場所を外す。
+    static func awake(at date: Date, profile: ProfileDTO, calendar: Calendar, beforeBed: Int = 0) -> Bool {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+        return (minute < profile.wakeMinutes ? minute + 1440 : minute) < profile.bedtimeMinutes - beforeBed
+    }
+
     static func rules(profile: ProfileDTO, events: [BusyInterval], now: Date, timing: CallTiming,
-                      currentPlace: String?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
-        var bedtime = calendar.startOfDay(for: now).addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
-        if bedtime <= now { bedtime.addTimeInterval(24 * 3600) }
-        let quietUntil = timing.shouldAvoid(place: currentPlace) ? now.addingTimeInterval(2 * 3600) : now
-        let horizon = now.addingTimeInterval(24 * 3600)
-        let candidates = events
-            .filter { $0.end.timeIntervalSince($0.start) >= minimumEventForCheckin }
-            .map(\.end)
-            .filter { $0 > quietUntil && $0 < bedtime.addingTimeInterval(-3600) && $0 <= horizon
-                && timing.isLikelyAnswered(at: $0, calendar: calendar) }
+                      currentPlace: PlaceReading?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
+        let horizon = now.addingTimeInterval(86_400)
+        let quiet = LifeBlockSchedule.occurrences(of: lifeBlocks.filter(\.blocksCalls), in: now..<horizon.addingTimeInterval(3600))
+        var candidates: [(end: Date, score: Double, unexplored: Bool)] = []
+        for event in events where event.end.timeIntervalSince(event.start) >= minimumEventForCheckin {
+            let end = event.end
+            let at = end.addingTimeInterval(EventEnd.callDelay)
+            guard at > now, end <= horizon, !timing.notifiedEnds.contains(Int(end.timeIntervalSince1970)),
+                  awake(at: at, profile: profile, calendar: calendar, beforeBed: 60) else { continue }
+            let until = at.addingTimeInterval(EventEnd.callDelay + 180)
+            guard !quiet.contains(where: { $0.start < until && $0.end > end }),
+                  !events.contains(where: { $0.start < until && $0.end > end }) else { continue }
+            let score = timing.score(at: at, place: currentPlace?.current(at: at))
+            let band = CallTiming.Feature.band(calendar.component(.hour, from: at))
+            let unexplored = !timing.answeredBands.contains(band)
+            guard score >= CallTiming.threshold,
+                  at.timeIntervalSince(timing.lastCheckin) >= (unexplored ? 86_400 : 90 * 60) else { continue }
+            candidates.append((end, score, unexplored))
+        }
+        candidates.sort { $0.score == $1.score ? $0.end < $1.end : $0.score > $1.score }
+        var selected: [Date] = []
+        var explored = false
+        for candidate in candidates {
+            guard !(candidate.unexplored && explored),
+                  selected.allSatisfy({ abs($0.timeIntervalSince(candidate.end)) >= 90 * 60 }) else { continue }
+            selected.append(candidate.end)
+            explored = explored || candidate.unexplored
+            if selected.count == 4 { break }
+        }
+        let times = LifeBlockSchedule.callBusy(calendarEvents: events, blocks: lifeBlocks, now: now)
         return CallRules(timeZone: calendar.timeZone.identifier,
                          morningMinutes: profile.morningCallMinutes,
                          eveningMinutes: profile.eveningCallMinutes,
                          bedtimeMinutes: profile.bedtimeMinutes,
-                         busy: LifeBlockSchedule.callBusy(calendarEvents: events, blocks: lifeBlocks, now: now),
-                         checkinAfter: Array(Set(candidates).sorted().prefix(maxCheckinCandidates)))
+                         busy: times.busy, avoidCalls: times.avoidCalls,
+                         checkinAfter: selected)
     }
 }

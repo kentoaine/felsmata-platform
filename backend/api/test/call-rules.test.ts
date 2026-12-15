@@ -14,6 +14,22 @@ function rules(change: Partial<CallRules> = {}): CallRules {
 const span = (start: number, end: number): Span => ({ start, end });
 
 describe("朝・夜の置き場所", () => {
+  it("明示した帯は、空きも切れ目もない日の朝・夜より優先して翌日に送る", () => {
+    const blocked = rules({ avoidCalls: [span(at(7), at(12)), span(at(19), at(0, 0, 9))] });
+    expect(placeAnchor(blocked, "morning", "2026-12-08")).toBeNull();
+    expect(nextAnchor(blocked, "morning", at(7), undefined)?.at).toBe(at(8, 0, 9));
+    expect(nextAnchor(blocked, "evening", at(7), undefined)?.at).toBe(at(22, 0, 9));
+    const partial = rules({ avoidCalls: [span(at(8), at(9))] });
+    expect(placeAnchor(partial, "morning", "2026-12-08")).toBe(at(9, 10));
+  });
+
+  it("着信中に避ける時間が始まるときは置かず、終了した時刻は許す", () => {
+    const blocked = rules({ avoidCalls: [span(at(12), at(13))], checkinAfter: [at(12, 10)] });
+    expect(placeCheckins(blocked, at(7))).toEqual([]);
+    expect(retryAfter(blocked, at(11, 50))).toBeNull();
+    expect(placeNudges(blocked, [at(11, 53), at(12, 55)], [], at(7))).toEqual([{ at: at(13), kind: "nudge" }]);
+  });
+
   it("予定がなければ設定時刻どおり", () => {
     expect(placeAnchor(rules(), "morning", "2026-12-08")).toBe(at(8));
     expect(placeAnchor(rules(), "evening", "2026-12-08")).toBe(at(22));

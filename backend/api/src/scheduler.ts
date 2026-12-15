@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { deliverVoipPush, type ApnsEnvironment, type PushResult } from "./apns";
-import { canNudge, placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
+import { allowsCall, canNudge, placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
 import type { Env } from "./env";
 
 const RING_SECONDS = 60;
@@ -21,6 +21,7 @@ function knownTimeZone(timeZone: string): boolean {
 }
 
 const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value));
+const timeSpans = z.object({ start: instant, end: instant }).array().max(400);
 
 /** `PUT /v1/calls/schedule` の本文。予定はタイトルを含めず、時間帯だけを受け取る。 */
 export const callRulesInput = z.object({
@@ -28,7 +29,8 @@ export const callRulesInput = z.object({
   morningMinutes: z.number().int().min(240).max(780).nullable(),
   eveningMinutes: z.number().int().min(1080).max(1560).nullable(),
   bedtimeMinutes: z.number().int().min(1200).max(1680),
-  busy: z.object({ start: instant, end: instant }).array().max(400),
+  busy: timeSpans,
+  avoidCalls: timeSpans.optional(),
   checkinAfter: instant.array().max(24),
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
@@ -141,6 +143,7 @@ export class CallScheduler extends DurableObject<Env> {
       eveningMinutes: input.eveningMinutes,
       bedtimeMinutes: input.bedtimeMinutes,
       busy: input.busy.filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
+      avoidCalls: (input.avoidCalls ?? []).filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
       checkinAfter: input.checkinAfter,
     };
     await this.ctx.storage.put("rules", rules);
@@ -181,6 +184,12 @@ export class CallScheduler extends DurableObject<Env> {
     return new Date(at).toISOString();
   }
 
+  async scheduled() {
+    return (await this.stored()).map(({ at, kind, test }) => ({
+      at: new Date(at).toISOString(), kind: test ? "test" : kind,
+    }));
+  }
+
   async status(): Promise<RingStatus> {
     const calls = upcoming(await this.stored(), Date.now());
     const next = calls[0];
@@ -213,7 +222,7 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.put("done", done);
     const call = due.at(-1);
     let retryAt: number | null = null;
-    if (call) {
+    if (call && (call.test || allowsCall(await this.ctx.storage.get<CallRules>("rules"), now))) {
       const registration = await this.ctx.storage.get<string>(deviceKeys);
       const token = registration.get("voipToken");
       const environment = environmentOf(registration);
@@ -256,8 +265,10 @@ export class CallScheduler extends DurableObject<Env> {
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
+    const remaining = kept.filter((call) => call.test || (allowsCall(rules, call.at)
+      && (call.kind === "morning" ? rules?.morningMinutes : rules?.eveningMinutes) !== null));
     const nudges = placeNudges(this.nudgeRules(rules), agreed, focusStarts, now, await this.sentNudges(now));
-    await this.save([...kept, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);
+    await this.save([...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);
   }
 
   private nudgeRules(rules: CallRules | undefined) {

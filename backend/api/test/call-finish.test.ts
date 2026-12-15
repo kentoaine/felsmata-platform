@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { AppEnv } from "../src/auth";
+import { callRule } from "../src/call-rule-proposal";
 import { Db } from "../src/db";
 import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
@@ -20,7 +21,7 @@ const applyRpc = "rpc/fm_apply_call_review";
 interface Sent { method: string; table: string; query: string; body: unknown }
 interface Failure { method: string; table: string; nth: number }
 interface FakeOptions { failures?: Failure[]; openTasks?: string[]; weights?: object[] }
-interface StoredItem { id: string; accepted: boolean | null; item_group?: string }
+interface StoredItem { id: string; accepted: boolean | null; item_group?: string; detail?: Record<string, unknown> }
 
 const applyArgs = z.object({
   p_call_id: z.string(),
@@ -51,7 +52,8 @@ function applyItems(storedItems: StoredItem[], body: unknown, endCall: () => voi
   const claim = storedItems.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
   const described = claim.every((item) => {
     const entries: { item_id: string }[] = item.item_group === "task" ? args.p_tasks : [...args.p_memories, ...args.p_weights];
-    return entries.filter((entry) => entry.item_id === item.id).length === 1;
+    const expected = item.item_group === "memory" && item.detail?.callRule ? 0 : 1;
+    return entries.filter((entry) => entry.item_id === item.id).length === expected;
   });
   if (!described) return null;
   for (const item of claim) item.accepted = true;
@@ -155,7 +157,7 @@ function finish(db: Db, body: object) {
 const extracted = {
   summary: "今日は18時から水理学",
   items: [{
-    group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null,
+    group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null, callRule: null,
     dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
   }],
 };
@@ -558,6 +560,56 @@ const weightRowOf = (kind: string, phase_key: string, multiplier: number, skip =
   kind, phase_key, multiplier, skip, source: "call", updated_at: "2026-12-01T00:00:00Z",
 });
 
+describe("電話の規則の提案", () => {
+  const avoid = { kind: "avoid", weekdays: [4, 2], startMinute: 1320, endMinute: 60, blocksTasks: false };
+  const memory = (rule: object) => ({ ...extracted.items[0], group: "memory", title: "時間を変える", callRule: rule });
+
+  it.each([
+    { kind: "morning" }, { kind: "morning", minutes: 239 }, { kind: "morning", minutes: 781 },
+    { kind: "evening", minutes: 1079 }, { kind: "evening", minutes: 1561 },
+    { kind: "stopEvening", minutes: 1200 }, { ...avoid, weekdays: [] }, { ...avoid, weekdays: [0] },
+    { ...avoid, weekdays: [8] }, { ...avoid, startMinute: 60 }, { ...avoid, endMinute: 1440 },
+    { ...avoid, label: "場所" }, { ...avoid, latitude: 0 }, { ...avoid, blocksTasks: null },
+  ])("不完全な規則や対象外の情報を受け付けない %#", (rule) => {
+    expect(callRule.safeParse(rule).success).toBe(false);
+  });
+
+  it("構造化出力の各選択肢は全キー必須で、追加のキーを許さない", () => {
+    const schema = z.object({ anyOf: z.array(z.object({
+      additionalProperties: z.literal(false), properties: z.record(z.string(), z.unknown()), required: z.string().array(),
+    })) }).parse(z.toJSONSchema(callRule));
+    expect(schema.anyOf).toHaveLength(4);
+    for (const option of schema.anyOf) expect(option.required).toEqual(Object.keys(option.properties));
+  });
+
+  it("朝夜の言い直しと同じ曜日・時間帯の変更をまとめ、個別に承認しても自由文には残さない", async () => {
+    const last = { ...avoid, weekdays: [2, 4], blocksTasks: true };
+    const result = { ...extracted, items: [
+      memory({ kind: "morning", minutes: 540 }), memory({ kind: "stopEvening" }), memory(avoid),
+      memory({ kind: "stopMorning" }), memory({ kind: "evening", minutes: 1500 }), memory(last),
+      { ...extracted.items[0], callRule: avoid },
+    ] };
+    const asked = stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] }) });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { noted: [{ group: "memory", title: "時間を変える" }] });
+    expect(response.status).toBe(200);
+    expect(asked[0]?.system).toContain("callRule");
+    expect(asked[0]?.system).toContain("場所名は書かない");
+    expect(asked[0]?.system).not.toContain("作業しやすい時間帯や場所");
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect(items).toMatchObject([
+      { title: "朝の電話を止める", detail: { callRule: { kind: "stopMorning" }, category: null } },
+      { title: "夜の電話を 25:00 に", detail: { callRule: { kind: "evening", minutes: 1500 } } },
+      { title: "月水 22:00〜1:00 電話と作業を避ける", detail: { callRule: last } },
+      { item_group: "task", detail: { callRule: null } },
+    ]);
+    const acceptedIds = items.slice(1, 3).map((item) => item.id);
+    const applied = await postCall(db, "apply", { acceptedIds });
+    expect(await applied.json()).toMatchObject({ applied: 2 });
+    expect(applyCalls(sent)).toMatchObject([{ p_item_ids: acceptedIds, p_memories: [], p_weights: [], p_tasks: [] }]);
+  });
+});
+
 describe("進め方の変更(weight)", () => {
   const memory = (weight: object | null, title = "進め方を変える") => ({
     ...extracted.items[0], group: "memory", title, minutes: null, category: null, goal: null, weight,
@@ -766,7 +818,7 @@ describe("通話の確認結果の反映", () => {
     const now = "2026-12-08T01:00:00.000Z";
     vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
     const later = (days: number) => new Date(Date.parse(now) + days * 86_400_000).toISOString();
-    const item = (item_group: string, title: string, detail: object, accepted: boolean | null = null) => ({
+    const item = (item_group: string, title: string, detail: Record<string, unknown>, accepted: boolean | null = null) => ({
       id: crypto.randomUUID(), call_id: callId, item_group, title, detail, accepted,
     });
     const task = item("task", "水理学のレポート", {

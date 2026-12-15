@@ -163,6 +163,34 @@ describe("VoIP プッシュの宛先", () => {
   });
 });
 
+it("通知からのタスク追加を再送しても同じ行を返す", async () => {
+  vi.useRealTimers();
+  const externalId = `event-end-${crypto.randomUUID()}`;
+  const task = { id: crypto.randomUUID(), title: "確認", source: "manual", goal: "", load: "normal", status: "open",
+    category_id: null, created_at: new Date().toISOString(), completed_at: null, due_at: null,
+    decompose_failed: false, fm_task_steps: [], fm_task_phases: [] };
+  const db = fakeDb([task]);
+  const response = await request("POST", "/v1/tasks", { title: task.title, externalId });
+  expect(await response.json()).toEqual(task);
+  expect(db).toHaveBeenCalledOnce();
+  expect(db.mock.calls[0]?.[0].searchParams.get("external_id")).toBe(`eq.${externalId}`);
+});
+
+it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻順に返す", async () => {
+  vi.useRealTimers();
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  fakeDb([{ planned_at: at(15) }]);
+  const { object } = scheduler(await env("SCHEDULE"));
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  const response = await request("PUT", "/v1/calls/schedule", {
+    ...rules({ morningMinutes: null }), checkinAfter: [at(60), at(80), at(200)],
+    busy: [{ start: at(205), end: at(250) }],
+  }, { bindings });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ calls: [{ at: at(20), kind: "nudge" }, { at: at(70), kind: "checkin" }] });
+});
+
 describe("PUT /v1/devices/voip の環境", () => {
   const path = "/v1/devices/voip";
 
@@ -266,6 +294,33 @@ describe("DELETE /v1/devices/voip", () => {
 });
 
 describe("CallScheduler", () => {
+  it("規則を送り直すと、避ける帯の鳴らし直しと約束後の電話も消える", async () => {
+    apns(200);
+    const { object } = scheduler(await env("AVOID"));
+    const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
+    await object.setDevice(token, "production");
+    await object.setRules(rules());
+    vi.setSystemTime(start + 60_000);
+    await object.alarm();
+    await object.setAgreed([start + 12 * 60_000]);
+    expect((await object.scheduled()).slice(0, 2)).toEqual([{ kind: "morning", at: at(11) }, { kind: "nudge", at: at(17) }]);
+    await object.setRules(rules({ avoidCalls: [{ start: at(10), end: at(30) }] }));
+    expect(await object.scheduled()).toEqual([{ at: at(1441), kind: "morning" }]);
+  });
+
+  it("アラームの到着が遅れて避ける帯に入ったら送信しない", async () => {
+    const push = apns(200);
+    const { object } = scheduler(await env("DELAY"));
+    const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
+    await object.setDevice(token, "production");
+    await object.setRules(rules({ morningMinutes: null, avoidCalls: [{ start: at(10), end: at(60) }] }));
+    await object.setAgreed([start]);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: at(5) }]);
+    vi.setSystemTime(start + 10 * 60_000);
+    await object.alarm();
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it("時刻が来たら送り、結果を直近の記録として返す", async () => {
     apns(200);
     const { object, alarmAt } = scheduler(await env("KEYSENT000"));

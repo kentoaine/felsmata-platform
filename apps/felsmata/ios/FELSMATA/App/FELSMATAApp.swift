@@ -1,4 +1,5 @@
 import Combine
+import EventKit
 import SwiftUI
 import UserNotifications
 
@@ -16,6 +17,9 @@ struct FELSMATAApp: App {
                 .preferredColorScheme(.dark)
                 .tint(Theme.action)
                 .onOpenURL { delegate.model.auth.handle($0) }
+                .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
+                    Task { await delegate.model.store?.calendarChanged() }
+                }
                 .onReceive(dayChanges) { _ in
                     Task { await delegate.model.refresh(.dayChanged) }
                 }
@@ -38,6 +42,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let request = response.notification.request
+        if request.content.categoryIdentifier == EventEnd.prefix,
+           let value = request.content.userInfo["owner"] as? String, let owner = UUID(uuidString: value) {
+            await model.respondToEvent(id: request.identifier, owner: owner,
+                                       reply: EventEnd.Reply(rawValue: response.actionIdentifier) ?? .ignored,
+                                       text: (response as? UNTextInputNotificationResponse)?.userText)
+            return
+        }
         guard let taskID = FocusReminders.taskID(from: response) else { return }
         await model.startFocus(on: taskID)
     }
@@ -53,7 +65,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 final class AppModel {
     let auth: Auth
     private(set) var store: Store? {
-        didSet { if oldValue !== store { resetVoipRegistration() } }
+        didSet {
+            if oldValue !== store { resetVoipRegistration() }
+            if oldValue?.database.owner != store?.database.owner { PlaceReader.shared.attach(store) }
+            for waiter in storeWaiters { waiter.resume() }
+            storeWaiters.removeAll()
+        }
     }
     private(set) var storeOwner: UUID?
     private(set) var voipRegistration = VoipRegistration.unregistered
@@ -65,6 +82,7 @@ final class AppModel {
     @ObservationIgnored private var isSigningOut = false
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
+    @ObservationIgnored private var storeWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(store: Store? = nil, config: AppConfig = .bundle) {
         auth = Auth(config: config)
@@ -76,6 +94,7 @@ final class AppModel {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("-sampleData") { return }
         #endif
+        PlaceReader.shared.storeWhenReady = { [weak self] in await self?.readyStore() }
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in self?.updateVoipToken(token) }
         callKit.onAnswer = { [weak self] id, kind in
@@ -83,7 +102,10 @@ final class AppModel {
             if let store = self.store { store.startCall(kind, callKitID: id) } else { self.waitingAnswer = (id, kind) }
         }
         callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
-        callKit.onOutcome = { [weak self] kind, answered in self?.store?.recordCallOutcome(kind: kind, answered: answered) }
+        callKit.onUnanswered = { [weak self] kind, response in
+            let at = Date.now
+            Task { await self?.readyStore()?.recordCallOutcome(kind: kind, response: response, at: at) }
+        }
         callKit.registerForIncomingCalls()
     }
 
@@ -164,12 +186,25 @@ final class AppModel {
         if let store, store.isLoaded { store.startFocus(on: taskID) } else { waitingFocus = taskID }
     }
 
+    func readyStore() async -> Store? {
+        if store == nil, auth.state == .restoring {
+            await withCheckedContinuation { storeWaiters.append($0) }
+        }
+        return store
+    }
+
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
         defer { isSigningOut = false }
+        PlaceReader.shared.attach(nil)
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
         await pendingRegistration?.task.value
+        await store?.callScheduleWrite?.value
+        if let store {
+            do { try await EventEnd.cancelPending(database: store.database) }
+            catch { Store.logger.error("event_cancel_failed") }
+        }
         try? await store?.api.delete("/v1/calls/schedule")
         await auth.signOut()
         storeOwner = nil

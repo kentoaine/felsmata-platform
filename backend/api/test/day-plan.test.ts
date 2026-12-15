@@ -94,7 +94,7 @@ describe("buildDayPlan", () => {
     expect(variables.opening_line).toContain("発表資料");
     expect(variables.proposed_plan).toContain("25分");
     expect(variables.open_tasks).toContain("ゴール未設定");
-    expect(variables.schedule).toContain("10:30-12:00 ゼミ");
+    expect(variables.schedule).toBe("10:30-12:00 / 14:40-16:10");
     expect(variables.memory).toContain("レポートは水曜に出す");
     expect(variables.memory).toContain("移動は30分");
   });

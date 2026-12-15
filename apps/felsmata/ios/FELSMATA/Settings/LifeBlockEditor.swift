@@ -27,11 +27,11 @@ struct LifeBlockEditor: View {
                 } else {
                     Toggle("タスクを置かない", isOn: $draft.blocksTasks)
                 }
-                Toggle("電話をなるべく避ける", isOn: $draft.blocksCalls)
+                Toggle("電話を避ける", isOn: $draft.blocksCalls)
             } header: {
                 Text("この時間の扱い")
             } footer: {
-                Text("空きが見つからないときは設定の時刻に鳴ります。")
+                if draft.blocksCalls { Text("この時間帯は自動の電話と予定後の通知を控えます。") }
             }
             .tint(Theme.fill)
             .listRowBackground(Theme.surface2)

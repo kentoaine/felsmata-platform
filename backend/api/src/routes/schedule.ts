@@ -20,9 +20,10 @@ export const schedule = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .put("/calls/schedule", zValidator("json", callRulesInput), async (c) => {
-    await schedulerFor(c.env, c.var.user.userId).setRules(c.req.valid("json"));
+    const scheduler = schedulerFor(c.env, c.var.user.userId);
+    await scheduler.setRules(c.req.valid("json"));
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
-    return c.body(null, 204);
+    return c.json({ calls: await scheduler.scheduled() });
   })
   .delete("/calls/schedule", async (c) => {
     await schedulerFor(c.env, c.var.user.userId).clear();

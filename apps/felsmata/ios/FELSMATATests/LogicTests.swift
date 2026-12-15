@@ -224,11 +224,11 @@ struct CallPlanningTests {
     private let profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                                      morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(), onboardedAt: nil)
 
-    private func missed(hour: Int, count: Int, place: String? = nil) -> [CallOutcome] {
-        (1...count).map { CallOutcome(id: nil, at: at(hour, day: $0), kind: "checkin", answered: false, place: place) }
+    private func missed(hour: Int, count: Int, place: PlaceLabel? = nil) -> [CallOutcome] {
+        (1...count).map { CallOutcome(id: nil, at: at(hour, day: $0), kind: "checkin", response: .timedOut, place: place) }
     }
 
-    private func rules(_ events: [BusyInterval], timing: CallTiming = CallTiming(), place: String? = nil) -> CallRules {
+    private func rules(_ events: [BusyInterval], timing: CallTiming = CallTiming(), place: PlaceReading? = nil) -> CallRules {
         CallPlanner.rules(profile: profile, events: events, now: at(7), timing: timing, currentPlace: place, calendar: tokyo)
     }
 
@@ -253,21 +253,21 @@ struct CallPlanningTests {
     }
 
     @Test func avoidsHoursThatAreRarelyAnswered() {
-        let timing = CallTiming(outcomes: missed(hour: 11, count: 3), calendar: tokyo)
+        let timing = CallTiming(outcomes: missed(hour: 11, count: 3), now: at(7), calendar: tokyo)
         #expect(rules([BusyInterval(start: at(10), end: at(11), title: "授業")], timing: timing).checkinAfter.isEmpty)
     }
 
     @Test func twoMissesAreNotEnoughToAvoidAnHour() {
-        let timing = CallTiming(outcomes: missed(hour: 11, count: 2), calendar: tokyo)
-        #expect(timing.isLikelyAnswered(at: at(11, 5), calendar: tokyo))
+        let timing = CallTiming(outcomes: missed(hour: 11, count: 2), now: at(7), calendar: tokyo)
+        #expect(timing.score(at: at(11, 5), place: nil) >= CallTiming.threshold)
     }
 
     @Test func holdsBackWhileInAPlaceWhereCallsAreMissed() {
-        let place = CallTiming.placeKey(latitude: 35.6812, longitude: 139.7671)
-        let timing = CallTiming(outcomes: missed(hour: 15, count: 3, place: place), calendar: tokyo)
-        #expect(timing.shouldAvoid(place: place))
-        #expect(!timing.shouldAvoid(place: "0.000,0.000"))
-        let sent = rules([BusyInterval(start: at(7, 10), end: at(8, 30), title: "移動")], timing: timing, place: place)
+        let place = PlaceReading(label: .work, measuredAt: at(7))
+        let timing = CallTiming(outcomes: missed(hour: 15, count: 3, place: .work), now: at(7), calendar: tokyo)
+        #expect(timing.score(at: at(7, 30), place: .work) < CallTiming.threshold)
+        #expect(timing.score(at: at(7, 30), place: .home) >= CallTiming.threshold)
+        let sent = rules([BusyInterval(start: at(6, 10), end: at(7, 20), title: "移動")], timing: timing, place: place)
         #expect(sent.checkinAfter.isEmpty)
         #expect(sent.busy.count == 1)
     }

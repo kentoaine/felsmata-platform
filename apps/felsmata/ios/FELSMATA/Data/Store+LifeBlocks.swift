@@ -28,12 +28,14 @@ extension Store {
 
     func eraseLocalRecords() throws {
         try database.eraseAll()
+        callFeedback = nil
+        if database.owner != nil { PlaceReader.shared.reload() }
         lifeBlocks = []
         lifeRoutine = LifeRoutine()
         rebuild(now: .now, replaceEmptyTimeline: true)
     }
 
-    private func refreshLifeBlocks() -> Task<Void, Never> {
+    func refreshLifeBlocks() -> Task<Void, Never> {
         let now = Date.now
         rebuild(now: now, replaceEmptyTimeline: true)
         return Task {

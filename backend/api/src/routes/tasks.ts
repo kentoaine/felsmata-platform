@@ -255,6 +255,11 @@ export const tasks = new Hono<AppEnv>()
   .post("/tasks", zValidator("json", newTask), async (c) => {
     const input = c.req.valid("json");
     if (input.kind === undefined && input.quantity !== undefined) throw new HttpError(422, "kind_required");
+    // 通知からの追加で応答だけ届かなかった場合は、本人の同じ通知で作った行を返す。
+    if (input.source === "manual" && input.externalId && /^event-end-[a-f0-9-]{36}$/i.test(input.externalId)) {
+      const [existing] = await listTasks(c.var.db, `external_id=eq.${input.externalId}`);
+      if (existing) return c.json(existing);
+    }
     const created = input.kind === undefined || input.kind === "auto"
       ? await createTask(c.var.db, input)
       : await createKindTask(c.var.db, input, input.kind);
