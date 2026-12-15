@@ -1,9 +1,10 @@
 import {
-  atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, localIso, NAP_DEBT_MINUTES, napInterval, placeBlocks, planDateFor,
+  addDays, atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, localIso, NAP_DEBT_MINUTES, napInterval, placeBlocks, planDateFor,
   type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type MealClockMinutes,
-  type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmInput, type RhythmPlan,
+  type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmInput, type RhythmPlan, type TaskQuestion,
 } from "@felsmata/rhythm";
 import { futureAvailabilityFor } from "./future-days";
+import { isTaskKind } from "./task-plan";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type StepRow, type TaskWithSteps,
 } from "./models";
@@ -46,6 +47,12 @@ export interface DayPlan {
   pacing: Pacing;
   /** `future` を渡したときだけ付く。 */
   spread?: SpreadItem[];
+}
+
+export interface CallPlanContext {
+  currentWindow?: FreeWindow;
+  taskQuestions: TaskQuestion[];
+  tomorrowStart?: string;
 }
 
 export interface DayPlanInput {
@@ -232,7 +239,7 @@ function placeAgreed(input: { steps: PendingStep[]; agreed: Map<string, number>;
 }
 
 /** 締切からの逆算と睡眠の時刻は rhythm に任せ、その空き時間に 25 分の集中を並べる。 */
-export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { currentWindow?: FreeWindow }> {
+export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallPlanContext> {
   const date = planDateFor(input.now, input.timeZone);
   const events: CalendarEvent[] = input.events.filter((event) => !event.noTaskOnly).map((event, index) => ({
     id: `event-${String(index)}`,
@@ -275,6 +282,11 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       id: task.id,
       title: task.title,
       remainingMinutes: remainingMinutes(task),
+      planningGaps: task.completed_at || (task.fm_task_steps.length > 0 && task.fm_task_steps.every(step => step.done_at)) ? undefined : {
+        estimate: task.estimate_minutes == null,
+        missingQuantityFor: isTaskKind(task.kind) && task.quantity == null && task.estimate_source !== "stated" ? task.kind : undefined,
+        breakdown: task.decompose_failed,
+      },
       ...(task.due_at === null ? {} : { dueAt: task.due_at }),
     })),
     meals: {},
@@ -286,11 +298,21 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
   const slots = plan.slots.map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
   // 配分の境目で刻まれた窓は、短い断片を捨てる前につなぐ。
   const windows = (future ? joinTouching(slots) : slots).filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE);
-  const agreed = new Map(open.flatMap((task) => {
+  const agreedFor = (day: string) => new Map(open.flatMap((task) => {
     const at = task.planned_at ? Date.parse(task.planned_at) : Number.NaN;
-    return Number.isFinite(at) && localDate(at, input.timeZone) === date ? [[task.id, at] as const] : [];
+    return Number.isFinite(at) && localDate(at, input.timeZone) === day ? [[task.id, at] as const] : [];
   }));
-  const first = placeAgreed({ steps: pendingSteps(open, plan, now), agreed, windows, now, capacity });
+  const steps = pendingSteps(open, plan, now);
+  const first = placeAgreed({ steps, agreed: agreedFor(date), windows, now, capacity });
+  let tomorrowStart: string | undefined;
+  if (future) {
+    const tomorrow = addDays(date, 1);
+    const slots = future.futureAvailability.intervals.filter(slot => localDate(Date.parse(slot.start), input.timeZone) === tomorrow)
+      .map(slot => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
+    const remaining = placeAgreed({ steps, agreed: agreedFor(tomorrow), windows: joinTouching(slots), now, capacity: capacityFor(null, null) });
+    const next = remaining.windows.find(w => w.start > now && w.end - w.start >= STEP_MINUTES * MINUTE);
+    if (next) tomorrowStart = localIso(next.start, input.timeZone);
+  }
   const rest = placeBlocks({
     now,
     noon: atLocal(date, 12 * 60, input.timeZone),
@@ -308,6 +330,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     hasConditionToday,
     ...(axes ? { axes } : {}),
     currentWindow: windows.find((window) => window.start <= now && now < window.end),
+    tomorrowStart,
+    taskQuestions: plan.questions?.filter(question => question.topic === "task") ?? [],
     ...placement,
     events: input.events,
     windDownAt: plan.windDown,

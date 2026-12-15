@@ -38,6 +38,8 @@ enum ReviewGroup: String, CaseIterable {
 }
 
 struct ReviewItem: Identifiable, Equatable {
+    private static let defaultPlanDuration: TimeInterval = 2 * 60 * 60
+
     let id: UUID
     let group: ReviewGroup
     let title: String
@@ -46,6 +48,7 @@ struct ReviewItem: Identifiable, Equatable {
     let weight: WeightChangeDTO?
     let callRule: CallPreference?
     let localBlock: LifeBlock?
+    let isRest: Bool
     let memoryChange: MemoryChangeDTO?
     var on = true
 
@@ -57,12 +60,41 @@ struct ReviewItem: Identifiable, Equatable {
         return rule.direction == .before ? "arrow.left" : "arrow.right"
     }
 
-    init?(_ item: CallItemDTO, calendar: Calendar = .current) {
+    init?(_ item: CallItemDTO, calendar: Calendar = .current, blocks: [LifeBlock] = [],
+          readEvents: ((Date, Date) -> [BusyInterval])? = nil) {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
         id = item.id
         self.group = group
         weight = group == .memory ? item.detail.weight : nil
         memoryChange = item.detail.memoryChange
+        isRest = item.detail.restMinutes != nil
+        if let plan = item.detail.oneOff {
+            let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard group == .plan, !name.isEmpty, !isRest, memoryChange == nil, item.detail.placementRule == nil,
+                  item.detail.weight == nil, item.detail.callRule == nil, item.detail.taskId == nil,
+                  item.detail.taskTitle == nil, item.detail.dueAt == nil, item.detail.minutes == nil,
+                  item.detail.kind == nil, item.detail.quantity == nil, item.detail.lasting != true,
+                  let start = item.detail.startAt.flatMap(Timestamp.parse) else { return nil }
+            let end: Date
+            if let text = plan.endAt {
+                guard let date = Timestamp.parse(text), date > start else { return nil }
+                end = date
+            } else {
+                end = start.addingTimeInterval(Self.defaultPlanDuration)
+            }
+            let fixed = readEvents?(start, end) ?? []
+            guard !fixed.contains(where: { $0.noTaskOnly != true && $0.start == start }),
+                  !blocks.contains(where: { block in
+                      guard case let .once(from, _) = block.schedule else { return false }
+                      return from == start && block.name == name && block.blocksTasks && block.blocksCalls
+                  }) else { return nil }
+            let schedule = LifeBlock.Schedule.once(start: start, end: end)
+            localBlock = LifeBlock(id: id, kind: .other, name: name, schedule: schedule)
+            callRule = nil
+            title = name
+            note = schedule.summary
+            return
+        }
         if let placement = item.detail.placementRule {
             guard group == .memory, weight == nil, memoryChange == nil, item.detail.callRule == nil,
                   item.detail.restMinutes == nil, item.detail.taskId == nil, item.detail.taskTitle == nil,

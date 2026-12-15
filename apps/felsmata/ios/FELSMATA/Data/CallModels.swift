@@ -42,6 +42,22 @@ struct CallFinishInput: Encodable {
     var transcript: String
     let supportsLocalPlans = true
     let supportsPlacementRules = true
+    let supportsOneOffPlans = true
+}
+
+struct OneOffPlanDTO: Codable, Equatable {
+    var endAt: String?
+}
+
+extension OneOffPlanDTO {
+    init(from decoder: Decoder) throws {
+        do {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            endAt = try fields.decode(String?.self, forKey: .endAt)
+        } catch {
+            endAt = ""
+        }
+    }
 }
 
 struct CallDTO: Codable, Equatable, Identifiable {
@@ -66,6 +82,7 @@ struct CallItemDetail: Codable, Equatable {
     var weight: WeightChangeDTO?
     var callRule: CallRuleDTO?
     var placementRule: PlacementRuleDTO?
+    var oneOff: OneOffPlanDTO?
     var restMinutes: Int?
     var memoryChange: MemoryChangeDTO?
 }

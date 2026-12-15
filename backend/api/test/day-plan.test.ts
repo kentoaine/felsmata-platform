@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
+import { eveningCandidates } from "../src/evening";
 import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../src/models";
 import { dayInput } from "../src/routes/plan";
 import { usualPacing } from "./usual-pacing";
@@ -38,6 +39,151 @@ const input: DayPlanInput = {
   ],
   tasks: [task("11111111-1111-4111-8111-111111111111", "発表資料", "2026-12-08T18:00:00+09:00", 4)],
 };
+
+describe("通話で相談するタスクの不足情報", () => {
+  const due = "2026-12-08T18:00:00+09:00";
+  const urgent = task("a", "下書き", due, 1);
+  const missing = task("b", "整理", null, 1);
+  const known = { ...urgent, estimate_minutes: 25, quantity: 5, kind: "slides" };
+
+  async function variables(tasks: TaskWithSteps[], kind: CallKind, style?: "one_only" | "reduce") {
+    const { taskQuestions, currentWindow, ...plan } = await buildDayPlan({ ...input, tasks });
+    return buildCallVariables({
+      kind, style, now: input.now, timeZone: input.timeZone, profile, plan, currentWindow, taskQuestions, tasks,
+      categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+    }, () => 0);
+  }
+
+  it.each(["morning", "manual"] as const)("%s は今日の案を先に出して対象をひとつだけ確かめる", async kind => {
+    const result = await variables([missing, urgent], kind);
+    expect(result.call_goal).toContain("「下書き」");
+    expect(result.call_goal).toContain("まず25分の案やで。ひと枠で収まりそう？");
+    expect(result.call_goal.match(/？/gu)).toHaveLength(1);
+    expect(result.call_goal).not.toMatch(/整理|ゴール|何する|どないする|睡眠|天気/u);
+    expect(result.open_tasks).toContain("ゴール未設定");
+    expect(Object.keys(result)).toHaveLength(15);
+    expect(result.call_goal).toEqual((await variables([urgent, missing], kind)).call_goal);
+    if (kind === "manual") expect(result.call_goal).toContain("本人の用件を優先");
+  });
+
+  it.each(["checkin", "nudge", "evening"] as const)("%s は相談を追加しない", async kind => {
+    const result = await variables([urgent, missing], kind);
+    expect(result.call_goal).toEqual((await variables([], kind)).call_goal);
+  });
+
+  it("未入力の量・締切・分解を区別し、本人の見積もりやゴール未設定だけでは聞かない", async () => {
+    expect((await variables([{ ...known, quantity: null }], "morning")).call_goal).toContain("全体で20枚");
+    expect((await variables([missing], "morning")).call_goal).toContain("今日中の締切");
+    const failed = { ...known, decompose_failed: true };
+    expect((await variables([failed], "morning")).call_goal).toContain("準備に5分");
+    const empty = (await variables([], "morning")).call_goal;
+    expect((await variables([known], "morning")).call_goal).toBe(empty);
+    expect((await variables([{ ...known, quantity: null, estimate_source: "stated" }], "morning")).call_goal).toBe(empty);
+  });
+
+  it("今日の案を絞るときは別のタスクを持ち出さず、完了・受信箱・全歩終了を除く", async () => {
+    expect((await variables([known, missing], "morning", "one_only")).call_goal).not.toContain("整理");
+    const tasks: TaskWithSteps[] = [
+      { ...urgent, status: "done" }, { ...missing, status: "inbox" },
+      { ...urgent, id: "c", fm_task_steps: urgent.fm_task_steps.map(step => ({ ...step, done_at: input.now })) },
+    ];
+    expect((await variables(tasks, "manual")).call_goal).toBe((await variables([], "manual")).call_goal);
+  });
+});
+
+describe("夜に一緒に置き直す作業", () => {
+  const now = "2026-12-07T21:00:00+09:00";
+  const at = (minutes: number) => new Date(Date.parse(now) + minutes * 60_000).toISOString();
+  const stopped = (id: string, start = -60) => ({
+    step_id: id + "0", started_at: at(start), ended_at: at(start + 5), completed: false,
+  });
+  const missed = (id: string, start = -45) => ({ step_id: id + "0", placed_at: at(start) });
+  const row = (id: string) => ({ id, fm_placements: [missed(id)], fm_focus_sessions: [stopped(id)] });
+  const a = task("a", "下書き", null, 2);
+  const b = task("b", "資料", null, 1);
+  const c = task("c", "確認", at(30), 1);
+  const tasks = [a, b, c];
+  const rows = [row("b"), row("a"), { ...row("c"), fm_focus_sessions: [] }];
+
+  it("同じ作業は1件にまとめ、締切・中断・新しさ・ID順で最大2件。未着手の一歩は既存の分割案を使う", () => {
+    const result = eveningCandidates(tasks, rows, now);
+    expect(result).toMatchObject([{ id: "c", stopped: false, minutes: 13 }, { id: "a", stopped: true }]);
+    expect(eveningCandidates([...tasks].reverse(), [...rows].reverse(), now)).toEqual(result);
+    const newer = { ...row("b"), fm_focus_sessions: [stopped("b", -30)] };
+    expect(eveningCandidates(tasks, [row("a"), newer], now).map(t => t.id)).toEqual(["b", "a"]);
+    const second = { ...row("b"), fm_focus_sessions: [] };
+    expect(eveningCandidates(tasks, [second, row("a")], now).map(t => t.id)).toEqual(["a", "b"]);
+  });
+
+  it("締切超過だけでは選ばず、配置の開始を過ぎた時点で選ぶ", () => {
+    const overdue = { ...a, due_at: at(-50) };
+    const choose = (starts: number[]) => eveningCandidates([overdue], [{
+      id: "a", fm_placements: starts.map(t => missed("a", t)), fm_focus_sessions: [],
+    }], now);
+    expect(choose([])).toEqual([]);
+    expect(choose([0, 10])).toEqual([]);
+    expect(choose([-1])).toMatchObject([{ id: "a", stopped: false, minutes: undefined }]);
+  });
+
+  it("完了した歩・作業、取り下げた歩、受信箱、すでに次の時刻を決めた作業は除く", () => {
+    for (const change of [
+      { status: "done" }, { status: "inbox" }, { completed_at: at(-5) }, { planned_at: at(5) }, { planned_at: now },
+      { fm_task_steps: a.fm_task_steps.slice(1) },
+      { fm_task_steps: a.fm_task_steps.map(s => s.position === 0 ? { ...s, done_at: at(-10) } : s) },
+    ] as const) expect(eveningCandidates([{ ...a, ...change }], rows, now)).toEqual([]);
+  });
+
+  it("進行中・再開済み・完走・開始だけの同期・未来の実績は中断扱いにしない", () => {
+    const latest = stopped("a", -15);
+    for (const update of [{ ended_at: null }, { ended_at: at(10) }, { completed: true }, { ended_at: latest.started_at }]) {
+      const history = { ...row("a"), fm_focus_sessions: [{ ...latest, ...update }, stopped("a")] };
+      expect(eveningCandidates(tasks, [history], now)).toEqual([]);
+    }
+    expect(eveningCandidates(tasks, [{ id: "a", fm_placements: [], fm_focus_sessions: [stopped("a", 5)] }], now)).toEqual([]);
+    const withoutStep = { ...row("a"), fm_placements: [], fm_focus_sessions: [{ ...latest, step_id: null }] };
+    expect(eveningCandidates(tasks, [withoutStep], now)).toMatchObject([{ id: "a", stopped: true }]);
+  });
+
+  it("後から終えたのが別の歩なら中断は残し、同じ歩を終えたなら外す", () => {
+    const done = { ...stopped("a", -10), completed: true };
+    const history = (step_id: string | null) => [{ ...row("a"), fm_focus_sessions: [stopped("a"), { ...done, step_id }] }];
+    expect(eveningCandidates(tasks, history("a1"), now)).toMatchObject([{ id: "a", stopped: true }]);
+    expect(eveningCandidates(tasks, history("a0"), now)).toEqual([]);
+    expect(eveningCandidates(tasks, history(null), now)).toEqual([]);
+  });
+
+  it("夜だけ予備を含めて2件を渡し、話題と理由は1つ。決めつけず合意を待つ", async () => {
+    const plan = await buildDayPlan({ ...input, tasks, now });
+    const variables = (kind: CallKind, eveningTasks = eveningCandidates(tasks, rows, now)) => buildCallVariables({
+      kind, now, timeZone: input.timeZone, profile, plan, tasks, eveningTasks, style: "one_only",
+      categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+    }, () => 0);
+    const result = variables("evening");
+    expect(Object.keys(result)).toHaveLength(15);
+    expect(result.call_goal).toContain("「確認」（まず13分の案）、予備は「下書き」の続き");
+    expect(result.call_goal).not.toMatch(/「資料」|なんで|なぜ|どうして|できなかった|やり残し|怠|失敗|サボ|反省|未達|責め/u);
+    expect(result.call_goal.match(/？/gu)).toHaveLength(1);
+    expect(result.call_goal).toContain("空きが不明なので推測せず");
+    expect(result.call_goal).toMatch(/先頭の1件だけ.*理由.*一度だけ.*深追いしない.*明日の開始時刻.*小さな一歩.*本人が合意した時刻だけ.*就寝/u);
+    for (const kind of ["morning", "manual", "checkin", "nudge"] as const) {
+      expect(variables(kind)).toEqual(variables(kind, []));
+    }
+  });
+
+  it("翌日の固定予定・作業を置かない時間・合意済みの一歩と休憩を避け、翌々日の空きは流用しない", async () => {
+    const clock = (time: string) => `2026-12-08T${time}:00+09:00`;
+    const future = { through: "2026-12-09", busy: [
+      { start: clock("00:00"), end: clock("09:00"), title: "" },
+      { start: clock("09:00"), end: clock("10:00"), title: "", noTaskOnly: true },
+    ] };
+    const agreed = { ...b, planned_at: clock("10:00") };
+    const plan = await buildDayPlan({ ...input, tasks: [a, agreed], now, future });
+    expect(plan.tomorrowStart).toBe(clock("10:30"));
+    expect(plan.blocks.every(block => block.start < Date.parse(clock("00:00")))).toBe(true);
+    const full = { through: future.through, busy: [{ start: clock("00:00"), end: "2026-12-09T00:00:00+09:00", title: "", noTaskOnly: true }] };
+    expect((await buildDayPlan({ ...input, tasks: [a], now, future: full })).tomorrowStart).toBeUndefined();
+  });
+});
 
 describe("buildDayPlan", () => {
   const overnight = { start: "2026-12-08T02:00:00+09:00", end: "2026-12-08T03:00:00+09:00", title: "" };

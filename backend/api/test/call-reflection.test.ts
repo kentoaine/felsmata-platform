@@ -208,7 +208,8 @@ function stubModel(answers: Record<string, Answer>) {
 }
 
 const blank = {
-  minutes: null, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, restMinutes: null, dueAt: null, startAt: null, category: null, goal: null, taskId: null, notedIndex: null, lasting: false,
+  minutes: null, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, oneOff: null, reasonLine: null,
+  restMinutes: null, dueAt: null, startAt: null, category: null, goal: null, taskId: null, notedIndex: null, lasting: false,
 };
 
 const outcome = {

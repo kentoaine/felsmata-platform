@@ -21,7 +21,7 @@ const applyRpc = "rpc/fm_apply_call_review";
 
 interface Sent { method: string; table: string; query: string; body: unknown }
 interface Failure { method: string; table: string; nth: number }
-interface FakeOptions { failures?: Failure[]; openTasks?: string[]; weights?: object[]; long?: object[]; consent?: string | null }
+interface FakeOptions { failures?: Failure[]; openTasks?: (string | ReturnType<typeof openTask>)[]; weights?: object[]; long?: object[]; consent?: string | null }
 interface StoredItem { id: string; accepted: boolean | null; item_group?: string; detail?: Record<string, unknown> }
 
 const applyArgs = z.object({
@@ -133,7 +133,7 @@ function fakePostgrest(
     if (table === "fm_task_kind_weights") return Promise.resolve(Response.json(weights));
     if (table === "fm_profiles" && consent) return Promise.resolve(Response.json([{ ai_consent_version: consent, ai_consent_at: "2026-12-14T00:00:00Z" }]));
     if (table === "fm_memories" && searchParams.get("kind") === "eq.long") return Promise.resolve(Response.json(long));
-    if (table === "fm_tasks" && method === "GET") return Promise.resolve(Response.json(openTasks.map(openTask)));
+    if (table === "fm_tasks" && method === "GET") return Promise.resolve(Response.json(openTasks.map(t => typeof t === "string" ? openTask(t) : t)));
     return Promise.resolve(Response.json([]));
   });
   return { db, sent };
@@ -161,7 +161,7 @@ const extracted = {
   summary: "今日は18時から水理学",
   items: [{
     group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, restMinutes: null,
-    dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
+    oneOff: null, reasonLine: null, dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
   }],
 };
 
@@ -616,6 +616,85 @@ describe("端末だけで確かめる作業の時間帯", () => {
   });
 });
 
+describe("単発の予定を端末で確かめる", () => {
+  const title = "友達とご飯";
+  const startAt = "2026-12-08T19:00:00+09:00";
+  const oneOff = { sourceLine: 0, endAt: null };
+  const plan = { ...extracted.items[0], group: "plan", title, startAt, category: null, minutes: null, oneOff };
+  const input = { transcript: "本人: 今日１９時から友達とご飯", supportsOneOffPlans: true };
+  const model = (items: object[]) => Response.json({ choices: [{ message: { content: JSON.stringify({ summary: title, items }) } }] });
+
+  it("予定名をメモ・重複した抽出・要約・再送・反映に残さず、別のタスクは残す", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const asked = stubUpstreams({ model: model([plan, plan, { ...plan, oneOff: null, group: "memory", title: `今夜は${title}` },
+      ...extracted.items]) });
+    const response = await postCall(db, "finish", {
+      ...input, noted: [{ group: "task", title }, { group: "plan", title, startAt }],
+    }, "test");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.user).toMatch(/^0: 本人:/u);
+    expect(asked[0]?.system).toContain("oneOff");
+    const { call, items } = z.object({ call: callRow, items: callItemRow.array() }).parse(await response.json());
+    expect(call.summary).toBe("");
+    expect(items).toMatchObject([{ item_group: "task", detail: { summaryFromApproval: true } }, { item_group: "plan", title }]);
+    expect(items[1]?.detail).toEqual({ startAt, oneOff: { endAt: null } });
+    expect(await (await finish(db, input)).json()).toMatchObject({ items: [items[0]] });
+    expect((await postCall(db, "apply", { acceptedIds: [items[0]?.id] })).status).toBe(200);
+    expect(JSON.stringify(sent)).not.toMatch(/友達|ご飯|oneOff|sourceLine/u);
+  });
+
+  it("明日の午後と日をまたぐ明示の終了時刻を、通話開始時の東京の暦で照合する", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const afternoon = "2026-12-09T12:00:00+09:00";
+    const late = "2026-12-08T23:30:00+09:00";
+    const endAt = "2026-12-09T01:00:00+09:00";
+    stubUpstreams({ model: model([{ ...plan, title: "実験", startAt: afternoon },
+      { ...plan, startAt: late, oneOff: { sourceLine: 1, endAt } }]) });
+    const result = await finish(db, { ...input, transcript: "本人: 明日の午後は実験\n本人: 今日23時半から翌1時まで友達とご飯" });
+    expect(await result.json()).toMatchObject({ items: [
+      { title: "実験", detail: { startAt: afternoon, oneOff: { endAt: null } } },
+      { title, detail: { startAt: late, oneOff: { endAt } } },
+    ] });
+  });
+
+  it.each(["キャラクター: 今日19時から友達とご飯\n本人: うん", "本人: 明日19時から友達とご飯", "本人: 今日19時から読書",
+    "本人: 今日19時半から友達とご飯", "本人: 今日友達とご飯", "本人: 19時から友達とご飯",
+    "本人: 今日19時から友達とご飯かも", "本人: 今日19時から友達とご飯は中止", "本人: 今日19時から友達とご飯。頭痛",
+    input.transcript + "\n本人: やっぱりやめた", "本人: 今日19時から20時まで友達とご飯",
+    "本人: 今日19時まで友達とご飯", "本人: 今日19時以降に友達とご飯", "本人: 今日19時から友達とご飯はしない",
+  ])("本人が明言した日時と題名が揃わない案や撤回を捨てる %#", async (transcript) => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: model([plan]) });
+    expect(await (await finish(db, { ...input, transcript })).json()).toMatchObject({ items: [] });
+    expect(JSON.stringify(sent)).not.toContain(title);
+  });
+
+  it("抽出に抜けがあっても自由文の要約や未照合のメモから予定名を保存しない", async () => {
+    for (const response of [model([]), new Response(null, { status: 429 })]) {
+      const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+      stubUpstreams({ model: response });
+      const result = await finish(db, { ...input, noted: [{ group: "plan", title, startAt }] });
+      expect(await result.json()).toMatchObject({ items: [], call: { summary: "" } });
+      expect(JSON.stringify(sent)).not.toContain(title);
+    }
+  });
+
+  it("推測の終了、タスク・規則との混在、開始なしを落とす", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: model([{ ...plan, startAt: null }, { ...plan, oneOff: { ...oneOff, endAt: "2026-12-08T21:00:00+09:00" } },
+      { ...plan, taskId: itemId }, { ...plan, group: "task" }, { ...plan, callRule: { kind: "stopMorning" } }]) });
+    expect(await (await finish(db, input)).json()).toMatchObject({ items: [] });
+  });
+
+  it.each([true, false])("既存タスクとの重複または未対応の端末には返さない %#", async (supported) => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: supported ? ["友達と ご飯"] : [] });
+    stubUpstreams({ model: model([plan]) });
+    const result = await finish(db, { ...input, supportsOneOffPlans: supported, supportsPlacementRules: true });
+    expect(await result.json()).toMatchObject({ items: [], call: { summary: "" } });
+    expect(JSON.stringify(sent)).not.toContain(title);
+  });
+});
+
 describe("端末だけで確かめる休息", () => {
   const morning = { kind: "morning", ended_at: null, summary: "" };
   const note = { group: "plan", title: "休息", startAt: "2026-12-08 13:00" };
@@ -767,6 +846,75 @@ describe("端末だけで確かめる休息", () => {
       expect(sent.some((entry) => entry.method === "POST")).toBe(false);
     },
   );
+});
+
+describe("夜に置き直した作業と理由の確認", () => {
+  const evening = { kind: "evening", ended_at: null, summary: "" };
+  const task = openTask("架空の下書き");
+  const reason = { ...extracted.items[0], group: "memory", title: "材料の到着待ち", reasonLine: 1, notedIndex: 0, lasting: true };
+  const note = { group: "memory", title: "材料待ち" };
+  const transcript = "相手: 架空の確認\n本人: 材料がまだ届かなかった";
+  const model = (items: object[], summary = reason.title) =>
+    Response.json({ choices: [{ message: { content: JSON.stringify({ summary, items }) } }] });
+
+  it.each([true, false])("既存の作業を明日に置き直し、理由は選んだときだけ7日間の短期記憶にする %s", async accept => {
+    const plan = { ...extracted.items[0], group: "plan", taskId: task.id, title: task.title, startAt: "2026-12-09T10:00:00+09:00" };
+    const asked = stubUpstreams({ model: model([reason, { ...reason, title: "別の理由" }, plan]) });
+    const { db, sent } = fakePostgrest(evening, [], { openTasks: [task] });
+    const response = await finish(db, { noted: [note], transcript: transcript + "\n本人: 明日10時でいい" });
+    const { items, call } = z.object({ items: callItemRow.array(), call: callRow }).parse(await response.json());
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.system).toMatch(/夜の置き直し.*memoryを1件まで.*lasting=false.*体調・病気・薬/u);
+    expect(asked[0]?.user).toContain("1: 本人:");
+    expect(call.summary).toBe("");
+    expect(items).toMatchObject([{ item_group: "plan", detail: { taskId: task.id } },
+      { item_group: "memory", title: reason.title, detail: { lasting: false, category: null, minutes: null } }]);
+    expect(JSON.stringify(sent)).not.toMatch(/届かなかった|reasonLine|別の理由|材料待ち/u);
+    expect(applyCalls(sent)).toEqual([]);
+    const acceptedIds = items.filter(i => accept || i.item_group === "plan").map(i => i.id);
+    const before = Date.now();
+    expect((await postCall(db, "apply", { acceptedIds })).status).toBe(200);
+    const [args] = applyCalls(sent);
+    expect(args?.p_plans).toMatchObject([{ task_id: task.id, planned_at: plan.startAt }]);
+    expect(args?.p_tasks).toEqual([]);
+    const saved = args?.p_memories.filter(m => m.body === reason.title);
+    expect(saved).toHaveLength(accept ? 1 : 0);
+    if (accept) {
+      expect(saved?.[0]?.kind).toBe("short");
+      const appliedAt = Date.parse(saved?.[0]?.expires_at ?? "") - 7 * 86_400_000;
+      expect(appliedAt).toBeGreaterThanOrEqual(before);
+      expect(appliedAt).toBeLessThanOrEqual(Date.now());
+    }
+    const summaries = sent.filter(s => s.table === "fm_calls" && s.method === "PATCH");
+    expect(JSON.stringify(summaries)).not.toContain(reason.title);
+  });
+
+  it.each([
+    ["evening", "本人:  ", reason.title], ["evening", "本人: 材料を待っている", "本人: 材料を待っている"],
+    ["evening", "相手: 材料がまだ届かなかった", reason.title], ["evening", "本人: 風邪で休んだ", reason.title],
+    ["evening", "本人: 頭が痛かった", reason.title], ["evening", "本人: 後で話す", "病気で休んだ"],
+    ["evening", "本人: 後で話す", "薬を服用"], ["morning", "本人: 材料がまだ届かなかった", reason.title],
+  ])("本人の発言が根拠にない理由、健康に関わる理由、夜以外の理由はメモからも復活させない %#", async (kind, source, title) => {
+    const asked = stubUpstreams({ model: model([{ ...reason, title }], title) });
+    const { db, sent } = fakePostgrest({ ...evening, kind });
+    const response = await finish(db, { transcript: "相手: 確認\n" + source, noted: [note] });
+    expect(await response.json()).toMatchObject({ items: [], call: { summary: "" } });
+    expect(sent.some(s => s.method === "POST")).toBe(false);
+    if (kind !== "evening") expect(asked[0]?.system).not.toContain("夜の置き直し");
+  });
+
+  it("長期の整理案が同時にあっても今日の理由は1件だけ短期に残す", async () => {
+    const { db } = fakePostgrest(evening, [], { consent: AI_CONSENT_VERSION });
+    const changes = ["材料の 到着待ち", "図から先に準備する", note.title].map(body => ({ action: "add", body }));
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
+      : model([reason, { ...reason, reasonLine: null }])));
+    const response = await postCall(db, "finish", { transcript, noted: [note] }, "test");
+    expect(await response.json()).toMatchObject({ items: [
+      { title: reason.title, detail: { lasting: false } },
+      { title: changes[1]?.body, detail: { lasting: true, memoryChange: { action: "add" } } },
+    ] });
+  });
 });
 
 describe("通話後の長期記憶の整理", () => {

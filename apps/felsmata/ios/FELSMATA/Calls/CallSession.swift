@@ -254,7 +254,7 @@ final class CallSession: Identifiable {
             let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
                                         transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit))
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
-            items = finished.items.compactMap { ReviewItem($0) }
+            items = finished.items.compactMap { ReviewItem($0, blocks: store.lifeBlocks, readEvents: store.sources.events) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil

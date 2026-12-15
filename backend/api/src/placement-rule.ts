@@ -19,11 +19,11 @@ const eventWord = /予定|講義|授業|会議|打ち合わせ|ゼミ|イベン�
 const taskWord = /作業|タスク|課題|勉強/u;
 const refusal = /無理|むり|できない|出来ない|できません|できへん|置かない|入れない|入れんといて|避けて|作業不可/u;
 const oneOff = /今日|きょう|本日|明日|あした|あす|明後日|今[回週月夜朝晩度]|今だけ|いま(?:だけ|は|の)|[一1][度回]|この日|その日|当日|来[週月]|次の|この前|昨日|今は|さっき|[0-9]+[月日]/u;
-const unclear = /多分|たぶん|かも|できれば|かな(?:[。、ぁあ…!]|と|$)|と思[うっ]|ならば|もし|[?？]|わけ|じゃな|ではな|とは限ら|ないことはな|なくはな|そうだ|らしい|やっぱりやめ|な(?:とき|時|場合)も|こともある|以外|除[いく]|を除き|隔週|祝日|第[1-5一二三四五]/u;
+export const unclear = /多分|たぶん|かも|できれば|かな(?:[。、ぁあ…!]|と|$)|と思[うっ]|ならば|もし|[?？]|わけ|じゃな|ではな|とは限ら|ないことはな|なくはな|そうだ|らしい|やっぱりやめ|な(?:とき|時|場合)も|こともある|以外|除[いく]|を除き|隔週|祝日|第[1-5一二三四五]/u;
 
 const retraction = /取り消|撤回|今のなし|今のは違う|(?:今日|明日|今回|今週)だけ|やっぱり.*(?:やめ|できる|大丈夫|がいい)/u;
 
-function compact(text: string) {
+export function compact(text: string) {
   return text.normalize("NFKC").replace(/\s+/gu, "");
 }
 
@@ -42,7 +42,7 @@ function spokenDays(text: string): number[] {
   return [...new Set(Array.from(text.matchAll(/([日月火水木金土])曜/gu), ([, day]) => weekdayNames.indexOf(day ?? "") + 1))].sort();
 }
 
-function spokenWindow(text: string): number[] {
+export function spokenWindow(text: string): number[] {
   const times = Array.from(text.matchAll(/(午後|夜|午前|朝)?(\d{1,2})(?:時(?!間)(?:(\d{1,2})分|(半))?|:(\d{2}))/gu),
     ([, period, hour, minute, half, clock]) => {
       let h = Number(hour);
