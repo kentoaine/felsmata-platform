@@ -4,6 +4,43 @@ import Testing
 
 @MainActor
 struct LifeBlockStoreTests {
+    @Test func removingTaskOnlyRulesClearsPlanAndCallMemoryWithoutReschedulingCalls() async throws {
+        let day = try #require(Timestamp.date(day: Timestamp.planDay(.now), calendar: Timestamp.planCalendar))
+        func at(_ hour: Int) -> Date { day.addingTimeInterval(TimeInterval(hour * 3600)) }
+        let now = at(8)
+        let server = SampleServer(now: now)
+        let sample = try #require(SampleData.store(server: server))
+        var sources = sample.sources
+        let event = BusyInterval(start: at(9), end: at(10), title: "架空の予定")
+        var calendar = [event, BusyInterval(start: at(39), end: at(40), title: "架空の場所")]
+        sources.events = { from, to in calendar.filter { $0.end > from && $0.start < to } }
+        let store = Store(api: sample.api, database: sample.database, sources: sources)
+        let me: MeResponse = try await store.api.get("/v1/me")
+        store.profile = me.profile
+        await store.calendarChanged(now: now)
+        let block = LifeBlock(kind: .other, name: "端末の規則", blocksCalls: false,
+                              schedule: .event(.init(direction: .before, minutes: 30)))
+        let prior = await server.requests.count
+        await (try store.saveLifeBlock(block)).value
+        #expect(await !server.requests.dropFirst(prior).contains("PUT /v1/calls/schedule"))
+        let input = store.callStartInput(kind: .manual, now: now)
+        #expect(input.localMemories == ["作業を置かない時間 8:30から30分"])
+        #expect(input.day.future?.busy.last?.noTaskOnly == true)
+        let text = String(decoding: try APIClient.encoder.encode(input), as: UTF8.self)
+        for field in ["架空", "端末の規則", "title", "location", "place", "weekdays"] { #expect(!text.contains(field)) }
+
+        calendar.removeLast()
+        await store.calendarChanged(now: now)
+        #expect(store.dayInput(now: now).future?.busy == [])
+        let beforeDelete = await server.requests.count
+        await (try store.removeLifeBlock(id: block.id)).value
+        #expect(await !server.requests.dropFirst(beforeDelete).contains("PUT /v1/calls/schedule"))
+        let removed = store.callStartInput(kind: .manual, now: now)
+        #expect(removed.localMemories.isEmpty)
+        #expect(removed.day.events.allSatisfy { $0.noTaskOnly != true })
+        #expect(try store.database.lifeBlocks().isEmpty)
+    }
+
     @Test func settingsReachPlanAndCallsRestoreOnLoadAndClearOffline() async throws {
         let server = SampleServer()
         let store = try #require(SampleData.store(server: server))

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum ReviewGroup: String, CaseIterable {
-    case task = "タスク候補", plan = "計画の変更案", memory = "覚えておくこと"
+    case task = "タスク候補", plan = "計画の変更案", memory = "覚えていること"
 
     init?(wire: String) {
         switch wire {
@@ -42,31 +42,69 @@ struct ReviewItem: Identifiable, Equatable {
     let group: ReviewGroup
     let title: String
     let note: String
-    /// 「進め方」の変更。持つ項目は覚えておくこととは分けて出し、端末の記憶には入れない。
+    /// 「進め方」の変更。持つ項目は記憶とは分けて出し、端末の記憶には入れない。
     let weight: WeightChangeDTO?
     let callRule: CallPreference?
-    let rest: LifeBlock?
+    let localBlock: LifeBlock?
+    let memoryChange: MemoryChangeDTO?
     var on = true
 
     var isWorkStyle: Bool { group == .memory && weight != nil }
+    var isPlacement: Bool { group == .memory && localBlock != nil }
+
+    var placementSymbol: String {
+        guard case let .event(rule) = localBlock?.schedule else { return "repeat" }
+        return rule.direction == .before ? "arrow.left" : "arrow.right"
+    }
 
     init?(_ item: CallItemDTO, calendar: Calendar = .current) {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
         id = item.id
         self.group = group
         weight = group == .memory ? item.detail.weight : nil
+        memoryChange = item.detail.memoryChange
+        if let placement = item.detail.placementRule {
+            guard group == .memory, weight == nil, memoryChange == nil, item.detail.callRule == nil,
+                  item.detail.restMinutes == nil, item.detail.taskId == nil, item.detail.taskTitle == nil,
+                  item.detail.startAt == nil, item.detail.dueAt == nil, item.detail.minutes == nil,
+                  item.detail.kind == nil, item.detail.quantity == nil, item.detail.lasting != false,
+                  let block = placement.block(id: id) else { return nil }
+            localBlock = block
+            callRule = nil
+            if case let .event(rule) = block.schedule {
+                title = rule.title
+                note = rule.conditions
+            } else {
+                title = block.schedule.summary
+                note = ""
+            }
+            on = false
+            return
+        }
+        if let change = memoryChange {
+            guard group == .memory, change.isValid, weight == nil, item.detail.callRule == nil,
+                  item.detail.restMinutes == nil, item.detail.taskId == nil, item.detail.taskTitle == nil,
+                  item.detail.startAt == nil, item.detail.dueAt == nil,
+                  !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            callRule = nil
+            localBlock = nil
+            title = change.action == .remove ? String((change.before ?? item.title).prefix(200)) : item.title
+            note = ""
+            on = false
+            return
+        }
         if let minutes = item.detail.restMinutes {
             guard group == .plan, (10...60).contains(minutes), item.detail.taskId == nil, item.detail.taskTitle == nil,
                   let start = item.detail.startAt.flatMap(Timestamp.parse) else { return nil }
             callRule = nil
-            rest = LifeBlock(id: id, kind: .other, name: "休息", blocksTasks: true, blocksCalls: true,
-                             schedule: .once(start: start, end: start.addingTimeInterval(TimeInterval(minutes * 60))))
+            localBlock = LifeBlock(id: id, kind: .other, name: "休息", blocksTasks: true, blocksCalls: true,
+                                   schedule: .once(start: start, end: start.addingTimeInterval(TimeInterval(minutes * 60))))
             title = "\(ClockTime.text(minutes: ClockTime.minutes(start, calendar: calendar)))・\(minutes)分"
             note = ""
             on = false
             return
         }
-        rest = nil
+        localBlock = nil
         if group == .memory, let proposal = item.detail.callRule {
             guard weight == nil, let rule = CallPreference(proposal) else { return nil }
             callRule = rule
@@ -96,15 +134,62 @@ struct ReviewItem: Identifiable, Equatable {
 struct ReviewSelection {
     let ids: [UUID]
     let rules: [CallPreference]
-    let rests: [LifeBlock]
+    let localBlocks: [LifeBlock]
     let memories: [String]
+    let memoryChanges: [MemoryIndex.Change]
 
     init(_ items: [ReviewItem]) {
         let selected = items.filter(\.on)
-        ids = selected.filter { $0.rest == nil }.map(\.id)
+        ids = selected.filter { $0.localBlock == nil }.map(\.id)
         rules = selected.compactMap(\.callRule)
-        rests = selected.compactMap(\.rest)
-        memories = selected.filter { $0.group == .memory && !$0.isWorkStyle && $0.callRule == nil }.map(\.title)
+        localBlocks = selected.compactMap(\.localBlock)
+        let personal = selected.filter { $0.group == .memory && !$0.isWorkStyle && $0.callRule == nil && !$0.isPlacement }
+        memories = personal.filter { $0.memoryChange == nil }.map(\.title)
+        memoryChanges = personal.compactMap { item in
+            guard let change = item.memoryChange else { return nil }
+            return MemoryIndex.Change(before: change.before, after: change.action == .remove ? nil : item.title)
+        }
+    }
+}
+
+struct MemoryChangeRow: View {
+    let change: MemoryChangeDTO
+    let title: String
+
+    var symbol: String {
+        switch change.action {
+        case .add: "plus"
+        case .update: "arrow.right"
+        case .remove: "minus"
+        }
+    }
+
+    var spoken: String {
+        switch change.action {
+        case .add: "追加、\(title)"
+        case .update: "変更、\(change.before ?? "")から、\(title)へ"
+        case .remove: "削除、\(change.before ?? title)"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if change.action == .update, let before = change.before {
+                Text(before).font(.caption).foregroundStyle(Theme.text2)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: symbol)
+                    .foregroundStyle(change.action == .remove ? Theme.caution : Theme.lavender)
+                    .frame(width: 16)
+                Text(title)
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .monospacedDigit()
+        .padding(.vertical, 8)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
     }
 }
 

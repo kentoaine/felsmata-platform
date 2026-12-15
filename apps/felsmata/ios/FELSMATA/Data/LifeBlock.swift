@@ -7,10 +7,46 @@ struct LifeBlock: Codable, Equatable, Identifiable {
         func blocksTasks(_ requested: Bool) -> Bool { self != .coreTime && requested }
     }
 
+    struct EventWindow: Codable, Equatable {
+        enum Direction: String, Codable { case before, after }
+
+        let direction: Direction
+        let minutes: Int
+        var weekdays: Set<Int>?
+        var startMinute: Int?
+        var endMinute: Int?
+
+        var isValid: Bool {
+            guard (10...90).contains(minutes) else { return false }
+            if let days = weekdays, days.isEmpty || !days.isSubset(of: 1...7) { return false }
+            guard let startMinute, let endMinute else { return startMinute == nil && endMinute == nil }
+            return Schedule.validHours(startMinute, endMinute)
+        }
+
+        /// 条件は予定の開始（前）か終了（後）で判定。日またぎの時間帯は始まる曜日に属する。
+        func matches(_ date: Date, calendar: Calendar) -> Bool {
+            var day = calendar.component(.weekday, from: date)
+            if let start = startMinute, let end = endMinute {
+                let minute = ClockTime.minutes(date, calendar: calendar)
+                if start < end {
+                    guard (start..<end).contains(minute) else { return false }
+                } else if minute < end {
+                    day = day == 1 ? 7 : day - 1
+                } else if minute < start { return false }
+            }
+            return weekdays?.contains(day) ?? true
+        }
+    }
+
     enum Schedule: Codable, Equatable {
         /// 曜日は Calendar の weekday（日曜が 1）、時刻は東京の 0 時からの分。
         case weekly(weekdays: Set<Int>, startMinute: Int, endMinute: Int)
         case once(start: Date, end: Date)
+        case event(EventWindow)
+
+        static func validHours(_ start: Int, _ end: Int) -> Bool {
+            (0..<1440).contains(start) && (0..<1440).contains(end) && start != end
+        }
     }
 
     let id: UUID
@@ -44,7 +80,9 @@ struct LifeBlock: Codable, Equatable, Identifiable {
         switch schedule {
         case let .weekly(weekdays, start, end):
             return !weekdays.isEmpty && weekdays.isSubset(of: 1...7)
-                && (0..<1440).contains(start) && (0..<1440).contains(end) && start != end
+                && Schedule.validHours(start, end)
+        case let .event(rule):
+            return kind == .other && blocksTasks && !blocksCalls && rule.isValid
         case let .once(start, end):
             return start < end
         }

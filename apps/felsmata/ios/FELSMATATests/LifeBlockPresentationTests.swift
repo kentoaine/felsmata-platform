@@ -41,14 +41,14 @@ struct LifeBlockPresentationTests {
     }
 
     private func dayBody(_ routine: LifeRoutine) throws -> [String: Any] {
-        let input = DayInput(now: at(9), events: [], sleep: [], routine: routine)
+        let input = DayInput(now: at(9), events: [], routine: routine)
         let data = try APIClient.encoder.encode(input)
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
     @Test func dayInputOmitsUnsetMealsAndPrep() throws {
         let body = try dayBody(LifeRoutine())
-        #expect(Set(body.keys) == ["now", "events", "sleep"])
+        #expect(Set(body.keys) == ["now", "events"])
     }
 
     @Test func dayInputSendsMidnightMealAndZeroPrepIndependently() throws {
@@ -63,7 +63,7 @@ struct LifeBlockPresentationTests {
 
     @Test func dayInputSendsAllMealTimesAndMaximumPrep() throws {
         let body = try dayBody(LifeRoutine(breakfast: 480, lunch: 720, dinner: 1439, prepMinutes: 180))
-        #expect(Set(body.keys) == ["now", "events", "sleep", "meals", "prepMinutes"])
+        #expect(Set(body.keys) == ["now", "events", "meals", "prepMinutes"])
         #expect(body["meals"] as? [String: Int] == ["breakfast": 480, "lunch": 720, "dinner": 1439])
         #expect(body["prepMinutes"] as? Int == 180)
     }
@@ -83,6 +83,20 @@ struct LifeBlockPresentationTests {
         let sent = LifeBlockSchedule.plan(calendarEvents: calendar, blocks: blocks, now: now)
         let slots = fixedSlots(sent, current: blocks, now: now)
         #expect(slots.map(\.name) == ["会議", "予定", "作業室", "置かない時間"])
+    }
+
+    @Test func timelineKeepsTheCalendarTimeAndDoesNotShowEventWindowsAsMeetings() {
+        let now = at(8)
+        let calendar = BusyInterval(start: at(9), end: at(10), title: "予定表の項目")
+        let rules = [LifeBlock.EventWindow.Direction.before, .after].map {
+            LifeBlock(kind: .other, blocksCalls: false, schedule: .event(.init(direction: $0, minutes: 30)))
+        }
+        let sent = LifeBlockSchedule.plan(calendarEvents: [calendar], blocks: rules, now: now)
+        #expect(sent.events.count == 3)
+        let fixed = fixedSlots(sent, current: rules, now: now)
+        #expect(fixed.map(\.time) == ["9:00"])
+        #expect(fixed.map(\.name) == ["予定表の項目"])
+        #expect(fixedSlots(sent, current: [], now: now) == fixed)
     }
 
     @Test func timelineMatchesBothEndpointsBeforeClippingAtMidnight() {

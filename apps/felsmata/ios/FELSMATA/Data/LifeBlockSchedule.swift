@@ -16,7 +16,22 @@ enum LifeBlockSchedule {
     private static let maxEvents = 60
     private static let maxBusy = 400
 
-    static func plan(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date) -> Plan {
+    /// 計画の外にある予定でも、前後の帯だけが計画内に入ることがある。
+    static func eventRange(for window: Range<Date>, blocks: [LifeBlock]) -> Range<Date> {
+        var first = window.lowerBound, last = window.upperBound
+        for block in blocks where block.isValid {
+            guard case let .event(rule) = block.schedule else { continue }
+            let seconds = TimeInterval(rule.minutes * 60)
+            switch rule.direction {
+            case .before: last = max(last, window.upperBound.addingTimeInterval(seconds))
+            case .after: first = min(first, window.lowerBound.addingTimeInterval(-seconds))
+            }
+        }
+        return first..<last
+    }
+
+    static func plan(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date,
+                     readEvents: ((Date, Date) -> [BusyInterval])? = nil) -> Plan {
         var result = Plan(events: Array(calendarEvents.prefix(maxEvents)), localBlocks: [])
         let calendar = Timestamp.planCalendar
         guard result.events.count < maxEvents,
@@ -24,7 +39,10 @@ enum LifeBlockSchedule {
               let start = calendar.date(byAdding: .hour, value: 4, to: midnight),
               let end = calendar.date(byAdding: .day, value: 1, to: start) else { return result }
 
-        let occurrences = occurrences(of: blocks.filter(\.blocksTasks), in: start..<end)
+        let window = start..<end
+        let range = eventRange(for: window, blocks: blocks)
+        let anchors = range == window ? nil : readEvents?(range.lowerBound, range.upperBound)
+        let occurrences = occurrences(of: blocks.filter(\.blocksTasks), in: window, calendarEvents: anchors ?? calendarEvents)
         result.localBlocks = Array(occurrences.prefix(maxEvents - result.events.count))
         result.events += result.localBlocks.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: true) }
         return result
@@ -47,7 +65,7 @@ enum LifeBlockSchedule {
         return (busy, quiet)
     }
 
-    static func occurrences(of blocks: [LifeBlock], in window: Range<Date>) -> [Occurrence] {
+    static func occurrences(of blocks: [LifeBlock], in window: Range<Date>, calendarEvents: [BusyInterval] = []) -> [Occurrence] {
         let calendar = Timestamp.planCalendar
         let firstDay = calendar.startOfDay(for: window.lowerBound)
         let lastDay = calendar.startOfDay(for: window.upperBound)
@@ -67,6 +85,16 @@ enum LifeBlockSchedule {
             switch block.schedule {
             case let .once(start, end):
                 return clipped(start, end).map { [$0] } ?? []
+            case let .event(rule):
+                let seconds = TimeInterval(rule.minutes * 60)
+                return calendarEvents.compactMap { event in
+                    guard event.noTaskOnly != true, event.start < event.end else { return nil }
+                    let time = rule.direction == .before ? event.start : event.end
+                    guard rule.matches(time, calendar: calendar) else { return nil }
+                    return rule.direction == .before
+                        ? clipped(time.addingTimeInterval(-seconds), time)
+                        : clipped(time, time.addingTimeInterval(seconds))
+                }
             case let .weekly(weekdays, startMinute, endMinute):
                 let endOffset = endMinute < startMinute ? endMinute + 24 * 60 : endMinute
                 return startDays.compactMap { day in

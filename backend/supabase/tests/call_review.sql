@@ -161,6 +161,58 @@ begin
 end
 $$;
 
+do $$
+declare
+  call uuid;
+  old_id uuid;
+  gone_id uuid;
+  other_id uuid;
+  adds uuid;
+  edits uuid;
+  removes uuid;
+  ignored uuid;
+  change text;
+begin
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+  insert into public.fm_memories(kind, body) values ('long', '前の教材') returning id into other_id;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c1', true);
+  insert into public.fm_calls(kind) values ('morning') returning id into call;
+  insert into public.fm_memories(kind, body) values ('long', '前の教材') returning id into old_id;
+  insert into public.fm_memories(kind, body) values ('long', '終わった授業') returning id into gone_id;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values
+    (call,'memory','追加分','{"memoryChange":{"action":"add"}}') returning id into adds;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values
+    (call,'memory','見送り','{"memoryChange":{"action":"add"}}') returning id into ignored;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values
+    (call,'memory','新しい教材',jsonb_build_object('memoryChange', jsonb_build_object('action','update','id',old_id,'before','前の教材'))) returning id into edits;
+  insert into public.fm_call_items(call_id,item_group,title,detail) values
+    (call,'memory','終わった授業',jsonb_build_object('memoryChange', jsonb_build_object('action','remove','id',gone_id,'before','終わった授業'))) returning id into removes;
+  foreach change in array array['update','remove'] loop
+    update public.fm_call_items set detail = jsonb_build_object('memoryChange',
+      jsonb_build_object('action',change,'id',other_id,'before','前の教材')) where id = ignored;
+    if public.fm_apply_call_review(call,array[adds,ignored],'[]','[]','[]','[]','[]','{}',true) is not null
+      then raise exception '他人の記憶を指定できた'; end if;
+  end loop;
+  update public.fm_memories set body = '別端末で変更' where id = old_id;
+  if public.fm_apply_call_review(call,array[adds,edits,removes],'[]','[]','[]','[]','[]','{}',true) is not null
+    or exists (select 1 from public.fm_memories where call_id = call)
+    then raise exception '古い案が一部でも反映された'; end if;
+  update public.fm_memories set body = '前の教材' where id = old_id;
+  for attempt in 1..2 loop
+    if public.fm_apply_call_review(call,array[adds,edits,removes],'[]','[]','[]','[]','[]','{}',true) is distinct from 3
+      then raise exception '承認か再送が失敗した'; end if;
+  end loop;
+  if (select count(*) from public.fm_memories where call_id = call) <> 2
+    or (select body from public.fm_memories where id = old_id) is distinct from '新しい教材'
+    or exists (select 1 from public.fm_memories where id = gone_id)
+    or (select accepted from public.fm_call_items where id = ignored) is distinct from false
+    then raise exception '選んだ記憶の反映結果が違う'; end if;
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
+  if (select body from public.fm_memories where id = other_id) is distinct from '前の教材'
+    then raise exception '他人の記憶に影響した'; end if;
+end
+$$;
+
 set local role anon;
 do $$
 begin

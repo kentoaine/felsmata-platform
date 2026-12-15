@@ -124,6 +124,10 @@ export function canNudge(rules: NudgeRules, at: number, used: readonly number[])
   return used.filter((time) => localDate(time, rules.timeZone) === date).length < MAX_NUDGES_PER_DAY;
 }
 
+export function startedAsAgreed(start: number, started: number): boolean {
+  return started >= start - NUDGE_EARLY_START_MS && started <= start + NUDGE_AFTER_MS;
+}
+
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
 ): Placed[] {
@@ -131,7 +135,7 @@ export function placeNudges(
   const placed: Placed[] = [];
   for (const start of [...new Set(agreed)].sort((a, b) => a - b)) {
     const at = start + NUDGE_AFTER_MS;
-    if (at <= now || focusStarts.some((started) => started >= start - NUDGE_EARLY_START_MS && started <= at)) continue;
+    if (at <= now || focusStarts.some((started) => startedAsAgreed(start, started))) continue;
     if (!canNudge(rules, at, used)) continue;
     used.push(at);
     placed.push({ at, kind: "nudge" });

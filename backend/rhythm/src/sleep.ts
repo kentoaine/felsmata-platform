@@ -126,7 +126,7 @@ export function sleepWindow(input: RhythmInput): SleepWindow {
   const required = floorTo(wakeTomorrow - (sleepNeed(profile) + profile.sleepLatencyMinutes) * MINUTE, 15);
   const preferred = validClock(profile.preferredBedtimeMinute) ? bedtimeBeforeWake(wakeTomorrow, profile.preferredBedtimeMinute, timeZone) : null;
   const latestBedtime = preferred === null ? required : Math.min(required, preferred);
-  const debt = sleepDebt(input), earlier = debt >= 60 || profile.chronotype === "early" ? 30 : 0;
+  const debt = sleepDebt(input), earlier = input.offerRest || debt >= 60 || profile.chronotype === "early" ? 30 : 0;
   const windDown = latestBedtime - (profile.windDownMinutes + earlier) * MINUTE;
   const conflictingEventIds = [...new Set([...input.events.filter((e) => e.category !== "free" && (!e.allDay || e.fixed)
     && parse(e.start) < wakeTomorrow && parse(e.end) > latestBedtime).map((e) => e.id), ...wakeConflicts.flatMap((conflict) => conflict.eventIds)])];

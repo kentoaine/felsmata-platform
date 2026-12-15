@@ -251,13 +251,18 @@ struct CallSessionView: View {
                         if feedbackFailed { Text("保存できませんでした").font(.footnote) }
                     }
                     ForEach(ReviewGroup.allCases, id: \.self) { group in
-                        let belongs = { (item: ReviewItem) in item.group == group && !item.isWorkStyle && item.callRule == nil }
+                        let belongs = { (item: ReviewItem) in
+                            item.group == group && !item.isWorkStyle && item.callRule == nil && !item.isPlacement
+                        }
                         if session.items.contains(where: belongs) {
                             reviewSection(group.rawValue, symbol: group.symbol, color: group.color, belongs: belongs)
                         }
                     }
                     if session.items.contains(where: \.isWorkStyle) {
                         reviewSection("進め方", symbol: "slider.horizontal.3", color: Theme.blue, belongs: \.isWorkStyle)
+                    }
+                    if session.items.contains(where: \.isPlacement) {
+                        reviewSection("作業を置かない", symbol: "calendar.badge.minus", color: Theme.blue, belongs: \.isPlacement)
                     }
                     if session.items.contains(where: { $0.callRule != nil }) {
                         reviewSection("電話の時刻", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
@@ -276,17 +281,17 @@ struct CallSessionView: View {
 
             let count = session.items.filter(\.on).count
             if !session.items.isEmpty {
-                reviewButton("\(count)", symbol: "checkmark") {
+                reviewButton(session.selectionLocked ? "もう一度保存" : "\(count)", symbol: "checkmark") {
                     Task {
                         guard await session.apply(), session.decomposeFailedCount == 0 else { return }
                         showTasks()
                     }
                 }
                 .dimmedWhenDisabled(count == 0)
-                .accessibilityLabel("\(count)件を反映")
+                .accessibilityLabel(session.selectionLocked ? "もう一度保存" : "\(count)件を反映")
             }
 
-            Button(session.items.isEmpty ? "閉じる" : "しない") {
+            Button(session.items.isEmpty || session.selectionLocked ? "閉じる" : "しない") {
                 store.activeCall = nil
                 Task { await session.skipAll() }
             }
@@ -341,7 +346,13 @@ struct CallSessionView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 if let weight = item.weight {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
-                                } else if let rest = item.rest {
+                                } else if let change = item.memoryChange {
+                                    MemoryChangeRow(change: change, title: item.title)
+                                } else if item.isPlacement {
+                                    Label(item.title, systemImage: item.placementSymbol)
+                                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                        .accessibilityLabel("作業を置かない、\(item.title)")
+                                } else if let rest = item.localBlock {
                                     Label(item.title, systemImage: "cup.and.saucer.fill")
                                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                                         .accessibilityLabel("\(rest.name) \(item.title)")
@@ -360,6 +371,7 @@ struct CallSessionView: View {
                             }
                         }
                         .tint(Theme.fill)
+                        .disabled(session.selectionLocked)
                         .frame(minHeight: 56)
                     }
                 }

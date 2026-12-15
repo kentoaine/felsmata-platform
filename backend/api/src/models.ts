@@ -15,6 +15,8 @@ export const profileRow = z.object({
   evening_call_minutes: z.number().int().nullable(),
   metric_sources: z.record(z.string(), z.string()),
   onboarded_at: z.string().nullable(),
+  ai_consent_version: z.string().nullish(),
+  ai_consent_at: z.string().nullish(),
 });
 export type ProfileRow = z.infer<typeof profileRow>;
 

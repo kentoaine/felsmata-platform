@@ -28,3 +28,5 @@ node scripts/check-theme-tokens.mjs
 リポジトリ直下で `node ops/cli.mjs catalog check` を実行すると、[登録項目の定義](ops/secrets/catalog.json) とアプリの設定を照合できます。`node ops/cli.mjs vault status` は鍵の登録有無だけを表示します。どちらも配信は行いません。
 
 本番への反映が承認された場合は、[配信用 CLI](ops/cli.mjs) で対象の操作を選びます。`node ops/cli.mjs run deploy:backend` は DB・API・Web をまとめて更新します。
+
+`run` の各操作は、実行の前にこの Mac で動く LLM の審査を受けます。既定の送り先は `http://127.0.0.1:8000/v1/chat/completions` のモデル `local-qwen` で、`FELSMATA_LLM_URL` と `FELSMATA_LLM_MODEL` で変えられます。審査は推論を切って送り、1回 180 秒で打ち切ります。応答が無い、形が合わない、拒否されたときは実行しません。理由は監査ログ（`~/.local/state/felsmata-ops/audit.jsonl`）に残ります。[専用の審査 LLM](ops/llm/manage.sh) を立てる場合は 8001 番で待ち受けるので、`FELSMATA_LLM_URL=http://127.0.0.1:8001/v1/chat/completions` と `FELSMATA_LLM_MODEL=local-guard` を指定します。

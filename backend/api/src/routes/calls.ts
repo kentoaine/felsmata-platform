@@ -5,6 +5,7 @@ import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { buildCallVariables } from "../call-context";
+import { chooseCallStyle } from "../call-style";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
   WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
@@ -12,8 +13,10 @@ import {
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
+import { MAX_MEMORY_CHANGES, memoryChange, proposeMemories, suitableMemory } from "../life-context";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
+import { localPlacements, mentionsPlacement, placementProposal } from "../placement-rule";
 import { recordPlacements } from "../placements";
 import { schedulerFor } from "../scheduler";
 import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
@@ -60,7 +63,7 @@ const finishCall = z.object({
   noted: notedItem.array().max(MAX_NOTED_ITEMS).default([]),
   // 端末専用の項目の ID を /apply に送り返さない版だけに渡す。
   supportsLocalPlans: z.boolean().default(false),
-  /** 端末が通話中に受け取った字幕をつないだもの。抽出に1回だけ使い、保存もログ出力もしない。 */
+  supportsPlacementRules: z.boolean().default(false),
   transcript: z.string().max(40_000).default(""),
 });
 
@@ -83,6 +86,7 @@ const extraction = z.object({
       change: z.enum(WEIGHT_CHANGES).describe("skip=その工程をやらない / shorter=短く見積もる / longer=長く見積もる / restore=基準に戻す"),
     }).nullable().describe("memory のとき、タスクの進め方の変更（ある工程をやらない・短い・長い・元に戻す）なら入れる。そうでなければ null"),
     callRule: callRule.nullable().describe("memory で電話の時刻・停止・毎週避ける時間の明示がある場合だけ。時刻は0時からの分、夜の翌1時は1500。ほかは null"),
+    placementRule: placementProposal.nullable().describe("本人が今後も作業できない時間を明言した場合のmemoryだけ。ほかはnull"),
     restMinutes: restMinutes.nullable().describe("本人が受け入れた休息の plan の分数。長さを指定しなければ20。ほかは null"),
     dueAt: z.string().nullable().describe(`締切。必ず ${DATE_TIME_EXAMPLE} の形（日付・時刻・+09:00）。時刻を言わなかった締切はその日の 23:59:00。話に出ていなければ null`),
     startAt: z.string().nullable().describe(`その作業を始めると合意した日時。${DATE_TIME_EXAMPLE} の形。合意していなければ null`),
@@ -164,7 +168,9 @@ const itemDetail = z.object({
   quantity: z.number().int().min(1).nullable().catch(null).default(null),
   weight: callWeight.nullable().catch(null).default(null),
   callRule: callRule.nullable().default(null),
+  memoryChange: memoryChange.optional(),
   restMinutes: restMinutes.optional(),
+  summaryFromApproval: z.literal(true).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   category: z.string().nullable().default(null),
@@ -213,6 +219,9 @@ function extractionPrompt(input: {
     "授業・研究・生活のように1週間より長く変わらない事情は lasting=true、今日・今週だけの事情は lasting=false にする。すでに覚えていることと同じ内容は出さない。",
     "タスクの進め方の変更（ある工程をやらない・短く見積もる・長く見積もる・基準に戻す）は memory にして weight に入れる。kind は類型の一覧の kind、phaseKey は工程の key（類型全体なら *）。すでに覚えていても、今回の通話で話に出たなら weight として出す。",
     "体調・病気・薬については memory に入れない。体調について診断や原因の断定になる文は書かない。",
+    "作業を置かない希望は本人が今後もできないと明言した場合だけmemoryのplacementRuleに1件ずつ入れ、lasting=true、題名は「作業を置かない」。できないと明言した本人の発言の行番号をsourceLineに入れる。直後に分数を聞き返した場合は本人が答えた分数を使う。",
+    "weeklyは曜日と開始・終了。beforeは予定開始前、afterは終了後。本人が明言した10〜90分だけ。時間帯の指定がなければ両端null、指定があれば0時からの分。午前は0〜720、朝は240〜720、午後は720〜0。終了が早ければ翌日。",
+    "一度の拒否、今日だけの事情、仮定、曖昧な話、体調・病気・薬から作らない。予定の題名・種類、場所、理由は残さない。summaryや自由文、電話の規則と重複させない。",
     "朝夜の電話の時刻変更・停止、毎週電話を避けたい曜日と開始・終了の合意は、1件ずつ memory の callRule に入れる。weight は別の項目にする。",
     "stopMorning・stopEvening は本人が停止を希望した時だけ。avoid の終了が開始より早ければ翌日。曖昧な時間や場所だけの話から規則を推測しない。場所名は書かない。",
     `いまの日時: ${localIso(Date.now(), input.timeZone)}`,
@@ -245,6 +254,26 @@ function withNotedTimes(row: ReviewRow, note: NotedItem | undefined, timeZone: s
   };
 }
 
+async function summarizeApprovedTasks(db: Db, callId: string, timeZone: string) {
+  const approved = await db.select("fm_call_items", `select=item_group,detail&call_id=eq.${callId}&accepted=is.true&order=id.asc`,
+    callItemRow.pick({ item_group: true, detail: true }));
+  const tasks = approved.flatMap((item) => {
+    if (item.item_group === "memory" || item.detail.summaryFromApproval !== true) return [];
+    const { taskId, kind, startAt, dueAt, restMinutes } = itemDetail.parse(item.detail);
+    const at = startAt ?? dueAt;
+    if (restMinutes || (item.item_group === "plan" && (!taskId || !at))) return [];
+    const label = kind ? taskKindSpec(kind).label : "タスク";
+    if (!at) return [{ at: Number.MAX_SAFE_INTEGER, text: `${label}を追加` }];
+    const date = Date.parse(at);
+    const stamp = localIso(date, timeZone).slice(5, 16).replace("-", "/").replace("T", " ");
+    return [{ at: date, text: `${label}は${stamp}${startAt ? "開始" : "締切"}` }];
+  }).sort((a, b) => a.at - b.at);
+  if (tasks.length === 0) return;
+  const parts = tasks.slice(0, 3).map((task) => task.text);
+  if (tasks.length > 3) parts.push(`ほか${String(tasks.length - 3)}件`);
+  await db.update("fm_calls", `id=eq.${callId}`, { summary: parts.join("。") + "。" }, callRow);
+}
+
 interface CreatedTask { id: string; kind: TaskKind | null; statedMinutes: number | null }
 
 function applyChanges(items: CallItemRow[], now: number) {
@@ -260,7 +289,7 @@ function applyChanges(items: CallItemRow[], now: number) {
   const weights: { item_id: string; kind: string; phase_key: string; multiplier: number; skip: boolean }[] = [];
   for (const item of items) {
     const detail = itemDetail.parse(item.detail);
-    if (item.item_group === "memory" && detail.callRule) continue;
+    if (item.item_group === "memory" && (detail.callRule || detail.memoryChange)) continue;
     const category = (detail.category ?? "").trim().slice(0, 24) || null;
     if (item.item_group === "task") {
       const taskId = crypto.randomUUID();
@@ -336,8 +365,9 @@ export const calls = new Hono<AppEnv>()
       loadAllWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
     ]);
-    const [[call]] = await Promise.all([
+    const [[call], style] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind }, callRow),
+      chooseCallStyle(db, c.env, { kind: input.kind, now: input.now, profile, plan, tasks }),
       recordPlacements(db, plan, tasks, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
@@ -347,6 +377,7 @@ export const calls = new Hono<AppEnv>()
       conversationToken: token.token,
       variables: buildCallVariables({
         kind: input.kind,
+        style,
         now: input.now,
         timeZone: c.env.TIME_ZONE,
         profile,
@@ -363,6 +394,7 @@ export const calls = new Hono<AppEnv>()
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
     const db = c.var.db;
+    const supportsChanges = c.req.query("supportsMemoryChanges") === "true";
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
     const [[started], categories, open, confirmed, memories, weights] = await Promise.all([
@@ -382,6 +414,7 @@ export const calls = new Hono<AppEnv>()
         db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
         forgetVoice,
       ]);
+      if (!supportsChanges && items.some((i) => i.detail.memoryChange)) throw new HttpError(409, "call_items_changed");
       return c.json({ call: started, items, transcript: "" });
     }
     if (!input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
@@ -390,7 +423,10 @@ export const calls = new Hono<AppEnv>()
     }
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
     const noted = input.noted.filter((item) => !confirmedKeys.has(itemKey(item.group, item.title)));
-    const [outcome] = await Promise.allSettled([
+    const lines = input.transcript.split("\n");
+    const transcript = input.supportsPlacementRules && input.transcript
+      ? lines.map((line, index) => `${String(index)}: ${line}`).join("\n") : input.transcript;
+    const [outcome, life] = await Promise.allSettled([
       askStructured(c.env, {
         name: "call_outcome",
         schema: extraction,
@@ -403,13 +439,14 @@ export const calls = new Hono<AppEnv>()
           confirmed,
           noted,
         }),
-        user: input.transcript || "（文字起こしなし）",
+        user: transcript || "（文字起こしなし）",
       }).catch((error: unknown) => {
         if (noted.length > 0 && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
           return { degradedReason: error.code, items: [] };
         }
         throw error;
       }),
+      supportsChanges ? proposeMemories(db, c.env, lines.filter((line) => !mentionsPlacement(line)).join("\n"), memories.long) : [],
       forgetVoice,
     ]);
     if (outcome.status === "rejected") throw outcome.reason;
@@ -417,9 +454,14 @@ export const calls = new Hono<AppEnv>()
     const restNotes = noted.filter(isRestNote);
     const isRest = (item: Extracted) => item.restMinutes !== null || isRestNote(item)
       || (item.notedIndex !== null && isRestNote(noted[item.notedIndex]));
-    const restItems = result.items.filter(isRest);
+    const regular = result.items.filter((item) => !item.placementRule);
+    const placements = result.items.flatMap((item) => item.placementRule && item.group === "memory" && item.lasting
+      && !item.callRule && !item.weight && item.restMinutes === null && !item.taskId && !item.startAt && !item.dueAt
+      && item.minutes === null && !item.kind && !item.quantity && !item.goal
+      ? [item.placementRule] : []);
+    const restItems = regular.filter(isRest);
     const openById = new Map(open.map((task) => [task.id.toLowerCase(), task]));
-    const rows = lastRuleOnly(lastWeightOnly(result.items.filter((item) => !isRest(item)).map((item) => ({
+    const rows = lastRuleOnly(lastWeightOnly(regular.filter((item) => !isRest(item)).map((item) => ({
       call_id: callId,
       ...withNotedTimes(rowOf(item, openById, c.env.TIME_ZONE, weights), item.notedIndex === null ? undefined : noted[item.notedIndex], c.env.TIME_ZONE),
     }))))
@@ -427,7 +469,7 @@ export const calls = new Hono<AppEnv>()
     const rowKeys = new Set(rows.map((row) => itemKey(row.item_group, row.title)));
     const coveredNotes = new Set(result.items.flatMap((item) => (item.notedIndex === null ? [] : [item.notedIndex])));
     // 番号を付けずに title だけ言い換えた同じ内容は見分けられず、メモと2行になって残る。
-    const renamed = result.items.filter((item) => item.group === "memory" && (item.weight || item.callRule));
+    const renamed = result.items.filter((item) => item.group === "memory" && (item.weight || item.callRule || item.placementRule));
     const modelTitles = new Set([...rows, ...renamed, ...restItems].map((item) => titleKey(item.title)));
     const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
     const floor = noted.filter((item, index) => !isRestNote(item) && !coveredNotes.has(index) && !modelTitles.has(titleKey(item.title))
@@ -444,18 +486,34 @@ export const calls = new Hono<AppEnv>()
       });
       rowKeys.add(key);
     }
+    const summaryFromApproval = regular.length !== result.items.length || lines.some(mentionsPlacement)
+      || noted.some((item) => item.group === "memory" && mentionsPlacement(item.title))
+      || restItems.length > 0 || restNotes.length > 0 || ("summary" in result && result.summary.includes("休息"));
+    if (summaryFromApproval) {
+      for (const row of rows) if (row.item_group !== "memory") row.detail.summaryFromApproval = true;
+    }
+    const proposals = life.status === "fulfilled" ? life.value.filter((p) =>
+      (p.memoryChange.action === "remove" || !mentionsPlacement(p.title)) && !confirmedKeys.has(itemKey("memory", p.title))) : [];
+    const review = rows.filter((row) => row.item_group !== "memory" || row.detail.callRule || row.detail.weight
+      || (!proposals.length && !mentionsPlacement(row.title) && suitableMemory(row.title)
+        && !memories.long.some((m) => titleKey(m.body) === titleKey(row.title))));
+    for (const proposal of proposals) {
+      review.push({ call_id: callId, item_group: "memory", title: proposal.title,
+        detail: itemDetail.parse({ memoryChange: proposal.memoryChange, lasting: true }) });
+    }
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
-    const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
+    const items = review.length > 0 ? await db.insert("fm_call_items", review, callItemRow) : [];
     let call = started;
     if ("summary" in result) {
       const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
         ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
         ended_at: new Date().toISOString(),
-        summary: restItems.length || restNotes.length || result.summary.includes("休息") ? "" : result.summary.slice(0, 400),
+        summary: summaryFromApproval ? "" : result.summary.slice(0, 400),
       }, callRow);
       if (!ended) throw new HttpError(404, "call_not_found");
       call = ended;
     }
+    if (input.supportsPlacementRules) items.push(...localPlacements(callId, placements, lines));
     if (input.supportsLocalPlans && started.kind === "morning") {
       const rest = restItems.filter((item) => item.group === "plan").at(-1);
       const useNote = rest !== undefined || !input.transcript.trim() || "degradedReason" in result;
@@ -468,13 +526,16 @@ export const calls = new Hono<AppEnv>()
     return c.json({ call, items, transcript: "", ...degraded });
   })
   .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({
-    acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS),
+    acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS + MAX_MEMORY_CHANGES),
   })), async (c) => {
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const ids = [...new Set(c.req.valid("json").acceptedIds)];
     const wanted = new Set(ids);
     const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow);
+    if (c.req.query("supportsMemoryChanges") !== "true" && items.some((i) => i.detail.memoryChange)) {
+      throw new HttpError(409, "call_items_changed");
+    }
     const changes = applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now());
     const applied = await db.rpc("fm_apply_call_review", {
       p_call_id: callId,
@@ -489,6 +550,9 @@ export const calls = new Hono<AppEnv>()
       planCreated(db, c.env, changes.created),
       syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
     ]);
+    if (applied > 0 && items.some((item) => item.detail.summaryFromApproval === true)) {
+      await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);
+    }
     return c.json({ applied, decomposed, decomposeFailed: failed });
   })
   .get("/calls", async (c) => {
@@ -500,7 +564,9 @@ export const calls = new Hono<AppEnv>()
     const since = new Date(Date.now() - PENDING_DAYS * DAY_MS).toISOString();
     const db = c.var.db;
     const items = await db.select("fm_call_items", `select=*&accepted=is.null&created_at=gt.${since}&order=created_at.asc&limit=60`, callItemRow);
-    const callIds = [...new Set(items.map((item) => item.call_id))];
+    const incompatible = new Set(c.req.query("supportsMemoryChanges") === "true" ? [] :
+      items.filter((i) => i.detail.memoryChange).map((i) => i.call_id));
+    const callIds = [...new Set(items.map((item) => item.call_id))].filter((id) => !incompatible.has(id));
     const rows = callIds.length > 0 ? await db.select("fm_calls", `select=*&id=in.(${callIds.join(",")})&order=started_at.desc`, callRow) : [];
     return c.json({ calls: rows.map((call) => ({ call, items: items.filter((item) => item.call_id === call.id) })) });
   })

@@ -11,13 +11,25 @@ struct LifeBlockSettings: View {
                     Text("まだありません").foregroundStyle(Theme.text3)
                 }
                 ForEach(store.lifeBlocks) { block in
-                    NavigationLink {
-                        LifeBlockEditor(block: block)
-                    } label: {
-                        VStack(alignment: .leading) {
-                            Text(verbatim: block.name.isEmpty ? block.kind.label : block.name)
-                            Text(verbatim: block.schedule.summary)
-                                .font(.footnote).monospacedDigit().foregroundStyle(Theme.text2)
+                    if case let .event(rule) = block.schedule {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: rule.title)
+                                Text(verbatim: rule.conditions).font(.footnote).foregroundStyle(Theme.text2)
+                            }.monospacedDigit()
+                        } icon: {
+                            Image(systemName: "calendar.badge.minus")
+                        }
+                        .accessibilityHint("この時間には作業を置きません")
+                    } else {
+                        NavigationLink {
+                            LifeBlockEditor(block: block)
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: block.name.isEmpty ? block.kind.label : block.name)
+                                Text(verbatim: block.schedule.summary)
+                                    .font(.footnote).monospacedDigit().foregroundStyle(Theme.text2)
+                            }
                         }
                     }
                 }
@@ -67,11 +79,17 @@ extension LifeBlock.Schedule {
         (1...7).filter { weekdays.contains($0) }.map { weekdayNames[$0 - 1] }.joined(separator: "・")
     }
 
+    static func hours(_ start: Int, _ end: Int) -> String {
+        let nextDay = end < start ? "翌" : ""
+        return "\(ClockTime.text(minutes: start))–\(nextDay)\(ClockTime.text(minutes: end))"
+    }
+
     var summary: String {
         switch self {
+        case let .event(rule):
+            return "\(rule.title)　\(rule.conditions)"
         case let .weekly(weekdays, start, end):
-            let nextDay = end < start ? "翌" : ""
-            return "毎週\(Self.weekdayText(weekdays))　\(ClockTime.text(minutes: start))–\(nextDay)\(ClockTime.text(minutes: end))"
+            return "毎週\(Self.weekdayText(weekdays))　\(Self.hours(start, end))"
         case let .once(start, end):
             let calendar = Timestamp.planCalendar
             let style = Date.FormatStyle(date: .numeric, time: .shortened, calendar: calendar, timeZone: calendar.timeZone)
@@ -80,5 +98,16 @@ extension LifeBlock.Schedule {
                 : end.formatted(style)
             return "\(start.formatted(style))–\(endText)"
         }
+    }
+}
+
+extension LifeBlock.EventWindow {
+    var title: String { "予定の\(direction == .before ? "前" : "後") \(minutes)分" }
+
+    var conditions: String {
+        let days = weekdays.map(LifeBlock.Schedule.weekdayText)
+        let hours = startMinute.flatMap { start in endMinute.map { LifeBlock.Schedule.hours(start, $0) } }
+        let filters = [days, hours].compactMap { $0 }
+        return filters.isEmpty ? "すべての予定" : filters.joined(separator: "　")
     }
 }

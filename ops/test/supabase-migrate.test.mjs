@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { execute } from "../broker/process.mjs";
 import { MemoryVault } from "../broker/vault.mjs";
 import { runBrokeredOperation } from "../broker/runner.mjs";
 import { applyMigrations, baselineMigrations, planMigrations } from "../deploy/supabase-migrate.mjs";
 
-test("実 PostgreSQL で全29本・部分 baseline・再実行・権限・drift を検証する", async t => {
+test("実 PostgreSQL で全マイグレーション・部分 baseline・再実行・権限・drift を検証する", async t => {
   const root = resolve(import.meta.dirname, "../..");
   const dir = await mkdtemp("/tmp/fm-ops-pg-");
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -22,7 +22,8 @@ test("実 PostgreSQL で全29本・部分 baseline・再実行・権限・drift 
     await cp(join(root, "backend/supabase/migrations"), migrationsDir, { recursive: true });
     const db = { dbUrl: "postgresql://postgres@localhost/postgres?host=" + encodeURIComponent(dir), migrationsDir, appliedBy: "ops-test", repoRoot: root, skipLocalTest: true };
     const first = await planMigrations(db);
-    assert.equal(first.pending.length, 29);
+    const files = (await readdir(migrationsDir)).filter(name => name.endsWith(".sql")).sort();
+    assert.deepEqual(first.pending.map(file => file.filename), files);
     assert.equal(await sql(["-c", "select to_regclass('fm_private.schema_migrations') is null"]), "t");
     const planReviews = [];
     const planned = await runBrokeredOperation({
@@ -35,7 +36,8 @@ test("実 PostgreSQL で全29本・部分 baseline・再実行・権限・drift 
     });
     assert.equal(planReviews.length, 1);
     assert.equal(planReviews[0].operation, "db:migrate-plan");
-    assert.equal(planned.pending.length, 29);
+    assert.match(planReviews[0].summary.action, /読み取りのみ/);
+    assert.deepEqual(planned.pending.map(file => file.filename), files);
     const reviews = [];
     await assert.rejects(runBrokeredOperation({
       operation: "db:migrate-apply", repoRoot: root, auditDir: join(dir, "audit"), vault: new MemoryVault({ SUPABASE_DB_URL: db.dbUrl }),
@@ -48,16 +50,17 @@ test("実 PostgreSQL で全29本・部分 baseline・再実行・権限・drift 
       }
     }), /test review/);
     assert.deepEqual(reviews.map(r => r.operation), ["db:migrate-plan", "db:migrate-apply"]);
-    assert.equal(reviews[1].pending.length, 29);
+    assert.deepEqual(reviews[0].summary, planReviews[0].summary);
+    assert.equal(reviews[1].pending.length, files.length);
     assert.equal(await sql(["-c", "select to_regclass('fm_private.schema_migrations') is null"]), "t");
     const existing = first.pending.slice(0, 2);
     for (const file of existing) await sql(["-f", join(migrationsDir, file.filename)]);
     const baseline = { ...db, throughVersion: existing.at(-1).version };
     assert.deepEqual((await baselineMigrations(baseline)).applied, existing.map(f => f.version));
     assert.deepEqual((await baselineMigrations(baseline)).applied, []);
-    assert.equal((await applyMigrations(db)).applied.length, 27);
+    assert.deepEqual((await applyMigrations(db)).applied, first.pending.slice(existing.length).map(file => file.version));
     assert.deepEqual((await applyMigrations(db)).applied, []);
-    assert.equal(await sql(["-c", "select count(*) from fm_private.schema_migrations"]), "29");
+    assert.equal(await sql(["-c", "select count(*) from fm_private.schema_migrations"]), String(files.length));
     for (const role of ["anon", "authenticated"]) {
       assert.equal(await sql(["-c", "select has_schema_privilege('" + role + "', 'fm_private','USAGE') or has_table_privilege('" + role + "','fm_private.schema_migrations','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')"]), "f");
     }

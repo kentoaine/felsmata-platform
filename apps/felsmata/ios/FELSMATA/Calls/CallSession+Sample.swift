@@ -2,7 +2,7 @@
 import Foundation
 
 extension CallSession {
-    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest。
+    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest / memory / placement。
     static func sample(_ scene: String, store: Store) -> CallSession {
         let notes = [
             NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
@@ -12,6 +12,30 @@ extension CallSession {
         let long = "わかった、整理するね。今日やるのは水理学の課題、トータルヘルスマネジメント、SDGs研究演習の三つで、木曜までに英語プレゼンのスライド、"
             + "土曜までに京都ミトのコラボのスライド、来週日曜までに実験レポートとその発表スライドだね。まず水理学の課題、何ができたら終わり？"
         switch scene {
+        case "placement":
+            let call = CallDTO(id: UUID(), kind: "manual", startedAt: .now, endedAt: .now, summary: "")
+            let proposals = [
+                PlacementRuleDTO(kind: "weekly", weekdays: [2, 4], startMinute: 540, endMinute: 600),
+                PlacementRuleDTO(kind: "before", startMinute: 240, endMinute: 720, minutes: 30),
+                PlacementRuleDTO(kind: "after", minutes: 20),
+            ]
+            let items = proposals.map {
+                CallItemDTO(id: UUID(), callId: call.id, itemGroup: "memory", title: "作業を置かない",
+                            detail: CallItemDetail(placementRule: $0))
+            }
+            return CallSession(reviewing: PendingReview(call: call, items: items), store: store)
+        case "memory":
+            let call = CallDTO(id: UUID(), kind: "morning", startedAt: .now, endedAt: .now, summary: "")
+            func proposal(_ action: MemoryChangeDTO.Action, _ title: String, before: String? = nil) -> CallItemDTO {
+                let change = MemoryChangeDTO(action: action, id: before == nil ? nil : UUID(), before: before)
+                return CallItemDTO(id: UUID(), callId: call.id, itemGroup: "memory", title: title, detail: CallItemDetail(memoryChange: change))
+            }
+            let items = [
+                proposal(.add, "下書きは手書きで始める"),
+                proposal(.update, "ゼミは木曜の午後", before: "ゼミは火曜の午後"),
+                proposal(.remove, "毎週金曜に実験がある", before: "毎週金曜に実験がある"),
+            ]
+            return CallSession(reviewing: PendingReview(call: call, items: items), store: store)
         case "rest":
             let call = CallDTO(id: UUID(), kind: "morning", startedAt: .now, endedAt: .now, summary: "")
             let hour = Calendar.current.dateInterval(of: .hour, for: .now)?.start ?? .now

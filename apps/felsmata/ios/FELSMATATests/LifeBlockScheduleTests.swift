@@ -42,7 +42,7 @@ struct LifeBlockScheduleTests {
         let result = LifeBlockSchedule.plan(calendarEvents: calendar, blocks: blocks, now: at(7))
         #expect(result.events == calendar + [BusyInterval(start: at(9), end: at(10), title: "", noTaskOnly: true)])
         #expect(result.localBlocks == [.init(blockID: blocks[1].id, schedule: schedule, start: at(9), end: at(10))])
-        let input = DayInput(now: at(7), events: result.events, sleep: [])
+        let input = DayInput(now: at(7), events: result.events)
         let json = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
         let events = try #require(json["events"] as? [[String: Any]])
         #expect(events.allSatisfy { $0["title"] == nil })
@@ -91,6 +91,110 @@ struct LifeBlockScheduleTests {
         for key in ["busy", "avoidCalls"] {
             let spans = try #require(json[key] as? [[String: String]])
             #expect(spans.allSatisfy { Set($0.keys) == ["start", "end"] })
+        }
+    }
+
+    private func eventBlock(_ rule: LifeBlock.EventWindow) -> LifeBlock {
+        LifeBlock(kind: .other, name: "端末だけの名前", blocksCalls: false, schedule: .event(rule))
+    }
+
+    @Test func matchesOnlyTheSpecifiedAnchorHoursAndDaysAndDoesNotChangeCalls() throws {
+        let before = eventBlock(.init(direction: .before, minutes: 30, weekdays: [2], startMinute: 540, endMinute: 720))
+        let after = eventBlock(.init(direction: .after, minutes: 10, startMinute: 720, endMinute: 780))
+        let events = [(8, 9), (9, 10), (11, 12), (12, 13)].map { start, end in
+            BusyInterval(start: at(start), end: at(end), title: "端末の予定")
+        }
+        let results = LifeBlockSchedule.plan(calendarEvents: events, blocks: [before, after], now: at(7))
+        #expect(results.events == events + [
+            BusyInterval(start: at(8, 30), end: at(9), title: "", noTaskOnly: true),
+            BusyInterval(start: at(10, 30), end: at(11), title: "", noTaskOnly: true),
+            BusyInterval(start: at(12), end: at(12, 10), title: "", noTaskOnly: true),
+        ])
+        let tomorrow = BusyInterval(start: at(9, day: 8), end: at(11, day: 8), title: "")
+        let otherDay = LifeBlockSchedule.plan(calendarEvents: [tomorrow], blocks: [before, after], now: tomorrow.start)
+        #expect(otherDay.events == [tomorrow])
+        let call = LifeBlockSchedule.callBusy(calendarEvents: events, blocks: [before, after], now: at(7))
+        #expect(call.busy == events.map { CallRules.Span(start: $0.start, end: $0.end) })
+        #expect(call.avoidCalls.isEmpty)
+        let day = DayInput(now: at(7), events: results.events)
+        let text = String(decoding: try APIClient.encoder.encode(day), as: UTF8.self)
+        for key in ["端末", "title", "location", "place", "direction", "weekdays"] { #expect(!text.contains(key)) }
+    }
+
+    @Test func eventWindowsCrossMidnightAndUseTheWeekdayOfTheWindowStart() {
+        let rule = LifeBlock.EventWindow(direction: .before, minutes: 90, weekdays: [2], startMinute: 1320, endMinute: 60)
+        let block = eventBlock(rule)
+        let events = [at(0, 15, day: 8), at(1, day: 8), at(23, day: 8)].map {
+            BusyInterval(start: $0, end: $0.addingTimeInterval(1800), title: "")
+        }
+        let spans = LifeBlockSchedule.occurrences(of: [block], in: at(4)..<at(4, day: 9), calendarEvents: events)
+        #expect(spans == [.init(blockID: block.id, schedule: block.schedule, start: at(22, 45), end: at(0, 15, day: 8))])
+        let invalid = [BusyInterval(start: at(23), end: at(23), title: ""),
+                       BusyInterval(start: at(23), end: at(23, 20), title: "", noTaskOnly: true)]
+        #expect(LifeBlockSchedule.occurrences(of: [block], in: at(4)..<at(4, day: 8), calendarEvents: invalid).isEmpty)
+    }
+
+    @Test func bothSidesOfTheFourAMCutoffReachTheRightPlan() throws {
+        let blocks = [eventBlock(.init(direction: .before, minutes: 30)), eventBlock(.init(direction: .after, minutes: 45))]
+        let start = at(4, day: 8)
+        let events = [BusyInterval(start: at(3, day: 8), end: at(3, 45, day: 8), title: "前日"),
+                      BusyInterval(start: at(4, 10, day: 8), end: at(5, day: 8), title: "翌日")]
+        let today = LifeBlockSchedule.plan(calendarEvents: [events[0]], blocks: blocks, now: at(9)) { from, to in
+            #expect(from == at(3, 15) && to == at(4, 30, day: 8))
+            return events
+        }
+        #expect(today.localBlocks.map(\.start) == [at(2, 30, day: 8), at(3, 40, day: 8), at(3, 45, day: 8)])
+        #expect(today.localBlocks.map(\.end) == [at(3, day: 8), start, start])
+        let future = FutureBusy.window(now: at(9))
+        let range = LifeBlockSchedule.eventRange(for: future, blocks: blocks)
+        #expect(range == at(3, 15, day: 8)..<at(4, 30, day: 22))
+        let later = BusyInterval(start: at(4, 20, day: 22), end: at(5, day: 22), title: "範囲外")
+        let input = FutureBusy.input(calendarEvents: events + [later], blocks: blocks, now: at(9))
+        #expect(input.busy == [
+            .init(start: at(4, 10, day: 8), end: at(5, day: 8)),
+            .init(start: start, end: at(4, 10, day: 8), noTaskOnly: true),
+            .init(start: start, end: at(4, 30, day: 8), noTaskOnly: true),
+            .init(start: at(5, day: 8), end: at(5, 45, day: 8), noTaskOnly: true),
+            .init(start: at(3, 50, day: 22), end: future.upperBound, noTaskOnly: true),
+        ])
+        let text = String(decoding: try APIClient.encoder.encode(input), as: UTF8.self)
+        #expect(!text.contains("翌日") && !text.contains("端末") && !text.contains("範囲外"))
+    }
+
+    @Test func eventWindowsSurviveLocalStorageAndDeletionRestoresTheOriginalIntervals() throws {
+        let database = try LocalDatabase(path: nil)
+        let block = eventBlock(.init(direction: .after, minutes: 20, weekdays: [2, 3], startMinute: 600, endMinute: 750))
+        try database.save(block)
+        let loaded = try database.lifeBlocks()
+        #expect(loaded == [block])
+        #expect(block.schedule.summary == "予定の後 20分　月・火　10:00–12:30")
+        #expect(LifeBlockDraft(block: block).block == block)
+        let events = [7, 8].map { BusyInterval(start: at(9, day: $0), end: at(10, day: $0), title: "") }
+        #expect(LifeBlockSchedule.plan(calendarEvents: events, blocks: loaded, now: at(8)).localBlocks.count == 1)
+        #expect(FutureBusy.input(calendarEvents: events, blocks: loaded, now: at(8)).busy.count == 2)
+        try database.removeLifeBlock(id: block.id)
+        let remaining = try database.lifeBlocks()
+        #expect(LifeBlockSchedule.plan(calendarEvents: events, blocks: remaining, now: at(8)).events == events)
+        #expect(FutureBusy.input(calendarEvents: events, blocks: remaining, now: at(8)).busy == [
+            .init(start: events[1].start, end: events[1].end),
+        ])
+    }
+
+    @Test func eventRulesRejectInvalidConditionsBeforeSavingOrChangingThePlan() throws {
+        let database = try LocalDatabase(path: nil)
+        let event = BusyInterval(start: at(10), end: at(11), title: "")
+        let invalid: [LifeBlock.EventWindow] = [
+            .init(direction: .before, minutes: 9), .init(direction: .after, minutes: 91),
+            .init(direction: .before, minutes: 30, weekdays: []), .init(direction: .after, minutes: 30, weekdays: [0, 8]),
+            .init(direction: .before, minutes: 20, startMinute: 0), .init(direction: .after, minutes: 20, endMinute: 720),
+            .init(direction: .before, minutes: 10, startMinute: 60, endMinute: 60),
+            .init(direction: .after, minutes: 90, startMinute: -1, endMinute: 1440),
+        ]
+        let wrongFlags = LifeBlock(kind: .other, schedule: .event(.init(direction: .before, minutes: 30)))
+        for block in invalid.map(eventBlock) + [wrongFlags] {
+            #expect(!block.isValid)
+            #expect(throws: LifeSettingsError.invalidSchedule) { try database.save(block) }
+            #expect(LifeBlockSchedule.plan(calendarEvents: [event], blocks: [block], now: at(7)).events == [event])
         }
     }
 

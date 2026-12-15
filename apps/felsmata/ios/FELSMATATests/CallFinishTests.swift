@@ -20,6 +20,9 @@ private actor FinishServer {
 
     func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path ?? ""
+        if ["/finish", "/apply", "/calls/pending"].contains(where: { path.hasSuffix($0) }) {
+            #expect(request.url?.query == "supportsMemoryChanges=true")
+        }
         var reply = (status: 200, body: calls)
         if path.hasSuffix("/calls/pending") {
             reply = (status: 200, body: pending)
@@ -335,13 +338,16 @@ struct CallFinishTests {
         #expect(requests == [["acceptedIds": [itemID]]])
     }
 
-    @Test(arguments: [true, false])
-    func mixedReviewSendsOnlyServerIDsAndWaitsForSuccessBeforeSavingRest(acceptRest: Bool) async throws {
+    @Test(arguments: [(true, true), (true, false), (false, true), (false, false)])
+    func mixedReviewSendsOnlyServerIDsAndWaitsForSuccessBeforeSavingLocalBlocks(acceptRest: Bool, acceptPlacement: Bool) async throws {
+        let placementID = UUID()
         let start = Timestamp.format(.now.addingTimeInterval(3600))
         let reply = #"""
         {"call":{"id":"\#(callID)","kind":"morning","started_at":"\#(start)","ended_at":"\#(start)","summary":""},
          "items":[{"id":"\#(itemID)","call_id":"\#(callID)","item_group":"plan","title":"見直し","detail":{}},
-                  {"id":"\#(callID)","call_id":"\#(callID)","item_group":"plan","title":"休息","detail":{"startAt":"\#(start)","restMinutes":60}}]}
+                  {"id":"\#(callID)","call_id":"\#(callID)","item_group":"plan","title":"休息","detail":{"startAt":"\#(start)","restMinutes":60}},
+                  {"id":"\#(placementID)","call_id":"\#(callID)","item_group":"memory","title":"作業を置かない",
+                   "detail":{"placementRule":{"kind":"before","minutes":30,"weekdays":null,"startMinute":null,"endMinute":null}}}]}
         """#
         let server = FinishServer(callID: callID, finishReplies: [(200, reply)], applyReplies: [
             (502, #"{"error":"database_error"}"#), (200, #"{"applied":1}"#)
@@ -352,12 +358,15 @@ struct CallFinishTests {
         let request = try #require(await server.finishBodies.first)
         let body = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
         #expect(body["supportsLocalPlans"] as? Bool == true)
-        try #require(session.items.map(\.on) == [true, false])
+        #expect(body["supportsPlacementRules"] as? Bool == true)
+        try #require(session.items.map(\.on) == [true, false, false])
         session.items[1].on = acceptRest
+        session.items[2].on = acceptPlacement
         #expect(!(await session.apply()))
         #expect(try store.database.lifeBlocks().isEmpty)
         #expect(await session.apply())
-        #expect(try store.database.lifeBlocks().count == (acceptRest ? 1 : 0))
+        let expectedIDs = [acceptRest ? callID : nil, acceptPlacement ? placementID : nil].compactMap { $0 }
+        #expect(try store.database.lifeBlocks().map(\.id) == expectedIDs)
         let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
         #expect(requests == Array(repeating: ["acceptedIds": [itemID]], count: 2))
     }

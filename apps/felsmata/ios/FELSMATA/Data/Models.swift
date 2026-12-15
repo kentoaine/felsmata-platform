@@ -245,6 +245,7 @@ extension LifeBlockSchedule.Plan {
             guard event.title.isEmpty, localBlocks.indices.contains(offset) else { return event }
             let sent = localBlocks[offset]
             guard event.start == sent.start, event.end == sent.end else { return event }
+            if case .event = sent.schedule { return nil }
             guard let current = currentBlocks.first(where: { $0.id == sent.blockID }),
                   current.blocksTasks, current.schedule == sent.schedule else { return nil }
             let name = current.name.trimmingCharacters(in: .whitespacesAndNewlines)

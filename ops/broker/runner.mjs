@@ -15,7 +15,6 @@ const targets = {
   "secrets:sync-worker": "felsmata-api",
   "worker:deploy-api": "felsmata-api",
   "worker:deploy-web": "butchingu-web",
-  "deploy:backend": "fm_private / felsmata-api / butchingu-web",
   "agent:sync-elevenlabs": "ElevenLabs"
 };
 
@@ -23,14 +22,18 @@ const summaries = {
   "secrets:status": "Keychain の登録状態と Worker・GitHub Environment の鍵名を照合する",
   "secrets:sync-github": "GitHub Environment のデプロイ用4鍵を上書きする",
   "secrets:sync-worker": "登録した Worker 用の鍵を上書きする",
-  "db:migrate-plan": "未適用の SQL と履歴のチェックサムを照合する",
+  "db:migrate-plan": "適用履歴を読み取り、未適用の SQL とチェックサムを照合する。読み取りのみで、SQL の適用はしない",
   "db:migrate-baseline": "指定版までを既適用として記録する",
   "db:migrate-apply": "ローカル DB テスト後に未適用の SQL を順に実行する",
   "worker:deploy-api": "検査と dry-run 後に API を更新し、health と未認証通話を検証する。失敗時は前版を復旧する",
   "worker:deploy-web": "公開設定でビルドし CSP を検証して WEB を更新する。失敗時は前版を復旧する",
-  "deploy:backend": "DB 差分、API、WEB の順に各操作を個別審査して実行する",
   "agent:sync-elevenlabs": "設定済みエージェントの認証と記録の設定を同期する"
 };
+
+function backendScope(withoutWeb) {
+  return { target: "fm_private / felsmata-api" + (withoutWeb ? "" : " / butchingu-web"),
+    action: "DB 差分、API" + (withoutWeb ? "" : "、WEB") + " の順に、子の操作を1つずつ個別審査してから実行する。この操作自体は何も変更しない" };
+}
 
 export function runBrokeredOperation(config) {
   return run(config, {});
@@ -62,7 +65,8 @@ async function run(config, derived) {
     const cloudflareEnv = Object.fromEntries(cloudKeys.filter(key => values[key]).map(key => [key, values[key]]));
     const vars = workerVars(apiDir);
     const db = { dbUrl: values.SUPABASE_DB_URL, migrationsDir: join(repoRoot, "backend/supabase/migrations"), appliedBy: event.gitSha, repoRoot };
-    let target = targets[operation], github;
+    const backend = operation === "deploy:backend" ? backendScope(options.withoutWeb) : null;
+    let target = backend?.target ?? targets[operation], github;
     if (operation.startsWith("db:")) target = new URL(db.dbUrl).hostname;
     if (operation === "secrets:sync-github" || operation === "secrets:status") {
       github = githubDestination();
@@ -70,11 +74,11 @@ async function run(config, derived) {
       if (operation === "secrets:status") target = "Keychain / felsmata-api / " + target;
     }
     const dossier = { operation, target, gitSha: event.gitSha, secretNames: event.requestedSecrets,
-      summary: { action: summaries[operation], ...options } };
+      summary: { action: backend?.action ?? summaries[operation], ...options } };
     let plan;
     if (operation === "db:migrate-apply" || operation === "db:migrate-baseline") {
       // 履歴を読む許可と、その差分を書き込む許可を個別に取得する。
-      await review({ ...dossier, operation: "db:migrate-plan", summary: "適用履歴を読み取る" });
+      await review({ ...dossier, operation: "db:migrate-plan", summary: { action: summaries["db:migrate-plan"] } });
       plan = await planMigrations(db);
       db.reviewedPending = plan.pending.filter(f => !options.through || f.version <= options.through);
       inspectMigrationSql(db.reviewedPending);

@@ -356,6 +356,7 @@ private struct ConnectionFailedView: View {
 
 struct RootView: View {
     @Environment(Store.self) private var store
+    @State private var startAfterIntroduction = false
 
     var body: some View {
         @Bindable var store = store
@@ -378,6 +379,14 @@ struct RootView: View {
         }
         .sheet(isPresented: $store.showsSettings) {
             SettingsView()
+        }
+        .sheet(isPresented: $store.showsAIIntroduction, onDismiss: {
+            if startAfterIntroduction {
+                startAfterIntroduction = false
+                store.startCall()
+            }
+        }) {
+            NavigationStack { AIConsentSettings { startAfterIntroduction = true } }
         }
         .background {
             Color.clear.fullScreenCover(item: $store.activeCall) { session in
