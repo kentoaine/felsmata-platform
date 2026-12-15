@@ -5,6 +5,7 @@ import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { buildCallVariables } from "../call-context";
+import { chooseCallStyle } from "../call-style";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
   WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
@@ -357,8 +358,9 @@ export const calls = new Hono<AppEnv>()
       loadAllWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
     ]);
-    const [[call]] = await Promise.all([
+    const [[call], style] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind }, callRow),
+      chooseCallStyle(db, c.env, { kind: input.kind, now: input.now, profile, plan, tasks }),
       recordPlacements(db, plan, tasks, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
@@ -368,6 +370,7 @@ export const calls = new Hono<AppEnv>()
       conversationToken: token.token,
       variables: buildCallVariables({
         kind: input.kind,
+        style,
         now: input.now,
         timeZone: c.env.TIME_ZONE,
         profile,

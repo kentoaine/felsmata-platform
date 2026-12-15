@@ -62,6 +62,11 @@ extension Store {
 
     func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
         guard activeCall == nil else { return }
+        if callKitID == nil, kind == .manual, profile?.needsAIIntroduction == true {
+            showsAIIntroduction = true
+            return
+        }
+        showsAIIntroduction = false
         let session = CallSession(kind: kind, store: self, callKitID: callKitID)
         let outcome = recordCallOutcome(kind: kind, response: .answered, at: .now, save: callKitID != nil)
         callFeedback = (session.id, outcome)

@@ -3,7 +3,7 @@ import { HttpError } from "./http";
 import { logUpstreamStatus, type DbRpc, type DbTable } from "./upstream-log";
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
-type Endpoint = { name: DbTable; query: string } | { name: DbRpc };
+type Endpoint = { name: DbTable; query: string; signal?: AbortSignal } | { name: DbRpc };
 
 /**
  * PostgREST への薄い窓口。
@@ -22,8 +22,8 @@ export class Db {
     private readonly failureLog: "upstream" | "oauth_request" = "upstream",
   ) {}
 
-  async select<S extends z.ZodType>(table: DbTable, query: string, row: S): Promise<z.infer<S>[]> {
-    return row.array().parse(await this.send("GET", { name: table, query }));
+  async select<S extends z.ZodType>(table: DbTable, query: string, row: S, signal?: AbortSignal): Promise<z.infer<S>[]> {
+    return row.array().parse(await this.send("GET", { name: table, query, signal }));
   }
 
   async insert<S extends z.ZodType>(table: DbTable, values: object, row: S): Promise<z.infer<S>[]> {
@@ -57,6 +57,7 @@ export class Db {
     const path = "query" in endpoint ? `${endpoint.name}?${endpoint.query}` : `rpc/${endpoint.name}`;
     const response = await this.fetcher(`${this.supabaseUrl}/rest/v1/${path}`, {
       method,
+      ...("signal" in endpoint && endpoint.signal ? { signal: endpoint.signal } : {}),
       headers: {
         apikey: this.publishableKey,
         Authorization: `Bearer ${this.bearer}`,

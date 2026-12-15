@@ -1,0 +1,93 @@
+import SwiftUI
+
+extension ProfileDTO {
+    private var introductionKey: String { "aiIntroduction.\(AIConsent.currentVersion).\(userId.uuidString)" }
+
+    var needsAIIntroduction: Bool {
+        !allowsAdditionalAI && !UserDefaults.standard.bool(forKey: introductionKey)
+    }
+
+    func markAIIntroductionSeen() {
+        UserDefaults.standard.set(true, forKey: introductionKey)
+    }
+}
+
+struct AIConsentSettings: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var firstCall: (() -> Void)?
+    @State private var saving = false
+    @State private var failed = false
+
+    var body: some View {
+        SettingsPage(title: "AI の利用") {
+            Section("通話とタスク") {
+                service("ElevenLabs", "waveform", SettingsCopy.elevenLabs)
+                service("OpenAI", "checklist", SettingsCopy.openAI)
+            }
+            .listRowBackground(Theme.surface2)
+            Section {
+                service("Anthropic", "brain.head.profile", SettingsCopy.anthropic)
+                service("TypeSafe", "arrow.triangle.branch", SettingsCopy.typeSafe)
+                Toggle("この2社への送信に同意する", isOn: Binding(
+                    get: { store.profile?.allowsAdditionalAI == true }, set: save))
+                    .tint(Theme.fill)
+                    .disabled(saving || store.profile == nil)
+                if saving { ProgressView("保存中") }
+                if failed { Text("変更を確認できません。もう一度お試しください。").foregroundStyle(Theme.text2) }
+            } header: {
+                Text("追加で使う AI")
+            } footer: {
+                Text(SettingsCopy.aiChoice)
+            }
+            .listRowBackground(Theme.surface2)
+            Section {
+                Label(SettingsCopy.aiPrivacy, systemImage: "lock.shield")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+            }
+            .listRowBackground(Theme.surface2)
+        }
+        .onAppear { store.profile?.markAIIntroductionSeen() }
+        .interactiveDismissDisabled(saving)
+        .toolbar {
+            if let firstCall {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("閉じる") { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("電話で話す") {
+                        firstCall()
+                        dismiss()
+                    }
+                    .disabled(saving)
+                }
+            }
+        }
+    }
+
+    private func service(_ name: String, _ icon: String, _ detail: String) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name).font(.headline)
+                Text(detail).font(.subheadline).foregroundStyle(Theme.text2)
+            }
+        } icon: {
+            Image(systemName: icon).foregroundStyle(Theme.action).accessibilityHidden(true)
+        }
+    }
+
+    private func save(_ enabled: Bool) {
+        guard !saving else { return }
+        saving = true
+        failed = false
+        Task {
+            defer { saving = false }
+            do {
+                try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: enabled)))
+                failed = store.profile?.allowsAdditionalAI != enabled
+            } catch {
+                failed = true
+            }
+        }
+    }
+}

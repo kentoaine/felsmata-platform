@@ -101,6 +101,33 @@ describe("OpenAI の失敗", () => {
   });
 });
 
+describe("Anthropic の構造化出力", () => {
+  const env = { OPENAI_API_KEY: "", OPENAI_MODEL: "test", ANTHROPIC_API_KEY: "test" };
+  const schema = z.strictObject({ title: z.string() });
+  const request = { name: "sample", system: "指示", user: "入力", schema, provider: "anthropic" as const };
+  const tool = { type: "tool_use", name: request.name, input: { title: "見本" } };
+  it("指定した道具だけにスキーマを渡し、入力を検証する", async () => {
+    const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() =>
+      Promise.resolve(Response.json({ stop_reason: "tool_use", content: [tool] })));
+    await expect(askStructured(env, request, fetcher)).resolves.toEqual(tool.input);
+    const [url, init] = fetcher.mock.calls[0] ?? [];
+    expect(url).toBe("https://api.anthropic.com/v1/messages");
+    expect(init?.headers).toEqual({ "x-api-key": "test", "anthropic-version": "2023-06-01", "Content-Type": "application/json" });
+    if (typeof init?.body !== "string") throw new Error("missing_body");
+    expect(JSON.parse(init.body)).toMatchObject({
+      model: "claude-opus-5-5", tools: [{ name: request.name, input_schema: z.toJSONSchema(schema) }],
+      tool_choice: { type: "tool", name: request.name, disable_parallel_tool_use: true },
+    });
+  });
+  it.each([[{ ...tool, name: "other" }], [{ ...tool, input: { title: 5 } }], [tool, tool]])("不正な出力は拒否し状態番号だけを残す (%#)", async (...content) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const fetcher = vi.fn(() => Promise.resolve(Response.json({ stop_reason: "tool_use", content })));
+    await expect(askStructured(env, request, fetcher)).rejects.toMatchObject({ code: "model_output_invalid" });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([["Anthropic", "messages", 200]]);
+  });
+});
+
 it("通話開始時の ElevenLabs の拒否では上流ステータスだけを記録する", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
   vi.stubGlobal("fetch", () => Promise.resolve(new Response("response detail", { status: 429 })));

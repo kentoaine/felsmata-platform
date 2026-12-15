@@ -12,6 +12,23 @@ struct ProfileDTO: Codable, Equatable {
     var eveningCallMinutes: Int?
     var metricSources: MetricSources
     var onboardedAt: String?
+    var aiConsentVersion: String?
+    var aiConsentAt: String?
+
+    var allowsAdditionalAI: Bool {
+        aiConsentVersion == AIConsent.currentVersion && aiConsentAt.flatMap(Timestamp.parse) != nil
+    }
+}
+
+struct AIConsent: Codable {
+    static let currentVersion = "ai-v1"
+    let enabled: Bool
+    let version: String?
+
+    init(enabled: Bool) {
+        self.enabled = enabled
+        version = enabled ? Self.currentVersion : nil
+    }
 }
 
 struct CategoryDTO: Codable, Equatable, Identifiable {
@@ -124,10 +141,11 @@ struct ProfilePatch: Encodable {
     var metricSources: MetricSources?
     var onboarded: Bool?
     var categories: [NewCategory]?
+    var aiConsent: AIConsent?
 
     enum CodingKeys: String, CodingKey {
         case displayName, lifeContext, bedtimeMinutes, wakeMinutes, morningCallMinutes, eveningCallMinutes
-        case metricSources, onboarded, categories
+        case metricSources, onboarded, categories, aiConsent
     }
 
     func encode(to encoder: Encoder) throws {
@@ -141,6 +159,7 @@ struct ProfilePatch: Encodable {
         try container.encodeIfPresent(metricSources, forKey: .metricSources)
         try container.encodeIfPresent(onboarded, forKey: .onboarded)
         try container.encodeIfPresent(categories, forKey: .categories)
+        try container.encodeIfPresent(aiConsent, forKey: .aiConsent)
     }
 }
 

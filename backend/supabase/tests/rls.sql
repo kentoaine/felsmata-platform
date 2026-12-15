@@ -3,6 +3,25 @@ insert into auth.users values ('00000000-0000-0000-0000-00000000000a'), ('000000
 
 set role authenticated;
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000a', false);
+begin;
+insert into public.fm_profiles (user_id) values (auth.uid());
+do $$
+begin
+  if exists (select from public.fm_profiles where ai_consent_version is not null or ai_consent_at is not null)
+    then raise exception '初期状態で同意がある'; end if;
+  begin
+    update public.fm_profiles set ai_consent_at = now();
+    raise exception '版なしで同意時刻を保存できた';
+  exception when check_violation then null;
+  end;
+  update public.fm_profiles set ai_consent_version = 'ai-v1', ai_consent_at = now();
+  perform set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-00000000000b', true);
+  if exists (select from public.fm_profiles) then raise exception '別の人の同意が見える'; end if;
+  update public.fm_profiles set ai_consent_version = null, ai_consent_at = null;
+  if found then raise exception '別の人の同意を変更できた'; end if;
+end
+$$;
+rollback;
 insert into public.fm_tasks (title) values ('A のタスク');
 insert into public.fm_captures (capture_id) values ('00000000-0000-4000-8000-000000000001');
 insert into public.fm_task_steps (task_id, title) select id, '最初の25分' from public.fm_tasks;

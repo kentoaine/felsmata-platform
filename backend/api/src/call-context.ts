@@ -1,11 +1,13 @@
 import { conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow } from "@felsmata/rhythm";
 import type { CurrentWeight } from "./call-weight";
 import type { DayPlan } from "./day-plan";
+import type { CallStyle } from "./jev";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
 export interface CallContextInput {
   kind: CallKind;
+  style?: CallStyle;
   now: string;
   timeZone: string;
   profile: ProfileRow;
@@ -137,6 +139,10 @@ function agreedTask(input: CallContextInput): (TaskWithSteps & { planned_at: str
 
 function opening(input: CallContextInput, firstFocus: string | null, random: () => number): string {
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
+  if (input.style === "reduce") {
+    const greeting = input.kind === "morning" ? "おはよう。" : input.kind === "evening" ? "おつかれさん。" : "";
+    return `${name}${greeting}やることを少し絞ってみよか？`;
+  }
   switch (input.kind) {
     case "morning":
       return firstFocus
@@ -174,19 +180,35 @@ function uniqueLocalMemories(memories: MemoryRow[], localMemories: string[]): st
   });
 }
 
+function callGoal({ kind, style }: CallContextInput) {
+  if (!style || kind === "nudge" || (kind === "morning" && style === "confirm_all")) return GOALS[kind];
+  const intro = kind === "morning" ? "今日の予定とタスクを短く確認する。" : "";
+  const close = kind === "evening" ? "最後に就寝の時刻を確認する。" : "";
+  const goal = style === "one_only" ? "次の1つだけ、始める時刻の合意を取って短く終える。"
+    : style === "reduce" ? "数を減らす提案から入り、残す作業の開始時刻だけ合意を取る。"
+      : "予定とタスクを確かめ、配置の案を順に1つずつ本人と合意する。";
+  return intro + goal + close;
+}
+
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
   const { plan, timeZone } = input;
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
-  const focus = plan.blocks.filter((block) => block.kind === "focus");
+  const target = input.kind === "nudge" ? agreedTask(input) : undefined;
+  const work = plan.blocks.filter((block) => block.kind === "focus" && (!target || block.taskId === target.id));
+  const focus = input.style === "one_only" ? work.slice(0, 1)
+    : input.style === "reduce" ? work.slice(0, Math.min(2, Math.ceil(work.length / 2))) : work;
   const fixed = plan.events.filter((event) => !event.noTaskOnly);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
   const proposals = focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`);
-  if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
+  let goal = callGoal(input);
   if (input.kind === "morning" && plan.proposedRest) {
     const { start, end } = plan.proposedRest;
     const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;
-    proposals.push(`休息の案: ${at(start)} から${String(minutes)}分（1回だけ提案）`);
+    const rest = `休息の案: ${at(start)} から${String(minutes)}分（1回だけ提案）`;
+    if (input.style === "one_only" && proposals.length) goal += `作業とは別に、${rest}。本人が受け入れたときだけ拾う。`;
+    else proposals.push(rest);
   }
+  if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
   const first = focus[0];
   const firstFocus = first && (input.kind !== "checkin" || inCurrentGap(input, first))
     ? `${at(first.start)}に「${taskTitle.get(first.taskId ?? "") ?? first.title}」` : null;
@@ -197,7 +219,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   ];
   return {
     call_kind: input.kind,
-    call_goal: GOALS[input.kind],
+    call_goal: goal,
     opening_line: opening(input, firstFocus, random),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),

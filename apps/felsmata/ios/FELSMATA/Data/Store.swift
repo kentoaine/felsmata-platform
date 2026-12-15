@@ -29,6 +29,7 @@ final class Store {
     var tab: AppTab = .home
     var focus: FocusTarget?
     var showsSettings = false
+    var showsAIIntroduction = false
     var cheerCount = 0
     var nowIndex = 0
     var tasks: [TaskItem] = []

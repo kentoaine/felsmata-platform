@@ -1,0 +1,175 @@
+import { Hono } from "hono";
+import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { AppEnv } from "../src/auth";
+import { Db } from "../src/db";
+import type { CallKind } from "../src/models";
+import { calls } from "../src/routes/calls";
+import { AI_CONSENT_VERSION } from "../src/routes/profile";
+import { fakeScheduler } from "./fake-scheduler";
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+const now = "2026-12-15T09:00:00+09:00";
+const model = "jev-1.13.0";
+const probabilities = { confirm_all: 0.05, one_only: 0.9, reduce: 0.05 };
+const answer = (overrides: object = {}) => ({
+  model, answers: { style: { type: "choice", probabilities, choice: "one_only", confidence: 0.85, ...overrides } },
+});
+const taskId = crypto.randomUUID();
+const task = {
+  id: taskId, title: "架空の課題", goal: "", source: "manual", status: "open", load: "normal", planned_at: now,
+  due_at: "2026-12-15T21:00:00+09:00", category_id: null, created_at: now, completed_at: null, decompose_failed: false,
+  fm_task_steps: Array.from({ length: 4 }, (_, position) => ({
+    id: crypto.randomUUID(), position, task_id: taskId, title: "架空の手順", minutes: 25, done_at: null,
+  })),
+};
+
+async function start(options: {
+  kind?: CallKind; consent?: string | null; key?: string; level?: string; history?: object[]; version?: string;
+  reply?: () => Response; sleepBand?: string;
+} = {}) {
+  const userId = crypto.randomUUID();
+  const kind = options.kind ?? "morning";
+  const profile = {
+    user_id: userId, display_name: "架空の呼び名", life_context: "", bedtime_minutes: 1440, wake_minutes: 420,
+    morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
+    ai_consent_version: options.consent === undefined ? AI_CONSENT_VERSION : options.consent, ai_consent_at: now,
+  };
+  const history: URL[] = [];
+  const db = new Db("https://example.invalid", "", "", (input, init) => {
+    const url = new URL(input);
+    const table = url.pathname.slice("/rest/v1/".length);
+    if (table === "fm_tasks" && url.searchParams.get("select")?.includes("fm_focus_sessions")) {
+      history.push(url);
+      return Promise.resolve(Response.json(options.history ?? []));
+    }
+    const rows: Record<string, object[]> = {
+      fm_profiles: [profile], fm_tasks: [task],
+      fm_condition_daily: [{ day: "2026-12-15", level: options.level ?? "steady", score: 67, recovery_band: "low", sleep_band: options.sleepBand }],
+      fm_calls: init.method === "GET" ? [] : [
+        { id: crypto.randomUUID(), kind, conversation_id: null, started_at: now, ended_at: null, summary: "" },
+      ],
+    };
+    return Promise.resolve(Response.json(rows[table] ?? []));
+  });
+  const app = new Hono<AppEnv>().use("*", async (c, next) => {
+    c.set("db", db);
+    c.set("user", { userId, accessToken: "" });
+    await next();
+  }).route("/v1", calls);
+  const upstream = vi.fn((url: string, init: RequestInit) => {
+    if (url.startsWith("https://api.elevenlabs.io/")) return Promise.resolve(Response.json({ token: "" }));
+    if (init.method !== "POST") throw new Error("unexpected_method");
+    return Promise.resolve(options.reply ? options.reply() : Response.json(answer()));
+  });
+  vi.stubGlobal("fetch", upstream);
+  const response = await app.request("/v1/calls", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ now, kind, sleep: [], events: [], localMemories: ["架空の記憶"],
+      future: { through: "2026-12-17", busy: [] } }),
+  }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings, TYPESAFE_API_KEY: options.key ?? "fixture", JEV_MODEL: options.version });
+  expect(response.status).toBe(201);
+  const { variables } = z.object({ variables: z.object({
+    call_goal: z.string(), proposed_plan: z.string(), opening_line: z.string(),
+  }) }).parse(await response.json());
+  const sent = upstream.mock.calls.filter(([url]) => !url.startsWith("https://api.elevenlabs.io/"));
+  return { sent, history, ...variables };
+}
+
+it("合意の30分前から5分後までの実績を区分にし、次の1つだけ相談する", async () => {
+  const history = ["08:30", "09:05", "09:06"].map((clock) => ({
+    planned_at: "2026-12-14T09:00:00+09:00", fm_focus_sessions: [{ started_at: "2026-12-14T" + clock + ":00+09:00" }],
+  }));
+  const result = await start({ history });
+  expect(result.history[0]?.searchParams.getAll("planned_at")).toEqual(["gte.2026-12-08T00:00:00.000Z", "lte.2026-12-14T23:55:00.000Z"]);
+  expect(result.call_goal).toContain("次の1つだけ");
+  expect(result.proposed_plan.split(" / ")).toHaveLength(1);
+  expect(result.sent).toHaveLength(1);
+  const [url, init] = result.sent[0] ?? [];
+  expect(url).toBe("https://api.typesafe.ai/v1/systemone");
+  expect(init).toMatchObject({ method: "POST", redirect: "error" });
+  if (typeof init?.body !== "string") throw new Error("missing_body");
+  const body: unknown = JSON.parse(init.body);
+  expect(body).toMatchObject({ model, questions: { style: { type: "choice" } } });
+  expect(z.object({ state: z.unknown() }).parse(body).state).toEqual({
+    kind: "morning", period: "morning", open_tasks: "1-3", due_48h: "1", focus_blocks: "4-7",
+    agreed_today: "yes", on_time_7d: "sometimes", plan_load: "sparse",
+  });
+  expect(init.body).not.toMatch(/架空|睡眠|体調|condition|recovery|sleep|2026|09:00|67/);
+  expect(init.body).not.toContain(taskId);
+  expect(init.body).not.toMatch(/:\s*\d/u);
+});
+
+it("作業を1件に絞る朝も、休息は別に1回だけ提案し本人の返事を待つ", async () => {
+  const result = await start({ sleepBand: "low" });
+  expect(result.call_goal).toContain("休息の案");
+  expect(result.call_goal).toContain("受け入れたときだけ");
+  expect(result.proposed_plan.split(" / ")).toHaveLength(1);
+  expect(result.sent[0]?.[1].body).not.toMatch(/sleep|休息|low/);
+});
+
+it("境界の0.75は採用し、数を絞ることを最初に伝える", async () => {
+  const result = await start({ reply: () => Response.json(answer({
+    choice: "reduce", confidence: 0.75, probabilities: { confirm_all: 1 / 12, one_only: 1 / 12, reduce: 5 / 6 },
+  })) });
+  expect(result.opening_line).toContain("絞って");
+  expect(result.call_goal).toContain("数を減らす");
+  expect(result.proposed_plan.split(" / ")).toHaveLength(2);
+});
+
+it.each([
+  answer({ confidence: 0.7, probabilities: { confirm_all: 0.1, one_only: 0.8, reduce: 0.1 } }),
+  answer({ choice: "other" }), answer({ choice: "reduce" }), answer({ confidence: 0.99 }),
+  answer({ probabilities: { one_only: 0.9, reduce: 0.1 } }),
+  answer({ probabilities: { ...probabilities, unknown: 0 } }),
+  answer({ probabilities: { ...probabilities, reduce: 0.3 } }),
+  { ...answer(), model: "jev-latest" },
+])("確からしさ不足・不正な応答は朝の既定に戻す (%#)", async (value) => {
+  const result = await start({ reply: () => Response.json(value) });
+  expect(result.sent).toHaveLength(1);
+  expect(result.call_goal).toContain("1つずつ");
+  expect(result.proposed_plan.split(" / ")).toHaveLength(4);
+});
+
+it.each([{ consent: null }, { consent: "old" }, { key: "" }, { version: "jev-latest" }])("許可や設定が足りないときは履歴も読まない (%#)", async (options) => {
+  const result = await start(options);
+  expect(result.history).toEqual([]);
+  expect(result.sent).toEqual([]);
+  expect(result.call_goal).toContain("1つずつ");
+});
+
+it("余裕が少ない日は数を減らし、取りかかりは常に1件、手動は本人の用件を聞く", async () => {
+  const low = await start({ level: "low" });
+  expect(low.sent).toEqual([]);
+  expect(low.call_goal).toContain("数を減らす");
+  expect(low.proposed_plan.split(" / ")).toHaveLength(2);
+  const nudge = await start({ kind: "nudge", level: "low" });
+  expect(nudge.call_goal).toContain("合意した時刻");
+  expect(nudge.proposed_plan.split(" / ")).toHaveLength(1);
+  expect(nudge.sent).toEqual([]);
+  expect((await start({ kind: "manual" })).sent).toEqual([]);
+});
+
+it("2.5秒で打ち切り、履歴なしは unknown、checkin は1件に戻す", async () => {
+  const controller = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const result = await start({ kind: "checkin", reply: () => { controller.abort(); throw new Error("private"); } });
+  expect(timeout).toHaveBeenCalledWith(2500);
+  expect(result.sent[0]?.[1].signal).toBe(controller.signal);
+  expect(result.sent[0]?.[1].body).toContain('"on_time_7d":"unknown"');
+  expect(result.proposed_plan.split(" / ")).toHaveLength(1);
+  expect(log.mock.calls).toEqual([["TypeSafe", "systemone", 0]]);
+});
+
+it.each([
+  () => new Response("private", { status: 503 }),
+  () => new Response(" ".repeat(65536) + JSON.stringify(answer())),
+  () => Response.json(answer(), { headers: { "content-length": "65537" } }),
+])("失敗・過大な応答でも通話を返し再試行しない (%#)", async (reply) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const result = await start({ kind: "evening", reply });
+  expect(result.sent).toHaveLength(1);
+  expect(result.call_goal).toContain("今日できたこと");
+  if (reply().status === 503) expect(log.mock.calls).toEqual([["TypeSafe", "systemone", 503]]);
+});
