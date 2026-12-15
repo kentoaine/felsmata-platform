@@ -35,6 +35,8 @@ struct SettingsView: View {
                     .listRowBackground(Color.clear)
                 }
                 Section("会話") {
+                    link("AI の利用", "hand.raised.fill", Theme.fill,
+                         value: store.profile?.allowsAdditionalAI == true ? "追加あり" : nil) { AIConsentSettings() }
                     link("電話の時刻", "phone.fill", Theme.fill, value: callTimes) { CallTimesSettings() }
                     link("会話のメモリ", "brain.head.profile", Theme.lavender) { MemorySettings() }
                     link("進め方", "slider.horizontal.3", Theme.blue) { WorkStyleSettings() }

@@ -43,7 +43,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>FELSMATAの通話は音声のみです。このバージョンではカメラを使用せず、撮影や映像の送信は行いません。</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>キャラクターとの通話に使います。</string>
+	<string>キャラクターとの通話のため、音声を ElevenLabs に送ります。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>電話に出やすい場所と出にくい場所を、このiPhoneの中だけで覚えるために使います。位置はサーバーに送りません。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>

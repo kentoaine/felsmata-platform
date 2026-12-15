@@ -34,4 +34,38 @@ struct SettingsCopyTests {
         guard let plist = Bundle.main.object(forInfoDictionaryKey: "NSHealthShareUsageDescription") as? String else { return }
         #expect(plist == SettingsCopy.healthUsage)
     }
+
+    @Test func aiExplainsDestinationsAndScope() {
+        #expect(SettingsCopy.elevenLabs.contains("通話の音声"))
+        #expect(SettingsCopy.openAI.contains("タスクの題名"))
+        #expect(SettingsCopy.anthropic.contains("文字起こし"))
+        #expect(SettingsCopy.anthropic.contains("承認済み"))
+        #expect(SettingsCopy.typeSafe.contains("区分"))
+        #expect(SettingsCopy.aiChoice.contains("取り消せます"))
+        for word in ["位置", "場所の名前", "健康の実測値", "予定のタイトル"] {
+            #expect(SettingsCopy.aiPrivacy.contains(word))
+        }
+        let mic = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String
+        #expect(mic?.contains("ElevenLabs") == true)
+    }
+
+    @MainActor @Test func introductionDoesNotGrantConsentAndRevocationSurvivesReload() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let profile = try #require(store.profile)
+        #expect(profile.needsAIIntroduction)
+        store.startCall()
+        #expect(store.showsAIIntroduction)
+        #expect(store.activeCall == nil)
+        profile.markAIIntroductionSeen()
+        #expect(!profile.needsAIIntroduction)
+        #expect(!profile.allowsAdditionalAI)
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
+        #expect(store.profile?.allowsAdditionalAI == true)
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)))
+        await store.load()
+        #expect(store.profile?.aiConsentVersion == nil)
+        #expect(store.profile?.aiConsentAt == nil)
+        #expect(store.profile?.needsAIIntroduction == false)
+    }
 }

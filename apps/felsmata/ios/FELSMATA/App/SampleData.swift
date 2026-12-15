@@ -76,6 +76,7 @@ actor SampleServer {
             struct Patch: Decodable {
                 var displayName: String?; var bedtimeMinutes: Int?; var wakeMinutes: Int?; var onboarded: Bool?
                 var morningCallMinutes: Int?; var eveningCallMinutes: Int?
+                var aiConsent: AIConsent?
             }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
             let keys = try JSONSerialization.jsonObject(with: body) as? [String: Any]
@@ -85,6 +86,10 @@ actor SampleServer {
             profile.bedtimeMinutes = patch.bedtimeMinutes ?? profile.bedtimeMinutes
             profile.wakeMinutes = patch.wakeMinutes ?? profile.wakeMinutes
             if patch.onboarded == true { profile.onboardedAt = Timestamp.format(now) }
+            if let consent = patch.aiConsent {
+                profile.aiConsentVersion = consent.version
+                profile.aiConsentAt = consent.enabled ? Timestamp.format(now) : nil
+            }
             return try reply(MeResponse(profile: profile, categories: categories))
         case ("GET", "tasks", 2):
             return try reply(TasksResponse(categories: categories, tasks: tasks))

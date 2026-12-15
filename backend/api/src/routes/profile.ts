@@ -8,8 +8,17 @@ import { HttpError } from "../http";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
 
 const source = z.enum(["oura", "apple"]);
+export const AI_CONSENT_VERSION = "ai-v1";
+
+export function hasAIConsent(me: Pick<ProfileRow, "ai_consent_version" | "ai_consent_at">): boolean {
+  return me.ai_consent_version === AI_CONSENT_VERSION && z.iso.datetime({ offset: true }).safeParse(me.ai_consent_at).success;
+}
 
 const profilePatch = z.object({
+  aiConsent: z.discriminatedUnion("enabled", [
+    z.strictObject({ enabled: z.literal(true), version: z.literal(AI_CONSENT_VERSION) }),
+    z.object({ enabled: z.literal(false) }),
+  ]).optional(),
   displayName: z.string().trim().max(40).optional(),
   lifeContext: z.string().trim().max(400).optional(),
   bedtimeMinutes: z.number().int().min(1200).max(1680).optional(),
@@ -64,7 +73,12 @@ export const profile = new Hono<AppEnv>()
     const db = c.var.db;
     const patch = c.req.valid("json");
     await loadProfile(db, c.var.user.userId);
+    const now = new Date().toISOString();
     const [updated] = await db.update("fm_profiles", `user_id=eq.${c.var.user.userId}`, {
+      ...(patch.aiConsent === undefined ? {} : {
+        ai_consent_version: patch.aiConsent.enabled ? patch.aiConsent.version : null,
+        ai_consent_at: patch.aiConsent.enabled ? now : null,
+      }),
       ...(patch.displayName === undefined ? {} : { display_name: patch.displayName }),
       ...(patch.lifeContext === undefined ? {} : { life_context: patch.lifeContext }),
       ...(patch.bedtimeMinutes === undefined ? {} : { bedtime_minutes: patch.bedtimeMinutes }),
@@ -72,8 +86,8 @@ export const profile = new Hono<AppEnv>()
       ...(patch.morningCallMinutes === undefined ? {} : { morning_call_minutes: patch.morningCallMinutes }),
       ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
       ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
-      ...(patch.onboarded ? { onboarded_at: new Date().toISOString() } : {}),
-      updated_at: new Date().toISOString(),
+      ...(patch.onboarded ? { onboarded_at: now } : {}),
+      updated_at: now,
     }, profileRow);
     if (patch.categories && patch.categories.length > 0) {
       await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);

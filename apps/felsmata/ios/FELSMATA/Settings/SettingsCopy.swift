@@ -25,5 +25,14 @@ enum SettingsCopy {
     サーバーに送るのは、目安の点数と段階、計画を作るときの睡眠の時刻と長さ、「今日は負荷を抑える」の印です。睡眠の時刻と長さ、印は保存しません。
     """
 
-    static var all: [String] { [healthFooter, cycleFooter, dataFooter, healthUsage] }
+    static let elevenLabs = "通話の音声、呼び名、タスクの題名、予定の時間帯、余裕の段階、通話の要約や承認済みの記憶を使って話します。"
+    static let openAI = "通話の文字起こし、タスクの題名、承認済みの記憶から、話を整理し、タスクを分けます。"
+    static let anthropic = "通話の文字起こしと承認済みの長期の記憶から、覚えておくことの変更を提案します。"
+    static let typeSafe = "電話の種類、時間帯、タスク・締切・集中の数、案の詰まり具合、開始時刻の合意と実績の区分から、話の進め方を選びます。"
+    static let aiPrivacy = "位置の座標や場所の名前、心拍などの健康の実測値、予定のタイトルは自動で送りません。話した内容は音声や文字起こしに含まれます。"
+    static let aiChoice = "オフでも通話できます。設定でいつでも取り消せます。"
+
+    static var all: [String] {
+        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, aiPrivacy, aiChoice]
+    }
 }
