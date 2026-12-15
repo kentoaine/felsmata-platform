@@ -63,9 +63,9 @@ const decomposeRequest = z.object({
 type DecomposeRequest = z.infer<typeof decomposeRequest>;
 
 export async function listTasks(db: Db, filter = "status=neq.done"): Promise<TaskWithSteps[]> {
-  const prepared = "fm_prep_requests(id,status,starts_at,step_title,result,result_links,result_next_step,completed_at)"
-    + "&fm_prep_requests.status=eq.done&fm_prep_requests.order=completed_at.desc&fm_prep_requests.limit=3&fm_task_phases.order=position.asc";
-  return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_task_phases(*),${prepared}&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
+  return db.select("fm_tasks",
+    `select=*,fm_task_steps(*),fm_task_phases(*)&fm_task_phases.order=position.asc&${filter}&order=due_at.asc.nullslast,created_at.asc`,
+    taskWithSteps);
 }
 
 export function initialTaskSteps(taskId: string, title: string, totalMinutes: number) {

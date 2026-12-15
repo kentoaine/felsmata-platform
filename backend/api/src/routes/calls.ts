@@ -13,12 +13,12 @@ import type { Env } from "../env";
 import { HttpError } from "../http";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
+import { recordPlacements } from "../placements";
 import { schedulerFor } from "../scheduler";
 import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
 import { inRangeQuantity, loadAllWeights } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
-import { preparedNotes, preparedNotesForPrompt } from "../prep";
 import { capture } from "./capture";
 import { activeMemories } from "./memories";
 import { dayInput, todaysPlan } from "./plan";
@@ -295,17 +295,19 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, prepared, taskWeights, token] = await Promise.all([
+    const [profile, { plan, tasks, currentWindow }, categories, recent, memories, taskWeights, token] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", "select=*&summary=neq.&order=started_at.desc&limit=3", callRow),
       activeMemories(db, nowIso),
-      preparedNotes(db, Date.parse(input.now)),
       loadAllWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
     ]);
-    const [call] = await db.insert("fm_calls", { kind: input.kind }, callRow);
+    const [[call]] = await Promise.all([
+      db.insert("fm_calls", { kind: input.kind }, callRow),
+      recordPlacements(db, plan, tasks, input.now),
+    ]);
     if (!call) throw new HttpError(502, "database_error");
     if (input.kind === "morning" || input.kind === "evening") await schedulerFor(c.env, c.var.user.userId).answered(input.kind);
     return c.json({
@@ -324,7 +326,6 @@ export const calls = new Hono<AppEnv>()
         memories: [...memories.long, ...memories.short.slice(0, 8)],
         localMemories: input.localMemories,
         taskWeights,
-        preparedNote: preparedNotesForPrompt(prepared),
       }),
     }, 201);
   })

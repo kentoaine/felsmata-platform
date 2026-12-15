@@ -9,8 +9,8 @@ import { logOauthRequest, type OauthRequestEntry } from "./upstream-log";
 
 export const MCP_PATH = "/mcp";
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
-export const SCOPE = "prep";
-const SUPPORTED_SCOPES = new Set([SCOPE, "offline_access"]);
+export const SCOPE = "schedule";
+const CONSENT_REQUEST_SCOPES = new Set([SCOPE, "prep", "offline_access"]);
 const ACCESS_TTL_SECONDS = 3600;
 const MAX_FORM_BYTES = 16 * 1024;
 const CLIENT_DOCUMENT_BYTES = 10 * 1024;
@@ -64,7 +64,7 @@ function protectedResourceMetadata(origin: string) {
     authorization_servers: [origin],
     scopes_supported: [SCOPE],
     bearer_methods_supported: ["header"],
-    resource_name: "FELSMATA 下ごしらえ",
+    resource_name: "FELSMATA の今後の作業予定とタスクの読み取り、Inbox への候補の追加。結果の書き戻しはなく、健康の数値や通話の内容は渡しません。",
   };
 }
 
@@ -233,6 +233,7 @@ async function issueTokens(c: Context<AppEnv>, db: Db, rpc: "fm_oauth_exchange" 
       : { p_access_hash: await sha256Hex(access), p_new_refresh_hash: await sha256Hex(refresh) }),
   }, tokenResult);
   if ("error" in result) return { ...tokenError(c, "invalid_grant"), invalid_grant_reason: result.reason ?? "unknown" };
+  if (result.scope !== SCOPE) return tokenError(c, "invalid_grant");
   const response = c.json({
     access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_SECONDS, refresh_token: refresh, scope: result.scope,
   }, 200, { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" });
@@ -291,7 +292,7 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
     return fail("invalid_request");
   }
   if (query.resource !== undefined && !sameResource(query.resource, origin)) return fail("invalid_target");
-  if (!scopes.every((scope) => SUPPORTED_SCOPES.has(scope))) return fail("invalid_scope");
+  if (!scopes.every((scope) => CONSENT_REQUEST_SCOPES.has(scope))) return fail("invalid_scope");
   const request = await db.rpc("fm_oauth_begin", {
     p_client_id: client.id, p_client_name: client.name, p_redirect_uri: redirectUri,
     p_challenge: query.code_challenge, p_state: state, p_scope: SCOPE,

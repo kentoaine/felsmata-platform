@@ -32,19 +32,18 @@ actor SampleServer {
         categories = groups
         let day = Calendar.current.startOfDay(for: now)
         func task(_ title: String, dueInDays: Int, category: Int, status: String = "open", source: String = "manual",
-                  steps: [(String, Bool)], prepared: Int = 0) -> TaskDTO {
+                  steps: [(String, Bool)]) -> TaskDTO {
             let id = UUID()
             return TaskDTO(id: id, categoryId: groups[category].id, title: title, goal: "", dueAt: day.addingTimeInterval(TimeInterval(dueInDays * 86_400 + 86_340)),
                            load: "normal", status: status, source: source, createdAt: now, completedAt: nil,
                            fmTaskSteps: steps.enumerated().map { index, step in
                                StepDTO(id: UUID(), taskId: id, title: step.0, minutes: 25, position: index, doneAt: step.1 ? Timestamp.format(now) : nil)
-                           },
-                           fmPrepRequests: Array(repeating: PrepDTO(status: "done"), count: prepared))
+                           })
         }
         tasks = [
             task("発表資料の作成", dueInDays: 1, category: 0,
-                 steps: [("発表目的の整理", true), ("スライドの見出しを3つ", false), ("各スライドの執筆", false), ("全体の確認", false)], prepared: 3),
-            task("実験レポート", dueInDays: 2, category: 1, steps: [("データの整理", false), ("考察", false), ("体裁", false)], prepared: 2),
+                 steps: [("発表目的の整理", true), ("スライドの見出しを3つ", false), ("各スライドの執筆", false), ("全体の確認", false)]),
+            task("実験レポート", dueInDays: 2, category: 1, steps: [("データの整理", false), ("考察", false), ("体裁", false)]),
             task("メールの返信", dueInDays: 0, category: 2, steps: [("返信", false)]),
             task("研究室の資料を確認する", dueInDays: 0, category: 1, status: "inbox", source: "call", steps: [("研究室の資料を確認する", false)]),
             task("ミーティングの日程を返信する", dueInDays: 0, category: 2, status: "inbox", source: "watch", steps: [("ミーティングの日程を返信する", false)]),

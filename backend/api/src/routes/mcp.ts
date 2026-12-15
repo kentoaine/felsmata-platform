@@ -11,7 +11,7 @@ import { MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl, SCOPE } fro
 const MODERN_VERSIONS = ["2026-07-28"];
 const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
-const SERVER_INFO = { name: "felsmata", title: "FELSMATA 下ごしらえ", version: "1.0.0" };
+const SERVER_INFO = { name: "felsmata", title: "FELSMATA の作業予定とタスク", version: "2.0.0" };
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const LIST_TTL_MS = 3_600_000;
 
@@ -54,9 +54,8 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   if (!isToolName(name)) return null;
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
-    const data = await TOOLS[name].run({ db, tokenHash, now: new Date(), timeZone: c.env.TIME_ZONE }, args);
-    const structured = data !== null && typeof data === "object" && !Array.isArray(data) ? { structuredContent: data } : {};
-    return { content: [{ type: "text", text: JSON.stringify(data) }], ...structured, isError: false };
+    const data = await TOOLS[name].run({ db, tokenHash }, args);
+    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
   } catch (error) {
     const text = error instanceof z.ZodError
       ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
@@ -141,7 +140,7 @@ export const mcp = new Hono<AppEnv>()
   .get("/v1/mcp/connections", requireUser, async (c) => {
     const grants = await c.var.db.select(
       "fm_mcp_grants",
-      "select=id,client_name,redirect_host,created_at,last_used_at&revoked_at=is.null&order=created_at.desc",
+      `select=id,client_name,redirect_host,created_at,last_used_at&scope=eq.${SCOPE}&revoked_at=is.null&order=created_at.desc`,
       z.object({
         id: z.uuid(), client_name: z.string(), redirect_host: z.string(), created_at: z.string(), last_used_at: z.string().nullable(),
       }),

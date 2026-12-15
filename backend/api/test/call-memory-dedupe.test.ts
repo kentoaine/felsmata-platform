@@ -11,7 +11,7 @@ const short: MemoryRow = {
   id: "00000000-0000-4000-8000-000000000002", kind: "short", body: "明日は図書館へ行く", created_at: now, expires_at: null,
 };
 
-function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries" | "preparedNote">>) {
+function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries">>) {
   return buildCallVariables({
     kind: "morning", now, timeZone: "Asia/Tokyo",
     profile: {
@@ -81,18 +81,17 @@ describe("通話に渡す記憶", () => {
   });
 
   it("端末の記録がすべて除かれても他の行を出し、何も残らないときだけ既定文を出す", () => {
-    expect(callMemory({ localMemories: ["　"], preparedNote: "帰る時間を確認する" })).toBe("帰る時間を確認する");
+    expect(callMemory({ localMemories: ["　"], memories: [long] })).toBe("覚えていること: 移動は30分");
     expect(callMemory({ localMemories: ["　"] })).toBe("まだ記録はない");
     expect(callMemory({})).toBe("まだ記録はない");
   });
 
-  it("通話の要約や下ごしらえと同じ端末の記録も残す", () => {
-    // 要約と下ごしらえは記憶とは役割が異なるため、端末の記録との重複判定から外す。
+  it("通話の要約と同じ端末の記録も残す", () => {
     expect(callMemory({
-      recentSummaries: ["資料は水曜に出す"], preparedNote: "朝は移動予定",
-      localMemories: ["資料は水曜に出す", "朝は移動予定"],
+      recentSummaries: ["資料は水曜に出す"],
+      localMemories: ["資料は水曜に出す"],
     }).split("\n")).toEqual([
-      "前回までの通話: 資料は水曜に出す", "本人の端末の記録: 資料は水曜に出す", "本人の端末の記録: 朝は移動予定", "朝は移動予定",
+      "前回までの通話: 資料は水曜に出す", "本人の端末の記録: 資料は水曜に出す",
     ]);
   });
 });

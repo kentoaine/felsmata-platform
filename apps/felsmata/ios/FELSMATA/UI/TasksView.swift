@@ -6,6 +6,7 @@ struct TasksView: View {
     @State private var filter = TaskListFilter()
     @State private var category: String?
     @State private var openID: UUID?
+    @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
     @State private var draft = ""
     @State private var showsAddSheet = false
@@ -75,6 +76,9 @@ struct TasksView: View {
                                     withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
                                         retained = nil
+                                    } completion: {
+                                        guard openID == task.id else { return }
+                                        withAnimation(listAnimation) { scrollPosition.scrollTo(id: task.id, anchor: .top) }
                                     }
                                 } beforeEditingSteps: {
                                     retained = section.position(of: task)
@@ -91,9 +95,11 @@ struct TasksView: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
         }
+        .scrollPosition($scrollPosition)
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
@@ -324,10 +330,6 @@ private struct TaskCard: View {
                     .padding(.top, 8)
             }
 
-            if let note = task.prepNote {
-                PrepNoteView(note: note).padding(.top, 8)
-            }
-
             if !task.isDone && task.decomposeFailed {
                 HStack {
                     Text("25分ずつに分けられていません")
@@ -340,20 +342,6 @@ private struct TaskCard: View {
             }
             HStack {
                 if !task.isDone && !task.decomposeFailed { decomposeButton }
-                if task.prepared > 0 {
-                    HStack(spacing: 5) {
-                        Image(systemName: "sparkles")
-                        Image(systemName: "doc")
-                        Text("\(task.prepared)").monospacedDigit()
-                    }
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Theme.lavender)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(Theme.lavender.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("AIが準備した資料 \(task.prepared)件")
-                }
                 Spacer()
                 if let next = task.nextSub {
                     Button {

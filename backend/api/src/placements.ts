@@ -17,11 +17,17 @@ export async function recordPlacements(db: Db, plan: DayPlan, tasks: TaskWithSte
     }];
   });
 
+  const today = { p_plan_date: plan.date, p_now: now, p_placements: placements };
+  const assignments = plan.spread?.flatMap(({ taskId, days }) => days
+    .filter(({ date }) => date > plan.date)
+    .map(({ date, minutes }) => ({ task_id: taskId, plan_date: date, minutes })));
+  const record = assignments === undefined
+    ? db.rpc("fm_record_placements", today, z.unknown())
+    : db.rpc("fm_replace_day_assignments", { ...today, p_assignments: assignments }, z.unknown());
   await Promise.all([
     db.update(
       "fm_placements", `plan_date=lt.${plan.date}&outcome=eq.pending`, { outcome: "missed" }, z.object({ id: z.uuid() }),
     ).catch(() => { logPlacementFailure("placement_missed_update_failed"); }),
-    db.rpc("fm_record_placements", { p_plan_date: plan.date, p_now: now, p_placements: placements }, z.unknown())
-      .catch(() => { logPlacementFailure("placement_record_failed"); }),
+    record.catch(() => { logPlacementFailure("placement_record_failed"); }),
   ]);
 }
