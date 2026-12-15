@@ -3,6 +3,51 @@ import Testing
 @testable import FELSMATA
 
 struct CallStartInputTests {
+    @MainActor @Test func memoryTopicsUseOpenTasksAndCalendarEventsInTheCurrentPlanDay() throws {
+        let now = try #require(Timestamp.parse("2026-12-08T02:00:00+09:00"))
+        let boundary = now.addingTimeInterval(7200)
+        func task(_ title: String, planned: Bool = false, start: Date? = nil, due: Date? = nil, done: Bool = false) -> TaskItem {
+            TaskItem(id: UUID(), title: title, dueAt: due, plannedAt: start, isPlannedToday: planned,
+                     category: "", statusIsDone: done, subs: [])
+        }
+        let tasks = [
+            task("今日の計画", planned: true), task("着手の約束", start: now), task("締切間近", due: boundary.addingTimeInterval(-1)),
+            task("完了済み", planned: true, done: true), task("明日の締切", due: boundary), task("日付なし"),
+            task("明日の約束", start: boundary), task("前日の締切", due: now.addingTimeInterval(-86_400)),
+        ]
+        let events = [
+            BusyInterval(start: now.addingTimeInterval(-7200), end: now, title: "終了した予定"),
+            BusyInterval(start: now, end: boundary.addingTimeInterval(3600), title: "境界をまたぐ予定"),
+            BusyInterval(start: boundary, end: boundary.addingTimeInterval(3600), title: "次の日の予定"),
+            BusyInterval(start: now, end: boundary, title: "生活時間帯", noTaskOnly: true),
+        ]
+        let topics = Store.memoryTopics(tasks: tasks, planDate: "2026-12-07", events: events, now: now)
+        #expect(topics == ["今日の計画", "着手の約束", "締切間近", "終了した予定", "境界をまたぐ予定"])
+        #expect(Store.memoryTopics(tasks: tasks, planDate: "2026-12-07", events: [], now: boundary) == ["明日の締切", "明日の約束"])
+        let kinds: [CallKind] = [.morning, .evening, .checkin, .nudge, .manual]
+        #expect(Set(kinds.map(\.memoryQuery)).count == kinds.count)
+    }
+
+    @MainActor @Test func callKeepsPlacementRulesFirstAndOnlySendsBoundedResults() throws {
+        let now = try #require(Timestamp.parse("2026-12-07T09:00:00+09:00"))
+        let store = try #require(SampleData.store())
+        store.tasks = [TaskItem(id: UUID(), title: "版画実習", dueAt: now, isPlannedToday: false, category: "", statusIsDone: false, subs: [])]
+        store.lifeBlocks = (0..<60).map { offset in
+            LifeBlock(kind: .other, blocksCalls: false, schedule: .weekly(weekdays: [2], startMinute: 600 + offset, endMinute: 620 + offset))
+        }
+        let records = (0..<8).map { "版画実習の教材\($0)" + String(repeating: "🎨", count: 160) }
+        let index = MemoryIndex(database: store.database, embedder: BigramEmbedder())
+        try index.remember(records, at: now)
+        let call = store.callStartInput(kind: .morning, now: now)
+        #expect(call.localMemories.count == 12)
+        #expect(call.localMemories.prefix(6).allSatisfy { $0.hasPrefix("作業を置かない時間 ") })
+        #expect(call.localMemories.suffix(6).allSatisfy { $0.hasPrefix("版画実習の教材") })
+        #expect(call.localMemories.allSatisfy { $0.utf16.count <= 300 })
+        let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(call)) as? [String: Any])
+        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories"])
+        #expect(encoded["localMemories"] as? [String] == call.localMemories)
+    }
+
     @Test func startBodyCarriesEveryFieldOfTheDayInput() throws {
         let routine = LifeRoutine(breakfast: 420, lunch: 720, dinner: 1140, prepMinutes: 30)
         let day = DayInput(now: Date(timeIntervalSince1970: 1_800_000_000), events: [], routine: routine)
