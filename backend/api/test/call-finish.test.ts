@@ -566,6 +566,72 @@ describe("端末だけで確かめる休息", () => {
   const rest = { ...extracted.items[0], ...note, restMinutes: 20 };
   const model = (items: object[]) => Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "休息", items }) } }] });
 
+  async function summaryOf(db: Db) {
+    const [call] = await db.select("fm_calls", `select=*&id=eq.${callId}`, callRow);
+    return call?.summary;
+  }
+
+  it.each([
+    { selected: [0, 1, 2], expected: "レポートは12/08 09:00開始。タスクは12/09 18:00締切。" },
+    { selected: [1], expected: "タスクは12/09 18:00締切。" },
+    { selected: [2], expected: "" },
+    { selected: [], expected: "" },
+  ])("休息を検出した通話で、承認したタスクだけを短くまとめる %#", async ({ selected, expected }) => {
+    const first = { ...extracted.items[0], title: "体調についての資料", kind: "report", goal: "睡眠", startAt: "2026-12-08T00:00:00Z" };
+    const second = { ...extracted.items[0], title: "手続き", dueAt: "2026-12-09 18:00" };
+    const memory = { ...extracted.items[0], group: "memory", title: "夕方は難しい" };
+    const asked = stubUpstreams({ model: model([first, second, memory, rest]) });
+    const { db } = fakePostgrest(morning);
+    const finished = await finish(db, { supportsLocalPlans: true, transcript: "確認" });
+    const { call, items } = z.object({ call: callRow, items: callItemRow.array() }).parse(await finished.json());
+    expect(call.summary).toBe("");
+    const acceptedIds = selected.map((index) => items[index]?.id);
+    const response = await postCall(db, "apply", { acceptedIds });
+    expect(await response.json()).toMatchObject({ applied: selected.length });
+    const summary = await summaryOf(db);
+    expect(summary).toBe(expected);
+    expect(summary).not.toMatch(/休息|体調|睡眠|夕方/);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("抽出に失敗してもメモで休息を検出し、承認した作業を時刻順に3件までまとめる", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { db } = fakePostgrest(morning);
+    stubUpstreams({ model: new Response(null, { status: 429 }) });
+    const tasks = [17, 11, 12, 10].map((hour) => ({
+      group: "task", title: `課題${String(hour)}`, startAt: `2026-12-08 ${String(hour)}:00`,
+    }));
+    const response = await finish(db, { noted: [note, ...tasks] });
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect((await postCall(db, "apply", { acceptedIds: items.map((item) => item.id) })).status).toBe(200);
+    expect(await summaryOf(db)).toBe("タスクは12/08 10:00開始。タスクは12/08 11:00開始。タスクは12/08 12:00開始。ほか1件。");
+  });
+
+  it("承認が確定しなければ空、再送では既に承認した変更を含めて同じ要約に戻す", async () => {
+    const plan = { id: itemId, call_id: callId, item_group: "plan", title: "変更", accepted: null,
+      detail: { taskId: crypto.randomUUID(), taskTitle: "体調", summaryFromApproval: true, startAt: "2026-12-08T10:00:00Z" } };
+    const task = { ...plan, id: crypto.randomUUID(), item_group: "task", detail: { summaryFromApproval: true } };
+    const { db } = fakePostgrest(morning, [plan, task]);
+    expect((await postCall(db, "apply", { acceptedIds: [crypto.randomUUID()] })).status).toBe(409);
+    expect(await summaryOf(db)).toBe("");
+    await postCall(db, "apply", { acceptedIds: [plan.id] });
+    expect(await summaryOf(db)).toBe("タスクは12/08 19:00開始。");
+    for (const id of [task.id, plan.id]) {
+      await postCall(db, "apply", { acceptedIds: [id] });
+      expect(await summaryOf(db)).toBe("タスクは12/08 19:00開始。タスクを追加。");
+    }
+  });
+
+  it.each(["", extracted.summary])("休息のない通話は承認後も元の要約を保つ %#", async (summary) => {
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ ...extracted, summary }) } }] }) });
+    const { db, sent } = fakePostgrest(morning);
+    const response = await finish(db, { transcript: "確認" });
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect((await postCall(db, "apply", { acceptedIds: items.map((item) => item.id) })).status).toBe(200);
+    expect(await summaryOf(db)).toBe(summary);
+    expect(sent.filter((entry) => entry.table === "fm_calls" && entry.method === "PATCH")).toHaveLength(1);
+  });
+
   it("言い直しの最後の時刻と分数だけを返し、確認項目・要約・反映の記憶に残さない", async () => {
     const other = { ...extracted.items[0], group: "plan", title: "見直し" };
     const duplicate = { ...other, group: "memory", title: "休息をとる", lasting: true };

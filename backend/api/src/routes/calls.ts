@@ -165,6 +165,7 @@ const itemDetail = z.object({
   weight: callWeight.nullable().catch(null).default(null),
   callRule: callRule.nullable().default(null),
   restMinutes: restMinutes.optional(),
+  summaryFromApproval: z.literal(true).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   category: z.string().nullable().default(null),
@@ -243,6 +244,26 @@ function withNotedTimes(row: ReviewRow, note: NotedItem | undefined, timeZone: s
       startAt: row.detail.startAt ?? normalizeDateTime(note.startAt, timeZone),
     },
   };
+}
+
+async function summarizeApprovedTasks(db: Db, callId: string, timeZone: string) {
+  const approved = await db.select("fm_call_items", `select=item_group,detail&call_id=eq.${callId}&accepted=is.true&order=id.asc`,
+    callItemRow.pick({ item_group: true, detail: true }));
+  const tasks = approved.flatMap((item) => {
+    if (item.item_group === "memory" || item.detail.summaryFromApproval !== true) return [];
+    const { taskId, kind, startAt, dueAt, restMinutes } = itemDetail.parse(item.detail);
+    const at = startAt ?? dueAt;
+    if (restMinutes || (item.item_group === "plan" && (!taskId || !at))) return [];
+    const label = kind ? taskKindSpec(kind).label : "タスク";
+    if (!at) return [{ at: Number.MAX_SAFE_INTEGER, text: `${label}を追加` }];
+    const date = Date.parse(at);
+    const stamp = localIso(date, timeZone).slice(5, 16).replace("-", "/").replace("T", " ");
+    return [{ at: date, text: `${label}は${stamp}${startAt ? "開始" : "締切"}` }];
+  }).sort((a, b) => a.at - b.at);
+  if (tasks.length === 0) return;
+  const parts = tasks.slice(0, 3).map((task) => task.text);
+  if (tasks.length > 3) parts.push(`ほか${String(tasks.length - 3)}件`);
+  await db.update("fm_calls", `id=eq.${callId}`, { summary: parts.join("。") + "。" }, callRow);
 }
 
 interface CreatedTask { id: string; kind: TaskKind | null; statedMinutes: number | null }
@@ -444,6 +465,10 @@ export const calls = new Hono<AppEnv>()
       });
       rowKeys.add(key);
     }
+    const summaryFromApproval = restItems.length > 0 || restNotes.length > 0 || ("summary" in result && result.summary.includes("休息"));
+    if (summaryFromApproval) {
+      for (const row of rows) if (row.item_group !== "memory") row.detail.summaryFromApproval = true;
+    }
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
     const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
     let call = started;
@@ -451,7 +476,7 @@ export const calls = new Hono<AppEnv>()
       const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
         ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
         ended_at: new Date().toISOString(),
-        summary: restItems.length || restNotes.length || result.summary.includes("休息") ? "" : result.summary.slice(0, 400),
+        summary: summaryFromApproval ? "" : result.summary.slice(0, 400),
       }, callRow);
       if (!ended) throw new HttpError(404, "call_not_found");
       call = ended;
@@ -489,6 +514,9 @@ export const calls = new Hono<AppEnv>()
       planCreated(db, c.env, changes.created),
       syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
     ]);
+    if (applied > 0 && items.some((item) => item.detail.summaryFromApproval === true)) {
+      await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);
+    }
     return c.json({ applied, decomposed, decomposeFailed: failed });
   })
   .get("/calls", async (c) => {
