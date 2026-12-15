@@ -12,7 +12,7 @@ process.stdout.write(readFileSync(template, "utf8").replace("__MODEL__", () => p
 JS
 }
 case "${1:-}" in
-  health) curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8000/health ;;
+  health) curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:8001/health ;;
   status) launchctl print "$domain/$label" ;;
   render-plist) render ;;
   start)

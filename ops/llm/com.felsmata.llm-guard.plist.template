@@ -5,7 +5,7 @@
   <key>ProgramArguments</key><array>
     <string>/opt/homebrew/bin/llama-server</string>
     <string>--host</string><string>127.0.0.1</string>
-    <string>--port</string><string>8000</string>
+    <string>--port</string><string>8001</string>
     <string>--alias</string><string>local-guard</string>
     <string>--model</string><string>__MODEL__</string>
   </array>
