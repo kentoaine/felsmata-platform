@@ -359,6 +359,7 @@ struct CallFinishTests {
         let body = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
         #expect(body["supportsLocalPlans"] as? Bool == true)
         #expect(body["supportsPlacementRules"] as? Bool == true)
+        #expect(body["supportsOneOffPlans"] as? Bool == true)
         try #require(session.items.map(\.on) == [true, false, false])
         session.items[1].on = acceptRest
         session.items[2].on = acceptPlacement
