@@ -251,12 +251,16 @@ struct CallSessionView: View {
                         if feedbackFailed { Text("保存できませんでした").font(.footnote) }
                     }
                     ForEach(ReviewGroup.allCases, id: \.self) { group in
-                        if session.items.contains(where: { $0.group == group && !$0.isWorkStyle }) {
-                            reviewSection(group)
+                        let belongs = { (item: ReviewItem) in item.group == group && !item.isWorkStyle && item.callRule == nil }
+                        if session.items.contains(where: belongs) {
+                            reviewSection(group.rawValue, symbol: group.symbol, color: group.color, belongs: belongs)
                         }
                     }
                     if session.items.contains(where: \.isWorkStyle) {
-                        reviewSection(.memory, workStyle: true)
+                        reviewSection("進め方", symbol: "slider.horizontal.3", color: Theme.blue, belongs: \.isWorkStyle)
+                    }
+                    if session.items.contains(where: { $0.callRule != nil }) {
+                        reviewSection("電話の時刻", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
                     }
                 }
             }
@@ -323,13 +327,12 @@ struct CallSessionView: View {
         .buttonStyle(.plain)
     }
 
-    private func reviewSection(_ group: ReviewGroup, workStyle: Bool = false) -> some View {
-        let belongs = { (item: ReviewItem) in item.group == group && item.isWorkStyle == workStyle }
+    private func reviewSection(_ title: String, symbol: String, color: Color, belongs: @escaping (ReviewItem) -> Bool) -> some View {
         let firstID = session.items.first(where: belongs)?.id
         return VStack(alignment: .leading, spacing: 8) {
-            Label(workStyle ? "進め方" : group.rawValue, systemImage: workStyle ? "slider.horizontal.3" : group.symbol)
+            Label(title, systemImage: symbol)
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(workStyle ? Theme.blue : group.color)
+                .foregroundStyle(color)
             VStack(spacing: 0) {
                 ForEach($session.items) { $item in
                     if belongs(item) {
@@ -338,6 +341,9 @@ struct CallSessionView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 if let weight = item.weight {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
+                                } else if let rule = item.callRule {
+                                    Label(item.title, systemImage: rule.symbol)
+                                        .font(.system(size: 15, weight: .semibold)).monospacedDigit()
                                 } else {
                                     Text(item.title).font(.system(size: 15, weight: .semibold))
                                 }

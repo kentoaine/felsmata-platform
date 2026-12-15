@@ -30,17 +30,21 @@ enum LifeBlockSchedule {
         return result
     }
 
-    static func callBusy(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date) -> [CallRules.Span] {
+    static func callBusy(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date) -> (busy: [CallRules.Span], avoidCalls: [CallRules.Span]) {
         let until = now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 24 * 3600))
-        var busy = Array(calendarEvents.lazy
+        let busy = Array(calendarEvents.lazy
             .filter { $0.end > now && $0.start < until && $0.end > $0.start }
             .prefix(maxBusy)
             .map { CallRules.Span(start: $0.start, end: $0.end) })
-        let available = maxBusy - busy.count
-        guard available > 0 else { return busy }
-        let occurrences = occurrences(of: blocks.filter(\.blocksCalls), in: now..<until)
-        busy += occurrences.prefix(available).map { CallRules.Span(start: $0.start, end: $0.end) }
-        return busy
+        var quiet: [CallRules.Span] = []
+        for span in occurrences(of: blocks.filter(\.blocksCalls), in: now..<until) {
+            if let last = quiet.last, last.end >= span.start || quiet.count == maxBusy {
+                quiet[quiet.count - 1].end = max(last.end, span.end)
+            } else {
+                quiet.append(CallRules.Span(start: span.start, end: span.end))
+            }
+        }
+        return (busy, quiet)
     }
 
     static func occurrences(of blocks: [LifeBlock], in window: Range<Date>) -> [Occurrence] {

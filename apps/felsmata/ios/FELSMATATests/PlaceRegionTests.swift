@@ -15,7 +15,12 @@ private actor RegionTransport {
             let body = try #require(request.httpBody)
             sent.append(try APIClient.decoder.decode(Schedule.self, from: body).checkinAfter)
             let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            #expect(Set(object.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "checkinAfter"])
+            let base: Set<String> = ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "checkinAfter"]
+            #expect(Set(object.keys).subtracting(["avoidCalls"]) == base)
+            if let times = object["avoidCalls"] {
+                let spans = try #require(times as? [[String: String]])
+                #expect(spans.allSatisfy { Set($0.keys) == ["start", "end"] })
+            }
         }
         return try await server.respond(to: request)
     }

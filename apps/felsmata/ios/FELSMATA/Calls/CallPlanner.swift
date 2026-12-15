@@ -127,6 +127,7 @@ struct CallRules: Encodable, Equatable {
     var eveningMinutes: Int?
     var bedtimeMinutes: Int
     var busy: [Span]
+    var avoidCalls: [Span] = []
     var checkinAfter: [Date]
 
     func encode(to encoder: Encoder) throws {
@@ -136,11 +137,12 @@ struct CallRules: Encodable, Equatable {
         try container.encode(eveningMinutes, forKey: .eveningMinutes)
         try container.encode(bedtimeMinutes, forKey: .bedtimeMinutes)
         try container.encode(busy, forKey: .busy)
+        if !avoidCalls.isEmpty { try container.encode(avoidCalls, forKey: .avoidCalls) }
         try container.encode(checkinAfter, forKey: .checkinAfter)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, checkinAfter
+        case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, avoidCalls, checkinAfter
     }
 }
 
@@ -184,11 +186,12 @@ enum CallPlanner {
             explored = explored || candidate.unexplored
             if selected.count == 4 { break }
         }
+        let times = LifeBlockSchedule.callBusy(calendarEvents: events, blocks: lifeBlocks, now: now)
         return CallRules(timeZone: calendar.timeZone.identifier,
                          morningMinutes: profile.morningCallMinutes,
                          eveningMinutes: profile.eveningCallMinutes,
                          bedtimeMinutes: profile.bedtimeMinutes,
-                         busy: LifeBlockSchedule.callBusy(calendarEvents: events, blocks: lifeBlocks, now: now),
+                         busy: times.busy, avoidCalls: times.avoidCalls,
                          checkinAfter: selected)
     }
 }

@@ -594,6 +594,8 @@ describe("電話の規則の提案", () => {
     const response = await finish(db, { noted: [{ group: "memory", title: "時間を変える" }] });
     expect(response.status).toBe(200);
     expect(asked[0]?.system).toContain("callRule");
+    expect(asked[0]?.system).toContain("場所名は書かない");
+    expect(asked[0]?.system).not.toContain("作業しやすい時間帯や場所");
     const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
     expect(items).toMatchObject([
       { title: "朝の電話を止める", detail: { callRule: { kind: "stopMorning" }, category: null } },

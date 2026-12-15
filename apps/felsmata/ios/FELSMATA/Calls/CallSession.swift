@@ -334,51 +334,37 @@ final class CallSession: Identifiable {
             if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
             return false
         }
+        let rules = selected.compactMap(\.callRule)
+        do {
+            try await store.applyCallPreferences(rules)
+        } catch {
+            applyFailure = "電話の設定を保存できませんでした。もう一度お試しください"
+            return false
+        }
         forgetTranscript(callID)
         do {
-            try store.memory.remember(selected.filter { $0.group == .memory && !$0.isWorkStyle }.map(\.title))
+            try store.memory.remember(selected.filter { $0.group == .memory && !$0.isWorkStyle && $0.callRule == nil }.map(\.title))
         } catch {
             Self.logger.error("memory_index_failed")
         }
-        await store.load()
+        if !rules.isEmpty, rules.count == selected.count { await store.refreshCalls() }
+        else { await store.load() }
         hasApplied = true
         decomposeFailedCount = response.decomposeFailed?.count ?? 0
         return true
     }
-}
 
-#if DEBUG
-extension CallSession {
-    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved。
-    static func sample(_ scene: String, store: Store) -> CallSession {
-        let session = CallSession(kind: .manual, store: store)
-        session.callID = UUID()
-        session.seconds = 185
-        session.caught = [.task, .plan, .task, .memory]
-        session.noted = [
-            NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
-            NotedItem(group: "plan", title: "十八時から二十五分、水理学の課題"),
-            NotedItem(group: "memory", title: "夜は十八時以降に二十五分単位で課題を入れるのが合っている"),
-        ]
-        let long = "わかった、整理するね。今日やるのは水理学の課題、トータルヘルスマネジメント、SDGs研究演習の三つで、木曜までに英語プレゼンのスライド、"
-            + "土曜までに京都ミトのコラボのスライド、来週日曜までに実験レポートとその発表スライドだね。まず水理学の課題、何ができたら終わり？"
-        switch scene {
-        case "long":
-            session.lines = [CallLine(fromAI: false, text: "今日やるべきことをまとめたい"), CallLine(fromAI: true, text: long)]
-            session.aiTalking = true
-            session.phase = .talking
-        case "longest":
-            session.lines = [CallLine(fromAI: false, text: "今日やるべきことをまとめたい"), CallLine(fromAI: true, text: long + long + long)]
-            session.aiTalking = true
-            session.phase = .talking
-        case "unsaved":
-            session.finishFailure = APIClient.Failure.note(for: APIClient.Failure.server(status: 502, code: "model_error"))
-            session.phase = .review
-        default:
-            session.lines = [CallLine(fromAI: true, text: "テストさん、どないしたん？"), CallLine(fromAI: false, text: "一旦タスクを整理したい")]
-            session.phase = .talking
-        }
-        return session
+    #if DEBUG
+    convenience init(sampleLines: [CallLine], notes: [NotedItem], store: Store, talking: Bool = false, failure: String? = nil) {
+        self.init(kind: .manual, store: store)
+        callID = UUID()
+        seconds = 185
+        caught = [.task, .plan, .task, .memory]
+        noted = notes
+        lines = sampleLines
+        aiTalking = talking
+        finishFailure = failure
+        phase = failure == nil ? .talking : .review
     }
+    #endif
 }
-#endif

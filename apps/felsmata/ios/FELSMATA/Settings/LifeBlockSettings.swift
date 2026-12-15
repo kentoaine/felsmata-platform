@@ -67,7 +67,7 @@ extension LifeBlock.Schedule {
         (1...7).filter { weekdays.contains($0) }.map { weekdayNames[$0 - 1] }.joined(separator: "・")
     }
 
-    fileprivate var summary: String {
+    var summary: String {
         switch self {
         case let .weekly(weekdays, start, end):
             let nextDay = end < start ? "翌" : ""
