@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { buildPlan, planDateFor, type ChooserInput, type SlotChooser, type TodayResponse } from "../src/index.js";
+import { buildPlan, napInterval, planDateFor, type ChooserInput, type SlotChooser, type TodayResponse } from "../src/index.js";
 import { sleepWindow } from "../src/sleep.js";
 import { atLocal, iso } from "../src/time.js";
 import { events, student } from "./fixtures.js";
@@ -53,6 +53,17 @@ describe("sleep window", () => {
 });
 
 describe("plan", () => {
+  it("正午をまたぐ空きでは正午から20分を取り、プロフィールの最終開始時刻までに入らなければ返さない", () => {
+    const input = student({ now: "2026-11-02T09:00:00+09:00" });
+    input.profile.napLatestStartMinute = 13 * 60;
+    const noon = atLocal(input.date, 12 * 60, tz);
+    const minute = 60_000;
+    expect(napInterval(input, [noon - 30 * minute, noon + 20 * minute])).toEqual([noon, noon + 20 * minute]);
+    expect(napInterval(input, [noon - 30 * minute, noon + 19 * minute])).toBeUndefined();
+    expect(napInterval(input, [noon + 60 * minute, noon + 90 * minute])).toEqual([noon + 60 * minute, noon + 80 * minute]);
+    expect(napInterval(input, [noon + 61 * minute, noon + 90 * minute])).toBeUndefined();
+  });
+
   it("suggests a short nap right now after a short night", async () => {
     const plan = await buildPlan(student());
     expect(plan.now).toMatchObject({ kind: "nap", title: "昼寝 20分", reason: "昨夜は5時間40分だったから" });

@@ -18,6 +18,7 @@ export interface PendingStep {
   load: TaskLoad;
   dueAt: number | null;
   todayBudgetMinutes: number;
+  earliestWindowStart?: number;
 }
 
 export interface Block {
@@ -110,6 +111,7 @@ function scheduleFocus({ capacity, now, noon, steps, windows }: PlacementInput):
       const candidates = cursor < noon ? ordered : afternoon;
       const fits = (candidate: PendingStep) =>
         !scheduled.has(candidate) && candidate.minutes <= capacity.blockMinutes
+        && (candidate.earliestWindowStart === undefined || window.start >= candidate.earliestWindowStart)
         && (spent.get(candidate.taskId) ?? 0) + candidate.minutes <= candidate.todayBudgetMinutes
         && focusMinutes + candidate.minutes <= capacity.maxFocusMinutes
         && cursor + candidate.minutes * MINUTE <= window.end;

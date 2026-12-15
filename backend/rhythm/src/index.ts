@@ -29,7 +29,7 @@ export { planAdjustmentConflicts } from "./adjustments.js";
 export { planChanges } from "./plan-changes.js";
 export { delayedTaskProposals, estimateThroughput, type DelayedTaskProposal, type ThroughputEstimate } from "./planning-history.js";
 export { DEFAULT_PROFILE, MIN_SLEEP_NEED_MINUTES, sleepWindow } from "./sleep.js";
-export { DEFAULT_TASK_MINUTES } from "./slots.js";
+export { DEFAULT_TASK_MINUTES, NAP_DEBT_MINUTES, napInterval } from "./slots.js";
 export { weatherFreshness, sleepFreshness } from "./freshness.js";
 export { EVIDENCE } from "./evidence.js";
 export { openAIChooser, type OpenAIChooserOptions } from "./openai.js";
