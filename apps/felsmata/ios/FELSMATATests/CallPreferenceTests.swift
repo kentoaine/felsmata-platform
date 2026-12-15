@@ -7,6 +7,8 @@ private actor PreferenceRecorder {
     private(set) var accepted: [UUID] = []
     private(set) var schedule: Data?
     private(set) var plan: Data?
+    private(set) var applyCount = 0
+    private(set) var supportsMemoryChanges = false
     private var rejectOnce: String?
 
     init(rejectOnce: String? = nil) { self.rejectOnce = rejectOnce }
@@ -18,8 +20,10 @@ private actor PreferenceRecorder {
             throw APIClient.Failure.offline
         }
         if path.hasSuffix("/apply") {
+            applyCount += 1
             struct Selection: Decodable { let acceptedIds: [UUID] }
             accepted = try JSONDecoder().decode(Selection.self, from: request.httpBody ?? Data()).acceptedIds
+            supportsMemoryChanges = request.url?.query == "supportsMemoryChanges=true"
         }
         if request.httpMethod == "PUT", path == "/v1/calls/schedule" { schedule = request.httpBody }
         if path == "/v1/plan/today" { plan = request.httpBody }
@@ -34,6 +38,96 @@ struct CallPreferenceTests {
         let api = APIClient(baseURL: sample.api.baseURL, accessToken: sample.api.accessToken,
                             transport: { try await recorder.respond(to: $0) })
         return Store(api: api, database: sample.database, sources: sample.sources)
+    }
+
+    @Test func memoryChangesRequireSelectionAndUpdateTheIndexAfterSuccessOnly() async throws {
+        let recorder = PreferenceRecorder(rejectOnce: "/apply")
+        let store = try store(recorder)
+        let session = CallSession.sample("memory", store: store)
+        try #require(session.items.count == 3)
+        #expect(session.items.map { $0.memoryChange?.action } == [.add, .update, .remove])
+        #expect(session.items.allSatisfy { !$0.on })
+        let original = session.items.compactMap { $0.memoryChange?.before }
+        let unaffected = "毎週月曜は提出物を確認する"
+        try store.memory.remember(original + [unaffected])
+        #expect(ReviewSelection(session.items).ids.isEmpty)
+        session.items[1].on = true
+        session.items[2].on = true
+        #expect(!(await session.apply()))
+        #expect(Set(try store.memory.all().map(\.body)) == Set(original + [unaffected]))
+        #expect(await session.apply())
+        #expect(await recorder.supportsMemoryChanges)
+        #expect(await recorder.accepted == session.items.dropFirst().map(\.id))
+        #expect(Set(try store.memory.all().map(\.body)) == Set([session.items[1].title, unaffected]))
+        #expect(!(await session.apply()))
+    }
+
+    @Test func approvedMemoryRetriesOnlyTheLocalWriteAndCannotBeSkipped() async throws {
+        let recorder = PreferenceRecorder()
+        let store = try store(recorder)
+        let session = CallSession.sample("memory", store: store)
+        let original = try #require(session.items[1].memoryChange?.before)
+        try store.memory.remember([original])
+        try await store.database.queue.write { db in
+            try db.execute(sql: "CREATE TRIGGER rejectIndex BEFORE INSERT ON memory BEGIN SELECT RAISE(ABORT, 'rejected'); END")
+        }
+        session.items[1].on = true
+        #expect(!(await session.apply()))
+        #expect(session.selectionLocked && session.applyFailure != nil)
+        #expect(try store.memory.all().map(\.body) == [original])
+        await session.skipAll()
+        try await store.database.queue.write { db in try db.execute(sql: "DROP TRIGGER rejectIndex") }
+        #expect(await session.apply())
+        #expect(await recorder.applyCount == 1)
+        #expect(try store.memory.all().map(\.body) == [session.items[1].title])
+    }
+
+    @Test func memoryReviewPresentsTheActionAndBothSidesOfAnEdit() throws {
+        let session = CallSession.sample("memory", store: try store(PreferenceRecorder()))
+        let rows = try session.items.map { item in
+            MemoryChangeRow(change: try #require(item.memoryChange), title: item.title)
+        }
+        #expect(ReviewGroup.memory.rawValue == "覚えていること")
+        #expect(rows.map(\.symbol) == ["plus", "arrow.right", "minus"])
+        #expect(rows.map(\.spoken) == ["追加、下書きは手書きで始める", "変更、ゼミは火曜の午後から、ゼミは木曜の午後へ", "削除、毎週金曜に実験がある"])
+    }
+
+    @Test func addingKeepsUnselectedOriginalAndSkippingDoesNotWrite() async throws {
+        let recorder = PreferenceRecorder()
+        let store = try store(recorder)
+        let session = CallSession.sample("memory", store: store)
+        let before = try #require(session.items.last?.memoryChange?.before)
+        try store.memory.remember([before])
+        session.items[0].on = true
+        #expect(await session.apply())
+        #expect(await recorder.accepted == [session.items[0].id])
+        let expected = Set([session.items[0].title, before])
+        #expect(Set(try store.memory.all().map(\.body)) == expected)
+        let skipped = CallSession.sample("memory", store: store)
+        skipped.items[2].on = true
+        await skipped.skipAll()
+        #expect(await recorder.applyCount == 2)
+        #expect(await recorder.accepted.isEmpty)
+        #expect(Set(try store.memory.all().map(\.body)) == expected)
+    }
+
+    @Test func memoryReviewDecodesBothVersionsAndRejectsAmbiguousActions() throws {
+        let old = "講義は月曜の午前"
+        let id = UUID()
+        let data = Data(#"{"action":"update","id":"\#(id)","before":"\#(old)"}"#.utf8)
+        let change = try APIClient.decoder.decode(MemoryChangeDTO.self, from: data)
+        var item = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "memory", title: "講義は火曜の午前",
+                               detail: CallItemDetail(memoryChange: change))
+        #expect(ReviewItem(item)?.memoryChange?.before == old)
+        #expect(ReviewItem(item)?.on == false)
+        item.detail.callRule = CallRuleDTO(kind: .stopMorning)
+        #expect(ReviewItem(item) == nil)
+        item.detail = CallItemDetail(memoryChange: MemoryChangeDTO(action: .remove, id: id))
+        #expect(ReviewItem(item) == nil)
+        item.detail = CallItemDetail(memoryChange: MemoryChangeDTO(action: .add, id: id, before: old))
+        #expect(ReviewItem(item) == nil)
+        item.detail = CallItemDetail()
+        #expect(ReviewItem(item)?.on == true)
     }
 
     @Test func onlyApprovedChangesReachProfileLocalBlocksAndNextSchedule() async throws {

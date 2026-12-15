@@ -40,6 +40,8 @@ final class CallSession: Identifiable {
     private(set) var isApplying = false
     private(set) var decomposeFailedCount = 0
     private var hasApplied = false
+    private var acceptedReview: (selection: ReviewSelection, response: CallApplyResponse)?
+    var selectionLocked: Bool { acceptedReview != nil }
     private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
@@ -253,10 +255,9 @@ final class CallSession: Identifiable {
         guard let callID, let unfinished else { return }
         phase = .wrappingUp
         do {
-            let finished: CallFinishResponse = try await store.api.send(
-                "POST", "/v1/calls/\(callID.uuidString)/finish",
-                CallFinishInput(conversationId: unfinished.conversationId, noted: noted, transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit)),
-                timeout: Self.finishTimeout)
+            let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
+                                        transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit))
+            let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
             items = finished.items.compactMap { ReviewItem($0) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
@@ -285,7 +286,7 @@ final class CallSession: Identifiable {
     /// 項目がサーバーで変わっていたら読み直す。文字起こしが端末に残っていればまとめ直し、無ければ確かめていない項目を取り直す。
     private func reloadItems() async {
         guard unfinished == nil, let callID else { return await finish() }
-        let pending: PendingReviewsResponse? = try? await store.api.get("/v1/calls/pending")
+        let pending = try? await store.api.pendingCalls()
         if let latest = pending?.calls.first(where: { $0.call.id == callID }) {
             items = latest.items.compactMap { ReviewItem($0) } + items.filter { $0.rest != nil }
         }
@@ -304,7 +305,8 @@ final class CallSession: Identifiable {
 
     /// 反映しないと決めた。全部を見送ったことをサーバーに伝える。届かなければ、通話の画面に確かめていない項目として残る。
     func skipAll() async {
-        guard let callID, phase == .review, finishFailure == nil, !items.isEmpty else { return }
+        guard let callID, phase == .review, finishFailure == nil, !items.isEmpty,
+              !isApplying, !selectionLocked else { return }
         let sent = try? await store.api.applyCall(callID, accepting: [])
         if sent == nil { Self.logger.error("skip_failed") } else { forgetTranscript(callID) }
         await store.refreshCalls()
@@ -315,17 +317,26 @@ final class CallSession: Identifiable {
         isApplying = true
         defer { isApplying = false }
         applyFailure = nil
-        let selection = ReviewSelection(items)
-        let response: CallApplyResponse
-        do {
-            response = try await store.api.applyCall(callID, accepting: selection.ids, timeout: Self.finishTimeout)
-            guard response.applied == selection.ids.count else {
-                applyFailure = "選んだ\(selection.ids.count)件のうち\(response.applied)件だけ反映されました"
+        if acceptedReview == nil {
+            let selection = ReviewSelection(items)
+            do {
+                let response = try await store.api.applyCall(callID, accepting: selection.ids, timeout: Self.finishTimeout)
+                guard response.applied == selection.ids.count else {
+                    applyFailure = "選んだ\(selection.ids.count)件のうち\(response.applied)件だけ反映されました"
+                    return false
+                }
+                acceptedReview = (selection, response)
+            } catch {
+                applyFailure = APIClient.Failure.note(for: error)
+                if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
                 return false
             }
+        }
+        guard let (selection, response) = acceptedReview else { return false }
+        do {
+            try store.memory.remember(selection.memories, changes: selection.memoryChanges)
         } catch {
-            applyFailure = APIClient.Failure.note(for: error)
-            if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
+            applyFailure = "このiPhoneの記憶を更新できませんでした。もう一度お試しください"
             return false
         }
         do {
@@ -335,11 +346,6 @@ final class CallSession: Identifiable {
             return false
         }
         forgetTranscript(callID)
-        do {
-            try store.memory.remember(selection.memories)
-        } catch {
-            Self.logger.error("memory_index_failed")
-        }
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
         hasApplied = true

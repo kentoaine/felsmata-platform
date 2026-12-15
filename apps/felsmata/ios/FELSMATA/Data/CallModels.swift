@@ -65,6 +65,22 @@ struct CallItemDetail: Codable, Equatable {
     var weight: WeightChangeDTO?
     var callRule: CallRuleDTO?
     var restMinutes: Int?
+    var memoryChange: MemoryChangeDTO?
+}
+
+struct MemoryChangeDTO: Codable, Equatable {
+    enum Action: String, Codable { case add, update, remove }
+    var action: Action
+    var id: UUID?
+    var before: String?
+
+    var isValid: Bool {
+        switch action {
+        case .add: id == nil && before == nil
+        case .update, .remove:
+            id != nil && before.map { $0.utf16.count <= 400 && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == true
+        }
+    }
 }
 
 /// 通話で本人が決めた「進め方」の変更。倍率と省略は反映後の値で届く。
@@ -97,8 +113,18 @@ struct CallApplyResponse: Decodable {
 }
 
 extension APIClient {
+    private static let reviewQuery = "?supportsMemoryChanges=true"
+
+    func finishCall(_ callID: UUID, input: CallFinishInput, timeout: TimeInterval) async throws -> CallFinishResponse {
+        try await send("POST", "/v1/calls/\(callID.uuidString)/finish\(Self.reviewQuery)", input, timeout: timeout)
+    }
+
+    func pendingCalls() async throws -> PendingReviewsResponse {
+        try await get("/v1/calls/pending\(Self.reviewQuery)")
+    }
+
     func applyCall(_ callID: UUID, accepting ids: [UUID], timeout: TimeInterval = 30) async throws -> CallApplyResponse {
-        try await send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids], timeout: timeout)
+        try await send("POST", "/v1/calls/\(callID.uuidString)/apply\(Self.reviewQuery)", ["acceptedIds": ids], timeout: timeout)
     }
 }
 

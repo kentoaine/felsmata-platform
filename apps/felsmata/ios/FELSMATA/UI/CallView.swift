@@ -276,17 +276,17 @@ struct CallSessionView: View {
 
             let count = session.items.filter(\.on).count
             if !session.items.isEmpty {
-                reviewButton("\(count)", symbol: "checkmark") {
+                reviewButton(session.selectionLocked ? "もう一度保存" : "\(count)", symbol: "checkmark") {
                     Task {
                         guard await session.apply(), session.decomposeFailedCount == 0 else { return }
                         showTasks()
                     }
                 }
                 .dimmedWhenDisabled(count == 0)
-                .accessibilityLabel("\(count)件を反映")
+                .accessibilityLabel(session.selectionLocked ? "もう一度保存" : "\(count)件を反映")
             }
 
-            Button(session.items.isEmpty ? "閉じる" : "しない") {
+            Button(session.items.isEmpty || session.selectionLocked ? "閉じる" : "しない") {
                 store.activeCall = nil
                 Task { await session.skipAll() }
             }
@@ -341,6 +341,8 @@ struct CallSessionView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 if let weight = item.weight {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
+                                } else if let change = item.memoryChange {
+                                    MemoryChangeRow(change: change, title: item.title)
                                 } else if let rest = item.rest {
                                     Label(item.title, systemImage: "cup.and.saucer.fill")
                                         .font(.subheadline.weight(.semibold)).monospacedDigit()
@@ -360,6 +362,7 @@ struct CallSessionView: View {
                             }
                         }
                         .tint(Theme.fill)
+                        .disabled(session.selectionLocked)
                         .frame(minHeight: 56)
                     }
                 }

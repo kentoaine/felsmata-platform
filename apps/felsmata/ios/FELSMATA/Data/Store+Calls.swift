@@ -56,7 +56,7 @@ extension Store {
         let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
         unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
         let local = Set(unfinishedCalls.map(\.callId))
-        let pending = ((try? await api.get("/v1/calls/pending")) as PendingReviewsResponse?)?.calls ?? pendingReviews
+        let pending = (try? await api.pendingCalls())?.calls ?? pendingReviews
         pendingReviews = pending.filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
     }
 
@@ -93,9 +93,7 @@ extension Store {
 
     func forget(_ memory: MemoryDTO) async throws {
         try await api.delete("/v1/memories/\(memory.id.uuidString)")
-        for record in try self.memory.all() where record.body == memory.body {
-            if let id = record.id { try self.memory.forget(id) }
-        }
+        try self.memory.remember(changes: [.init(before: memory.body)])
     }
 
     func callEndedBySystem(_ callKitID: UUID) {

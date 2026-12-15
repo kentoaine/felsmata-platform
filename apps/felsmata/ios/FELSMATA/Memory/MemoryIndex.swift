@@ -78,13 +78,26 @@ struct MemoryIndex {
         self.embedder = embedder ?? ContextualEmbedder() ?? BigramEmbedder()
     }
 
-    func remember(_ texts: [String], at: Date = .now) throws {
+    struct Change {
+        var before: String?
+        var after: String?
+    }
+
+    func remember(_ texts: [String] = [], changes: [Change] = [], at: Date = .now) throws {
+        guard !texts.isEmpty || !changes.isEmpty else { return }
+        func indexedText(_ text: String) -> String {
+            String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+        }
+        let previous = changes.compactMap(\.before).map(indexedText)
+        let additions = texts.map(indexedText).filter { $0.count >= 8 } + changes.compactMap(\.after).map(indexedText)
         try database.queue.write { db in
-            for text in texts {
-                let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard body.count >= 8, let vector = embedder.vector(for: body),
+            for body in previous {
+                try MemoryRecord.filter(Column("body") == body).deleteAll(db)
+            }
+            for body in additions {
+                guard let vector = embedder.vector(for: body),
                       try MemoryRecord.filter(Column("body") == body).fetchCount(db) == 0 else { continue }
-                var record = MemoryRecord(at: at, body: String(body.prefix(300)), model: embedder.model, vector: Vectors.data(vector))
+                var record = MemoryRecord(at: at, body: body, model: embedder.model, vector: Vectors.data(vector))
                 try record.insert(db)
             }
         }
