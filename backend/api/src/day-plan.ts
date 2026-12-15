@@ -54,6 +54,7 @@ export interface DayPlanInput {
   profile: ProfileRow;
   events: BusyInterval[];
   sleep: SleepNight[];
+  offerRest?: boolean;
   meals?: MealClockMinutes;
   prepMinutes?: number;
   tasks: TaskWithSteps[];
@@ -269,6 +270,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     events,
     noTaskIntervals: input.events.filter((event) => event.noTaskOnly),
     sleep: input.sleep.map((night) => ({ ...night, source: "wearable" as const })),
+    offerRest: input.offerRest,
     tasks: open.map((task) => ({
       id: task.id,
       title: task.title,
@@ -298,7 +300,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     steps: first.steps,
   });
   const placement = { ...rest, blocks: [...first.blocks, ...rest.blocks].sort((a, b) => a.start - b.start) };
-  const proposedRest = axes?.sleep === "low" || plan.sleepDebtMinutes >= NAP_DEBT_MINUTES
+  const proposedRest = input.offerRest || axes?.sleep === "low" || plan.sleepDebtMinutes >= NAP_DEBT_MINUTES
     ? proposeRest(rhythmInput, plan, windows, placement.blocks) : undefined;
   return {
     date,

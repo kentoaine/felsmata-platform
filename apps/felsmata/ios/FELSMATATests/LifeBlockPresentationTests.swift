@@ -41,7 +41,7 @@ struct LifeBlockPresentationTests {
     }
 
     private func dayBody(_ routine: LifeRoutine) throws -> [String: Any] {
-        let input = DayInput(now: at(9), events: [], sleep: [], routine: routine)
+        let input = DayInput(now: at(9), events: [], routine: routine)
         let data = try APIClient.encoder.encode(input)
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }

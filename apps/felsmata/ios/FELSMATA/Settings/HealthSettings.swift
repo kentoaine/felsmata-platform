@@ -56,6 +56,8 @@ struct HealthSettings: View {
                 if failed { Text("つなげませんでした").foregroundStyle(Theme.text3) }
             } header: {
                 Text("Oura")
+            } footer: {
+                Text("Oura を選ぶと、Oura の記録はサーバーを経由してこのiPhoneに届きます。")
             }
             .listRowBackground(Theme.surface2)
             Section {

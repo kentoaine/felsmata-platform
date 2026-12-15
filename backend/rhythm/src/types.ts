@@ -105,6 +105,7 @@ export interface RhythmInput {
   noTaskIntervals?: { start: string; end: string }[];
   /** 新しい順でなくてよい。最大14日分を想定。 */
   sleep: SleepRecord[];
+  offerRest?: boolean;
   /** 昨夜の就寝だけを本人が答えた場合の日時。睡眠時間や起床時刻は推定しない。 */
   reportedBedtime?: string;
   /** 本人が日付を指定した起床予定。通常の起床設定や実測睡眠とは別。 */
