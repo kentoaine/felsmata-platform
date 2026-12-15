@@ -51,6 +51,60 @@ test("loopback 限定・リダイレクト禁止・厳格 JSON・通信失敗時
   ]) assert.equal((await reviewOperation({}, { fetchImpl })).approved, false);
 });
 
+test("審査は推論を切って既定のモデルへ送り、失敗の種類を理由に残す", async t => {
+  const saved = process.env.FELSMATA_LLM_MODEL;
+  t.after(() => { if (saved === undefined) delete process.env.FELSMATA_LLM_MODEL; else process.env.FELSMATA_LLM_MODEL = saved; });
+  const models = [];
+  const capture = async (_, options) => {
+    const body = JSON.parse(options.body);
+    assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
+    assert.deepEqual(body.response_format, { type: "json_object" });
+    models.push(body.model);
+    return reply(JSON.stringify(approved));
+  };
+  delete process.env.FELSMATA_LLM_MODEL;
+  assert.equal((await reviewOperation({}, { fetchImpl: capture })).approved, true);
+  process.env.FELSMATA_LLM_MODEL = "other-model";
+  await reviewOperation({}, { fetchImpl: capture });
+  assert.deepEqual(models, ["local-qwen", "other-model"]);
+
+  const waitForAbort = (_, options) => new Promise((_resolve, reject) =>
+    options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+  for (const [fetchImpl, expected] of [
+    [async () => { throw new TypeError("fetch failed"); }, /接続できません/],
+    [async () => Response.json({ error: { code: "model_not_found" } }, { status: 404 }), /HTTP 404/],
+    [async () => new Response("", { status: 503 }), /HTTP 503/],
+    [async () => reply("{"), /応答の形が不正/],
+    [async () => Response.json({ choices: [] }), /応答の形が不正/],
+    [async () => reply(JSON.stringify({ ...approved, extra: 1 })), /応答の形が不正/],
+    [waitForAbort, /0\.02 秒で打ち切り/]
+  ]) {
+    const result = await reviewOperation({}, { fetchImpl, timeoutMs: 20 });
+    assert.deepEqual([result.approved, result.decision], [false, "DENY"]);
+    assert.match(result.reason, expected);
+  }
+  const denied = await reviewOperation({}, { fetchImpl: async () => reply(JSON.stringify({ ...approved, decision: "DENY", reason: "破壊的" })) });
+  assert.deepEqual([denied.approved, denied.reason], [false, "破壊的"]);
+});
+
+test("一括反映の審査には実際に含む対象だけを渡す", async t => {
+  const dir = await temp(t);
+  for (const [options, target, action] of [
+    [{ withoutWeb: true }, "fm_private / felsmata-api", /^DB 差分、API の順に.*何も変更しない$/],
+    [{}, "fm_private / felsmata-api / butchingu-web", /^DB 差分、API、WEB の順に.*何も変更しない$/]
+  ]) {
+    let dossier;
+    await assert.rejects(runBrokeredOperation({ operation: "deploy:backend", options, auditDir: dir, vault: new MemoryVault({}),
+      execImpl: () => assert.fail(), fetchImpl: async (_, req) => {
+        dossier = JSON.parse(JSON.parse(req.body).messages[1].content);
+        return reply(JSON.stringify({ ...approved, decision: "DENY", reason: "審査で停止" }));
+      } }), /審査で停止/);
+    assert.equal(dossier.target, target);
+    assert.match(dossier.summary.action, action);
+    assert.equal(dossier.summary.withoutWeb, options.withoutWeb);
+  }
+});
+
 test("審査・実行・監査で鍵を分離し、子プロセスの失敗をマスクする", async t => {
   const dir = await temp(t);
   const values = { CLOUDFLARE_API_TOKEN: "dummy cf/token=?", CLOUDFLARE_ACCOUNT_ID: "dummy-account-id",

@@ -36,6 +36,7 @@ test("実 PostgreSQL で全マイグレーション・部分 baseline・再実�
     });
     assert.equal(planReviews.length, 1);
     assert.equal(planReviews[0].operation, "db:migrate-plan");
+    assert.match(planReviews[0].summary.action, /読み取りのみ/);
     assert.deepEqual(planned.pending.map(file => file.filename), files);
     const reviews = [];
     await assert.rejects(runBrokeredOperation({
@@ -49,6 +50,7 @@ test("実 PostgreSQL で全マイグレーション・部分 baseline・再実�
       }
     }), /test review/);
     assert.deepEqual(reviews.map(r => r.operation), ["db:migrate-plan", "db:migrate-apply"]);
+    assert.deepEqual(reviews[0].summary, planReviews[0].summary);
     assert.equal(reviews[1].pending.length, files.length);
     assert.equal(await sql(["-c", "select to_regclass('fm_private.schema_migrations') is null"]), "t");
     const existing = first.pending.slice(0, 2);
