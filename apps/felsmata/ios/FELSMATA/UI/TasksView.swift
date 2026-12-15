@@ -6,6 +6,7 @@ struct TasksView: View {
     @State private var filter = TaskListFilter()
     @State private var category: String?
     @State private var openID: UUID?
+    @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
     @State private var draft = ""
     @State private var showsAddSheet = false
@@ -75,6 +76,9 @@ struct TasksView: View {
                                     withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
                                         retained = nil
+                                    } completion: {
+                                        guard openID == task.id else { return }
+                                        withAnimation(listAnimation) { scrollPosition.scrollTo(id: task.id, anchor: .top) }
                                     }
                                 } beforeEditingSteps: {
                                     retained = section.position(of: task)
@@ -91,9 +95,11 @@ struct TasksView: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
         }
+        .scrollPosition($scrollPosition)
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
