@@ -9,16 +9,14 @@ extension Store {
             await previous?.value
             guard let profile else { return }
             do {
-                let timing = CallTiming(outcomes: try database.callOutcomes())
+                let timing = try database.callTiming(now: now)
                 let from = now.addingTimeInterval(-EventEnd.callDelay)
                 let upcoming = sources.events(from, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 86_400)))
-                var rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
+                let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
                                               currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks)
                 let possible = rules.checkinAfter.map { ScheduledCalls.Ring(at: $0.addingTimeInterval(EventEnd.callDelay), kind: "checkin") }
                 let safe = EventEnd.times(events: upcoming, calls: possible, profile: profile, blocks: lifeBlocks, now: now)
                 try await EventEnd.cancelPending(keeping: safe, database: database)
-                let notified = try EventEnd.history(in: database, now: now)
-                rules.checkinAfter.removeAll { end in notified.contains { $0.at == end.addingTimeInterval(EventEnd.delay) } }
                 let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
                 let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
                 try await EventEnd.schedule(dates, database: database)

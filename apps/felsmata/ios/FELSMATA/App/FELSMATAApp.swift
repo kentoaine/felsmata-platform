@@ -200,6 +200,7 @@ final class AppModel {
             guard let store = await readyStore(), store.database.owner == owner else { return }
             if reply == .call { store.startCall() }
             if reply == .add { await store.sendEventTasks() }
+            await store.scheduleCalls(now: .now)
         } catch {
             Store.logger.error("event_reply_failed")
         }

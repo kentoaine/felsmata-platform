@@ -181,6 +181,11 @@ final class LocalDatabase: Sendable {
             }
             try CallOutcome.migrateResponses(db)
         }
+        migrator.registerMigration("eventLearning") { db in
+            try db.alter(table: EventEnd.databaseTableName) { table in
+                table.add(column: "excludedFromLearning", .boolean).notNull().defaults(to: false)
+            }
+        }
         try migrator.migrate(queue)
     }
 
@@ -234,6 +239,18 @@ final class LocalDatabase: Sendable {
 
     func callOutcomes() throws -> [CallOutcome] {
         try queue.read { db in try CallOutcome.order(Column("at").desc).limit(400).fetchAll(db) }
+    }
+
+    func callTiming(now: Date = .now) throws -> CallTiming {
+        try CallTiming(outcomes: callOutcomes(), notifications: EventEnd.history(in: self, now: now), now: now)
+    }
+
+    func clearCallTiming(now: Date = .now) throws {
+        try queue.write { db in
+            try CallOutcome.deleteAll(db)
+            try EventEnd.filter(Column("at") <= now).updateAll(db, Column("reply").set(to: nil),
+                                                                Column("excludedFromLearning").set(to: true))
+        }
     }
 
     func lifeBlocks() throws -> [LifeBlock] {

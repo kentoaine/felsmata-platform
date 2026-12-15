@@ -90,6 +90,7 @@
 		95A4CA21040BD92DF326243C /* Auth.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36B07601B15EDCF9A03E34E7 /* Auth.swift */; };
 		978F3D7BA8E2B37F44DF24EB /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 134CDF009AB990E287DF262A /* APIClient.swift */; };
 		98BD4B61D92041BB246D5083 /* WorkStyleRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4203E2A50AF6259388A095 /* WorkStyleRow.swift */; };
+		99B99CEC319495F4EEE663F3 /* CallTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9DE0F1408FA7DA0198D29E3B /* CallTimingTests.swift */; };
 		9A22546E2D3311AEC9A78126 /* WorkStyleSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24DC5C53D8C25E9DEA16FE72 /* WorkStyleSettings.swift */; };
 		9D746AD6496DA6360006E8CC /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB29F0C07A92E2C171F1710E /* HomeView.swift */; };
 		9E0E13E1318902020593C435 /* NotedItemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581B8F957E53747231AA71DD /* NotedItemTests.swift */; };
@@ -285,6 +286,7 @@
 		994FF32EDF3A3D5A55BD0047 /* Store.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		9B358BFDE4979988DFFDE01B /* FELSMATAApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAApp.swift; sourceTree = "<group>"; };
 		9C4142E74B95EC668B6ED8D2 /* SettingsCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCopy.swift; sourceTree = "<group>"; };
+		9DE0F1408FA7DA0198D29E3B /* CallTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallTimingTests.swift; sourceTree = "<group>"; };
 		9E71D32D05C853F4A43AB42E /* CallStartInputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallStartInputTests.swift; sourceTree = "<group>"; };
 		9E728A8DBB4F4451F1C6BB94 /* CalendarReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarReader.swift; sourceTree = "<group>"; };
 		9F33837BAECE97462FC3A8BB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -389,6 +391,7 @@
 				3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */,
 				CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */,
 				9E71D32D05C853F4A43AB42E /* CallStartInputTests.swift */,
+				9DE0F1408FA7DA0198D29E3B /* CallTimingTests.swift */,
 				2256EE6255BC4268F9695FB7 /* CaptureWireTests.swift */,
 				C9538125F0FBFB2B9B1CD1E0 /* ConditionEstimatorTests.swift */,
 				69FC1640D83C16A078C0B720 /* ConditionPlacementTests.swift */,
@@ -963,6 +966,7 @@
 				674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */,
 				55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */,
 				69E56179E5E5068E96F13EC9 /* CallStartInputTests.swift in Sources */,
+				99B99CEC319495F4EEE663F3 /* CallTimingTests.swift in Sources */,
 				75DE6DB72BC1C59D956A6C9D /* CaptureWireTests.swift in Sources */,
 				BBB3A20B131153DB96CB744F /* ConditionEstimatorTests.swift in Sources */,
 				92B9545F8EDE8C658F744748 /* ConditionPlacementTests.swift in Sources */,

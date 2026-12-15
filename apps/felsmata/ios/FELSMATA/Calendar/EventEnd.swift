@@ -20,6 +20,7 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
     let at: Date
     var reply: Reply?
     var pendingTitle: String?
+    var excludedFromLearning = false
 
     static func times(events: [BusyInterval], calls: [ScheduledCalls.Ring], profile: ProfileDTO,
                       blocks: [LifeBlock], now: Date, calendar: Calendar = .current) -> [Date] {
@@ -30,10 +31,7 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
         for event in events where event.end <= until && event.end.timeIntervalSince(event.start) >= 1800 {
             let end = Int(event.end.timeIntervalSince1970)
             let at = Date(timeIntervalSince1970: Double(end) + delay)
-            let parts = calendar.dateComponents([.hour, .minute], from: at)
-            let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-            let awake = minute < profile.wakeMinutes ? minute + 1440 : minute
-            guard at > now, awake < profile.bedtimeMinutes, !called.contains(end),
+            guard at > now, CallPlanner.awake(at: at, profile: profile, calendar: calendar), !called.contains(end),
                   !quiet.contains(where: { $0.start <= at && at < $0.end }) else { continue }
             times.insert(at)
         }
@@ -90,7 +88,8 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
     }
 
     func outcome(now: Date) -> Reply? {
-        reply ?? (now.timeIntervalSince(at) >= 1800 ? .ignored : nil)
+        guard !excludedFromLearning else { return nil }
+        return reply ?? (now.timeIntervalSince(at) >= 1800 ? .ignored : nil)
     }
 
     static func history(in database: LocalDatabase, now: Date) throws -> [EventEnd] {
@@ -101,13 +100,14 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
 
     static func respond(id: String, reply: Reply, text: String?, database: LocalDatabase) throws -> Bool {
         try database.queue.write { db in
-            guard var row = try EventEnd.fetchOne(db, key: id), row.reply == nil else { return false }
+            guard var row = try EventEnd.fetchOne(db, key: id), row.reply == nil, row.pendingTitle == nil else { return false }
             let title = text?.trimmingCharacters(in: .whitespacesAndNewlines).clipped(toUTF16: 120)
             if reply == .add {
                 guard let title, !title.isEmpty else { return false }
                 row.pendingTitle = title
             }
             row.reply = reply
+            row.excludedFromLearning = false
             try row.update(db)
             return true
         }

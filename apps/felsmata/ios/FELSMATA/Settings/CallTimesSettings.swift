@@ -30,6 +30,7 @@ struct CallTimesSettings: View {
             }
             .listRowBackground(Theme.surface2)
             CallPlaceSettings()
+            CallLearningSettings()
             Section {
                 Button {
                     Task { await ringSoon() }
@@ -98,6 +99,71 @@ struct CallTimesSettings: View {
             ringFailure = APIClient.Failure.note(for: error)
         }
         ringRevision += 1
+    }
+}
+
+private struct CallLearningSettings: View {
+    @Environment(Store.self) private var store
+    @State private var timing = CallTiming()
+    @State private var clearing = false
+    @State private var failure: String?
+
+    var body: some View {
+        Section {
+            DisclosureGroup {
+                HStack {
+                    count("出た", "phone.fill", timing.responses[.answered])
+                    count("断った", "phone.down", timing.responses[.declined])
+                    count("鳴り終わり", "clock", timing.responses[.timedOut])
+                    count("良くなかった", "hand.thumbsdown", timing.responses[.badTime])
+                }
+                HStack {
+                    count("追加", "plus.circle", timing.replies[.add])
+                    count("電話", "phone.arrow.up.right", timing.replies[.call])
+                    count("なし", "minus.circle", timing.replies[.none])
+                    count("無反応", "bell.slash", timing.replies[.ignored])
+                }
+                ForEach(CallTiming.Feature.allCases, id: \.self) { feature in
+                    LabeledContent(feature.rawValue) {
+                        Text("\(timing.counts[feature, default: 0])件")
+                        Text(String(format: "%+.2f", timing.weight(feature)))
+                    }
+                }
+                Button("学習を消す", systemImage: "trash") { clearing = true }
+                    .confirmationDialog("応答の記録と重みを消しますか？", isPresented: $clearing, titleVisibility: .visible) {
+                        Button("消す", role: .destructive) {
+                            do {
+                                try store.database.clearCallTiming()
+                                store.callFeedback = nil
+                                timing = CallTiming()
+                                failure = nil
+                                Task { await store.scheduleCalls(now: .now) }
+                            } catch { failure = "消せませんでした" }
+                        }
+                    }
+            } label: {
+                Label("声かけの学習", systemImage: "chart.bar")
+            }
+            if let failure { Text(failure) }
+        } footer: {
+            Text("＋は電話に出やすい傾向、−は控える目安です。")
+        }
+        .monospacedDigit()
+        .listRowBackground(Theme.surface2)
+        .onAppear {
+            do { timing = try store.database.callTiming() }
+            catch { failure = "読み込めませんでした" }
+        }
+    }
+
+    private func count(_ label: String, _ symbol: String, _ value: Int?) -> some View {
+        VStack {
+            Image(systemName: symbol)
+            Text("\(value ?? 0)")
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) \(value ?? 0)件")
     }
 }
 

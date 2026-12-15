@@ -253,21 +253,21 @@ struct CallPlanningTests {
     }
 
     @Test func avoidsHoursThatAreRarelyAnswered() {
-        let timing = CallTiming(outcomes: missed(hour: 11, count: 3), calendar: tokyo)
+        let timing = CallTiming(outcomes: missed(hour: 11, count: 3), now: at(7), calendar: tokyo)
         #expect(rules([BusyInterval(start: at(10), end: at(11), title: "授業")], timing: timing).checkinAfter.isEmpty)
     }
 
     @Test func twoMissesAreNotEnoughToAvoidAnHour() {
-        let timing = CallTiming(outcomes: missed(hour: 11, count: 2), calendar: tokyo)
-        #expect(timing.isLikelyAnswered(at: at(11, 5), calendar: tokyo))
+        let timing = CallTiming(outcomes: missed(hour: 11, count: 2), now: at(7), calendar: tokyo)
+        #expect(timing.score(at: at(11, 5), place: nil) >= CallTiming.threshold)
     }
 
     @Test func holdsBackWhileInAPlaceWhereCallsAreMissed() {
         let place = PlaceReading(label: .work, measuredAt: at(7))
-        let timing = CallTiming(outcomes: missed(hour: 15, count: 3, place: .work), calendar: tokyo)
-        #expect(timing.shouldAvoid(place: .work))
-        #expect(!timing.shouldAvoid(place: .home))
-        let sent = rules([BusyInterval(start: at(7, 10), end: at(8, 30), title: "移動")], timing: timing, place: place)
+        let timing = CallTiming(outcomes: missed(hour: 15, count: 3, place: .work), now: at(7), calendar: tokyo)
+        #expect(timing.score(at: at(7, 30), place: .work) < CallTiming.threshold)
+        #expect(timing.score(at: at(7, 30), place: .home) >= CallTiming.threshold)
+        let sent = rules([BusyInterval(start: at(6, 10), end: at(7, 20), title: "移動")], timing: timing, place: place)
         #expect(sent.checkinAfter.isEmpty)
         #expect(sent.busy.count == 1)
     }
