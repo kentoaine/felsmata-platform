@@ -41,6 +41,7 @@ struct CallFinishInput: Encodable {
     var noted: [NotedItem]
     var transcript: String
     let supportsLocalPlans = true
+    let supportsPlacementRules = true
 }
 
 struct CallDTO: Codable, Equatable, Identifiable {
@@ -64,6 +65,7 @@ struct CallItemDetail: Codable, Equatable {
     var quantity: Int?
     var weight: WeightChangeDTO?
     var callRule: CallRuleDTO?
+    var placementRule: PlacementRuleDTO?
     var restMinutes: Int?
     var memoryChange: MemoryChangeDTO?
 }

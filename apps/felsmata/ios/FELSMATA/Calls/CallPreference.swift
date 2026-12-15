@@ -11,6 +11,45 @@ struct CallRuleDTO: Codable, Equatable {
     var blocksTasks: Bool?
 }
 
+struct PlacementRuleDTO: Codable, Equatable {
+    var kind: String
+    var weekdays: [Int]?
+    var startMinute: Int?
+    var endMinute: Int?
+    var minutes: Int?
+
+    func block(id: UUID) -> LifeBlock? {
+        let days = weekdays.map(Set.init)
+        guard days?.count == weekdays?.count else { return nil }
+        let schedule: LifeBlock.Schedule
+        if kind == "weekly" {
+            guard let days, let startMinute, let endMinute, minutes == nil else { return nil }
+            schedule = .weekly(weekdays: days, startMinute: startMinute, endMinute: endMinute)
+        } else {
+            guard let direction = LifeBlock.EventWindow.Direction(rawValue: kind), let minutes else { return nil }
+            schedule = .event(.init(direction: direction, minutes: minutes, weekdays: days,
+                                    startMinute: startMinute, endMinute: endMinute))
+        }
+        let block = LifeBlock(id: id, kind: .other, name: "作業を置かない", blocksCalls: false, schedule: schedule)
+        return block.isValid ? block : nil
+    }
+}
+
+extension PlacementRuleDTO {
+    init(from decoder: Decoder) throws {
+        do {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(kind: try values.decode(String.self, forKey: .kind),
+                      weekdays: try values.decodeIfPresent([Int].self, forKey: .weekdays),
+                      startMinute: try values.decodeIfPresent(Int.self, forKey: .startMinute),
+                      endMinute: try values.decodeIfPresent(Int.self, forKey: .endMinute),
+                      minutes: try values.decodeIfPresent(Int.self, forKey: .minutes))
+        } catch {
+            self.init(kind: "")
+        }
+    }
+}
+
 enum CallPreference: Equatable {
     case morning(Int?), evening(Int?), avoid(LifeBlock.Schedule, blocksTasks: Bool)
 
@@ -60,10 +99,10 @@ enum CallPreference: Equatable {
 }
 
 extension Store {
-    func applyCallPreferences(_ rules: [CallPreference], rests: [LifeBlock]) async throws {
-        guard !rules.isEmpty || !rests.isEmpty else { return }
+    func applyCallPreferences(_ rules: [CallPreference], localBlocks: [LifeBlock]) async throws {
+        guard !rules.isEmpty || !localBlocks.isEmpty else { return }
         var patch = ProfilePatch()
-        var blocks = rests
+        var blocks = localBlocks
         for rule in rules {
             switch rule {
             case let .morning(minutes): patch.morningCallMinutes = .some(minutes)
@@ -77,8 +116,16 @@ extension Store {
             await scheduleCalls(now: .now)
         } else {
             lifeBlocks = try database.saveCallBlocks(blocks)
-            await refreshLifeBlocks().value
+            await refreshLifeBlocks(rescheduleCalls: !rules.isEmpty || blocks.contains(where: \.blocksCalls)).value
         }
+    }
+}
+
+extension LifeBlock.Schedule {
+    func sameTaskRule(as other: Self) -> Bool {
+        guard case let .event(lhs) = self, case let .event(rhs) = other else { return self == other }
+        return lhs.direction == rhs.direction && lhs.weekdays == rhs.weekdays
+            && lhs.startMinute == rhs.startMinute && lhs.endMinute == rhs.endMinute
     }
 }
 
@@ -87,6 +134,17 @@ extension LocalDatabase {
         try queue.write { db in
             for change in changes {
                 guard change.isValid else { throw LifeSettingsError.invalidSchedule }
+                if !change.blocksCalls {
+                    if var old = try LifeBlock.fetchAll(db).first(where: {
+                        $0.kind == .other && $0.blocksTasks && !$0.blocksCalls && $0.schedule.sameTaskRule(as: change.schedule)
+                    }) {
+                        old.schedule = change.schedule
+                        try old.update(db)
+                    } else {
+                        try change.save(db)
+                    }
+                    continue
+                }
                 guard case let .weekly(days, start, end) = change.schedule else {
                     try change.save(db)
                     continue

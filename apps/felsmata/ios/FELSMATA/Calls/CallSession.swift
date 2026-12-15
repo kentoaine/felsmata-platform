@@ -284,7 +284,7 @@ final class CallSession: Identifiable {
         guard unfinished == nil, let callID else { return await finish() }
         let pending = try? await store.api.pendingCalls()
         if let latest = pending?.calls.first(where: { $0.call.id == callID }) {
-            items = latest.items.compactMap { ReviewItem($0) } + items.filter { $0.rest != nil }
+            items = latest.items.compactMap { ReviewItem($0) } + items.filter { $0.localBlock != nil }
         }
     }
 
@@ -336,7 +336,7 @@ final class CallSession: Identifiable {
             return false
         }
         do {
-            try await store.applyCallPreferences(selection.rules, rests: selection.rests)
+            try await store.applyCallPreferences(selection.rules, localBlocks: selection.localBlocks)
         } catch {
             applyFailure = "時間の設定を保存できませんでした。もう一度お試しください"
             return false

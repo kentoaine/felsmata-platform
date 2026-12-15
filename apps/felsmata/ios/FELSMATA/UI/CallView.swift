@@ -251,13 +251,18 @@ struct CallSessionView: View {
                         if feedbackFailed { Text("保存できませんでした").font(.footnote) }
                     }
                     ForEach(ReviewGroup.allCases, id: \.self) { group in
-                        let belongs = { (item: ReviewItem) in item.group == group && !item.isWorkStyle && item.callRule == nil }
+                        let belongs = { (item: ReviewItem) in
+                            item.group == group && !item.isWorkStyle && item.callRule == nil && !item.isPlacement
+                        }
                         if session.items.contains(where: belongs) {
                             reviewSection(group.rawValue, symbol: group.symbol, color: group.color, belongs: belongs)
                         }
                     }
                     if session.items.contains(where: \.isWorkStyle) {
                         reviewSection("進め方", symbol: "slider.horizontal.3", color: Theme.blue, belongs: \.isWorkStyle)
+                    }
+                    if session.items.contains(where: \.isPlacement) {
+                        reviewSection("作業を置かない", symbol: "calendar.badge.minus", color: Theme.blue, belongs: \.isPlacement)
                     }
                     if session.items.contains(where: { $0.callRule != nil }) {
                         reviewSection("電話の時刻", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
@@ -343,7 +348,11 @@ struct CallSessionView: View {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
                                 } else if let change = item.memoryChange {
                                     MemoryChangeRow(change: change, title: item.title)
-                                } else if let rest = item.rest {
+                                } else if item.isPlacement {
+                                    Label(item.title, systemImage: item.placementSymbol)
+                                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                        .accessibilityLabel("作業を置かない、\(item.title)")
+                                } else if let rest = item.localBlock {
                                     Label(item.title, systemImage: "cup.and.saucer.fill")
                                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                                         .accessibilityLabel("\(rest.name) \(item.title)")

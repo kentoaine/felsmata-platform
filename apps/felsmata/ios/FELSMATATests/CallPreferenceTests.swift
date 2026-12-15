@@ -230,6 +230,62 @@ struct CallPreferenceTests {
         #expect(await recorder.plan == nil)
     }
 
+    @Test func approvedPlacementRulesAreLocalAndWaitForSuccessWithoutReschedulingCalls() async throws {
+        let recorder = PreferenceRecorder(rejectOnce: "/apply")
+        let store = try store(recorder)
+        let me: MeResponse = try await store.api.get("/v1/me")
+        store.profile = me.profile
+        let session = CallSession.sample("placement", store: store)
+        try #require(session.items.count == 3)
+        #expect(session.items.allSatisfy { !$0.on && $0.isPlacement })
+        #expect(session.items.map(\.title) == ["毎週月・水　9:00–10:00", "予定の前 30分", "予定の後 20分"])
+        #expect(session.items.map(\.note) == ["", "4:00–12:00", "すべての予定"])
+        #expect(session.items.map(\.placementSymbol) == ["repeat", "arrow.left", "arrow.right"])
+        session.items[0].on = true
+        session.items[1].on = true
+        #expect(!(await session.apply()))
+        #expect(try store.database.lifeBlocks().isEmpty)
+        #expect(await recorder.plan == nil)
+        #expect(await session.apply())
+        #expect(await recorder.accepted.isEmpty)
+        #expect(await recorder.schedule == nil)
+        #expect(await recorder.plan != nil)
+        #expect(try store.database.lifeBlocks() == session.items.prefix(2).compactMap(\.localBlock))
+        #expect(store.lifeBlocks.allSatisfy { $0.blocksTasks && !$0.blocksCalls })
+        #expect(try store.memory.all().isEmpty)
+    }
+
+    @Test func localPlacementRetryDoesNotRepeatTheServerWrite() async throws {
+        let recorder = PreferenceRecorder()
+        let store = try store(recorder)
+        let session = CallSession.sample("placement", store: store)
+        try #require(session.items.count == 3)
+        session.items[2].on = true
+        try await store.database.queue.write { db in
+            try db.execute(sql: "CREATE TRIGGER rejectRule BEFORE INSERT ON lifeSpan BEGIN SELECT RAISE(ABORT, 'rejected'); END")
+        }
+        #expect(!(await session.apply()))
+        #expect(session.selectionLocked && session.applyFailure != nil)
+        #expect(try store.database.lifeBlocks().isEmpty)
+        try await store.database.queue.write { db in try db.execute(sql: "DROP TRIGGER rejectRule") }
+        #expect(await session.apply())
+        #expect(await recorder.applyCount == 1)
+        #expect(try store.database.lifeBlocks().map(\.id) == [session.items[2].id])
+    }
+
+    @Test func skippedPlacementRulesLeaveNoRecords() async throws {
+        let recorder = PreferenceRecorder()
+        let store = try store(recorder)
+        let session = CallSession.sample("placement", store: store)
+        await session.skipAll()
+        #expect(await recorder.applyCount == 1)
+        #expect(await recorder.accepted.isEmpty)
+        #expect(await recorder.plan == nil)
+        #expect(await recorder.schedule == nil)
+        #expect(try store.database.lifeBlocks().isEmpty)
+        #expect(try store.memory.all().isEmpty)
+    }
+
     @Test func savingRestPrunesOnlyOneOffBlocksThatEndedMoreThanAWeekAgo() throws {
         let db = try LocalDatabase(path: nil)
         let now = Date(timeIntervalSince1970: 1_800_000_000)
