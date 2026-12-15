@@ -1,13 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { deliverVoipPush, type ApnsEnvironment, type PushResult } from "./apns";
-import { placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
+import { canNudge, placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
 import type { Env } from "./env";
 
 const RING_SECONDS = 60;
 const MAX_RING_RECORDS = 10;
 const LATE_LIMIT_MS = 10 * 60_000;
 const BUSY_KEPT_MS = 86_400_000;
+const NUDGE_HISTORY_MS = 48 * 60 * 60_000;
 const deviceKeys = ["voipToken", "voipEnvironment", "deviceRegisteredAt"];
 
 function knownTimeZone(timeZone: string): boolean {
@@ -86,6 +87,10 @@ export function ringRecord(call: Stored, now: number, result: PushResult | null)
 
 function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind === "morning" || kind === "evening";
+}
+
+function isSentNudge(record: RingRecord): boolean {
+  return record.kind === "nudge" && !record.test && record.outcome === "sent";
 }
 
 function shouldRetry(result: PushResult | null): boolean {
@@ -197,7 +202,10 @@ export class CallScheduler extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const now = Date.now();
     const calls = upcoming(await this.stored(), now);
-    const due = calls.filter((call) => call.at <= now);
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    const sentNudges = await this.sentNudges(now);
+    const due = calls.filter((call) => call.at <= now
+      && (call.kind !== "nudge" || call.test || canNudge(this.nudgeRules(rules), now, sentNudges)));
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     for (const { kind, date } of due) {
       if (isAnchor(kind) && date !== undefined && date > (done[kind] ?? "")) done[kind] = date;
@@ -218,7 +226,9 @@ export class CallScheduler extends DurableObject<Env> {
         : null;
       const result = delivery?.result ?? null;
       const rings = await this.storedRings();
-      await this.ctx.storage.put("rings", [...rings, ringRecord(call, now, result)].slice(-MAX_RING_RECORDS));
+      const record = ringRecord(call, now, result);
+      if (isSentNudge(record)) sentNudges.push(now);
+      await this.ctx.storage.put({ rings: [...rings, record].slice(-MAX_RING_RECORDS), sentNudges });
       if (delivery && !delivery.result.ok && delivery.result.unregistered) {
         if (await this.registrationUnchanged(registration)) await this.ctx.storage.delete(deviceKeys);
       } else if (delivery?.result.ok && delivery.environment !== environment) {
@@ -246,7 +256,18 @@ export class CallScheduler extends DurableObject<Env> {
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
-    await this.save([...kept, ...(rules ? planCalls(rules, now, done) : []), ...placeNudges(agreed, focusStarts, now)]);
+    const nudges = placeNudges(this.nudgeRules(rules), agreed, focusStarts, now, await this.sentNudges(now));
+    await this.save([...kept, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);
+  }
+
+  private nudgeRules(rules: CallRules | undefined) {
+    return rules ?? { timeZone: this.env.TIME_ZONE, busy: [] };
+  }
+
+  private async sentNudges(now: number): Promise<number[]> {
+    const times = await this.ctx.storage.get<number[]>("sentNudges")
+      ?? (await this.storedRings()).filter(isSentNudge).map((record) => Date.parse(record.at));
+    return times.filter((at) => at > now - NUDGE_HISTORY_MS);
   }
 
   private async kept(now: number): Promise<Stored[]> {
