@@ -2,7 +2,7 @@
 import Foundation
 
 extension CallSession {
-    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest。
+    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest / memory。
     static func sample(_ scene: String, store: Store) -> CallSession {
         let notes = [
             NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
@@ -12,6 +12,18 @@ extension CallSession {
         let long = "わかった、整理するね。今日やるのは水理学の課題、トータルヘルスマネジメント、SDGs研究演習の三つで、木曜までに英語プレゼンのスライド、"
             + "土曜までに京都ミトのコラボのスライド、来週日曜までに実験レポートとその発表スライドだね。まず水理学の課題、何ができたら終わり？"
         switch scene {
+        case "memory":
+            let call = CallDTO(id: UUID(), kind: "morning", startedAt: .now, endedAt: .now, summary: "")
+            func proposal(_ action: MemoryChangeDTO.Action, _ title: String, before: String? = nil) -> CallItemDTO {
+                let change = MemoryChangeDTO(action: action, id: before == nil ? nil : UUID(), before: before)
+                return CallItemDTO(id: UUID(), callId: call.id, itemGroup: "memory", title: title, detail: CallItemDetail(memoryChange: change))
+            }
+            let items = [
+                proposal(.add, "下書きは手書きで始める"),
+                proposal(.update, "ゼミは木曜の午後", before: "ゼミは火曜の午後"),
+                proposal(.remove, "毎週金曜に実験がある", before: "毎週金曜に実験がある"),
+            ]
+            return CallSession(reviewing: PendingReview(call: call, items: items), store: store)
         case "rest":
             let call = CallDTO(id: UUID(), kind: "morning", startedAt: .now, endedAt: .now, summary: "")
             let hour = Calendar.current.dateInterval(of: .hour, for: .now)?.start ?? .now

@@ -20,6 +20,9 @@ private actor FinishServer {
 
     func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path ?? ""
+        if ["/finish", "/apply", "/calls/pending"].contains(where: { path.hasSuffix($0) }) {
+            #expect(request.url?.query == "supportsMemoryChanges=true")
+        }
         var reply = (status: 200, body: calls)
         if path.hasSuffix("/calls/pending") {
             reply = (status: 200, body: pending)
