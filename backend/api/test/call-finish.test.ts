@@ -657,6 +657,18 @@ describe("単発の予定を端末で確かめる", () => {
     ] });
   });
 
+  it("おおよその時刻で話した予定も、言った時刻のまま確認に出す", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const endAt = "2026-12-08T21:00:00+09:00";
+    stubUpstreams({ model: model([plan, { ...plan, oneOff: { sourceLine: 1, endAt } }]) });
+    const about = await finish(db, { ...input, transcript: "本人: 今日19時くらいから友達とご飯に行くんだよね" });
+    expect(await about.json()).toMatchObject({ items: [{ title, detail: { startAt, oneOff: { endAt: null } } }] });
+    const { db: second } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: model([{ ...plan, oneOff: { sourceLine: 0, endAt } }]) });
+    const ranged = await finish(second, { ...input, transcript: "本人: 今日19時ごろから21時くらいまで友達とご飯" });
+    expect(await ranged.json()).toMatchObject({ items: [{ title, detail: { startAt, oneOff: { endAt } } }] });
+  });
+
   it.each(["キャラクター: 今日19時から友達とご飯\n本人: うん", "本人: 明日19時から友達とご飯", "本人: 今日19時から読書",
     "本人: 今日19時半から友達とご飯", "本人: 今日友達とご飯", "本人: 19時から友達とご飯",
     "本人: 今日19時から友達とご飯かも", "本人: 今日19時から友達とご飯は中止", "本人: 今日19時から友達とご飯。頭痛",
