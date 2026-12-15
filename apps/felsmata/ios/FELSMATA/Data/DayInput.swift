@@ -15,7 +15,7 @@ struct DayInput: Encodable {
     }
 
     let now: Date
-    let events: [BusyInterval]
+    let events: [FutureBusyInterval]
     let sleep: [SleepNight]
     let meals: Meals?
     let prepMinutes: Int?
@@ -24,7 +24,7 @@ struct DayInput: Encodable {
 
     init(now: Date, events: [BusyInterval], sleep: [SleepNight], routine: LifeRoutine = LifeRoutine()) {
         self.now = now
-        self.events = events
+        self.events = events.map { FutureBusyInterval(start: $0.start, end: $0.end, noTaskOnly: $0.noTaskOnly) }
         self.sleep = sleep
         meals = Meals(routine)
         prepMinutes = routine.prepMinutes

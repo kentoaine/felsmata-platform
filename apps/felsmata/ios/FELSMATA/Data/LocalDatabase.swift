@@ -60,13 +60,22 @@ struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableReco
 }
 
 struct CallOutcome: Codable, Equatable, FetchableRecord, MutablePersistableRecord {
+    enum Response: String, Codable { case answered, declined, timedOut, badTime }
     static let databaseTableName = "callOutcome"
 
     var id: Int64?
     var at: Date
     var kind: String
-    var answered: Bool
-    var place: String?
+    var response: Response
+    var place: PlaceLabel?
+
+    static func migrateResponses(_ db: Database) throws {
+        try db.alter(table: databaseTableName) { table in
+            table.add(column: "response", .text).notNull().defaults(to: "timedOut")
+        }
+        try db.execute(sql: "UPDATE callOutcome SET place = NULL, response = CASE WHEN answered THEN 'answered' ELSE 'timedOut' END")
+        try db.alter(table: databaseTableName) { $0.drop(column: "answered") }
+    }
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
@@ -83,9 +92,11 @@ extension LifeRoutine: FetchableRecord, PersistableRecord {
 
 final class LocalDatabase: Sendable {
     let queue: DatabaseQueue
+    let owner: UUID?
 
     /// `path` が nil のときはメモリ上に作る（テストとプレビュー用）。
-    init(path: String?) throws {
+    init(path: String?, owner: UUID? = nil) throws {
+        self.owner = owner
         queue = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
@@ -153,13 +164,35 @@ final class LocalDatabase: Sendable {
                 }
             }
         }
+        migrator.registerMigration("eventEnd") { db in
+            try db.create(table: EventEnd.databaseTableName) { table in
+                table.primaryKey("id", .text)
+                table.column("at", .datetime).notNull()
+                table.column("reply", .text)
+                table.column("pendingTitle", .text)
+            }
+        }
+        migrator.registerMigration("callPlaces") { db in
+            try db.create(table: SavedPlace.databaseTableName) { table in
+                table.primaryKey("id", .blob)
+                table.column("latitude", .double).notNull()
+                table.column("longitude", .double).notNull()
+                table.column("label", .text).notNull()
+            }
+            try CallOutcome.migrateResponses(db)
+        }
+        migrator.registerMigration("eventLearning") { db in
+            try db.alter(table: EventEnd.databaseTableName) { table in
+                table.add(column: "excludedFromLearning", .boolean).notNull().defaults(to: false)
+            }
+        }
         try migrator.migrate(queue)
     }
 
     static func onDevice(owner: UUID) throws -> LocalDatabase {
         let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         var url = folder.appending(path: "felsmata-\(owner.uuidString).sqlite")
-        let database = try LocalDatabase(path: url.path)
+        let database = try LocalDatabase(path: url.path, owner: owner)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
@@ -198,13 +231,26 @@ final class LocalDatabase: Sendable {
         _ = try queue.write { db in try TranscriptRecord.filter(Column("at") < date).deleteAll(db) }
     }
 
-    func record(_ outcome: CallOutcome) throws {
+    func record(_ outcome: CallOutcome) throws -> CallOutcome {
         var row = outcome
-        try queue.write { db in try row.insert(db) }
+        try queue.write { db in try row.save(db) }
+        return row
     }
 
     func callOutcomes() throws -> [CallOutcome] {
         try queue.read { db in try CallOutcome.order(Column("at").desc).limit(400).fetchAll(db) }
+    }
+
+    func callTiming(now: Date = .now) throws -> CallTiming {
+        try CallTiming(outcomes: callOutcomes(), notifications: EventEnd.history(in: self, now: now), now: now)
+    }
+
+    func clearCallTiming(now: Date = .now) throws {
+        try queue.write { db in
+            try CallOutcome.deleteAll(db)
+            try EventEnd.filter(Column("at") <= now).updateAll(db, Column("reply").set(to: nil),
+                                                                Column("excludedFromLearning").set(to: true))
+        }
     }
 
     func lifeBlocks() throws -> [LifeBlock] {
@@ -238,6 +284,8 @@ final class LocalDatabase: Sendable {
             try TranscriptRecord.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try CallOutcome.deleteAll(db)
+            try SavedPlace.deleteAll(db)
+            try EventEnd.deleteAll(db)
             try LifeBlock.deleteAll(db)
             try LifeRoutine.deleteAll(db)
         }

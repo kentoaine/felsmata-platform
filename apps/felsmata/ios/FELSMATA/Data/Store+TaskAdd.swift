@@ -16,9 +16,10 @@ extension Store {
     /// タスクを作り、返った行で置き換える。題名の具体化は裏で続け、失敗しても骨組みは残す。具体化の間は歩の id が入れ替わるので、そのタスクの歩の操作を止める。
     /// 戻り値の Task は、裏の仕事が終わるまで待ちたいテスト用。
     @discardableResult
-    func addTask(_ input: NewTaskInput) async throws -> Task<Void, Never> {
+    func addTask(_ input: NewTaskInput, onAdded: (UUID) -> Void = { _ in }) async throws -> Task<Void, Never> {
         let created: TaskDTO = try await api.send("POST", "/v1/tasks", input)
         mergeTasks([created])
+        onAdded(created.id)
         let refines = input.kind != nil
         if refines { redecomposing.insert(created.id) }
         return Task { [self] in
@@ -30,6 +31,46 @@ extension Store {
                 redecomposing.remove(created.id)
             }
             await refreshPlan()
+        }
+    }
+
+    @discardableResult
+    func complete(_ taskID: UUID, undo: Set<UUID>? = nil) -> Task<Void, Never>? {
+        guard task(taskID)?.isDone == (undo != nil) else { return nil }
+        return changeProgress(.task(undo: undo), in: taskID)
+    }
+}
+
+enum TaskProgress {
+    case step(UUID, Bool)
+    case task(undo: Set<UUID>?)
+
+    var isCompletion: Bool {
+        switch self {
+        case .step(_, let done): done
+        case .task(let undo): undo == nil
+        }
+    }
+
+    func apply(to task: inout TaskItem) {
+        switch self {
+        case let .step(id, done):
+            task.setStep(id, done: done)
+        case .task(let undo):
+            task.statusIsDone = undo == nil
+            task.completedAt = undo == nil ? .now : nil
+            for index in task.subs.indices {
+                task.subs[index].done = undo?.contains(task.subs[index].id) != true
+            }
+        }
+    }
+
+    func save(in taskID: UUID, api: APIClient) async throws -> TaskDTO {
+        switch self {
+        case let .step(id, done):
+            try await api.send("PATCH", "/v1/steps/\(id.uuidString)", ["done": done])
+        case .task(let undo):
+            try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)", TaskPatch(status: undo == nil ? "done" : "open"))
         }
     }
 }

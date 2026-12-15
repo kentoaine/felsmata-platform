@@ -36,9 +36,10 @@ struct TaskListing {
         let tasks: [TaskItem]
         var id: Kind { kind }
 
-        func position(of task: TaskItem) -> CardPosition? {
+        func position(of task: TaskItem, direct: Bool = false) -> CardPosition? {
             guard kind != .done, !task.isDone, let index = tasks.firstIndex(where: { $0.id == task.id }) else { return nil }
-            return CardPosition(taskID: task.id, kind: kind, index: index, state: task.state)
+            return CardPosition(taskID: task.id, kind: kind, index: index, state: task.state,
+                                unfinished: direct ? Set(task.subs.filter { !$0.done }.map(\.id)) : nil)
         }
     }
 
@@ -47,6 +48,7 @@ struct TaskListing {
         let kind: Kind
         let index: Int
         let state: TaskState
+        let unfinished: Set<UUID>?
     }
 
     let sections: [Section]

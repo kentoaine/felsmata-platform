@@ -45,10 +45,10 @@ struct LifeBlockScheduleTests {
         let input = DayInput(now: at(7), events: result.events, sleep: [])
         let json = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
         let events = try #require(json["events"] as? [[String: Any]])
-        #expect(events.map { $0["title"] as? String } == ["予定", "", ""])
+        #expect(events.allSatisfy { $0["title"] == nil })
         #expect(events.map { $0["noTaskOnly"] as? Bool } == [nil, nil, true])
-        #expect(events.prefix(2).allSatisfy { Set($0.keys) == ["start", "end", "title"] })
-        #expect(events.last.map { Set($0.keys) } == ["start", "end", "title", "noTaskOnly"])
+        #expect(events.prefix(2).allSatisfy { Set($0.keys) == ["start", "end"] })
+        #expect(events.last.map { Set($0.keys) } == ["start", "end", "noTaskOnly"])
     }
 
     @Test(arguments: [(59, 1), (60, 0), (61, 0)])
@@ -79,26 +79,28 @@ struct LifeBlockScheduleTests {
                                       calendar: Timestamp.planCalendar, lifeBlocks: blocks)
 
         let fullDays = (8...13).map { CallRules.Span(start: at(11, day: $0), end: at(13, day: $0)) }
-        let expected = [CallRules.Span(start: at(17), end: at(18)), CallRules.Span(start: at(12), end: at(13))] +
+        let expected = [CallRules.Span(start: at(12), end: at(13))] +
             fullDays + [CallRules.Span(start: at(11, day: 14), end: at(12, day: 14))]
-        #expect(rules.busy == expected)
+        #expect(rules.busy == [CallRules.Span(start: at(17), end: at(18))])
+        #expect(rules.avoidCalls == expected)
         #expect(rules.checkinAfter == [event.end])
 
         let json = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(rules)) as? [String: Any])
-        #expect(Set(json.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "checkinAfter"])
+        #expect(Set(json.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "avoidCalls", "checkinAfter"])
         #expect(json["morningMinutes"] is NSNull)
-        let spans = try #require(json["busy"] as? [[String: String]])
-        #expect(spans.allSatisfy { Set($0.keys) == ["start", "end"] })
+        for key in ["busy", "avoidCalls"] {
+            let spans = try #require(json[key] as? [[String: String]])
+            #expect(spans.allSatisfy { Set($0.keys) == ["start", "end"] })
+        }
     }
 
     @Test(arguments: [399, 400, 401])
     func callBusyStaysWithinFourHundred(calendarCount: Int) {
         let events = Array(repeating: BusyInterval(start: at(8), end: at(9), title: ""), count: calendarCount)
         let blocks = [14, 15].map { LifeBlock(kind: .other, schedule: .once(start: at($0), end: at($0 + 1))) }
-        let busy = LifeBlockSchedule.callBusy(calendarEvents: events, blocks: blocks, now: at(7))
-        #expect(busy.count == 400)
-        #expect(busy.first == CallRules.Span(start: at(8), end: at(9)))
-        let last = calendarCount == 399 ? CallRules.Span(start: at(14), end: at(15)) : CallRules.Span(start: at(8), end: at(9))
-        #expect(busy.last == last)
+        let times = LifeBlockSchedule.callBusy(calendarEvents: events, blocks: blocks, now: at(7))
+        #expect(times.busy.count == min(calendarCount, 400))
+        #expect(times.busy.allSatisfy { $0 == CallRules.Span(start: at(8), end: at(9)) })
+        #expect(times.avoidCalls == [CallRules.Span(start: at(14), end: at(16))])
     }
 }

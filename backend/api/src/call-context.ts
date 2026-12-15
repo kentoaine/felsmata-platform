@@ -18,8 +18,6 @@ export interface CallContextInput {
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
-  /** 外部 AI が返した下ごしらえ。指示として読まれない形に整えた1行（無ければ空）。 */
-  preparedNote?: string;
 }
 
 /** ElevenLabs のエージェントに通話ごとに渡す値。プロンプトの {{名前}} と対応する。 */
@@ -56,7 +54,7 @@ export const MANUAL_OPENINGS = [
 ] as const;
 
 const GOALS: Record<CallKind, string> = {
-  morning: "今日の予定とタスクの進め方を、こちらの案をもとに3分以内で決める。",
+  morning: "今日の予定とタスクを短く確認し、3分以内にこちらの案を1つずつ確かめて、始める時刻の合意を取る。",
   evening: "今日できたことを確かめ、やり残しを明日のどこに置くかを決め、就寝の時刻を確認して早めに切り上げる。",
   checkin: "いまの空き時間に何を1つやるかを決めて、すぐ始められる状態にする。",
   nudge: "合意した時刻を過ぎてもまだ始めていないタスクを、いまから25分だけ始められる状態にする。いま無理なら責めずに理由を1つだけ聞き、次にいつやるかを決め直して plan として start を拾う。",
@@ -180,7 +178,15 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const { plan, timeZone } = input;
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
   const focus = plan.blocks.filter((block) => block.kind === "focus");
+  const fixed = plan.events.filter((event) => !event.noTaskOnly);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
+  const proposals = focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`);
+  if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
+  if (input.kind === "morning" && plan.proposedRest) {
+    const { start, end } = plan.proposedRest;
+    const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;
+    proposals.push(`休息の案: ${at(start)} から${String(minutes)}分（1回だけ提案）`);
+  }
   const first = focus[0];
   const firstFocus = first && (input.kind !== "checkin" || inCurrentGap(input, first))
     ? `${at(first.start)}に「${taskTitle.get(first.taskId ?? "") ?? first.title}」` : null;
@@ -188,7 +194,6 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     ...input.recentSummaries.map((summary) => `前回までの通話: ${summary}`),
     ...input.memories.map((item) => (item.kind === "short" ? `最近のこと: ${item.body}` : `覚えていること: ${item.body}`)),
     ...uniqueLocalMemories(input.memories, input.localMemories).map((item) => `本人の端末の記録: ${item}`),
-    ...(input.preparedNote ? [input.preparedNote] : []),
   ];
   return {
     call_kind: input.kind,
@@ -198,12 +203,10 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan),
-    schedule: plan.events.length > 0
-      ? plan.events.map((event) => `${at(event.start)}-${at(event.end)} ${event.title || "予定"}`).join(" / ")
+    schedule: fixed.length > 0
+      ? fixed.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
       : "今日の固定の予定はない",
-    proposed_plan: focus.length > 0
-      ? focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`).join(" / ")
-      : "いまの空き時間に置ける作業はない",
+    proposed_plan: proposals.join(" / "),
     open_tasks: input.tasks.length > 0
       ? input.tasks.map((task) => {
         const due = task.due_at ? `締切 ${new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" }).format(new Date(task.due_at))}` : "締切なし";

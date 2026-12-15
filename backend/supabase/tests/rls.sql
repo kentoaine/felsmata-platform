@@ -154,10 +154,10 @@ begin
                    and outcome = 'dropped' and first_placed_at = '2026-12-10 10:00+09' and placed_at = '2026-12-10 09:45+09')
     then raise exception '再分解で消したステップの配置履歴が残らなかった'; end if;
 
-  perform public.fm_complete_task(task, '{"title":"完了したタスク","load":"light","due_at":null}');
+  perform public.fm_complete_task(task, '{"plan_date":"2026-12-08","title":"完了したタスク","load":"light","due_at":null}');
   select completed_at into strict complete_time from public.fm_tasks where id = task and status = 'done'
     and title = '完了したタスク' and load = 'light' and due_at is null and goal = '保つ目標';
-  perform public.fm_complete_task(task, '{}');
+  perform public.fm_complete_task(task, '{"plan_date":"2026-12-08"}');
   if complete_time is null or not exists (select 1 from public.fm_tasks where id = task and completed_at = complete_time)
     or (select count(*) from public.fm_placements where step_id = kept and outcome = 'dropped') <> 2
     or not exists (select 1 from public.fm_placements where task_id <> task and plan_date = '2026-12-09' and outcome = 'pending')
@@ -527,16 +527,13 @@ begin
     raise exception 'anon が通話の反映を呼べた';
   exception when insufficient_privilege then null;
   end;
-  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'prep');
+  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'schedule');
   if public.fm_oauth_approve(request, encode(extensions.digest('PAIRA', 'sha256'), 'hex'), 'code-a') ->> 'status' <> 'ok'
     then raise exception '確認コードで A に結びつけられなかった'; end if;
   if public.fm_oauth_exchange('code-a', 'client-a', 'https://muse.example/cb', repeat('c', 43), 'access-a', 'refresh-a') ? 'error'
     then raise exception '認可コードをトークンに換えられなかった'; end if;
   v := public.fm_mcp_tasks('access-a');
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
-  if public.fm_mcp_condition('access-a', '2026-12-07') ->> 'level' <> 'steady' then raise exception 'MCP の段階が違う'; end if;
-  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'score' then raise exception 'MCP にスコアの数値が出ている'; end if;
-  if public.fm_mcp_condition('access-a', '2026-12-07') ? 'sleep_band' then raise exception 'MCP に軸ごとの段階が出ている'; end if;
   begin
     perform public.fm_mcp_tasks('wrong');
     raise exception '間違ったトークンが通った';
@@ -553,7 +550,7 @@ begin
   if exists (
     select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fm_placements'
       and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'first_placed_at',
-                              'outcome', 'done_at', 'created_at')
+                              'outcome', 'done_at', 'created_at', 'updated_at')
   ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
   if exists (select 1 from public.fm_tasks where source <> 'call' and decompose_failed)

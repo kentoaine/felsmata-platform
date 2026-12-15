@@ -6,6 +6,7 @@ actor SampleServer {
     private var profile: ProfileDTO
     private var categories: [CategoryDTO]
     private var tasks: [TaskDTO]
+    private var unfinishedSteps: [UUID: Set<UUID>] = [:]
     private(set) var requests: [String] = []
     let now: Date
     private var offline: Bool
@@ -27,28 +28,28 @@ actor SampleServer {
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
                              onboardedAt: onboarded ? Timestamp.format(now) : nil)
-        let names = ["FELSMATA", "Lab", "Home work"]
+        let names = ["FELSMATA", "Lab", "Home work", "読書"]
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: TaskMapping.palette[$0], position: $0) }
         categories = groups
         let day = Calendar.current.startOfDay(for: now)
         func task(_ title: String, dueInDays: Int, category: Int, status: String = "open", source: String = "manual",
-                  steps: [(String, Bool)], prepared: Int = 0) -> TaskDTO {
+                  steps: [(String, Bool)]) -> TaskDTO {
             let id = UUID()
             return TaskDTO(id: id, categoryId: groups[category].id, title: title, goal: "", dueAt: day.addingTimeInterval(TimeInterval(dueInDays * 86_400 + 86_340)),
                            load: "normal", status: status, source: source, createdAt: now, completedAt: nil,
                            fmTaskSteps: steps.enumerated().map { index, step in
                                StepDTO(id: UUID(), taskId: id, title: step.0, minutes: 25, position: index, doneAt: step.1 ? Timestamp.format(now) : nil)
-                           },
-                           fmPrepRequests: Array(repeating: PrepDTO(status: "done"), count: prepared))
+                           })
         }
         tasks = [
             task("発表資料の作成", dueInDays: 1, category: 0,
-                 steps: [("発表目的の整理", true), ("スライドの見出しを3つ", false), ("各スライドの執筆", false), ("全体の確認", false)], prepared: 3),
-            task("実験レポート", dueInDays: 2, category: 1, steps: [("データの整理", false), ("考察", false), ("体裁", false)], prepared: 2),
+                 steps: [("発表目的の整理", true), ("スライドの見出しを3つ", false), ("各スライドの執筆", false), ("全体の確認", false)]),
+            task("実験レポート", dueInDays: 2, category: 1, steps: [("データの整理", false), ("考察", false), ("体裁", false)]),
             task("メールの返信", dueInDays: 0, category: 2, steps: [("返信", false)]),
             task("研究室の資料を確認する", dueInDays: 0, category: 1, status: "inbox", source: "call", steps: [("研究室の資料を確認する", false)]),
             task("ミーティングの日程を返信する", dueInDays: 0, category: 2, status: "inbox", source: "watch", steps: [("ミーティングの日程を返信する", false)]),
         ]
+        tasks[0].plannedAt = now
     }
 
     func disconnect() { offline = true }
@@ -73,8 +74,14 @@ actor SampleServer {
         case ("GET", "me", 2):
             return try reply(MeResponse(profile: profile, categories: categories))
         case ("PUT", "me", 2):
-            struct Patch: Decodable { var displayName: String?; var bedtimeMinutes: Int?; var wakeMinutes: Int?; var onboarded: Bool? }
+            struct Patch: Decodable {
+                var displayName: String?; var bedtimeMinutes: Int?; var wakeMinutes: Int?; var onboarded: Bool?
+                var morningCallMinutes: Int?; var eveningCallMinutes: Int?
+            }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
+            let keys = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+            if keys?["morningCallMinutes"] != nil { profile.morningCallMinutes = patch.morningCallMinutes }
+            if keys?["eveningCallMinutes"] != nil { profile.eveningCallMinutes = patch.eveningCallMinutes }
             profile.displayName = patch.displayName ?? profile.displayName
             profile.bedtimeMinutes = patch.bedtimeMinutes ?? profile.bedtimeMinutes
             profile.wakeMinutes = patch.wakeMinutes ?? profile.wakeMinutes
@@ -83,10 +90,11 @@ actor SampleServer {
         case ("GET", "tasks", 2):
             return try reply(TasksResponse(categories: categories, tasks: tasks))
         case ("POST", "tasks", 2):
-            struct New: Decodable { var title: String; var categoryId: UUID?; var minutes: Int? }
-            let new = try JSONDecoder().decode(New.self, from: body)
+            struct New: Decodable { var title: String; var categoryId: UUID?; var minutes: Int?; var dueAt: Date?; var plannedAt: Date? }
+            let new = try APIClient.decoder.decode(New.self, from: body)
             let id = UUID()
-            let created = TaskDTO(id: id, categoryId: new.categoryId, title: new.title, goal: "", dueAt: nil, load: "normal", status: "open",
+            let created = TaskDTO(id: id, categoryId: new.categoryId, title: new.title, goal: "", dueAt: new.dueAt,
+                                  plannedAt: new.plannedAt, load: "normal", status: "open",
                                   source: "manual", createdAt: now, completedAt: nil,
                                   fmTaskSteps: [StepDTO(id: UUID(), taskId: id, title: new.title, minutes: new.minutes ?? 25, position: 0, doneAt: nil)])
             tasks.append(created)
@@ -96,7 +104,18 @@ actor SampleServer {
             guard let found = index(of: parts[2]) else { return try reply(["error": "task_not_found"], status: 404) }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
             tasks[found].categoryId = patch.categoryId ?? tasks[found].categoryId
-            tasks[found].status = patch.status ?? tasks[found].status
+            if let status = patch.status, status != tasks[found].status {
+                let task = tasks[found]
+                if status == "done" {
+                    unfinishedSteps[task.id] = Set(task.fmTaskSteps.filter { $0.doneAt == nil }.map(\.id))
+                }
+                for (i, step) in task.fmTaskSteps.enumerated() where unfinishedSteps[task.id]?.contains(step.id) == true {
+                    tasks[found].fmTaskSteps[i].doneAt = status == "done" ? Timestamp.format(now) : nil
+                }
+                if status != "done" { unfinishedSteps[task.id] = nil }
+                tasks[found].status = status
+                tasks[found].completedAt = status == "done" ? now : nil
+            }
             return try reply(tasks[found])
         case ("DELETE", "tasks", 3):
             tasks.removeAll { $0.id.uuidString.lowercased() == parts[2].lowercased() }
@@ -116,9 +135,15 @@ actor SampleServer {
             }
             return try reply(["error": "step_not_found"], status: 404)
         case ("POST", "plan", 3):
-            struct Input: Decodable { var events: [BusyInterval] }
+            struct Input: Decodable { var events: [FutureBusyInterval] }
             let input = try APIClient.decoder.decode(Input.self, from: body)
-            return try reply(plan(events: input.events))
+            return try reply(plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
+        case ("PUT", "calls", 3):
+            return try reply(["calls": [String]()])
+        case ("POST", "calls", 4) where parts.last == "apply":
+            struct Review: Decodable { let acceptedIds: [UUID] }
+            let selection = try JSONDecoder().decode(Review.self, from: body)
+            return try reply(["applied": selection.acceptedIds.count])
         case ("GET", "calls", 2):
             return try reply(CallsResponse(calls: [CallDTO(id: UUID(), kind: "morning", startedAt: now.addingTimeInterval(-7200),
                                                            endedAt: now.addingTimeInterval(-6960), summary: "")]))
@@ -138,7 +163,7 @@ actor SampleServer {
         }
         let bedtime = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400)
         return DayPlanDTO(
-            date: Timestamp.day(now), level: "steady",
+            date: Timestamp.planDay(now), level: "steady",
             blocks: [block("focus", 0, 25, task: 0), block("break", 25, 5), block("focus", 150, 25, task: 1),
                      block("break", 175, 5), block("focus", 180, 25, task: 1), block("break", 205, 15)],
             events: events,

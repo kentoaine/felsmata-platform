@@ -1,7 +1,7 @@
 import {
-  atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, placeBlocks, planDateFor,
+  atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, localIso, NAP_DEBT_MINUTES, napInterval, placeBlocks, planDateFor,
   type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type MealClockMinutes,
-  type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmPlan,
+  type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmInput, type RhythmPlan,
 } from "@felsmata/rhythm";
 import { futureAvailabilityFor } from "./future-days";
 import {
@@ -42,6 +42,7 @@ export interface DayPlan {
   windDownAt: string;
   bedtimeAt: string;
   sleepDebtMinutes: number;
+  proposedRest?: { start: string; end: string };
   pacing: Pacing;
   /** `future` を渡したときだけ付く。 */
   spread?: SpreadItem[];
@@ -177,16 +178,25 @@ function withoutInterval(windows: FreeWindow[], start: number, end: number): Fre
   });
 }
 
+function proposeRest(input: RhythmInput, plan: RhythmPlan, windows: FreeWindow[], blocks: Block[]): DayPlan["proposedRest"] {
+  const free = blocks.reduce((remaining, block) => withoutInterval(remaining, block.start, block.end), windows);
+  const nap = plan.slots.flatMap((slot) => slot.candidates).find((candidate) => candidate.choice === "nap");
+  if (nap && free.some((window) => window.start <= Date.parse(nap.start) && Date.parse(nap.end) <= window.end)) {
+    return { start: nap.start, end: nap.end };
+  }
+  for (const window of free) {
+    const interval = napInterval(input, [window.start, window.end]);
+    if (interval) return { start: localIso(interval[0], input.timeZone), end: localIso(interval[1], input.timeZone) };
+  }
+}
+
 /**
  * 通話で「今日この時刻から始める」と決めたタスクの次の一歩を、その時刻以降の最初の空きに先に置く。
- * 置けた分は空き時間と今日の上限から引く。そのタスクの続きの一歩は、決めた時刻より前に出ないよう今日は置かない。
- * ほかのタスクは rhythm の置き方に任せる。
  */
 function placeAgreed(input: { steps: PendingStep[]; agreed: Map<string, number>; windows: FreeWindow[]; now: number; capacity: PlacementCapacity }) {
   let windows = [...input.windows].sort((a, b) => a.start - b.start);
   const blocks: Block[] = [];
-  const placed = new Set<PendingStep>();
-  const placedTasks = new Set<string>();
+  const placed = new Map<string, { step: PendingStep; restEnd: number }>();
   let minutes = 0;
   const order = [...input.agreed].sort((a, b) => a[1] - b[1]);
   for (const [taskId, at] of order) {
@@ -200,14 +210,18 @@ function placeAgreed(input: { steps: PendingStep[]; agreed: Map<string, number>;
     blocks.push({ kind: "focus", start, end: start + length, taskId: step.taskId, stepId: step.stepId, title: step.stepTitle || step.taskTitle });
     if (restEnd > start + length) blocks.push({ kind: "break", start: start + length, end: restEnd, title: "休憩" });
     windows = withoutInterval(windows, start, restEnd);
-    placed.add(step);
-    placedTasks.add(step.taskId);
+    placed.set(taskId, { step, restEnd });
     minutes += step.minutes;
   }
   return {
     blocks,
     windows,
-    steps: input.steps.filter((step) => !placedTasks.has(step.taskId)),
+    steps: input.steps.flatMap((step) => {
+      if (!input.agreed.has(step.taskId)) return [step];
+      const first = placed.get(step.taskId);
+      if (!first || first.step === step) return [];
+      return [{ ...step, earliestWindowStart: first.restEnd, todayBudgetMinutes: Math.max(0, step.todayBudgetMinutes - first.step.minutes) }];
+    }),
     capacity: {
       ...input.capacity,
       maxFocusBlocks: input.capacity.maxFocusBlocks - placed.size,
@@ -246,7 +260,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     }),
     todayWorkLimitMinutes: capacity.maxFocusMinutes,
   };
-  const plan = await buildPlan({
+  const rhythmInput: RhythmInput = {
     date,
     timeZone: input.timeZone,
     now: input.now,
@@ -264,7 +278,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     meals: {},
     mealClockMinutes: input.meals,
     ...future,
-  });
+  };
+  const plan = await buildPlan(rhythmInput);
   const now = Date.parse(input.now);
   const slots = plan.slots.map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
   // 配分の境目で刻まれた窓は、短い断片を捨てる前につなぐ。
@@ -283,6 +298,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     steps: first.steps,
   });
   const placement = { ...rest, blocks: [...first.blocks, ...rest.blocks].sort((a, b) => a.start - b.start) };
+  const proposedRest = axes?.sleep === "low" || plan.sleepDebtMinutes >= NAP_DEBT_MINUTES
+    ? proposeRest(rhythmInput, plan, windows, placement.blocks) : undefined;
   return {
     date,
     level: capacity.level,
@@ -294,6 +311,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     windDownAt: plan.windDown,
     bedtimeAt: plan.latestBedtime,
     sleepDebtMinutes: plan.sleepDebtMinutes,
+    ...(proposedRest ? { proposedRest } : {}),
     pacing: {
       eased,
       maxFocusBlocks: capacity.maxFocusBlocks,

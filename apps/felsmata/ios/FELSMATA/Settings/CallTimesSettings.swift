@@ -7,7 +7,6 @@ struct CallTimesSettings: View {
     @State private var morning = ClockTime.date(minutes: 480)
     @State private var eveningOn = true
     @State private var evening = ClockTime.date(minutes: 1320)
-    @State private var placeOn = PlaceReader.shared.isEnabled
     @State private var ring: RingStatus?
     @State private var ringFailure: String?
     @State private var statusFailure: String?
@@ -30,14 +29,8 @@ struct CallTimesSettings: View {
                 Text("今日のふりかえりと、明日の置き場所を決めます。")
             }
             .listRowBackground(Theme.surface2)
-            Section {
-                Toggle("出やすい場所を覚える", isOn: $placeOn)
-                    .tint(Theme.fill)
-                    .onChange(of: placeOn) { _, isOn in if isOn { PlaceReader.shared.enable() } }
-            } footer: {
-                Text("予定が終わった10分後にも声をかけます。出なかった時間帯と場所はこのiPhoneの中で覚え、同じ場面では控えます。位置はサーバーに送りません。")
-            }
-            .listRowBackground(Theme.surface2)
+            CallPlaceSettings()
+            CallLearningSettings()
             Section {
                 Button {
                     Task { await ringSoon() }
@@ -106,5 +99,148 @@ struct CallTimesSettings: View {
             ringFailure = APIClient.Failure.note(for: error)
         }
         ringRevision += 1
+    }
+}
+
+private struct CallLearningSettings: View {
+    @Environment(Store.self) private var store
+    @State private var timing = CallTiming()
+    @State private var clearing = false
+    @State private var failure: String?
+
+    var body: some View {
+        Section {
+            DisclosureGroup {
+                HStack {
+                    count("出た", "phone.fill", timing.responses[.answered])
+                    count("断った", "phone.down", timing.responses[.declined])
+                    count("鳴り終わり", "clock", timing.responses[.timedOut])
+                    count("良くなかった", "hand.thumbsdown", timing.responses[.badTime])
+                }
+                HStack {
+                    count("追加", "plus.circle", timing.replies[.add])
+                    count("電話", "phone.arrow.up.right", timing.replies[.call])
+                    count("なし", "minus.circle", timing.replies[.none])
+                    count("無反応", "bell.slash", timing.replies[.ignored])
+                }
+                ForEach(CallTiming.Feature.allCases, id: \.self) { feature in
+                    LabeledContent(feature.rawValue) {
+                        Text("\(timing.counts[feature, default: 0])件")
+                        Text(String(format: "%+.2f", timing.weight(feature)))
+                    }
+                }
+                Button("学習を消す", systemImage: "trash") { clearing = true }
+                    .confirmationDialog("応答の記録と重みを消しますか？", isPresented: $clearing, titleVisibility: .visible) {
+                        Button("消す", role: .destructive) {
+                            do {
+                                try store.database.clearCallTiming()
+                                store.callFeedback = nil
+                                timing = CallTiming()
+                                failure = nil
+                                Task { await store.scheduleCalls(now: .now) }
+                            } catch { failure = "消せませんでした" }
+                        }
+                    }
+            } label: {
+                Label("声かけの学習", systemImage: "chart.bar")
+            }
+            if let failure { Text(failure) }
+        } footer: {
+            Text("＋は電話に出やすい傾向、−は控える目安です。")
+        }
+        .monospacedDigit()
+        .listRowBackground(Theme.surface2)
+        .onAppear {
+            do { timing = try store.database.callTiming() }
+            catch { failure = "読み込めませんでした" }
+        }
+    }
+
+    private func count(_ label: String, _ symbol: String, _ value: Int?) -> some View {
+        VStack {
+            Image(systemName: symbol)
+            Text("\(value ?? 0)")
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label) \(value ?? 0)件")
+    }
+}
+
+private struct CallPlaceSettings: View {
+    @Environment(Store.self) private var store
+    @AppStorage("requestedAlwaysLocation") private var requestedAlways = false
+    @State private var failure: String?
+    @State private var removing = false
+    private let reader = PlaceReader.shared
+
+    var body: some View {
+        Section {
+            if reader.isEnabled {
+                HStack {
+                    ForEach(PlaceLabel.allCases, id: \.self) { label in
+                        let selected = reader.currentPlace?.current(at: .now) == label
+                        Button {
+                            do {
+                                guard let point = reader.point else { throw SavedPlace.Failure.unavailable }
+                                try store.database.labelPlace(point, as: label)
+                                reader.reload()
+                                failure = nil
+                            } catch SavedPlace.Failure.full { failure = "登録は20件までです" }
+                            catch SavedPlace.Failure.unavailable {
+                                reader.refresh()
+                                failure = "現在地を確認してもう一度お試しください"
+                            } catch { failure = "保存できませんでした" }
+                        } label: {
+                            Image(systemName: label.symbol)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(selected ? Theme.fill : Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(label.rawValue)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                if reader.point == nil {
+                    Button("現在地を確認", systemImage: "location") { reader.refresh() }
+                }
+                if reader.authorization == .authorizedWhenInUse, !requestedAlways {
+                    Button("出入りを覚える（常に許可）", systemImage: "location.circle") {
+                        requestedAlways = true
+                        reader.enableAlways()
+                    }
+                } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                    Link(destination: url) {
+                        Label(reader.canMonitor ? "出入りを覚える・オン" : "出入りを覚える・オフ", systemImage: "location.circle")
+                    }
+                }
+                if reader.regionFailure { Text("出入りを確認できませんでした") }
+            } else if reader.authorization == .notDetermined {
+                Button("使用中の現在地を許可", systemImage: "location") { reader.enable() }
+            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("位置情報の設定", destination: url)
+            }
+            if reader.failed { Text("場所を読み込めませんでした") }
+            if let failure { Text(failure) }
+            if !reader.places.isEmpty {
+                Button("場所を消す（\(reader.places.count)）", systemImage: "trash") { removing = true }
+                    .confirmationDialog("このiPhoneに保存した場所をすべて消しますか？", isPresented: $removing, titleVisibility: .visible) {
+                        Button("すべて消す", role: .destructive) {
+                            do {
+                                try store.database.removePlaces()
+                                store.callFeedback?.outcome.place = nil
+                                reader.reload()
+                                failure = nil
+                            } catch { failure = "消せませんでした" }
+                        }
+                    }
+            }
+        } header: {
+            Text("いまいる場所")
+        } footer: {
+            Text("電話に出やすい場所をこのiPhoneの中だけで覚えます。位置はサーバーに送りません。")
+        }
+        .listRowBackground(Theme.surface2)
+        .onAppear { reader.refresh() }
     }
 }

@@ -1,5 +1,7 @@
 import Foundation
+import SwiftUI
 import Testing
+import XCTest
 @testable import FELSMATA
 
 struct TaskListingTests {
@@ -41,6 +43,72 @@ struct TaskListingTests {
     @Test func inboxSymbolDistinguishesTeamFromUnknownSources() {
         #expect(TaskMapping.inboxSymbol(source: "team") == "person.2")
         #expect(TaskMapping.inboxSymbol(source: "unknown") == "plus")
+    }
+
+    @MainActor @Test(arguments: [2, 16], [570, 640])
+    func expandingTheBottomCardRevealsItsSteps(stepCount: Int, height: CGFloat) async throws {
+        let store = try #require(SampleData.store())
+        var bottom = task("提出の確認", steps: Array(repeating: false, count: stepCount))
+        bottom.phases = [TaskPhase(id: UUID(), name: "見直し", minutes: 25 * stepCount, skipped: false)]
+        store.tasks = [task("準備"), task("整理"), task("作成"), bottom]
+
+        let view = TasksView().environment(store).dynamicTypeSize(.large)
+        let host = UIHostingController(rootView: view)
+        host.safeAreaRegions = []
+        host.view.frame = CGRect(x: 0, y: 0, width: 375, height: height)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(host.view)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+
+        let collapsed = accessibilityElements(in: host.view)
+        let inputTop = try #require(collapsed.first { $0.accessibilityLabel == "詳しく追加" }).accessibilityFrame.minY
+        try #require(inputTop > 0)
+        let visible = CGRect(x: 0, y: 0, width: host.view.bounds.width, height: inputTop)
+        let header = try #require(collapsed.first { $0.accessibilityLabel?.contains(bottom.title) == true })
+        #expect(header.accessibilityCustomActions?.contains { $0.name == "完了にする" } == true)
+        try #require(visible.contains(header.accessibilityFrame))
+        try #require(header.accessibilityActivate())
+
+        let fitsEntireCard = stepCount == 2
+        let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let elements = accessibilityElements(in: host.view)
+            let detail = elements.first { element in
+                let label = element.accessibilityLabel ?? ""
+                return fitsEntireCard ? label == "25分" : label.contains("手順")
+            }
+            return detail.map { visible.contains($0.accessibilityFrame) } == true
+        }, object: nil)
+        let result = await XCTWaiter.fulfillment(of: [revealed], timeout: 3)
+        #expect(result == .completed)
+
+        let expanded = accessibilityElements(in: host.view)
+        let openHeader = try #require(expanded.first { $0.accessibilityLabel?.contains(bottom.title) == true })
+        let phase = try #require(expanded.first { $0.accessibilityLabel?.contains("見直し") == true })
+        let step = try #require(expanded.first { $0.accessibilityLabel?.contains("手順") == true })
+        #expect(visible.contains(openHeader.accessibilityFrame))
+        #expect(visible.contains(phase.accessibilityFrame))
+        #expect(visible.contains(step.accessibilityFrame))
+        if fitsEntireCard {
+            let start = try #require(expanded.first { $0.accessibilityLabel == "25分" })
+            #expect(visible.contains(start.accessibilityFrame))
+        }
+
+        try #require(openHeader.accessibilityActivate())
+        host.view.layoutIfNeeded()
+        #expect(!accessibilityElements(in: host.view).contains { $0.accessibilityLabel?.contains("手順") == true })
+    }
+
+    @MainActor private func accessibilityElements(in root: NSObject) -> [NSObject] {
+        if root.isAccessibilityElement { return [root] }
+        let count = root.accessibilityElementCount()
+        if count > 0, count != NSNotFound {
+            return (0..<count).compactMap { root.accessibilityElement(at: $0) as? NSObject }
+                .flatMap { accessibilityElements(in: $0) }
+        }
+        return (root as? UIView)?.subviews.flatMap { accessibilityElements(in: $0) } ?? []
     }
 
     @Test func stateUsesTaskStatusAndStepCompletion() {

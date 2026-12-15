@@ -335,6 +335,33 @@ struct CallFinishTests {
         #expect(requests == [["acceptedIds": [itemID]]])
     }
 
+    @Test(arguments: [true, false])
+    func mixedReviewSendsOnlyServerIDsAndWaitsForSuccessBeforeSavingRest(acceptRest: Bool) async throws {
+        let start = Timestamp.format(.now.addingTimeInterval(3600))
+        let reply = #"""
+        {"call":{"id":"\#(callID)","kind":"morning","started_at":"\#(start)","ended_at":"\#(start)","summary":""},
+         "items":[{"id":"\#(itemID)","call_id":"\#(callID)","item_group":"plan","title":"見直し","detail":{}},
+                  {"id":"\#(callID)","call_id":"\#(callID)","item_group":"plan","title":"休息","detail":{"startAt":"\#(start)","restMinutes":60}}]}
+        """#
+        let server = FinishServer(callID: callID, finishReplies: [(200, reply)], applyReplies: [
+            (502, #"{"error":"database_error"}"#), (200, #"{"applied":1}"#)
+        ])
+        let store = try store(server)
+        let session = resumed(store)
+        await session.finish()
+        let request = try #require(await server.finishBodies.first)
+        let body = try #require(JSONSerialization.jsonObject(with: request) as? [String: Any])
+        #expect(body["supportsLocalPlans"] as? Bool == true)
+        try #require(session.items.map(\.on) == [true, false])
+        session.items[1].on = acceptRest
+        #expect(!(await session.apply()))
+        #expect(try store.database.lifeBlocks().isEmpty)
+        #expect(await session.apply())
+        #expect(try store.database.lifeBlocks().count == (acceptRest ? 1 : 0))
+        let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }
+        #expect(requests == Array(repeating: ["acceptedIds": [itemID]], count: 2))
+    }
+
     @Test func skippingSendsAnEmptySelection() async throws {
         let server = FinishServer(callID: callID, finishReplies: [(200, found)], applyReplies: [(200, #"{"applied":0,"decomposed":0}"#)])
         let session = resumed(try store(server))

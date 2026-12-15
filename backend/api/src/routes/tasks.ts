@@ -35,6 +35,7 @@ const newTask = z.object({
   title: z.string().trim().min(1).max(120),
   categoryId: z.uuid().nullable().default(null),
   dueAt: timestamp.nullable().default(null),
+  plannedAt: timestamp.nullable().optional(),
   minutes: z.number().int().min(5).max(600).default(25),
   status: z.enum(["inbox", "open"]).default("open"),
   source: z.enum(["manual", "call", "watch", "import"]).default("manual"),
@@ -63,9 +64,9 @@ const decomposeRequest = z.object({
 type DecomposeRequest = z.infer<typeof decomposeRequest>;
 
 export async function listTasks(db: Db, filter = "status=neq.done"): Promise<TaskWithSteps[]> {
-  const prepared = "fm_prep_requests(id,status,starts_at,step_title,result,result_links,result_next_step,completed_at)"
-    + "&fm_prep_requests.status=eq.done&fm_prep_requests.order=completed_at.desc&fm_prep_requests.limit=3&fm_task_phases.order=position.asc";
-  return db.select("fm_tasks", `select=*,fm_task_steps(*),fm_task_phases(*),${prepared}&${filter}&order=due_at.asc.nullslast,created_at.asc`, taskWithSteps);
+  return db.select("fm_tasks",
+    `select=*,fm_task_steps(*),fm_task_phases(*)&fm_task_phases.order=position.asc&${filter}&order=due_at.asc.nullslast,created_at.asc`,
+    taskWithSteps);
 }
 
 export function initialTaskSteps(taskId: string, title: string, totalMinutes: number) {
@@ -83,6 +84,7 @@ async function insertTask(db: Db, input: NewTask, extra: object = {}) {
     title: input.title,
     category_id: input.categoryId,
     due_at: input.dueAt,
+    planned_at: input.plannedAt,
     status: input.status,
     source: input.source,
     goal: input.goal,
@@ -253,9 +255,17 @@ export const tasks = new Hono<AppEnv>()
   .post("/tasks", zValidator("json", newTask), async (c) => {
     const input = c.req.valid("json");
     if (input.kind === undefined && input.quantity !== undefined) throw new HttpError(422, "kind_required");
+    // 通知からの追加で応答だけ届かなかった場合は、本人の同じ通知で作った行を返す。
+    if (input.source === "manual" && input.externalId && /^event-end-[a-f0-9-]{36}$/i.test(input.externalId)) {
+      const [existing] = await listTasks(c.var.db, `external_id=eq.${input.externalId}`);
+      if (existing) return c.json(existing);
+    }
     const created = input.kind === undefined || input.kind === "auto"
       ? await createTask(c.var.db, input)
       : await createKindTask(c.var.db, input, input.kind);
+    if (created.status === "open" && created.planned_at) {
+      await syncAgreedStarts(c.var.db, c.env, c.var.user.userId).catch(() => undefined);
+    }
     return c.json(created, 201);
   })
   .patch("/tasks/:id", zValidator("param", id), zValidator("json", taskPatch), async (c) => {
@@ -270,7 +280,8 @@ export const tasks = new Hono<AppEnv>()
     };
     const taskId = c.req.valid("param").id;
     if (patch.status === "done") {
-      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: values }, z.unknown());
+      const planDate = planDateFor(new Date().toISOString(), c.env.TIME_ZONE);
+      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: { ...values, plan_date: planDate } }, z.unknown());
     } else {
       const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
       if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);

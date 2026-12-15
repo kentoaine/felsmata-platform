@@ -1,13 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { deliverVoipPush, type ApnsEnvironment, type PushResult } from "./apns";
-import { placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
+import { allowsCall, canNudge, placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
 import type { Env } from "./env";
 
 const RING_SECONDS = 60;
 const MAX_RING_RECORDS = 10;
 const LATE_LIMIT_MS = 10 * 60_000;
 const BUSY_KEPT_MS = 86_400_000;
+const NUDGE_HISTORY_MS = 48 * 60 * 60_000;
 const deviceKeys = ["voipToken", "voipEnvironment", "deviceRegisteredAt"];
 
 function knownTimeZone(timeZone: string): boolean {
@@ -20,6 +21,7 @@ function knownTimeZone(timeZone: string): boolean {
 }
 
 const instant = z.iso.datetime({ offset: true }).transform((value) => Date.parse(value));
+const timeSpans = z.object({ start: instant, end: instant }).array().max(400);
 
 /** `PUT /v1/calls/schedule` の本文。予定はタイトルを含めず、時間帯だけを受け取る。 */
 export const callRulesInput = z.object({
@@ -27,7 +29,8 @@ export const callRulesInput = z.object({
   morningMinutes: z.number().int().min(240).max(780).nullable(),
   eveningMinutes: z.number().int().min(1080).max(1560).nullable(),
   bedtimeMinutes: z.number().int().min(1200).max(1680),
-  busy: z.object({ start: instant, end: instant }).array().max(400),
+  busy: timeSpans,
+  avoidCalls: timeSpans.optional(),
   checkinAfter: instant.array().max(24),
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
@@ -88,6 +91,10 @@ function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind === "morning" || kind === "evening";
 }
 
+function isSentNudge(record: RingRecord): boolean {
+  return record.kind === "nudge" && !record.test && record.outcome === "sent";
+}
+
 function shouldRetry(result: PushResult | null): boolean {
   if (!result) return false;
   if (result.ok) return true;
@@ -136,6 +143,7 @@ export class CallScheduler extends DurableObject<Env> {
       eveningMinutes: input.eveningMinutes,
       bedtimeMinutes: input.bedtimeMinutes,
       busy: input.busy.filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
+      avoidCalls: (input.avoidCalls ?? []).filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
       checkinAfter: input.checkinAfter,
     };
     await this.ctx.storage.put("rules", rules);
@@ -176,6 +184,12 @@ export class CallScheduler extends DurableObject<Env> {
     return new Date(at).toISOString();
   }
 
+  async scheduled() {
+    return (await this.stored()).map(({ at, kind, test }) => ({
+      at: new Date(at).toISOString(), kind: test ? "test" : kind,
+    }));
+  }
+
   async status(): Promise<RingStatus> {
     const calls = upcoming(await this.stored(), Date.now());
     const next = calls[0];
@@ -197,7 +211,10 @@ export class CallScheduler extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const now = Date.now();
     const calls = upcoming(await this.stored(), now);
-    const due = calls.filter((call) => call.at <= now);
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    const sentNudges = await this.sentNudges(now);
+    const due = calls.filter((call) => call.at <= now
+      && (call.kind !== "nudge" || call.test || canNudge(this.nudgeRules(rules), now, sentNudges)));
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     for (const { kind, date } of due) {
       if (isAnchor(kind) && date !== undefined && date > (done[kind] ?? "")) done[kind] = date;
@@ -205,7 +222,7 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.put("done", done);
     const call = due.at(-1);
     let retryAt: number | null = null;
-    if (call) {
+    if (call && (call.test || allowsCall(await this.ctx.storage.get<CallRules>("rules"), now))) {
       const registration = await this.ctx.storage.get<string>(deviceKeys);
       const token = registration.get("voipToken");
       const environment = environmentOf(registration);
@@ -218,7 +235,9 @@ export class CallScheduler extends DurableObject<Env> {
         : null;
       const result = delivery?.result ?? null;
       const rings = await this.storedRings();
-      await this.ctx.storage.put("rings", [...rings, ringRecord(call, now, result)].slice(-MAX_RING_RECORDS));
+      const record = ringRecord(call, now, result);
+      if (isSentNudge(record)) sentNudges.push(now);
+      await this.ctx.storage.put({ rings: [...rings, record].slice(-MAX_RING_RECORDS), sentNudges });
       if (delivery && !delivery.result.ok && delivery.result.unregistered) {
         if (await this.registrationUnchanged(registration)) await this.ctx.storage.delete(deviceKeys);
       } else if (delivery?.result.ok && delivery.environment !== environment) {
@@ -246,7 +265,20 @@ export class CallScheduler extends DurableObject<Env> {
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
-    await this.save([...kept, ...(rules ? planCalls(rules, now, done) : []), ...placeNudges(agreed, focusStarts, now)]);
+    const remaining = kept.filter((call) => call.test || (allowsCall(rules, call.at)
+      && (call.kind === "morning" ? rules?.morningMinutes : rules?.eveningMinutes) !== null));
+    const nudges = placeNudges(this.nudgeRules(rules), agreed, focusStarts, now, await this.sentNudges(now));
+    await this.save([...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);
+  }
+
+  private nudgeRules(rules: CallRules | undefined) {
+    return rules ?? { timeZone: this.env.TIME_ZONE, busy: [] };
+  }
+
+  private async sentNudges(now: number): Promise<number[]> {
+    const times = await this.ctx.storage.get<number[]>("sentNudges")
+      ?? (await this.storedRings()).filter(isSentNudge).map((record) => Date.parse(record.at));
+    return times.filter((at) => at > now - NUDGE_HISTORY_MS);
   }
 
   private async kept(now: number): Promise<Stored[]> {

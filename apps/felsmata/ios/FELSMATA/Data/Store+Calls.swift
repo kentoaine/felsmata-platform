@@ -1,7 +1,50 @@
 import Foundation
+import GRDB
 
 /// 通話まわりの操作。通話を始める・まとめをやり直す・確かめていない項目を出す・反映した記憶を見て消す。
 extension Store {
+    func scheduleCalls(now: Date) async {
+        let previous = callScheduleWrite
+        let write = Task<Void, Never> {
+            await previous?.value
+            guard !Task.isCancelled, let profile else { return }
+            do {
+                let timing = try database.callTiming(now: now)
+                let from = now.addingTimeInterval(-EventEnd.callDelay)
+                let upcoming = sources.events(from, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 86_400)))
+                let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
+                                              currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks)
+                let possible = rules.checkinAfter.map { ScheduledCalls.Ring(at: $0.addingTimeInterval(EventEnd.callDelay), kind: "checkin") }
+                let safe = EventEnd.times(events: upcoming, calls: possible, profile: profile, blocks: lifeBlocks, now: now)
+                try await EventEnd.cancelPending(keeping: safe, database: database)
+                try Task.checkCancellation()
+                let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
+                let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
+                try await EventEnd.schedule(dates, database: database)
+            } catch {
+                Self.logger.error("schedule_update_failed")
+            }
+        }
+        callScheduleWrite = write
+        await withTaskCancellationHandler { await write.value } onCancel: { write.cancel() }
+    }
+
+    func sendEventTasks() async {
+        guard !sendingEventTasks else { return }
+        sendingEventTasks = true
+        defer { sendingEventTasks = false }
+        do {
+            while let row = try EventEnd.pending(in: database).first, let title = row.pendingTitle {
+                try await addTask(NewTaskInput(title: title, externalId: row.id))
+                _ = try await database.queue.write { db in
+                    try EventEnd.filter(key: row.id).updateAll(db, Column("pendingTitle").set(to: nil))
+                }
+            }
+        } catch {
+            Self.logger.error("event_task_pending")
+        }
+    }
+
     /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話と、まだ確かめていない項目を拾う。
     func refreshCalls(now: Date = .now) async {
         do {
@@ -20,6 +63,8 @@ extension Store {
     func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
         guard activeCall == nil else { return }
         let session = CallSession(kind: kind, store: self, callKitID: callKitID)
+        let outcome = recordCallOutcome(kind: kind, response: .answered, at: .now, save: callKitID != nil)
+        callFeedback = (session.id, outcome)
         activeCall = session
         Task { await session.start() }
     }
@@ -53,7 +98,25 @@ extension Store {
         Task { await session.hangUp() }
     }
 
-    func recordCallOutcome(kind: CallKind, answered: Bool) {
-        try? database.record(CallOutcome(at: .now, kind: kind.rawValue, answered: answered, place: sources.currentPlace()))
+    @discardableResult
+    func recordCallOutcome(kind: CallKind, response: CallOutcome.Response, at: Date, save: Bool = true) -> CallOutcome {
+        let outcome = CallOutcome(at: at, kind: kind.rawValue, response: response, place: sources.currentPlace()?.current(at: at))
+        guard save else { return outcome }
+        do {
+            let recorded = try database.record(outcome)
+            Task { await scheduleCalls(now: .now) }
+            return recorded
+        } catch {
+            Self.logger.error("call_outcome_failed")
+            return outcome
+        }
+    }
+
+    func markBadTime(sessionID: UUID) throws {
+        guard var feedback = callFeedback, feedback.sessionID == sessionID else { return }
+        feedback.outcome.response = .badTime
+        feedback.outcome = try database.record(feedback.outcome)
+        callFeedback = feedback
+        Task { await scheduleCalls(now: .now) }
     }
 }

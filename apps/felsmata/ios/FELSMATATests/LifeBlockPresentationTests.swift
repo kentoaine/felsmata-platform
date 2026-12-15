@@ -72,7 +72,7 @@ struct LifeBlockPresentationTests {
                             echoed: [BusyInterval]? = nil) -> [Slot] {
         let plan = DayPlanDTO(date: Timestamp.planDay(now), level: "steady", blocks: [], events: echoed ?? sent.events,
                               windDownAt: at(22), bedtimeAt: at(23), sleepDebtMinutes: 0)
-        return Timeline.slots(plan: plan, taskTitles: [:], now: now, calendar: Timestamp.planCalendar,
+        return Timeline.slots(plan: plan, tasks: [], now: now, calendar: Timestamp.planCalendar,
                               sentSchedule: sent, lifeBlocks: current).filter { $0.kind == .fixed }
     }
 

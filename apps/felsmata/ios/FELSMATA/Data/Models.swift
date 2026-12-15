@@ -23,8 +23,6 @@ struct TaskItem: Identifiable, Equatable {
     var category: String
     var statusIsDone: Bool
     var decomposeFailed = false
-    var prepared = 0
-    var prepNote: PrepNote?
     var subs: [SubTask]
     var phases: [TaskPhase] = []
 
@@ -70,15 +68,6 @@ struct InboxItem: Identifiable, Equatable {
 
 enum SlotKind {
     case fixed, task, rest, sleep
-
-    var symbol: String {
-        switch self {
-        case .fixed: "calendar"
-        case .task: "checkmark.square"
-        case .rest: "cup.and.saucer"
-        case .sleep: "moon"
-        }
-    }
 }
 
 enum SlotState {
@@ -91,9 +80,25 @@ struct Slot: Identifiable, Equatable {
     var kind: SlotKind
     var name: String
     var state: SlotState = .upcoming
+    var isAgreed = false
+
+    var symbol: String {
+        switch kind {
+        case .fixed: "calendar"
+        case .task: isAgreed ? "square.fill" : "square.dashed"
+        case .rest: "cup.and.saucer"
+        case .sleep: "moon"
+        }
+    }
+
+    var agreementValue: String {
+        guard kind == .task else { return "" }
+        return isAgreed ? "決まり" : "案"
+    }
 
     static func == (lhs: Slot, rhs: Slot) -> Bool {
-        lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name && lhs.state == rhs.state
+        lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name
+            && lhs.state == rhs.state && lhs.isAgreed == rhs.isAgreed
     }
 }
 
@@ -112,12 +117,13 @@ extension Color {
 enum TaskMapping {
     static let palette = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9"]
 
-    static func dueText(_ due: Date?, now: Date, calendar: Calendar = .current) -> String {
+    static func dueText(_ due: Date?, now: Date, calendar: Calendar = .current, includingTime: Bool = false) -> String {
         guard let due else { return "いつでも" }
-        if calendar.isDate(due, inSameDayAs: now) { return "今日" }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(due, inSameDayAs: tomorrow) { return "明日" }
+        let time = includingTime ? " " + ClockTime.text(minutes: ClockTime.minutes(due, calendar: calendar)) : ""
+        if calendar.isDate(due, inSameDayAs: now) { return "今日" + time }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(due, inSameDayAs: tomorrow) { return "明日" + time }
         let parts = calendar.dateComponents([.month, .day], from: due)
-        return "\(parts.month ?? 0)/\(parts.day ?? 0)"
+        return "\(parts.month ?? 0)/\(parts.day ?? 0)" + time
     }
 
     /// 合意した開始時刻。過ぎたものは出さない。今日・明日は時刻だけ、それより先は日付も。
@@ -138,8 +144,6 @@ enum TaskMapping {
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,
             decomposeFailed: task.decomposeFailed ?? false,
-            prepared: task.fmPrepRequests?.filter { $0.status == "done" }.count ?? 0,
-            prepNote: PrepNote.latest(task.fmPrepRequests),
             subs: task.fmTaskSteps.sorted { $0.position < $1.position }
                 .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone, phaseId: $0.phaseId) },
             phases: (task.fmTaskPhases ?? []).sorted { $0.position < $1.position }
@@ -182,7 +186,7 @@ enum Timeline {
         events.first { $0.start > now }
     }
 
-    static func slots(plan: DayPlanDTO, taskTitles: [UUID: String], now: Date, calendar: Calendar = .current,
+    static func slots(plan: DayPlanDTO, tasks: [TaskDTO], now: Date, calendar: Calendar = .current,
                       sentSchedule: LifeBlockSchedule.Plan? = nil, lifeBlocks: [LifeBlock] = []) -> [Slot] {
         struct Entry {
             var start: Date
@@ -199,8 +203,7 @@ enum Timeline {
         for block in plan.blocks {
             guard let span = clipped(start: block.startDate, end: block.endDate, to: day) else { continue }
             if block.kind == "focus" {
-                let name = block.taskId.flatMap { taskTitles[$0] } ?? block.title
-                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .task, name: name, taskID: block.taskId))
+                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .task, name: block.title, taskID: block.taskId))
             } else if span.upperBound.timeIntervalSince(span.lowerBound) >= 10 * 60 {
                 entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .rest, name: "休憩"))
             }
@@ -217,10 +220,14 @@ enum Timeline {
         if plan.bedtimeAt >= day.lowerBound {
             merged.append(Entry(start: plan.bedtimeAt, end: plan.bedtimeAt, kind: .sleep, name: "就寝"))
         }
+        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
         return merged.map { entry in
             let parts = calendar.dateComponents([.hour, .minute], from: entry.start)
             let state: SlotState = entry.kind != .sleep && entry.end <= now ? .past : entry.start <= now && now < entry.end ? .current : .upcoming
-            return Slot(time: String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0), kind: entry.kind, name: entry.name, state: state)
+            let task = entry.taskID.flatMap { tasksByID[$0] }
+            let agreed = task?.plannedAt.map { Timestamp.planDay($0) == plan.date } ?? false
+            return Slot(time: String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0), kind: entry.kind,
+                        name: task?.title ?? entry.name, state: state, isAgreed: agreed)
         }
     }
 
