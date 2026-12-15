@@ -33,6 +33,7 @@ begin
   where t.id = p_task_id;
 end $$;
 
+-- 一歩や配置を戻すと、それらのトリガーが親のタスクを更新する。親の行の更新が終わってから戻す。
 create function fm_private.undo_task_completion() returns trigger
 language plpgsql security invoker set search_path = '' as $$
 begin
@@ -42,11 +43,18 @@ begin
     update public.fm_placements set outcome = 'pending', done_at = null
       where task_id = old.id and id = any(old.completed_placement_ids) and (outcome = 'dropped' or done_at = old.completed_at);
   end if;
+  return null;
+end $$;
+create function fm_private.clear_task_completion() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
   new.completed_step_ids := null;
   new.completed_placement_ids := null;
   return new;
 end $$;
-revoke all on function fm_private.undo_task_completion() from public, anon, authenticated;
-create trigger fm_undo_task_completion before update of status on public.fm_tasks for each row
+revoke all on function fm_private.undo_task_completion(), fm_private.clear_task_completion() from public, anon, authenticated;
+create trigger fm_clear_task_completion before update of status on public.fm_tasks for each row
+  when (old.status = 'done' and new.status <> 'done') execute function fm_private.clear_task_completion();
+create trigger fm_undo_task_completion after update of status on public.fm_tasks for each row
   when (old.status = 'done' and new.status <> 'done') execute function fm_private.undo_task_completion();
 commit;
