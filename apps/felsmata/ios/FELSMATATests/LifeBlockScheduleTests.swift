@@ -45,10 +45,10 @@ struct LifeBlockScheduleTests {
         let input = DayInput(now: at(7), events: result.events, sleep: [])
         let json = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
         let events = try #require(json["events"] as? [[String: Any]])
-        #expect(events.map { $0["title"] as? String } == ["予定", "", ""])
+        #expect(events.allSatisfy { $0["title"] == nil })
         #expect(events.map { $0["noTaskOnly"] as? Bool } == [nil, nil, true])
-        #expect(events.prefix(2).allSatisfy { Set($0.keys) == ["start", "end", "title"] })
-        #expect(events.last.map { Set($0.keys) } == ["start", "end", "title", "noTaskOnly"])
+        #expect(events.prefix(2).allSatisfy { Set($0.keys) == ["start", "end"] })
+        #expect(events.last.map { Set($0.keys) } == ["start", "end", "noTaskOnly"])
     }
 
     @Test(arguments: [(59, 1), (60, 0), (61, 0)])

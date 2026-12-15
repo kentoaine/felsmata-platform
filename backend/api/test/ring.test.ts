@@ -162,6 +162,34 @@ describe("VoIP プッシュの宛先", () => {
   });
 });
 
+it("通知からのタスク追加を再送しても同じ行を返す", async () => {
+  vi.useRealTimers();
+  const externalId = `event-end-${crypto.randomUUID()}`;
+  const task = { id: crypto.randomUUID(), title: "確認", source: "manual", goal: "", load: "normal", status: "open",
+    category_id: null, created_at: new Date().toISOString(), completed_at: null, due_at: null,
+    decompose_failed: false, fm_task_steps: [], fm_task_phases: [] };
+  const db = fakeDb([task]);
+  const response = await request("POST", "/v1/tasks", { title: task.title, externalId });
+  expect(await response.json()).toEqual(task);
+  expect(db).toHaveBeenCalledOnce();
+  expect(db.mock.calls[0]?.[0].searchParams.get("external_id")).toBe(`eq.${externalId}`);
+});
+
+it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻順に返す", async () => {
+  vi.useRealTimers();
+  const now = Date.now();
+  const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
+  fakeDb([{ planned_at: at(15) }]);
+  const { object } = scheduler(await env("SCHEDULE"));
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  const response = await request("PUT", "/v1/calls/schedule", {
+    ...rules({ morningMinutes: null }), checkinAfter: [at(60), at(80), at(200)],
+    busy: [{ start: at(205), end: at(250) }],
+  }, { bindings });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ calls: [{ at: at(20), kind: "nudge" }, { at: at(70), kind: "checkin" }] });
+});
+
 describe("PUT /v1/devices/voip の環境", () => {
   const path = "/v1/devices/voip";
 

@@ -37,7 +37,7 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>FELSMATAはヘルスケアデータへの書き込みを行いません。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>今日の予定の時間帯を読み取り、空き時間にタスクを置くために使います。予定の書き込みはしません。</string>
+	<string>空き時間にタスクを置き、予定の後に通知や電話で声をかけるため、予定の時間帯を読み取ります。予定名はこのiPhoneの中だけで表示します。予定の書き込みはしません。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Apple Watchで録った音声を、iPhoneの中で文字にしてタスクの候補を作るために使います。</string>
 	<key>NSCameraUsageDescription</key>

@@ -176,6 +176,12 @@ export class CallScheduler extends DurableObject<Env> {
     return new Date(at).toISOString();
   }
 
+  async scheduled() {
+    return (await this.stored()).map(({ at, kind, test }) => ({
+      at: new Date(at).toISOString(), kind: test ? "test" : kind,
+    }));
+  }
+
   async status(): Promise<RingStatus> {
     const calls = upcoming(await this.stored(), Date.now());
     const next = calls[0];

@@ -89,7 +89,7 @@ enum FocusReminders {
     static func register() {
         let start = UNNotificationAction(identifier: startAction, title: "25分 取り組む", options: [.foreground])
         UNUserNotificationCenter.current().setNotificationCategories(
-            [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: [])])
+            [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: []), EventEnd.category])
     }
 
     static func requestAccess() async -> Bool {

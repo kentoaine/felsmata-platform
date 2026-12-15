@@ -12,7 +12,7 @@ struct DeviceSources {
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
-        events: { CalendarReader().events(from: $0, to: $1) },
+        events: CalendarReader().events,
         currentPlace: { PlaceReader.shared.currentPlace },
         calendarAvailable: { CalendarReader.isAuthorized },
         cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] })
@@ -67,7 +67,8 @@ final class Store {
     @ObservationIgnored var redecomposing: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
-    @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
+    @ObservationIgnored var callScheduleWrite: Task<Void, Never>?
+    @ObservationIgnored var sendingEventTasks = false
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
@@ -112,6 +113,7 @@ final class Store {
         do {
             lifeBlocks = try database.lifeBlocks()
             lifeRoutine = try database.lifeRoutine()
+            await sendEventTasks()
             async let me: MeResponse = api.get("/v1/me")
             async let list: TasksResponse = api.get("/v1/tasks")
             let (meResponse, taskResponse) = try await (me, list)
@@ -127,6 +129,15 @@ final class Store {
         await refreshDay()
         await refreshCalls()
         await refreshTeamOffers()
+    }
+
+    func calendarChanged(now: Date = .now) async {
+        guard let profile else { return }
+        let start = Calendar.current.startOfDay(for: now)
+        events = sources.events(start, start.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60 + 12 * 3600)))
+        async let calls: Void = scheduleCalls(now: now)
+        await refreshPlan(now: now)
+        await calls
     }
 
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
@@ -206,26 +217,16 @@ final class Store {
         planRequest += 1
         let request = planRequest
         let body = planRequestBody(now: now)
-        guard let day: DayPlanDTO = try? await api.send("POST", "/v1/plan/today", body.input), request == planRequest else { return }
+        guard var day: DayPlanDTO = try? await api.send("POST", "/v1/plan/today", body.input), request == planRequest else { return }
+        for i in day.events.indices where body.schedule.events.indices.contains(i) {
+            let local = body.schedule.events[i]
+            if Timestamp.format(local.start) == Timestamp.format(day.events[i].start),
+               Timestamp.format(local.end) == Timestamp.format(day.events[i].end) { day.events[i].title = local.title }
+        }
         plan = day
         sentSchedule = body.schedule
         rebuild(now: now)
         await FocusReminders.schedule(plan: day, tasks: taskRows, now: now)
-    }
-
-    func scheduleCalls(now: Date) async {
-        guard let profile else { return }
-        let timing = CallTiming(outcomes: (try? database.callOutcomes()) ?? [])
-        let upcoming = sources.events(now, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 24 * 3600)))
-        let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
-                                      currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks)
-        let previous = callScheduleWrite
-        let write = Task<Void, Never> {
-            await previous?.value
-            try? await api.send("PUT", "/v1/calls/schedule", rules)
-        }
-        callScheduleWrite = write
-        await write.value
     }
 
     private func apply(_ response: TasksResponse) {

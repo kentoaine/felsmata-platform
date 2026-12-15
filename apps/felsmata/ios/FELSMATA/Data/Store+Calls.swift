@@ -1,7 +1,51 @@
 import Foundation
+import GRDB
 
 /// 通話まわりの操作。通話を始める・まとめをやり直す・確かめていない項目を出す・反映した記憶を見て消す。
 extension Store {
+    func scheduleCalls(now: Date) async {
+        let previous = callScheduleWrite
+        let write = Task<Void, Never> {
+            await previous?.value
+            guard let profile else { return }
+            do {
+                let timing = CallTiming(outcomes: try database.callOutcomes())
+                let from = now.addingTimeInterval(-EventEnd.callDelay)
+                let upcoming = sources.events(from, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 86_400)))
+                var rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
+                                              currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks)
+                let possible = rules.checkinAfter.map { ScheduledCalls.Ring(at: $0.addingTimeInterval(EventEnd.callDelay), kind: "checkin") }
+                let safe = EventEnd.times(events: upcoming, calls: possible, profile: profile, blocks: lifeBlocks, now: now)
+                try await EventEnd.cancelPending(keeping: safe, database: database)
+                let notified = try EventEnd.history(in: database, now: now)
+                rules.checkinAfter.removeAll { end in notified.contains { $0.at == end.addingTimeInterval(EventEnd.delay) } }
+                let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
+                let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
+                try await EventEnd.schedule(dates, database: database)
+            } catch {
+                Self.logger.error("schedule_update_failed")
+            }
+        }
+        callScheduleWrite = write
+        await write.value
+    }
+
+    func sendEventTasks() async {
+        guard !sendingEventTasks else { return }
+        sendingEventTasks = true
+        defer { sendingEventTasks = false }
+        do {
+            while let row = try EventEnd.pending(in: database).first, let title = row.pendingTitle {
+                try await addTask(NewTaskInput(title: title, externalId: row.id))
+                _ = try await database.queue.write { db in
+                    try EventEnd.filter(key: row.id).updateAll(db, Column("pendingTitle").set(to: nil))
+                }
+            }
+        } catch {
+            Self.logger.error("event_task_pending")
+        }
+    }
+
     /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話と、まだ確かめていない項目を拾う。
     func refreshCalls(now: Date = .now) async {
         do {

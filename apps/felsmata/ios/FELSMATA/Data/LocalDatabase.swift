@@ -83,9 +83,11 @@ extension LifeRoutine: FetchableRecord, PersistableRecord {
 
 final class LocalDatabase: Sendable {
     let queue: DatabaseQueue
+    let owner: UUID?
 
     /// `path` が nil のときはメモリ上に作る（テストとプレビュー用）。
-    init(path: String?) throws {
+    init(path: String?, owner: UUID? = nil) throws {
+        self.owner = owner
         queue = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
@@ -153,13 +155,21 @@ final class LocalDatabase: Sendable {
                 }
             }
         }
+        migrator.registerMigration("eventEnd") { db in
+            try db.create(table: EventEnd.databaseTableName) { table in
+                table.primaryKey("id", .text)
+                table.column("at", .datetime).notNull()
+                table.column("reply", .text)
+                table.column("pendingTitle", .text)
+            }
+        }
         try migrator.migrate(queue)
     }
 
     static func onDevice(owner: UUID) throws -> LocalDatabase {
         let folder = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         var url = folder.appending(path: "felsmata-\(owner.uuidString).sqlite")
-        let database = try LocalDatabase(path: url.path)
+        let database = try LocalDatabase(path: url.path, owner: owner)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try url.setResourceValues(values)
@@ -238,6 +248,7 @@ final class LocalDatabase: Sendable {
             try TranscriptRecord.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try CallOutcome.deleteAll(db)
+            try EventEnd.deleteAll(db)
             try LifeBlock.deleteAll(db)
             try LifeRoutine.deleteAll(db)
         }

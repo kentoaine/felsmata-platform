@@ -116,9 +116,11 @@ actor SampleServer {
             }
             return try reply(["error": "step_not_found"], status: 404)
         case ("POST", "plan", 3):
-            struct Input: Decodable { var events: [BusyInterval] }
+            struct Input: Decodable { var events: [FutureBusyInterval] }
             let input = try APIClient.decoder.decode(Input.self, from: body)
-            return try reply(plan(events: input.events))
+            return try reply(plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
+        case ("PUT", "calls", 3):
+            return try reply(["calls": [String]()])
         case ("GET", "calls", 2):
             return try reply(CallsResponse(calls: [CallDTO(id: UUID(), kind: "morning", startedAt: now.addingTimeInterval(-7200),
                                                            endedAt: now.addingTimeInterval(-6960), summary: "")]))

@@ -80,7 +80,7 @@ enum CallPlanner {
                       currentPlace: String?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
         var bedtime = calendar.startOfDay(for: now).addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
         if bedtime <= now { bedtime.addTimeInterval(24 * 3600) }
-        let quietUntil = timing.shouldAvoid(place: currentPlace) ? now.addingTimeInterval(2 * 3600) : now
+        let quietUntil = now.addingTimeInterval(timing.shouldAvoid(place: currentPlace) ? 2 * 3600 : -EventEnd.callDelay)
         let horizon = now.addingTimeInterval(24 * 3600)
         let candidates = events
             .filter { $0.end.timeIntervalSince($0.start) >= minimumEventForCheckin }

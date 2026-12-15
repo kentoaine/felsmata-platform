@@ -199,7 +199,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan),
     schedule: plan.events.length > 0
-      ? plan.events.map((event) => `${at(event.start)}-${at(event.end)} ${event.title || "予定"}`).join(" / ")
+      ? plan.events.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
       : "今日の固定の予定はない",
     proposed_plan: focus.length > 0
       ? focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`).join(" / ")
