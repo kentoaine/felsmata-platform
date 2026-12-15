@@ -31,23 +31,6 @@ struct StepDTO: Codable, Equatable, Identifiable {
     var phaseId: UUID?
 }
 
-struct PrepLinkDTO: Codable, Equatable {
-    var title: String
-    var url: String
-}
-
-/// 外部 AI が返した下ごしらえ。中身は信頼しない入力なので、画面では素の文字とリンクとしてだけ出す。
-struct PrepDTO: Codable, Equatable {
-    var id: UUID?
-    var status: String
-    var startsAt: Date?
-    var stepTitle: String?
-    var result: String?
-    var resultLinks: [PrepLinkDTO]?
-    var resultNextStep: String?
-    var completedAt: Date?
-}
-
 struct TaskDTO: Codable, Equatable, Identifiable {
     var id: UUID
     var categoryId: UUID?
@@ -63,7 +46,6 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var completedAt: Date?
     var decomposeFailed: Bool?
     var fmTaskSteps: [StepDTO]
-    var fmPrepRequests: [PrepDTO]?
     var minutes: Int?
     var kind: String?
     var quantity: Int?

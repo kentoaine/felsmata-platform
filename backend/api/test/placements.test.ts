@@ -51,13 +51,12 @@ function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; d
     const { pathname, searchParams } = new URL(url);
     const path = pathname.replace("/rest/v1/", "");
     if (init.method === "GET") {
-      const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [options.dayProfile ?? profile] : path === "fm_memories" ? []
+      const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [options.dayProfile ?? profile]
         : [{ day: date, level: "good", score: 80 }];
       return Promise.resolve(Response.json(rows));
     }
     writes.push({ path, method: init.method, query: searchParams, body: requestBody(init) });
     if (path === options.failingWrite) return Promise.resolve(new Response(null, { status: 500 }));
-    if (path === "rpc/fm_queue_prep_requests") return Promise.resolve(Response.json(0));
     return Promise.resolve(path === "rpc/fm_record_placements" ? new Response(null, { status: 204 }) : Response.json([]));
   });
   return { writes, today: (at = now, fields: object = {}) => api(db)("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
@@ -170,7 +169,7 @@ describe("POST /v1/plan/today の配置記録", () => {
   ])("$at の空の再計画を記録し、計画日より前の pending だけを missed にする", async ({ at, planDate }) => {
     const { writes, today } = planRequests([]);
     expect((await today(at)).status).toBe(200);
-    expect(writes.filter((call) => call.path !== "rpc/fm_queue_prep_requests")).toHaveLength(2);
+    expect(writes).toHaveLength(2);
     const previous = writes.find((call) => call.path === "fm_placements");
     expect(previous).toMatchObject({ method: "PATCH", body: { outcome: "missed" } });
     expect(previous?.query.get("plan_date")).toBe(`lt.${planDate}`);

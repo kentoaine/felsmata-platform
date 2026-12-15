@@ -330,10 +330,6 @@ private struct TaskCard: View {
                     .padding(.top, 8)
             }
 
-            if let note = task.prepNote {
-                PrepNoteView(note: note).padding(.top, 8)
-            }
-
             if !task.isDone && task.decomposeFailed {
                 HStack {
                     Text("25分ずつに分けられていません")
@@ -346,20 +342,6 @@ private struct TaskCard: View {
             }
             HStack {
                 if !task.isDone && !task.decomposeFailed { decomposeButton }
-                if task.prepared > 0 {
-                    HStack(spacing: 5) {
-                        Image(systemName: "sparkles")
-                        Image(systemName: "doc")
-                        Text("\(task.prepared)").monospacedDigit()
-                    }
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Theme.lavender)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(Theme.lavender.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("AIが準備した資料 \(task.prepared)件")
-                }
                 Spacer()
                 if let next = task.nextSub {
                     Button {

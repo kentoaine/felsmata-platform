@@ -6,7 +6,7 @@ import { Db } from "../src/db";
 import { HttpError } from "../src/http";
 import type { StepRow, TaskWithSteps } from "../src/models";
 import type { Env } from "../src/env";
-import { decomposeIntoPlan, tasks } from "../src/routes/tasks";
+import { decomposeIntoPlan, listTasks, tasks } from "../src/routes/tasks";
 import { fakeReplaceTaskPlan } from "./fake-replace-task-plan";
 
 const now = "2026-12-09T08:00:00Z";
@@ -119,6 +119,17 @@ const withStep = (row: TaskWithSteps, title = "元の歩") => {
   return row;
 };
 const slidesTask = (extra: Partial<TaskWithSteps> = {}) => taskRow({ kind: "slides", quantity: 20, estimate_source: "table", ...extra });
+
+it("タスクの取得では一歩と工程を残し、外部 AI が返した旧データを出さない", async () => {
+  const task = withStep(taskRow());
+  const db = new Db("https://db.example", "", "", (url) => {
+    const query = new URL(url).searchParams;
+    expect(query.get("select")).toBe("*,fm_task_steps(*),fm_task_phases(*)");
+    expect(query.get("fm_task_phases.order")).toBe("position.asc");
+    return Promise.resolve(Response.json([{ ...task, fm_prep_requests: [{ result: "旧資料" }] }]));
+  });
+  expect(await listTasks(db)).toEqual([task]);
+});
 
 describe("POST /tasks", () => {
   it("類型も量も無ければ今のまま、分数を25分ずつに割り、LLM を呼ばない", async () => {

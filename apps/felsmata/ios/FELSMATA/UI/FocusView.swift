@@ -50,9 +50,6 @@ struct FocusView: View {
                 .font(.system(size: 20, weight: .bold))
                 .multilineTextAlignment(.center)
                 .padding(.top, 6)
-            if let note = task?.prepNote {
-                PrepNoteView(note: note, compact: true).padding(.top, 14)
-            }
 
             ZStack {
                 Circle().stroke(Theme.surface2, lineWidth: 10)

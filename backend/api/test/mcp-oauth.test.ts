@@ -162,7 +162,7 @@ describe("OAuth の入口", () => {
     });
   });
 
-  it("登録 → 認可 → トークン → 道具の一覧 → 受け取り → 返却 → 更新が通る", async () => {
+  it("登録 → 認可 → トークン → 道具の一覧 → 時間割 → 候補の追加 → 更新が通る", async () => {
     const clientId = await register();
     const issued = await tokens(clientId);
     expect(issued).toMatchObject({ token_type: "Bearer", expires_in: 3600 });
@@ -175,34 +175,29 @@ describe("OAuth の入口", () => {
     });
     const initBody: { result: { protocolVersion: string; instructions: string } } = await init.json();
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
-    expect(initBody.result.instructions).toContain("claim_prep_requests");
+    expect(initBody.result.instructions).toContain("list_tasks");
     expect((await mcp(issued.access_token, { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
 
     const list = await mcp(issued.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "MCP-Protocol-Version": "2025-06-18" });
     const listBody: { result: { tools: { name: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
-      "claim_prep_requests", "complete_prep_request", "get_today_plan", "list_tasks", "get_condition_level", "add_task",
+      "get_today_plan", "list_tasks", "get_condition_level", "add_task",
     ]);
     const text = JSON.stringify(listBody.result.tools);
     expect(text).not.toMatch(/hrv|heart|sleep_score|score"/i);
 
-    const claimed = await mcp(issued.access_token, {
-      jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "claim_prep_requests", arguments: { agent: "Muse" } },
+    const today = await mcp(issued.access_token, {
+      jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_today_plan" },
     });
-    const claimBody: { result: { content: { text: string }[]; isError: boolean } } = await claimed.json();
-    expect(claimBody.result.isError).toBe(false);
-    const [request] = JSON.parse(claimBody.result.content[0]?.text ?? "[]") as { id: string }[];
-    expect(request?.id).toBe(db.preps[0]?.id);
+    const body = await today.text();
+    expect(body).toContain("校正");
+    expect(body).not.toContain("prep");
 
-    const done = await mcp(issued.access_token, {
-      jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "complete_prep_request", arguments: {
-        id: request?.id, summary: "要点1\u0007\n要点2", links: [{ title: "講義資料", url: "https://example.ac.jp/a.pdf" }],
-        next_step: "表を1つ作る",
-      } },
+    const added = await mcp(issued.access_token, {
+      jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "add_task", arguments: { title: " 資料\u0007\nを整える  " } },
     });
-    const doneBody: { result: { structuredContent: { status: string } } } = await done.json();
-    expect(doneBody.result.structuredContent.status).toBe("done");
-    expect(db.preps[0]).toMatchObject({ status: "done", result: "要点1 要点2", nextStep: "表を1つ作る" });
+    expect(await added.json()).toMatchObject({ result: { structuredContent: { status: "inbox" } } });
+    expect(db.calls.at(-1)).toMatchObject({ name: "fm_mcp_add_task", args: { p_title: "資料 を整える" } });
 
     const refreshed = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: issued.refresh_token, client_id: clientId });
     const next: Tokens = await refreshed.json();
@@ -742,20 +737,6 @@ describe("MCP の転送（Streamable HTTP）", () => {
     const broken = await call("/mcp", { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: "{" });
     expect(broken.status).toBe(400);
     expect(await broken.json()).toMatchObject({ error: { code: -32700 } });
-  });
-
-  it("https 以外の資料の URL は受け取らず、道具のエラーとして返す", async () => {
-    const { access_token: token } = await tokens(await register());
-    await mcp(token, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "claim_prep_requests", arguments: { agent: "Muse" } } });
-    const response = await mcp(token, {
-      jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "complete_prep_request", arguments: {
-        id: db.preps[0]?.id, summary: "要点", links: [{ title: "x", url: "javascript:alert(1)" }],
-      } },
-    });
-    const body: { result: { isError: boolean; content: { text: string }[] } } = await response.json();
-    expect(body.result.isError).toBe(true);
-    expect(body.result.content[0]?.text).toContain("invalid_arguments");
-    expect(db.preps[0]?.status).toBe("claimed");
   });
 
   it("知らない道具はプロトコルのエラーにする", async () => {

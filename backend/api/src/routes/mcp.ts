@@ -11,7 +11,7 @@ import { MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl, SCOPE } fro
 const MODERN_VERSIONS = ["2026-07-28"];
 const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
-const SERVER_INFO = { name: "felsmata", title: "FELSMATA 下ごしらえ", version: "1.0.0" };
+const SERVER_INFO = { name: "felsmata", title: "FELSMATA タスク", version: "1.0.0" };
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const LIST_TTL_MS = 3_600_000;
 

@@ -14,10 +14,6 @@ interface AuthRequest {
 }
 interface Grant { id: string; userId: string; clientId: string; revoked: boolean }
 interface Token { grantId: string; kind: "access" | "refresh"; expiresAt: number; used: boolean }
-interface Prep {
-  id: string; status: "pending" | "claimed" | "done" | "expired"; claimedGrant?: string;
-  result?: string; links?: unknown; nextStep?: string | null;
-}
 
 type Args = Record<string, unknown>;
 const text = (args: Args, key: string) => {
@@ -32,7 +28,6 @@ export class FakeMcpDb {
   requests = new Map<string, AuthRequest>();
   grants = new Map<string, Grant>();
   tokens = new Map<string, Token>();
-  preps: Prep[] = [{ id: "5c1e3f1e-8c8e-4c1a-9a51-6c8a0f0b7a01", status: "pending" }];
   calls: { name: string; args: Args }[] = [];
 
   offerPairing(code: string, userId = USER) {
@@ -173,25 +168,11 @@ export class FakeMcpDb {
       case "fm_mcp_condition":
         return { day: args.p_day, level: "steady" };
       case "fm_mcp_today":
-        return { date: args.p_day, level: "steady", blocks: [] };
+        return { date: args.p_day, level: "steady", blocks: [
+          { start: "09:00", minutes: 25, task_id: "t1", task: "資料", step: "校正", done: false, prep: "done" },
+        ] };
       case "fm_mcp_add_task":
         return "6f0d3c2a-1b2c-4d3e-8f4a-5b6c7d8e9f00";
-      case "fm_mcp_prep_claim":
-        return this.preps.filter((prep) => prep.status === "pending").map((prep) => {
-          prep.status = "claimed";
-          prep.claimedGrant = grant.id;
-          return { id: prep.id, task: { title: "統計のレポート" }, step: "先行研究を読む", about_the_person: [] };
-        });
-      case "fm_mcp_prep_complete": {
-        const prep = this.preps.find((item) => item.id === args.p_id);
-        if (!prep) return "not_found";
-        if (prep.status !== "claimed") return prep.status === "done" ? "already_done" : prep.status;
-        Object.assign(prep, {
-          status: "done", result: args.p_summary, links: args.p_links,
-          nextStep: typeof args.p_next_step === "string" && args.p_next_step !== "" ? args.p_next_step : null,
-        });
-        return "done";
-      }
       default:
         throw new Error(`unknown rpc ${name}`);
     }

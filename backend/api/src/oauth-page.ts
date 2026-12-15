@@ -67,12 +67,11 @@ export function authorizePage(input: {
   const problem = input.problem
     ? `<p class="problem" role="alert">${problems[input.problem]}${input.remaining === undefined ? "" : `（あと${String(input.remaining)}回）`}</p>`
     : "";
-  return page("FELSMATA を AI につなぐ", `<h1>「${name}」に FELSMATA の下ごしらえを任せますか</h1>
+  return page("FELSMATA を AI につなぐ", `<h1>「${name}」に FELSMATA のタスクを共有しますか</h1>
 <p class="note">戻り先: ${escapeHtml(input.redirect.host)}</p>
 <div class="card"><strong>渡すもの</strong><ul>
-<li>タスクの題名・ゴール・締切・25分ごとの一歩</li><li>今日の集中の時刻と、余裕の段階（3段階の言葉だけ）</li>
-<li>下ごしらえの依頼と、関係しそうな長期の記憶（授業・研究テーマ・やり方の好み）</li></ul>
-<strong>できること</strong><ul><li>下ごしらえの結果を返す</li><li>Inbox にタスクの候補を入れる（あなたが確かめるまで計画には入りません）</li></ul>
+<li>タスクの題名・ゴール・締切・25分ごとの一歩</li><li>今日の集中の時刻と、余裕の段階（3段階の言葉だけ）</li></ul>
+<strong>できること</strong><ul><li>Inbox にタスクの候補を入れる（あなたが確かめるまで計画には入りません）</li></ul>
 <p class="note">睡眠や心拍などの数値、通話の内容は渡しません。接続はアプリの「設定 → AIエージェント」からいつでも取り消せます。</p></div>
 <form method="post" action="/oauth/authorize" class="card">${problem}
 <label for="code">FELSMATA アプリに出ている確認コード</label>

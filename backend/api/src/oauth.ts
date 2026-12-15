@@ -64,7 +64,7 @@ function protectedResourceMetadata(origin: string) {
     authorization_servers: [origin],
     scopes_supported: [SCOPE],
     bearer_methods_supported: ["header"],
-    resource_name: "FELSMATA 下ごしらえ",
+    resource_name: "FELSMATA タスク",
   };
 }
 

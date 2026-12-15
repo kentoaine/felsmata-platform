@@ -8,7 +8,6 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { axisBand, busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
 import { recordPlacements } from "../placements";
-import { queuePrepRequests } from "../prep";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
@@ -64,9 +63,6 @@ export const plan = new Hono<AppEnv>()
   .post("/plan/today", zValidator("json", dayInput), async (c) => {
     const input = c.req.valid("json");
     const { plan: day, tasks } = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
-    await Promise.all([
-      queuePrepRequests(c.var.db, day, tasks, Date.parse(input.now), c.env.TIME_ZONE),
-      recordPlacements(c.var.db, day, tasks, input.now),
-    ]);
+    await recordPlacements(c.var.db, day, tasks, input.now);
     return c.json(day);
   });
