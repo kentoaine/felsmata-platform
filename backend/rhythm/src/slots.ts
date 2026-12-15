@@ -1,6 +1,6 @@
 import { busyBetween, gaps, intervalsBetween, type Interval, type MealTimes } from "./day.js";
 import { calendarHolds } from "./calendar-context.js";
-import { MINUTE, ceilTo, durationJa, iso, localMinuteOfDay, localParts, parse } from "./time.js";
+import { MINUTE, atLocal, ceilTo, durationJa, iso, localMinuteOfDay, localParts, parse } from "./time.js";
 import { schedulesUndatedWork } from "./placement.js";
 import { allocatedRequiredWork, prerequisitesPlaced, type ScheduledWork } from "./task-dependencies.js";
 import { dayShield } from "./defense.js";
@@ -11,9 +11,18 @@ import type { FreeSlot, RhythmInput, SlotCandidate, TaskItem } from "./types.js"
 
 const MIN_SLOT_MINUTES = 20;
 const NAP_MINUTES = 20;
+export const NAP_DEBT_MINUTES = 60;
 const WALK_MINUTES = 20;
 const TASK_BLOCK_MAX = 50;
 export const DEFAULT_TASK_MINUTES = 25;
+
+export function napInterval(input: Pick<RhythmInput, "date" | "timeZone" | "profile" | "now">, [from, to]: Interval): Interval | undefined {
+  const { date, timeZone, profile } = input;
+  const start = Math.max(from, ceilTo(parse(input.now), 5), atLocal(date, 12 * 60, timeZone));
+  const end = start + NAP_MINUTES * MINUTE;
+  if (start > atLocal(date, profile.napLatestStartMinute, timeZone) || end > to) return;
+  return [start, end];
+}
 
 export function remainingMinutes(task: TaskItem): number {
   return typeof task.remainingMinutes === "number" && Number.isFinite(task.remainingMinutes)
@@ -75,12 +84,12 @@ function candidatesFor([start, end]: Interval, ctx: CandidateContext, plannedTas
   const result: SlotCandidate[] = [];
 
   // 昼寝: 寝不足の日の昼過ぎだけ。10〜20分（Brooks & Lack 2006）。1日1回。
-  if (!ctx.napOffered && debt >= 60 && minute >= 12 * 60 && minute <= input.profile.napLatestStartMinute && length >= NAP_MINUTES
-    && !cancelledOccurrence(input, "nap", [start, start + NAP_MINUTES * MINUTE])) {
+  const nap = !ctx.napOffered && debt >= NAP_DEBT_MINUTES ? napInterval(input, [start, end]) : undefined;
+  if (nap && nap[0] === start && !cancelledOccurrence(input, "nap", nap)) {
     const record = lastNight(input);
     const slept = record ? (record.asleepMinutes ?? (parse(record.end) - parse(record.start)) / MINUTE) : null;
     result.push({
-      choice: "nap", start: iso(start, tz), end: iso(start + NAP_MINUTES * MINUTE, tz), title: `昼寝 ${NAP_MINUTES}分`,
+      choice: "nap", start: iso(start, tz), end: iso(nap[1], tz), title: `昼寝 ${NAP_MINUTES}分`,
       reason: slept ? `昨夜は${durationJa(slept)}だったから` : "昨夜の睡眠が短かったから",
       evidence: ["brooksLack2006", "vanDongen2003"], score: 3 + Math.min(debt, 180) / 180,
     });

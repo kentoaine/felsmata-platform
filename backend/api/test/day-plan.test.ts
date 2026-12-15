@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
-import { busyInterval, type ProfileRow, type TaskWithSteps } from "../src/models";
+import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../src/models";
 import { usualPacing } from "./usual-pacing";
 
 const profile: ProfileRow = {
@@ -245,9 +245,89 @@ describe("通話で決めた開始時刻", () => {
     expect(focusOf(plan, english)[0]?.start).toBe(Date.parse("2026-12-07T12:30:00+09:00"));
   });
 
+  it("合意したそれぞれの一歩の後にだけ続きを置き、最初の一歩もタスクごとの50分に含める", async () => {
+    const tasks = [
+      { ...task(english, "英語のスライド", null, 4), planned_at: "2026-12-07T19:00:00+09:00" },
+      { ...task("math", "演習", null, 3), planned_at: "2026-12-07T13:00:00+09:00" },
+    ];
+    const plan = await buildDayPlan({ ...input, tasks: [...tasks, normal] });
+    expect(focusOf(plan, normal.id)[0]?.start).toBe(Date.parse(input.now));
+    for (const source of tasks) {
+      const focus = focusOf(plan, source.id);
+      expect(focus.map((block) => block.stepId)).toEqual(source.fm_task_steps.slice(0, 2).map((step) => step.id));
+      expect(focus[0]?.start).toBe(Date.parse(source.planned_at));
+      expect(focus[1]?.start).toBeGreaterThanOrEqual(Date.parse(source.planned_at) + 30 * 60_000);
+    }
+  });
+
+  it("今日が締切なら合意した一歩を含めて抑える日の上限4回、100分まで順に置く", async () => {
+    const source = { ...task(english, "英語のスライド", "2026-12-07T22:00:00+09:00", 7), planned_at: "2026-12-07T13:00:00+09:00" };
+    const plan = await buildDayPlan({ ...input, tasks: [source], easeToday: true, future: { through: "2026-12-08", busy: [] } });
+    const focus = focusOf(plan, english);
+    expect(focus.map((block) => block.stepId)).toEqual(source.fm_task_steps.slice(0, 4).map((step) => step.id));
+    expect(focus[0]?.start).toBe(Date.parse(source.planned_at));
+    expect(plan.spread?.[0]?.days[0]).toEqual({ date: plan.date, minutes: 100 });
+  });
+
+  it("合意した時刻から先に一歩が入らない日は、前の空きへ戻さない", async () => {
+    const plan = await buildDayPlan({ ...input, tasks: [agreedAt("2026-12-07T23:50:00+09:00")] });
+    expect(focusOf(plan, english)).toEqual([]);
+  });
+
   it("別の日に決めた開始時刻は、今日の置き方を変えない", async () => {
     const usual = await buildDayPlan({ ...input, tasks: [...input.tasks, task(english, "英語のスライド", null, 2)] });
     const other = await buildDayPlan({ ...input, tasks: [...input.tasks, agreedAt("2026-12-08T19:00:00+09:00")] });
     expect(other.blocks).toEqual(usual.blocks);
+  });
+});
+
+describe("朝に確かめる休息の案", () => {
+  const at = (clock: string) => `2026-12-07T${clock}:00+09:00`;
+  const sleep = (asleepMinutes: number) => [{ date: "2026-12-07", start: at("00:00"), end: at("07:30"), asleepMinutes }];
+  const low = { ...input, score: 65, axes: { sleep: "low" } } satisfies DayPlanInput;
+
+  it("睡眠の軸が低ければ不足が60分未満でも、予定と昼食の後の20分だけを返す", async () => {
+    const plan = await buildDayPlan(low);
+    expect(plan.sleepDebtMinutes).toBeLessThan(60);
+    expect(plan.proposedRest).toEqual({ start: at("12:30"), end: at("12:50") });
+  });
+
+  it("不足が60分なら案を出し、昼寝候補に重なる作業と休憩を動かさない", async () => {
+    const tasks = [{ ...task("a", "整理", null, 1), planned_at: at("12:30") }];
+    const usual = await buildDayPlan({ ...input, tasks, sleep: sleep(391) });
+    const short = await buildDayPlan({ ...input, tasks, sleep: sleep(390) });
+    expect(usual.sleepDebtMinutes).toBe(59);
+    expect(usual).not.toHaveProperty("proposedRest");
+    expect(short.sleepDebtMinutes).toBe(60);
+    expect(short.blocks).toEqual(usual.blocks);
+    expect(short.proposedRest).toEqual({ start: at("13:00"), end: at("13:20") });
+  });
+
+  it("ふつうの日や、抑える印・回復の低さだけの日、今日の目安のない日は提案しない", async () => {
+    for (const day of [input, { ...input, easeToday: true }, { ...input, score: 50, axes: { recovery: "low" } },
+      { ...low, score: null }] satisfies DayPlanInput[]) {
+      expect(await buildDayPlan(day)).not.toHaveProperty("proposedRest");
+    }
+  });
+
+  it("過去と置かない帯を避け、最終開始時刻の15:30を含めて、それより後は提案しない", async () => {
+    const day = { ...low, tasks: [], events: [{ start: at("12:00"), end: at("15:30"), title: "", noTaskOnly: true }] };
+    expect((await buildDayPlan(day)).proposedRest).toEqual({ start: at("15:30"), end: at("15:50") });
+    expect(await buildDayPlan({ ...day, now: at("15:31") })).not.toHaveProperty("proposedRest");
+  });
+
+  it("朝の通話だけ、作業の案の末尾に時刻と長さを1回だけ添え、健康の値や理由を渡さない", async () => {
+    const plan = await buildDayPlan({ ...low, sleep: sleep(333) });
+    const variables = (kind: CallKind) => buildCallVariables({
+      kind, now: input.now, timeZone: input.timeZone, profile, plan, tasks: input.tasks,
+      categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+    });
+    const work = variables("evening").proposed_plan;
+    expect(work).toContain("25分");
+    expect(work).not.toContain("休息");
+    for (const kind of ["checkin", "manual", "nudge"] as const) expect(variables(kind).proposed_plan).toBe(work);
+    expect(variables("morning").proposed_plan).toBe(`${work} / 休息の案: 12:30 から20分（1回だけ提案）`);
+    expect(variables("morning").proposed_plan).not.toMatch(/333|117|睡眠|寝不足|体調|昨夜|心拍|点数/);
+    expect(variables("morning").call_goal).toContain("合意");
   });
 });
