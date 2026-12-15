@@ -59,10 +59,13 @@ const confirmedItem = callItemRow.pick({ item_group: true, title: true });
 const finishCall = z.object({
   conversationId: z.string().min(1).max(120).nullable().default(null),
   noted: notedItem.array().max(MAX_NOTED_ITEMS).default([]),
+  // 端末専用の項目の ID を /apply に送り返さない版だけに渡す。
+  supportsLocalPlans: z.boolean().default(false),
   /** 端末が通話中に受け取った字幕をつないだもの。抽出に1回だけ使い、保存もログ出力もしない。 */
   transcript: z.string().max(40_000).default(""),
 });
 
+const restMinutes = z.number().int().min(10).max(60);
 const extraction = z.object({
   summary: z.string().describe("次の通話の冒頭で使う、決まったことと気がかりの要約。発言をそのまま写さない。200字以内"),
   items: z.array(z.object({
@@ -81,6 +84,7 @@ const extraction = z.object({
       change: z.enum(WEIGHT_CHANGES).describe("skip=その工程をやらない / shorter=短く見積もる / longer=長く見積もる / restore=基準に戻す"),
     }).nullable().describe("memory のとき、タスクの進め方の変更（ある工程をやらない・短い・長い・元に戻す）なら入れる。そうでなければ null"),
     callRule: callRule.nullable().describe("memory で電話の時刻・停止・毎週避ける時間の明示がある場合だけ。時刻は0時からの分、夜の翌1時は1500。ほかは null"),
+    restMinutes: restMinutes.nullable().describe("本人が受け入れた休息の plan の分数。長さを指定しなければ20。ほかは null"),
     dueAt: z.string().nullable().describe(`締切。必ず ${DATE_TIME_EXAMPLE} の形（日付・時刻・+09:00）。時刻を言わなかった締切はその日の 23:59:00。話に出ていなければ null`),
     startAt: z.string().nullable().describe(`その作業を始めると合意した日時。${DATE_TIME_EXAMPLE} の形。合意していなければ null`),
     category: z.string().nullable().describe("task の区分、または memory で新しく出てきた区分の名前"),
@@ -161,6 +165,7 @@ const itemDetail = z.object({
   quantity: z.number().int().min(1).nullable().catch(null).default(null),
   weight: callWeight.nullable().catch(null).default(null),
   callRule: callRule.nullable().default(null),
+  restMinutes: restMinutes.optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   category: z.string().nullable().default(null),
@@ -169,6 +174,22 @@ const itemDetail = z.object({
   taskTitle: z.string().nullable().default(null),
   lasting: z.boolean().default(false),
 });
+
+function isRestNote(item: NotedItem | undefined): boolean {
+  if (!item) return false;
+  return titleKey(item.title) === "休息" || (item.group === "memory" && item.title.includes("休息"));
+}
+
+/** 通話中のメモでも抽出結果でも、休息は確認用の応答にだけ載せる。 */
+function localRest(callId: string, item: Extracted | undefined, note: NotedItem | undefined, timeZone: string): CallItemRow | undefined {
+  if ((item ?? note)?.group !== "plan" || item?.taskId) return;
+  const time = (item?.startAt ?? note?.startAt)?.trim().replace(" ", "T");
+  if (!time || !z.iso.datetime({ local: true, offset: true }).safeParse(time).success) return;
+  const start = normalizeDateTime(time, timeZone);
+  if (!start) return;
+  const detail = itemDetail.parse({ startAt: new Date(start).toISOString(), restMinutes: item?.restMinutes ?? 20 });
+  return { id: callId, call_id: callId, item_group: "plan", title: "休息", detail, accepted: null };
+}
 
 function extractionPrompt(input: {
   timeZone: string;
@@ -184,6 +205,7 @@ function extractionPrompt(input: {
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
     "通話の中で合意したこと、本人が口にしたやること・締切・事情だけを取り出す。話に出ていないことを作らない。",
     "いまあるタスクについての話（締切が変わった、今日何時からやる、と決めた）は plan にして、taskId にそのタスクの id を入れる。題名が少し違っても、同じタスクなら同じ id を使う。",
+    "休息は本人が開始時刻に合意した場合だけ、題名「休息」の plan に startAt と restMinutes を入れ、taskId は null にする。提案だけ・断ったものは出さない。休息と体調の理由は summary や memory に書かない。",
     "新しいやることは task にする。締切・ゴール・始める時刻が話に出ていれば、それぞれ dueAt・goal・startAt に入れる。",
     "minutes には、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数を入れる。そうでなければ null にする。",
     "task には、下の類型の一覧でもっとも近いものを kind に、その単位での量を quantity に入れる。当てはまらない、または量が話に出ていなければ null にする。",
@@ -395,8 +417,12 @@ export const calls = new Hono<AppEnv>()
     ]);
     if (outcome.status === "rejected") throw outcome.reason;
     const result = outcome.value;
+    const restNotes = noted.filter(isRestNote);
+    const isRest = (item: Extracted) => item.restMinutes !== null || isRestNote(item)
+      || (item.notedIndex !== null && isRestNote(noted[item.notedIndex]));
+    const restItems = result.items.filter(isRest);
     const openById = new Map(open.map((task) => [task.id.toLowerCase(), task]));
-    const rows = lastRuleOnly(lastWeightOnly(result.items.map((item) => ({
+    const rows = lastRuleOnly(lastWeightOnly(result.items.filter((item) => !isRest(item)).map((item) => ({
       call_id: callId,
       ...withNotedTimes(rowOf(item, openById, c.env.TIME_ZONE, weights), item.notedIndex === null ? undefined : noted[item.notedIndex], c.env.TIME_ZONE),
     }))))
@@ -405,9 +431,9 @@ export const calls = new Hono<AppEnv>()
     const coveredNotes = new Set(result.items.flatMap((item) => (item.notedIndex === null ? [] : [item.notedIndex])));
     // 番号を付けずに title だけ言い換えた同じ内容は見分けられず、メモと2行になって残る。
     const renamed = result.items.filter((item) => item.group === "memory" && (item.weight || item.callRule));
-    const modelTitles = new Set([...rows, ...renamed].map((item) => titleKey(item.title)));
+    const modelTitles = new Set([...rows, ...renamed, ...restItems].map((item) => titleKey(item.title)));
     const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
-    const floor = noted.filter((item, index) => !coveredNotes.has(index) && !modelTitles.has(titleKey(item.title))
+    const floor = noted.filter((item, index) => !isRestNote(item) && !coveredNotes.has(index) && !modelTitles.has(titleKey(item.title))
       && !(item.group === "task" && openTitles.has(titleKey(item.title))));
     for (const item of floor) {
       const key = itemKey(item.group, item.title);
@@ -428,10 +454,17 @@ export const calls = new Hono<AppEnv>()
       const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
         ...(input.conversationId ? { conversation_id: input.conversationId } : {}),
         ended_at: new Date().toISOString(),
-        summary: result.summary.slice(0, 400),
+        summary: restItems.length || restNotes.length || result.summary.includes("休息") ? "" : result.summary.slice(0, 400),
       }, callRow);
       if (!ended) throw new HttpError(404, "call_not_found");
       call = ended;
+    }
+    if (input.supportsLocalPlans && started.kind === "morning") {
+      const rest = restItems.filter((item) => item.group === "plan").at(-1);
+      const useNote = rest !== undefined || !input.transcript.trim() || "degradedReason" in result;
+      const note = useNote ? restNotes.filter((item) => item.group === "plan").at(-1) : undefined;
+      const local = localRest(callId, rest, note, c.env.TIME_ZONE);
+      if (local) items.push(local);
     }
     const degraded = "degradedReason" in result ? { degraded: true, degradedReason: result.degradedReason } : {};
     // transcript は配布済みの版が読む項目なので空で残す。中身は返さない。

@@ -6,6 +6,7 @@ private actor PreferenceRecorder {
     let server = SampleServer()
     private(set) var accepted: [UUID] = []
     private(set) var schedule: Data?
+    private(set) var plan: Data?
     private var rejectOnce: String?
 
     init(rejectOnce: String? = nil) { self.rejectOnce = rejectOnce }
@@ -21,6 +22,7 @@ private actor PreferenceRecorder {
             accepted = try JSONDecoder().decode(Selection.self, from: request.httpBody ?? Data()).acceptedIds
         }
         if request.httpMethod == "PUT", path == "/v1/calls/schedule" { schedule = request.httpBody }
+        if path == "/v1/plan/today" { plan = request.httpBody }
         return try await server.respond(to: request)
     }
 }
@@ -78,6 +80,89 @@ struct CallPreferenceTests {
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(json["eveningMinutes"] is NSNull)
         #expect(json["avoidCalls"] == nil)
+    }
+
+    @Test func approvedRestRefreshesPlanAndCallExclusionsWithOnlyAnonymousTimes() async throws {
+        let recorder = PreferenceRecorder()
+        let store = try store(recorder)
+        await store.load()
+        let session = CallSession.sample("rest", store: store)
+        let start = Date(timeIntervalSince1970: Date.now.timeIntervalSince1970.rounded(.down) - 60)
+        let end = start.addingTimeInterval(20 * 60)
+        let id = try #require(session.callID)
+        let detail = CallItemDetail(startAt: Timestamp.format(start), restMinutes: 20)
+        let item = CallItemDTO(id: id, callId: id, itemGroup: "plan", title: "休息", detail: detail)
+        session.items = [try #require(ReviewItem(item))]
+        #expect(!session.items[0].on && session.items[0].note.isEmpty)
+        #expect(try store.database.lifeBlocks().isEmpty)
+
+        session.items[0].on = true
+        #expect(await session.apply())
+        #expect(await recorder.accepted.isEmpty)
+        #expect(try store.memory.all().isEmpty)
+        let expected = LifeBlock(id: id, kind: .other, name: "休息", schedule: .once(start: start, end: end))
+        #expect(try store.database.lifeBlocks() == [expected])
+        #expect(store.lifeBlocks == [expected])
+        #expect(store.timeline.contains { $0.kind == .fixed && $0.name == "休息" })
+        let plan = try #require(await recorder.plan)
+        let schedule = try #require(await recorder.schedule)
+        let body = try #require(JSONSerialization.jsonObject(with: plan) as? [String: Any])
+        let events = try #require(body["events"] as? [[String: Any]])
+        let span = try #require(events.first { $0["noTaskOnly"] as? Bool == true })
+        #expect(Set(span.keys) == ["start", "end", "noTaskOnly"])
+        let requestTime = try #require((body["now"] as? String).flatMap(Timestamp.parse))
+        let dayEnd = FutureBusy.window(now: requestTime).lowerBound
+        #expect(span["start"] as? String == Timestamp.format(max(start, dayEnd.addingTimeInterval(-86_400))))
+        #expect(span["end"] as? String == Timestamp.format(min(end, dayEnd)))
+        let rules = try #require(JSONSerialization.jsonObject(with: schedule) as? [String: Any])
+        let quiet = try #require(rules["avoidCalls"] as? [[String: String]])
+        #expect(quiet == [["start": Timestamp.format(requestTime), "end": Timestamp.format(end)]])
+        #expect(!(await session.apply()))
+        try await store.removeLifeBlock(id: id).value
+        #expect(try store.database.lifeBlocks().isEmpty)
+        #expect(!store.timeline.contains { $0.name == "休息" })
+    }
+
+    @Test func unselectedRestDoesNotChangeTheDeviceOrReachTheServer() async throws {
+        let recorder = PreferenceRecorder()
+        let store = try store(recorder)
+        let session = CallSession.sample("rest", store: store)
+        try #require(session.items.count == 1 && !session.items[0].on)
+        await session.skipAll()
+        #expect(try store.database.lifeBlocks().isEmpty)
+        #expect(try store.memory.all().isEmpty)
+        #expect(await recorder.accepted.isEmpty)
+        #expect(await recorder.schedule == nil)
+        #expect(await recorder.plan == nil)
+    }
+
+    @Test func savingRestPrunesOnlyOneOffBlocksThatEndedMoreThanAWeekAgo() throws {
+        let db = try LocalDatabase(path: nil)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func once(_ end: Date) -> LifeBlock {
+            LifeBlock(kind: .other, schedule: .once(start: end.addingTimeInterval(-1200), end: end))
+        }
+        let cutoff = now.addingTimeInterval(-7 * 86_400)
+        let weekly = LifeBlock(kind: .other, schedule: .weekly(weekdays: [2], startMinute: 60, endMinute: 120))
+        let keep = [once(cutoff), once(cutoff.addingTimeInterval(1)), weekly]
+        for block in keep + [once(cutoff.addingTimeInterval(-1))] { try db.save(block) }
+        let rest = once(now.addingTimeInterval(3600))
+        let saved = try db.saveCallBlocks([rest, rest, once(cutoff.addingTimeInterval(-1))], now: now)
+        #expect(saved == keep + [rest])
+        #expect(try db.lifeBlocks() == saved)
+    }
+
+    @Test func invalidOrTaskBoundRestNeverBecomesAPlan() throws {
+        let start = "2026-12-08T13:00:00+09:00"
+        let detail = CallItemDetail(startAt: start, restMinutes: 10)
+        var item = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "plan", title: "休息", detail: detail)
+        let row = try #require(ReviewItem(item, calendar: Timestamp.planCalendar))
+        #expect(row.title == "13:00・10分")
+        for invalid in [CallItemDetail(restMinutes: 20), CallItemDetail(startAt: start, restMinutes: 9),
+                        CallItemDetail(startAt: start, restMinutes: 61), CallItemDetail(startAt: start, taskId: UUID(), restMinutes: 20)] {
+            item.detail = invalid
+            #expect(ReviewItem(item) == nil)
+        }
     }
 
     @Test func newDecisionReplacesOnlyTheSameDaysAndInterval() throws {

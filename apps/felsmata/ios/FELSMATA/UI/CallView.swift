@@ -341,6 +341,10 @@ struct CallSessionView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 if let weight = item.weight {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
+                                } else if let rest = item.rest {
+                                    Label(item.title, systemImage: "cup.and.saucer.fill")
+                                        .font(.subheadline.weight(.semibold)).monospacedDigit()
+                                        .accessibilityLabel("\(rest.name) \(item.title)")
                                 } else if let rule = item.callRule {
                                     Label(item.title, systemImage: rule.symbol)
                                         .font(.system(size: 15, weight: .semibold)).monospacedDigit()

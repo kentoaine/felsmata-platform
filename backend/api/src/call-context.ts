@@ -197,6 +197,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const work = plan.blocks.filter((block) => block.kind === "focus" && (!target || block.taskId === target.id));
   const focus = input.style === "one_only" ? work.slice(0, 1)
     : input.style === "reduce" ? work.slice(0, Math.min(2, Math.ceil(work.length / 2))) : work;
+  const fixed = plan.events.filter((event) => !event.noTaskOnly);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
   const proposals = focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`);
   let goal = callGoal(input);
@@ -224,8 +225,8 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan),
-    schedule: plan.events.length > 0
-      ? plan.events.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
+    schedule: fixed.length > 0
+      ? fixed.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
       : "今日の固定の予定はない",
     proposed_plan: proposals.join(" / "),
     open_tasks: input.tasks.length > 0

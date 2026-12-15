@@ -60,10 +60,10 @@ enum CallPreference: Equatable {
 }
 
 extension Store {
-    func applyCallPreferences(_ rules: [CallPreference]) async throws {
-        guard !rules.isEmpty else { return }
+    func applyCallPreferences(_ rules: [CallPreference], rests: [LifeBlock]) async throws {
+        guard !rules.isEmpty || !rests.isEmpty else { return }
         var patch = ProfilePatch()
-        var blocks: [LifeBlock] = []
+        var blocks = rests
         for rule in rules {
             switch rule {
             case let .morning(minutes): patch.morningCallMinutes = .some(minutes)
@@ -83,10 +83,14 @@ extension Store {
 }
 
 extension LocalDatabase {
-    func saveCallBlocks(_ changes: [LifeBlock]) throws -> [LifeBlock] {
+    func saveCallBlocks(_ changes: [LifeBlock], now: Date = .now) throws -> [LifeBlock] {
         try queue.write { db in
             for change in changes {
-                guard change.isValid, case let .weekly(days, start, end) = change.schedule else { throw LifeSettingsError.invalidSchedule }
+                guard change.isValid else { throw LifeSettingsError.invalidSchedule }
+                guard case let .weekly(days, start, end) = change.schedule else {
+                    try change.save(db)
+                    continue
+                }
                 var target = change
                 for var old in try LifeBlock.fetchAll(db) where old.kind == .other && old.blocksCalls {
                     guard case let .weekly(previous, from, to) = old.schedule,
@@ -103,6 +107,10 @@ extension LocalDatabase {
                     }
                 }
                 try target.save(db)
+            }
+            let cutoff = now.addingTimeInterval(-7 * 86_400)
+            for old in try LifeBlock.fetchAll(db) {
+                if case let .once(_, end) = old.schedule, end < cutoff { try old.delete(db) }
             }
             return try LifeBlock.order(Column.rowID).fetchAll(db)
         }

@@ -40,6 +40,7 @@ struct CallFinishInput: Encodable {
     var conversationId: String?
     var noted: [NotedItem]
     var transcript: String
+    let supportsLocalPlans = true
 }
 
 struct CallDTO: Codable, Equatable, Identifiable {
@@ -63,6 +64,7 @@ struct CallItemDetail: Codable, Equatable {
     var quantity: Int?
     var weight: WeightChangeDTO?
     var callRule: CallRuleDTO?
+    var restMinutes: Int?
 }
 
 /// 通話で本人が決めた「進め方」の変更。倍率と省略は反映後の値で届く。
@@ -87,6 +89,17 @@ struct CallFinishResponse: Codable {
     var items: [CallItemDTO]
     var degraded: Bool?
     var degradedReason: String?
+}
+
+struct CallApplyResponse: Decodable {
+    let applied: Int
+    let decomposeFailed: [String]?
+}
+
+extension APIClient {
+    func applyCall(_ callID: UUID, accepting ids: [UUID], timeout: TimeInterval = 30) async throws -> CallApplyResponse {
+        try await send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids], timeout: timeout)
+    }
 }
 
 struct CallsResponse: Codable {

@@ -286,7 +286,9 @@ final class CallSession: Identifiable {
     private func reloadItems() async {
         guard unfinished == nil, let callID else { return await finish() }
         let pending: PendingReviewsResponse? = try? await store.api.get("/v1/calls/pending")
-        items = pending?.calls.first { $0.call.id == callID }?.items.compactMap { ReviewItem($0) } ?? items
+        if let latest = pending?.calls.first(where: { $0.call.id == callID }) {
+            items = latest.items.compactMap { ReviewItem($0) } + items.filter { $0.rest != nil }
+        }
     }
 
     /// やり直さずに、端末に残した記録を消す。
@@ -303,30 +305,22 @@ final class CallSession: Identifiable {
     /// 反映しないと決めた。全部を見送ったことをサーバーに伝える。届かなければ、通話の画面に確かめていない項目として残る。
     func skipAll() async {
         guard let callID, phase == .review, finishFailure == nil, !items.isEmpty else { return }
-        struct Response: Decodable { let applied: Int }
-        let sent: Response? = try? await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply",
-                                                         ["acceptedIds": [String]()])
+        let sent = try? await store.api.applyCall(callID, accepting: [])
         if sent == nil { Self.logger.error("skip_failed") } else { forgetTranscript(callID) }
         await store.refreshCalls()
     }
 
     func apply() async -> Bool {
-        struct Response: Decodable {
-            let applied: Int
-            let decomposeFailed: [String]?
-        }
         guard let callID, phase == .review, finishFailure == nil, !isApplying, !hasApplied else { return false }
         isApplying = true
         defer { isApplying = false }
         applyFailure = nil
-        let selected = items.filter(\.on)
-        let ids = selected.map { $0.id.uuidString }
-        let response: Response
+        let selection = ReviewSelection(items)
+        let response: CallApplyResponse
         do {
-            response = try await store.api.send("POST", "/v1/calls/\(callID.uuidString)/apply", ["acceptedIds": ids],
-                                                timeout: Self.finishTimeout)
-            guard response.applied == selected.count else {
-                applyFailure = "選んだ\(selected.count)件のうち\(response.applied)件だけ反映されました"
+            response = try await store.api.applyCall(callID, accepting: selection.ids, timeout: Self.finishTimeout)
+            guard response.applied == selection.ids.count else {
+                applyFailure = "選んだ\(selection.ids.count)件のうち\(response.applied)件だけ反映されました"
                 return false
             }
         } catch {
@@ -334,20 +328,19 @@ final class CallSession: Identifiable {
             if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
             return false
         }
-        let rules = selected.compactMap(\.callRule)
         do {
-            try await store.applyCallPreferences(rules)
+            try await store.applyCallPreferences(selection.rules, rests: selection.rests)
         } catch {
-            applyFailure = "電話の設定を保存できませんでした。もう一度お試しください"
+            applyFailure = "時間の設定を保存できませんでした。もう一度お試しください"
             return false
         }
         forgetTranscript(callID)
         do {
-            try store.memory.remember(selected.filter { $0.group == .memory && !$0.isWorkStyle && $0.callRule == nil }.map(\.title))
+            try store.memory.remember(selection.memories)
         } catch {
             Self.logger.error("memory_index_failed")
         }
-        if !rules.isEmpty, rules.count == selected.count { await store.refreshCalls() }
+        if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
         hasApplied = true
         decomposeFailedCount = response.decomposeFailed?.count ?? 0

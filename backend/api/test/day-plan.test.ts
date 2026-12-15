@@ -292,6 +292,20 @@ describe("朝に確かめる休息の案", () => {
     expect(plan.proposedRest).toEqual({ start: at("12:30"), end: at("12:50") });
   });
 
+  it("受け入れた時間には合意済みの作業も置かず、次の通話の固定予定には載せない", async () => {
+    const tasks = [{ ...task("a", "整理", null, 1), planned_at: at("12:30") }];
+    const rest = { start: at("12:30"), end: at("12:50"), title: "", noTaskOnly: true };
+    const plan = await buildDayPlan({ ...input, events: [...input.events, rest], tasks });
+    const focus = plan.blocks.filter((block) => block.kind === "focus");
+    expect(focus).toHaveLength(1);
+    expect(focus[0]?.start).toBeGreaterThanOrEqual(Date.parse(rest.end));
+    const variables = buildCallVariables({
+      kind: "manual", now: input.now, timeZone: input.timeZone, profile, plan, tasks,
+      categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+    });
+    expect(variables.schedule).toBe("10:30-12:00 / 14:40-16:10");
+  });
+
   it("不足が60分なら案を出し、昼寝候補に重なる作業と休憩を動かさない", async () => {
     const tasks = [{ ...task("a", "整理", null, 1), planned_at: at("12:30") }];
     const usual = await buildDayPlan({ ...input, tasks, sleep: sleep(391) });
