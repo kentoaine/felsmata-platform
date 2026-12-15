@@ -30,16 +30,18 @@ enum LifeBlockSchedule {
         return first..<last
     }
 
+    static func planWindow(now: Date) -> Range<Date>? {
+        let calendar = Timestamp.planCalendar
+        guard let midnight = Timestamp.date(day: Timestamp.planDay(now), calendar: calendar),
+              let start = calendar.date(byAdding: .hour, value: 4, to: midnight),
+              let end = calendar.date(byAdding: .day, value: 1, to: start) else { return nil }
+        return start..<end
+    }
+
     static func plan(calendarEvents: [BusyInterval], blocks: [LifeBlock], now: Date,
                      readEvents: ((Date, Date) -> [BusyInterval])? = nil) -> Plan {
         var result = Plan(events: Array(calendarEvents.prefix(maxEvents)), localBlocks: [])
-        let calendar = Timestamp.planCalendar
-        guard result.events.count < maxEvents,
-              let midnight = Timestamp.date(day: Timestamp.planDay(now), calendar: calendar),
-              let start = calendar.date(byAdding: .hour, value: 4, to: midnight),
-              let end = calendar.date(byAdding: .day, value: 1, to: start) else { return result }
-
-        let window = start..<end
+        guard result.events.count < maxEvents, let window = planWindow(now: now) else { return result }
         let range = eventRange(for: window, blocks: blocks)
         let anchors = range == window ? nil : readEvents?(range.lowerBound, range.upperBound)
         let occurrences = occurrences(of: blocks.filter(\.blocksTasks), in: window, calendarEvents: anchors ?? calendarEvents)
