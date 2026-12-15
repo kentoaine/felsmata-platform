@@ -160,7 +160,7 @@ function finish(db: Db, body: object) {
 const extracted = {
   summary: "今日は18時から水理学",
   items: [{
-    group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null, callRule: null, restMinutes: null,
+    group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, restMinutes: null,
     dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
   }],
 };
@@ -561,6 +561,59 @@ describe("通話の終了処理", () => {
 
 const weightRowOf = (kind: string, phase_key: string, multiplier: number, skip = false) => ({
   kind, phase_key, multiplier, skip, source: "call", updated_at: "2026-12-01T00:00:00Z",
+});
+
+describe("端末だけで確かめる作業の時間帯", () => {
+  const rule = { kind: "before", startMinute: 0, endMinute: 720, weekdays: null, minutes: 30 };
+  const proposed = { ...extracted.items[0], group: "memory", title: "作業を置かない", minutes: null, category: null,
+    lasting: true, placementRule: { sourceLine: 1, ...rule } };
+  const transcript = "キャラクター: 時間の希望は？\n本人: 午前の講義の前30分は作業ができない";
+  const model = (items: object[]) => Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "午前の講義", items }) } }] });
+
+  it("対応版の最初の応答にだけ付け、DBや要約、反映には作業の規則を混ぜない", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const asked = stubUpstreams({ model: model([proposed, ...extracted.items]) });
+    const input = { transcript, supportsPlacementRules: true, noted: [{ group: "memory", title: "講義の前は作業できない" }] };
+    const response = await finish(db, input);
+    expect(asked[0]?.user).toContain("\n1: 本人:");
+    expect(asked[0]?.system).toContain("一度の拒否");
+    const { call, items } = z.object({ call: callRow, items: callItemRow.array() }).parse(await response.json());
+    expect(call.summary).toBe("");
+    expect(items).toMatchObject([
+      { item_group: "task", detail: { summaryFromApproval: true } },
+      { item_group: "memory", title: "作業を置かない", accepted: null },
+    ]);
+    expect(items[1]?.detail).toEqual({ placementRule: rule });
+    expect(await (await finish(db, input)).json()).toMatchObject({ items: [items[0]] });
+    const acceptedIds = [items[0]?.id];
+    expect((await postCall(db, "apply", { acceptedIds })).status).toBe(200);
+    expect(applyCalls(sent)).toMatchObject([{ p_item_ids: acceptedIds, p_memories: [] }]);
+    expect(JSON.stringify(sent)).not.toMatch(/講義|placementRule|作業を置かない/u);
+  });
+
+  it("旧版、休息だけの対応版に規則は渡さず、通常の記憶としても残さない", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: model([proposed, { ...proposed, placementRule: null, title: "午前の講義の前は作業できない" }]) });
+    expect(await (await finish(db, { transcript, supportsLocalPlans: true })).json()).toMatchObject({ items: [], call: { summary: "" } });
+    expect(JSON.stringify(sent)).not.toMatch(/講義|placementRule/u);
+  });
+
+  it("その日限りや種類の混在、範囲外を捨て、正しい別の項目を残す", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: model([{ ...proposed, lasting: false }, { ...proposed, group: "task" },
+      { ...proposed, callRule: { kind: "stopMorning" } }, { ...proposed, placementRule: { ...proposed.placementRule, minutes: 91 } },
+      ...extracted.items]) });
+    const response = await finish(db, { transcript, supportsPlacementRules: true });
+    expect(await response.json()).toMatchObject({ items: [{ item_group: "task" }] });
+  });
+
+  it("配置の発言だけのとき、長期記憶の整理には渡さない", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const asked = stubUpstreams({ model: model([{ ...proposed, placementRule: { ...proposed.placementRule, sourceLine: 0 } }]) });
+    const response = await postCall(db, "finish", { transcript: transcript.split("\n")[1], supportsPlacementRules: true }, "test");
+    expect(await response.json()).toMatchObject({ items: [{ detail: { placementRule: rule } }] });
+    expect(asked).toHaveLength(1);
+  });
 });
 
 describe("端末だけで確かめる休息", () => {
