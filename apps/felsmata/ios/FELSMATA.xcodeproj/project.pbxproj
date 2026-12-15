@@ -142,6 +142,7 @@
 		EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C695226ECBB20E9C8FF1411 /* TasksView.swift */; };
 		EF415AE5E381310728062FFB /* WatchCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2831F33B0AC7155B2E3A9069 /* WatchCapture.swift */; };
 		F06938E9B241081E7BB57F53 /* TaskListingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AA4986F8E1D87528AB0DF9F /* TaskListingTests.swift */; };
+		F093E8DA46EE9A25F7902234 /* TaskCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 909C12596EBA770004451ABA /* TaskCard.swift */; };
 		F1300E86FF3CAE73BF287B8A /* ConditionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A85956BE5032756A591301F5 /* ConditionView.swift */; };
 		F4DF605C60F036A01DA3702E /* TaskStateChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = D54DB17676004BA91E246190 /* TaskStateChips.swift */; };
 		F5F94211C39E69912F510E14 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7CCD14F4DEC0672AF38582F /* AppConfig.swift */; };
@@ -273,6 +274,7 @@
 		8F8CB9A550F4F5B4BBABB4EA /* LifeBlockEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlockEditor.swift; sourceTree = "<group>"; };
 		8FCB1FB34F768CA62761FE2F /* WatchCaptureProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureProcessorTests.swift; sourceTree = "<group>"; };
 		904985F98184D5F6ACB2B39A /* ConditionReason.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionReason.swift; sourceTree = "<group>"; };
+		909C12596EBA770004451ABA /* TaskCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskCard.swift; sourceTree = "<group>"; };
 		94C2909CFCE0CDE46C547397 /* FocusView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusView.swift; sourceTree = "<group>"; };
 		95267DA93CE57C974E9878FD /* Skeleton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Skeleton.swift; sourceTree = "<group>"; };
 		965121D68F4DE42BB0C89105 /* CallSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSession.swift; sourceTree = "<group>"; };
@@ -617,6 +619,7 @@
 				49F1355CC64425E7D5FBF890 /* SpreadStrip.swift */,
 				B4C0588ADBEFF24F881D43F8 /* TaskAddBar.swift */,
 				C2FA7720436DFE3F8150F140 /* TaskAddSheet.swift */,
+				909C12596EBA770004451ABA /* TaskCard.swift */,
 				846320221C0F54306C04D9BF /* TaskKindPicker.swift */,
 				0B8BD75BBACCCD856C32702E /* TaskPhasesView.swift */,
 				D54DB17676004BA91E246190 /* TaskStateChips.swift */,
@@ -923,6 +926,7 @@
 				8A075CA293A0D690A52E34CE /* Store.swift in Sources */,
 				622BC041D90AE8EA176AB5FC /* TaskAddBar.swift in Sources */,
 				E8AEB9DB46122C71FEF57D6A /* TaskAddSheet.swift in Sources */,
+				F093E8DA46EE9A25F7902234 /* TaskCard.swift in Sources */,
 				C03BCC05613CEC109F372D62 /* TaskImport.swift in Sources */,
 				7D828CA5946E925E8461FFBD /* TaskKindPicker.swift in Sources */,
 				408F358B0173C1F109F2EDC0 /* TaskKinds.swift in Sources */,

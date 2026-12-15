@@ -68,6 +68,7 @@ struct TaskListingTests {
         try #require(inputTop > 0)
         let visible = CGRect(x: 0, y: 0, width: host.view.bounds.width, height: inputTop)
         let header = try #require(collapsed.first { $0.accessibilityLabel?.contains(bottom.title) == true })
+        #expect(header.accessibilityCustomActions?.contains { $0.name == "完了にする" } == true)
         try #require(visible.contains(header.accessibilityFrame))
         try #require(header.accessibilityActivate())
 

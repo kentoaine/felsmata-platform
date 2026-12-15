@@ -32,4 +32,44 @@ extension Store {
             await refreshPlan()
         }
     }
+
+    @discardableResult
+    func complete(_ taskID: UUID, undo: Set<UUID>? = nil) -> Task<Void, Never>? {
+        guard task(taskID)?.isDone == (undo != nil) else { return nil }
+        return changeProgress(.task(undo: undo), in: taskID)
+    }
+}
+
+enum TaskProgress {
+    case step(UUID, Bool)
+    case task(undo: Set<UUID>?)
+
+    var isCompletion: Bool {
+        switch self {
+        case .step(_, let done): done
+        case .task(let undo): undo == nil
+        }
+    }
+
+    func apply(to task: inout TaskItem) {
+        switch self {
+        case let .step(id, done):
+            task.setStep(id, done: done)
+        case .task(let undo):
+            task.statusIsDone = undo == nil
+            task.completedAt = undo == nil ? .now : nil
+            for index in task.subs.indices {
+                task.subs[index].done = undo?.contains(task.subs[index].id) != true
+            }
+        }
+    }
+
+    func save(in taskID: UUID, api: APIClient) async throws -> TaskDTO {
+        switch self {
+        case let .step(id, done):
+            try await api.send("PATCH", "/v1/steps/\(id.uuidString)", ["done": done])
+        case .task(let undo):
+            try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)", TaskPatch(status: undo == nil ? "done" : "open"))
+        }
+    }
 }

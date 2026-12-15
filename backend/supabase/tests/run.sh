@@ -24,6 +24,7 @@ for f in "$here"/../migrations/*.sql; do
   fi
 done
 run "$here/rls.sql"
+run "$here/task_completion.sql"
 run "$here/mcp_oauth.sql"
 sh "$here/mcp_oauth_approve_concurrent.sh" "$work"
 run "$here/task_actuals.sql"

@@ -200,7 +200,21 @@ afterEach(() => {
 });
 
 describe("PATCH /v1/tasks/:id の配置記録", () => {
-  it("タスクの完了と pending の取り下げを、同時に編集した項目とともに1回でDBに渡す", async () => {
+  it("取り消しはタスクを一度だけ開き直し、復元された一歩を読み直す", async () => {
+    const updates: unknown[] = [];
+    const db = new Db("https://example.invalid", "", "", (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      if (init.method !== "GET") updates.push([init.method, pathname, searchParams.get("id"), requestBody(init)]);
+      return Promise.resolve(Response.json(searchParams.get("id") ? [task] : []));
+    });
+    const response = await api(db)(`/v1/tasks/${taskId}`, "PATCH", { status: "open" });
+    expect(updates).toEqual([["PATCH", "/rest/v1/fm_tasks", `eq.${taskId}`, { status: "open", completed_at: null }]]);
+    expect(await response.json()).toEqual(task);
+  });
+
+  it.each([["03:59", "2026-12-06"], ["04:00", date]])("%s の計画日とタスクの完了・編集を1回でDBに渡す", async (time, day) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(date + "T" + time + ":00+09:00"));
     const fields = { title: "仕上げ", category_id: null, due_at: null, goal: "共有する", load: "light" };
     const result = { ...task, ...fields, status: "done", completed_at: now };
     const writes: unknown[] = [];
@@ -219,7 +233,7 @@ describe("PATCH /v1/tasks/:id の配置記録", () => {
       status: "done", title: fields.title, categoryId: null, dueAt: null, goal: fields.goal, load: fields.load,
     });
     expect(writes).toEqual([{
-      pathname: "/rest/v1/rpc/fm_complete_task", method: "POST", body: { p_task_id: taskId, p_patch: fields },
+      pathname: "/rest/v1/rpc/fm_complete_task", method: "POST", body: { p_task_id: taskId, p_patch: { ...fields, plan_date: day } },
     }]);
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(result);

@@ -6,6 +6,7 @@ actor SampleServer {
     private var profile: ProfileDTO
     private var categories: [CategoryDTO]
     private var tasks: [TaskDTO]
+    private var unfinishedSteps: [UUID: Set<UUID>] = [:]
     private(set) var requests: [String] = []
     let now: Date
     private var offline: Bool
@@ -27,7 +28,7 @@ actor SampleServer {
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
                              onboardedAt: onboarded ? Timestamp.format(now) : nil)
-        let names = ["FELSMATA", "Lab", "Home work"]
+        let names = ["FELSMATA", "Lab", "Home work", "読書"]
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: TaskMapping.palette[$0], position: $0) }
         categories = groups
         let day = Calendar.current.startOfDay(for: now)
@@ -96,7 +97,18 @@ actor SampleServer {
             guard let found = index(of: parts[2]) else { return try reply(["error": "task_not_found"], status: 404) }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
             tasks[found].categoryId = patch.categoryId ?? tasks[found].categoryId
-            tasks[found].status = patch.status ?? tasks[found].status
+            if let status = patch.status, status != tasks[found].status {
+                let task = tasks[found]
+                if status == "done" {
+                    unfinishedSteps[task.id] = Set(task.fmTaskSteps.filter { $0.doneAt == nil }.map(\.id))
+                }
+                for (i, step) in task.fmTaskSteps.enumerated() where unfinishedSteps[task.id]?.contains(step.id) == true {
+                    tasks[found].fmTaskSteps[i].doneAt = status == "done" ? Timestamp.format(now) : nil
+                }
+                if status != "done" { unfinishedSteps[task.id] = nil }
+                tasks[found].status = status
+                tasks[found].completedAt = status == "done" ? now : nil
+            }
             return try reply(tasks[found])
         case ("DELETE", "tasks", 3):
             tasks.removeAll { $0.id.uuidString.lowercased() == parts[2].lowercased() }

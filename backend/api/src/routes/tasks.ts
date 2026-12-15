@@ -270,7 +270,8 @@ export const tasks = new Hono<AppEnv>()
     };
     const taskId = c.req.valid("param").id;
     if (patch.status === "done") {
-      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: values }, z.unknown());
+      const planDate = planDateFor(new Date().toISOString(), c.env.TIME_ZONE);
+      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: { ...values, plan_date: planDate } }, z.unknown());
     } else {
       const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
       if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);
