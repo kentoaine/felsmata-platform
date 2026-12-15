@@ -16,7 +16,7 @@ const tables = [
 ] as const;
 const rpcs = [
   ...slackRpcs,
-  "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_condition", "fm_mcp_today", "fm_mcp_add_task",
+  "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task",
   "fm_mcp_pairing_offer", "fm_replace_day_assignments", "fm_mcp_schedule",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",

@@ -9,10 +9,10 @@ export const USER = "00000000-0000-4000-8000-00000000000a";
 export const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 interface AuthRequest {
-  clientId: string; clientName: string; redirectUri: string; challenge: string; state: string | null;
+  clientId: string; clientName: string; redirectUri: string; challenge: string; state: string | null; scope: string;
   attempts: number; userId?: string; codeHash?: string; codeExpiresAt?: number; grantId?: string; expiresAt: number;
 }
-interface Grant { id: string; userId: string; clientId: string; revoked: boolean }
+interface Grant { id: string; userId: string; clientId: string; revoked: boolean; scope: string }
 interface Token { grantId: string; kind: "access" | "refresh"; expiresAt: number; used: boolean }
 
 type Args = Record<string, unknown>;
@@ -42,7 +42,7 @@ export class FakeMcpDb {
     const token = this.tokens.get(tokenHash);
     const grant = token ? this.grants.get(token.grantId) : undefined;
     if (!token || !grant || token.kind !== "access" || token.expiresAt <= Date.now() || grant.revoked) return null;
-    return grant;
+    return grant.scope === "schedule" ? grant : null;
   }
 
   private issue(grantId: string, args: Args, refreshKey: string) {
@@ -67,7 +67,7 @@ export class FakeMcpDb {
         this.requests.set(id, {
           clientId: text(args, "p_client_id"), clientName: text(args, "p_client_name"), redirectUri: text(args, "p_redirect_uri"),
           challenge: text(args, "p_challenge"), state: typeof args.p_state === "string" ? args.p_state : null,
-          attempts: 0, expiresAt: Date.now() + 600_000,
+          attempts: 0, expiresAt: Date.now() + 600_000, scope: text(args, "p_scope"),
         });
         return id;
       }
@@ -126,11 +126,11 @@ export class FakeMcpDb {
           r.codeExpiresAt = Date.now() - 1;
           return { error: "invalid_grant", reason };
         }
-        const grant = { id: crypto.randomUUID(), userId: r.userId, clientId: r.clientId, revoked: false };
+        const grant = { id: crypto.randomUUID(), userId: r.userId, clientId: r.clientId, revoked: false, scope: r.scope };
         this.grants.set(grant.id, grant);
         r.grantId = grant.id;
         this.issue(grant.id, args, "p_refresh_hash");
-        return { scope: "prep" };
+        return { scope: grant.scope };
       }
       case "fm_oauth_refresh": {
         const token = this.tokens.get(text(args, "p_refresh_hash"));
@@ -144,7 +144,7 @@ export class FakeMcpDb {
         }
         token.used = true;
         this.issue(grant.id, args, "p_new_refresh_hash");
-        return { scope: "prep" };
+        return { scope: grant.scope };
       }
       case "fm_oauth_revoke": {
         const token = this.tokens.get(text(args, "p_token_hash"));
@@ -162,15 +162,31 @@ export class FakeMcpDb {
   private tool(name: string, args: Args): unknown {
     const grant = this.grantFor(text(args, "p_token_hash"));
     if (!grant) throw new Error("invalid mcp token");
+    const id = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const item = { title: "統計のレポート", goal: "考察を3段落", updated_at: "2026-12-15T06:35:00+09:00", load: "normal" };
+    const planned = "2026-12-16T09:00:00+09:00";
+    const due = "2026-12-18T17:00:00+09:00";
+    const serverTime = "2026-12-15T07:00:00.123456+09:00";
     switch (name) {
       case "fm_mcp_tasks":
-        return [{ id: "t1", title: "統計のレポート", goal: "考察を3段落", due_at: null, load: "normal", steps: [] }];
-      case "fm_mcp_condition":
-        return { day: args.p_day, level: "steady" };
-      case "fm_mcp_today":
-        return { date: args.p_day, level: "steady", blocks: [
-          { start: "09:00", minutes: 25, task_id: "t1", task: "資料", step: "校正", done: false, prep: "done" },
-        ] };
+        return args.p_updated_since === serverTime ? [] : [{
+          ...item, id, planned_at: planned, due_at: due, steps: [{ title: "校正", minutes: 25, done: false, step_id: id }],
+        }];
+      case "fm_mcp_schedule": {
+        const work = { ...item, task_id: id, eased: false, axes: {}, reason_key: "internal" };
+        const base = { server_time: serverTime, computed_at: item.updated_at, level: "steady", memories: [] };
+        if (args.p_updated_since === serverTime) return {
+          ...base, timed: [], by_day: [], deadlines: [],
+          removed: [{ id: id + ":2026-12-17", task_id: id, reason: "rescheduled", updated_at: "2026-12-15T08:00:00+09:00", title: item.title }],
+          server_time: "2026-12-15T12:00:00+09:00",
+        };
+        return {
+          ...base, timed: [{ ...work, id: "planned:" + id, start: planned, end: null, step: "校正" }],
+          by_day: [{ ...work, id: id + ":2026-12-17", date: "2026-12-17", minutes: 25 }],
+          deadlines: [{ ...work, id: "deadline:" + id, due_at: due, remaining_minutes: 50, next_step: "校正" }],
+          removed: [],
+        };
+      }
       case "fm_mcp_add_task":
         return "6f0d3c2a-1b2c-4d3e-8f4a-5b6c7d8e9f00";
       default:

@@ -60,7 +60,7 @@ async function register(name = "Muse"): Promise<string> {
 function authorizeQuery(clientId: string, extra: Record<string, string> = {}) {
   return new URLSearchParams({
     response_type: "code", client_id: clientId, redirect_uri: REDIRECT, code_challenge: CHALLENGE,
-    code_challenge_method: "S256", state: "xyz", scope: "prep", resource: `${ORIGIN}/mcp`, ...extra,
+    code_challenge_method: "S256", state: "xyz", scope: "schedule", resource: `${ORIGIN}/mcp`, ...extra,
   }).toString();
 }
 
@@ -70,7 +70,10 @@ async function openAuthorize(clientId: string, name = "Muse", extra: Record<stri
   const html = await page.text();
   expect(html).toContain(`「${name}」`);
   expect(html).toContain("muse.example");
-  expect(html).toContain("心拍");
+  expect(html).toContain("今後の作業予定とタスク");
+  expect(html).toContain("Inbox へのタスク候補");
+  expect(html).toContain("書き戻せません");
+  expect(html).toContain("心拍などの健康の数値、余裕の段階、通話の内容は渡しません");
   return /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
 }
 
@@ -142,7 +145,7 @@ describe("OAuth の入口", () => {
     const response = await mcp(null, { jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(response.status).toBe(401);
     expect(response.headers.get("WWW-Authenticate")).toBe(
-      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="prep"`,
+      `Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp", scope="schedule"`,
     );
     const invalid = await mcp(`fma_${"x".repeat(43)}`, { jsonrpc: "2.0", id: 1, method: "tools/list" });
     expect(invalid.status).toBe(401);
@@ -151,21 +154,23 @@ describe("OAuth の入口", () => {
 
   it("メタデータから認可サーバーと PKCE・登録の方法が分かる", async () => {
     for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
-      const resource: { resource: string; authorization_servers: string[] } = await (await call(path)).json();
-      expect(resource).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
+      const resource: { resource_name: string } = await (await call(path)).json();
+      expect(resource).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN], scopes_supported: ["schedule"] });
+      expect(resource.resource_name).toContain("作業予定とタスクの読み取り、Inbox への候補の追加");
+      expect(resource.resource_name).toContain("健康の数値や通話の内容は渡しません");
     }
     const server: Record<string, unknown> = await (await call("/.well-known/oauth-authorization-server")).json();
     expect(server).toMatchObject({
       issuer: ORIGIN, code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
       registration_endpoint: `${ORIGIN}/oauth/register`, client_id_metadata_document_supported: true,
-      revocation_endpoint: `${ORIGIN}/oauth/revoke`,
+      revocation_endpoint: `${ORIGIN}/oauth/revoke`, scopes_supported: ["schedule"],
     });
   });
 
   it("登録 → 認可 → トークン → 道具の一覧 → 時間割 → 候補の追加 → 更新が通る", async () => {
     const clientId = await register();
     const issued = await tokens(clientId);
-    expect(issued).toMatchObject({ token_type: "Bearer", expires_in: 3600 });
+    expect(issued).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "schedule" });
     expect(issued.access_token).toMatch(/^fma_/);
     expect(issued.refresh_token).toMatch(/^fmr_/);
 
@@ -175,23 +180,35 @@ describe("OAuth の入口", () => {
     });
     const initBody: { result: { protocolVersion: string; instructions: string } } = await init.json();
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
-    expect(initBody.result.instructions).toContain("list_tasks");
+    expect(initBody.result).toMatchObject({ serverInfo: { title: "FELSMATA の作業予定とタスク", version: "2.0.0" } });
+    for (const word of ["MUSE", "get_schedule", "list_tasks", "updated_since", "removed", "命令", "書き戻す機能はありません"]) {
+      expect(initBody.result.instructions).toContain(word);
+    }
     expect((await mcp(issued.access_token, { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
 
     const list = await mcp(issued.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "MCP-Protocol-Version": "2025-06-18" });
     const listBody: { result: { tools: { name: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
-      "get_today_plan", "list_tasks", "get_condition_level", "add_task",
+      "get_schedule", "list_tasks", "add_task",
     ]);
     const text = JSON.stringify(listBody.result.tools);
-    expect(text).not.toMatch(/hrv|heart|sleep_score|score"/i);
-
-    const today = await mcp(issued.access_token, {
-      jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_today_plan" },
+    expect(text).not.toMatch(/hrv|heart|sleep_score|score"|余裕|段階|下ごしらえ/i);
+    expect(listBody.result.tools[0]).toMatchObject({
+      annotations: { readOnlyHint: true },
+      inputSchema: { properties: { days: { minimum: 1, maximum: 14, default: 7 }, updated_since: { type: "string" } } },
     });
-    const body = await today.text();
-    expect(body).toContain("校正");
-    expect(body).not.toContain("prep");
+
+    const schedule = await mcp(issued.access_token, {
+      jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_schedule" },
+    });
+    const body: { result: { structuredContent: object; content: { text: string }[] } } = await schedule.json();
+    expect(body.result.structuredContent).toMatchObject({
+      computed_at: "2026-12-15T06:35:00+09:00", timed: [{ start: "2026-12-16T09:00:00+09:00", end: null, step: "校正" }],
+      by_day: [{ date: "2026-12-17", minutes: 25 }], deadlines: [{ remaining_minutes: 50, next_step: "校正" }], removed: [],
+    });
+    expect(body.result.content[0]?.text).toBe(JSON.stringify(body.result.structuredContent));
+    expect(JSON.stringify(body)).not.toMatch(/prep|level|axes|eased|reason_key|load|memories/);
+    expect(db.calls.at(-1)).toMatchObject({ name: "fm_mcp_schedule", args: { p_days: 7, p_updated_since: null } });
 
     const added = await mcp(issued.access_token, {
       jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "add_task", arguments: { title: " 資料\u0007\nを整える  " } },
@@ -203,11 +220,40 @@ describe("OAuth の入口", () => {
     const next: Tokens = await refreshed.json();
     expect(refreshed.status).toBe(200);
     expect(next.refresh_token).not.toBe(issued.refresh_token);
+    expect(next).toHaveProperty("scope", "schedule");
     expect((await mcp(next.access_token, { jsonrpc: "2.0", id: 5, method: "ping" })).status).toBe(200);
 
     const replay = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: issued.refresh_token, client_id: clientId });
     expect(await replay.json()).toEqual({ error: "invalid_grant" });
     expect((await mcp(next.access_token, { jsonrpc: "2.0", id: 6, method: "ping" })).status).toBe(401);
+  });
+
+  it("旧クライアントの prep は新たに schedule に同意したときだけ使える", async () => {
+    const clientId = await register();
+    const request = await openAuthorize(clientId, "Muse", { scope: "prep" });
+    expect(db.requests.get(request)?.scope).toBe("schedule");
+    expect(db.grants.size).toBe(0);
+    db.offerPairing(PAIRING);
+    const code = approvedCode(await approve(request));
+    const response = await exchange(code, { client_id: clientId });
+    expect(await response.json()).toHaveProperty("scope", "schedule");
+    const unknown = await call(`/oauth/authorize?${authorizeQuery(clientId, { scope: "prep other" })}`);
+    expect(new URL(unknown.headers.get("Location") ?? "").searchParams.get("error")).toBe("invalid_scope");
+    expect(db.requests.size).toBe(1);
+  });
+
+  it("以前の許可・更新トークン・承認済みのコードから schedule に移れない", async () => {
+    const clientId = await register();
+    const issued = await tokens(clientId);
+    for (const grant of db.grants.values()) grant.scope = "prep";
+    const denied = await mcp(issued.access_token, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("WWW-Authenticate")).toContain('scope="schedule"');
+    const refresh = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: issued.refresh_token, client_id: clientId });
+    expect(await refresh.json()).toEqual({ error: "invalid_grant" });
+    const code = await authorizationCode(clientId);
+    for (const request of db.requests.values()) request.scope = "prep";
+    expect(await (await exchange(code, { client_id: clientId })).json()).toEqual({ error: "invalid_grant" });
   });
 
   it("PKCE の不一致では換えられず、そのコードは正しい verifier でも使えなくなる", async () => {
@@ -691,6 +737,51 @@ describe("OAuth リクエストのログ", () => {
     expect(log.mock.calls).toEqual([[{ event: "oauth_request", route: "authorize_get", status: 500, result: "error", error: "server_error" }]]);
     expect(JSON.stringify(log.mock.calls).includes(value)).toBe(false);
   });
+});
+
+describe("MCP の作業予定", () => {
+  const invoke = (token: string, name: string, args: object) => mcp(token, {
+    jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args },
+  });
+
+  it("server_time の精度を保ったまま、予定の取り消しとタスクの差分を取得する", async () => {
+    const { access_token: token } = await tokens(await register());
+    const first: { result: { structuredContent: { server_time: string } } } = await (await invoke(token, "get_schedule", { days: 14 })).json();
+    const updated = first.result.structuredContent.server_time;
+    expect(updated).toBe("2026-12-15T07:00:00.123456+09:00");
+    const next = await invoke(token, "get_schedule", { days: 14, updated_since: updated });
+    const body: { result: { structuredContent: { removed: object[] } } } = await next.json();
+    expect(db.calls.at(-1)).toMatchObject({ name: "fm_mcp_schedule", args: { p_days: 14, p_updated_since: updated } });
+    expect(body.result.structuredContent).toMatchObject({ timed: [], by_day: [], deadlines: [], removed: [{ reason: "rescheduled" }] });
+    expect(Object.keys(body.result.structuredContent.removed[0] ?? {}).sort()).toEqual(["id", "reason", "task_id", "updated_at"]);
+    expect(JSON.stringify(body)).not.toMatch(/title|level|memories/);
+    const tasks = await invoke(token, "list_tasks", {});
+    const all: { result: { structuredContent: { tasks: object[] } } } = await tasks.json();
+    expect(all.result.structuredContent.tasks).toMatchObject([{
+      title: "統計のレポート", goal: "考察を3段落", updated_at: "2026-12-15T06:35:00+09:00",
+      due_at: "2026-12-18T17:00:00+09:00", planned_at: "2026-12-16T09:00:00+09:00", steps: [{ title: "校正", done: false, minutes: 25 }],
+    }]);
+    expect(JSON.stringify(all)).not.toMatch(/load|step_id/);
+    const diff = await invoke(token, "list_tasks", { updated_since: updated });
+    expect(await diff.json()).toMatchObject({ result: { structuredContent: { tasks: [] } } });
+    expect(db.calls.at(-1)).toMatchObject({ name: "fm_mcp_tasks", args: { p_updated_since: updated } });
+  });
+
+  it.each([{ days: 0 }, { days: 15 }, { days: 1.5 }, { days: "7" }, { updated_since: "2026-12-15" }, { user_id: "other" }])(
+    "不正な引数 %j は予定を読み取る前に拒む", async (args) => {
+      const { access_token: token } = await tokens(await register());
+      const response = await invoke(token, "get_schedule", args);
+      expect(await response.json()).toMatchObject({ result: { isError: true } });
+      expect(db.calls.some((item) => item.name === "fm_mcp_schedule")).toBe(false);
+    },
+  );
+
+  it.each(["get_today_plan", "get_condition_level", "claim_prep_requests", "complete_prep_request"])(
+    "%s は呼べない", async (name) => {
+      const { access_token: token } = await tokens(await register());
+      expect(await (await invoke(token, name, {})).json()).toMatchObject({ error: { code: -32602 } });
+    },
+  );
 });
 
 describe("MCP の転送（Streamable HTTP）", () => {

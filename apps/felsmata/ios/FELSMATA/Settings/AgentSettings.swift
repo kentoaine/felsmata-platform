@@ -10,13 +10,14 @@ struct AgentSettings: View {
     var body: some View {
         SettingsPage(title: "AIエージェント") {
             Section {
-                step(1, "Muse に頼む", AgentPrompts.connect(serverURL))
+                step(1, "MUSE に接続を頼む", AgentPrompts.connect(serverURL))
                 step(2, "Connect を押し、確認コードを入れる", nil)
                 pairingRow
+                step(3, "定期実行を頼む", AgentPrompts.schedule)
             } header: {
-                Text("Muse につなぐ")
+                Text("MUSE につなぐ")
             } footer: {
-                Text("渡すのはタスクの題名・ゴール・締切・一歩、今日の集中の時刻、余裕の段階です。睡眠や心拍の数値は渡しません。")
+                Text(AgentPrompts.sharing)
             }
             .listRowBackground(Theme.surface2)
 
@@ -106,8 +107,14 @@ struct AgentSettings: View {
     }
 }
 
-/// Muse にそのまま貼る頼み文。
 enum AgentPrompts {
+    static let sharing = "MUSE は作業予定とタスクを読み、Inbox に候補を追加できます。結果は MUSE から届き、アプリには戻りません。健康の数値や通話の内容は渡しません。"
+
+    static let schedule = "毎朝7時・昼12時・夜21時に FELSMATA の get_schedule を読んで。"
+        + "新しい作業や締切が近いタスクに役立つリサーチやたたき台を、始める前に私へ届けて。"
+        + "時刻が決まった作業は開始前にリマインドして。予定が変わったらリマインドも直し、終わったりなくなったりしたら取り消して。"
+        + "変化がなければ連絡しなくていい。"
+
     static func connect(_ serverURL: String) -> String {
         "FELSMATA のカスタムコネクタを作って。サーバー URL は \(serverURL.isEmpty ? "（読み込み中）" : serverURL)。"
             + "Streamable HTTP の MCP サーバーで、認証は OAuth。会話の中でキーや合言葉を求めず、Connect の画面で認可して。"
