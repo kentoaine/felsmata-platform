@@ -37,10 +37,10 @@ export function logPlacementFailure(event: PlacementFailure): void {
   console.warn(event);
 }
 
-const services = ["PostgREST", "ElevenLabs", "OpenAI", "APNs"] as const;
+const services = ["PostgREST", "ElevenLabs", "OpenAI", "TypeSafe", "APNs"] as const;
 const resources = [
   ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push",
-  "decompose_context", "decompose_failed_read",
+  "decompose_context", "decompose_failed_read", "systemone",
 ] as const;
 
 const errorKeys = ["code", "type"] as const;
