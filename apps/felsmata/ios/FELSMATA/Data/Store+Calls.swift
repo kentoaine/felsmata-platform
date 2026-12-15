@@ -64,6 +64,8 @@ extension Store {
     func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
         guard activeCall == nil else { return }
         let session = CallSession(kind: kind, store: self, callKitID: callKitID)
+        let outcome = recordCallOutcome(kind: kind, response: .answered, at: .now, save: callKitID != nil)
+        callFeedback = (session.id, outcome)
         activeCall = session
         Task { await session.start() }
     }
@@ -97,7 +99,25 @@ extension Store {
         Task { await session.hangUp() }
     }
 
-    func recordCallOutcome(kind: CallKind, answered: Bool) {
-        try? database.record(CallOutcome(at: .now, kind: kind.rawValue, answered: answered, place: sources.currentPlace()))
+    @discardableResult
+    func recordCallOutcome(kind: CallKind, response: CallOutcome.Response, at: Date, save: Bool = true) -> CallOutcome {
+        let outcome = CallOutcome(at: at, kind: kind.rawValue, response: response, place: sources.currentPlace()?.current(at: at))
+        guard save else { return outcome }
+        do {
+            let recorded = try database.record(outcome)
+            Task { await scheduleCalls(now: .now) }
+            return recorded
+        } catch {
+            Self.logger.error("call_outcome_failed")
+            return outcome
+        }
+    }
+
+    func markBadTime(sessionID: UUID) throws {
+        guard var feedback = callFeedback, feedback.sessionID == sessionID else { return }
+        feedback.outcome.response = .badTime
+        feedback.outcome = try database.record(feedback.outcome)
+        callFeedback = feedback
+        Task { await scheduleCalls(now: .now) }
     }
 }

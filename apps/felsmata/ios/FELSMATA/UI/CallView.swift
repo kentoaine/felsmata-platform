@@ -82,6 +82,7 @@ struct CallSessionView: View {
     @Environment(Store.self) private var store
     @Bindable var session: CallSession
     @State private var kindSpecs: [TaskKindDTO] = []
+    @State private var feedbackFailed = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -235,6 +236,20 @@ struct CallSessionView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let feedback = store.callFeedback, feedback.sessionID == session.id {
+                        let marked = feedback.outcome.response == .badTime
+                        Button {
+                            do {
+                                try store.markBadTime(sessionID: session.id)
+                                feedbackFailed = false
+                            } catch { feedbackFailed = true }
+                        } label: {
+                            Label(marked ? "記録しました" : "いまは良くなかった", systemImage: marked ? "checkmark.circle" : "phone.down")
+                                .frame(minHeight: 44)
+                        }
+                        .disabled(marked)
+                        if feedbackFailed { Text("保存できませんでした").font(.footnote) }
+                    }
                     ForEach(ReviewGroup.allCases, id: \.self) { group in
                         if session.items.contains(where: { $0.group == group && !$0.isWorkStyle }) {
                             reviewSection(group)

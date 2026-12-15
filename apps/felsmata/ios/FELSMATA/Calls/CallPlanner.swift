@@ -11,16 +11,16 @@ struct CallTiming: Equatable {
     }
 
     private(set) var byHour: [Int: Stat] = [:]
-    private(set) var byPlace: [String: Stat] = [:]
+    private(set) var byPlace: [PlaceLabel: Stat] = [:]
 
     init(outcomes: [CallOutcome] = [], calendar: Calendar = .current) {
         for outcome in outcomes {
             let hour = calendar.component(.hour, from: outcome.at)
             byHour[hour, default: Stat()].total += 1
-            if outcome.answered { byHour[hour, default: Stat()].answered += 1 }
+            if outcome.response == .answered { byHour[hour, default: Stat()].answered += 1 }
             if let place = outcome.place {
                 byPlace[place, default: Stat()].total += 1
-                if outcome.answered { byPlace[place, default: Stat()].answered += 1 }
+                if outcome.response == .answered { byPlace[place, default: Stat()].answered += 1 }
             }
         }
     }
@@ -29,13 +29,8 @@ struct CallTiming: Equatable {
         !(byHour[calendar.component(.hour, from: date)]?.isReliablyLow ?? false)
     }
 
-    func shouldAvoid(place: String?) -> Bool {
+    func shouldAvoid(place: PlaceLabel?) -> Bool {
         place.flatMap { byPlace[$0] }?.isReliablyLow ?? false
-    }
-
-    /// 約 100 m 四方に丸めた場所の名前。
-    static func placeKey(latitude: Double, longitude: Double) -> String {
-        String(format: "%.3f,%.3f", latitude, longitude)
     }
 }
 
@@ -77,10 +72,10 @@ enum CallPlanner {
     /// 今後 7 日の予定の時間帯と、これから 24 時間の声かけの候補（長めの予定が終わる時刻）。
     /// バッファ・朝夜との距離・間隔はサーバーが決める。ここでは出にくい時間帯と場所を外す。
     static func rules(profile: ProfileDTO, events: [BusyInterval], now: Date, timing: CallTiming,
-                      currentPlace: String?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
+                      currentPlace: PlaceReading?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
         var bedtime = calendar.startOfDay(for: now).addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))
         if bedtime <= now { bedtime.addTimeInterval(24 * 3600) }
-        let quietUntil = now.addingTimeInterval(timing.shouldAvoid(place: currentPlace) ? 2 * 3600 : -EventEnd.callDelay)
+        let quietUntil = now.addingTimeInterval(timing.shouldAvoid(place: currentPlace?.current(at: now)) ? 2 * 3600 : -EventEnd.callDelay)
         let horizon = now.addingTimeInterval(24 * 3600)
         let candidates = events
             .filter { $0.end.timeIntervalSince($0.start) >= minimumEventForCheckin }

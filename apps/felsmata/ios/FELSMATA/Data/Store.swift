@@ -5,7 +5,7 @@ import SwiftUI
 struct DeviceSources {
     var healthMetrics: (_ days: Int) async -> [DailyMetrics]
     var events: (_ from: Date, _ to: Date) -> [BusyInterval]
-    var currentPlace: () -> String?
+    var currentPlace: @MainActor () -> PlaceReading?
     /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
     var calendarAvailable: () -> Bool = { true }
     var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
@@ -47,6 +47,7 @@ final class Store {
     var unfinishedCalls: [TranscriptRecord] = []
     var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
+    var callFeedback: (sessionID: UUID, outcome: CallOutcome)?
     var isLoaded = false
     var failed = false
     var failureNote = ""

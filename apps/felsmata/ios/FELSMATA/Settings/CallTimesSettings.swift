@@ -7,7 +7,6 @@ struct CallTimesSettings: View {
     @State private var morning = ClockTime.date(minutes: 480)
     @State private var eveningOn = true
     @State private var evening = ClockTime.date(minutes: 1320)
-    @State private var placeOn = PlaceReader.shared.isEnabled
     @State private var ring: RingStatus?
     @State private var ringFailure: String?
     @State private var statusFailure: String?
@@ -30,14 +29,7 @@ struct CallTimesSettings: View {
                 Text("今日のふりかえりと、明日の置き場所を決めます。")
             }
             .listRowBackground(Theme.surface2)
-            Section {
-                Toggle("出やすい場所を覚える", isOn: $placeOn)
-                    .tint(Theme.fill)
-                    .onChange(of: placeOn) { _, isOn in if isOn { PlaceReader.shared.enable() } }
-            } footer: {
-                Text("予定が終わった10分後にも声をかけます。出なかった時間帯と場所はこのiPhoneの中で覚え、同じ場面では控えます。位置はサーバーに送りません。")
-            }
-            .listRowBackground(Theme.surface2)
+            CallPlaceSettings()
             Section {
                 Button {
                     Task { await ringSoon() }
@@ -106,5 +98,71 @@ struct CallTimesSettings: View {
             ringFailure = APIClient.Failure.note(for: error)
         }
         ringRevision += 1
+    }
+}
+
+private struct CallPlaceSettings: View {
+    @Environment(Store.self) private var store
+    @State private var failure: String?
+    @State private var removing = false
+    private let reader = PlaceReader.shared
+
+    var body: some View {
+        Section {
+            if reader.isEnabled {
+                HStack {
+                    ForEach(PlaceLabel.allCases, id: \.self) { label in
+                        let selected = reader.currentPlace?.current(at: .now) == label
+                        Button {
+                            do {
+                                guard let point = reader.point else { throw SavedPlace.Failure.unavailable }
+                                try store.database.labelPlace(point, as: label)
+                                reader.reload()
+                                failure = nil
+                            } catch SavedPlace.Failure.full { failure = "登録は20件までです" }
+                            catch SavedPlace.Failure.unavailable {
+                                reader.refresh()
+                                failure = "現在地を確認してもう一度お試しください"
+                            } catch { failure = "保存できませんでした" }
+                        } label: {
+                            Image(systemName: label.symbol)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .background(selected ? Theme.fill : Theme.surface, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(label.rawValue)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                if reader.point == nil {
+                    Button("現在地を確認", systemImage: "location") { reader.refresh() }
+                }
+            } else if reader.authorization == .notDetermined {
+                Button("使用中の現在地を許可", systemImage: "location") { reader.enable() }
+            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                Link("位置情報の設定", destination: url)
+            }
+            if reader.failed { Text("場所を読み込めませんでした") }
+            if let failure { Text(failure) }
+            if !reader.places.isEmpty {
+                Button("場所を消す（\(reader.places.count)）", systemImage: "trash") { removing = true }
+                    .confirmationDialog("このiPhoneに保存した場所をすべて消しますか？", isPresented: $removing, titleVisibility: .visible) {
+                        Button("すべて消す", role: .destructive) {
+                            do {
+                                try store.database.removePlaces()
+                                store.callFeedback?.outcome.place = nil
+                                reader.reload()
+                                failure = nil
+                            } catch { failure = "消せませんでした" }
+                        }
+                    }
+            }
+        } header: {
+            Text("いまいる場所")
+        } footer: {
+            Text("電話に出やすい場所をこのiPhoneの中だけで覚えます。位置はサーバーに送りません。")
+        }
+        .listRowBackground(Theme.surface2)
+        .onAppear { reader.refresh() }
     }
 }

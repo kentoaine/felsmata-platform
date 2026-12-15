@@ -60,13 +60,22 @@ struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableReco
 }
 
 struct CallOutcome: Codable, Equatable, FetchableRecord, MutablePersistableRecord {
+    enum Response: String, Codable { case answered, declined, timedOut, badTime }
     static let databaseTableName = "callOutcome"
 
     var id: Int64?
     var at: Date
     var kind: String
-    var answered: Bool
-    var place: String?
+    var response: Response
+    var place: PlaceLabel?
+
+    static func migrateResponses(_ db: Database) throws {
+        try db.alter(table: databaseTableName) { table in
+            table.add(column: "response", .text).notNull().defaults(to: "timedOut")
+        }
+        try db.execute(sql: "UPDATE callOutcome SET place = NULL, response = CASE WHEN answered THEN 'answered' ELSE 'timedOut' END")
+        try db.alter(table: databaseTableName) { $0.drop(column: "answered") }
+    }
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
@@ -163,6 +172,15 @@ final class LocalDatabase: Sendable {
                 table.column("pendingTitle", .text)
             }
         }
+        migrator.registerMigration("callPlaces") { db in
+            try db.create(table: SavedPlace.databaseTableName) { table in
+                table.primaryKey("id", .blob)
+                table.column("latitude", .double).notNull()
+                table.column("longitude", .double).notNull()
+                table.column("label", .text).notNull()
+            }
+            try CallOutcome.migrateResponses(db)
+        }
         try migrator.migrate(queue)
     }
 
@@ -208,9 +226,10 @@ final class LocalDatabase: Sendable {
         _ = try queue.write { db in try TranscriptRecord.filter(Column("at") < date).deleteAll(db) }
     }
 
-    func record(_ outcome: CallOutcome) throws {
+    func record(_ outcome: CallOutcome) throws -> CallOutcome {
         var row = outcome
-        try queue.write { db in try row.insert(db) }
+        try queue.write { db in try row.save(db) }
+        return row
     }
 
     func callOutcomes() throws -> [CallOutcome] {
@@ -248,6 +267,7 @@ final class LocalDatabase: Sendable {
             try TranscriptRecord.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try CallOutcome.deleteAll(db)
+            try SavedPlace.deleteAll(db)
             try EventEnd.deleteAll(db)
             try LifeBlock.deleteAll(db)
             try LifeRoutine.deleteAll(db)

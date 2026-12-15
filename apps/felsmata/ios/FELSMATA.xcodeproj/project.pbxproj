@@ -82,6 +82,7 @@
 		8A5D6C80A71D36D821FA2A06 /* MemoryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23DFC0881660C459F3A5191 /* MemoryIndex.swift */; };
 		8B22532F28398B9859E780FE /* TeamOffersSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 874DF6B0147C7EB64B1F934A /* TeamOffersSection.swift */; };
 		8E39B5B876DCDCEC98CE028D /* SpreadStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49F1355CC64425E7D5FBF890 /* SpreadStrip.swift */; };
+		8FE71166B19FFF281121CD68 /* PlaceHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */; };
 		9228DCCB99127ED4A3AE5A71 /* PrepNoteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1236CD52341E328AAE479F6B /* PrepNoteView.swift */; };
 		92B9545F8EDE8C658F744748 /* ConditionPlacementTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69FC1640D83C16A078C0B720 /* ConditionPlacementTests.swift */; };
 		9303720AAB2B23DF44A619AB /* ShareSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 096486409E12D059680D16CE /* ShareSettings.swift */; };
@@ -330,6 +331,7 @@
 		EB7934AC2E9D2F0CD3D8F291 /* SettingsChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsChrome.swift; sourceTree = "<group>"; };
 		EC626B740BD6ABCA49776615 /* FocusSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSettings.swift; sourceTree = "<group>"; };
 		F0E8922CA8A1B1237C581915 /* MetricBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricBuilder.swift; sourceTree = "<group>"; };
+		F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceHistoryTests.swift; sourceTree = "<group>"; };
 		F1910953ED995EDC829F735A /* CallPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPlanner.swift; sourceTree = "<group>"; };
 		F23DFC0881660C459F3A5191 /* MemoryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndex.swift; sourceTree = "<group>"; };
 		F56AF75BE6969795F275B4AA /* WatchLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchLink.swift; sourceTree = "<group>"; };
@@ -399,6 +401,7 @@
 				244D6724B6E0F70F7120D123 /* LifeBlockStoreTests.swift */,
 				364C19EE51FC84BEA009CA84 /* LogicTests.swift */,
 				581B8F957E53747231AA71DD /* NotedItemTests.swift */,
+				F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */,
 				6924167D452F196E48564D9D /* PrepNoteTests.swift */,
 				C6B34B3312772C2D9DFBB252 /* RingStatusTests.swift */,
 				C5316B47A4BFAAD6D22B751A /* SettingsCopyTests.swift */,
@@ -972,6 +975,7 @@
 				DEF5D27056EC12CEC8FB9ED3 /* LifeBlockStoreTests.swift in Sources */,
 				A8B5CBB60D170C5B1A34595D /* LogicTests.swift in Sources */,
 				9E0E13E1318902020593C435 /* NotedItemTests.swift in Sources */,
+				8FE71166B19FFF281121CD68 /* PlaceHistoryTests.swift in Sources */,
 				6A8D187455ABB5A36A494490 /* PrepNoteTests.swift in Sources */,
 				2B5610571998AEE61E10C76C /* RingStatusTests.swift in Sources */,
 				B4B6AE961BFB2C668F9893DC /* SettingsCopyTests.swift in Sources */,

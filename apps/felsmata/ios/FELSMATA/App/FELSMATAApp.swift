@@ -67,6 +67,7 @@ final class AppModel {
     private(set) var store: Store? {
         didSet {
             if oldValue !== store { resetVoipRegistration() }
+            if oldValue?.database.owner != store?.database.owner { PlaceReader.shared.attach(store) }
             for waiter in storeWaiters { waiter.resume() }
             storeWaiters.removeAll()
         }
@@ -100,7 +101,10 @@ final class AppModel {
             if let store = self.store { store.startCall(kind, callKitID: id) } else { self.waitingAnswer = (id, kind) }
         }
         callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
-        callKit.onOutcome = { [weak self] kind, answered in self?.store?.recordCallOutcome(kind: kind, answered: answered) }
+        callKit.onUnanswered = { [weak self] kind, response in
+            let at = Date.now
+            Task { await self?.readyStore()?.recordCallOutcome(kind: kind, response: response, at: at) }
+        }
         callKit.registerForIncomingCalls()
     }
 
