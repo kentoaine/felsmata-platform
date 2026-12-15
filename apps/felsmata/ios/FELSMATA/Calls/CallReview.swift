@@ -45,6 +45,7 @@ struct ReviewItem: Identifiable, Equatable {
     /// 「進め方」の変更。持つ項目は覚えておくこととは分けて出し、端末の記憶には入れない。
     let weight: WeightChangeDTO?
     let callRule: CallPreference?
+    let rest: LifeBlock?
     var on = true
 
     var isWorkStyle: Bool { group == .memory && weight != nil }
@@ -54,6 +55,18 @@ struct ReviewItem: Identifiable, Equatable {
         id = item.id
         self.group = group
         weight = group == .memory ? item.detail.weight : nil
+        if let minutes = item.detail.restMinutes {
+            guard group == .plan, (10...60).contains(minutes), item.detail.taskId == nil, item.detail.taskTitle == nil,
+                  let start = item.detail.startAt.flatMap(Timestamp.parse) else { return nil }
+            callRule = nil
+            rest = LifeBlock(id: id, kind: .other, name: "休息", blocksTasks: true, blocksCalls: true,
+                             schedule: .once(start: start, end: start.addingTimeInterval(TimeInterval(minutes * 60))))
+            title = "\(ClockTime.text(minutes: ClockTime.minutes(start, calendar: calendar)))・\(minutes)分"
+            note = ""
+            on = false
+            return
+        }
+        rest = nil
         if group == .memory, let proposal = item.detail.callRule {
             guard weight == nil, let rule = CallPreference(proposal) else { return nil }
             callRule = rule
@@ -77,6 +90,21 @@ struct ReviewItem: Identifiable, Equatable {
         case .plan: note = [start, due.map { "→ \($0)" }].compactMap { $0 }.joined(separator: "・")
         case .memory: note = ""
         }
+    }
+}
+
+struct ReviewSelection {
+    let ids: [UUID]
+    let rules: [CallPreference]
+    let rests: [LifeBlock]
+    let memories: [String]
+
+    init(_ items: [ReviewItem]) {
+        let selected = items.filter(\.on)
+        ids = selected.filter { $0.rest == nil }.map(\.id)
+        rules = selected.compactMap(\.callRule)
+        rests = selected.compactMap(\.rest)
+        memories = selected.filter { $0.group == .memory && !$0.isWorkStyle && $0.callRule == nil }.map(\.title)
     }
 }
 

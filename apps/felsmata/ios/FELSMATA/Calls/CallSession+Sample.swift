@@ -2,7 +2,7 @@
 import Foundation
 
 extension CallSession {
-    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules。
+    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest。
     static func sample(_ scene: String, store: Store) -> CallSession {
         let notes = [
             NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
@@ -12,6 +12,12 @@ extension CallSession {
         let long = "わかった、整理するね。今日やるのは水理学の課題、トータルヘルスマネジメント、SDGs研究演習の三つで、木曜までに英語プレゼンのスライド、"
             + "土曜までに京都ミトのコラボのスライド、来週日曜までに実験レポートとその発表スライドだね。まず水理学の課題、何ができたら終わり？"
         switch scene {
+        case "rest":
+            let call = CallDTO(id: UUID(), kind: "morning", startedAt: .now, endedAt: .now, summary: "")
+            let hour = Calendar.current.dateInterval(of: .hour, for: .now)?.start ?? .now
+            let detail = CallItemDetail(startAt: Timestamp.format(hour.addingTimeInterval(105 * 60)), restMinutes: 20)
+            let item = CallItemDTO(id: call.id, callId: call.id, itemGroup: "plan", title: "休息", detail: detail)
+            return CallSession(reviewing: PendingReview(call: call, items: [item]), store: store)
         case "rules":
             let call = CallDTO(id: UUID(), kind: "manual", startedAt: .now, endedAt: .now, summary: "")
             let proposals = [CallRuleDTO(kind: .morning, minutes: 540), CallRuleDTO(kind: .stopEvening),

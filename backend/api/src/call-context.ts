@@ -178,6 +178,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const { plan, timeZone } = input;
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
   const focus = plan.blocks.filter((block) => block.kind === "focus");
+  const fixed = plan.events.filter((event) => !event.noTaskOnly);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
   const proposals = focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`);
   if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
@@ -202,8 +203,8 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan),
-    schedule: plan.events.length > 0
-      ? plan.events.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
+    schedule: fixed.length > 0
+      ? fixed.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
       : "今日の固定の予定はない",
     proposed_plan: proposals.join(" / "),
     open_tasks: input.tasks.length > 0
