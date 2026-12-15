@@ -35,6 +35,7 @@ const newTask = z.object({
   title: z.string().trim().min(1).max(120),
   categoryId: z.uuid().nullable().default(null),
   dueAt: timestamp.nullable().default(null),
+  plannedAt: timestamp.nullable().optional(),
   minutes: z.number().int().min(5).max(600).default(25),
   status: z.enum(["inbox", "open"]).default("open"),
   source: z.enum(["manual", "call", "watch", "import"]).default("manual"),
@@ -83,6 +84,7 @@ async function insertTask(db: Db, input: NewTask, extra: object = {}) {
     title: input.title,
     category_id: input.categoryId,
     due_at: input.dueAt,
+    planned_at: input.plannedAt,
     status: input.status,
     source: input.source,
     goal: input.goal,
@@ -256,6 +258,9 @@ export const tasks = new Hono<AppEnv>()
     const created = input.kind === undefined || input.kind === "auto"
       ? await createTask(c.var.db, input)
       : await createKindTask(c.var.db, input, input.kind);
+    if (created.status === "open" && created.planned_at) {
+      await syncAgreedStarts(c.var.db, c.env, c.var.user.userId).catch(() => undefined);
+    }
     return c.json(created, 201);
   })
   .patch("/tasks/:id", zValidator("param", id), zValidator("json", taskPatch), async (c) => {
@@ -270,7 +275,8 @@ export const tasks = new Hono<AppEnv>()
     };
     const taskId = c.req.valid("param").id;
     if (patch.status === "done") {
-      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: values }, z.unknown());
+      const planDate = planDateFor(new Date().toISOString(), c.env.TIME_ZONE);
+      await c.var.db.rpc("fm_complete_task", { p_task_id: taskId, p_patch: { ...values, plan_date: planDate } }, z.unknown());
     } else {
       const changes = patch.status === undefined ? values : { ...values, status: patch.status, completed_at: null };
       if (Object.keys(changes).length > 0) await c.var.db.update("fm_tasks", `id=eq.${taskId}`, changes, taskRow);

@@ -110,12 +110,13 @@ extension Color {
 enum TaskMapping {
     static let palette = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9"]
 
-    static func dueText(_ due: Date?, now: Date, calendar: Calendar = .current) -> String {
+    static func dueText(_ due: Date?, now: Date, calendar: Calendar = .current, includingTime: Bool = false) -> String {
         guard let due else { return "いつでも" }
-        if calendar.isDate(due, inSameDayAs: now) { return "今日" }
-        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(due, inSameDayAs: tomorrow) { return "明日" }
+        let time = includingTime ? " " + ClockTime.text(minutes: ClockTime.minutes(due, calendar: calendar)) : ""
+        if calendar.isDate(due, inSameDayAs: now) { return "今日" + time }
+        if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(due, inSameDayAs: tomorrow) { return "明日" + time }
         let parts = calendar.dateComponents([.month, .day], from: due)
-        return "\(parts.month ?? 0)/\(parts.day ?? 0)"
+        return "\(parts.month ?? 0)/\(parts.day ?? 0)" + time
     }
 
     /// 合意した開始時刻。過ぎたものは出さない。今日・明日は時刻だけ、それより先は日付も。

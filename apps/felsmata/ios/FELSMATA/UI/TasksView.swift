@@ -8,7 +8,6 @@ struct TasksView: View {
     @State private var openID: UUID?
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
-    @State private var draft = ""
     @State private var showsAddSheet = false
 
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
@@ -72,16 +71,17 @@ struct TasksView: View {
                     Section {
                         if filter.showsCards(in: section.kind) {
                             ForEach(section.tasks) { task in
-                                TaskCard(task: task, isOpen: openID == task.id) {
+                                let undo = displayedCompletion?.taskID == task.id ? displayedCompletion?.unfinished : nil
+                                TaskCard(task: task, isOpen: openID == task.id, undo: undo) {
                                     withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
-                                        retained = nil
+                                        if retained?.taskID != task.id { retained = nil }
                                     } completion: {
                                         guard openID == task.id else { return }
                                         withAnimation(listAnimation) { scrollPosition.scrollTo(id: task.id, anchor: .top) }
                                     }
-                                } beforeEditingSteps: {
-                                    retained = section.position(of: task)
+                                } retain: { direct in
+                                    retained = section.position(of: task, direct: direct)
                                 }
                                 .padding(.bottom, 8)
                             }
@@ -103,7 +103,12 @@ struct TasksView: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
-        .safeAreaInset(edge: .bottom) { TaskAddBar(draft: $draft, submit: addDraft) { showsAddSheet = true } }
+        .safeAreaInset(edge: .bottom) {
+            TaskAddBar(category: category, added: { id in
+                filter.state = nil
+                withAnimation(listAnimation) { scrollPosition.scrollTo(id: id) }
+            }) { showsAddSheet = true }
+        }
         .sheet(isPresented: $showsAddSheet) { TaskAddSheet(category: category) { added in
             filter.state = nil
             if category != nil, added != category { category = added }
@@ -152,14 +157,6 @@ struct TasksView: View {
         .padding(.vertical, 4)
     }
 
-    private func addDraft() {
-        let title = draft.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { return }
-        store.add(title: title, category: category)
-        draft = ""
-        filter.state = nil
-    }
-
     private func sectionTitle(_ title: String, count: String?) -> some View {
         HStack(spacing: 8) {
             Text(title)
@@ -202,93 +199,12 @@ struct TasksView: View {
     }
 }
 
-private struct TaskCard: View {
+struct TaskDetails: View {
     @Environment(Store.self) private var store
     let task: TaskItem
-    let isOpen: Bool
-    let toggle: () -> Void
     let beforeEditingSteps: () -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
-            Button(action: toggle) {
-                HStack(spacing: 12) {
-                    ZStack {
-                        Circle().stroke(Theme.ring, lineWidth: 2.5)
-                        Circle()
-                            .trim(from: 0, to: CGFloat(task.doneCount) / CGFloat(max(task.subs.count, 1)))
-                            .stroke(Theme.action, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                        if task.isDone {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Theme.action)
-                        } else {
-                            Text("\(task.doneCount)/\(task.subs.count)")
-                                .font(.system(size: 10, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(Theme.text2)
-                        }
-                    }
-                    .frame(width: 30, height: 30)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(task.title)
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(task.isDone ? Theme.text3 : .white)
-                            .strikethrough(task.isDone)
-                        HStack(spacing: 10) {
-                            Label(task.due, systemImage: "flag")
-                            if !task.isDone, let start = task.start {
-                                Label(start, systemImage: "play.fill")
-                                    .foregroundStyle(Theme.action)
-                                    .accessibilityLabel("\(start)に始める")
-                            }
-                            if !task.isDone {
-                                Label("\(task.minutesLeft)分", systemImage: "clock")
-                            }
-                        }
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.text2)
-                        .monospacedDigit()
-                        if !task.phases.isEmpty && !task.isDone {
-                            PhaseBandBar(segments: task.phaseBands)
-                                .padding(.top, 3)
-                        }
-                        if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }) {
-                            SpreadStrip(spread: spread).padding(.top, 4)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    HStack(spacing: 5) {
-                        Circle().fill(store.color(for: task.category)).frame(width: 7, height: 7)
-                        Text(task.category)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Theme.text2)
-                    }
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.text3)
-                        .rotationEffect(.degrees(isOpen ? 180 : 0))
-                }
-                .padding(.leading, 16)
-                .padding([.vertical, .trailing], 14)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            if isOpen {
-                Divider().overlay(Theme.line)
-                detail
-            }
-        }
-        .card()
-        .contextMenu {
-            Button("削除", systemImage: "trash", role: .destructive) { store.delete(task.id) }
-        }
-    }
-
-    private var detail: some View {
         VStack(spacing: 0) {
             CategoryBar(selection: task.category) { name in
                 if let name { store.setCategory(name, for: task.id) }

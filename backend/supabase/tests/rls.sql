@@ -154,10 +154,10 @@ begin
                    and outcome = 'dropped' and first_placed_at = '2026-12-10 10:00+09' and placed_at = '2026-12-10 09:45+09')
     then raise exception '再分解で消したステップの配置履歴が残らなかった'; end if;
 
-  perform public.fm_complete_task(task, '{"title":"完了したタスク","load":"light","due_at":null}');
+  perform public.fm_complete_task(task, '{"plan_date":"2026-12-08","title":"完了したタスク","load":"light","due_at":null}');
   select completed_at into strict complete_time from public.fm_tasks where id = task and status = 'done'
     and title = '完了したタスク' and load = 'light' and due_at is null and goal = '保つ目標';
-  perform public.fm_complete_task(task, '{}');
+  perform public.fm_complete_task(task, '{"plan_date":"2026-12-08"}');
   if complete_time is null or not exists (select 1 from public.fm_tasks where id = task and completed_at = complete_time)
     or (select count(*) from public.fm_placements where step_id = kept and outcome = 'dropped') <> 2
     or not exists (select 1 from public.fm_placements where task_id <> task and plan_date = '2026-12-09' and outcome = 'pending')

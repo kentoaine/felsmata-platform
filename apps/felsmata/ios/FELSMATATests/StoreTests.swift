@@ -150,7 +150,33 @@ struct StoreTests {
         #expect(store.inbox.count == 2)
     }
 
-    @Test func rollsBackLastStepWhenThePatchAndReloadFail() async throws {
+    @Test(arguments: [false, true]) func swipeKeepsItsPositionUntilUndoOrExpiry(waitForSave: Bool) async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let card = try #require(store.tasks.first { $0.state == .inProgress })
+        func listing(_ retained: TaskListing.CardPosition? = nil) -> TaskListing {
+            TaskListing(tasks: store.tasks, category: nil, state: nil, now: .now, retained: retained)
+        }
+        let position = try #require(listing().sections.compactMap { $0.position(of: card, direct: true) }.first)
+        let save = try #require(store.complete(card.id))
+        if waitForSave { await save.value }
+        #expect(store.task(card.id)?.doneCount == card.subs.count)
+        #expect(listing(position).displayedCompletion == position)
+        #expect(listing(position).sections.first { $0.kind == position.kind }?.tasks[position.index].id == card.id)
+        #expect(listing().sections.last?.kind == .done)
+        #expect(listing().sections.last?.tasks.map(\.id) == [card.id])
+        let undo = try #require(store.complete(card.id, undo: position.unfinished))
+        #expect(listing(position).displayedCompletion == nil)
+        #expect(store.task(card.id)?.subs == card.subs)
+        await undo.value
+        await store.load()
+        #expect(store.task(card.id) == card)
+        #expect(listing().count(for: .done) == 0)
+        #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/tasks/") }.count == 2)
+    }
+
+    @Test(arguments: [false, true]) func rollsBackCompletionWhenThePatchAndReloadFail(direct: Bool) async throws {
         let server = SampleServer()
         let store = try #require(SampleData.store(server: server))
         await store.load()
@@ -163,7 +189,7 @@ struct StoreTests {
         let before = completedCount()
         await server.disconnect()
 
-        let write = try #require(store.toggle(sub: step.id, in: task.id))
+        let write = try #require(direct ? store.complete(task.id) : store.toggle(sub: step.id, in: task.id))
         #expect(store.task(task.id)?.isDone == true)
         #expect(completedCount() == before + 1)
         await write.value
@@ -173,7 +199,8 @@ struct StoreTests {
         #expect(store.task(task.id)?.nextSub == step)
         #expect(completedCount() == before)
         let requests = await server.requests
-        #expect(requests.contains("PATCH /v1/steps/\(step.id.uuidString.lowercased())"))
+        let target = direct ? "tasks/\(task.id)" : "steps/\(step.id)"
+        #expect(requests.contains("PATCH /v1/\(target.lowercased())"))
     }
 
     @Test func lastStepFinishedInFocusCanBeUndoneOnItsOriginalCard() async throws {

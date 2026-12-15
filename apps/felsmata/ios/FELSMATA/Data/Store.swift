@@ -58,13 +58,12 @@ final class Store {
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
     @ObservationIgnored private var taskRows: [TaskDTO] = []
-    private typealias StepChange = (id: UUID, done: Bool)
-    @ObservationIgnored private var pendingSteps: [UUID: [StepChange]] = [:]
-    @ObservationIgnored private var stepSaves: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pendingProgress: [UUID: [TaskProgress]] = [:]
+    @ObservationIgnored private var progressSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var events: [BusyInterval] = []
     @ObservationIgnored var lookahead = Lookahead()
     /// 歩を作り直している最中のタスク。この間は歩の id が変わるので、チェック・集中・分け直しを受けない。
-    @ObservationIgnored var redecomposing: Set<UUID> = []
+    var redecomposing: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored private var callScheduleWrite: Task<Void, Never>?
@@ -241,8 +240,8 @@ final class Store {
         tasks = taskRows.filter { $0.status != "inbox" }
             .map { row in
                 var task = TaskMapping.item(row, categories: categoryRows, plannedToday: planned)
-                for step in pendingSteps[row.id, default: []] {
-                    task.setStep(step.id, done: step.done)
+                for change in pendingProgress[row.id, default: []] {
+                    change.apply(to: &task)
                 }
                 return task
             }
@@ -294,31 +293,33 @@ final class Store {
 
     @discardableResult
     func toggle(sub subID: UUID, in taskID: UUID) -> Task<Void, Never>? {
-        guard !redecomposing.contains(taskID),
-              let t = tasks.firstIndex(where: { $0.id == taskID }),
-              let s = tasks[t].subs.firstIndex(where: { $0.id == subID }) else { return nil }
-        let done = !tasks[t].subs[s].done
-        tasks[t].setStep(subID, done: done)
-        if done { cheerCount += 1 }
-        pendingSteps[taskID, default: []].append((subID, done))
-        if let save = stepSaves[taskID] { return save }
+        guard let sub = task(taskID)?.subs.first(where: { $0.id == subID }) else { return nil }
+        return changeProgress(.step(subID, !sub.done), in: taskID)
+    }
+
+    func changeProgress(_ change: TaskProgress, in taskID: UUID) -> Task<Void, Never>? {
+        guard !redecomposing.contains(taskID), let index = tasks.firstIndex(where: { $0.id == taskID }) else { return nil }
+        change.apply(to: &tasks[index])
+        if change.isCompletion { cheerCount += 1 }
+        pendingProgress[taskID, default: []].append(change)
+        if let save = progressSaves[taskID] { return save }
         let save = Task {
-            while let step = pendingSteps[taskID]?.first {
+            while let progress = pendingProgress[taskID]?.first {
                 await attempt { [self] in
-                    replace(try await saveStep(step, in: taskID))
-                    if pendingSteps[taskID]?.isEmpty == true { await refreshPlan() }
+                    replace(try await saveProgress(progress, in: taskID))
+                    if pendingProgress[taskID]?.isEmpty == true { await refreshPlan() }
                 }.value
             }
-            pendingSteps[taskID] = nil
-            stepSaves[taskID] = nil
+            pendingProgress[taskID] = nil
+            progressSaves[taskID] = nil
         }
-        stepSaves[taskID] = save
+        progressSaves[taskID] = save
         return save
     }
 
-    private func saveStep(_ step: StepChange, in taskID: UUID) async throws -> TaskDTO {
-        defer { pendingSteps[taskID]?.removeFirst() }
-        return try await api.send("PATCH", "/v1/steps/\(step.id.uuidString)", ["done": step.done])
+    private func saveProgress(_ progress: TaskProgress, in taskID: UUID) async throws -> TaskDTO {
+        defer { pendingProgress[taskID]?.removeFirst() }
+        return try await progress.save(in: taskID, api: api)
     }
 
     func setCategory(_ category: String, for taskID: UUID) {
@@ -342,16 +343,6 @@ final class Store {
         categoryRows.append(created)
         rebuild(now: .now)
         return created.name
-    }
-
-    func add(title: String, minutes: Int = 25, category: String? = nil) {
-        let calendar = Calendar.current
-        let endOfToday = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: .now))?.addingTimeInterval(-60)
-        let categoryID = categoryRows.first { $0.name == category }?.id
-        attempt { [self] in
-            replace(try await api.send("POST", "/v1/tasks", NewTaskInput(title: title, categoryId: categoryID, dueAt: endOfToday, minutes: minutes)))
-            await refreshPlan()
-        }
     }
 
     func decompose(_ taskID: UUID) {
