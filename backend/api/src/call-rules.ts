@@ -16,7 +16,7 @@ const MAX_CHECKINS = 4;
 export const NUDGE_AFTER_MS = 5 * MINUTE;
 /** 合意した時刻のこれだけ前からの集中は、その合意どおりに始めたとみなす。 */
 export const NUDGE_EARLY_START_MS = 30 * MINUTE;
-const MAX_NUDGES_PER_DAY = 1;
+const MAX_NUDGES_PER_DAY = 3;
 
 /** 朝・夜を設定時刻からずらしてよい範囲。朝は起こさないよう前にずらさない。夜は就寝時刻を越えない。 */
 const SHIFT = {
