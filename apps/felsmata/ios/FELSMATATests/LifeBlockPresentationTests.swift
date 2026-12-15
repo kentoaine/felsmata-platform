@@ -48,7 +48,7 @@ struct LifeBlockPresentationTests {
 
     @Test func dayInputOmitsUnsetMealsAndPrep() throws {
         let body = try dayBody(LifeRoutine())
-        #expect(Set(body.keys) == ["now", "events", "sleep"])
+        #expect(Set(body.keys) == ["now", "events"])
     }
 
     @Test func dayInputSendsMidnightMealAndZeroPrepIndependently() throws {
@@ -63,7 +63,7 @@ struct LifeBlockPresentationTests {
 
     @Test func dayInputSendsAllMealTimesAndMaximumPrep() throws {
         let body = try dayBody(LifeRoutine(breakfast: 480, lunch: 720, dinner: 1439, prepMinutes: 180))
-        #expect(Set(body.keys) == ["now", "events", "sleep", "meals", "prepMinutes"])
+        #expect(Set(body.keys) == ["now", "events", "meals", "prepMinutes"])
         #expect(body["meals"] as? [String: Int] == ["breakfast": 480, "lunch": 720, "dinner": 1439])
         #expect(body["prepMinutes"] as? Int == 180)
     }
