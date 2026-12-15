@@ -13,6 +13,7 @@ import {
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
+import { MAX_MEMORY_CHANGES, memoryChange, proposeMemories, suitableMemory } from "../life-context";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { askStructured } from "../openai";
 import { recordPlacements } from "../placements";
@@ -61,7 +62,6 @@ const finishCall = z.object({
   noted: notedItem.array().max(MAX_NOTED_ITEMS).default([]),
   // 端末専用の項目の ID を /apply に送り返さない版だけに渡す。
   supportsLocalPlans: z.boolean().default(false),
-  /** 端末が通話中に受け取った字幕をつないだもの。抽出に1回だけ使い、保存もログ出力もしない。 */
   transcript: z.string().max(40_000).default(""),
 });
 
@@ -165,6 +165,7 @@ const itemDetail = z.object({
   quantity: z.number().int().min(1).nullable().catch(null).default(null),
   weight: callWeight.nullable().catch(null).default(null),
   callRule: callRule.nullable().default(null),
+  memoryChange: memoryChange.optional(),
   restMinutes: restMinutes.optional(),
   summaryFromApproval: z.literal(true).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
@@ -282,7 +283,7 @@ function applyChanges(items: CallItemRow[], now: number) {
   const weights: { item_id: string; kind: string; phase_key: string; multiplier: number; skip: boolean }[] = [];
   for (const item of items) {
     const detail = itemDetail.parse(item.detail);
-    if (item.item_group === "memory" && detail.callRule) continue;
+    if (item.item_group === "memory" && (detail.callRule || detail.memoryChange)) continue;
     const category = (detail.category ?? "").trim().slice(0, 24) || null;
     if (item.item_group === "task") {
       const taskId = crypto.randomUUID();
@@ -387,6 +388,7 @@ export const calls = new Hono<AppEnv>()
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
     const db = c.var.db;
+    const supportsChanges = c.req.query("supportsMemoryChanges") === "true";
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
     const [[started], categories, open, confirmed, memories, weights] = await Promise.all([
@@ -406,6 +408,7 @@ export const calls = new Hono<AppEnv>()
         db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
         forgetVoice,
       ]);
+      if (!supportsChanges && items.some((i) => i.detail.memoryChange)) throw new HttpError(409, "call_items_changed");
       return c.json({ call: started, items, transcript: "" });
     }
     if (!input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
@@ -414,7 +417,7 @@ export const calls = new Hono<AppEnv>()
     }
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
     const noted = input.noted.filter((item) => !confirmedKeys.has(itemKey(item.group, item.title)));
-    const [outcome] = await Promise.allSettled([
+    const [outcome, life] = await Promise.allSettled([
       askStructured(c.env, {
         name: "call_outcome",
         schema: extraction,
@@ -434,6 +437,7 @@ export const calls = new Hono<AppEnv>()
         }
         throw error;
       }),
+      supportsChanges ? proposeMemories(db, c.env, input.transcript, memories.long) : [],
       forgetVoice,
     ]);
     if (outcome.status === "rejected") throw outcome.reason;
@@ -472,8 +476,15 @@ export const calls = new Hono<AppEnv>()
     if (summaryFromApproval) {
       for (const row of rows) if (row.item_group !== "memory") row.detail.summaryFromApproval = true;
     }
+    const proposals = life.status === "fulfilled" ? life.value.filter((p) => !confirmedKeys.has(itemKey("memory", p.title))) : [];
+    const review = rows.filter((row) => row.item_group !== "memory" || row.detail.callRule || row.detail.weight
+      || (!proposals.length && suitableMemory(row.title) && !memories.long.some((m) => titleKey(m.body) === titleKey(row.title))));
+    for (const proposal of proposals) {
+      review.push({ call_id: callId, item_group: "memory", title: proposal.title,
+        detail: itemDetail.parse({ memoryChange: proposal.memoryChange, lasting: true }) });
+    }
     await db.remove("fm_call_items", `call_id=eq.${callId}&accepted=is.null`);
-    const items = rows.length > 0 ? await db.insert("fm_call_items", rows, callItemRow) : [];
+    const items = review.length > 0 ? await db.insert("fm_call_items", review, callItemRow) : [];
     let call = started;
     if ("summary" in result) {
       const [ended] = await db.update("fm_calls", `id=eq.${callId}`, {
@@ -496,13 +507,16 @@ export const calls = new Hono<AppEnv>()
     return c.json({ call, items, transcript: "", ...degraded });
   })
   .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({
-    acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS),
+    acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS + MAX_MEMORY_CHANGES),
   })), async (c) => {
     const db = c.var.db;
     const callId = c.req.valid("param").id;
     const ids = [...new Set(c.req.valid("json").acceptedIds)];
     const wanted = new Set(ids);
     const items = await db.select("fm_call_items", `select=*&call_id=eq.${callId}`, callItemRow);
+    if (c.req.query("supportsMemoryChanges") !== "true" && items.some((i) => i.detail.memoryChange)) {
+      throw new HttpError(409, "call_items_changed");
+    }
     const changes = applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now());
     const applied = await db.rpc("fm_apply_call_review", {
       p_call_id: callId,
@@ -531,7 +545,9 @@ export const calls = new Hono<AppEnv>()
     const since = new Date(Date.now() - PENDING_DAYS * DAY_MS).toISOString();
     const db = c.var.db;
     const items = await db.select("fm_call_items", `select=*&accepted=is.null&created_at=gt.${since}&order=created_at.asc&limit=60`, callItemRow);
-    const callIds = [...new Set(items.map((item) => item.call_id))];
+    const incompatible = new Set(c.req.query("supportsMemoryChanges") === "true" ? [] :
+      items.filter((i) => i.detail.memoryChange).map((i) => i.call_id));
+    const callIds = [...new Set(items.map((item) => item.call_id))].filter((id) => !incompatible.has(id));
     const rows = callIds.length > 0 ? await db.select("fm_calls", `select=*&id=in.(${callIds.join(",")})&order=started_at.desc`, callRow) : [];
     return c.json({ calls: rows.map((call) => ({ call, items: items.filter((item) => item.call_id === call.id) })) });
   })

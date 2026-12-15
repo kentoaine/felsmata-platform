@@ -9,7 +9,7 @@ const completion = z.object({
 const errorResponse = z.object({
   error: z.object({ code: z.unknown().optional(), type: z.unknown().optional() }),
 });
-// 長い通話の抽出に30秒を許し、分解を2回試しても iOS の反映期限90秒のうち30秒を残す。
+// iOS は終了と反映に各90秒。終了の抽出30秒と記憶の整理25秒は並列。反映の分類2回と題名づけは各20秒。
 const MODEL_TIMEOUT_MS = 30_000;
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
@@ -17,7 +17,7 @@ type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 /** 構造化出力で 1 回だけ問い合わせる。会話の内容はどこにも保存しない。 */
 export async function askStructured<S extends z.ZodType>(
   env: Pick<Env, "OPENAI_API_KEY" | "OPENAI_MODEL" | "ANTHROPIC_API_KEY" | "ANTHROPIC_MODEL">,
-  request: { name: string; system: string; user: string; schema: S; timeoutMs?: number; provider?: "openai" | "anthropic" },
+  request: { name: string; system: string; user: string; schema: S; timeoutMs?: number; signal?: AbortSignal; provider?: "openai" | "anthropic" },
   fetcher: Fetcher = (input, init) => fetch(input, init),
 ): Promise<z.infer<S>> {
   const claude = request.provider === "anthropic";
@@ -27,7 +27,7 @@ export async function askStructured<S extends z.ZodType>(
   const resource = claude ? "messages" : "chat_completions";
   const url = claude ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions";
   const schema = z.toJSONSchema(request.schema);
-  const signal = AbortSignal.timeout(request.timeoutMs ?? MODEL_TIMEOUT_MS);
+  const signal = request.signal ?? AbortSignal.timeout(request.timeoutMs ?? MODEL_TIMEOUT_MS);
   const init: RequestInit = {
     method: "POST",
     signal,

@@ -7,6 +7,7 @@ import { Db } from "../src/db";
 import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
 import { callItemRow, callRow } from "../src/models";
+import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { calls } from "../src/routes/calls";
 import { initialTaskSteps } from "../src/routes/tasks";
 import { fakeScheduler } from "./fake-scheduler";
@@ -20,7 +21,7 @@ const applyRpc = "rpc/fm_apply_call_review";
 
 interface Sent { method: string; table: string; query: string; body: unknown }
 interface Failure { method: string; table: string; nth: number }
-interface FakeOptions { failures?: Failure[]; openTasks?: string[]; weights?: object[] }
+interface FakeOptions { failures?: Failure[]; openTasks?: string[]; weights?: object[]; long?: object[]; consent?: string | null }
 interface StoredItem { id: string; accepted: boolean | null; item_group?: string; detail?: Record<string, unknown> }
 
 const applyArgs = z.object({
@@ -52,7 +53,7 @@ function applyItems(storedItems: StoredItem[], body: unknown, endCall: () => voi
   const claim = storedItems.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
   const described = claim.every((item) => {
     const entries: { item_id: string }[] = item.item_group === "task" ? args.p_tasks : [...args.p_memories, ...args.p_weights];
-    const expected = item.item_group === "memory" && item.detail?.callRule ? 0 : 1;
+    const expected = item.item_group === "memory" && (item.detail?.callRule || item.detail?.memoryChange) ? 0 : 1;
     return entries.filter((entry) => entry.item_id === item.id).length === expected;
   });
   if (!described) return null;
@@ -89,7 +90,7 @@ function openTask(title: string) {
 function fakePostgrest(
   call: { ended_at: string | null; summary: string; kind?: string } | null,
   storedItems: StoredItem[] = [],
-  { failures = [], openTasks = [], weights = [] }: FakeOptions = {},
+  { failures = [], openTasks = [], weights = [], long = [], consent }: FakeOptions = {},
 ) {
   const sent: Sent[] = [];
   const counts = new Map<string, number>();
@@ -130,13 +131,15 @@ function fakePostgrest(
       })));
     }
     if (table === "fm_task_kind_weights") return Promise.resolve(Response.json(weights));
+    if (table === "fm_profiles" && consent) return Promise.resolve(Response.json([{ ai_consent_version: consent, ai_consent_at: "2026-12-14T00:00:00Z" }]));
+    if (table === "fm_memories" && searchParams.get("kind") === "eq.long") return Promise.resolve(Response.json(long));
     if (table === "fm_tasks" && method === "GET") return Promise.resolve(Response.json(openTasks.map(openTask)));
     return Promise.resolve(Response.json([]));
   });
   return { db, sent };
 }
 
-function postCall(db: Db, action: "finish" | "apply", body: object) {
+function postCall(db: Db, action: "finish" | "apply", body: object, key?: string, supported = key !== undefined) {
   const app = new Hono<AppEnv>()
     .use(async (c, next) => {
       c.set("db", db);
@@ -145,9 +148,9 @@ function postCall(db: Db, action: "finish" | "apply", body: object) {
     })
     .route("/", calls)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
-  return app.request(`/calls/${callId}/${action}`, {
+  return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true" : ""}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  }, env);
+  }, { ...env, ANTHROPIC_API_KEY: key });
 }
 
 function finish(db: Db, body: object) {
@@ -711,6 +714,95 @@ describe("端末だけで確かめる休息", () => {
       expect(sent.some((entry) => entry.method === "POST")).toBe(false);
     },
   );
+});
+
+describe("通話後の長期記憶の整理", () => {
+  const memory = (body: string) => ({ id: crypto.randomUUID(), kind: "long", body, created_at: "2026-12-08T00:00:00Z", expires_at: null });
+  const old = memory("教材は前の版");
+  const gone = memory("火曜は講義");
+  const added = { action: "add", body: "下書きは手書き" };
+  const plain = { ...extracted.items[0], group: "memory", title: added.body };
+  const controller = new AbortController();
+  async function run(changes: object[], consent: string | null = AI_CONSENT_VERSION, key = "test", supported = true, failure = "") {
+    const state = fakePostgrest({ ended_at: null, summary: "" }, [], { consent, long: [old, gone, memory("体調の情報")] });
+    const claude = vi.fn<(init: RequestInit) => Promise<Response>>(() => {
+      if (failure === "timeout") { controller.abort(); return Promise.reject(new DOMException("timeout", "TimeoutError")); }
+      if (failure === "http") return Promise.resolve(Response.json({ error: { code: "private" } }, { status: 503 }));
+      return Promise.resolve(Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] }));
+    });
+    const input = { transcript: "架空の教材の変更\n体調を話す", noted: [{ group: "memory", title: plain.title }] };
+    const openai = vi.fn(() => Promise.resolve(Response.json({ choices: [{ message: { content: JSON.stringify({
+      summary: "", items: [plain, { ...plain, title: "病気の情報" }, { ...plain, title: "停止", callRule: { kind: "stopMorning" } }],
+    }) } }] })));
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => url === "https://api.anthropic.com/v1/messages" ? claude(init) : openai());
+    const response = await postCall(state.db, "finish", input, key, supported);
+    expect(response.status).toBe(200);
+    expect(openai).toHaveBeenCalledTimes(1);
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect(items.filter((i) => i.detail.callRule)).toHaveLength(1);
+    return { ...state, claude, items: items.filter((i) => !i.detail.callRule) };
+  }
+
+  it("承認済みの長期記憶だけを渡し、整理案と通常の抽出を二重に足さず、選んだIDだけを反映する", async () => {
+    const { claude, items, db, sent } = await run([added, { action: "update", id: old.id, body: "教材は新版" },
+      { action: "remove", id: gone.id }, { action: "add", body: "薬を飲む" }, { action: "remove", id: crypto.randomUUID() }]);
+    const payload = claude.mock.calls[0]?.[0].body;
+    assert(typeof payload === "string");
+    const message = z.object({ messages: z.tuple([z.object({ content: z.string() })]) }).parse(JSON.parse(payload)).messages[0];
+    expect(JSON.parse(message.content)).toEqual({ transcript: "架空の教材の変更", memories: [old, gone].map(({ id, body }) => ({ id, body })) });
+    expect(items.map((i) => i.detail.memoryChange)).toEqual([
+      { action: "add" }, { action: "update", id: old.id, before: old.body }, { action: "remove", id: gone.id, before: gone.body },
+    ]);
+    const acceptedIds = items.slice(1).map((i) => i.id);
+    expect((await postCall(db, "apply", { acceptedIds })).status).toBe(409);
+    expect(await (await postCall(db, "apply", { acceptedIds }, "test")).json()).toMatchObject({ applied: 2 });
+    expect(applyCalls(sent)).toMatchObject([{ p_item_ids: acceptedIds, p_memories: [] }]);
+  });
+
+  it("同じ本文・同じ対象の反復と、体調に関する提案は除く", async () => {
+    const { items } = await run([added, { ...added, body: "下書きは 手書き" }, { action: "remove", id: old.id },
+      { action: "update", id: old.id, body: "新しい本文" }, { ...added, body: "体 調が変わった" }]);
+    expect(items.map((i) => i.title)).toEqual([added.body, old.body]);
+  });
+
+  it("OpenAI の抽出が終わる前に記憶の整理も始める", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    let release: (() => void) | undefined;
+    const waiting = new Promise<void>((resolve) => { release = resolve; });
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.includes("anthropic")) {
+        calls.push("整理");
+        release?.();
+        return Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes: [] } }] });
+      }
+      calls.push("抽出開始");
+      await waiting;
+      calls.push("抽出終了");
+      return Response.json({ choices: [{ message: { content: JSON.stringify(extracted) } }] });
+    });
+    expect((await postCall(db, "finish", { transcript: "架空の教材" }, "test")).status).toBe(200);
+    expect(calls).toEqual(["抽出開始", "整理", "抽出終了"]);
+  });
+
+  it.each([[null, "test", true], ["old", "test", true], [AI_CONSENT_VERSION, "", true], [AI_CONSENT_VERSION, "test", false]] as const)(
+    "同意なし・旧版・鍵なしでは送らず、通常の抽出を残す %#", async (consent, key, supported) => {
+      const { claude, items } = await run([added], consent, key, supported);
+      expect(claude).not.toHaveBeenCalled();
+      expect(items.map((i) => i.title)).toEqual([plain.title]);
+    });
+
+  it.each(["timeout", "http", "invalid"])("25秒の期限切れ・失敗・6件以上でも抽出は返す %s", async (failure) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    if (failure === "timeout") timeout.mockReturnValueOnce(new AbortController().signal).mockReturnValueOnce(controller.signal);
+    const { claude, items } = await run(Array.from({ length: 6 }, () => added), AI_CONSENT_VERSION, "test", true, failure);
+    expect(timeout).toHaveBeenCalledWith(25_000);
+    if (failure === "timeout") expect(claude.mock.calls[0]?.[0].signal).toBe(controller.signal);
+    expect(claude).toHaveBeenCalledTimes(1);
+    expect(log.mock.calls).toEqual([["Anthropic", "messages", failure === "timeout" ? 0 : failure === "http" ? 503 : 200]]);
+    expect(items.map((i) => i.title)).toEqual([plain.title]);
+  });
 });
 
 describe("電話の規則の提案", () => {
