@@ -137,6 +137,7 @@ final class Store {
         let start = Calendar.current.startOfDay(for: now)
         events = sources.events(start, start.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60 + 12 * 3600)))
         async let calls: Void = scheduleCalls(now: now)
+        refreshFutureBusy(now: now)
         await refreshPlan(now: now)
         await calls
     }

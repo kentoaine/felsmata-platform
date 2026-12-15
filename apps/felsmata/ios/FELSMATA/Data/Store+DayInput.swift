@@ -14,12 +14,10 @@ extension Store {
     }
 
     func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now)
+        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now, readEvents: sources.events)
         var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now), routine: lifeRoutine)
-        if lookahead.day == Timestamp.day(now) {
-            input.easeToday = lookahead.easeToday ? true : nil
-            input.future = lookahead.future
-        }
+        if lookahead.day == Timestamp.day(now) { input.easeToday = lookahead.easeToday ? true : nil }
+        if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
         return (input, schedule)
     }
 

@@ -28,7 +28,7 @@ enum FutureBusy {
         let events = calendarEvents.filter { $0.end > $0.start && $0.end > window.lowerBound && $0.start < window.upperBound }
             .prefix(maxIntervals)
             .map { FutureBusyInterval(start: $0.start, end: $0.end, noTaskOnly: nil) }
-        let living = LifeBlockSchedule.occurrences(of: blocks.filter(\.blocksTasks), in: window)
+        let living = LifeBlockSchedule.occurrences(of: blocks.filter(\.blocksTasks), in: window, calendarEvents: calendarEvents)
             .prefix(maxIntervals - events.count)
             .map { FutureBusyInterval(start: $0.start, end: $0.end, noTaskOnly: true) }
         return FutureInput(through: Timestamp.day(through, calendar: calendar), busy: events + living)

@@ -85,6 +85,20 @@ struct LifeBlockPresentationTests {
         #expect(slots.map(\.name) == ["会議", "予定", "作業室", "置かない時間"])
     }
 
+    @Test func timelineKeepsTheCalendarTimeAndDoesNotShowEventWindowsAsMeetings() {
+        let now = at(8)
+        let calendar = BusyInterval(start: at(9), end: at(10), title: "予定表の項目")
+        let rules = [LifeBlock.EventWindow.Direction.before, .after].map {
+            LifeBlock(kind: .other, blocksCalls: false, schedule: .event(.init(direction: $0, minutes: 30)))
+        }
+        let sent = LifeBlockSchedule.plan(calendarEvents: [calendar], blocks: rules, now: now)
+        #expect(sent.events.count == 3)
+        let fixed = fixedSlots(sent, current: rules, now: now)
+        #expect(fixed.map(\.time) == ["9:00"])
+        #expect(fixed.map(\.name) == ["予定表の項目"])
+        #expect(fixedSlots(sent, current: [], now: now) == fixed)
+    }
+
     @Test func timelineMatchesBothEndpointsBeforeClippingAtMidnight() {
         let start = at(23), end = at(2, day: 8), now = at(1, day: 8)
         let block = LifeBlock(kind: .leisure, name: "夜の予定", schedule: .once(start: start, end: end))

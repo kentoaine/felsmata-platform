@@ -103,6 +103,7 @@ struct LifeBlockDraft {
     private var taskChoice: Bool
     var blocksCalls: Bool
     private var weeklyChoice: Bool?
+    private var eventRule: LifeBlock?
     var weekdays: Set<Int>
     var start: Date
     var end: Date
@@ -134,6 +135,11 @@ struct LifeBlockDraft {
             start = ClockTime.date(minutes: startMinute, calendar: calendar)
             end = ClockTime.date(minutes: endMinute, calendar: calendar)
             if endMinute < startMinute { end.addTimeInterval(24 * 3600) }
+        case let .event(rule):
+            eventRule = block
+            weekdays = rule.weekdays ?? Set(1...7)
+            start = ClockTime.date(minutes: rule.startMinute ?? 0, calendar: calendar)
+            end = ClockTime.date(minutes: rule.endMinute ?? 0, calendar: calendar)
         case let .once(startDate, endDate):
             weeklyChoice = false
             weekdays = [calendar.component(.weekday, from: startDate)]
@@ -146,6 +152,7 @@ struct LifeBlockDraft {
     private var endMinute: Int { ClockTime.minutes(end, calendar: Timestamp.planCalendar) }
 
     var block: LifeBlock {
+        if let eventRule { return eventRule }
         let schedule: LifeBlock.Schedule = isWeekly
             ? .weekly(weekdays: weekdays, startMinute: startMinute, endMinute: endMinute)
             : .once(start: start, end: end)
