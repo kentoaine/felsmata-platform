@@ -23,14 +23,14 @@ export const callWeight = z.object({
 export type CallWeight = z.infer<typeof callWeight>;
 
 export interface RequestedWeight { kind: string; phaseKey: string; change: WeightChange }
-export interface CurrentWeight { kind: string; phase_key: string; multiplier: number; skip: boolean }
+export interface CurrentWeight { kind: string; phase_key: string; multiplier: number; skip: boolean; source?: "call" | "actuals" }
 
 function isKnownTarget(kind: string, phaseKey: string): boolean {
   if (!isTaskKind(kind)) return false;
   return phaseKey === ALL_PHASES || taskKindSpec(kind).phases.some((phase) => phase.key === phaseKey);
 }
 
-const clampMultiplier = (value: number) => Number(Math.min(MAX_MULTIPLIER, Math.max(MIN_MULTIPLIER, value)).toFixed(2));
+export const clampMultiplier = (value: number) => Number(Math.min(MAX_MULTIPLIER, Math.max(MIN_MULTIPLIER, value)).toFixed(2));
 
 const VERBS: Record<WeightChange, string> = {
   skip: "を省略する", shorter: "を短めに見積もる", longer: "を長めに見積もる", restore: "を基準に戻す",

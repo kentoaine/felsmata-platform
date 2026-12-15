@@ -1,6 +1,6 @@
 import { TASK_KIND_TABLE, estimateTask, taskKindSpec, type TaskKindSpec } from "@felsmata/rhythm";
 import { ALL_PHASES, type CurrentWeight } from "./call-weight";
-import { isTaskKind } from "./task-plan";
+import { isTaskKind, phaseWeight } from "./task-plan";
 
 const PER_MANY = 1000;
 const round = (value: number, digits = 1) => String(Number(value.toFixed(digits)));
@@ -31,11 +31,17 @@ function effect(weight: CurrentWeight): string {
   return weight.multiplier === 1 ? "基準どおり" : `×${round(weight.multiplier, 2)}`;
 }
 
-/** 本人の進め方。通話では名前で、抽出では key で示す。実績から求めた補正は含めない。 */
+/** 通話には見積もりの補正も示す。進め方の変更を抽出する対象は本人が決めた工程と全体だけ。 */
 export function taskWeightsText(weights: readonly CurrentWeight[], keys: boolean): string {
   const lines = weights.flatMap((weight) => {
     if (!isTaskKind(weight.kind)) return [];
     const spec = taskKindSpec(weight.kind);
+    if (weight.phase_key === "@actuals") {
+      if (keys || weight.source !== "actuals" || weight.multiplier === 1) return [];
+      const phases = weights.filter((row) => row.kind === weight.kind).map(phaseWeight);
+      const estimate = estimateTask(spec, null, phases);
+      return [`${spec.label}: 所要時間に${effect(weight)}（進め方も反映した合計は${String(estimate.quantity)}${spec.unit}で${String(estimate.totalMinutes)}分）`];
+    }
     const phase = spec.phases.find((item) => item.key === weight.phase_key);
     if (weight.phase_key !== ALL_PHASES && !phase) return [];
     const target = keys ? `${weight.kind}/${weight.phase_key}` : `${spec.label}: ${phase?.name ?? "全体"}`;
