@@ -16,7 +16,7 @@ const MAX_CHECKINS = 4;
 export const NUDGE_AFTER_MS = 5 * MINUTE;
 /** 合意した時刻のこれだけ前からの集中は、その合意どおりに始めたとみなす。 */
 export const NUDGE_EARLY_START_MS = 30 * MINUTE;
-const MAX_NUDGES = 20;
+const MAX_NUDGES_PER_DAY = 3;
 
 /** 朝・夜を設定時刻からずらしてよい範囲。朝は起こさないよう前にずらさない。夜は就寝時刻を越えない。 */
 const SHIFT = {
@@ -105,18 +105,27 @@ export function planCalls(rules: CallRules, now: number, done: Partial<Record<An
     .sort((a, b) => a.at - b.at);
 }
 
-/**
- * 通話で合意した開始時刻（タスクの planned_at）ごとに、その5分後の電話を置く。
- * 合意の30分前から電話の時刻までに集中を始めていれば置かない。予定は避けない（本人がその時刻にやると決めたため）。
- */
-export function placeNudges(agreed: readonly number[], focusStarts: readonly number[], now: number): Placed[] {
-  return [...new Set(agreed)]
-    .map((start) => ({ start, at: start + NUDGE_AFTER_MS }))
-    .filter(({ start, at }) => at > now
-      && !focusStarts.some((started) => started >= start - NUDGE_EARLY_START_MS && started <= at))
-    .sort((a, b) => a.at - b.at)
-    .slice(0, MAX_NUDGES)
-    .map(({ at }) => ({ at, kind: "nudge" as const }));
+type NudgeRules = Pick<CallRules, "timeZone" | "busy">;
+
+export function canNudge(rules: NudgeRules, at: number, used: readonly number[]): boolean {
+  if (!isFree(rules.busy, at)) return false;
+  const date = localDate(at, rules.timeZone);
+  return used.filter((time) => localDate(time, rules.timeZone) === date).length < MAX_NUDGES_PER_DAY;
+}
+
+export function placeNudges(
+  rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
+): Placed[] {
+  const used = [...sent];
+  const placed: Placed[] = [];
+  for (const start of [...new Set(agreed)].sort((a, b) => a - b)) {
+    const at = start + NUDGE_AFTER_MS;
+    if (at <= now || focusStarts.some((started) => started >= start - NUDGE_EARLY_START_MS && started <= at)) continue;
+    if (!canNudge(rules, at, used)) continue;
+    used.push(at);
+    placed.push({ at, kind: "nudge" });
+  }
+  return placed;
 }
 
 /** 鳴らし直しも予定を避ける。避けられないときは鳴らし直さない。 */

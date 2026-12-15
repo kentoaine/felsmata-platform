@@ -1,6 +1,7 @@
 import { exportPKCS8, generateKeyPair } from "jose";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sendVoipPush } from "../src/apns";
+import { NUDGE_AFTER_MS } from "../src/call-rules";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 import { callRulesInput, CallScheduler, type CallRulesInput } from "../src/scheduler";
@@ -516,6 +517,175 @@ describe("CallScheduler", () => {
     expect(await object.status()).toEqual({
       device: false, deviceRegisteredAt: null, deviceEnvironment: null, next: null, morning: null, evening: null, last: null, rings: [],
     });
+  });
+});
+
+describe("CallScheduler の取りかかりの電話", () => {
+  const minute = 60_000;
+  const hour = 60 * minute;
+  const first = start + NUDGE_AFTER_MS;
+  const later = start + 2 * hour;
+  const midnight = Date.parse("2026-12-09T00:00:00+09:00");
+  const schedule = rules({ morningMinutes: null });
+  const dailyStarts = (from: number) => [from, from + hour, from + 2 * hour];
+  const today = dailyStarts(start);
+  const extra = start + 4 * hour;
+
+  async function sendNudges({ object, alarmAt }: ReturnType<typeof scheduler>, starts: number[]) {
+    for (const agreed of starts) {
+      const at = agreed + NUDGE_AFTER_MS;
+      expect(alarmAt()).toBe(at);
+      vi.setSystemTime(at);
+      await object.alarm();
+      expect((await object.status()).last).toMatchObject({
+        at: new Date(at).toISOString(), kind: "nudge", test: false, outcome: "sent",
+      });
+    }
+  }
+
+  it("合意の後に避ける帯が届いたら外し、次の約束も集中を始めたら消す", async () => {
+    const { object, alarmAt } = scheduler(await env("KEYNUDGE01"));
+    await object.setRules(schedule);
+    await object.setAgreed([start, later]);
+    expect(alarmAt()).toBe(first);
+    const busy = [{ start: "2026-12-08T08:00:00+09:00", end: "2026-12-08T08:20:00+09:00" }];
+    await object.setRules(rules({ morningMinutes: null, busy }));
+    expect(alarmAt()).toBe(later + NUDGE_AFTER_MS);
+    vi.setSystemTime(later - 30 * minute);
+    await object.focusStarted(Date.now());
+    expect(alarmAt()).toBeNull();
+    expect((await object.status()).next).toBeNull();
+  });
+
+  it("集中で最初の電話が消えれば同日の次の合意を候補に残す", async () => {
+    const { object, alarmAt } = scheduler(await env("KEYNUDGE02"));
+    await object.setRules(schedule);
+    await object.setAgreed([later, start]);
+    await object.focusStarted(start);
+    expect(alarmAt()).toBe(later + NUDGE_AFTER_MS);
+  });
+
+  it("上限まで送信した記録が直近10件から消えても同日中は鳴らさず、現地の翌日0時にまた鳴らす", async () => {
+    const fetchMock = apns(200);
+    const state = scheduler(await env("KEYNUDGE03"));
+    const { object, alarmAt } = state;
+    const beforeMidnight = midnight - NUDGE_AFTER_MS;
+    const agreed = [...today, extra, beforeMidnight, start + DAY];
+    await object.setDevice(token, "production");
+    await object.setRules(schedule);
+    await object.setAgreed(agreed);
+    await sendNudges(state, today);
+    expect(alarmAt()).toBe(midnight);
+    for (let i = 0; i < 10; i++) {
+      vi.setSystemTime(Date.parse(await object.ringTest(60)));
+      await object.alarm();
+    }
+    const { rings } = await object.status();
+    expect(rings).toHaveLength(10);
+    expect(rings.every((ring) => ring.test)).toBe(true);
+    await object.setRules(schedule);
+    await object.setAgreed(agreed);
+    expect(alarmAt()).toBe(midnight);
+    await sendNudges(state, [beforeMidnight]);
+    expect(fetchMock).toHaveBeenCalledTimes(today.length + rings.length + 1);
+    expect(alarmAt()).toBe(first + DAY);
+  });
+
+  it("日付をまたいで遅れた着信は実際に送った日の分に数える", async () => {
+    const fetchMock = apns(200);
+    const state = scheduler(await env("KEYNUDGE07"));
+    const { object, alarmAt } = state;
+    const tomorrow = dailyStarts(start + DAY);
+    await object.setDevice(token, "production");
+    await object.setRules(schedule);
+    await object.setAgreed([midnight - NUDGE_AFTER_MS - minute, ...tomorrow]);
+    expect(alarmAt()).toBe(midnight - minute);
+    vi.setSystemTime(midnight + minute);
+    await object.alarm();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await sendNudges(state, tomorrow.slice(0, -1));
+    expect(alarmAt()).toBeNull();
+  });
+
+  it("規則が届く前は環境のタイムゾーンを使い、届いた後は送信済みの時刻も利用者の現地日付で数え直す", async () => {
+    apns(200);
+    const state = scheduler({ ...await env("KEYNUDGE08"), TIME_ZONE: "UTC" });
+    const { object, alarmAt } = state;
+    await object.setDevice(token, "production");
+    await object.setAgreed([...today, extra]);
+    await sendNudges(state, today);
+    expect(alarmAt()).toBe(extra + NUDGE_AFTER_MS);
+    await object.setRules(schedule);
+    expect(alarmAt()).toBeNull();
+  });
+
+  it("夏時間の終了で25時間ある日も、最初の送信から24時間後に上限を解除しない", async () => {
+    apns(200);
+    const state = scheduler(await env("KEYNUDGE09"));
+    const { object, alarmAt } = state;
+    const early = Date.parse("2026-11-01T00:01:00-04:00");
+    const late = Date.parse("2026-11-01T23:35:00-05:00");
+    const starts = dailyStarts(early);
+    vi.setSystemTime(early);
+    await object.setDevice(token, "production");
+    await object.setRules(rules({ timeZone: "America/New_York", morningMinutes: null }));
+    await object.setAgreed(starts);
+    await sendNudges(state, starts);
+    vi.setSystemTime(late);
+    await object.setAgreed([late]);
+    expect(alarmAt()).toBeNull();
+  });
+
+  it("遅れたアラームが予定の余白に入ったら送信せず、同日の次の合意を残す", async () => {
+    const fetchMock = apns(200);
+    const { object, alarmAt } = scheduler(await env("KEYNUDGE04"));
+    const busy = [{ start: "2026-12-08T08:20:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
+    await object.setDevice(token, "production");
+    await object.setRules(rules({ morningMinutes: null, busy }));
+    await object.setAgreed([start, later]);
+    expect(alarmAt()).toBe(first);
+    vi.setSystemTime(first + 6 * minute);
+    await object.alarm();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await object.status()).last).toBeNull();
+    expect(alarmAt()).toBe(later + NUDGE_AFTER_MS);
+  });
+
+  it("旧形式の履歴で同日の上限に達していれば、すでに保存済みの電話も鳴らさない", async () => {
+    const fetchMock = apns(200);
+    const { object, values, alarmAt } = scheduler(await env("KEYNUDGE05"));
+    await object.setDevice(token, "production");
+    await object.setRules(schedule);
+    await object.setAgreed([start, later]);
+    values.set("rings", dailyStarts(start - 4 * hour).map((at) => ({
+      at: new Date(at).toISOString(), kind: "nudge", test: false, outcome: "sent", status: 200, reason: null,
+    })));
+    vi.setSystemTime(first);
+    await object.alarm();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(alarmAt()).toBeNull();
+  });
+
+  it("試しの電話、端末未登録、APNs が拒否した送信は上限に数えない", async () => {
+    const state = scheduler(await env("KEYNUDGE06"));
+    const { object, values, alarmAt } = state;
+    const remaining = dailyStarts(later + hour);
+    values.set("rings", [{ at: new Date(start - minute).toISOString(), kind: "nudge", test: true, outcome: "sent", status: 200, reason: null }]);
+    await object.setRules(schedule);
+    await object.setAgreed([start, later, ...remaining]);
+    expect(alarmAt()).toBe(first);
+    vi.setSystemTime(first);
+    await object.alarm();
+    expect((await object.status()).last?.outcome).toBe("no_device");
+    expect(alarmAt()).toBe(later + NUDGE_AFTER_MS);
+    await object.setDevice(token, "production");
+    apns(403, "InvalidProviderToken");
+    vi.setSystemTime(later + NUDGE_AFTER_MS);
+    await object.alarm();
+    expect((await object.status()).last?.outcome).toBe("failed");
+    apns(200);
+    await sendNudges(state, remaining);
+    expect(alarmAt()).toBeNull();
   });
 });
 
