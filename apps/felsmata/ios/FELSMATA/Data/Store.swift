@@ -250,8 +250,7 @@ final class Store {
         inbox = taskRows.filter { $0.status == "inbox" }
             .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
         guard let plan else { return }
-        let taskTitles = Dictionary(uniqueKeysWithValues: taskRows.map { ($0.id, $0.title) })
-        let slots = Timeline.slots(plan: plan, taskTitles: taskTitles, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
+        let slots = Timeline.slots(plan: plan, tasks: taskRows, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
         if replaceEmptyTimeline || Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
             timeline = slots
         }

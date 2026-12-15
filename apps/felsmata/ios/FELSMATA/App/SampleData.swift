@@ -49,6 +49,7 @@ actor SampleServer {
             task("研究室の資料を確認する", dueInDays: 0, category: 1, status: "inbox", source: "call", steps: [("研究室の資料を確認する", false)]),
             task("ミーティングの日程を返信する", dueInDays: 0, category: 2, status: "inbox", source: "watch", steps: [("ミーティングの日程を返信する", false)]),
         ]
+        tasks[0].plannedAt = now
     }
 
     func disconnect() { offline = true }
@@ -162,7 +163,7 @@ actor SampleServer {
         }
         let bedtime = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400)
         return DayPlanDTO(
-            date: Timestamp.day(now), level: "steady",
+            date: Timestamp.planDay(now), level: "steady",
             blocks: [block("focus", 0, 25, task: 0), block("break", 25, 5), block("focus", 150, 25, task: 1),
                      block("break", 175, 5), block("focus", 180, 25, task: 1), block("break", 205, 15)],
             events: events,

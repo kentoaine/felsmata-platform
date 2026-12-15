@@ -258,7 +258,10 @@ private struct TimelineRow: View {
     let isFirst: Bool
     let isLast: Bool
 
-    private var accent: Color { slot.state == .current ? Theme.action : Theme.text3 }
+    private var accent: Color {
+        if slot.state == .current { return Theme.action }
+        return slot.kind == .task && slot.state == .upcoming ? Theme.text2 : Theme.text3
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -272,21 +275,23 @@ private struct TimelineRow: View {
                     Rectangle().fill(isFirst ? .clear : Theme.line).frame(width: 1)
                     Rectangle().fill(isLast ? .clear : Theme.line).frame(width: 1)
                 }
-                Image(systemName: slot.kind.symbol)
+                Image(systemName: slot.symbol)
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(accent)
                     .padding(.vertical, 4)
                     .background(Theme.bg)
+                    .accessibilityHidden(slot.kind == .task)
             }
             .frame(width: 28)
             Text(slot.name)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(slot.kind == .task ? .white : Theme.text2)
+                .foregroundStyle(slot.kind == .task && slot.state != .past ? .white : Theme.text2)
                 .padding(.leading, 8)
             Spacer()
         }
         .frame(height: 46)
-        .opacity(slot.state == .past ? 0.38 : 1)
+        .opacity(slot.state == .past && slot.kind != .task ? 0.38 : 1)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(slot.agreementValue)
     }
 }

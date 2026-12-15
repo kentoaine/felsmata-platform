@@ -141,7 +141,7 @@ struct TimelineTests {
             block("focus", from: at(10, day: 8), to: at(10, 25, day: 8)),
             block("rest", from: at(12, day: 8), to: at(12, 15, day: 8)),
         ]
-        let slots = Timeline.slots(plan: plan(events: events, blocks: blocks), taskTitles: [:], now: at(0, 30), calendar: tokyo)
+        let slots = Timeline.slots(plan: plan(events: events, blocks: blocks), tasks: [], now: at(0, 30), calendar: tokyo)
         #expect(slots == [
             Slot(time: "0:00", kind: .fixed, name: "前日から", state: .current),
             Slot(time: "10:00", kind: .task, name: "focus"),
@@ -156,7 +156,7 @@ struct TimelineTests {
             block("rest", from: at(23, 45, day: 6), to: at(0, 5)),
             block("focus", from: at(23, 55), to: at(0, 20, day: 8)),
         ]
-        let slots = Timeline.slots(plan: plan(blocks: blocks, bedtime: at(0, day: 8)), taskTitles: [:], now: at(12), calendar: tokyo)
+        let slots = Timeline.slots(plan: plan(blocks: blocks, bedtime: at(0, day: 8)), tasks: [], now: at(12), calendar: tokyo)
         #expect(slots == [
             Slot(time: "23:55", kind: .task, name: "focus"),
             Slot(time: "0:00", kind: .sleep, name: "就寝"),
@@ -166,7 +166,7 @@ struct TimelineTests {
     @Test(arguments: [10, 15])
     func slotsShowOvernightRestWithAtLeastTenVisibleMinutes(_ minutes: Int) {
         let rest = block("rest", from: at(23, 50, day: 6), to: at(0, minutes))
-        let slots = Timeline.slots(plan: plan(blocks: [rest]), taskTitles: [:], now: at(12), calendar: tokyo)
+        let slots = Timeline.slots(plan: plan(blocks: [rest]), tasks: [], now: at(12), calendar: tokyo)
         #expect(slots.first == Slot(time: "0:00", kind: .rest, name: "休憩", state: .past))
     }
 
@@ -174,7 +174,7 @@ struct TimelineTests {
     func slotsEndWithThePlansOvernightBedtime(_ hour: Int) {
         let event = BusyInterval(start: at(23), end: at(23, 30), title: "夜の予定")
         let night = plan(events: [event], bedtime: at(hour, day: 8))
-        let slots = Timeline.slots(plan: night, taskTitles: [:], now: at(22), calendar: tokyo)
+        let slots = Timeline.slots(plan: night, tasks: [], now: at(22), calendar: tokyo)
         #expect(slots == [
             Slot(time: "23:00", kind: .fixed, name: "夜の予定"),
             Slot(time: "\(hour):00", kind: .sleep, name: "就寝"),
@@ -186,26 +186,26 @@ struct TimelineTests {
         let focus = block("focus", from: at(23, 45), to: at(0, 15, day: 8))
         let night = plan(events: [afternoon], blocks: [focus], bedtime: at(1, day: 8))
         let sleep = Slot(time: "1:00", kind: .sleep, name: "就寝")
-        let beforeMidnight = Timeline.slots(plan: night, taskTitles: [:], now: at(23, 59), calendar: tokyo)
+        let beforeMidnight = Timeline.slots(plan: night, tasks: [], now: at(23, 59), calendar: tokyo)
         #expect(beforeMidnight == [
             Slot(time: "15:00", kind: .fixed, name: "午後の予定", state: .past),
             Slot(time: "23:45", kind: .task, name: "focus", state: .current),
             sleep,
         ])
-        let atMidnight = Timeline.slots(plan: night, taskTitles: [:], now: at(0, day: 8), calendar: tokyo)
+        let atMidnight = Timeline.slots(plan: night, tasks: [], now: at(0, day: 8), calendar: tokyo)
         #expect(atMidnight == [Slot(time: "0:00", kind: .task, name: "focus", state: .current), sleep])
     }
 
     @Test func timelineKeepsExistingRowsOnlyForAnEmptyPlanFromAnotherDate() {
         let now = at(0, day: 8)
         let previousNight = plan(bedtime: at(23, 30))
-        let empty = Timeline.slots(plan: previousNight, taskTitles: [:], now: now, calendar: tokyo)
+        let empty = Timeline.slots(plan: previousNight, tasks: [], now: now, calendar: tokyo)
         #expect(empty.isEmpty)
         #expect(!Timeline.shouldReplaceTimeline(with: empty, planDate: previousNight.date, now: now, calendar: tokyo))
         #expect(Timeline.shouldReplaceTimeline(with: empty, planDate: "2026-12-08", now: now, calendar: tokyo))
 
         let midnightBedtime = plan(bedtime: now)
-        let slots = Timeline.slots(plan: midnightBedtime, taskTitles: [:], now: now, calendar: tokyo)
+        let slots = Timeline.slots(plan: midnightBedtime, tasks: [], now: now, calendar: tokyo)
         #expect(slots == [Slot(time: "0:00", kind: .sleep, name: "就寝")])
         #expect(Timeline.shouldReplaceTimeline(with: slots, planDate: midnightBedtime.date, now: now, calendar: tokyo))
     }
