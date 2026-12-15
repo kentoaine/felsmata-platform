@@ -45,7 +45,7 @@ function confirmed(candidate: Candidate, lines: string[], started: number, zone:
   const name = compact(title);
   if (!line.startsWith("本人:") || !mentionsDatedTime(line) || !suitableMemory(line) || unclear.test(line) || cancel.test(line)
     || !name || name.length > 80 || !line.slice(3).includes(name) || name.match(dateWord) || /\d時|\d:\d|[\p{Cc}\p{Cs}]/u.test(title)
-    || /未定|なら|ごろ|頃|くらい|ぐらい|[。！？].+|締切|締め切り|までに|以降|以前|時前|時過ぎ|未確定|できない/u.test(line)) return false;
+    || /未定|なら|[。！？].+|締切|締め切り|までに|以降|以前|時前|時過ぎ|未確定|できない/u.test(line)) return false;
   const later = lines.slice(sourceLine + 1).map(compact).filter((s) => s.startsWith("本人:"));
   if (later.some((s, i) => cancel.test(s) && (i === 0 || s.includes(name) || /今の|その予定/u.test(s)))) return false;
   const day = spokenDate(line, localDate(started, zone));
@@ -56,7 +56,7 @@ function confirmed(candidate: Candidate, lines: string[], started: number, zone:
     || atLocal(day, start, zone) !== Date.parse(startAt)) return false;
   if (end === undefined || (line.includes("午後") && !/時|\d:\d/u.test(line))) return endAt === null && !line.includes("まで");
   return endAt !== null && instant.safeParse(endAt).success && end >= 0 && end !== start
-    && /(?:時(?:半|\d+分)?|:\d\d)(?:から|〜|~|–|-)/u.test(line)
+    && /(?:時(?:半|\d+分)?|:\d\d)(?:ごろ|頃|くらい|ぐらい)?(?:から|〜|~|–|-)/u.test(line)
     && atLocal(day, end + (end < start ? 1440 : 0), zone) === Date.parse(endAt);
 }
 
