@@ -112,6 +112,7 @@
 		B271D71A19AB534A0224CBC0 /* PlaceRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF6D96484E0BB4B77C078AC3 /* PlaceRegions.swift */; };
 		B36DA583587815590FD3CC82 /* WatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFB86D6E623159D594D3675 /* WatchWire.swift */; };
 		B4B6AE961BFB2C668F9893DC /* SettingsCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5316B47A4BFAAD6D22B751A /* SettingsCopyTests.swift */; };
+		B9EF800CC7C8517F46CCF541 /* RingDecisionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C18F3D7469B1735B2041FD /* RingDecisionTests.swift */; };
 		BA6DFC4F2726D3A55A31CFEF /* GRDB in Frameworks */ = {isa = PBXBuildFile; productRef = A1B5B6C5FAB1E4F33FAC9084 /* GRDB */; };
 		BBB3A20B131153DB96CB744F /* ConditionEstimatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9538125F0FBFB2B9B1CD1E0 /* ConditionEstimatorTests.swift */; };
 		BBE9EE03F56EB4CA12FD4DF2 /* HealthReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA60EAB9810FB423BCFDEE4D /* HealthReader.swift */; };
@@ -292,6 +293,7 @@
 		6E5FE2444466BEBD02FA67F5 /* FELSMATALiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = FELSMATALiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		6E81FF185ABC257879C1B702 /* StoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreTests.swift; sourceTree = "<group>"; };
 		6FBD72E7D0998A3102D5E9B3 /* EaseSignal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EaseSignal.swift; sourceTree = "<group>"; };
+		70C18F3D7469B1735B2041FD /* RingDecisionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingDecisionTests.swift; sourceTree = "<group>"; };
 		7190263E7F599892B3314978 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		790348043CCA90E05EC3416F /* FELSMATA.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = FELSMATA.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7A4E6EBA2B05804376E8EA91 /* CallPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPreferenceTests.swift; sourceTree = "<group>"; };
@@ -450,6 +452,7 @@
 				F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */,
 				572C0D4C8CE087534A7F9DAD /* PlaceRegionTests.swift */,
 				3AF7AD9C3D5E86A7C1FA57FD /* QuickTaskDraftTests.swift */,
+				70C18F3D7469B1735B2041FD /* RingDecisionTests.swift */,
 				C6B34B3312772C2D9DFBB252 /* RingStatusTests.swift */,
 				C5316B47A4BFAAD6D22B751A /* SettingsCopyTests.swift */,
 				6E81FF185ABC257879C1B702 /* StoreTests.swift */,
@@ -1053,6 +1056,7 @@
 				8FE71166B19FFF281121CD68 /* PlaceHistoryTests.swift in Sources */,
 				521CE282608C60BF8A79059E /* PlaceRegionTests.swift in Sources */,
 				F4F08AD143C28A509E8C1D28 /* QuickTaskDraftTests.swift in Sources */,
+				B9EF800CC7C8517F46CCF541 /* RingDecisionTests.swift in Sources */,
 				2B5610571998AEE61E10C76C /* RingStatusTests.swift in Sources */,
 				B4B6AE961BFB2C668F9893DC /* SettingsCopyTests.swift in Sources */,
 				36A059FBE0274CA84D9CD7BC /* StoreTests.swift in Sources */,

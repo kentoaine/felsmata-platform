@@ -265,7 +265,7 @@ struct CallSessionView: View {
                         reviewSection("作業を置かない", symbol: "calendar.badge.minus", color: Theme.blue, belongs: \.isPlacement)
                     }
                     if session.items.contains(where: { $0.callRule != nil }) {
-                        reviewSection("電話の時刻", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
+                        reviewSection("電話", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
                     }
                 }
             }

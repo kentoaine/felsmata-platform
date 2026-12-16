@@ -17,8 +17,7 @@ struct OnboardingView: View {
     @State private var lifestyle: String?
     @State private var wake = ClockTime.date(minutes: 450)
     @State private var bed = ClockTime.date(minutes: 0)
-    @State private var morningOn = true
-    @State private var morning = ClockTime.date(minutes: 480)
+    @State private var morning = MorningCallSetting()
     @State private var eveningOn = true
     @State private var evening = ClockTime.date(minutes: 1320)
     @State private var chosenCategories: Set<String> = []
@@ -164,7 +163,8 @@ struct OnboardingView: View {
             }
         case .calls:
             VStack(spacing: 12) {
-                callRow("sun.max", "朝", isOn: $morningOn, time: $morning)
+                callRow("sun.max", "朝", isOn: $morning.enabled, time: morning.automatic ? nil : $morning.time)
+                if morning.enabled { MorningCallMode(automatic: $morning.automatic) }
                 callRow("moon", "夜", isOn: $eveningOn, time: $evening)
             }
         case .permissions:
@@ -184,7 +184,7 @@ struct OnboardingView: View {
             VStack(spacing: 10) {
                 summary("person", nickname.isEmpty ? "—" : nickname)
                 summary("bed.double", "\(ClockTime.text(bed)) – \(ClockTime.text(wake))")
-                summary("phone", [morningOn ? ClockTime.text(morning) : nil, eveningOn ? ClockTime.text(evening) : nil].compactMap { $0 }.joined(separator: "・"))
+                summary("phone", [morning.summary, eveningOn ? ClockTime.text(evening) : nil].compactMap { $0 }.joined(separator: "・"))
             }
         }
     }
@@ -217,7 +217,7 @@ struct OnboardingView: View {
         .card()
     }
 
-    private func callRow(_ symbol: String, _ title: String, isOn: Binding<Bool>, time: Binding<Date>) -> some View {
+    private func callRow(_ symbol: String, _ title: String, isOn: Binding<Bool>, time: Binding<Date>?) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
@@ -226,7 +226,7 @@ struct OnboardingView: View {
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
             Text(title).font(.system(size: 16, weight: .bold))
             Spacer()
-            if isOn.wrappedValue {
+            if isOn.wrappedValue, let time {
                 DatePicker(title, selection: time, displayedComponents: .hourAndMinute).labelsHidden()
             }
             Toggle(title, isOn: isOn).labelsHidden().tint(Theme.fill)
@@ -285,7 +285,7 @@ struct OnboardingView: View {
             lifeContext: lifestyle ?? "",
             bedtimeMinutes: ClockTime.bedtimeMinutes(bed),
             wakeMinutes: min(720, max(240, ClockTime.minutes(wake))),
-            morningCallMinutes: .some(morningOn ? min(780, max(240, ClockTime.minutes(morning))) : nil),
+            morningCallMinutes: .some(morning.minutes), morningCallAuto: morning.automatic,
             eveningCallMinutes: .some(eveningOn ? ClockTime.eveningMinutes(evening) : nil),
             onboarded: true,
             categories: Self.categoryOptions.filter(chosenCategories.contains).enumerated().map { index, name in

@@ -9,6 +9,7 @@ struct ProfileDTO: Codable, Equatable {
     var bedtimeMinutes: Int
     var wakeMinutes: Int
     var morningCallMinutes: Int?
+    var morningCallAuto: Bool?
     var eveningCallMinutes: Int?
     var metricSources: MetricSources
     var onboardedAt: String?
@@ -137,6 +138,7 @@ struct ProfilePatch: Encodable {
     var bedtimeMinutes: Int?
     var wakeMinutes: Int?
     var morningCallMinutes: Int??
+    var morningCallAuto: Bool?
     var eveningCallMinutes: Int??
     var metricSources: MetricSources?
     var onboarded: Bool?
@@ -144,7 +146,7 @@ struct ProfilePatch: Encodable {
     var aiConsent: AIConsent?
 
     enum CodingKeys: String, CodingKey {
-        case displayName, lifeContext, bedtimeMinutes, wakeMinutes, morningCallMinutes, eveningCallMinutes
+        case displayName, lifeContext, bedtimeMinutes, wakeMinutes, morningCallMinutes, morningCallAuto, eveningCallMinutes
         case metricSources, onboarded, categories, aiConsent
     }
 
@@ -155,6 +157,7 @@ struct ProfilePatch: Encodable {
         try container.encodeIfPresent(bedtimeMinutes, forKey: .bedtimeMinutes)
         try container.encodeIfPresent(wakeMinutes, forKey: .wakeMinutes)
         if let value = morningCallMinutes { try container.encode(value, forKey: .morningCallMinutes) }
+        try container.encodeIfPresent(morningCallAuto, forKey: .morningCallAuto)
         if let value = eveningCallMinutes { try container.encode(value, forKey: .eveningCallMinutes) }
         try container.encodeIfPresent(metricSources, forKey: .metricSources)
         try container.encodeIfPresent(onboarded, forKey: .onboarded)

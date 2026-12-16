@@ -23,7 +23,7 @@ private actor PreferenceRecorder {
             applyCount += 1
             struct Selection: Decodable { let acceptedIds: [UUID] }
             accepted = try JSONDecoder().decode(Selection.self, from: request.httpBody ?? Data()).acceptedIds
-            supportsMemoryChanges = request.url?.query == "supportsMemoryChanges=true"
+            supportsMemoryChanges = request.url?.query == "supportsMemoryChanges=true&supportsMissedCalls=true"
         }
         if request.httpMethod == "PUT", path == "/v1/calls/schedule" { schedule = request.httpBody }
         if path == "/v1/plan/today" { plan = request.httpBody }
@@ -141,6 +141,7 @@ struct CallPreferenceTests {
         #expect(await session.apply())
         #expect(await recorder.accepted == [session.items[0].id, session.items[2].id])
         #expect(store.profile?.morningCallMinutes == 540)
+        #expect(store.profile?.morningCallAuto == false)
         #expect(store.profile?.eveningCallMinutes == 1320)
         #expect(try store.memory.all().isEmpty)
         let rows = try store.database.lifeBlocks()

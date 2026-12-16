@@ -3,8 +3,25 @@ import Foundation
 /// サーバーが着信を鳴らそうとした結果と、次に鳴らす予定（予定を避けてずらした後の朝・夜を含む）。`GET /v1/calls/ring-status` の応答。
 struct RingStatus: Codable, Equatable {
     enum Outcome: String, Codable {
-        case sent, failed
+        case sent, failed, skipped
         case noDevice = "no_device"
+    }
+
+    enum Decision: String, Codable {
+        case ring, notify, skip
+
+        var label: String {
+            switch self {
+            case .ring: "電話"
+            case .notify: "通知"
+            case .skip: "見送り"
+            }
+        }
+    }
+
+    enum DecisionSource: String, Codable {
+        case jev
+        case fallback = "default"
     }
 
     struct Planned: Codable, Equatable {
@@ -20,6 +37,13 @@ struct RingStatus: Codable, Equatable {
         var outcome: Outcome
         var status: Int?
         var reason: String?
+        var decision: Decision?
+        var decisionSource: DecisionSource?
+
+        var decisionLabel: String? {
+            guard let decision, let decisionSource else { return nil }
+            return "\(decision.label)・\(decisionSource == .jev ? "Jev" : "既定")"
+        }
     }
 
     var device: Bool
@@ -53,15 +77,24 @@ struct RingStatus: Codable, Equatable {
     /// 直近の結果を一行で。失敗は APNs のステータスと理由コードをそのまま見せる。
     func lastNote(clock: (Date) -> String = RingStatus.clock) -> String? {
         guard let last else { return nil }
+        let prefix = [clock(last.at), last.decisionLabel].compactMap { $0 }.joined(separator: " ")
         switch last.outcome {
         case .sent:
-            return "\(clock(last.at)) 送信済み"
+            return "\(prefix) 送信済み"
+        case .skipped:
+            return last.decisionLabel == nil ? "\(prefix) 見送り" : prefix
         case .noDevice:
-            return "\(clock(last.at)) このiPhoneが未登録"
+            return "\(prefix) このiPhoneが未登録"
         case .failed:
             let detail = [last.status.flatMap { $0 == 0 ? nil : String($0) }, last.reason].compactMap { $0 }.joined(separator: " ")
-            return "\(clock(last.at)) 送信失敗（\(detail)）"
+            return "\(prefix) 送信失敗（\(detail)）"
         }
+    }
+
+    func previousDecisionNote(clock: (Date) -> String = RingStatus.clock) -> String? {
+        guard last?.decisionLabel == nil, let record = rings?.first(where: { $0.decisionLabel != nil }),
+              let label = record.decisionLabel else { return nil }
+        return "\(clock(record.at)) \(label)"
     }
 }
 

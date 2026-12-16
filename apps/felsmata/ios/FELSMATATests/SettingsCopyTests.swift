@@ -44,7 +44,9 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
         #expect(SettingsCopy.anthropic.contains("文字起こし"))
         #expect(SettingsCopy.anthropic.contains("承認済み"))
-        #expect(SettingsCopy.typeSafe.contains("区分"))
+        for phrase in ["曜日の区分", "起床の目安との前後", "場所の区分", "次の予定まで", "応答の実績", "出られなかった理由の区分", "電話・通知・見送り"] {
+            #expect(SettingsCopy.typeSafe.contains(phrase))
+        }
         #expect(SettingsCopy.aiChoice.contains("取り消せます"))
         #expect(!SettingsCopy.placeSharing.contains("今後は"))
         #expect(SettingsCopy.aiChoice.contains("カレンダーから予定の名前を送らずに"))
