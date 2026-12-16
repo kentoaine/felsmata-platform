@@ -334,6 +334,7 @@ struct McpConnection: Codable, Equatable, Identifiable {
     var redirectHost: String
     var createdAt: Date
     var lastUsedAt: Date?
+    var lastScheduleReadAt: Date?
 }
 
 struct McpConnectionsResponse: Codable {

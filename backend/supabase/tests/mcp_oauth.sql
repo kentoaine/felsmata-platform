@@ -43,11 +43,11 @@ begin
   exception when insufficient_privilege then null;
   end;
 
-  perform public.fm_oauth_register_client('fmcl_test', 'Muse', array['https://muse.example/cb']);
-  if public.fm_oauth_client('fmcl_test') ->> 'client_name' <> 'Muse' then raise exception '登録した相手を引けない'; end if;
+  perform public.fm_oauth_register_client('fmcl_test', 'AI エージェント', array['https://agent.example/cb']);
+  if public.fm_oauth_client('fmcl_test') ->> 'client_name' <> 'AI エージェント' then raise exception '登録した相手を引けない'; end if;
 
   -- 出し直す前のコードは使えない。間違いは5回で締め出す。
-  req := public.fm_oauth_begin('fmcl_test', 'Muse', 'https://muse.example/cb', repeat('a', 43), 'st', 'schedule');
+  req := public.fm_oauth_begin('fmcl_test', 'AI エージェント', 'https://agent.example/cb', repeat('a', 43), 'st', 'schedule');
   if public.fm_oauth_approve(req, pg_temp.h('OLDCODE'), 'unused') ->> 'status' <> 'bad_code'
     then raise exception '出し直す前のコードが通った'; end if;
   for i in 1..3 loop perform public.fm_oauth_approve(req, pg_temp.h('WRONG'), 'unused'); end loop;
@@ -57,29 +57,29 @@ begin
     then raise exception '締め出した後に正しいコードが通った'; end if;
 
   -- 正しい流れ。確認コードは1回きり。
-  req := public.fm_oauth_begin('fmcl_test', 'Muse', 'https://muse.example/cb', repeat('a', 43), 'st', 'schedule');
+  req := public.fm_oauth_begin('fmcl_test', 'AI エージェント', 'https://agent.example/cb', repeat('a', 43), 'st', 'schedule');
   res := public.fm_oauth_approve(req, pg_temp.h('PAIRC'), pg_temp.h('code1'));
   if res ->> 'status' <> 'ok' or res ->> 'state' <> 'st' then raise exception '承認できなかった: %', res; end if;
-  req := public.fm_oauth_begin('fmcl_test', 'Muse', 'https://muse.example/cb', repeat('a', 43), null, 'schedule');
+  req := public.fm_oauth_begin('fmcl_test', 'AI エージェント', 'https://agent.example/cb', repeat('a', 43), null, 'schedule');
   if public.fm_oauth_approve(req, pg_temp.h('PAIRC'), pg_temp.h('code2')) ->> 'status' <> 'bad_code'
     then raise exception '確認コードを2回使えた'; end if;
 
   -- PKCE が合わない認可コードは、その場で使えなくなる。
-  req := public.fm_oauth_begin('fmcl_test', 'Muse', 'https://muse.example/cb', repeat('b', 43), null, 'schedule');
+  req := public.fm_oauth_begin('fmcl_test', 'AI エージェント', 'https://agent.example/cb', repeat('b', 43), null, 'schedule');
   perform public.fm_oauth_approve(req, pg_temp.h('PAIRD'), pg_temp.h('code-d'));
-  res := public.fm_oauth_exchange(pg_temp.h('code-d'), 'fmcl_test', 'https://muse.example/cb', repeat('z', 43), 'x1', 'x2');
+  res := public.fm_oauth_exchange(pg_temp.h('code-d'), 'fmcl_test', 'https://agent.example/cb', repeat('z', 43), 'x1', 'x2');
   if res is distinct from '{"error":"invalid_grant","reason":"pkce_mismatch"}'::jsonb
     then raise exception 'PKCE の不一致が伝わらなかった'; end if;
   if public.fm_oauth_approve(req, pg_temp.h('PAIRD'), pg_temp.h('code-d')) ->> 'status' is distinct from 'expired'
     then raise exception 'PKCE の不一致の後で再承認できた'; end if;
-  res := public.fm_oauth_exchange(pg_temp.h('code-d'), 'fmcl_test', 'https://muse.example/cb', repeat('b', 43), 'x1', 'x2');
+  res := public.fm_oauth_exchange(pg_temp.h('code-d'), 'fmcl_test', 'https://agent.example/cb', repeat('b', 43), 'x1', 'x2');
   if res is distinct from '{"error":"invalid_grant","reason":"expired"}'::jsonb
     then raise exception 'PKCE の不一致の後で認可コードが使えた'; end if;
 
-  if public.fm_oauth_exchange(pg_temp.h('code1'), 'other', 'https://muse.example/cb', repeat('a', 43), 'y1', 'y2')
+  if public.fm_oauth_exchange(pg_temp.h('code1'), 'other', 'https://agent.example/cb', repeat('a', 43), 'y1', 'y2')
       is distinct from '{"error":"invalid_grant","reason":"client_mismatch"}'::jsonb
     then raise exception '別のクライアントが認可コードを使えた'; end if;
-  req := public.fm_oauth_begin('fmcl_test', 'Muse', 'https://muse.example/cb', repeat('a', 43), null, 'schedule');
+  req := public.fm_oauth_begin('fmcl_test', 'AI エージェント', 'https://agent.example/cb', repeat('a', 43), null, 'schedule');
   perform set_config('test.req', req::text, false);
 end
 $$;
@@ -97,11 +97,11 @@ declare
 begin
   res := public.fm_oauth_approve(current_setting('test.req')::uuid, pg_temp.h('PAIRC2'), pg_temp.h('code3'));
   if res ->> 'status' <> 'ok' then raise exception '再承認できなかった: %', res; end if;
-  res := public.fm_oauth_exchange(pg_temp.h('code3'), 'fmcl_test', 'https://muse.example/cb', repeat('a', 43),
+  res := public.fm_oauth_exchange(pg_temp.h('code3'), 'fmcl_test', 'https://agent.example/cb', repeat('a', 43),
                                   pg_temp.h('access1'), pg_temp.h('refresh1'));
   if res ->> 'scope' <> 'schedule' then raise exception 'トークンを出せなかった: %', res; end if;
   res := public.fm_oauth_approve(current_setting('test.req')::uuid, pg_temp.h('PAIRC2'), pg_temp.h('code3'));
-  if res is distinct from '{"status":"connected","client_name":"Muse"}'::jsonb
+  if res is distinct from '{"status":"connected","client_name":"AI エージェント"}'::jsonb
     then raise exception '交換済みの依頼で接続元を確認できなかった'; end if;
   if not public.fm_mcp_auth(pg_temp.h('access1')) or public.fm_mcp_auth(pg_temp.h('refresh1'))
     then raise exception 'アクセストークンと更新トークンの区別が違う'; end if;
@@ -119,7 +119,7 @@ begin
   if public.fm_mcp_auth(pg_temp.h('access2')) then raise exception '更新トークンの再利用で接続が止まらなかった'; end if;
 
   -- 認可コードの再利用でも接続ごと止まる。
-  if public.fm_oauth_exchange(pg_temp.h('code3'), 'fmcl_test', 'https://muse.example/cb', repeat('a', 43), 'z1', 'z2')
+  if public.fm_oauth_exchange(pg_temp.h('code3'), 'fmcl_test', 'https://agent.example/cb', repeat('a', 43), 'z1', 'z2')
       is distinct from '{"error":"invalid_grant","reason":"reused"}'::jsonb
     then raise exception '認可コードを2回使えた'; end if;
   res := public.fm_oauth_approve(current_setting('test.req')::uuid, pg_temp.h('PAIRC2'), pg_temp.h('code3'));

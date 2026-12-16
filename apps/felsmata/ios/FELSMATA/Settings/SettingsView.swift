@@ -54,7 +54,7 @@ struct SettingsView: View {
                             .background(Theme.surface)
                             .navigationTitle("タスクの取り込み")
                     }
-                    link("AIエージェント", "sparkles", Theme.lavender) { AgentSettings() }
+                    link("AI エージェント", "sparkles", Theme.lavender) { AgentSettings() }
                     link("チームへの共有", "person.2.fill", Theme.fill) { ShareSettings() }
                 }
                 Section {

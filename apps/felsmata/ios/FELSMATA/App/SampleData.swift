@@ -6,6 +6,7 @@ actor SampleServer {
     private var profile: ProfileDTO
     private var categories: [CategoryDTO]
     private var tasks: [TaskDTO]
+    private var connections: [McpConnection]
     private var unfinishedSteps: [UUID: Set<UUID>] = [:]
     private(set) var requests: [String] = []
     let now: Date
@@ -24,6 +25,14 @@ actor SampleServer {
     init(now: Date = .now, onboarded: Bool = true, offline: Bool = false) {
         self.now = now
         self.offline = offline
+        connections = [
+            McpConnection(id: UUID(), clientName: "資料を探す AI", redirectHost: "research.example",
+                          createdAt: now.addingTimeInterval(-300), lastUsedAt: now, lastScheduleReadAt: nil),
+            McpConnection(id: UUID(), clientName: "仕事の AI", redirectHost: "work.example",
+                          createdAt: now.addingTimeInterval(-172_800), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-600)),
+            McpConnection(id: UUID(), clientName: "読書の AI", redirectHost: "reading.example",
+                          createdAt: now.addingTimeInterval(-259_200), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-172_800)),
+        ]
         let user = UUID()
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
@@ -71,6 +80,15 @@ actor SampleServer {
         func index(of id: String) -> Int? { tasks.firstIndex { $0.id.uuidString.lowercased() == id.lowercased() } }
 
         switch (method, parts.dropFirst().first, parts.count) {
+        case ("GET", "mcp", 3) where parts[2] == "connections":
+            return try reply(McpConnectionsResponse(serverUrl: "https://sample.invalid/mcp", connections: connections))
+        case ("POST", "mcp", 3) where parts[2] == "pairing":
+            let alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+            func group() -> String { String(alphabet.shuffled().prefix(5)) }
+            return try reply(McpPairing(code: "\(group())-\(group())", expiresAt: Date.now.addingTimeInterval(600)), status: 201)
+        case ("DELETE", "mcp", 4) where parts[2] == "connections":
+            connections.removeAll { $0.id == UUID(uuidString: parts[3]) }
+            return try reply([String: String](), status: 204)
         case ("GET", "me", 2):
             return try reply(MeResponse(profile: profile, categories: categories))
         case ("PUT", "me", 2):
