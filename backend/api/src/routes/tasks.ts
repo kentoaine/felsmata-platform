@@ -350,6 +350,7 @@ export const tasks = new Hono<AppEnv>()
       }, taskRow);
     }
     const result = await oneTask(db, task.id);
+    if (result.planned_at && result.status !== task.status) await syncAgreedStarts(db, c.env, c.var.user.userId);
     if (allDone && task.status !== "done") await updateActualsWeight(db, result);
     return c.json(result);
   })
