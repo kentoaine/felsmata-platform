@@ -19,6 +19,21 @@ it("今の版と同意時刻が揃ったときだけ許可する", () => {
   expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v2" })).toBe(true);
 });
 
+it("朝の電話の自動・指定・停止をプロフィールに別々に保存する", async () => {
+  let row = { ...profile, morning_call_auto: true };
+  fakeDb().mockImplementation((url, init) => {
+    if (url.pathname.endsWith("/fm_categories")) return Response.json([]);
+    if (init.method === "PATCH" && typeof init.body === "string") row = { ...row, ...JSON.parse(init.body) as object };
+    return Response.json([row]);
+  });
+  const save = async (patch: object) => (await request("PUT", "/v1/me", patch)).json();
+  expect(await save({ morningCallMinutes: 480, morningCallAuto: false })).toMatchObject({
+    profile: { morning_call_minutes: 480, morning_call_auto: false },
+  });
+  expect(await save({ morningCallAuto: true })).toMatchObject({ profile: { morning_call_minutes: 480, morning_call_auto: true } });
+  expect(await save({ morningCallMinutes: null })).toMatchObject({ profile: { morning_call_minutes: null, morning_call_auto: true } });
+});
+
 it.each([undefined, "ai-v1", "old"])("版が違う同意は保存しない (%s)", async (version) => {
   const db = fakeDb();
   const response = await request("PUT", "/v1/me", { aiConsent: { enabled: true, version } });

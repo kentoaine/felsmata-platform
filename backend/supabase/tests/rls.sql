@@ -7,6 +7,8 @@ begin;
 insert into public.fm_profiles (user_id) values (auth.uid());
 do $$
 begin
+  if not exists (select from public.fm_profiles where morning_call_auto and morning_call_minutes is null)
+    then raise exception '朝の既定はおまかせで、停止中の時刻は空'; end if;
   if exists (select from public.fm_profiles where ai_consent_version is not null or ai_consent_at is not null)
     then raise exception '初期状態で同意がある'; end if;
   begin

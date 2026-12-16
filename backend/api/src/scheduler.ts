@@ -149,7 +149,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (channel === "push") await this.arm(await this.stored());
   }
 
-  async setRules(input: z.output<typeof callRulesInput>): Promise<void> {
+  async setRules(input: z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "wakeMinutes">): Promise<void> {
     const now = Date.now();
     const rules: CallRules = {
       ...input,

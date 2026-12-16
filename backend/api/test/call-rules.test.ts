@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  isFree, nextAnchor, placeAnchor, placeCheckins, placeNudges, planCalls, retryAfter, type CallRules, type Span,
+  isFree, nextAnchor, placeAnchor, placeCheckins, placeNudges, planCalls, reconsiderAt, retryAfter, type CallRules, type Span,
 } from "../src/call-rules";
 
 function at(hour: number, minute = 0, day = 8): number {
@@ -14,6 +14,28 @@ function rules(change: Partial<CallRules> = {}): CallRules {
 const span = (start: number, end: number): Span => ({ start, end });
 
 describe("朝・夜の置き場所", () => {
+  const auto = rules({
+    morningCallAuto: true, wakeMinutes: 425, wakeMinutesByWeekday: [480, 435, 450, 420, 450, 450, 510],
+    morningShifts: { 3: 30 },
+  });
+
+  it("朝は曜日の目安から20分後に本人のずらしを足す。目安がなければプロフィールを使う", () => {
+    expect(placeAnchor(auto, "morning", "2026-12-08")).toBe(at(8, 20));
+    expect(placeAnchor(auto, "morning", "2026-12-09")).toBe(at(7, 20, 9));
+    expect(placeAnchor({ ...auto, wakeMinutesByWeekday: undefined }, "morning", "2026-12-08")).toBe(at(7, 55));
+    expect(placeAnchor({ ...auto, morningCallAuto: false }, "morning", "2026-12-08")).toBe(at(8));
+    expect(placeAnchor({ ...auto, morningMinutes: null }, "morning", "2026-12-08")).toBeNull();
+    expect(placeAnchor(auto, "evening", "2026-12-08")).toBe(at(22));
+  });
+
+  it("おまかせの朝も前には動かさず、予定と避ける帯の両方を避ける", () => {
+    const blocked = { ...auto, busy: [span(at(8, 30), at(9))], avoidCalls: [span(at(9), at(9, 30))] };
+    expect(placeAnchor(blocked, "morning", "2026-12-08")).toBe(at(9, 40));
+    expect(reconsiderAt(blocked, "2026-12-08", at(8, 45))).toBe(at(9, 40));
+    expect(reconsiderAt(blocked, "2026-12-08", at(23, 58))).toBeNull();
+    expect(reconsiderAt({ ...auto, bedtimeMinutes: 1500 }, "2026-12-08", at(0, 30, 9))).toBe(at(0, 30, 9));
+  });
+
   it("明示した帯は、空きも切れ目もない日の朝・夜より優先して翌日に送る", () => {
     const blocked = rules({ avoidCalls: [span(at(7), at(12)), span(at(19), at(0, 0, 9))] });
     expect(placeAnchor(blocked, "morning", "2026-12-08")).toBeNull();

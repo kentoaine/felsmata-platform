@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import * as pushes from "../src/apns";
 import { fakeDb, request, userId } from "./group-request";
 import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, start, token } from "./ring-support";
@@ -22,7 +23,7 @@ async function routes() {
     expect(id).toBe(userId);
     return state.object;
   } } };
-  const send = (method: "PUT" | "DELETE", path: string, body?: object) => request(method, path, body, { bindings });
+  const send = (method: "GET" | "PUT" | "DELETE", path: string, body?: object) => request(method, path, body, { bindings });
   return { ...state, send };
 }
 
@@ -69,9 +70,19 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
   const wakeMinutesByWeekday = [480, 420, 420, 435, 450, 465, 495];
   const body = { ...daily, wakeMinutesByWeekday, place, aiConsent: true };
   const path = "/v1/calls/schedule";
+  const profile = { morning_call_auto: false, wake_minutes: 450, ai_consent_version: "ai-v2", ai_consent_at: observedAt };
+
+  it("端末が曜日の目安を送れないときも、本人のおまかせ設定と起床時刻で次の朝を返す", async () => {
+    fakeDb(new Map([["fm_profiles", [{ ...profile, morning_call_auto: true }]], ["fm_tasks", []]]));
+    const { send } = await routes();
+    expect((await send("PUT", path, { ...daily, morningCallAuto: false, wakeMinutes: 600 })).status).toBe(200);
+    const status = await send("GET", "/v1/calls/ring-status");
+    const { morning } = z.object({ morning: z.iso.datetime() }).parse(await status.json());
+    expect(new Date(morning).toLocaleTimeString("en-GB", { timeZone: "Asia/Tokyo" })).toBe("07:50:00");
+  });
 
   it("同意と起床の目安と場所の区分を保存する。旧形式で置き直すと追加情報は残らない", async () => {
-    fakeDb(new Map([["fm_profiles", [{ ai_consent_version: "ai-v2", ai_consent_at: observedAt }]], ["fm_tasks", []]]));
+    fakeDb(new Map([["fm_profiles", [profile]], ["fm_tasks", []]]));
     const { send, values, object } = await routes();
     const response = await send("PUT", path, body);
     expect(response.status).toBe(200);
@@ -79,12 +90,12 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
     expect(await response.json()).toEqual({ calls: await object.scheduled() });
     const previous = await object.scheduled();
     expect((await send("PUT", path, daily)).status).toBe(200);
-    expect(values.get("rules")).toEqual({ ...daily, avoidCalls: [] });
+    expect(values.get("rules")).toEqual({ ...daily, avoidCalls: [], morningCallAuto: false, wakeMinutes: 450 });
     expect(await object.scheduled()).toEqual(previous);
   });
 
   it.each([true, false, undefined])("旧版の同意では場所を保存しない（端末の申告 %s）", async (aiConsent) => {
-    fakeDb(new Map([["fm_profiles", [{ ai_consent_version: "ai-v1", ai_consent_at: observedAt }]], ["fm_tasks", []]]));
+    fakeDb(new Map([["fm_profiles", [{ ...profile, ai_consent_version: "ai-v1" }]], ["fm_tasks", []]]));
     const { send, values } = await routes();
     expect((await send("PUT", path, { ...body, aiConsent })).status).toBe(200);
     expect(values.get("rules")).not.toHaveProperty("place");
@@ -92,7 +103,7 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
   });
 
   it("同意の取り消しで、古い場所も同じ本文に残った場所も保存しない", async () => {
-    fakeDb(new Map([["fm_profiles", [{ ai_consent_version: "ai-v2", ai_consent_at: observedAt }]], ["fm_tasks", []]]));
+    fakeDb(new Map([["fm_profiles", [profile]], ["fm_tasks", []]]));
     const { send, values } = await routes();
     expect((await send("PUT", path, body)).status).toBe(200);
     expect(values.get("rules")).toHaveProperty("place.label", "home");
