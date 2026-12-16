@@ -4,6 +4,7 @@ import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { eveningCandidates } from "../src/evening";
 import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../src/models";
 import { dayInput } from "../src/routes/plan";
+import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { usualPacing } from "./usual-pacing";
 
 const profile: ProfileRow = {
@@ -307,6 +308,37 @@ async function checkinFor(day: DayPlanInput) {
   });
   return { plan, variables };
 }
+
+describe("通話に渡す固定の予定", () => {
+  const agreed = { ...profile, ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: input.now };
+  const seminar = { start: "2026-12-07T13:00:00+09:00", end: "2026-12-07T14:30:00+09:00", title: "ゼミ" };
+
+  it.each([
+    ["ゼミ", "13:00-14:30 ゼミ"],
+    ["", "13:00-14:30"],
+    [" \t\r\n　", "13:00-14:30"],
+    [" ゼ\r\n\u0000\u0085\u2028\u2029\u202eミ ", "13:00-14:30 ゼミ"],
+  ])("名前の改行と制御文字を取り除き、空なら時刻だけにする (%#)", async (title, expected) => {
+    const { variables } = await checkinFor({ ...input, profile: agreed, events: [{ ...seminar, title }] });
+    expect(variables.schedule).toBe(expected);
+  });
+
+  it("作業を置かない時間を除き、翌日の先読みには名前を付けない", async () => {
+    const excluded = { ...seminar, title: "作業を置かない時間", noTaskOnly: true };
+    const tomorrow = { start: "2026-12-08T04:00:00+09:00", end: "2026-12-08T05:00:00+09:00", title: "翌日の予定" };
+    const { variables } = await checkinFor({ ...input, profile: agreed, events: [seminar, excluded, tomorrow] });
+    expect(variables.schedule).toBe("13:00-14:30 ゼミ / 04:00-05:00");
+    const only = await checkinFor({ ...input, profile: agreed, events: [excluded] });
+    expect(only.variables.schedule).toBe("今日の固定の予定はない");
+  });
+
+  it("旧版の同意しかないときは、端末から名前が届いても通話に渡さない", async () => {
+    const previous = { ...agreed, ai_consent_version: "ai-v1" };
+    const { variables } = await checkinFor({ ...input, profile: previous, events: [seminar] });
+    expect(variables.schedule).toBe("13:00-14:30");
+    expect(JSON.stringify(variables)).not.toContain(seminar.title);
+  });
+});
 
 describe("端末で承認した作業の除外時間", () => {
   const start = "2026-12-07T09:30:00+09:00";

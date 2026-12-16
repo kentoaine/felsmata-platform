@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
-import type { CallKind } from "../src/models";
+import type { BusyInterval, CallKind } from "../src/models";
 import { calls } from "../src/routes/calls";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeScheduler } from "./fake-scheduler";
@@ -25,6 +25,7 @@ const task = {
 };
 
 async function start(options: {
+  events?: BusyInterval[];
   kind?: CallKind; consent?: string | null; key?: string; level?: string; history?: object[]; version?: string;
   reply?: () => Response; sleepBand?: string; offerRest?: boolean; at?: string; eveningRows?: object[];
 } = {}) {
@@ -73,12 +74,12 @@ async function start(options: {
   vi.stubGlobal("fetch", upstream);
   const response = await app.request("/v1/calls", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ now: options.at ?? now, kind, offerRest: options.offerRest, events: [], localMemories: ["架空の記憶"],
+    body: JSON.stringify({ now: options.at ?? now, kind, offerRest: options.offerRest, events: options.events ?? [], localMemories: ["架空の記憶"],
       future: { through: "2026-12-17", busy: [] } }),
   }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings, TYPESAFE_API_KEY: options.key ?? "fixture", JEV_MODEL: options.version });
   expect(response.status).toBe(201);
   const { variables } = z.object({ variables: z.object({
-    call_goal: z.string(), proposed_plan: z.string(), opening_line: z.string(),
+    call_goal: z.string(), proposed_plan: z.string(), opening_line: z.string(), schedule: z.string(),
   }) }).parse(await response.json());
   const sent = upstream.mock.calls.filter(([url]) => !url.startsWith("https://api.elevenlabs.io/"));
   return { sent, history, eveningReads, events, ...variables };
@@ -177,6 +178,17 @@ it.each([
   expect(result.sent).toHaveLength(1);
   expect(result.call_goal).toContain("1つずつ");
   expect(result.proposed_plan.split(" / ")).toHaveLength(4);
+});
+
+it("予定の名前は同意後の通話にだけ渡し、進行を選ぶ Jev には送らない", async () => {
+  const events = [{ start: "2026-12-15T13:00:00+09:00", end: "2026-12-15T14:30:00+09:00", title: "ゼミ" }];
+  const current = await start({ events });
+  expect(current.schedule).toBe("13:00-14:30 ゼミ");
+  expect(current.sent).toHaveLength(1);
+  expect(current.sent[0]?.[1].body).not.toContain("ゼミ");
+  const previous = await start({ events, consent: "ai-v1" });
+  expect(previous.schedule).toBe("13:00-14:30");
+  expect(previous.sent).toEqual([]);
 });
 
 it.each([{ consent: null }, { consent: "old" }, { key: "" }, { version: "jev-latest" }])("許可や設定が足りないときは履歴も読まない (%#)", async (options) => {

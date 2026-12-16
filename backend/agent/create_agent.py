@@ -2,7 +2,7 @@
 
 使い方:
   python3 backend/agent/create_agent.py                      新しく作る。できたエージェントの ID を標準出力に 1 行で出す。
-  python3 backend/agent/create_agent.py --update AGENT_ID    既存のエージェントに、記録を残さない設定と認証の設定を当て直す。
+  python3 backend/agent/create_agent.py --update AGENT_ID    既存のエージェントに、通話モデルと記録・認証の設定を当て直す。
   python3 backend/agent/create_agent.py --update AGENT_ID --with-prompt
                                                              上に加えて、system-prompt.md の指示文も当て直す。
 鍵は画面に出さずに入力する。
@@ -10,7 +10,7 @@
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
 通話の終わりと Worker の定期実行で会話ごと消す。zero_retention_mode は使わない（本人が 2026-10-31 に、Luna を保つため一時保持と通話後削除を承認）。
 通話はサーバーが発行する conversation token で始めるので、エージェント ID だけでは話せないよう認証を必須にする。
-声を変えるときは環境変数 FELSMATA_VOICE_ID、モデルを指定するときは FELSMATA_AGENT_LLM を使う。
+声を変えるときは環境変数 FELSMATA_VOICE_ID を使う。通話のモデルは AGENT_LLM に固定する。
 既定の声は「Goro - Kansai/Osaka Dialect」。関西弁の話者から作られた日本語の声で、旧アプリで本人が試聴して選んだ。
 TTS のモデルと数値も、そのとき本人が承認した組み合わせ（音声タグなし）に合わせている。
 """
@@ -40,6 +40,7 @@ HERE = pathlib.Path(__file__).parent
 
 VOICE_ID = "OixLI492Bx532sSKQRim"
 TTS_MODEL = "eleven_v4_turbo"
+AGENT_LLM = "gpt-6.1-terra"
 
 PLACEHOLDERS = {
     "call_kind": "manual",
@@ -105,6 +106,17 @@ def post(path: str, body: dict, key: str) -> dict:
     return send("POST", path, body, key)
 
 
+def prompt_settings(with_prompt: bool) -> dict:
+    settings = {"llm": AGENT_LLM}
+    if with_prompt:
+        settings["prompt"] = (HERE / "system-prompt.md").read_text()
+    return settings
+
+
+def agent_prompt(agent: dict) -> dict:
+    return ((agent.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
+
+
 def check_settings(agent: dict) -> None:
     """当てた設定が返ってきた設定と一致するかを確かめる。黙って別の設定に置き換わっていたら止める。"""
     settings = agent.get("platform_settings") or {}
@@ -114,11 +126,13 @@ def check_settings(agent: dict) -> None:
             sys.exit(f"privacy.{name} が {privacy.get(name)!r} のまま（期待 {value!r}）。")
     if (settings.get("auth") or {}).get("enable_auth") is not True:
         sys.exit("auth.enable_auth が true になっていない。")
+    if agent_prompt(agent).get("llm") != AGENT_LLM:
+        sys.exit(f"conversation_config.agent.prompt.llm が {AGENT_LLM} になっていない。")
 
 
 def update_note_tool(agent: dict, key: str) -> None:
     """エージェントにつないだ note_item を、NOTE_TOOL の定義（締切と始める時刻の欄）にそろえる。"""
-    prompt = ((agent.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
+    prompt = agent_prompt(agent)
     for tool_id in prompt.get("tool_ids") or []:
         tool = send("GET", f"tools/{tool_id}", None, key)
         if (tool.get("tool_config") or {}).get("name") == NOTE_TOOL["name"]:
@@ -128,9 +142,11 @@ def update_note_tool(agent: dict, key: str) -> None:
 
 
 def update(agent_id: str, key: str, with_prompt: bool) -> None:
-    body: dict = {"platform_settings": PLATFORM_SETTINGS}
+    body = {
+        "platform_settings": PLATFORM_SETTINGS,
+        "conversation_config": {"agent": {"prompt": prompt_settings(with_prompt)}},
+    }
     if with_prompt:
-        body["conversation_config"] = {"agent": {"prompt": {"prompt": (HERE / "system-prompt.md").read_text()}}}
         update_note_tool(send("GET", f"agents/{agent_id}", None, key), key)
     send("PATCH", f"agents/{agent_id}", body, key)
     check_settings(send("GET", f"agents/{agent_id}", None, key))
@@ -158,9 +174,6 @@ def main() -> None:
     if not tool_id:
         sys.exit(f"ツールの ID が返らなかった: {json.dumps(tool)[:300]}")
 
-    prompt: dict = {"prompt": (HERE / "system-prompt.md").read_text(), "tool_ids": [tool_id]}
-    if os.environ.get("FELSMATA_AGENT_LLM"):
-        prompt["llm"] = os.environ["FELSMATA_AGENT_LLM"]
     tts = {
         "model_id": TTS_MODEL,
         "voice_id": os.environ.get("FELSMATA_VOICE_ID", VOICE_ID),
@@ -176,7 +189,7 @@ def main() -> None:
             "agent": {
                 "first_message": "{{opening_line}}",
                 "language": "ja",
-                "prompt": prompt,
+                "prompt": {**prompt_settings(with_prompt=True), "tool_ids": [tool_id]},
                 "dynamic_variables": {"dynamic_variable_placeholders": PLACEHOLDERS},
             },
             "tts": tts,

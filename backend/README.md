@@ -14,6 +14,7 @@
 ```sh
 (cd rhythm && npm ci && npm run lint && npm run typecheck && npm test)
 (cd api && npm ci && npm run lint && npm run typecheck && npm test)
+python3 -m unittest discover -s agent
 sh supabase/tests/run.sh
 ```
 

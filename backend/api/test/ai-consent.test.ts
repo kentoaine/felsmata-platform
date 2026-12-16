@@ -15,11 +15,11 @@ it("今の版と同意時刻が揃ったときだけ許可する", () => {
   expect(hasAIConsent({})).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_at: null })).toBe(false);
   expect(hasAIConsent({ ...consent, ai_consent_at: "infinity" })).toBe(false);
-  expect(hasAIConsent({ ...consent, ai_consent_version: "old" })).toBe(false);
-  expect(hasAIConsent(consent)).toBe(true);
+  expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v1" })).toBe(false);
+  expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v2" })).toBe(true);
 });
 
-it.each([undefined, "old"])("版が違う同意は保存しない (%s)", async (version) => {
+it.each([undefined, "ai-v1", "old"])("版が違う同意は保存しない (%s)", async (version) => {
   const db = fakeDb();
   const response = await request("PUT", "/v1/me", { aiConsent: { enabled: true, version } });
   expect(response.status).toBe(400);

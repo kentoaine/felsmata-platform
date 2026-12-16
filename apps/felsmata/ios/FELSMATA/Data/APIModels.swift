@@ -21,7 +21,7 @@ struct ProfileDTO: Codable, Equatable {
 }
 
 struct AIConsent: Codable {
-    static let currentVersion = "ai-v1"
+    static let currentVersion = "ai-v2"
     let enabled: Bool
     let version: String?
 

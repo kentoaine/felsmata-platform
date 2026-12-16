@@ -101,7 +101,62 @@ struct CallStartInputTests {
         #expect(body["meals"] == nil)
     }
 
-    @MainActor @Test func planAndCallKeepSleepReadingsAndEventTitlesOnDevice() throws {
+    @MainActor @Test func onlyCallsWithCurrentConsentIncludeTodaysCalendarTitles() async throws {
+        let now = try #require(Timestamp.parse("2026-12-15T13:00:00+09:00"))
+        let tomorrow = try #require(LifeBlockSchedule.planWindow(now: now)).upperBound
+        let calendar = [
+            BusyInterval(start: now, end: now.addingTimeInterval(5400), title: "ゼミ"),
+            BusyInterval(start: now, end: now.addingTimeInterval(600), title: "作業を置かない時間", noTaskOnly: true),
+            BusyInterval(start: tomorrow, end: tomorrow.addingTimeInterval(3600), title: "翌日の予定"),
+        ]
+        let sample = try #require(SampleData.store(server: SampleServer(now: now)))
+        var sources = sample.sources
+        var authorized = true
+        sources.calendarAvailable = { authorized }
+        sources.events = { from, to in calendar.filter { $0.end > from && $0.start < to } }
+        let store = Store(api: sample.api, database: sample.database, sources: sources)
+        let me: MeResponse = try await store.api.get("/v1/me")
+        store.profile = me.profile
+        await store.calendarChanged(now: now)
+
+        func body(_ input: some Encodable) throws -> [String: Any] {
+            try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
+        }
+        func events(_ input: some Encodable) throws -> [[String: Any]] {
+            try #require(body(input)["events"] as? [[String: Any]])
+        }
+        func call() -> CallStartInput { store.callStartInput(kind: .manual, now: now) }
+        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+        store.profile?.aiConsentVersion = "ai-v1"
+        store.profile?.aiConsentAt = Timestamp.format(now)
+        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
+        let named = try events(call())
+        #expect(named.compactMap { $0["title"] as? String } == ["ゼミ"])
+        #expect(named.first?["title"] as? String == "ゼミ")
+        #expect(named.contains { $0["noTaskOnly"] as? Bool == true && $0["title"] == nil })
+        let future = try #require(body(call())["future"] as? [String: Any])
+        let busy = try #require(future["busy"] as? [[String: Any]])
+        #expect(!busy.isEmpty && busy.allSatisfy { $0["title"] == nil })
+        #expect(try events(store.dayInput(now: now)).allSatisfy { $0["title"] == nil })
+
+        authorized = false
+        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+        authorized = true
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)))
+        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+    }
+
+    @Test func callTitlesFitTheServerLimitWithoutSplittingCharacters() throws {
+        let now = try #require(Timestamp.parse("2026-12-15T13:00:00+09:00"))
+        let title = String(repeating: "あ", count: 79)
+        let events = ["いろ", "𠮷野"].map { BusyInterval(start: now, end: now.addingTimeInterval(600), title: title + $0) }
+        let day = DayInput(now: now, events: events, callTitleWindow: LifeBlockSchedule.planWindow(now: now))
+        #expect(day.events.compactMap(\.title) == [title + "い", title])
+    }
+
+    @MainActor @Test func planAndUnconsentedCallKeepSleepReadingsAndEventTitlesOnDevice() throws {
         let now = try #require(Timestamp.parse("2026-12-15T10:00:00+09:00"))
         let event = BusyInterval(start: now, end: now.addingTimeInterval(1200), title: "架空の予定")
         let store = try #require(SampleData.store())

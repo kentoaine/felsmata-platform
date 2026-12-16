@@ -8,7 +8,7 @@ import { HttpError } from "../http";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
 
 const source = z.enum(["oura", "apple"]);
-export const AI_CONSENT_VERSION = "ai-v1";
+export const AI_CONSENT_VERSION = "ai-v2";
 
 export function hasAIConsent(me: Pick<ProfileRow, "ai_consent_version" | "ai_consent_at">): boolean {
   return me.ai_consent_version === AI_CONSENT_VERSION && z.iso.datetime({ offset: true }).safeParse(me.ai_consent_at).success;

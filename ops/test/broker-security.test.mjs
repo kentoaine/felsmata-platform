@@ -68,8 +68,13 @@ test("審査は推論を切って既定のモデルへ送り、失敗の種類�
   await reviewOperation({}, { fetchImpl: capture });
   assert.deepEqual(models, ["local-qwen", "other-model"]);
 
-  const waitForAbort = (_, options) => new Promise((_resolve, reject) =>
-    options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+  const delayedReply = (_, { signal }) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(reply(JSON.stringify(approved))), 1000);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }, { once: true });
+  });
   for (const [fetchImpl, expected] of [
     [async () => { throw new TypeError("fetch failed"); }, /接続できません/],
     [async () => Response.json({ error: { code: "model_not_found" } }, { status: 404 }), /HTTP 404/],
@@ -77,7 +82,7 @@ test("審査は推論を切って既定のモデルへ送り、失敗の種類�
     [async () => reply("{"), /応答の形が不正/],
     [async () => Response.json({ choices: [] }), /応答の形が不正/],
     [async () => reply(JSON.stringify({ ...approved, extra: 1 })), /応答の形が不正/],
-    [waitForAbort, /0\.02 秒で打ち切り/]
+    [delayedReply, /0\.02 秒で打ち切り/]
   ]) {
     const result = await reviewOperation({}, { fetchImpl, timeoutMs: 20 });
     assert.deepEqual([result.approved, result.decision], [false, "DENY"]);
@@ -102,6 +107,30 @@ test("一括反映の審査には実際に含む対象だけを渡す", async t 
     assert.equal(dossier.target, target);
     assert.match(dossier.summary.action, action);
     assert.equal(dossier.summary.withoutWeb, options.withoutWeb);
+  }
+});
+
+test("通話モデルの更新を審査し、指示文の有無にかかわらず鍵は標準入力だけで渡す", async t => {
+  const dir = await temp(t);
+  const vault = new MemoryVault({ ELEVENLABS_API_KEY: "fixture" });
+  for (const withPrompt of [false, true]) {
+    let request, command;
+    const result = await runBrokeredOperation({ operation: "agent:sync-elevenlabs", options: { withPrompt }, vault, auditDir: dir,
+      fetchImpl: async (_, req) => {
+        assert.ok(!req.body.includes("fixture"));
+        request = JSON.parse(JSON.parse(req.body).messages[1].content);
+        return reply(JSON.stringify(approved));
+      },
+      execImpl: async (cmd, args, opts) => {
+        command = [cmd, ...args];
+        assert.equal(opts.input, "fixture\n");
+      },
+    });
+    assert.match(request.summary.action, /通話モデル/);
+    assert.equal(request.summary.withPrompt, withPrompt);
+    assert.equal(result.agentId, request.target);
+    assert.deepEqual(command, ["python3", "backend/agent/create_agent.py", "--key-from-stdin", "--update", request.target,
+      ...(withPrompt ? ["--with-prompt"] : [])]);
   }
 });
 
