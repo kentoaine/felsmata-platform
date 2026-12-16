@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { profileRow } from "../src/models";
 import { AI_CONSENT_VERSION, hasAIConsent } from "../src/routes/profile";
 import { fakeDb, request, userId } from "./group-request";
+import { env, rules, scheduler, start } from "./ring-support";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -53,7 +54,9 @@ it("本人だけの同意を記録し、別の設定では変えず、版なし�
     }
     return Response.json([row]);
   });
-  const save = (aiConsent: object) => request("PUT", "/v1/me", { aiConsent });
+  const { object, values } = scheduler(await env("REVOKE"));
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  const save = (aiConsent: object) => request("PUT", "/v1/me", { aiConsent }, { bindings });
   const granted = await save({ enabled: true, version: AI_CONSENT_VERSION });
   expect(granted.status).toBe(200);
   expect(hasAIConsent(profileRow.parse(row))).toBe(true);
@@ -61,6 +64,9 @@ it("本人だけの同意を記録し、別の設定では変えず、版なし�
   expect(await (await request("GET", "/v1/me")).json()).toMatchObject({
     profile: { ai_consent_version: AI_CONSENT_VERSION, wake_minutes: 480 },
   });
+  await object.setRules(rules({ aiConsent: true, place: { label: "work", observedAt: new Date(start).toISOString() } }));
   const revoked = await save({ enabled: false });
   expect(await revoked.json()).toMatchObject({ profile: { ai_consent_version: null, ai_consent_at: null } });
+  expect(values.get("rules")).toMatchObject({ aiConsent: false });
+  expect(values.get("rules")).not.toHaveProperty("place");
 });

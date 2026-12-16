@@ -6,6 +6,7 @@ import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
+import { schedulerFor } from "../scheduler";
 
 const source = z.enum(["oura", "apple"]);
 export const AI_CONSENT_VERSION = "ai-v2";
@@ -91,6 +92,7 @@ export const profile = new Hono<AppEnv>()
       ...(patch.onboarded ? { onboarded_at: now } : {}),
       updated_at: now,
     }, profileRow);
+    if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent();
     if (patch.categories && patch.categories.length > 0) {
       await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
     }

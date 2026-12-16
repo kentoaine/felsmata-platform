@@ -183,5 +183,9 @@ export function placeNudges(
 /** 鳴らし直しも予定を避ける。避けられないときは鳴らし直さない。 */
 export function retryAfter(rules: CallRules | undefined, rangAt: number): number | null {
   const at = rangAt + RETRY_AFTER_MS;
-  return !rules || isFree(occupied(rules), at) ? at : null;
+  return !rules || canRetry(rules, at) ? at : null;
+}
+
+export function canRetry(rules: CallRules, at: number): boolean {
+  return isFree(occupied(rules), at);
 }
