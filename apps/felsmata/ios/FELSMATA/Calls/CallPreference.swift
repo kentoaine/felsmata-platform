@@ -15,6 +15,7 @@ struct CallRuleDTO: Codable, Equatable {
     var at: Int64?
     var reason: MissedReason?
     var preferredMinutes: Int?
+    var adjustsTime: Bool?
 }
 
 struct PlacementRuleDTO: Codable, Equatable {
@@ -58,7 +59,7 @@ extension PlacementRuleDTO {
 
 enum CallPreference: Equatable {
     case morning(Int?), evening(Int?), avoid(LifeBlock.Schedule, blocksTasks: Bool)
-    case missed(CallKind, adjustsMorning: Bool)
+    case missed(CallKind, adjustsTime: Bool)
 
     init?(_ rule: CallRuleDTO) {
         switch rule.kind {
@@ -76,7 +77,9 @@ enum CallPreference: Equatable {
                   let reason = rule.reason, rule.preferredMinutes.map({ (0..<1440).contains($0) }) ?? true,
                   rule.minutes == nil, rule.weekdays == nil, rule.startMinute == nil,
                   rule.endMinute == nil, rule.blocksTasks == nil else { return nil }
-            self = .missed(kind, adjustsMorning: kind == .morning && (rule.preferredMinutes != nil || reason == .sleeping))
+            let adjustsTime = kind == .morning ? rule.preferredMinutes != nil || reason == .sleeping
+                : rule.adjustsTime == true && rule.preferredMinutes != nil
+            self = .missed(kind, adjustsTime: adjustsTime)
         case .avoid:
             guard let days = rule.weekdays, let start = rule.startMinute, let end = rule.endMinute,
                   let tasks = rule.blocksTasks else { return nil }
@@ -127,7 +130,9 @@ extension Store {
             case let .morning(minutes):
                 patch.morningCallMinutes = .some(minutes)
                 if minutes != nil { patch.morningCallAuto = false }
-            case let .evening(minutes): patch.eveningCallMinutes = .some(minutes)
+            case let .evening(minutes):
+                patch.eveningCallMinutes = .some(minutes)
+                if minutes != nil { patch.eveningCallAuto = false }
             case .missed: break
             case let .avoid(schedule, tasks):
                 blocks.append(LifeBlock(kind: .other, blocksTasks: tasks, blocksCalls: true, schedule: schedule))

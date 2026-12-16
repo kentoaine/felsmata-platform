@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { missedLabel, type MissedRule } from "./ring-history";
+import { missedLabel, preferredTime, type MissedRule } from "./ring-history";
 
 const minute = z.number().int().min(0).max(1439);
 
@@ -27,10 +27,12 @@ export function ruleTitle(rule: Rule | MissedRule): string {
   switch (rule.kind) {
     case "missed": {
       const label = missedLabel(rule.weekday, rule.callKind);
-      if (rule.callKind === "morning") {
-        if (rule.preferredMinutes !== null) return `${label}の電話を${clock(rule.preferredMinutes)}ごろにする`;
-        if (rule.reason === "sleeping") return `${label}の電話を30分おそくする`;
+      const preferred = preferredTime(rule);
+      if (preferred !== null) {
+        const time = preferred >= 1440 ? `翌${clock(preferred - 1440)}` : clock(preferred);
+        return rule.callKind === "evening" ? `${label}の電話を${time}に近づける` : `${label}の電話を${time}ごろにする`;
       }
+      if (rule.callKind === "morning" && rule.reason === "sleeping") return `${label}の電話を30分おそくする`;
       const reason = {
         sleeping: "寝ていた", commuting: "移動中", busy: "手が離せなかった", unnoticed: "気づかなかった", other: "その他の理由",
       }[rule.reason];

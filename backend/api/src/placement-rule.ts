@@ -52,13 +52,17 @@ function spokenDays(text: string): number[] {
   return [...new Set(Array.from(text.matchAll(/([日月火水木金土])曜/gu), ([, day]) => weekdayNames.indexOf(day ?? "") + 1))].sort();
 }
 
-export function spokenWindow(text: string): number[] {
-  const times = Array.from(text.matchAll(/(午後|夜|午前|朝)?(\d{1,2})(?:時(?!間)(?:(\d{1,2})分|(半))?|:(\d{2}))/gu),
+export function spokenWindow(text: string, context?: "morning" | "evening"): number[] {
+  const times = Array.from(text.matchAll(/(?:(午後|深夜|夜|午前|朝)の?)?(\d{1,2})(?:時(?!間)(?:(\d{1,2})分|(半))?|:(\d{2}))/gu),
     ([, period, hour, minute, half, clock]) => {
       let h = Number(hour);
       const m = half ? 30 : Number(minute ?? clock ?? 0);
       if (m > 59 || h > 24 || (h === 24 && m)) return -1;
-      if ((period === "午後" || period === "夜") && h < 12) h += 12;
+      if (context === "evening" && period !== "午後") {
+        if (period === "朝" || (period === "午前" && h >= 6)) return -1;
+        if (h >= 6 && h < 12) h += 12;
+        if (h === 12 && (period === "夜" || period === "深夜")) h = 0;
+      } else if ((period === "午後" || period === "夜") && h < 12) h += 12;
       return (h % 24) * 60 + m;
     });
   if (times.length) {

@@ -30,13 +30,17 @@ export const schedule = new Hono<AppEnv>()
   .put("/calls/schedule", zValidator("json", callRulesInput), async (c) => {
     const scheduler = schedulerFor(c.env, c.var.user.userId);
     const input = c.req.valid("json");
-    const [profile] = await c.var.db.select("fm_profiles", "select=morning_call_auto,wake_minutes,ai_consent_version,ai_consent_at",
-      profileRow.pick({ morning_call_auto: true, wake_minutes: true, ai_consent_version: true, ai_consent_at: true }));
+    const [profile] = await c.var.db.select("fm_profiles",
+      "select=morning_call_auto,evening_call_auto,evening_call_minutes,wake_minutes,ai_consent_version,ai_consent_at",
+      profileRow.pick({ morning_call_auto: true, evening_call_auto: true, evening_call_minutes: true,
+        wake_minutes: true, ai_consent_version: true, ai_consent_at: true }));
     if (input.aiConsent) input.aiConsent = !!profile && hasAIConsent(profile);
     if (!input.aiConsent) delete input.place;
     await scheduler.setRules({
       ...input,
       morningCallAuto: profile?.morning_call_auto ?? true,
+      eveningCallAuto: profile?.evening_call_auto ?? false,
+      eveningMinutes: profile && input.eveningMinutes !== null ? profile.evening_call_minutes : input.eveningMinutes,
       wakeMinutes: profile?.wake_minutes,
     }, profile?.ai_consent_at ? Date.parse(profile.ai_consent_at) : undefined);
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);

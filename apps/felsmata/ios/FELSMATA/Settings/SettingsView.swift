@@ -103,7 +103,7 @@ struct SettingsView: View {
 
     private var callTimes: String {
         guard let profile = store.profile else { return "" }
-        return [MorningCallSetting(profile: profile).summary, profile.eveningCallMinutes.map(ClockTime.text(minutes:))]
+        return [CallTimeSetting(.morning, profile: profile).summary, CallTimeSetting(.evening, profile: profile).summary]
             .compactMap { $0 }.joined(separator: "・")
     }
 

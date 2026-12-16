@@ -25,6 +25,7 @@ const SHIFT = {
 } as const;
 
 export type AnchorKind = keyof typeof SHIFT;
+export type WeekdayShifts = Partial<Record<number, number>>;
 export interface Span { start: number; end: number }
 
 /** アプリが送る規則。予定はタイトルを持たず、時間帯だけ。時刻はエポックミリ秒。 */
@@ -34,8 +35,10 @@ export interface CallRules {
   morningCallAuto?: boolean;
   wakeMinutes?: number;
   /** 日曜=1。本人が確認した差だけをスケジューラから渡す。 */
-  morningShifts?: Partial<Record<number, number>>;
+  morningShifts?: WeekdayShifts;
   eveningMinutes: number | null;
+  eveningCallAuto?: boolean;
+  eveningShifts?: WeekdayShifts;
   bedtimeMinutes: number;
   busy: Span[];
   avoidCalls?: Span[];
@@ -71,22 +74,30 @@ export function weekdayOf(date: string): number {
   return new Date(date).getUTCDay() + 1;
 }
 
-export type WakeRules = Pick<CallRules, "wakeMinutesByWeekday" | "wakeMinutes">;
+type WakeRules = Pick<CallRules, "wakeMinutesByWeekday" | "wakeMinutes">;
+export type AnchorBases = WakeRules & Pick<CallRules, "eveningMinutes">;
 
 export function wakeAt(rules: WakeRules, weekday: number): number | undefined {
   return rules.wakeMinutesByWeekday?.[weekday - 1] ?? rules.wakeMinutes;
 }
 
-export function morningBase(rules: WakeRules, weekday: number): number | undefined {
+export function anchorBase(rules: AnchorBases, kind: AnchorKind, weekday: number): number | undefined {
+  if (kind === "evening") return rules.eveningMinutes ?? undefined;
   const wake = wakeAt(rules, weekday);
   return wake === undefined ? undefined : wake + 20;
 }
 
-function morningTarget(rules: CallRules, date: string): number | null {
-  if (rules.morningMinutes === null || rules.morningCallAuto === false) return rules.morningMinutes;
+function anchorTarget(rules: CallRules, kind: AnchorKind, date: string): number | null {
+  const minutes = rules[`${kind}Minutes`];
+  const automatic = kind === "morning" ? rules.morningCallAuto !== false : rules.eveningCallAuto === true;
+  if (minutes === null || !automatic) return minutes;
   const weekday = weekdayOf(date);
-  const base = morningBase(rules, weekday);
-  return base === undefined ? rules.morningMinutes : base + (rules.morningShifts?.[weekday] ?? 0);
+  const base = anchorBase(rules, kind, weekday);
+  return base === undefined ? minutes : base + (rules[`${kind}Shifts`]?.[weekday] ?? 0);
+}
+
+export function lastCallAt(rules: CallRules, date: string, span = CALL_SPAN_MS): number {
+  return atLocal(date, rules.bedtimeMinutes, rules.timeZone) - span;
 }
 
 /**
@@ -94,12 +105,14 @@ function morningTarget(rules: CallRules, date: string): number | null {
  * 空きがなければ予定の切れ目か設定時刻。本人が避けると決めた帯には置かない。
  */
 export function placeAnchor(rules: CallRules, kind: AnchorKind, date: string): number | null {
-  const minutes = kind === "morning" ? morningTarget(rules, date) : rules.eveningMinutes;
+  const minutes = anchorTarget(rules, kind, date);
   if (minutes === null) return null;
-  const target = atLocal(date, minutes, rules.timeZone);
-  const from = target - SHIFT[kind].earlier;
-  let to = target + SHIFT[kind].later;
-  if (kind === "evening") to = Math.max(target, Math.min(to, atLocal(date, rules.bedtimeMinutes, rules.timeZone) - CALL_SPAN_MS));
+  const requested = atLocal(date, minutes, rules.timeZone);
+  const from = requested - SHIFT[kind].earlier;
+  let to = requested + SHIFT[kind].later;
+  if (kind === "evening") to = Math.min(to, lastCallAt(rules, date));
+  if (from > to) return null;
+  const target = Math.min(requested, to);
   const inside = (at: number) => at >= from && at <= to;
   const busy = occupied(rules);
   const candidates = [target, ...busy.flatMap((span) => [span.end + EVENT_BUFFER_MS, span.start - EVENT_BUFFER_MS - CALL_SPAN_MS])];
@@ -113,14 +126,14 @@ export function placeAnchor(rules: CallRules, kind: AnchorKind, date: string): n
 /** 見直しは先送りだけ。予定の切れ目に余裕がないときは就寝までの最初の空きを探す。 */
 export function reconsiderAt(rules: CallRules, date: string, from: number): number | null {
   const busy = occupied(rules);
-  const until = atLocal(date, rules.bedtimeMinutes, rules.timeZone) - CALL_SPAN_MS;
+  const until = lastCallAt(rules, date);
   const candidates = [from, ...busy.map(({ end }) => end + EVENT_BUFFER_MS)];
   return nearest(candidates.filter((at) => from <= at && at <= until && isFree(busy, at)), from) ?? null;
 }
 
 /** done の日付まで鳴らし終えたとして、now より後に来る次の朝か夜。 */
 export function nextAnchor(rules: CallRules, kind: AnchorKind, now: number, done: string | undefined): Placed | null {
-  if ((kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return null;
+  if (rules[`${kind}Minutes`] === null) return null;
   const today = localDate(now, rules.timeZone);
   for (let offset = -1; offset <= 8; offset += 1) {
     const date = addDays(today, offset);
@@ -183,11 +196,11 @@ export function placeNudges(
 }
 
 /** 鳴らし直しも予定を避ける。避けられないときは鳴らし直さない。 */
-export function retryAfter(rules: CallRules | undefined, rangAt: number): number | null {
+export function retryAfter(rules: CallRules | undefined, rangAt: number, eveningDate?: string): number | null {
   const at = rangAt + RETRY_AFTER_MS;
-  return !rules || canRetry(rules, at) ? at : null;
+  return !rules || canRetry(rules, at, eveningDate) ? at : null;
 }
 
-export function canRetry(rules: CallRules, at: number): boolean {
-  return isFree(occupied(rules), at);
+export function canRetry(rules: CallRules, at: number, eveningDate?: string): boolean {
+  return (!eveningDate || at <= lastCallAt(rules, eveningDate)) && isFree(occupied(rules), at);
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { morningBase, type AnchorKind, type CallRules, type WakeRules } from "./call-rules";
+import { anchorBase, type AnchorBases, type AnchorKind, type WeekdayShifts } from "./call-rules";
 import { missedReason } from "./ring-decision";
 
 const DAY = 86_400_000;
@@ -15,8 +15,17 @@ export function missedLabel(weekday: number, kind: AnchorKind): string {
 export const missedRule = z.strictObject({
   kind: z.literal("missed"), callKind: kind, at, weekday, reason: missedReason,
   preferredMinutes: z.number().int().min(0).max(1439).nullable(),
+  adjustsTime: z.literal(true).optional(),
+}).transform(rule => {
+  // 以前の夜の「記録だけ」には希望時刻があっても、時刻変更の承認は含まれない。
+  return rule.callKind === "evening" && !rule.adjustsTime ? { ...rule, preferredMinutes: null } : rule;
 });
 export type MissedRule = z.infer<typeof missedRule>;
+
+export function preferredTime({ callKind, preferredMinutes }: Pick<MissedRule, "callKind" | "preferredMinutes">): number | null {
+  if (preferredMinutes === null) return null;
+  return callKind === "evening" && preferredMinutes < 12 * 60 ? preferredMinutes + 1440 : preferredMinutes;
+}
 
 interface HistorySlot {
   answers: boolean[];
@@ -25,7 +34,8 @@ interface HistorySlot {
 
 export interface RingHistory {
   slots: Record<string, HistorySlot>;
-  morningShifts: NonNullable<CallRules["morningShifts"]>;
+  morningShifts: WeekdayShifts;
+  eveningShifts?: WeekdayShifts;
   pending?: MissedCall & { until: number };
   missed?: MissedCall;
 }
@@ -48,17 +58,30 @@ export function settleAnswer(history: RingHistory, now: number, answered?: Ancho
   if (history.missed && now - history.missed.at > DAY) delete history.missed;
 }
 
-export function confirmMissed(history: RingHistory, rule: MissedRule, rules: WakeRules): void {
-  const { callKind, weekday, at, reason, preferredMinutes } = rule;
+const limits = {
+  morning: { min: -30, max: 180 },
+  evening: { min: -120, max: 120 },
+};
+
+export function confirmMissed(history: RingHistory, rule: MissedRule, rules: AnchorBases): void {
+  const { callKind, weekday, at, reason } = rule;
   const slot = slotFor(history, callKind, weekday);
   if (slot.feedback && at <= slot.feedback.at) return;
   slot.feedback = { at, reason };
-  if (callKind !== "morning") return;
-  const previous = history.morningShifts[weekday] ?? 0;
-  const base = morningBase(rules, weekday);
-  if (preferredMinutes !== null && base === undefined) throw new Error("missing_wake_target");
-  const shift = preferredMinutes !== null && base !== undefined
-    ? 15 * Math.round((preferredMinutes - base) / 15)
-    : reason === "sleeping" ? previous + 30 : previous;
-  history.morningShifts[weekday] = Math.min(180, Math.max(-30, shift));
+  const preferred = preferredTime(rule);
+  let shift: number;
+  if (preferred === null) {
+    if (callKind !== "morning" || reason !== "sleeping") return;
+    shift = (history.morningShifts[weekday] ?? 0) + 30;
+  } else {
+    const base = anchorBase(rules, callKind, weekday);
+    if (base === undefined) {
+      if (callKind === "morning") throw new Error("missing_wake_target");
+      return;
+    }
+    shift = 15 * Math.round((preferred - base) / 15);
+  }
+  const { min, max } = limits[callKind];
+  const shifts = history[`${callKind}Shifts`] ??= {};
+  shifts[weekday] = Math.min(max, Math.max(min, shift));
 }

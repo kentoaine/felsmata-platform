@@ -17,9 +17,8 @@ struct OnboardingView: View {
     @State private var lifestyle: String?
     @State private var wake = ClockTime.date(minutes: 450)
     @State private var bed = ClockTime.date(minutes: 0)
-    @State private var morning = MorningCallSetting()
-    @State private var eveningOn = true
-    @State private var evening = ClockTime.date(minutes: 1320)
+    @State private var morning = CallTimeSetting(.morning)
+    @State private var evening = CallTimeSetting(.evening)
     @State private var chosenCategories: Set<String> = []
     @State private var granted: Set<String> = []
     @State private var saving = false
@@ -163,9 +162,8 @@ struct OnboardingView: View {
             }
         case .calls:
             VStack(spacing: 12) {
-                callRow("sun.max", "朝", isOn: $morning.enabled, time: morning.automatic ? nil : $morning.time)
-                if morning.enabled { MorningCallMode(automatic: $morning.automatic) }
-                callRow("moon", "夜", isOn: $eveningOn, time: $evening)
+                callRow("sun.max", setting: $morning)
+                callRow("moon", setting: $evening)
             }
         case .permissions:
             VStack(spacing: 10) {
@@ -184,7 +182,7 @@ struct OnboardingView: View {
             VStack(spacing: 10) {
                 summary("person", nickname.isEmpty ? "—" : nickname)
                 summary("bed.double", "\(ClockTime.text(bed)) – \(ClockTime.text(wake))")
-                summary("phone", [morning.summary, eveningOn ? ClockTime.text(evening) : nil].compactMap { $0 }.joined(separator: "・"))
+                summary("phone", [morning.summary, evening.summary].compactMap { $0 }.joined(separator: "・"))
             }
         }
     }
@@ -217,7 +215,9 @@ struct OnboardingView: View {
         .card()
     }
 
-    private func callRow(_ symbol: String, _ title: String, isOn: Binding<Bool>, time: Binding<Date>?) -> some View {
+    @ViewBuilder
+    private func callRow(_ symbol: String, setting: Binding<CallTimeSetting>) -> some View {
+        let title = setting.wrappedValue.period.rawValue
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .semibold))
@@ -226,14 +226,15 @@ struct OnboardingView: View {
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
             Text(title).font(.system(size: 16, weight: .bold))
             Spacer()
-            if isOn.wrappedValue, let time {
-                DatePicker(title, selection: time, displayedComponents: .hourAndMinute).labelsHidden()
+            if setting.wrappedValue.enabled && !setting.wrappedValue.automatic {
+                DatePicker(title, selection: setting.time, displayedComponents: .hourAndMinute).labelsHidden()
             }
-            Toggle(title, isOn: isOn).labelsHidden().tint(Theme.fill)
+            Toggle(title, isOn: setting.enabled).labelsHidden().tint(Theme.fill)
         }
         .padding(.horizontal, 14)
         .frame(height: 64)
         .card()
+        if setting.wrappedValue.enabled { CallTimeMode(setting: setting) }
     }
 
     private func permission(_ symbol: String, _ title: String, request: @escaping () async -> Bool) -> some View {
@@ -280,17 +281,17 @@ struct OnboardingView: View {
     private func finish() async {
         saving = true
         defer { saving = false }
-        let patch = ProfilePatch(
+        var patch = ProfilePatch(
             displayName: nickname.trimmingCharacters(in: .whitespaces),
             lifeContext: lifestyle ?? "",
             bedtimeMinutes: ClockTime.bedtimeMinutes(bed),
             wakeMinutes: min(720, max(240, ClockTime.minutes(wake))),
-            morningCallMinutes: .some(morning.minutes), morningCallAuto: morning.automatic,
-            eveningCallMinutes: .some(eveningOn ? ClockTime.eveningMinutes(evening) : nil),
             onboarded: true,
             categories: Self.categoryOptions.filter(chosenCategories.contains).enumerated().map { index, name in
                 .init(name: name, color: TaskMapping.palette[index % TaskMapping.palette.count])
             })
+        morning.write(to: &patch)
+        evening.write(to: &patch)
         do {
             try await store.update(patch)
             await store.refreshDay()
