@@ -3,30 +3,42 @@ import GRDB
 
 /// 通話まわりの操作。通話を始める・まとめをやり直す・確かめていない項目を出す・反映した記憶を見て消す。
 extension Store {
-    func scheduleCalls(now: Date) async {
+    @discardableResult
+    func scheduleCalls(now: Date, background: Bool = false) async -> Bool {
+        guard !schedulingStopped, !Task.isCancelled else { return false }
         let previous = callScheduleWrite
-        let write = Task<Void, Never> {
-            await previous?.value
-            guard !Task.isCancelled, let profile else { return }
+        let write = Task<Bool, Never> {
+            _ = await previous?.value
+            guard !Task.isCancelled, !schedulingStopped else { return false }
             do {
+                if background { try await prepareBackgroundSchedule() }
+                guard !schedulingStopped, let profile else { return false }
                 let timing = try database.callTiming(now: now)
+                let history = try database.metrics(lastDays: CallPlanner.wakeHistoryDays)
                 let from = now.addingTimeInterval(-EventEnd.callDelay)
                 let upcoming = sources.events(from, now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 86_400)))
-                let rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
-                                              currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks)
+                var rules = CallPlanner.rules(profile: profile, events: upcoming, now: now, timing: timing,
+                                              currentPlace: sources.currentPlace(), lifeBlocks: lifeBlocks, metrics: history)
                 let possible = rules.checkinAfter.map { ScheduledCalls.Ring(at: $0.addingTimeInterval(EventEnd.callDelay), kind: "checkin") }
                 let safe = EventEnd.times(events: upcoming, calls: possible, profile: profile, blocks: lifeBlocks, now: now)
                 try await EventEnd.cancelPending(keeping: safe, database: database)
                 try Task.checkCancellation()
+                guard !schedulingStopped, profile.allowsAdditionalAI == self.profile?.allowsAdditionalAI else { return false }
+                if let place = rules.place, sources.currentPlace()?.current(at: now)?.scheduleLabel != place.label {
+                    rules.place = nil
+                }
                 let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
+                try Task.checkCancellation()
                 let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
                 try await EventEnd.schedule(dates, database: database)
+                return true
             } catch {
-                Self.logger.error("schedule_update_failed")
+                if !Task.isCancelled { Self.logger.error("schedule_update_failed") }
+                return false
             }
         }
         callScheduleWrite = write
-        await withTaskCancellationHandler { await write.value } onCancel: { write.cancel() }
+        return await withTaskCancellationHandler { await write.value } onCancel: { write.cancel() }
     }
 
     func sendEventTasks() async {

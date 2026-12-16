@@ -48,33 +48,21 @@ final class PlaceVisits {
     func clear() { last = nil }
 
     func reading(point: CLLocation?, places: [SavedPlace]) -> PlaceReading? {
-        if let point, point.timestamp > (last?.at ?? .distantPast) {
-            guard let place = SavedPlace.nearest(to: point, in: places) else { return nil }
-            return PlaceReading(label: place.label, measuredAt: point.timestamp)
+        if let last, last.entered, let place = places.first(where: { $0.id == last.id }) {
+            return PlaceReading(label: place.label, measuredAt: last.at, untilExit: true)
         }
-        guard let last, last.entered, let place = places.first(where: { $0.id == last.id }) else { return nil }
-        return PlaceReading(label: place.label, measuredAt: last.at)
+        guard let point, point.timestamp > (last?.at ?? .distantPast),
+              let place = SavedPlace.nearest(to: point, in: places) else { return nil }
+        return PlaceReading(label: place.label, measuredAt: point.timestamp)
     }
 
-    func receive(_ change: PlaceCrossing, authorized: Bool, places: [SavedPlace], store: Store) async {
+    func accept(_ change: PlaceCrossing, authorized: Bool, places: [SavedPlace]) -> Bool {
         guard authorized, places.contains(where: { $0.id == change.id }),
-              change.at >= (last?.at ?? .distantPast) else { return }
-        if !change.entered, let last, last.entered, last.id != change.id { return }
+              change.at >= (last?.at ?? .distantPast) else { return false }
+        if let last, last.id == change.id, last.entered == change.entered { return false }
+        if !change.entered, let last, last.entered, last.id != change.id { return false }
         last = change
-        do {
-            if store.profile == nil {
-                let me: MeResponse = try await store.api.get("/v1/me")
-                try Task.checkCancellation()
-                if store.profile == nil {
-                    store.lifeBlocks = try store.database.lifeBlocks()
-                    store.profile = me.profile
-                }
-            }
-            guard last == change, !Task.isCancelled else { return }
-            await store.scheduleCalls(now: change.at)
-        } catch {
-            Store.logger.error("region_profile_unavailable")
-        }
+        return true
     }
 }
 
@@ -83,14 +71,14 @@ final class RegionWake {
     private var background: UIBackgroundTaskIdentifier = .invalid
     private var task: Task<Void, Never>?
 
-    func run(_ operation: @escaping @MainActor () async -> Void) {
+    func run(at date: Date, storeWhenReady: @escaping BackgroundSync.StoreProvider) {
         background = UIApplication.shared.beginBackgroundTask(withName: "PlaceCrossing") { [weak self] in
             self?.finish()
         }
         task = Task {
             defer { finish() }
             guard !Task.isCancelled else { return }
-            await operation()
+            _ = await BackgroundSync.run(now: date, storeWhenReady: storeWhenReady)
         }
     }
 

@@ -7,26 +7,26 @@ struct RingStatusTests {
     private let clock: (Date) -> String = { _ in "12:04" }
 
     @Test func registrationNeedsBothATokenAndAStore() {
-        let state = VoipRegistration.unregistered
+        let state = PushRegistration.unregistered
         #expect(!state.shouldSend(token: nil, hasStore: true, serverDevice: false))
         #expect(!state.shouldSend(token: "", hasStore: true, serverDevice: false))
         #expect(!state.shouldSend(token: "aa", hasStore: false, serverDevice: false))
     }
 
     @Test func firstRegistrationAndFailedRegistrationAreSent() {
-        #expect(VoipRegistration.unregistered.shouldSend(token: "aa", hasStore: true))
-        #expect(VoipRegistration.failed(reason: "通信できない").shouldSend(token: "aa", hasStore: true))
+        #expect(PushRegistration.unregistered.shouldSend(token: "aa", hasStore: true))
+        #expect(PushRegistration.failed(reason: "通信できない").shouldSend(token: "aa", hasStore: true))
     }
 
     @Test func failedUnregistrationAllowsRegistrationWhenATokenArrives() {
-        let state = VoipRegistration.unregisterFailed(reason: "通信できない")
+        let state = PushRegistration.unregisterFailed(reason: "通信できない")
         #expect(!state.shouldSend(token: nil, hasStore: true))
         #expect(state.shouldSend(token: "aa", hasStore: true))
     }
 
     @Test func registrationRenewsWhenTheTokenChangesOrTheServerLostIt() {
         let now = Date.now
-        let state = VoipRegistration.registered(token: "aa", at: now)
+        let state = PushRegistration.registered(token: "aa", at: now)
         #expect(state.shouldSend(token: "bb", hasStore: true, serverDevice: true, now: now))
         #expect(state.shouldSend(token: "aa", hasStore: true, serverDevice: false, now: now))
         #expect(!state.shouldSend(token: "aa", hasStore: true, serverDevice: true, now: now))
@@ -34,7 +34,7 @@ struct RingStatusTests {
 
     @Test func registrationRenewsAtTwelveHoursSinceSuccess() {
         let registeredAt = Date(timeIntervalSince1970: 0)
-        let state = VoipRegistration.registered(token: "aa", at: registeredAt)
+        let state = PushRegistration.registered(token: "aa", at: registeredAt)
         let renewal = registeredAt.addingTimeInterval(12 * 3600)
         #expect(!state.shouldSend(token: "aa", hasStore: true, now: renewal.addingTimeInterval(-1)))
         #expect(state.shouldSend(token: "aa", hasStore: true, now: renewal))
@@ -42,12 +42,12 @@ struct RingStatusTests {
     }
 
     @Test func registrationShowsTheTimeOfSuccessOrTheReasonForFailure() {
-        #expect(VoipRegistration.unregistered.note() == "このiPhoneは未登録")
-        let registered = VoipRegistration.registered(token: "aa", at: .now)
+        #expect(PushRegistration.unregistered.note() == "このiPhoneは未登録")
+        let registered = PushRegistration.registered(token: "aa", at: .now)
         #expect(registered.note(clock: clock) == "このiPhoneの登録 12:04 済み")
-        let failed = VoipRegistration.failed(reason: "通信できない")
+        let failed = PushRegistration.failed(reason: "通信できない")
         #expect(failed.note() == "このiPhoneの登録に失敗（通信できない）")
-        let unregisterFailed = VoipRegistration.unregisterFailed(reason: "通信できない")
+        let unregisterFailed = PushRegistration.unregisterFailed(reason: "通信できない")
         #expect(unregisterFailed.note() == "このiPhoneの登録の解除に失敗（通信できない）")
     }
 
