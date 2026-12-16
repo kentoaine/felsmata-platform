@@ -14,6 +14,7 @@
 		0710101C1992A0997F01AFDF /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AC3CFEB024C6DBE0F52632 /* OnboardingView.swift */; };
 		08042C01CD4CB048E105772E /* Store+DayInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C949922046C0877A75750229 /* Store+DayInput.swift */; };
 		0FEBA6B64D6309A4D83092D3 /* CallKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2117BA3C5C63C5560A9014ED /* CallKitService.swift */; };
+		111F5CFB52366C1AC53CC53E /* BackgroundSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E472B9D808237AF544ABA9D3 /* BackgroundSyncTests.swift */; };
 		1182FB97F2A1268227D5DFA8 /* ConditionEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B2569E975442EBD274DD4B /* ConditionEstimator.swift */; };
 		11DF9A87F8CD5CCCEA493BD3 /* CallUnsavedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97BD0038C2174139EF1993E0 /* CallUnsavedView.swift */; };
 		160CB5000B5900B2FD7FA5B5 /* EaseSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FBD72E7D0998A3102D5E9B3 /* EaseSignal.swift */; };
@@ -344,6 +345,7 @@
 		DA40C0E0DE7D7973ADFC4D19 /* CallFailure.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFailure.swift; sourceTree = "<group>"; };
 		DB7FA7D9E70B1C90DE4BC0C9 /* TaskKinds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskKinds.swift; sourceTree = "<group>"; };
 		DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
+		E472B9D808237AF544ABA9D3 /* BackgroundSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSyncTests.swift; sourceTree = "<group>"; };
 		E5A6D2DECBCC83E3B11DB5DC /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		E7054C552520CD5B8EA034F7 /* Store+Calls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+Calls.swift"; sourceTree = "<group>"; };
 		E726FF59F99FE57E98D32F57 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
@@ -411,6 +413,7 @@
 			isa = PBXGroup;
 			children = (
 				38C471254C69435264090AFF /* AgreedStartTests.swift */,
+				E472B9D808237AF544ABA9D3 /* BackgroundSyncTests.swift */,
 				A6AFEAFB781B36D388483A09 /* CallFailureTests.swift */,
 				3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */,
 				CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */,
@@ -1005,6 +1008,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				2689079056E36D66A6E04DB1 /* AgreedStartTests.swift in Sources */,
+				111F5CFB52366C1AC53CC53E /* BackgroundSyncTests.swift in Sources */,
 				D6B27ED82CE6D39F35BAA949 /* CallFailureTests.swift in Sources */,
 				674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */,
 				55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */,
