@@ -17,6 +17,7 @@ declare
   new_task uuid := gen_random_uuid();
   tasks jsonb;
   steps jsonb;
+  plans jsonb;
   memories jsonb;
   weights jsonb;
   skip_weight jsonb;
@@ -34,9 +35,10 @@ begin
   skip_weight := jsonb_build_object('item_id', weight_item, 'kind', 'slides', 'phase_key', 'material', 'multiplier', 1, 'skip', true);
   weights := jsonb_build_array(skip_weight,
     jsonb_build_object('item_id', restore_item, 'kind', 'slides', 'phase_key', 'build', 'multiplier', 1, 'skip', false));
+  plans := jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_id', new_task,
+    'planned_at', '2026-12-17 14:00+09', 'due_at', '2026-12-18 18:00+09'));
   memories := jsonb_build_array(
-    jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '長く覚えること', 'expires_at', null, 'category', null),
-    jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '予定を動かす', 'expires_at', now() + interval '2 days', 'category', null));
+    jsonb_build_object('item_id', memory_item, 'kind', 'long', 'body', '長く覚えること', 'expires_at', null, 'category', null));
   insert into public.fm_task_kind_weights (kind, phase_key, multiplier, skip, source) values ('slides', 'build', 0.5, false, 'call');
 
   -- 記憶か重みのどちらか1件がなければ、何も書かずに null を返す。
@@ -48,6 +50,10 @@ begin
     then raise exception 'task の項目に重みが付いた反映が通った'; end if;
   if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', '[]', '[]', jsonb_build_array(skip_weight || jsonb_build_object('item_id', plan_item)), colors, true) is not null
     then raise exception 'plan の項目が重みだけで通った'; end if;
+  if public.fm_apply_call_review(call, array[task_item, plan_item], tasks, steps, plans,
+    jsonb_build_array(jsonb_build_object('item_id', plan_item, 'kind', 'short', 'body', '予定を動かす',
+      'expires_at', now() + interval '2 days')), '[]', colors, true) is not null
+    then raise exception 'plan に短期記憶を付けて反映できた'; end if;
   if public.fm_apply_call_review(call, array[weight_item, gen_random_uuid()], '[]', '[]', '[]', '[]', weights, colors, true) is not null
     then raise exception '通話の項目でない ID が混ざった反映が通った'; end if;
   begin
@@ -68,7 +74,7 @@ begin
     or (select multiplier from public.fm_task_kind_weights where phase_key = 'build') <> 0.5
     then raise exception '失敗した反映で書き込みが残った'; end if;
 
-  if public.fm_apply_call_review(call, array[task_item, weight_item, restore_item, memory_item, plan_item], tasks, steps, '[]', memories, weights, colors, true) <> 5
+  if public.fm_apply_call_review(call, array[task_item, weight_item, restore_item, memory_item, plan_item], tasks, steps, plans, memories, weights, colors, true) is distinct from 5
     then raise exception '反映した件数が違う'; end if;
   if not exists (select 1 from public.fm_tasks where id = new_task and kind = 'slides' and quantity = 20 and decompose_failed and source = 'call')
     then raise exception 'タスクに類型と量が書かれなかった'; end if;
@@ -76,19 +82,44 @@ begin
     then raise exception '省略の重みが書かれなかった'; end if;
   if exists (select 1 from public.fm_task_kind_weights where kind = 'slides' and phase_key = 'build')
     then raise exception '基準に戻した重みの行が消えなかった'; end if;
-  if (select count(*) from public.fm_memories where call_id = call) <> 2
-    or exists (select 1 from public.fm_memories where call_id = call and body in ('構成を省略する', '作る工程を基準に戻す'))
-    then raise exception '重みの項目が記憶にも入った'; end if;
+  if not exists (select 1 from public.fm_tasks where id = new_task
+      and planned_at = '2026-12-17 14:00+09' and due_at = '2026-12-18 18:00+09')
+    then raise exception '合意した開始と締切が反映されなかった'; end if;
+  if (select count(*) from public.fm_memories where call_id = call) <> 1
+    or not exists (select 1 from public.fm_memories where call_id = call
+      and body = '長く覚えること' and context_kind is null and context is null)
+    then raise exception '通常の記憶に計画や重みが混ざった'; end if;
 
   -- 反映の再送では、あとから変わった重みを書き戻さない。
   update public.fm_task_kind_weights set multiplier = 2, skip = false where kind = 'slides' and phase_key = 'material';
   insert into public.fm_task_kind_weights (kind, phase_key, multiplier, skip, source) values ('slides', 'build', 0.75, false, 'call');
-  if public.fm_apply_call_review(call, array[task_item, weight_item, restore_item, memory_item, plan_item], tasks, steps, '[]', memories, weights, colors, true) <> 5
+  if public.fm_apply_call_review(call, array[task_item, weight_item, restore_item, memory_item, plan_item], tasks, steps, plans, memories, weights, colors, true) is distinct from 5
     then raise exception '再送の件数が違う'; end if;
   if (select multiplier from public.fm_task_kind_weights where phase_key = 'material') <> 2
     or (select multiplier from public.fm_task_kind_weights where phase_key = 'build') <> 0.75
     or (select count(*) from public.fm_tasks where source = 'call') <> 1
     then raise exception '再送で重みまたはタスクを書き戻した'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '開始と締切を動かす') returning id into plan_item;
+  plans := jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_id', new_task,
+    'planned_at', '2026-12-19 14:00+09', 'due_at', '2026-12-20 18:00+09'));
+  if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', plans, '[]', '[]', colors, true) is distinct from 1
+    then raise exception 'plan 単独の承認に失敗した'; end if;
+  if exists (select 1 from public.fm_memories where call_id = call)
+    or not exists (select 1 from public.fm_tasks where id = new_task
+      and planned_at = '2026-12-19 14:00+09' and due_at = '2026-12-20 18:00+09')
+    then raise exception 'plan 単独の承認で記憶が増えたか、開始と締切が変わらなかった'; end if;
+  if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', plans,
+    jsonb_build_array(jsonb_build_object('item_id', plan_item, 'kind', 'long', 'body', '再送')), '[]', colors, true) is not null
+    then raise exception '承認済みの plan に記憶を添えて再送できた'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '時刻のない合意') returning id into plan_item;
+  if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 1
+    then raise exception 'タスクと時刻のない plan の承認に失敗した'; end if;
+  if exists (select 1 from public.fm_memories where call_id = call)
+    then raise exception 'タスクと時刻のない plan が記憶に入った'; end if;
 
   -- 同じ(類型, 工程)の重みが複数あっても、項目の順であとのものが残る。
   insert into public.fm_calls (kind) values ('manual') returning id into call;

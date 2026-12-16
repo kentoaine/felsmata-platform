@@ -16,7 +16,7 @@ import {
   suggestStepTitles, weightRow, type PlanSettings, type SaveOutcome, type TaskContext,
 } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
-import { activeMemories } from "./memories";
+import { recentLongMemories } from "./memories";
 import { taskKinds } from "./task-kinds";
 
 const id = z.object({ id: z.uuid() });
@@ -160,8 +160,8 @@ async function keepAsFailed(db: Db, task: z.infer<typeof taskRow>, title: string
 }
 
 async function taskContext(db: Db, task: TaskWithSteps): Promise<TaskContext> {
-  const [{ long }, category] = await Promise.all([
-    activeMemories(db, new Date().toISOString()),
+  const [long, category] = await Promise.all([
+    recentLongMemories(db, "all"),
     task.category_id ? db.select("fm_categories", `select=*&id=eq.${task.category_id}`, categoryRow) : Promise.resolve([]),
   ]);
   return { memories: long.map((memory) => memory.body), category: category[0]?.name ?? null };

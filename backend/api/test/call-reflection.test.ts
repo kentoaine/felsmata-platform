@@ -87,6 +87,7 @@ function fakeDb(options: {
         return json([]);
       case "fm_memories":
         if (method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+        if (searchParams.has("context_kind")) return json([]);
         return json(memories.filter((memory) => memory.kind === searchParams.get("kind")?.slice(3)));
       case "fm_tasks": {
         const ids = searchParams.get("id");
@@ -283,7 +284,6 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(report?.fm_task_steps.reduce((sum, step) => sum + step.minutes, 0)).toBe(estimate.totalMinutes);
     expect(report?.fm_task_steps[0]?.title).toBe("課題とテーマを確認するの1つ目");
     expect(memories.map((memory) => `${memory.kind}:${memory.body}`)).toEqual([
-      "short:英語プレゼンのスライドを今日19時から25分",
       "long:ゼミは毎週水曜3限。研究テーマは河川の土砂輸送で、いまは実験データの整理",
       "short:今週はバイトが多い",
     ]);

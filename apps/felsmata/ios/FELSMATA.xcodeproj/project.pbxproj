@@ -13,6 +13,7 @@
 		05E6FB84558706C96E820052 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = FE25AE558B81A5A3D72ADC4A /* Supabase */; };
 		0710101C1992A0997F01AFDF /* OnboardingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5AC3CFEB024C6DBE0F52632 /* OnboardingView.swift */; };
 		08042C01CD4CB048E105772E /* Store+DayInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = C949922046C0877A75750229 /* Store+DayInput.swift */; };
+		086BDC295F98906244A123E2 /* MemoryModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CBDB35A8D8A9D073A7B3D9D /* MemoryModels.swift */; };
 		0FEBA6B64D6309A4D83092D3 /* CallKitService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2117BA3C5C63C5560A9014ED /* CallKitService.swift */; };
 		111F5CFB52366C1AC53CC53E /* BackgroundSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E472B9D808237AF544ABA9D3 /* BackgroundSyncTests.swift */; };
 		1182FB97F2A1268227D5DFA8 /* ConditionEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7B2569E975442EBD274DD4B /* ConditionEstimator.swift */; };
@@ -138,6 +139,7 @@
 		D137D9447EAFE190003CA37B /* LifeBlockSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ED4422C1BFCBC1422294818 /* LifeBlockSettings.swift */; };
 		D2120870A5C0E6DF9B2D976C /* EventEnd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D8C7299E677409CB9BDACF7 /* EventEnd.swift */; };
 		D2758F7BFF3998A54E0B25ED /* FocusLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */; };
+		D481A4C14A83BEEBDAA3C038 /* MemoryContextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29EC1A0B05ACB60EEECEC244 /* MemoryContextTests.swift */; };
 		D490C20067FDEECBFC3F4522 /* WatchCaptureProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3279560D79BEBA56FC2A1A20 /* WatchCaptureProcessor.swift */; };
 		D615C45B49FDECA0882A3E82 /* TaskAddTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D14A24079511D581FE6F78C /* TaskAddTests.swift */; };
 		D6B27ED82CE6D39F35BAA949 /* CallFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6AFEAFB781B36D388483A09 /* CallFailureTests.swift */; };
@@ -247,6 +249,7 @@
 		24DC5C53D8C25E9DEA16FE72 /* WorkStyleSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkStyleSettings.swift; sourceTree = "<group>"; };
 		2602DBD073CDC54B7B52D57D /* CallSlotTools.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallSlotTools.swift; sourceTree = "<group>"; };
 		2831F33B0AC7155B2E3A9069 /* WatchCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCapture.swift; sourceTree = "<group>"; };
+		29EC1A0B05ACB60EEECEC244 /* MemoryContextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryContextTests.swift; sourceTree = "<group>"; };
 		2A52AB0136BA5D068E537912 /* LifeBlockDatabaseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlockDatabaseTests.swift; sourceTree = "<group>"; };
 		2AAF2C6A8C382952E14BD989 /* PlaceReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceReader.swift; sourceTree = "<group>"; };
 		2DA982D1170502B047419ABD /* WatchCaptureLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureLibraryTests.swift; sourceTree = "<group>"; };
@@ -300,6 +303,7 @@
 		878546F6ACC08D65657FA3BE /* AppDelegate+Push.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppDelegate+Push.swift"; sourceTree = "<group>"; };
 		89D069D6D48D2AAE2A68D5F4 /* WatchCaptureLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchCaptureLibrary.swift; sourceTree = "<group>"; };
 		8B90544A33ACEEFB67F4EDEB /* EaseSignalTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EaseSignalTests.swift; sourceTree = "<group>"; };
+		8CBDB35A8D8A9D073A7B3D9D /* MemoryModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryModels.swift; sourceTree = "<group>"; };
 		8D14A24079511D581FE6F78C /* TaskAddTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskAddTests.swift; sourceTree = "<group>"; };
 		8DFFC8F7F1C15B6CA47C5872 /* FELSMATA.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FELSMATA.entitlements; sourceTree = "<group>"; };
 		8ED4422C1BFCBC1422294818 /* LifeBlockSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlockSettings.swift; sourceTree = "<group>"; };
@@ -440,6 +444,7 @@
 				FB086D0B9121C8938A9F68BE /* LifeBlockScheduleTests.swift */,
 				244D6724B6E0F70F7120D123 /* LifeBlockStoreTests.swift */,
 				364C19EE51FC84BEA009CA84 /* LogicTests.swift */,
+				29EC1A0B05ACB60EEECEC244 /* MemoryContextTests.swift */,
 				F47D0FFEB8544619002C2594 /* MemoryRankingTests.swift */,
 				581B8F957E53747231AA71DD /* NotedItemTests.swift */,
 				F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */,
@@ -598,6 +603,7 @@
 				5406435405F86AA28C651D63 /* LifeBlock.swift */,
 				B2A52147C4EA01F689D5586F /* LifeBlockSchedule.swift */,
 				5D89835E317CCCD82A85FA2B /* LocalDatabase.swift */,
+				8CBDB35A8D8A9D073A7B3D9D /* MemoryModels.swift */,
 				E5A6D2DECBCC83E3B11DB5DC /* Models.swift */,
 				F715B166C016BB011286F703 /* QuickTaskDraft.swift */,
 				81CB59A021FFD005634FA149 /* ShareStatus.swift */,
@@ -963,6 +969,7 @@
 				699C23DF6F0CEB756B45B529 /* LifeRoutineEditor.swift in Sources */,
 				F7CA1E7885E1D56028DBFB44 /* LocalDatabase.swift in Sources */,
 				8A5D6C80A71D36D821FA2A06 /* MemoryIndex.swift in Sources */,
+				086BDC295F98906244A123E2 /* MemoryModels.swift in Sources */,
 				E1C383613E5C034C1A748F77 /* MemorySettings.swift in Sources */,
 				E5F48E57D6950BFDA30579F7 /* MetricBuilder.swift in Sources */,
 				A76784A92D9B1E38EDF563AF /* MetricDetailView.swift in Sources */,
@@ -1040,6 +1047,7 @@
 				722979AC94617D2649D5CF6A /* LifeBlockScheduleTests.swift in Sources */,
 				DEF5D27056EC12CEC8FB9ED3 /* LifeBlockStoreTests.swift in Sources */,
 				A8B5CBB60D170C5B1A34595D /* LogicTests.swift in Sources */,
+				D481A4C14A83BEEBDAA3C038 /* MemoryContextTests.swift in Sources */,
 				2C5BF254B1A89DCCDC5D5516 /* MemoryRankingTests.swift in Sources */,
 				9E0E13E1318902020593C435 /* NotedItemTests.swift in Sources */,
 				8FE71166B19FFF281121CD68 /* PlaceHistoryTests.swift in Sources */,

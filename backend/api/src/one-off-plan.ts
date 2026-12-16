@@ -19,6 +19,13 @@ export function mentionsDatedTime(text: string) {
   return !recurring.test(line) && !!line.match(dateWord) && /時(?!間)|\d:\d|午後/u.test(line);
 }
 
+export function mentionsOneOffTime(text: string) {
+  if (!mentionsDatedTime(text)) return false;
+  const line = compact(text);
+  const weekdayOnly = line.match(dateWord)?.every(word => /^[日月火水木金土]曜$/u.test(word));
+  return !weekdayOnly || !/得意|苦手|向(?:く|かない)|集中|はかど|捗|進(?:む|まない|みやすい)|しやすい|しにくい/u.test(line);
+}
+
 function spokenDate(line: string, today: string): string | undefined {
   const dates = line.match(dateWord);
   if (dates?.length !== 1 || !dates[0]) return;

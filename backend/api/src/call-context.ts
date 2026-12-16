@@ -1,4 +1,5 @@
 import { addDays, chooseTaskQuestion, conditionDrivers, localDate, planDayStart, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
+import { selectCallMemories } from "./call-memories";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
 import { eveningGoal, type eveningCandidates } from "./evening";
@@ -45,8 +46,6 @@ export interface CallVariables {
 }
 
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
-// 端末の MemoryIndex は本文を先頭300字で切る。
-const LOCAL_MEMORY_LIMIT = 300;
 
 export const MANUAL_OPENINGS = [
   "{name}どないしたん？",
@@ -61,7 +60,7 @@ const GOALS: Record<CallKind, string> = {
   morning: "今日の予定とタスクを短く確認し、3分以内にこちらの案を1つずつ確かめて、始める時刻の合意を取る。",
   evening: "今日できたことを確かめ、続きがあれば次に取り組む時刻を相談し、就寝の時刻を確認して早めに切り上げる。",
   checkin: "いまの空き時間に何を1つやるかを決めて、すぐ始められる状態にする。",
-  nudge: "合意した時刻を過ぎてもまだ始めていないタスクを、いまから25分だけ始められる状態にする。いま無理なら責めずに理由を1つだけ聞き、次にいつやるかを決め直して plan として start を拾う。",
+  nudge: "合意した時刻を過ぎてもまだ始めていないタスクを、いまの場所と時間帯に向くなら25分だけ始められる状態にする。いま無理なら次に取り組む時刻を相談する。",
   manual: "本人の用件を聞き、タスクと予定に関わることなら案を出して一緒に決める。",
 };
 
@@ -157,7 +156,7 @@ function nextDayLabel(input: CallContextInput) {
   return localDate(Date.parse(input.now), input.timeZone) === input.plan.date ? "明日" : "起きたあと";
 }
 
-function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean): string {
+function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean, hasPlaceOrTime: boolean): string {
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
   if (deferWork) return `${name}次に作業できる時間を一緒に決めよか？`;
   if (input.style === "reduce") {
@@ -166,39 +165,26 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
   }
   switch (input.kind) {
     case "morning":
-      return firstFocus
+      return firstFocus && !hasPlaceOrTime
         ? `${name}おはよう。今日は${firstFocus}から始める案を作ったで。聞いてくれる？`
         : `${name}おはよう。今日の予定を見て案を作ったで。聞いてくれる？`;
     case "evening":
       return `${name}おつかれさん。今日の分を一緒に確かめて、${nextDayLabel(input)}どこに置くか決めよか。`;
     case "nudge": {
       const agreed = agreedTask(input);
+      if (hasPlaceOrTime) return `${name}決めてた時間やで。いまちょっと話せる？`;
       return agreed
         ? `${name}${clock(agreed.planned_at, input.timeZone)}から「${agreed.title}」やるって決めてたやろ。いまから25分だけ一緒に始めよか？`
         : `${name}決めてた時間過ぎてるで。いまから25分だけ始めよか？`;
     }
     case "checkin":
+      if (hasPlaceOrTime) return `${name}いまちょっと空いてるやん。このあとの相談しよか？`;
       return firstFocus ? `${name}いまちょっと空いてるやん。${firstFocus}を25分だけやらへん？` : `${name}いまちょっと空いてるやん。1つだけ進めへん？`;
     case "manual": {
       const line = MANUAL_OPENINGS[Math.floor(random() * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
       return line.replace("{name}", () => name);
     }
   }
-}
-
-function memoryKey(text: string): string {
-  const prefix = Array.from(text).slice(0, LOCAL_MEMORY_LIMIT).join("");
-  return prefix.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-function uniqueLocalMemories(memories: MemoryRow[], localMemories: string[]): string[] {
-  const seen = new Set(memories.map((item) => memoryKey(item.body)));
-  return localMemories.filter((item) => {
-    const key = memoryKey(item);
-    if (!key || seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
 }
 
 function callGoal(input: CallContextInput) {
@@ -247,15 +233,13 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const first = focus[0];
   const firstFocus = first && (input.kind !== "checkin" || inCurrentGap(input, first))
     ? `${at(first.start)}に「${taskTitle.get(first.taskId ?? "") ?? first.title}」` : null;
-  const memory = [
-    ...input.recentSummaries.map((summary) => `前回までの通話: ${summary}`),
-    ...input.memories.map((item) => (item.kind === "short" ? `最近のこと: ${item.body}` : `覚えていること: ${item.body}`)),
-    ...uniqueLocalMemories(input.memories, input.localMemories).map((item) => `本人の端末の記録: ${item}`),
-  ];
+  const memory = selectCallMemories(input);
+  const today = localDate(now, timeZone);
+  const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
   return {
     call_kind: input.kind,
     call_goal: goal,
-    opening_line: opening(input, firstFocus, random, deferWork),
+    opening_line: opening(input, firstFocus, random, deferWork, memory.hasPlaceOrTime),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
@@ -264,14 +248,17 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     proposed_plan: proposals.join(" / "),
     open_tasks: input.tasks.length > 0
       ? input.tasks.map((task) => {
-        const due = task.due_at ? `締切 ${new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" }).format(new Date(task.due_at))}` : "締切なし";
+        const due = task.due_at ? `締切 ${monthDay.format(new Date(task.due_at))}` : "締切なし";
+        const start = task.planned_at ? Date.parse(task.planned_at) : NaN;
+        const agreed = Number.isFinite(start) && localDate(start, timeZone) >= today
+          ? `${monthDay.format(start)} ${at(start)} から、` : "";
         const left = task.fm_task_steps.filter((step) => step.done_at === null).length;
-        return `${task.title}（${due}、残り${String(left)}歩${task.goal ? `、ゴール: ${task.goal}` : "、ゴール未設定"}）`;
+        return `${task.title}（${agreed}${due}、残り${String(left)}歩${task.goal ? `、ゴール: ${task.goal}` : "、ゴール未設定"}）`;
       }).join(" / ")
       : "登録されたタスクはない",
     categories: input.categories.join("、") || "未設定",
     bedtime: at(plan.bedtimeAt),
-    memory: memory.length > 0 ? memory.join("\n") : "まだ記録はない",
+    memory: memory.text,
     task_kinds: taskKindsForCall(),
     task_weights: taskWeightsText(input.taskWeights, false) || "まだない",
   };

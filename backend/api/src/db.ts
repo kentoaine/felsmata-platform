@@ -4,6 +4,7 @@ import { logUpstreamStatus, type DbRpc, type DbTable } from "./upstream-log";
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 type Endpoint = { name: DbTable; query: string; signal?: AbortSignal } | { name: DbRpc };
+const PAGE_SIZE = 500;
 
 /**
  * PostgREST への薄い窓口。
@@ -24,6 +25,15 @@ export class Db {
 
   async select<S extends z.ZodType>(table: DbTable, query: string, row: S, signal?: AbortSignal): Promise<z.infer<S>[]> {
     return row.array().parse(await this.send("GET", { name: table, query, signal }));
+  }
+
+  async selectAll<S extends z.ZodType>(table: DbTable, query: string, row: S, signal?: AbortSignal): Promise<z.infer<S>[]> {
+    const result: z.infer<S>[] = [];
+    for (;;) {
+      const page = await this.select(table, `${query}&limit=${String(PAGE_SIZE)}&offset=${String(result.length)}`, row, signal);
+      result.push(...page);
+      if (page.length < PAGE_SIZE) return result;
+    }
   }
 
   async insert<S extends z.ZodType>(table: DbTable, values: object, row: S): Promise<z.infer<S>[]> {
