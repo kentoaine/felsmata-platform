@@ -15,6 +15,12 @@ export function hasAIConsent(me: Pick<ProfileRow, "ai_consent_version" | "ai_con
   return me.ai_consent_version === AI_CONSENT_VERSION && z.iso.datetime({ offset: true }).safeParse(me.ai_consent_at).success;
 }
 
+export async function hasStoredAIConsent(db: Db, signal: AbortSignal): Promise<boolean> {
+  const [profile] = await db.select("fm_profiles", "select=ai_consent_version,ai_consent_at",
+    profileRow.pick({ ai_consent_version: true, ai_consent_at: true }), signal);
+  return !signal.aborted && !!profile && hasAIConsent(profile);
+}
+
 const profilePatch = z.object({
   aiConsent: z.discriminatedUnion("enabled", [
     z.strictObject({ enabled: z.literal(true), version: z.literal(AI_CONSENT_VERSION) }),

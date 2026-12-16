@@ -87,7 +87,8 @@ create function public.fm_search_call_memories(p_query_ids uuid[], p_model text,
 returns setof public.fm_memories language sql stable security invoker set search_path = '' as $$
   with scores as (
     select e.memory_id, max((
-      select sum(pair.x * pair.y) from unnest(e.embedding, q.embedding) as pair(x, y)
+      select sum(pair.x::double precision * pair.y)
+      from (select unnest(e.embedding) as x, unnest(q.embedding) as y) as pair
     )) as score
     from public.fm_memory_embeddings e
     join public.fm_query_embeddings q on q.user_id = e.user_id and q.model = e.model

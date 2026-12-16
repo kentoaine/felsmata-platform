@@ -22,6 +22,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   categories: string[];
   recentSummaries: string[];
   memories: MemoryRow[];
+  relatedFacts?: MemoryRow[];
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
@@ -136,15 +137,21 @@ function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 }
 
-function fixedSchedule({ plan, profile, timeZone }: CallContextInput): string {
-  const fixed = plan.events.filter((event) => !event.noTaskOnly);
-  if (!fixed.length) return "今日の固定の予定はない";
+function fixedEvents({ plan, profile, timeZone }: CallContextInput) {
   const includeTitles = hasAIConsent(profile);
   const from = planDayStart(plan.date, timeZone);
   const until = planDayStart(addDays(plan.date, 1), timeZone);
+  return plan.events.filter(event => !event.noTaskOnly).map(({ start, end, title }) => ({
+    start, end, title: includeTitles && Date.parse(start) < until && Date.parse(end) > from ? title : "",
+  }));
+}
+
+function fixedSchedule(input: CallContextInput): string {
+  const fixed = fixedEvents(input);
+  if (!fixed.length) return "今日の固定の予定はない";
+  const { timeZone } = input;
   return fixed.map(({ start, end, title }) => {
     const time = `${clock(start, timeZone)}-${clock(end, timeZone)}`;
-    if (!includeTitles || Date.parse(start) >= until || Date.parse(end) <= from) return time;
     const name = title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim();
     return name ? `${time} ${name}` : time;
   }).join(" / ");
@@ -163,6 +170,29 @@ function agreedTask(input: CallContextInput): (TaskWithSteps & { planned_at: str
       return at >= now - NUDGE_LOOKBACK_MS && at <= now + NUDGE_LOOKAHEAD_MS;
     })
     .sort((a, b) => Date.parse(b.planned_at) - Date.parse(a.planned_at))[0];
+}
+
+function callWork(input: CallContextInput) {
+  const target = input.kind === "nudge" ? agreedTask(input) : undefined;
+  const work = input.plan.blocks.filter((block) => block.kind === "focus" && (!target || block.taskId === target.id));
+  return { target, work };
+}
+
+export function titleKey(title: string): string {
+  return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
+}
+
+export function callMemoryTitles(input: CallContextInput): string[] {
+  const { target, work } = callWork(input);
+  const open = new Map(input.tasks.filter(task => task.status === "open" && !task.completed_at).map(task => [task.id, task.title]));
+  const first = [target?.id, ...(input.eveningTasks ?? []).map(task => task.id), work[0]?.taskId];
+  const names = (ids: (string | undefined)[]) => ids.flatMap(id => id ? open.get(id) ?? [] : []);
+  return [
+    ...names(first),
+    ...fixedEvents(input).map(event => event.title),
+    ...names(work.slice(1).map(block => block.taskId)),
+    ...open.values(),
+  ];
 }
 
 function nextDayLabel(input: CallContextInput) {
@@ -215,8 +245,7 @@ function callGoal(input: CallContextInput) {
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
   const { plan, timeZone } = input;
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
-  const target = input.kind === "nudge" ? agreedTask(input) : undefined;
-  const work = plan.blocks.filter((block) => block.kind === "focus" && (!target || block.taskId === target.id));
+  const { work } = callWork(input);
   const focus = input.style === "one_only" ? work.slice(0, 1)
     : input.style === "reduce" ? work.slice(0, Math.min(2, Math.ceil(work.length / 2))) : work;
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));

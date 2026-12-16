@@ -1,6 +1,9 @@
 import type { MemoryRow } from "./models";
 
 export const RECENT_LONG_LIMIT = 40;
+export const RELATED_FACT_LIMIT = 16;
+export const MEMORY_QUERY_LIMIT = 8;
+const ADDITIONAL_RECENT_LIMIT = 8;
 export const SUMMARY_LIMIT = 3;
 export const LOCAL_LIMIT = 12;
 const SHORT_LIMIT = 8;
@@ -21,17 +24,34 @@ function uniqueLocalMemories(memories: MemoryRow[], localMemories: string[]): st
   });
 }
 
-export function selectCallMemories(input: { memories: MemoryRow[]; recentSummaries: string[]; localMemories: string[] }) {
+function isFactKind(kind: MemoryRow["context_kind"]) {
+  return kind == null || kind === "fact";
+}
+
+export function isFactMemory(item: MemoryRow) {
+  return item.kind === "long" && isFactKind(item.context_kind);
+}
+
+function selectFacts(newest: MemoryRow[], related?: MemoryRow[]) {
+  if (!related?.length) return newest.slice(0, RECENT_LONG_LIMIT);
+  const matched = related.slice(0, RELATED_FACT_LIMIT);
+  const ids = new Set(matched.map(item => item.id));
+  return [...matched, ...newest.filter(item => !ids.has(item.id)).slice(0, ADDITIONAL_RECENT_LIMIT)];
+}
+
+export function selectCallMemories(input: {
+  memories: MemoryRow[]; relatedFacts?: MemoryRow[]; recentSummaries: string[]; localMemories: string[];
+}) {
   const preferences: Record<"place" | "time" | "way", MemoryRow[]> = { place: [], time: [], way: [] };
   const facts: MemoryRow[] = [];
   const recent: MemoryRow[] = [];
   for (const item of input.memories) {
     if (item.kind === "short") recent.push(item);
-    else if (!item.context_kind || item.context_kind === "fact") facts.push(item);
+    else if (isFactKind(item.context_kind)) facts.push(item);
     else preferences[item.context_kind].push(item);
   }
   const newest = (a: MemoryRow, b: MemoryRow) => Date.parse(b.created_at) - Date.parse(a.created_at);
-  const long = facts.sort(newest).slice(0, RECENT_LONG_LIMIT);
+  const long = selectFacts(facts.sort(newest), input.relatedFacts);
   const short = recent.sort(newest).slice(0, SHORT_LIMIT);
   const { place, time, way } = preferences;
   const local = uniqueLocalMemories([...place, ...time, ...way, ...long, ...short], input.localMemories);
