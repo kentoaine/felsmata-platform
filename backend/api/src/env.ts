@@ -24,6 +24,7 @@ export interface Env {
   ANTHROPIC_MODEL?: string;
   TYPESAFE_API_KEY?: string;
   JEV_MODEL?: string;
+  SARASHINA_API_KEY?: string;
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_AGENT_ID: string;
   OURA_CLIENT_ID: string;

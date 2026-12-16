@@ -11,6 +11,7 @@ const tables = [
   ...slackTables,
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
+  "fm_memory_embeddings", "fm_query_embeddings",
   "fm_placements", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
 ] as const;
@@ -22,6 +23,7 @@ const rpcs = [
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
   "fm_replace_task_steps", "fm_replace_task_plan", "fm_apply_call_review",
+  "fm_missing_memory_embeddings", "fm_save_memory_embedding", "fm_search_call_memories",
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
   "fm_group_share_task", "fm_group_unshare_task", "fm_group_plan_task",
@@ -37,10 +39,10 @@ export function logPlacementFailure(event: PlacementFailure): void {
   console.warn(event);
 }
 
-const services = ["PostgREST", "ElevenLabs", "OpenAI", "Anthropic", "TypeSafe", "APNs"] as const;
+const services = ["PostgREST", "ElevenLabs", "OpenAI", "Anthropic", "TypeSafe", "Sarashina", "APNs"] as const;
 const resources = [
   ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push", "background_push", "alert_push",
-  "decompose_context", "decompose_failed_read", "placement_history", "systemone", "messages",
+  "decompose_context", "decompose_failed_read", "placement_history", "systemone", "messages", "embeddings",
 ] as const;
 
 const errorKeys = ["code", "type"] as const;

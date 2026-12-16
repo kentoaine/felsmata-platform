@@ -8,7 +8,9 @@ test("実際の Worker と WEB の全キーにカタログが一致する", () =
   const catalog = loadCatalog();
   assert.equal(catalog.length, 25);
   assert.equal(catalog.filter(s => s.required && s.target === "worker-secret").length, 6);
-  assert.equal(catalog.filter(s => s.target === "vault-only").length, 3);
+  assert.equal(catalog.filter(s => s.target === "vault-only").length, 2);
+  const sarashina = getSecretSpec("SARASHINA_API_KEY");
+  assert.deepEqual([sarashina.target, sarashina.required, sarashina.feature], ["worker-secret", false, "sarashina"]);
   const claude = getSecretSpec("ANTHROPIC_API_KEY");
   assert.deepEqual([claude.target, claude.required, claude.feature], ["worker-secret", false, "anthropic"]);
   const jev = getSecretSpec("TYPESAFE_API_KEY");

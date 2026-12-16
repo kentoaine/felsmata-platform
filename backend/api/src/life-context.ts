@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { Db } from "./db";
 import { memoryContext } from "./memory-context";
-import { profileRow, type MemoryRow } from "./models";
+import type { MemoryRow } from "./models";
 import { askStructured } from "./openai";
-import { hasAIConsent } from "./routes/profile";
+import { hasStoredAIConsent } from "./routes/profile";
 
 export const MAX_MEMORY_CHANGES = 5;
 const body = z.string().trim().min(1).max(200);
@@ -51,9 +51,7 @@ export async function proposeMemories(db: Db, env: Parameters<typeof askStructur
   const lines = transcript.split("\n").filter(suitableMemory).join("\n").trim();
   if (!lines) return [];
   const signal = AbortSignal.timeout(25_000);
-  const [profile] = await db.select("fm_profiles", "select=ai_consent_version,ai_consent_at",
-    profileRow.pick({ ai_consent_version: true, ai_consent_at: true }), signal);
-  if (signal.aborted || !profile || !hasAIConsent(profile)) return [];
+  if (!(await hasStoredAIConsent(db, signal))) return [];
   const memories = long.filter((m) => m.kind === "long" && m.body.length <= 400 && suitableMemory(m.body))
     .map(({ id, body }) => ({ id: id.toLowerCase(), body }));
   const { changes } = await askStructured(env, {

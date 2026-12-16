@@ -4,8 +4,8 @@ import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
-import { buildCallVariables } from "../call-context";
-import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
+import { buildCallVariables, titleKey } from "../call-context";
+import { LOCAL_LIMIT, RECENT_LONG_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { chooseCallStyle } from "../call-style";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
@@ -16,6 +16,7 @@ import type { Env } from "../env";
 import { eveningCandidates, historyBeforeReplanning } from "../evening";
 import { HttpError } from "../http";
 import { MAX_MEMORY_CHANGES, memoryChange, proposeMemories, suitableMemory } from "../life-context";
+import { embedApprovedFacts, searchCallFacts } from "../memory-search";
 import { confirmedMissed, missedAnswer, repeatsMissed } from "../missed-call";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
 import { localOneOffs, mentionsDatedTime, mentionsOneOffTime, oneOffProposal } from "../one-off-plan";
@@ -136,10 +137,6 @@ async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S
     throw new HttpError(502, "voice_service_error");
   }
   return schema.parse(await response.json());
-}
-
-function titleKey(title: string): string {
-  return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
 }
 
 function itemKey(group: CallItemRow["item_group"], title: string): string {
@@ -394,16 +391,26 @@ export const calls = new Hono<AppEnv>()
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
-      activeMemories(db, nowIso),
+      activeMemories(db, nowIso, RECENT_LONG_LIMIT + 1),
       loadAllWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
       input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
     ]);
     const { slotContext, ...context } = today;
     const { plan, tasks } = context;
-    const [[call], style] = await Promise.all([
+    const callContext = {
+      kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
+      eveningTasks: history && eveningCandidates(tasks, history, input.now),
+      categories: categories.map((category) => category.name),
+      recentSummaries: recent.map((item) => item.summary),
+      memories: [...memories.long, ...memories.short],
+      localMemories: input.localMemories,
+      taskWeights,
+    };
+    const [[call], style, relatedFacts] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind }, callRow),
-      chooseCallStyle(db, c.env, { kind: input.kind, now: input.now, profile, plan, tasks }),
+      chooseCallStyle(db, c.env, callContext),
+      searchCallFacts(db, c.env, callContext),
       recordPlacements(db, plan, tasks, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
@@ -422,21 +429,7 @@ export const calls = new Hono<AppEnv>()
       callId: call.id,
       conversationToken: token.token,
       slotContext,
-      variables: buildCallVariables({
-        kind: input.kind,
-        missedCall: question,
-        style,
-        now: input.now,
-        timeZone: c.env.TIME_ZONE,
-        profile,
-        ...context,
-        eveningTasks: history && eveningCandidates(tasks, history, input.now),
-        categories: categories.map((category) => category.name),
-        recentSummaries: recent.map((item) => item.summary),
-        memories: [...memories.long, ...memories.short],
-        localMemories: input.localMemories,
-        taskWeights,
-      }),
+      variables: buildCallVariables({ ...callContext, missedCall: question, style, relatedFacts }),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
@@ -664,6 +657,7 @@ export const calls = new Hono<AppEnv>()
     const [{ decomposed, failed }] = await Promise.all([
       planCreated(db, c.env, changes.created),
       syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
+      embedApprovedFacts(db, c.env, callId),
     ]);
     if (applied > 0 && items.some((item) => item.detail.summaryFromApproval === true)) {
       await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);

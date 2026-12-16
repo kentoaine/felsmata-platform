@@ -3,7 +3,7 @@ import { HttpError } from "./http";
 import { logUpstreamStatus, type DbRpc, type DbTable } from "./upstream-log";
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
-type Endpoint = { name: DbTable; query: string; signal?: AbortSignal } | { name: DbRpc };
+type Endpoint = ({ name: DbTable; query: string } | { name: DbRpc }) & { signal?: AbortSignal };
 const PAGE_SIZE = 500;
 
 /**
@@ -40,17 +40,21 @@ export class Db {
     return row.array().parse(await this.send("POST", { name: table, query: "select=*" }, values, "return=representation"));
   }
 
-  async upsert<S extends z.ZodType>(table: DbTable, onConflict: string, values: object, row: S): Promise<z.infer<S>[]> {
+  async upsert<S extends z.ZodType>(
+    table: DbTable, onConflict: string, values: object, row: S, columns = "*", signal?: AbortSignal,
+  ): Promise<z.infer<S>[]> {
     return row.array().parse(await this.send(
       "POST",
-      { name: table, query: `on_conflict=${onConflict}&select=*` },
+      { name: table, query: `on_conflict=${onConflict}&select=${columns}`, signal },
       values,
       "return=representation,resolution=merge-duplicates",
     ));
   }
 
-  async update<S extends z.ZodType>(table: DbTable, filter: string, values: object, row: S, columns = "*"): Promise<z.infer<S>[]> {
-    return row.array().parse(await this.send("PATCH", { name: table, query: `${filter}&select=${columns}` }, values, "return=representation"));
+  async update<S extends z.ZodType>(
+    table: DbTable, filter: string, values: object, row: S, columns = "*", signal?: AbortSignal,
+  ): Promise<z.infer<S>[]> {
+    return row.array().parse(await this.send("PATCH", { name: table, query: `${filter}&select=${columns}`, signal }, values, "return=representation"));
   }
 
   async remove(table: DbTable, filter: string, returning?: "id" | "task_id"): Promise<void> {
@@ -59,15 +63,15 @@ export class Db {
     if (returning && z.array(z.object({ [returning]: z.uuid() })).parse(rows).length === 0) throw new HttpError(404, "not_found");
   }
 
-  async rpc<S extends z.ZodType>(fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
-    return result.parse(await this.send("POST", { name: fn }, args));
+  async rpc<S extends z.ZodType>(fn: DbRpc, args: object, result: S, signal?: AbortSignal): Promise<z.infer<S>> {
+    return result.parse(await this.send("POST", { name: fn, signal }, args));
   }
 
   private async send(method: string, endpoint: Endpoint, body?: object, prefer?: string): Promise<unknown> {
     const path = "query" in endpoint ? `${endpoint.name}?${endpoint.query}` : `rpc/${endpoint.name}`;
     const response = await this.fetcher(`${this.supabaseUrl}/rest/v1/${path}`, {
       method,
-      ...("signal" in endpoint && endpoint.signal ? { signal: endpoint.signal } : {}),
+      ...(endpoint.signal ? { signal: endpoint.signal } : {}),
       headers: {
         apikey: this.publishableKey,
         Authorization: `Bearer ${this.bearer}`,
