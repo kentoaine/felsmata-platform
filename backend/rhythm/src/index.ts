@@ -10,11 +10,11 @@ export {
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";
 export {
-  DEFAULT_PLACEMENT_HABIT, placementHabit,
+  DEFAULT_PLACEMENT_HABIT, PLACEMENT_HISTORY_DAYS, placementHabit,
   type DayLevel, type FocusSample, type PlacementHabit, type PlacementHabitInput, type PlacementSample,
 } from "./placement-habit.js";
 export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
-export { addDays, atLocal, iso as localIso, localDate, localMinuteOfDay } from "./time.js";
+export { addDays, atLocal, iso as localIso, localDate, localMinuteOfDay, PLAN_DAY_START_MINUTE, planDayStart } from "./time.js";
 export { placeBlocks, type Block, type FreeWindow, type PendingStep } from "./focus-blocks.js";
 export * from "./model.js";
 export {
@@ -24,7 +24,7 @@ export type { ProtectedDay, ProtectionPolicy } from "./protection.js";
 export type { LoadAssessment, LoadCheckpoint, LoadLevel } from "./overload.js";
 export type { ButchingCandidate } from "./butching.js";
 export type { LifeDefense, ProtectedBlock } from "./defense.js";
-export { buildPlan, planDateFor, futureWorkday } from "./plan.js";
+export { buildPlan, planDateFor, futureWorkday, chooseTaskQuestion, taskQuestionScore } from "./plan.js";
 export { planAdjustmentConflicts } from "./adjustments.js";
 export { planChanges } from "./plan-changes.js";
 export { delayedTaskProposals, estimateThroughput, type DelayedTaskProposal, type ThroughputEstimate } from "./planning-history.js";

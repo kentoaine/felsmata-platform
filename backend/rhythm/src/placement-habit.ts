@@ -3,7 +3,7 @@ import { planDateFor } from "./plan.js";
 import type { TaskLoad } from "./task-estimates.js";
 import { MINUTE, addDays, localMinuteOfDay, median } from "./time.js";
 
-const HISTORY_DAYS = 28;
+export const PLACEMENT_HISTORY_DAYS = 28;
 const MIN_FOCUS_SESSIONS = 20;
 const MIN_FOCUS_DAYS = 7;
 const BOUNDARY_STEP = 30;
@@ -136,7 +136,7 @@ function focusBlockLimit(dailyDone: readonly number[]): number | null {
 
 export function placementHabit(input: PlacementHabitInput): PlacementHabit {
   if (!validDateAndTimeZone(input.date, input.timeZone)) return structuredClone(DEFAULT_PLACEMENT_HABIT);
-  const historyDays = new Set(Array.from({ length: HISTORY_DAYS }, (_, i) => addDays(input.date, -1 - i)));
+  const historyDays = new Set(Array.from({ length: PLACEMENT_HISTORY_DAYS }, (_, i) => addDays(input.date, -1 - i)));
   const { boundaryMinute, sessions } = focusBoundary(input, historyDays);
   const byDay = new Map<string, PlacementSample[]>(Array.from(historyDays, day => [day, []]));
   for (const sample of input.placements) {

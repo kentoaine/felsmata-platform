@@ -1,9 +1,10 @@
 import {
-  atLocal, buildPlan, capacityFor, DEFAULT_PROFILE, localDate, localIso, NAP_DEBT_MINUTES, napInterval, placeBlocks, planDateFor,
+  addDays, atLocal, buildPlan, capacityFor, DEFAULT_PLACEMENT_HABIT, DEFAULT_PROFILE, localDate, localIso, NAP_DEBT_MINUTES, napInterval, placeBlocks, planDateFor,
   type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type MealClockMinutes,
-  type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementReasonKey, type RhythmInput, type RhythmPlan,
+  type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementHabit, type PlacementReasonKey, type RhythmInput, type RhythmPlan, type TaskQuestion,
 } from "@felsmata/rhythm";
 import { futureAvailabilityFor } from "./future-days";
+import { isTaskKind } from "./task-plan";
 import {
   STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type StepRow, type TaskWithSteps,
 } from "./models";
@@ -48,6 +49,12 @@ export interface DayPlan {
   spread?: SpreadItem[];
 }
 
+export interface CallPlanContext {
+  currentWindow?: FreeWindow;
+  taskQuestions: TaskQuestion[];
+  tomorrowStart?: string;
+}
+
 export interface DayPlanInput {
   now: string;
   timeZone: string;
@@ -61,6 +68,7 @@ export interface DayPlanInput {
   level?: ConditionLevel | null;
   score?: number | null;
   axes?: ConditionAxes | null;
+  habit?: PlacementHabit;
   /** 端末が「今日は抑える」と伝えたときだけ true。理由は受け取らず、保存もしない。 */
   easeToday?: boolean;
   /** 明日から `through` までの予定。あるときだけ、締切までの配分を先の日の空きに広げる。 */
@@ -109,17 +117,16 @@ function spreadFor(
     const task = tasks.find((item) => item.id === allocation.taskId);
     if (!task) return [];
     const steps = stepsOrProvisional(task);
+    const placed = placedToday.get(allocation.taskId) ?? 0;
     let cumulative = 0;
-    let previous = 0;
-    const aligned = allocation.days.flatMap((day) => {
+    let previous = placed;
+    const later = allocation.days.flatMap((day) => {
       cumulative += day.minutes;
       const covered = stepsCovering(steps, cumulative);
       const minutes = covered - previous;
-      previous = covered;
-      return minutes > 0 ? [{ date: day.date, minutes }] : [];
+      previous = Math.max(previous, covered);
+      return day.date !== date && minutes > 0 ? [{ date: day.date, minutes }] : [];
     });
-    const placed = placedToday.get(allocation.taskId) ?? 0;
-    const later = aligned.filter((day) => day.date !== date);
     const days = [...(placed > 0 ? [{ date, minutes: placed }] : []), ...later];
     const planned = placed + later.reduce((sum, day) => sum + day.minutes, 0);
     return [{
@@ -223,16 +230,13 @@ function placeAgreed(input: { steps: PendingStep[]; agreed: Map<string, number>;
       if (!first || first.step === step) return [];
       return [{ ...step, earliestWindowStart: first.restEnd, todayBudgetMinutes: Math.max(0, step.todayBudgetMinutes - first.step.minutes) }];
     }),
-    capacity: {
-      ...input.capacity,
-      maxFocusBlocks: input.capacity.maxFocusBlocks - placed.size,
-      maxFocusMinutes: input.capacity.maxFocusMinutes - minutes,
-    },
+    count: placed.size,
+    minutes,
   };
 }
 
 /** 締切からの逆算と睡眠の時刻は rhythm に任せ、その空き時間に 25 分の集中を並べる。 */
-export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { currentWindow?: FreeWindow }> {
+export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallPlanContext> {
   const date = planDateFor(input.now, input.timeZone);
   const events: CalendarEvent[] = input.events.filter((event) => !event.noTaskOnly).map((event, index) => ({
     id: `event-${String(index)}`,
@@ -247,6 +251,10 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
   const axes = hasConditionToday && input.axes ? input.axes : undefined;
   const eased = input.easeToday === true;
   const capacity = capacityFor(input.level, input.score, axes, { eased });
+  const habit = input.habit ?? DEFAULT_PLACEMENT_HABIT;
+  const limit = Math.min(capacity.maxFocusBlocks, habit.maxFocusBlocks ?? capacity.maxFocusBlocks);
+  const usePreference = capacity.level === "steady" && capacity.heavyPlacement === "unchanged"
+    && habit.heavyPlacement !== "unchanged" && !(axes?.recovery === "low" && habit.heavyPlacement === "earlier");
   const profile = {
     ...DEFAULT_PROFILE,
     defaultWakeMinute: input.profile.wake_minutes,
@@ -259,7 +267,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     futureAvailability: futureAvailabilityFor({
       date, timeZone: input.timeZone, profile, reserveMorningPrep, mealClockMinutes: input.meals, ...input.future,
     }),
-    todayWorkLimitMinutes: capacity.maxFocusMinutes,
+    todayWorkLimitMinutes: limit * capacity.blockMinutes,
   };
   const rhythmInput: RhythmInput = {
     date,
@@ -275,6 +283,11 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
       id: task.id,
       title: task.title,
       remainingMinutes: remainingMinutes(task),
+      planningGaps: task.completed_at || (task.fm_task_steps.length > 0 && task.fm_task_steps.every(step => step.done_at)) ? undefined : {
+        estimate: task.estimate_minutes == null,
+        missingQuantityFor: isTaskKind(task.kind) && task.quantity == null && task.estimate_source !== "stated" ? task.kind : undefined,
+        breakdown: task.decompose_failed,
+      },
       ...(task.due_at === null ? {} : { dueAt: task.due_at }),
     })),
     meals: {},
@@ -286,15 +299,33 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
   const slots = plan.slots.map((slot) => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
   // 配分の境目で刻まれた窓は、短い断片を捨てる前につなぐ。
   const windows = (future ? joinTouching(slots) : slots).filter((window) => window.end - Math.max(window.start, now) >= 5 * MINUTE);
-  const agreed = new Map(open.flatMap((task) => {
-    const at = task.planned_at ? Date.parse(task.planned_at) : Number.NaN;
-    return Number.isFinite(at) && localDate(at, input.timeZone) === date ? [[task.id, at] as const] : [];
+  const agreedFor = (day: string) => new Map(open.flatMap((task) => {
+    if (!task.planned_at) return [];
+    const at = Date.parse(task.planned_at);
+    return Number.isFinite(at) && planDateFor(task.planned_at, input.timeZone) === day ? [[task.id, at] as const] : [];
   }));
-  const first = placeAgreed({ steps: pendingSteps(open, plan, now), agreed, windows, now, capacity });
+  const steps = pendingSteps(open, plan, now);
+  const first = placeAgreed({ steps, agreed: agreedFor(date), windows, now, capacity });
+  // 当日の上限内で入った約束は残し、傾向で減らすのはこれから提案する分だけ。
+  const maxFocusBlocks = Math.max(first.count, limit);
+  let tomorrowStart: string | undefined;
+  if (future) {
+    const tomorrow = addDays(date, 1);
+    const slots = future.futureAvailability.intervals.filter(slot => localDate(Date.parse(slot.start), input.timeZone) === tomorrow)
+      .map(slot => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
+    const remaining = placeAgreed({ steps, agreed: agreedFor(tomorrow), windows: joinTouching(slots), now, capacity: capacityFor(null, null) });
+    const next = remaining.windows.find(w => w.start > now && w.end - w.start >= STEP_MINUTES * MINUTE);
+    if (next) tomorrowStart = localIso(next.start, input.timeZone);
+  }
   const rest = placeBlocks({
     now,
-    noon: atLocal(date, 12 * 60, input.timeZone),
-    capacity: first.capacity,
+    noon: atLocal(date, usePreference ? habit.boundaryMinute : DEFAULT_PLACEMENT_HABIT.boundaryMinute, input.timeZone),
+    capacity: {
+      ...capacity,
+      heavyPlacement: usePreference ? habit.heavyPlacement : capacity.heavyPlacement,
+      maxFocusBlocks: maxFocusBlocks - first.count,
+      maxFocusMinutes: maxFocusBlocks * capacity.blockMinutes - first.minutes,
+    },
     score: input.score,
     windows: first.windows,
     steps: first.steps,
@@ -308,6 +339,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     hasConditionToday,
     ...(axes ? { axes } : {}),
     currentWindow: windows.find((window) => window.start <= now && now < window.end),
+    tomorrowStart,
+    taskQuestions: plan.questions?.filter(question => question.topic === "task") ?? [],
     ...placement,
     events: input.events,
     windDownAt: plan.windDown,
@@ -316,7 +349,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & { cur
     ...(proposedRest ? { proposedRest } : {}),
     pacing: {
       eased,
-      maxFocusBlocks: capacity.maxFocusBlocks,
+      maxFocusBlocks,
       breakMinutes: capacity.breakMinutes,
       longBreakMinutes: capacity.longBreakMinutes,
       longBreakEvery: capacity.longBreakEvery,

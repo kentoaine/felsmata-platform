@@ -11,7 +11,7 @@ const tables = [
   ...slackTables,
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
-  "fm_placements", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
+  "fm_placements", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
 ] as const;
 const rpcs = [
@@ -40,7 +40,7 @@ export function logPlacementFailure(event: PlacementFailure): void {
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "Anthropic", "TypeSafe", "APNs"] as const;
 const resources = [
   ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push",
-  "decompose_context", "decompose_failed_read", "systemone", "messages",
+  "decompose_context", "decompose_failed_read", "placement_history", "systemone", "messages",
 ] as const;
 
 const errorKeys = ["code", "type"] as const;

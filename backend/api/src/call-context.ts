@@ -1,18 +1,19 @@
-import { conditionDrivers, type AxisKind, type Block, type ConditionAxes, type FreeWindow } from "@felsmata/rhythm";
+import { chooseTaskQuestion, conditionDrivers, localDate, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
 import type { CurrentWeight } from "./call-weight";
-import type { DayPlan } from "./day-plan";
+import type { CallPlanContext, DayPlan } from "./day-plan";
+import { eveningGoal, type eveningCandidates } from "./evening";
 import type { CallStyle } from "./jev";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
-export interface CallContextInput {
+export interface CallContextInput extends Partial<CallPlanContext> {
   kind: CallKind;
   style?: CallStyle;
   now: string;
   timeZone: string;
   profile: ProfileRow;
   plan: DayPlan;
-  currentWindow?: FreeWindow;
+  eveningTasks?: ReturnType<typeof eveningCandidates>;
   tasks: TaskWithSteps[];
   categories: string[];
   recentSummaries: string[];
@@ -57,7 +58,7 @@ export const MANUAL_OPENINGS = [
 
 const GOALS: Record<CallKind, string> = {
   morning: "今日の予定とタスクを短く確認し、3分以内にこちらの案を1つずつ確かめて、始める時刻の合意を取る。",
-  evening: "今日できたことを確かめ、やり残しを明日のどこに置くかを決め、就寝の時刻を確認して早めに切り上げる。",
+  evening: "今日できたことを確かめ、続きがあれば次に取り組む時刻を相談し、就寝の時刻を確認して早めに切り上げる。",
   checkin: "いまの空き時間に何を1つやるかを決めて、すぐ始められる状態にする。",
   nudge: "合意した時刻を過ぎてもまだ始めていないタスクを、いまから25分だけ始められる状態にする。いま無理なら責めずに理由を1つだけ聞き、次にいつやるかを決め直して plan として start を拾う。",
   manual: "本人の用件を聞き、タスクと予定に関わることなら案を出して一緒に決める。",
@@ -137,6 +138,10 @@ function agreedTask(input: CallContextInput): (TaskWithSteps & { planned_at: str
     .sort((a, b) => Date.parse(b.planned_at) - Date.parse(a.planned_at))[0];
 }
 
+function nextDayLabel(input: CallContextInput) {
+  return localDate(Date.parse(input.now), input.timeZone) === input.plan.date ? "明日" : "起きたあと";
+}
+
 function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean): string {
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
   if (deferWork) return `${name}次に作業できる時間を一緒に決めよか？`;
@@ -150,7 +155,7 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
         ? `${name}おはよう。今日は${firstFocus}から始める案を作ったで。聞いてくれる？`
         : `${name}おはよう。今日の予定を見て案を作ったで。聞いてくれる？`;
     case "evening":
-      return `${name}おつかれさん。今日の分を一緒に確かめて、明日どこに置くか決めよか。`;
+      return `${name}おつかれさん。今日の分を一緒に確かめて、${nextDayLabel(input)}どこに置くか決めよか。`;
     case "nudge": {
       const agreed = agreedTask(input);
       return agreed
@@ -181,7 +186,9 @@ function uniqueLocalMemories(memories: MemoryRow[], localMemories: string[]): st
   });
 }
 
-function callGoal({ kind, style }: CallContextInput) {
+function callGoal(input: CallContextInput) {
+  const { kind, style, eveningTasks, tomorrowStart } = input;
+  if (kind === "evening" && eveningTasks?.length) return eveningGoal(eveningTasks, nextDayLabel(input), tomorrowStart);
   if (!style || kind === "nudge" || (kind === "morning" && style === "confirm_all")) return GOALS[kind];
   const intro = kind === "morning" ? "今日の予定とタスクを短く確認する。" : "";
   const close = kind === "evening" ? "最後に就寝の時刻を確認する。" : "";
@@ -205,6 +212,16 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const deferWork = (input.kind === "checkin" || input.kind === "nudge") && plan.events.some((event) =>
     event.noTaskOnly && Date.parse(event.start) < now + 25 * 60_000 && Date.parse(event.end) > now);
   let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input);
+  if (input.kind === "morning" || input.kind === "manual") {
+    const placed = new Set(focus.flatMap(block => block.taskId ? [block.taskId] : []));
+    const candidates = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId)
+      && ((input.style !== "one_only" && input.style !== "reduce") || placed.has(q.taskId)));
+    const selected = chooseTaskQuestion(candidates, now, placed);
+    if (selected) {
+      const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
+      goal += `${when}「${taskTitle.get(selected.taskId) ?? ""}」について未確認なら一度だけ。${selected.question}答えに合わせて今日の案を直し、合意を待つ。`;
+    }
+  }
   if (input.kind === "morning" && plan.proposedRest) {
     const { start, end } = plan.proposedRest;
     const minutes = (Date.parse(end) - Date.parse(start)) / 60_000;

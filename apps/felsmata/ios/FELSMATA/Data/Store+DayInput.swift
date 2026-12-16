@@ -1,5 +1,17 @@
 import Foundation
 
+extension CallKind {
+    var memoryQuery: String {
+        switch self {
+        case .morning: "朝の準備と優先順位"
+        case .evening: "振り返りと明日への持ち越し"
+        case .checkin: "空き時間にできる作業"
+        case .nudge: "作業の始め方と最初の一歩"
+        case .manual: "予定の組み方と作業の好み"
+        }
+    }
+}
+
 /// 計画と通話の開始に送る「今日の入力」を端末の状態から組み立てる。
 extension Store {
     static func offerRest(_ metrics: [DailyMetrics], now: Date) -> Bool {
@@ -21,10 +33,21 @@ extension Store {
         return (input, schedule)
     }
 
+    static func memoryTopics(tasks: [TaskItem], planDate: String?, events: [BusyInterval], now: Date) -> [String] {
+        guard let window = LifeBlockSchedule.planWindow(now: now) else { return [] }
+        let currentPlan = planDate == Timestamp.planDay(now)
+        let titles = tasks.filter { task in
+            !task.isDone && ((currentPlan && task.isPlannedToday) || task.plannedAt.map(window.contains) == true
+                || task.dueAt.map(window.contains) == true)
+        }.map(\.title)
+        let calendar = events.filter { $0.noTaskOnly != true && $0.start < $0.end }
+        return titles + Timeline.events(calendar, in: window).map(\.title)
+    }
+
     func callStartInput(kind: CallKind, now: Date = .now) -> CallStartInput {
         let (day, schedule) = planRequestBody(now: now)
-        let query = [nowTask?.title, nextEvent?.title, "最近の気がかり 予定 睡眠"].compactMap { $0 }.joined(separator: " ")
-        let memories = ((try? memory.search(query)) ?? []).map { $0.clipped(toUTF16: 300) }
+        let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
+        let memories = (try? memory.search(kind.memoryQuery, topics: topics, now: now)) ?? []
         let calendar = Timestamp.planCalendar
         let taskOnly = Set(lifeBlocks.filter { $0.blocksTasks && !$0.blocksCalls }.map(\.id))
         let spans = schedule.localBlocks.compactMap { span -> String? in
@@ -39,7 +62,8 @@ extension Store {
         let rules = stride(from: 0, to: spans.count, by: 10).map { offset in
             "作業を置かない時間 " + spans.dropFirst(offset).prefix(10).joined(separator: "、")
         }
-        return CallStartInput(kind: kind, day: day, localMemories: rules + memories)
+        let local = (rules + memories).prefix(12).map { $0.clipped(toUTF16: 300) }
+        return CallStartInput(kind: kind, day: day, localMemories: local)
     }
 
     func dayInput(now: Date = .now) -> DayInput {

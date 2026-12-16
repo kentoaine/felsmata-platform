@@ -4,7 +4,7 @@ import { MINUTE } from "./time.js";
 
 export const STEP_MINUTES = 25;
 export const BREAK_MINUTES = 5;
-const NEAR_DEADLINE_MS = 48 * 60 * MINUTE;
+export const NEAR_DEADLINE_MS = 48 * 60 * MINUTE;
 const PACKED_DAY_MAX_FOCUS_BLOCKS = 6;
 const EASED_DAY_MAX_FOCUS_BLOCKS = 4;
 
@@ -65,7 +65,7 @@ const priority = { nearDeadline: 0, earlier: 1, unchanged: 2, later: 3 };
 
 function placementFor(task: PlacementTask, capacity: PlacementCapacity, now: number): keyof typeof priority {
   if (task.dueAt !== null && task.dueAt <= now + NEAR_DEADLINE_MS) return "nearDeadline";
-  if (capacity.heavyPlacement === "later" && task.load === "light") return "earlier";
+  if ((capacity.level === "low" || capacity.shortSleep) && task.load === "light") return "earlier";
   return isHeavyLoad(task.load) ? capacity.heavyPlacement : "unchanged";
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_PLACEMENT_HABIT, placementHabit, type DayLevel, type FocusSample,
+  DEFAULT_PLACEMENT_HABIT, addDays, placementHabit, planDateFor, planDayStart, type DayLevel, type FocusSample,
   type PlacementHabit, type PlacementHabitInput, type PlacementSample,
 } from "../src/index.js";
 
@@ -41,6 +41,14 @@ function habit(partial: Partial<PlacementHabitInput> = {}): PlacementHabit {
 }
 
 describe("placementHabit", () => {
+  it.each([
+    ["2026-12-07", "Asia/Tokyo"], ["2026-03-08", "America/New_York"], ["2026-11-01", "America/New_York"],
+  ])("集中の取得範囲と判定で同じ計画日の境目を使う %s %s", (day, zone) => {
+    const start = planDayStart(day, zone);
+    expect(planDateFor(new Date(start - 1).toISOString(), zone)).toBe(addDays(day, -1));
+    expect(planDateFor(new Date(start).toISOString(), zone)).toBe(day);
+  });
+
   it("履歴が空なら既定値を返す", () => {
     expect(habit()).toEqual(DEFAULT_PLACEMENT_HABIT);
     expect(habit()).toEqual({

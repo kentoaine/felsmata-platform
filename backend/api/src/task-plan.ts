@@ -3,6 +3,7 @@ import {
   type PhaseWeight, type TaskEstimate, type TaskKind, type TaskKindSpec,
 } from "@felsmata/rhythm";
 import { z } from "zod";
+import type { CurrentWeight } from "./call-weight";
 import type { Db } from "./db";
 import type { Env } from "./env";
 import { HttpError } from "./http";
@@ -71,14 +72,23 @@ export async function loadAllWeights(db: Db) {
   return db.select("fm_task_kind_weights", "select=*", weightRow);
 }
 
-export async function loadWeights(db: Db, kind: TaskKind): Promise<PhaseWeight[]> {
-  const rows = await db.select("fm_task_kind_weights", `select=*&kind=eq.${kind}`, weightRow);
-  return rows.map((row) => ({ phaseKey: row.phase_key, multiplier: row.multiplier, skip: row.skip }));
+export function phaseWeight(row: CurrentWeight): PhaseWeight {
+  return { phaseKey: row.phase_key, multiplier: row.multiplier, skip: row.skip };
 }
 
-export function estimateFor(spec: TaskKindSpec, settings: Pick<PlanSettings, "quantity" | "scale">, weights: readonly PhaseWeight[]): TaskEstimate {
+export async function loadWeights(db: Db, kind: TaskKind): Promise<PhaseWeight[]> {
+  const rows = await db.select("fm_task_kind_weights", `select=*&kind=eq.${kind}`, weightRow);
+  return rows.map(phaseWeight);
+}
+
+export function estimateFor(spec: TaskKindSpec, settings: Pick<PlanSettings, "quantity" | "scale">, weights: readonly PhaseWeight[]) {
   requireQuantityInRange(spec, settings.quantity);
-  return estimateTask(spec, settings.quantity, weights, settings.scale ?? 1);
+  const estimate = estimateTask(spec, settings.quantity, weights, settings.scale ?? 1);
+  const withoutActuals = weights.filter((weight) => weight.phaseKey !== "@actuals");
+  // 工程ごとの丸めと上限があるので、合計を倍率で割り戻さずに見積もる。
+  const beforeActuals = withoutActuals.length === weights.length ? estimate
+    : estimateTask(spec, settings.quantity, withoutActuals, settings.scale ?? 1);
+  return { ...estimate, beforeActualsMinutes: beforeActuals.totalMinutes };
 }
 
 /** 完了した歩の分数。工程に結び付くものは工程の key ごと、結び付かないものは unassigned に入れる。 */
@@ -107,7 +117,7 @@ export function remainingSteps(task: TaskWithSteps, estimate: TaskEstimate, titl
 
 /** 骨組み(工程と歩)を fm_replace_task_plan で保存する。完了した歩の合計が読んだときと変わっていれば conflict。 */
 export async function savePlan(
-  db: Db, task: TaskWithSteps, estimate: TaskEstimate, settings: PlanSettings, titles?: ReadonlyMap<string, readonly string[]>,
+  db: Db, task: TaskWithSteps, estimate: ReturnType<typeof estimateFor>, settings: PlanSettings, titles?: ReadonlyMap<string, readonly string[]>,
 ): Promise<SaveOutcome> {
   const { doneTotal, steps } = remainingSteps(task, estimate, titles);
   const result = await db.rpc("fm_replace_task_plan", {
@@ -117,6 +127,7 @@ export async function savePlan(
       kind: estimate.kind,
       quantity: estimate.quantity,
       estimate_minutes: estimate.totalMinutes,
+      estimate_before_actuals: estimate.beforeActualsMinutes,
       estimate_source: settings.source,
       estimate_scale: settings.scale,
       load: estimate.load,

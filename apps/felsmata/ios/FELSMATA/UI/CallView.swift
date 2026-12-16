@@ -352,7 +352,7 @@ struct CallSessionView: View {
                                     Label(item.title, systemImage: item.placementSymbol)
                                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                                         .accessibilityLabel("作業を置かない、\(item.title)")
-                                } else if let rest = item.localBlock {
+                                } else if item.isRest, let rest = item.localBlock {
                                     Label(item.title, systemImage: "cup.and.saucer.fill")
                                         .font(.subheadline.weight(.semibold)).monospacedDigit()
                                         .accessibilityLabel("\(rest.name) \(item.title)")

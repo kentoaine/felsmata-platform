@@ -42,6 +42,11 @@ export function planDateFor(now: string, timeZone: string): string {
   return localDate(parse(now) - PLAN_DAY_START_MINUTE * MINUTE, timeZone);
 }
 
+/** planDateFor がこの日付に切り替わる瞬間。夏時間の境目でも同じだけ時刻をずらす。 */
+export function planDayStart(date: string, timeZone: string): number {
+  return atLocal(date, 0, timeZone) + PLAN_DAY_START_MINUTE * MINUTE;
+}
+
 function offsetMs(epoch: number, timeZone: string): number {
   const p = localParts(epoch, timeZone);
   return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(epoch / 1000) * 1000;

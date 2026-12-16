@@ -2,6 +2,7 @@ import { TASK_KIND_TABLE, estimateTask } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, type CallContextInput } from "../src/call-context";
 import type { CurrentWeight } from "../src/call-weight";
+import { taskWeightsText } from "../src/task-kind-text";
 import { usualPacing } from "./usual-pacing";
 
 const now = "2026-12-07T09:30:00+09:00";
@@ -59,6 +60,16 @@ describe("通話の変数: 類型と進め方", () => {
       { kind: "cooking", phase_key: "boil", multiplier: 2, skip: false },
     ];
     expect(variables(weights).task_weights).toBe("スライド作成: 構成を決める=省略 / レポート: 下書きを書く=×0.75 / スライド作成: 全体=×1.5");
+  });
+
+  it("実績の補正は通話の所要時間にだけ使い、進め方の変更としては抽出しない", () => {
+    const weights: CurrentWeight[] = [
+      { kind: "slides", phase_key: "material", multiplier: 1, skip: true, source: "call" },
+      { kind: "slides", phase_key: "@actuals", multiplier: 2, skip: false, source: "actuals" },
+      { kind: "report", phase_key: "*", multiplier: 0.5, skip: false, source: "call" },
+    ];
+    expect(variables(weights).task_weights).toBe("スライド作成: 素材を集める=省略 / スライド作成: 所要時間に×2（進め方も反映した合計は20枚で330分） / レポート: 全体=×0.5");
+    expect(taskWeightsText(weights, true)).toBe("slides/material=省略 / report/*=×0.5");
   });
 });
 

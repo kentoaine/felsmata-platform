@@ -147,7 +147,7 @@ function startsLater(slot: PlacedFocus, focus: PlacedFocus[], other: PlacedFocus
 
 function placementReason(input: PlacementInput, focus: PlacedFocus[]): PlacementReasonKey | undefined {
   const { capacity, now, noon } = input;
-  if (capacity.heavyPlacement === "unchanged") return undefined;
+  if (capacity.heavyPlacement === "unchanged" || (capacity.level === "steady" && !capacity.shortSleep)) return undefined;
   const steady = scheduleFocus({ ...input, capacity: capacityFor("steady", input.score) });
   for (const [index, slot] of focus.entries()) {
     const usualIndex = steady.findIndex(({ step }) => step === slot.step);
