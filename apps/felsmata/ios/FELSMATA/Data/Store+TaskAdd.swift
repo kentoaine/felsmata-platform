@@ -68,9 +68,15 @@ enum TaskProgress {
     func save(in taskID: UUID, api: APIClient) async throws -> TaskDTO {
         switch self {
         case let .step(id, done):
-            try await api.send("PATCH", "/v1/steps/\(id.uuidString)", ["done": done])
+            return try await api.send("PATCH", "/v1/steps/\(id.uuidString)", ["done": done])
         case .task(let undo):
-            try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)", TaskPatch(status: undo == nil ? "done" : "open"))
+            let saved: TaskDTO = try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)",
+                                                    TaskPatch(status: undo == nil ? "done" : "open"))
+            guard let undo, saved.status == "open" else { return saved }
+            let allStepsStillDone = saved.fmTaskSteps.allSatisfy { $0.doneAt != nil }
+            guard allStepsStillDone,
+                  let step = saved.fmTaskSteps.first(where: { undo.contains($0.id) }) else { return saved }
+            return try await TaskProgress.step(step.id, false).save(in: taskID, api: api)
         }
     }
 }

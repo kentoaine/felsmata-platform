@@ -217,6 +217,47 @@ begin
 end
 $$;
 
+do $$
+declare
+  call uuid;
+  added uuid;
+  plan uuid;
+  original uuid;
+  created uuid := gen_random_uuid();
+  agreed timestamptz := '2026-12-10 10:00+09';
+  moved timestamptz := '2026-12-09 15:00+09';
+  target uuid;
+begin
+  insert into public.fm_tasks(title) values ('図版を作る') returning id into original;
+  insert into public.fm_calls(kind) values ('manual') returning id into call;
+  insert into public.fm_call_items(call_id, item_group, title) values (call, 'task', '図版を作る') returning id into added;
+  if public.fm_apply_call_review(call, array[added], jsonb_build_array(jsonb_build_object(
+    'item_id', added, 'id', created, 'title', '図版を作る', 'planned_at', agreed, 'due_at', '2026-12-11 23:59+09')),
+    '[]', '[]', '[]', '[]', '{}', true) is distinct from 1 then raise exception '新規タスクを承認できない'; end if;
+  if not exists (select from public.fm_tasks where id = created and planned_at = agreed and due_at = '2026-12-11 23:59+09')
+    then raise exception '新規タスク自身の開始と締切を保存できない'; end if;
+
+  foreach target in array array[null::uuid, original] loop
+    insert into public.fm_calls(kind) values ('manual') returning id into call;
+    insert into public.fm_call_items(call_id, item_group, title) values (call, 'plan', '図版を作る') returning id into plan;
+    perform public.fm_apply_call_review(call, array[plan], '[]', '[]', jsonb_build_array(jsonb_build_object(
+      'item_id', plan, 'task_id', target, 'task_title', '図版を作る', 'planned_at', moved)), '[]', '[]', '{}', true);
+    if (select planned_at from public.fm_tasks where id = original) is distinct from (case when target is not null then moved end)
+      or (select planned_at from public.fm_tasks where id = created) is distinct from agreed
+      then raise exception '同名のタスクをIDで区別できない'; end if;
+  end loop;
+
+  perform public.fm_complete_task(original, '{"title":"図版を作る"}');
+  if (select planned_at from public.fm_tasks where id = original) is distinct from moved
+    then raise exception '開始を指定しない編集と完了で合意が消えた'; end if;
+  insert into public.fm_calls(kind) values ('manual') returning id into call;
+  insert into public.fm_call_items(call_id, item_group, title) values (call, 'plan', '図版を作る') returning id into plan;
+  perform public.fm_apply_call_review(call, array[plan], '[]', '[]', jsonb_build_array(jsonb_build_object(
+    'item_id', plan, 'task_title', '図版を作る', 'planned_at', moved)), '[]', '[]', '{}', true);
+  if (select planned_at from public.fm_tasks where id = created) is distinct from moved
+    then raise exception '旧形式の題名だけの合意で未完了が1件でも開始を更新できない'; end if;
+end $$;
+
 -- 別の利用者の重みには触れない。
 select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000c2', true);
 do $$

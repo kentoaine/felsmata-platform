@@ -5,32 +5,30 @@ struct TaskCard: View {
     let task: TaskItem
     let isOpen: Bool
     let undo: Set<UUID>?
+    @Binding var swipe: TaskSwipe
     let toggle: () -> Void
-    let retain: (Bool) -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var offset: CGFloat = 0
-    private let threshold: CGFloat = 80
+    let retain: () -> Void
+    @State private var confirmsDeletion = false
 
-    private var canSwipe: Bool { !store.redecomposing.contains(task.id) && (!task.isDone || undo != nil) }
+    private var canSwipe: Bool { !store.redecomposing.contains(task.id) }
 
-    private func changeCompletion() {
-        guard canSwipe, store.complete(task.id, undo: undo) != nil else { return }
-        retain(true)
-    }
-
-    private func swipe(_ pan: UIPanGestureRecognizer) {
-        let distance = max(0, pan.translation(in: nil).x)
-        if pan.state == .changed || pan.state == .began {
-            offset = min(distance, threshold + 24)
-        } else {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { offset = 0 }
-            if pan.state == .ended && distance >= threshold { changeCompletion() }
+    private func perform(_ action: TaskSwipe.Action) {
+        swipe.close()
+        guard canSwipe else { return }
+        switch action {
+        case .completion:
+            if store.complete(task.id, undo: undo) != nil { retain() }
+        case .confirmDeletion:
+            confirmsDeletion = true
         }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            Button(action: toggle) {
+            Button {
+                if swipe.action(for: task.id) == nil { toggle() }
+                swipe.close()
+            } label: {
                 HStack(spacing: 12) {
                     ZStack {
                         Circle().stroke(Theme.ring, lineWidth: 2.5)
@@ -100,64 +98,27 @@ struct TaskCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .offset(x: reduceMotion ? 0 : offset)
-            .background(alignment: .leading) {
-                if !reduceMotion && offset > 0 { swipeMark.frame(width: offset).clipped() }
-            }
-            .overlay(alignment: .leading) {
-                if reduceMotion && offset > 0 { swipeMark.frame(width: 60).allowsHitTesting(false) }
-            }
-            .gesture(TaskSwipe(enabled: canSwipe, action: swipe))
-            .sensoryFeedback(.impact(weight: .medium), trigger: offset >= threshold) { _, reached in reached }
-            .accessibilityActions {
-                if canSwipe { Button(task.isDone ? "完了を取り消す" : "完了にする", action: changeCompletion) }
-            }
+            .modifier(TaskSwipeActions(id: task.id, isDone: task.isDone, enabled: canSwipe, swipe: $swipe, perform: perform))
 
             if isOpen {
                 Divider().overlay(Theme.line)
-                TaskDetails(task: task) { retain(false) }
+                TaskDetails(task: task, beforeEditingSteps: retain)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
         .card()
         .contextMenu {
-            Button("削除", systemImage: "trash", role: .destructive) { store.delete(task.id) }
+            if canSwipe {
+                Button("削除", systemImage: "trash", role: .destructive) { perform(.confirmDeletion) }
+            }
+        }
+        .confirmationDialog("このタスクを削除しますか？", isPresented: $confirmsDeletion, titleVisibility: .visible) {
+            Button("削除", role: .destructive) {
+                if canSwipe { store.delete(task.id) }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text(verbatim: task.title)
         }
     }
-
-    private var swipeMark: some View {
-        Image(systemName: task.isDone ? "arrow.uturn.backward" : "checkmark")
-            .font(.title3.bold())
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(offset >= threshold ? Theme.fill : Theme.track)
-            .accessibilityHidden(true)
-    }
-}
-
-private struct TaskSwipe: UIGestureRecognizerRepresentable {
-    let enabled: Bool
-    let action: (UIPanGestureRecognizer) -> Void
-
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: nil)
-            return velocity.x > abs(velocity.y)
-        }
-    }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = context.coordinator
-        pan.isEnabled = enabled
-        return pan
-    }
-
-    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) { pan.isEnabled = enabled }
-
-    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) { action(pan) }
 }
