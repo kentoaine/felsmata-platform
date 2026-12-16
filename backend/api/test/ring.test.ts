@@ -107,7 +107,7 @@ it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻�
   vi.useRealTimers();
   const now = Date.now();
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
-  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]], ["fm_profiles", [{ wake_minutes: 450 }]]]));
+  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]], ["fm_profiles", [{ wake_minutes: 450, evening_call_minutes: null }]]]));
   const { object } = scheduler(await env("SCHEDULE"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const response = await request("PUT", "/v1/calls/schedule", {

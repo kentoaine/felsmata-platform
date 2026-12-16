@@ -23,7 +23,7 @@ import { localOneOffs, mentionsDatedTime, mentionsOneOffTime, oneOffProposal } f
 import { askStructured } from "../openai";
 import { compact, localPlacements, mentionsPlacement, mentionsPlacementRule, placementProposal, repeatsPlacement } from "../placement-rule";
 import { recordPlacements } from "../placements";
-import { missedCall, missedLabel, missedRule, type MissedCall } from "../ring-history";
+import { missedCall, missedLabel, missedRule, preferredTime, type MissedCall } from "../ring-history";
 import { schedulerFor } from "../scheduler";
 import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
 import { inRangeQuantity, loadAllWeights } from "../task-plan";
@@ -111,8 +111,10 @@ const withMissedAnswer = extraction.extend({
 });
 
 function incompatibleReview(req: HonoRequest, item: CallItemRow): boolean {
+  const missed = missedRule.safeParse(item.detail.callRule);
   return (!!item.detail.memoryChange && req.query("supportsMemoryChanges") !== "true")
-    || (missedRule.safeParse(item.detail.callRule).success && req.query("supportsMissedCalls") !== "true");
+    || (missed.success && req.query("supportsMissedCalls") !== "true")
+    || (missed.data?.adjustsTime === true && req.query("supportsEveningShifts") !== "true");
 }
 
 const OFFSET_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -235,7 +237,7 @@ function extractionPrompt(input: {
     "前の電話に出られなかった理由とその曜日だけの電話の希望時刻は、summary、items、callRule、作業を見送った理由に入れない。",
     ...(input.missed ? [
       `${missedLabel(input.missed.weekday, input.missed.kind)}の電話に出られなかった理由を本人が話したときだけmissedAnswerを返す。`,
-      "提案・推測・否定・返事なしならnull。体調の理由はotherにして本文を残さない。本人がこの曜日に出やすいと明言した時刻だけpreferredMinutesに入れる。元の着信時刻や予定の時刻を使わない。",
+      "提案・推測・否定・返事なしならnull。体調の理由はotherにして本文を残さない。本人がこの曜日の朝または夜に出やすいと明言した時刻だけpreferredMinutesに入れる。翌1時は60。希望なしならnull。元の着信時刻や予定の時刻を使わない。",
     ] : []),
     "新しいやることは task にする。締切・ゴール・始める時刻が話に出ていれば、それぞれ dueAt・goal・startAt に入れる。",
     "minutes には、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数を入れる。そうでなければ null にする。",
@@ -518,7 +520,7 @@ export const calls = new Hono<AppEnv>()
     const repeatsReason = (title: string) => reasonTitles.has(compact(title).toLowerCase());
     const regular = result.items.filter((item) => !item.placementRule && !item.oneOff && item.reasonLine === null
       && !(item.group === "memory" && (repeatsReason(item.title) || missedNote(item.title)))
-      && !(feedback && item.callRule?.kind === feedback.callKind && item.callRule.minutes === feedback.preferredMinutes)
+      && !(feedback && item.callRule?.kind === feedback.callKind && item.callRule.minutes === preferredTime(feedback))
       && !privateText(item.title) && !privateText(item.category) && !privateText(item.goal)
       && (item.taskId || isRest(item) || !unlinkedPlan(item)));
     const placements = result.items.flatMap((item) => item.reasonLine === null && !item.oneOff && item.placementRule && item.group === "memory" && item.lasting
@@ -572,7 +574,12 @@ export const calls = new Hono<AppEnv>()
       || (!proposals.length && !mentionsPlacement(row.title) && suitableMemory(row.title)
         && !memories.long.some((m) => titleKey(m.body) === titleKey(row.title))));
     if (feedback) {
-      review.push({ call_id: callId, item_group: "memory", title: ruleTitle(feedback), detail: itemDetail.parse({ callRule: feedback }) });
+      const proposal = missedRule.parse({
+        ...feedback,
+        ...(feedback.callKind === "evening" && feedback.preferredMinutes !== null && c.req.query("supportsEveningShifts") === "true"
+          ? { adjustsTime: true } : {}),
+      });
+      review.push({ call_id: callId, item_group: "memory", title: ruleTitle(proposal), detail: itemDetail.parse({ callRule: proposal }) });
     }
     if (evening) {
       const reason = reasons.find((item) => {
@@ -639,8 +646,8 @@ export const calls = new Hono<AppEnv>()
       if (item.accepted === false) throw new HttpError(409, "call_items_changed");
       return [rule.data];
     });
-    const profileWake = feedback.some((rule) => rule.callKind === "morning" && rule.preferredMinutes !== null)
-      ? (await loadProfile(db, c.var.user.userId)).wake_minutes : undefined;
+    const profile = feedback.some((rule) => rule.preferredMinutes !== null)
+      ? await loadProfile(db, c.var.user.userId) : undefined;
     const changes = applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now());
     const applied = await db.rpc("fm_apply_call_review", {
       p_call_id: callId,
@@ -651,7 +658,9 @@ export const calls = new Hono<AppEnv>()
     }, z.number().int().nullable());
     if (applied === null) throw new HttpError(409, "call_items_changed");
     if (applied === ids.length) {
-      for (const rule of feedback) await schedulerFor(c.env, c.var.user.userId).applyMissed(rule, profileWake);
+      for (const rule of feedback) await schedulerFor(c.env, c.var.user.userId).applyMissed(rule, profile && {
+        wakeMinutes: profile.wake_minutes, eveningMinutes: profile.evening_call_minutes,
+      });
     }
     // 反映は済んでいる。合意した時刻の電話を置けなくても、アプリが次に着信の規則を送るときに置き直す。
     const [{ decomposed, failed }] = await Promise.all([

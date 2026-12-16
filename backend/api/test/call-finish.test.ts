@@ -22,7 +22,14 @@ const applyRpc = "rpc/fm_apply_call_review";
 
 interface Sent { method: string; table: string; query: string; body: unknown }
 interface Failure { method: string; table: string; nth: number }
-interface FakeOptions { failures?: Failure[]; openTasks?: (string | ReturnType<typeof openTask>)[]; weights?: object[]; long?: object[]; consent?: string | null }
+interface FakeOptions {
+  failures?: Failure[];
+  openTasks?: (string | ReturnType<typeof openTask>)[];
+  weights?: object[];
+  long?: object[];
+  consent?: string | null;
+  eveningMinutes?: number | null;
+}
 interface StoredItem { id: string; accepted: boolean | null; item_group?: string; detail?: Record<string, unknown> }
 
 const applyArgs = z.object({
@@ -91,7 +98,7 @@ function openTask(title: string) {
 function fakePostgrest(
   call: { ended_at: string | null; summary: string; kind?: string } | null,
   storedItems: StoredItem[] = [],
-  { failures = [], openTasks = [], weights = [], long = [], consent }: FakeOptions = {},
+  { failures = [], openTasks = [], weights = [], long = [], consent, eveningMinutes = null }: FakeOptions = {},
 ) {
   const sent: Sent[] = [];
   const counts = new Map<string, number>();
@@ -134,7 +141,8 @@ function fakePostgrest(
     if (table === "fm_task_kind_weights") return Promise.resolve(Response.json(weights));
     if (table === "fm_profiles") return Promise.resolve(Response.json([{
       user_id: crypto.randomUUID(), display_name: "", life_context: "", bedtime_minutes: 1440, wake_minutes: 465,
-      morning_call_auto: true, morning_call_minutes: 480, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
+      morning_call_auto: true, morning_call_minutes: 480, evening_call_minutes: eveningMinutes, evening_call_auto: true,
+      metric_sources: {}, onboarded_at: null,
       ai_consent_version: consent, ai_consent_at: consent ? "2026-12-14T00:00:00Z" : null,
     }]));
     if (table === "fm_memories" && searchParams.get("kind") === "eq.long") {
@@ -1379,21 +1387,30 @@ describe("未応答の着信から本人の確認まで", () => {
   const question = "キャラクター: 火曜の朝の電話、どないしたん？";
   const reply = "本人: まだ寝ていた。";
   const transcript = [question, reply].join("\n");
-  const support = "?supportsMemoryChanges=true&supportsMissedCalls=true";
+  const previousSupport = "?supportsMemoryChanges=true&supportsMissedCalls=true";
+  const support = previousSupport + "&supportsEveningShifts=true";
+  const evening = { ...auto, morningMinutes: null, eveningMinutes: 1320, eveningCallAuto: true };
+  const nightAt = start + 14 * 60 * minute;
+  const nightQuestion = "キャラクター: 火曜の夜の電話、どないしたん？";
+  const nightReply = "本人: 会議中で手が離せなかった。";
+  const nightText = [nightQuestion, nightReply, "キャラクター: 火曜の夜は何時ごろなら出やすい？", "本人: 夜9時半なら出られる"].join("\n");
+  const nightAnswer = { ...answer, reason: "busy", preferredMinutes: 1290, timeLine: 3 };
 
-  async function setup({ withLifeContext = false, failQuestion = false } = {}) {
+  async function setup({ withLifeContext = false, failQuestion = false, night = false, previous = false, failApply = false } = {}) {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(start);
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], {
       consent: withLifeContext ? AI_CONSENT_VERSION : null,
-      failures: failQuestion ? [{ method: "PATCH", table: "fm_calls", nth: 1 }] : [],
+      eveningMinutes: night ? evening.eveningMinutes : null,
+      failures: failQuestion ? [{ method: "PATCH", table: "fm_calls", nth: 1 }]
+        : failApply ? [{ method: "POST", table: applyRpc, nth: 1 }] : [],
     });
     const { object, values } = makeScheduler(await ringEnv("FEEDBACK"));
     apns(200);
     await object.setDevice(token, "production");
-    await object.setRules(auto);
+    await object.setRules(night ? evening : auto);
     for (const elapsed of [0, 10, 11]) {
-      vi.setSystemTime(first + elapsed * minute);
+      vi.setSystemTime((night ? nightAt : first) + elapsed * minute);
       await object.alarm();
     }
     const api = new Hono<AppEnv>().use("*", async (c, next) => {
@@ -1418,15 +1435,16 @@ describe("未応答の着信から本人の確認まで", () => {
       expect(result.status).toBe(201);
       return z.object({ variables: z.object({ call_goal: z.string() }) }).parse(await result.json()).variables.call_goal;
     }
+    const query = previous ? previousSupport : support;
     async function review(response: object | null, text = transcript, supported = true, extra: object[] = [], noted: object[] = []) {
       const result = { summary: text, missedAnswer: response, items: extra };
       const asked = stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] }) });
-      const res = await request(`/${callId}/finish${supported ? support : ""}`, { transcript: text, noted });
+      const res = await request(`/${callId}/finish${supported ? query : ""}`, { transcript: text, noted });
       expect(res.status).toBe(200);
       const body = z.object({ call: callRow, items: callItemRow.array() }).parse(await res.json());
       return { ...body, asked: asked[0] };
     }
-    const apply = (ids: string[]) => request(`/${callId}/apply${support}`, { acceptedIds: ids });
+    const apply = (ids: string[]) => request(`/${callId}/apply${query}`, { acceptedIds: ids });
     return { object, values, sent, begin, open, review, apply, request };
   }
 
@@ -1484,6 +1502,76 @@ describe("未応答の着信から本人の確認まで", () => {
     expect(items).toMatchObject([{ title: "火曜の朝の電話を8:30ごろにする" }]);
     expect((await apply(items.map(item => item.id))).status).toBe(200);
     expect(values.get("history")).toMatchObject({ morningShifts: { 3: 30 }, slots: { "morning:3": { feedback: { reason: "commuting" } } } });
+  });
+
+  it.each([true, false])("出なかった夜の希望を選んだときだけ次の同じ曜日に反映する（選択 %s）", async accept => {
+    const { object, open, review, values, apply, sent } = await setup({ night: true });
+    const goal = await open("morning");
+    expect(goal).toContain("火曜の夜の電話に出られなかったので、責めずに理由を1回だけ");
+    expect(goal).toContain("火曜の夜は何時ごろなら出やすい？");
+    const repeated = { ...extracted.items[0], group: "memory", title: "夜の時刻", callRule: { kind: "evening", minutes: 1290 } };
+    const { call, items } = await review(nightAnswer, nightText, true, [repeated], [{ group: "memory", title: "火曜の夜の電話は21時半" }]);
+    expect(call.summary).toBe("");
+    expect(items).toMatchObject([{ title: "火曜の夜の電話を21:30ごろにする", detail: {
+      callRule: { kind: "missed", callKind: "evening", weekday: 3, at: nightAt, reason: "busy", preferredMinutes: 1290, adjustsTime: true },
+    } }]);
+    expect(values.get("history")).not.toHaveProperty("eveningShifts");
+    const ids = items.map(item => item.id);
+    for (let i = 0; i < 2; i++) expect((await apply(accept ? ids : [])).status).toBe(200);
+    if (!accept) expect((await apply(ids)).status).toBe(409);
+    expect(applyCalls(sent)[0]?.p_memories).toEqual([]);
+    expect(values.get("history")).toMatchObject({ morningShifts: {} });
+    expect((await object.status()).evening).toBe(new Date(nightAt + DAY).toISOString());
+    vi.setSystemTime(start + 7 * DAY);
+    await object.setRules(evening);
+    expect((await object.status()).evening).toBe(new Date(nightAt + 7 * DAY - (accept ? 30 : 0) * minute).toISOString());
+    expect(JSON.stringify(values.get("history")).includes("busy")).toBe(accept);
+  });
+
+  it("夜の承認に失敗したら動かさず、再送時に同期情報がなくてもプロフィールから差だけ保存する", async () => {
+    const { object, open, review, apply, values } = await setup({ night: true, failApply: true });
+    await open();
+    const ids = (await review(nightAnswer, nightText)).items.map(item => item.id);
+    expect((await apply(ids)).status).toBe(502);
+    expect(values.get("history")).not.toHaveProperty("eveningShifts");
+    await object.clear();
+    expect((await apply(ids)).status).toBe(200);
+    expect(values.get("history")).toMatchObject({ eveningShifts: { 3: -30 } });
+    expect((await object.status()).evening).toBeNull();
+  });
+
+  it.each([["寝ていた", "sleeping"], ["具合が悪かった", "other"]])("夜に希望なしは理由の区分 %s だけを残す", async (reason, code) => {
+    const { open, review, apply, values, sent } = await setup({ night: true });
+    await open();
+    const { call, items } = await review(answer, nightQuestion + "\n本人: " + reason, true, [], [{ group: "memory", title: reason }]);
+    expect(call.summary).toBe("");
+    expect(items[0]?.title).toContain("（記録だけ）");
+    expect(items).toMatchObject([{ detail: {
+      callRule: { callKind: "evening", reason: code, preferredMinutes: null },
+    } }]);
+    expect((await apply(items.map(item => item.id))).status).toBe(200);
+    expect(values.get("history")).toMatchObject({ slots: { "evening:3": { feedback: { reason: code } } } });
+    expect(values.get("history")).not.toHaveProperty("eveningShifts");
+    if (code === "other") expect(JSON.stringify([sent, items, values.get("history")])).not.toContain(reason);
+  });
+
+  it("夜の時刻に未対応の版は理由だけ。新版の時刻を旧版に返さず、反映もさせない", async () => {
+    const old = await setup({ night: true, previous: true });
+    await old.open();
+    const legacy = await old.review(nightAnswer, nightText);
+    expect(legacy.items).toMatchObject([{ title: "火曜の夜は手が離せなかった（記録だけ）", detail: { callRule: { preferredMinutes: null } } }]);
+    expect((await old.apply(legacy.items.map(i => i.id))).status).toBe(200);
+    expect(old.values.get("history")).not.toHaveProperty("eveningShifts");
+    const { open, review, request, values } = await setup({ night: true });
+    await open();
+    const { items } = await review(nightAnswer, nightText);
+    for (const query of ["", previousSupport]) {
+      expect((await request(`/${callId}/finish${query}`, { transcript: nightText })).status).toBe(409);
+      expect(await (await request("/pending" + query)).json()).toEqual({ calls: [] });
+      expect((await request(`/${callId}/apply${query}`, { acceptedIds: items.map(i => i.id) })).status).toBe(409);
+    }
+    expect(await (await request("/pending" + support)).json()).toMatchObject({ calls: [{ items }] });
+    expect(values.get("history")).not.toHaveProperty("eveningShifts");
   });
 
   it("体調の理由は other に直し、要約・記憶・確認項目・履歴に本文を残さない", async () => {

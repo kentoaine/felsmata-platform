@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  allowsCall, canNudge, canRetry, placeAnchor, placeNudges, planCalls, reconsiderAt, RETRY_AFTER_MS, retryAfter, weekdayOf,
+  allowsCall, canNudge, canRetry, lastCallAt, placeAnchor, placeNudges, planCalls, reconsiderAt, RETRY_AFTER_MS, retryAfter, weekdayOf,
   type AnchorKind, type CallRules,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -114,6 +114,13 @@ function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind === "morning" || kind === "evening";
 }
 
+function canSend(call: Stored, rules: CallRules | undefined, now: number): boolean {
+  if (call.test) return true;
+  if (isAnchor(call.kind) && (!rules || rules[`${call.kind}Minutes`] === null)) return false;
+  if (call.kind === "evening" && call.date && rules && now > lastCallAt(rules, call.date, RING_SECONDS * 1000)) return false;
+  return allowsCall(rules, now);
+}
+
 function isSentNudge(record: RingRecord): boolean {
   return record.kind === "nudge" && !record.test && record.outcome === "sent";
 }
@@ -163,7 +170,7 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   async setRules(
-    input: z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "wakeMinutes">,
+    input: z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "eveningCallAuto" | "wakeMinutes">,
     consentedAt?: number,
   ): Promise<void> {
     const now = Date.now();
@@ -254,11 +261,17 @@ export class CallScheduler extends DurableObject<Env> {
     });
   }
 
-  async applyMissed(rule: MissedRule, profileWake?: number): Promise<void> {
-    const history = await this.history();
-    const rules = await this.ctx.storage.get<CallRules>("rules");
-    confirmMissed(history, rule, { wakeMinutesByWeekday: rules?.wakeMinutesByWeekday, wakeMinutes: profileWake ?? rules?.wakeMinutes });
-    await this.ctx.storage.put("history", history);
+  async applyMissed(rule: MissedRule, profile?: Pick<CallRules, "wakeMinutes" | "eveningMinutes">): Promise<void> {
+    await this.ctx.storage.transaction(async (txn) => {
+      const history = await txn.get<RingHistory>("history") ?? { slots: {}, morningShifts: {} };
+      const rules = await txn.get<CallRules>("rules");
+      confirmMissed(history, rule, {
+        wakeMinutesByWeekday: rules?.wakeMinutesByWeekday,
+        wakeMinutes: profile?.wakeMinutes ?? rules?.wakeMinutes,
+        eveningMinutes: profile ? profile.eveningMinutes : rules?.eveningMinutes ?? null,
+      });
+      await txn.put("history", history);
+    });
     const now = Date.now();
     await this.replan(await this.kept(now), now);
   }
@@ -269,7 +282,9 @@ export class CallScheduler extends DurableObject<Env> {
 
   private async rules(): Promise<CallRules | undefined> {
     const rules = await this.ctx.storage.get<CallRules>("rules");
-    return rules && { ...rules, morningShifts: (await this.history()).morningShifts };
+    if (!rules) return;
+    const { morningShifts, eveningShifts } = await this.history();
+    return { ...rules, morningShifts, eveningShifts };
   }
 
   /** いまから afterSeconds 秒後に 1 回鳴らす。予定の着信と同じ経路（アラーム → APNs）を通る。 */
@@ -314,7 +329,7 @@ export class CallScheduler extends DurableObject<Env> {
     const call = due.at(-1);
     const history = await this.history();
     if (history.pending || history.missed) {
-      if (call?.retry && history.pending?.kind === call.kind && allowsCall(rules, now)) {
+      if (call?.retry && history.pending?.kind === call.kind && canSend(call, rules, now)) {
         history.pending.until = now + RING_SECONDS * 1000;
       }
       settleAnswer(history, now);
@@ -330,8 +345,7 @@ export class CallScheduler extends DurableObject<Env> {
       const ready = Date.now();
       const stillDue = call.reconsiderFrom === undefined ? placeAnchor(latest, call.kind, call.date) === call.at
         : reconsiderAt(latest, call.date, ready) === ready;
-      if (!stillDue || !allowsCall(latest, ready)
-        || (call.kind === "morning" ? latest.morningMinutes : latest.eveningMinutes) === null) {
+      if (!stillDue || !canSend(call, latest, ready)) {
         await this.replan(await this.kept(now, call), now);
         return;
       }
@@ -346,7 +360,7 @@ export class CallScheduler extends DurableObject<Env> {
       if (isAnchor(kind) && date !== undefined && date > (done[kind] ?? "")) done[kind] = date;
     }
     await this.ctx.storage.put("done", done);
-    const extra = call && (call.test || allowsCall(await this.ctx.storage.get<CallRules>("rules"), Date.now()))
+    const extra = call && canSend(call, await this.ctx.storage.get<CallRules>("rules"), Date.now())
       ? await this.dispatch(call, decision, sentNudges) : undefined;
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
@@ -378,7 +392,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (!anchor) return;
     if (decision?.decision === "skip") return { ...call, reconsiderFrom: now + RECONSIDER_MS };
     if (!ring || !await this.ctx.storage.delete("delivering")) return;
-    const retryAt = !call.retry && shouldRetry(result) ? retryAfter(rules, now) : null;
+    const retryAt = !call.retry && shouldRetry(result) ? retryAfter(rules, now, kind === "evening" ? date : undefined) : null;
     if (result?.ok) {
       const history = await this.history();
       const until = call.retry ? now + RING_SECONDS * 1000
@@ -440,7 +454,7 @@ export class CallScheduler extends DurableObject<Env> {
         const at = reconsiderAt(rules, call.date, Math.max(now, call.reconsiderFrom));
         return at === null ? [] : [{ ...call, at }];
       }
-      return canRetry(rules, call.at) ? [call] : [];
+      return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const nudges = placeNudges(this.nudgeRules(rules), agreed, focusStarts, now, await this.sentNudges(now));
     await this.save([...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);

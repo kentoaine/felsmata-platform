@@ -186,6 +186,34 @@ begin
   if public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 1
     or exists (select from public.fm_memories where call_id = call)
     then raise exception '未応答の承認が自由文の記憶と分かれていない'; end if;
+
+  insert into public.fm_calls (kind, missed_call) values ('morning', '{"kind":"evening","weekday":3,"at":2}') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title, detail)
+    values (call, 'memory', '火曜の夜の電話を21:30ごろにする',
+      '{"callRule":{"kind":"missed","callKind":"evening","weekday":3,"at":2,"reason":"busy","preferredMinutes":1290,"adjustsTime":true}}')
+    returning id into memory_item;
+  update public.fm_calls set missed_call = null where id = call;
+  if public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]',
+      jsonb_build_array(memories -> 0 || jsonb_build_object('item_id', memory_item)), '[]', colors, true) is not null
+    then raise exception '夜の希望を自由文の記憶にできた'; end if;
+  for attempt in 1..2 loop
+    if public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 1
+      then raise exception '夜の時刻の承認か再送に失敗した'; end if;
+  end loop;
+  if (select accepted from public.fm_call_items where id = memory_item) is distinct from true
+    or exists (select from public.fm_memories where call_id = call)
+    then raise exception '夜の未応答の承認結果が一致しない'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title, detail)
+    values (call, 'memory', '火曜の夜は寝ていた（記録だけ）',
+      '{"callRule":{"kind":"missed","callKind":"evening","weekday":3,"at":3,"reason":"sleeping","preferredMinutes":null}}')
+    returning id into memory_item;
+  if public.fm_apply_call_review(call, '{}', '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 0
+    then raise exception '夜の未応答を見送れない'; end if;
+  if (select accepted from public.fm_call_items where id = memory_item) is distinct from false
+    or exists (select from public.fm_memories where call_id = call)
+    then raise exception '夜の未応答を見送っても承認された'; end if;
 end
 $$;
 

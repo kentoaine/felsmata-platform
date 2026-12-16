@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { confirmMissed, settleAnswer, slotFor, type MissedRule, type RingHistory } from "../src/ring-history";
+import { confirmMissed, missedRule, settleAnswer, slotFor, type MissedRule, type RingHistory } from "../src/ring-history";
 import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
 
 const minute = 60_000;
@@ -10,6 +10,8 @@ const feedback: MissedRule = {
 };
 const auto = { ...rules({ wakeMinutesByWeekday: [450, 420, 480, 420, 420, 450, 450] }), morningCallAuto: true, wakeMinutes: 420 };
 const blank = (): RingHistory => ({ slots: {}, morningShifts: {} });
+const night = { ...auto, eveningCallAuto: true, eveningMinutes: 1320 };
+const nightRule: MissedRule = { ...feedback, callKind: "evening", preferredMinutes: 1290, adjustsTime: true };
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -46,6 +48,40 @@ it("寝ていたときも180分まで。時刻の希望は累積せず置き換�
   confirmMissed(state, { ...feedback, at: at + DAY, reason: "commuting" }, auto);
   confirmMissed(state, { ...feedback, callKind: "evening", preferredMinutes: 1300 }, auto);
   expect(state.morningShifts[3]).toBe(-15);
+});
+
+it.each([
+  [1320, 1130, -120], [1320, 1297, -30], [1320, 1327, 0], [1320, 1328, 15],
+  [1320, 90, 120], [1380, 0, 60], [1500, 30, -30], [1500, 1430, -75],
+])("夜の基準 %i・希望 %i なら火曜の差だけ %i 分。既存の朝と再送に影響しない", (eveningMinutes, preferredMinutes, expected) => {
+  const state = blank();
+  confirmMissed(state, feedback, auto);
+  const rule = { ...nightRule, preferredMinutes };
+  confirmMissed(state, rule, { ...night, eveningMinutes });
+  confirmMissed(state, rule, { ...night, eveningMinutes: 1200 });
+  expect(state.eveningShifts).toEqual({ 3: expected });
+  expect(state.morningShifts).toEqual({ 3: 30 });
+});
+
+it.each(["sleeping", "commuting", "busy", "unnoticed", "other"] as const)("夜の %s は希望なしなら理由だけを更新する", reason => {
+  const state = blank();
+  confirmMissed(state, nightRule, night);
+  const at = first + 7 * DAY;
+  confirmMissed(state, { ...nightRule, at, preferredMinutes: 1350 }, night);
+  confirmMissed(state, { ...feedback, callKind: "evening", reason, at: at + 7 * DAY }, night);
+  confirmMissed(state, nightRule, night);
+  expect(state.eveningShifts).toEqual({ 3: 30 });
+  expect(slotFor(state, "evening", 3).feedback).toEqual({ at: at + 7 * DAY, reason });
+});
+
+it("旧版の夜の記録だけの項目や、停止中で基準のない夜は差を作らない", () => {
+  const state = blank();
+  const old = missedRule.parse({ ...feedback, callKind: "evening", preferredMinutes: 1290 });
+  expect(old.preferredMinutes).toBeNull();
+  confirmMissed(state, old, night);
+  confirmMissed(state, { ...nightRule, at: first + DAY }, { ...night, eveningMinutes: null });
+  expect(state.eveningShifts).toBeUndefined();
+  expect(slotFor(state, "evening", 3).feedback).toEqual({ at: first + DAY, reason: "sleeping" });
 });
 
 it("実績は種類・曜日ごとに直近8回。実績だけでは動かさず、質問は直近1件に限る", () => {

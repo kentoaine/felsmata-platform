@@ -20,8 +20,8 @@ it("今の版と同意時刻が揃ったときだけ許可する", () => {
   expect(hasAIConsent({ ...consent, ai_consent_version: "ai-v2" })).toBe(true);
 });
 
-it("朝の電話の自動・指定・停止をプロフィールに別々に保存する", async () => {
-  let row = { ...profile, morning_call_auto: true };
+it("朝夜の電話の自動・指定・停止をプロフィールに別々に保存する", async () => {
+  let row = { ...profile, morning_call_auto: true, evening_call_auto: true };
   fakeDb().mockImplementation((url, init) => {
     if (url.pathname.endsWith("/fm_categories")) return Response.json([]);
     if (init.method === "PATCH" && typeof init.body === "string") row = { ...row, ...JSON.parse(init.body) as object };
@@ -33,6 +33,13 @@ it("朝の電話の自動・指定・停止をプロフィールに別々に保�
   });
   expect(await save({ morningCallAuto: true })).toMatchObject({ profile: { morning_call_minutes: 480, morning_call_auto: true } });
   expect(await save({ morningCallMinutes: null })).toMatchObject({ profile: { morning_call_minutes: null, morning_call_auto: true } });
+  expect(await save({ eveningCallMinutes: 1320, eveningCallAuto: true })).toMatchObject({
+    profile: { evening_call_minutes: 1320, evening_call_auto: true },
+  });
+  expect(await save({ eveningCallMinutes: null })).toMatchObject({ profile: { evening_call_minutes: null, evening_call_auto: true } });
+  expect(await save({ eveningCallMinutes: 1500 })).toMatchObject({ profile: { evening_call_minutes: 1500, evening_call_auto: false } });
+  expect(await save({ eveningCallAuto: true })).toMatchObject({ profile: { evening_call_minutes: 1500, evening_call_auto: true } });
+  expect(await save({ eveningCallAuto: false })).toMatchObject({ profile: { evening_call_auto: false, morning_call_auto: true } });
 });
 
 it.each([undefined, "ai-v1", "old"])("版が違う同意は保存しない (%s)", async (version) => {

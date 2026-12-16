@@ -274,7 +274,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   if (input.missedCall && input.kind !== "nudge") {
     const { weekday, kind } = input.missedCall;
     const label = missedLabel(weekday, kind);
-    goal += `${label}の電話に出られなかったので、責めずに理由を1回だけ軽く聞き、この曜日は何時ごろなら出やすいかも分かれば聞き、答えがなければ深追いしない。`;
+    goal += `${label}の電話に出られなかったので、責めずに理由を1回だけ軽く聞き、答えてくれたら「${label}は何時ごろなら出やすい？」と希望も1回だけ聞く。すでに話したことは聞き直さず、答えがなければ深追いしない。`;
   }
   if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
   const first = focus[0];

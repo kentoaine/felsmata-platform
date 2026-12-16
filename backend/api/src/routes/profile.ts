@@ -33,6 +33,7 @@ const profilePatch = z.object({
   morningCallMinutes: z.number().int().min(240).max(780).nullable().optional(),
   morningCallAuto: z.boolean().optional(),
   eveningCallMinutes: z.number().int().min(1080).max(1560).nullable().optional(),
+  eveningCallAuto: z.boolean().optional(),
   metricSources: z.object({ sleep: source, hrv: source, resting_heart_rate: source }).optional(),
   onboarded: z.literal(true).optional(),
   categories: z.array(z.object({
@@ -81,6 +82,7 @@ export const profile = new Hono<AppEnv>()
     const db = c.var.db;
     const patch = c.req.valid("json");
     await loadProfile(db, c.var.user.userId);
+    const eveningAuto = patch.eveningCallAuto ?? (patch.eveningCallMinutes == null ? undefined : false);
     const now = new Date().toISOString();
     const [updated] = await db.update("fm_profiles", `user_id=eq.${c.var.user.userId}`, {
       ...(patch.aiConsent === undefined ? {} : {
@@ -94,6 +96,7 @@ export const profile = new Hono<AppEnv>()
       ...(patch.morningCallMinutes === undefined ? {} : { morning_call_minutes: patch.morningCallMinutes }),
       ...(patch.morningCallAuto === undefined ? {} : { morning_call_auto: patch.morningCallAuto }),
       ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
+      ...(eveningAuto === undefined ? {} : { evening_call_auto: eveningAuto }),
       ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
       ...(patch.onboarded ? { onboarded_at: now } : {}),
       updated_at: now,

@@ -11,6 +11,11 @@ const renewed = "ff".repeat(32);
 const active = rules({ aiConsent: true });
 const at = (offset: number) => new Date(morning + offset * minute).toISOString();
 
+function ringState([init]: [RequestInit]) {
+  if (typeof init.body !== "string") throw new Error("missing_body");
+  return z.object({ state: z.record(z.string(), z.string()) }).parse(JSON.parse(init.body)).state;
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(start);
@@ -135,6 +140,27 @@ describe("鳴らす直前の判断", () => {
     expect((await object.status()).evening).toBe(at(949 + 1440));
     expect(await object.answered("morning")).toBeUndefined();
   });
+
+  it.each(["skip", "ring"] as const)("承認で就寝直前へ動いた夜の %s では見直しも鳴らし直しも置かない", async decision => {
+    const { object, alarm, kinds, jev } = await setup([decision]);
+    const schedule = { ...rules({ aiConsent: true, morningMinutes: null, eveningMinutes: 1320 }), eveningCallAuto: true };
+    await object.setRules(schedule);
+    await object.applyMissed({ kind: "missed", callKind: "evening", at: start - 7 * DAY, weekday: 3,
+      reason: "busy", preferredMinutes: 0, adjustsTime: true });
+    const offset = 1437 - 481;
+    expect((await object.status()).evening).toBe(at(offset));
+    await alarm(offset);
+    await object.setRules(schedule);
+    await alarm(offset + 10);
+    await alarm(offset + 30);
+    expect(kinds()).toEqual(decision === "skip" ? [] : ["voip"]);
+    expect(jev).toHaveBeenCalledOnce();
+    expect((await object.status()).evening).toBe(at(839 + 1440));
+    const [state] = jev.mock.calls.map(ringState);
+    expect(state).toMatchObject({ call_kind: "evening", last_missed_reason: "busy" });
+    expect(state).not.toHaveProperty("preferredMinutes");
+    expect(state).not.toHaveProperty("eveningShifts");
+  });
 });
 
 describe("判断に使えない応答と送信中の変更", () => {
@@ -255,10 +281,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     vi.setSystemTime(morning + 7 * DAY - minute);
     await object.setRules(active);
     await alarm(7 * 1440);
-    const states = jev.mock.calls.map(([init]) => {
-      if (typeof init.body !== "string") throw new Error("missing_body");
-      return z.object({ state: z.unknown() }).parse(JSON.parse(init.body)).state;
-    });
+    const states = jev.mock.calls.map(ringState);
     expect(states[1]).toMatchObject({ recent_answer_rate: "unknown", last_missed_reason: "none", missed_streak: "0" });
     expect(states[2]).toMatchObject({ recent_answer_rate: "rarely", last_missed_reason: "commuting", missed_streak: "1" });
   });

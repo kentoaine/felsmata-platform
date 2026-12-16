@@ -15,6 +15,7 @@ export const profileRow = z.object({
   morning_call_minutes: z.number().int().nullable(),
   morning_call_auto: z.boolean().optional(),
   evening_call_minutes: z.number().int().nullable(),
+  evening_call_auto: z.boolean().optional(),
   metric_sources: z.record(z.string(), z.string()),
   onboarded_at: z.string().nullable(),
   ai_consent_version: z.string().nullish(),

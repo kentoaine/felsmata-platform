@@ -70,7 +70,8 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
   const wakeMinutesByWeekday = [480, 420, 420, 435, 450, 465, 495];
   const body = { ...daily, wakeMinutesByWeekday, place, aiConsent: true };
   const path = "/v1/calls/schedule";
-  const profile = { morning_call_auto: false, wake_minutes: 450, ai_consent_version: "ai-v2", ai_consent_at: observedAt };
+  const profile = { morning_call_auto: false, evening_call_auto: false, evening_call_minutes: 1320,
+    wake_minutes: 450, ai_consent_version: "ai-v2", ai_consent_at: observedAt };
 
   it("端末が曜日の目安を送れないときも、本人のおまかせ設定と起床時刻で次の朝を返す", async () => {
     fakeDb(new Map([["fm_profiles", [{ ...profile, morning_call_auto: true }]], ["fm_tasks", []]]));
@@ -90,8 +91,30 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
     expect(await response.json()).toEqual({ calls: await object.scheduled() });
     const previous = await object.scheduled();
     expect((await send("PUT", path, daily)).status).toBe(200);
-    expect(values.get("rules")).toEqual({ ...daily, avoidCalls: [], morningCallAuto: false, wakeMinutes: 450 });
+    expect(values.get("rules")).toEqual({ ...daily, avoidCalls: [], morningCallAuto: false, eveningCallAuto: false, wakeMinutes: 450 });
     expect(await object.scheduled()).toEqual(previous);
+  });
+
+  it("夜の曜日差を次の着信に反映し、端末の古い時刻や申告より本人の指定・停止を優先する", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(start);
+    const current = { ...profile, evening_call_auto: true, evening_call_minutes: 1320 as number | null };
+    fakeDb(new Map([["fm_profiles", [current]], ["fm_tasks", []]]));
+    const { object, send } = await routes();
+    const sync = async () => {
+      expect((await send("PUT", path, { ...daily, eveningCallAuto: !current.evening_call_auto, eveningShifts: { 3: 90 } })).status).toBe(200);
+      const response = await send("GET", "/v1/calls/ring-status");
+      return z.object({ evening: z.iso.datetime().nullable() }).parse(await response.json()).evening;
+    };
+    expect(await sync()).toBe(new Date(evening).toISOString());
+    await object.applyMissed({ kind: "missed", callKind: "evening", at: start, weekday: 3,
+      reason: "commuting", preferredMinutes: 1290, adjustsTime: true });
+    expect(await sync()).toBe(new Date(evening - 30 * minute).toISOString());
+    current.evening_call_auto = false;
+    current.evening_call_minutes = 1365;
+    expect(await sync()).toBe(new Date(evening + 45 * minute).toISOString());
+    current.evening_call_minutes = null;
+    expect(await sync()).toBeNull();
   });
 
   it.each([true, false, undefined])("旧版の同意では場所を保存しない（端末の申告 %s）", async (aiConsent) => {

@@ -9,6 +9,11 @@ do $$
 begin
   if not exists (select from public.fm_profiles where morning_call_auto and morning_call_minutes is null)
     then raise exception '朝の既定はおまかせで、停止中の時刻は空'; end if;
+  if not exists (select from public.fm_profiles where evening_call_auto and evening_call_minutes is null)
+    then raise exception '新規の夜の既定はおまかせで、停止中の時刻は空'; end if;
+  update public.fm_profiles set evening_call_minutes = 1320, evening_call_auto = false;
+  if not exists (select from public.fm_profiles where not evening_call_auto and evening_call_minutes = 1320 and morning_call_auto)
+    then raise exception '夜の指定と朝のおまかせを別々に保存できない'; end if;
   if exists (select from public.fm_profiles where ai_consent_version is not null or ai_consent_at is not null)
     then raise exception '初期状態で同意がある'; end if;
   begin

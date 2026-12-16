@@ -36,6 +36,36 @@ describe("朝・夜の置き場所", () => {
     expect(reconsiderAt({ ...auto, bedtimeMinutes: 1500 }, "2026-12-08", at(0, 30, 9))).toBe(at(0, 30, 9));
   });
 
+  const night = rules({ eveningCallAuto: true, eveningShifts: { 3: -30 } });
+
+  it("夜は同じ曜日のおまかせだけに差を足し、前の空きも使う", () => {
+    expect(placeAnchor(night, "evening", "2026-12-08")).toBe(at(21, 30));
+    expect(placeAnchor(night, "evening", "2026-12-09")).toBe(at(22, 0, 9));
+    expect(placeAnchor(night, "morning", "2026-12-08")).toBe(at(8));
+    for (const eveningCallAuto of [false, undefined]) {
+      expect(placeAnchor({ ...night, eveningCallAuto }, "evening", "2026-12-08")).toBe(at(22));
+    }
+    expect(placeAnchor({ ...night, eveningMinutes: null }, "evening", "2026-12-08")).toBeNull();
+    const blocked = { ...night, busy: [span(at(21, 15), at(22))], avoidCalls: [span(at(22), at(23))] };
+    expect(placeAnchor(blocked, "evening", "2026-12-08")).toBe(at(21, 2));
+    expect(placeCheckins({ ...night, checkinAfter: [at(20, 55)] }, at(8))).toEqual([]);
+  });
+
+  it("夜の希望が就寝後でも、着信の3分と鳴らし直しを就寝までに収める", () => {
+    const late = { ...night, eveningShifts: { 3: 90 }, bedtimeMinutes: 1380 };
+    expect(placeAnchor(late, "evening", "2026-12-08")).toBe(at(22, 57));
+    expect(placeAnchor({ ...late, avoidCalls: [span(at(21), at(23, 30))] }, "evening", "2026-12-08")).toBeNull();
+    expect(placeAnchor({ ...late, bedtimeMinutes: 1260 }, "evening", "2026-12-08")).toBeNull();
+    expect(retryAfter(late, at(22, 47), "2026-12-08")).toBe(at(22, 57));
+    expect(retryAfter(late, at(22, 48), "2026-12-08")).toBeNull();
+  });
+
+  it("夜の差で翌日になっても、元の曜日とその日の就寝を使う", () => {
+    const late = { ...night, eveningMinutes: 1410, eveningShifts: { 3: 60, 4: -60 }, bedtimeMinutes: 1500 };
+    expect(nextAnchor(late, "evening", at(0, 10, 9), undefined)).toEqual({ at: at(0, 30, 9), kind: "evening", date: "2026-12-08" });
+    expect(nextAnchor(late, "evening", at(0, 10, 9), "2026-12-08")?.at).toBe(at(22, 30, 9));
+  });
+
   it("明示した帯は、空きも切れ目もない日の朝・夜より優先して翌日に送る", () => {
     const blocked = rules({ avoidCalls: [span(at(7), at(12)), span(at(19), at(0, 0, 9))] });
     expect(placeAnchor(blocked, "morning", "2026-12-08")).toBeNull();
