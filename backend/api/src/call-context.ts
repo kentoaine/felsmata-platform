@@ -94,6 +94,17 @@ function proposalNote(plan: DayPlan): string {
     + (plan.pacing.eased ? EASED_NOTE : "");
 }
 
+function timePreferenceNote(plan: DayPlan): string {
+  switch (plan.reasonKey) {
+    case "time_suits_heavy": return "本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。";
+    case "time_suits_light": return "本人が進めやすいと話していた時間帯に軽い作業を寄せる案にしてある。";
+    case "time_suits": return "本人が進めやすいと話していた時間帯に作業を寄せる案にしてある。";
+    case "time_avoid": return "本人が進めにくいと話していた作業と時間帯の組み合わせを避けてある。";
+    case "deadline_over_avoid": return "締切が48時間以内の作業を今日に残すため、本人が進めにくいと話していた時間帯にも作業を置く案にしてある。";
+    default: return "";
+  }
+}
+
 function conditionNote(plan: DayPlan): string {
   if (!plan.hasConditionToday) {
     return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" + (plan.pacing.eased ? EASED_NOTE : "");
@@ -229,7 +240,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
-    condition_note: conditionNote(plan),
+    condition_note: conditionNote(plan) + timePreferenceNote(plan),
     schedule: fixed.length > 0
       ? fixed.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
       : "今日の固定の予定はない",

@@ -1,9 +1,11 @@
+import { DEFAULT_PLACEMENT_HABIT } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { eveningCandidates } from "../src/evening";
 import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../src/models";
 import { dayInput } from "../src/routes/plan";
+import type { TimePreference } from "../src/time-preferences";
 import { usualPacing } from "./usual-pacing";
 
 const profile: ProfileRow = {
@@ -307,6 +309,156 @@ async function checkinFor(day: DayPlanInput) {
   });
   return { plan, variables };
 }
+
+describe("本人が確認した時間帯の向き不向き", () => {
+  const at = (clock: string) => Date.parse(`2026-12-07T${clock}:00+09:00`);
+  const light = { ...task("light", "確認", null, 1), load: "light" } satisfies TaskWithSteps;
+  const day = { ...input, tasks: [heavy, light, normal], score: 60 };
+  const time = (patch: Partial<TimePreference["context"]> = {}, created_at = input.now): TimePreference => ({
+    created_at, context: { startMinute: 540, endMinute: 630, weekdays: null, stance: "avoid", load: "any", ...patch },
+  });
+  const focus = async (prefs: TimePreference[], changes: Partial<DayPlanInput> = {}) =>
+    (await buildDayPlan({ ...day, ...changes, timePreferences: prefs })).blocks.filter(b => b.kind === "focus");
+
+  it("全作業を避ける帯は空きから外し、予定・就寝を動かさず、記憶なしでは元の案に戻る", async () => {
+    const plain = await buildDayPlan(day);
+    expect(await buildDayPlan({ ...day, timePreferences: [] })).toEqual(plain);
+    const { plan, variables } = await checkinFor({ ...day, timePreferences: [time()] });
+    expect(plan.currentWindow).toBeUndefined();
+    expect(plan.blocks[0]?.start).toBe(at("12:30"));
+    expect(plan.events).toEqual(plain.events);
+    expect(plan.bedtimeAt).toBe(plain.bedtimeAt);
+    expect(variables.condition_note).toContain("本人が進めにくい");
+  });
+
+  it.each(["heavy", "light"] as const)("%s だけを避ける。帯の途中で始まる制約にも重ねない", async load => {
+    const blocks = await focus([time({ load, startMinute: 580 })], { tasks: [heavy, light], events: [] });
+    expect(blocks[0]).toMatchObject({ taskId: load === "heavy" ? "light" : "heavy", start: at("09:30") });
+    expect(blocks[1]).toMatchObject({ taskId: load, start: at("10:30") });
+  });
+
+  it("タスクが軽くても重い工程には重い作業の帯を使い、続きの歩を先に置かない", async () => {
+    const source = task("phased", "準備", null, 2);
+    const phase = { id: "p", task_id: source.id, phase_key: "a", title: "構成", todo: "", minutes: 25,
+      base_minutes: 25, load: "heavy", position: 0, skipped: false } as const;
+    const tasks = [{ ...source, load: light.load, fm_task_phases: [phase],
+      fm_task_steps: source.fm_task_steps.map(s => ({ ...s, phase_id: s.position ? null : phase.id })) }];
+    const blocks = await focus([time({ load: "heavy" })], { tasks });
+    expect(blocks.map(b => b.stepId)).toEqual(["phased0", "phased1"]);
+    expect(blocks[0]?.start).toBe(at("12:30"));
+  });
+
+  it.each([
+    { level: "steady", heavyPlacement: "earlier", startMinute: 990, clock: "16:30" },
+    { level: "good", heavyPlacement: "earlier", startMinute: 990, clock: "16:30" },
+    { level: "low", heavyPlacement: "later", startMinute: 570, clock: "09:30" },
+    { level: "steady", heavyPlacement: "later", startMinute: 570, clock: "09:30" },
+  ] as const)("実績が $heavyPlacement、余裕が $level でも重い作業は $clock へ寄せる", async ({ level, heavyPlacement, startMinute, clock }) => {
+    const habit = { ...DEFAULT_PLACEMENT_HABIT, heavyPlacement };
+    const prefs = [time({ load: "heavy", stance: "suits", startMinute, endMinute: startMinute + 25 })];
+    const request = { ...day, level, habit, timePreferences: prefs };
+    const { plan, variables } = await checkinFor(request);
+    expect(plan.blocks.find(b => b.taskId === heavy.id)?.start).toBe(at(clock));
+    expect(variables.condition_note).toContain("本人が進めやすいと話していた時間帯に重い作業");
+    expect(variables.condition_note).not.toMatch(/作業を前半|作業は後半/u);
+    expect(await buildDayPlan(request)).toEqual(plan);
+  });
+
+  it.each([["light", light], ["any", normal]] as const)("余裕の目安がなくても %s の向く時間を提案する", async (load, target) => {
+    const prefs = [time({ load, stance: "suits", startMinute: 990, endMinute: 1050 })];
+    const { plan, variables } = await checkinFor({ ...day, level: null, score: null, tasks: [target], timePreferences: prefs });
+    expect(plan.blocks[0]?.start).toBe(at("16:30"));
+    expect(variables.condition_note).toContain("本人が進めやすい");
+  });
+
+  it("本人が避ける時間帯を外した後は余裕による寄せより実績を優先し、休憩と上限は守る", async () => {
+    const habit = { ...DEFAULT_PLACEMENT_HABIT, heavyPlacement: "earlier" as const };
+    const prefs = [time({ load: "heavy", endMinute: 600 })];
+    const plan = await buildDayPlan({ ...day, level: "low", tasks: [heavy], habit, timePreferences: prefs });
+    expect(plan.blocks[0]?.start).toBe(at("10:00"));
+    expect(plan.pacing).toMatchObject({ maxFocusBlocks: 6, breakMinutes: 10 });
+    expect(plan.reasonKey).toBe("time_avoid");
+  });
+
+  it("固定予定で向く帯に入らないときは寄せたと説明しない", async () => {
+    const prefs = [time({ load: "heavy", stance: "suits", startMinute: 630, endMinute: 690 })];
+    const { plan, variables } = await checkinFor({ ...day, tasks: [heavy], timePreferences: prefs });
+    expect(plan.blocks[0]?.start).toBe(at("09:30"));
+    expect(variables.condition_note).not.toContain("本人が進めやすい");
+  });
+
+  it("合意済みの一歩だけは好みよりも合意を優先し、端末から届く除外時間は守る", async () => {
+    const agreed = { ...task("a", "整理", null, 2), planned_at: input.now };
+    const blocks = await focus([time()], { tasks: [agreed] });
+    expect(blocks.map(b => b.start)).toEqual([at("09:30"), at("12:30")]);
+    const events = [{ start: input.now, end: "2026-12-07T10:00:00+09:00", noTaskOnly: true, title: "" }];
+    expect((await focus([time()], { tasks: [agreed], events }))[0]?.start).toBe(at("10:00"));
+  });
+
+  it.each(["any", "heavy"] as const)("締切48時間ちょうどでもほかに置けないときだけ $load の回避を解く", async load => {
+    const due = { ...heavy, due_at: "2026-12-09T09:30:00+09:00" };
+    const future = { through: "2026-12-09", busy: [] };
+    const prefs = [time({ load, endMinute: 1440 })];
+    const { plan, variables } = await checkinFor({ ...day, tasks: [heavy, { ...due, id: "due" }], timePreferences: prefs, future });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.taskId)).toEqual(["due"]);
+    expect(plan.reasonKey).toBe("deadline_over_avoid");
+    expect(variables.condition_note).toContain("締切が48時間以内");
+    expect((await focus([time({ load })], { tasks: [due], future }))[0]?.start).toBe(at("12:30"));
+    expect(await focus(prefs, { tasks: [{ ...due, due_at: "2026-12-09T09:30:01+09:00" }] })).toEqual([]);
+  });
+
+  it("締切の例外は今日まだ置けていないタスクの一歩に限り、合意済みの続きには使わない", async () => {
+    const due = task("a", "下書き", "2026-12-08T09:00:00+09:00", 3);
+    const tasks = [due, { ...task("b", "清書", due.due_at, 2), planned_at: input.now }];
+    const blocks = await focus([time({ endMinute: 1440 })], { tasks });
+    expect(blocks.map(b => b.stepId)).toEqual(["b0", "a0"]);
+  });
+
+  it("回数上限が低くても、重い作業を寄せる枠を残し、上限は増やさない", async () => {
+    const tasks = [...Array.from({ length: 10 }, (_, i) => ({ ...normal, id: String(i) })), heavy];
+    const blocks = await focus([time({ load: "heavy", stance: "suits", startMinute: 990, endMinute: 1080 })], { tasks, level: "low" });
+    expect(blocks).toHaveLength(6);
+    expect(blocks.at(-1)).toMatchObject({ taskId: heavy.id, start: at("16:30") });
+  });
+
+  it.each(["suits", "avoid"] as const)("締切の近い2件が同じ枠を必要とするときは %s より今日2件置くことを優先する", async stance => {
+    const due_at = "2026-12-07T10:30:00+09:00";
+    const tasks = [{ ...heavy, id: "a", due_at }, { ...heavy, id: "b", due_at }];
+    const events = [{ title: "", start: due_at, end: "2026-12-07T23:59:00+09:00" }];
+    const prefs = [time({ stance, load: "heavy", startMinute: stance === "avoid" ? 570 : 600, endMinute: stance === "avoid" ? 600 : 630 })];
+    const plan = await buildDayPlan({ ...day, tasks, events, timePreferences: prefs });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([at("09:30"), at("10:00")]);
+    expect(plan.reasonKey).toBe(stance === "avoid" ? "deadline_over_avoid" : "time_suits_heavy");
+  });
+
+  it("合意済みの一歩と締切直前の作業が取り合う最後の空きは締切に譲る", async () => {
+    const tasks = [{ ...normal, planned_at: input.now }, { ...heavy, due_at: "2026-12-07T10:00:00+09:00" }];
+    const events = [{ title: "", start: "2026-12-07T10:00:00+09:00", end: "2026-12-07T23:59:00+09:00" }];
+    const blocks = await focus([time()], { tasks, events });
+    expect(blocks.map(b => b.taskId)).toEqual([heavy.id]);
+  });
+
+  it("日をまたぐ帯を開始日の曜日で判定し、深夜を前の計画日に含める", async () => {
+    const late = { now: "2026-12-07T15:30:00Z", tasks: [heavy], sleep: [], events: [],
+      profile: { ...profile, bedtime_minutes: 390, wake_minutes: 840 } };
+    const overnight = (weekday: number) => time({ startMinute: 1320, endMinute: 120, weekdays: [weekday] });
+    expect((await focus([overnight(2)], late))[0]?.start).toBe(Date.parse("2026-12-08T02:00:00+09:00"));
+    expect((await focus([overnight(3)], late))[0]?.start).toBe(Date.parse(late.now));
+  });
+
+  it("端末の入力がUTCでも計画のタイムゾーンの曜日と時刻を使う", async () => {
+    const local = { timeZone: "America/New_York", now: "2026-12-07T14:30:00Z", sleep: [], events: [], tasks: [heavy] };
+    expect((await focus([time({ weekdays: [2] })], local))[0]?.start).toBe(Date.parse("2026-12-07T15:30:00Z"));
+  });
+
+  it("重なる部分だけ新しい方に従い、ほかの重さには古い全作業の回避が残る", async () => {
+    const preferred = time({ load: "heavy", stance: "suits", startMinute: 590, endMinute: 615 }, "2026-12-07T01:00:00Z");
+    const blocks = await focus([time(), preferred]);
+    expect(blocks[0]).toMatchObject({ taskId: heavy.id, start: at("09:50") });
+    expect(blocks[1]?.start).toBe(at("12:30"));
+    expect((await focus([preferred, time({}, "2026-12-07T02:00:00Z")]))[0]?.start).toBe(at("12:30"));
+  });
+});
 
 describe("端末で承認した作業の除外時間", () => {
   const start = "2026-12-07T09:30:00+09:00";

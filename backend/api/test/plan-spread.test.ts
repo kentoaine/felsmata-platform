@@ -145,6 +145,25 @@ describe("締切までの配分(future)", () => {
     expect(available.knownThrough).toBe("2026-12-26T00:00:00+09:00");
   });
 
+  it("先の日の配分でも、土曜に重い作業だけを避け、軽い作業を置く", async () => {
+    const due = "2026-12-14T18:00:00+09:00";
+    const plan = await buildDayPlan({ ...base, future: future("2026-12-14"),
+      timePreferences: [{ context: { startMinute: 0, endMinute: 1440, weekdays: [7], stance: "avoid", load: "heavy" }, created_at: now }],
+      tasks: [task("h", due, steps(8), "heavy"), task("l", due, steps(8), "light")] });
+    const saturday = (id: string) => plan.spread?.find(item => item.taskId === id)?.days.find(day => day.date === "2026-12-12");
+    expect(saturday("h")).toBeUndefined();
+    expect(saturday("l")?.minutes).toBeGreaterThan(0);
+  });
+
+  it("翌日も合意した一歩を先に確保し、残りを置かない帯の外の向く時刻に寄せる", async () => {
+    const agreed = { ...task("a", null, [25]), planned_at: "2026-12-12T09:00:00+09:00" };
+    const day = { ...base, future: future("2026-12-13"), tasks: [agreed, task("b", null, [25])] };
+    const avoid = { created_at: now, context: { startMinute: 0, endMinute: 600, weekdays: [7], stance: "avoid" as const, load: "any" as const } };
+    const suits = { created_at: now, context: { ...avoid.context, startMinute: 990, endMinute: 1050, stance: "suits" as const } };
+    expect((await buildDayPlan({ ...day, timePreferences: [avoid] })).tomorrowStart).toBe("2026-12-12T10:00:00+09:00");
+    expect((await buildDayPlan({ ...day, timePreferences: [avoid, suits] })).tomorrowStart).toBe("2026-12-12T16:30:00+09:00");
+  });
+
   it("noTaskOnly の先の日の区間は置かない帯にするだけで、起床を前倒しにしない", () => {
     const common = { date: "2026-12-11", timeZone, profile: profileFor(), reserveMorningPrep: true, through: "2026-12-12" };
     const block = { start: "2026-12-12T05:30:00+09:00", end: "2026-12-12T06:30:00+09:00", title: "" };

@@ -1,5 +1,6 @@
-import { addDays, atLocal, futureWorkday, localIso, type CalendarEvent, type Profile, type RhythmInput } from "@felsmata/rhythm";
+import { addDays, atLocal, futureWorkday, localIso, type CalendarEvent, type FreeWindow, type PendingStep, type Profile, type RhythmInput } from "@felsmata/rhythm";
 import type { BusyInterval } from "./models";
+import { commonTimes, intersect, localInterval, timeBandsFor, type TimePreference } from "./time-preferences";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -18,6 +19,8 @@ interface FutureInput {
   /** 最後の日（その日を含む）。 */
   through: string;
   busy: BusyInterval[];
+  timePreferences?: readonly TimePreference[];
+  taskLoads?: { taskId: string; loads: PendingStep["load"][] }[];
 }
 
 function fixedEvents(busy: BusyInterval[]): CalendarEvent[] {
@@ -35,21 +38,36 @@ function overlapping<T extends { start: string; end: string }>(items: T[], from:
  * 生活ブロック（noTaskOnly）は固定の予定にせず置かない帯として渡すので、起床は前倒しにならない。
  * 日ごとに先頭から {@link FUTURE_DAY_MINUTES} 分で切る。`knownThrough` は最後の日の翌 0 時（含まない）。
  */
-export function futureAvailabilityFor(input: FutureInput): NonNullable<RhythmInput["futureAvailability"]> {
+export function futureAvailabilityFor(input: FutureInput) {
   const furthest = addDays(input.date, FUTURE_MAX_DAYS);
   const last = input.through < input.date ? input.date : input.through < furthest ? input.through : furthest;
   const events = fixedEvents(input.busy);
   const noTask = input.busy.filter((item) => item.noTaskOnly).map(({ start, end }) => ({ start, end }));
   const intervals: { start: string; end: string }[] = [];
-  for (let date = addDays(input.date, 1); date <= last; date = addDays(date, 1)) {
+  const excluded: { taskId: string; start: string; end: string }[] = [];
+  const loads = [...new Set(input.taskLoads?.flatMap(task => task.loads))];
+  let tomorrow: { windows: FreeWindow[]; avoid: FreeWindow[]; suits: FreeWindow[] } | undefined;
+  const nextDate = addDays(input.date, 1);
+  for (let date = nextDate; date <= last; date = addDays(date, 1)) {
     const midnight = atLocal(date, 0, input.timeZone);
     // 前日の夜勤が明け方まで続く場合を拾うため、前日の 0 時から翌日の終わりまでに触れる予定だけを渡す。
     const [from, to] = [midnight - DAY, midnight + 2 * DAY];
-    const day = futureWorkday({
+    const bands = timeBandsFor(date, input.timeZone, input.timePreferences);
+    const avoid = commonTimes(bands, "avoid", loads);
+    const noTaskIntervals = overlapping(noTask, from, to);
+    const dayInput = {
       date, timeZone: input.timeZone, now: localIso(midnight, input.timeZone), profile: input.profile,
       reserveMorningPrep: input.reserveMorningPrep, events: overlapping(events, from, to),
-      noTaskIntervals: overlapping(noTask, from, to), sleep: [], tasks: [], meals: {}, mealClockMinutes: input.mealClockMinutes,
-    });
+      noTaskIntervals, sleep: [], tasks: [], meals: {}, mealClockMinutes: input.mealClockMinutes,
+    };
+    const day = futureWorkday({ ...dayInput, noTaskIntervals: [...noTaskIntervals, ...avoid.map(w => localInterval(w, input.timeZone))] });
+    if (date === nextDate && input.timePreferences?.length) {
+      const available = avoid.length ? futureWorkday(dayInput) : day;
+      const windows = available.intervals.map(w => ({ start: Date.parse(w.start), end: Date.parse(w.end) }));
+      const suits = commonTimes(bands, "suits", loads);
+      if (intersect(windows, [...avoid, ...suits]).length) tomorrow = { windows, avoid, suits };
+    }
+    const first = intervals.length;
     let left = FUTURE_DAY_MINUTES;
     for (const interval of day.intervals) {
       const length = Math.floor((Date.parse(interval.end) - Date.parse(interval.start)) / MINUTE);
@@ -60,6 +78,15 @@ export function futureAvailabilityFor(input: FutureInput): NonNullable<RhythmInp
         start: interval.start, end: localIso(Date.parse(interval.start) + use * MINUTE, input.timeZone),
       });
     }
+    if (input.timePreferences?.length && loads.length > 1) {
+      const free = intervals.slice(first).map(w => ({ start: Date.parse(w.start), end: Date.parse(w.end) }));
+      for (const task of input.taskLoads ?? []) {
+        for (const w of intersect(free, commonTimes(bands, "avoid", task.loads))) {
+          excluded.push({ taskId: task.taskId, ...localInterval(w, input.timeZone) });
+        }
+      }
+    }
   }
-  return { knownThrough: localIso(atLocal(addDays(last, 1), 0, input.timeZone), input.timeZone), intervals };
+  return { knownThrough: localIso(atLocal(addDays(last, 1), 0, input.timeZone), input.timeZone), intervals,
+    ...(excluded.length ? { excluded } : {}), ...(tomorrow ? { tomorrow } : {}) };
 }
