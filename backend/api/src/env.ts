@@ -14,6 +14,7 @@ export interface Env {
   SUPABASE_URL: string;
   SUPABASE_PUBLISHABLE_KEY: string;
   APNS_VOIP_TOPIC: string;
+  APNS_TOPIC: string;
   APNS_PRIVATE_KEY: string;
   APNS_KEY_ID: string;
   APNS_TEAM_ID: string;

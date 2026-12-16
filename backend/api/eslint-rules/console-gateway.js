@@ -46,7 +46,7 @@ const [placementAlias, placementSignature, errorFieldsAlias, keyList, apnsImport
         const value = error?.[key];
         if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
       }
-    } else if (service === "APNs" && resource === "voip_push") {
+    } else if (service === "APNs" && (resource === "voip_push" || resource === "background_push")) {
       const reason = apnsReason(error?.reason);
       if (reason !== undefined) identifiers.reason = reason;
     }
