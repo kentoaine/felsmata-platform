@@ -35,13 +35,17 @@ function overlapping<T extends { start: string; end: string }>(items: T[], from:
  * 生活ブロック（noTaskOnly）は固定の予定にせず置かない帯として渡すので、起床は前倒しにならない。
  * 日ごとに先頭から {@link FUTURE_DAY_MINUTES} 分で切る。`knownThrough` は最後の日の翌 0 時（含まない）。
  */
-export function futureAvailabilityFor(input: FutureInput): NonNullable<RhythmInput["futureAvailability"]> {
+export function futureAvailabilityFor(input: FutureInput): NonNullable<RhythmInput["futureAvailability"]> & {
+  fullTomorrow?: Pick<ReturnType<typeof futureWorkday>, "intervals" | "bedtimeAt">;
+} {
   const furthest = addDays(input.date, FUTURE_MAX_DAYS);
   const last = input.through < input.date ? input.date : input.through < furthest ? input.through : furthest;
   const events = fixedEvents(input.busy);
   const noTask = input.busy.filter((item) => item.noTaskOnly).map(({ start, end }) => ({ start, end }));
   const intervals: { start: string; end: string }[] = [];
-  for (let date = addDays(input.date, 1); date <= last; date = addDays(date, 1)) {
+  const nextDate = addDays(input.date, 1);
+  let fullTomorrow;
+  for (let date = nextDate; date <= last; date = addDays(date, 1)) {
     const midnight = atLocal(date, 0, input.timeZone);
     // 前日の夜勤が明け方まで続く場合を拾うため、前日の 0 時から翌日の終わりまでに触れる予定だけを渡す。
     const [from, to] = [midnight - DAY, midnight + 2 * DAY];
@@ -50,6 +54,7 @@ export function futureAvailabilityFor(input: FutureInput): NonNullable<RhythmInp
       reserveMorningPrep: input.reserveMorningPrep, events: overlapping(events, from, to),
       noTaskIntervals: overlapping(noTask, from, to), sleep: [], tasks: [], meals: {}, mealClockMinutes: input.mealClockMinutes,
     });
+    if (date === nextDate) fullTomorrow = { intervals: day.intervals, bedtimeAt: day.bedtimeAt };
     let left = FUTURE_DAY_MINUTES;
     for (const interval of day.intervals) {
       const length = Math.floor((Date.parse(interval.end) - Date.parse(interval.start)) / MINUTE);
@@ -61,5 +66,5 @@ export function futureAvailabilityFor(input: FutureInput): NonNullable<RhythmInp
       });
     }
   }
-  return { knownThrough: localIso(atLocal(addDays(last, 1), 0, input.timeZone), input.timeZone), intervals };
+  return { knownThrough: localIso(atLocal(addDays(last, 1), 0, input.timeZone), input.timeZone), intervals, fullTomorrow };
 }

@@ -24,7 +24,10 @@ export function futureWorkday(input: RhythmInput) {
   const resolved = resolveAdjustedDay(input);
   const intervals = workingIntervals(input, resolved, pinnedSlots(input)).intervals
     .map(([start, end]) => ({ start: iso(start, input.timeZone), end: iso(end, input.timeZone) }));
-  return { intervals, reserved: selectedWork(pinnedSlots(input, resolved.conflicts)) };
+  return {
+    intervals, reserved: selectedWork(pinnedSlots(input, resolved.conflicts)),
+    bedtimeAt: iso(resolved.window.latestBedtime, input.timeZone),
+  };
 }
 
 /**

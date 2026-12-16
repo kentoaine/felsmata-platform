@@ -4,7 +4,7 @@
   python3 backend/agent/create_agent.py                      新しく作る。できたエージェントの ID を標準出力に 1 行で出す。
   python3 backend/agent/create_agent.py --update AGENT_ID    既存のエージェントに、通話モデルと記録・認証の設定を当て直す。
   python3 backend/agent/create_agent.py --update AGENT_ID --with-prompt
-                                                             上に加えて、system-prompt.md の指示文も当て直す。
+                                                             上に加えて、system-prompt.md と通話中の道具も当て直す。
 鍵は画面に出さずに入力する。
 
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
@@ -21,6 +21,7 @@ import os
 import pathlib
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 API = "https://api.elevenlabs.io/v1/convai"
@@ -88,6 +89,35 @@ NOTE_TOOL = {
 }
 
 
+def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
+    return {
+        "type": "client",
+        "name": name,
+        "description": description,
+        "expects_response": True,
+        "response_timeout_secs": 6,
+        "pre_tool_speech": "off",
+        "tool_error_handling_mode": "passthrough",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                argument: {"type": "string", "description": when + "「2026-12-12 19:00」の形。"},
+                "minutes": {"type": "integer", "description": "1回の集中の分数。1〜25の整数で、省略時は25分。"},
+            },
+            "required": ["start"] if argument == "start" else [],
+        },
+    }
+
+
+TOOLS = {tool["name"]: tool for tool in (
+    NOTE_TOOL,
+    slot_tool("check_slot", "指定時刻から集中できるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
+              "start", "確かめたい開始日時。"),
+    slot_tool("find_slots", "指定時刻以降に集中できる開始候補を時刻順に最大3つ返す。",
+              "after", "この日時以降で探す。省略時はいまから。"),
+)}
+
+
 def send(method: str, path: str, body: dict | None, key: str) -> dict:
     request = urllib.request.Request(
         f"{API}/{path}",
@@ -117,7 +147,59 @@ def agent_prompt(agent: dict) -> dict:
     return ((agent.get("conversation_config") or {}).get("agent") or {}).get("prompt") or {}
 
 
-def check_settings(agent: dict) -> None:
+def connected_tools(agent: dict, key: str) -> dict[str, str]:
+    connected = {}
+    for tool_id in agent_prompt(agent).get("tool_ids") or []:
+        config = send("GET", f"tools/{tool_id}", None, key).get("tool_config") or {}
+        name = config.get("name")
+        if name not in TOOLS:
+            continue
+        if config.get("type") != "client" or name in connected:
+            sys.exit(f"{name} の接続先を一意の client tool に特定できない。")
+        connected[name] = tool_id
+    return connected
+
+
+def workspace_tool_id(name: str, key: str) -> str | None:
+    query = {"types": "client", "search": name}
+    matches = set()
+    seen = set()
+    while True:
+        page = send("GET", "tools?" + urllib.parse.urlencode(query), None, key)
+        for tool in page["tools"]:
+            config = tool.get("tool_config") or {}
+            if config.get("name") == name and config.get("type") == "client":
+                matches.add(tool["id"])
+        if not page.get("has_more"):
+            break
+        cursor = page.get("next_cursor")
+        if not cursor or cursor in seen:
+            sys.exit("ツール一覧の続きを取得できない。")
+        seen.add(cursor)
+        query["cursor"] = cursor
+    if len(matches) > 1:
+        sys.exit(f"{name} と同名のツールが複数あるため更新できない。")
+    return next(iter(matches), None)
+
+
+def sync_tools(agent: dict, key: str) -> list[str]:
+    ids = list(agent_prompt(agent).get("tool_ids") or [])
+    connected = connected_tools(agent, key)
+    targets = {name: connected.get(name) or workspace_tool_id(name, key) for name in TOOLS}
+    for name, tool_id in targets.items():
+        tool = TOOLS[name]
+        if tool_id:
+            send("PATCH", f"tools/{tool_id}", {"tool_config": tool}, key)
+        else:
+            tool_id = post("tools", {"tool_config": tool}, key).get("id")
+            if not tool_id:
+                sys.exit(f"{name} の ID が返らなかった。")
+        if tool_id not in ids:
+            ids.append(tool_id)
+    return ids
+
+
+def check_settings(agent: dict, *, tools_key: str | None = None) -> None:
     """当てた設定が返ってきた設定と一致するかを確かめる。黙って別の設定に置き換わっていたら止める。"""
     settings = agent.get("platform_settings") or {}
     privacy = settings.get("privacy") or {}
@@ -128,28 +210,23 @@ def check_settings(agent: dict) -> None:
         sys.exit("auth.enable_auth が true になっていない。")
     if agent_prompt(agent).get("llm") != AGENT_LLM:
         sys.exit(f"conversation_config.agent.prompt.llm が {AGENT_LLM} になっていない。")
-
-
-def update_note_tool(agent: dict, key: str) -> None:
-    """エージェントにつないだ note_item を、NOTE_TOOL の定義（締切と始める時刻の欄）にそろえる。"""
-    prompt = agent_prompt(agent)
-    for tool_id in prompt.get("tool_ids") or []:
-        tool = send("GET", f"tools/{tool_id}", None, key)
-        if (tool.get("tool_config") or {}).get("name") == NOTE_TOOL["name"]:
-            send("PATCH", f"tools/{tool_id}", {"tool_config": NOTE_TOOL}, key)
-            return
-    sys.exit("エージェントに note_item のツールがつながっていない。")
+    if tools_key is not None:
+        connected = connected_tools(agent, tools_key)
+        missing = [name for name in TOOLS if name not in connected]
+        if missing:
+            sys.exit("エージェントにつながっていない道具: " + "、".join(missing))
 
 
 def update(agent_id: str, key: str, with_prompt: bool) -> None:
+    prompt = prompt_settings(with_prompt)
+    if with_prompt:
+        prompt["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key)
     body = {
         "platform_settings": PLATFORM_SETTINGS,
-        "conversation_config": {"agent": {"prompt": prompt_settings(with_prompt)}},
+        "conversation_config": {"agent": {"prompt": prompt}},
     }
-    if with_prompt:
-        update_note_tool(send("GET", f"agents/{agent_id}", None, key), key)
     send("PATCH", f"agents/{agent_id}", body, key)
-    check_settings(send("GET", f"agents/{agent_id}", None, key))
+    check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key if with_prompt else None)
     sys.stdout.write(f"{agent_id}\n")
 
 
@@ -169,10 +246,7 @@ def main() -> None:
         update(args[1], key, "--with-prompt" in args)
         return
 
-    tool = post("tools", {"tool_config": NOTE_TOOL}, key)
-    tool_id = tool.get("id")
-    if not tool_id:
-        sys.exit(f"ツールの ID が返らなかった: {json.dumps(tool)[:300]}")
+    tool_ids = sync_tools({}, key)
 
     tts = {
         "model_id": TTS_MODEL,
@@ -189,7 +263,7 @@ def main() -> None:
             "agent": {
                 "first_message": "{{opening_line}}",
                 "language": "ja",
-                "prompt": {**prompt_settings(with_prompt=True), "tool_ids": [tool_id]},
+                "prompt": {**prompt_settings(with_prompt=True), "tool_ids": tool_ids},
                 "dynamic_variables": {"dynamic_variable_placeholders": PLACEHOLDERS},
             },
             "tts": tts,
@@ -207,7 +281,7 @@ def main() -> None:
     agent_id = agent.get("agent_id")
     if not agent_id:
         sys.exit(f"エージェントの ID が返らなかった: {json.dumps(agent)[:300]}")
-    check_settings(send("GET", f"agents/{agent_id}", None, key))
+    check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key)
     sys.stdout.write(f"{agent_id}\n")
 
 

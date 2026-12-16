@@ -18,7 +18,7 @@ struct NotedItemTests {
         let session = try resumed()
         func note(_ group: String, _ title: String) -> String {
             let body = ["group": group, "title": title]
-            return session.handleTool(name: "note_item", parameters: (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+            return session.handleTool(name: "note_item", parameters: (try? JSONSerialization.data(withJSONObject: body)) ?? Data()).text
         }
 
         #expect(note("task", "   ") == "ignored")

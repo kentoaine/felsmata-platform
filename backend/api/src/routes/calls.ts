@@ -380,7 +380,8 @@ export const calls = new Hono<AppEnv>()
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
       input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
     ]);
-    const { plan, tasks } = today;
+    const { slotContext, ...context } = today;
+    const { plan, tasks } = context;
     const [[call], style] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind }, callRow),
       chooseCallStyle(db, c.env, { kind: input.kind, now: input.now, profile, plan, tasks }),
@@ -391,13 +392,14 @@ export const calls = new Hono<AppEnv>()
     return c.json({
       callId: call.id,
       conversationToken: token.token,
+      slotContext,
       variables: buildCallVariables({
         kind: input.kind,
         style,
         now: input.now,
         timeZone: c.env.TIME_ZONE,
         profile,
-        ...today,
+        ...context,
         eveningTasks: history && eveningCandidates(tasks, history, input.now),
         categories: categories.map((category) => category.name),
         recentSummaries: recent.map((item) => item.summary),

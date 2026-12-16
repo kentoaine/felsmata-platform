@@ -54,11 +54,11 @@ export async function todaysPlan(
   ]);
   const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
-  const { currentWindow, taskQuestions, tomorrowStart, ...plan } = await buildDayPlan({
+  const { currentWindow, taskQuestions, tomorrowStart, slotContext, ...plan } = await buildDayPlan({
     ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   });
-  return { plan, tasks, currentWindow, taskQuestions, tomorrowStart };
+  return { plan, tasks, currentWindow, taskQuestions, tomorrowStart, slotContext };
 }
 
 export const plan = new Hono<AppEnv>()
