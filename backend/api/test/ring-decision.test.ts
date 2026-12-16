@@ -1,0 +1,249 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import * as pushes from "../src/apns";
+import type { RingDecision } from "../src/ring-decision";
+import { DAY, env, ringAnswer, rules, scheduler, start, token } from "./ring-support";
+
+const minute = 60_000;
+const morning = start + minute;
+const normal = "cd".repeat(32);
+const renewed = "ff".repeat(32);
+const active = rules({ aiConsent: true });
+const at = (offset: number) => new Date(morning + offset * minute).toISOString();
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(start);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+async function setup(choices: RingDecision[] = [], key = "fixture") {
+  const bindings = { ...await env("CHOICE"), TYPESAFE_API_KEY: key };
+  const state = scheduler(bindings);
+  const { object } = state;
+  await object.setDevice(token, "production");
+  await object.setDevice(normal, "sandbox", "push");
+  await object.setRules(active);
+  const jev = vi.fn<(init: RequestInit) => Promise<Response>>(() => Promise.resolve(Response.json(ringAnswer(choices.shift() ?? "ring"))));
+  const apple = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(new Response(null, { status: 200 })));
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => url === "https://api.typesafe.ai/v1/systemone" ? jev(init) : apple(url, init));
+  const kinds = () => apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"));
+  const alarm = async (offset = 0) => {
+    vi.setSystemTime(morning + offset * minute);
+    await expect(object.alarm()).resolves.toBeUndefined();
+  };
+  return { ...state, jev, apple, kinds, alarm };
+}
+
+describe("鳴らす直前の判断", () => {
+  it("ring は VoIP、鳴らし直しにはもう一度尋ねない", async () => {
+    const { alarm, object, kinds, jev } = await setup(["ring"]);
+    await alarm();
+    expect((await object.status()).last).toMatchObject({ decision: "ring", decisionSource: "jev", outcome: "sent" });
+    await alarm(10);
+    expect(kinds()).toEqual(["voip", "voip"]);
+    expect(jev).toHaveBeenCalledOnce();
+    expect((await object.status()).last).not.toHaveProperty("decision");
+  });
+
+  it.each(["morning", "evening"] as const)("%s の notify は通常の通知を1通だけ送り、その日は済みにする", async kind => {
+    const { object, alarm, apple, kinds, jev } = await setup(["notify"]);
+    const evening = kind === "evening";
+    const offset = evening ? 839 : 0;
+    const schedule = evening ? rules({ aiConsent: true, morningMinutes: null, eveningMinutes: 1320 }) : active;
+    await object.setRules(schedule);
+    await alarm(offset);
+    await object.setRules(schedule);
+    await alarm(offset + 10);
+    expect(kinds()).toEqual(["alert"]);
+    const [url, init] = apple.mock.calls[0] ?? [];
+    expect(url).toBe(`https://api.sandbox.push.apple.com:443/3/device/${normal}`);
+    expect(new Headers(init?.headers).get("apns-topic")).toBe("com.felsmata.app");
+    expect(new Headers(init?.headers).get("apns-expiration")).toBe("0");
+    if (typeof init?.body !== "string") throw new Error("missing_body");
+    expect(JSON.parse(init.body)).toEqual({
+      aps: { alert: evening ? { title: "おつかれさん", body: "今日のふりかえり、電話でしよか？" }
+        : { title: "おはよう", body: "今日の計画、電話で決めよか？" }, sound: "default" },
+      callKind: kind,
+    });
+    expect(jev).toHaveBeenCalledOnce();
+    expect((await object.status()).last).toMatchObject({ kind, decision: "notify", decisionSource: "jev", outcome: "sent" });
+    expect((await object.status())[kind]).toBe(at(offset + 1440));
+    expect(await object.answered("manual")).toBeUndefined();
+  });
+
+  it.each(["ring", "skip", "notify"] as const)("skip の30分後に %s なら、その判断で終える", async (next) => {
+    const { object, alarm, kinds, jev, alarmAt } = await setup(["skip", next]);
+    await alarm();
+    expect((await object.status()).last).toMatchObject({ decision: "skip", decisionSource: "jev", outcome: "skipped" });
+    expect(kinds()).toEqual([]);
+    expect(await object.answered("manual")).toBeUndefined();
+    await object.setRules(active);
+    expect(alarmAt()).toBe(morning + 30 * minute);
+    expect((await object.status()).morning).toBe(at(30));
+    await alarm(30);
+    if (next === "ring") await object.answered("morning");
+    await alarm(60);
+    expect(kinds()).toEqual([next === "ring" ? "voip" : "alert"]);
+    expect(jev).toHaveBeenCalledTimes(2);
+    expect((await object.status()).last?.decision).toBe(next === "ring" ? "ring" : "notify");
+    expect((await object.status()).morning).toBe(at(1440));
+    expect(await object.answered("manual")).toBeUndefined();
+  });
+
+  it("見直しは予定と後から届いた避ける帯を越えた最初の空きへ送る", async () => {
+    const { object, alarm, alarmAt, kinds } = await setup(["skip", "ring"]);
+    const busy = [{ start: at(25), end: at(45) }];
+    await object.setRules(rules({ aiConsent: true, busy }));
+    await alarm();
+    expect(alarmAt()).toBe(morning + 55 * minute);
+    await object.setRules(rules({ aiConsent: true, busy, avoidCalls: [{ start: at(52), end: at(70) }] }));
+    expect(alarmAt()).toBe(morning + 80 * minute);
+    await alarm(80);
+    expect(kinds()).toEqual(["voip"]);
+  });
+
+  it("30分後が就寝を越える夜は見直さない", async () => {
+    const { object, alarm, kinds, jev } = await setup(["skip"]);
+    await object.setRules(rules({ aiConsent: true, morningMinutes: null, eveningMinutes: 1430 }));
+    await alarm(949);
+    await alarm(979);
+    expect(kinds()).toEqual([]);
+    expect(jev).toHaveBeenCalledOnce();
+    expect((await object.status()).evening).toBe(at(949 + 1440));
+    expect(await object.answered("morning")).toBeUndefined();
+  });
+});
+
+describe("判断に使えない応答と送信中の変更", () => {
+  it.each(["鍵なし", "同意なし", "時間切れ", "通信失敗", "5xx", "確信度不足", "確率の欠落", "質問違い", "本文違い"])(
+    "%s は既定で1回鳴らし、アラームを失敗させない", async (failure) => {
+      const { object, alarm, kinds, jev } = await setup([], failure === "鍵なし" ? "" : "fixture");
+      if (failure === "同意なし") await object.setRules(rules({ aiConsent: false }));
+      if (failure === "時間切れ") {
+        const controller = new AbortController();
+        vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+          expect(ms).toBe(2500);
+          return controller.signal;
+        });
+        jev.mockImplementationOnce(() => {
+          controller.abort();
+          return Promise.resolve(Response.json(ringAnswer("skip")));
+        });
+      }
+      if (failure === "通信失敗") jev.mockRejectedValueOnce(new Error("offline"));
+      if (failure === "5xx") jev.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      if (failure === "確信度不足") jev.mockResolvedValueOnce(Response.json(ringAnswer("notify", {
+        probabilities: { ring: 0.1, notify: 0.8, skip: 0.1 }, confidence: 0.7,
+      })));
+      if (failure === "確率の欠落") jev.mockResolvedValueOnce(Response.json(ringAnswer("notify", { probabilities: { notify: 1 } })));
+      if (failure === "質問違い") jev.mockResolvedValueOnce(Response.json({ ...ringAnswer("notify"), answers: { style: {} } }));
+      if (failure === "本文違い") jev.mockResolvedValueOnce(new Response("<html>"));
+      await alarm();
+      expect(kinds()).toEqual(["voip"]);
+      expect(jev).toHaveBeenCalledTimes(["鍵なし", "同意なし"].includes(failure) ? 0 : 1);
+      expect((await object.status()).last).toMatchObject({ decision: "ring", decisionSource: "default" });
+    });
+
+  it.each(["サインアウト", "避ける帯", "停止", "時刻変更", "予定"])("Jev 待ちに%sが入ったら古い予定では送らない", async (change) => {
+    const { object, alarm, kinds, jev, values, alarmAt } = await setup();
+    jev.mockImplementationOnce(async () => {
+      if (change === "サインアウト") await object.clear();
+      if (change === "避ける帯") await object.setRules(rules({ avoidCalls: [{ start: at(-1), end: at(60) }] }));
+      if (change === "停止") await object.setRules(rules({ morningMinutes: null }));
+      if (change === "時刻変更") await object.setRules(rules({ morningMinutes: 530 }));
+      if (change === "予定") await object.setRules(rules({ busy: [{ start: at(-1), end: at(60) }] }));
+      return Response.json(ringAnswer("notify"));
+    });
+    await alarm();
+    expect(kinds()).toEqual([]);
+    if (change === "サインアウト") {
+      expect(values.size).toBe(0);
+      expect(alarmAt()).toBeNull();
+    }
+    if (change === "予定" || change === "避ける帯") expect((await object.status()).morning).toBe(at(70));
+    if (change === "時刻変更") expect((await object.status()).morning).toBe(at(49));
+  });
+
+  it.each(["voip", "push"] as const)("判断中の %s 再登録は最新のトークンと環境で送る", async channel => {
+    const { object, alarm, apple, jev } = await setup();
+    jev.mockImplementationOnce(async () => {
+      await object.setDevice(renewed, "production", channel);
+      return Response.json(ringAnswer(channel === "voip" ? "ring" : "notify"));
+    });
+    await alarm();
+    expect(apple.mock.calls[0]?.[0]).toBe(`https://api.push.apple.com:443/3/device/${renewed}`);
+  });
+
+  it("判断中に同意を取り消したら結果は採用せず、次回も外部に送らない", async () => {
+    const { object, alarm, jev, kinds } = await setup();
+    jev.mockImplementationOnce(async () => {
+      await object.revokeAIConsent();
+      return Response.json(ringAnswer("notify"));
+    });
+    await alarm();
+    await object.answered("morning");
+    await alarm(1440);
+    expect(kinds()).toEqual(["voip", "voip"]);
+    expect(jev).toHaveBeenCalledOnce();
+  });
+
+  it("通知の410は通常の登録だけを消し、その日は終わる", async () => {
+    const { object, alarm, apple, values, kinds } = await setup(["notify"]);
+    apple.mockResolvedValueOnce(Response.json({ reason: "Unregistered" }, { status: 410 }));
+    await alarm();
+    await alarm(10);
+    expect(kinds()).toEqual(["alert"]);
+    expect(values.has("pushToken")).toBe(false);
+    expect(values.get("voipToken")).toBe(token);
+    expect((await object.status()).last).toMatchObject({ outcome: "failed", status: 410, decision: "notify" });
+  });
+
+  it.each(["notify", "ring"] as const)("%s の配信が例外でもアラームを再実行させない", async decision => {
+    const { alarm, object } = await setup([decision]);
+    vi.spyOn(pushes, decision === "notify" ? "deliverCallAlert" : "deliverVoipPush").mockRejectedValueOnce(new Error("offline"));
+    await alarm();
+    await alarm();
+    expect((await object.status()).rings).toHaveLength(1);
+    expect((await object.status()).last).toMatchObject({ outcome: "failed", decision });
+  });
+
+  it("試しの着信、取りかかり、声かけは Jev なしで鳴らす", async () => {
+    const { object, alarm, jev, kinds } = await setup();
+    await object.setRules(rules({ morningMinutes: null, aiConsent: true, checkinAfter: [at(70)] }));
+    await object.setAgreed([morning]);
+    await object.ringTest(60);
+    await alarm();
+    await alarm(5);
+    await alarm(80);
+    expect(jev).not.toHaveBeenCalled();
+    expect(kinds()).toEqual(["voip", "voip", "voip"]);
+    expect(await object.answered("manual")).toBeUndefined();
+  });
+
+  it("曜日の応答履歴と承認した理由は次の同じ曜日の着信だけに渡す", async () => {
+    const { object, jev, alarm } = await setup(["ring", "notify", "notify"]);
+    await alarm();
+    await alarm(10);
+    await alarm(11);
+    const missed = await object.answered("manual");
+    expect(missed).toMatchObject({ weekday: 3, at: morning });
+    await object.applyMissed({ kind: "missed", callKind: "morning", weekday: 3, at: morning, reason: "commuting", preferredMinutes: null });
+    await alarm(1440);
+    vi.setSystemTime(morning + 7 * DAY - minute);
+    await object.setRules(active);
+    await alarm(7 * 1440);
+    const states = jev.mock.calls.map(([init]) => {
+      if (typeof init.body !== "string") throw new Error("missing_body");
+      return z.object({ state: z.unknown() }).parse(JSON.parse(init.body)).state;
+    });
+    expect(states[1]).toMatchObject({ recent_answer_rate: "unknown", last_missed_reason: "none", missed_streak: "0" });
+    expect(states[2]).toMatchObject({ recent_answer_rate: "rarely", last_missed_reason: "commuting", missed_streak: "1" });
+  });
+});
