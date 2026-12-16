@@ -38,7 +38,7 @@ export const schedule = new Hono<AppEnv>()
       ...input,
       morningCallAuto: profile?.morning_call_auto ?? true,
       wakeMinutes: profile?.wake_minutes,
-    });
+    }, profile?.ai_consent_at ? Date.parse(profile.ai_consent_at) : undefined);
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json({ calls: await scheduler.scheduled() });
   })

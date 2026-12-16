@@ -112,6 +112,19 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
     expect(values.get("rules")).not.toHaveProperty("place");
   });
 
+  it("取り消しより前の同意で始めた同期が遅れても許可は戻らず、再同意後の同期でだけ戻る", async () => {
+    const current = { ...profile };
+    fakeDb(new Map([["fm_profiles", [current]], ["fm_tasks", []]]));
+    const { object, values, send } = await routes();
+    await object.revokeAIConsent(start + minute);
+    expect((await send("PUT", path, body)).status).toBe(200);
+    expect(values.get("rules")).toMatchObject({ aiConsent: false });
+    expect(values.get("rules")).not.toHaveProperty("place");
+    current.ai_consent_at = new Date(start + 2 * minute).toISOString();
+    expect((await send("PUT", path, body)).status).toBe(200);
+    expect(values.get("rules")).toMatchObject({ aiConsent: true, place: { label: "home" } });
+  });
+
   it.each([
     { wakeMinutesByWeekday: [420] },
     ...[-15, 1440, 412, 420.5].map((value) => ({ wakeMinutesByWeekday: [...wakeMinutesByWeekday.slice(1), value] })),

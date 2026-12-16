@@ -92,7 +92,7 @@ export const profile = new Hono<AppEnv>()
       ...(patch.onboarded ? { onboarded_at: now } : {}),
       updated_at: now,
     }, profileRow);
-    if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent();
+    if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(Date.parse(now));
     if (patch.categories && patch.categories.length > 0) {
       await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
     }

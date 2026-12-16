@@ -105,6 +105,24 @@ it("最初の着信から24時間を過ぎたら渡さない", async () => {
   expect(await object.answered("manual")).toBeUndefined();
 });
 
+it("鳴らし直しのアラームが遅れても応答は一度だけ数え、元の電話を未応答にしない", async () => {
+  const { object, values, fetchMock } = await dial();
+  vi.setSystemTime(first + 12 * minute);
+  await object.alarm();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(Date.now() + 5000);
+  expect(await object.answered("morning")).toBeUndefined();
+  expect(values.get("history")).toMatchObject({ slots: { "morning:3": { answers: [true] } } });
+});
+
+it("未応答を次の通話に渡した後は期限を過ぎた鳴らし直しを送らない", async () => {
+  const { object, fetchMock } = await dial();
+  vi.setSystemTime(first + 12 * minute);
+  expect(await object.answered("manual")).toEqual(missed);
+  await object.alarm();
+  expect(fetchMock).toHaveBeenCalledOnce();
+});
+
 it("確認した曜日の差は予定の同期をまたいで残り、指定と停止が優先される", async () => {
   const { object } = scheduler(await env("CONFIRMED"));
   await object.setRules(auto);

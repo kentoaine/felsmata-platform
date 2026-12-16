@@ -109,6 +109,22 @@ describe("鳴らす直前の判断", () => {
     expect(kinds()).toEqual(["voip"]);
   });
 
+  it.each([true, false])("見直しの判断中に規則が届いても再度見直さない（新しい避ける帯 %s）", async (avoid) => {
+    const { object, alarm, kinds, jev } = await setup(["skip"]);
+    await alarm();
+    jev.mockImplementationOnce(async () => {
+      vi.setSystemTime(Date.now() + 1000);
+      await object.setRules(rules({ aiConsent: true, avoidCalls: avoid ? [{ start: at(29), end: at(60) }] : [] }));
+      return Response.json(ringAnswer("notify"));
+    });
+    await alarm(30);
+    expect((await object.status()).morning).toBe(at(1440));
+    await alarm(31);
+    await alarm(70);
+    expect(kinds()).toEqual(avoid ? [] : ["alert"]);
+    expect(jev).toHaveBeenCalledTimes(2);
+  });
+
   it("30分後が就寝を越える夜は見直さない", async () => {
     const { object, alarm, kinds, jev } = await setup(["skip"]);
     await object.setRules(rules({ aiConsent: true, morningMinutes: null, eveningMinutes: 1430 }));

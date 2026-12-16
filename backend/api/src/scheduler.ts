@@ -162,13 +162,21 @@ export class CallScheduler extends DurableObject<Env> {
     if (channel === "push") await this.arm(await this.stored());
   }
 
-  async setRules(input: z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "wakeMinutes">): Promise<void> {
+  async setRules(
+    input: z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "wakeMinutes">,
+    consentedAt?: number,
+  ): Promise<void> {
     const now = Date.now();
     const rules: CallRules = {
       ...input,
       busy: input.busy.filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
       avoidCalls: (input.avoidCalls ?? []).filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
     };
+    if (rules.aiConsent) {
+      const revokedAt = await this.ctx.storage.get<number>("aiRevokedAt");
+      if (revokedAt !== undefined && !(consentedAt !== undefined && consentedAt > revokedAt)) rules.aiConsent = false;
+    }
+    if (!rules.aiConsent) delete rules.place;
     await this.ctx.storage.put("rules", rules);
     await this.replan(await this.kept(now), now);
   }
@@ -201,7 +209,9 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
   }
 
-  async revokeAIConsent(): Promise<void> {
+  async revokeAIConsent(at = Date.now()): Promise<void> {
+    const previous = await this.ctx.storage.get<number>("aiRevokedAt");
+    await this.ctx.storage.put("aiRevokedAt", Math.max(previous ?? 0, at));
     const rules = await this.ctx.storage.get<CallRules>("rules");
     if (!rules) return;
     delete rules.place;
@@ -224,8 +234,10 @@ export class CallScheduler extends DurableObject<Env> {
       await txn.put("history", history);
       return question;
     });
-    if (kind === "morning" || kind === "evening") {
-      await this.save((await this.stored()).filter((call) => !(call.retry && call.kind === kind)));
+    if (kind === "morning" || kind === "evening" || missed) {
+      const now = Date.now();
+      await this.save((await this.stored()).filter((call) =>
+        !call.retry || (call.kind !== kind && !(call.kind === missed?.kind && call.at <= now))));
     }
     return missed;
   }
@@ -280,11 +292,6 @@ export class CallScheduler extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     const now = Date.now();
-    const history = await this.history();
-    if (history.pending || history.missed) {
-      settleAnswer(history, now);
-      await this.ctx.storage.put("history", history);
-    }
     const sync = await this.takeSync(now);
     const calls = upcoming(await this.stored(), now);
     const rules = await this.rules();
@@ -292,6 +299,14 @@ export class CallScheduler extends DurableObject<Env> {
     const due = calls.filter((call) => call.at <= now
       && (call.kind !== "nudge" || call.test || canNudge(this.nudgeRules(rules), now, sentNudges)));
     const call = due.at(-1);
+    const history = await this.history();
+    if (history.pending || history.missed) {
+      if (call?.retry && history.pending?.kind === call.kind && allowsCall(rules, now)) {
+        history.pending.until = now + RING_SECONDS * 1000;
+      }
+      settleAnswer(history, now);
+      await this.ctx.storage.put("history", history);
+    }
     let decision: Decision | undefined;
     if (call && !call.test && !call.retry && isAnchor(call.kind) && call.date && rules) {
       const slot = slotFor(history, call.kind, weekdayOf(call.date));
@@ -304,7 +319,7 @@ export class CallScheduler extends DurableObject<Env> {
         : reconsiderAt(latest, call.date, ready) === ready;
       if (!stillDue || !allowsCall(latest, ready)
         || (call.kind === "morning" ? latest.morningMinutes : latest.eveningMinutes) === null) {
-        await this.replan((await this.kept(now)).filter((other) => other.reconsiderFrom === undefined || other.at > now), now);
+        await this.replan(await this.kept(now, call), now);
         return;
       }
       const action = latest.aiConsent ? choice : undefined;
@@ -321,7 +336,7 @@ export class CallScheduler extends DurableObject<Env> {
     const extra = call && (call.test || allowsCall(await this.ctx.storage.get<CallRules>("rules"), Date.now()))
       ? await this.dispatch(call, decision, sentNudges) : undefined;
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
-    const kept = (await this.kept(now)).filter((other) => other.at > now);
+    const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     if (extra) kept.push(extra);
     await this.replan(kept, now);
     if (sync) await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
@@ -428,8 +443,13 @@ export class CallScheduler extends DurableObject<Env> {
     return times.filter((at) => at > now - NUDGE_HISTORY_MS);
   }
 
-  private async kept(now: number): Promise<Stored[]> {
-    return upcoming(await this.stored(), now).filter((call) => call.test || call.retry || call.reconsiderFrom !== undefined);
+  private async kept(now: number, handled?: Stored): Promise<Stored[]> {
+    return upcoming(await this.stored(), now).filter((call) => {
+      if (call.test || call.retry) return true;
+      if (call.reconsiderFrom === undefined) return false;
+      // 判断の途中で同期が入ると、同じ見直しでも予約時刻は変わりうる。
+      return handled?.kind !== call.kind || handled.date !== call.date || handled.reconsiderFrom !== call.reconsiderFrom;
+    });
   }
 
   private async stored(): Promise<Stored[]> {
