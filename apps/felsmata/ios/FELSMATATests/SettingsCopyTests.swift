@@ -45,6 +45,7 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.anthropic.contains("承認済み"))
         #expect(SettingsCopy.typeSafe.contains("区分"))
         #expect(SettingsCopy.aiChoice.contains("取り消せます"))
+        #expect(SettingsCopy.aiPrivacy.contains("承認した記憶"))
         for word in ["位置", "場所の名前", "健康の実測値", "予定のタイトル"] {
             #expect(SettingsCopy.aiPrivacy.contains(word))
         }

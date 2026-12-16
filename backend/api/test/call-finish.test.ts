@@ -53,7 +53,7 @@ function applyItems(storedItems: StoredItem[], body: unknown, endCall: () => voi
   const claim = storedItems.filter((item) => args.p_item_ids.includes(item.id) && item.accepted !== true);
   const described = claim.every((item) => {
     const entries: { item_id: string }[] = item.item_group === "task" ? args.p_tasks : [...args.p_memories, ...args.p_weights];
-    const expected = item.item_group === "memory" && (item.detail?.callRule || item.detail?.memoryChange) ? 0 : 1;
+    const expected = item.item_group === "plan" || (item.item_group === "memory" && (item.detail?.callRule || item.detail?.memoryChange)) ? 0 : 1;
     return entries.filter((entry) => entry.item_id === item.id).length === expected;
   });
   if (!described) return null;
@@ -132,7 +132,11 @@ function fakePostgrest(
     }
     if (table === "fm_task_kind_weights") return Promise.resolve(Response.json(weights));
     if (table === "fm_profiles" && consent) return Promise.resolve(Response.json([{ ai_consent_version: consent, ai_consent_at: "2026-12-14T00:00:00Z" }]));
-    if (table === "fm_memories" && searchParams.get("kind") === "eq.long") return Promise.resolve(Response.json(long));
+    if (table === "fm_memories" && searchParams.get("kind") === "eq.long") {
+      const preferences = searchParams.has("context_kind");
+      return Promise.resolve(Response.json(long.filter(row =>
+        ("context_kind" in row && ["place", "time", "way"].includes(String(row.context_kind))) === preferences)));
+    }
     if (table === "fm_tasks" && method === "GET") return Promise.resolve(Response.json(openTasks.map(t => typeof t === "string" ? openTask(t) : t)));
     return Promise.resolve(Response.json([]));
   });
@@ -614,6 +618,45 @@ describe("端末だけで確かめる作業の時間帯", () => {
     expect(await response.json()).toMatchObject({ items: [{ detail: { placementRule: rule } }] });
     expect(asked).toHaveLength(1);
   });
+
+  it("場所と時間帯の傾向は整理し、具体的な曜日の規則と予定前の枠、単発予定は重ねて保存しない", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const place = { action: "add", body: "朝は家では重い作業ができない", contextKind: "place",
+      context: { place: "home", stance: "avoid", load: "heavy" } };
+    const time = { action: "add", body: "水曜の午後は図書館なら重い作業が進む", contextKind: "time",
+      context: { weekdays: [4], startMinute: 720, endMinute: 1080, stance: "suits", load: "heavy" } };
+    const weekly = { kind: "weekly", weekdays: [2], startMinute: 540, endMinute: 600, minutes: null };
+    const once = { ...extracted.items[0], group: "plan", title: "読書会", startAt: "2026-12-08T19:00:00+09:00",
+      category: null, minutes: null, oneOff: { sourceLine: 4, endAt: null } };
+    const lines = [place.body, time.body, "毎週月曜の9時から10時は作業を置かない", "午前の講義の前30分は作業ができない", "今日19時から読書会"]
+      .map(line => `本人: ${line}`);
+    const changes = [place, time, { ...time, body: "月曜の午前は苦手",
+      context: { weekdays: [2], startMinute: 540, endMinute: 600, stance: "avoid", load: "any" } },
+    { ...time, body: "講義の前は作業ができない" }, { action: "add", body: "今夜は読書会", contextKind: "fact", context: null }];
+    const inputs: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+      if (!url.includes("anthropic")) return Promise.resolve(model([
+        { ...proposed, placementRule: { ...weekly, sourceLine: 2 } },
+        { ...proposed, placementRule: { ...rule, sourceLine: 3 } }, once,
+      ]));
+      const request = z.object({ messages: z.tuple([z.object({ content: z.string() })]) }).parse(JSON.parse(z.string().parse(init.body)));
+      inputs.push(request.messages[0].content);
+      return Promise.resolve(Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] }));
+    });
+    const response = await postCall(db, "finish", { transcript: lines.join("\n"), supportsPlacementRules: true, supportsOneOffPlans: true }, "test");
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect(JSON.parse(inputs[0] ?? "{}")).toEqual({ transcript: lines.slice(0, 2).join("\n"), memories: [] });
+    expect(items.map(item => item.title)).toEqual([place.body, time.body, "作業を置かない", "作業を置かない", once.title]);
+    expect(items.map(item => item.detail)).toMatchObject([
+      { memoryChange: { action: "add", contextKind: "place", context: place.context } },
+      { memoryChange: { action: "add", contextKind: "time", context: time.context } },
+      { placementRule: weekly }, { placementRule: rule }, { oneOff: { endAt: null } },
+    ]);
+    expect(JSON.stringify(sent)).not.toMatch(/講義|読書会|月曜の午前|placementRule|oneOff/u);
+    const acceptedIds = [items[1]?.id];
+    expect((await postCall(db, "apply", { acceptedIds }, "test")).status).toBe(200);
+    expect(applyCalls(sent)).toMatchObject([{ p_item_ids: acceptedIds, p_memories: [], p_plans: [] }]);
+  });
 });
 
 describe("単発の予定を端末で確かめる", () => {
@@ -795,7 +838,7 @@ describe("端末だけで確かめる休息", () => {
     expect(call.summary).toBe("");
     const applied = await postCall(db, "apply", { acceptedIds: [items[0]?.id] });
     expect(await applied.json()).toMatchObject({ applied: 1 });
-    expect(applyCalls(sent)).toMatchObject([{ p_tasks: [], p_plans: [], p_memories: [{ body: other.title }] }]);
+    expect(applyCalls(sent)).toMatchObject([{ p_tasks: [], p_plans: [], p_memories: [] }]);
     expect(JSON.stringify(sent)).not.toMatch(/休息|restMinutes|13:30|04:30/);
     expect(await (await finish(db, { supportsLocalPlans: true, noted: [note] })).json()).toMatchObject({ items: [] });
   });
@@ -917,7 +960,7 @@ describe("夜に置き直した作業と理由の確認", () => {
 
   it("長期の整理案が同時にあっても今日の理由は1件だけ短期に残す", async () => {
     const { db } = fakePostgrest(evening, [], { consent: AI_CONSENT_VERSION });
-    const changes = ["材料の 到着待ち", "図から先に準備する", note.title].map(body => ({ action: "add", body }));
+    const changes = ["材料の 到着待ち", "図から先に準備する", note.title].map(body => ({ action: "add", body, contextKind: "way", context: null }));
     vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
       ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
       : model([reason, { ...reason, reasonLine: null }])));
@@ -933,8 +976,8 @@ describe("通話後の長期記憶の整理", () => {
   const memory = (body: string) => ({ id: crypto.randomUUID(), kind: "long", body, created_at: "2026-12-08T00:00:00Z", expires_at: null });
   const old = memory("教材は前の版");
   const gone = memory("火曜は講義");
-  const added = { action: "add", body: "下書きは手書き" };
-  const plain = { ...extracted.items[0], group: "memory", title: added.body };
+  const added = { action: "add", body: "下書きは手書き", contextKind: "way", context: null };
+  const plain = { ...extracted.items[0], group: "memory", title: added.body, lasting: true };
   const controller = new AbortController();
   async function run(changes: object[], consent: string | null = AI_CONSENT_VERSION, key = "test", supported = true, failure = "") {
     const state = fakePostgrest({ ended_at: null, summary: "" }, [], { consent, long: [old, gone, memory("体調の情報")] });
@@ -957,14 +1000,16 @@ describe("通話後の長期記憶の整理", () => {
   }
 
   it("承認済みの長期記憶だけを渡し、整理案と通常の抽出を二重に足さず、選んだIDだけを反映する", async () => {
-    const { claude, items, db, sent } = await run([added, { action: "update", id: old.id, body: "教材は新版" },
-      { action: "remove", id: gone.id }, { action: "add", body: "薬を飲む" }, { action: "remove", id: crypto.randomUUID() }]);
+    const { claude, items, db, sent } = await run([added, { action: "update", id: old.id, body: "教材は新版", contextKind: "fact", context: null },
+      { action: "remove", id: gone.id }, { ...added, body: "薬を飲む" }, { action: "remove", id: crypto.randomUUID() }]);
     const payload = claude.mock.calls[0]?.[0].body;
     assert(typeof payload === "string");
     const message = z.object({ messages: z.tuple([z.object({ content: z.string() })]) }).parse(JSON.parse(payload)).messages[0];
     expect(JSON.parse(message.content)).toEqual({ transcript: "架空の教材の変更", memories: [old, gone].map(({ id, body }) => ({ id, body })) });
     expect(items.map((i) => i.detail.memoryChange)).toEqual([
-      { action: "add" }, { action: "update", id: old.id, before: old.body }, { action: "remove", id: gone.id, before: gone.body },
+      { action: "add", contextKind: "way", context: null },
+      { action: "update", id: old.id, before: old.body, contextKind: "fact", context: null },
+      { action: "remove", id: gone.id, before: gone.body },
     ]);
     const acceptedIds = items.slice(1).map((i) => i.id);
     expect((await postCall(db, "apply", { acceptedIds })).status).toBe(409);
@@ -974,8 +1019,13 @@ describe("通話後の長期記憶の整理", () => {
 
   it("同じ本文・同じ対象の反復と、体調に関する提案は除く", async () => {
     const { items } = await run([added, { ...added, body: "下書きは 手書き" }, { action: "remove", id: old.id },
-      { action: "update", id: old.id, body: "新しい本文" }, { ...added, body: "体 調が変わった" }]);
+      { action: "update", id: old.id, body: "新しい本文", contextKind: "fact", context: null }, { ...added, body: "体 調が変わった" }]);
     expect(items.map((i) => i.title)).toEqual([added.body, old.body]);
+  });
+
+  it("電話の規則を抽出前の題名でも確認用の題名でも長期記憶に重ねない", async () => {
+    const { items } = await run([added, { ...added, body: "停止" }, { ...added, body: "朝の電話を止める" }]);
+    expect(items.map(item => item.title)).toEqual([added.body]);
   });
 
   it("OpenAI の抽出が終わる前に記憶の整理も始める", async () => {
@@ -1000,9 +1050,15 @@ describe("通話後の長期記憶の整理", () => {
 
   it.each([[null, "test", true], ["old", "test", true], [AI_CONSENT_VERSION, "", true], [AI_CONSENT_VERSION, "test", false]] as const)(
     "同意なし・旧版・鍵なしでは送らず、通常の抽出を残す %#", async (consent, key, supported) => {
-      const { claude, items } = await run([added], consent, key, supported);
+      const { claude, items, db, sent } = await run([added], consent, key, supported);
       expect(claude).not.toHaveBeenCalled();
       expect(items.map((i) => i.title)).toEqual([plain.title]);
+      expect(items[0]?.detail).not.toHaveProperty("memoryChange");
+      const acceptedIds = items.map(item => item.id);
+      expect((await postCall(db, "apply", { acceptedIds }, key, supported)).status).toBe(200);
+      expect(applyCalls(sent)[0]?.p_memories).toEqual([
+        { item_id: items[0]?.id, kind: "long", body: plain.title, expires_at: null, category: plain.category },
+      ]);
     });
 
   it.each(["timeout", "http", "invalid"])("25秒の期限切れ・失敗・6件以上でも抽出は返す %s", async (failure) => {
@@ -1052,8 +1108,8 @@ describe("電話の規則の提案", () => {
     const response = await finish(db, { noted: [{ group: "memory", title: "時間を変える" }] });
     expect(response.status).toBe(200);
     expect(asked[0]?.system).toContain("callRule");
-    expect(asked[0]?.system).toContain("場所名は書かない");
-    expect(asked[0]?.system).not.toContain("作業しやすい時間帯や場所");
+    expect(asked[0]?.system).toContain("callRuleに場所名は書かない");
+    expect(asked[0]?.system).toContain("場所名や継続する予定名は残せる");
     const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
     expect(items).toMatchObject([
       { title: "朝の電話を止める", detail: { callRule: { kind: "stopMorning" }, category: null } },
@@ -1284,7 +1340,7 @@ describe("通話の確認結果の反映", () => {
     });
     const plan = item("plan", "水理学を明日に動かす", { taskTitle: "水理学", dueAt: "2026-12-09T18:00:00+09:00" });
     const lasting = item("memory", "朝は図書館で勉強する", { lasting: true, category: "生活" });
-    const brief = item("memory", "今週は寝不足", {});
+    const brief = item("memory", "今週は実習が多い", {});
     const done = item("task", "反映済みの課題", {}, true);
     const items = [task, plan, lasting, brief, done];
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, items);
@@ -1302,7 +1358,6 @@ describe("通話の確認結果の反映", () => {
     expect(args.p_steps).toEqual(initialTaskSteps(taskId, task.title, 60));
     expect(args.p_plans).toEqual([{ item_id: plan.id, task_id: null, task_title: "水理学", due_at: "2026-12-09T18:00:00+09:00", planned_at: null }]);
     expect(args.p_memories).toEqual([
-      { item_id: plan.id, kind: "short", body: plan.title, expires_at: later(2), category: null },
       { item_id: lasting.id, kind: "long", body: lasting.title, expires_at: null, category: "生活" },
       { item_id: brief.id, kind: "short", body: brief.title, expires_at: later(7), category: null },
     ]);

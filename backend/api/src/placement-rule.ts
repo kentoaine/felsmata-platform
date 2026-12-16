@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { suitableMemory } from "./life-context";
+import { type memoryChange, suitableMemory } from "./life-context";
 import type { CallItemRow } from "./models";
 
 export const placementProposal = z.strictObject({
@@ -13,6 +13,7 @@ export const placementProposal = z.strictObject({
 
 type Proposal = z.infer<typeof placementProposal>;
 type Rule = Omit<Proposal, "sourceLine">;
+type LocalPlacement = CallItemRow & { detail: { placementRule: Rule } };
 
 const weekdayNames = "日月火水木金土";
 const eventWord = /予定|講義|授業|会議|打ち合わせ|ゼミ|イベント/u;
@@ -32,6 +33,15 @@ export function mentionsPlacement(text: string) {
   return /作業を置かない|タスクを置かない/u.test(value)
     || (/予定|講義|授業|会議|ゼミ|打ち合わせ|イベント|直前|直後|午前|午後|朝|夜|時|曜|分|[0-9]:/u.test(value)
       && (refusal.test(value) || /作業を避け|タスクを避け/u.test(value)));
+}
+
+/** 「朝は重い作業ができない」のように、避ける枠を指定していない傾向は記憶の候補に残す。 */
+export function mentionsPlacementRule(text: string) {
+  const value = compact(text);
+  if (!mentionsPlacement(value)) return false;
+  return /置かない|入れない|入れんといて|避けて|作業を避け|タスクを避け|電話|通話|着信/u.test(value)
+    || (eventWord.test(value) && /前|後/u.test(value.replace(/午[前後]/gu, "")))
+    || (taskWord.test(value) && spokenDays(value).length > 0 && spokenWindow(value).length === 2);
 }
 
 function spokenDays(text: string): number[] {
@@ -105,7 +115,7 @@ function confirmedRule(proposal: Proposal, lines: string[]): Rule | null {
   return { kind, weekdays: days.length ? days : null, startMinute, endMinute, minutes };
 }
 
-export function localPlacements(callId: string, candidates: Proposal[], lines: string[]): CallItemRow[] {
+export function localPlacements(callId: string, candidates: Proposal[], lines: string[]): LocalPlacement[] {
   const rules = new Map<string, Rule>();
   for (const candidate of [...candidates].sort((a, b) => a.sourceLine - b.sourceLine)) {
     const rule = confirmedRule(candidate, lines);
@@ -114,4 +124,13 @@ export function localPlacements(callId: string, candidates: Proposal[], lines: s
   return [...rules.values()].map((placementRule) => ({
     id: crypto.randomUUID(), call_id: callId, item_group: "memory", title: "作業を置かない", detail: { placementRule }, accepted: null,
   }));
+}
+
+export function repeatsPlacement(change: z.infer<typeof memoryChange>, items: LocalPlacement[]) {
+  if (!("contextKind" in change) || change.contextKind !== "time" || change.context.stance !== "avoid") return false;
+  const time = change.context;
+  const days = time.weekdays ?? [1, 2, 3, 4, 5, 6, 7];
+  return items.some(({ detail: { placementRule: rule } }) =>
+    rule.kind === "weekly" && rule.startMinute === time.startMinute && rule.endMinute === time.endMinute % 1440
+    && rule.weekdays?.length === days.length && rule.weekdays.every(day => days.includes(day)));
 }

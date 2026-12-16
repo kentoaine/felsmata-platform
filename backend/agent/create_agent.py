@@ -69,10 +69,10 @@ NOTE_TOOL = {
         "properties": {
             "group": {
                 "type": "string",
-                "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=授業・宿題・研究・やり方の好みなど、次の計画に役立つ事情（体調は入れない）",
+                "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=本人の好みや生活の事情（家では集中しにくい、図書館だと進む、夜のほうが重い作業が進む、ゼミは水曜3限など）。体調・病気・薬・休息・座標は記憶に入れない。",
                 "enum": ["task", "plan", "memory"],
             },
-            "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。日時は書かない。"},
+            "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。タスクの締切や開始日時は別の欄に入れる。"},
             "due": {
                 "type": "string",
                 "description": "task・plan で締切が決まったとき。「2026-12-15 18:00」の形。時刻を言わなかったら「2026-12-15」。決まっていなければ空文字。",

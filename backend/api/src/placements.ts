@@ -22,18 +22,6 @@ const focus = z.object({
   startedAt: row.started_at, endedAt: row.ended_at, plannedMinutes: row.planned_minutes, pausedSeconds: row.paused_seconds,
 }));
 const historyLevel = conditionRow.pick({ day: true, level: true });
-const PAGE_SIZE = 500;
-
-async function historyRows<S extends z.ZodType>(
-  db: Db, table: "fm_placements" | "fm_focus_sessions", query: string, schema: S, signal: AbortSignal,
-) {
-  const result: z.infer<S>[] = [];
-  for (;;) {
-    const page = await db.select(table, `${query}&limit=${String(PAGE_SIZE)}&offset=${String(result.length)}`, schema, signal);
-    result.push(...page);
-    if (page.length < PAGE_SIZE) return result;
-  }
-}
 
 export async function loadPlacementHabit(db: Db, date: string, timeZone: string): Promise<PlacementHabit> {
   // 最初の朝の案にも前日の未達を含める。今日の pending は動かさない。
@@ -46,9 +34,9 @@ export async function loadPlacementHabit(db: Db, date: string, timeZone: string)
   const signal = AbortSignal.timeout(2500);
   try {
     const [placements, focusSessions, levels] = await Promise.all([
-      historyRows(db, "fm_placements", "select=plan_date,load,first_placed_at,placed_at,outcome,done_at"
+      db.selectAll("fm_placements", "select=plan_date,load,first_placed_at,placed_at,outcome,done_at"
         + `&plan_date=gte.${from}&plan_date=lt.${date}&outcome=in.(done,missed)&order=plan_date.desc,id.asc`, placement, signal),
-      historyRows(db, "fm_focus_sessions", "select=started_at,ended_at,planned_minutes,paused_seconds"
+      db.selectAll("fm_focus_sessions", "select=started_at,ended_at,planned_minutes,paused_seconds"
         + `&started_at=gte.${start(from)}&started_at=lt.${start(date)}&ended_at=not.is.null&order=started_at.desc`, focus, signal),
       db.select("fm_condition_daily", `select=day,level&day=gte.${from}&day=lt.${date}`, historyLevel, signal),
     ]);

@@ -92,6 +92,8 @@ struct MemoryChangeDTO: Codable, Equatable {
     var action: Action
     var id: UUID?
     var before: String?
+    var contextKind: String?
+    var context: MemoryContextDTO?
 
     var isValid: Bool {
         switch action {

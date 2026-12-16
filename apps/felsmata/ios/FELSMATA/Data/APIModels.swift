@@ -295,18 +295,6 @@ struct ConditionInput: Encodable, Equatable {
     }
 }
 
-/// 通話のあとに本人が確かめて反映した記憶。サーバーに置き、次の通話とタスクの分け方に使う。
-struct MemoryDTO: Codable, Equatable, Identifiable {
-    var id: UUID
-    var kind: String
-    var body: String
-    var expiresAt: Date?
-}
-
-struct MemoriesResponse: Codable {
-    var memories: [MemoryDTO]
-}
-
 extension APIClient {
     func registerCapture(_ id: UUID, transcript: String) async throws -> [TaskDTO] {
         struct Input: Encodable { let transcript: String; let captureId: UUID }
