@@ -39,7 +39,7 @@ export function canSendToSarashina(text: string): boolean {
   const compact = normalized.replace(/\s+/gu, "");
   if (/受診|健診|検診|診察|クリニック|歯医者|予防接種|体重|血中酸素/u.test(compact)) return false;
   if (/\S@\S+[.。]\S/u.test(compact) || containsPhoneOrCard(normalized)) return false;
-  const address = normalized.replace(/\s*-\s*/gu, "-");
+  const address = normalized.replace(/(?<=\d)\s*[-ー]\s*(?=\d)/gu, "-");
   if (/〒|(?<!\d)\d{3}[\s-]?\d{4}(?!\d)/u.test(address)) return false;
   if (/丁目|番地|号室|(?:東京都|北海道|大阪府|京都府|\p{Script=Han}{2,3}県).+?[市区町村]/u.test(compact)) return false;
   const withoutDates = address.replace(/(?<![\d-])\d{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])(?![\d-])/gu, "");
@@ -62,8 +62,12 @@ export async function embed(
     if (response.ok) {
       const { data: [{ embedding }] } = answer.parse(await readLimitedJson(response));
       signal.throwIfAborted();
-      const length = Math.hypot(...embedding);
-      if (Number.isFinite(length) && length > 0) return embedding.map(value => value / length);
+      const scale = Math.max(...embedding.map(Math.abs));
+      if (scale > 0) {
+        const scaled = embedding.map(value => value / scale);
+        const length = Math.hypot(...scaled);
+        return scaled.map(value => value / length);
+      }
     } else {
       await response.body?.cancel();
     }

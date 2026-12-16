@@ -26,6 +26,7 @@ describe("Sarashina に送れる文", () => {
     "番号 ４１１１ １１１１ １１１１ １１１１", "4000000000006", "4000000000000000006", "資料2 4111 1111 1111 1111 3",
     "〒０００ー００００", "000-0000", "0000000", "東京都架空区", "北海道 架空町", "架空県例示村", "京都府架空市",
     "二丁目", "３番地", "架空町１－２－３", "1−2−3", "1 - 2 - 3", "２０２６-１２-１５のあとに1-2-3", "101号室",
+    "架空町１ー２ー３", "000ー0000", "架空町１ ー ２ ー ３",
   ])("対象外の文は埋め込みの入口でも止める %#", async text => {
     const upstream = vi.fn();
     vi.stubGlobal("fetch", upstream);
@@ -48,6 +49,22 @@ it.each(["RETRIEVAL_DOCUMENT", "RETRIEVAL_QUERY"] as const)("1文字列を %s �
   expect(result).toHaveLength(1536);
   expect(result?.slice(0, 3)).toEqual([0.6, -0.8, 0]);
   expect(Math.hypot(...(result ?? []))).toBeCloseTo(1);
+});
+
+it.each([Number.MIN_VALUE, Number.MAX_VALUE])("絶対値が極端な有限の値でも長さを1にそろえる %#", async value => {
+  const embedding = [value, -value, ...Array<number>(1534).fill(0)];
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json(responseBody(embedding))));
+  const result = await embed(env, title, "RETRIEVAL_QUERY", new AbortController().signal);
+  expect(Math.hypot(...(result ?? []))).toBeCloseTo(1);
+});
+
+it("通信例外の内容は残さず失敗を返す", async () => {
+  const upstream = vi.fn(() => Promise.reject(new Error("private")));
+  vi.stubGlobal("fetch", upstream);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  expect(await embed(env, title, "RETRIEVAL_QUERY", new AbortController().signal)).toBeUndefined();
+  expect(upstream).toHaveBeenCalledOnce();
+  expect(log.mock.calls).toEqual([["Sarashina", "embeddings", 0]]);
 });
 
 it.each([429, 403, 500, 503])("HTTP %i で本文を閉じ、状態だけを残し、再試行しない", async status => {
