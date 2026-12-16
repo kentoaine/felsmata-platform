@@ -10,6 +10,7 @@ import type { TaskWithSteps } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
 import { fakeReplaceTaskPlan } from "./fake-replace-task-plan";
 import { fakeScheduler } from "./fake-scheduler";
+import { rules, scheduler as makeScheduler } from "./ring-support";
 
 const scheduler = fakeScheduler();
 const env = {
@@ -173,8 +174,8 @@ function app(db: Db) {
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
 }
 
-function post(db: Db, path: string, body: object) {
-  return app(db).request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, env);
+function post(db: Db, path: string, body: object, bindings: object = env) {
+  return app(db).request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, bindings);
 }
 
 function applyNewTasks(state: ReturnType<typeof fakeDb>, titles: string[]) {
@@ -247,6 +248,100 @@ afterEach(() => {
 function calledTimes(asked: { name: string }[], name: string) {
   return asked.filter((request) => request.name === name).length;
 }
+
+describe("通話で合意した開始時刻", () => {
+  const today = "2026-12-09T15:00:00+09:00";
+  const tomorrow = "2026-12-10T10:00:00+09:00";
+  const existing = { ...blank, group: "plan", title: "英語プレゼンのスライド作成", startAt: today };
+  const added = { ...blank, group: "task", title: "図版を作る", dueAt: "2026-12-11", minutes: 60, notedIndex: 0 };
+  const agreement = { ...blank, group: "plan", title: added.title, startAt: tomorrow, minutes: 25, notedIndex: 1 };
+  const noted = [{ group: "task", title: added.title, dueAt: added.dueAt },
+    { group: "plan", title: added.title, startAt: "2026-12-10 10:00" }];
+  const input = { noted, supportsOneOffPlans: true,
+    transcript: "本人: 今日15時から英語プレゼンのスライド作成。\n本人: 新しく図版を作る。明日10時からやる。" };
+
+  it.each([
+    ["タスクに開始を含む", [{ ...added, startAt: tomorrow }]],
+    ["開始が別の計画に分かれた", [agreement, added]],
+    ["開始がメモだけにある", [added]],
+    ["新規タスクがメモだけにある", [agreement]],
+  ] as const)("既存と新規を各1件で承認し、5分後の着信を置く（%s）", async (_, extracted) => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
+    const { object, alarmAt } = makeScheduler(env);
+    const bindings = { ...env, CALL_SCHEDULER: { idFromName: () => "user-1", get: () => object } };
+    await object.setRules(rules({ morningMinutes: null }));
+    const { db, tasks, items, writes } = fakeDb();
+    const asked = stubModel({ call_outcome: { summary: "", items: [existing, ...extracted] }, ...models });
+    const finish = await post(db, `/calls/${callId}/finish`, input, bindings);
+    expect(finish.status).toBe(200);
+    expect(await finish.json()).toMatchObject({ items });
+    expect(asked[0]?.system).toMatch(/新しいやること.*task 自身の startAt.*別の plan を作らない/u);
+    expect(items).toMatchObject([
+      { item_group: "plan", detail: { taskId: slidesId, taskTitle: existing.title, startAt: today } },
+      { item_group: "task", title: added.title, detail: { minutes: extracted.some(i => i.group === "task") ? 60 : null,
+        dueAt: "2026-12-11T14:59:00.000Z", taskId: null } },
+    ]);
+    expect(Date.parse(String(items[1]?.detail.startAt))).toBe(Date.parse(tomorrow));
+    expect(tasks).toMatchObject([{ planned_at: null }]);
+    expect(alarmAt()).toBeNull();
+    const approve = () => post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) }, bindings);
+    const applied = await approve();
+    expect(await applied.json()).toMatchObject({ applied: 2, decomposed: 1 });
+    const args = applyArgs.parse(writes.find(w => w.table === "rpc/fm_apply_call_review")?.body);
+    expect(args.p_plans).toMatchObject([{ task_id: slidesId, planned_at: today }]);
+    expect(args.p_tasks).toMatchObject([{ title: added.title, planned_at: items[1]?.detail.startAt }]);
+    expect(tasks).toMatchObject([{ id: slidesId, planned_at: today }, { title: added.title, planned_at: items[1]?.detail.startAt }]);
+    expect(await object.scheduled()).toEqual([
+      { at: "2026-12-09T06:05:00.000Z", kind: "nudge" }, { at: "2026-12-10T01:05:00.000Z", kind: "nudge" },
+    ]);
+    clock.mockReturnValue(Date.parse(today) - 30 * 60_000);
+    await object.focusStarted(Date.now());
+    await object.setRules(rules({ morningMinutes: null }));
+    expect(await (await approve()).json()).toMatchObject({ applied: 2, decomposed: 0 });
+    expect(tasks).toHaveLength(2);
+    expect(alarmAt()).toBe(Date.parse(tomorrow) + 5 * 60_000);
+    clock.mockReturnValue(Date.parse(tomorrow) + 4 * 60_000);
+    await object.focusStarted(Date.now());
+    expect(await object.scheduled()).toEqual([]);
+  });
+
+  it("新規タスクを見送ると、分かれていた開始時刻も反映しない", async () => {
+    const { db, items, tasks } = fakeDb();
+    stubModel({ call_outcome: { summary: "", items: [added, agreement] } });
+    expect((await post(db, `/calls/${callId}/finish`, { ...input, transcript: "本人: 明日10時からやる" })).status).toBe(200);
+    expect(items).toMatchObject([{ item_group: "task", detail: { startAt: tomorrow } }]);
+    expect((await post(db, `/calls/${callId}/apply`, { acceptedIds: [] })).status).toBe(200);
+    expect(tasks).toMatchObject([{ id: slidesId, planned_at: null }]);
+    expect(scheduler.agreed.at(-1)).toEqual([]);
+  });
+
+  it.each(["2026-12-10", "2026-12-10 25:00"])("開始に時刻のない日付や範囲外の時刻を使わない（%s）", async startAt => {
+    const { db, items } = fakeDb();
+    stubModel({ call_outcome: { summary: "", items: [{ ...added, startAt }] } });
+    await post(db, `/calls/${callId}/finish`, { noted: [{ group: "task", title: added.title, startAt }] });
+    expect(items).toMatchObject([{ item_group: "task", detail: { startAt: null, dueAt: "2026-12-11T14:59:00.000Z" } }]);
+  });
+
+  const otherId = crypto.randomUUID();
+  it.each([
+    ["同名の未完了が複数", existing.title, existing, []],
+    ["題名が部分一致", "別の作業", { ...existing, title: "英語プレゼン" }, []],
+    ["同名の新規と既存", "別の作業", existing, [{ ...added, title: existing.title, notedIndex: null }]],
+    ["IDと題名が別のタスク", "別の作業", { ...existing, taskId: otherId }, []],
+  ] as const)("%sなら合意を推測で書き込まない",
+    async (_, title, plan, extra) => {
+      const { db, tasks, items, writes } = fakeDb();
+      tasks.push(task(otherId, title));
+      stubModel({ call_outcome: { summary: "", items: [...extra, plan] }, ...models });
+      const response = await post(db, `/calls/${callId}/finish`, { transcript: "本人: 今日15時でいい" });
+      expect(await response.json()).toMatchObject({ items: [...extra.map(() => ({ item_group: "task" })),
+        { item_group: "plan", detail: { taskId: null, taskTitle: null, startAt: today } }] });
+      expect((await post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) })).status).toBe(200);
+      expect(applyArgs.parse(writes.find(w => w.table === "rpc/fm_apply_call_review")?.body).p_plans).toEqual([]);
+      expect(tasks.every(row => row.planned_at === null)).toBe(true);
+    },
+  );
+});
 
 describe("通話の内容をタスクと計画に反映する", () => {
   it("題名が違っても id で既存タスクの締切と今日の開始時刻を動かし、新しいタスクは類型・見積もり・工程・歩まで済ませる", async () => {

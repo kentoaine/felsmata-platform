@@ -353,6 +353,32 @@ describe("PATCH /v1/tasks/:id の配置記録", () => {
 });
 
 describe("PATCH /v1/steps/:id の配置記録", () => {
+  it("開始時刻を決めたタスクの最後の一歩を完了すると催促を外し、戻すと置き直す", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(now));
+    const planned_at = "2026-12-07T10:00:00+09:00";
+    const scheduler = fakeScheduler();
+    const [step] = task.fm_task_steps;
+    if (!step) throw new Error("fixture step missing");
+    const current = { ...task, planned_at, fm_task_steps: [step] };
+    const db = new Db("https://example.invalid", "", "", (url, init) => {
+      const { pathname, searchParams } = new URL(url);
+      if (pathname.endsWith("/rpc/fm_set_step_done")) {
+        current.fm_task_steps = [{ ...step, done_at: current.status === "open" ? now : null }];
+        return Promise.resolve(Response.json(current.fm_task_steps));
+      }
+      if (init.method === "PATCH") Object.assign(current, requestBody(init));
+      if (searchParams.get("select") === "planned_at" && searchParams.get("status") === "eq.open") {
+        return Promise.resolve(Response.json(current.status === "open" ? [{ planned_at }] : []));
+      }
+      return Promise.resolve(Response.json([current]));
+    });
+    const patch = (done: boolean) => api(db, scheduler)(`/v1/steps/${step.id}`, "PATCH", { done });
+    expect(await (await patch(true)).json()).toMatchObject({ status: "done", planned_at });
+    expect(await (await patch(false)).json()).toMatchObject({ status: "open", planned_at });
+    expect(scheduler.agreed).toEqual([[], [Date.parse(planned_at)]]);
+  });
+
   it.each([
     { done: true, at: now, planDate: date },
     { done: false, at: "2026-12-07T03:59:59+09:00", planDate: "2026-12-06" },
