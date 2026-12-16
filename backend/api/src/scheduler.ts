@@ -222,8 +222,10 @@ export class CallScheduler extends DurableObject<Env> {
   async answered(kind: CallKind): Promise<MissedCall | undefined> {
     if (kind === "nudge") return;
     const missed = await this.ctx.storage.transaction(async (txn) => {
-      const history = await txn.get<RingHistory>("history") ?? { slots: {}, morningShifts: {} };
       const sending = await txn.get<MissedCall>("delivering");
+      const saved = await txn.get<RingHistory>("history");
+      if (!saved?.pending && !saved?.missed && sending?.kind !== kind) return;
+      const history: RingHistory = saved ?? { slots: {}, morningShifts: {} };
       if (sending?.kind === kind) {
         await txn.delete("delivering");
         history.pending = { ...sending, until: Date.now() + RING_SECONDS * 1000 };
@@ -240,6 +242,16 @@ export class CallScheduler extends DurableObject<Env> {
         !call.retry || (call.kind !== kind && !(call.kind === missed?.kind && call.at <= now))));
     }
     return missed;
+  }
+
+  async restoreUnasked(question: MissedCall): Promise<void> {
+    await this.ctx.storage.transaction(async (txn) => {
+      const history = await txn.get<RingHistory>("history");
+      if (!history || !await txn.get<CallRules>("rules") || (history.missed && history.missed.at >= question.at)) return;
+      history.missed = question;
+      settleAnswer(history, Date.now());
+      await txn.put("history", history);
+    });
   }
 
   async applyMissed(rule: MissedRule, profileWake?: number): Promise<void> {

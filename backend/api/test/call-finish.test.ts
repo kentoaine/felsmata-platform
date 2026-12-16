@@ -1381,10 +1381,13 @@ describe("未応答の着信から本人の確認まで", () => {
   const transcript = [question, reply].join("\n");
   const support = "?supportsMemoryChanges=true&supportsMissedCalls=true";
 
-  async function setup(withLifeContext = false) {
+  async function setup({ withLifeContext = false, failQuestion = false } = {}) {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(start);
-    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: withLifeContext ? AI_CONSENT_VERSION : null });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], {
+      consent: withLifeContext ? AI_CONSENT_VERSION : null,
+      failures: failQuestion ? [{ method: "PATCH", table: "fm_calls", nth: 1 }] : [],
+    });
     const { object, values } = makeScheduler(await ringEnv("FEEDBACK"));
     apns(200);
     await object.setDevice(token, "production");
@@ -1406,9 +1409,12 @@ describe("未応答の着信から本人の確認まで", () => {
     const request = (path: string, body?: object) => api.request("/calls" + path, {
       method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }, bindings);
-    async function open(kind = "manual") {
+    function begin(kind: string) {
       vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
-      const result = await request("", { kind, now: new Date().toISOString(), events: [] });
+      return request("", { kind, now: new Date().toISOString(), events: [] });
+    }
+    async function open(kind = "manual") {
+      const result = await begin(kind);
       expect(result.status).toBe(201);
       return z.object({ variables: z.object({ call_goal: z.string() }) }).parse(await result.json()).variables.call_goal;
     }
@@ -1421,7 +1427,7 @@ describe("未応答の着信から本人の確認まで", () => {
       return { ...body, asked: asked[0] };
     }
     const apply = (ids: string[]) => request(`/${callId}/apply${support}`, { acceptedIds: ids });
-    return { object, values, sent, open, review, apply, request };
+    return { object, values, sent, begin, open, review, apply, request };
   }
 
   it("nudge では使わず、次の手動通話の目標にだけ曜日と朝夜を付ける", async () => {
@@ -1438,6 +1444,13 @@ describe("未応答の着信から本人の確認まで", () => {
     const { items, asked } = await review(answer);
     expect(asked?.system).not.toContain("missedAnswer");
     expect(items).toEqual([]);
+  });
+
+  it("通話開始の保存が失敗したら、渡していない質問を次に成功した通話で一度だけ聞く", async () => {
+    const { begin, open } = await setup({ failQuestion: true });
+    expect((await begin("manual")).status).toBe(502);
+    expect(await open("checkin")).toContain("火曜の朝の電話に出られなかった");
+    expect(await open()).not.toContain("火曜の朝の電話に出られなかった");
   });
 
   it.each([true, false])("寝ていたと答えた後、選択したときだけ火曜を30分遅らせる（選択 %s）", async (accept) => {
@@ -1546,7 +1559,7 @@ describe("未応答の着信から本人の確認まで", () => {
   });
 
   it("電話の理由を記憶に重ねず、別に話した長期の事情は生活文脈の提案に残す", async () => {
-    const { open, request } = await setup(true);
+    const { open, request } = await setup({ withLifeContext: true });
     await open();
     const recurring = "毎週火曜は1限があり電車で通学する";
     const changes = ["電話に出られなかったのは通学中だったから", recurring]
