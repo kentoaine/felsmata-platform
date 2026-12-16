@@ -11,6 +11,12 @@ extension TaskItem {
         if !subs.isEmpty && completed == subs.count { return .done }
         return completed > 0 ? .inProgress : .notStarted
     }
+
+    func stepsToReopen(retained: TaskListing.CardPosition?) -> Set<UUID>? {
+        guard isDone else { return nil }
+        if let retained, retained.taskID == id { return retained.unfinished }
+        return Set(subs.suffix(1).map(\.id))
+    }
 }
 
 struct TaskListFilter {
@@ -36,10 +42,10 @@ struct TaskListing {
         let tasks: [TaskItem]
         var id: Kind { kind }
 
-        func position(of task: TaskItem, direct: Bool = false) -> CardPosition? {
+        func position(of task: TaskItem) -> CardPosition? {
             guard kind != .done, !task.isDone, let index = tasks.firstIndex(where: { $0.id == task.id }) else { return nil }
             return CardPosition(taskID: task.id, kind: kind, index: index, state: task.state,
-                                unfinished: direct ? Set(task.subs.filter { !$0.done }.map(\.id)) : nil)
+                                unfinished: Set(task.subs.filter { !$0.done }.map(\.id)))
         }
     }
 
@@ -48,7 +54,7 @@ struct TaskListing {
         let kind: Kind
         let index: Int
         let state: TaskState
-        let unfinished: Set<UUID>?
+        let unfinished: Set<UUID>
     }
 
     let sections: [Section]
