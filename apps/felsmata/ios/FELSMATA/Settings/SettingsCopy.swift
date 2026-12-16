@@ -32,13 +32,13 @@ enum SettingsCopy {
     static let anthropic = "通話の文字起こしと承認済みの長期の記憶から、覚えておくことの変更を提案します。"
     static let typeSafe = "電話の種類、時間帯、タスク・締切・集中の数、案の詰まり具合、開始時刻の合意と実績の区分から、話の進め方を選びます。"
     static let calendarSharing = "同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送ります。"
-    static let placeSharing = "「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。位置の座標や場所の名前は送りません。"
+    static let placeSharing = "「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。"
     static let aiPrivacy = """
     \(calendarSharing)\(placeSharing)
     AI の利用がオフでも、\(wakeSharing)心拍などの健康の実測値は送りません。
     話した内容は音声や文字起こしに含まれます。通話で話した場所の名前や予定のタイトルも、承認した記憶に含まれる場合は次の通話やタスクの整理に使います。
     """
-    static let aiChoice = "オフでもカレンダーの予定の名前を送らずに通話できます。同意は設定でいつでも取り消せます。"
+    static let aiChoice = "オフでも、カレンダーから予定の名前を送らずに通話できます。同意は設定でいつでも取り消せます。"
 
     static var all: [String] {
         [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, aiPrivacy, aiChoice]

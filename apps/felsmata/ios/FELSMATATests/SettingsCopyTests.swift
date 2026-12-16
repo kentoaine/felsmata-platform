@@ -47,11 +47,12 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.typeSafe.contains("区分"))
         #expect(SettingsCopy.aiChoice.contains("取り消せます"))
         #expect(!SettingsCopy.placeSharing.contains("今後は"))
+        #expect(SettingsCopy.aiChoice.contains("カレンダーから予定の名前を送らずに"))
         #expect(SettingsCopy.aiPrivacy.contains("曜日ごとのふだんの起床の目安（15分単位）"))
         #expect(SettingsCopy.healthFooter.contains(SettingsCopy.wakeSharing))
         #expect(SettingsCopy.aiPrivacy.contains("承認した記憶"))
         for word in ["同意", "計画と通話", "予定の名前", "場所の区分（自宅・学校や職場・外のどれか）",
-                     "位置の座標や場所の名前は送りません", "健康の実測値は送りません", "通話で話した場所の名前や予定のタイトル"] {
+                     "この同期では位置の座標や場所の名前は送りません", "健康の実測値は送りません", "通話で話した場所の名前や予定のタイトル"] {
             #expect(SettingsCopy.aiPrivacy.contains(word))
         }
         let calendar = Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String

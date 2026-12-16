@@ -45,9 +45,9 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>キャラクターとの通話のため、音声を ElevenLabs に送ります。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>電話に出やすい場所をこのiPhoneで覚えるために使います。「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。位置の座標や場所の名前は送りません。</string>
+	<string>電話に出やすい場所をこのiPhoneで覚えるために使います。「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>アプリを閉じていても、電話に出やすい場所への出入りをこのiPhoneで覚えるために使います。「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。位置の座標や場所の名前は送りません。</string>
+	<string>アプリを閉じていても、電話に出やすい場所への出入りをこのiPhoneで覚えるために使います。「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.felsmata.app.schedule-refresh</string>
