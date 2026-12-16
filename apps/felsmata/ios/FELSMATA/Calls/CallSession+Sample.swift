@@ -2,7 +2,7 @@
 import Foundation
 
 extension CallSession {
-    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest / memory / placement。
+    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest / oneoff / memory / placement。
     static func sample(_ scene: String, store: Store) -> CallSession {
         let notes = [
             NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
@@ -42,6 +42,17 @@ extension CallSession {
             let detail = CallItemDetail(startAt: Timestamp.format(hour.addingTimeInterval(105 * 60)), restMinutes: 20)
             let item = CallItemDTO(id: call.id, callId: call.id, itemGroup: "plan", title: "休息", detail: detail)
             return CallSession(reviewing: PendingReview(call: call, items: [item]), store: store)
+        case "oneoff":
+            let call = CallDTO(id: UUID(), kind: "morning", startedAt: .now, endedAt: .now, summary: "")
+            let hour = Calendar.current.dateInterval(of: .hour, for: .now)?.start ?? .now
+            func plan(_ title: String, after minutes: Double, length: Double? = nil) -> CallItemDTO {
+                let start = hour.addingTimeInterval(minutes * 60)
+                let end = length.map { Timestamp.format(start.addingTimeInterval($0 * 60)) }
+                let detail = CallItemDetail(startAt: Timestamp.format(start), oneOff: OneOffPlanDTO(endAt: end))
+                return CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: title, detail: detail)
+            }
+            let items = [plan("友達とご飯", after: 120), plan("歯医者", after: 300, length: 45)]
+            return CallSession(reviewing: PendingReview(call: call, items: items), store: store)
         case "rules":
             let call = CallDTO(id: UUID(), kind: "manual", startedAt: .now, endedAt: .now, summary: "")
             let proposals = [CallRuleDTO(kind: .morning, minutes: 540), CallRuleDTO(kind: .stopEvening),
