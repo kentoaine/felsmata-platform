@@ -91,9 +91,14 @@ struct RingStatusTests {
 
     @Test func showsTheNextMorningAndEveningAfterShifting() throws {
         let value = try status("""
-        {"device":true,"next":null,"morning":"2026-12-08T23:10:00.000Z","evening":"2026-12-08T13:00:00.000Z","last":null}
+        {"device":true,"next":{"at":"2026-12-08T12:30:00.000Z","kind":"evening","test":false},
+         "morning":"2026-12-08T23:10:00.000Z","evening":"2026-12-08T12:30:00.000Z","last":null}
         """)
-        #expect(value.anchorNote(clock: clock) == "朝 12:04  夜 12:04")
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        let text = value.anchorNote { ClockTime.text(minutes: ClockTime.minutes($0, calendar: calendar)) }
+        #expect(text == "朝 8:10  夜 21:30")
+        #expect(value.nextNote() == nil)
         #expect(try status(#"{"device":true,"next":null,"morning":null,"evening":null,"last":null}"#).anchorNote(clock: clock) == nil)
     }
 

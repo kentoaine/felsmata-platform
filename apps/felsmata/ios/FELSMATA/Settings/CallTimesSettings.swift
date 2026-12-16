@@ -1,27 +1,52 @@
 import SwiftUI
 
-struct MorningCallSetting {
-    var enabled = true
-    var automatic = true
-    var time = ClockTime.date(minutes: 480)
+struct CallTimeSetting {
+    enum Period: String { case morning = "朝", evening = "夜" }
 
-    init(profile: ProfileDTO? = nil) {
-        guard let profile else { return }
-        enabled = profile.morningCallMinutes != nil
-        automatic = profile.morningCallAuto ?? true
-        if let minutes = profile.morningCallMinutes { time = ClockTime.date(minutes: minutes) }
+    let period: Period
+    var enabled: Bool
+    var automatic: Bool
+    var time: Date
+
+    init(_ period: Period, profile: ProfileDTO? = nil) {
+        self.period = period
+        let morning = period == .morning
+        let saved = morning ? profile?.morningCallMinutes : profile?.eveningCallMinutes
+        enabled = profile == nil || saved != nil
+        automatic = morning ? profile?.morningCallAuto ?? true : profile?.eveningCallAuto ?? (profile == nil)
+        time = ClockTime.date(minutes: saved ?? (morning ? 480 : 1320))
     }
 
-    var minutes: Int? { enabled ? min(780, max(240, ClockTime.minutes(time))) : nil }
-    var summary: String? { minutes.map { automatic ? "おまかせ" : ClockTime.text(minutes: $0) } }
-    var patch: ProfilePatch { ProfilePatch(morningCallMinutes: .some(minutes), morningCallAuto: automatic) }
+    var minutes: Int? {
+        guard enabled else { return nil }
+        return period == .morning ? min(780, max(240, ClockTime.minutes(time))) : ClockTime.eveningMinutes(time)
+    }
+
+    var summary: String? {
+        minutes.map { period.rawValue + " " + (automatic ? "おまかせ" : ClockTime.text(minutes: $0)) }
+    }
+
+    func write(to patch: inout ProfilePatch, changedFrom profile: ProfileDTO? = nil) {
+        if let profile {
+            let saved = Self(period, profile: profile)
+            guard minutes != saved.minutes || automatic != saved.automatic else { return }
+        }
+        switch period {
+        case .morning:
+            patch.morningCallMinutes = .some(minutes)
+            patch.morningCallAuto = automatic
+        case .evening:
+            patch.eveningCallMinutes = .some(minutes)
+            patch.eveningCallAuto = automatic
+        }
+    }
 }
 
-struct MorningCallMode: View {
-    @Binding var automatic: Bool
+struct CallTimeMode: View {
+    @Binding var setting: CallTimeSetting
 
     var body: some View {
-        Picker("朝の時刻", selection: $automatic) {
+        Picker("\(setting.period.rawValue)の時刻", selection: $setting.automatic) {
             Text("おまかせ").tag(true)
             Text("時刻を指定").tag(false)
         }
@@ -29,12 +54,38 @@ struct MorningCallMode: View {
     }
 }
 
+private struct CallTimeSection: View {
+    @Binding var setting: CallTimeSetting
+
+    var body: some View {
+        Section {
+            Toggle("\(setting.period.rawValue)の電話", isOn: $setting.enabled).tint(Theme.fill)
+            if setting.enabled {
+                CallTimeMode(setting: $setting)
+                if !setting.automatic {
+                    DatePicker("時刻", selection: $setting.time, displayedComponents: .hourAndMinute)
+                }
+            }
+        } footer: {
+            if setting.enabled && setting.automatic {
+                if setting.period == .morning {
+                    Text("ふだんの起床と予定に合わせて鳴らします。")
+                } else if let minutes = setting.minutes {
+                    Text("\(ClockTime.text(minutes: minutes))を目安に、曜日ごとの希望と予定に合わせます。").monospacedDigit()
+                }
+            } else {
+                Text(setting.period == .morning ? "今日の予定と進め方の案を伝えます。" : "今日のふりかえりと、明日の置き場所を決めます。")
+            }
+        }
+        .listRowBackground(Theme.surface2)
+    }
+}
+
 struct CallTimesSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(Store.self) private var store
-    @State private var morning = MorningCallSetting()
-    @State private var eveningOn = true
-    @State private var evening = ClockTime.date(minutes: 1320)
+    @State private var morning = CallTimeSetting(.morning)
+    @State private var evening = CallTimeSetting(.evening)
     @State private var ring: RingStatus?
     @State private var ringFailure: String?
     @State private var statusFailure: String?
@@ -43,25 +94,8 @@ struct CallTimesSettings: View {
 
     var body: some View {
         SettingsPage(title: "電話の時刻") {
-            Section {
-                Toggle("朝の電話", isOn: $morning.enabled).tint(Theme.fill)
-                if morning.enabled {
-                    MorningCallMode(automatic: $morning.automatic)
-                    if !morning.automatic {
-                        DatePicker("時刻", selection: $morning.time, displayedComponents: .hourAndMinute)
-                    }
-                }
-            } footer: {
-                Text(morning.enabled && morning.automatic ? "ふだんの起床と予定に合わせて鳴らします。" : "今日の予定と進め方の案を伝えます。")
-            }
-            .listRowBackground(Theme.surface2)
-            Section {
-                Toggle("夜の電話", isOn: $eveningOn).tint(Theme.fill)
-                if eveningOn { DatePicker("時刻", selection: $evening, displayedComponents: .hourAndMinute) }
-            } footer: {
-                Text("今日のふりかえりと、明日の置き場所を決めます。")
-            }
-            .listRowBackground(Theme.surface2)
+            CallTimeSection(setting: $morning)
+            CallTimeSection(setting: $evening)
             CallPlaceSettings()
             CallLearningSettings()
             Section {
@@ -88,17 +122,15 @@ struct CallTimesSettings: View {
         }
         .onAppear {
             guard let profile = store.profile else { return }
-            morning = MorningCallSetting(profile: profile)
-            eveningOn = profile.eveningCallMinutes != nil
-            if let minutes = profile.eveningCallMinutes { evening = ClockTime.date(minutes: minutes) }
+            morning = CallTimeSetting(.morning, profile: profile)
+            evening = CallTimeSetting(.evening, profile: profile)
         }
         .onDisappear {
             guard let profile = store.profile else { return }
-            let eveningMinutes = eveningOn ? ClockTime.eveningMinutes(evening) : nil
-            guard morning.minutes != profile.morningCallMinutes || morning.automatic != (profile.morningCallAuto ?? true)
-                    || eveningMinutes != profile.eveningCallMinutes else { return }
-            var patch = morning.patch
-            patch.eveningCallMinutes = .some(eveningMinutes)
+            var patch = ProfilePatch()
+            morning.write(to: &patch, changedFrom: profile)
+            evening.write(to: &patch, changedFrom: profile)
+            guard patch.morningCallMinutes != nil || patch.eveningCallMinutes != nil else { return }
             Task {
                 try? await store.update(patch)
                 await store.refreshDay()

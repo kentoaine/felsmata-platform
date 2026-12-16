@@ -135,7 +135,7 @@ struct CallApplyResponse: Decodable {
 }
 
 extension APIClient {
-    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true"
+    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true"
 
     func finishCall(_ callID: UUID, input: CallFinishInput, timeout: TimeInterval) async throws -> CallFinishResponse {
         try await send("POST", "/v1/calls/\(callID.uuidString)/finish\(Self.reviewQuery)", input, timeout: timeout)
