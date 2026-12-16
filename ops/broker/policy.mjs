@@ -5,7 +5,7 @@ const db = ["SUPABASE_DB_URL"];
 const policies = new Map(Object.entries({
   "secrets:status": [[], []],
   "secrets:sync-github": [githubEnvSecrets(), []],
-  "secrets:sync-worker": [cloudKeys, ["allowPartial"]],
+  "secrets:sync-worker": [cloudKeys, ["allowPartial", "only"]],
   "db:migrate-plan": [db, []],
   "db:migrate-baseline": [db, ["through"]],
   "db:migrate-apply": [db, []],
@@ -14,13 +14,24 @@ const policies = new Map(Object.entries({
   "deploy:backend": [[], ["withoutWeb"]],
   "agent:sync-elevenlabs": [["ELEVENLABS_API_KEY"], ["withPrompt"]]
 }));
+const textFlags = ["through", "only"];
+
+export function workerSecretSpecs(only) {
+  const specs = loadCatalog().filter(s => s.target === "worker-secret");
+  if (only === undefined) return specs;
+  const names = String(only).split(",");
+  const picked = names.map(name => specs.find(s => s.name === name));
+  if (picked.includes(undefined) || new Set(names).size !== names.length) throw new Error("--only に Worker 用の鍵名をカンマ区切りで指定してください。");
+  return picked;
+}
 
 export function validateOperation(operation, options) {
   const policy = policies.get(operation);
   if (!policy) throw new Error("未許可の操作です。");
   const [keys, flags] = policy;
-  if (Object.keys(options).some(flag => !flags.includes(flag) || (flag !== "through" && typeof options[flag] !== "boolean"))) throw new Error("操作の引数が不正です。");
+  if (Object.keys(options).some(flag => !flags.includes(flag) || (!textFlags.includes(flag) && typeof options[flag] !== "boolean"))) throw new Error("操作の引数が不正です。");
   if (operation === "db:migrate-baseline" && !/^\d{14}$/.test(options.through ?? "")) throw new Error("--through に14桁の版を指定してください。");
+  if (operation === "secrets:sync-worker") workerSecretSpecs(options.only);
   return [...keys];
 }
 
@@ -31,9 +42,9 @@ export async function requestedKeys(operation, options, vault) {
     if (present.every(item => item.present)) return [...cloudKeys];
   }
   if (operation === "secrets:sync-worker") {
-    for (const spec of loadCatalog().filter(s => s.target === "worker-secret")) {
+    for (const spec of workerSecretSpecs(options.only)) {
       if (await vault.has(spec.name)) keys.push(spec.name);
-      else if (spec.required || !options.allowPartial) throw new Error(spec.name + " が未登録です。");
+      else if (options.only || spec.required || !options.allowPartial) throw new Error(spec.name + " が未登録です。");
     }
   }
   return keys;

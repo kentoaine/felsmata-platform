@@ -33,6 +33,17 @@ test("Worker の登録値だけを bulk の stdin で渡す。必須欠損では
   assert.equal(calls, 1);
 });
 
+test("only は挙げた鍵だけを渡し、未登録や対象外の鍵名では呼ばない", async () => {
+  const inputs = [];
+  const options = { secrets: { ...cloudflareEnv, TYPESAFE_API_KEY: "dummy-typesafe", ANTHROPIC_API_KEY: "dummy-anthropic", OPENAI_API_KEY: "dummy-openai" },
+    apiDir, cloudflareEnv, only: "TYPESAFE_API_KEY,ANTHROPIC_API_KEY", execImpl: async (_cmd, _args, opts) => { inputs.push(JSON.parse(opts.input)); } };
+  assert.deepEqual(await syncWorkerSecrets(options), { synced: ["TYPESAFE_API_KEY", "ANTHROPIC_API_KEY"] });
+  assert.deepEqual(inputs, [{ TYPESAFE_API_KEY: "dummy-typesafe", ANTHROPIC_API_KEY: "dummy-anthropic" }]);
+  await assert.rejects(syncWorkerSecrets({ ...options, only: "NOTION_CLIENT_ID", allowPartial: true }), /NOTION_CLIENT_ID/);
+  for (const only of ["CLOUDFLARE_API_TOKEN", "TYPESAFE_API_KEY,TYPESAFE_API_KEY", ""]) await assert.rejects(syncWorkerSecrets({ ...options, only }), /--only/);
+  assert.equal(inputs.length, 1);
+});
+
 for (const web of [false, true]) for (const fail of [false, true]) {
   test((web ? "WEB" : "API") + (fail ? " はスモーク失敗から復旧する" : " を検査してデプロイする"), async t => {
     const dir = await mkdtemp(join(tmpdir(), "fm-web-test-"));

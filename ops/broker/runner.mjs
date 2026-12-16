@@ -122,7 +122,7 @@ async function run(config, derived) {
         result = await syncGitHubSecrets({ ...github, secrets: values, execImpl });
         break;
       case "secrets:sync-worker":
-        result = await syncWorkerSecrets({ ...deploy, secrets: values, allowPartial: options.allowPartial });
+        result = await syncWorkerSecrets({ ...deploy, secrets: values, allowPartial: options.allowPartial, only: options.only });
         break;
       case "db:migrate-plan":
         result = await planMigrations(db);

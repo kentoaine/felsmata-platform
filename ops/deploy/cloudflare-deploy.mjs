@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadCatalog, validateSecretValue, workerVars } from "../secrets/catalog.mjs";
-import { cloudKeys } from "../broker/policy.mjs";
+import { cloudKeys, workerSecretSpecs } from "../broker/policy.mjs";
 import { execute } from "../broker/process.mjs";
 
 export const defaultApiUrl = "https://felsmata-api.felsmata.workers.dev";
@@ -14,11 +14,11 @@ export function wrangler(dir, cloudflareEnv, execImpl, args, input) {
   return execImpl("npx", ["wrangler", ...args], { cwd: dir, env, input });
 }
 
-export async function syncWorkerSecrets({ apiDir, secrets, cloudflareEnv, allowPartial = false, execImpl = execute }) {
+export async function syncWorkerSecrets({ apiDir, secrets, cloudflareEnv, allowPartial = false, only, execImpl = execute }) {
   const entries = {};
-  for (const spec of loadCatalog().filter(s => s.target === "worker-secret")) {
+  for (const spec of workerSecretSpecs(only)) {
     if (!Object.hasOwn(secrets, spec.name)) {
-      if (spec.required || !allowPartial) throw new Error(spec.name + " が未登録です。");
+      if (only || spec.required || !allowPartial) throw new Error(spec.name + " が未登録です。");
       continue;
     }
     entries[spec.name] = validateSecretValue(spec, secrets[spec.name]);
