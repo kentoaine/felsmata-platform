@@ -3,6 +3,7 @@ import {
   type Block, type CalendarEvent, type ConditionAxes, type FreeWindow, type MealClockMinutes,
   type DeadlineAllocation, type PendingStep, type PlacementCapacity, type PlacementHabit, type PlacementReasonKey, type RhythmInput, type RhythmPlan, type TaskQuestion,
 } from "@felsmata/rhythm";
+import { callSlotDay, type CallSlotContext } from "./call-slots";
 import { futureAvailabilityFor } from "./future-days";
 import { isTaskKind } from "./task-plan";
 import {
@@ -50,6 +51,7 @@ export interface DayPlan {
 }
 
 export interface CallPlanContext {
+  slotContext: CallSlotContext;
   currentWindow?: FreeWindow;
   taskQuestions: TaskQuestion[];
   tomorrowStart?: string;
@@ -186,8 +188,7 @@ function withoutInterval(windows: FreeWindow[], start: number, end: number): Fre
   });
 }
 
-function proposeRest(input: RhythmInput, plan: RhythmPlan, windows: FreeWindow[], blocks: Block[]): DayPlan["proposedRest"] {
-  const free = blocks.reduce((remaining, block) => withoutInterval(remaining, block.start, block.end), windows);
+function proposeRest(input: RhythmInput, plan: RhythmPlan, free: FreeWindow[]): DayPlan["proposedRest"] {
   const nap = plan.slots.flatMap((slot) => slot.candidates).find((candidate) => candidate.choice === "nap");
   if (nap && free.some((window) => window.start <= Date.parse(nap.start) && Date.parse(nap.end) <= window.end)) {
     return { start: nap.start, end: nap.end };
@@ -309,13 +310,23 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
   // 当日の上限内で入った約束は残し、傾向で減らすのはこれから提案する分だけ。
   const maxFocusBlocks = Math.max(first.count, limit);
   let tomorrowStart: string | undefined;
-  if (future) {
+  let tomorrowSlots;
+  if (future?.futureAvailability.fullTomorrow && input.future) {
     const tomorrow = addDays(date, 1);
-    const slots = future.futureAvailability.intervals.filter(slot => localDate(Date.parse(slot.start), input.timeZone) === tomorrow)
-      .map(slot => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }));
-    const remaining = placeAgreed({ steps, agreed: agreedFor(tomorrow), windows: joinTouching(slots), now, capacity: capacityFor(null, null) });
+    const capacity = capacityFor(null, null);
+    const agreed = agreedFor(tomorrow);
+    const available = (intervals: { start: string; end: string }[]) => placeAgreed({
+      steps, agreed, now, capacity,
+      windows: joinTouching(intervals.map(slot => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) }))),
+    });
+    const remaining = available(future.futureAvailability.intervals.filter(slot => localDate(Date.parse(slot.start), input.timeZone) === tomorrow));
     const next = remaining.windows.find(w => w.start > now && w.end - w.start >= STEP_MINUTES * MINUTE);
     if (next) tomorrowStart = localIso(next.start, input.timeZone);
+    const { intervals, bedtimeAt } = future.futureAvailability.fullTomorrow;
+    const full = available(intervals);
+    tomorrowSlots = callSlotDay({
+      date: tomorrow, timeZone: input.timeZone, now, bedtimeAt, free: full.windows, blocks: full.blocks, events: input.future.busy, capacity,
+    });
   }
   const rest = placeBlocks({
     now,
@@ -331,14 +342,20 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
     steps: first.steps,
   });
   const placement = { ...rest, blocks: [...first.blocks, ...rest.blocks].sort((a, b) => a.start - b.start) };
+  const free = rest.blocks.reduce((remaining, block) => withoutInterval(remaining, block.start, block.end), first.windows);
+  const todaySlots = callSlotDay({
+    date, timeZone: input.timeZone, now, bedtimeAt: plan.latestBedtime, free, blocks: placement.blocks,
+    events: input.events, capacity: { ...capacity, maxFocusBlocks },
+  });
   const proposedRest = input.offerRest || axes?.sleep === "low" || plan.sleepDebtMinutes >= NAP_DEBT_MINUTES
-    ? proposeRest(rhythmInput, plan, windows, placement.blocks) : undefined;
+    ? proposeRest(rhythmInput, plan, free) : undefined;
   return {
     date,
     level: capacity.level,
     hasConditionToday,
     ...(axes ? { axes } : {}),
     currentWindow: windows.find((window) => window.start <= now && now < window.end),
+    slotContext: { timeZone: input.timeZone, days: tomorrowSlots ? [todaySlots, tomorrowSlots] : [todaySlots] },
     tomorrowStart,
     taskQuestions: plan.questions?.filter(question => question.topic === "task") ?? [],
     ...placement,

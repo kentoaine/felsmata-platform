@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv } from "../src/auth";
+import type { CallSlotContext } from "../src/call-slots";
 import type { DayPlan } from "../src/day-plan";
 import { Db } from "../src/db";
 import type { TaskWithSteps } from "../src/models";
@@ -96,6 +97,82 @@ function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; d
   const request = api(db);
   return { writes, request, today: (at = now, fields: object = {}) => request("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
 }
+
+describe("POST /v1/calls の端末で確かめる空き", () => {
+  const at = (time: string, day = date) => `${day}T${time}:00+09:00`;
+  const tomorrow = "2026-12-08";
+  const next = (time: string) => at(time, tomorrow);
+  const range = (start: string, end: string) => ({ start, end });
+  const overlaps = (day: CallSlotContext["days"][number], start: string, end: string) =>
+    day.free.some(window => window.start < end && start < window.end);
+
+  it("計画と同じ空きから集中と休憩を引き、題名・体調・点数を渡さない。明日も合意済みの一歩を除く", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
+    const { request, today } = planRequests([{ ...task, planned_at: at("10:00") }, { ...noSteps, planned_at: next("15:30") }]);
+    const fixed = range(at("09:00"), at("09:45"));
+    const blocked = range(at("14:00"), at("15:00"));
+    const fields = {
+      prepMinutes: 30, easeToday: true, meals: { lunch: 720 },
+      events: [{ ...fixed, title: "架空の会議" }, { ...blocked, title: "架空の用事", noTaskOnly: true }],
+      sleep: [{ date, start: at("00:21"), end: at("07:11") }],
+      future: { through: "2026-12-09", busy: [
+        { ...range(next("13:00"), next("14:00")), noTaskOnly: true },
+        { ...range(next("17:00"), next("18:00")), title: "架空の予定" },
+      ] },
+    };
+    const response = await request("/v1/calls", "POST", { now, kind: "morning", ...fields });
+    expect(response.status).toBe(201);
+    const { slotContext, variables } = await response.json<{ slotContext: CallSlotContext; variables: object }>();
+    const plan = await (await today(now, fields)).json<DayPlan>();
+    expect(plan).not.toHaveProperty("slotContext");
+    expect(variables).not.toHaveProperty("slotContext");
+    expect(slotContext.timeZone).toBe("Asia/Tokyo");
+    expect(slotContext.days).toHaveLength(2);
+    const [day, later] = slotContext.days;
+    if (!day || !later) throw new Error("計画日が足りない");
+    const focuses = plan.blocks.filter(block => block.kind === "focus");
+    expect(day.focus.map(({ start, end }) => [Date.parse(start), Date.parse(end)])).toEqual(focuses.map(b => [b.start, b.end]));
+    expect(day.focus).toContainEqual(range(at("10:00"), at("10:25")));
+    expect(day).toMatchObject({
+      start: at("04:00"), end: next("04:00"), remainingFocusBlocks: 4 - focuses.length,
+      bedtimeAt: plan.bedtimeAt, blockMinutes: 25, breakMinutes: 10,
+      busy: [{ ...fixed, noTaskOnly: false }, { ...blocked, noTaskOnly: true }],
+    });
+    expect(day.free.length).toBeGreaterThan(0);
+    for (const { start, end } of day.free) {
+      expect(start >= now && start < end && end <= plan.windDownAt).toBe(true);
+      expect(plan.blocks.some(block => block.start < Date.parse(end) && Date.parse(start) < block.end)).toBe(false);
+    }
+    expect(overlaps(day, at("08:30"), fixed.end)).toBe(false);
+    expect(overlaps(day, at("12:00"), at("12:30"))).toBe(false);
+    expect(overlaps(day, blocked.start, blocked.end)).toBe(false);
+    expect(later.focus).toEqual([range(next("15:30"), next("15:55"))]);
+    expect(later.remainingFocusBlocks).toBe(9);
+    expect(overlaps(later, next("13:00"), next("14:00"))).toBe(false);
+    expect(overlaps(later, next("15:30"), next("16:00"))).toBe(false);
+    expect(later.free).toContainEqual(range(next("16:00"), next("16:30")));
+    expect(overlaps(later, next("16:30"), next("18:00"))).toBe(false);
+    expect(Object.keys(slotContext).sort()).toEqual(["days", "timeZone"]);
+    for (const entry of slotContext.days) {
+      expect(Object.keys(entry).sort()).toEqual(["bedtimeAt", "blockMinutes", "breakMinutes", "busy", "end", "focus", "free", "remainingFocusBlocks", "start"]);
+      for (const window of [...entry.free, ...entry.focus]) expect(Object.keys(window).sort()).toEqual(["end", "start"]);
+      for (const window of entry.busy) expect(Object.keys(window).sort()).toEqual(["end", "noTaskOnly", "start"]);
+    }
+    expect(JSON.stringify(slotContext)).not.toMatch(/架空|発表資料|原稿|00:21|07:11|score|level|sleep/u);
+  });
+
+  it("明日の入力がなければ今日だけを返し、集中は上限から差し引く", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
+    const open = Array.from({ length: 5 }, () => ({ ...noSteps, id: crypto.randomUUID() }));
+    const { request } = planRequests(open);
+    const response = await request("/v1/calls", "POST", { now, kind: "manual", events: [], easeToday: true });
+    expect(response.status).toBe(201);
+    const { slotContext } = await response.json<{ slotContext: CallSlotContext }>();
+    expect(slotContext.days).toHaveLength(1);
+    expect(slotContext.days[0]?.focus).toHaveLength(4);
+    expect(slotContext.days[0]?.remainingFocusBlocks).toBe(0);
+  });
+});
 
 describe("POST /v1/plan/today の食事と支度", () => {
   const morning = "2026-12-07T08:00:00+09:00";
