@@ -44,6 +44,14 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
         #expect(SettingsCopy.anthropic.contains("文字起こし"))
         #expect(SettingsCopy.anthropic.contains("承認済み"))
+        #expect(SettingsCopy.all.contains(SettingsCopy.sarashina))
+        for phrase in ["国内の SB Intuitions", "Sarashina", "通話で承認した記憶の本文", "予定・タスクの名前",
+                       "住所", "電話番号", "メールアドレス", "カード番号", "体調の話を含む文は送りません"] {
+            #expect(SettingsCopy.sarashina.contains(phrase))
+        }
+        for phrase in ["通話を始めるときだけ", "今日の予定の名前", "ElevenLabs", "Sarashina"] {
+            #expect(SettingsCopy.calendarSharing.contains(phrase))
+        }
         for phrase in ["曜日の区分", "起床の目安との前後", "場所の区分", "次の予定まで", "応答の実績", "出られなかった理由の区分", "電話・通知・見送り"] {
             #expect(SettingsCopy.typeSafe.contains(phrase))
         }

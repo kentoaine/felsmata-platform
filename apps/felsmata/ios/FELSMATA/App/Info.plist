@@ -37,7 +37,7 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>FELSMATAはヘルスケアデータへの書き込みを行いません。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>空き時間にタスクを置き、予定の後に声をかけるため、予定の時間帯と名前を読み取ります。「AI の利用」で同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送ります。予定の書き込みはしません。</string>
+	<string>空き時間にタスクを置き、予定の後に声をかけるため、予定の時間帯と名前を読み取ります。「AI の利用」で同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送り、記憶の検索には Sarashina にも送ります。予定の書き込みはしません。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Apple Watchで録った音声を、iPhoneの中で文字にしてタスクの候補を作るために使います。</string>
 	<key>NSCameraUsageDescription</key>

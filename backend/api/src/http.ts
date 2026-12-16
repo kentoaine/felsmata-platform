@@ -6,3 +6,27 @@ export class HttpError extends Error {
     super(code);
   }
 }
+
+const MAX_BYTES = 64 * 1024;
+
+export async function readLimitedJson(response: Response): Promise<unknown> {
+  if (!response.body || Number(response.headers.get("content-length")) > MAX_BYTES) {
+    await response.body?.cancel();
+    return null;
+  }
+  const reader = response.body.getReader();
+  const buffer = new Uint8Array(MAX_BYTES);
+  let size = 0;
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size))) as unknown;
+      const value: unknown = chunk.value;
+      if (!(value instanceof Uint8Array) || size + value.byteLength > MAX_BYTES) return null;
+      buffer.set(value, size);
+      size += value.byteLength;
+    }
+  } finally {
+    await reader.cancel();
+  }
+}

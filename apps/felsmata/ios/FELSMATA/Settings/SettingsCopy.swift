@@ -35,7 +35,11 @@ enum SettingsCopy {
     朝と夜は、曜日の区分、起床の目安との前後、場所の区分と情報の新しさ、次の予定までの間隔、応答の実績と連続した未応答、\
     あなたが確認した出られなかった理由の区分から、電話・通知・見送りを選びます。時刻や場所の名前は送りません。
     """
-    static let calendarSharing = "同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送ります。"
+    static let sarashina = """
+    今日の予定やタスクに近い記憶を選ぶため、国内の SB Intuitions が提供する Sarashina に、通話で承認した記憶の本文と予定・タスクの名前を送ります。\
+    住所・電話番号・メールアドレス・カード番号・体調の話を含む文は送りません。
+    """
+    static let calendarSharing = "同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送り、記憶の検索には Sarashina にも送ります。"
     static let placeSharing = "「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。"
     static let aiPrivacy = """
     \(calendarSharing)\(placeSharing)
@@ -45,6 +49,6 @@ enum SettingsCopy {
     static let aiChoice = "オフでも、カレンダーから予定の名前を送らずに通話できます。同意は設定でいつでも取り消せます。"
 
     static var all: [String] {
-        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, aiPrivacy, aiChoice]
+        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, sarashina, aiPrivacy, aiChoice]
     }
 }

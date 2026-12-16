@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { Env } from "./env";
+import { readLimitedJson } from "./http";
 import { logUpstreamStatus } from "./upstream-log";
 
-const MAX_BYTES = 64 * 1024;
 interface Question<Choice extends string, State extends z.ZodType> {
   name: string;
   state: State;
@@ -39,28 +39,6 @@ function validatedChoice<C extends string>(value: unknown, model: string, name: 
   return choice;
 }
 
-async function readAnswer(response: Response): Promise<unknown> {
-  if (!response.body || Number(response.headers.get("content-length")) > MAX_BYTES) {
-    await response.body?.cancel();
-    return null;
-  }
-  const reader = response.body.getReader();
-  const buffer = new Uint8Array(MAX_BYTES);
-  let size = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size))) as unknown;
-      const value: unknown = chunk.value;
-      if (!(value instanceof Uint8Array) || size + value.byteLength > MAX_BYTES) return null;
-      buffer.set(value, size);
-      size += value.byteLength;
-    }
-  } finally {
-    await reader.cancel();
-  }
-}
-
 export async function askChoice<C extends string, S extends z.ZodType>(
   env: Pick<Env, "TYPESAFE_API_KEY" | "JEV_MODEL">,
   question: Question<C, S>,
@@ -81,7 +59,7 @@ export async function askChoice<C extends string, S extends z.ZodType>(
     });
     status = response.status;
     if (response.ok) {
-      const choice = validatedChoice(await readAnswer(response), model, name, criteria);
+      const choice = validatedChoice(await readLimitedJson(response), model, name, criteria);
       signal.throwIfAborted();
       return choice;
     }
