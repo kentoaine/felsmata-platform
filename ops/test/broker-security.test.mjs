@@ -68,8 +68,13 @@ test("審査は推論を切って既定のモデルへ送り、失敗の種類�
   await reviewOperation({}, { fetchImpl: capture });
   assert.deepEqual(models, ["local-qwen", "other-model"]);
 
-  const waitForAbort = (_, options) => new Promise((_resolve, reject) =>
-    options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+  const delayedReply = (_, { signal }) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(reply(JSON.stringify(approved))), 1000);
+    signal.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }, { once: true });
+  });
   for (const [fetchImpl, expected] of [
     [async () => { throw new TypeError("fetch failed"); }, /接続できません/],
     [async () => Response.json({ error: { code: "model_not_found" } }, { status: 404 }), /HTTP 404/],
@@ -77,7 +82,7 @@ test("審査は推論を切って既定のモデルへ送り、失敗の種類�
     [async () => reply("{"), /応答の形が不正/],
     [async () => Response.json({ choices: [] }), /応答の形が不正/],
     [async () => reply(JSON.stringify({ ...approved, extra: 1 })), /応答の形が不正/],
-    [waitForAbort, /0\.02 秒で打ち切り/]
+    [delayedReply, /0\.02 秒で打ち切り/]
   ]) {
     const result = await reviewOperation({}, { fetchImpl, timeoutMs: 20 });
     assert.deepEqual([result.approved, result.decision], [false, "DENY"]);
