@@ -553,10 +553,10 @@ begin
     raise exception 'anon が通話の反映を呼べた';
   exception when insufficient_privilege then null;
   end;
-  request := public.fm_oauth_begin('client-a', 'Muse', 'https://muse.example/cb', repeat('c', 43), null, 'schedule');
+  request := public.fm_oauth_begin('client-a', 'AI エージェント', 'https://agent.example/cb', repeat('c', 43), null, 'schedule');
   if public.fm_oauth_approve(request, encode(extensions.digest('PAIRA', 'sha256'), 'hex'), 'code-a') ->> 'status' <> 'ok'
     then raise exception '確認コードで A に結びつけられなかった'; end if;
-  if public.fm_oauth_exchange('code-a', 'client-a', 'https://muse.example/cb', repeat('c', 43), 'access-a', 'refresh-a') ? 'error'
+  if public.fm_oauth_exchange('code-a', 'client-a', 'https://agent.example/cb', repeat('c', 43), 'access-a', 'refresh-a') ? 'error'
     then raise exception '認可コードをトークンに換えられなかった'; end if;
   v := public.fm_mcp_tasks('access-a');
   if jsonb_array_length(v) <> 1 or v -> 0 -> 'steps' -> 0 ->> 'minutes' <> '25' then raise exception 'MCP のタスクが違う: %', v; end if;
@@ -579,6 +579,8 @@ begin
                               'outcome', 'done_at', 'created_at', 'updated_at')
   ) then raise exception '配置に行動記録以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
+  if exists (select from public.fm_mcp_grants where client_id = 'client-a' and last_schedule_read_at is not null)
+    then raise exception 'タスク一覧や候補の追加で予定の読取時刻が付いた'; end if;
   if exists (select 1 from public.fm_tasks where source <> 'call' and decompose_failed)
     then raise exception '通話以外で作ったタスクに再分解の印が付いた'; end if;
   if exists (select 1 from public.fm_call_items where id = current_setting('test.call_item_id')::uuid and accepted is not null)

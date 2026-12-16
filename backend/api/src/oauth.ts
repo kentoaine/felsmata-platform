@@ -4,7 +4,7 @@ import type { AppEnv } from "./auth";
 import { Db } from "./db";
 import type { Env } from "./env";
 import { sha256Hex } from "./hash";
-import { authorizePage, connectedPage, problemPage } from "./oauth-page";
+import { authorizePage, connectedPage, PAIRING_INPUT_LIMIT, problemPage } from "./oauth-page";
 import { logOauthRequest, type OauthRequestEntry } from "./upstream-log";
 
 export const MCP_PATH = "/mcp";
@@ -203,7 +203,7 @@ function tokenError(c: Context<AppEnv>, error: OauthError, status: 400 | 401 | 4
 
 /** 確認コードは紛らわしい文字（I, O, 0, 1）を使わない10文字。区切りや大小は問わない。 */
 export function normalizePairingCode(input: string | undefined): string | null {
-  if (!input || input.length > 40) return null;
+  if (!input || input.length > PAIRING_INPUT_LIMIT) return null;
   const code = input.toUpperCase().replace(/[^A-Z0-9]/g, "");
   return /^[A-HJ-NP-Z2-9]{10}$/.test(code) ? code : null;
 }

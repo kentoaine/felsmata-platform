@@ -1,4 +1,5 @@
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => `&#${String(char.charCodeAt(0))};`);
+export const PAIRING_INPUT_LIMIT = 40;
 
 const problems = {
   code: "コードが違うか、期限が切れています。アプリで新しいコードを出してください。",
@@ -73,14 +74,14 @@ export function authorizePage(input: {
 <li>作業の日付・時刻・分数と、変更や完了</li><li>タスクの題名・ゴール・締切・一歩</li></ul>
 <strong>追加できるもの</strong><ul><li>Inbox へのタスク候補（あなたが確認するまで計画には入りません）</li></ul>
 <p class="note">調べた結果は FELSMATA に書き戻せません。心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
-<p class="note">接続はアプリの「設定 → AIエージェント」からいつでも取り消せます。</p></div>
+<p class="note">接続はアプリの「設定 → AI エージェント」からいつでも取り消せます。</p></div>
 <form method="post" action="/oauth/authorize" class="card">${problem}
 <label for="code">FELSMATA アプリに出ている確認コード</label>
-<input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="11" placeholder="XXXXX-XXXXX" required autofocus>
+<input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="${String(PAIRING_INPUT_LIMIT)}" placeholder="XXXXX-XXXXX" required autofocus>
 <input type="hidden" name="request" value="${escapeHtml(input.request)}">
 <button class="approve" type="submit" name="action" value="approve">許可する</button>
 <button class="deny" type="submit" name="action" value="deny" formnovalidate>許可しない</button>
-<p class="note">コードはアプリの「設定 → AIエージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,
+<p class="note">コードはアプリの「設定 → AI エージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,
   input.problem ? 400 : 200, input.redirect.origin);
 }
 

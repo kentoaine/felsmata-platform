@@ -57,6 +57,7 @@ final class Store {
     @ObservationIgnored let database: LocalDatabase
     @ObservationIgnored let sources: DeviceSources
     @ObservationIgnored let lifecycleRefresh = LifecycleRefresh()
+    @ObservationIgnored private(set) lazy var agentConnections = AgentConnections(api: api)
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
     @ObservationIgnored private var taskRows: [TaskDTO] = []
