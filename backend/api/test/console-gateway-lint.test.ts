@@ -460,7 +460,7 @@ describe("上流エラーの識別子を第4引数に追加する条件", () => 
           const value = error?.[key];
           if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
         }
-      } else if (service === "APNs" && resource === "voip_push") {
+      } else if (service === "APNs" && (resource === "voip_push" || resource === "background_push")) {
         const reason = apnsReason(error?.reason);
         if (reason !== undefined) identifiers.reason = reason;
       }
@@ -495,6 +495,7 @@ describe("上流エラーの識別子を第4引数に追加する条件", () => 
     ["error?.[key]", 'error?.["code"]'],
     ["apnsReason(error?.reason)", "error?.reason"],
     ['service === "APNs" && ', ""],
+    ['resource === "background_push"', "true"],
     ["/^[A-Za-z0-9_.-]{1,64}$/", "/.*/"],
     ["reasons.includes(value)", "true"],
     ['from "@fivesheepco/cloudflare-apns2"', 'from "./reasons"'],

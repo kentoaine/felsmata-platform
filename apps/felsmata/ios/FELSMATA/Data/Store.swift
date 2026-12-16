@@ -68,7 +68,8 @@ final class Store {
     var redecomposing: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
-    @ObservationIgnored var callScheduleWrite: Task<Void, Never>?
+    @ObservationIgnored var callScheduleWrite: Task<Bool, Never>?
+    @ObservationIgnored var schedulingStopped = false
     @ObservationIgnored var sendingEventTasks = false
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
@@ -136,10 +137,10 @@ final class Store {
         guard let profile else { return }
         let start = Calendar.current.startOfDay(for: now)
         events = sources.events(start, start.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60 + 12 * 3600)))
-        async let calls: Void = scheduleCalls(now: now)
+        async let calls = scheduleCalls(now: now)
         refreshFutureBusy(now: now)
         await refreshPlan(now: now)
-        await calls
+        _ = await calls
     }
 
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
@@ -386,5 +387,6 @@ final class Store {
         profile = response.profile
         categoryRows = response.categories
         rebuild(now: .now)
+        if patch.aiConsent != nil { await scheduleCalls(now: .now) }
     }
 }

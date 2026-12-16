@@ -18,13 +18,17 @@ struct FELSMATAApp: App {
                 .tint(Theme.action)
                 .onOpenURL { delegate.model.auth.handle($0) }
                 .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
-                    Task { await delegate.model.store?.calendarChanged() }
+                    Task {
+                        if scenePhase == .background { _ = await delegate.model.syncSchedule() }
+                        else { await delegate.model.store?.calendarChanged() }
+                    }
                 }
                 .onReceive(dayChanges) { _ in
-                    Task { await delegate.model.refresh(.dayChanged) }
+                    if scenePhase != .background { Task { await delegate.model.refresh(.dayChanged) } }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { Task { await delegate.model.becameActive() } }
+                    if phase == .background { delegate.model.requestScheduleRefresh() }
                 }
         }
     }
@@ -36,6 +40,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         FocusReminders.register()
+        ScheduleRefresh.register(model)
         model.listenForCalls()
         Task { @MainActor in await model.start() }
         return true
@@ -66,27 +71,30 @@ final class AppModel {
     let auth: Auth
     private(set) var store: Store? {
         didSet {
-            if oldValue !== store { resetVoipRegistration() }
+            if oldValue !== store {
+                oldValue?.schedulingStopped = true
+                voip.reset()
+                push.reset()
+            }
             if oldValue?.database.owner != store?.database.owner { PlaceReader.shared.attach(store) }
-            for waiter in storeWaiters { waiter.resume() }
+            restoringStore = false
+            for waiter in storeWaiters.values { waiter.resume() }
             storeWaiters.removeAll()
         }
     }
     private(set) var storeOwner: UUID?
-    private(set) var voipRegistration = VoipRegistration.unregistered
-    @ObservationIgnored private var voipToken: String? {
-        didSet { if oldValue != voipToken { resetVoipRegistration() } }
-    }
-    @ObservationIgnored private var registrationGeneration = 0
-    @ObservationIgnored private var pendingRegistration: (generation: Int, task: Task<Void, Never>)?
+    private let voip = DeviceRegistration(.voip)
+    private let push = DeviceRegistration(.push)
+    var voipRegistration: PushRegistration { voip.state }
     @ObservationIgnored private var isSigningOut = false
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
     @ObservationIgnored private var waitingFocus: UUID?
-    @ObservationIgnored private var storeWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var storeWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
+    @ObservationIgnored private var restoringStore = true
 
     init(store: Store? = nil, config: AppConfig = .bundle) {
         auth = Auth(config: config)
-        self.store = store
+        if let store { self.store = store }
     }
 
     /// PushKit は起動の処理の中で登録する。VoIP プッシュでアプリが起こされたとき、着信を CallKit に渡す相手が先に居るようにする。
@@ -149,6 +157,16 @@ final class AppModel {
             waitingAnswer = nil
             opened.startCall(answer.kind, callKitID: answer.id)
         }
+        UIApplication.shared.registerForRemoteNotifications()
+        if UIApplication.shared.applicationState == .background {
+            requestScheduleRefresh()
+            await registerDevice()
+            return
+        }
+        await loadForDisplay(opened)
+    }
+
+    private func loadForDisplay(_ opened: Store) async {
         async let registration: Void = registerDevice()
         await refresh(.load)
         if let taskID = waitingFocus {
@@ -162,6 +180,10 @@ final class AppModel {
 
     func becameActive() async {
         PlaceReader.shared.refresh()
+        if let store, !store.isLoaded, !store.failed, storeOwner != nil {
+            await loadForDisplay(store)
+            return
+        }
         async let registration: Void = registerDevice()
         await refresh(.activation)
         await registration
@@ -187,9 +209,15 @@ final class AppModel {
     }
 
     func readyStore() async -> Store? {
-        if store == nil, auth.state == .restoring {
-            await withCheckedContinuation { storeWaiters.append($0) }
+        if store == nil, restoringStore, auth.state != .signedOut {
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { storeWaiters[id] = $0 }
+            } onCancel: {
+                Task { @MainActor in self.storeWaiters.removeValue(forKey: id)?.resume() }
+            }
         }
+        guard !Task.isCancelled, !isSigningOut, case .signedIn(let user) = auth.state, storeOwner == user.id else { return nil }
         return store
     }
 
@@ -197,10 +225,14 @@ final class AppModel {
         guard !isSigningOut else { return }
         isSigningOut = true
         defer { isSigningOut = false }
+        store?.schedulingStopped = true
+        ScheduleRefresh.cancel()
+        UIApplication.shared.unregisterForRemoteNotifications()
         PlaceReader.shared.attach(nil)
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
-        await pendingRegistration?.task.value
-        await store?.callScheduleWrite?.value
+        await push.update(nil, store: store, environment: auth.config.pushEnvironment)?.value
+        await voip.wait()
+        _ = await store?.callScheduleWrite?.value
         if let store {
             do { try await EventEnd.cancelPending(database: store.database) }
             catch { Store.logger.error("event_cancel_failed") }
@@ -211,64 +243,29 @@ final class AppModel {
         store = nil
     }
 
-    private func resetVoipRegistration() {
-        registrationGeneration += 1
-        voipRegistration = .unregistered
+    @discardableResult
+    func updateVoipToken(_ token: String?) -> Task<Void, Never>? {
+        guard !isSigningOut else { return nil }
+        return voip.update(token, store: store, environment: auth.config.pushEnvironment)
     }
 
     @discardableResult
-    func updateVoipToken(_ token: String?) -> Task<Void, Never>? {
-        let previous = voipToken
-        voipToken = token
-        if token != nil {
-            return Task { await registerDevice() }
-        }
-        guard let previous, let store else { return nil }
-        return queueVoipRegistration(onFailure: VoipRegistration.unregisterFailed) {
-            try await store.api.send("DELETE", "/v1/devices/voip", ["token": previous])
-            return .unregistered
-        }
+    func updatePushToken(_ token: String) -> Task<Void, Never>? {
+        guard !isSigningOut else { return nil }
+        return push.update(token, store: store, environment: auth.config.pushEnvironment)
     }
 
     func registerDevice(serverDevice: Bool? = nil) async {
-        let generation = registrationGeneration
-        if let pending = pendingRegistration, generation == pending.generation {
-            await pending.task.value
-            return
-        }
-        guard !isSigningOut,
-              voipRegistration.shouldSend(token: voipToken, hasStore: store != nil, serverDevice: serverDevice),
-              let token = voipToken, let store else { return }
-        await queueVoipRegistration(onFailure: VoipRegistration.failed) {
-            guard generation == self.registrationGeneration else { return .unregistered }
-            try await store.api.send("PUT", "/v1/devices/voip", VoipDeviceInput(token: token, environment: self.auth.config.pushEnvironment))
-            return .registered(token: token, at: .now)
-        }.value
+        guard !isSigningOut else { return }
+        let environment = auth.config.pushEnvironment
+        let incoming = voip.register(store: store, environment: environment, serverDevice: serverDevice)
+        let sync = push.register(store: store, environment: environment)
+        await incoming?.value
+        await sync?.value
     }
 
-    private func queueVoipRegistration(onFailure: @escaping (String) -> VoipRegistration,
-                                       _ operation: @escaping @MainActor () async throws -> VoipRegistration) -> Task<Void, Never> {
-        let generation = registrationGeneration
-        let previous = pendingRegistration?.task
-        let task = Task {
-            await previous?.value
-            let result: VoipRegistration
-            do {
-                result = try await operation()
-            } catch {
-                result = onFailure(APIClient.Failure.note(for: error))
-            }
-            if generation == registrationGeneration { voipRegistration = result }
-            if generation == pendingRegistration?.generation { pendingRegistration = nil }
-        }
-        pendingRegistration = (generation, task)
-        return task
-    }
-
-    func confirmVoipRegistration(device: Bool, after registration: VoipRegistration) {
-        if !device, case .registered = registration, voipRegistration == registration {
-            voipRegistration = .unregistered
-        }
+    func confirmVoipRegistration(device: Bool, after registration: PushRegistration) {
+        if !device, case .registered = registration, voipRegistration == registration { voip.reset() }
     }
 }
 

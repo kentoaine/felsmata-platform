@@ -39,7 +39,7 @@ export function logPlacementFailure(event: PlacementFailure): void {
 
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "Anthropic", "TypeSafe", "APNs"] as const;
 const resources = [
-  ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push",
+  ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push", "background_push",
   "decompose_context", "decompose_failed_read", "placement_history", "systemone", "messages",
 ] as const;
 
@@ -66,7 +66,7 @@ export function logUpstreamStatus(
       const value = error?.[key];
       if (typeof value === "string" && /^[a-zA-Z0-9_.-]+$/.test(value)) identifiers[key] = value.slice(0, 64);
     }
-  } else if (service === "APNs" && resource === "voip_push") {
+  } else if (service === "APNs" && (resource === "voip_push" || resource === "background_push")) {
     const reason = apnsReason(error?.reason);
     if (reason !== undefined) identifiers.reason = reason;
   }

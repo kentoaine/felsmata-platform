@@ -146,7 +146,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
         guard type == .voIP else { return }
-        onVoipToken?(pushCredentials.token.map { String(format: "%02x", $0) }.joined())
+        onVoipToken?(pushCredentials.token.pushToken)
     }
 
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {

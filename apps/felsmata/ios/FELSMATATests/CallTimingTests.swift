@@ -65,7 +65,7 @@ struct CallTimingTests {
         let sent = rules(Array(repeating: event(7, 20), count: 401), training, blocks: [block], place: reading)
         #expect(sent.checkinAfter.isEmpty)
         let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(sent)) as? [String: Any])
-        #expect(Set(body.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "avoidCalls", "checkinAfter"])
+        #expect(Set(body.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "avoidCalls", "checkinAfter", "wakeMinutesByWeekday", "aiConsent"])
         let spans = try #require(body["busy"] as? [[String: String]])
         let quiet = try #require(body["avoidCalls"] as? [[String: String]])
         #expect(spans.count == 400 && quiet.count == 1)

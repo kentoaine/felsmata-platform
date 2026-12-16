@@ -6,6 +6,14 @@ import Observation
 enum PlaceLabel: String, Codable, CaseIterable {
     case home = "自宅", work = "学校・職場", away = "出先"
 
+    var scheduleLabel: String {
+        switch self {
+        case .home: "home"
+        case .work: "work"
+        case .away: "away"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .home: "house"
@@ -19,9 +27,11 @@ struct PlaceReading: Equatable {
     static let validAge: ClosedRange<TimeInterval> = 0...1800
     let label: PlaceLabel
     let measuredAt: Date
+    var untilExit = false
 
     func current(at date: Date) -> PlaceLabel? {
-        Self.validAge.contains(date.timeIntervalSince(measuredAt)) ? label : nil
+        guard date >= measuredAt else { return nil }
+        return untilExit || Self.validAge.contains(date.timeIntervalSince(measuredAt)) ? label : nil
     }
 }
 
@@ -75,7 +85,7 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     static let shared = PlaceReader()
     private let manager = CLLocationManager()
     private weak var store: Store?
-    @ObservationIgnored var storeWhenReady: @MainActor () async -> Store? = { nil }
+    @ObservationIgnored var storeWhenReady: BackgroundSync.StoreProvider = { nil }
     private let visits = PlaceVisits()
     private(set) var regionFailure = false
     private(set) var canMonitor = false
@@ -96,7 +106,8 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     var currentPlace: PlaceReading? {
-        isEnabled ? visits.reading(point: point, places: places) : nil
+        guard isEnabled, manager.authorizationStatus == authorization else { return nil }
+        return visits.reading(point: point, places: places)
     }
 
     var isEnabled: Bool { authorization == .authorizedWhenInUse || authorization == .authorizedAlways }
@@ -108,6 +119,11 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
         places = []
         readPermission()
         reload()
+        if canMonitor, store != nil {
+            for region in manager.monitoredRegions where places.contains(where: { $0.regionID == region.identifier }) {
+                manager.requestState(for: region)
+            }
+        }
         if isEnabled, store != nil { manager.requestLocation() }
     }
 
@@ -160,7 +176,22 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
-        if region?.identifier.hasPrefix(PlaceCrossing.prefix) != false { regionFailure = true }
+        guard region?.identifier.hasPrefix(PlaceCrossing.prefix) != false else { return }
+        regionFailure = true
+        if let last = visits.last, region == nil || region?.identifier == PlaceCrossing.prefix + last.id.uuidString {
+            visits.clear()
+            reschedule()
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
+        if canMonitor, places.contains(where: { $0.regionID == region.identifier }) {
+            manager.requestState(for: region)
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        if state == .inside, visits.last == nil { crossed(region, entered: true) }
     }
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { crossed(region, entered: true) }
@@ -168,9 +199,10 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     private func crossed(_ region: CLRegion, entered: Bool) {
         guard let change = PlaceCrossing(identifier: region.identifier, entered: entered) else { return }
-        RegionWake().run { [weak self] in
-            guard let self, let store = await self.storeWhenReady(), store === self.store, !Task.isCancelled else { return }
-            await self.visits.receive(change, authorized: self.canMonitor, places: self.places, store: store)
+        RegionWake().run(at: change.at) { [weak self] in
+            guard let self, let store = await self.storeWhenReady(), store === self.store, !Task.isCancelled,
+                  self.visits.accept(change, authorized: self.canMonitor, places: self.places) else { return nil }
+            return store
         }
     }
 
