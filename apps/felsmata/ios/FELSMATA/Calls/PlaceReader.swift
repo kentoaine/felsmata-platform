@@ -6,6 +6,14 @@ import Observation
 enum PlaceLabel: String, Codable, CaseIterable {
     case home = "自宅", work = "学校・職場", away = "出先"
 
+    var scheduleLabel: String {
+        switch self {
+        case .home: "home"
+        case .work: "work"
+        case .away: "away"
+        }
+    }
+
     var symbol: String {
         switch self {
         case .home: "house"
@@ -19,9 +27,11 @@ struct PlaceReading: Equatable {
     static let validAge: ClosedRange<TimeInterval> = 0...1800
     let label: PlaceLabel
     let measuredAt: Date
+    var untilExit = false
 
     func current(at date: Date) -> PlaceLabel? {
-        Self.validAge.contains(date.timeIntervalSince(measuredAt)) ? label : nil
+        guard date >= measuredAt else { return nil }
+        return untilExit || Self.validAge.contains(date.timeIntervalSince(measuredAt)) ? label : nil
     }
 }
 

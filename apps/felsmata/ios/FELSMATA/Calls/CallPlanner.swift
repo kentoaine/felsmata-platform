@@ -115,11 +115,22 @@ struct CallTiming {
 }
 
 /// `PUT /v1/calls/schedule` の本文。サーバーはこの規則から毎日の朝・夜を置き、予定とその前後を避ける。
-/// 予定はタイトルを送らず時間帯だけ。位置と出やすさの記録は送らず、声かけの候補を選ぶのにだけ使う。
+/// 予定は時間帯だけ。座標・場所の名前・日ごとの実測値・電話への応答履歴は含めない。
 struct CallRules: Encodable, Equatable {
     struct Span: Encodable, Equatable {
         var start: Date
         var end: Date
+    }
+
+    struct Place: Encodable, Equatable {
+        let label: String
+        let observedAt: Date
+
+        init?(_ reading: PlaceReading?, now: Date) {
+            guard let reading, let label = reading.current(at: now) else { return nil }
+            self.label = label.scheduleLabel
+            observedAt = reading.untilExit ? now : reading.measuredAt
+        }
     }
 
     var timeZone: String
@@ -129,6 +140,9 @@ struct CallRules: Encodable, Equatable {
     var busy: [Span]
     var avoidCalls: [Span] = []
     var checkinAfter: [Date]
+    var wakeMinutesByWeekday: [Int]
+    var aiConsent: Bool
+    var place: Place?
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
@@ -139,16 +153,39 @@ struct CallRules: Encodable, Equatable {
         try container.encode(busy, forKey: .busy)
         if !avoidCalls.isEmpty { try container.encode(avoidCalls, forKey: .avoidCalls) }
         try container.encode(checkinAfter, forKey: .checkinAfter)
+        try container.encode(wakeMinutesByWeekday, forKey: .wakeMinutesByWeekday)
+        try container.encode(aiConsent, forKey: .aiConsent)
+        if aiConsent { try container.encodeIfPresent(place, forKey: .place) }
     }
 
     private enum CodingKeys: String, CodingKey {
         case timeZone, morningMinutes, eveningMinutes, bedtimeMinutes, busy, avoidCalls, checkinAfter
+        case wakeMinutesByWeekday, aiConsent, place
     }
 }
 
 enum CallPlanner {
     static let busyDays = 7
+    static let wakeHistoryDays = 8 * 7
     static let minimumEventForCheckin: TimeInterval = 3600
+
+    /// 日曜から土曜の順。端末の暦で同じ日に終わった睡眠は一日分にまとめる。
+    static func wakeMinutesByWeekday(_ metrics: [DailyMetrics], fallback: Int, now: Date, calendar: Calendar = .current) -> [Int] {
+        let start = calendar.date(byAdding: .day, value: 1 - wakeHistoryDays, to: calendar.startOfDay(for: now)) ?? now
+        var mornings: [Date: Date] = [:]
+        for row in metrics {
+            guard let end = row.sleepEnd, end >= start, end <= now else { continue }
+            let day = calendar.startOfDay(for: end)
+            mornings[day] = max(mornings[day] ?? end, end)
+        }
+        let groups = Dictionary(grouping: mornings.values) { calendar.component(.weekday, from: $0) }
+        return (1...7).map { weekday in
+            let values = (groups[weekday] ?? []).map { ClockTime.minutes($0, calendar: calendar) }.sorted()
+            let count = values.count
+            let minutes = count < 3 ? Double(fallback) : Double(values[(count - 1) / 2] + values[count / 2]) / 2
+            return Int((minutes / 15).rounded()) * 15 % 1440
+        }
+    }
 
     static func awake(at date: Date, profile: ProfileDTO, calendar: Calendar, beforeBed: Int = 0) -> Bool {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
@@ -157,7 +194,8 @@ enum CallPlanner {
     }
 
     static func rules(profile: ProfileDTO, events: [BusyInterval], now: Date, timing: CallTiming,
-                      currentPlace: PlaceReading?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = []) -> CallRules {
+                      currentPlace: PlaceReading?, calendar: Calendar = .current, lifeBlocks: [LifeBlock] = [],
+                      metrics: [DailyMetrics] = []) -> CallRules {
         let horizon = now.addingTimeInterval(86_400)
         let quiet = LifeBlockSchedule.occurrences(of: lifeBlocks.filter(\.blocksCalls), in: now..<horizon.addingTimeInterval(3600))
         var candidates: [(end: Date, score: Double, unexplored: Bool)] = []
@@ -192,6 +230,9 @@ enum CallPlanner {
                          eveningMinutes: profile.eveningCallMinutes,
                          bedtimeMinutes: profile.bedtimeMinutes,
                          busy: times.busy, avoidCalls: times.avoidCalls,
-                         checkinAfter: selected)
+                         checkinAfter: selected,
+                         wakeMinutesByWeekday: wakeMinutesByWeekday(metrics, fallback: profile.wakeMinutes, now: now, calendar: calendar),
+                         aiConsent: profile.allowsAdditionalAI,
+                         place: profile.allowsAdditionalAI ? .init(currentPlace, now: now) : nil)
     }
 }

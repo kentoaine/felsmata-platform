@@ -86,7 +86,7 @@ struct LifeBlockScheduleTests {
         #expect(rules.checkinAfter == [event.end])
 
         let json = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(rules)) as? [String: Any])
-        #expect(Set(json.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "avoidCalls", "checkinAfter"])
+        #expect(Set(json.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "avoidCalls", "checkinAfter", "wakeMinutesByWeekday", "aiConsent"])
         #expect(json["morningMinutes"] is NSNull)
         for key in ["busy", "avoidCalls"] {
             let spans = try #require(json[key] as? [[String: String]])
