@@ -1,9 +1,10 @@
-import { chooseTaskQuestion, conditionDrivers, localDate, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
+import { addDays, chooseTaskQuestion, conditionDrivers, localDate, planDayStart, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
 import { eveningGoal, type eveningCandidates } from "./evening";
 import type { CallStyle } from "./jev";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
+import { hasAIConsent } from "./routes/profile";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
 export interface CallContextInput extends Partial<CallPlanContext> {
@@ -123,6 +124,20 @@ function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 }
 
+function fixedSchedule({ plan, profile, timeZone }: CallContextInput): string {
+  const fixed = plan.events.filter((event) => !event.noTaskOnly);
+  if (!fixed.length) return "今日の固定の予定はない";
+  const includeTitles = hasAIConsent(profile);
+  const from = planDayStart(plan.date, timeZone);
+  const until = planDayStart(addDays(plan.date, 1), timeZone);
+  return fixed.map(({ start, end, title }) => {
+    const time = `${clock(start, timeZone)}-${clock(end, timeZone)}`;
+    if (!includeTitles || Date.parse(start) >= until || Date.parse(end) <= from) return time;
+    const name = title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim();
+    return name ? `${time} ${name}` : time;
+  }).join(" / ");
+}
+
 const NUDGE_LOOKBACK_MS = 60 * 60_000;
 const NUDGE_LOOKAHEAD_MS = 10 * 60_000;
 
@@ -205,7 +220,6 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const work = plan.blocks.filter((block) => block.kind === "focus" && (!target || block.taskId === target.id));
   const focus = input.style === "one_only" ? work.slice(0, 1)
     : input.style === "reduce" ? work.slice(0, Math.min(2, Math.ceil(work.length / 2))) : work;
-  const fixed = plan.events.filter((event) => !event.noTaskOnly);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
   const proposals = focus.map((block) => `${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」25分`);
   const now = Date.parse(input.now);
@@ -246,9 +260,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan),
-    schedule: fixed.length > 0
-      ? fixed.map((event) => `${at(event.start)}-${at(event.end)}`).join(" / ")
-      : "今日の固定の予定はない",
+    schedule: fixedSchedule(input),
     proposed_plan: proposals.join(" / "),
     open_tasks: input.tasks.length > 0
       ? input.tasks.map((task) => {

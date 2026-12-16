@@ -998,7 +998,7 @@ describe("通話後の長期記憶の整理", () => {
     expect(calls).toEqual(["抽出開始", "整理", "抽出終了"]);
   });
 
-  it.each([[null, "test", true], ["old", "test", true], [AI_CONSENT_VERSION, "", true], [AI_CONSENT_VERSION, "test", false]] as const)(
+  it.each([[null, "test", true], ["ai-v1", "test", true], [AI_CONSENT_VERSION, "", true], [AI_CONSENT_VERSION, "test", false]] as const)(
     "同意なし・旧版・鍵なしでは送らず、通常の抽出を残す %#", async (consent, key, supported) => {
       const { claude, items } = await run([added], consent, key, supported);
       expect(claude).not.toHaveBeenCalled();

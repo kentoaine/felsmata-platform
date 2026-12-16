@@ -105,6 +105,30 @@ test("一括反映の審査には実際に含む対象だけを渡す", async t 
   }
 });
 
+test("通話モデルの更新を審査し、指示文の有無にかかわらず鍵は標準入力だけで渡す", async t => {
+  const dir = await temp(t);
+  const vault = new MemoryVault({ ELEVENLABS_API_KEY: "fixture" });
+  for (const withPrompt of [false, true]) {
+    let request, command;
+    const result = await runBrokeredOperation({ operation: "agent:sync-elevenlabs", options: { withPrompt }, vault, auditDir: dir,
+      fetchImpl: async (_, req) => {
+        assert.ok(!req.body.includes("fixture"));
+        request = JSON.parse(JSON.parse(req.body).messages[1].content);
+        return reply(JSON.stringify(approved));
+      },
+      execImpl: async (cmd, args, opts) => {
+        command = [cmd, ...args];
+        assert.equal(opts.input, "fixture\n");
+      },
+    });
+    assert.match(request.summary.action, /通話モデル/);
+    assert.equal(request.summary.withPrompt, withPrompt);
+    assert.equal(result.agentId, request.target);
+    assert.deepEqual(command, ["python3", "backend/agent/create_agent.py", "--key-from-stdin", "--update", request.target,
+      ...(withPrompt ? ["--with-prompt"] : [])]);
+  }
+});
+
 test("審査・実行・監査で鍵を分離し、子プロセスの失敗をマスクする", async t => {
   const dir = await temp(t);
   const values = { CLOUDFLARE_API_TOKEN: "dummy cf/token=?", CLOUDFLARE_ACCOUNT_ID: "dummy-account-id",

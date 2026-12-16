@@ -238,7 +238,7 @@ private struct CallPlaceSettings: View {
         } header: {
             Text("いまいる場所")
         } footer: {
-            Text("電話に出やすい場所をこのiPhoneの中だけで覚えます。位置はサーバーに送りません。")
+            Text("電話に出やすい場所をこのiPhoneで覚えます。\(SettingsCopy.placeSharing)")
         }
         .listRowBackground(Theme.surface2)
         .onAppear { reader.refresh() }
