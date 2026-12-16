@@ -8,6 +8,10 @@ const kind = z.enum(["morning", "evening"]);
 const at = z.number().int().nonnegative();
 export const missedCall = z.strictObject({ kind, at, weekday });
 export type MissedCall = z.infer<typeof missedCall>;
+export function missedLabel(weekday: number, kind: AnchorKind): string {
+  return `${"日月火水木金土".charAt(weekday - 1)}曜の${kind === "morning" ? "朝" : "夜"}`;
+}
+
 export const missedRule = z.strictObject({
   kind: z.literal("missed"), callKind: kind, at, weekday, reason: missedReason,
   preferredMinutes: z.number().int().min(0).max(1439).nullable(),
