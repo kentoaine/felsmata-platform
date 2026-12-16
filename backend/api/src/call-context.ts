@@ -3,7 +3,7 @@ import { selectCallMemories } from "./call-memories";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
 import { eveningGoal, type eveningCandidates } from "./evening";
-import type { CallStyle } from "./jev";
+import type { CallStyle } from "./call-style";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
 import { hasAIConsent } from "./routes/profile";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";

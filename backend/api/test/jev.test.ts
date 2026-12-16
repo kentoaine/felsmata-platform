@@ -7,6 +7,8 @@ import type { BusyInterval, CallKind } from "../src/models";
 import { calls } from "../src/routes/calls";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeScheduler } from "./fake-scheduler";
+import { chooseRing } from "../src/ring-decision";
+import { ringAnswer, rules } from "./ring-support";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const now = "2026-12-15T09:00:00+09:00";
@@ -232,4 +234,45 @@ it.each([
   expect(result.sent).toHaveLength(1);
   expect(result.call_goal).toContain("今日できたこと");
   if (reply().status === 503) expect(log.mock.calls).toEqual([["TypeSafe", "systemone", 503]]);
+});
+
+it("着信の質問は区分だけを送り、起床・予定・観測の時刻や名前、健康の語を含めない", async () => {
+  const api = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(Response.json(ringAnswer("notify"))));
+  vi.stubGlobal("fetch", api);
+  const config = rules({
+    aiConsent: true, wakeMinutesByWeekday: [420, 495, 450, 450, 450, 450, 480],
+    place: { label: "work", observedAt: "2026-12-15T08:00:00+09:00" },
+    busy: [{ start: "2026-12-15T09:15:00+09:00", end: "2026-12-15T10:30:00+09:00" }],
+  });
+  const choice = await chooseRing({ TYPESAFE_API_KEY: "fixture" }, config, "morning", "2026-12-15", Date.parse(now),
+    [true, false, true, false, false], "sleeping");
+  expect(choice).toBe("notify");
+  expect(api).toHaveBeenCalledOnce();
+  const [url, init] = api.mock.calls[0] ?? [];
+  expect(url).toBe("https://api.typesafe.ai/v1/systemone");
+  if (typeof init?.body !== "string") throw new Error("missing_body");
+  const payload = z.object({ state: z.unknown(), questions: z.unknown() }).parse(JSON.parse(init.body));
+  const questions = z.strictObject({ ring: z.object({
+    type: z.literal("choice"), criteria: z.record(z.enum(["ring", "notify", "skip"]), z.string().min(1)),
+  }) });
+  expect(questions.safeParse(payload.questions).success).toBe(true);
+  expect(payload.state).toEqual({
+    call_kind: "morning", day_type: "weekday", wake_offset: "30m_to_90m", place: "work", place_freshness: "fresh",
+    until_next_event: "under_20m", recent_answer_rate: "rarely", last_missed_reason: "not_awake", missed_streak: "2+",
+  });
+  expect(init.body).not.toMatch(/架空|睡眠|体調|condition|recovery|sleep|2026|09:00|Asia|Tokyo|:\s*\d/u);
+});
+
+it("夜の判断は日をまたいでも元の曜日で、時刻の代わりに区分を渡す", async () => {
+  const api = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(Response.json(ringAnswer("skip"))));
+  vi.stubGlobal("fetch", api);
+  const config = { ...rules({ aiConsent: true, place: { label: "away", observedAt: now } }), wakeMinutes: 420 };
+  const at = Date.parse("2026-12-21T01:00:00+09:00");
+  expect(await chooseRing({ TYPESAFE_API_KEY: "fixture" }, config, "evening", "2026-12-20", at, [])).toBe("skip");
+  const body = api.mock.calls[0]?.[1].body;
+  if (typeof body !== "string") throw new Error("missing_body");
+  expect(JSON.parse(body)).toMatchObject({ state: {
+    call_kind: "evening", day_type: "weekend", wake_offset: "over_90m", place: "away", place_freshness: "stale",
+    until_next_event: "none", recent_answer_rate: "unknown", last_missed_reason: "none", missed_streak: "0",
+  } });
 });

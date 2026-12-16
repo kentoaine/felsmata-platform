@@ -1,4 +1,5 @@
 import { ApnsClient, ApnsError, Host, Notification, Priority, PushType, SilentNotification } from "@fivesheepco/cloudflare-apns2";
+import type { AnchorKind } from "./call-rules";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import { apnsReason, logUpstreamStatus } from "./upstream-log";
@@ -46,7 +47,7 @@ export function voipNotification(deviceToken: string, push: VoipPush, topic: str
   });
 }
 
-type PushResource = "voip_push" | "background_push";
+type PushResource = "voip_push" | "background_push" | "alert_push";
 
 function pushFailure(resource: PushResource, status: number, reason: string | undefined): PushResult {
   logUpstreamStatus("APNs", resource, status, { reason });
@@ -107,4 +108,15 @@ export function deliverVoipPush(env: Env, device: PushDevice, push: VoipPush): P
 
 export function deliverBackgroundPush(env: Env, device: PushDevice): Promise<Delivery> {
   return deliver(device, (environment) => sendBackgroundPush(env, device.token, environment));
+}
+
+export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind): Promise<Delivery> {
+  const alert = kind === "morning"
+    ? { title: "おはよう", body: "今日の計画、電話で決めよか？" }
+    : { title: "おつかれさん", body: "今日のふりかえり、電話でしよか？" };
+  const notification = new Notification(device.token, {
+    type: PushType.alert, topic: env.APNS_TOPIC, priority: Priority.immediate, expiration: 0,
+    alert, sound: "default", data: { callKind: kind },
+  });
+  return deliver(device, (environment) => sendPush(env, environment, notification, "alert_push"));
 }

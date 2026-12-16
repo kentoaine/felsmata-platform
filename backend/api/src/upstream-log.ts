@@ -39,7 +39,7 @@ export function logPlacementFailure(event: PlacementFailure): void {
 
 const services = ["PostgREST", "ElevenLabs", "OpenAI", "Anthropic", "TypeSafe", "APNs"] as const;
 const resources = [
-  ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push", "background_push",
+  ...tables, ...rpcs, "conversation_token", "conversation", "conversations", "chat_completions", "voip_push", "background_push", "alert_push",
   "decompose_context", "decompose_failed_read", "placement_history", "systemone", "messages",
 ] as const;
 

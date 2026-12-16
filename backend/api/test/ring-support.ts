@@ -75,3 +75,8 @@ export function apnsByEnvironment(answers: Record<"production" | "sandbox", Answ
 
 export const hostsOf = (fetchMock: { mock: { calls: [string, RequestInit][] } }) =>
   fetchMock.mock.calls.map(([url]) => new URL(url).hostname);
+
+export function ringAnswer(choice: "ring" | "notify" | "skip", override: object = {}) {
+  const probabilities = { ring: 0.05, notify: 0.05, skip: 0.05, [choice]: 0.9 };
+  return { model: "jev-1.13.0", answers: { ring: { type: "choice", choice, probabilities, confidence: 0.85, ...override } } };
+}
