@@ -6,7 +6,7 @@ export {
 } from "./task-kinds.js";
 export { TASK_KIND_TABLE, taskKindSpec } from "./task-kind-table.js";
 export {
-  BREAK_MINUTES, STEP_MINUTES, capacityFor, isHeavyDeferred, isHeavyPromoted, orderForCondition,
+  BREAK_MINUTES, STEP_MINUTES, capacityFor, isHeavyDeferred, isHeavyPromoted, isNearDeadline, orderForCondition,
   type PlacementCapacity, type PlacementLevel, type PlacementReasonKey,
 } from "./condition-placement.js";
 export {
@@ -15,7 +15,7 @@ export {
 } from "./placement-habit.js";
 export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
 export { addDays, atLocal, iso as localIso, localDate, localMinuteOfDay, PLAN_DAY_START_MINUTE, planDayStart } from "./time.js";
-export { placeBlocks, type Block, type FreeWindow, type PendingStep } from "./focus-blocks.js";
+export { placeBlocks, type Block, type FocusWindows, type FreeWindow, type PendingStep } from "./focus-blocks.js";
 export * from "./model.js";
 export {
   conditionCapacity, type ConditionBasis, type ConditionCapacity, type ConditionInput, type ConditionMissing, type ConditionSignals,
