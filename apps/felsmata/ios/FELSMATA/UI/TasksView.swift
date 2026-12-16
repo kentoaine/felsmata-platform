@@ -6,6 +6,7 @@ struct TasksView<CardContent: View>: View {
     @State private var filter = TaskListFilter()
     @State private var category: String?
     @State private var openID: UUID?
+    @State private var swipe = TaskSwipe.closed
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
     @State private var showsAddSheet = false
@@ -77,8 +78,8 @@ struct TasksView<CardContent: View>: View {
                     Section {
                         if filter.showsCards(in: section.kind) {
                             ForEach(section.tasks) { task in
-                                let undo = displayedCompletion?.taskID == task.id ? displayedCompletion?.unfinished : nil
-                                let card = TaskCard(task: task, isOpen: openID == task.id, undo: undo) {
+                                let undo = task.stepsToReopen(retained: displayedCompletion)
+                                let card = TaskCard(task: task, isOpen: openID == task.id, undo: undo, swipe: $swipe) {
                                     withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
                                         if retained?.taskID != task.id { retained = nil }
@@ -86,8 +87,8 @@ struct TasksView<CardContent: View>: View {
                                         guard openID == task.id else { return }
                                         withAnimation(listAnimation) { scrollPosition.scrollTo(id: task.id, anchor: .top) }
                                     }
-                                } retain: { direct in
-                                    retained = section.position(of: task, direct: direct)
+                                } retain: {
+                                    retained = section.position(of: task)
                                 }
                                 cardContent(card)
                                     .padding(.bottom, 8)
@@ -107,6 +108,10 @@ struct TasksView<CardContent: View>: View {
             .padding(.bottom, 24)
         }
         .scrollPosition($scrollPosition)
+        .onScrollPhaseChange { _, phase in
+            if phase == .interacting || phase == .animating { swipe.close() }
+        }
+        .simultaneousGesture(TapGesture().onEnded { swipe.close() })
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .screenBackground()
@@ -120,15 +125,20 @@ struct TasksView<CardContent: View>: View {
             filter.state = nil
             if category != nil, added != category { category = added }
         } }
-        .onChange(of: filter.state) { retained = nil }
-        .onChange(of: category) { retained = nil }
-        .onChange(of: store.tab) { retained = nil }
+        .onChange(of: filter.state) { resetSelection() }
+        .onChange(of: category) { resetSelection() }
+        .onChange(of: store.tab) { resetSelection() }
         .animation(listAnimation, value: displayedCompletion)
         .task(id: displayedCompletion) {
             guard let position = displayedCompletion else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             if retained == position { retained = nil }
         }
+    }
+
+    private func resetSelection() {
+        retained = nil
+        swipe.close()
     }
 
     private func recordingRow(_ notice: CaptureNotice) -> some View {

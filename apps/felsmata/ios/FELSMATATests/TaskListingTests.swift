@@ -45,6 +45,36 @@ struct TaskListingTests {
         #expect(TaskMapping.inboxSymbol(source: "unknown") == "plus")
     }
 
+    @MainActor private func mounted<Content: View>(_ view: Content, height: CGFloat) throws -> (UIWindow, UIViewController) {
+        let host = UIHostingController(rootView: view)
+        host.safeAreaRegions = []
+        host.view.frame = CGRect(x: 0, y: 0, width: 375, height: height)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.addSubview(host.view)
+        window.isHidden = false
+        host.view.layoutIfNeeded()
+        return (window, host)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func completedCardActionsRespectRedecomposition(busy: Bool) throws {
+        let store = try #require(SampleData.store())
+        let item = task("確認済み", status: "done")
+        store.tasks = [item]
+        if busy { store.redecomposing.insert(item.id) }
+        let card = TaskCard(task: item, isOpen: false, undo: item.stepsToReopen(retained: nil),
+                            swipe: .constant(.closed), toggle: {}, retain: {})
+        let view = card.environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 160)
+        defer { window.isHidden = true }
+        let header = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel?.contains(item.title) == true })
+        let names = header.accessibilityCustomActions?.map(\.name) ?? []
+        #expect(names.contains("未完了に戻す") == !busy)
+        #expect(names.contains("削除") == !busy)
+        #expect(!names.contains("完了にする"))
+    }
+
     @MainActor @Test(arguments: [2, 16], [570, 640])
     func expandingTheBottomCardRevealsItsSteps(stepCount: Int, height: CGFloat) async throws {
         let store = try #require(SampleData.store())
@@ -67,15 +97,8 @@ struct TaskListingTests {
                 card
             }
         })
-        let host = UIHostingController(rootView: view)
-        host.safeAreaRegions = []
-        host.view.frame = CGRect(x: 0, y: 0, width: 375, height: height)
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.addSubview(host.view)
-        window.isHidden = false
+        let (window, host) = try mounted(view, height: height)
         defer { window.isHidden = true }
-        host.view.layoutIfNeeded()
 
         let input = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "詳しく追加" })
         let inputTop = input.accessibilityFrame.minY
@@ -92,6 +115,7 @@ struct TaskListingTests {
         #expect(!collapsed.contains { $0.accessibilityLabel?.contains("手順") == true })
         let header = try #require(collapsed.first { $0.accessibilityLabel?.contains(bottom.title) == true })
         #expect(header.accessibilityCustomActions?.contains { $0.name == "完了にする" } == true)
+        #expect(header.accessibilityCustomActions?.contains { $0.name == "削除" } == true)
         let initialTop = header.accessibilityFrame.minY
         try #require(fullyVisible(header))
         try #require(header.accessibilityActivate())
@@ -111,6 +135,8 @@ struct TaskListingTests {
         try #require(card.window === window)
         let expanded = accessibilityElements(in: card)
         let openHeader = try #require(expanded.first { $0.accessibilityLabel?.contains(bottom.title) == true })
+        #expect(openHeader.accessibilityCustomActions?.contains { $0.name == "完了にする" } == true)
+        #expect(openHeader.accessibilityCustomActions?.contains { $0.name == "削除" } == true)
         let phase = try #require(expanded.first { $0.accessibilityLabel?.contains("見直し") == true })
         #expect(openHeader.accessibilityFrame.minY < initialTop)
         #expect(fullyVisible(openHeader))
@@ -179,6 +205,7 @@ struct TaskListingTests {
         #expect(!empty.isDone)
         #expect(completedSteps.isDone)
         #expect(completedStatus.isDone)
+        #expect(completedStatus.stepsToReopen(retained: nil) == [])
         #expect(store.openTasks == [empty, active])
         let completed = listing(store.tasks, state: .done)
         #expect(completed.count(for: .done) == 2)
@@ -251,9 +278,8 @@ struct TaskListingTests {
         #expect(filter.showsCards(in: .done))
     }
 
-    @Test(arguments: [false, true])
-    func lastStepKeepsItsPlaceAndCanBeUnchecked(planned: Bool) throws {
-        let steps = planned ? [true, false] : [false]
+    @Test(arguments: [false, true], [[false], [true, false], [false, true]])
+    func lastStepKeepsItsPlaceAndCanBeUnchecked(planned: Bool, steps: [Bool]) throws {
         let sectionKind: TaskListing.Kind = planned ? .today : .soon
         let before = task("先", steps: steps, planned: planned)
         var card = task("対象", category: categories[0], steps: steps, planned: planned)
@@ -262,9 +288,14 @@ struct TaskListingTests {
         let section = try #require(listing([before, card, after], state: state).sections.first)
         let position = try #require(section.position(of: card))
         let step = try #require(card.nextSub)
+        #expect(card.stepsToReopen(retained: position) == nil)
         #expect(listing([before, card, after], retained: position).displayedCompletion == nil)
 
         card.setStep(step.id, done: true)
+        #expect(card.stepsToReopen(retained: position) == [step.id])
+        let other = task(status: "done", steps: [true, true])
+        let last = try #require(other.subs.last)
+        #expect(other.stepsToReopen(retained: position) == [last.id])
         card.isPlannedToday = false
         let tasks = [before, card, after]
         for selection: TaskState? in [nil, state] {

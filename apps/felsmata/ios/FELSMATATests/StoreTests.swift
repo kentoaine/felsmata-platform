@@ -179,7 +179,7 @@ struct StoreTests {
         func listing(_ retained: TaskListing.CardPosition? = nil) -> TaskListing {
             TaskListing(tasks: store.tasks, category: nil, state: nil, now: .now, retained: retained)
         }
-        let position = try #require(listing().sections.compactMap { $0.position(of: card, direct: true) }.first)
+        let position = try #require(listing().sections.compactMap { $0.position(of: card) }.first)
         let save = try #require(store.complete(card.id))
         if waitForSave { await save.value }
         #expect(store.task(card.id)?.doneCount == card.subs.count)
@@ -187,7 +187,8 @@ struct StoreTests {
         #expect(listing(position).sections.first { $0.kind == position.kind }?.tasks[position.index].id == card.id)
         #expect(listing().sections.last?.kind == .done)
         #expect(listing().sections.last?.tasks.map(\.id) == [card.id])
-        let undo = try #require(store.complete(card.id, undo: position.unfinished))
+        let done = try #require(store.task(card.id))
+        let undo = try #require(store.complete(card.id, undo: done.stepsToReopen(retained: position)))
         #expect(listing(position).displayedCompletion == nil)
         #expect(store.task(card.id)?.subs == card.subs)
         await undo.value
@@ -195,6 +196,40 @@ struct StoreTests {
         #expect(store.task(card.id) == card)
         #expect(listing().count(for: .done) == 0)
         #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/tasks/") }.count == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func reopeningAfterExpirySurvivesReload(completedBySteps: Bool) async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let card = try #require(store.tasks.first { $0.state == .inProgress })
+        if completedBySteps {
+            for step in card.subs where !step.done {
+                let save = try #require(store.toggle(sub: step.id, in: card.id))
+                await save.value
+            }
+        } else {
+            let save = try #require(store.complete(card.id))
+            await save.value
+        }
+        await store.load()
+        let done = try #require(store.task(card.id))
+        try #require(done.isDone)
+        let reopen = try #require(store.complete(card.id, undo: done.stepsToReopen(retained: nil)))
+        #expect(store.task(card.id)?.isDone == false)
+        await reopen.value
+        await store.load()
+        let reopened = try #require(store.task(card.id))
+        #expect(!reopened.isDone)
+        #expect(reopened.completedAt == nil)
+        if completedBySteps {
+            #expect(reopened.doneCount == card.subs.count - 1)
+            #expect(reopened.nextSub?.id == card.subs.last?.id)
+        } else {
+            #expect(reopened.subs == card.subs)
+            #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/steps/") }.isEmpty)
+        }
     }
 
     @Test(arguments: [false, true]) func rollsBackCompletionWhenThePatchAndReloadFail(direct: Bool) async throws {
