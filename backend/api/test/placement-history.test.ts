@@ -20,6 +20,7 @@ const profile = {
 };
 
 function setup(count = 8) {
+  const memories: object[] = [];
   const days = Array.from({ length: count }, (_, i) => addDays(today, i === 7 ? -28 : -1 - i));
   const placements = days.flatMap((day, i) => [
     { plan_date: day, first_placed_at: at(day, "13:00"), placed_at: at(day, "16:00"), load: "heavy",
@@ -42,11 +43,14 @@ function setup(count = 8) {
     const query = url.searchParams;
     if (init.method === "GET") {
       reads.push(url);
-      if (failure.has(resource)) return new Response(null, { status: 503 });
+      if (failure.has(resource) || (query.get("context_kind") === "eq.time" && failure.has("time"))) {
+        return new Response(null, { status: 503 });
+      }
       const offset = Number(query.get("offset"));
       const end = offset + Number(query.get("limit"));
       if (resource === "fm_profiles") return Response.json([profile]);
       if (resource === "fm_tasks") return Response.json([task]);
+      if (resource === "fm_memories" && query.has("context_kind")) return Response.json(memories.slice(offset, end));
       if (resource === "fm_placements") return Response.json(placements.filter((row) => row.outcome !== "pending").slice(offset, end));
       if (resource === "fm_focus_sessions") return Response.json(sessions.slice(offset, end));
       if (resource === "fm_condition_daily") return Response.json(query.get("day") === `eq.${today}`
@@ -73,12 +77,70 @@ function setup(count = 8) {
     expect(response.status).toBe(200);
     return response.json<DayPlan>();
   };
-  return { placements, sessions, levels, queries, getPlan, writes, records, failure };
+  return { placements, sessions, levels, queries, getPlan, writes, records, failure, memories };
 }
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("直近28計画日の履歴を使う朝の案", () => {
+  it("本人の時間帯が履歴より優先され、計画・通話・記録の時刻が一致する", async () => {
+    const state = setup();
+    const long = { id: crypto.randomUUID(), kind: "long", body: "午前に進めやすい", expires_at: null, created_at: now };
+    state.memories.push({ ...long, context_kind: "time", context: {
+      startMinute: 600, endMinute: 660, weekdays: [2], stance: "suits", load: "heavy",
+    } });
+    const plan = await state.getPlan();
+    const [query] = state.queries("fm_memories");
+    expect(query?.get("select")).toBe("context_kind,context,created_at");
+    expect(query?.get("kind")).toBe("eq.long");
+    expect(query?.get("context_kind")).toBe("eq.time");
+    expect(query?.get("order")).toBe("created_at.desc,id.asc");
+    expect(plan.blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
+    expect(JSON.stringify(plan)).not.toMatch(/午前に進めやすい|startMinute|context_kind/u);
+    const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ variables: {
+      proposed_plan: "10:00 原稿「構成」25分",
+      condition_note: "今日の余裕の目安はいつもどおり。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
+    } });
+    expect(state.records).toHaveLength(2);
+    expect(state.records[0]).toEqual(state.records[1]);
+    expect(state.records[0]).toMatchObject({ p_placements: [{ placed_at: "2026-12-07T01:00:00.000Z" }] });
+  });
+
+  it("場所の記憶は使わず、時間帯を読めない日にも履歴どおりの計画を返す", async () => {
+    const state = setup();
+    const plain = await state.getPlan();
+    state.memories.push({ context_kind: "place", created_at: now, context: { place: "home", stance: "avoid", load: "heavy" } });
+    expect(await state.getPlan()).toEqual(plain);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    state.failure.add("fm_memories");
+    expect(await state.getPlan()).toEqual(plain);
+    expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
+  });
+
+  it("通話開始で配置用の時間帯だけが読めなくても、履歴どおりの案を返す", async () => {
+    const state = setup();
+    state.failure.add("time");
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ variables: {
+      proposed_plan: "14:00 原稿「構成」25分", condition_note: "今日の余裕の目安はいつもどおり。",
+    } });
+    expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
+  });
+
+  it("時間帯の2ページ目を読み取れなければ、1ページ目だけで配置しない", async () => {
+    const state = setup();
+    const preference = { context_kind: "time", created_at: now, context: {
+      startMinute: 600, endMinute: 660, weekdays: null, stance: "suits", load: "heavy",
+    } };
+    state.memories.push(...Array.from({ length: 500 }, () => preference), { ...preference, context: null });
+    expect((await state.getPlan()).blocks[0]?.start).toBe(Date.parse(at(today, "14:00")));
+    expect(state.queries("fm_memories").map(q => q.get("offset"))).toEqual(["0", "500"]);
+  });
+
   it("本人の初回配置を14時の前後で分け、前日の未達を含めて、初回の案から後半に寄せる", async () => {
     const state = setup();
     const plan = await state.getPlan();
