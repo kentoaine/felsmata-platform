@@ -235,7 +235,8 @@ struct CallPlanningTests {
     @Test func sendsTheSettingsAndOnlyTheTimesOfEvents() throws {
         let sent = rules([BusyInterval(start: at(10), end: at(11), title: "授業"), BusyInterval(start: at(5), end: at(6), title: "済んだ予定")])
         #expect(sent == CallRules(timeZone: "Asia/Tokyo", morningMinutes: 480, eveningMinutes: 1320, bedtimeMinutes: 1440,
-                                  busy: [CallRules.Span(start: at(10), end: at(11))], checkinAfter: [at(11)]))
+                                  busy: [CallRules.Span(start: at(10), end: at(11))], checkinAfter: [at(11)],
+                                  wakeMinutesByWeekday: Array(repeating: 450, count: 7), aiConsent: false))
         let json = String(decoding: try APIClient.encoder.encode(sent), as: UTF8.self)
         #expect(!json.contains("授業"))
     }

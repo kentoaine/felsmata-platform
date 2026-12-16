@@ -33,11 +33,11 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>NSHealthShareUsageDescription</key>
-	<string>睡眠・心拍・心拍変動・呼吸数を読み取り、今日の余裕の目安と計画の組み方に使います。月経の記録は、設定でオンにしたときだけ読み取ります。睡眠の時刻や長さ、心拍などの実測値と月経の記録の日付は、このiPhoneの中に置きます。サーバーには、目安の点数と段階、休息の提案や負荷を抑えるための印を送ります。印は保存しません。</string>
+	<string>睡眠・心拍・心拍変動・呼吸数を読み取り、今日の余裕の目安と計画の組み方に使います。月経の記録は、設定でオンにしたときだけ読み取ります。睡眠の時刻や長さ、心拍などの実測値と月経の記録の日付は、このiPhoneの中に置きます。サーバーには、目安の点数と段階、休息の提案や負荷を抑えるための印を送ります。印は保存しません。電話の時刻を決めるため、曜日ごとのふだんの起床の目安（15分単位）をサーバーに送ります。</string>
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>FELSMATAはヘルスケアデータへの書き込みを行いません。</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>空き時間にタスクを置き、予定の後に通知や電話で声をかけるため、予定の時間帯を読み取ります。予定名はこのiPhoneの中だけで表示します。予定の書き込みはしません。</string>
+	<string>空き時間にタスクを置き、予定の後に声をかけるため、予定の時間帯と名前を読み取ります。「AI の利用」で同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送ります。予定の書き込みはしません。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Apple Watchで録った音声を、iPhoneの中で文字にしてタスクの候補を作るために使います。</string>
 	<key>NSCameraUsageDescription</key>
@@ -45,14 +45,19 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>キャラクターとの通話のため、音声を ElevenLabs に送ります。</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>電話に出やすい場所と出にくい場所を、このiPhoneの中だけで覚えるために使います。位置はサーバーに送りません。</string>
+	<string>電話に出やすい場所をこのiPhoneで覚えるために使います。「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>アプリを閉じていても、電話に出やすい場所への出入りをこのiPhoneの中だけで覚えるために使います。位置はサーバーに送りません。</string>
+	<string>アプリを閉じていても、電話に出やすい場所への出入りをこのiPhoneで覚えるために使います。「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。</string>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>com.felsmata.app.schedule-refresh</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
 		<string>voip</string>
 		<string>remote-notification</string>
+		<string>fetch</string>
 	</array>
 	<key>GIDClientID</key>
 	<string>$(GOOGLE_IOS_CLIENT_ID)</string>

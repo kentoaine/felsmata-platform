@@ -21,7 +21,7 @@ struct ProfileDTO: Codable, Equatable {
 }
 
 struct AIConsent: Codable {
-    static let currentVersion = "ai-v1"
+    static let currentVersion = "ai-v2"
     let enabled: Bool
     let version: String?
 
@@ -293,18 +293,6 @@ struct ConditionInput: Encodable, Equatable {
     enum CodingKeys: String, CodingKey {
         case score, level, sleepScore, recoveryScore, scheduleScore, sleepBand, recoveryBand, scheduleBand
     }
-}
-
-/// 通話のあとに本人が確かめて反映した記憶。サーバーに置き、次の通話とタスクの分け方に使う。
-struct MemoryDTO: Codable, Equatable, Identifiable {
-    var id: UUID
-    var kind: String
-    var body: String
-    var expiresAt: Date?
-}
-
-struct MemoriesResponse: Codable {
-    var memories: [MemoryDTO]
 }
 
 extension APIClient {

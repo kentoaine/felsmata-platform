@@ -26,6 +26,7 @@ struct CallStartResponse: Codable {
     var callId: UUID
     var conversationToken: String
     var variables: [String: String]
+    var slotContext: CallSlotContext?
 }
 
 struct NotedItem: Codable, Equatable {
@@ -92,6 +93,8 @@ struct MemoryChangeDTO: Codable, Equatable {
     var action: Action
     var id: UUID?
     var before: String?
+    var contextKind: String?
+    var context: MemoryContextDTO?
 
     var isValid: Bool {
         switch action {

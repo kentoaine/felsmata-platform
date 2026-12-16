@@ -1,6 +1,22 @@
 import Foundation
 
 struct DayInput: Encodable {
+    struct Event: Encodable {
+        let start: Date
+        let end: Date
+        let noTaskOnly: Bool?
+        let title: String?
+
+        init(_ event: BusyInterval, callTitleWindow: Range<Date>?) {
+            start = event.start
+            end = event.end
+            noTaskOnly = event.noTaskOnly
+            let includeTitle = event.noTaskOnly != true && event.start < event.end
+                && callTitleWindow?.overlaps(event.start..<event.end) == true
+            title = includeTitle ? event.title.clipped(toUTF16: 80) : nil
+        }
+    }
+
     struct Meals: Encodable {
         let breakfast: Int?
         let lunch: Int?
@@ -15,16 +31,17 @@ struct DayInput: Encodable {
     }
 
     let now: Date
-    let events: [FutureBusyInterval]
+    let events: [Event]
     let offerRest: Bool?
     let meals: Meals?
     let prepMinutes: Int?
     var easeToday: Bool?
     var future: FutureInput?
 
-    init(now: Date, events: [BusyInterval], offerRest: Bool = false, routine: LifeRoutine = LifeRoutine()) {
+    init(now: Date, events: [BusyInterval], offerRest: Bool = false, routine: LifeRoutine = LifeRoutine(),
+         callTitleWindow: Range<Date>? = nil) {
         self.now = now
-        self.events = events.map { FutureBusyInterval(start: $0.start, end: $0.end, noTaskOnly: $0.noTaskOnly) }
+        self.events = events.map { Event($0, callTitleWindow: callTitleWindow) }
         self.offerRest = offerRest ? true : nil
         meals = Meals(routine)
         prepMinutes = routine.prepMinutes

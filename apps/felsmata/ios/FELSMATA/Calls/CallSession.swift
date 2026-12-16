@@ -21,7 +21,7 @@ final class CallSession: Identifiable {
 
     /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
     static let finishTimeout: TimeInterval = 90
-    private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
+    static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
     let id = UUID()
     let kind: CallKind
     private(set) var phase: Phase = .connecting
@@ -51,7 +51,8 @@ final class CallSession: Identifiable {
     @ObservationIgnored private var disconnectedDuringStart = false
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var unfinished: TranscriptRecord?
-    @ObservationIgnored private var answeredTools = Set<String>()
+    @ObservationIgnored var answeredTools = Set<String>()
+    @ObservationIgnored var slotTools = CallSlotTools()
 
     init(kind: CallKind, store: Store, callKitID: UUID? = nil) {
         self.kind = kind
@@ -100,6 +101,7 @@ final class CallSession: Identifiable {
             let response: CallStartResponse = try await store.api.send("POST", "/v1/calls", store.callStartInput(kind: kind))
             guard phase == .connecting else { return }
             callID = response.callId
+            slotTools = CallSlotTools(context: response.slotContext)
             stage = .voice
             ElevenLabs.configure(.init(logLevel: .error, debugMode: false))
             LiveKitSDK.disableLogging()
@@ -167,9 +169,13 @@ final class CallSession: Identifiable {
             .receive(on: DispatchQueue.main)
             .sink { [weak self, weak conversation] calls in
                 guard let self, let conversation else { return }
-                for call in calls where self.answeredTools.insert(call.toolCallId).inserted {
-                    let reply = self.handleTool(name: call.toolName, parameters: call.parametersData)
-                    Task { try? await conversation.sendToolResult(for: call.toolCallId, result: reply, isError: false) }
+                for call in calls {
+                    self.receiveTool(id: call.toolCallId, name: call.toolName, parameters: call.parametersData,
+                                     expectsResponse: call.expectsResponse) { reply in
+                        try await conversation.sendToolResult(for: call.toolCallId, result: reply.text, isError: reply.isError)
+                    } complete: {
+                        conversation.markToolCallCompleted(call.toolCallId)
+                    }
                 }
             }
             .store(in: &subscriptions)
@@ -181,28 +187,17 @@ final class CallSession: Identifiable {
     static let notedTimeLimit = 40
     static let transcriptLimit = 40_000
 
-    /// 通話中にキャラクターが「これは拾った」と知らせてくる。画面に印を出し、終了後の確認に回す。
-    func handleTool(name: String, parameters: Data) -> String {
-        struct Note: Decodable {
-            var group: String
-            var title: String
-            var due: String?
-            var start: String?
+    func keepNote(_ item: NotedItem, group: ReviewGroup) -> Bool {
+        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title }
+        guard existing != nil || noted.count < Self.notedLimit else { return false }
+        if group == .plan, let start = item.startAt {
+            slotTools.reserve(start: start, rest: item.title == "休息")
+            if let existing, noted[existing].startAt == nil { noted[existing].startAt = start }
         }
-        guard name == "note_item", let note = try? JSONDecoder().decode(Note.self, from: parameters),
-              let group = ReviewGroup(wire: note.group) else { return "unknown" }
-        let title = note.title.trimmingCharacters(in: .whitespacesAndNewlines).clipped(toUTF16: Self.notedTitleLimit)
-        guard !title.isEmpty else { return "ignored" }
-        guard !noted.contains(where: { $0.group == note.group && $0.title == title }) else { return "noted" }
-        guard noted.count < Self.notedLimit else { return "ignored" }
-        let time = { (text: String?) in
-            text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).clipped(toUTF16: Self.notedTimeLimit) }.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        let isMemory = group == .memory
-        noted.append(NotedItem(group: note.group, title: title,
-                               dueAt: isMemory ? nil : time(note.due), startAt: isMemory ? nil : time(note.start)))
+        if existing != nil { return true }
+        noted.append(item)
         withAnimation(.easeOut(duration: 0.28)) { caught.append(group) }
-        return "noted"
+        return true
     }
 
     private func append(_ text: String, fromAI: Bool) {

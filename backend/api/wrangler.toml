@@ -19,6 +19,7 @@ enabled = false
 TIME_ZONE = "Asia/Tokyo"
 SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"
+APNS_TOPIC = "com.felsmata.app"
 APNS_TEAM_ID = "VNKR8Z6NX4"
 OPENAI_MODEL = "gpt-6-luna"
 ANTHROPIC_MODEL = "claude-opus-5-5"

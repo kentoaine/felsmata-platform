@@ -220,7 +220,9 @@ describe("todaysPlan の段階と点数の読み取り", () => {
       const { pathname, searchParams } = new URL(url);
       if (pathname.endsWith("/fm_profiles")) return Promise.resolve(Response.json([profile]));
       if (pathname.endsWith("/fm_tasks")) return Promise.resolve(Response.json(tasks));
-      if (pathname.endsWith("/fm_placements") || pathname.endsWith("/fm_focus_sessions")) return Promise.resolve(Response.json([]));
+      if (pathname.endsWith("/fm_placements") || pathname.endsWith("/fm_focus_sessions") || pathname.endsWith("/fm_memories")) {
+        return Promise.resolve(Response.json([]));
+      }
       expect(pathname).toMatch(/\/fm_condition_daily$/);
       if (searchParams.get("select") === "day,level") return Promise.resolve(Response.json([]));
       expect(searchParams.get("select")).toBe("day,level,score,sleep_band,recovery_band,schedule_band");

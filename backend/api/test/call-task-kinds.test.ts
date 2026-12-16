@@ -110,4 +110,32 @@ describe("通話の変数: 取りかかりの電話", () => {
     expect(buildCallVariables(input([{ title: "数学の課題", planned_at: null }])).opening_line)
       .toBe("決めてた時間過ぎてるで。いまから25分だけ始めよか？");
   });
+
+  it("合意した開始は現地の今日の0時から、すでに過ぎた時刻も締切とは別に出す", () => {
+    const context = input([
+      { title: "前日", planned_at: "2026-12-15T14:59:00Z" },
+      { title: "今日", planned_at: "2026-12-15T15:00:00Z" },
+      { title: "翌日", planned_at: "2026-12-17T05:00:00Z" },
+      { title: "未定", planned_at: null },
+    ]);
+    context.now = "2026-12-16T02:00:00+09:00";
+    context.tasks = context.tasks.map(task => ({ ...task, due_at: "2026-12-19T10:00:00+09:00" }));
+    const { open_tasks } = buildCallVariables(context);
+    expect(open_tasks).toContain("前日（締切 12/19");
+    expect(open_tasks).toContain("今日（12/16 00:00 から、締切 12/19");
+    expect(open_tasks).toContain("翌日（12/17 14:00 から、締切 12/19");
+    expect(open_tasks).toContain("未定（締切 12/19");
+  });
+
+  it("場所や時間帯の向き不向きがあるときは固定の第一声で作業を勧めない", () => {
+    const context = input([{ title: "原稿", planned_at: "2026-12-07T00:25:00Z" }]);
+    const memory = { id: crypto.randomUUID(), created_at: now, expires_at: null, kind: "long" } as const;
+    context.memories = [{ ...memory, body: "家では進まない", context_kind: "place",
+      context: { place: "home", stance: "avoid", load: "any" } }];
+    expect(buildCallVariables(context).opening_line).not.toMatch(/始め|25分|原稿/u);
+    context.memories = [{ ...memory, body: "朝は苦手", context_kind: "time",
+      context: { startMinute: 240, endMinute: 720, weekdays: null, stance: "avoid", load: "any" } }];
+    expect(buildCallVariables({ ...context, kind: "checkin" }).opening_line).not.toContain("25分");
+    expect(buildCallVariables(context).open_tasks).toContain("原稿（12/7 09:25 から");
+  });
 });

@@ -27,7 +27,7 @@ const summaries = {
   "db:migrate-apply": "ローカル DB テスト後に未適用の SQL を順に実行する",
   "worker:deploy-api": "検査と dry-run 後に API を更新し、health と未認証通話を検証する。失敗時は前版を復旧する",
   "worker:deploy-web": "公開設定でビルドし CSP を検証して WEB を更新する。失敗時は前版を復旧する",
-  "agent:sync-elevenlabs": "設定済みエージェントの認証と記録の設定を同期する"
+  "agent:sync-elevenlabs": "設定済みエージェントの通話モデルと認証・記録の設定を同期し、withPrompt 指定時は指示文と note_item、check_slot、find_slots を同期する。同名の道具は更新し、不足分は作成して接続する"
 };
 
 function backendScope(withoutWeb) {

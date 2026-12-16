@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { memoryColumns } from "./memory-context";
 
 export { BREAK_MINUTES, STEP_MINUTES } from "@felsmata/rhythm";
 
@@ -125,7 +126,7 @@ export const memoryRow = z.object({
   body: z.string(),
   expires_at: z.string().nullable(),
   created_at: z.string(),
-});
+}).and(memoryColumns);
 export type MemoryRow = z.infer<typeof memoryRow>;
 
 export const busyInterval = z.object({

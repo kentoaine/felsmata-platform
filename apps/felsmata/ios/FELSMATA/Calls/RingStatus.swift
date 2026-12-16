@@ -69,12 +69,12 @@ struct RingTestInput: Encodable {
     var afterSeconds: Int
 }
 
-struct VoipDeviceInput: Encodable {
+struct PushDeviceInput: Encodable {
     var token: String
     var environment: PushEnvironment
 }
 
-enum VoipRegistration: Equatable {
+enum PushRegistration: Equatable {
     case unregistered
     case registered(token: String, at: Date)
     case failed(reason: String)

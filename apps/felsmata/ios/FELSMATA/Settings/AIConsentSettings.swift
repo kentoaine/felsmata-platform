@@ -29,21 +29,18 @@ struct AIConsentSettings: View {
             Section {
                 service("Anthropic", "brain.head.profile", SettingsCopy.anthropic)
                 service("TypeSafe", "arrow.triangle.branch", SettingsCopy.typeSafe)
-                Toggle("この2社への送信に同意する", isOn: Binding(
+                Label(SettingsCopy.aiPrivacy, systemImage: "lock.shield")
+                    .font(.footnote).foregroundStyle(Theme.text2)
+                Toggle("上記の追加送信に同意する", isOn: Binding(
                     get: { store.profile?.allowsAdditionalAI == true }, set: save))
                     .tint(Theme.fill)
                     .disabled(saving || store.profile == nil)
                 if saving { ProgressView("保存中") }
                 if failed { Text("変更を確認できません。もう一度お試しください。").foregroundStyle(Theme.text2) }
             } header: {
-                Text("追加で使う AI")
+                Text("同意すると追加で送る情報")
             } footer: {
                 Text(SettingsCopy.aiChoice)
-            }
-            .listRowBackground(Theme.surface2)
-            Section {
-                Label(SettingsCopy.aiPrivacy, systemImage: "lock.shield")
-                    .font(.footnote).foregroundStyle(Theme.text2)
             }
             .listRowBackground(Theme.surface2)
         }

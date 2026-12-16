@@ -37,6 +37,10 @@ export interface CallRules {
   avoidCalls?: Span[];
   /** 声かけの候補。予定が終わる時刻で、ここにバッファを足して置く。 */
   checkinAfter: number[];
+  /** 日曜から土曜の順。各曜日の起床の目安を 0 時からの分で表す。 */
+  wakeMinutesByWeekday?: number[];
+  place?: { label: "home" | "work" | "away"; observedAt: number };
+  aiConsent?: boolean;
 }
 
 export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string }

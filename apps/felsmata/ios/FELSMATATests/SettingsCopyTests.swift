@@ -40,16 +40,50 @@ struct SettingsCopyTests {
 
     @Test func aiExplainsDestinationsAndScope() {
         #expect(SettingsCopy.elevenLabs.contains("通話の音声"))
+        #expect(SettingsCopy.elevenLabs.contains("今日の予定の名前"))
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
         #expect(SettingsCopy.anthropic.contains("文字起こし"))
         #expect(SettingsCopy.anthropic.contains("承認済み"))
         #expect(SettingsCopy.typeSafe.contains("区分"))
         #expect(SettingsCopy.aiChoice.contains("取り消せます"))
-        for word in ["位置", "場所の名前", "健康の実測値", "予定のタイトル"] {
+        #expect(!SettingsCopy.placeSharing.contains("今後は"))
+        #expect(SettingsCopy.aiChoice.contains("カレンダーから予定の名前を送らずに"))
+        #expect(SettingsCopy.aiPrivacy.contains("曜日ごとのふだんの起床の目安（15分単位）"))
+        #expect(SettingsCopy.healthFooter.contains(SettingsCopy.wakeSharing))
+        #expect(SettingsCopy.aiPrivacy.contains("承認した記憶"))
+        for word in ["同意", "計画と通話", "予定の名前", "場所の区分（自宅・学校や職場・外のどれか）",
+                     "この同期では位置の座標や場所の名前は送りません", "健康の実測値は送りません", "通話で話した場所の名前や予定のタイトル"] {
             #expect(SettingsCopy.aiPrivacy.contains(word))
+        }
+        let calendar = Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String
+        #expect(calendar?.contains(SettingsCopy.calendarSharing) == true)
+        for key in ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"] {
+            let usage = Bundle.main.object(forInfoDictionaryKey: key) as? String
+            #expect(usage?.contains(SettingsCopy.placeSharing) == true)
         }
         let mic = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String
         #expect(mic?.contains("ElevenLabs") == true)
+    }
+
+    @MainActor @Test func previousConsentAndIntroductionDoNotCoverTheNewScope() async throws {
+        let store = try #require(SampleData.store())
+        let me: MeResponse = try await store.api.get("/v1/me")
+        var profile = me.profile
+        profile.aiConsentVersion = "ai-v1"
+        profile.aiConsentAt = Timestamp.format(.now)
+        let previous = "aiIntroduction.ai-v1.\(profile.userId.uuidString)"
+        UserDefaults.standard.set(true, forKey: previous)
+        defer { UserDefaults.standard.removeObject(forKey: previous) }
+        store.profile = profile
+        #expect(!profile.allowsAdditionalAI)
+        #expect(profile.needsAIIntroduction)
+        store.startCall()
+        #expect(store.showsAIIntroduction)
+        #expect(store.activeCall == nil)
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
+        #expect(store.profile?.aiConsentVersion == "ai-v2")
+        #expect(store.profile?.allowsAdditionalAI == true)
+        #expect(store.profile?.needsAIIntroduction == false)
     }
 
     @MainActor @Test func introductionDoesNotGrantConsentAndRevocationSurvivesReload() async throws {

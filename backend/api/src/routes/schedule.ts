@@ -3,25 +3,40 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
+import { profileRow } from "../models";
 import { callRulesInput, schedulerFor } from "../scheduler";
+import { hasAIConsent } from "./profile";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
-const voipDevice = zValidator("json", z.object({ token }));
-const voipRegistration = zValidator("json", z.object({ token, environment: z.enum(["sandbox", "production"]).default("production") }));
+const device = zValidator("json", z.object({ token }));
+const registration = zValidator("json", z.object({ token, environment: z.enum(["sandbox", "production"]).default("production") }));
+
+function devices(channel: "voip" | "push") {
+  return new Hono<AppEnv>()
+    .put("/", registration, async (c) => {
+      const { token, environment } = c.req.valid("json");
+      await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment, channel);
+      return c.body(null, 204);
+    })
+    .delete("/", device, async (c) => {
+      await schedulerFor(c.env, c.var.user.userId).removeDevice(c.req.valid("json").token, channel);
+      return c.body(null, 204);
+    });
+}
 
 export const schedule = new Hono<AppEnv>()
-  .put("/devices/voip", voipRegistration, async (c) => {
-    const { token, environment } = c.req.valid("json");
-    await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment);
-    return c.body(null, 204);
-  })
-  .delete("/devices/voip", voipDevice, async (c) => {
-    await schedulerFor(c.env, c.var.user.userId).removeDevice(c.req.valid("json").token);
-    return c.body(null, 204);
-  })
+  .route("/devices/voip", devices("voip"))
+  .route("/devices/push", devices("push"))
   .put("/calls/schedule", zValidator("json", callRulesInput), async (c) => {
     const scheduler = schedulerFor(c.env, c.var.user.userId);
-    await scheduler.setRules(c.req.valid("json"));
+    const input = c.req.valid("json");
+    if (input.aiConsent) {
+      const [profile] = await c.var.db.select("fm_profiles", "select=ai_consent_version,ai_consent_at",
+        profileRow.pick({ ai_consent_version: true, ai_consent_at: true }));
+      input.aiConsent = !!profile && hasAIConsent(profile);
+    }
+    if (!input.aiConsent) delete input.place;
+    await scheduler.setRules(input);
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json({ calls: await scheduler.scheduled() });
   })

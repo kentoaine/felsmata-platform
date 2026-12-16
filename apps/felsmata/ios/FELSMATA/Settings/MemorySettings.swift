@@ -10,9 +10,18 @@ struct MemorySettings: View {
             Section {
                 if memories.isEmpty { Text("まだありません").foregroundStyle(Theme.text3) }
                 ForEach(memories) { memory in
-                    Label(memory.body, systemImage: memory.kind == "long" ? "lock" : "clock")
-                        .font(.system(size: 15))
-                        .labelStyle(MemoryLabelStyle())
+                    Label {
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let label = memory.contextLabel {
+                                Text(label).font(.caption.weight(.semibold)).foregroundStyle(Theme.text2)
+                            }
+                            Text(memory.body).font(.subheadline)
+                        }
+                    } icon: {
+                        Image(systemName: memory.kind == "long" ? "lock" : "clock")
+                    }
+                    .labelStyle(MemoryLabelStyle())
+                    .accessibilityElement(children: .combine)
                 }
                 .onDelete { offsets in
                     let removed = offsets.map { memories[$0] }

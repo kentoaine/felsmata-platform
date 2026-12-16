@@ -1,4 +1,4 @@
-import { ApnsClient, ApnsError, Host, Notification, Priority, PushType } from "@fivesheepco/cloudflare-apns2";
+import { ApnsClient, ApnsError, Host, Notification, Priority, PushType, SilentNotification } from "@fivesheepco/cloudflare-apns2";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import { apnsReason, logUpstreamStatus } from "./upstream-log";
@@ -29,7 +29,6 @@ function clientFor(env: Env, environment: ApnsEnvironment): ApnsClient {
       keyId: env.APNS_KEY_ID,
       signingKey: env.APNS_PRIVATE_KEY.replace(/\\n/g, "\n"),
       host: HOSTS[environment],
-      defaultTopic: env.APNS_VOIP_TOPIC,
     });
     clients.set(key, client);
   }
@@ -47,25 +46,36 @@ export function voipNotification(deviceToken: string, push: VoipPush, topic: str
   });
 }
 
-function pushFailure(status: number, reason: string | undefined): PushResult {
-  logUpstreamStatus("APNs", "voip_push", status, { reason });
+type PushResource = "voip_push" | "background_push";
+
+function pushFailure(resource: PushResource, status: number, reason: string | undefined): PushResult {
+  logUpstreamStatus("APNs", resource, status, { reason });
   const unregistered = status === 410 || reason === "Unregistered" || reason === "BadDeviceToken";
   return { ok: false, status, reason: reason ?? "UnknownError", unregistered };
 }
 
-export async function sendVoipPush(env: Env, deviceToken: string, environment: ApnsEnvironment, push: VoipPush): Promise<PushResult> {
-  if (!DEVICE_TOKEN.test(deviceToken)) return pushFailure(0, "BadDeviceToken");
-  if (!env.APNS_KEY_ID || !env.APNS_PRIVATE_KEY) return pushFailure(0, "MissingApnsKey");
+async function sendPush(env: Env, environment: ApnsEnvironment, notification: Notification, resource: PushResource): Promise<PushResult> {
+  if (!DEVICE_TOKEN.test(notification.deviceToken)) return pushFailure(resource, 0, "BadDeviceToken");
+  if (!env.APNS_KEY_ID || !env.APNS_PRIVATE_KEY) return pushFailure(resource, 0, "MissingApnsKey");
   try {
-    await clientFor(env, environment).send(voipNotification(deviceToken, push, env.APNS_VOIP_TOPIC));
+    await clientFor(env, environment).send(notification);
     return { ok: true };
   } catch (error) {
-    if (error instanceof ApnsError) return pushFailure(error.statusCode, apnsReason(error.reason));
-    return pushFailure(0, error instanceof DOMException ? "InvalidSigningKey" : "NetworkError");
+    if (error instanceof ApnsError) return pushFailure(resource, error.statusCode, apnsReason(error.reason));
+    return pushFailure(resource, 0, error instanceof DOMException ? "InvalidSigningKey" : "NetworkError");
   }
 }
 
-export interface VoipDevice {
+export function sendVoipPush(env: Env, deviceToken: string, environment: ApnsEnvironment, push: VoipPush): Promise<PushResult> {
+  return sendPush(env, environment, voipNotification(deviceToken, push, env.APNS_VOIP_TOPIC), "voip_push");
+}
+
+/** 同期の合図だけ。端末がオフラインなら配信を持ち越さない。 */
+export function sendBackgroundPush(env: Env, deviceToken: string, environment: ApnsEnvironment): Promise<PushResult> {
+  return sendPush(env, environment, new SilentNotification(deviceToken, { topic: env.APNS_TOPIC, expiration: 0 }), "background_push");
+}
+
+export interface PushDevice {
   token: string;
   environment: ApnsEnvironment;
 }
@@ -81,12 +91,20 @@ export interface Delivery {
  * 400 は APNs が受け取りを断った確定の応答で、端末には届いていないので、二重に鳴らない。
  * 両方が BadDeviceToken なら最初の失敗を返す。もう一方が別の理由で失敗したときは、その結果をそのまま返す。
  */
-export async function deliverVoipPush(env: Env, device: VoipDevice, push: VoipPush): Promise<Delivery> {
-  const first = await sendVoipPush(env, device.token, device.environment, push);
+async function deliver(device: PushDevice, send: (environment: ApnsEnvironment) => Promise<PushResult>): Promise<Delivery> {
+  const first = await send(device.environment);
   if (first.ok || first.status !== 400 || first.reason !== "BadDeviceToken") return { result: first, environment: device.environment };
   const other = device.environment === "production" ? "sandbox" : "production";
-  const second = await sendVoipPush(env, device.token, other, push);
+  const second = await send(other);
   if (second.ok) return { result: second, environment: other };
   const bothRejected = second.status === 400 && second.reason === "BadDeviceToken";
   return { result: bothRejected ? first : second, environment: device.environment };
+}
+
+export function deliverVoipPush(env: Env, device: PushDevice, push: VoipPush): Promise<Delivery> {
+  return deliver(device, (environment) => sendVoipPush(env, device.token, environment, push));
+}
+
+export function deliverBackgroundPush(env: Env, device: PushDevice): Promise<Delivery> {
+  return deliver(device, (environment) => sendBackgroundPush(env, device.token, environment));
 }

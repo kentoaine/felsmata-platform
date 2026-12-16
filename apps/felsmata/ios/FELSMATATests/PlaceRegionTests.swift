@@ -15,7 +15,7 @@ private actor RegionTransport {
             let body = try #require(request.httpBody)
             sent.append(try APIClient.decoder.decode(Schedule.self, from: body).checkinAfter)
             let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-            let base: Set<String> = ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "checkinAfter"]
+            let base: Set<String> = ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "checkinAfter", "wakeMinutesByWeekday", "aiConsent"]
             #expect(Set(object.keys).subtracting(["avoidCalls"]) == base)
             if let times = object["avoidCalls"] {
                 let spans = try #require(times as? [[String: String]])
@@ -70,17 +70,23 @@ struct PlaceRegionTests {
         let entry = try #require(PlaceCrossing(identifier: place.regionID, entered: true, at: now))
         let exit = try #require(PlaceCrossing(identifier: place.regionID, entered: false, at: now.addingTimeInterval(60)))
 
-        await visits.receive(entry, authorized: false, places: [place], store: store)
-        await visits.receive(entry, authorized: true, places: [], store: store)
+        func receive(_ change: PlaceCrossing, authorized: Bool, places: [SavedPlace]) async {
+            _ = await BackgroundSync.run(now: change.at) {
+                visits.accept(change, authorized: authorized, places: places) ? store : nil
+            }
+        }
+
+        await receive(entry, authorized: false, places: [place])
+        await receive(entry, authorized: true, places: [])
         #expect(await server.requests.isEmpty)
         #expect(store.profile == nil)
-        await visits.receive(entry, authorized: true, places: [place], store: store)
+        await receive(entry, authorized: true, places: [place])
         #expect(store.profile != nil)
         #expect(sources.currentPlace()?.current(at: now) == .work)
-        #expect(sources.currentPlace()?.current(at: now.addingTimeInterval(1801)) == nil)
+        #expect(sources.currentPlace()?.current(at: now.addingTimeInterval(1801)) == .work)
         #expect(await transport.sent == [[]])
-        await visits.receive(exit, authorized: true, places: [place], store: store)
-        await visits.receive(entry, authorized: true, places: [place], store: store)
+        await receive(exit, authorized: true, places: [place])
+        await receive(entry, authorized: true, places: [place])
         #expect(sources.currentPlace() == nil)
         #expect(await transport.sent == [[], [end]])
         #expect(await server.requests == ["GET /v1/me", "PUT /v1/calls/schedule", "PUT /v1/calls/schedule"])
@@ -88,27 +94,43 @@ struct PlaceRegionTests {
         visits.clear()
         store.profile = nil
         try store.database.save(LifeBlock(kind: .other, schedule: .once(start: now, end: end.addingTimeInterval(1800))))
-        await visits.receive(exit, authorized: true, places: [place], store: store)
+        await receive(exit, authorized: true, places: [place])
         #expect(await transport.sent.last == [])
     }
 
-    @MainActor @Test func exitDoesNotReviveOlderLocationOrOverrideAnotherRegion() async throws {
+    @MainActor @Test func exitDoesNotReviveOlderLocationOrOverrideAnotherRegion() throws {
         let visits = PlaceVisits()
-        let store = try #require(SampleData.store())
         let other = SavedPlace(latitude: 0, longitude: 1, label: .away)
         let places = [place, other]
         let old = CLLocation(coordinate: other.center.coordinate, altitude: 0, horizontalAccuracy: 50,
                              verticalAccuracy: 50, timestamp: now.addingTimeInterval(-1))
         let entry = try #require(PlaceCrossing(identifier: place.regionID, entered: true, at: now))
         let exit = try #require(PlaceCrossing(identifier: other.regionID, entered: false, at: now.addingTimeInterval(1)))
-        await visits.receive(entry, authorized: true, places: places, store: store)
-        await visits.receive(exit, authorized: true, places: places, store: store)
+        #expect(visits.accept(entry, authorized: true, places: places))
+        #expect(!visits.accept(exit, authorized: true, places: places))
         #expect(visits.reading(point: old, places: places)?.label == .work)
         let left = try #require(PlaceCrossing(identifier: place.regionID, entered: false, at: now.addingTimeInterval(2)))
-        await visits.receive(left, authorized: true, places: places, store: store)
+        #expect(visits.accept(left, authorized: true, places: places))
         #expect(visits.reading(point: old, places: places) == nil)
         let fresh = CLLocation(coordinate: other.center.coordinate, altitude: 0, horizontalAccuracy: 50,
                                verticalAccuracy: 50, timestamp: now.addingTimeInterval(3))
         #expect(visits.reading(point: fresh, places: places)?.label == .away)
+    }
+
+    @MainActor @Test func regionStillAppliesAfterAnOvernightStayAndAOneTimeFix() throws {
+        let visits = PlaceVisits()
+        let entry = try #require(PlaceCrossing(identifier: place.regionID, entered: true, at: now.addingTimeInterval(-8 * 3600)))
+        #expect(visits.accept(entry, authorized: true, places: [place]))
+        #expect(!visits.accept(entry, authorized: true, places: [place]))
+        let point = CLLocation(coordinate: place.center.coordinate, altitude: 0, horizontalAccuracy: 25, verticalAccuracy: 25,
+                               timestamp: now.addingTimeInterval(-3600))
+        let reading = try #require(visits.reading(point: point, places: [place]))
+        #expect(reading.current(at: now) == .work)
+        let prior = CallOutcome(at: now.addingTimeInterval(-2 * 86_400), kind: "checkin", response: .badTime, place: .work)
+        let timing = CallTiming(outcomes: [prior], now: now)
+        #expect(timing.score(at: now, place: reading.current(at: now)) < timing.score(at: now, place: nil))
+        let exit = try #require(PlaceCrossing(identifier: place.regionID, entered: false, at: now))
+        #expect(visits.accept(exit, authorized: true, places: [place]))
+        #expect(visits.reading(point: point, places: [place]) == nil)
     }
 }

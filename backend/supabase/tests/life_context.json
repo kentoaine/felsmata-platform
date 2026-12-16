@@ -1,0 +1,12 @@
+{
+  "place": {
+    "contextKind": "place",
+    "context": { "place": "home", "stance": "avoid", "load": "heavy" }
+  },
+  "time": {
+    "contextKind": "time",
+    "context": { "startMinute": 1260, "endMinute": 60, "weekdays": [2, 4], "stance": "suits", "load": "heavy" }
+  },
+  "way": { "contextKind": "way", "context": null },
+  "fact": { "contextKind": "fact", "context": null }
+}

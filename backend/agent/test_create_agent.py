@@ -1,0 +1,168 @@
+import io
+import sys
+import unittest
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+
+import create_agent
+
+
+WITH_PROMPT = ["--update", "sample", "--with-prompt"]
+
+
+class ToolAPI:
+    def __init__(self):
+        self.tools = {}
+        self.ids = []
+        self.saved = None
+        self.omit = None
+        self.model = "gpt-6.1-terra"
+        self.calls = []
+
+    def send(self, method, path, body, key):
+        self.calls.append((method, path, body))
+        url = urlsplit(path)
+        if method == "GET" and url.path == "tools":
+            name = parse_qs(url.query)["search"][0]
+            return {"tools": [{"id": tool_id, "tool_config": config} for tool_id, config in self.tools.items()
+                              if config["name"].startswith(name)]}
+        if method == "POST" and path == "tools":
+            config = body["tool_config"]
+            tool_id = "new-" + config["name"]
+            self.tools[tool_id] = config
+            return {"id": tool_id}
+        if path.startswith("tools/"):
+            tool_id = path.split("/")[1]
+            if method == "PATCH":
+                self.tools[tool_id] = body["tool_config"]
+            return {"tool_config": self.tools[tool_id]}
+        if method == "GET" and path == "agents/sample":
+            ids = [tool_id for tool_id in self.ids if not self.saved or tool_id != self.omit]
+            return {
+                "platform_settings": create_agent.PLATFORM_SETTINGS,
+                "conversation_config": {"agent": {"prompt": {"llm": self.model, "tool_ids": ids}}},
+            }
+        if (method, path) in [("POST", "agents/create"), ("PATCH", "agents/sample")]:
+            self.saved = body
+            self.ids = create_agent.agent_prompt(body).get("tool_ids", self.ids)
+            return {"agent_id": "sample"}
+        raise AssertionError("想定外の呼び出し")
+
+
+class AgentSettingsTests(unittest.TestCase):
+    def setUp(self):
+        self.api = ToolAPI()
+
+    def invoke(self, args):
+        with (
+            patch.object(create_agent, "send", side_effect=self.api.send),
+            patch.object(create_agent.os, "environ", {"FELSMATA_AGENT_LLM": "other"}),
+            patch.object(sys, "argv", ["create_agent.py", "--key-from-stdin", *args]),
+            patch.object(sys, "stdin", io.StringIO("fixture\n")),
+            patch.object(sys, "stdout", io.StringIO()) as output,
+        ):
+            create_agent.main()
+        self.assertEqual(output.getvalue(), "sample\n")
+        self.assertIn(("GET", "agents/sample", None), self.api.calls)
+        return create_agent.agent_prompt(self.api.saved)
+
+    def test_create_pins_model_and_connects_three_client_tools(self):
+        prompt = self.invoke([])
+        self.assertEqual(prompt["llm"], "gpt-6.1-terra")
+        self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "new-find_slots"])
+        self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
+        self.assertEqual(self.api.tools["new-note_item"], create_agent.NOTE_TOOL)
+        self.assertFalse(self.api.tools["new-note_item"]["expects_response"])
+        for name, argument, required in [("check_slot", "start", ["start"]), ("find_slots", "after", [])]:
+            tool = self.api.tools["new-" + name]
+            self.assertEqual(tool["type"], "client")
+            self.assertTrue(tool["expects_response"])
+            self.assertIn(tool["response_timeout_secs"], range(5, 9))
+            self.assertEqual(tool["parameters"]["required"], required)
+            properties = tool["parameters"]["properties"]
+            self.assertEqual(properties[argument]["type"], "string")
+            self.assertEqual(properties["minutes"]["type"], "integer")
+            self.assertIn("25", properties["minutes"]["description"])
+
+    def test_update_changes_model_without_replacing_prompt(self):
+        self.assertEqual(self.invoke(["--update", "sample"]), {"llm": "gpt-6.1-terra"})
+        self.assertEqual(self.api.saved["platform_settings"], create_agent.PLATFORM_SETTINGS)
+        self.assertEqual([path for _, path, _ in self.api.calls], ["agents/sample", "agents/sample"])
+
+    def test_update_with_prompt_preserves_attached_ids_and_creates_only_missing_tools(self):
+        other = {"type": "client", "name": "other"}
+        self.api.ids = ["other", "note"]
+        self.api.tools = {"note": {"type": "client", "name": "note_item"}, "other": other}
+        prompt = self.invoke(WITH_PROMPT)
+        self.assertEqual(prompt["llm"], "gpt-6.1-terra")
+        self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
+        self.assertEqual(prompt["tool_ids"], ["other", "note", "new-check_slot", "new-find_slots"])
+        self.assertEqual(self.api.tools["note"], create_agent.NOTE_TOOL)
+        self.assertEqual(self.api.tools["other"], other)
+        self.api.calls.clear()
+        self.api.tools["new-check_slot"] = {"name": "check_slot", "type": "client", "expects_response": False}
+        self.assertEqual(self.invoke(WITH_PROMPT)["tool_ids"], prompt["tool_ids"])
+        self.assertTrue(self.api.tools["new-check_slot"]["expects_response"])
+        self.assertFalse(any(method == "POST" or (method == "PATCH" and path == "tools/other")
+                             for method, path, _ in self.api.calls))
+
+    def test_create_and_update_reuse_exact_name_in_workspace(self):
+        for args in [[], WITH_PROMPT]:
+            with self.subTest(args=args):
+                self.api = ToolAPI()
+                self.api.tools = {"prefix": {"type": "client", "name": "find_slots_extra"},
+                                  "existing": {"type": "client", "name": "find_slots"}}
+                prompt = self.invoke(args)
+                self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "existing"])
+                self.assertTrue(self.api.tools["existing"]["expects_response"])
+
+    def test_duplicate_name_stops_before_writing_any_tools(self):
+        self.api.ids = ["note"]
+        self.api.tools = {"note": create_agent.NOTE_TOOL, "a": {"type": "client", "name": "find_slots"},
+                          "b": {"type": "client", "name": "find_slots"}}
+        with self.assertRaisesRegex(SystemExit, "find_slots"):
+            self.invoke(WITH_PROMPT)
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+
+    def test_workspace_search_uses_next_page_and_ignores_prefix_match(self):
+        replies = [
+            {"tools": [{"id": "prefix", "tool_config": {"type": "client", "name": "check_slot_other"}}],
+             "has_more": True, "next_cursor": "next+"},
+            {"tools": [{"id": "match", "tool_config": {"type": "client", "name": "check_slot"}}]},
+        ]
+        with patch.object(create_agent, "send", side_effect=replies) as send:
+            self.assertEqual(create_agent.workspace_tool_id("check_slot", "fixture"), "match")
+            self.assertEqual(parse_qs(urlsplit(send.call_args.args[1]).query)["cursor"], ["next+"])
+
+    def test_readback_checks_the_tool_names_even_when_all_ids_are_present(self):
+        self.api.ids = ["note", "check", "find"]
+        self.api.tools = {"note": create_agent.NOTE_TOOL, "check": create_agent.TOOLS["check_slot"],
+                          "find": {"type": "client", "name": "other"}}
+        with patch.object(create_agent, "send", side_effect=self.api.send):
+            agent = self.api.send("GET", "agents/sample", None, "fixture")
+            with self.assertRaisesRegex(SystemExit, "find_slots"):
+                create_agent.check_settings(agent, tools_key="fixture")
+
+    def test_missing_tool_on_readback_fails(self):
+        for args in [[], WITH_PROMPT]:
+            for name in ["note_item", "check_slot", "find_slots"]:
+                with self.subTest(args=args, name=name):
+                    self.api = ToolAPI()
+                    self.api.omit = "new-" + name
+                    with self.assertRaisesRegex(SystemExit, name) as failure:
+                        self.invoke(args)
+                    self.assertNotEqual(failure.exception.code, 0)
+
+    def test_readback_with_wrong_or_missing_model_fails(self):
+        for args in [[], ["--update", "sample"], WITH_PROMPT]:
+            for model in ["other", None]:
+                with self.subTest(args=args, model=model):
+                    self.api = ToolAPI()
+                    self.api.model = model
+                    with self.assertRaisesRegex(SystemExit, r"prompt\.llm") as failure:
+                        self.invoke(args)
+                    self.assertNotEqual(failure.exception.code, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

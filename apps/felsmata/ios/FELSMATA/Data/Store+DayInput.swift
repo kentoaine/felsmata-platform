@@ -25,9 +25,10 @@ extension Store {
         return (Self.sleepNeedMinutes - asleep).rounded() >= 60
     }
 
-    func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
+    func planRequestBody(now: Date, callTitleWindow: Range<Date>? = nil) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
         let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now, readEvents: sources.events)
-        var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now), routine: lifeRoutine)
+        var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now),
+                             routine: lifeRoutine, callTitleWindow: callTitleWindow)
         if lookahead.day == Timestamp.day(now) { input.easeToday = lookahead.easeToday ? true : nil }
         if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
         return (input, schedule)
@@ -45,8 +46,10 @@ extension Store {
     }
 
     func callStartInput(kind: CallKind, now: Date = .now) -> CallStartInput {
-        let (day, schedule) = planRequestBody(now: now)
-        let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
+        let canRead = sources.calendarAvailable()
+        let titleWindow = canRead && profile?.allowsAdditionalAI == true ? LifeBlockSchedule.planWindow(now: now) : nil
+        let (day, schedule) = planRequestBody(now: now, callTitleWindow: titleWindow)
+        let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: canRead ? events : [], now: now)
         let memories = (try? memory.search(kind.memoryQuery, topics: topics, now: now)) ?? []
         let calendar = Timestamp.planCalendar
         let taskOnly = Set(lifeBlocks.filter { $0.blocksTasks && !$0.blocksCalls }.map(\.id))
