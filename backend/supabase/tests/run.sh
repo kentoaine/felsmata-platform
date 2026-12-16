@@ -16,6 +16,9 @@ local_psql() { psql -h "$work" -U postgres -d postgres -v ON_ERROR_STOP=1 -q "$@
 run() { local_psql -f "$1"; }
 run "$here/bootstrap.sql"
 for f in "$here"/../migrations/*.sql; do
+  if [ "${f##*/}" = "20261218000100_fm_task_nodes.sql" ]; then
+    run "$here/task_tree_seed.sql"
+  fi
   if [ "${f##*/}" = "20261210000900_fm_team_task_to_inbox.sql" ]; then
     local_psql -c 'alter default privileges in schema public grant execute on functions to anon' \
       -f "$f" -c 'alter default privileges in schema public revoke execute on functions from anon'
@@ -23,6 +26,7 @@ for f in "$here"/../migrations/*.sql; do
     run "$f"
   fi
 done
+run "$here/task_tree_migration.sql"
 run "$here/rls.sql"
 run "$here/task_completion.sql"
 run "$here/mcp_oauth.sql"
@@ -31,6 +35,9 @@ run "$here/task_actuals.sql"
 run "$here/replace_task_steps.sql"
 sh "$here/replace_task_steps_concurrent.sh" "$work"
 run "$here/task_breakdown.sql"
+run "$here/task_tree.sql"
+run "$here/task_tree_sync.sql"
+run "$here/task_time_actuals.sql"
 run "$here/call_review.sql"
 local_psql -v contexts="$(cat "$here/life_context.json")" -f "$here/life_context.sql"
 run "$here/memory_embeddings.sql"
@@ -41,3 +48,4 @@ run "$here/group_share_concurrent.sql"
 run "$here/group_slack.sql"
 run "$here/group_slack_concurrent.sql"
 run "$here/group_task_links.sql"
+run "$here/task_tree_concurrent.sql"
