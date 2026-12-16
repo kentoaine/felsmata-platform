@@ -242,9 +242,10 @@ export class CallScheduler extends DurableObject<Env> {
     return missed;
   }
 
-  async applyMissed(rule: MissedRule): Promise<void> {
+  async applyMissed(rule: MissedRule, profileWake?: number): Promise<void> {
     const history = await this.history();
-    confirmMissed(history, rule, await this.ctx.storage.get<CallRules>("rules"));
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    confirmMissed(history, rule, { wakeMinutesByWeekday: rules?.wakeMinutesByWeekday, wakeMinutes: profileWake ?? rules?.wakeMinutes });
     await this.ctx.storage.put("history", history);
     const now = Date.now();
     await this.replan(await this.kept(now), now);

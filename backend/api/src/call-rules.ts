@@ -71,11 +71,13 @@ export function weekdayOf(date: string): number {
   return new Date(date).getUTCDay() + 1;
 }
 
-export function wakeAt(rules: CallRules, weekday: number): number | undefined {
+export type WakeRules = Pick<CallRules, "wakeMinutesByWeekday" | "wakeMinutes">;
+
+export function wakeAt(rules: WakeRules, weekday: number): number | undefined {
   return rules.wakeMinutesByWeekday?.[weekday - 1] ?? rules.wakeMinutes;
 }
 
-export function morningBase(rules: CallRules, weekday: number): number | undefined {
+export function morningBase(rules: WakeRules, weekday: number): number | undefined {
   const wake = wakeAt(rules, weekday);
   return wake === undefined ? undefined : wake + 20;
 }

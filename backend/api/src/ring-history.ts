@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { morningBase, type AnchorKind, type CallRules } from "./call-rules";
+import { morningBase, type AnchorKind, type CallRules, type WakeRules } from "./call-rules";
 import { missedReason } from "./ring-decision";
 
 const DAY = 86_400_000;
@@ -48,14 +48,14 @@ export function settleAnswer(history: RingHistory, now: number, answered?: Ancho
   if (history.missed && now - history.missed.at > DAY) delete history.missed;
 }
 
-export function confirmMissed(history: RingHistory, rule: MissedRule, rules: CallRules | undefined): void {
+export function confirmMissed(history: RingHistory, rule: MissedRule, rules: WakeRules): void {
   const { callKind, weekday, at, reason, preferredMinutes } = rule;
   const slot = slotFor(history, callKind, weekday);
   if (slot.feedback && at <= slot.feedback.at) return;
   slot.feedback = { at, reason };
   if (callKind !== "morning") return;
   const previous = history.morningShifts[weekday] ?? 0;
-  const base = rules && morningBase(rules, weekday);
+  const base = morningBase(rules, weekday);
   if (preferredMinutes !== null && base === undefined) throw new Error("missing_wake_target");
   const shift = preferredMinutes !== null && base !== undefined
     ? 15 * Math.round((preferredMinutes - base) / 15)

@@ -1381,10 +1381,10 @@ describe("未応答の着信から本人の確認まで", () => {
   const transcript = [question, reply].join("\n");
   const support = "?supportsMemoryChanges=true&supportsMissedCalls=true";
 
-  async function setup() {
+  async function setup(withLifeContext = false) {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(start);
-    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: withLifeContext ? AI_CONSENT_VERSION : null });
     const { object, values } = makeScheduler(await ringEnv("FEEDBACK"));
     apns(200);
     await object.setDevice(token, "production");
@@ -1401,7 +1401,8 @@ describe("未応答の着信から本人の確認まで", () => {
       if (error instanceof HttpError) return c.json({ error: error.code }, error.status);
       throw error;
     });
-    const bindings = { ...env, CALL_SCHEDULER: { idFromName: () => "user-1", get: () => object } };
+    const bindings = { ...env, ...(withLifeContext ? { ANTHROPIC_API_KEY: "fixture" } : {}),
+      CALL_SCHEDULER: { idFromName: () => "user-1", get: () => object } };
     const request = (path: string, body?: object) => api.request("/calls" + path, {
       method: body ? "POST" : "GET", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }, bindings);
@@ -1465,7 +1466,8 @@ describe("未応答の着信から本人の確認まで", () => {
     await open();
     const text = [question, "本人: 電車で移動中だった", "キャラクター: 何時なら出やすい？", "本人: 8時半なら出られる"].join("\n");
     const repeated = { ...extracted.items[0], group: "memory", title: "朝の電話を8時半に", callRule: { kind: "morning", minutes: 510 } };
-    const { items } = await review({ ...answer, reason: "commuting", preferredMinutes: 510, timeLine: 3 }, text, true, [repeated]);
+    const notes = [{ group: "memory", title: "火曜の朝の電話は8時半ごろにする" }];
+    const { items } = await review({ ...answer, reason: "commuting", preferredMinutes: 510, timeLine: 3 }, text, true, [repeated], notes);
     expect(items).toMatchObject([{ title: "火曜の朝の電話を8:30ごろにする" }]);
     expect((await apply(items.map(item => item.id))).status).toBe(200);
     expect(values.get("history")).toMatchObject({ morningShifts: { 3: 30 }, slots: { "morning:3": { feedback: { reason: "commuting" } } } });
@@ -1480,6 +1482,28 @@ describe("未応答の着信から本人の確認まで", () => {
     expect(items).toMatchObject([{ title: "火曜の朝はその他の理由（記録だけ）", detail: { callRule: { reason: "other" } } }]);
     expect((await apply(items.map(item => item.id))).status).toBe(200);
     expect(JSON.stringify([sent, items, values.get("history")])).not.toContain(title);
+  });
+
+  it("other の説明は通話中のメモにも通常の記憶にも残さない", async () => {
+    const { open, review, sent } = await setup();
+    await open();
+    const reason = "充電が切れていた";
+    const extra = [{ ...extracted.items[0], group: "memory", title: reason }];
+    const { items } = await review({ ...answer, reason: "other" }, question + "\n本人: " + reason + "。", true, extra,
+      [{ group: "memory", title: reason }]);
+    expect(items).toMatchObject([{ title: "火曜の朝はその他の理由（記録だけ）" }]);
+    expect(JSON.stringify(sent)).not.toContain(reason);
+  });
+
+  it("確認待ちの間に端末の規則が消えても、プロフィールの起床を基準に本人の時刻を反映する", async () => {
+    const { open, review, apply, object, values } = await setup();
+    await open();
+    const text = question + "\n本人: 寝てた。8時半なら出られる。";
+    const { items } = await review({ ...answer, preferredMinutes: 510 }, text);
+    await object.clear();
+    expect((await apply(items.map(item => item.id))).status).toBe(200);
+    expect(values.get("history")).toMatchObject({ morningShifts: { 3: 30 } });
+    expect((await object.status()).morning).toBeNull();
   });
 
   it.each([null, { ...answer, sourceLine: 0 }, { ...answer, sourceLine: 100 }, { ...answer, reason: "busy" },
@@ -1503,5 +1527,39 @@ describe("未応答の着信から本人の確認まで", () => {
     expect(await (await request("/pending" + support)).json()).toMatchObject({ calls: [{ items }] });
     expect((await request(prefix + "apply?supportsMemoryChanges=true", { acceptedIds: items.map(i => i.id) })).status).toBe(409);
     expect(values.get("history")).not.toHaveProperty("morningShifts.3");
+  });
+
+  it.each([
+    ["sleeping", "寝ていませんでした"], ["commuting", "移動中じゃありません"], ["busy", "忙しくなかった"],
+    ["other", "答えたくありません"], ["other", "理由は言いません"], ["sleeping", "寝ていたのは友人だよ"],
+  ])("否定や辞退、本人以外の事情で理由を作らない (%#)", async (reason, source) => {
+    const { open, review } = await setup();
+    await open();
+    expect((await review({ ...answer, reason }, question + "\n本人: " + source)).items).toEqual([]);
+  });
+
+  it("別の話題で答えた時刻を電話の希望にすり替えない", async () => {
+    const { open, review } = await setup();
+    await open();
+    const text = transcript + "\nキャラクター: 課題は何時にやる？\n本人: 8時半";
+    expect((await review({ ...answer, preferredMinutes: 510, timeLine: 3 }, text)).items).toEqual([]);
+  });
+
+  it("電話の理由を記憶に重ねず、別に話した長期の事情は生活文脈の提案に残す", async () => {
+    const { open, request } = await setup(true);
+    await open();
+    const recurring = "毎週火曜は1限があり電車で通学する";
+    const changes = ["電話に出られなかったのは通学中だったから", recurring]
+      .map(body => ({ action: "add", body, contextKind: "fact", context: null }));
+    const result = { summary: "", missedAnswer: { ...answer, reason: "commuting" }, items: [] };
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
+      : Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] })));
+    const text = question + "\n本人: 通学中だったよ。\n本人: " + recurring;
+    const finished = await request("/" + callId + "/finish" + support, { transcript: text });
+    expect(await finished.json()).toMatchObject({ items: [
+      { detail: { callRule: { kind: "missed", reason: "commuting" } } },
+      { title: recurring, detail: { memoryChange: { action: "add", contextKind: "fact" } } },
+    ] });
   });
 });

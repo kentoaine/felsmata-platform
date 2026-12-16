@@ -498,9 +498,10 @@ export const calls = new Hono<AppEnv>()
     ]);
     if (outcome.status === "rejected") throw outcome.reason;
     const result = outcome.value;
-    const feedback = missed && "missedAnswer" in result ? confirmedMissed(missed, result.missedAnswer, lines) : undefined;
+    const answer = missed && "missedAnswer" in result ? confirmedMissed(missed, result.missedAnswer, lines) : undefined;
+    const feedback = answer?.rule;
     const protectedText = (text: string | null) => !!question && !!text && !suitableMemory(text);
-    const missedNote = (text: string) => !!question && repeatsMissed(text, feedback);
+    const missedNote = (text: string) => !!question && repeatsMissed(text, lines, answer);
     const restNotes = noted.filter(isRestNote);
     const isRest = (item: Extracted) => item.restMinutes !== null || isRestNote(item)
       || (item.notedIndex !== null && isRestNote(noted[item.notedIndex]));
@@ -639,6 +640,8 @@ export const calls = new Hono<AppEnv>()
       if (item.accepted === false) throw new HttpError(409, "call_items_changed");
       return [rule.data];
     });
+    const profileWake = feedback.some((rule) => rule.callKind === "morning" && rule.preferredMinutes !== null)
+      ? (await loadProfile(db, c.var.user.userId)).wake_minutes : undefined;
     const changes = applyChanges(items.filter((item) => wanted.has(item.id) && item.accepted !== true), Date.now());
     const applied = await db.rpc("fm_apply_call_review", {
       p_call_id: callId,
@@ -649,7 +652,7 @@ export const calls = new Hono<AppEnv>()
     }, z.number().int().nullable());
     if (applied === null) throw new HttpError(409, "call_items_changed");
     if (applied === ids.length) {
-      for (const rule of feedback) await schedulerFor(c.env, c.var.user.userId).applyMissed(rule);
+      for (const rule of feedback) await schedulerFor(c.env, c.var.user.userId).applyMissed(rule, profileWake);
     }
     // 反映は済んでいる。合意した時刻の電話を置けなくても、アプリが次に着信の規則を送るときに置き直す。
     const [{ decomposed, failed }] = await Promise.all([
