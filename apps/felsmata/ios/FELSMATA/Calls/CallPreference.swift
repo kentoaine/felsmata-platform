@@ -2,13 +2,19 @@ import Foundation
 import GRDB
 
 struct CallRuleDTO: Codable, Equatable {
-    enum Kind: String, Codable { case morning, evening, stopMorning, stopEvening, avoid }
+    enum Kind: String, Codable { case morning, evening, stopMorning, stopEvening, avoid, missed }
+    enum MissedReason: String, Codable { case sleeping, commuting, busy, unnoticed, other }
     var kind: Kind
     var minutes: Int?
     var weekdays: Set<Int>?
     var startMinute: Int?
     var endMinute: Int?
     var blocksTasks: Bool?
+    var callKind: CallKind?
+    var weekday: Int?
+    var at: Int64?
+    var reason: MissedReason?
+    var preferredMinutes: Int?
 }
 
 struct PlacementRuleDTO: Codable, Equatable {
@@ -52,6 +58,7 @@ extension PlacementRuleDTO {
 
 enum CallPreference: Equatable {
     case morning(Int?), evening(Int?), avoid(LifeBlock.Schedule, blocksTasks: Bool)
+    case missed(CallKind, adjustsMorning: Bool)
 
     init?(_ rule: CallRuleDTO) {
         switch rule.kind {
@@ -63,6 +70,13 @@ enum CallPreference: Equatable {
             self = .evening(minutes)
         case .stopMorning: self = .morning(nil)
         case .stopEvening: self = .evening(nil)
+        case .missed:
+            guard let kind = rule.callKind, kind == .morning || kind == .evening,
+                  let weekday = rule.weekday, (1...7).contains(weekday), let at = rule.at, at >= 0,
+                  let reason = rule.reason, rule.preferredMinutes.map({ (0..<1440).contains($0) }) ?? true,
+                  rule.minutes == nil, rule.weekdays == nil, rule.startMinute == nil,
+                  rule.endMinute == nil, rule.blocksTasks == nil else { return nil }
+            self = .missed(kind, adjustsMorning: kind == .morning && (rule.preferredMinutes != nil || reason == .sleeping))
         case .avoid:
             guard let days = rule.weekdays, let start = rule.startMinute, let end = rule.endMinute,
                   let tasks = rule.blocksTasks else { return nil }
@@ -77,6 +91,7 @@ enum CallPreference: Equatable {
         case .morning: "sunrise"
         case .evening: "moon"
         case .avoid: "phone.down"
+        case .missed: "phone.arrow.down.left"
         }
     }
 
@@ -89,12 +104,16 @@ enum CallPreference: Equatable {
         case let .morning(minutes): return "朝 \(time(minutes))"
         case let .evening(minutes): return "夜 \(time(minutes))"
         case let .avoid(schedule, _): return schedule.summary
+        case let .missed(kind, _): return kind == .morning ? "朝の電話" : "夜の電話"
         }
     }
 
     var note: String {
-        guard case let .avoid(_, tasks) = self else { return "" }
-        return tasks ? "電話と作業を避ける" : "電話だけ避ける"
+        switch self {
+        case let .avoid(_, tasks): tasks ? "電話と作業を避ける" : "電話だけ避ける"
+        case .missed(_, true): "おまかせのときに反映"
+        default: ""
+        }
     }
 }
 
@@ -105,8 +124,11 @@ extension Store {
         var blocks = localBlocks
         for rule in rules {
             switch rule {
-            case let .morning(minutes): patch.morningCallMinutes = .some(minutes)
+            case let .morning(minutes):
+                patch.morningCallMinutes = .some(minutes)
+                if minutes != nil { patch.morningCallAuto = false }
             case let .evening(minutes): patch.eveningCallMinutes = .some(minutes)
+            case .missed: break
             case let .avoid(schedule, tasks):
                 blocks.append(LifeBlock(kind: .other, blocksTasks: tasks, blocksCalls: true, schedule: schedule))
             }

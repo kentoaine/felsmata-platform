@@ -4,8 +4,32 @@ import type { CallContextInput } from "./call-context";
 import { NUDGE_AFTER_MS, NUDGE_EARLY_START_MS, startedAsAgreed } from "./call-rules";
 import type { Db } from "./db";
 import type { Env } from "./env";
-import { askChoice, type CallStyle } from "./jev";
+import { askChoice, rateBand } from "./jev";
 import { hasAIConsent } from "./routes/profile";
+
+const countBand = z.enum(["0", "1-3", "4-7", "8+"]);
+const styleState = z.strictObject({
+  kind: z.enum(["morning", "evening", "checkin", "nudge"]),
+  period: z.enum(["morning", "afternoon", "evening", "night"]),
+  open_tasks: countBand,
+  due_48h: z.enum(["0", "1", "2+"]),
+  focus_blocks: countBand,
+  agreed_today: z.enum(["yes", "no"]),
+  on_time_7d: z.enum(["rarely", "sometimes", "usually", "unknown"]),
+  plan_load: z.enum(["sparse", "moderate", "full", "unknown"]),
+});
+
+const styleQuestion = {
+  name: "style",
+  state: styleState,
+  instructions: "予定とタスクの確認をどう進めるか。朝は順に確認し、詰まっている場合は数を絞る。unknown は判断材料にしない。",
+  criteria: {
+    confirm_all: "予定とタスクを確かめ、配置の案を順に相談する。",
+    one_only: "短く話し、次の1つだけ決める。",
+    reduce: "進める数を減らす提案から入る。",
+  },
+};
+export type CallStyle = keyof typeof styleQuestion.criteria;
 
 const HOUR = 3_600_000;
 const timestamp = z.iso.datetime({ offset: true });
@@ -23,8 +47,7 @@ async function startRate(db: Db, now: number, signal: AbortSignal) {
     const start = Date.parse(row.planned_at);
     return row.fm_focus_sessions.some(({ started_at }) => startedAsAgreed(start, Date.parse(started_at)));
   }).length;
-  const rate = onTime / rows.length;
-  return rate < 0.5 ? "rarely" : rate < 0.8 ? "sometimes" : "usually";
+  return rateBand(onTime / rows.length);
 }
 
 function count(n: number) {
@@ -39,7 +62,7 @@ export async function chooseCallStyle(
   if (plan.level === "low" || plan.pacing.eased) return "reduce";
   const fallback = kind === "morning" ? "confirm_all" : kind === "checkin" ? "one_only" : undefined;
   if (!hasAIConsent(profile)) return fallback;
-  const choice = await askChoice(env, async (signal) => {
+  const choice = await askChoice(env, styleQuestion, async (signal): Promise<z.infer<typeof styleState>> => {
     const at = Date.parse(now);
     const hour = localMinuteOfDay(at, env.TIME_ZONE) / 60;
     const due = tasks.filter((task) => {

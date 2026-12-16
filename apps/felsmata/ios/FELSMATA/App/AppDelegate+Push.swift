@@ -1,5 +1,15 @@
 import BackgroundTasks
 import UIKit
+import UserNotifications
+
+enum CallAlert {
+    static func kind(userInfo: [AnyHashable: Any], action: String) -> CallKind? {
+        guard action == UNNotificationDefaultActionIdentifier,
+              let value = userInfo["callKind"] as? String, let kind = CallKind(rawValue: value),
+              kind == .morning || kind == .evening else { return nil }
+        return kind
+    }
+}
 
 extension AppDelegate {
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

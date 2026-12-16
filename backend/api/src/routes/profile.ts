@@ -6,6 +6,7 @@ import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
+import { schedulerFor } from "../scheduler";
 
 const source = z.enum(["oura", "apple"]);
 export const AI_CONSENT_VERSION = "ai-v2";
@@ -24,6 +25,7 @@ const profilePatch = z.object({
   bedtimeMinutes: z.number().int().min(1200).max(1680).optional(),
   wakeMinutes: z.number().int().min(240).max(720).optional(),
   morningCallMinutes: z.number().int().min(240).max(780).nullable().optional(),
+  morningCallAuto: z.boolean().optional(),
   eveningCallMinutes: z.number().int().min(1080).max(1560).nullable().optional(),
   metricSources: z.object({ sleep: source, hrv: source, resting_heart_rate: source }).optional(),
   onboarded: z.literal(true).optional(),
@@ -84,11 +86,13 @@ export const profile = new Hono<AppEnv>()
       ...(patch.bedtimeMinutes === undefined ? {} : { bedtime_minutes: patch.bedtimeMinutes }),
       ...(patch.wakeMinutes === undefined ? {} : { wake_minutes: patch.wakeMinutes }),
       ...(patch.morningCallMinutes === undefined ? {} : { morning_call_minutes: patch.morningCallMinutes }),
+      ...(patch.morningCallAuto === undefined ? {} : { morning_call_auto: patch.morningCallAuto }),
       ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
       ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
       ...(patch.onboarded ? { onboarded_at: now } : {}),
       updated_at: now,
     }, profileRow);
+    if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(Date.parse(now));
     if (patch.categories && patch.categories.length > 0) {
       await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
     }

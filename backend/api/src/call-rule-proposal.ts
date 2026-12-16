@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { missedLabel, type MissedRule } from "./ring-history";
 
 const minute = z.number().int().min(0).max(1439);
 
@@ -22,8 +23,19 @@ function clock(minutes: number): string {
   return `${String(Math.floor(minutes / 60))}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-export function ruleTitle(rule: Rule): string {
+export function ruleTitle(rule: Rule | MissedRule): string {
   switch (rule.kind) {
+    case "missed": {
+      const label = missedLabel(rule.weekday, rule.callKind);
+      if (rule.callKind === "morning") {
+        if (rule.preferredMinutes !== null) return `${label}の電話を${clock(rule.preferredMinutes)}ごろにする`;
+        if (rule.reason === "sleeping") return `${label}の電話を30分おそくする`;
+      }
+      const reason = {
+        sleeping: "寝ていた", commuting: "移動中", busy: "手が離せなかった", unnoticed: "気づかなかった", other: "その他の理由",
+      }[rule.reason];
+      return `${label}は${reason}（記録だけ）`;
+    }
     case "morning": return `朝の電話を ${clock(rule.minutes)} に`;
     case "evening": return `夜の電話を ${clock(rule.minutes)} に`;
     case "stopMorning": return "朝の電話を止める";
@@ -36,8 +48,8 @@ export function ruleTitle(rule: Rule): string {
   }
 }
 
-export function lastRuleOnly<T extends { detail: { callRule: Rule | null } }>(rows: T[]): T[] {
-  const key = (rule: Rule) => rule.kind === "avoid"
+export function lastRuleOnly<T extends { detail: { callRule: Rule | MissedRule | null } }>(rows: T[]): T[] {
+  const key = (rule: Rule | MissedRule) => rule.kind === "missed" ? `${rule.callKind}:${String(rule.weekday)}` : rule.kind === "avoid"
     ? `${orderedDays(rule.weekdays).join(",")}:${String(rule.startMinute)}:${String(rule.endMinute)}`
     : rule.kind === "morning" || rule.kind === "stopMorning" ? "morning" : "evening";
   const last = new Map<string, T>();

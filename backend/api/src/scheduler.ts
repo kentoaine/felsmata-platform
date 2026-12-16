@@ -1,8 +1,14 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
-import { deliverBackgroundPush, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
-import { allowsCall, canNudge, placeNudges, planCalls, retryAfter, type AnchorKind, type CallRules } from "./call-rules";
+import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
+import {
+  allowsCall, canNudge, canRetry, placeAnchor, placeNudges, planCalls, reconsiderAt, RETRY_AFTER_MS, retryAfter, weekdayOf,
+  type AnchorKind, type CallRules,
+} from "./call-rules";
 import type { Env } from "./env";
+import type { CallKind } from "./models";
+import { chooseRing, type RingDecision } from "./ring-decision";
+import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
 import { logUpstreamStatus } from "./upstream-log";
 
 const RING_SECONDS = 60;
@@ -11,6 +17,7 @@ const LATE_LIMIT_MS = 10 * 60_000;
 const BUSY_KEPT_MS = 86_400_000;
 const NUDGE_HISTORY_MS = 48 * 60 * 60_000;
 const SYNC_LEAD_MS = 25 * 60_000;
+const RECONSIDER_MS = 30 * 60_000;
 const devices = {
   voip: { token: "voipToken", environment: "voipEnvironment", registeredAt: "deviceRegisteredAt" },
   push: { token: "pushToken", environment: "pushEnvironment", registeredAt: "pushRegisteredAt" },
@@ -53,6 +60,7 @@ interface Stored {
   test?: true;
   /** 朝・夜に出なかったときの鳴らし直し。出たら消す。 */
   retry?: true;
+  reconsiderFrom?: number;
   /** 朝・夜がどの日のぶんか。鳴らしたら、その日を済みにする。 */
   date?: string;
 }
@@ -62,7 +70,9 @@ export interface RingRecord {
   at: string;
   kind: RingKind;
   test: boolean;
-  outcome: "sent" | "failed" | "no_device";
+  outcome: "sent" | "failed" | "no_device" | "skipped";
+  decision?: RingDecision;
+  decisionSource?: "jev" | "default";
   status: number | null;
   reason: string | null;
 }
@@ -90,8 +100,11 @@ export function upcoming(calls: Stored[], now: number): Stored[] {
     .filter((call) => !seen.has(call.at) && seen.add(call.at));
 }
 
-export function ringRecord(call: Stored, now: number, result: PushResult | null): RingRecord {
-  const base = { at: new Date(now).toISOString(), kind: call.kind, test: call.test === true };
+type Decision = Required<Pick<RingRecord, "decision" | "decisionSource">>;
+
+export function ringRecord(call: Stored, now: number, result: PushResult | null, decision?: Decision): RingRecord {
+  const base = { at: new Date(now).toISOString(), kind: call.kind, test: call.test === true, ...decision };
+  if (decision?.decision === "skip") return { ...base, outcome: "skipped", status: null, reason: null };
   if (!result) return { ...base, outcome: "no_device", status: null, reason: null };
   if (result.ok) return { ...base, outcome: "sent", status: 200, reason: null };
   return { ...base, outcome: "failed", status: result.status, reason: result.reason };
@@ -121,7 +134,7 @@ function environmentOf(registration: Map<string, unknown>, channel: Channel): Ap
 }
 
 function nextAnchorAt(calls: Stored[], kind: AnchorKind): string | null {
-  const anchor = calls.find((call) => call.kind === kind && call.date !== undefined);
+  const anchor = calls.find((call) => call.kind === kind && call.date !== undefined && !call.retry);
   return anchor ? new Date(anchor.at).toISOString() : null;
 }
 
@@ -149,13 +162,21 @@ export class CallScheduler extends DurableObject<Env> {
     if (channel === "push") await this.arm(await this.stored());
   }
 
-  async setRules(input: z.output<typeof callRulesInput>): Promise<void> {
+  async setRules(
+    input: z.output<typeof callRulesInput> & Pick<CallRules, "morningCallAuto" | "wakeMinutes">,
+    consentedAt?: number,
+  ): Promise<void> {
     const now = Date.now();
     const rules: CallRules = {
       ...input,
       busy: input.busy.filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
       avoidCalls: (input.avoidCalls ?? []).filter((span) => span.end > span.start && span.end > now - BUSY_KEPT_MS),
     };
+    if (rules.aiConsent) {
+      const revokedAt = await this.ctx.storage.get<number>("aiRevokedAt");
+      if (revokedAt !== undefined && !(consentedAt !== undefined && consentedAt > revokedAt)) rules.aiConsent = false;
+    }
+    if (!rules.aiConsent) delete rules.place;
     await this.ctx.storage.put("rules", rules);
     await this.replan(await this.kept(now), now);
   }
@@ -177,15 +198,78 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
-    await this.ctx.storage.delete(["rules", "done", "calls", "agreed", "focusStarts", "sync", "syncDone",
+    await this.ctx.storage.delete(["rules", "done", "calls", "agreed", "focusStarts", "sync", "syncDone", "delivering",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
+    const history = await this.ctx.storage.get<RingHistory>("history");
+    if (history) {
+      delete history.pending;
+      delete history.missed;
+      await this.ctx.storage.put("history", history);
+    }
     await this.ctx.storage.deleteAlarm();
   }
 
-  /** 朝・夜の通話が始まった。その種類の鳴らし直しを取り消す。 */
-  async answered(kind: AnchorKind): Promise<void> {
-    const calls = await this.stored();
-    await this.save(calls.filter((call) => !(call.retry && call.kind === kind)));
+  async revokeAIConsent(at = Date.now()): Promise<void> {
+    const previous = await this.ctx.storage.get<number>("aiRevokedAt");
+    await this.ctx.storage.put("aiRevokedAt", Math.max(previous ?? 0, at));
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    if (!rules) return;
+    delete rules.place;
+    await this.ctx.storage.put("rules", { ...rules, aiConsent: false });
+  }
+
+  /** 鳴らし直しを取り消し、質問する未応答を一つの通話にだけ渡す。 */
+  async answered(kind: CallKind): Promise<MissedCall | undefined> {
+    if (kind === "nudge") return;
+    const missed = await this.ctx.storage.transaction(async (txn) => {
+      const sending = await txn.get<MissedCall>("delivering");
+      const saved = await txn.get<RingHistory>("history");
+      if (!saved?.pending && !saved?.missed && sending?.kind !== kind) return;
+      const history: RingHistory = saved ?? { slots: {}, morningShifts: {} };
+      if (sending?.kind === kind) {
+        await txn.delete("delivering");
+        history.pending = { ...sending, until: Date.now() + RING_SECONDS * 1000 };
+      }
+      settleAnswer(history, Date.now(), kind === "morning" || kind === "evening" ? kind : undefined);
+      const question = history.missed;
+      delete history.missed;
+      await txn.put("history", history);
+      return question;
+    });
+    if (kind === "morning" || kind === "evening" || missed) {
+      const now = Date.now();
+      await this.save((await this.stored()).filter((call) =>
+        !call.retry || (call.kind !== kind && !(call.kind === missed?.kind && call.at <= now))));
+    }
+    return missed;
+  }
+
+  async restoreUnasked(question: MissedCall): Promise<void> {
+    await this.ctx.storage.transaction(async (txn) => {
+      const history = await txn.get<RingHistory>("history");
+      if (!history || !await txn.get<CallRules>("rules") || (history.missed && history.missed.at >= question.at)) return;
+      history.missed = question;
+      settleAnswer(history, Date.now());
+      await txn.put("history", history);
+    });
+  }
+
+  async applyMissed(rule: MissedRule, profileWake?: number): Promise<void> {
+    const history = await this.history();
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    confirmMissed(history, rule, { wakeMinutesByWeekday: rules?.wakeMinutesByWeekday, wakeMinutes: profileWake ?? rules?.wakeMinutes });
+    await this.ctx.storage.put("history", history);
+    const now = Date.now();
+    await this.replan(await this.kept(now), now);
+  }
+
+  private async history(): Promise<RingHistory> {
+    return await this.ctx.storage.get<RingHistory>("history") ?? { slots: {}, morningShifts: {} };
+  }
+
+  private async rules(): Promise<CallRules | undefined> {
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    return rules && { ...rules, morningShifts: (await this.history()).morningShifts };
   }
 
   /** いまから afterSeconds 秒後に 1 回鳴らす。予定の着信と同じ経路（アラーム → APNs）を通る。 */
@@ -223,54 +307,105 @@ export class CallScheduler extends DurableObject<Env> {
     const now = Date.now();
     const sync = await this.takeSync(now);
     const calls = upcoming(await this.stored(), now);
-    const rules = await this.ctx.storage.get<CallRules>("rules");
+    const rules = await this.rules();
     const sentNudges = await this.sentNudges(now);
     const due = calls.filter((call) => call.at <= now
       && (call.kind !== "nudge" || call.test || canNudge(this.nudgeRules(rules), now, sentNudges)));
+    const call = due.at(-1);
+    const history = await this.history();
+    if (history.pending || history.missed) {
+      if (call?.retry && history.pending?.kind === call.kind && allowsCall(rules, now)) {
+        history.pending.until = now + RING_SECONDS * 1000;
+      }
+      settleAnswer(history, now);
+      await this.ctx.storage.put("history", history);
+    }
+    let decision: Decision | undefined;
+    if (call && !call.test && !call.retry && isAnchor(call.kind) && call.date && rules) {
+      const slot = slotFor(history, call.kind, weekdayOf(call.date));
+      const choice = await chooseRing(this.env, rules, call.kind, call.date, now, slot.answers, slot.feedback?.reason)
+        .catch(() => undefined);
+      const latest = await this.rules();
+      if (!latest) return;
+      const ready = Date.now();
+      const stillDue = call.reconsiderFrom === undefined ? placeAnchor(latest, call.kind, call.date) === call.at
+        : reconsiderAt(latest, call.date, ready) === ready;
+      if (!stillDue || !allowsCall(latest, ready)
+        || (call.kind === "morning" ? latest.morningMinutes : latest.eveningMinutes) === null) {
+        await this.replan(await this.kept(now, call), now);
+        return;
+      }
+      const action = latest.aiConsent ? choice : undefined;
+      decision = {
+        decision: action === "skip" && call.reconsiderFrom !== undefined ? "notify" : action ?? "ring",
+        decisionSource: action ? "jev" : "default",
+      };
+    }
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     for (const { kind, date } of due) {
       if (isAnchor(kind) && date !== undefined && date > (done[kind] ?? "")) done[kind] = date;
     }
     await this.ctx.storage.put("done", done);
-    const call = due.at(-1);
-    let retryAt: number | null = null;
-    if (call && (call.test || allowsCall(await this.ctx.storage.get<CallRules>("rules"), now))) {
-      const result = await this.deliver("voip", (device) => deliverVoipPush(this.env, device, {
-        callId: crypto.randomUUID(),
-        kind: call.kind,
-        expiresAt: new Date(now + RING_SECONDS * 1000).toISOString(),
-      }));
-      const rings = await this.storedRings();
-      const record = ringRecord(call, now, result);
-      if (isSentNudge(record)) sentNudges.push(now);
-      await this.ctx.storage.put({ rings: [...rings, record].slice(-MAX_RING_RECORDS), sentNudges });
-      if (isAnchor(call.kind) && call.date !== undefined && !call.retry && shouldRetry(result)) {
-        retryAt = retryAfter(await this.ctx.storage.get<CallRules>("rules"), now);
-      }
-    }
-    // 送信の間に届いた試しの着信や応答を消さないよう、保存済みの予定から読み直す。
-    const kept = upcoming(await this.stored(), now).filter((c) => c.at > now && (c.test || c.retry));
-    if (retryAt !== null && call) kept.push({ at: retryAt, kind: call.kind, retry: true });
+    const extra = call && (call.test || allowsCall(await this.ctx.storage.get<CallRules>("rules"), Date.now()))
+      ? await this.dispatch(call, decision, sentNudges) : undefined;
+    if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
+    const kept = (await this.kept(now, call)).filter((other) => other.at > now);
+    if (extra) kept.push(extra);
     await this.replan(kept, now);
-    // 次の着信を先に予約する。同期の失敗で同じアラーム（着信を含む）が再実行されないようにする。
-    if (sync) {
-      try {
-        await this.deliver("push", (device) => deliverBackgroundPush(this.env, device));
-      } catch {
-        logUpstreamStatus("APNs", "background_push", 0);
-      }
+    if (sync) await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
+  }
+
+  private async dispatch(call: Stored, decision: Decision | undefined, sentNudges: number[]): Promise<Stored | undefined> {
+    const now = Date.now();
+    const { kind, date } = call;
+    const anchor = isAnchor(kind) && date && !call.test ? { kind, weekday: weekdayOf(date), at: now } : undefined;
+    const ring = !decision || decision.decision === "ring";
+    let result: PushResult | null = null;
+    if (ring) {
+      if (anchor) await this.ctx.storage.put("delivering", call.retry ? (await this.history()).pending ?? anchor : anchor);
+      result = await this.deliver("voip", (device) => deliverVoipPush(this.env, device, {
+        callId: crypto.randomUUID(), kind, expiresAt: new Date(now + RING_SECONDS * 1000).toISOString(),
+      }), "voip_push");
+    } else if (anchor && decision.decision === "notify") {
+      result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, anchor.kind), "alert_push");
     }
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    if (anchor && !rules) return;
+    const rings = await this.storedRings();
+    const record = ringRecord(call, now, result, decision);
+    if (isSentNudge(record)) sentNudges.push(now);
+    await this.ctx.storage.put({ rings: [...rings, record].slice(-MAX_RING_RECORDS), sentNudges });
+    if (!anchor) return;
+    if (decision?.decision === "skip") return { ...call, reconsiderFrom: now + RECONSIDER_MS };
+    if (!ring || !await this.ctx.storage.delete("delivering")) return;
+    const retryAt = !call.retry && shouldRetry(result) ? retryAfter(rules, now) : null;
+    if (result?.ok) {
+      const history = await this.history();
+      const until = call.retry ? now + RING_SECONDS * 1000
+        : now + RETRY_AFTER_MS + (retryAt === null ? 0 : RING_SECONDS * 1000);
+      history.pending = { ...(call.retry ? history.pending ?? anchor : anchor), until };
+      await this.ctx.storage.put("history", history);
+    }
+    return retryAt === null ? undefined : { at: retryAt, kind, date, retry: true };
   }
 
   /** 送信中に再登録された端末を消したり、宛先を書き戻したりしない。 */
-  private async deliver(channel: Channel, send: (device: PushDevice) => Promise<Delivery>): Promise<PushResult | null> {
+  private async deliver(
+    channel: Channel, send: (device: PushDevice) => Promise<Delivery>, resource: "voip_push" | "background_push" | "alert_push",
+  ): Promise<PushResult | null> {
     const keys = devices[channel];
     const names = Object.values(keys);
     const registration = await this.ctx.storage.get<string>(names);
     const token = registration.get(keys.token);
     if (!token) return null;
     const environment = environmentOf(registration, channel);
-    const delivery = await send({ token, environment });
+    let delivery: Delivery;
+    try {
+      delivery = await send({ token, environment });
+    } catch {
+      logUpstreamStatus("APNs", resource, 0);
+      return { ok: false, status: 0, reason: "NetworkError", unregistered: false };
+    }
     const { result } = delivery;
     if (result.ok ? delivery.environment !== environment : result.unregistered) {
       const current = await this.ctx.storage.get<string>(names);
@@ -294,12 +429,19 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から、合意した時刻の電話は合意と集中の記録から置き直す。 */
   private async replan(kept: Stored[], now: number): Promise<void> {
-    const rules = await this.ctx.storage.get<CallRules>("rules");
+    const rules = await this.rules();
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
-    const remaining = kept.filter((call) => call.test || (allowsCall(rules, call.at)
-      && (call.kind === "morning" ? rules?.morningMinutes : rules?.eveningMinutes) !== null));
+    const remaining = kept.flatMap((call) => {
+      if (call.test) return [call];
+      if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
+      if (call.reconsiderFrom !== undefined && call.date) {
+        const at = reconsiderAt(rules, call.date, Math.max(now, call.reconsiderFrom));
+        return at === null ? [] : [{ ...call, at }];
+      }
+      return canRetry(rules, call.at) ? [call] : [];
+    });
     const nudges = placeNudges(this.nudgeRules(rules), agreed, focusStarts, now, await this.sentNudges(now));
     await this.save([...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);
   }
@@ -314,8 +456,13 @@ export class CallScheduler extends DurableObject<Env> {
     return times.filter((at) => at > now - NUDGE_HISTORY_MS);
   }
 
-  private async kept(now: number): Promise<Stored[]> {
-    return upcoming(await this.stored(), now).filter((call) => call.test || call.retry);
+  private async kept(now: number, handled?: Stored): Promise<Stored[]> {
+    return upcoming(await this.stored(), now).filter((call) => {
+      if (call.test || call.retry) return true;
+      if (call.reconsiderFrom === undefined) return false;
+      // 判断の途中で同期が入ると、同じ見直しでも予約時刻は変わりうる。
+      return handled?.kind !== call.kind || handled.date !== call.date || handled.reconsiderFrom !== call.reconsiderFrom;
+    });
   }
 
   private async stored(): Promise<Stored[]> {
@@ -342,8 +489,8 @@ export class CallScheduler extends DurableObject<Env> {
     if (next !== undefined && await this.ctx.storage.get<string>(devices.push.token)) {
       const done = (await this.ctx.storage.get<Done>("syncDone")) ?? {};
       const pending = await this.ctx.storage.get<Sync>("sync");
-      for (const { at, kind, date } of calls) {
-        if (!isAnchor(kind) || !date || date <= (done[kind] ?? "") || at <= now) continue;
+      for (const { at, kind, date, retry, reconsiderFrom } of calls) {
+        if (retry || reconsiderFrom !== undefined || !isAnchor(kind) || !date || date <= (done[kind] ?? "") || at <= now) continue;
         const syncAt = at - SYNC_LEAD_MS;
         // 別の着信の送信中に時刻を過ぎた同期も、元の予約が続いていれば残す。
         const scheduled = pending?.kind === kind && pending.date === date && pending.at === syncAt;
@@ -354,7 +501,9 @@ export class CallScheduler extends DurableObject<Env> {
     }
     if (sync) await this.ctx.storage.put("sync", sync);
     else await this.ctx.storage.delete("sync");
-    if (next !== undefined) await this.ctx.storage.setAlarm(Math.max(Math.min(next, sync?.at ?? next), now + 1000));
+    const deadline = (await this.ctx.storage.get<RingHistory>("history"))?.pending?.until;
+    const alarm = Math.min(next ?? Infinity, sync?.at ?? Infinity, deadline ?? Infinity);
+    if (Number.isFinite(alarm)) await this.ctx.storage.setAlarm(Math.max(alarm, now + 1000));
     else await this.ctx.storage.deleteAlarm();
   }
 }

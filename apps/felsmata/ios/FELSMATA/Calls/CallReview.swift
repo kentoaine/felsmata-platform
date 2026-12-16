@@ -140,7 +140,14 @@ struct ReviewItem: Identifiable, Equatable {
         if group == .memory, let proposal = item.detail.callRule {
             guard weight == nil, let rule = CallPreference(proposal) else { return nil }
             callRule = rule
-            title = rule.title
+            if case .missed = rule {
+                let label = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !label.isEmpty, item.detail.taskId == nil, item.detail.taskTitle == nil,
+                      item.detail.startAt == nil, item.detail.dueAt == nil, item.detail.minutes == nil else { return nil }
+                title = label
+            } else {
+                title = rule.title
+            }
             note = rule.note
             on = false
             return

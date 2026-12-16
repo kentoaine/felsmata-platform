@@ -48,6 +48,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let request = response.notification.request
+        if request.trigger is UNPushNotificationTrigger,
+           let kind = CallAlert.kind(userInfo: request.content.userInfo, action: response.actionIdentifier) {
+            await model.readyStore()?.startCall(kind)
+            return
+        }
         if request.content.categoryIdentifier == EventEnd.prefix,
            let value = request.content.userInfo["owner"] as? String, let owner = UUID(uuidString: value) {
             await model.respondToEvent(id: request.identifier, owner: owner,

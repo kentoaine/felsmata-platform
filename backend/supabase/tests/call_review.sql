@@ -166,6 +166,26 @@ begin
     or (select accepted from public.fm_call_items where id = dup_item) is distinct from false
     or exists (select 1 from public.fm_memories where call_id = call)
     then raise exception '電話の規則の承認結果が一致しない'; end if;
+
+  insert into public.fm_calls (kind, missed_call) values ('manual', '{"kind":"morning","weekday":3,"at":1}') returning id into call;
+  begin
+    update public.fm_calls set missed_call = missed_call || '{"text":"本文"}'::jsonb where id = call;
+    raise exception '質問に自由文を追加できた';
+  exception when check_violation then null;
+  end;
+  begin
+    update public.fm_calls set kind = 'nudge' where id = call;
+    raise exception '取りかかりの電話に未応答を関連付けられた';
+  exception when check_violation then null;
+  end;
+  insert into public.fm_call_items (call_id, item_group, title, detail)
+    values (call, 'memory', '火曜の朝の電話を30分おそくする',
+      '{"callRule":{"kind":"missed","callKind":"morning","weekday":3,"at":1,"reason":"sleeping","preferredMinutes":null}}')
+    returning id into memory_item;
+  update public.fm_calls set missed_call = null where id = call;
+  if public.fm_apply_call_review(call, array[memory_item], '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 1
+    or exists (select from public.fm_memories where call_id = call)
+    then raise exception '未応答の承認が自由文の記憶と分かれていない'; end if;
 end
 $$;
 

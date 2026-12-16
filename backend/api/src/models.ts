@@ -13,6 +13,7 @@ export const profileRow = z.object({
   bedtime_minutes: z.number().int(),
   wake_minutes: z.number().int(),
   morning_call_minutes: z.number().int().nullable(),
+  morning_call_auto: z.boolean().optional(),
   evening_call_minutes: z.number().int().nullable(),
   metric_sources: z.record(z.string(), z.string()),
   onboarded_at: z.string().nullable(),

@@ -3,14 +3,16 @@ import { selectCallMemories } from "./call-memories";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
 import { eveningGoal, type eveningCandidates } from "./evening";
-import type { CallStyle } from "./jev";
+import type { CallStyle } from "./call-style";
 import type { CallKind, MemoryRow, ProfileRow, TaskWithSteps } from "./models";
+import { missedLabel, type MissedCall } from "./ring-history";
 import { hasAIConsent } from "./routes/profile";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
 export interface CallContextInput extends Partial<CallPlanContext> {
   kind: CallKind;
   style?: CallStyle;
+  missedCall?: MissedCall;
   now: string;
   timeZone: string;
   profile: ProfileRow;
@@ -239,6 +241,11 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     const rest = `休息の案: ${at(start)} から${String(minutes)}分（1回だけ提案）`;
     if (input.style === "one_only" && proposals.length) goal += `作業とは別に、${rest}。本人が受け入れたときだけ拾う。`;
     else proposals.push(rest);
+  }
+  if (input.missedCall && input.kind !== "nudge") {
+    const { weekday, kind } = input.missedCall;
+    const label = missedLabel(weekday, kind);
+    goal += `${label}の電話に出られなかったので、責めずに理由を1回だけ軽く聞き、この曜日は何時ごろなら出やすいかも分かれば聞き、答えがなければ深追いしない。`;
   }
   if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
   const first = focus[0];
