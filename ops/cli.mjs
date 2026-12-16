@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, "..");
 const usage = `使い方: node ops/cli.mjs <コマンド>
   catalog check | secrets scan | migrations check
   vault setup | vault status | vault set <鍵名> | vault import-file <鍵名> <PEMパス> | vault import-env <ENVパス> [--overwrite] | vault generate <鍵名>
-  run secrets:status | run secrets:sync-github | run secrets:sync-worker [--allow-partial]
+  run secrets:status | run secrets:sync-github | run secrets:sync-worker [--allow-partial] [--only <鍵名,鍵名>]
   run db:migrate-plan | run db:migrate-baseline --through <最終適用版> | run db:migrate-apply
   run worker:deploy-api | run worker:deploy-web | run deploy:backend [--without-web]
   run agent:sync-elevenlabs [--with-prompt]`;
@@ -87,11 +87,11 @@ export async function importEnvToVault({ filePath, vault, overwrite = false, rea
 
 function parseFlags(args) {
   const options = {};
-  const flags = new Map([["--without-web", "withoutWeb"], ["--allow-partial", "allowPartial"], ["--with-prompt", "withPrompt"], ["--through", "through"]]);
+  const flags = new Map([["--without-web", "withoutWeb"], ["--allow-partial", "allowPartial"], ["--with-prompt", "withPrompt"], ["--through", "through"], ["--only", "only"]]);
   for (let index = 0; index < args.length; index++) {
     const name = flags.get(args[index]);
     if (!name || Object.hasOwn(options, name)) throw new Error(usage);
-    options[name] = name === "through" ? args[++index] : true;
+    options[name] = name === "through" || name === "only" ? args[++index] : true;
   }
   return options;
 }
