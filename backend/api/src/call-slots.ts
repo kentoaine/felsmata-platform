@@ -1,5 +1,6 @@
-import { addDays, localIso, planDayStart, type Block, type FreeWindow, type PlacementCapacity } from "@felsmata/rhythm";
+import { addDays, planDayStart, type Block, type FreeWindow, type PlacementCapacity } from "@felsmata/rhythm";
 import type { BusyInterval } from "./models";
+import { localInterval } from "./time-preferences";
 
 interface SlotDayInput {
   date: string;
@@ -16,7 +17,7 @@ export function callSlotDay(input: SlotDayInput) {
   const { date, timeZone, bedtimeAt, free, blocks, events, capacity } = input;
   const from = planDayStart(date, timeZone);
   const until = planDayStart(addDays(date, 1), timeZone);
-  const interval = ({ start, end }: FreeWindow) => ({ start: localIso(start, timeZone), end: localIso(end, timeZone) });
+  const interval = (window: FreeWindow) => localInterval(window, timeZone);
   const focus = blocks.filter(block => block.kind === "focus").map(interval);
   const busy = events.flatMap(event => {
     const start = Math.max(from, Date.parse(event.start));

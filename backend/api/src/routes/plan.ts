@@ -8,6 +8,7 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { axisBand, busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
 import { loadPlacementHabit, recordPlacements } from "../placements";
+import { timePreferences } from "./memories";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
@@ -46,16 +47,17 @@ export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
 ): Promise<{ plan: DayPlan; tasks: TaskWithSteps[] } & CallPlanContext> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit] = await Promise.all([
+  const [profile, tasks, rows, habit, times] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
     db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
     loadPlacementHabit(db, today, env.TIME_ZONE),
+    timePreferences(db),
   ]);
   const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   const { currentWindow, taskQuestions, tomorrowStart, slotContext, ...plan } = await buildDayPlan({
-    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit,
+    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, timePreferences: times,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   });
   return { plan, tasks, currentWindow, taskQuestions, tomorrowStart, slotContext };

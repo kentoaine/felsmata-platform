@@ -15,7 +15,8 @@ const placementByLevel = {
 } as const;
 
 export type PlacementLevel = keyof typeof placementByLevel;
-export type PlacementReasonKey = "low_heavy_later" | "good_heavy_morning" | "sleep_heavy_later";
+export type PlacementReasonKey = "low_heavy_later" | "good_heavy_morning" | "sleep_heavy_later"
+  | "time_suits_heavy" | "time_suits_light" | "time_suits" | "time_avoid" | "deadline_over_avoid";
 
 /**
  * 段階に加えて軸ごとの段階を効かせる。
@@ -63,8 +64,12 @@ interface PlacementTask {
 
 const priority = { nearDeadline: 0, earlier: 1, unchanged: 2, later: 3 };
 
+export function isNearDeadline(dueAt: number | null, now: number): boolean {
+  return dueAt !== null && dueAt >= now && dueAt <= now + NEAR_DEADLINE_MS;
+}
+
 function placementFor(task: PlacementTask, capacity: PlacementCapacity, now: number): keyof typeof priority {
-  if (task.dueAt !== null && task.dueAt <= now + NEAR_DEADLINE_MS) return "nearDeadline";
+  if (isNearDeadline(task.dueAt, now) || (task.dueAt !== null && task.dueAt < now)) return "nearDeadline";
   if ((capacity.level === "low" || capacity.shortSleep) && task.load === "light") return "earlier";
   return isHeavyLoad(task.load) ? capacity.heavyPlacement : "unchanged";
 }

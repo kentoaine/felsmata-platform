@@ -71,6 +71,71 @@ describe("placeBlocks", () => {
   const afternoon = { start: noon, end: noon + 4 * hour };
   const steps = [step("normal", "normal"), step("heavy-1", "heavy"), step("light", "light"), step("heavy-2", "heavy")];
 
+  it("向く帯の開始をまたぐ集中や休憩を入れず、後半への移動でも帯を守る", () => {
+    const windows = [{ start: now, end: noon + hour }];
+    const preferred = [{ start: now + 30 * 60_000, end: now + 55 * 60_000 }];
+    const plan = placeBlocks({ windows, now, noon, steps: steps.slice(0, 2), capacity: capacityFor("low", 30),
+      focusWindows: { heavy: { allowed: windows, preferred } } });
+    expect(plan.blocks[0]).toMatchObject({ stepId: "heavy-1", start: preferred[0]?.start });
+    expect(plan.blocks[1]).toMatchObject({ kind: "break", end: now + 65 * 60_000 });
+    expect(plan.blocks[2]).toMatchObject({ stepId: "normal", start: now + 65 * 60_000 });
+    expect(plan.reasonKey).toBe("time_suits_heavy");
+  });
+
+  it("向く帯が短くて入らなければ避ける帯の外で後半に寄せ、締切が迫るときだけ例外にする", () => {
+    const windows = [{ start: now, end: noon + 2 * hour }];
+    const allowed = [{ start: now, end: now + hour }, { start: noon + hour, end: noon + 2 * hour }];
+    const focusWindows = { heavy: { allowed, preferred: [{ start: now, end: now + 15 * 60_000 }] } };
+    const input = { now, noon, windows, focusWindows, capacity: capacityFor("low", 30) };
+    const heavy = step("a", "heavy");
+    expect(placeBlocks({ ...input, steps: [heavy] }).blocks[0]?.start).toBe(noon + hour);
+    const due = { ...heavy, dueAt: noon + 30 * 60_000 };
+    const plan = placeBlocks({ ...input, now: noon, steps: [due] });
+    expect(plan.blocks[0]?.start).toBe(noon);
+    expect(plan.reasonKey).toBe("deadline_over_avoid");
+  });
+
+  it("締切の近い2件のうち、帯の外に入る1件には例外を使わない", () => {
+    const windows = [{ start: now, end: noon + 30 * 60_000 }];
+    const allowed = [{ start: noon, end: noon + 30 * 60_000 }];
+    const tasks = ["a", "b"].map(id => ({ ...step(id, "heavy"), dueAt: noon + hour }));
+    const plan = placeBlocks({ windows, now, noon, steps: tasks, capacity: capacityFor("steady", 60),
+      focusWindows: { heavy: { allowed, preferred: [] } } });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([now, noon]);
+    expect(plan.reasonKey).toBe("deadline_over_avoid");
+  });
+
+  it("締切の近い作業どうしで順番を変えれば避けられる場合は例外を使わない", () => {
+    const windows = [{ start: now, end: now + hour }];
+    const allowed = [{ start: now, end: now + 25 * 60_000 }];
+    const tasks = steps.slice(0, 2).map(s => ({ ...s, dueAt: noon }));
+    const plan = placeBlocks({ windows, now, noon, steps: tasks, capacity: capacityFor("steady", 60),
+      focusWindows: { heavy: { allowed, preferred: [] } } });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.taskId)).toEqual(["heavy-1", "normal"]);
+    expect(plan.reasonKey).toBe("time_avoid");
+  });
+
+  it("一方を向く帯に寄せると他方を避ける帯にしか置けないときは、両方とも避ける帯の外へ置く", () => {
+    const windows = [{ start: now, end: noon }];
+    const tasks = steps.slice(1, 3).map(s => ({ ...s, dueAt: noon }));
+    const plan = placeBlocks({ windows, now, noon, steps: tasks, capacity: capacityFor("steady", 60),
+      focusWindows: {
+        heavy: { allowed: windows, preferred: [{ start: now + 30 * 60_000, end: now + 55 * 60_000 }] },
+        light: { allowed: [{ start: now + 35 * 60_000, end: now + hour }], preferred: [] },
+      } });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([now, now + 35 * 60_000]);
+    expect(plan.reasonKey).toBe("time_avoid");
+  });
+
+  it("余裕が低い日も、長い休憩を守れる順で締切の3件を残す", () => {
+    const windows = [{ start: now, end: now + 31 * 60_000 }, { start: noon, end: noon + 54 * 60_000 }];
+    const due = [15, 25, 15].map((minutes, i) => ({ ...step(String(i), "heavy", minutes), dueAt: noon + hour }));
+    const plan = placeBlocks({ windows, now, noon, steps: [...due, step("short", "light", 5)], capacity: capacityFor("low", 30),
+      focusWindows: { light: { allowed: [], preferred: [] } } });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([now, noon, noon + 35 * 60_000]);
+    expect(plan.blocks.find(b => b.start === noon + 15 * 60_000)).toMatchObject({ kind: "break", end: noon + 35 * 60_000 });
+  });
+
   it.each([
     { morningMinutes: 0, ids: ["normal", "heavy-1", "light", "heavy-2"], reason: undefined },
     { morningMinutes: 25, ids: ["heavy-1", "normal", "light", "heavy-2"], reason: "good_heavy_morning" },
