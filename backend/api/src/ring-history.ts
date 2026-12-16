@@ -22,7 +22,7 @@ export const missedRule = z.strictObject({
 });
 export type MissedRule = z.infer<typeof missedRule>;
 
-export function preferredTime({ callKind, preferredMinutes }: MissedRule): number | null {
+export function preferredTime({ callKind, preferredMinutes }: Pick<MissedRule, "callKind" | "preferredMinutes">): number | null {
   if (preferredMinutes === null) return null;
   return callKind === "evening" && preferredMinutes < 12 * 60 ? preferredMinutes + 1440 : preferredMinutes;
 }

@@ -1512,7 +1512,7 @@ describe("未応答の着信から本人の確認まで", () => {
     const repeated = { ...extracted.items[0], group: "memory", title: "夜の時刻", callRule: { kind: "evening", minutes: 1290 } };
     const { call, items } = await review(nightAnswer, nightText, true, [repeated], [{ group: "memory", title: "火曜の夜の電話は21時半" }]);
     expect(call.summary).toBe("");
-    expect(items).toMatchObject([{ title: "火曜の夜の電話を21:30ごろにする", detail: {
+    expect(items).toMatchObject([{ title: "火曜の夜の電話を21:30に近づける", detail: {
       callRule: { kind: "missed", callKind: "evening", weekday: 3, at: nightAt, reason: "busy", preferredMinutes: 1290, adjustsTime: true },
     } }]);
     expect(values.get("history")).not.toHaveProperty("eveningShifts");
@@ -1540,6 +1540,42 @@ describe("未応答の着信から本人の確認まで", () => {
     expect((await object.status()).evening).toBeNull();
   });
 
+  it.each([
+    ["9時半", 1290, "21:30", -30], ["夜の9時半", 1290, "21:30", -30], ["深夜0時", 0, "翌0:00", 120],
+    ["翌1時", 60, "翌1:00", 120], ["夜の9時半ごろです。", 1290, "21:30", -30],
+    ["火曜なら21:30でお願い", 1290, "21:30", -30],
+  ] as const)("火曜の夜に出やすい「%s」を翌日の曜日や全曜日の指定に変えない", async (spoken, preferredMinutes, time, shift) => {
+    const { open, review, apply, values } = await setup({ night: true });
+    await open();
+    const minutes = preferredMinutes < 720 ? preferredMinutes + 1440 : preferredMinutes;
+    const fixed = { ...extracted.items[0], group: "memory", title: "夜の時刻", callRule: { kind: "evening", minutes } };
+    const text = nightText.replace("夜9時半なら出られる", spoken);
+    const { items } = await review({ ...nightAnswer, preferredMinutes }, text, true, [fixed]);
+    expect(items).toMatchObject([{ title: `火曜の夜の電話を${time}に近づける`, detail: { callRule: { weekday: 3, preferredMinutes } } }]);
+    expect((await apply(items.map(item => item.id))).status).toBe(200);
+    expect(values.get("history")).toMatchObject({ eveningShifts: { 3: shift } });
+  });
+
+  it.each([
+    ["21時半まで会議中だった", 1290], ["朝9時半なら出られる", 570],
+    ["水曜の夜9時半なら出られる", 1290], ["21時半は出られない", 1290],
+  ] as const)("予定の時刻、別の朝や曜日、断った時刻を夜の希望にしない（%s）", async (spoken, preferredMinutes) => {
+    const { open, review } = await setup({ night: true });
+    await open();
+    const text = nightQuestion + "\n本人: 手が離せなかった。" + spoken;
+    expect((await review({ ...nightAnswer, preferredMinutes, timeLine: null }, text)).items).toEqual([]);
+  });
+
+  it.each([
+    "21時半まで会議中だった", "会議は21時半", "朝の9時半なら出られる", "21時半は出られません",
+    "火曜じゃなく水曜の夜9時半なら出やすい", "21時半なら難しい", "9時半でお願いするのは今日だけ",
+  ])("希望を聞いた直後でも「%s」を曜日別の変更や毎晩の指定にしない", async spoken => {
+    const { open, review } = await setup({ night: true });
+    await open();
+    const fixed = { ...extracted.items[0], group: "memory", title: "夜の時刻", callRule: { kind: "evening", minutes: 1290 } };
+    expect((await review(nightAnswer, nightText.replace("夜9時半なら出られる", spoken), true, [fixed])).items).toEqual([]);
+  });
+
   it.each([["寝ていた", "sleeping"], ["具合が悪かった", "other"]])("夜に希望なしは理由の区分 %s だけを残す", async (reason, code) => {
     const { open, review, apply, values, sent } = await setup({ night: true });
     await open();
@@ -1553,6 +1589,19 @@ describe("未応答の着信から本人の確認まで", () => {
     expect(values.get("history")).toMatchObject({ slots: { "evening:3": { feedback: { reason: code } } } });
     expect(values.get("history")).not.toHaveProperty("eveningShifts");
     if (code === "other") expect(JSON.stringify([sent, items, values.get("history")])).not.toContain(reason);
+  });
+
+  it("体調の説明と夜の希望を別々に聞いた場合も、説明は残さず other と承認した差だけを使う", async () => {
+    const { open, review, apply, values, sent } = await setup({ night: true });
+    await open();
+    const reason = "具合が悪かった";
+    const text = nightText.replace(nightReply, "本人: " + reason);
+    const { call, items } = await review(nightAnswer, text, true, [], [{ group: "memory", title: reason }]);
+    expect(call.summary).toBe("");
+    expect(items).toMatchObject([{ detail: { callRule: { reason: "other", preferredMinutes: 1290, adjustsTime: true } } }]);
+    expect((await apply(items.map(item => item.id))).status).toBe(200);
+    expect(values.get("history")).toMatchObject({ eveningShifts: { 3: -30 }, slots: { "evening:3": { feedback: { reason: "other" } } } });
+    expect(JSON.stringify([sent, items, values.get("history")])).not.toContain(reason);
   });
 
   it("夜の時刻に未対応の版は理由だけ。新版の時刻を旧版に返さず、反映もさせない", async () => {

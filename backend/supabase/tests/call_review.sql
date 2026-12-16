@@ -189,7 +189,7 @@ begin
 
   insert into public.fm_calls (kind, missed_call) values ('morning', '{"kind":"evening","weekday":3,"at":2}') returning id into call;
   insert into public.fm_call_items (call_id, item_group, title, detail)
-    values (call, 'memory', '火曜の夜の電話を21:30ごろにする',
+    values (call, 'memory', '火曜の夜の電話を21:30に近づける',
       '{"callRule":{"kind":"missed","callKind":"evening","weekday":3,"at":2,"reason":"busy","preferredMinutes":1290,"adjustsTime":true}}')
     returning id into memory_item;
   update public.fm_calls set missed_call = null where id = call;

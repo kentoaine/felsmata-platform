@@ -237,7 +237,7 @@ function extractionPrompt(input: {
     "前の電話に出られなかった理由とその曜日だけの電話の希望時刻は、summary、items、callRule、作業を見送った理由に入れない。",
     ...(input.missed ? [
       `${missedLabel(input.missed.weekday, input.missed.kind)}の電話に出られなかった理由を本人が話したときだけmissedAnswerを返す。`,
-      "提案・推測・否定・返事なしならnull。体調の理由はotherにして本文を残さない。本人がこの曜日の朝または夜に出やすいと明言した時刻だけpreferredMinutesに入れる。翌1時は60。希望なしならnull。元の着信時刻や予定の時刻を使わない。",
+      "提案・推測・否定・返事なしならnull。体調の理由はotherにして本文を残さない。本人がその曜日のその電話に出やすいと明言した時刻だけpreferredMinutesに入れる。夜の9時半は1290、翌1時は60。希望なしならnull。元の着信時刻や予定の時刻を使わない。",
     ] : []),
     "新しいやることは task にする。締切・ゴール・始める時刻が話に出ていれば、それぞれ dueAt・goal・startAt に入れる。",
     "minutes には、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数を入れる。そうでなければ null にする。",
@@ -499,8 +499,10 @@ export const calls = new Hono<AppEnv>()
     ]);
     if (outcome.status === "rejected") throw outcome.reason;
     const result = outcome.value;
-    const answer = missed && "missedAnswer" in result ? confirmedMissed(missed, result.missedAnswer, lines) : undefined;
+    const response = missed && "missedAnswer" in result ? missedAnswer.safeParse(result.missedAnswer).data : undefined;
+    const answer = missed && response ? confirmedMissed(missed, response, lines) : undefined;
     const feedback = answer?.rule;
+    const proposedTime = missed && response ? preferredTime({ callKind: missed.kind, preferredMinutes: response.preferredMinutes }) : null;
     const protectedText = (text: string | null) => !!question && !!text && !suitableMemory(text);
     const missedNote = (text: string) => !!question && repeatsMissed(text, lines, answer);
     const restNotes = noted.filter(isRestNote);
@@ -520,7 +522,7 @@ export const calls = new Hono<AppEnv>()
     const repeatsReason = (title: string) => reasonTitles.has(compact(title).toLowerCase());
     const regular = result.items.filter((item) => !item.placementRule && !item.oneOff && item.reasonLine === null
       && !(item.group === "memory" && (repeatsReason(item.title) || missedNote(item.title)))
-      && !(feedback && item.callRule?.kind === feedback.callKind && item.callRule.minutes === preferredTime(feedback))
+      && !(missed && item.callRule?.kind === missed.kind && item.callRule.minutes === proposedTime)
       && !privateText(item.title) && !privateText(item.category) && !privateText(item.goal)
       && (item.taskId || isRest(item) || !unlinkedPlan(item)));
     const placements = result.items.flatMap((item) => item.reasonLine === null && !item.oneOff && item.placementRule && item.group === "memory" && item.lasting

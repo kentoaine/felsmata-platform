@@ -161,6 +161,16 @@ describe("鳴らす直前の判断", () => {
     expect(state).not.toHaveProperty("preferredMinutes");
     expect(state).not.toHaveProperty("eveningShifts");
   });
+
+  it.each([true, false])("就寝後までアラームが遅れた夜は送らない（鳴らし直し %s）", async retry => {
+    const { alarm, object, kinds } = await setup(["ring"]);
+    const minutes = retry ? 1427 : 1437;
+    await object.setRules(rules({ aiConsent: true, morningMinutes: null, eveningMinutes: minutes }));
+    if (retry) await alarm(minutes - 481);
+    await alarm(1441 - 481);
+    expect(kinds()).toEqual(retry ? ["voip"] : []);
+    expect((await object.status()).evening).toBe(at(minutes - 481 + 1440));
+  });
 });
 
 describe("判断に使えない応答と送信中の変更", () => {

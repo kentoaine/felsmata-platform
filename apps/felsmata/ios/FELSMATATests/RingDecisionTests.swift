@@ -140,7 +140,7 @@ struct RingDecisionTests {
           "reason":"busy","preferredMinutes":1290,"adjustsTime":true}}
         """.utf8)
         let detail = try APIClient.decoder.decode(CallItemDetail.self, from: data)
-        var row = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "memory", title: "火曜の夜の電話を21:30ごろにする", detail: detail)
+        var row = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "memory", title: "火曜の夜の電話を21:30に近づける", detail: detail)
         var item = try #require(ReviewItem(row))
         #expect(item.callRule == .missed(.evening, adjustsTime: true))
         #expect(item.title == row.title && item.note == "おまかせのときに反映")

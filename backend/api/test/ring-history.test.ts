@@ -185,3 +185,16 @@ it("確認した曜日の差は予定の同期をまたいで残り、指定と�
   await object.setRules({ ...auto, morningMinutes: null });
   expect(await morning()).toBeNull();
 });
+
+it("夜の承認の再送では、後から同期した指定や停止を古い設定で上書きしない", async () => {
+  const { object } = scheduler(await env("EVENING"));
+  await object.setRules(night);
+  await object.applyMissed(nightRule, night);
+  expect((await object.status()).evening).toBe(new Date(start + 810 * minute).toISOString());
+  await object.setRules({ ...night, eveningCallAuto: false, eveningMinutes: 1350 });
+  await object.applyMissed(nightRule, night);
+  expect((await object.status()).evening).toBe(new Date(start + 870 * minute).toISOString());
+  await object.setRules({ ...night, eveningMinutes: null });
+  await object.applyMissed(nightRule, night);
+  expect((await object.status()).evening).toBeNull();
+});

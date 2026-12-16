@@ -30,7 +30,7 @@ export function ruleTitle(rule: Rule | MissedRule): string {
       const preferred = preferredTime(rule);
       if (preferred !== null) {
         const time = preferred >= 1440 ? `翌${clock(preferred - 1440)}` : clock(preferred);
-        return `${label}の電話を${time}ごろにする`;
+        return rule.callKind === "evening" ? `${label}の電話を${time}に近づける` : `${label}の電話を${time}ごろにする`;
       }
       if (rule.callKind === "morning" && rule.reason === "sleeping") return `${label}の電話を30分おそくする`;
       const reason = {
