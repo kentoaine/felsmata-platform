@@ -55,12 +55,16 @@ enum FocusShield {
 
 @MainActor
 enum FocusLiveActivity {
+    static func canUpdate(_ state: ActivityState) -> Bool {
+        state == .active || state == .stale
+    }
+
     static func sync(_ session: FocusSessionLog.Session?, task: String, action: String) async {
         let activities = Activity<FocusActivityAttributes>.activities
         let visible = session.flatMap { value in
             value.phase == .working || value.phase == .paused || value.phase == .resting ? value : nil
         }
-        for activity in activities where activity.attributes.sessionID != visible?.id.uuidString {
+        for activity in activities where activity.attributes.sessionID != visible?.id.uuidString && canUpdate(activity.activityState) {
             await activity.end(nil, dismissalPolicy: .immediate)
         }
         guard let visible, !Task.isCancelled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -69,7 +73,7 @@ enum FocusLiveActivity {
             pausedSecondsLeft: visible.phase == .paused ? visible.remaining(at: .now) : nil,
             resting: visible.phase == .resting)
         let content = ActivityContent(state: state, staleDate: visible.deadline)
-        if let current = activities.first(where: { $0.attributes.sessionID == visible.id.uuidString }) {
+        if let current = activities.first(where: { $0.attributes.sessionID == visible.id.uuidString && canUpdate($0.activityState) }) {
             await current.update(content)
         } else if !action.isEmpty {
             let attributes = FocusActivityAttributes(sessionID: visible.id.uuidString, taskTitle: task, actionTitle: action)

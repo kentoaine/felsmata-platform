@@ -1,9 +1,17 @@
+import ActivityKit
 import Foundation
 import Testing
 @testable import FELSMATA
 
 @MainActor
 struct FocusRecoveryTests {
+    @Test func aBreakCanOnlyReuseAnActiveOrStaleActivity() {
+        #expect(FocusLiveActivity.canUpdate(.active))
+        #expect(FocusLiveActivity.canUpdate(.stale))
+        #expect(!FocusLiveActivity.canUpdate(.ended))
+        #expect(!FocusLiveActivity.canUpdate(.dismissed))
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: [false, true])
     func restoringCompletionAndLoadingTheListCannotOverwriteEachOther(saveFirst: Bool) async throws {
         let server = SampleServer()
