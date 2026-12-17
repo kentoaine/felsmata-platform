@@ -1,3 +1,4 @@
+import { STEP_MINUTES } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -22,18 +23,32 @@ function sessionDurationMs(start: string, end: string): number {
 
 const focusSession = z.object({
   taskId: z.uuid(),
-  stepId: z.uuid().optional(),
-  plannedMinutes: z.number().int().min(1).max(25),
+  stepId: z.uuid().toLowerCase().optional(),
+  nodeId: z.uuid().toLowerCase().optional(),
+  endReason: z.enum(["timer_done", "action_done", "stopped", "abandoned"]).optional(),
+  plannedMinutes: z.number().int().min(1).max(STEP_MINUTES).optional(),
   startedAt: timestamp.refine((value) => {
     const ageMs = Date.now() - Date.parse(value);
     return ageMs >= -focusTimeLimits.maxStartLeadMs && ageMs <= focusTimeLimits.maxStartAgeMs;
   }, "startedAt is outside the accepted time window"),
   endedAt: timestamp.optional(),
   pausedSeconds: z.int32().nonnegative().optional(),
-  completed: z.boolean(),
+  completed: z.boolean().optional(),
 }).refine((input) => !input.completed || input.endedAt !== undefined, {
   path: ["endedAt"], error: "endedAt is required for a completed session",
 }).superRefine((input, ctx) => {
+  if (input.nodeId && input.stepId && input.nodeId !== input.stepId) {
+    ctx.addIssue({ code: "custom", path: ["nodeId"], message: "stepId と nodeId は同じ行動を指定してください" });
+  }
+  if (input.endReason && !input.nodeId && !input.stepId) {
+    ctx.addIssue({ code: "custom", path: ["nodeId"], message: "終了理由を記録する行動を指定してください" });
+  }
+  if (!input.nodeId && !input.endReason && (input.plannedMinutes === undefined || input.completed === undefined)) {
+    ctx.addIssue({ code: "custom", path: ["nodeId"], message: "旧形式では plannedMinutes と completed が必要です" });
+  }
+  if ((input.endReason && !input.endedAt) || (input.nodeId && input.endedAt && !input.endReason)) {
+    ctx.addIssue({ code: "custom", path: ["endReason"], message: "終了時刻と終了理由は一緒に指定してください" });
+  }
   if (input.endedAt === undefined) return;
   const durationMs = sessionDurationMs(input.startedAt, input.endedAt);
   if (!(durationMs >= 0 && durationMs <= focusTimeLimits.maxDurationMs)) {
@@ -49,12 +64,13 @@ export const focusSessions = new Hono<AppEnv>()
     const input = c.req.valid("json");
     const [session] = await c.var.db.rpc("fm_upsert_focus_session", {
       p_task_id: input.taskId,
-      p_step_id: input.stepId ?? null,
-      p_planned_minutes: input.plannedMinutes,
+      p_step_id: input.nodeId ?? input.stepId ?? null,
+      p_planned_minutes: input.plannedMinutes ?? STEP_MINUTES,
       p_started_at: input.startedAt,
       p_ended_at: input.endedAt ?? null,
-      p_completed: input.completed,
+      p_completed: input.endReason ? input.endReason === "action_done" : input.completed ?? false,
       p_paused_seconds: input.pausedSeconds ?? null,
+      ...(input.endReason ? { p_end_reason: input.endReason } : {}),
     }, idRow.array());
     if (!session) throw new HttpError(404, "task_not_found");
     if (input.endedAt === undefined) {

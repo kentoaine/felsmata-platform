@@ -5,7 +5,6 @@ import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import { app } from "../src/index";
 import { stepRow, taskRow, taskWithSteps, type StepRow, type TaskRow } from "../src/models";
-import { splitMinutes } from "../src/pomodoro";
 import { fakeScheduler } from "./fake-scheduler";
 
 const userId = "a0e1c50e-3d82-4004-af0a-6507d10dbb39";
@@ -14,7 +13,6 @@ const transcript = "録音の文字起こし";
 const capturesURL = "https://example.test/rest/v1/fm_captures";
 const saveCaptureURL = "https://example.test/rest/v1/rpc/fm_save_capture";
 const tasksURL = "https://example.test/rest/v1/fm_tasks";
-const stepsURL = "https://example.test/rest/v1/fm_task_steps";
 const openai = "https://api.openai.com/v1/chat/completions";
 const dueAt = "2026-12-10T18:30:00+09:00";
 
@@ -34,8 +32,8 @@ function request(input: { transcript: string; captureId?: string } = { transcrip
   }, fakeScheduler().bindings);
 }
 
-function candidate(title = "資料を送る", minutes = 60) {
-  return { title, minutes, dueAt };
+function candidate(title = "資料を送る") {
+  return { title, dueAt };
 }
 
 const taskInsert = z.array(z.object({
@@ -115,7 +113,7 @@ function setup(candidates = [candidate()]) {
 
 async function createdTasks(response: Response) {
   expect(response.status).toBe(200);
-  const result = z.object({ createdTasks: taskWithSteps.extend({ minutes: z.number() }).array() }).parse(await response.json());
+  const result = z.object({ createdTasks: taskWithSteps.strict().array() }).parse(await response.json());
   return result.createdTasks;
 }
 
@@ -139,36 +137,32 @@ describe("POST /v1/capture/extract", () => {
     expect(db.saveSteps).not.toHaveBeenCalled();
   });
 
-  it("10件のタスクと全ステップを各1回で保存し、各タスクに対応する実在のステップを返す", async () => {
-    const minutes = [5, 10, 24, 25, 30, 45, 50, 52, 60, 600];
-    const candidates = minutes.map((m, i) => candidate(`作業${String(i)}`, m));
+  it("10件のタスクをまとめて Inbox に入れ、作業時間の見積もりや木の生成はしない", async () => {
+    const candidates = Array.from({ length: 10 }, (_, i) => candidate(`作業${String(i)}`));
     const db = setup(candidates);
     const result = await createdTasks(await request());
     expect(db.saveTasks).toHaveBeenCalledTimes(1);
-    expect(db.saveSteps).toHaveBeenCalledTimes(1);
-    expect(result.map((task) => taskWithSteps.parse(task))).toEqual(db.savedTasks());
-    expect(result.map((task) => task.minutes)).toEqual(minutes);
-    expect(result[0]?.fm_task_steps.map((step) => step.title)).toEqual(["作業0"]);
-    expect(result[8]?.fm_task_steps.map((step) => step.title)).toEqual(["作業8（1/3）", "作業8（2/3）", "作業8（3/3）"]);
-    expect(new Set(result.map((task) => task.id)).size).toBe(10);
-    expect(new Set(db.steps.map((step) => step.id)).size).toBe(db.steps.length);
-    expect(result.map((task) => [task.title, task.source, task.status, task.due_at])).toEqual(
-      candidates.map(({ title }) => [title, "watch", "inbox", dueAt]),
+    expect(db.saveSteps).not.toHaveBeenCalled();
+    expect(result).toEqual(db.savedTasks());
+    expect(new Set(result.map(task => task.id)).size).toBe(10);
+    expect(result.map(task => [task.title, task.source, task.status, task.due_at, task.fm_task_steps])).toEqual(
+      candidates.map(({ title }) => [title, "watch", "inbox", dueAt, []]),
     );
-    expect(result.map((task) => task.fm_task_steps.map((step) => step.minutes))).toEqual(minutes.map(splitMinutes));
-    for (const task of result) {
-      expect(task.fm_task_steps.map((s) => s.position)).toEqual(task.fm_task_steps.map((_, i) => i));
-      expect(task.fm_task_steps.every((step) => step.task_id === task.id && step.done_at === null)).toBe(true);
-    }
+    const models = db.fetcher.mock.calls.filter(([url]) => url === openai);
+    expect(models).toHaveLength(1);
+    expect(models[0]?.[1].body).not.toMatch(/minutes|decompose_task_tree/u);
+    expect(db.saveCapture.mock.calls[0]?.[0]).toMatchObject({ p_steps: [] });
   });
 
-  it("同じタイトルは前後の空白を取り、最初の見積もりからだけステップを作る", async () => {
-    const db = setup([candidate("資料を送る", 60), candidate(" 資料を送る ", 90), candidate("予定を確認", 15)]);
+  it("前後の空白を除いて重複をまとめ、古い出力に含まれる見積もりも保存しない", async () => {
+    const db = setup();
+    db.model.mockReturnValueOnce(modelResult({ tasks: [
+      { ...candidate(), minutes: 60 }, { ...candidate(" 資料を送る "), minutes: 90 }, candidate("予定を確認"),
+    ] }));
     const result = await createdTasks(await request());
-    expect(result.map((t) => [t.title, t.fm_task_steps.map((s) => s.minutes)]))
-      .toEqual([["資料を送る", [25, 25, 10]], ["予定を確認", [15]]]);
-    expect(db.tasks).toHaveLength(2);
-    expect(db.steps).toHaveLength(4);
+    expect(result.map(t => t.title)).toEqual(["資料を送る", "予定を確認"]);
+    expect(JSON.stringify(db.saveCapture.mock.calls)).not.toContain("minutes");
+    expect(db.steps).toHaveLength(0);
   });
 
   it("OpenAI の失敗は空配列として扱わず、書き込まない", async () => {
@@ -197,32 +191,27 @@ describe("POST /v1/capture/extract", () => {
     expect(db.saveSteps).not.toHaveBeenCalled();
   });
 
-  it("ステップ登録失敗時は親も処理済み記録も残らず、同じ録音を再試行できる", async () => {
-    const db = setup([candidate("資料を送る", 60), candidate("確認する", 10)]);
-    db.saveSteps.mockReturnValueOnce(new Response(null, { status: 503 }));
+  it("登録失敗時は処理済みにせず、同じ録音を再試行できる", async () => {
+    const db = setup([candidate(), candidate("確認する")]);
+    db.saveTasks.mockReturnValueOnce(new Response(null, { status: 503 }));
     expect((await request()).status).toBe(502);
     expect(db.tasks).toHaveLength(0);
-    expect(db.steps).toHaveLength(0);
     expect(db.captures.size).toBe(0);
-    const result = await createdTasks(await request());
-    expect(result.map((task) => taskWithSteps.parse(task))).toEqual(db.savedTasks());
-    expect(result.map((task) => task.fm_task_steps.map((step) => step.minutes))).toEqual([[25, 25, 10], [10]]);
+    expect(await createdTasks(await request())).toEqual(db.savedTasks());
     expect(db.captures.has(captureId)).toBe(true);
   });
 
-  it("完了後の応答を失っても、再試行は読取だけで全ステップ付きの保存結果を返す", async () => {
-    const db = setup([candidate("資料を送る", 52)]);
+  it("確定後の応答を失っても、再試行は読取だけで同じ結果を返す", async () => {
+    const db = setup();
     const first = await createdTasks(await request());
-    expect(first[0]?.minutes).toBe(52);
     db.fetcher.mockClear();
     const replay = await createdTasks(await request({ transcript, captureId: captureId.toUpperCase() }));
-    expect(replay).toEqual(first.map((t) => ({ ...t, minutes: 50 })));
-    expect(replay[0]?.fm_task_steps.map((step) => step.minutes)).toEqual([25, 25]);
+    expect(replay).toEqual(first);
     expect(db.fetcher.mock.calls.map(([url, init]) => [url.split("?")[0], init.method])).toEqual([[capturesURL, "GET"], [tasksURL, "GET"]]);
   });
 
   it("Inbox の一部、次に全件を削除しても再試行は残っているタスクだけを返す", async () => {
-    const db = setup([candidate(), candidate("確認する", 10)]);
+    const db = setup([candidate(), candidate("確認する")]);
     const first = await createdTasks(await request());
     for (const [index, task] of first.entries()) {
       const deletion = await app.request(`/v1/tasks/${task.id}`, { method: "DELETE" }, fakeScheduler().bindings);
@@ -232,7 +221,7 @@ describe("POST /v1/capture/extract", () => {
     expect(db.model).toHaveBeenCalledTimes(1);
     expect(db.saveCapture).toHaveBeenCalledTimes(1);
     expect(db.saveTasks).toHaveBeenCalledTimes(1);
-    expect(db.saveSteps).toHaveBeenCalledTimes(1);
+    expect(db.saveSteps).not.toHaveBeenCalled();
   });
 
   it("確定前に別の抽出が始まっても、先に確定した0件を維持する", async () => {
@@ -250,11 +239,11 @@ describe("POST /v1/capture/extract", () => {
     const db = setup();
     const first = await createdTasks(await request());
     db.fetcher.mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([]));
-    db.model.mockReturnValueOnce(modelResult({ tasks: [candidate("別の候補", 120)] }));
+    db.model.mockReturnValueOnce(modelResult({ tasks: [candidate("別の候補")] }));
     expect(await createdTasks(await request())).toEqual(first);
     expect(db.saveCapture).toHaveBeenCalledTimes(2);
     expect(db.saveTasks).toHaveBeenCalledTimes(1);
-    expect(db.saveSteps).toHaveBeenCalledTimes(1);
+    expect(db.saveSteps).not.toHaveBeenCalled();
   });
 
   it("旧形式の保存済みタスクを再抽出せず、処理済みとして引き継ぐ", async () => {
@@ -265,53 +254,18 @@ describe("POST /v1/capture/extract", () => {
     expect(db.model).toHaveBeenCalledTimes(1);
     expect(db.captures.has(captureId)).toBe(true);
     expect(db.saveTasks).toHaveBeenCalledTimes(1);
-    expect(db.saveSteps).toHaveBeenCalledTimes(1);
+    expect(db.saveSteps).not.toHaveBeenCalled();
   });
 
-  it("旧形式で親だけ残ったタスクは、ステップを補ってから処理済みにする", async () => {
-    const db = setup();
-    await createdTasks(await request());
-    db.captures.clear();
-    db.steps.splice(0);
-    db.model.mockReturnValueOnce(modelResult({ minutes: [80] }));
-    const result = await createdTasks(await request());
-    expect(result.map((task) => task.fm_task_steps.map((step) => step.minutes))).toEqual([[25, 25, 25, 5]]);
-    expect(db.captures.has(captureId)).toBe(true);
-    expect(db.saveTasks).toHaveBeenCalledTimes(1);
-  });
-
-  it("Inbox から採用する PATCH は抽出時に保存した内訳を維持する", async () => {
+  it("旧形式の一歩は再見積もりせず、確定済みの内訳を返す", async () => {
     const db = setup();
     const [task] = await createdTasks(await request());
     if (!task) throw new Error("missing task");
-    const adopted = { ...taskWithSteps.parse(task), status: "open" };
-    db.fetcher.mockClear().mockResolvedValueOnce(Response.json([adopted])).mockResolvedValueOnce(Response.json([]))
-      .mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([adopted]));
-    const response = await app.request(`/v1/tasks/${task.id}`, {
-      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: "open" }),
-    }, fakeScheduler().bindings);
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(adopted);
-    expect(db.fetcher.mock.calls.map(([url, init]) => `${String(init.method)} ${new URL(url).searchParams.get("select") ?? ""}`))
-      .toEqual(["PATCH *", "GET planned_at", "GET group_task_id", expect.stringMatching(/^GET \*/)]);
+    db.steps.push({ id: crypto.randomUUID(), task_id: task.id, title: "資料を確認する", position: 0, minutes: 15, done_at: null });
+    db.captures.clear();
+    const result = await createdTasks(await request());
+    expect(result[0]?.fm_task_steps).toEqual(db.steps);
+    expect(db.model).toHaveBeenCalledTimes(1);
+    expect(db.saveSteps).not.toHaveBeenCalled();
   });
-});
-
-it("既存の POST /v1/tasks は見積もりを分割し、従来の単一タスク形式で返す", async () => {
-  const { fetcher } = setup();
-  const task = {
-    id: captureId, title: "資料を送る", due_at: null, category_id: null, status: "open", source: "manual",
-    goal: "", load: "normal", completed_at: null, decompose_failed: false, created_at: "2026-12-07T00:00:00Z",
-  };
-  const inputSteps = [25, 25, 10].map((minutes, position) => ({
-    task_id: task.id, title: `資料を送る（${String(position + 1)}/3）`, minutes, position,
-  }));
-  const steps = inputSteps.map((step) => ({ ...step, id: crypto.randomUUID(), done_at: null }));
-  fetcher.mockResolvedValueOnce(Response.json([task])).mockResolvedValueOnce(Response.json(steps));
-  const response = await app.request("/v1/tasks", {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: task.title, minutes: 60 }),
-  }, {});
-  expect(response.status).toBe(201);
-  expect(await response.json()).toEqual({ ...task, fm_task_phases: [], fm_task_steps: steps });
-  expect(fetcher.mock.calls[1]).toMatchObject([`${stepsURL}?select=*`, { method: "POST", body: JSON.stringify(inputSteps) }]);
 });

@@ -6,14 +6,12 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
-import { taskWithSteps, type TaskWithSteps } from "../models";
+import { taskWithSteps } from "../models";
 import { askStructured } from "../openai";
-import { initialTaskSteps } from "./tasks";
 
 const MAX_TASKS = 10;
 const input = z.object({ transcript: z.string().trim().min(1).max(20_000), captureId: z.uuid().optional() });
-const estimatedMinutes = z.number().int().min(5).max(600);
-const candidate = z.object({ title: z.string(), minutes: estimatedMinutes, dueAt: z.string().nullable() });
+const candidate = z.object({ title: z.string(), dueAt: z.string().nullable() });
 const dueAt = z.iso.datetime({ offset: true }).nullable().catch(null);
 
 function extract(env: Env, transcript: string) {
@@ -22,7 +20,7 @@ function extract(env: Env, transcript: string) {
     schema: z.object({ tasks: z.array(candidate).max(MAX_TASKS) }),
     system: [
       "授業や打ち合わせの録音の文字起こしから、本人がやることになった作業だけを取り出す。",
-      "他の人の作業、雑談、すでに終わったことは入れない。話に出ていない締切を作らない。",
+      "他の人の作業、雑談、すでに終わったことは入れない。話に出ていない締切を作らない。時間の見積もりは書かない。",
       `いまの日時: ${new Date().toISOString()}（締切は Asia/Tokyo のオフセット付き ISO 8601）`,
     ].join("\n"),
     user: transcript,
@@ -45,32 +43,13 @@ async function uniqueCandidates(env: Env, transcript: string) {
   return unique;
 }
 
-async function estimateMissingSteps(env: Env, transcript: string, missing: TaskWithSteps[]) {
-  const result = await askStructured(env, {
-    name: "capture_step_minutes",
-    schema: z.object({ minutes: z.array(estimatedMinutes).length(missing.length) }),
-    system: "文字起こしをもとに、一覧の各タスクに必要な作業時間を分単位で見積もってください。一覧の順番で1件につき1つ返してください。",
-    user: JSON.stringify({ transcript, titles: missing.map((task) => task.title) }),
-  });
-  return missing.map((task, index) => {
-    const minutes = result.minutes[index];
-    if (minutes === undefined) throw new HttpError(502, "model_output_invalid");
-    return { id: task.id, title: task.title, minutes };
-  });
-}
-
 async function extractToInbox(db: Db, env: Env, userId: string, captureId: string, transcript: string) {
   const prefix = await taskIdPrefix(userId, captureId);
   const idFor = (index: number) => prefix + index.toString(16);
   const ids = Array.from({ length: MAX_TASKS }, (_, index) => idFor(index));
-  const savedTasks = async () => {
-    const tasks = await db.select(
-      "fm_tasks", `select=*,fm_task_steps(*)&source=eq.watch&id=in.(${ids.join(",")})&order=id.asc&fm_task_steps.order=position.asc`, taskWithSteps,
-    );
-    return tasks.map((task) => ({
-      ...task, minutes: task.fm_task_steps.reduce((sum, step) => sum + step.minutes, 0),
-    }));
-  };
+  const savedTasks = () => db.select(
+    "fm_tasks", `select=*,fm_task_steps(*)&source=eq.watch&id=in.(${ids.join(",")})&order=id.asc&fm_task_steps.order=position.asc`, taskWithSteps,
+  );
   const [processed] = await db.select(
     "fm_captures", `select=capture_id&capture_id=eq.${captureId}`, z.object({ capture_id: z.uuid() }),
   );
@@ -78,20 +57,15 @@ async function extractToInbox(db: Db, env: Env, userId: string, captureId: strin
 
   // 旧形式には処理済みの記録がない。同じ録音のタスクが残っていれば、その内訳を引き継ぐ。
   const existing = await savedTasks();
-  const missing = existing.filter((task) => task.fm_task_steps.length === 0);
   const candidates = existing.length ? [] : Array.from(await uniqueCandidates(env, transcript), ([title, task], index) => ({
-    id: idFor(index), title, due_at: dueAt.parse(task.dueAt), minutes: task.minutes,
+    id: idFor(index), title, due_at: dueAt.parse(task.dueAt),
   }));
-  const estimates = missing.length ? await estimateMissingSteps(env, transcript, missing) : candidates;
-  const stored = await db.rpc("fm_save_capture", {
+  await db.rpc("fm_save_capture", {
     p_capture_id: captureId,
-    p_tasks: candidates.map(({ id, title, due_at }) => ({ id, title, due_at })),
-    p_steps: estimates.flatMap((task) => initialTaskSteps(task.id, task.title, task.minutes)),
+    p_tasks: candidates,
+    p_steps: [],
   }, z.boolean());
-  const tasks = await savedTasks();
-  if (!stored) return tasks;
-  const minutesById = new Map(estimates.map((task) => [task.id, task.minutes]));
-  return tasks.map((task) => ({ ...task, minutes: minutesById.get(task.id) ?? task.minutes }));
+  return savedTasks();
 }
 
 export const capture = new Hono<AppEnv>()

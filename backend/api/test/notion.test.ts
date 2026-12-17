@@ -331,15 +331,16 @@ describe("Notion の行の取り込み", () => {
         if (externalId) saved.add(externalId);
         return Response.json([{
           id: "5f0c2b8e-7a1d-4c3e-9b2a-1d2e3f4a5b6c", user_id: userId, category_id: null, title: "統計の課題", goal: "第3章の演習",
-          due_at: null, load: "normal", status: "open", source: "import", created_at: "2026-12-09T00:00:00Z", completed_at: null, decompose_failed: false,
+          due_at: null, load: "normal", status: "inbox", source: "import", created_at: "2026-12-09T00:00:00Z", updated_at: "2026-12-09T00:00:00Z", completed_at: null, decompose_failed: false,
         }]);
       }
       if (url.href.startsWith("https://example.test/rest/v1/fm_task_steps")) return Response.json([]);
       return undefined;
     });
-    const input = { title: "統計の課題", source: "import", goal: "第3章の演習", externalId: "notion:p-1" };
+    const input = { title: "統計の課題", status: "open", source: "import", goal: "第3章の演習", externalId: "notion:p-1" };
     expect((await post("/v1/tasks", input)).status).toBe(201);
-    expect(calls[0]?.body).toMatchObject({ external_id: "notion:p-1", goal: "第3章の演習", source: "import" });
+    expect(calls[0]?.body).toMatchObject({ external_id: "notion:p-1", goal: "第3章の演習", source: "import", status: "inbox" });
+    expect(calls).toHaveLength(1);
     expect((await post("/v1/tasks", input)).status).toBe(409);
   });
 });
