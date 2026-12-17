@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { NodeRow, TaskWithTree } from "../src/models";
+import { keptAfterReplacement, retainedNodes } from "../src/task-tree";
 
 const args = z.strictObject({
   p_task_id: z.uuid(),
@@ -43,16 +44,12 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
   const change = args.parse(body);
   if (!task || task.id !== change.p_task_id) return null;
   const done = task.fm_task_nodes.filter(n => n.is_action && n.done_at).map(n => n.id);
-  if (task.status === "done" || task.updated_at !== change.p_expected_updated_at
+  if (task.status !== "open" || task.updated_at !== change.p_expected_updated_at
     || done.length !== change.p_expected_done_ids.length || done.some(id => !change.p_expected_done_ids.includes(id))) {
     return { conflict: true };
   }
-  const keep = new Set(task.fm_task_nodes.filter(n => n.origin === "user" || done.includes(n.id)).map(n => n.id));
-  for (const id of keep) {
-    const parent = task.fm_task_nodes.find(n => n.id === id)?.parent_id;
-    if (parent) keep.add(parent);
-  }
-  task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n.id));
+  const keep = keptAfterReplacement(task.fm_task_nodes, retainedNodes(task.fm_task_nodes).rows, change.p_nodes);
+  task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n));
   const ids = new Map(change.p_nodes.map(n => [n.key, crypto.randomUUID()]));
   for (const n of change.p_nodes) {
     const parent = n.parent_key ? ids.get(n.parent_key) ?? null : n.parent_id;

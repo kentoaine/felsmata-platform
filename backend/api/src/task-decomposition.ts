@@ -6,7 +6,7 @@ import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
 import { isTaskKind, requireQuantityInRange } from "./task-plan";
-import { checkedTree, prepareTree, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
+import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 const TREE_TIMEOUT_MS = 20_000;
 const maxQuantity = Math.max(...TASK_KIND_TABLE.map(spec => spec.maxQuantity));
@@ -31,7 +31,10 @@ const instructions = [
   "指定された kind を守り、未指定なら明らかな場合だけ templates から種類を選んで、その種類の phases だけを使います。種類が決まらないときは kind と phaseKey を null にします。",
   "量は作業の範囲の参考にします。",
   "goal は終わったと本人が確かめられる状態を一文で。工程表があれば子ゴールのひな形とし、省かれた工程を復活させません。",
-  "nodes は平らな配列です。各節に一意な key を付け、親の key を parentKey に、タスク直下なら null を入れます。",
+  "nodes は平らな配列です。各節に一意な key（半角英数字・_・- で1〜64文字）を付け、親の key を parentKey に、タスク直下なら null を入れます。",
+  "title は120文字以内、goal は200文字以内、doneCriteria は400文字以内です。",
+  "fixed は確定済みです。完了済み（done）の行動も本人が決めた節も、作り直さず、言い換えて重ねて作らないでください。",
+  "確定済みのゴールの下に必要な未完了の作業は、そのゴールの key を parentKey に入れます。fixed の key を新しい節には使いません。件数と深さには fixed も含めます。",
   "ゴールには完了の基準を一文で doneCriteria に書き、必ず子を付けます。工程に対応するゴールだけ phaseKey に表の key を入れ、それ以外は null にします。",
   "葉はすべて isAction が true で、doneCriteria は null。今すぐ手を付けられ、終わったかどうかが目に見える一つの具体的な行動にします。",
   "一回の集中で区切りがつかない作業は子ゴールにして、さらに分けます。簡単なタスクは直下の行動だけで構いません。",
@@ -61,12 +64,14 @@ async function templates(db: Db, kind: TaskKind | null) {
 async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnType<typeof taskSettings>) {
   const { kind, quantity } = settings;
   const choices = await templates(db, kind);
+  const retained = retainedNodes(task.fm_task_nodes);
+  const fixed = retained.fixed.length ? retained.fixed : undefined;
   const guide = kind ? { phases: choices[0]?.phases } : {
     templates: choices.map(({ kind, label, phases }) => ({ kind, label, phases })),
   };
   const output = await askStructured(env, {
     name: "decompose_task_tree", schema: treeOutput, timeoutMs: TREE_TIMEOUT_MS, system: instructions,
-    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide }),
+    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed }),
   });
   const result = checkedTree.parse(output);
   const inferred = result.kind && quantity !== null && quantity > taskKindSpec(result.kind).maxQuantity ? null : result.kind;
@@ -74,7 +79,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   if ((kind && kind !== result.kind) || result.nodes.some(node => chosen?.skippedNames.has(siblingKey(node.title)))) {
     throw new HttpError(502, "model_output_invalid");
   }
-  const nodes = prepareTree(result, new Set(chosen?.phases.map(phase => phase.key)), task);
+  const nodes = prepareTree(result, new Set(chosen?.phases.map(phase => phase.key)), task, retained);
   return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity };
 }
 

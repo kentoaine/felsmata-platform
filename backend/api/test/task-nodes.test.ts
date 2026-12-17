@@ -43,18 +43,78 @@ describe("本人のタスクの節", () => {
     const next = await state.post(`/tasks/${row.id}/decompose`, { force: true });
     expect(await next.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [
       { id: parent.id, title: "自分の構成", origin: "user" },
-      { title: "見出しを並べる", parent_id: parent.id }, { title: "資料を送る" },
+      { title: "資料を送る" }, { title: "見出しを並べる", parent_id: parent.id },
     ] });
-    expect(JSON.stringify(state.modelInput().input)).not.toContain("自分の構成");
+    expect(state.modelInput().input).toMatchObject({ fixed: [{ title: "自分の構成", isAction: false }] });
   });
 
-  it("編集済みゴールから既存の子だけ消える再分解は失敗にし、元の木を保つ", async () => {
-    const { row, parent } = tree();
+  it("編集したゴールに新しい子がなければ未完の子を残し、別の枝は作り直す", async () => {
+    const { row, parent, child, last } = tree();
     const state = setup({ rows: [row] });
     await state.patch(`/nodes/${parent.id}`, { title: "自分の構成" });
-    const previous = structuredClone(row.fm_task_nodes);
     const next = await state.post(`/tasks/${row.id}/decompose`, {});
-    expect(await next.json()).toMatchObject({ decompose_failed: true, fm_task_nodes: previous });
+    expect(await next.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [
+      parent, child, { title: "資料を送る" },
+    ] });
+    expect(row.fm_task_nodes.some(n => n.id === last.id)).toBe(false);
+    expect(state.rpcBodies).toHaveLength(1);
+  });
+
+  it("本人の改名・追加・完了を固定し、工程のないゴールにも一時キーで子をつなぐ", async () => {
+    const { row, parent, child, last } = tree();
+    last.done_at = now;
+    const state = setup({ rows: [row], answer: { ...simple, nodes: [
+      action("first", "受付に電話する", "fixed_1"), action("second", "説明を読む", "fixed_2"),
+    ] } });
+    await state.patch(`/nodes/${parent.id}`, { title: "健康診断の予約" });
+    await state.post(`/tasks/${row.id}/nodes`, {
+      title: "申込書の準備", doneCriteria: "非送信の詳細", isAction: false, parentId: parent.id,
+    });
+    const extra = row.fm_task_nodes.at(-1);
+    const response = await state.post(`/tasks/${row.id}/decompose`, {});
+    expect(response.status).toBe(200);
+    const { system, input } = state.modelInput();
+    expect(system).toMatch(/確定済み.*言い換えて重ねて作らない/u);
+    expect(input).toMatchObject({ fixed: [
+      { key: "fixed_1", title: "健康診断の予約", isAction: false, done: false, parentKey: null },
+      { key: "fixed_2", title: "申込書の準備", isAction: false, done: false, parentKey: "fixed_1" },
+      { key: "fixed_3", title: last.title, isAction: true, done: true, parentKey: null },
+    ] });
+    for (const omitted of [row.id, parent.id, last.id, child.title, "非送信の詳細", now]) {
+      expect(JSON.stringify(input)).not.toContain(omitted);
+    }
+    expect(row.decompose_failed).toBe(false);
+    expect(row.fm_task_nodes).toHaveLength(5);
+    expect(row.fm_task_nodes.find(n => n.title === "受付に電話する")?.parent_id).toBe(parent.id);
+    expect(row.fm_task_nodes.find(n => n.title === "説明を読む")?.parent_id).toBe(extra?.id);
+    expect(row.fm_task_nodes.find(n => n.id === last.id)).toEqual(last);
+    expect(row.fm_task_nodes.some(n => n.id === child.id)).toBe(false);
+  });
+
+  it("旧データに表示可能な題名のない確定ゴールがあっても、送らずに配下を残す", async () => {
+    const { row, parent, child } = tree();
+    parent.title = " \u200b ";
+    parent.origin = "user";
+    const nested = fakeNode(row, "非送信の子", { is_action: false, parent_id: parent.id, done_criteria: "基準" });
+    child.parent_id = nested.id;
+    project(row);
+    const state = setup({ rows: [row] });
+    const response = await state.post(`/tasks/${row.id}/decompose`, {});
+    expect(state.modelInput().input).not.toHaveProperty("fixed");
+    expect(await response.json()).toMatchObject({ decompose_failed: false });
+    expect(row.fm_task_nodes).toEqual(expect.arrayContaining([parent, nested, child]));
+  });
+
+  it.each(["action", "depth", "collision"])("確定済みの節を使った不正な親子関係を拒む %s", async reason => {
+    const { row, parent, child } = tree();
+    child.origin = "user";
+    const nodes = reason === "depth" ? [
+      goal("a", "節", "fixed_1"), goal("b", "章", "a"), goal("c", "項", "b"), action("d", "読む", "c"),
+    ] : [reason === "collision" ? action("fixed_1", "読む") : action("a", "読む", "fixed_2")];
+    const state = setup({ rows: [row], answer: { ...simple, nodes } });
+    await state.post(`/tasks/${row.id}/decompose`, {});
+    expect(row.decompose_failed).toBe(true);
+    expect(row.fm_task_nodes).toEqual(expect.arrayContaining([parent, child]));
     expect(state.rpcBodies).toHaveLength(0);
   });
 
@@ -98,7 +158,9 @@ describe("本人のタスクの節", () => {
     expect(state.rpcBodies).toMatchObject([{ p_expected_done_ids: [last.id], p_nodes: [
       { key: "b", parent_key: null, parent_id: parent.id, title: "要点を書く" },
     ] }]);
-    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/章の見出しを書く|会場を確認する|資料を送る/u);
+    expect(state.modelInput().input).toMatchObject({ fixed: [
+      { title: parent.title }, { title: child.title }, { title: last.title, done: true }, { title: added?.title },
+    ] });
   });
 
   it("ゴールを追加して行動をつなぎ、子を残したまま親を消せない", async () => {

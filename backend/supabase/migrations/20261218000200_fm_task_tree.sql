@@ -18,7 +18,7 @@ begin
   if not found then return null; end if;
   select coalesce(array_agg(id), '{}') into done_ids from public.fm_task_nodes
     where task_id = p_task_id and is_action and archived_at is null and done_at is not null;
-  if task.status = 'done' or (p_expected_updated_at is not null and p_expected_updated_at <> task.updated_at)
+  if task.status <> 'open' or (p_expected_updated_at is not null and p_expected_updated_at <> task.updated_at)
      or (p_expected_done_ids is not null and not (done_ids @> p_expected_done_ids and done_ids <@ p_expected_done_ids)) then
     return jsonb_build_object('conflict', true);
   end if;
@@ -79,6 +79,18 @@ begin
   ) then
     raise check_violation using message = 'parent must be a retained goal';
   end if;
+
+  with recursive preserved as (
+    select unnest(keep_ids) as id
+    union
+    select n.id from preserved p
+      join public.fm_task_nodes n on n.parent_id = p.id and n.task_id = p_task_id and n.archived_at is null
+      where not exists (select from jsonb_array_elements(p_nodes) item where (item->>'parent_id')::uuid = p.id)
+  )
+  select coalesce(array_agg(id), '{}') into keep_ids from preserved;
+  if cardinality(keep_ids) + jsonb_array_length(p_nodes) > 60 or
+    (select count(*) from public.fm_task_nodes where task_id = p_task_id and id = any(keep_ids) and is_action) + action_count > 40
+    then raise check_violation using message = 'task tree exceeds capacity'; end if;
 
   delete from public.fm_task_nodes where task_id = p_task_id and archived_at is null
     and not (id = any(keep_ids)) and not (id = any(history_ids));

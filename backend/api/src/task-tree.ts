@@ -70,26 +70,29 @@ function invalid(): never {
   throw new HttpError(502, "model_output_invalid");
 }
 
-function validate(nodes: GeneratedNode[], phaseKeys: ReadonlySet<string>) {
-  const byKey = new Map(nodes.map(node => [node.key, node]));
+type FixedNode = Pick<GeneratedNode, "key" | "parentKey" | "title" | "isAction"> & { done: boolean };
+
+function validate(nodes: GeneratedNode[], phaseKeys: ReadonlySet<string>, fixed: FixedNode[]) {
+  const all = [...nodes, ...fixed];
+  const byKey = new Map(all.map(node => [node.key, node]));
   const parents = new Set(nodes.map(node => node.parentKey));
-  if (byKey.size !== nodes.length || nodes.filter(node => node.isAction).length > TREE_LIMITS.actions) invalid();
+  if (byKey.size !== all.length || nodes.filter(node => node.isAction).length > TREE_LIMITS.actions) invalid();
   for (const node of nodes) {
     if (node.isAction === parents.has(node.key) || node.isAction !== (node.doneCriteria === null)) invalid();
     if (!validNodeText(node.title) || (node.doneCriteria !== null && !validCriteria(node.doneCriteria))) invalid();
     if (node.phaseKey !== null && (node.isAction || !phaseKeys.has(node.phaseKey))) invalid();
-    let current = node;
+    let current: GeneratedNode | FixedNode = node;
     const path = new Set<string>();
     while (current.parentKey !== null) {
       path.add(current.key);
       const parent = byKey.get(current.parentKey);
-      if (!parent || path.has(parent.key) || path.size >= TREE_LIMITS.depth) invalid();
+      if (!parent || parent.isAction || path.has(parent.key) || path.size >= TREE_LIMITS.depth) invalid();
       current = parent;
     }
   }
 }
 
-function retainedNodes(existing: NodeRow[]) {
+export function retainedNodes(existing: NodeRow[]) {
   const byId = new Map(existing.map(node => [node.id, node]));
   const retained = new Map<string, NodeRow>();
   for (const node of existing) {
@@ -100,7 +103,20 @@ function retainedNodes(existing: NodeRow[]) {
       parent = parent.parent_id ? byId.get(parent.parent_id) : undefined;
     }
   }
-  return [...retained.values()];
+  const rows = existing.filter(n => retained.has(n.id));
+  const keys = new Map<string, string>();
+  const fixed: FixedNode[] = [];
+  function visit(parentId: string | null, parentKey: string | null) {
+    for (const node of rows) {
+      if (node.parent_id !== parentId || !node.title.replace(/\p{Cf}/gu, "").trim()) continue;
+      const key = "fixed_" + String(keys.size + 1);
+      keys.set(node.id, key);
+      fixed.push({ key, parentKey, title: node.title, isAction: node.is_action, done: node.done_at !== null });
+      if (!node.is_action) visit(node.id, key);
+    }
+  }
+  visit(null, null);
+  return { rows, keys, fixed };
 }
 
 type Parent = { parent_key: string | null; parent_id: string | null };
@@ -112,14 +128,25 @@ interface NewNode extends Parent {
   phase_key: string | null;
 }
 
-/** 残す節の本文や UUID はモデルへ送らない。兄弟の重複をまとめ、子を残したゴールにつなぎ直す。 */
-export function prepareTree(result: z.infer<typeof treeOutput>, phaseKeys: ReadonlySet<string>, task: TaskWithTree) {
+/** 新しい子の指定がない確定済みゴールの配下は、元の ID のまま残す。 */
+export function keptAfterReplacement(existing: NodeRow[], retained: NodeRow[], additions: Pick<Parent, "parent_id">[]) {
+  const replaced = new Set(additions.map(n => n.parent_id));
+  const keep = new Set(retained);
+  for (const node of keep) {
+    if (node.is_action || replaced.has(node.id)) continue;
+    for (const child of existing) if (child.parent_id === node.id) keep.add(child);
+  }
+  return keep;
+}
+
+export function prepareTree(
+  result: z.infer<typeof treeOutput>, phaseKeys: ReadonlySet<string>, task: TaskWithTree, retained: ReturnType<typeof retainedNodes>,
+) {
   if (!validCriteria(result.goal)) invalid();
-  validate(result.nodes, phaseKeys);
-  const retained = retainedNodes(task.fm_task_nodes);
+  validate(result.nodes, phaseKeys, retained.fixed);
   const add: NewNode[] = [];
   function append(parentKeys: Set<string | null>, parent: Parent) {
-    const siblings = retained.filter(n => parent.parent_key === null && n.parent_id === parent.parent_id);
+    const siblings = retained.rows.filter(n => parent.parent_key === null && n.parent_id === parent.parent_id && retained.keys.has(n.id));
     const groups = new Map<string, GeneratedNode[]>();
     for (const node of result.nodes) {
       if (!parentKeys.has(node.parentKey)) continue;
@@ -128,7 +155,11 @@ export function prepareTree(result: z.infer<typeof treeOutput>, phaseKeys: Reado
       if (group) group.push(node);
       else groups.set(name, [node]);
     }
-    const matched = new Set<string>();
+    const children = new Map<string, Set<string>>();
+    for (const sibling of siblings) {
+      const key = retained.keys.get(sibling.id);
+      if (key && !sibling.is_action) children.set(sibling.id, new Set([key]));
+    }
     for (const [name, group] of groups) {
       const node = group[0];
       if (!node || group.some(n => n.isAction !== node.isAction || n.phaseKey !== node.phaseKey)) invalid();
@@ -138,25 +169,21 @@ export function prepareTree(result: z.infer<typeof treeOutput>, phaseKeys: Reado
         if (phase.length === 1) kept = phase[0];
       }
       if (kept) {
-        if (node.isAction !== kept.is_action || matched.has(kept.id)) invalid();
-        matched.add(kept.id);
+        if (node.isAction !== kept.is_action) invalid();
+        for (const member of group) children.get(kept.id)?.add(member.key);
+        continue;
       }
-      if (!kept) {
-        add.push({
-          ...parent, key: node.key, title: node.title, is_action: node.isAction,
-          done_criteria: node.doneCriteria, phase_key: node.phaseKey,
-        });
-      }
-      if (!node.isAction) append(new Set(group.map(n => n.key)), {
-        parent_key: kept ? null : node.key, parent_id: kept?.id ?? null,
+      add.push({
+        ...parent, key: node.key, title: node.title, is_action: node.isAction,
+        done_criteria: node.doneCriteria, phase_key: node.phaseKey,
       });
+      if (!node.isAction) append(new Set(group.map(n => n.key)), { parent_key: node.key, parent_id: null });
     }
+    for (const [id, keys] of children) append(keys, { parent_key: null, parent_id: id });
   }
   append(new Set([null]), { parent_key: null, parent_id: null });
-  const count = [...retained, ...add];
+  const count = [...keptAfterReplacement(task.fm_task_nodes, retained.rows, add), ...add];
   if (count.length > TREE_LIMITS.nodes || count.filter(n => n.is_action).length > TREE_LIMITS.actions) invalid();
-  const parents = new Set(count.map(n => n.parent_id));
-  if (retained.some(n => !n.is_action && !parents.has(n.id))) invalid();
-  if (!add.some(n => n.is_action) && (add.length > 0 || retained.length !== task.fm_task_nodes.length)) invalid();
+  if (add.length > 0 && !add.some(n => n.is_action)) invalid();
   return add;
 }

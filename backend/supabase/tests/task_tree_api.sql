@@ -91,6 +91,13 @@ begin
       and task_kind = 'slides' and phase_key = 'outline' and goal_ids = array[root])
     then raise exception '本人による完了の種類・工程・終了理由が変わった'; end if;
   select updated_at into version from public.fm_tasks where id = task;
+  perform public.fm_save_task_tree(task, replacement, array[first_action], version, 'slides', 3, '別の基準');
+  if not exists (select from public.fm_task_nodes where id = second_action and parent_id = root
+      and archived_at is null and done_at is null and origin = 'ai')
+    or not exists (select from public.fm_task_steps where id = second_action)
+    then raise exception '本人のゴールに新しい子がないのに進行中の行動が消えた'; end if;
+  select updated_at into version from public.fm_tasks where id = task;
+  replacement := jsonb_set(replacement, '{0,parent_id}', to_jsonb(root));
   perform public.fm_save_task_tree(task, replacement, array[first_action], version, 'report', 1000, '異なる基準');
   if (select count(*) from public.fm_task_nodes where id in (root,first_action,extra) and origin = 'user' and archived_at is null) <> 3
      or not exists (select from public.fm_task_nodes where id = second_action and archived_at is not null)
