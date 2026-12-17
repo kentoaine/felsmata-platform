@@ -50,6 +50,7 @@ struct ReviewItem: Identifiable, Equatable {
     let localBlock: LifeBlock?
     let isRest: Bool
     let memoryChange: MemoryChangeDTO?
+    private(set) var canApply = true
     var on = true
 
     var isWorkStyle: Bool { group == .memory && weight != nil }
@@ -168,11 +169,21 @@ struct ReviewItem: Identifiable, Equatable {
                 return String(format: "%d/%d %d:%02d", parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0, parts.minute ?? 0)
             }
         }
-        let due = stamp(item.detail.dueAt)
+        let due = stamp(item.detail.dueAt).map { "締切 \($0)" }
         let start = stamp(item.detail.startAt).map { "▶ \($0)" }
+        if group != .memory, item.detail.invalidDue == true || (item.detail.dueAt != nil && due == nil) {
+            canApply = false
+            on = false
+            note = "締切を読み取れません"
+            return
+        }
         switch group {
         case .task: note = [count.map(TaskCopy.agreed), start, due, item.detail.category].compactMap { $0 }.joined(separator: "・")
-        case .plan: note = [count.map(TaskCopy.agreed), start, due.map { "→ \($0)" }].compactMap { $0 }.joined(separator: "・")
+        case .plan:
+            canApply = due == nil || item.detail.taskId != nil || item.detail.taskTitle != nil
+            on = canApply
+            let warning = canApply ? nil : "対象が不明で反映できません"
+            note = [count.map(TaskCopy.agreed), start, due, warning].compactMap { $0 }.joined(separator: "・")
         case .memory: note = ""
         }
     }
@@ -186,7 +197,7 @@ struct ReviewSelection {
     let memoryChanges: [MemoryIndex.Change]
 
     init(_ items: [ReviewItem]) {
-        let selected = items.filter(\.on)
+        let selected = items.filter { $0.canApply && $0.on }
         ids = selected.filter { $0.localBlock == nil }.map(\.id)
         rules = selected.compactMap(\.callRule)
         localBlocks = selected.compactMap(\.localBlock)

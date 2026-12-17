@@ -14,11 +14,14 @@ extension CallSession {
         switch scene {
         case "actions":
             let call = CallDTO(id: UUID(), kind: "manual", startedAt: .now, endedAt: .now, summary: "")
+            let due = Timestamp.format(Date.now.addingTimeInterval(86_400))
             let items = [
                 CallItemDTO(id: UUID(), callId: call.id, itemGroup: "task", title: "資料を作る",
-                            detail: CallItemDetail(actionCount: 2)),
+                            detail: CallItemDetail(actionCount: 2, dueAt: due)),
                 CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: "水理学の課題を解く",
-                            detail: CallItemDetail(actionCount: 1, startAt: Timestamp.format(Date.now.addingTimeInterval(3600)))),
+                            detail: CallItemDetail(actionCount: 1, dueAt: due, startAt: Timestamp.format(Date.now.addingTimeInterval(3600)), taskId: UUID())),
+                CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: "図版を作る",
+                            detail: CallItemDetail(dueAt: due)),
             ]
             return CallSession(reviewing: PendingReview(call: call, items: items), store: store)
         case "placement":
