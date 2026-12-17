@@ -106,7 +106,7 @@ function fakeDb(options: {
         const kind = searchParams.get("kind");
         return json(weights.filter(row => (kind === null || kind === `eq.${row.kind}`) && (!searchParams.has("skip") || row.skip)));
       }
-      case "rpc/fm_replace_task_tree":
+      case "rpc/fm_save_task_tree":
         return json(fakeReplaceTree(tasks.find((row) => row.id === z.object({ p_task_id: z.string() }).parse(body).p_task_id), body));
       case "fm_call_items": {
         if (method === "POST") {
@@ -412,10 +412,16 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
   it("種類がないときも一度の問い合わせで木と種類を決め、量を捏造しない", async () => {
     const state = fakeDb();
-    const asked = stubModel(models);
+    const asked = stubModel({ decompose_task_tree: { ...tree, nodes: [
+      { key: "g", parentKey: null, title: "下書き", doneCriteria: "草稿がある", isAction: false, phaseKey: "draft" },
+      { ...tree.nodes[0], parentKey: "g" },
+    ] } });
     const response = await applyNewTasks(state, ["水理学のレポート"]);
     expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
-    expect(state.tasks.find(row => row.source === "call")).toMatchObject({ kind: "report", quantity: null, decompose_failed: false });
+    expect(state.tasks.find(row => row.source === "call")).toMatchObject({
+      kind: "report", quantity: null, decompose_failed: false, fm_task_nodes: [{ phase_key: "draft" }, { phase_key: null }],
+    });
+    expect(asked[0]?.user).toContain('"key":"draft"');
     expect(asked.map(request => request.name)).toEqual(["decompose_task_tree"]);
   });
 
@@ -570,7 +576,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
   it("計画の保存が失敗したら、25分の歩と印を残して失敗に数える", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const state = fakeDb({ failRequest: (table) => table === "rpc/fm_replace_task_tree" });
+    const state = fakeDb({ failRequest: (table) => table === "rpc/fm_save_task_tree" });
     stubModel(models);
     const response = await applyNewTasks(state, ["資料を読む"]);
     const saved = state.tasks.find((row) => row.source === "call");

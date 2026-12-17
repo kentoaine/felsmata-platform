@@ -1,4 +1,4 @@
-import { TASK_KINDS, taskKindSpec } from "@felsmata/rhythm";
+import { TASK_KINDS, TASK_KIND_TABLE, taskKindSpec } from "@felsmata/rhythm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskWithTree } from "../src/models";
 import { fakeNode, project } from "./fake-task-tree";
@@ -59,16 +59,41 @@ describe("タスクの一括分解", () => {
   });
 
   it.each([{}, { kind: "auto" }, { quantity: 6 }, { kind: "auto", quantity: 6 }])(
-    "種類未定でも工程を仮定せず、題名から一度で分ける %j", async fields => {
-      const state = setup({ answer: { ...simple, kind: "report" } });
+    "種類未定は省略を反映した全種類から一度で分け、選んだ工程を保存する %j", async fields => {
+      const state = setup({ weights: [material, correction], answer: slides });
       const result = await (await state.post("/tasks", { title: "報告書", ...fields })).json<TaskWithTree>();
       const quantity = "quantity" in fields ? fields.quantity : null;
-      expect(state.modelInput().input).toEqual({ title: "報告書", goal: "", kind: null, quantity, phases: [] });
-      expect(result).toMatchObject({ kind: "report", quantity, decompose_failed: false });
-      expect(result.fm_task_steps.map(s => s.title)).toEqual(["資料を送る"]);
-      expect(state.requested).not.toContain("GET fm_task_kind_weights");
+      const templates = TASK_KIND_TABLE.map(({ kind, label, phases }) => ({
+        kind, label, phases: phases.filter(p => kind !== "slides" || p.key !== "material").map(({ key, name, todo }) => ({ key, name, todo })),
+      }));
+      expect(state.modelInput().input).toEqual({ title: "報告書", goal: "", kind: null, quantity, templates });
+      expect(result).toMatchObject({ kind: "slides", quantity, decompose_failed: false });
+      expect(result.fm_task_nodes[0]).toMatchObject({ phase_key: "outline" });
+      expect(state.requested.filter(r => r === "GET fm_task_kind_weights")).toHaveLength(1);
+      expect(state.model).toHaveBeenCalledOnce();
     },
   );
+
+  it.each(TASK_KIND_TABLE)("自動分類した $kind の工程をゴールに使う", async ({ kind, label, phases }) => {
+    const nodes = phases.flatMap(({ key, name }) => [goal(key, name, null, key), action("do_" + key, name, key)]);
+    const state = setup({ answer: { ...simple, kind, nodes } });
+    const result = await (await state.post("/tasks", { title: label })).json<TaskWithTree>();
+    expect(result.kind).toBe(kind);
+    expect(result.fm_task_nodes.filter(n => !n.is_action).map(n => n.phase_key)).toEqual(phases.map(p => p.key));
+  });
+
+  it.each([
+    { kind: "slides", phase: "material", title: "図の用意" },
+    { kind: "slides", phase: null, title: "素材を集める" },
+    { kind: "slides", phase: "research", title: "文献調査" },
+    { kind: null, phase: "outline", title: "章立て" },
+  ])("自動分類でも選択外・省略された工程は保存しない %j", async ({ kind, phase, title }) => {
+    const nodes = [goal("g", title, null, phase), action("a", "集める", "g")];
+    const state = setup({ weights: [material], answer: { ...simple, kind, nodes } });
+    const result = await (await state.post("/tasks", { title: "資料" })).json<TaskWithTree>();
+    expect(result.decompose_failed).toBe(true);
+    expect(state.rpcBodies).toEqual([]);
+  });
 
   it("種類を変えたときだけ別単位の量を引き継がず、本人の指定を優先する", async () => {
     const row = taskRow({ kind: "report", quantity: 2000 });

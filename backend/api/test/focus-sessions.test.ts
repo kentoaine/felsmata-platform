@@ -17,10 +17,12 @@ function endpoint(visibleTask = true) {
   const writes: unknown[] = [];
   const fetcher = vi.fn((url: string, init: RequestInit) => {
     if (new URL(url).pathname === "/rest/v1/fm_group_task_links") return Promise.resolve(Response.json([]));
-    expect(new URL(url).pathname).toBe("/rest/v1/rpc/fm_upsert_focus_session");
     expect(init.method).toBe("POST");
     if (typeof init.body !== "string") throw new Error("expected JSON body");
-    writes.push(JSON.parse(init.body));
+    const body: unknown = JSON.parse(init.body);
+    const withReason = typeof body === "object" && body !== null && "p_end_reason" in body;
+    expect(new URL(url).pathname).toBe(withReason ? "/rest/v1/rpc/fm_finish_focus_session" : "/rest/v1/rpc/fm_upsert_focus_session");
+    writes.push(body);
     return Promise.resolve(Response.json(visibleTask ? [{ id: sessionId }] : []));
   });
   const db = new Db("https://example.invalid", "", "", fetcher);

@@ -1,7 +1,7 @@
 begin;
 
 -- 元の木の入れ替えと同じロックの中で、分類と根の完了基準も確定する。
-create function public.fm_replace_task_tree(
+create function public.fm_save_task_tree(
   p_task_id uuid, p_nodes jsonb, p_expected_done_ids uuid[], p_expected_updated_at timestamptz,
   p_kind text, p_quantity integer, p_goal text
 ) returns jsonb
@@ -17,7 +17,7 @@ begin
 end $$;
 
 -- 終了理由だけが欠けないよう、再送・退避への対応と開始時の写しは既存の処理に任せる。
-create function public.fm_upsert_focus_session(
+create function public.fm_finish_focus_session(
   p_task_id uuid, p_step_id uuid, p_planned_minutes integer, p_started_at timestamptz,
   p_ended_at timestamptz, p_completed boolean, p_paused_seconds integer, p_end_reason text
 ) returns table(id uuid)
@@ -100,11 +100,11 @@ begin
   return true;
 end $$;
 
-revoke all on function public.fm_replace_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
-  public.fm_upsert_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text),
+revoke all on function public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
+  public.fm_finish_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text),
   public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb) from public, anon;
-grant execute on function public.fm_replace_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
-  public.fm_upsert_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text),
+grant execute on function public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
+  public.fm_finish_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text),
   public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb) to authenticated;
 
 commit;

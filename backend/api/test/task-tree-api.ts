@@ -62,7 +62,7 @@ export function setup(options: Options = {}) {
       return json((options.weights ?? []).filter(row => (!filter("kind") || row.kind === filter("kind"))
         && (!searchParams.has("skip") || row.skip) && (!filter("source") || row.source === filter("source"))));
     }
-    if (table === "rpc/fm_replace_task_tree" || table === "rpc/fm_edit_task_node") {
+    if (table === "rpc/fm_save_task_tree" || table === "rpc/fm_edit_task_node") {
       const { p_task_id } = z.object({ p_task_id: z.uuid() }).parse(body);
       const task = rows.find(row => row.id === p_task_id);
       if (table === "rpc/fm_edit_task_node") {

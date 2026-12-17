@@ -98,7 +98,7 @@ describe("本人のタスクの節", () => {
     expect(state.rpcBodies).toMatchObject([{ p_expected_done_ids: [last.id], p_nodes: [
       { key: "b", parent_key: null, parent_id: parent.id, title: "要点を書く" },
     ] }]);
-    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/見出し|会場|資料を送る/u);
+    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/章の見出しを書く|会場を確認する|資料を送る/u);
   });
 
   it("ゴールを追加して行動をつなぎ、子を残したまま親を消せない", async () => {
