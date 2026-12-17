@@ -63,6 +63,7 @@ extension Store {
               active.phase == .working || active.phase == .paused || active.phase == .focusEnded else { return }
         await handleFocus(.done, at: now)?.value
         await focusTracker.flush()?.value
+        if database.owner != nil { await FocusPresentation.waitUntilSynced() }
     }
 
     @discardableResult
@@ -114,7 +115,14 @@ extension Store {
 
 @MainActor
 private enum FocusPresentation {
-    static var updating: Task<Void, Never>?
+    private static var updating: Task<Void, Never>?
+
+    static func waitUntilSynced() async {
+        while let current = updating {
+            await current.value
+            if current == updating { return }
+        }
+    }
 
     static func update(_ session: FocusSessionLog.Session?, task: String, action: String) {
         let previous = updating
