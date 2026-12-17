@@ -21,15 +21,15 @@ struct SampleTasks {
                     load: "normal", status: source == "manual" ? "open" : "inbox", source: source,
                     createdAt: now, fmTaskNodes: nodes)
         }
-        let outlines = UUID(), slides = UUID(), content = UUID()
+        let outlines = UUID(), slides = UUID(), content = UUID(), skipped = UUID()
         rows = [
             task("発表資料の作成", goal: "発表用の資料を共有できる。", due: 1, category: 0, nodes: [
                 TaskNode(id: outlines, title: "構成", doneCriteria: "伝えたいことが見出しになっている。", isAction: false, position: 0),
                 TaskNode(id: UUID(), parentId: outlines, title: "発表の目的を書き出す", isAction: true, position: 0, doneAt: now),
                 TaskNode(id: UUID(), parentId: outlines, title: "スライドの見出しを3つ書く", isAction: true, position: 1),
-                TaskNode(id: UUID(), title: "省略した工程", isAction: false, position: 1, origin: "ai"),
+                TaskNode(id: skipped, title: "省略した工程", doneCriteria: "確認済み。", isAction: false, position: 1, origin: "ai"),
                 TaskNode(id: slides, title: "資料", doneCriteria: "全ページに本文が入っている。", isAction: false, position: 2),
-                TaskNode(id: content, parentId: slides, title: "本文", doneCriteria: "要点が読める。", isAction: false, position: 0),
+                TaskNode(id: content, parentId: slides, title: "本文", doneCriteria: "要点が読める。", isAction: false, position: 0, origin: "ai"),
                 TaskNode(id: UUID(), parentId: content, title: "各ページに要点を書き込む", isAction: true, position: 0),
                 TaskNode(id: UUID(), parentId: slides, title: "全体を読み返す", isAction: true, position: 1),
             ]),
@@ -43,6 +43,7 @@ struct SampleTasks {
             task("ミーティングの日程を返信する", goal: "", due: 0, category: 2, source: "watch"),
         ]
         rows[0].plannedAt = now
+        rows[0].fmTaskPhases = [.init(id: skipped, skipped: true)]
     }
 
     mutating func create(_ input: NewTaskInput) -> TaskDTO {

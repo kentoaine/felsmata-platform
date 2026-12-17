@@ -136,11 +136,13 @@ enum TaskMapping {
     static func item(_ task: TaskDTO, categories: [CategoryDTO], plannedToday: Set<UUID>) -> TaskItem {
         let statusIsDone = task.status == "done"
         var nodes = task.fmTaskNodes ?? []
-        if statusIsDone {
-            for index in nodes.indices where nodes[index].isAction && !nodes[index].done {
+        let skipped = Set((task.fmTaskPhases ?? []).compactMap { $0.skipped == true ? $0.id : nil })
+        for index in nodes.indices {
+            if statusIsDone && nodes[index].isAction && !nodes[index].done {
                 nodes[index].doneAt = task.completedAt
                 nodes[index].completedWithoutDate = task.completedAt == nil
             }
+            nodes[index].isSkippedPhase = nodes[index].origin != "user" && skipped.contains(nodes[index].id)
         }
         return TaskItem(
             id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, plannedAt: task.plannedAt, completedAt: task.completedAt,

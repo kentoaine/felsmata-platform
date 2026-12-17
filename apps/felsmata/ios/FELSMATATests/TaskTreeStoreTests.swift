@@ -4,6 +4,30 @@ import Testing
 
 @MainActor
 struct TaskTreeStoreTests {
+    @Test func emptyGeneratedGoalCanBeRefilledOrRemovedWhileSkippedPhaseStaysHidden() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let task = try #require(store.nextAction?.task)
+        let goal = try #require(task.nodes.first { $0.origin == "ai" && $0.title == "本文" })
+        let child = try #require(task.actions.first { $0.parentId == goal.id })
+        #expect(task.tree.unfinishedGoals.isEmpty)
+        try await store.editTree(.delete(child.id), in: task.id)
+        let empty = try #require(store.task(task.id)?.tree)
+        #expect(empty.unfinishedGoals.map(\.id) == [goal.id])
+        #expect(empty.progress.total == task.progress.total - 1)
+        let replacement = NewTaskNode(parentId: goal.id, title: "要点を書く", isAction: true)
+        try await store.editTree(.add(replacement), in: task.id)
+        let refilled = try #require(store.task(task.id)?.tree)
+        #expect(refilled.unfinishedGoals.isEmpty)
+        #expect(refilled.branch(through: goal.id).contains(goal.id))
+        let added = try #require(refilled.actions.first { $0.parentId == goal.id })
+        try await store.editTree(.delete(added.id), in: task.id)
+        try await store.editTree(.delete(goal.id), in: task.id)
+        let final = try #require(store.task(task.id)?.tree)
+        #expect(!final.nodes.contains { $0.id == goal.id })
+        #expect(final.unfinishedGoals.isEmpty)
+    }
+
     @Test func sampleUsesOneRowPerActionAndDoesNotChooseANewNextActionLocally() async throws {
         let now = try #require(Timestamp.parse("2026-12-11T10:00:00+09:00"))
         let server = SampleServer(now: now)

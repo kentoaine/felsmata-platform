@@ -41,6 +41,11 @@ struct CategoryDTO: Codable, Equatable, Identifiable {
 }
 
 struct TaskDTO: Codable, Equatable, Identifiable {
+    struct LegacyPhase: Codable, Equatable {
+        let id: UUID?
+        let skipped: Bool?
+    }
+
     var id: UUID
     var categoryId: UUID?
     var title: String
@@ -55,6 +60,7 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var completedAt: Date?
     var decomposeFailed: Bool?
     var fmTaskNodes: [TaskNode]?
+    var fmTaskPhases: [LegacyPhase]?
     var kind: String?
     var quantity: Int?
 }

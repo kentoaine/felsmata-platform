@@ -49,9 +49,29 @@ struct TaskTreeTests {
         let orphan = node("別の木", parent: UUID())
         let tree = TaskTree([a, b, empty, deeper, archived, hidden, orphan])
         #expect(tree.rows.isEmpty)
+        #expect(tree.unfinishedGoals.map(\.id) == [deeper.id])
         #expect(tree.actions.isEmpty)
         #expect(tree.progress == ActionProgress())
         #expect(tree.progress.fraction == 0)
+    }
+
+    @Test func onlyExplicitlySkippedUneditedPhasesAreHiddenFromTheEmptyGoalsMenu() {
+        var skipped = node("確認", goal: true)
+        skipped.origin = "ai"
+        var kept = node("構成", goal: true, position: 1)
+        kept.origin = "ai"
+        var edited = node("本文", goal: true, position: 2)
+        edited.origin = "user"
+        let action = node("共有する", position: 3)
+        let dto = TaskDTO(id: UUID(), title: "資料", goal: "", load: "normal", status: "open",
+                          source: "manual", createdAt: now, fmTaskNodes: [skipped, kept, edited, action],
+                          fmTaskPhases: [.init(id: skipped.id, skipped: true), .init(id: kept.id, skipped: false),
+                                         .init(id: edited.id, skipped: true)])
+        var item = TaskMapping.item(dto, categories: [], plannedToday: [])
+        #expect(item.tree.unfinishedGoals.map(\.id) == [kept.id, edited.id])
+        item.setAction(action.id, done: true)
+        #expect(item.tree.unfinishedGoals.map(\.id) == [kept.id, edited.id])
+        #expect(item.tree.progress == ActionProgress(done: 1, total: 1))
     }
 
     @Test func reorderUsesServerSiblingIndicesIncludingSkippedGoalsAndBreaksTiesByID() throws {

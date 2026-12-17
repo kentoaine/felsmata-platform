@@ -19,6 +19,7 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var archivedAt: Date?
 
     var completedWithoutDate = false
+    var isSkippedPhase = false
     var done: Bool { doneAt != nil || completedWithoutDate }
 
     private enum CodingKeys: String, CodingKey {
@@ -59,6 +60,7 @@ struct TaskTree: Equatable {
 
     let nodes: [TaskNode]
     let rows: [Row]
+    let unfinishedGoals: [TaskNode]
     let actions: [TaskNode]
     let progress: ActionProgress
     private let visibleSiblings: [UUID?: [UUID]]
@@ -68,6 +70,7 @@ struct TaskTree: Equatable {
         let children = Dictionary(grouping: nodes.filter { $0.archivedAt == nil }.sorted(by: TaskNode.precedes), by: \.parentId)
         var visited: Set<UUID> = []
         var rows: [Row] = []
+        var unfinishedGoals: [TaskNode] = []
         func visit(_ ancestors: [UUID]) -> ActionProgress {
             var result = ActionProgress()
             for node in children[ancestors.last, default: []] where visited.insert(node.id).inserted {
@@ -78,6 +81,7 @@ struct TaskTree: Equatable {
                     : visit(ancestors + [node.id])
                 if count.total == 0 {
                     rows.removeLast()
+                    if children[node.id] == nil && !node.isSkippedPhase { unfinishedGoals.append(node) }
                 } else {
                     rows[index].progress = count
                     result.add(count)
@@ -88,6 +92,7 @@ struct TaskTree: Equatable {
         progress = visit([])
         self.nodes = nodes
         self.rows = rows
+        self.unfinishedGoals = unfinishedGoals
         actions = rows.compactMap { $0.node.isAction ? $0.node : nil }
         visibleSiblings = Dictionary(grouping: rows, by: { $0.node.parentId }).mapValues { $0.map(\.id) }
         var indices: [UUID: Int] = [:]
@@ -98,11 +103,6 @@ struct TaskTree: Equatable {
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.nodes == rhs.nodes }
-
-    var unfinishedGoals: [TaskNode] {
-        let parents = Set(nodes.filter { $0.archivedAt == nil }.compactMap(\.parentId))
-        return nodes.filter { !$0.isAction && $0.origin == "user" && $0.archivedAt == nil && !parents.contains($0.id) }
-    }
 
     func allowsAddition(atParentDepth depth: Int, isAction: Bool) -> Bool {
         let required = isAction ? 1 : 2
