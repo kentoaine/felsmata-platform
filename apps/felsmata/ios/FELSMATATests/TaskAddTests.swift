@@ -7,18 +7,20 @@ private actor AddServer {
     private let taskID: UUID
     private let kindsStatus: Int
     private let decomposeStatus: Int
+    private let initialFailure: Bool
 
-    init(taskID: UUID, kindsStatus: Int = 200, decomposeStatus: Int = 200) {
+    init(taskID: UUID, kindsStatus: Int = 200, decomposeStatus: Int = 200, initialFailure: Bool = false) {
         self.taskID = taskID
         self.kindsStatus = kindsStatus
         self.decomposeStatus = decomposeStatus
+        self.initialFailure = initialFailure
     }
 
-    private func row(title: String) -> String {
+    private func row(title: String, decomposeFailed: Bool = false) -> String {
         let id = taskID.uuidString
         return #"""
         {"id":"\#(id)","title":"\#(title)","goal":"発表できる。","load":"normal","status":"open",
-         "source":"manual","created_at":"2026-12-11T00:00:00Z","kind":"slides","quantity":20,"fm_task_nodes":[
+         "source":"manual","created_at":"2026-12-11T00:00:00Z","kind":"slides","quantity":20,"decompose_failed":\#(decomposeFailed),"fm_task_nodes":[
             {"id":"00000000-0000-0000-0000-000000000001","title":"構成を決める","is_action":false,"position":0,"done_criteria":"順番が決まった。"},
             {"id":"00000000-0000-0000-0000-000000000002","title":"見出しを書く","is_action":true,"position":0,
              "parent_id":"00000000-0000-0000-0000-000000000001"}]}
@@ -35,7 +37,7 @@ private actor AddServer {
         } else if path.hasSuffix("/decompose") {
             reply = (decomposeStatus, decomposeStatus == 200 ? row(title: "具体化した題名") : "{}")
         } else if path.hasSuffix("/tasks"), method == "POST" {
-            reply = (201, row(title: "ゼミ発表"))
+            reply = (201, row(title: "ゼミ発表", decomposeFailed: initialFailure))
         } else if path.hasSuffix("/plan/today") {
             reply = (500, "{}")
         }
@@ -65,6 +67,7 @@ struct TaskAddDraftTests {
         let body = try json(draft.input(categoryID: nil))
 
         #expect(body["title"] as? String == "メール返信")
+        #expect(body["goal"] == nil)
         #expect(body["kind"] == nil)
         #expect(body["quantity"] == nil)
         #expect(body["dueAt"] == nil)
@@ -131,15 +134,15 @@ struct TaskAddDraftTests {
         #expect(draft.dueAt(calendar: calendar) == nil)
     }
 
-    @Test func optionalGoalAndQuantityDoNotSendAnEstimate() throws {
-        var draft = TaskAddDraft(title: "資料", goal: "  提出した。\n受領を確認した。  ", kind: .fixed("slides"))
+    @Test func fixedKindSendsCategoryAndTitleWithoutCriteriaOrAnEstimate() throws {
+        let category = UUID()
+        var draft = TaskAddDraft(title: " 資料 ", kind: .fixed("slides"))
         #expect(draft.canSave(spec: slides))
-        let body = try json(draft.input(categoryID: nil))
-        #expect(body["goal"] as? String == "提出した。\n受領を確認した。")
+        let body = try json(draft.input(categoryID: category))
+        #expect(body["title"] as? String == "資料")
+        #expect(body["categoryId"] as? String == category.uuidString)
+        #expect(body["goal"] == nil)
         #expect(body["minutes"] == nil && body["quantity"] == nil)
-        draft.goal = String(repeating: "長", count: 201)
-        #expect(!draft.canSave(spec: slides))
-        draft.goal = ""
         var meeting = slides
         meeting.unit = "分"
         #expect(!meeting.allowsQuantity)
@@ -172,13 +175,18 @@ struct TaskAddStoreTests {
         #expect(paths == ["/v1/tasks", "/v1/plan/today"])
     }
 
-    @Test func explicitRebuildSendsForceAndUpdatesTheTask() async throws {
+    @Test func retrySendsForceOnceAndClearsTheFailure() async throws {
         let id = UUID()
-        let server = AddServer(taskID: id)
+        let server = AddServer(taskID: id, initialFailure: true)
         let store = try store(server)
         let refresh = try await store.addTask(NewTaskInput(title: "ゼミ発表"))
         await refresh.value
+        #expect(store.task(id)?.decomposeFailed == true)
         try await store.editTree(.decompose, in: id)
+        #expect(store.task(id)?.decomposeFailed == false)
+        await #expect(throws: APIClient.Failure.server(status: 409, code: "task_changed")) {
+            try await store.editTree(.decompose, in: id)
+        }
         let requests = await server.requests.filter { $0.path.hasSuffix("/decompose") }
         #expect(requests.count == 1)
         let request = try #require(requests.first)
@@ -188,9 +196,9 @@ struct TaskAddStoreTests {
         #expect(store.editingTrees.isEmpty)
     }
 
-    @Test func failedRebuildLeavesTheCurrentTreeEditable() async throws {
+    @Test func failedRetryLeavesTheCurrentTreeEditable() async throws {
         let id = UUID()
-        let server = AddServer(taskID: id, decomposeStatus: 502)
+        let server = AddServer(taskID: id, decomposeStatus: 502, initialFailure: true)
         let store = try store(server)
         let refresh = try await store.addTask(NewTaskInput(title: "ゼミ発表"))
         await refresh.value

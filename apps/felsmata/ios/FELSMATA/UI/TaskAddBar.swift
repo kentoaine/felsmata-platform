@@ -21,12 +21,8 @@ struct TaskAddBar: View {
                         .foregroundStyle(Theme.text2)
                 }
             }
-            if draft.title.utf16.count > TaskAddDraft.titleLimit {
-                Text("\(draft.title.utf16.count) / \(TaskAddDraft.titleLimit)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(Theme.text2)
-                    .accessibilityLabel("題名は\(TaskAddDraft.titleLimit)文字以内にしてください")
-            } else if failed {
+            TaskFieldLimit(field: .title, text: draft.title)
+            if failed {
                 Button("追加できませんでした。再試行", action: submit)
                     .font(.subheadline.weight(.semibold))
                     .frame(minHeight: 44)

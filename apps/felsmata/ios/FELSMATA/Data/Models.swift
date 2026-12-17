@@ -7,7 +7,6 @@ enum AppTab: Hashable {
 struct TaskItem: Identifiable, Equatable {
     let id: UUID
     var title: String
-    var goal = ""
     var dueAt: Date?
     var plannedAt: Date?
     var completedAt: Date?
@@ -22,7 +21,10 @@ struct TaskItem: Identifiable, Equatable {
         set { tree = TaskTree(newValue) }
     }
 
-    var due: String { TaskMapping.dueText(dueAt, now: .now) }
+    var due: String {
+        let timed = dueAt.map { ClockTime.minutes($0) != 23 * 60 + 59 } ?? false
+        return TaskMapping.dueText(dueAt, now: .now, includingTime: timed)
+    }
     var start: String? { TaskMapping.startText(plannedAt, now: .now) }
     var isDone: Bool { state == .done }
     var actions: [TaskNode] { tree.actions }
@@ -51,6 +53,10 @@ struct TaskCategory: Identifiable, Equatable {
     let name: String
     let color: Color
     var id: String { name }
+}
+
+extension CategoryDTO {
+    var category: TaskCategory { TaskCategory(serverID: id, name: name, color: Color(hexString: color)) }
 }
 
 extension TasksResponse {
@@ -145,7 +151,7 @@ enum TaskMapping {
             nodes[index].isSkippedPhase = nodes[index].origin != "user" && skipped.contains(nodes[index].id)
         }
         return TaskItem(
-            id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, plannedAt: task.plannedAt, completedAt: task.completedAt,
+            id: task.id, title: task.title, dueAt: task.dueAt, plannedAt: task.plannedAt, completedAt: task.completedAt,
             isPlannedToday: plannedToday.contains(task.id),
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,

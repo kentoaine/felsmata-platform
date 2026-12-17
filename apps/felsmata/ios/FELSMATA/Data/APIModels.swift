@@ -154,7 +154,7 @@ struct NewTaskInput: Codable {
     var plannedAt: Date?
     var status = "open"
     var source = "manual"
-    var goal = ""
+    var goal: String?
     var externalId: String?
     var kind: String?
     var quantity: Int?
@@ -162,10 +162,21 @@ struct NewTaskInput: Codable {
 
 struct TaskPatch: Codable {
     var title: String?
-    var goal: String?
     var categoryId: UUID?
-    var dueAt: Date?
+    var dueAt: Date??
     var status: String?
+
+    static func deadline(_ value: Date?) -> Self { TaskPatch(dueAt: .some(value)) }
+}
+
+extension TaskPatch {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        title = try fields.decodeIfPresent(String.self, forKey: .title)
+        categoryId = try fields.decodeIfPresent(UUID.self, forKey: .categoryId)
+        if fields.contains(.dueAt) { dueAt = .some(try fields.decodeIfPresent(Date.self, forKey: .dueAt)) }
+        status = try fields.decodeIfPresent(String.self, forKey: .status)
+    }
 }
 
 struct BusyInterval: Codable, Equatable {

@@ -40,6 +40,26 @@ extension String {
     }
 }
 
+enum TaskField {
+    case title, category
+
+    var limit: Int { self == .title ? 120 : 24 }
+
+    func validated(_ text: String) -> String? {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty || value.utf16.count > limit ? nil : value
+    }
+}
+
+enum TaskDeadline {
+    static func date(on day: Date?, preserving previous: Date? = nil, calendar: Calendar = .current) -> Date? {
+        guard let day else { return nil }
+        let time = previous.map { calendar.dateComponents([.hour, .minute, .second], from: $0) }
+        return calendar.date(bySettingHour: time?.hour ?? 23, minute: time?.minute ?? 59,
+                             second: time?.second ?? 0, of: day, matchingPolicy: .nextTimePreservingSmallerComponents)
+    }
+}
+
 /// 題名だけでも登録できる。量は単位があるときだけ本人が入力する。
 struct TaskAddDraft: Equatable {
     enum Kind: Equatable {
@@ -49,18 +69,13 @@ struct TaskAddDraft: Equatable {
     }
 
     var title = ""
-    var goal = ""
     var category: String?
     var hasDue = false
     var due = Date()
     var kind = Kind.none
     var quantityText = ""
 
-    /// backend の tasks.ts（title の max）と同じ。
-    static let titleLimit = 120
-
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var trimmedGoal: String { goal.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var fixedKind: String? {
         if case .fixed(let kind) = kind { return kind }
@@ -87,18 +102,15 @@ struct TaskAddDraft: Equatable {
     }
 
     func canSave(spec: TaskKindDTO?) -> Bool {
-        !trimmedTitle.isEmpty && trimmedTitle.utf16.count <= Self.titleLimit && trimmedGoal.utf16.count <= GoalCriteria.rootLimit
-            && (fixedKind == nil || quantityIsValid(in: spec))
+        TaskField.title.validated(title) != nil && (fixedKind == nil || quantityIsValid(in: spec))
     }
 
     func dueAt(calendar: Calendar = .current) -> Date? {
-        guard hasDue, let next = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: due)) else { return nil }
-        return next.addingTimeInterval(-60)
+        TaskDeadline.date(on: hasDue ? due : nil, calendar: calendar)
     }
 
     func input(categoryID: UUID?, calendar: Calendar = .current) -> NewTaskInput {
-        var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar),
-                                 goal: trimmedGoal)
+        var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar))
         switch kind {
         case .none: break
         case .auto: input.kind = "auto"

@@ -3,26 +3,37 @@ import Foundation
 struct NewTaskNode: Codable, Equatable {
     let parentId: UUID?
     let title: String
-    let isAction: Bool
-    var doneCriteria: String?
+    private var isAction = true
+
+    init(parentId: UUID?, title: String) {
+        self.parentId = parentId
+        self.title = title
+    }
 }
 
 struct TaskNodePatch: Codable, Equatable {
     var title: String?
-    var doneCriteria: String?
     var position: Int?
     var done: Bool?
 }
 
 enum TaskTreeEdit {
-    case root(title: String, goal: String)
+    case root(TaskPatch)
     case add(NewTaskNode)
     case edit(UUID, TaskNodePatch)
     case delete(UUID)
     case decompose
 
-    func validate(in tree: TaskTree, isDone: Bool) throws {
-        if case .root = self { return }
+    func validate(in tree: TaskTree, isDone: Bool, decomposeFailed: Bool = false) throws {
+        if case .root(let patch) = self {
+            if let title = patch.title, TaskField.title.validated(title) == nil {
+                throw APIClient.Failure.server(status: 400, code: "invalid_input")
+            }
+            return
+        }
+        if case .decompose = self, !decomposeFailed {
+            throw APIClient.Failure.server(status: 409, code: "task_changed")
+        }
         if isDone {
             guard case let .edit(id, patch) = self, patch == TaskNodePatch(done: false),
                   tree.actions.contains(where: { $0.id == id }) else {
@@ -37,8 +48,8 @@ enum TaskTreeEdit {
     func save(in taskID: UUID, api: APIClient) async throws -> TaskDTO {
         let path = "/v1/tasks/\(taskID.uuidString)"
         switch self {
-        case let .root(title, goal):
-            return try await api.send("PATCH", path, TaskPatch(title: title, goal: goal))
+        case let .root(patch):
+            return try await api.send("PATCH", path, patch)
         case let .add(node):
             return try await api.send("POST", path + "/nodes", node)
         case let .edit(nodeID, patch):
@@ -56,7 +67,7 @@ enum TaskTreeEdit {
         case APIClient.Failure.server(409, "last_action"): TaskCopy.lastAction
         case APIClient.Failure.server(_, "duplicate_node"): "同じ名前があります"
         case APIClient.Failure.server(_, "tree_limit"): "これ以上は追加できません"
-        case APIClient.Failure.server(400, _): "題名と完了の基準を確認してください"
+        case APIClient.Failure.server(400, _): "入力を確認してください"
         case APIClient.Failure.server(404, _), APIClient.Failure.server(409, _): "タスクが変わりました。もう一度確認してください"
         default: "保存を確認できませんでした。もう一度お試しください"
         }
@@ -90,18 +101,16 @@ extension Store {
         return true
     }
 
-    @discardableResult
-    func editTree(_ edit: TaskTreeEdit, in taskID: UUID) async throws -> TaskDTO {
+    func editTree(_ edit: TaskTreeEdit, in taskID: UUID) async throws {
         guard editingTrees.insert(taskID).inserted else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
         defer { editingTrees.remove(taskID) }
         await waitForProgress(in: taskID)
         guard let current = task(taskID) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
-        try edit.validate(in: current.tree, isDone: current.isDone)
+        try edit.validate(in: current.tree, isDone: current.isDone, decomposeFailed: current.decomposeFailed)
         do {
             let response = try await edit.save(in: taskID, api: api)
             mergeTasks([response])
             await refreshPlan()
-            return response
         } catch {
             await reloadTree(taskID)
             throw error

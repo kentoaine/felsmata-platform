@@ -39,7 +39,7 @@ struct QuickTaskDraft {
     }
 
     private static func parse(_ text: String, now: Date, calendar: Calendar) -> Suggestion? {
-        guard !text.isEmpty, text.utf16.count <= TaskAddDraft.titleLimit + 32 else { return nil }
+        guard !text.isEmpty, text.utf16.count <= TaskField.title.limit + 32 else { return nil }
         let pattern = #/
             (?: ^ | \h+ )
             (?:

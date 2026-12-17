@@ -247,7 +247,7 @@ final class Store {
     }
 
     func rebuild(now: Date, replaceEmptyTimeline: Bool = false) {
-        categories = categoryRows.map { TaskCategory(serverID: $0.id, name: $0.name, color: Color(hexString: $0.color)) }
+        categories = categoryRows.map(\.category)
         let planned = Set(plan?.blocks.compactMap(\.taskId) ?? [])
         tasks = taskRows.filter { $0.status != "inbox" }
             .map { row in
@@ -336,27 +336,17 @@ final class Store {
         return try await progress.save(in: taskID, api: api)
     }
 
-    func setCategory(_ category: String, for taskID: UUID) {
-        guard let t = tasks.firstIndex(where: { $0.id == taskID }),
-              let row = categoryRows.first(where: { $0.name == category }) else { return }
-        tasks[t].category = category
-        attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(taskID.uuidString)", TaskPatch(categoryId: row.id)))
+    func createCategory(_ text: String) async throws -> TaskCategory {
+        guard let name = TaskField.category.validated(text) else {
+            throw APIClient.Failure.server(status: 400, code: "invalid_input")
         }
-    }
-
-    func addCategory(_ name: String) {
-        attempt { [self] in _ = try await createCategory(name) }
-    }
-
-    /// 同じ名前があればそれを返し、なければサーバーに作る。返した名前でそのまま選べる。
-    func createCategory(_ name: String) async throws -> String {
-        if categories.contains(where: { $0.name == name }) { return name }
+        if let existing = categories.first(where: { $0.name == name }) { return existing }
         let color = Theme.categoryPalette[categories.count % Theme.categoryPalette.count]
         let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
+        if let existing = categories.first(where: { $0.serverID == created.id }) { return existing }
         categoryRows.append(created)
         rebuild(now: .now)
-        return created.name
+        return created.category
     }
 
     func accept(_ item: InboxItem) {
