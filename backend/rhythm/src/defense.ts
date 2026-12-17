@@ -71,7 +71,8 @@ export function buildLifeDefense({ input, shield, window, forecast, deadlineAllo
     now, knownThrough, tasks: input.tasks, capacity: forecast?.capacity ?? [], held: forecast?.held ?? [], allocations,
   });
   const butching = load.level === "overload" && allocations
-    ? butchingCandidates({ now, knownThrough, tasks: input.tasks, events: input.events, timeZone: input.timeZone, allocations, whatIf })
+    ? butchingCandidates({ now, knownThrough, tasks: input.tasks, events: input.events, timeZone: input.timeZone,
+      todayCapacity: input.todayCapacity, futureCapacity: input.futureCapacity, allocations, whatIf })
     : [];
   return {
     policy: shield.policy,

@@ -1,9 +1,9 @@
+import { STEP_MINUTES } from "./condition-placement.js";
 import type { ConditionSignals } from "./condition.js";
 import type { Interval } from "./day.js";
 import { isHeavyLoad } from "./task-estimates.js";
 import { MINUTE, ceilTo, floorTo, parse } from "./time.js";
 
-const MIN_WORK_MINUTES = 20;
 const DEFER_AT_FACTOR = 0.8;
 
 export interface ProtectionPolicy {
@@ -30,7 +30,7 @@ export function protectFree(free: Interval[], policy: ProtectionPolicy, factor: 
   const open = ceilTo(from, 5);
   const total = free.reduce((sum, [start, end]) => {
     const minutes = (end - Math.max(start, open)) / MINUTE;
-    return minutes >= MIN_WORK_MINUTES ? sum + minutes : sum;
+    return minutes >= STEP_MINUTES ? sum + minutes : sum;
   }, 0);
   let leisureLeft = Math.min(policy.leisureMinutes, total);
   const afterLeisure = total - leisureLeft;
@@ -46,7 +46,7 @@ export function protectFree(free: Interval[], policy: ProtectionPolicy, factor: 
   for (let i = free.length - 1; i >= 0; i--) {
     const [start, end] = free[i]!;
     const availableStart = Math.max(start, open);
-    if (end - availableStart < MIN_WORK_MINUTES * MINUTE) {
+    if (end - availableStart < STEP_MINUTES * MINUTE) {
       work.push([start, end]);
       continue;
     }
@@ -57,7 +57,7 @@ export function protectFree(free: Interval[], policy: ProtectionPolicy, factor: 
     marginLeft -= (leisureStart - marginStart) / MINUTE;
 
     const alignedEnd = floorTo(marginStart, 5);
-    const workEnd = alignedEnd - availableStart >= MIN_WORK_MINUTES * MINUTE ? alignedEnd : availableStart;
+    const workEnd = alignedEnd - availableStart >= STEP_MINUTES * MINUTE ? alignedEnd : availableStart;
     if (start < workEnd) work.push([start, workEnd]);
     workMinutes += (workEnd - availableStart) / MINUTE;
     appendEarlier(margin, workEnd, leisureStart);
@@ -67,11 +67,11 @@ export function protectFree(free: Interval[], policy: ProtectionPolicy, factor: 
   return { work: work.reverse(), leisure: leisure.reverse(), margin: margin.reverse(), workMinutes };
 }
 
-type AllocationShortage = { taskId?: string; unplacedMinutes: number };
+type AllocationShortage = { taskId?: string; unplacedActions: number };
 
 export function increasesShortage(previous: AllocationShortage[], next: AllocationShortage[]): boolean {
-  const byTask = new Map(previous.map((entry, index) => [entry.taskId ?? index, entry.unplacedMinutes]));
-  return next.some((entry, index) => entry.unplacedMinutes > (byTask.get(entry.taskId ?? index) ?? 0));
+  const byTask = new Map(previous.map((entry, index) => [entry.taskId ?? index, entry.unplacedActions]));
+  return next.some((entry, index) => entry.unplacedActions > (byTask.get(entry.taskId ?? index) ?? 0));
 }
 
 export function deferHeavyToday<

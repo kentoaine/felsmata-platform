@@ -45,19 +45,19 @@ AGENT_LLM = "gpt-6.1-terra"
 
 PLACEHOLDERS = {
     "call_kind": "manual",
-    "call_goal": "いまの空き時間に置く作業を1つ決める。",
-    "opening_line": "おつかれさん。いま5分で、次の25分を決めよか。",
+    "call_goal": "今日は何個、どの行動を、何時から始めるかを一緒に決める。",
+    "opening_line": "おつかれさん。次の1個、いつから始めよか？",
     "user_name": "テスト",
     "now_local": "14:00",
     "today_local": "2026-12-12（土）",
     "condition_note": "いつもどおりの余裕がある。",
     "schedule": "16:00-17:00 ミーティング",
-    "proposed_plan": "14:10 発表資料の作成「スライドの見出しを3つ」25分",
-    "open_tasks": "発表資料の作成（締切 12/8、残り3歩、ゴール未設定）",
+    "proposed_plan": "今日は1個の案。次は14:10 発表資料の作成「スライドの見出しを決める」",
+    "open_tasks": "発表資料の作成（締切 12/18、残り3個、次は「スライドの見出しを決める」、ゴール未設定）",
     "categories": "FELSMATA、Lab",
     "bedtime": "0:00",
     "memory": "まだ記録はない",
-    "task_kinds": "スライド作成(単位: 枚): 固定30分+1枚あたり8分(20枚なら合計190分)。聞くこと: スライドは全部で何枚くらいになりそうですか?",
+    "task_kinds": "スライド作成(単位: 枚)。聞くこと: スライドは全部で何枚くらいになりそうですか?",
     "task_weights": "まだない",
 }
 
@@ -74,7 +74,7 @@ NOTE_TOOL = {
                 "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=本人の好みや生活の事情（家では集中しにくい、図書館だと進む、夜のほうが重い作業が進む、ゼミは水曜3限など）。体調・病気・薬・休息・座標は記憶に入れない。",
                 "enum": ["task", "plan", "memory"],
             },
-            "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。タスクの締切や開始日時は別の欄に入れる。"},
+            "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。タスクの締切や合意した開始日時は別の欄に入れる。個数や所要時間は題名に含めない。"},
             "due": {
                 "type": "string",
                 "description": "task・plan で締切が決まったとき。「2026-12-15 18:00」の形。時刻を言わなかったら「2026-12-15」。決まっていなければ空文字。",
@@ -102,7 +102,7 @@ def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
             "type": "object",
             "properties": {
                 argument: {"type": "string", "description": when + "「2026-12-12 19:00」の形。"},
-                "minutes": {"type": "integer", "description": "1回の集中の分数。1〜25の整数で、省略時は25分。"},
+                "minutes": {"type": "integer", "description": "25分の集中を1回確かめる。必ず25を指定する。省略時も25。"},
             },
             "required": ["start"] if argument == "start" else [],
         },
@@ -111,9 +111,9 @@ def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
 
 TOOLS = {tool["name"]: tool for tool in (
     NOTE_TOOL,
-    slot_tool("check_slot", "指定時刻から集中できるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
+    slot_tool("check_slot", "指定時刻から25分の集中が1回取れるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
               "start", "確かめたい開始日時。"),
-    slot_tool("find_slots", "指定時刻以降に集中できる開始候補を時刻順に最大3つ返す。",
+    slot_tool("find_slots", "指定時刻以降に25分の集中が1回取れる開始候補を時刻順に最大3つ返す。",
               "after", "この日時以降で探す。省略時はいまから。"),
 )}
 

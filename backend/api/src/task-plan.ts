@@ -17,8 +17,8 @@ export function requireQuantityInRange(spec: TaskKindSpec, quantity: number | nu
   if (quantity !== null && (quantity < 1 || quantity > spec.maxQuantity)) throw new HttpError(422, "quantity_out_of_range");
 }
 
-export async function loadAllWeights(db: Db) {
-  return db.select("fm_task_kind_weights", "select=*", weightRow);
+export async function loadCallWeights(db: Db) {
+  return db.select("fm_task_kind_weights", "select=*&source=eq.call", weightRow);
 }
 
 export function phaseWeight(row: CurrentWeight): PhaseWeight {

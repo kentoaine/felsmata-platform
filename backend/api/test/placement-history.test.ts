@@ -124,7 +124,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "10:00 原稿「構成」25分",
+      proposed_plan: "今日は1個の案。次は10:00 原稿「構成」",
       condition_note: "今日の余裕の目安はいつもどおり。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
     } });
     expect(state.records).toHaveLength(2);
@@ -150,7 +150,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "14:00 原稿「構成」25分", condition_note: "今日の余裕の目安はいつもどおり。",
+      proposed_plan: "今日は1個の案。次は14:00 原稿「構成」", condition_note: "今日の余裕の目安はいつもどおり。",
     } });
     expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
   });
@@ -173,7 +173,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     expect(placed?.getAll("plan_date")).toEqual(["gte.2026-11-09", "lt.2026-12-07"]);
     expect(placed?.get("outcome")).toBe("in.(done,missed)");
     const [focus] = state.queries("fm_focus_sessions");
-    expect(focus?.get("select")).toBe("started_at,ended_at,planned_minutes,paused_seconds");
+    expect(focus?.get("select")).toBe("started_at");
     expect(focus?.getAll("started_at")).toEqual(["gte.2026-11-08T19:00:00.000Z", "lt.2026-12-06T19:00:00.000Z"]);
     expect(focus?.get("ended_at")).toBe("not.is.null");
     const past = state.queries("fm_condition_daily").find((q) => q.get("select") === "day,level");
@@ -193,7 +193,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "14:00 原稿「構成」25分", condition_note: "今日の余裕の目安はいつもどおり。",
+      proposed_plan: "今日は1個の案。次は14:00 原稿「構成」", condition_note: "今日の余裕の目安はいつもどおり。",
     } });
     expect(state.writes.sort()).toEqual(["fm_calls", "fm_placements", "rpc/fm_record_placements"]);
   });

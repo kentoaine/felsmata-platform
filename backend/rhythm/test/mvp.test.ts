@@ -103,12 +103,12 @@ describe("protected daily routines", () => {
     const chosen = plan.slots.flatMap(slot => slot.chosen?.choice === "task" ? [slot.chosen] : []);
     expect(chosen).toHaveLength(1);
     expect((Date.parse(chosen[0]!.end) - Date.parse(chosen[0]!.start)) / MINUTE).toBe(25);
-    const completed = await buildPlan(student({ tasks: [{ ...task, remainingMinutes: 0 }] }));
+    const completed = await buildPlan(student({ tasks: [{ ...task, remainingActions: 0 }] }));
     expect(completed.slots.some(slot => slot.chosen?.choice === "task")).toBe(false);
   });
 
   it("keeps task allocations outside meals, bathing and sleep even with urgent work", async () => {
-    const plan = await buildPlan(student({ tasks: [{ id: "large", title: "長い作業", remainingMinutes: 1000, dueAt: "2026-11-02T23:00:00+09:00" }] }));
+    const plan = await buildPlan(student({ tasks: [{ id: "large", title: "長い作業", remainingActions: 40, dueAt: "2026-11-02T23:00:00+09:00" }] }));
     const reservations = plan.anchors.filter(a => ["breakfast", "lunch", "dinner", "bath"].includes(a.kind));
     const durations: Record<string, number> = { breakfast: 20, lunch: 30, dinner: 45, bath: 30 };
     for (const task of plan.slots.flatMap(slot => slot.chosen?.choice === "task" ? [slot.chosen] : [])) {
@@ -122,7 +122,7 @@ describe("protected daily routines", () => {
 
   it("rechecks total remaining work after AI switches several slots to the same task", async () => {
     const chooseTasks: SlotChooser = { choose: async input => input.slots.map(slot => ({ slotId: slot.id, choice: "task" })) };
-    const plan = await buildPlan(student({ tasks: [{ id: "one", title: "短い作業", remainingMinutes: 25 }] }), chooseTasks);
+    const plan = await buildPlan(student({ tasks: [{ id: "one", title: "短い作業", remainingActions: 1 }] }), chooseTasks);
     const used = plan.slots.reduce((sum, slot) => sum + (slot.chosen?.choice === "task" ? (Date.parse(slot.chosen.end) - Date.parse(slot.chosen.start)) / MINUTE : 0), 0);
     expect(used).toBe(25);
   });

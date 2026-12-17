@@ -28,29 +28,27 @@ describe("historical throughput", () => {
 
 describe("delayed task proposals", () => {
   const task = Object.freeze({ id: "report", title: "報告書", dueAt: "2026-12-04T16:00:00+09:00",
-    remainingMinutes: 30, actualMinutes: 70, firstStep: "表の件数を確認する" });
+    remainingActions: 2, actualMinutes: 70, firstStep: "表の件数を確認する" });
 
-  it("drafts small steps from the remaining work, keeping the parent's actuals and deadline", () => {
+  it("残りを時間で切らず、木の先頭の行動だけを次に回す", () => {
     const [proposal] = delayedTaskProposals([task], now);
-    expect(proposal).toEqual({ taskId: task.id, dueAt: task.dueAt, unproposedMinutes: 0, steps: [
-      { title: task.firstStep, estimatedMinutes: 15 }, { title: "選んだ箇所を一区切り進める", estimatedMinutes: 15 },
-    ] });
+    expect(proposal).toEqual({ taskId: task.id, dueAt: task.dueAt, nextAction: task.firstStep,
+      remainingActions: 2, suggestBreakdown: true });
     expect(task.actualMinutes).toBe(70);
-    expect(task.remainingMinutes).toBe(30);
+    expect(task.remainingActions).toBe(2);
   });
 
-  it("keeps long tasks bounded and accounts for work beyond the proposed steps", () => {
-    const [proposal] = delayedTaskProposals([{ ...task, remainingMinutes: 125, minBlockMinutes: 20 }], now);
-    expect(proposal?.steps.map(step => step.estimatedMinutes)).toEqual([20, 20, 20]);
-    expect(proposal?.unproposedMinutes).toBe(65);
-    const [shortRemainder] = delayedTaskProposals([{ ...task, remainingMinutes: 46 }], now);
-    expect(shortRemainder?.steps.map(step => step.estimatedMinutes)).toEqual([16, 15, 15]);
-    expect(shortRemainder?.unproposedMinutes).toBe(0);
+  it("残り1個でも提案し、実働時間を変えても提案は変わらない", () => {
+    const single = { ...task, remainingActions: 1 };
+    const [proposal] = delayedTaskProposals([single], now);
+    expect(proposal).toMatchObject({ remainingActions: 1, nextAction: task.firstStep });
+    const different = { ...single, actualMinutes: 900 };
+    expect(delayedTaskProposals([different], now)).toEqual([proposal]);
+    expect(delayedTaskProposals([{ ...task, splittable: false }], now)[0]?.suggestBreakdown).toBe(false);
   });
 
-  it("honors indivisible tasks, minimum blocks, future deadlines and provisional remaining work", () => {
-    const tasks = [{ ...task, splittable: false }, { ...task, minBlockMinutes: 20 },
-      { ...task, remainingEstimated: true }, { ...task, remainingMinutes: 0 }, { ...task, dueAt: undefined },
+  it("完了済み・仮の行動・期限前には遅れを推測しない", () => {
+    const tasks = [{ ...task, provisional: true }, { ...task, remainingActions: 0 }, { ...task, dueAt: undefined },
       { ...task, dueAt: now }, { ...task, dueAt: "2026-12-05T10:00:00+09:00" }];
     expect(delayedTaskProposals(tasks, now)).toEqual([]);
   });

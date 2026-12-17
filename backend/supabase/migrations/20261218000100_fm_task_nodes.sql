@@ -46,8 +46,8 @@ begin
       raise check_violation using message = 'task node identity cannot change';
     end if;
     if pg_trigger_depth() = 1 and
-       (old.parent_id, old.title, old.done_criteria, old.position, old.phase_key) is distinct from
-       (new.parent_id, new.title, new.done_criteria, new.position, new.phase_key) then
+       (old.parent_id, old.title, old.done_criteria, old.position) is distinct from
+       (new.parent_id, new.title, new.done_criteria, new.position) then
       new.origin := 'user';
     end if;
     new.updated_at := clock_timestamp();

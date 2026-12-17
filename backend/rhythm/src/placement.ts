@@ -1,3 +1,4 @@
+import { FOCUS_MS } from "./focus-time.js";
 import { mergeIntervals, type Interval } from "./day.js";
 import { MINUTE } from "./time.js";
 import type { ScheduledWork } from "./task-dependencies.js";
@@ -50,31 +51,26 @@ export function preferredWindows<T extends PlacementWindow>(input: RhythmInput, 
   const previous = (input.previousWork ?? []).map(entry => ({ taskId: entry.taskId, start: Date.parse(entry.start), end: Date.parse(entry.end) }))
     .filter(entry => entry.start < entry.end);
   const heavy = new Set(input.tasks.filter(item => isHeavyLoad(item.load)).map(item => item.id));
-  const heavyEnds = new Set(assigned.filter(item => heavy.has(item.taskId)).map(item => item.end));
-  const heavyStarts = new Set(assigned.filter(item => heavy.has(item.taskId)).map(item => item.start));
-  const heavyTask = heavy.has(task.id);
   const rest = 20 * MINUTE;
+  const recovery = heavy.has(task.id) ? assigned.filter(item => heavy.has(item.taskId))
+    .map(item => ({ start: item.start - rest, end: item.end + rest })) : [];
   const pieces = windows.flatMap(window => {
     const cuts = [window.start, window.end];
-    const nearStart = heavyTask && heavyEnds.has(window.start);
-    const nearEnd = heavyTask && heavyStarts.has(window.end);
-    if (nearStart && window.start + rest < window.end) cuts.push(window.start + rest);
-    if (nearEnd && window.end - rest > window.start) cuts.push(window.end - rest);
-    for (const old of previous) {
+    for (const old of [...recovery, ...previous]) {
       if (old.start > window.start && old.start < window.end) cuts.push(old.start);
       if (old.end > window.start && old.end < window.end) cuts.push(old.end);
     }
     const sorted = [...new Set(cuts)].sort((a, b) => a - b);
     if (task.splittable === false) {
-      const starts = sorted.filter(start => start + work * MINUTE <= window.end);
-      return starts.map(start => ({ ...window, start, end: start + work * MINUTE }));
+      const starts = sorted.filter(start => start + work * FOCUS_MS <= window.end);
+      return starts.map(start => ({ ...window, start, end: start + work * FOCUS_MS }));
     }
     return sorted.slice(1).map((end, index) => ({ ...window, start: sorted[index] ?? window.start, end }));
   });
   const score = (window: T) => {
     if (previous.some(old => old.taskId === task.id && old.start <= window.start && window.end <= old.end)) return -2;
     if (previous.some(old => old.taskId !== task.id && old.start < window.end && old.end > window.start)) return 2;
-    return Number(heavyTask && (heavyEnds.has(window.start) || heavyStarts.has(window.end)));
+    return Number(recovery.some(r => r.start < window.end && r.end > window.start));
   };
   return pieces.sort((a, b) => score(a) - score(b) || a.start - b.start);
 }

@@ -1,3 +1,4 @@
+import { FOCUS_MS, STANDARD_CAPACITY } from "./focus-time.js";
 import { busyBetween, gaps, intervalsBetween, type Interval, type MealTimes } from "./day.js";
 import { calendarHolds } from "./calendar-context.js";
 import { MINUTE, atLocal, ceilTo, durationJa, iso, localMinuteOfDay, localParts, parse } from "./time.js";
@@ -13,8 +14,6 @@ const MIN_SLOT_MINUTES = 20;
 const NAP_MINUTES = 20;
 export const NAP_DEBT_MINUTES = 60;
 const WALK_MINUTES = 20;
-const TASK_BLOCK_MAX = 50;
-export const DEFAULT_TASK_MINUTES = 25;
 
 export function napInterval(input: Pick<RhythmInput, "date" | "timeZone" | "profile" | "now">, [from, to]: Interval): Interval | undefined {
   const { date, timeZone, profile } = input;
@@ -24,9 +23,9 @@ export function napInterval(input: Pick<RhythmInput, "date" | "timeZone" | "prof
   return [start, end];
 }
 
-export function remainingMinutes(task: TaskItem): number {
-  return typeof task.remainingMinutes === "number" && Number.isFinite(task.remainingMinutes)
-    ? Math.max(0, task.remainingMinutes) : DEFAULT_TASK_MINUTES;
+export function remainingActions(task: TaskItem): number {
+  return Number.isSafeInteger(task.remainingActions)
+    ? Math.max(0, task.remainingActions) : 1;
 }
 
 /** 起床から寝る準備までの、予定と食事に埋まっていない時間。 */
@@ -107,26 +106,24 @@ function candidatesFor([start, end]: Interval, ctx: CandidateContext, plannedTas
     const at = prior ? prior.start : start;
     const due = task.dueAt ? parse(task.dueAt) : Infinity;
     if (!prerequisitesPlaced(task, at, ctx.work, ctx.required)) return [];
-    const remaining = ctx.taskRemaining.get(task.id) ?? remainingMinutes(task);
-    const minimum = Math.min(task.minBlockMinutes ?? 1, remaining);
-    const capacity = Math.floor((Math.min(end, due, prior ? prior.end : Infinity) - at) / MINUTE);
-    const limit = task.splittable === false || task.id === plannedTask ? remaining : Math.max(TASK_BLOCK_MAX, minimum);
-    let block = Math.min(capacity, limit, remaining);
-    if (task.splittable !== false && block < remaining && remaining - block < minimum)
-      block = capacity >= remaining ? remaining : remaining - minimum;
-    if (block <= 0 || (task.splittable !== false && block < minimum)
-      || adjustedTaskOccurrence(input, task.id, [at, at + block * MINUTE])) return [];
-    if (task.splittable === false && task.id !== plannedTask) {
+    const remaining = ctx.taskRemaining.get(task.id) ?? remainingActions(task);
+    const actions = task.splittable === false
+      ? plannedTask === task.id ? Math.min(remaining, Math.floor((end - at) / FOCUS_MS)) : remaining
+      : 1;
+    const until = at + actions * FOCUS_MS;
+    if (remaining <= 0 || actions <= 0 || until > Math.min(end, due, prior ? prior.end : Infinity)
+      || adjustedTaskOccurrence(input, task.id, [at, until])) return [];
+    if (task.splittable === false && plannedTask !== task.id) {
       const held = ctx.work.filter(w => w.taskId === task.id).map((w): Interval => [w.start, w.end]);
-      if (block < remaining || !allocatedRequiredWork(ctx.required.get(task.id) ?? task, [...held, [at, at + block * MINUTE]])) return [];
+      if (!allocatedRequiredWork(ctx.required.get(task.id) ?? task, [...held, [at, until]])) return [];
     }
-    return [{ task, at, block, due, priorAt: prior ? prior.start : Infinity }];
+    return [{ task, at, until, due, priorAt: prior ? prior.start : Infinity }];
   }).sort((a, b) => a.due - b.due || a.priorAt - b.priorAt)[0];
   if (offer) {
-    const { task, at, block } = offer;
+    const { task, at, until } = offer;
     const due = dueLabel(task, tz);
     result.push({
-      choice: "task", start: iso(at, tz), end: iso(at + block * MINUTE, tz), title: `${task.title}を${block}分`,
+      choice: "task", start: iso(at, tz), end: iso(until, tz), title: task.title,
       reason: reasons?.get(task.id) ?? (due ? `締切が${due}だから、夜に回さないように` : "夜に回さないように、今のうちに"),
       taskId: task.id, evidence: [], score: taskScore(task, now),
     });
@@ -167,33 +164,25 @@ export function buildSlots(input: RhythmInput, intervals: Interval[], debt: numb
     const segments: { start: number; end: number; task?: string | null }[] = [];
     let from = start;
     for (const work of (deadlineWork ?? []).filter(w => w.start >= start && w.end <= end).sort((a, b) => a.start - b.start)) {
-      if (work.start > Math.max(from, ceilTo(now, 5))) segments.push({ start: from, end: work.start, task: null });
-      const planned = ctx.required.get(work.taskId);
-      const minimum = planned?.minBlockMinutes ?? 1;
-      let cursor = work.start;
-      while (cursor < work.end) {
-        const cap = cursor + Math.max(TASK_BLOCK_MAX, minimum) * MINUTE;
-        const until = planned?.splittable === false || work.end - cap < minimum * MINUTE ? work.end : cap;
-        segments.push({ start: cursor === work.start && cursor === ceilTo(now, 5) ? Math.min(from, cursor) : cursor,
-          end: until, task: work.taskId });
-        cursor = until;
-      }
+      if (work.start > Math.max(from, now)) segments.push({ start: from, end: work.start, task: null });
+      segments.push({ start: work.start === now ? Math.min(from, work.start) : work.start,
+        end: work.end, task: work.taskId });
       from = work.end;
     }
     if (from < end) segments.push({ start: from, end, task: deadlineWork ? null : undefined });
     return segments;
   });
   return segments.map(({ start, end, task }) => {
-    // 終わった空き時間には提案しない（作業の残り時間もそこに割り当てない）。
-    const availableStart = Math.max(start, ceilTo(now, 5));
+    // 過ぎた空きには行動を割り当てない。
+    const availableStart = Math.max(start, now);
     const candidates = end <= availableStart || (!task && end - availableStart < MIN_SLOT_MINUTES * MINUTE)
       ? [] : candidatesFor([availableStart, end], ctx, task, reasons);
     const chosen = pickByRule(candidates);
     if (chosen?.choice === "task" && chosen.taskId) {
       ctx.work.push({ taskId: chosen.taskId, start: parse(chosen.start), end: parse(chosen.end) });
-      const used = (parse(chosen.end) - parse(chosen.start)) / MINUTE;
+      const used = Math.floor((parse(chosen.end) - parse(chosen.start)) / FOCUS_MS);
       const task = input.tasks.find((t) => t.id === chosen.taskId)!;
-      ctx.taskRemaining.set(chosen.taskId, (ctx.taskRemaining.get(chosen.taskId) ?? remainingMinutes(task)) - used);
+      ctx.taskRemaining.set(chosen.taskId, (ctx.taskRemaining.get(chosen.taskId) ?? remainingActions(task)) - used);
     }
     return { id: `slot-${iso(start, input.timeZone).slice(11, 16).replace(":", "")}`, start: iso(start, input.timeZone),
       end: iso(end, input.timeZone), candidates, chosen, chosenBy: chosen ? "rule" : null };
@@ -223,13 +212,16 @@ function reconcileIndivisibleWork(input: RhythmInput, slots: FreeSlot[], pins: F
   }
 }
 
-/** AI に選択を替えられても、残り時間以上の作業を重複予約しない。 */
+/** AI に選択を替えられても、残りの個数を超えて行動を重複予約しない。 */
 export function reconcileTaskAllocations(input: RhythmInput, slots: FreeSlot[], original = input, pins: FreeSlot[] = []): Set<string> {
-  const remaining = new Map(input.tasks.map((task) => [task.id, remainingMinutes(task)]));
+  const remaining = new Map(input.tasks.map((task) => [task.id, remainingActions(task)]));
   const required = new Map(original.tasks.map(task => [task.id, task]));
   const work: ScheduledWork[] = [];
   reconcileIndivisibleWork(original, slots, pins);
   const unavailablePins = new Set<string>();
+  const held = pins.reduce((sum, pin) => sum + (pin.chosen?.choice === "task"
+    ? Math.floor((parse(pin.end) - parse(pin.start)) / FOCUS_MS) : 0), 0);
+  let availableSlots = Math.max(0, (input.todayCapacity ?? STANDARD_CAPACITY).maxFocusBlocks - held);
   for (const slot of [...slots, ...pins].sort((a, b) => parse(a.start) - parse(b.start))) {
     const candidate = slot.candidates.find(c => c.taskId);
     const task = original.tasks.find(item => item.id === candidate?.taskId);
@@ -239,26 +231,24 @@ export function reconcileTaskAllocations(input: RhythmInput, slots: FreeSlot[], 
       unavailablePins.add(slot.targetId);
       continue;
     }
-    const available = slot.targetId ? remainingMinutes(task) : remaining.get(task.id) ?? 0;
+    const available = slot.targetId ? remainingActions(task) : Math.min(availableSlots, remaining.get(task.id) ?? 0);
     if (!possible || available <= 0) {
       withdrawTaskCandidate(slot);
       continue;
     }
     const chosen = slot.chosen;
     if (chosen?.choice !== "task") continue;
-    const proposed = (parse(chosen.end) - parse(chosen.start)) / MINUTE;
-    const used = Math.min(available, proposed);
+    const used = Math.floor((parse(chosen.end) - parse(chosen.start)) / FOCUS_MS);
     if (!slot.targetId) {
-      const minimum = Math.min(task.minBlockMinutes ?? 1, remainingMinutes(input.tasks.find(item => item.id === task.id) ?? task));
-      if (task.splittable === false ? used < proposed : used < minimum) {
+      if (used < 1 || used > available) {
         withdrawTaskCandidate(slot);
         continue;
       }
-      slot.chosen = { ...chosen, end: iso(parse(chosen.start) + used * MINUTE, input.timeZone), title: `${task.title}を${used}分` };
+      availableSlots -= used;
       remaining.set(task.id, available - used);
     }
     const start = Math.max(parse(original.now), parse(chosen.start));
-    const end = parse(chosen.start) + used * MINUTE;
+    const end = parse(chosen.end);
     if (end > start) work.push({ taskId: task.id, start, end });
   }
   return unavailablePins;

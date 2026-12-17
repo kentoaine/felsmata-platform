@@ -1,51 +1,69 @@
-import { TASK_KIND_TABLE, estimateTask, taskKindSpec, type TaskKindSpec } from "@felsmata/rhythm";
-import { ALL_PHASES, type CurrentWeight } from "./call-weight";
-import { isTaskKind, phaseWeight } from "./task-plan";
+import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import type { CurrentWeight } from "./call-weight";
+import { isTaskKind } from "./task-plan";
 
-const PER_MANY = 1000;
-const round = (value: number, digits = 1) => String(Number(value.toFixed(digits)));
-
-/** 暗算でずれないよう、固定の分と1単位あたりの分を式のまま渡す。 */
-function baseline(spec: TaskKindSpec): string {
-  const fixed = spec.phases.reduce((sum, phase) => sum + phase.fixedMinutes, 0);
-  const perUnit = spec.phases.reduce((sum, phase) => sum + phase.minutesPerUnit, 0);
-  const total = estimateTask(spec, null, []).totalMinutes;
-  const rate = perUnit < 1 ? `${String(PER_MANY)}${spec.unit}あたり${round(perUnit * PER_MANY)}分` : `1${spec.unit}あたり${round(perUnit)}分`;
-  return `固定${round(fixed)}分+${rate}(${String(spec.defaultQuantity)}${spec.unit}なら、工程ごとに5分単位に丸めて合計${String(total)}分)`;
+/** 発表や会議の長さを作業量に読み替えない。枚数・字数などの量は任意。 */
+export function hasCountUnit(kind: TaskKind): boolean {
+  return taskKindSpec(kind).unit !== "分";
 }
 
-/** 通話のエージェントに渡す、類型ごとの基準と聞く質問。1行1類型。 */
+const spokenOnes = ["ひとつ", "ふたつ", "みっつ", "よっつ", "いつつ", "むっつ", "ななつ", "やっつ", "ここのつ"];
+
+function kanjiNumber(number: number): string {
+  if (number < 10) return "一二三四五六七八九"[number - 1] ?? "";
+  for (const [place, unit] of [[10000, "万"], [1000, "千"], [100, "百"], [10, "十"]] as const) {
+    if (number < place) continue;
+    const head = Math.floor(number / place);
+    return (head === 1 && place < 10000 ? "" : kanjiNumber(head)) + unit + kanjiNumber(number % place);
+  }
+  return "";
+}
+
+/** 所要時間と同時に話した個数・量は、本人の言葉に数と単位がそろうものだけ採る。 */
+export function spokenCounts(speech: string) {
+  const text = speech.replace(/(\d),(?=\d{3})/gu, "$1");
+  const counts = [...text.matchAll(/([0-9]+|[一二三四五六七八九十百千万]+)(つ|個|行動|ステップ|枚|文字|字|本|回分|問|ページ|件|人|名)/gu)];
+  const mentions = (number: number, units: string[]) => counts.some(([, value, unit]) =>
+    unit && units.includes(unit) && (value === String(number) || value === kanjiNumber(number)));
+  return ({ actionCount, kind, quantity }: { actionCount: number | null; kind: TaskKind | null; quantity: number | null }) => {
+    const word = actionCount && spokenOnes[actionCount - 1];
+    const unit = kind && taskKindSpec(kind).unit;
+    const units = kind === "coordination" ? ["人", "名"] : kind === "exam" ? ["回分"]
+      : unit === "字" ? ["字", "文字"] : unit ? [unit] : [];
+    return {
+      actionCount: actionCount && ((word && text.includes(word)) || mentions(actionCount, ["つ", "個", "行動", "ステップ"]))
+        ? actionCount : null,
+      quantity: quantity && mentions(quantity, units) ? quantity : null,
+    };
+  };
+}
+
+function label(kind: TaskKind) {
+  const spec = taskKindSpec(kind);
+  return hasCountUnit(kind) ? `${spec.label}(単位: ${spec.unit})` : spec.label;
+}
+
 export function taskKindsForCall(): string {
-  return TASK_KIND_TABLE.map((spec) => `${spec.label}(単位: ${spec.unit}): ${baseline(spec)}。聞くこと: ${spec.hearingQuestions.join(" / ")}`).join("\n");
+  return TASK_KIND_TABLE.map(spec => {
+    const questions = spec.hearingQuestions.filter(q => !q.includes("何分"));
+    return `${label(spec.kind)}。聞くこと: ${questions.join(" / ")}`;
+  }).join("\n");
 }
 
-/** 通話の抽出で、モデルが kind と工程の key を選ぶための一覧。 */
+/** 通話の抽出で、モデルが kind と省略できる工程の key を選ぶための一覧。 */
 export function taskKindsForExtraction(): string {
-  return TASK_KIND_TABLE.map((spec) =>
-    `${spec.kind}=${spec.label}(単位: ${spec.unit}) 工程: ${spec.phases.map((phase) => `${phase.key}=${phase.name}${phase.skippable ? "" : "(省略不可)"}`).join("、")}`,
+  return TASK_KIND_TABLE.map(spec =>
+    `${spec.kind}=${label(spec.kind)} 工程: ${spec.phases.map(phase => `${phase.key}=${phase.name}${phase.skippable ? "" : "(省略不可)"}`).join("、")}`,
   ).join("\n");
 }
 
-function effect(weight: CurrentWeight): string {
-  if (weight.skip) return "省略";
-  return weight.multiplier === 1 ? "基準どおり" : `×${round(weight.multiplier, 2)}`;
-}
-
-/** 通話には見積もりの補正も示す。進め方の変更を抽出する対象は本人が決めた工程と全体だけ。 */
 export function taskWeightsText(weights: readonly CurrentWeight[], keys: boolean): string {
-  const lines = weights.flatMap((weight) => {
-    if (!isTaskKind(weight.kind)) return [];
+  return weights.flatMap(weight => {
+    if (weight.source === "actuals" || !weight.skip || !isTaskKind(weight.kind)) return [];
     const spec = taskKindSpec(weight.kind);
-    if (weight.phase_key === "@actuals") {
-      if (keys || weight.source !== "actuals" || weight.multiplier === 1) return [];
-      const phases = weights.filter((row) => row.kind === weight.kind).map(phaseWeight);
-      const estimate = estimateTask(spec, null, phases);
-      return [`${spec.label}: 所要時間に${effect(weight)}（進め方も反映した合計は${String(estimate.quantity)}${spec.unit}で${String(estimate.totalMinutes)}分）`];
-    }
-    const phase = spec.phases.find((item) => item.key === weight.phase_key);
-    if (weight.phase_key !== ALL_PHASES && !phase) return [];
-    const target = keys ? `${weight.kind}/${weight.phase_key}` : `${spec.label}: ${phase?.name ?? "全体"}`;
-    return [`${target}=${effect(weight)}`];
-  });
-  return lines.join(" / ");
+    const phase = spec.phases.find(p => p.key === weight.phase_key && p.skippable);
+    if (!phase) return [];
+    const target = keys ? `${weight.kind}/${phase.key}` : `${spec.label}: ${phase.name}`;
+    return [`${target}=省略`];
+  }).join(" / ");
 }

@@ -79,8 +79,10 @@ export function iso(epoch: number, timeZone: string): string {
   const off = Math.round(offsetMs(epoch, timeZone) / MINUTE);
   const sign = off >= 0 ? "+" : "-";
   const abs = Math.abs(off);
+  const milliseconds = new Date(epoch).getUTCMilliseconds();
+  const fraction = milliseconds === 0 ? "" : "." + String(milliseconds).padStart(3, "0");
   const pad = (n: number) => String(n).padStart(2, "0");
-  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}${fraction}${sign}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
 }
 
 export function hm(epoch: number, timeZone: string): string {

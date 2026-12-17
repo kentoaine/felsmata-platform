@@ -82,7 +82,24 @@ class AgentSettingsTests(unittest.TestCase):
             properties = tool["parameters"]["properties"]
             self.assertEqual(properties[argument]["type"], "string")
             self.assertEqual(properties["minutes"]["type"], "integer")
-            self.assertIn("25", properties["minutes"]["description"])
+            self.assertEqual(set(properties), {argument, "minutes"})
+            self.assertIn("必ず25", properties["minutes"]["description"])
+            self.assertIn("25分の集中が1回", tool["description"])
+
+    def test_count_agreement_and_health_boundaries(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        for phrase in ("今日は何個、どの行動を、何時から", "仮置き", "minutes は必ず 25",
+                       "時間から個数を逆算しない", "時間が来ても完了と決めつけない",
+                       "省略を取り消す", "最初の開始時刻を上書きしない", "5 分たっても",
+                       "体調を決めつけず", "診断・原因の断定・治療や効果の約束をしない",
+                       "要約、記憶に残さない"):
+            self.assertIn(phrase, prompt)
+        self.assertNotRegex(prompt, "25分で終わる|基準の式|短くする・長くする|25分やる")
+        examples = create_agent.PLACEHOLDERS
+        self.assertIn("今日は1個", examples["proposed_plan"])
+        self.assertIn("残り3個、次は", examples["open_tasks"])
+        for key in ("proposed_plan", "task_kinds", "task_weights", "open_tasks"):
+            self.assertNotRegex(examples[key], r"\d+分|倍率|計算式|所要時間")
 
     def test_update_changes_model_without_replacing_prompt(self):
         self.assertEqual(self.invoke(["--update", "sample"]), {"llm": "gpt-6.1-terra"})

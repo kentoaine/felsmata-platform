@@ -99,6 +99,21 @@ export const nodeRow = z.object({
 });
 export type NodeRow = z.infer<typeof nodeRow>;
 
+/** 配置と通話では時間の見積もり・計測値を取得しない。旧工程の負荷は一歩の ID で引く。 */
+export const planningFields = taskRow.pick({
+  id: true, title: true, goal: true, due_at: true, planned_at: true, load: true, status: true,
+  created_at: true, completed_at: true, decompose_failed: true, kind: true, quantity: true,
+});
+export const planningNode = nodeRow.pick({
+  id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true,
+});
+export const planningTask = planningFields.extend({
+  fm_task_nodes: planningNode.array().optional(),
+  fm_task_steps: stepRow.pick({ id: true, title: true, position: true, phase_id: true, done_at: true }).array(),
+  fm_task_phases: phaseRow.pick({ id: true, load: true }).array().default([]),
+});
+export type PlanningTask = z.infer<typeof planningTask>;
+
 export const taskWithTree = taskWithSteps.extend({
   updated_at: timestamp,
   fm_task_nodes: nodeRow.array(),

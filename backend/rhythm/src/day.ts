@@ -1,8 +1,45 @@
-import { MINUTE, addDays, atLocal, ceilTo, floorTo, parse } from "./time.js";
+import { MINUTE, addDays, atLocal, ceilTo, floorTo, localDate, parse } from "./time.js";
 import { firstFixedEvent } from "./sleep.js";
 import type { CalendarEvent, RhythmInput } from "./types.js";
 
 export type Interval = [start: number, end: number];
+
+export type DatedInterval = { date: string; start: number; end: number };
+
+/** 消費・予約・除外した区間の前後を残す。日付などの属性を引き継ぐ。 */
+export function withoutInterval<T extends { start: number; end: number }>(
+  intervals: readonly T[], { start, end }: { start: number; end: number },
+): T[] {
+  return intervals.flatMap(interval => {
+    if (end <= interval.start || interval.end <= start) return [interval];
+    const pieces: T[] = [];
+    if (interval.start < start) pieces.push({ ...interval, end: start });
+    if (interval.end > end) pieces.push({ ...interval, start: end });
+    return pieces;
+  });
+}
+
+export function datedIntervals(start: number, end: number, zone: string): DatedInterval[] {
+  const result: DatedInterval[] = [];
+  while (start < end) {
+    const date = localDate(start, zone);
+    let next = end;
+    if (localDate(end - 1, zone) !== date) {
+      // Some zones advance at midnight or skip an entire date. Find the change on the
+      // instant timeline: constructing a nonexistent local 00:00 can move backwards.
+      let same = start, changed = end - 1;
+      while (changed - same > 1) {
+        const mid = same + Math.floor((changed - same) / 2);
+        if (localDate(mid, zone) === date) same = mid;
+        else changed = mid;
+      }
+      next = changed;
+    }
+    result.push({ date, start, end: next });
+    start = next;
+  }
+  return result;
+}
 
 export function morningPrep(input: RhythmInput, wakeToday: number): Interval | null {
   if (!input.reserveMorningPrep || input.profile.prepMinutes === 0) return null;
@@ -72,9 +109,7 @@ export function gaps(busy: Interval[], from: number, to: number, minMinutes: num
     if (cursor >= to) break;
   }
   if (cursor < to) result.push([cursor, to]);
-  return result
-    .map(([s, e]): Interval => [ceilTo(s, 5), floorTo(e, 5)])
-    .filter(([s, e]) => e - s >= minMinutes * MINUTE);
+  return result.filter(([s, e]) => e - s >= minMinutes * MINUTE);
 }
 
 export interface MealTimes {

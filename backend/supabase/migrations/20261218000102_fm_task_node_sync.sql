@@ -19,6 +19,14 @@ do $$ begin
   end if;
 end $$;
 
+with missing as (
+  insert into public.fm_task_steps (user_id, task_id, title)
+    select t.user_id, t.id, t.title from public.fm_tasks t
+      where t.status = 'open' and not exists (select from public.fm_task_steps s where s.task_id = t.id)
+    returning task_id
+)
+update public.fm_tasks set decompose_failed = true where id in (select task_id from missing);
+
 insert into public.fm_task_nodes
   (id, user_id, task_id, title, done_criteria, is_action, position, phase_key, origin, done_at)
 select p.id, p.user_id, p.task_id, p.title, coalesce(nullif(p.todo, ''), p.title), false,

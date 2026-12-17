@@ -81,7 +81,7 @@ describe("one-date wake intentions", () => {
   it("does not erase an existing sleep pin conflict or allocate work into the newly required sleep window", async () => {
     const adjustment = pin("sleep", "23:00");
     const input = day({ wakeOverrides: [{ date: "2026-11-03", wakeMinute: 6 * 60 }], adjustments: [adjustment],
-      tasks: [{ id: "task", title: "合成タスク", remainingMinutes: 180 }] });
+      tasks: [{ id: "task", title: "合成タスク", remainingActions: 8 }] });
     expect(planAdjustmentConflicts({ ...input, adjustments: [] }, adjustment)).toBe(true);
     const plan = await buildPlan(input);
     expect(plan.wakeTomorrow).toBe(at("06:00", "2026-11-03"));

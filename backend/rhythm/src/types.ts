@@ -1,3 +1,4 @@
+import type { PlacementCapacity } from "./condition-placement.js";
 import type { LifeDefense } from "./defense.js";
 import type { DelayedTaskProposal, ThroughputEstimate } from "./planning-history.js";
 import type { ProtectionPolicy } from "./protection.js";
@@ -42,10 +43,10 @@ export interface TaskItem {
   id: string;
   title: string;
   dueAt?: string;
-  /** 残りの見積もり（分）。 */
-  remainingMinutes: number;
-  remainingEstimated?: boolean;
-  planningGaps?: { estimate: boolean; missingQuantityFor?: TaskKind; breakdown: boolean };
+  /** 未完了の行動の個数。 */
+  remainingActions: number;
+  provisional?: boolean;
+  planningGaps?: { confirmCount?: boolean; missingQuantityFor?: TaskKind; breakdown: boolean };
   /** 1 is the highest priority; used to break equal deadlines. */
   priority?: number;
   load?: number;
@@ -56,7 +57,6 @@ export interface TaskItem {
   urgency?: 1 | 2 | 3;
   splittable?: boolean;
   deadlineFlexible?: boolean;
-  minBlockMinutes?: number;
   firstStep?: string;
   status?: "planned" | "open" | "active";
   location?: string;
@@ -124,8 +124,8 @@ export interface RhythmInput {
     reserved?: { taskId: string; start: string; end: string }[];
     excluded?: { taskId: string; start: string; end: string }[];
   };
-  /** 今日の締切配分に使う空きの上限（分）。今日の空きを先頭からこの分数までに切る。無ければ切らない。 */
-  todayWorkLimitMinutes?: number;
+  todayCapacity?: PlacementCapacity;
+  futureCapacity?: PlacementCapacity;
   /** 同期時刻だけで睡眠の鮮度は判断しない。睡眠自身の終了日時も確認する。 */
   healthObservedAt?: string;
   /** 出典を確認できた当日の途中集計。古い値から達成/未達を決めない。 */
@@ -270,15 +270,15 @@ export interface PlanChange {
 export interface DeadlineAllocation {
   taskId: string;
   dueAt: string;
-  remainingMinutes: number;
-  todayMinutes: number;
-  days: { date: string; minutes: number }[];
-  unplacedMinutes: number;
+  remainingActions: number;
+  todayActions: number;
+  days: { date: string; actionCount: number }[];
+  unplacedActions: number;
   horizonComplete: boolean;
-  remainingEstimated?: boolean;
+  provisional?: boolean;
   reason: string;
   /** Other tasks with automatically assigned work before this deadline. Omitted for incomplete/provisional forecasts. */
-  competingWork?: { taskId: string; minutes: number }[];
+  competingWork?: { taskId: string; actionCount: number }[];
 }
 
 /** 観察傾向は必要睡眠量や診断ではない。14日・最低3夜は製品上の観察窓。 */
@@ -299,7 +299,7 @@ export interface TaskQuestion {
   topic: "task";
   taskId: string;
   dueAt?: string;
-  gap: "estimate" | "quantity" | "deadline" | "breakdown";
+  gap: "count" | "quantity" | "deadline" | "breakdown";
   question: string;
 }
 

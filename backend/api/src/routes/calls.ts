@@ -1,4 +1,4 @@
-import { MAX_TASK_MINUTES, STEP_MINUTES, TASK_KINDS, addDays, atLocal, localIso, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import { STEP_MINUTES, TASK_KINDS, addDays, atLocal, localIso, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
@@ -15,21 +15,21 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { eveningCandidates, historyBeforeReplanning } from "../evening";
 import { HttpError } from "../http";
-import { MAX_MEMORY_CHANGES, memoryChange, proposeMemories, suitableMemory } from "../life-context";
+import { MAX_MEMORY_CHANGES, memoryChange, mentionsWorkEstimate, privatePlanningContext, proposeMemories, suitableMemory } from "../life-context";
 import { embedApprovedFacts, searchCallFacts } from "../memory-search";
 import { confirmedMissed, missedAnswer, repeatsMissed } from "../missed-call";
-import { callItemRow, callRow, categoryRow, type CallItemRow, type TaskWithSteps } from "../models";
+import { callItemRow, callRow, categoryRow, type CallItemRow, type PlanningTask } from "../models";
 import { localOneOffs, mentionsDatedTime, mentionsOneOffTime, oneOffProposal } from "../one-off-plan";
 import { askStructured } from "../openai";
 import { compact, localPlacements, mentionsPlacement, mentionsPlacementRule, placementProposal, repeatsPlacement } from "../placement-rule";
 import { recordPlacements } from "../placements";
 import { missedCall, missedLabel, missedRule, preferredTime, type MissedCall } from "../ring-history";
 import { schedulerFor } from "../scheduler";
-import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
+import { taskActions } from "../task-actions";
+import { hasCountUnit, spokenCounts, taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
 import { listTaskTrees, listTasks } from "../task-data";
 import { decomposeTaskTree } from "../task-decomposition";
-import { initialActionTitle } from "../task-tree";
-import { inRangeQuantity, loadAllWeights } from "../task-plan";
+import { inRangeQuantity, loadCallWeights } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
 import { capture } from "./capture";
@@ -81,16 +81,16 @@ const extraction = z.object({
       "task=新しいやることとその開始・締切をまとめた1件 / plan=既存タスクの締切・開始の合意、休息、単発の予定 / memory=次回以降の計画や分解に役立つ本人の事情や好み",
     ),
     title: z.string().describe("画面に1行で出す短い文。既存タスクの plan は一覧の題名をそのまま写す。日時は題名に入れない"),
-    minutes: z.number().int().min(5).max(MAX_TASK_MINUTES).nullable().describe(
-      "task のとき、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数。そうでなければ null。plan のときは今回やると決めた分数",
+    actionCount: z.number().int().min(1).nullable().describe(
+      "task または plan で、本人が今回やると明示的に合意した行動の個数。時間・量・残りの数から推測しない。ほかは null",
     ),
     kind: z.enum(TASK_KINDS).nullable().describe("task のとき、類型の一覧でもっとも近いもの。当てはまらなければ null"),
     quantity: z.number().int().min(1).nullable().describe("task で kind を選んだとき、その単位での量（枚数・字数など）。話に出ていなければ null"),
     weight: z.object({
       kind: z.string().describe("類型の一覧の kind"),
-      phaseKey: z.string().describe("その類型の工程の key。類型全体なら *"),
-      change: z.enum(WEIGHT_CHANGES).describe("skip=その工程をやらない / shorter=短く見積もる / longer=長く見積もる / restore=基準に戻す"),
-    }).nullable().describe("memory のとき、タスクの進め方の変更（ある工程をやらない・短い・長い・元に戻す）なら入れる。そうでなければ null"),
+      phaseKey: z.string().describe("その類型で省略可能な工程の key"),
+      change: z.enum(WEIGHT_CHANGES).describe("skip=その工程を省く / restore=その工程の省略を取り消す"),
+    }).nullable().describe("memory のとき、本人が決めた工程の省略またはその取り消しなら入れる。そうでなければ null"),
     callRule: callRule.nullable().describe("memory で電話の時刻・停止・毎週避ける時間の明示がある場合だけ。時刻は0時からの分、夜の翌1時は1500。ほかは null"),
     placementRule: placementProposal.nullable().describe("本人が今後も作業できない時間を明言した場合のmemoryだけ。ほかはnull"),
     oneOff: oneOffProposal.nullable().describe("単発の予定のplanだけ。ほかはnull"),
@@ -159,7 +159,7 @@ function memoryCandidate(text: string) {
 type ReviewRow = { item_group: CallItemRow["item_group"]; title: string; detail: z.infer<typeof itemDetail> };
 
 /** 抽出した1件を、確認画面に出して反映できる形にする。既存タスクを指す task は、そのタスクの置き直し（plan）にする。 */
-function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
+function rowOf(item: Extracted, open: Map<string, PlanningTask>, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
   const target = item.taskId ? open.get(item.taskId.toLowerCase()) : undefined;
   const group = item.group === "task" && target ? "plan" : item.group;
   const kind = group === "task" ? item.kind : null;
@@ -171,9 +171,10 @@ function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: stri
     item_group: group,
     title: (reflected?.title ?? item.title.trim()).slice(0, 200),
     detail: {
-      minutes: item.minutes,
+      minutes: null,
+      actionCount: group === "memory" ? null : item.actionCount,
       kind,
-      quantity: kind === null ? null : inRangeQuantity(taskKindSpec(kind), item.quantity),
+      quantity: kind === null || !hasCountUnit(kind) ? null : inRangeQuantity(taskKindSpec(kind), item.quantity),
       weight: reflected?.weight ?? null,
       callRule: null,
       dueAt: normalizeDateTime(item.dueAt, timeZone),
@@ -188,7 +189,8 @@ function rowOf(item: Extracted, open: Map<string, TaskWithSteps>, timeZone: stri
 }
 
 const itemDetail = z.object({
-  minutes: z.number().int().min(5).max(MAX_TASK_MINUTES).nullable().catch(null).default(null),
+  minutes: z.null().catch(null).default(null),
+  actionCount: z.number().int().min(1).nullable().default(null),
   kind: z.enum(TASK_KINDS).nullable().catch(null).default(null),
   quantity: z.number().int().min(1).nullable().catch(null).default(null),
   weight: callWeight.nullable().catch(null).default(null),
@@ -225,13 +227,17 @@ function extractionPrompt(input: {
   startedAt: string;
   timeZone: string;
   categories: string[];
-  open: TaskWithSteps[];
+  open: PlanningTask[];
   lasting: string[];
   weights: CurrentWeight[];
   confirmed: z.infer<typeof confirmedItem>[];
   noted: NotedItem[];
 }): string {
-  const tasks = input.open.map((task) => JSON.stringify({ id: task.id, title: task.title, dueAt: task.due_at, goal: task.goal }));
+  const tasks = input.open.map(task => {
+    const actions = taskActions(task);
+    return JSON.stringify({ id: task.id, title: task.title, dueAt: task.due_at, goal: task.goal,
+      remainingActions: actions.length, nextAction: actions[0]?.title ?? null });
+  });
   return [
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
     "通話の中で合意したこと、本人が口にしたやること・締切・事情だけを取り出す。話に出ていないことを作らない。",
@@ -239,14 +245,15 @@ function extractionPrompt(input: {
     "新しいやることは task 1件にまとめる。締切は dueAt、ゴールは goal。本人が最初の作業を始める時刻に合意したら、その task 自身の startAt に入れる。taskId と oneOff は null。別の plan を作らない。",
     "通話中のメモが新規の task とその開始の plan に分かれていても同じ task にまとめ、notedIndex は task の番号にする。例「図版を作る。明日10時からやる」なら task「図版を作る」に明日10時の startAt。提案だけ、辞退、撤回、日付だけなら開始は null。",
     "その日だけの約束・外出・実験・やりたいことは、本人が日と開始を明言した場合だけplanにして、startAtとoneOffに根拠の行番号と終了日時（言っていなければnull）を入れる。午後だけなら12時開始。題名は本人の発言から日時を除いた短い連続する語を使う。",
-    "既存タスク、繰り返し、提案、仮定、辞退、撤回、体調の話を単発の予定にしない。単発の予定はtaskId・分数・区分・ゴール・締切をnull、lastingをfalseにし、summaryや他の項目、記憶には一切書かない。",
+    "既存タスク、繰り返し、提案、仮定、辞退、撤回、体調の話を単発の予定にしない。単発の予定はtaskId・actionCount・区分・ゴール・締切をnull、lastingをfalseにし、summaryや他の項目、記憶には一切書かない。",
     "休息は本人が開始時刻に合意した場合だけ、題名「休息」の plan に startAt と restMinutes を入れ、taskId は null にする。提案だけ・断ったものは出さない。休息と体調の理由は summary や memory に書かない。",
     "前の電話に出られなかった理由とその曜日だけの電話の希望時刻は、summary、items、callRule、作業を見送った理由に入れない。",
     ...(input.missed ? [
       `${missedLabel(input.missed.weekday, input.missed.kind)}の電話に出られなかった理由を本人が話したときだけmissedAnswerを返す。`,
       "提案・推測・否定・返事なしならnull。体調の理由はotherにして本文を残さない。本人がその曜日のその電話に出やすいと明言した時刻だけpreferredMinutesに入れる。夜の9時半は1290、翌1時は60。希望なしならnull。元の着信時刻や予定の時刻を使わない。",
     ] : []),
-    "minutes には、本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ、その合計の分数を入れる。そうでなければ null にする。",
+    "今日は何個、どれを、何時から行うかを区別する。本人が合意した行動の個数だけを actionCount に入れる。枚数や残りの数とは別。開始時刻への合意だけなら個数は null。",
+    "「2時間くらいかかる」のような所要時間から行動の数を逆算しない。見積もりの補正はしない。所要時間は題名、ゴール、量、要約、記憶のどこにも残さない。",
     "task には、下の類型の一覧でもっとも近いものを kind に、その単位での量を quantity に入れる。当てはまらない、または量が話に出ていなければ null にする。",
     `日時は必ず ${DATE_TIME_EXAMPLE} の形で書く。「明日」「木曜」などは、いまの日時から計算して日付にする。`,
     "memory には、次の計画やタスクの分解に役立つ本人の事情を入れる。受けている授業と曜日・時限、宿題や課題の出され方、ゼミや研究のテーマといまの段階、使っている教材や道具、場所や時間帯の向き不向き、進め方の好み。場所名や継続する予定名は残せる。座標は書かない。",
@@ -255,8 +262,8 @@ function extractionPrompt(input: {
       "夜の置き直しで、今日の作業に取りかかれなかった・途中で区切った理由を本人が明言したら、次の計画に役立つ事情だけ短く言い換え、memoryを1件まで。reasonLineに本人の行番号、lasting=false。体調・病気・薬の話や推測は拾わず、理由をsummaryや他の項目に重ねない。",
       `起きたあとの日付は${addDays(planDateFor(input.startedAt, input.timeZone), 1)}。既存タスクの開始時刻を本人と合意したらそのplanに入れる。小さく分ける案だけで新しいタスクを作らない。`,
     ] : []),
-    "タスクの進め方の変更（ある工程をやらない・短く見積もる・長く見積もる・基準に戻す）は memory にして weight に入れる。kind は類型の一覧の kind、phaseKey は工程の key（類型全体なら *）。すでに覚えていても、今回の通話で話に出たなら weight として出す。",
-    "体調・病気・薬については memory に入れない。体調について診断や原因の断定になる文は書かない。",
+    "本人が明言した工程の省略か解除だけを memory の weight に入れる。kind は類型の一覧の kind、phaseKey は省略できる工程の key。すでに覚えていても、今回の通話で話に出たなら weight として出す。",
+    "体調・病気・薬、余裕の目安やその理由、休息や数を減らした理由を summary、memory、タスクやゴールに入れない。診断、原因や効果の断定はしない。",
     "作業を置かない希望は本人が今後もできないと明言した場合だけmemoryのplacementRuleに1件ずつ入れ、lasting=true、題名は「作業を置かない」。できないと明言した本人の発言の行番号をsourceLineに入れる。直後に分数を聞き返した場合は本人が答えた分数を使う。",
     "weeklyは曜日と開始・終了。beforeは予定開始前、afterは終了後。本人が明言した10〜90分だけ。時間帯の指定がなければ両端null、指定があれば0時からの分。午前は0〜720、朝は240〜720、午後は720〜0。終了が早ければ翌日。",
     "一度の拒否、今日だけの事情、仮定、曖昧な話、体調・病気・薬や広い時間帯の好みだけから規則を作らない。placementRuleに予定の題名・種類、場所、理由は残さない。summaryや自由文、電話の規則と重複させない。",
@@ -293,8 +300,8 @@ function withNotedTimes(row: ReviewRow, note: NotedItem | undefined, timeZone: s
   };
 }
 
-function linkTaskStarts<T extends ReviewRow>(rows: T[], open: TaskWithSteps[]): T[] {
-  const uniqueByTitle = new Map<string, TaskWithSteps | T | null>();
+function linkTaskStarts<T extends ReviewRow>(rows: T[], open: PlanningTask[]): T[] {
+  const uniqueByTitle = new Map<string, PlanningTask | T | null>();
   for (const task of [...open, ...rows.filter(row => row.item_group === "task")]) {
     const key = titleKey(task.title);
     uniqueByTitle.set(key, uniqueByTitle.has(key) ? null : task);
@@ -320,6 +327,7 @@ function linkTaskStarts<T extends ReviewRow>(rows: T[], open: TaskWithSteps[]): 
       if (target.detail.startAt && Date.parse(target.detail.startAt) !== Date.parse(startAt)) continue;
       if (target.detail.dueAt && dueAt && Date.parse(target.detail.dueAt) !== Date.parse(dueAt)) continue;
       target.detail.startAt ??= startAt;
+      target.detail.actionCount ??= plan.detail.actionCount;
       target.detail.dueAt ??= dueAt;
       merged.add(plan);
     } else {
@@ -372,7 +380,7 @@ function applyChanges(items: CallItemRow[], now: number) {
         item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, planned_at: detail.startAt, goal: (detail.goal ?? "").slice(0, 200),
         kind: detail.kind, quantity: detail.kind === null ? null : detail.quantity,
       });
-      steps.push({ task_id: taskId, title: initialActionTitle(title), minutes: STEP_MINUTES, position: 0 });
+      steps.push({ task_id: taskId, title, minutes: STEP_MINUTES, position: 0 });
     } else if (item.item_group === "memory" && detail.weight) {
       weights.push({
         item_id: item.id, kind: detail.weight.kind, phase_key: detail.weight.phaseKey, multiplier: detail.weight.multiplier, skip: detail.weight.skip,
@@ -431,7 +439,7 @@ export const calls = new Hono<AppEnv>()
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
       activeMemories(db, nowIso, RECENT_LONG_LIMIT + 1),
-      loadAllWeights(db),
+      loadCallWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
       input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
     ]);
@@ -482,7 +490,7 @@ export const calls = new Hono<AppEnv>()
       listTasks(db, "status=eq.open"),
       db.select("fm_call_items", `select=item_group,title&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
       activeMemories(db, new Date().toISOString()),
-      loadAllWeights(db),
+      loadCallWeights(db),
     ]);
     if (!record) throw new HttpError(404, "call_not_found");
     const { missed_call: question, ...started } = record;
@@ -519,7 +527,7 @@ export const calls = new Hono<AppEnv>()
           timeZone: c.env.TIME_ZONE,
           categories: categories.map((category) => category.name),
           open,
-          lasting: memories.long.map((memory) => memory.body),
+          lasting: memories.long.map(memory => memory.body).filter(suitableMemory),
           weights,
           confirmed,
           noted,
@@ -540,7 +548,7 @@ export const calls = new Hono<AppEnv>()
     const answer = missed && response ? confirmedMissed(missed, response, lines) : undefined;
     const feedback = answer?.rule;
     const proposedTime = missed && response ? preferredTime({ callKind: missed.kind, preferredMinutes: response.preferredMinutes }) : null;
-    const protectedText = (text: string | null) => !!question && !!text && !suitableMemory(text);
+    const protectedText = (text: string | null) => !!text && (privatePlanningContext(text) || (!!question && !suitableMemory(text)));
     const missedNote = (text: string) => !!question && repeatsMissed(text, lines, answer);
     const restNotes = noted.filter(isRestNote);
     const isRest = (item: Extracted) => item.restMinutes !== null || isRestNote(item)
@@ -557,13 +565,16 @@ export const calls = new Hono<AppEnv>()
     const reasonTitles = new Set(reasons.flatMap(item => [item.title, noted[item.notedIndex ?? -1]?.title ?? ""])
       .map(title => compact(title).toLowerCase()).filter(Boolean));
     const repeatsReason = (title: string) => reasonTitles.has(compact(title).toLowerCase());
+    const speech = lines.map(compact).filter(line => line.startsWith("本人:")).join("\n");
+    const counts = mentionsWorkEstimate(speech) ? spokenCounts(speech) : null;
     const regular = result.items.filter((item) => !item.placementRule && !item.oneOff && item.reasonLine === null
       && !(item.group === "memory" && (repeatsReason(item.title) || missedNote(item.title)))
       && !(missed && item.callRule?.kind === missed.kind && item.callRule.minutes === proposedTime)
-      && !privateText(item.title) && !privateText(item.category) && !privateText(item.goal));
+      && !privateText(item.title) && !privateText(item.category) && !privateText(item.goal))
+      .map(item => counts ? { ...item, ...counts(item) } : item);
     const placements = result.items.flatMap((item) => item.reasonLine === null && !item.oneOff && item.placementRule && item.group === "memory" && item.lasting
       && !item.callRule && !item.weight && item.restMinutes === null && !item.taskId && !item.startAt && !item.dueAt
-      && item.minutes === null && !item.kind && !item.quantity && !item.goal
+      && item.actionCount === null && !item.kind && !item.quantity && !item.goal
       ? [item.placementRule] : []);
     const placementItems = localPlacements(callId, placements, lines);
     const restItems = regular.filter(isRest);
@@ -602,8 +613,8 @@ export const calls = new Hono<AppEnv>()
       rowKeys.add(key);
     }
     const rows = linkTaskStarts(candidates, open).filter(row => !unlinkedPlan(row));
-    const summaryFromApproval = !!question || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
-      || (evening && "summary" in result && !suitableMemory(result.summary))
+    const summaryFromApproval = !!question || !!counts || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
+      || ("summary" in result && !suitableMemory(result.summary))
       || noted.some((item) => item.group === "memory" && mentionsPlacement(item.title))
       || restItems.length > 0 || restNotes.length > 0 || ("summary" in result && result.summary.includes("休息"));
     if (summaryFromApproval) {
@@ -656,7 +667,7 @@ export const calls = new Hono<AppEnv>()
     if (input.supportsOneOffPlans) {
       const candidates = oneOffs.flatMap((item) => item.reasonLine === null && item.oneOff && item.group === "plan" && item.startAt && !item.taskId
         && !item.placementRule && !item.callRule && !item.weight && !isRest(item) && !item.dueAt && !item.lasting
-        && item.minutes === null && !item.kind && !item.quantity && !item.goal && !item.category
+        && item.actionCount === null && !item.kind && !item.quantity && !item.goal && !item.category
         ? [{ ...item.oneOff, title: item.title, startAt: item.startAt }] : []);
       items.push(...localOneOffs(callId, candidates, lines, started.started_at, c.env.TIME_ZONE, open.map((task) => task.title)));
     }

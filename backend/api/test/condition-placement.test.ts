@@ -86,6 +86,17 @@ describe("今日の余裕と配置の傾向", () => {
     expect((await focus(input))[0]?.start).toBeGreaterThanOrEqual(Date.parse(blocked.end));
   });
 
+  it("合意枠が2個目の日は長い休憩のあとから次の行動を置く", async () => {
+    const fixed = { ...task("normal"), id: "agreed", planned_at: at("09:35") };
+    const plan = await buildDayPlan({ ...day, tasks: [fixed, ...day.tasks], easeToday: true });
+    expect(plan.blocks.slice(2, 5)).toMatchObject([
+      { kind: "focus", taskId: "agreed", start: Date.parse(at("09:35")) },
+      { kind: "break", start: Date.parse(at("10:00")), end: Date.parse(at("10:20")) },
+      { kind: "focus", start: Date.parse(at("10:20")) },
+    ]);
+    expect(plan.actionCount).toBeLessThanOrEqual(4);
+  });
+
   it("学んだ上限を超える約束も今日の上限内で守り、新たな候補を足さない", async () => {
     const agreed = ["09:00", "10:00", "11:00", "13:00", "14:00"].map((time) => ({
       ...task("heavy"), id: time, planned_at: at(time),
@@ -109,8 +120,8 @@ describe("今日の余裕と配置の傾向", () => {
 
 function step(id: number, load: PendingStep["load"] = "heavy"): PendingStep {
   return {
-    taskId: String(id), stepId: String(id), taskTitle: String(id), stepTitle: "", minutes: 25,
-    load, dueAt: null, todayBudgetMinutes: 25,
+    taskId: String(id), stepId: String(id), taskTitle: String(id), stepTitle: "",
+    load, dueAt: null, todayActions: 1,
   };
 }
 
@@ -143,14 +154,15 @@ describe("当日計画に反映する配置", () => {
   });
 
   it.each([
-    { level: "low", maximum: 150 }, { level: "steady", maximum: 250 }, { level: "good", maximum: 300 },
-  ] as const)("$level は集中時間を $maximum 分までに収める", ({ level, maximum }) => {
+    { level: "low", maximum: 6 }, { level: "steady", maximum: 10 }, { level: "good", maximum: 12 },
+  ] as const)("$level は行動を $maximum 個までに収める", ({ level, maximum }) => {
     const { blocks } = placeBlocks({
       now: start, noon, capacity: capacityFor(level, 50), windows: [{ start, end: start + 600 * MINUTE }],
       steps: Array.from({ length: 20 }, (_, i) => step(i)),
     });
     const focus = blocks.filter((block) => block.kind === "focus");
-    expect(focus.reduce((sum, block) => sum + (block.end - block.start) / MINUTE, 0)).toBe(maximum);
+    expect(focus).toHaveLength(maximum);
+    expect(focus.every(block => block.end - block.start === 25 * MINUTE)).toBe(true);
   });
 
   it("午後の空きが少ない日は、今日入る重い作業を午前の後半にも残す", () => {

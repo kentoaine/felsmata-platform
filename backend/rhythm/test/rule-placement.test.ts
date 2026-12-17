@@ -5,16 +5,16 @@ import { student } from "./fixtures.js";
 const at = (time: string) => `2026-11-02T${time}:00+09:00`;
 function day(): RhythmInput {
   return student({ now: at("09:00"), events: [],
-    tasks: [{ id: "urgent", title: "提出", remainingMinutes: 20, dueAt: at("14:00") }],
+    tasks: [{ id: "urgent", title: "提出", remainingActions: 1, dueAt: at("14:00") }],
     sleep: [{ date: "2026-11-02", start: at("04:00"), end: at("07:00"), asleepMinutes: 180, source: "wearable" }],
-    previousWork: [{ taskId: "urgent", start: at("12:00"), end: at("12:20") }],
+    previousWork: [{ taskId: "urgent", start: at("12:00"), end: at("12:25") }],
     futureAvailability: { knownThrough: at("23:59"), intervals: [] },
   });
 }
 
 it("chooses the feasible earlier rule schedule when the prior proposal would now lose work to a nap", async () => {
   const plan = await buildPlan(day());
-  expect(plan.deadlineAllocations?.[0]).toMatchObject({ taskId: "urgent", unplacedMinutes: 0 });
+  expect(plan.deadlineAllocations?.[0]).toMatchObject({ taskId: "urgent", unplacedActions: 0 });
   expect(plan.slots.map(s => s.chosen)).toEqual(expect.arrayContaining([
     expect.objectContaining({ taskId: "urgent", start: at("09:00") }),
     expect.objectContaining({ choice: "nap", start: at("12:00") }),
@@ -33,5 +33,5 @@ it.each(["nap", "walk"] as const)("keeps the explicit %s and lets one chooser de
   expect(calls).toBe(1);
   expect(plan.slots.find(s => s.targetId === "rest")?.chosen).toMatchObject({ choice: kind, start: at("13:00") });
   expect(plan.slots.find(s => s.candidates.some(c => c.taskId === "urgent"))).toMatchObject({ chosenBy: "ai", chosen: { choice: "walk" } });
-  expect(plan.deadlineAllocations?.[0]?.unplacedMinutes).toBe(20);
+  expect(plan.deadlineAllocations?.[0]?.unplacedActions).toBe(1);
 });

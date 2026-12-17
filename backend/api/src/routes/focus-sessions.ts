@@ -62,7 +62,8 @@ const focusSession = z.object({
 export const focusSessions = new Hono<AppEnv>()
   .post("/focus-sessions", zValidator("json", focusSession), async (c) => {
     const input = c.req.valid("json");
-    const [session] = await c.var.db.rpc("fm_upsert_focus_session", {
+    const rpc = input.endReason ? "fm_finish_focus_session" : "fm_upsert_focus_session";
+    const [session] = await c.var.db.rpc(rpc, {
       p_task_id: input.taskId,
       p_step_id: input.nodeId ?? input.stepId ?? null,
       p_planned_minutes: input.plannedMinutes ?? STEP_MINUTES,

@@ -8,11 +8,11 @@ import type { Db } from "../db";
 import { HttpError } from "../http";
 import { nodeRow, type NodeRow, type TaskWithTree } from "../models";
 import { oneTask } from "../task-data";
-import { siblingKey, TREE_LIMITS, validCriteria, validNodeText } from "../task-tree";
+import { siblingKey, TREE_LIMITS } from "../task-tree";
 
 const id = z.object({ id: z.uuid().toLowerCase() });
-const title = z.string().trim().min(1).max(120).refine(validNodeText);
-const criteria = z.string().trim().min(1).max(400).refine(validCriteria);
+const title = z.string().trim().min(1).max(120);
+const criteria = z.string().trim().min(1).max(400);
 const position = z.int32().nonnegative().optional();
 const newNode = z.strictObject({
   title, isAction: z.boolean(), doneCriteria: criteria.nullish(), position, parentId: z.uuid().toLowerCase().nullish(),
@@ -78,6 +78,8 @@ export const nodes = new Hono<AppEnv>()
   .patch("/nodes/:id", zValidator("param", id), zValidator("json", patch), async (c) => {
     const { task, node } = await findNode(c.var.db, c.req.valid("param").id);
     const input = c.req.valid("json");
+    const undo = task.status === "done" && node.is_action && input.done === false && Object.keys(input).length === 1;
+    if (task.status !== "open" && !undo) throw new HttpError(409, "task_changed");
     if ((node.is_action && input.doneCriteria !== undefined) || (!node.is_action && input.done !== undefined)) {
       throw new HttpError(422, "invalid_node_change");
     }
@@ -93,7 +95,11 @@ export const nodes = new Hono<AppEnv>()
   })
   .delete("/nodes/:id", zValidator("param", id), async (c) => {
     const { task, node } = await findNode(c.var.db, c.req.valid("param").id);
+    if (task.status !== "open") throw new HttpError(409, "task_changed");
     if (task.fm_task_nodes.some(n => n.parent_id === node.id)) throw new HttpError(409, "node_has_children");
+    if (node.is_action && !task.fm_task_nodes.some(n => n.id !== node.id && n.is_action && !n.done_at)) {
+      throw new HttpError(409, "last_action");
+    }
     await edit(c.var.db, task, node.id, { archive: true });
     return c.body(null, 204);
   });

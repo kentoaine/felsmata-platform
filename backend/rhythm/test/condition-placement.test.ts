@@ -6,12 +6,12 @@ const hour = 3_600_000;
 
 describe("capacityFor", () => {
   it.each([
-    { level: "low", score: 0, blocks: 6, minutes: 150, rest: 10, cadence: 2, longRest: 20, heavy: "later" },
-    { level: "steady", score: 60, blocks: 10, minutes: 250, rest: 5, cadence: 4, longRest: 15, heavy: "unchanged" },
-    { level: "good", score: 88, blocks: 12, minutes: 300, rest: 5, cadence: 4, longRest: 15, heavy: "earlier" },
-  ] as const)("uses the existing focus and rest limits for $level", ({ level, score, blocks, minutes, rest, cadence, longRest, heavy }) => {
+    { level: "low", score: 0, blocks: 6, rest: 10, cadence: 2, longRest: 20, heavy: "later" },
+    { level: "steady", score: 60, blocks: 10, rest: 5, cadence: 4, longRest: 15, heavy: "unchanged" },
+    { level: "good", score: 88, blocks: 12, rest: 5, cadence: 4, longRest: 15, heavy: "earlier" },
+  ] as const)("uses the existing focus and rest limits for $level", ({ level, score, blocks, rest, cadence, longRest, heavy }) => {
     expect(capacityFor(level, score)).toEqual({
-      level, blockMinutes: 25, maxFocusBlocks: blocks, maxFocusMinutes: minutes, breakMinutes: rest,
+      level, blockMinutes: 25, maxFocusBlocks: blocks, breakMinutes: rest,
       longBreakEvery: cadence, longBreakMinutes: longRest, heavyPlacement: heavy,
     });
   });
@@ -28,7 +28,7 @@ describe("capacityFor の eased", () => {
   const easedRest = { breakMinutes: 10, longBreakEvery: 2, longBreakMinutes: 20 };
 
   it.each(["low", "steady", "good"] as const)("段階が %s でも集中を最大4回にし、休憩を長めにする", (level) => {
-    expect(capacityFor(level, 60, {}, { eased: true })).toMatchObject({ maxFocusBlocks: Math.min(4, capacityFor(level, 60).maxFocusBlocks), maxFocusMinutes: 100, ...easedRest });
+    expect(capacityFor(level, 60, {}, { eased: true })).toMatchObject({ maxFocusBlocks: Math.min(4, capacityFor(level, 60).maxFocusBlocks), ...easedRest });
   });
 
   it("今日の点数が無い日にも効く", () => {
@@ -62,14 +62,32 @@ const tasks = [
 ] as const;
 const steadyOrder = ["normal", "heavy-b", "heavy-a", "light", "undated"];
 
-function step(id: string, load: PendingStep["load"], minutes = 25): PendingStep {
-  return { taskId: id, stepId: id, taskTitle: id, stepTitle: "", minutes, load, dueAt: null, todayBudgetMinutes: minutes };
+function step(id: string, load: PendingStep["load"]): PendingStep {
+  return { taskId: id, stepId: id, taskTitle: id, stepTitle: "", load, dueAt: null, todayActions: 1 };
 }
 
 describe("placeBlocks", () => {
   const noon = now + 3 * hour;
   const afternoon = { start: noon, end: noon + 4 * hour };
   const steps = [step("normal", "normal"), step("heavy-1", "heavy"), step("light", "light"), step("heavy-2", "heavy")];
+
+  it.each([
+    { eased: false, at: 90, next: 130, rest: 15 },
+    { eased: true, at: 35, next: 80, rest: 20 },
+  ])("仮置きと合意枠を時刻順に通算し、約束の直後に長い休憩をとる $eased", ({ eased, at, next, rest }) => {
+    const start = now + at * 60_000;
+    const end = start + 25 * 60_000;
+    const reserved = [{ kind: "focus" as const, taskId: "fixed", stepId: "first", title: "確認", start, end }];
+    const input = { now, noon, steps, reserved, capacity: capacityFor("steady", 60, {}, { eased }),
+      windows: [{ start: now, end: start }, { start: end, end: noon }] };
+    const { blocks } = placeBlocks(input);
+    const index = blocks.findIndex(b => b.taskId === "fixed");
+    expect(blocks.filter(block => block.kind === "focus").length).toBeLessThanOrEqual(input.capacity.maxFocusBlocks);
+    expect(blocks[index]).toEqual(reserved[0]);
+    expect(blocks[index + 1]).toEqual({ kind: "break", start: end, end: end + rest * 60_000, title: "休憩" });
+    expect(blocks[index + 2]).toMatchObject({ kind: "focus", start: now + next * 60_000 });
+    expect(placeBlocks(input).blocks).toEqual(blocks);
+  });
 
   it("向く帯の開始をまたぐ集中や休憩を入れず、後半への移動でも帯を守る", () => {
     const windows = [{ start: now, end: noon + hour }];
@@ -128,12 +146,15 @@ describe("placeBlocks", () => {
   });
 
   it("余裕が低い日も、長い休憩を守れる順で締切の3件を残す", () => {
-    const windows = [{ start: now, end: now + 31 * 60_000 }, { start: noon, end: noon + 54 * 60_000 }];
-    const due = [15, 25, 15].map((minutes, i) => ({ ...step(String(i), "heavy", minutes), dueAt: noon + hour }));
-    const plan = placeBlocks({ windows, now, noon, steps: [...due, step("short", "light", 5)], capacity: capacityFor("low", 30),
+    const windows = [{ start: now, end: now + 31 * 60_000 }, { start: noon, end: noon + 70 * 60_000 }];
+    const due = [0, 1, 2].map(i => ({ ...step(String(i), "heavy"), dueAt: noon + 70 * 60_000 }));
+    const plan = placeBlocks({ windows, now, noon, steps: [...due, step("short", "light")], capacity: capacityFor("low", 30),
       focusWindows: { light: { allowed: [], preferred: [] } } });
-    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([now, noon, noon + 35 * 60_000]);
-    expect(plan.blocks.find(b => b.start === noon + 15 * 60_000)).toMatchObject({ kind: "break", end: noon + 35 * 60_000 });
+    expect(plan.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([now, noon, noon + 45 * 60_000]);
+    expect(plan.blocks.find(b => b.start === noon + 25 * 60_000)).toMatchObject({ kind: "break", end: noon + 45 * 60_000 });
+    const earlier = placeBlocks({ windows, now, noon, steps: due.map(s => ({ ...s, dueAt: noon + hour })),
+      capacity: capacityFor("low", 30), focusWindows: { heavy: { allowed: windows, preferred: [] } } });
+    expect(earlier.blocks.filter(b => b.kind === "focus").map(b => b.start)).toEqual([now, noon]);
   });
 
   it.each([
@@ -170,20 +191,20 @@ describe("placeBlocks", () => {
     expect(good.reasonKey).toBeUndefined();
   });
 
-  it("counts a later start when longer work before the heavy step also contributes to the delay", () => {
+  it("全ての行動が同じ1枠でも、軽い行動を先に置き、入らない行動を見送る", () => {
     const input = {
-      steps: [step("normal", "normal", 20), step("heavy", "heavy", 10), step("light", "light", 25)],
-      windows: [{ start: now, end: now + 45 * 60_000 }], now, noon, score: 30,
+      steps: [step("normal", "normal"), step("heavy", "heavy"), step("light", "light")],
+      windows: [{ start: now, end: now + 60 * 60_000 }], now, noon, score: 30,
     };
     const low = placeBlocks({ ...input, capacity: capacityFor("low", input.score) });
     const steady = placeBlocks({ ...input, capacity: capacityFor("steady", input.score) });
     const lowFocus = low.blocks.filter(block => block.kind === "focus");
     const steadyFocus = steady.blocks.filter(block => block.kind === "focus");
     expect(steadyFocus.map(block => block.stepId)).toEqual(["normal", "heavy"]);
-    expect(lowFocus.map(block => block.stepId)).toEqual(["light", "heavy"]);
-    expect(steadyFocus[1]?.start).toBe(now + 25 * 60_000);
+    expect(lowFocus.map(block => block.stepId)).toEqual(["light", "normal"]);
+    expect(steadyFocus[1]?.start).toBe(now + 30 * 60_000);
     expect(lowFocus[1]?.start).toBe(now + 35 * 60_000);
-    expect(low.reasonKey).toBe("low_heavy_later");
+    expect(low.reasonKey).toBeUndefined();
   });
 
   it("explains a heavy step moved into a later window even when the order is unchanged", () => {
@@ -231,12 +252,12 @@ describe("placeBlocks", () => {
     }
   });
 
-  it("enforces the minute budget even when another block would fit in the calendar", () => {
+  it("空きがあっても1日の上限個数までしか入れない", () => {
     const plan = placeBlocks({
-      steps: [step("first", "normal", 25), step("second", "normal", 20), step("short", "light", 15)],
-      windows: [afternoon], now, noon, capacity: { ...capacityFor("steady", 65), maxFocusMinutes: 40 },
+      steps: [step("first", "normal"), step("second", "normal"), step("short", "light")],
+      windows: [afternoon], now, noon, capacity: { ...capacityFor("steady", 65), maxFocusBlocks: 2 },
     });
-    expect(plan.blocks.filter(block => block.kind === "focus").map(block => block.stepId)).toEqual(["first", "short"]);
+    expect(plan.blocks.filter(block => block.kind === "focus").map(block => block.stepId)).toEqual(["first", "second"]);
   });
 });
 

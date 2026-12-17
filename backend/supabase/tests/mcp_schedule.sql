@@ -11,8 +11,8 @@ begin
     then raise exception '計画日または予定の返却項目が違う'; end if;
   for bucket, allowed in values
     ('timed', work_keys || array['start', 'end', 'step']),
-    ('by_day', work_keys || array['date', 'minutes', 'next_step']),
-    ('deadlines', work_keys || array['remaining_minutes', 'next_step']),
+    ('by_day', work_keys || array['date', 'action_count', 'minutes', 'next_step']),
+    ('deadlines', work_keys || array['remaining_actions', 'remaining_minutes', 'next_step']),
     ('removed', common_keys || array['reason'])
   loop
     if jsonb_typeof(payload->bucket) is distinct from 'array' or exists (
@@ -140,6 +140,7 @@ begin
   perform pg_temp.check_schedule_keys(r, today);
   if (r#>>'{timed,0,due_at}')::timestamptz is distinct from now() + interval '3 days'
     or (r#>>'{by_day,0,due_at}')::timestamptz is distinct from now() + interval '3 days'
+    or r#>>'{by_day,0,action_count}' is distinct from '1' or r#>>'{by_day,0,minutes}' is distinct from '25'
     or r#>>'{by_day,1,next_step}' is distinct from '先行研究を読む'
     then raise exception '時刻・日付ごとの締切または一歩が違う'; end if;
   if r->>'computed_at' is null or jsonb_array_length(r->'timed') <> 1 or r#>>'{timed,0,id}' <> 'planned:' || task
@@ -227,7 +228,9 @@ begin
   r := public.fm_mcp_schedule(token, 7, since);
   perform pg_temp.check_schedule_keys(r, today);
   if public.fm_mcp_tasks(token, since)#>>'{0,steps,0,title}' is distinct from '図を描く'
-    or r#>>'{deadlines,0,remaining_minutes}' is distinct from '15'
+    or r#>>'{deadlines,0,remaining_actions}' is distinct from '1'
+    or r#>>'{deadlines,0,remaining_minutes}' is distinct from '25'
+    or (r#>>'{timed,0,end}')::timestamptz - (r#>>'{timed,0,start}')::timestamptz is distinct from interval '25 minutes'
     or r#>>'{by_day,0,next_step}' is distinct from '図を描く'
     then raise exception '一歩の変更が伝わらない'; end if;
   since := (public.fm_mcp_schedule(token)->>'server_time')::timestamptz;
@@ -281,14 +284,18 @@ begin
   update public.fm_tasks set due_at = now() where id = task;
   r := public.fm_mcp_schedule(token, 7, since);
   perform pg_temp.check_schedule_keys(r, today);
-  if r#>>'{by_day,0,next_step}' is distinct from '資料を読む'
+  if r#>>'{deadlines,0,remaining_actions}' is distinct from '2'
+    or r#>>'{deadlines,0,remaining_minutes}' is distinct from '50'
+    or r#>>'{by_day,0,next_step}' is distinct from '資料を読む'
     or (r#>>'{by_day,0,due_at}')::timestamptz is distinct from now()
     or (r#>>'{timed,0,due_at}')::timestamptz is distinct from now()
     then raise exception '差分に未完了の先頭の一歩・締切の追加が反映されない'; end if;
   since := (r->>'server_time')::timestamptz;
   update public.fm_task_steps set done_at = now() where task_id = task and position = 1;
   r := public.fm_mcp_schedule(token, 7, since);
-  if r#>>'{by_day,0,next_step}' is distinct from '要点をまとめる'
+  if r#>>'{deadlines,0,remaining_actions}' is distinct from '1'
+    or r#>>'{deadlines,0,remaining_minutes}' is distinct from '25'
+    or r#>>'{by_day,0,next_step}' is distinct from '要点をまとめる'
     then raise exception '一歩の完了後に次の一歩が伝わらない'; end if;
   since := (r->>'server_time')::timestamptz;
   delete from public.fm_tasks where id = task;

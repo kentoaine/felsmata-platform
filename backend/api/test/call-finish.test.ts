@@ -176,7 +176,7 @@ function finish(db: Db, body: object) {
 const extracted = {
   summary: "今日は18時から水理学",
   items: [{
-    group: "task", title: "水理学の課題を解く", minutes: 25, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, restMinutes: null,
+    group: "task", title: "水理学の課題を解く", actionCount: null, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, restMinutes: null,
     oneOff: null, reasonLine: null, dueAt: null, startAt: null, category: "授業", goal: null, taskId: null, notedIndex: null, lasting: false,
   }],
 };
@@ -184,7 +184,7 @@ const extracted = {
 const voiceRequests: { method: string; url: string }[] = [];
 
 function stubUpstreams(options: { conversation?: Response | Error; model?: Response | Error } = {}) {
-  const asked: { system: string; user: string }[] = [];
+  const asked: { system: string; user: string; schema: unknown }[] = [];
   voiceRequests.length = 0;
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     if (url.includes("elevenlabs")) {
@@ -192,8 +192,10 @@ function stubUpstreams(options: { conversation?: Response | Error; model?: Respo
       if (options.conversation instanceof Error) return Promise.reject(options.conversation);
       return Promise.resolve(options.conversation ?? new Response(null, { status: 204 }));
     }
-    const request = z.object({ messages: z.array(z.object({ content: z.string() })) }).parse(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
-    asked.push({ system: request.messages[0]?.content ?? "", user: request.messages[1]?.content ?? "" });
+    const request = z.object({ messages: z.array(z.object({ content: z.string() })),
+      response_format: z.object({ json_schema: z.object({ schema: z.unknown() }) }).optional(),
+    }).parse(JSON.parse(typeof init.body === "string" ? init.body : "{}"));
+    asked.push({ system: request.messages[0]?.content ?? "", user: request.messages[1]?.content ?? "", schema: request.response_format?.json_schema.schema });
     if (options.model instanceof Error) return Promise.reject(options.model);
     return Promise.resolve(options.model ?? Response.json({ choices: [{ message: { content: JSON.stringify(extracted) } }] }));
   });
@@ -216,6 +218,72 @@ afterEach(() => {
 });
 
 describe("通話の終了処理", () => {
+  it.each(["morning", "manual", "nudge", "checkin", "evening"])("%s の個数の合意に余裕の値・理由を混ぜない", async kind => {
+    const sensitive = "余裕の目安は低め、回復の傾向を見て今日は1個にした";
+    const task = openTask("見出しを決める");
+    const startAt = "2026-12-08T14:00:00+09:00";
+    const plan = { ...extracted.items[0], title: task.title, group: "plan", taskId: task.id, startAt, actionCount: 1 };
+    const memories = [sensitive, "easeToday=true", "睡眠不足で作業を減らす", "作業は2時間くらいかかる",
+      "余裕は低めで1個だけ", "schedule_band=low", "level:low"];
+    const items = [plan, ...memories.map(title => ({ ...extracted.items[0], title, group: "memory" }))];
+    const model = Response.json({ choices: [{ message: { content: JSON.stringify({ summary: sensitive, items }) } }] });
+    const asked = stubUpstreams({ model });
+    const log = vi.spyOn(console, "error");
+    const { db, sent } = fakePostgrest({ kind, ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const response = await finish(db, { transcript: "本人: 今日は1個。14時から見出しを決める。", noted: [{ group: "memory", title: sensitive }] });
+    const review = z.object({ call: callRow, items: callItemRow.array() }).parse(await response.json());
+    expect(review.call.summary).toBe("");
+    expect(review.items).toMatchObject([{ item_group: "plan", detail: { actionCount: 1, startAt, minutes: null, summaryFromApproval: true } }]);
+    expect(applyCalls(sent)).toEqual([]);
+    expect(asked[0]?.system).toContain('"remainingActions":1,"nextAction":"見出しを決める"');
+    expect((await postCall(db, "apply", { acceptedIds: review.items.map(item => item.id) })).status).toBe(200);
+    expect(applyCalls(sent)).toMatchObject([{ p_plans: [{ task_id: task.id, planned_at: startAt }], p_memories: [], p_weights: [] }]);
+    const writes = sent.filter(call => call.method !== "GET");
+    expect(JSON.stringify([writes, log.mock.calls])).not.toMatch(/余裕|回復|easeToday|睡眠|2時間/u);
+    expect(writes.at(-1)?.body).toMatchObject({ summary: "タスクは12/08 14:00開始。" });
+  });
+
+  it("所要時間を個数・量・補正に置換せず、既存の電話・休息の時間だけ残す", async () => {
+    const item = { ...extracted.items[0], minutes: 120, actionCount: 5, kind: "meeting", quantity: 120 };
+    const model = Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "作業は2時間くらいかかる", items: [item] }) } }] });
+    const asked = stubUpstreams({ model });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { transcript: "本人: 2時間くらいかかる" });
+    const result = z.object({ call: callRow, items: callItemRow.array() }).parse(await response.json());
+    expect(result.call.summary).toBe("");
+    expect(result.items).toMatchObject([{ detail: { minutes: null, actionCount: null, quantity: null, weight: null } }]);
+    const schema = z.object({ properties: z.object({ items: z.object({ items: z.object({
+      properties: z.record(z.string(), z.unknown()), required: z.array(z.string()), additionalProperties: z.literal(false),
+    }) }) }) }).parse(asked[0]?.schema).properties.items.items;
+    expect(schema.required.sort()).toEqual(Object.keys(schema.properties).sort());
+    expect(schema.properties).not.toHaveProperty("minutes");
+    for (const key of ["actionCount", "restMinutes", "startAt", "callRule"]) expect(schema.properties).toHaveProperty(key);
+    const counts = z.object({ anyOf: z.array(z.unknown()) });
+    expect(counts.parse(schema.properties.actionCount)).toEqual(counts.parse(schema.properties.quantity));
+    expect(counts.parse(schema.properties.actionCount).anyOf).toContainEqual(expect.objectContaining({ type: "integer", minimum: 1 }));
+    expect(JSON.stringify(schema.properties.weight)).not.toMatch(/shorter|longer/);
+    expect(JSON.stringify(sent.filter(call => call.method !== "GET"))).not.toMatch(/:120[,}]|2時間/u);
+  });
+
+  it.each([
+    { speech: "2時間くらいかかる", actionCount: null, quantity: null },
+    { speech: "2時間かかる。資料は12枚で、今日は２個にしよう", actionCount: 2, quantity: 12 },
+    { speech: "2時間ほどかかる。行動はふたつにする", actionCount: 2, quantity: null },
+    { speech: "2時間かかる。全体で12枚", actionCount: null, quantity: 12 },
+    { speech: "2時間かかる。全体で十二枚、今日は二個", actionCount: 2, quantity: 12 },
+    { speech: "2時間かかる。全体で12字、今日は12個", actionCount: null, quantity: null },
+    { speech: "2時間かかる。全体で3枚、今日は1個", actionCount: null, quantity: null },
+  ])("所要時間と一緒に明言した行動の数と量だけ残す $speech", async ({ speech, actionCount, quantity }) => {
+    const item = { ...extracted.items[0], kind: "slides", quantity: 12, actionCount: 2, startAt: "2026-12-08T14:00:00+09:00" };
+    const model = Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "2個を提案", items: [item] }) } }] });
+    stubUpstreams({ model });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { transcript: "本人: " + speech });
+    const result = z.object({ call: callRow, items: callItemRow.array() }).parse(await response.json());
+    expect(result.call.summary).toBe("");
+    expect(result.items).toMatchObject([{ detail: { minutes: null, actionCount, quantity, startAt: item.startAt } }]);
+  });
+
   it("note_item が一度も呼ばれなくても、端末の文字起こしだけで項目を残す", async () => {
     const asked = stubUpstreams();
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
@@ -252,7 +320,7 @@ describe("通話の終了処理", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       items: [
-        { item_group: "task", title: "課題 A を解く", detail: { minutes: 25, category: "授業" } },
+        { item_group: "task", title: "課題 A を解く", detail: { minutes: null, actionCount: null, category: "授業" } },
         { item_group: "memory", title: "昼は図書館", detail: { minutes: null, category: null, lasting: false } },
       ],
     });
@@ -1153,40 +1221,32 @@ describe("進め方の変更(weight)", () => {
 
   it.each([
     ["skip", "『スライド作成』の『素材を集める』を省略する", { multiplier: 1, skip: true }],
-    ["shorter", "『スライド作成』の『素材を集める』を短めに見積もる", { multiplier: 0.75, skip: false }],
-    ["longer", "『スライド作成』の『素材を集める』を長めに見積もる", { multiplier: 1.5, skip: false }],
-    ["restore", "『スライド作成』の『素材を集める』を基準に戻す", { multiplier: 1, skip: false }],
+    ["restore", "『スライド作成』の『素材を集める』の省略を取り消す", { multiplier: 1, skip: false }],
   ])("%s は題名を決まった形に書き換え、反映後の値を detail に入れる", async (change, title, effect) => {
     const { items } = await finishWith([memory({ kind: "slides", phaseKey: "material", change })]);
     expect(items).toMatchObject([{ item_group: "memory", title, detail: { weight: { kind: "slides", phaseKey: "material", change, ...effect } } }]);
   });
 
-  it("いまの倍率に掛け、0.25〜4 に切って小数2桁にする", async () => {
-    const current = { weights: [weightRowOf("slides", "build", 0.4), weightRowOf("slides", "outline", 3), weightRowOf("slides", "*", 1.1)] };
-    const { items } = await finishWith([
-      memory({ kind: "slides", phaseKey: "build", change: "shorter" }, "a"),
-      memory({ kind: "slides", phaseKey: "outline", change: "longer" }, "b"),
-      memory({ kind: "slides", phaseKey: "*", change: "shorter" }, "c"),
-    ], current);
-    expect(items.map((item) => item.detail.weight)).toMatchObject([
-      { phaseKey: "build", multiplier: 0.3 },
-      { phaseKey: "outline", multiplier: 4 },
-      { phaseKey: "*", multiplier: 0.83 },
-    ]);
-    expect(items[2]?.title).toBe("『スライド作成』全体を短めに見積もる");
+  it.each(["shorter", "longer"])("新しい抽出では %s を受け付けず、倍率も記憶も書かない", async change => {
+    const items = [memory({ kind: "slides", phaseKey: "material", change })];
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ ...extracted, items }) } }] }) });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    const response = await finish(db, { transcript: "本人: 見積もりを変えたい" });
+    expect(response.status).toBe(502);
+    expect(sent.filter(call => call.method !== "GET")).toEqual([]);
   });
 
-  it("省略済みの工程をもう一度省略しても倍率はそのままで、短くすると省略は外れる", async () => {
+  it("省略とその解除は旧倍率を変えない", async () => {
     const current = { weights: [weightRowOf("slides", "material", 0.5, true)] };
     const skipped = await finishWith([memory({ kind: "slides", phaseKey: "material", change: "skip" })], current);
     expect(skipped.items[0]?.detail.weight).toMatchObject({ multiplier: 0.5, skip: true });
-    const shorter = await finishWith([memory({ kind: "slides", phaseKey: "material", change: "shorter" })], current);
-    expect(shorter.items[0]?.detail.weight).toMatchObject({ multiplier: 0.38, skip: false });
+    const restored = await finishWith([memory({ kind: "slides", phaseKey: "material", change: "restore" })], current);
+    expect(restored.items[0]?.detail.weight).toMatchObject({ multiplier: 0.5, skip: false });
   });
 
   it.each([
-    ["表に無い類型", { kind: "cooking", phaseKey: "build", change: "shorter" }],
-    ["表に無い工程", { kind: "slides", phaseKey: "polish", change: "shorter" }],
+    ["表に無い類型", { kind: "cooking", phaseKey: "build", change: "skip" }],
+    ["表に無い工程", { kind: "slides", phaseKey: "polish", change: "skip" }],
     ["省略できない工程の省略", { kind: "slides", phaseKey: "build", change: "skip" }],
     ["類型全体の省略", { kind: "slides", phaseKey: "*", change: "skip" }],
   ])("%s は weight を捨て、題名はそのままのふつうの記憶として残す", async (_, weight) => {
@@ -1205,12 +1265,12 @@ describe("進め方の変更(weight)", () => {
 
   it("同じ(類型, 工程)が複数あれば最後の1件だけ残す", async () => {
     const { items } = await finishWith([
-      memory({ kind: "slides", phaseKey: "material", change: "shorter" }, "a"),
-      memory({ kind: "slides", phaseKey: "outline", change: "shorter" }, "b"),
-      memory({ kind: "slides", phaseKey: "material", change: "longer" }, "c"),
+      memory({ kind: "slides", phaseKey: "material", change: "skip" }, "a"),
+      memory({ kind: "report", phaseKey: "outline", change: "skip" }, "b"),
+      memory({ kind: "slides", phaseKey: "material", change: "restore" }, "c"),
     ]);
     expect(items.map((item) => item.title)).toEqual([
-      "『スライド作成』の『構成を決める』を短めに見積もる", "『スライド作成』の『素材を集める』を長めに見積もる",
+      "『レポート』の『構成を決める』を省略する", "『スライド作成』の『素材を集める』の省略を取り消す",
     ]);
   });
 
@@ -1239,7 +1299,9 @@ describe("進め方の変更(weight)", () => {
     expect(system).toContain("slides=スライド作成(単位: 枚) 工程: outline=構成を決める(省略不可)、material=素材を集める、");
     expect(system).toContain("いまの進め方（kind/工程の key=変更）: slides/material=省略");
     expect(system).toContain("すでに覚えていても、今回の通話で話に出たなら weight として出す");
-    expect(system).toContain("本人が時間を口にしたか、こちらが言った時間に本人が同意したときだけ");
+    expect(system).toContain("所要時間から行動の数を逆算しない");
+    expect(system).toContain("本人が合意した行動の個数だけを actionCount");
+    expect(system).not.toMatch(/shorter|longer|基準に戻す|短く見積もる|長く見積もる/u);
   });
 
   it("apply は weight を p_weights に入れて p_memories に入れず、task の類型と量を p_tasks に入れる", async () => {

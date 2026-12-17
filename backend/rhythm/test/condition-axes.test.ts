@@ -40,7 +40,7 @@ describe("capacityFor の軸ごとの調整", () => {
   ] as const)("予定のゆとりがほぼない $level の日は集中を $blocks 回までにする", ({ level, blocks }) => {
     const capacity = capacityFor(level, 60, { schedule: "low" });
     expect(capacity.maxFocusBlocks).toBe(blocks);
-    expect(capacity.maxFocusMinutes).toBe(blocks * 25);
+    expect(capacity.blockMinutes).toBe(25);
   });
 
   it("今日の目安がないときは軸を使わない", () => {
@@ -52,7 +52,7 @@ describe("睡眠が短めの日の配置", () => {
   const now = Date.parse("2026-12-07T09:00:00+09:00");
   const noon = Date.parse("2026-12-07T12:00:00+09:00");
   const step = (id: string, load: PendingStep["load"]): PendingStep =>
-    ({ taskId: id, stepId: id, taskTitle: id, stepTitle: "", minutes: 25, load, dueAt: null, todayBudgetMinutes: 25 });
+    ({ taskId: id, stepId: id, taskTitle: id, stepTitle: "", load, dueAt: null, todayActions: 1 });
   const steps = [step("heavy", "heavy"), step("normal", "normal"), step("light", "light")];
   const windows = [{ start: now, end: now + 8 * 3_600_000 }];
 

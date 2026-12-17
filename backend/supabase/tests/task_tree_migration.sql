@@ -1,11 +1,14 @@
 do $$ begin
-  if (select count(*) from public.fm_task_nodes) <> 8
-    or exists (select from public.fm_task_nodes where task_id = md5('empty')::uuid)
+  if (select count(*) from public.fm_task_nodes) <> 9
+    or exists (select from public.fm_task_nodes where task_id in (md5('inbox-empty')::uuid, md5('done-empty')::uuid))
+    or not exists (select from public.fm_task_nodes n join public.fm_task_steps s on s.id = n.id
+      join public.fm_tasks t on t.id = n.task_id where t.id = md5('empty')::uuid and t.decompose_failed
+      and n.title = t.title and n.is_action and n.origin = 'ai' and n.done_at is null and s.minutes = 25)
     or exists (
       select from public.fm_task_steps s full join (select * from public.fm_task_nodes where is_action) n using (id)
       where (s.task_id, s.user_id, s.title, s.phase_id, s.position, s.done_at)
         is distinct from (n.task_id, n.user_id, n.title, n.parent_id, n.position, n.done_at)
-    ) or (select array_agg(minutes order by position) from public.fm_task_steps) <> '{5,20,10,25,10}'
+    ) or (select array_agg(minutes order by position) from public.fm_task_steps where task_id <> md5('empty')::uuid) <> '{5,20,10,25,10}'
     or not exists (select from public.fm_task_nodes where id = md5('first')::uuid and not is_action
       and done_at = (select done_at from public.fm_task_steps where id = md5('b')::uuid)
       and phase_key = 'outline' and done_criteria = '順番を決める' and position = 2)

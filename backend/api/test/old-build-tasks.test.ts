@@ -1,26 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 import { Db } from "../src/db";
 import { listTaskTrees } from "../src/task-data";
 import { fakeNode, project } from "./fake-task-tree";
+import { oldTask } from "./old-build-models";
 import { now, setup, slides, taskRow } from "./task-tree-api";
-
-// 0.2.0 の APIModels.swift が読む TaskDTO、StepDTO、PhaseDTO。新しい項目は読み飛ばす。
-const date = z.iso.datetime({ offset: true });
-const oldTask = z.object({
-  id: z.uuid(), category_id: z.uuid().nullish(), title: z.string(), goal: z.string(), due_at: date.nullish(),
-  planned_at: date.nullish(), load: z.string(), status: z.string(), source: z.string(), created_at: date,
-  completed_at: date.nullish(), decompose_failed: z.boolean().nullish(), kind: z.string().nullish(),
-  quantity: z.int().nullish(), estimate_minutes: z.int().nullish(), estimate_source: z.string().nullish(),
-  fm_task_steps: z.object({
-    id: z.uuid(), task_id: z.uuid(), title: z.string(), minutes: z.int().min(1).max(25),
-    position: z.int(), done_at: date.nullish(), phase_id: z.uuid().nullish(),
-  }).array(),
-  fm_task_phases: z.object({
-    id: z.uuid(), task_id: z.uuid(), phase_key: z.string(), title: z.string(), todo: z.string(),
-    minutes: z.int(), base_minutes: z.int(), load: z.string(), position: z.int(), skipped: z.boolean(),
-  }).array(),
-});
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 

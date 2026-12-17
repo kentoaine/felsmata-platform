@@ -9,7 +9,7 @@ const event = (title: string, start: string, end: string): CalendarEvent =>
 const overlaps = (slots: { start: string; end: string }[], start: string, end: string) =>
   slots.some(slot => Date.parse(slot.start) < Date.parse(at(end)) && Date.parse(slot.end) > Date.parse(at(start)));
 const pin: PlanAdjustment = { targetId: "p", taskId: "t1", kind: "task", action: "move",
-  originalStart: at("09:00"), originalEnd: at("09:20"), start: at("17:20"), end: at("17:40") };
+  originalStart: at("09:00"), originalEnd: at("09:25"), start: at("17:20"), end: at("17:45") };
 
 describe("dated calendar constraints for work", () => {
   it("reserves the trip between different venues before allocating or accepting a moved task", async () => {
