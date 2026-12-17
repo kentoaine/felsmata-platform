@@ -97,7 +97,7 @@ struct TaskDetails: View {
                 Section("行動を追加していないゴール") {
                     ForEach(unfinished) { node in
                         Menu(node.title) {
-                            if tree.allowsAddition(atParentDepth: 0, isAction: true) {
+                            if let depth = tree.depth(of: node.id), tree.allowsAddition(atParentDepth: depth, isAction: true) {
                                 Button("行動を追加", systemImage: "plus") { editor = .new(parent: node.id, isAction: true) }
                             }
                             Button("削除", systemImage: "trash", role: .destructive) { deleting = node }

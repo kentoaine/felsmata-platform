@@ -172,6 +172,21 @@ struct TaskTreeTests {
         #expect(!full.allowsAddition(atParentDepth: 0, isAction: true))
     }
 
+    @Test func emptyGoalsRetainTheirDepthEvenWhenTheirBranchHasNoVisibleRows() throws {
+        let first = node("資料", goal: true)
+        let second = node("章", parent: first.id, goal: true)
+        let third = node("節", parent: second.id, goal: true)
+        let fourth = node("項", parent: third.id, goal: true)
+        for branch in [[first, second, third], [first, second, third, fourth]] {
+            let tree = TaskTree(branch)
+            #expect(tree.rows.isEmpty)
+            let empty = try #require(tree.unfinishedGoals.first)
+            let depth = try #require(tree.depth(of: empty.id))
+            #expect(depth == branch.count)
+            #expect(tree.allowsAddition(atParentDepth: depth, isAction: true) == (branch.count == 3))
+        }
+    }
+
     @Test func removingAnActionMustLeaveAnotherPendingActionAnywhereInTheTree() {
         let goal = node("図版", goal: true)
         let last = node("軸を入れる", parent: goal.id)
