@@ -1,5 +1,19 @@
 begin;
-insert into auth.users values (md5('sync-owner')::uuid);
+insert into auth.users values (md5('sync-owner')::uuid), (md5('sync-peer')::uuid);
+insert into public.fm_profiles (user_id, onboarded_at) values (md5('sync-peer')::uuid, now());
+do $$ begin
+  if not exists (
+    select from pg_proc p join pg_roles r on r.oid = p.proowner
+    where p.oid = 'fm_private.sync_linked_done()'::regprocedure and p.prosecdef
+      and not r.rolsuper and not r.rolbypassrls
+      and not exists (
+        select from pg_class c where c.oid in ('public.fm_tasks'::regclass, 'public.fm_task_steps'::regclass,
+          'public.fm_task_nodes'::regclass, 'public.fm_group_task_links'::regclass)
+          and (c.relowner <> p.proowner or not c.relrowsecurity or c.relforcerowsecurity)
+      )
+  ) or (select prosecdef from pg_proc where oid = 'fm_private.complete_linked_steps()'::regprocedure)
+    then raise exception '共有完了の関数または表の権限が想定と違う'; end if;
+end $$;
 set local role authenticated;
 select set_config('request.jwt.claim.sub', md5('sync-owner')::uuid::text, true);
 
@@ -21,6 +35,54 @@ end $$;
 
 do $$
 declare
+  route text;
+  task uuid;
+  step uuid;
+  after_done text[];
+  after_undo text[];
+  tomorrow public.fm_placements%rowtype;
+  assignment public.fm_day_assignments%rowtype;
+begin
+  foreach route in array array['/steps', 'fm_set_node_done'] loop
+    insert into public.fm_tasks (title) values ('日をまたぐ最後の行動') returning id into task;
+    insert into public.fm_task_steps (task_id, title) values (task, '最後の一歩') returning id into step;
+    insert into public.fm_placements (task_id, step_id, plan_date, load, placed_at) values
+      (task, step, current_date, 'normal', now()), (task, step, current_date + 1, 'normal', now() + interval '1 day');
+    select * into strict tomorrow from public.fm_placements where step_id = step and plan_date = current_date + 1;
+    insert into public.fm_day_assignments (task_id, plan_date, minutes, action_count)
+      values (task, current_date + 1, 25, 1) returning * into assignment;
+
+    if route = '/steps' then
+      perform public.fm_set_step_done(step, now(), current_date);
+      update public.fm_tasks set status = 'done', completed_at = now() where id = task;
+    else
+      perform public.fm_set_node_done(step, now(), current_date);
+    end if;
+    perform pg_temp.check_legacy_tree(task, 1);
+    select array_agg(outcome order by plan_date) into after_done from public.fm_placements where step_id = step;
+    if not exists (select from public.fm_tasks where id = task and status = 'done' and completed_at = now())
+      or not exists (select from public.fm_placements where step_id = step and plan_date = current_date and done_at = now())
+      then raise exception '% 経由で最後の行動と当日の配置を完了できない', route; end if;
+
+    if route = '/steps' then
+      perform public.fm_set_step_done(step, null, current_date);
+      update public.fm_tasks set status = 'open', completed_at = null where id = task;
+    else
+      perform public.fm_set_node_done(step, null, current_date);
+    end if;
+    perform pg_temp.check_legacy_tree(task, 1);
+    select array_agg(outcome order by plan_date) into after_undo from public.fm_placements where step_id = step;
+    if after_done is distinct from array['done','pending'] or after_undo is distinct from array['pending','pending']
+      or not exists (select from public.fm_tasks where id = task and status = 'open' and completed_at is null)
+      or not exists (select from public.fm_task_nodes where id = step and done_at is null)
+      or (select p from public.fm_placements p where p.id = tomorrow.id) is distinct from tomorrow
+      or (select a from public.fm_day_assignments a where a.task_id = task) is distinct from assignment
+      then raise exception '% 経由で配置が不一致。完了時 %、取り消し後 %', route, after_done, after_undo; end if;
+  end loop;
+end $$;
+
+do $$
+declare
   task uuid;
   step uuid;
   original uuid;
@@ -38,6 +100,9 @@ declare
   steps jsonb;
   grp uuid := gen_random_uuid();
   team_task uuid;
+  owner_id uuid := auth.uid();
+  peer_id uuid := md5('sync-peer')::uuid;
+  invite text;
 begin
   insert into public.fm_tasks (title) values ('資料') returning id into task;
   insert into public.fm_task_steps (task_id, title, minutes) values (task, '最初', 10);
@@ -92,12 +157,25 @@ begin
   select id into strict phase from public.fm_task_phases where task_id = task;
   select id into strict step from public.fm_task_steps where task_id = task and title = '一';
   perform public.fm_upsert_focus_session(task, step, 10, stamp, now(), false);
-  update public.fm_task_nodes set archived_at = now() where task_id = task;
+  perform public.fm_replace_task_plan(task, '{
+    "kind":"report", "quantity":1, "estimate_minutes":15, "estimate_source":"table", "goal":"下書き", "load":"normal",
+    "phases":[{"key":"draft","title":"草稿","todo":"文章","minutes":15,"base_minutes":15,
+               "load":"normal","position":1,"skipped":false}],
+    "steps":[{"phase_key":"draft","title":"書く","minutes":15}]
+  }', 0);
+  perform pg_temp.check_legacy_tree(task, 1);
+  if not exists (select from public.fm_tasks where id = task and kind = 'report')
+    or exists (select from public.fm_task_phases where id = phase)
+    or not exists (select from public.fm_task_nodes where id = phase and archived_at is not null)
+    or not exists (select from public.fm_task_nodes where id = step and parent_id = phase
+        and done_at is null and archived_at is not null)
+    then raise exception '種類を変えたときに未完了の実績と工程が退避されない'; end if;
   perform public.fm_replace_task_plan(task, plan, 0);
   perform pg_temp.check_legacy_tree(task, 2);
   if not exists (select from public.fm_task_phases where task_id = task and id <> phase and phase_key = 'outline')
+    or (select count(*) from public.fm_task_nodes where id in (phase, step) and archived_at is not null) <> 2
     or not exists (select from public.fm_focus_sessions where node_id = step and step_id is null
-      and phase_key = 'outline' and goal_ids = array[phase])
+      and task_kind = 'slides' and phase_key = 'outline' and goal_ids = array[phase])
     then raise exception '退避した工程の再利用で実績が新しい工程に移った'; end if;
 
   perform public.fm_replace_task_tree(task, '[
@@ -142,6 +220,65 @@ begin
   perform pg_temp.check_legacy_tree(task, 1);
   if not exists (select from public.fm_task_nodes where task_id = task and done_at is not null)
     then raise exception 'チーム側で完了した一歩が同期されていない'; end if;
+
+  select link.token into strict invite from public.fm_group_issue_invite_link(grp) link;
+  perform set_config('request.jwt.claim.sub', peer_id::text, true);
+  perform public.fm_group_accept_invite(invite);
+  perform set_config('request.jwt.claim.sub', owner_id::text, true);
+  perform public.fm_group_approve_membership(grp, peer_id);
+  insert into public.fm_group_tasks (group_id, scope, title) values (grp, 'team', '共同作業') returning id into team_task;
+  perform public.fm_group_assign_task(grp, team_task, owner_id);
+  perform public.fm_group_assign_task(grp, team_task, peer_id);
+  task := public.fm_group_plan_task(team_task);
+  update public.fm_tasks set status = 'open' where id = task;
+  perform public.fm_replace_task_plan(task, plan, 0);
+  select id into strict original from public.fm_task_steps where task_id = task and title = '一';
+  select id into strict step from public.fm_task_steps where task_id = task and title = '二';
+  perform public.fm_set_step_done(original, stamp, current_date);
+
+  perform set_config('request.jwt.claim.sub', peer_id::text, true);
+  update public.fm_group_tasks set status = 'done' where id = team_task;
+  if not found or exists (select from public.fm_task_nodes where task_id = task)
+    or exists (select from public.fm_task_steps where task_id = task)
+    or exists (select from public.fm_tasks where id = task)
+    then raise exception '別の担当者が完了できないか、本人の個人タスクを参照できた'; end if;
+
+  perform set_config('request.jwt.claim.sub', owner_id::text, true);
+  perform pg_temp.check_legacy_tree(task, 2);
+  if not exists (select from public.fm_tasks where id = task and status = 'done'
+      and completed_at = now() and completed_step_ids = array[step])
+    or not exists (select from public.fm_task_nodes where id = step and done_at = now())
+    or not exists (select from public.fm_task_nodes where task_id = task and not is_action and done_at = now())
+    or not exists (select from public.fm_task_nodes where id = original and done_at = stamp)
+    then raise exception '別の担当者による完了で一歩・ゴール・取り消し対象が違う'; end if;
+  update public.fm_tasks set status = 'open', completed_at = null where id = task;
+  perform pg_temp.check_legacy_tree(task, 2);
+  if not exists (select from public.fm_tasks where id = task and status = 'open'
+      and completed_at is null and completed_step_ids is null)
+    or not exists (select from public.fm_task_nodes where id = step and done_at is null)
+    or not exists (select from public.fm_task_nodes where task_id = task and not is_action and done_at is null)
+    or not exists (select from public.fm_task_nodes where id = original and done_at = stamp)
+    or not exists (select from public.fm_group_tasks where id = team_task and status = 'done')
+    then raise exception '本人の取り消しで元の進捗に戻らないか、チームの完了が変わった'; end if;
+
+  update public.fm_group_tasks set status = 'todo' where id = team_task;
+  reset role;
+  alter table public.fm_task_nodes force row level security;
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub', peer_id::text, true);
+  begin
+    update public.fm_group_tasks set status = 'done' where id = team_task;
+    raise exception '行動を更新できない権限でチームの完了が通った';
+  exception when insufficient_privilege then
+    if sqlerrm <> 'cannot sync task step with its action' then raise; end if;
+  end;
+  perform set_config('request.jwt.claim.sub', owner_id::text, true);
+  perform pg_temp.check_legacy_tree(task, 2);
+  if not exists (select from public.fm_group_tasks where id = team_task and status = 'todo')
+    or not exists (select from public.fm_tasks where id = task and status = 'open'
+      and completed_at is null and completed_step_ids is null)
+    or not exists (select from public.fm_task_steps where id = step and done_at is null)
+    then raise exception '同期できなかったチーム完了が一部だけ残った'; end if;
 end $$;
 rollback;
 select 'task tree sync ok' as result;

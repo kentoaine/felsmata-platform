@@ -1,4 +1,6 @@
 begin;
+set local lock_timeout = '2s';
+set local statement_timeout = '10s';
 
 -- step_id は旧版の再分解で null になる。実績のある行動は退避し、タスクごと消す場合だけ参照も消える。
 alter table public.fm_focus_sessions

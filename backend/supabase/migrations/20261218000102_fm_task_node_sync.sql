@@ -1,4 +1,6 @@
 begin;
+set local lock_timeout = '2s';
+set local statement_timeout = '10s';
 
 -- 移行中は旧表への書き込みを止め、移行と同じトランザクションで同期を開始する。
 lock table public.fm_tasks, public.fm_task_steps, public.fm_task_phases, public.fm_focus_sessions
@@ -9,6 +11,9 @@ do $$ begin
              where s.user_id <> t.user_id)
     or exists (select from public.fm_task_phases p join public.fm_tasks t on t.id = p.task_id
                where p.user_id <> t.user_id)
+    or exists (select from public.fm_focus_sessions f join public.fm_tasks t on t.id = f.task_id
+               left join public.fm_task_steps s on s.id = f.step_id
+               where f.user_id <> t.user_id or f.user_id <> s.user_id)
     or exists (select from public.fm_task_phases p join public.fm_task_steps s on s.id = p.id) then
     raise check_violation using message = 'inconsistent legacy task ownership or identifiers';
   end if;
@@ -103,6 +108,7 @@ begin
       position = case when old.position <> new.position then new.position else position end,
       origin = case when old.title <> new.title then 'user' else origin end
       where id = new.id and task_id = new.task_id;
+    if not found then raise insufficient_privilege using message = 'cannot sync task step with its action'; end if;
   end if;
   return null;
 end $$;

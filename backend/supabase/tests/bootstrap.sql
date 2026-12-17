@@ -11,3 +11,10 @@ create function auth.jwt() returns jsonb language sql stable as
   $$ select nullif(current_setting('request.jwt.claims', true), '')::jsonb $$;
 grant usage on schema public, auth, extensions to anon, authenticated, service_role;
 alter default privileges in schema public grant all on tables to anon, authenticated;
+
+create role fm_migrator login nosuperuser nobypassrls;
+grant create on database postgres to fm_migrator;
+grant usage, create on schema public, extensions to fm_migrator;
+grant usage on schema auth to fm_migrator;
+grant select, references on auth.users to fm_migrator;
+alter default privileges for role fm_migrator in schema public grant all on tables to anon, authenticated;
