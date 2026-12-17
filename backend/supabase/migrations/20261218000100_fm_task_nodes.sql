@@ -1,4 +1,6 @@
 begin;
+set local lock_timeout = '2s';
+set local statement_timeout = '10s';
 
 create table public.fm_task_nodes (
   id uuid primary key default gen_random_uuid(),

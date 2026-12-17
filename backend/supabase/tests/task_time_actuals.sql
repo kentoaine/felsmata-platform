@@ -149,5 +149,70 @@ begin
     or exists (select from public.fm_focus_sessions where task_id = task)
     then raise exception 'タスクの削除で実績または節が残った'; end if;
 end $$;
+
+do $$
+declare
+  task uuid;
+  action uuid;
+  source_goal uuid;
+  target_goal uuid;
+  started timestamptz := now() - interval '12 hours';
+begin
+  insert into public.fm_tasks (title) values ('所属の変更') returning id into task;
+  perform public.fm_replace_task_tree(task, '[
+    {"key":"a","title":"構成","phase_key":"outline","is_action":false,"done_criteria":"揃う"},
+    {"key":"b","title":"本文","phase_key":"draft","is_action":false,"done_criteria":"書けた"},
+    {"key":"move","parent_key":"a","title":"移す","is_action":true},
+    {"key":"stay","parent_key":"b","title":"残す","is_action":true}
+  ]');
+  select id into strict action from public.fm_task_nodes where task_id = task and title = '移す';
+  select id into strict source_goal from public.fm_task_nodes where task_id = task and phase_key = 'outline';
+  select id into strict target_goal from public.fm_task_nodes where task_id = task and phase_key = 'draft';
+  perform public.fm_upsert_focus_session(task, action, 25, started, started + interval '1 minute', false);
+  if exists (select from public.fm_task_time_actuals(task) where scope in ('kind','phase'))
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'task'
+      and actual_seconds = 60 and timed_action_count = 1 and total_action_count = 2)
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'goal'
+      and node_id = source_goal and actual_seconds = 60)
+    then raise exception '種類のない記録を種類・工程に含めたか、タスクやゴールの実績から落とした'; end if;
+
+  update public.fm_tasks set kind = 'slides' where id = task;
+  perform public.fm_upsert_focus_session(task, action, 25, started + interval '1 hour',
+    started + interval '1 hour 2 minutes', true);
+  perform public.fm_set_node_done(action, now(), current_date);
+  update public.fm_task_nodes set parent_id = target_goal where id = action;
+  if not exists (select from public.fm_task_time_actuals(task) where scope = 'goal' and node_id = source_goal
+      and actual_seconds = 180 and session_count = 2 and timed_action_count = 0 and total_action_count = 0
+      and timed_completed_action_count = 0 and completed_action_count = 0)
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'goal' and node_id = target_goal
+      and actual_seconds = 0 and session_count = 0 and timed_action_count = 0 and total_action_count = 2
+      and timed_completed_action_count = 0 and completed_action_count = 1)
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'phase' and phase_key = 'draft'
+      and actual_seconds = 0 and total_action_count = 2 and completed_action_count = 1)
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'kind' and task_kind = 'slides'
+      and actual_seconds = 120 and timed_action_count = 1 and total_action_count = 2)
+    then raise exception '行動の移動で過去の秒数または現在のゴール・工程の行動数が変わった'; end if;
+
+  update public.fm_tasks set kind = 'report' where id = task;
+  if not exists (select from public.fm_task_time_actuals(task, 'slides') where scope = 'kind' and task_kind = 'slides'
+      and actual_seconds = 120 and session_count = 1 and total_action_count = 0 and completed_action_count = 0)
+    or not exists (select from public.fm_task_time_actuals(task, 'slides') where scope = 'phase' and phase_key = 'outline'
+      and actual_seconds = 120 and total_action_count = 0)
+    or not exists (select from public.fm_task_time_actuals(task, 'report') where scope = 'kind' and task_kind = 'report'
+      and actual_seconds = 0 and session_count = 0 and timed_action_count = 0 and total_action_count = 2
+      and timed_completed_action_count = 0 and completed_action_count = 1)
+    or not exists (select from public.fm_task_time_actuals(task, 'report') where scope = 'phase' and phase_key = 'draft'
+      and actual_seconds = 0 and total_action_count = 2 and completed_action_count = 1)
+    then raise exception '種類変更で過去の秒数または現在の種類の行動数が変わった'; end if;
+
+  perform public.fm_upsert_focus_session(task, action, 25, started + interval '2 hours',
+    started + interval '2 hours 3 minutes', true);
+  if not exists (select from public.fm_task_time_actuals(task) where scope = 'task'
+      and actual_seconds = 360 and session_count = 3 and timed_action_count = 1 and total_action_count = 2
+      and timed_completed_action_count = 1 and completed_action_count = 1)
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'goal' and node_id = target_goal
+      and actual_seconds = 180 and session_count = 1 and timed_completed_action_count = 1 and completed_action_count = 1)
+    then raise exception '移動後の再計測で行動を重複して数えたか、計測済みの件数が違う'; end if;
+end $$;
 rollback;
 select 'task time actuals ok' as result;
