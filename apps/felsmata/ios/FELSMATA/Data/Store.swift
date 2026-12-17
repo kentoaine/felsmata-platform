@@ -294,7 +294,8 @@ final class Store {
 
     @discardableResult
     func toggle(action nodeID: UUID, in taskID: UUID) -> Task<Void, Never>? {
-        guard let node = task(taskID)?.actions.first(where: { $0.id == nodeID }) else { return nil }
+        guard let task = task(taskID), let node = task.actions.first(where: { $0.id == nodeID }),
+              !task.isDone || node.done else { return nil }
         return changeProgress(.action(nodeID, !node.done), in: taskID)
     }
 

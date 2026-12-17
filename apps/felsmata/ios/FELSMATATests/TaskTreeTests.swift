@@ -138,11 +138,7 @@ struct TaskTreeTests {
         #expect(SpreadStrip.unplaced(2, complete: true) == "入りきらない行動 2個")
     }
 
-    @Test func criteriaAndNewGoalWithFirstActionRespectTheApiLimits() {
-        #expect(GoalCriteria.isSentence("提出できる。"))
-        #expect(!GoalCriteria.isSentence("仕上げる。提出する。"))
-        #expect(!GoalCriteria.isSentence("仕上げる\n提出する"))
-        #expect(!GoalCriteria.isSentence("  "))
+    @Test func newGoalWithFirstActionRespectsTreeLimits() {
         let empty = TaskTree([])
         #expect(empty.allowsAddition(atParentDepth: 2, isAction: false))
         #expect(!empty.allowsAddition(atParentDepth: 3, isAction: false))
@@ -154,6 +150,43 @@ struct TaskTreeTests {
         let full = TaskTree((0..<40).map { node("行動\($0)", position: $0) })
         #expect(!full.allowsAddition(atParentDepth: 0, isAction: false))
         #expect(!full.allowsAddition(atParentDepth: 0, isAction: true))
+    }
+
+    @Test func removingAnActionMustLeaveAnotherPendingActionAnywhereInTheTree() {
+        let goal = node("図版", goal: true)
+        let last = node("軸を入れる", parent: goal.id)
+        let done = node("図を選ぶ", done: true)
+        var archived = node("下書きを送る")
+        archived.archivedAt = now
+        let tree = TaskTree([goal, last, done, archived])
+        #expect(!TaskTree([goal, last]).hasPendingAction(excluding: last.id))
+        #expect(!tree.hasPendingAction(excluding: last.id))
+        #expect(tree.hasPendingAction(excluding: done.id))
+        let other = node("資料を共有する")
+        #expect(!TaskTree([other]).hasPendingAction(excluding: other.id))
+        #expect(TaskTree(tree.nodes + [other]).hasPendingAction(excluding: last.id))
+    }
+
+    @Test func manualGoalsAllowSeveralSentencesAndLineBreaksWithinTheUtf16Limits() {
+        let text = "下書きを共有した。\nコメントを確認した。"
+        var draft = TaskNodeDraft.editing(node("資料（1/4）", goal: true))
+        draft.criteria = "  \(text)  "
+        guard case .edit(_, let patch) = draft.edit else { Issue.record("子ゴールを編集できない"); return }
+        #expect(patch == TaskNodePatch(title: "資料（1/4）", doneCriteria: text))
+        draft.criteria = "  \n "
+        #expect(draft.edit == nil)
+        draft.criteria = String(repeating: "𠮷", count: 200)
+        #expect(draft.edit != nil)
+        draft.criteria += "字"
+        #expect(draft.edit == nil)
+
+        var root = TaskNodeDraft(mode: .root, isAction: false, title: "発表資料", criteria: text)
+        #expect(root.edit != nil)
+        root.criteria = String(repeating: "字", count: 201)
+        #expect(root.edit == nil)
+        root.criteria = " \n "
+        guard case .root(_, let criteria) = root.edit else { Issue.record("タスクの完了基準を消せない"); return }
+        #expect(criteria.isEmpty)
     }
 
     @Test func goalDraftRequiresCriteriaAndAFirstActionButAnActionNeverSendsCriteria() throws {

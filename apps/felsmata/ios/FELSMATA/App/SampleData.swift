@@ -112,20 +112,27 @@ actor SampleServer {
                 return try reply([String: String](), status: 204)
             }
             if method == "PATCH" { tasks.update(at: found, patch: try APIClient.decoder.decode(TaskPatch.self, from: body)) }
-            if parts.last == "decompose" { tasks.decompose(at: found) }
-            if parts.last == "nodes" {
-                let input = try APIClient.decoder.decode(NewTaskNode.self, from: body)
-                guard tasks.add(input, at: found) else { return try reply(["error": "invalid_parent"], status: 400) }
-                return try reply(tasks.rows[found], status: 201)
+            if method == "POST" {
+                guard tasks.rows[found].status == "open" else { return try reply(["error": "task_changed"], status: 409) }
+                if parts.last == "decompose" { tasks.decompose(at: found) }
+                if parts.last == "nodes" {
+                    let input = try APIClient.decoder.decode(NewTaskNode.self, from: body)
+                    guard tasks.add(input, at: found) else { return try reply(["error": "invalid_parent"], status: 400) }
+                    return try reply(tasks.rows[found], status: 201)
+                }
             }
             return try reply(tasks.rows[found])
         case ("PATCH", "nodes", 3), ("DELETE", "nodes", 3):
             let patch = method == "DELETE" ? nil : try APIClient.decoder.decode(TaskNodePatch.self, from: body)
-            guard let id = UUID(uuidString: parts[2]), let task = tasks.changeNode(id, patch: patch) else {
-                return try reply(["error": "node_not_found"], status: 404)
+            do {
+                guard let id = UUID(uuidString: parts[2]), let task = try tasks.changeNode(id, patch: patch) else {
+                    return try reply(["error": "node_not_found"], status: 404)
+                }
+                if method == "DELETE" { return try reply([String: String](), status: 204) }
+                return try reply(task)
+            } catch APIClient.Failure.server(let status, let code) {
+                return try reply(["error": code], status: status)
             }
-            if method == "DELETE" { return try reply([String: String](), status: 204) }
-            return try reply(task)
         case ("POST", "focus-sessions", 2):
             recordings.append(try APIClient.decoder.decode(FocusSessionLog.Entry.self, from: body))
             return try reply(["id": UUID()], status: 201)

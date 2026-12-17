@@ -8,7 +8,7 @@ struct SettingsCopyTests {
     private static let requests = [AgentPrompts.connect(server) ?? "", AgentPrompts.schedule]
 
     private static let taskCopy = [
-        TaskCopy.next, TaskCopy.decomposeFailed, TaskCopy.oneSentence, TaskCopy.onboarding, TaskCopy.focus, TaskCopy.takeBreak, TaskCopy.finish,
+        TaskCopy.next, TaskCopy.decomposeFailed, TaskCopy.lastAction, TaskCopy.onboarding, TaskCopy.focus, TaskCopy.takeBreak, TaskCopy.finish,
         TaskCopy.resume, TaskCopy.stop, TaskCopy.breakEnded, TaskCopy.timerEnded, TaskCopy.continueAction, TaskCopy.begin,
         TaskCopy.noPlan, TaskCopy.remaining(3), TaskCopy.agreed(2), TaskCopy.failedTasks(1),
         SpreadStrip.unplaced(2, complete: true), SpreadStrip.unplaced(3, complete: false),
@@ -88,6 +88,7 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.elevenLabs.contains("通話の音声"))
         #expect(SettingsCopy.elevenLabs.contains("今日の予定の名前"))
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
+        #expect(SettingsCopy.openAI.contains("残すゴールと行動の題名・完了状況"))
         #expect(SettingsCopy.anthropic.contains("文字起こし"))
         #expect(SettingsCopy.anthropic.contains("承認済み"))
         #expect(SettingsCopy.all.contains(SettingsCopy.sarashina))

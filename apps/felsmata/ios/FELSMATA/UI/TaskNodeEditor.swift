@@ -38,7 +38,8 @@ struct TaskNodeDraft: Identifiable {
         let goal = criteria.trimmingCharacters(in: .whitespacesAndNewlines)
         let first = firstAction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name.utf16.count <= TaskAddDraft.titleLimit,
-              isAction || (GoalCriteria.isSentence(goal) && goal.utf16.count <= criteriaLimit),
+              isAction || mode == .root || !goal.isEmpty,
+              isAction || goal.utf16.count <= criteriaLimit,
               !needsFirstAction || (!first.isEmpty && first.utf16.count <= TaskAddDraft.titleLimit) else { return nil }
         let doneCriteria = isAction ? nil : goal
         switch mode {
@@ -60,16 +61,18 @@ struct TaskNodeEditor: View {
     @State private var saving = false
     @State private var message: String?
 
+    private var canSave: Bool {
+        guard draft.edit != nil, let task = store.task(taskID) else { return false }
+        return draft.mode == .root || !task.isDone
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     field("題名", value: $draft.title, limit: TaskAddDraft.titleLimit)
                     if !draft.isAction {
-                        field("完了の基準", value: $draft.criteria, limit: draft.criteriaLimit)
-                        if !draft.criteria.isEmpty && !GoalCriteria.isSentence(draft.criteria) {
-                            Text(TaskCopy.oneSentence).font(.footnote).foregroundStyle(Theme.text2)
-                        }
+                        field(draft.mode == .root ? "完了の基準（任意）" : "完了の基準", value: $draft.criteria, limit: draft.criteriaLimit)
                     }
                     if draft.needsFirstAction {
                         field("最初の行動", value: $draft.firstAction, limit: TaskAddDraft.titleLimit)
@@ -88,7 +91,7 @@ struct TaskNodeEditor: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving { ProgressView() }
-                    else { Button("保存") { Task { await save() } }.disabled(draft.edit == nil) }
+                    else { Button("保存") { Task { await save() } }.disabled(!canSave) }
                 }
             }
         }

@@ -68,6 +68,122 @@ struct TaskTreeStoreTests {
         #expect(!requests.contains { $0.contains("/steps/") })
     }
 
+    @Test func lastActionConflictReloadsTheTreeAndPlanAndPreventsASecondDelete() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        try #require(task.tree.hasPendingAction(excluding: action.id))
+
+        for other in task.actions where !other.done && other.id != action.id {
+            _ = try await TaskProgress.action(other.id, true).save(in: task.id, api: store.api)
+        }
+        let conflict = APIClient.Failure.server(status: 409, code: "last_action")
+        await #expect(throws: conflict) { try await store.editTree(.delete(action.id), in: task.id) }
+        #expect(TaskTreeEdit.message(for: conflict) == TaskCopy.lastAction)
+        let refreshed = try #require(store.task(task.id))
+        #expect(refreshed.actions.filter { !$0.done }.map(\.id) == [action.id])
+        #expect(!refreshed.tree.hasPendingAction(excluding: action.id))
+        #expect(store.plan?.spread?.first { $0.taskId == task.id }?.remainingActions == 1)
+        #expect(store.editingTrees.isEmpty)
+        let requests = await server.requests
+        #expect(Array(requests.suffix(3)) == [
+            "DELETE /v1/nodes/\(action.id.uuidString.lowercased())",
+            "GET /v1/tasks/\(task.id.uuidString.lowercased())",
+            "POST /v1/plan/today",
+        ])
+        await #expect(throws: conflict) { try await store.editTree(.delete(action.id), in: task.id) }
+        #expect(await server.requests == requests)
+
+        let completed = try #require(refreshed.actions.first { $0.done })
+        try await store.editTree(.delete(completed.id), in: task.id)
+        #expect(store.task(task.id)?.pendingAction(action.id) == action)
+    }
+
+    @Test func completedTreeOnlyAcceptsUndoOfAnActionWithoutOtherFields() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        let goal = try #require(task.nodes.first { !$0.isAction })
+        let save = try #require(store.complete(task.id))
+        await save.value
+        let done = try #require(store.task(task.id))
+        try #require(done.isDone)
+        let requests = await server.requests
+        let blocked: [TaskTreeEdit] = [
+            .add(NewTaskNode(parentId: nil, title: "提出", isAction: true)),
+            .edit(goal.id, TaskNodePatch(doneCriteria: "図がそろった。")),
+            .edit(goal.id, TaskNodePatch(done: false)),
+            .edit(action.id, TaskNodePatch(position: 1)),
+            .edit(action.id, TaskNodePatch(done: true)),
+            .edit(action.id, TaskNodePatch(title: "修正", done: false)),
+            .delete(action.id), .decompose,
+        ]
+        for edit in blocked {
+            await #expect(throws: APIClient.Failure.server(status: 409, code: "task_changed")) {
+                try await store.editTree(edit, in: task.id)
+            }
+        }
+        #expect(await server.requests == requests)
+        #expect(store.editingTrees.isEmpty)
+        #expect(store.task(task.id) == done)
+
+        let undo = TaskNodePatch(done: false)
+        let body = try APIClient.encoder.encode(undo)
+        #expect(try JSONDecoder().decode([String: Bool].self, from: body) == ["done": false])
+        let write = try #require(store.toggle(action: action.id, in: task.id))
+        await write.value
+        #expect(store.task(task.id)?.pendingAction(action.id) == action)
+        #expect(store.task(task.id)?.isDone == false)
+        #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/nodes/") }.count == 1)
+    }
+
+    @Test func focusCompletionReloadsAnActionCompletedOnAnotherDevice() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        store.startFocus(on: task.id, nodeID: action.id)
+        _ = try await TaskProgress.task(undo: nil).save(in: task.id, api: store.api)
+        let finish = try #require(store.handleFocus(.done))
+        await finish.value
+        await store.focusTracker.flush()?.value
+        #expect(store.task(task.id)?.isDone == true)
+        #expect(store.focusTracker.session?.needsActionSave == false)
+        #expect(store.saveFocusedAction() == nil)
+        #expect(store.watchActionTitle == store.nextAction?.action.title)
+        #expect(await server.requests.contains("GET /v1/tasks/\(task.id.uuidString.lowercased())"))
+        #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/nodes/") }.count == 1)
+        #expect(await server.recordings.map(\.endReason) == [nil, .actionDone])
+    }
+
+    @Test func focusConflictKeepsTheSavePendingWhenOnlyTheTitleChanged() async throws {
+        let server = SampleServer()
+        let other = try #require(SampleData.store(server: server))
+        var api = other.api
+        api.transport = { request in
+            if request.httpMethod == "PATCH", request.url?.path.hasPrefix("/v1/nodes/") == true {
+                throw APIClient.Failure.server(status: 409, code: "task_changed")
+            }
+            return try await server.respond(to: request)
+        }
+        let store = Store(api: api, database: try LocalDatabase(path: nil), sources: other.sources)
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        store.startFocus(on: task.id, nodeID: action.id)
+        let rename = TaskTreeEdit.edit(action.id, TaskNodePatch(title: "見出しを並べる"))
+        _ = try await rename.save(in: task.id, api: other.api)
+
+        let finish = try #require(store.handleFocus(.done))
+        await finish.value
+        await store.focusTracker.flush()?.value
+        #expect(store.focusedAction?.title == "見出しを並べる")
+        #expect(store.focusedAction?.done == false)
+        #expect(store.focusTracker.session?.needsActionSave == true)
+        #expect(!store.savingFocusAction)
+    }
+
     @Test func completionFromLockScreenMustMatchTheCurrentSession() async throws {
         let server = SampleServer()
         let store = try #require(SampleData.store(server: server))

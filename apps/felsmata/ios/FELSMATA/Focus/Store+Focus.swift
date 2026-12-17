@@ -65,11 +65,17 @@ extension Store {
             await waitForProgress(in: target.taskID)
             guard focusTracker.session?.id == active.id else { return }
             if focusedAction?.done != true {
+                guard task(target.taskID)?.isDone != true else { return }
                 do {
                     let saved = try await TaskProgress.action(target.nodeID, true).save(in: target.taskID, api: api)
                     guard focusTracker.session?.id == active.id else { return }
                     mergeTasks([saved])
                     cheerCount += 1
+                } catch APIClient.Failure.server(409, "task_changed") {
+                    if await reloadTree(target.taskID), focusedAction?.done == true {
+                        focusTracker.confirmCompletion(active.id)
+                    }
+                    return
                 } catch {
                     return
                 }

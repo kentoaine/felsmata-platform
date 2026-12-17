@@ -43,7 +43,7 @@ struct TaskDetails: View {
                 HStack(alignment: .center, spacing: 0) {
                     if row.node.isAction { actionRow(row.node) }
                     else { goalRow(row) }
-                    menu(row)
+                    if !task.isDone { menu(row) }
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
             }
@@ -132,6 +132,7 @@ struct TaskDetails: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(task.isDone && !node.done)
             .accessibilityLabel(node.title)
             .accessibilityValue(node.done ? "完了" : "未完了")
             .accessibilityHint(node.done ? "未完了に戻す" : "できた")
@@ -188,14 +189,14 @@ struct TaskDetails: View {
         let node = row.node
         return Menu {
             Button("編集", systemImage: "pencil") { editor = .editing(node) }
-            if !task.isDone && !node.isAction { addCommands(parent: node.id, depth: row.depth) }
+            if !node.isAction { addCommands(parent: node.id, depth: row.depth) }
             if let up = tree.destination(for: node, offset: -1) {
                 Button("上へ", systemImage: "arrow.up") { apply(.edit(node.id, TaskNodePatch(position: up))) }
             }
             if let down = tree.destination(for: node, offset: 1) {
                 Button("下へ", systemImage: "arrow.down") { apply(.edit(node.id, TaskNodePatch(position: down))) }
             }
-            if node.isAction {
+            if node.isAction && tree.hasPendingAction(excluding: node.id) {
                 Button("削除", systemImage: "trash", role: .destructive) { deleting = node }
             }
         } label: {

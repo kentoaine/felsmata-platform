@@ -3,11 +3,6 @@ import Foundation
 enum GoalCriteria {
     static let rootLimit = 200
     static let childLimit = 400
-
-    static func isSentence(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && !trimmed.contains(where: \.isNewline) && !trimmed.contains(/[。？！!?]\s*\S|\.\s+\S/)
-    }
 }
 
 struct TaskNode: Codable, Identifiable, Equatable {
@@ -106,6 +101,10 @@ struct TaskTree: Equatable {
         let required = isAction ? 1 : 2
         return depth + required <= Self.maximumDepth && actions.count < Self.maximumActions
             && nodes.filter { $0.archivedAt == nil }.count + required <= Self.maximumNodes
+    }
+
+    func hasPendingAction(excluding id: UUID) -> Bool {
+        actions.contains { $0.id != id && !$0.done }
     }
 
     func expandedGoals(for actionID: UUID?) -> Set<UUID> {

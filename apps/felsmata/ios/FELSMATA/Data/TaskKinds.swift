@@ -60,6 +60,7 @@ struct TaskAddDraft: Equatable {
     static let titleLimit = 120
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedGoal: String { goal.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var fixedKind: String? {
         if case .fixed(let kind) = kind { return kind }
@@ -85,13 +86,8 @@ struct TaskAddDraft: Equatable {
         return (1...spec.maxQuantity).contains(quantity)
     }
 
-    var goalIsValid: Bool {
-        let criteria = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-        return criteria.isEmpty || (criteria.utf16.count <= GoalCriteria.rootLimit && GoalCriteria.isSentence(criteria))
-    }
-
     func canSave(spec: TaskKindDTO?) -> Bool {
-        !trimmedTitle.isEmpty && trimmedTitle.utf16.count <= Self.titleLimit && goalIsValid
+        !trimmedTitle.isEmpty && trimmedTitle.utf16.count <= Self.titleLimit && trimmedGoal.utf16.count <= GoalCriteria.rootLimit
             && (fixedKind == nil || quantityIsValid(in: spec))
     }
 
@@ -102,7 +98,7 @@ struct TaskAddDraft: Equatable {
 
     func input(categoryID: UUID?, calendar: Calendar = .current) -> NewTaskInput {
         var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar),
-                                 goal: goal.trimmingCharacters(in: .whitespacesAndNewlines))
+                                 goal: trimmedGoal)
         switch kind {
         case .none: break
         case .auto: input.kind = "auto"

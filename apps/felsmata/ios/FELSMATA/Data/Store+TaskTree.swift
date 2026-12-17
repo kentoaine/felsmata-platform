@@ -21,6 +21,19 @@ enum TaskTreeEdit {
     case delete(UUID)
     case decompose
 
+    func validate(in tree: TaskTree, isDone: Bool) throws {
+        if case .root = self { return }
+        if isDone {
+            guard case let .edit(id, patch) = self, patch == TaskNodePatch(done: false),
+                  tree.actions.contains(where: { $0.id == id }) else {
+                throw APIClient.Failure.server(status: 409, code: "task_changed")
+            }
+        }
+        if case .delete(let id) = self, tree.actions.contains(where: { $0.id == id }), !tree.hasPendingAction(excluding: id) {
+            throw APIClient.Failure.server(status: 409, code: "last_action")
+        }
+    }
+
     func save(in taskID: UUID, api: APIClient) async throws -> TaskDTO {
         let path = "/v1/tasks/\(taskID.uuidString)"
         switch self {
@@ -40,6 +53,7 @@ enum TaskTreeEdit {
 
     static func message(for error: Error) -> String {
         switch error {
+        case APIClient.Failure.server(409, "last_action"): TaskCopy.lastAction
         case APIClient.Failure.server(_, "duplicate_node"): "同じ名前があります"
         case APIClient.Failure.server(_, "tree_limit"): "これ以上は追加できません"
         case APIClient.Failure.server(400, _): "題名と完了の基準を確認してください"
@@ -51,20 +65,27 @@ enum TaskTreeEdit {
 
 extension Store {
     @discardableResult
+    func reloadTree(_ taskID: UUID) async -> Bool {
+        guard let latest: TaskDTO = try? await api.get("/v1/tasks/\(taskID.uuidString)") else { return false }
+        mergeTasks([latest])
+        await refreshPlan()
+        return true
+    }
+
+    @discardableResult
     func editTree(_ edit: TaskTreeEdit, in taskID: UUID) async throws -> TaskDTO {
         guard editingTrees.insert(taskID).inserted else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
         defer { editingTrees.remove(taskID) }
         await waitForProgress(in: taskID)
+        guard let current = task(taskID) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+        try edit.validate(in: current.tree, isDone: current.isDone)
         do {
             let response = try await edit.save(in: taskID, api: api)
             mergeTasks([response])
             await refreshPlan()
             return response
         } catch {
-            if let latest: TaskDTO = try? await api.get("/v1/tasks/\(taskID.uuidString)") {
-                mergeTasks([latest])
-                await refreshPlan()
-            }
+            await reloadTree(taskID)
             throw error
         }
     }

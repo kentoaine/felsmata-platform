@@ -100,9 +100,12 @@ struct SampleTasks {
         return true
     }
 
-    mutating func changeNode(_ id: UUID, patch: TaskNodePatch?) -> TaskDTO? {
+    mutating func changeNode(_ id: UUID, patch: TaskNodePatch?) throws -> TaskDTO? {
         guard let index = rows.firstIndex(where: { $0.fmTaskNodes?.contains { $0.id == id } == true }),
               var nodes = rows[index].fmTaskNodes, let i = nodes.firstIndex(where: { $0.id == id }) else { return nil }
+        guard rows[index].status != "inbox" else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+        let edit = patch.map { TaskTreeEdit.edit(id, $0) } ?? .delete(id)
+        try edit.validate(in: TaskTree(nodes), isDone: rows[index].status == "done")
         if let patch {
             if let title = patch.title { nodes[i].title = title }
             if let criteria = patch.doneCriteria { nodes[i].doneCriteria = criteria }

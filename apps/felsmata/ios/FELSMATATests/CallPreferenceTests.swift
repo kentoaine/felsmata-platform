@@ -42,7 +42,11 @@ struct CallPreferenceTests {
         #expect(accepted.note == "行動2個・▶ 12/11 13:00")
         row.detail.actionCount = nil
         #expect(ReviewItem(row, calendar: Timestamp.planCalendar)?.note == "▶ 12/11 13:00")
+        row.detail.actionCount = 1
+        #expect(ReviewItem(row, calendar: Timestamp.planCalendar)?.note == "行動1個・▶ 12/11 13:00")
         row.detail.actionCount = 0
+        #expect(ReviewItem(row) == nil)
+        row.detail.actionCount = -1
         #expect(ReviewItem(row) == nil)
         row.detail.actionCount = 2
         row.detail.restMinutes = 20
@@ -50,6 +54,12 @@ struct CallPreferenceTests {
         row.detail.restMinutes = nil
         row.itemGroup = "memory"
         #expect(ReviewItem(row) == nil)
+    }
+
+    @Test func agreedActionCountMustBeAnInteger() {
+        #expect(throws: DecodingError.self) {
+            try APIClient.decoder.decode(CallItemDetail.self, from: Data(#"{"actionCount":1.5}"#.utf8))
+        }
     }
 
     private func store(_ recorder: PreferenceRecorder) throws -> Store {

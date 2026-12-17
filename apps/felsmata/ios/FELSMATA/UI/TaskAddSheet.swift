@@ -45,9 +45,6 @@ struct TaskAddSheet: View {
                         .padding(.horizontal, 16)
                         .frame(minHeight: 48)
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-                    if !draft.goalIsValid {
-                        Text(TaskCopy.oneSentence).font(.footnote).foregroundStyle(Theme.text2)
-                    }
                     categorySection
                     dueSection
                     if !kinds.isEmpty { kindSection }

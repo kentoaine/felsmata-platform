@@ -132,9 +132,10 @@ struct TaskAddDraftTests {
     }
 
     @Test func optionalGoalAndQuantityDoNotSendAnEstimate() throws {
-        var draft = TaskAddDraft(title: "資料", goal: "  提出した。  ", kind: .fixed("slides"))
+        var draft = TaskAddDraft(title: "資料", goal: "  提出した。\n受領を確認した。  ", kind: .fixed("slides"))
+        #expect(draft.canSave(spec: slides))
         let body = try json(draft.input(categoryID: nil))
-        #expect(body["goal"] as? String == "提出した。")
+        #expect(body["goal"] as? String == "提出した。\n受領を確認した。")
         #expect(body["minutes"] == nil && body["quantity"] == nil)
         draft.goal = String(repeating: "長", count: 201)
         #expect(!draft.canSave(spec: slides))
