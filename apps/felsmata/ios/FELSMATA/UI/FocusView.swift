@@ -159,7 +159,7 @@ struct FocusView: View {
                         store.startFocus(on: next.task.id, nodeID: next.action.id, now: clockNow)
                         now = clockNow
                     }
-                } else if !store.openTasks.isEmpty {
+                } else if store.isLoaded && !store.openTasks.isEmpty {
                     primary("行動を選ぶ", symbol: "checklist") {
                         send(.stop)
                         store.tab = .tasks
