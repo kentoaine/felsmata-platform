@@ -138,7 +138,7 @@ struct TaskNodeEditor: View {
         } catch {
             let createdGoal = draft.needsFirstAction && pending.isAction
             draft = pending
-            message = (createdGoal ? "ゴールは保存しました。行動の" : "") + TaskTreeEdit.message(for: error)
+            message = (createdGoal ? "ゴールは保存済みです。\n" : "") + TaskTreeEdit.message(for: error)
         }
     }
 }
