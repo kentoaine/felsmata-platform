@@ -100,7 +100,7 @@ struct WatchCaptureLibraryTests {
         let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
         try files.receive(capture, in: library)
         _ = try #require(try library.begin(capture.id))
-        let outcome = CaptureOutcome.registered([WatchCandidate(id: UUID(), title: "資料を読む", minutes: nil)])
+        let outcome = CaptureOutcome.registered([WatchCandidate(id: UUID(), title: "資料を読む")])
         try library.finish(capture.id, outcome: outcome)
         #expect(!FileManager.default.fileExists(atPath: library.audioURL(capture.id).path))
         try Data([1, 2]).write(to: library.audioURL(capture.id))
@@ -125,7 +125,7 @@ struct WatchCaptureLibraryTests {
         let second = WatchCaptureMetadata(id: UUID(), finishedAt: first.finishedAt.addingTimeInterval(1))
         for capture in [first, second] {
             try files.receive(capture, in: library)
-            try library.finish(capture.id, outcome: .success([WatchCandidate(id: UUID(), title: "確認", minutes: nil)]))
+            try library.finish(capture.id, outcome: .success([WatchCandidate(id: UUID(), title: "確認")]))
             try library.didQueueReply(capture.id)
         }
         let restored = try files.open()
@@ -194,7 +194,7 @@ struct WatchCaptureLibraryTests {
         let finishedAt = Date(timeIntervalSince1970: 1_700_000_000)
         let empty = WatchCaptureMetadata(id: UUID(), finishedAt: finishedAt)
         let success = WatchCaptureMetadata(id: UUID(), finishedAt: finishedAt)
-        let task = WatchCandidate(id: UUID(), title: "確認", minutes: nil)
+        let task = WatchCandidate(id: UUID(), title: "確認")
         for (capture, outcome) in [(empty, CaptureOutcome.noTasks), (success, .success([task]))] {
             try files.receive(capture, in: library)
             try library.finish(capture.id, outcome: outcome)

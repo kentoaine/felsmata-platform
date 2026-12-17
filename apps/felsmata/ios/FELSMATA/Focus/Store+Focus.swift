@@ -1,0 +1,138 @@
+import Foundation
+
+extension Store {
+    var showsFocus: Bool { focus != nil && !needsOnboarding }
+
+    var focusedAction: TaskNode? {
+        guard let focus else { return nil }
+        return task(focus.taskID)?.actions.first { $0.id == focus.nodeID }
+    }
+
+    var focusTitles: FocusSessionLog.Titles? {
+        guard let session = focusTracker.session else { return nil }
+        guard let task = task(session.target.taskID), let action = focusedAction else { return session.titles }
+        return .init(task: task.title, action: action.title)
+    }
+
+    var watchActionTitle: String? {
+        switch focusTracker.session?.phase {
+        case .working, .paused, .focusEnded: focusTitles?.action
+        case .resting: "休憩中"
+        case .breakEnded: TaskCopy.breakEnded
+        case .completed, nil: nextAction?.action.title
+        }
+    }
+
+    func startFocus(from notification: FocusReminders.Start, now: Date = .now) {
+        let taskID = notification.taskID
+        let planned = plan?.blocks.first { $0.kind == "focus" && $0.taskId == taskID }?.stepId
+        let selected = plan?.nextAction.flatMap { $0.taskId == taskID ? $0.nodeId : nil }
+        // 旧通知と翌日以降の約束には行動 ID がない。対象タスクの計画が未作成なら木の順にたどる。
+        guard let nodeID = notification.nodeID ?? selected ?? planned ?? task(taskID)?.actions.first(where: { !$0.done })?.id else { return }
+        startFocus(on: taskID, nodeID: nodeID, now: now)
+    }
+
+    func startFocus(on taskID: UUID, nodeID: UUID, now: Date = .now) {
+        guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
+        focusTracker.start(FocusTarget(taskID: taskID, nodeID: nodeID),
+                           titles: .init(task: task.title, action: action.title), at: now)
+        syncFocusEffects()
+    }
+
+    @discardableResult
+    func restoreFocus(now: Date = .now) -> Task<Void, Never>? {
+        focusTracker.flush()
+        guard let active = focusTracker.session else { return nil }
+        focusTracker.apply(.tick, at: now)
+        if isLoaded, active.phase != .completed, focusedAction?.done != false {
+            focusTracker.apply(.abandon, at: now)
+        }
+        syncFocusEffects()
+        return saveFocusedAction()
+    }
+
+    @discardableResult
+    func handleFocus(_ event: FocusSessionLog.Event, at now: Date = .now) -> Task<Void, Never>? {
+        guard focusTracker.apply(event, at: now) else { return nil }
+        syncFocusEffects()
+        return event == .done ? saveFocusedAction() : nil
+    }
+
+    func completeFromLockScreen(id: UUID, at now: Date) async {
+        guard let active = focusTracker.session, active.id == id,
+              active.phase == .working || active.phase == .paused || active.phase == .focusEnded else { return }
+        await handleFocus(.done, at: now)?.value
+        await focusTracker.flush()?.value
+        if database.owner != nil { await FocusPresentation.waitUntilSynced() }
+    }
+
+    @discardableResult
+    func saveFocusedAction() -> Task<Void, Never>? {
+        guard let active = focusTracker.session, active.needsActionSave, !savingFocusAction else { return nil }
+        savingFocusAction = true
+        return Task { [self] in
+            defer { savingFocusAction = false }
+            await waitForProgress(in: active.target.taskID)
+            await updateTaskList { [self] in await persistFocusedAction(active) }
+        }
+    }
+
+    private func persistFocusedAction(_ active: FocusSessionLog.Session) async {
+        let target = active.target
+        guard focusTracker.session?.id == active.id else { return }
+        if task(target.taskID)?.isDone != true && focusedAction?.done != true {
+            do {
+                let saved = try await TaskProgress.action(target.nodeID, true).save(in: target.taskID, api: api)
+                guard focusTracker.session?.id == active.id else { return }
+                mergeTasks([saved])
+                cheerCount += 1
+            } catch APIClient.Failure.server(404, "node_not_found"), APIClient.Failure.server(409, "task_changed") {
+                guard await reloadTree(target.taskID), focusTracker.session?.id == active.id,
+                      task(target.taskID)?.pendingAction(target.nodeID) == nil else { return }
+                focusTracker.confirmCompletion(active.id)
+                return
+            } catch {
+                return
+            }
+        }
+        focusTracker.confirmCompletion(active.id)
+        if isLoaded { await refreshPlan() }
+    }
+
+    func detachFocus() {
+        if focus != nil { handleFocus(.abandon) }
+        focusTracker.detach()
+    }
+
+    private func syncFocusEffects() {
+        guard database.owner != nil else { return }
+        let session = showsFocus ? focusTracker.session : nil
+        if session?.phase == .working { FocusShield.start() } else { FocusShield.stop() }
+        let titles = focusTitles
+        FocusPresentation.update(session, task: titles?.task ?? "", action: titles?.action ?? "")
+    }
+}
+
+@MainActor
+private enum FocusPresentation {
+    private static var updating: Task<Void, Never>?
+
+    static func waitUntilSynced() async {
+        while let current = updating {
+            await current.value
+            if current == updating { return }
+        }
+    }
+
+    static func update(_ session: FocusSessionLog.Session?, task: String, action: String) {
+        let previous = updating
+        previous?.cancel()
+        updating = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await FocusAlarm.sync(session)
+            guard !Task.isCancelled else { return }
+            await FocusLiveActivity.sync(session, task: task, action: action)
+        }
+    }
+}

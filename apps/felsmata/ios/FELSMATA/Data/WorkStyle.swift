@@ -1,6 +1,6 @@
 import Foundation
 
-// 「進め方」= 類型ごとの工程の重み。変えるのは通話の承認だけで、設定では一覧と「基準に戻す」だけを行う。
+// 「進め方」= 種類ごとに省略する工程。変えるのは通話の承認だけで、設定では一覧と「基準に戻す」だけを行う。
 
 struct TaskWeightsResponse: Codable {
     var weights: [TaskWeightDTO]
@@ -30,37 +30,17 @@ enum WorkStyle {
         return specs.first { $0.kind == kind }?.phases.first { $0.key == phaseKey }?.name
     }
 
-    /// 変化の向きと、反映後の倍率を分けて見せる。向きは承認する中身、倍率はそのあとの効き方。
-    static func chip(change: String, multiplier: Double) -> String {
-        switch change {
-        case "skip": "省略"
-        case "shorter": "短めに → ×\(number(multiplier))"
-        case "longer": "長めに → ×\(number(multiplier))"
-        case "restore": "基準に戻す"
-        default: "変更"
-        }
+    static func supports(_ weight: WeightChangeDTO) -> Bool {
+        weight.phaseKey != wholeKindKey && (weight.skip ? weight.change == "skip" : weight.change == "restore")
     }
 
-    /// 設定の一覧の状態。省略が優先で、倍率が1なら基準どおり。
-    static func state(skip: Bool, multiplier: Double) -> String {
-        if skip { return "省略" }
-        if multiplier < 1 { return "短め ×\(number(multiplier))" }
-        if multiplier > 1 { return "長め ×\(number(multiplier))" }
-        return "基準"
-    }
-
-    private static func number(_ value: Double) -> String {
-        let text = String(format: "%.2f", value)
-        guard text.contains(".") else { return text }
-        return text.replacingOccurrences(of: #"0+$"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"\.$"#, with: "", options: .regularExpression)
-    }
+    static func chip(skip: Bool) -> String { skip ? "省略" : "省略を取り消す" }
 }
 
 extension Store {
     func taskWeights() async throws -> [TaskWeightDTO] {
         let response: TaskWeightsResponse = try await api.get("/v1/task-weights")
-        return response.weights
+        return response.weights.filter { $0.skip && $0.phaseKey != WorkStyle.wholeKindKey }
     }
 
     /// 行が無くてもサーバーは 204 を返す。基準に戻すだけで、他の重みには触れない。

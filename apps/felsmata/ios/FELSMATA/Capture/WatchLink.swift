@@ -49,10 +49,10 @@ final class WatchLink: NSObject, WCSessionDelegate {
             call.caught = active.caught.map(\.wire)
             call.itemCount = active.items.count
         }
-        return .state(nowTask: store?.nowTask?.title, call: call)
+        return .state(nowTask: store?.watchActionTitle, call: call)
     }
 
-    /// 通話やいまやるタスクが変わるたびに、Watch の表示を更新する。
+    /// 通話や取り組む行動が変わるたびに、Watch の表示を更新する。
     func pushState() {
         let message = withObservationTracking { state } onChange: { [weak self] in
             Task { @MainActor in self?.pushState() }
@@ -102,7 +102,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
                     let rows = try await store.api.registerCapture(id, transcript: transcript)
                     try Task.checkCancellation()
                     store.mergeTasks(rows)
-                    return rows.map { WatchCandidate(id: $0.id, title: $0.title, minutes: $0.minutes) }
+                    return rows.map { WatchCandidate(id: $0.id, title: $0.title) }
                 }
                 guard !Task.isCancelled else { return }
                 complete(id, outcome: outcome)

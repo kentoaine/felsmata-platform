@@ -38,7 +38,7 @@ struct WatchCaptureAudioTests {
         #expect(audio.captureID(for: url) == id)
         let other = audio.url(for: UUID())
         try Data([2]).write(to: other)
-        let success = CaptureOutcome.success([WatchCandidate(id: UUID(), title: "確認する", minutes: nil)])
+        let success = CaptureOutcome.success([WatchCandidate(id: UUID(), title: "確認する")])
         for terminal in [CaptureOutcome.noTasks, success] {
             try Data([1]).write(to: url)
             for failure in [CaptureOutcome.transcriptionFailed, .apiFailed] {

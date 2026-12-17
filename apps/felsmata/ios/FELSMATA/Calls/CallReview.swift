@@ -63,6 +63,13 @@ struct ReviewItem: Identifiable, Equatable {
     init?(_ item: CallItemDTO, calendar: Calendar = .current, blocks: [LifeBlock] = [],
           readEvents: ((Date, Date) -> [BusyInterval])? = nil) {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
+        let count = item.detail.actionCount
+        if let count {
+            guard count > 0, group != .memory, item.detail.oneOff == nil, item.detail.restMinutes == nil else { return nil }
+        }
+        if let change = item.detail.weight {
+            guard group == .memory, WorkStyle.supports(change) else { return nil }
+        }
         id = item.id
         self.group = group
         weight = group == .memory ? item.detail.weight : nil
@@ -131,7 +138,8 @@ struct ReviewItem: Identifiable, Equatable {
             callRule = nil
             localBlock = LifeBlock(id: id, kind: .other, name: "休息", blocksTasks: true, blocksCalls: true,
                                    schedule: .once(start: start, end: start.addingTimeInterval(TimeInterval(minutes * 60))))
-            title = "\(ClockTime.text(minutes: ClockTime.minutes(start, calendar: calendar)))・\(minutes)分"
+            let from = ClockTime.minutes(start, calendar: calendar)
+            title = "\(ClockTime.text(minutes: from))–\(ClockTime.text(minutes: from + minutes))"
             note = ""
             on = false
             return
@@ -163,8 +171,8 @@ struct ReviewItem: Identifiable, Equatable {
         let due = stamp(item.detail.dueAt)
         let start = stamp(item.detail.startAt).map { "▶ \($0)" }
         switch group {
-        case .task: note = [item.detail.minutes.map { "\($0)分" }, start, due, item.detail.category].compactMap { $0 }.joined(separator: "・")
-        case .plan: note = [start, due.map { "→ \($0)" }].compactMap { $0 }.joined(separator: "・")
+        case .task: note = [count.map(TaskCopy.agreed), start, due, item.detail.category].compactMap { $0 }.joined(separator: "・")
+        case .plan: note = [count.map(TaskCopy.agreed), start, due.map { "→ \($0)" }].compactMap { $0 }.joined(separator: "・")
         case .memory: note = ""
         }
     }

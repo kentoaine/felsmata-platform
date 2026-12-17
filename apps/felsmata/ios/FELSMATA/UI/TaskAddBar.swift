@@ -14,7 +14,9 @@ struct TaskAddBar: View {
             if let suggestion = draft.suggestion {
                 chip(suggestion).disabled(saving)
                 if suggestion.starts {
-                    Label("集中を始めないと5分後に着信の可能性があります", systemImage: "phone")
+                    let reminder = suggestion.date.addingTimeInterval(5 * 60)
+                    Label("始めていなければ\(TaskMapping.dueText(reminder, now: .now, includingTime: true))ごろに電話が来ることがあります",
+                          systemImage: "phone")
                         .font(.caption)
                         .foregroundStyle(Theme.text2)
                 }

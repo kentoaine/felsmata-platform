@@ -13,7 +13,7 @@ struct AgreedStartTests {
     private func row(_ title: String, plannedIn minutes: Double? = nil, status: String = "open") -> TaskDTO {
         TaskDTO(id: UUID(), categoryId: nil, title: title, goal: "", dueAt: nil,
                 plannedAt: minutes.map { now.addingTimeInterval($0 * 60) }, load: "normal",
-                status: status, source: "call", createdAt: now, completedAt: nil, fmTaskSteps: [])
+                status: status, source: "call", createdAt: now, completedAt: nil)
     }
 
     private func plan(_ blocks: [(UUID, Double)], from anchor: Date? = nil) -> DayPlanDTO {
@@ -22,7 +22,7 @@ struct AgreedStartTests {
             let start = base.addingTimeInterval(minutes * 60)
             return PlanBlock(kind: "focus", start: start.timeIntervalSince1970 * 1000,
                              end: start.addingTimeInterval(1500).timeIntervalSince1970 * 1000,
-                             taskId: taskID, stepId: nil, title: "一歩")
+                             taskId: taskID, stepId: nil, title: "行動")
         }
         return DayPlanDTO(date: "2026-12-12", level: "steady", blocks: focus, events: [],
                           windDownAt: base.addingTimeInterval(36_000), bedtimeAt: base.addingTimeInterval(40_000),
@@ -47,7 +47,7 @@ struct AgreedStartTests {
         utc.timeZone = .gmt
         let slots = Timeline.slots(plan: day, tasks: [task], now: start, calendar: utc)
         let slot = try #require(slots.first { $0.kind == .task })
-        #expect(slot.name == task.title)
+        #expect(slot.name == "行動")
         #expect(slot.time == "1:00")
         #expect(slot.isAgreed == expected)
         #expect(slot.agreementValue == (expected ? "決まり" : "案"))
@@ -63,8 +63,8 @@ struct AgreedStartTests {
         day.events = [BusyInterval(start: start.addingTimeInterval(3 * 3600), end: start.addingTimeInterval(3 * 3600 + 600), title: "休息")]
         let slots = Timeline.slots(plan: day, tasks: [draft, agreed], now: start, calendar: calendar)
         let tasks = slots.filter { $0.kind == .task }
-        #expect(tasks.map(\.isAgreed) == [true, false, true, false])
-        #expect(tasks.last?.name == "一歩")
+        #expect(tasks.map(\.isAgreed) == [true, false, false, false, false])
+        #expect(tasks.last?.name == "行動")
         #expect(slots.first { $0.kind == .fixed }?.symbol == "calendar")
         #expect(slots.filter { $0.kind != .task }.allSatisfy { $0.agreementValue.isEmpty })
 
@@ -74,6 +74,25 @@ struct AgreedStartTests {
         day.date = "2026-12-13"
         let refreshed = Timeline.slots(plan: day, tasks: [agreed], now: afterFour, calendar: calendar)
         #expect(refreshed.first?.isAgreed == false)
+    }
+
+    @Test func tonightCanIncludeAnActionAfterMidnightButBeforeThePlanChanges() throws {
+        let now = try #require(Timestamp.parse("2026-12-12T23:50:00+09:00"))
+        let afterMidnight = now.addingTimeInterval(30 * 60)
+        var task = row("資料")
+        let node = TaskNode(id: UUID(), title: "見出しを書く", isAction: true, position: 0)
+        task.fmTaskNodes = [node]
+        task.plannedAt = afterMidnight
+        var day = plan([(task.id, 30), (task.id, 260)], from: now)
+        day.blocks[0].stepId = node.id
+        day.blocks[1].stepId = node.id
+        day.nextAction = PlannedAction(taskId: task.id, nodeId: node.id, title: node.title, start: day.blocks[0].start)
+        let slots = Timeline.slots(plan: day, tasks: [task], now: now, calendar: calendar).filter { $0.kind == .task }
+        #expect(slots.count == 1)
+        #expect(slots.first?.isNext == true)
+        #expect(slots.first?.time == "翌0:20")
+        #expect(slots.first?.agreedTime == "翌0:20")
+        #expect(slots.first?.target?.nodeID == node.id)
     }
 
     @MainActor @Test func changingOnlyPlannedAtUpdatesTheStoredTimeline() throws {
@@ -104,7 +123,44 @@ struct AgreedStartTests {
         #expect(reminders.map(\.title) == ["数学の課題", "英語のスライド"])
         #expect(reminders.last?.at == slides.plannedAt)
         #expect(reminders.last?.body == "決めた時間やで。そろそろ始めよか。")
-        #expect(reminders.first?.body == "一歩")
+        #expect(reminders.first?.body == "行動")
+    }
+
+    @Test func notificationCarriesTheAgreedActionAndDoesNotReuseTodaysNodeForTomorrow() throws {
+        let start = try #require(Timestamp.parse("2026-12-12T10:00:00+09:00"))
+        var task = row("資料")
+        task.plannedAt = start.addingTimeInterval(3_600)
+        var today = plan([(task.id, 60)], from: start)
+        let node = UUID()
+        today.blocks[0].stepId = node
+        let reminder = try #require(FocusReminders.reminders(plan: today, tasks: [task], now: start).first)
+        #expect(reminder.start == FocusReminders.Start(taskID: task.id, nodeID: node))
+        #expect(FocusReminders.Start(userInfo: reminder.start.userInfo) == reminder.start)
+        #expect(FocusReminders.Start(userInfo: ["taskId": task.id.uuidString, "nodeId": "invalid"]) == nil)
+        task.plannedAt = start.addingTimeInterval(90_000)
+        let future = try #require(FocusReminders.reminders(plan: today, tasks: [task], now: start).first)
+        #expect(future.start.nodeID == nil)
+        #expect(FocusReminders.Start(userInfo: future.start.userInfo) == FocusReminders.Start(taskID: task.id))
+        task.plannedAt = nil
+        let provisional = try #require(FocusReminders.reminders(plan: today, tasks: [task], now: start).first)
+        #expect(provisional.start.nodeID == node)
+    }
+
+    @MainActor @Test func tappingOneNotificationNeverStartsAnotherActionInstead() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let next = try #require(store.nextAction)
+        let other = try #require(next.task.actions.last)
+        #expect(other.id != next.action.id)
+        store.startFocus(from: .init(taskID: next.task.id, nodeID: UUID()))
+        #expect(store.focus == nil)
+        store.startFocus(from: .init(taskID: next.task.id, nodeID: other.id))
+        #expect(store.focus?.nodeID == other.id)
+        store.handleFocus(.stop)
+        store.startFocus(from: .init(taskID: next.task.id))
+        #expect(store.focus?.nodeID == next.action.id)
+        store.handleFocus(.stop)
+        await store.focusTracker.flush()?.value
     }
 
     @Test func passedOrImminentStartsAreSkipped() {

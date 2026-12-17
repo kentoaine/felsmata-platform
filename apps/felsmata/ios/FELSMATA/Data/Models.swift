@@ -4,14 +4,6 @@ enum AppTab: Hashable {
     case home, condition, tasks, call
 }
 
-struct SubTask: Identifiable, Equatable {
-    let id: UUID
-    var title: String
-    var minutes: Int
-    var done = false
-    var phaseId: UUID?
-}
-
 struct TaskItem: Identifiable, Equatable {
     let id: UUID
     var title: String
@@ -23,19 +15,28 @@ struct TaskItem: Identifiable, Equatable {
     var category: String
     var statusIsDone: Bool
     var decomposeFailed = false
-    var subs: [SubTask]
-    var phases: [TaskPhase] = []
+    var tree = TaskTree([])
+
+    var nodes: [TaskNode] {
+        get { tree.nodes }
+        set { tree = TaskTree(newValue) }
+    }
 
     var due: String { TaskMapping.dueText(dueAt, now: .now) }
     var start: String? { TaskMapping.startText(plannedAt, now: .now) }
     var isDone: Bool { state == .done }
-    var doneCount: Int { subs.filter(\.done).count }
-    var minutesLeft: Int { subs.filter { !$0.done }.reduce(0) { $0 + $1.minutes } }
-    var nextSub: SubTask? { subs.first { !$0.done } }
+    var actions: [TaskNode] { tree.actions }
+    var progress: ActionProgress { tree.progress }
+    var doneCount: Int { progress.done }
 
-    mutating func setStep(_ id: UUID, done: Bool, now: Date = .now) {
-        guard let index = subs.firstIndex(where: { $0.id == id }) else { return }
-        subs[index].done = done
+    func pendingAction(_ id: UUID) -> TaskNode? {
+        guard !statusIsDone else { return nil }
+        return actions.first { $0.id == id && !$0.done }
+    }
+
+    mutating func setAction(_ id: UUID, done: Bool, now: Date = .now) {
+        guard let index = nodes.firstIndex(where: { $0.id == id && $0.isAction }) else { return }
+        nodes[index].doneAt = done ? nodes[index].doneAt ?? now : nil
         if !done {
             statusIsDone = false
             completedAt = nil
@@ -80,7 +81,11 @@ struct Slot: Identifiable, Equatable {
     var kind: SlotKind
     var name: String
     var state: SlotState = .upcoming
-    var isAgreed = false
+    var agreedTime: String?
+    var target: FocusTarget?
+    var isNext = false
+
+    var isAgreed: Bool { agreedTime != nil }
 
     var symbol: String {
         switch kind {
@@ -98,25 +103,17 @@ struct Slot: Identifiable, Equatable {
 
     static func == (lhs: Slot, rhs: Slot) -> Bool {
         lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name
-            && lhs.state == rhs.state && lhs.isAgreed == rhs.isAgreed
+            && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target && lhs.isNext == rhs.isNext
     }
 }
 
-struct FocusTarget: Identifiable, Equatable {
+struct FocusTarget: Codable, Identifiable, Equatable {
     let taskID: UUID
-    let subID: UUID
-    var id: UUID { subID }
-}
-
-extension Color {
-    init(hexString: String) {
-        self.init(hex: UInt32(hexString.dropFirst(), radix: 16) ?? 0x6C7078)
-    }
+    let nodeID: UUID
+    var id: UUID { nodeID }
 }
 
 enum TaskMapping {
-    static let palette = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9"]
-
     static func dueText(_ due: Date?, now: Date, calendar: Calendar = .current, includingTime: Bool = false) -> String {
         guard let due else { return "いつでも" }
         let time = includingTime ? " " + ClockTime.text(minutes: ClockTime.minutes(due, calendar: calendar)) : ""
@@ -138,16 +135,22 @@ enum TaskMapping {
 
     static func item(_ task: TaskDTO, categories: [CategoryDTO], plannedToday: Set<UUID>) -> TaskItem {
         let statusIsDone = task.status == "done"
+        var nodes = task.fmTaskNodes ?? []
+        let skipped = Set((task.fmTaskPhases ?? []).compactMap { $0.skipped == true ? $0.id : nil })
+        for index in nodes.indices {
+            if statusIsDone && nodes[index].isAction && !nodes[index].done {
+                nodes[index].doneAt = task.completedAt
+                nodes[index].completedWithoutDate = task.completedAt == nil
+            }
+            nodes[index].isSkippedPhase = nodes[index].origin != "user" && skipped.contains(nodes[index].id)
+        }
         return TaskItem(
             id: task.id, title: task.title, goal: task.goal, dueAt: task.dueAt, plannedAt: task.plannedAt, completedAt: task.completedAt,
             isPlannedToday: plannedToday.contains(task.id),
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,
             decomposeFailed: task.decomposeFailed ?? false,
-            subs: task.fmTaskSteps.sorted { $0.position < $1.position }
-                .map { SubTask(id: $0.id, title: $0.title, minutes: $0.minutes, done: $0.doneAt != nil || statusIsDone, phaseId: $0.phaseId) },
-            phases: (task.fmTaskPhases ?? []).sorted { $0.position < $1.position }
-                .map { TaskPhase(id: $0.id, name: $0.title, minutes: $0.minutes, skipped: $0.skipped) })
+            tree: TaskTree(nodes))
     }
 
     static func inboxSymbol(source: String) -> String {
@@ -193,41 +196,56 @@ enum Timeline {
             var end: Date
             var kind: SlotKind
             var name: String
-            var taskID: UUID?
+            var block: PlanBlock?
+            var agreedAt: Date?
         }
         let day = dayRange(containing: now, calendar: calendar)
         let displayEvents = sentSchedule?.displayEvents(plan.events, currentBlocks: lifeBlocks) ?? plan.events
         var entries = events(displayEvents, in: day).map {
             Entry(start: $0.start, end: $0.end, kind: .fixed, name: $0.title.isEmpty ? "予定" : $0.title)
         }
-        for block in plan.blocks {
-            guard let span = clipped(start: block.startDate, end: block.endDate, to: day) else { continue }
+        let tasksByID = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        var seen = Set<UUID>()
+        for block in plan.blocks.sorted(by: { $0.start < $1.start }) {
+            let task = block.taskId.flatMap { tasksByID[$0] }
+            let first = block.kind == "focus" && (block.taskId.map { seen.insert($0).inserted } ?? false)
+
+            let overnight = block.kind == "focus" && block.stepId != nil && block.startDate >= day.upperBound
+                && Timestamp.planDay(now) == plan.date && Timestamp.planDay(block.startDate) == plan.date
+            let visible = overnight ? day.lowerBound..<max(day.upperBound, block.endDate) : day
+            guard let span = clipped(start: block.startDate, end: block.endDate, to: visible) else { continue }
             if block.kind == "focus" {
-                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .task, name: block.title, taskID: block.taskId))
+                guard task?.status != "done" else { continue }
+                let agreed = task?.plannedAt.flatMap { first && Timestamp.planDay($0) == plan.date ? $0 : nil }
+                var name = block.title
+                if let nodes = task?.fmTaskNodes, let id = block.stepId {
+                    guard let action = TaskTree(nodes).actions.first(where: { $0.id == id && !$0.done }) else { continue }
+                    name = action.title
+                }
+                entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .task,
+                                     name: name, block: block, agreedAt: agreed))
             } else if span.upperBound.timeIntervalSince(span.lowerBound) >= 10 * 60 {
                 entries.append(Entry(start: span.lowerBound, end: span.upperBound, kind: .rest, name: "休憩"))
             }
         }
         entries.sort { $0.start < $1.start }
-        var merged: [Entry] = []
-        for entry in entries {
-            if let last = merged.last, last.kind == .task, entry.kind == .task, last.taskID == entry.taskID {
-                merged[merged.count - 1].end = entry.end
-            } else {
-                merged.append(entry)
-            }
-        }
         if plan.bedtimeAt >= day.lowerBound {
-            merged.append(Entry(start: plan.bedtimeAt, end: plan.bedtimeAt, kind: .sleep, name: "就寝"))
+            entries.append(Entry(start: plan.bedtimeAt, end: plan.bedtimeAt, kind: .sleep, name: "就寝"))
         }
-        let tasksByID = Dictionary(uniqueKeysWithValues: tasks.map { ($0.id, $0) })
-        return merged.map { entry in
-            let parts = calendar.dateComponents([.hour, .minute], from: entry.start)
+        func time(_ date: Date) -> String {
+            let parts = calendar.dateComponents([.hour, .minute], from: date)
+            return String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        }
+        return entries.map { entry in
             let state: SlotState = entry.kind != .sleep && entry.end <= now ? .past : entry.start <= now && now < entry.end ? .current : .upcoming
-            let task = entry.taskID.flatMap { tasksByID[$0] }
-            let agreed = task?.plannedAt.map { Timestamp.planDay($0) == plan.date } ?? false
-            return Slot(time: String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0), kind: entry.kind,
-                        name: task?.title ?? entry.name, state: state, isAgreed: agreed)
+            var target: FocusTarget?
+            if let taskID = entry.block?.taskId, let nodeID = entry.block?.stepId, tasksByID[taskID]?.fmTaskNodes != nil {
+                target = FocusTarget(taskID: taskID, nodeID: nodeID)
+            }
+            let nextDay = entry.kind == .task && entry.start >= day.upperBound
+            return Slot(time: (nextDay ? "翌" : "") + time(entry.start), kind: entry.kind, name: entry.name, state: state,
+                        agreedTime: entry.agreedAt.map { ($0 >= day.upperBound ? "翌" : "") + time($0) }, target: target,
+                        isNext: target != nil && entry.block.map { plan.nextAction?.matches($0) == true } == true)
         }
     }
 

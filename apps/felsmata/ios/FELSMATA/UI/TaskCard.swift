@@ -10,7 +10,7 @@ struct TaskCard: View {
     let retain: () -> Void
     @State private var confirmsDeletion = false
 
-    private var canSwipe: Bool { !store.redecomposing.contains(task.id) }
+    private var canSwipe: Bool { !store.editingTrees.contains(task.id) }
 
     private func perform(_ action: TaskSwipe.Action) {
         swipe.close()
@@ -33,21 +33,23 @@ struct TaskCard: View {
                     ZStack {
                         Circle().stroke(Theme.ring, lineWidth: 2.5)
                         Circle()
-                            .trim(from: 0, to: CGFloat(task.doneCount) / CGFloat(max(task.subs.count, 1)))
+                            .trim(from: 0, to: CGFloat(task.progress.fraction))
                             .stroke(Theme.action, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                             .rotationEffect(.degrees(-90))
                         if task.isDone {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Theme.action)
-                        } else {
-                            Text("\(task.doneCount)/\(task.subs.count)")
+                        } else if task.progress.total > 0 {
+                            Text(task.progress.label)
                                 .font(.system(size: 10, weight: .bold))
                                 .monospacedDigit()
                                 .foregroundStyle(Theme.text2)
                         }
                     }
-                    .frame(width: 30, height: 30)
+                    .frame(width: 40, height: 40)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(task.progress.total == 0 ? "行動なし" : task.progress.spoken)
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(task.title)
@@ -66,18 +68,12 @@ struct TaskCard: View {
                                     .foregroundStyle(Theme.action)
                                     .accessibilityLabel("\(start)に始める")
                             }
-                            if !task.isDone {
-                                Label("\(task.minutesLeft)分", systemImage: "clock")
-                            }
                         }
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.text2)
                         .monospacedDigit()
-                        if !task.phases.isEmpty && !task.isDone {
-                            PhaseBandBar(segments: task.phaseBands)
-                                .padding(.top, 3)
-                        }
-                        if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }) {
+                        if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }),
+                           spread.remainingActions != nil {
                             SpreadStrip(spread: spread).padding(.top, 4)
                         }
                     }
@@ -94,7 +90,7 @@ struct TaskCard: View {
                         .rotationEffect(.degrees(isOpen ? 180 : 0))
                 }
                 .padding(.leading, 16)
-                .padding([.vertical, .trailing], 14)
+                .padding([.vertical, .trailing], 12)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -102,7 +98,7 @@ struct TaskCard: View {
 
             if isOpen {
                 Divider().overlay(Theme.line)
-                TaskDetails(task: task, beforeEditingSteps: retain)
+                TaskDetails(task: task, beforeEditingActions: retain)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
@@ -120,5 +116,40 @@ struct TaskCard: View {
         } message: {
             Text(verbatim: task.title)
         }
+    }
+}
+
+struct NextActionCard: View {
+    @Environment(Store.self) private var store
+    let task: TaskItem
+    let action: TaskNode
+    let start: () -> Void
+
+    var body: some View {
+        Button(action: start) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(TaskCopy.next).font(.subheadline.bold()).foregroundStyle(Theme.action)
+                    Text(action.title).font(.title3.bold()).multilineTextAlignment(.leading)
+                    HStack(spacing: 8) {
+                        Text(task.title).lineLimit(2)
+                        Text(task.progress.label).monospacedDigit().accessibilityLabel(task.progress.spoken)
+                    }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "play.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Theme.fill, in: Circle())
+                    .accessibilityHidden(true)
+            }
+            .padding(16)
+            .card()
+            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.action, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("取り組む")
+        .dimmedWhenDisabled(store.editingTrees.contains(task.id))
     }
 }

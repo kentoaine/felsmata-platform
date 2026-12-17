@@ -40,17 +40,12 @@ struct CategoryDTO: Codable, Equatable, Identifiable {
     var position: Int
 }
 
-struct StepDTO: Codable, Equatable, Identifiable {
-    var id: UUID
-    var taskId: UUID
-    var title: String
-    var minutes: Int
-    var position: Int
-    var doneAt: String?
-    var phaseId: UUID?
-}
-
 struct TaskDTO: Codable, Equatable, Identifiable {
+    struct LegacyPhase: Codable, Equatable {
+        let id: UUID?
+        let skipped: Bool?
+    }
+
     var id: UUID
     var categoryId: UUID?
     var title: String
@@ -64,27 +59,10 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var createdAt: Date
     var completedAt: Date?
     var decomposeFailed: Bool?
-    var fmTaskSteps: [StepDTO]
-    var minutes: Int?
+    var fmTaskNodes: [TaskNode]?
+    var fmTaskPhases: [LegacyPhase]?
     var kind: String?
     var quantity: Int?
-    var estimateMinutes: Int?
-    var estimateSource: String?
-    var fmTaskPhases: [PhaseDTO]?
-}
-
-/// 類型つきのタスクの工程。分数は本人の重みを掛けたあとの値。
-struct PhaseDTO: Codable, Equatable, Identifiable {
-    var id: UUID
-    var taskId: UUID
-    var phaseKey: String
-    var title: String
-    var todo: String
-    var minutes: Int
-    var baseMinutes: Int
-    var load: String
-    var position: Int
-    var skipped: Bool
 }
 
 struct MeResponse: Codable {
@@ -169,23 +147,22 @@ struct ProfilePatch: Encodable {
     }
 }
 
-struct NewTaskInput: Encodable {
+struct NewTaskInput: Codable {
     var title: String
     var categoryId: UUID?
     var dueAt: Date?
     var plannedAt: Date?
-    var minutes = 25
     var status = "open"
     var source = "manual"
     var goal = ""
     var externalId: String?
-    /// 10類型のどれか、または "auto"。nil なら送らず、これまで通りの追加になる。
     var kind: String?
     var quantity: Int?
 }
 
-struct TaskPatch: Encodable {
+struct TaskPatch: Codable {
     var title: String?
+    var goal: String?
     var categoryId: UUID?
     var dueAt: Date?
     var status: String?
@@ -219,29 +196,23 @@ struct DayPlanDTO: Codable, Equatable {
     var bedtimeAt: Date
     var sleepDebtMinutes: Int
     var reasonKey: String?
-    var pacing: PacingDTO?
     var spread: [SpreadDTO]?
-}
-
-struct PacingDTO: Codable, Equatable {
-    var eased: Bool
-    var maxFocusBlocks: Int
-    var breakMinutes: Int
-    var longBreakMinutes: Int
-    var longBreakEvery: Int
+    var actionCount: Int?
+    var nextAction: PlannedAction?
 }
 
 struct SpreadDayDTO: Codable, Equatable {
     var date: String
-    var minutes: Int
+    var actionCount: Int?
 }
 
 struct SpreadDTO: Codable, Equatable {
     var taskId: UUID
     var dueAt: Date?
-    var remainingMinutes: Int
+    var remainingActions: Int?
+    var todayActions: Int?
     var days: [SpreadDayDTO]
-    var unplacedMinutes: Int
+    var unplacedActions: Int?
     var horizonComplete: Bool
 }
 

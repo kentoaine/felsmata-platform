@@ -1,6 +1,6 @@
 import Foundation
 
-// 追加シートが使う類型の形。サーバーの `GET /v1/task-kinds` と `POST /v1/tasks/estimate` の応答。
+// 追加シートが使う類型の形。サーバーの `GET /v1/task-kinds` の応答。
 
 struct TaskKindsResponse: Codable {
     var kinds: [TaskKindDTO]
@@ -22,44 +22,7 @@ struct TaskKindDTO: Codable, Equatable, Identifiable {
     var phases: [Phase]
 
     var id: String { kind }
-}
-
-struct TaskEstimateInput: Encodable, Equatable {
-    var kind: String
-    var quantity: Int?
-}
-
-struct TaskEstimateDTO: Codable, Equatable {
-    struct Phase: Codable, Equatable {
-        var key: String
-        var name: String
-        var minutes: Int
-        var skipped: Bool
-    }
-
-    var kind: String
-    var quantity: Int
-    var totalMinutes: Int
-    var capped: Bool
-    var phases: [Phase]
-
-    /// 「約3時間」「約2時間半」。上限で縮めたときは「40時間+」。
-    var text: String { Self.text(totalMinutes: totalMinutes, capped: capped) }
-
-    static func text(totalMinutes: Int, capped: Bool) -> String {
-        if capped { return "\(totalMinutes / 60)時間+" }
-        guard totalMinutes >= 60 else { return "約\(totalMinutes)分" }
-        let halfHours = Int((Double(totalMinutes) / 30).rounded())
-        return halfHours % 2 == 0 ? "約\(halfHours / 2)時間" : "約\(halfHours / 2)時間半"
-    }
-}
-
-/// カードの工程の帯に出す1工程。完了した歩の分数は `TaskItem.phaseBands` が数える。
-struct TaskPhase: Equatable, Identifiable {
-    let id: UUID
-    var name: String
-    var minutes: Int
-    var skipped: Bool
+    var allowsQuantity: Bool { unit != "分" }
 }
 
 extension String {
@@ -77,7 +40,7 @@ extension String {
     }
 }
 
-/// 追加シートの入力。類型を選ばなければこれまで通りの追加（25分ずつ）になる。
+/// 題名だけでも登録できる。量は単位があるときだけ本人が入力する。
 struct TaskAddDraft: Equatable {
     enum Kind: Equatable {
         case none
@@ -86,6 +49,7 @@ struct TaskAddDraft: Equatable {
     }
 
     var title = ""
+    var goal = ""
     var category: String?
     var hasDue = false
     var due = Date()
@@ -96,6 +60,7 @@ struct TaskAddDraft: Equatable {
     static let titleLimit = 120
 
     var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var trimmedGoal: String { goal.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var fixedKind: String? {
         if case .fixed(let kind) = kind { return kind }
@@ -108,7 +73,7 @@ struct TaskAddDraft: Equatable {
         return half.filter { ("0"..."9").contains($0) }
     }
 
-    /// 空欄は「既定の量」として扱う。数字以外が混ざったときは nil。
+    /// 空欄では量を送らない。
     var quantity: Int? {
         let digits = quantityText.trimmingCharacters(in: .whitespaces)
         return digits.isEmpty ? nil : Int(digits)
@@ -117,12 +82,13 @@ struct TaskAddDraft: Equatable {
     func quantityIsValid(in spec: TaskKindDTO?) -> Bool {
         let digits = quantityText.trimmingCharacters(in: .whitespaces)
         guard !digits.isEmpty else { return true }
-        guard let quantity = Int(digits), let spec else { return false }
+        guard let quantity = Int(digits), let spec, spec.allowsQuantity else { return false }
         return (1...spec.maxQuantity).contains(quantity)
     }
 
     func canSave(spec: TaskKindDTO?) -> Bool {
-        !trimmedTitle.isEmpty && trimmedTitle.utf16.count <= Self.titleLimit && (fixedKind == nil || quantityIsValid(in: spec))
+        !trimmedTitle.isEmpty && trimmedTitle.utf16.count <= Self.titleLimit && trimmedGoal.utf16.count <= GoalCriteria.rootLimit
+            && (fixedKind == nil || quantityIsValid(in: spec))
     }
 
     func dueAt(calendar: Calendar = .current) -> Date? {
@@ -131,7 +97,8 @@ struct TaskAddDraft: Equatable {
     }
 
     func input(categoryID: UUID?, calendar: Calendar = .current) -> NewTaskInput {
-        var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar))
+        var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar),
+                                 goal: trimmedGoal)
         switch kind {
         case .none: break
         case .auto: input.kind = "auto"

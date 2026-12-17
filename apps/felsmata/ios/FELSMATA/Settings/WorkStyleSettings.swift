@@ -25,7 +25,7 @@ struct WorkStyleSettings: View {
                                 .foregroundStyle(Theme.text3)
                         }
                         Spacer(minLength: 8)
-                        Text(WorkStyle.state(skip: weight.skip, multiplier: weight.multiplier))
+                        Text(WorkStyle.chip(skip: weight.skip))
                             .font(.subheadline.weight(.semibold))
                             .monospacedDigit()
                             .foregroundStyle(Theme.text2)
@@ -39,7 +39,7 @@ struct WorkStyleSettings: View {
                 if loadFailed { Text("読み込めませんでした").foregroundStyle(Theme.text3) }
                 if resetFailed { Text("戻せませんでした。もう一度試してください").foregroundStyle(Theme.text2) }
             } footer: {
-                Text("通話で承認した変更が並びます。変えるのは通話のときだけで、ここでは基準に戻せます。")
+                Text("通話で省略した工程を、ここで元に戻せます。")
             }
             .listRowBackground(Theme.surface2)
         }

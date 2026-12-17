@@ -1,131 +1,225 @@
 import Combine
 import SwiftUI
+import UserNotifications
 
 struct FocusView: View {
     @Environment(Store.self) private var store
-    @Environment(\.dismiss) private var dismiss
-    let target: FocusTarget
-
-    @State private var total = 0
-    @State private var left = 0
-    @State private var running = true
-    @State private var endsAt = Date.now
-    @State private var sessionLog = FocusSessionLog()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var now = Date.now
+    @State private var previewOffset: TimeInterval = 0
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
-    private var task: TaskItem? { store.task(target.taskID) }
-    private var sub: SubTask? { task?.subs.first { $0.id == target.subID } }
+    private var clockNow: Date { Date.now.addingTimeInterval(previewOffset) }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button {
-                    finish(.stopped)
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Theme.text2)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("やめる")
-                Spacer()
-                if FocusShield.isOn {
-                    guardBadge("iphone.slash", label: "SNSを制限しています")
+        GeometryReader { proxy in
+            ScrollView {
+                if let session = store.focusTracker.session {
+                    VStack(spacing: 16) {
+                        header(session)
+                        Spacer(minLength: 0)
+                        Image(character(session.phase))
+                            .resizable().scaledToFit()
+                            .frame(width: 120, height: 120)
+                            .accessibilityHidden(true)
+                        titles(session)
+                        if session.phase != .completed { dial(session) }
+                        Spacer(minLength: 8)
+                        if store.focusTracker.recordingLost {
+                            Text("保存できない集中の記録がありました").font(.footnote).foregroundStyle(Theme.text2)
+                        }
+                        if store.focusTracker.deliveryFailed {
+                            Button("集中の記録を再送") { store.focusTracker.flush() }
+                                .frame(minHeight: 44)
+                        }
+                        controls(session)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
             }
-            .frame(height: 44)
+        }
+        .screenBackground()
+        .onReceive(tick) { _ in
+            now = clockNow
+            store.handleFocus(.tick, at: now)
+        }
+    }
 
-            Spacer()
-
-            Image("full_focus")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 124, height: 124)
-                .accessibilityHidden(true)
-            Text(task?.title ?? "")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text3)
-                .padding(.top, 10)
-            Text(sub?.title ?? "")
-                .font(.system(size: 20, weight: .bold))
-                .multilineTextAlignment(.center)
-                .padding(.top, 6)
-
-            ZStack {
-                Circle().stroke(Theme.surface2, lineWidth: 10)
-                Circle()
-                    .trim(from: 0, to: total > 0 ? CGFloat(left) / CGFloat(total) : 0)
-                    .stroke(Theme.action, style: StrokeStyle(lineWidth: 10, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .animation(.linear(duration: 0.3), value: left)
-                Text(clock(left))
-                    .font(.system(size: 54, weight: .bold))
-                    .monospacedDigit()
+    private func header(_ session: FocusSessionLog.Session) -> some View {
+        HStack {
+            Button { send(.stop) } label: {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
             }
-            .frame(width: 236, height: 236)
-            .padding(.top, 24)
-
+            .accessibilityLabel("閉じる")
+            .disabled(store.savingFocusAction)
             Spacer()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-sampleData"), let deadline = session.deadline {
+                Button("終了時点へ") {
+                    previewOffset = deadline.timeIntervalSinceNow
+                    now = deadline
+                    store.handleFocus(.tick, at: deadline)
+                }
+                .font(.footnote).frame(minHeight: 44)
+            }
+            #endif
+            if session.phase == .working && store.database.owner != nil && FocusShield.isOn {
+                Image(systemName: "iphone.slash")
+                    .foregroundStyle(Theme.action)
+                    .frame(width: 44, height: 44)
+                    .accessibilityLabel("アプリを制限しています")
+            }
+        }
+        .foregroundStyle(Theme.text2)
+    }
 
-            HStack(spacing: 28) {
-                RoundButton(symbol: "xmark", label: "ここでやめる") { finish(.stopped) }
-                RoundButton(symbol: running ? "pause.fill" : "play.fill", label: running ? "一時停止" : "再開",
-                            size: 76, background: Theme.fill, foreground: .white) {
-                    running.toggle()
-                    if running {
-                        sessionLog.resume()
-                        endsAt = Date.now.addingTimeInterval(TimeInterval(left))
-                        FocusLiveActivity.start(task: task?.title ?? "", step: sub?.title ?? "", endsAt: endsAt)
-                    } else {
-                        sessionLog.pause()
-                        FocusLiveActivity.pause(secondsLeft: left)
+    private func character(_ phase: FocusSessionLog.Phase) -> String {
+        switch phase {
+        case .completed: store.focusTracker.session?.needsActionSave == false ? "full_cheer" : "full_think"
+        case .resting: "full_sleep"
+        case .focusEnded, .breakEnded, .paused: "full_neutral"
+        case .working: "full_focus"
+        }
+    }
+
+    private func titles(_ session: FocusSessionLog.Session) -> some View {
+        let titles = store.focusTitles
+        return VStack(spacing: 8) {
+            Text(titles?.task ?? "")
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
+            Text(titles?.action ?? "")
+                .font(.title3.bold())
+            switch session.phase {
+            case .resting: Text("休憩中").foregroundStyle(Theme.action)
+            case .paused: Text("一時停止中").foregroundStyle(Theme.text2)
+            case .focusEnded: Text(TaskCopy.timerEnded).foregroundStyle(Theme.action)
+            case .breakEnded: Text(TaskCopy.breakEnded).foregroundStyle(Theme.action)
+            case .completed where !session.needsActionSave:
+                Label("できた", systemImage: "checkmark.circle.fill").foregroundStyle(Theme.action)
+            default: EmptyView()
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    private func dial(_ session: FocusSessionLog.Session) -> some View {
+        let left = session.remaining(at: now)
+        let rest = session.phase == .resting || session.phase == .breakEnded
+        let total = rest ? FocusSessionLog.breakSeconds : FocusSessionLog.focusSeconds
+        return ZStack {
+            Circle().stroke(Theme.surface2, lineWidth: 10)
+            Circle()
+                .trim(from: 0, to: CGFloat(left) / total)
+                .stroke(rest ? Theme.lavender : Theme.action, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduceMotion ? nil : .linear(duration: 0.3), value: left)
+            Text(clock(left))
+                .font(.system(size: 54, weight: .bold)).monospacedDigit()
+                .accessibilityLabel("残り\(left / 60)分\(left % 60)秒")
+        }
+        .frame(width: 220, height: 220)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func controls(_ session: FocusSessionLog.Session) -> some View {
+        switch session.phase {
+        case .working, .paused:
+            HStack(spacing: 24) {
+                RoundButton(symbol: "xmark", label: TaskCopy.stop) { send(.stop) }
+                let paused = session.phase == .paused
+                RoundButton(symbol: paused ? "play.fill" : "pause.fill", label: paused ? "再開" : "一時停止",
+                            size: 72, background: Theme.fill, foreground: .white) {
+                    send(paused ? .resume : .pause)
+                }
+                RoundButton(symbol: "checkmark", label: "できた", foreground: Theme.action) { send(.done) }
+            }
+        case .focusEnded:
+            primary(TaskCopy.takeBreak, symbol: "cup.and.saucer") { send(.takeBreak) }
+            finish(TaskCopy.finish)
+        case .resting:
+            if store.database.owner != nil { BreakNotificationAccess() }
+            finish(TaskCopy.stop)
+        case .breakEnded:
+            primary(TaskCopy.resume, symbol: "play.fill") { send(.continueFocus) }
+            finish(TaskCopy.stop)
+        case .completed:
+            if store.savingFocusAction {
+                ProgressView()
+            } else if session.needsActionSave {
+                Text("完了を保存できませんでした").foregroundStyle(Theme.text2)
+                primary("もう一度保存", symbol: "arrow.clockwise") { store.saveFocusedAction() }
+                finish("保存せずに閉じる")
+            } else {
+                if let next = store.nextAction {
+                    Text(next.action.title).multilineTextAlignment(.center)
+                    primary(TaskCopy.continueAction, symbol: "arrow.right") {
+                        store.startFocus(on: next.task.id, nodeID: next.action.id, now: clockNow)
+                        now = clockNow
+                    }
+                } else if store.isLoaded && !store.openTasks.isEmpty {
+                    primary("行動を選ぶ", symbol: "checklist") {
+                        send(.stop)
+                        store.tab = .tasks
                     }
                 }
-                RoundButton(symbol: "checkmark", label: "できた", foreground: Theme.action) { finish() }
+                finish(TaskCopy.finish)
             }
-            .frame(height: 88)
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 12)
-        .screenBackground()
-        .onAppear {
-            let minutes = sub?.minutes ?? 0
-            total = minutes * 60
-            left = total
-            endsAt = Date.now.addingTimeInterval(TimeInterval(total))
-            sessionLog.start(taskId: target.taskID, stepId: target.subID,
-                             plannedMinutes: minutes)?.send(using: store.api)
-            FocusShield.start()
-            FocusLiveActivity.start(task: task?.title ?? "", step: sub?.title ?? "", endsAt: endsAt)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .focusCompleteRequested)) { _ in finish() }
-        .onDisappear {
-            sessionLog.end(.stopped)?.send(using: store.api)
-            FocusShield.stop()
-            FocusLiveActivity.end()
-        }
-        .onReceive(tick) { _ in
-            guard running, left > 0 else { return }
-            left = max(0, Int(endsAt.timeIntervalSinceNow.rounded(.up)))
-            if left == 0 { finish() }
         }
     }
 
-    private func guardBadge(_ symbol: String, label: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Theme.action)
-            .frame(width: 36, height: 36)
-            .background(Theme.action.opacity(0.14), in: Circle())
-            .accessibilityLabel(label)
+    private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+        }
     }
 
-    private func finish(_ outcome: FocusSessionLog.Outcome = .completed) {
-        guard !sessionLog.hasEnded else { return }
-        sessionLog.end(outcome)?.send(using: store.api)
-        if outcome == .completed, sub?.done == false {
-            store.toggle(sub: target.subID, in: target.taskID)
+    private func finish(_ title: String) -> some View {
+        Button(title) { send(.stop) }
+            .font(.headline)
+            .foregroundStyle(Theme.text2)
+            .frame(minHeight: 44)
+    }
+
+    private func send(_ event: FocusSessionLog.Event) {
+        now = clockNow
+        store.handleFocus(event, at: now)
+    }
+}
+
+private struct BreakNotificationAccess: View {
+    @Environment(Store.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var authorization: UNAuthorizationStatus?
+
+    var body: some View {
+        VStack {
+            if authorization == .notDetermined {
+                Button("休憩の終了を通知する") {
+                    Task {
+                        if await FocusReminders.requestAccess() { store.restoreFocus() }
+                        await refresh()
+                    }
+                }
+                .frame(minHeight: 44)
+            } else if authorization == .denied, let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
+                Link("通知をオンにする", destination: settings)
+                    .frame(minHeight: 44)
+            }
         }
-        dismiss()
+        .font(.subheadline.weight(.semibold))
+        .task(id: scenePhase) {
+            if scenePhase == .active { await refresh() }
+        }
+    }
+
+    private func refresh() async {
+        authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 }

@@ -1,0 +1,204 @@
+#if DEBUG
+import Foundation
+
+struct SampleTasks {
+    static let kinds = TaskKindsResponse(kinds: [
+        TaskKindDTO(kind: "slides", label: "スライド作成", unit: "枚", defaultQuantity: 10, maxQuantity: 200,
+                    phases: [.init(key: "outline", name: "構成を決める", todo: "見出しを並べる", skippable: true)]),
+        TaskKindDTO(kind: "meeting", label: "打ち合わせ", unit: "分", defaultQuantity: 30, maxQuantity: 180, phases: []),
+    ])
+
+    private(set) var rows: [TaskDTO]
+    private var unfinished: [UUID: Set<UUID>] = [:]
+    private let now: Date
+
+    init(now: Date, categories: [CategoryDTO]) {
+        self.now = now
+        let day = Timestamp.planCalendar.startOfDay(for: now)
+        func task(_ title: String, goal: String, due: Int, category: Int, source: String = "manual", nodes: [TaskNode] = []) -> TaskDTO {
+            TaskDTO(id: UUID(), categoryId: categories[category].id, title: title, goal: goal,
+                    dueAt: day.addingTimeInterval(TimeInterval(due * 86_400 + 86_340)),
+                    load: "normal", status: source == "manual" ? "open" : "inbox", source: source,
+                    createdAt: now, fmTaskNodes: nodes)
+        }
+        let outlines = UUID(), slides = UUID(), content = UUID(), skipped = UUID()
+        rows = [
+            task("発表資料の作成", goal: "発表用の資料を共有できる。", due: 1, category: 0, nodes: [
+                TaskNode(id: outlines, title: "構成", doneCriteria: "伝えたいことが見出しになっている。", isAction: false, position: 0),
+                TaskNode(id: UUID(), parentId: outlines, title: "発表の目的を書き出す", isAction: true, position: 0, doneAt: now),
+                TaskNode(id: UUID(), parentId: outlines, title: "スライドの見出しを3つ書く", isAction: true, position: 1),
+                TaskNode(id: skipped, title: "省略した工程", doneCriteria: "確認済み。", isAction: false, position: 1, origin: "ai"),
+                TaskNode(id: slides, title: "資料", doneCriteria: "全ページに本文が入っている。", isAction: false, position: 2),
+                TaskNode(id: content, parentId: slides, title: "本文", doneCriteria: "要点が読める。", isAction: false, position: 0, origin: "ai"),
+                TaskNode(id: UUID(), parentId: content, title: "各ページに要点を書き込む", isAction: true, position: 0),
+                TaskNode(id: UUID(), parentId: slides, title: "全体を読み返す", isAction: true, position: 1),
+            ]),
+            task("実験レポート", goal: "提出用のファイルができている。", due: 2, category: 1,
+                 nodes: ["データを表にする", "考察を書く", "体裁を整える"].enumerated().map {
+                     TaskNode(id: UUID(), title: $1, isAction: true, position: $0)
+                 }),
+            task("メールの返信", goal: "返信を送信した。", due: 0, category: 2,
+                 nodes: [TaskNode(id: UUID(), title: "返信を送る", isAction: true, position: 0)]),
+            task("研究室の資料を確認する", goal: "", due: 0, category: 1, source: "call"),
+            task("ミーティングの日程を返信する", goal: "", due: 0, category: 2, source: "watch"),
+        ]
+        rows[0].plannedAt = now
+        rows[0].fmTaskPhases = [.init(id: skipped, skipped: true)]
+    }
+
+    mutating func create(_ input: NewTaskInput) -> TaskDTO {
+        var row = TaskDTO(id: UUID(), categoryId: input.categoryId, title: input.title, goal: input.goal, dueAt: input.dueAt,
+                          plannedAt: input.plannedAt, load: "normal", status: input.status, source: input.source,
+                          createdAt: now, fmTaskNodes: [], kind: input.kind, quantity: input.quantity)
+        if row.status == "open" { Self.decompose(&row) }
+        rows.append(row)
+        return row
+    }
+
+    static func decompose(_ task: inout TaskDTO) {
+        if task.goal.isEmpty { task.goal = task.title }
+        if TaskTree(task.fmTaskNodes ?? []).actions.isEmpty {
+            task.fmTaskNodes = [TaskNode(id: UUID(), title: task.title, isAction: true, position: 0, origin: "ai")]
+        }
+    }
+
+    mutating func update(at index: Int, patch: TaskPatch) {
+        var task = rows[index]
+        task.title = patch.title ?? task.title
+        task.goal = patch.goal ?? task.goal
+        task.categoryId = patch.categoryId ?? task.categoryId
+        task.dueAt = patch.dueAt ?? task.dueAt
+        if let status = patch.status, status != task.status {
+            if task.status == "inbox", status == "open" { Self.decompose(&task) }
+            var nodes = task.fmTaskNodes ?? []
+            if status == "done" {
+                unfinished[task.id] = Set(nodes.filter { $0.isAction && !$0.done }.map(\.id))
+            }
+            for i in nodes.indices where unfinished[task.id]?.contains(nodes[i].id) == true {
+                nodes[i].doneAt = status == "done" ? now : nil
+            }
+            if status != "done" { unfinished[task.id] = nil }
+            task.fmTaskNodes = nodes
+            task.status = status
+            task.completedAt = status == "done" ? now : nil
+        }
+        rows[index] = task
+    }
+
+    mutating func remove(at index: Int) {
+        unfinished[rows.remove(at: index).id] = nil
+    }
+
+    mutating func decompose(at index: Int) { Self.decompose(&rows[index]) }
+
+    private static func siblingKey(_ title: String) -> String {
+        title.precomposedStringWithCompatibilityMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+
+    private static func checkedTitle(_ title: String, in nodes: [TaskNode], parent: UUID?, except: UUID? = nil) throws -> String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.utf16.count <= TaskAddDraft.titleLimit else {
+            throw APIClient.Failure.server(status: 400, code: "invalid_input")
+        }
+        let key = siblingKey(name)
+        if nodes.contains(where: { $0.id != except && $0.parentId == parent && siblingKey($0.title) == key }) {
+            throw APIClient.Failure.server(status: 409, code: "duplicate_node")
+        }
+        return name
+    }
+
+    mutating func add(_ input: NewTaskNode, at index: Int) throws {
+        var nodes = rows[index].fmTaskNodes ?? []
+        let tree = TaskTree(nodes)
+        var depth = 0
+        if let id = input.parentId {
+            guard let parent = nodes.first(where: { $0.id == id }), let parentDepth = tree.depth(of: id) else {
+                throw APIClient.Failure.server(status: 404, code: "node_not_found")
+            }
+            guard !parent.isAction else { throw APIClient.Failure.server(status: 422, code: "invalid_parent") }
+            depth = parentDepth
+        }
+        guard tree.allowsAddition(atParentDepth: depth, isAction: input.isAction, includingFirstAction: false) else {
+            throw APIClient.Failure.server(status: 422, code: "tree_limit")
+        }
+        let name = try Self.checkedTitle(input.title, in: nodes, parent: input.parentId)
+        let last = nodes.filter { $0.parentId == input.parentId }.map(\.position).max() ?? -1
+        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: name, doneCriteria: input.doneCriteria,
+                              isAction: input.isAction, position: last + 1, origin: "user"))
+        rows[index].fmTaskNodes = nodes
+    }
+
+    mutating func changeNode(_ id: UUID, patch: TaskNodePatch?) throws -> TaskDTO? {
+        guard let index = rows.firstIndex(where: { $0.fmTaskNodes?.contains { $0.id == id } == true }),
+              var nodes = rows[index].fmTaskNodes, let i = nodes.firstIndex(where: { $0.id == id }) else { return nil }
+        guard rows[index].status != "inbox" else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+        let edit = patch.map { TaskTreeEdit.edit(id, $0) } ?? .delete(id)
+        try edit.validate(in: TaskTree(nodes), isDone: rows[index].status == "done")
+        if let patch {
+            if (nodes[i].isAction && patch.doneCriteria != nil) || (!nodes[i].isAction && patch.done != nil) {
+                throw APIClient.Failure.server(status: 422, code: "invalid_node_change")
+            }
+            let original = nodes[i]
+            if let title = patch.title {
+                nodes[i].title = try Self.checkedTitle(title, in: nodes, parent: original.parentId, except: id)
+            }
+            if let criteria = patch.doneCriteria { nodes[i].doneCriteria = criteria }
+            if let position = patch.position {
+                var siblings = nodes.indices.filter { nodes[$0].parentId == nodes[i].parentId && $0 != i }
+                    .sorted { TaskNode.precedes(nodes[$0], nodes[$1]) }
+                guard position >= 0 else { throw APIClient.Failure.server(status: 400, code: "invalid_input") }
+                siblings.insert(i, at: min(position, siblings.count))
+                for (rank, j) in siblings.enumerated() { nodes[j].position = rank }
+            }
+            if nodes[i] != original { nodes[i].origin = "user" }
+            if let done = patch.done {
+                nodes[i].doneAt = done ? nodes[i].doneAt ?? now : nil
+                let allDone = nodes.filter(\.isAction).allSatisfy(\.done)
+                rows[index].status = allDone ? "done" : "open"
+                rows[index].completedAt = allDone ? now : nil
+            }
+        } else {
+            guard !nodes.contains(where: { $0.parentId == id }) else {
+                throw APIClient.Failure.server(status: 409, code: "node_has_children")
+            }
+            nodes.remove(at: i)
+        }
+        rows[index].fmTaskNodes = nodes
+        return rows[index]
+    }
+
+    func plan(events: [BusyInterval]) -> DayPlanDTO {
+        let today = Timestamp.planDay(now)
+        let tomorrow = Timestamp.planDay(now.addingTimeInterval(86_400))
+        var blocks: [PlanBlock] = []
+        var spread: [SpreadDTO] = []
+        var next: PlannedAction?
+        var times = [0, 150, 180].makeIterator()
+        var count = 0
+        for task in rows where task.status == "open" {
+            let remaining = TaskTree(task.fmTaskNodes ?? []).actions.filter { !$0.done }
+            guard !remaining.isEmpty else { continue }
+            var placed = 0
+            for action in remaining.prefix(task.plannedAt == nil ? 2 : 1) {
+                guard let offset = times.next() else { break }
+                let start = now.addingTimeInterval(TimeInterval(offset * 60)).timeIntervalSince1970 * 1000
+                let end = start + FocusSessionLog.focusSeconds * 1000
+                if next == nil { next = PlannedAction(taskId: task.id, nodeId: action.id, title: action.title, start: start) }
+                blocks.append(PlanBlock(kind: "focus", start: start, end: end, taskId: task.id, stepId: action.id, title: action.title))
+                blocks.append(PlanBlock(kind: "break", start: end, end: end + FocusSessionLog.breakSeconds * 1000, title: ""))
+                placed += 1
+            }
+            count += placed
+            let later = task.dueAt.map { Timestamp.planDay($0) > today } == true ? remaining.count - placed : 0
+            var days: [SpreadDayDTO] = []
+            if placed > 0 { days.append(SpreadDayDTO(date: today, actionCount: placed)) }
+            if later > 0 { days.append(SpreadDayDTO(date: tomorrow, actionCount: later)) }
+            spread.append(SpreadDTO(taskId: task.id, dueAt: task.dueAt, remainingActions: remaining.count, todayActions: placed,
+                                    days: days, unplacedActions: remaining.count - placed - later, horizonComplete: true))
+        }
+        let bedtime = Timestamp.planCalendar.startOfDay(for: now).addingTimeInterval(86_400)
+        return DayPlanDTO(date: today, level: "steady", blocks: blocks, events: events, windDownAt: bedtime.addingTimeInterval(-3600),
+                          bedtimeAt: bedtime, sleepDebtMinutes: 40, spread: spread, actionCount: count, nextAction: next)
+    }
+}
+#endif

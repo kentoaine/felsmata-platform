@@ -112,7 +112,7 @@ struct OnboardingView: View {
         case .permissions: return "つなぐと、ちょうどいい計画が作れるよ。"
         case .categories: return "どんなことに時間を使ってる？"
         case .tasks: return "いま使っているタスク管理があれば、持ってこよう。"
-        case .finish: return "あとは電話で。いま抱えていることを3分だけ聞かせて。"
+        case .finish: return "あとは電話で。いま抱えていることを聞かせて。"
         }
     }
 
@@ -130,7 +130,7 @@ struct OnboardingView: View {
         case .welcome:
             VStack(spacing: 10) {
                 feature("phone.fill", "話すだけで計画ができる")
-                feature("timer", "25分ずつ、すぐ始められる")
+                feature("checklist", TaskCopy.onboarding)
                 feature("waveform.path.ecg", "余裕に合わせて組み直す")
             }
         case .about:
@@ -288,7 +288,7 @@ struct OnboardingView: View {
             wakeMinutes: min(720, max(240, ClockTime.minutes(wake))),
             onboarded: true,
             categories: Self.categoryOptions.filter(chosenCategories.contains).enumerated().map { index, name in
-                .init(name: name, color: TaskMapping.palette[index % TaskMapping.palette.count])
+                .init(name: name, color: Theme.categoryPalette[index % Theme.categoryPalette.count])
             })
         morning.write(to: &patch)
         evening.write(to: &patch)

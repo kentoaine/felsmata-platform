@@ -44,6 +44,15 @@ struct TasksView<CardContent: View>: View {
                 TaskStateChips(listing: listing, selection: $filter.state)
                     .padding(.vertical, 4)
 
+                if let next = store.nextAction, category == nil || category == next.task.category,
+                   filter.state == nil || filter.state == next.task.state {
+                    NextActionCard(task: next.task, action: next.action) {
+                        retained = listing.sections.compactMap { $0.position(of: next.task) }.first
+                        store.startFocus(on: next.task.id, nodeID: next.action.id)
+                    }
+                    .padding(.vertical, 8)
+                }
+
                 let notices = WatchLink.shared.captures.notices
                 if !notices.isEmpty {
                     sectionTitle("Watch の録音", count: nil)
@@ -78,7 +87,7 @@ struct TasksView<CardContent: View>: View {
                     Section {
                         if filter.showsCards(in: section.kind) {
                             ForEach(section.tasks) { task in
-                                let undo = task.stepsToReopen(retained: displayedCompletion)
+                                let undo = task.actionsToReopen(retained: displayedCompletion)
                                 let card = TaskCard(task: task, isOpen: openID == task.id, undo: undo, swipe: $swipe) {
                                     withAnimation(listAnimation) {
                                         openID = openID == task.id ? nil : task.id
@@ -213,102 +222,5 @@ struct TasksView<CardContent: View>: View {
         .accessibilityLabel(TaskState.done.accessibilityLabel(countDescription: listing.countDescription(for: .done)))
         .accessibilityValue(filter.showsCompleted ? "展開中" : "折りたたみ中")
         .accessibilityAddTraits(.isHeader)
-    }
-}
-
-struct TaskDetails: View {
-    @Environment(Store.self) private var store
-    let task: TaskItem
-    let beforeEditingSteps: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            CategoryBar(selection: task.category) { name in
-                if let name { store.setCategory(name, for: task.id) }
-            }
-            .padding(.vertical, 12)
-
-            TaskPhasesView(task: task)
-
-            ForEach(task.subs) { sub in
-                Button {
-                    beforeEditingSteps()
-                    store.toggle(sub: sub.id, in: task.id)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: sub.done ? "checkmark.square.fill" : "square")
-                            .font(.system(size: 22))
-                            .foregroundStyle(sub.done ? Theme.fill : Theme.pending)
-                        Text(sub.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(sub.done ? Theme.text3 : .white)
-                            .strikethrough(sub.done)
-                        Spacer(minLength: 0)
-                        Text("\(sub.minutes)分")
-                            .font(.system(size: 13, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.text3)
-                    }
-                    .frame(height: 46)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !task.goal.isEmpty {
-                Label(task.goal, systemImage: "target")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.text2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 8)
-            }
-
-            if !task.isDone && task.decomposeFailed {
-                HStack {
-                    Text("25分ずつに分けられていません")
-                        .font(.caption)
-                        .foregroundStyle(Theme.text2)
-                    Spacer(minLength: 4)
-                    decomposeButton
-                }
-                .padding(.top, 8)
-            }
-            HStack {
-                if !task.isDone && !task.decomposeFailed { decomposeButton }
-                Spacer()
-                if let next = task.nextSub {
-                    Button {
-                        beforeEditingSteps()
-                        store.startFocus(on: task.id)
-                    } label: {
-                        Label("\(next.minutes)分", systemImage: "play.fill")
-                            .font(.system(size: 14, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 16)
-                            .frame(height: 40)
-                            .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-                    }
-                }
-            }
-            .padding(.top, 8)
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .padding(.bottom, 14)
-    }
-
-    private var decomposeButton: some View {
-        Button { store.decompose(task.id) } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "wand.and.stars")
-                if task.decomposeFailed { Text("分け直す").fixedSize() }
-            }
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Theme.text2)
-            .padding(.horizontal, 8)
-            .frame(minWidth: 44, minHeight: 44)
-            .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-        }
-        .accessibilityLabel(task.decomposeFailed ? "分け直す" : "25分ずつに分ける")
     }
 }

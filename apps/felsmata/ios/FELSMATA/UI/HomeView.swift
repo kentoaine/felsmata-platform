@@ -2,39 +2,22 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(Store.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var popped = false
     @State private var cheering = false
 
     private var line: String {
         if store.failed { return "つながらない。あとでもう一度。" }
-        guard let task = store.nowTask, let sub = task.nextSub else { return "今日の分は終わり。おつかれさま。" }
         if cheering { return "いいね、その調子。" }
-        if store.condition?.level == "low" {
-            return "\(lowReason)今日は軽めでいこう。まず\(sub.minutes)分。"
-        }
-        if let event = store.nextEvent, event.start.timeIntervalSinceNow < 90 * 60 {
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: event.start)
-            return String(format: "%d:%02dに%@。その前に1つ。", parts.hour ?? 0, parts.minute ?? 0, event.title.isEmpty ? "予定" : event.title)
-        }
-        return "まず\(sub.minutes)分だけやろう。"
-    }
-
-    /// 目安を下げている最初の軸を、キャラクターのひとことの前置きにする。
-    private var lowReason: String {
-        guard let drivers = store.condition?.drivers, drivers.direction == .down else { return "" }
-        switch drivers.axes.first {
-        case .sleep: return "睡眠が短めの日。"
-        case .recovery: return "回復の傾向が低めの日。"
-        case .schedule: return "予定が詰まった日。"
-        case nil: return ""
-        }
+        guard store.nextAction != nil else { return TaskCopy.noPlan }
+        return TaskCopy.begin
     }
 
     private var character: String {
-        if cheering || store.nowTask == nil { return "full_cheer" }
+        if cheering { return "full_cheer" }
         if store.failed { return "full_worry" }
         if let plan = store.plan, Date.now >= plan.windDownAt { return "full_sleep" }
-        return store.condition?.level == "low" ? "full_think" : "full_neutral"
+        return store.nextAction == nil ? "full_think" : "full_neutral"
     }
 
     private var today: String {
@@ -51,8 +34,8 @@ struct HomeView: View {
 
                 BubbleText(text: line)
                     .id(line)
-                    .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
-                    .padding(.top, 6)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+                    .padding(.top, 8)
 
                 Image(character)
                     .resizable()
@@ -65,12 +48,9 @@ struct HomeView: View {
                     .accessibilityLabel("通話を始める")
                     .accessibilityAddTraits(.isButton)
 
-                NowCard()
-                    .padding(.top, 4)
-
                 VStack(spacing: 0) {
-                    if let pacing = store.plan?.pacing, pacing.eased {
-                        PacingStrip(pacing: pacing)
+                    if let count = store.plan?.remainingToday(in: store.tasks) {
+                        PacingStrip(count: count)
                     }
                     if let message = ConditionReason.message(for: store.plan?.reasonKey) {
                         Text(message)
@@ -106,6 +86,7 @@ struct HomeView: View {
     }
 
     private func pop(then: @escaping () -> Void) {
+        guard !reduceMotion else { then(); return }
         withAnimation(.spring(duration: 0.32)) {
             popped = true
         } completion: {
@@ -157,139 +138,76 @@ private struct SpeechBubble: Shape {
     }
 }
 
-private struct NowCard: View {
-    @Environment(Store.self) private var store
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let task = store.nowTask, let sub = task.nextSub {
-                HStack {
-                    Label("いまやる", systemImage: "scope")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(Theme.action)
-                    Spacer()
-                    if store.openTasks.count > 1 {
-                        Button {
-                            store.nowIndex += 1
-                        } label: {
-                            Image(systemName: "shuffle")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Theme.text3)
-                                .frame(width: 44, height: 32)
-                        }
-                        .accessibilityLabel("別のタスク")
-                    }
-                }
-
-                Text(task.title)
-                    .font(.system(size: 26, weight: .bold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .padding(.top, 2)
-
-                HStack(spacing: 14) {
-                    Label(task.due, systemImage: "flag")
-                    if let start = task.start {
-                        Label(start, systemImage: "play.fill")
-                            .foregroundStyle(Theme.action)
-                            .accessibilityLabel("\(start)に始める")
-                    }
-                    Label("\(task.minutesLeft)分", systemImage: "clock")
-                    Text("\(task.doneCount)/\(task.subs.count)")
-                        .accessibilityLabel("\(task.subs.count)個中\(task.doneCount)個完了")
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text2)
-                .monospacedDigit()
-                .lineLimit(1)
-                .padding(.top, 8)
-
-                if !task.phases.isEmpty {
-                    PhaseBandBar(segments: task.phaseBands)
-                        .padding(.top, 8)
-                }
-
-                HStack(spacing: 10) {
-                    Image(systemName: "arrow.turn.down.right")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(Theme.text3)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("次の一歩")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Theme.text3)
-                        Text(sub.title)
-                            .font(.system(size: 15, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: 52)
-                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 12))
-                .padding(.top, 14)
-
-                Button {
-                    store.startFocus(on: task.id)
-                } label: {
-                    Label("\(sub.minutes)分 取り組む", systemImage: "play.fill")
-                        .font(.system(size: 17, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 54)
-                        .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-                }
-                .padding(.top, 10)
-            } else {
-                Label("今日の分は終わり", systemImage: "checkmark")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(Theme.action)
-                    .frame(maxWidth: .infinity, minHeight: 60)
-            }
-        }
-        .padding(16)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.action.opacity(0.55), lineWidth: 1.5))
-    }
-}
-
 private struct TimelineRow: View {
+    @Environment(Store.self) private var store
     let slot: Slot
     let isFirst: Bool
     let isLast: Bool
 
     private var accent: Color {
-        if slot.state == .current { return Theme.action }
-        return slot.kind == .task && slot.state == .upcoming ? Theme.text2 : Theme.text3
+        if slot.isNext { return Theme.action }
+        return slot.kind == .task || slot.state == .current ? Theme.text2 : Theme.text3
     }
 
     var body: some View {
-        HStack(spacing: 0) {
+        if let target = slot.target, store.task(target.taskID)?.pendingAction(target.nodeID) != nil {
+            Button { store.startFocus(on: target.taskID, nodeID: target.nodeID) } label: {
+                row
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("取り組む")
+            .dimmedWhenDisabled(store.editingTrees.contains(target.taskID))
+        } else if slot.target == nil {
+            row
+        }
+    }
+
+    private var row: some View {
+        HStack(spacing: 8) {
             Text(slot.time)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(slot.state == .current ? Theme.action : Theme.text2)
-                .frame(width: 48, alignment: .leading)
+                .foregroundStyle(accent)
+                .frame(minWidth: 48, alignment: .leading)
             ZStack {
                 VStack(spacing: 0) {
                     Rectangle().fill(isFirst ? .clear : Theme.line).frame(width: 1)
                     Rectangle().fill(isLast ? .clear : Theme.line).frame(width: 1)
                 }
                 Image(systemName: slot.symbol)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent)
                     .padding(.vertical, 4)
-                    .background(Theme.bg)
-                    .accessibilityHidden(slot.kind == .task)
+                    .background(slot.isNext ? Theme.surface : Theme.bg)
             }
-            .frame(width: 28)
-            Text(slot.name)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(slot.kind == .task && slot.state != .past ? .white : Theme.text2)
-                .padding(.leading, 8)
-            Spacer()
+            .frame(width: 20)
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                if let agreed = slot.agreedTime {
+                    Text(agreed == slot.time ? "決まり" : "約束 \(agreed)")
+                        .font(.caption.bold()).monospacedDigit()
+                        .foregroundStyle(Theme.action)
+                }
+                Text(slot.name)
+                    .font(slot.isNext ? .headline : .subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                    .foregroundStyle(slot.kind == .task ? Color.primary : Theme.text2)
+            }
+            .padding(.vertical, 8)
+            Spacer(minLength: 0)
+            if slot.isNext {
+                Image(systemName: "play.fill")
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Theme.fill, in: Circle())
+                    .accessibilityLabel(TaskCopy.next)
+            }
         }
-        .frame(height: 46)
+        .padding(.horizontal, 8)
+        .frame(minHeight: slot.isNext ? 72 : 48)
+        .background(slot.isNext ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.buttonRadius).stroke(slot.isNext ? Theme.action : .clear))
+        .contentShape(Rectangle())
         .opacity(slot.state == .past && slot.kind != .task ? 0.38 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityValue(slot.agreementValue)

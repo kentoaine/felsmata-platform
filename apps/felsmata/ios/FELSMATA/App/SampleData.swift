@@ -5,9 +5,9 @@ import Foundation
 actor SampleServer {
     private var profile: ProfileDTO
     private var categories: [CategoryDTO]
-    private var tasks: [TaskDTO]
+    private var tasks: SampleTasks
     private var connections: [McpConnection]
-    private var unfinishedSteps: [UUID: Set<UUID>] = [:]
+    private(set) var recordings: [FocusSessionLog.Entry] = []
     private(set) var requests: [String] = []
     let now: Date
     private var offline: Bool
@@ -38,27 +38,9 @@ actor SampleServer {
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
                              onboardedAt: onboarded ? Timestamp.format(now) : nil)
         let names = ["FELSMATA", "Lab", "Home work", "読書"]
-        let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: TaskMapping.palette[$0], position: $0) }
+        let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
-        let day = Calendar.current.startOfDay(for: now)
-        func task(_ title: String, dueInDays: Int, category: Int, status: String = "open", source: String = "manual",
-                  steps: [(String, Bool)]) -> TaskDTO {
-            let id = UUID()
-            return TaskDTO(id: id, categoryId: groups[category].id, title: title, goal: "", dueAt: day.addingTimeInterval(TimeInterval(dueInDays * 86_400 + 86_340)),
-                           load: "normal", status: status, source: source, createdAt: now, completedAt: nil,
-                           fmTaskSteps: steps.enumerated().map { index, step in
-                               StepDTO(id: UUID(), taskId: id, title: step.0, minutes: 25, position: index, doneAt: step.1 ? Timestamp.format(now) : nil)
-                           })
-        }
-        tasks = [
-            task("発表資料の作成", dueInDays: 1, category: 0,
-                 steps: [("発表目的の整理", true), ("スライドの見出しを3つ", false), ("各スライドの執筆", false), ("全体の確認", false)]),
-            task("実験レポート", dueInDays: 2, category: 1, steps: [("データの整理", false), ("考察", false), ("体裁", false)]),
-            task("メールの返信", dueInDays: 0, category: 2, steps: [("返信", false)]),
-            task("研究室の資料を確認する", dueInDays: 0, category: 1, status: "inbox", source: "call", steps: [("研究室の資料を確認する", false)]),
-            task("ミーティングの日程を返信する", dueInDays: 0, category: 2, status: "inbox", source: "watch", steps: [("ミーティングの日程を返信する", false)]),
-        ]
-        tasks[0].plannedAt = now
+        tasks = SampleTasks(now: now, categories: groups)
     }
 
     func disconnect() { offline = true }
@@ -77,7 +59,7 @@ actor SampleServer {
             }
             return (try Self.encoder.encode(value), response)
         }
-        func index(of id: String) -> Int? { tasks.firstIndex { $0.id.uuidString.lowercased() == id.lowercased() } }
+        func index(of id: String) -> Int? { tasks.rows.firstIndex { $0.id == UUID(uuidString: id) } }
 
         switch (method, parts.dropFirst().first, parts.count) {
         case ("GET", "mcp", 3) where parts[2] == "connections":
@@ -114,57 +96,54 @@ actor SampleServer {
                 profile.aiConsentAt = consent.enabled ? Timestamp.format(now) : nil
             }
             return try reply(MeResponse(profile: profile, categories: categories))
+        case ("GET", "task-kinds", 2):
+            return try reply(SampleTasks.kinds)
+        case ("GET", "task-weights", 2):
+            return try reply(TaskWeightsResponse(weights: []))
         case ("GET", "tasks", 2):
-            return try reply(TasksResponse(categories: categories, tasks: tasks))
+            return try reply(TasksResponse(categories: categories, tasks: tasks.rows))
         case ("POST", "tasks", 2):
-            struct New: Decodable { var title: String; var categoryId: UUID?; var minutes: Int?; var dueAt: Date?; var plannedAt: Date? }
-            let new = try APIClient.decoder.decode(New.self, from: body)
-            let id = UUID()
-            let created = TaskDTO(id: id, categoryId: new.categoryId, title: new.title, goal: "", dueAt: new.dueAt,
-                                  plannedAt: new.plannedAt, load: "normal", status: "open",
-                                  source: "manual", createdAt: now, completedAt: nil,
-                                  fmTaskSteps: [StepDTO(id: UUID(), taskId: id, title: new.title, minutes: new.minutes ?? 25, position: 0, doneAt: nil)])
-            tasks.append(created)
-            return try reply(created, status: 201)
-        case ("PATCH", "tasks", 3):
-            struct Patch: Decodable { var categoryId: UUID?; var status: String? }
+            let input = try APIClient.decoder.decode(NewTaskInput.self, from: body)
+            return try reply(tasks.create(input), status: 201)
+        case ("GET", "tasks", 3), ("PATCH", "tasks", 3), ("DELETE", "tasks", 3), ("POST", "tasks", 4):
             guard let found = index(of: parts[2]) else { return try reply(["error": "task_not_found"], status: 404) }
-            let patch = try JSONDecoder().decode(Patch.self, from: body)
-            tasks[found].categoryId = patch.categoryId ?? tasks[found].categoryId
-            if let status = patch.status, status != tasks[found].status {
-                let task = tasks[found]
-                if status == "done" {
-                    unfinishedSteps[task.id] = Set(task.fmTaskSteps.filter { $0.doneAt == nil }.map(\.id))
-                }
-                for (i, step) in task.fmTaskSteps.enumerated() where unfinishedSteps[task.id]?.contains(step.id) == true {
-                    tasks[found].fmTaskSteps[i].doneAt = status == "done" ? Timestamp.format(now) : nil
-                }
-                if status != "done" { unfinishedSteps[task.id] = nil }
-                tasks[found].status = status
-                tasks[found].completedAt = status == "done" ? now : nil
+            if method == "DELETE" {
+                tasks.remove(at: found)
+                return try reply([String: String](), status: 204)
             }
-            return try reply(tasks[found])
-        case ("DELETE", "tasks", 3):
-            tasks.removeAll { $0.id.uuidString.lowercased() == parts[2].lowercased() }
-            return try reply([String: String](), status: 204)
-        case ("PATCH", "steps", 3):
-            struct Patch: Decodable { var done: Bool }
-            let done = try JSONDecoder().decode(Patch.self, from: body).done
-            for taskIndex in tasks.indices {
-                guard let stepIndex = tasks[taskIndex].fmTaskSteps.firstIndex(where: { $0.id.uuidString.lowercased() == parts[2].lowercased() }) else { continue }
-                tasks[taskIndex].fmTaskSteps[stepIndex].doneAt = done ? Timestamp.format(now) : nil
-                let allDone = tasks[taskIndex].fmTaskSteps.allSatisfy { $0.doneAt != nil }
-                if allDone != (tasks[taskIndex].status == "done") {
-                    tasks[taskIndex].status = allDone ? "done" : "open"
-                    tasks[taskIndex].completedAt = allDone ? now : nil
+            if method == "PATCH" { tasks.update(at: found, patch: try APIClient.decoder.decode(TaskPatch.self, from: body)) }
+            if method == "POST" {
+                guard tasks.rows[found].status == "open" else { return try reply(["error": "task_changed"], status: 409) }
+                if parts.last == "decompose" { tasks.decompose(at: found) }
+                if parts.last == "nodes" {
+                    let input = try APIClient.decoder.decode(NewTaskNode.self, from: body)
+                    do {
+                        try tasks.add(input, at: found)
+                    } catch APIClient.Failure.server(let status, let code) {
+                        return try reply(["error": code], status: status)
+                    }
+                    return try reply(tasks.rows[found], status: 201)
                 }
-                return try reply(tasks[taskIndex])
             }
-            return try reply(["error": "step_not_found"], status: 404)
+            return try reply(tasks.rows[found])
+        case ("PATCH", "nodes", 3), ("DELETE", "nodes", 3):
+            let patch = method == "DELETE" ? nil : try APIClient.decoder.decode(TaskNodePatch.self, from: body)
+            do {
+                guard let id = UUID(uuidString: parts[2]), let task = try tasks.changeNode(id, patch: patch) else {
+                    return try reply(["error": "node_not_found"], status: 404)
+                }
+                if method == "DELETE" { return try reply([String: String](), status: 204) }
+                return try reply(task)
+            } catch APIClient.Failure.server(let status, let code) {
+                return try reply(["error": code], status: status)
+            }
+        case ("POST", "focus-sessions", 2):
+            recordings.append(try APIClient.decoder.decode(FocusSessionLog.Entry.self, from: body))
+            return try reply(["id": UUID()], status: 201)
         case ("POST", "plan", 3):
             struct Input: Decodable { var events: [FutureBusyInterval] }
             let input = try APIClient.decoder.decode(Input.self, from: body)
-            return try reply(plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
+            return try reply(tasks.plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
         case ("PUT", "calls", 3):
             return try reply(["calls": [String]()])
         case ("POST", "calls", 4) where parts.last == "apply":
@@ -179,29 +158,11 @@ actor SampleServer {
         }
     }
 
-    private func plan(events: [BusyInterval]) -> DayPlanDTO {
-        let hour = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
-        func at(_ minutes: Int) -> Date { hour.addingTimeInterval(TimeInterval(minutes * 60)) }
-        func block(_ kind: String, _ start: Int, _ length: Int, task: Int? = nil) -> PlanBlock {
-            let item = task.map { tasks[$0] }
-            return PlanBlock(kind: kind, start: at(start).timeIntervalSince1970 * 1000, end: at(start + length).timeIntervalSince1970 * 1000,
-                             taskId: item?.id, stepId: item?.fmTaskSteps.first { $0.doneAt == nil }?.id,
-                             title: item?.fmTaskSteps.first { $0.doneAt == nil }?.title ?? "")
-        }
-        let bedtime = Calendar.current.startOfDay(for: now).addingTimeInterval(86_400)
-        return DayPlanDTO(
-            date: Timestamp.planDay(now), level: "steady",
-            blocks: [block("focus", 0, 25, task: 0), block("break", 25, 5), block("focus", 150, 25, task: 1),
-                     block("break", 175, 5), block("focus", 180, 25, task: 1), block("break", 205, 15)],
-            events: events,
-            windDownAt: bedtime.addingTimeInterval(-3600), bedtimeAt: bedtime, sleepDebtMinutes: 40)
-    }
 }
 
 enum SampleData {
     private static func calendarEvents(now: Date) -> [BusyInterval] {
-        let hour = Calendar.current.dateInterval(of: .hour, for: now)?.start ?? now
-        func at(_ minutes: Int) -> Date { hour.addingTimeInterval(TimeInterval(minutes * 60)) }
+        func at(_ minutes: Int) -> Date { now.addingTimeInterval(TimeInterval(minutes * 60)) }
         return [BusyInterval(start: at(-60), end: at(-5), title: "講義"),
                 BusyInterval(start: at(30), end: at(90), title: "チームMTG"),
                 BusyInterval(start: at(300), end: at(420), title: "実験")]

@@ -5,18 +5,17 @@ struct CallView: View {
     @Environment(Store.self) private var store
 
     private var lastCallText: String? {
-        guard let call = store.lastCall, let ended = call.endedAt else { return nil }
+        guard let call = store.lastCall, call.endedAt != nil else { return nil }
         let calendar = Calendar.current
         let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: call.startedAt)
         let day = calendar.isDateInToday(call.startedAt) ? "今日" : "\(parts.month ?? 0)/\(parts.day ?? 0)"
-        let minutes = max(1, Int(ended.timeIntervalSince(call.startedAt) / 60))
-        return String(format: "%@ %d:%02d・%d分", day, parts.hour ?? 0, parts.minute ?? 0, minutes)
+        return String(format: "%@ %d:%02d", day, parts.hour ?? 0, parts.minute ?? 0)
     }
 
     var body: some View {
         VStack(spacing: 36) {
             Spacer()
-            BubbleText(text: "5分で今日を整える？")
+            BubbleText(text: "今日は何から始める？")
                 .padding(.bottom, -24)
             Image("face_neutral")
                 .resizable()
@@ -117,11 +116,17 @@ struct CallSessionView: View {
 
     private var talking: some View {
         VStack(spacing: 0) {
-            Text(clock(session.seconds))
-                .font(.system(size: 17, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.text2)
-                .padding(.top, 12)
+            HStack(spacing: 16) {
+                Text(clock(session.seconds))
+                if let count = store.plan?.remainingToday(in: store.tasks) {
+                    Label(TaskCopy.remaining(count), systemImage: "checklist")
+                        .accessibilityLabel("今日の行動、\(TaskCopy.remaining(count))")
+                }
+            }
+            .font(.system(size: 17, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(Theme.text2)
+            .padding(.top, 12)
 
             Image(session.aiTalking ? "face_smile" : "face_neutral")
                 .resizable()
@@ -223,15 +228,9 @@ struct CallSessionView: View {
 
     private var review: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Label(clock(session.seconds), systemImage: "phone")
-                .font(.system(size: 13, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.text3)
-                .opacity(session.seconds > 0 ? 1 : 0)
-                .padding(.top, 16)
             Text(session.items.isEmpty ? "おつかれさま" : "反映する？")
                 .font(.system(size: 24, weight: .bold))
-                .padding(.top, 10)
+                .padding(.top, 20)
                 .padding(.bottom, 12)
 
             ScrollView {
@@ -307,7 +306,7 @@ struct CallSessionView: View {
             Text("反映しました")
                 .font(.system(size: 24, weight: .bold))
                 .padding(.top, 24)
-            Text("\(session.decomposeFailedCount)件のタスクは25分ずつに分けられませんでした。タスク一覧から分け直せます。")
+            Text(TaskCopy.failedTasks(session.decomposeFailedCount))
                 .font(.subheadline)
                 .foregroundStyle(Theme.text2)
             Spacer()
