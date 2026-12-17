@@ -2,13 +2,16 @@ import { addDays, chooseTaskQuestion, conditionDrivers, FOCUS_MS, localDate, nex
 import { selectCallMemories } from "./call-memories";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
-import { eveningGoal, type eveningCandidates } from "./evening";
+import { eveningGoal, type eveningCandidates, type PriorityTask } from "./evening";
 import type { CallStyle } from "./call-style";
+import { suitableMemory } from "./life-context";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "./models";
 import { missedLabel, type MissedCall } from "./ring-history";
 import { hasAIConsent } from "./routes/profile";
-import { taskActions } from "./task-actions";
+import { knownActionCount, taskActions } from "./task-actions";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
+
+export { titleKey } from "./task-actions";
 
 export interface CallContextInput extends Partial<CallPlanContext> {
   kind: CallKind;
@@ -42,6 +45,7 @@ export interface CallVariables {
   schedule: string;
   proposed_plan: string;
   open_tasks: string;
+  deadline_risk: string;
   categories: string;
   bedtime: string;
   memory: string;
@@ -50,6 +54,7 @@ export interface CallVariables {
 }
 
 const CHECKIN_MAX_LEAD_MS = 30 * 60_000;
+const MAX_DEADLINE_NOTES = 3;
 
 export const MANUAL_OPENINGS = [
   "{name}どないしたん？",
@@ -62,7 +67,7 @@ export const MANUAL_OPENINGS = [
 
 const GOALS: Record<CallKind, string> = {
   morning: "今日の予定とタスクを短く確認し、今日は何個、どの行動を、何時から始めるかを1つずつ本人と合意する。",
-  evening: "今日できたことを確かめ、続きがあれば次に取り組む時刻を相談し、就寝の時刻を確認して早めに切り上げる。",
+  evening: "今日できたことを確かめ、続きがあれば翌日の開始時刻と個数を相談し、就寝の時刻を確認して早めに切り上げる。",
   checkin: "いまの空き時間に何を1つやるかを決めて、すぐ始められる状態にする。",
   nudge: "合意した時刻を過ぎてもまだ始めていないタスクを、いまの場所と時間帯に向くなら次の行動を1個だけ提案する。いま無理なら次に取り組む時刻を相談する。",
   manual: "本人の用件を聞き、計画を相談するなら、今日は何個、どの行動を、何時から始めるかを一緒に決める。",
@@ -72,7 +77,7 @@ const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今�
 const DEFER_NOTE = "休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。";
 const REST_NOTE = "休憩を長めに取りながら進める案にしてある。";
 const EASED_NOTE = "集中を4回までにし、休憩を長めに取る案にしてある。理由は説明しない。";
-const CAUTION_NOTE = "あくまで目安として伝え、体調やその原因は断定しない。";
+const CAUTION_NOTE = "余裕の目安や理由も話さず、体調やその原因は断定しない。";
 
 /** 本人のふだんと比べた言い方だけにする。原因（ストレスなど）は名指ししない。 */
 const AXIS_PHRASES: Record<AxisKind, Record<"down" | "up", string>> = {
@@ -183,10 +188,6 @@ function callWork(input: CallContextInput) {
   return { target, work };
 }
 
-export function titleKey(title: string): string {
-  return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
-}
-
 export function callMemoryTitles(input: CallContextInput): string[] {
   const { target, work } = callWork(input);
   const open = new Map(input.tasks.filter(task => task.status === "open" && !task.completed_at).map(task => [task.id, task.title]));
@@ -204,9 +205,14 @@ function nextDayLabel(input: CallContextInput) {
   return localDate(Date.parse(input.now), input.timeZone) === input.plan.date ? "明日" : "起きたあと";
 }
 
-function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean, hasPlaceOrTime: boolean): string {
+function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean, hasPlaceOrTime: boolean,
+  agreed: ReturnType<typeof agreedTask>, priority?: PriorityTask): string {
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
-  if (deferWork) return `${name}次に作業できる時間を一緒に決めよか？`;
+  if (deferWork) return `${name}${agreed ? `「${agreed.title}」、` : ""}次に作業できる時間を一緒に決めよか？`;
+  if (input.kind === "evening" && priority) {
+    const question = priority.hasStart ? "決めてた時間から何個にしよか？" : `${nextDayLabel(input)}いつ始めるか相談しよか？`;
+    return `${name}おつかれさん。「${priority.task.title}」、${question}`;
+  }
   if (input.style === "reduce") {
     const greeting = input.kind === "morning" ? "おはよう。" : input.kind === "evening" ? "おつかれさん。" : "";
     return `${name}${greeting}やることを少し絞ってみよか？`;
@@ -219,8 +225,7 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
     case "evening":
       return `${name}おつかれさん。今日の分を一緒に確かめて、${nextDayLabel(input)}どこに置くか決めよか。`;
     case "nudge": {
-      const agreed = agreedTask(input);
-      if (hasPlaceOrTime) return `${name}決めてた時間やで。いまちょっと話せる？`;
+      if (hasPlaceOrTime) return `${name}${agreed ? `「${agreed.title}」のことやねん` : "決めてた時間やで"}。いまちょっと話せる？`;
       return agreed
         ? `${name}${clock(agreed.planned_at, input.timeZone)}から「${agreed.title}」やるって決めてたやろ。次の1個、一緒に始めよか？`
         : `${name}決めてた時間過ぎてるで。次の1個、始めよか？`;
@@ -235,37 +240,55 @@ function opening(input: CallContextInput, firstFocus: string | null, random: () 
   }
 }
 
-function callGoal(input: CallContextInput) {
+function callGoal(input: CallContextInput, priority?: PriorityTask) {
   const { kind, style, eveningTasks, tomorrowStart } = input;
-  if (kind === "evening" && eveningTasks?.length) return eveningGoal(eveningTasks, nextDayLabel(input), tomorrowStart);
+  if (kind === "evening" && (eveningTasks?.length || priority)) return eveningGoal(eveningTasks ?? [], nextDayLabel(input), tomorrowStart, priority);
   if (!style || kind === "nudge" || (kind === "morning" && style === "confirm_all")) return GOALS[kind];
   const intro = kind === "morning" ? "今日の予定とタスクを短く確認する。" : "";
   const close = kind === "evening" ? "最後に就寝の時刻を確認する。" : "";
   const goal = style === "one_only" ? "次の1つだけ、始める時刻の合意を取って短く終える。"
-    : style === "reduce" ? "数を減らす提案から入り、何個に絞るか、残す行動と開始時刻の合意を取る。"
+    : style === "reduce" ? "数を減らすときも、締切が迫るタスクの次の1個は残す。残す行動と個数、開始時刻を一つずつ相談する。"
       : "予定とタスクを確かめ、今日は何個、どの行動を、何時から始めるかを1つずつ本人と合意する。";
   return intro + goal + close;
 }
 
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
   const { plan, timeZone } = input;
-  const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
-  const { work } = callWork(input);
-  const focus = input.style === "one_only" ? work.slice(0, 1)
-    : input.style === "reduce" ? work.slice(0, Math.min(2, Math.ceil(work.length / 2))) : work;
-  const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
-  const proposals = focus.map((block, index) => {
-    const lead = index === 0 ? `今日は${String(focus.length)}個の案。次は` : "";
-    return `${lead}${at(block.start)} ${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」`;
-  });
   const now = Date.parse(input.now);
-  const deferWork = (input.kind === "checkin" || input.kind === "nudge") && plan.events.some((event) =>
-    event.noTaskOnly && Date.parse(event.start) < now + FOCUS_MS && Date.parse(event.end) > now);
-  let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input);
+  const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
+  const open = input.tasks.filter(t => t.status === "open" && !t.completed_at)
+    .map(task => ({ task, actions: taskActions(task) })).filter(t => t.actions.length);
+  const risks = new Map(input.deadlineRisks?.map(r => [r.taskId, r]));
+  const urgent = open.flatMap(({ task, actions }) => {
+    const risk = risks.get(task.id);
+    if (!task.due_at || !risk || (risk.level !== "tight" && risk.level !== "behind")) return [];
+    const hasStart = !!task.planned_at && Date.parse(task.planned_at) > now;
+    return [{ task, actions, risk, due: Date.parse(task.due_at), hasStart }];
+  }).sort((a, b) => a.due - b.due || a.task.id.localeCompare(b.task.id, "en"));
+  const priority = [...urgent].sort((a, b) => Number(b.risk.level === "behind") - Number(a.risk.level === "behind"));
+  const { work, target } = callWork(input);
+  const keep = priority.map(({ task, actions, hasStart }) => work.find(block => block.taskId === task.id)
+    ?? { taskId: task.id, title: actions[0]?.title ?? task.title, hasStart });
+  const extra = Math.max(0, Math.min(2, Math.ceil(work.length / 2)) - keep.length);
+  const single = input.kind === "morning" && keep.length ? keep : work;
+  const selected = input.style === "one_only" ? single.slice(0, 1)
+    : input.style === "reduce" ? [...keep, ...work.filter(b => !keep.includes(b)).slice(0, extra)] : work;
+  const focus = selected.filter((block): block is Block => "start" in block);
+  const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
+  const proposals = selected.map(block => {
+    const action = `${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」`;
+    if (!("start" in block)) return block.hasStart ? `開始時刻は合意済み: ${action}` : `開始時刻を相談する候補: ${action}`;
+    const lead = block === focus[0] ? `今日は${String(focus.length)}個の案。次は` : "";
+    return `${lead}${at(block.start)} ${action}`;
+  });
+  const deferWork = (input.kind === "checkin" || input.kind === "nudge") && (now + FOCUS_MS > Date.parse(plan.windDownAt)
+    || plan.events.some(event => event.noTaskOnly && Date.parse(event.start) < now + FOCUS_MS && Date.parse(event.end) > now));
+  let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input, priority[0]);
   if (input.kind === "morning" || input.kind === "manual") {
     const placed = new Set(focus.flatMap(block => block.taskId ? [block.taskId] : []));
+    const narrowed = input.style === "one_only" || input.style === "reduce";
     const candidates = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId)
-      && ((input.style !== "one_only" && input.style !== "reduce") || placed.has(q.taskId)));
+      && (!narrowed || (priority.length ? q.taskId === priority[0]?.task.id : placed.has(q.taskId))));
     const selected = chooseTaskQuestion(candidates, now, placed);
     if (selected) {
       const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
@@ -294,27 +317,34 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const firstFocus = first && (input.kind !== "checkin" || inCurrentGap(input, first))
     ? `${at(first.start)}に「${taskTitle.get(first.taskId ?? "") ?? first.title}」` : null;
   const memory = selectCallMemories(input);
-  const open = input.tasks.filter(t => t.status === "open" && !t.completed_at)
-    .map(task => ({ task, actions: taskActions(task) })).filter(t => t.actions.length);
   const today = localDate(now, timeZone);
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
   return {
     call_kind: input.kind,
     call_goal: goal,
-    opening_line: opening(input, firstFocus, random, deferWork, memory.hasPlaceOrTime),
+    opening_line: opening(input, firstFocus, random, deferWork, memory.hasPlaceOrTime, target, priority[0]),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan) + timePreferenceNote(plan),
     schedule: fixedSchedule(input),
     proposed_plan: proposals.join(" / "),
+    deadline_risk: urgent.slice(0, MAX_DEADLINE_NOTES).map(({ task, actions, due, risk }) => {
+      const title = suitableMemory(task.title) && !/余裕|点数/u.test(task.title) ? task.title : "タスク";
+      if (!risk.projection) return `${title}: 締切までの余白が少ない`;
+      const { todayActions, remainingOnEve } = risk.projection;
+      const condition = todayActions > 0 ? `今日の${String(todayActions)}個を見送り、明日から案どおり進めると` : "今の配分では";
+      return `${title}: 締切 ${monthDay.format(due)}、残り${String(actions.length)}個。`
+        + `${condition}、締切前日に${String(remainingOnEve)}個残る見込み。`;
+    }).join(" / ") || "締切が迫っているものはない",
     open_tasks: open.length > 0
       ? open.map(({ task, actions }) => {
         const due = task.due_at ? `締切 ${monthDay.format(new Date(task.due_at))}` : "締切なし";
         const start = task.planned_at ? Date.parse(task.planned_at) : NaN;
         const agreed = Number.isFinite(start) && localDate(start, timeZone) >= today
           ? `${monthDay.format(start)} ${at(start)} から、` : "";
-        return `${task.title}（${agreed}${due}、残り${String(actions.length)}個、次は「${actions[0]?.title ?? task.title}」${task.goal ? `、ゴール: ${task.goal}` : "、ゴール未設定"}）`;
+        const count = knownActionCount(task, actions) ? `残り${String(actions.length)}個` : "量は未確認";
+        return `${task.title}（${agreed}${due}、${count}、次は「${actions[0]?.title ?? task.title}」${task.goal ? `、ゴール: ${task.goal}` : ""}）`;
       }).join(" / ")
       : "登録されたタスクはない",
     categories: input.categories.join("、") || "未設定",

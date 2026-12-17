@@ -53,13 +53,15 @@ PLACEHOLDERS = {
     "condition_note": "いつもどおりの余裕がある。",
     "schedule": "16:00-17:00 ミーティング",
     "proposed_plan": "今日は1個の案。次は14:10 発表資料の作成「スライドの見出しを決める」",
-    "open_tasks": "発表資料の作成（締切 12/18、残り3個、次は「スライドの見出しを決める」、ゴール未設定）",
+    "open_tasks": "発表資料の作成（締切 12/18、残り3個、次は「スライドの見出しを決める」）",
+    "deadline_risk": "締切が迫っているものはない",
     "categories": "FELSMATA、Lab",
     "bedtime": "0:00",
     "memory": "まだ記録はない",
     "task_kinds": "スライド作成(単位: 枚)。聞くこと: スライドは全部で何枚くらいになりそうですか?",
     "task_weights": "まだない",
 }
+DYNAMIC_VARIABLES = {"dynamic_variable_placeholders": PLACEHOLDERS}
 
 NOTE_TOOL = {
     "type": "client",
@@ -223,7 +225,10 @@ def update(agent_id: str, key: str, with_prompt: bool) -> None:
         prompt["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key)
     body = {
         "platform_settings": PLATFORM_SETTINGS,
-        "conversation_config": {"agent": {"prompt": prompt}},
+        "conversation_config": {"agent": {
+            "prompt": prompt,
+            **({"dynamic_variables": DYNAMIC_VARIABLES} if with_prompt else {}),
+        }},
     }
     send("PATCH", f"agents/{agent_id}", body, key)
     check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key if with_prompt else None)
@@ -264,7 +269,7 @@ def main() -> None:
                 "first_message": "{{opening_line}}",
                 "language": "ja",
                 "prompt": {**prompt_settings(with_prompt=True), "tool_ids": tool_ids},
-                "dynamic_variables": {"dynamic_variable_placeholders": PLACEHOLDERS},
+                "dynamic_variables": DYNAMIC_VARIABLES,
             },
             "tts": tts,
             "turn": {"turn_timeout": 7, "turn_eagerness": "normal"},

@@ -36,6 +36,110 @@ const breaksOf = (plan: Awaited<ReturnType<typeof buildDayPlan>>) => plan.blocks
 const taskMinutes = (plan: Awaited<ReturnType<typeof buildDayPlan>>, id: string) =>
   focusOf(plan).filter((block) => block.taskId === id).reduce((sum, block) => sum + (block.end - block.start) / 60_000, 0);
 
+describe("通話用の締切の見通し", () => {
+  const due = "2026-12-13T18:00:00+09:00";
+  const day = { ...base, future: future("2026-12-15") };
+  const risk = async (count: number, dueAt = due, options: Partial<DayPlanInput> = {}) =>
+    first((await buildDayPlan({ ...day, ...options, tasks: [task("資料", dueAt, steps(count))] })).deadlineRisks);
+
+  it.each([[10, "on_track"], [11, "tight"], [30, "tight"], [31, "behind"]] as const)(
+    "10枠ずつ3日。残り%i個なら空く日が2日、1日以下、または枠不足で %s", async (count, level) => {
+      expect((await risk(count)).level).toBe(level);
+    });
+
+  it("8・1・1枠の日で7割ちょうどは余白あり、7割を超えたら少ない", async () => {
+    const busy = ["12", "13"].flatMap(d => {
+      const at = (clock: string) => `2026-12-${d}T${clock}:00+09:00`;
+      return [{ start: at("00:00"), end: at("09:00") }, { start: at("09:25"), end: at("23:59") }]
+        .map(span => ({ ...span, noTaskOnly: true, title: "" }));
+    });
+    const options = { habit: { ...DEFAULT_PLACEMENT_HABIT, maxFocusBlocks: 8 }, future: future("2026-12-13", busy) };
+    expect((await risk(7, due, options)).level).toBe("on_track");
+    expect((await risk(8, due, options)).level).toBe("tight");
+  });
+
+  it("今日の残り25分は使え、24分は使えない。先の締切が取った枠を重ねて使わない", async () => {
+    const at = (m: number) => `2026-12-11T09:${String(m)}:00+09:00`;
+    expect((await risk(1, at(24))).level).toBe("behind");
+    expect((await risk(1, at(25))).level).toBe("tight");
+    const tasks = [task("後", at(30), [5]), task("先", at(25), [5])];
+    const plan = await buildDayPlan({ ...day, tasks });
+    expect(plan.deadlineRisks).toEqual([{ taskId: "後", level: "behind" }, { taskId: "先", level: "tight" }]);
+  });
+
+  it("合意した開始より前の空きを足さず、合意した最初の1個と休憩を二重に使わない", async () => {
+    const held = { ...task("原稿", "2026-12-11T15:50:00+09:00", [1, 1]), planned_at: "2026-12-11T15:00:00+09:00" };
+    const before = await buildDayPlan({ ...day, tasks: [held] });
+    expect(before.deadlineRisks).toEqual([{ taskId: held.id, level: "behind" }]);
+    const just = await buildDayPlan({ ...day, tasks: [{ ...held, due_at: "2026-12-11T15:55:00+09:00" }] });
+    expect(just.deadlineRisks).toEqual([{ taskId: held.id, level: "tight" }]);
+  });
+
+  it("現地23:59は前日の就寝まで。締切当日の枠や当日になってからの約束で不足を埋めない", async () => {
+    expect((await risk(11, "2026-12-12T14:59:00Z")).level).toBe("behind");
+    expect((await risk(11, "2026-12-12T14:58:00Z")).level).toBe("tight");
+    expect((await risk(21, "2026-12-13T14:59:00Z")).level).toBe("behind");
+    const late = { ...task("資料", "2026-12-13T14:59:00Z", [25]), planned_at: "2026-12-13T09:00:00+09:00" };
+    const plan = await buildDayPlan({ ...day, tasks: [late] });
+    expect(plan.deadlineRisks).toEqual([{ taskId: late.id, level: "behind", projection: { todayActions: 0, remainingOnEve: 1 } }]);
+    expect(plan.spread?.[0]?.days).toEqual([{ date: "2026-12-13", actionCount: 1, minutes: 25 }]);
+  });
+
+  it("未分解、空の木、分解失敗、題名と同じ一歩、締切なし、予定の見通し不足は不明。完了は除く", async () => {
+    const same = task("資料", due, [1]);
+    const tasks = [task("仮", due, []), { ...task("空", due, [1]), fm_task_nodes: [] },
+      { ...task("分解失敗", due, [1, 2]), decompose_failed: true },
+      { ...same, fm_task_steps: same.fm_task_steps.map(s => ({ ...s, title: "　資料 " })) },
+      task("未定", null, [1]), task("範囲外", "2026-12-16T23:59:00+09:00", steps(80))];
+    const plan = await buildDayPlan({ ...day, tasks: [...tasks, { ...same, id: "完了", completed_at: now }] });
+    expect(plan.deadlineRisks).toEqual(tasks.map(t => ({ taskId: t.id, level: "unknown" })));
+    expect(plan.spread?.find(s => s.taskId === "範囲外")?.horizonComplete).toBe(false);
+  });
+
+  async function variables(tasks: TaskWithSteps[], kind: "morning" | "evening" = "morning") {
+    const plan = await buildDayPlan({ ...day, level: "low", tasks, habit: { ...DEFAULT_PLACEMENT_HABIT, maxFocusBlocks: 2 } });
+    return buildCallVariables({ plan, tasks, deadlineRisks: plan.deadlineRisks, tomorrowStart: plan.tomorrowStart, now, profile, timeZone, kind, style: "reduce",
+      memories: [], localMemories: [], taskWeights: [], categories: [], recentSummaries: [] });
+  }
+
+  it("8個を4日に配り、今日を見送って翌日から案どおりなら前日に4個。体調や余裕は含めない", async () => {
+    const result = await variables([task("発表資料", "2026-12-15T23:59:00+09:00", steps(8))]);
+    expect(result.deadline_risk).toBe("発表資料: 締切 12/15、残り8個。今日の2個を見送り、明日から案どおり進めると、締切前日に4個残る見込み。");
+    expect(result.deadline_risk).not.toMatch(/余裕|体調|点数|睡眠|心拍|low|分/u);
+    const unknown = await variables([task("調査", "2026-12-16T15:00:00+09:00", steps(80)), task("原稿", due, [])]);
+    expect(unknown.deadline_risk).toBe("締切が迫っているものはない");
+    expect(unknown.open_tasks).toContain("原稿（締切 12/13、量は未確認");
+    const privateTitle = await variables([task("体調の記録", due, steps(8)), task("余裕の点数", due, steps(8))]);
+    expect(privateTitle.deadline_risk).toContain("タスク: 締切 12/13");
+    expect(privateTitle.deadline_risk).not.toMatch(/体調|余裕|点数/u);
+  });
+
+  it("今日の枠がない場合は見送りと決めつけず、既存の約束も変えない", async () => {
+    const result = await variables([{ ...task("確認", due, [25]), planned_at: "2026-12-13T09:00:00+09:00" }], "evening");
+    expect(result.deadline_risk).toContain("今の配分では、締切前日に1個残る見込み");
+    expect(result.open_tasks).toContain("12/13 09:00 から");
+    expect(result.proposed_plan).toContain("開始時刻は合意済み");
+    expect(result.opening_line).toContain("決めてた時間から何個");
+    expect(result.call_goal).toContain("合意済みの開始時刻と個数");
+    expect(result.call_goal).not.toContain("次の開始候補");
+  });
+
+  it("reduce は先頭の別の作業で埋めず、締切の迫る作業を一歩残す", async () => {
+    const other = { ...task("整理", null, [25]), planned_at: now };
+    const result = await variables([other, task("提出", "2026-12-11T11:00:00+09:00", [25])]);
+    expect(result.proposed_plan).toContain("今日は1個の案。次は09:35 提出「提出の一歩1」");
+    expect(result.proposed_plan).not.toContain("整理");
+    expect(result.open_tasks).toContain("整理（12/11 09:00 から");
+  });
+
+  it("締切順に最大3件。提案は behind、tight の順で時刻未定の一歩も相談に残す", async () => {
+    const tasks = [59, 58, 57, 56].map(m => task(`資料${String(m)}`, `2026-12-11T09:${String(m)}:00+09:00`, [1]));
+    const result = await variables(tasks);
+    expect(result.deadline_risk.split(" / ")).toEqual([56, 57, 58].map(m => `資料${String(m)}: 締切までの余白が少ない`));
+    expect(result.proposed_plan.match(/資料\d+の一歩1/gu)).toEqual(["資料57の一歩1", "資料58の一歩1", "資料59の一歩1", "資料56の一歩1"]);
+  });
+});
+
 describe("締切までの配分(future)", () => {
   it("future も easeToday も無いとき、応答に spread は付かず、今日の置き方は変わらない", async () => {
     const tasks = [task("a", "2026-12-18T18:00:00+09:00", steps(7)), task("b", null, steps(3))];

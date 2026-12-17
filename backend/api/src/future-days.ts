@@ -45,6 +45,7 @@ export function futureAvailabilityFor(input: FutureInput) {
   const events = fixedEvents(input.busy);
   const noTask = input.busy.filter((item) => item.noTaskOnly).map(({ start, end }) => ({ start, end }));
   const intervals: { start: string; end: string }[] = [];
+  const bedtimes = new Map<string, string>();
   const reserved: { taskId: string; start: string; end: string }[] = [];
   const excluded: { taskId: string; start: string; end: string }[] = [];
   const loads = [...new Set(input.taskLoads?.flatMap(task => task.loads))];
@@ -65,6 +66,7 @@ export function futureAvailabilityFor(input: FutureInput) {
       noTaskIntervals, sleep: [], tasks: [], meals: {}, mealClockMinutes: input.mealClockMinutes,
     };
     const day = futureWorkday({ ...dayInput, noTaskIntervals: [...noTaskIntervals, ...avoid.map(w => localInterval(w, input.timeZone))] });
+    bedtimes.set(date, day.bedtimeAt);
     const first = intervals.length;
     intervals.push(...day.intervals.filter(w => Date.parse(w.end) - Date.parse(w.start) >= FOCUS_MS));
     const agreements = input.agreements?.filter(a => a.date === date) ?? [];
@@ -97,6 +99,6 @@ export function futureAvailabilityFor(input: FutureInput) {
     excluded.push({ taskId: agreement.taskId, start: localIso(atLocal(input.date, 0, input.timeZone), input.timeZone),
       end: localIso(agreement.at, input.timeZone) });
   }
-  return { knownThrough: localIso(atLocal(addDays(last, 1), 0, input.timeZone), input.timeZone), intervals,
+  return { knownThrough: localIso(atLocal(addDays(last, 1), 0, input.timeZone), input.timeZone), intervals, bedtimes,
     ...(reserved.length ? { reserved } : {}), ...(excluded.length ? { excluded } : {}), ...(tomorrow ? { tomorrow } : {}) };
 }

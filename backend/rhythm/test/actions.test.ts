@@ -69,6 +69,7 @@ describe("集中枠を数える", () => {
     expect(plan).toEqual(run());
     expect(plan.allocations[0]).toMatchObject({ todayActions: 4, remainingActions: 9, unplacedActions: 1 });
     expect(plan.allocations[0]?.days.map(d => d.actionCount)).toEqual([4, 2, 2]);
+    expect(plan.availableByTask.get("a")).toEqual([4, 2, 2]);
     expect(plan.todayWork).toHaveLength(3);
   });
 });

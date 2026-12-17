@@ -68,13 +68,24 @@ export function eveningCandidates(tasks: PlanningTask[], rows: History[], now: s
     || a.id.localeCompare(b.id, "en")).slice(0, 2);
 }
 
-export function eveningGoal(candidates: ReturnType<typeof eveningCandidates>, nextDay: string, tomorrowStart?: string) {
-  const names = candidates.map(task => `「${task.title}」${task.stopped ? "の続き" : ""}`
-    + `（残り${String(task.remainingActions)}個、次は「${task.nextAction}」）`);
-  const when = tomorrowStart ? `次の開始候補は${tomorrowStart.slice(0, 16).replace("T", " ")}。量が多ければ小さな一歩に分ける案にする。`
+export interface PriorityTask { task: PlanningTask; hasStart: boolean }
+
+export function eveningGoal(candidates: ReturnType<typeof eveningCandidates>, nextDay: string, tomorrowStart?: string,
+  priority?: PriorityTask) {
+  const name = (task: typeof candidates[number]) => `「${task.title}」${task.stopped ? "の続き" : ""}`
+    + `（残り${String(task.remainingActions)}個、次は「${task.nextAction}」）`;
+  const when = priority?.hasStart ? "本人が変更を望まない限り、合意した開始時刻を動かさない。"
+    : tomorrowStart ? `次の開始候補は${tomorrowStart.slice(0, 16).replace("T", " ")}。量が多ければ小さな一歩に分ける案にする。`
     : `${nextDay}の開始時刻は空きが不明なので推測せず、小さな一歩に分ける案にする。`;
-  return `今日できたことを確かめ、今日はここまでと提案する。次の候補は${names.join("、予備は")}。`
-    + "一覧を読み上げず、本人が別の候補を選ばなければ先頭の1件だけを話す。もう終えたときや見送りなら話題を切り上げる。"
-    + `${nextDay}に回す案を先に出し、理由をまだ聞いていなければ「何か引っかかったこと、一つだけある？」と一度だけ聞く。答えは任意で、深追いしない。体調・病気・薬は記録しない。`
-    + when + "本人が合意した時刻だけを元の題名の plan の start に拾い、就寝時刻を確かめて短く終える。";
+  const close = when + "本人が合意した時刻だけを元の題名の plan の start に拾い、就寝時刻を確かめて短く終える。";
+  if (priority) {
+    const match = candidates.find(task => task.id === priority.task.id);
+    const start = priority.hasStart ? "合意済みの開始時刻" : `${nextDay}の開始時刻`;
+    return `${match ? name(match) : `「${priority.task.title}」`}は、先に${start}と個数を一つずつ相談する。`
+      + "就寝時刻を越える作業は勧めない。時刻を決めたくないときは引く。今日できたことも短く確かめる。" + close;
+  }
+  return `今日できたことを確かめ、今日はここまでと提案する。次の候補は${candidates.map(name).join("、予備は")}。`
+    + "一覧を読み上げず、本人が別の候補を選ばなければ先頭の1件だけを話す。もう終えたときは話題を切り上げる。"
+    + `${nextDay}の開始時刻と個数を相談し、理由をまだ聞いていなければ「何か引っかかったこと、一つだけある？」と一度だけ聞く。答えは任意で、深追いしない。体調・病気・薬は記録しない。`
+    + close;
 }

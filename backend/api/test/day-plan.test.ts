@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DEFAULT_PLACEMENT_HABIT } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
@@ -63,8 +65,11 @@ describe("通話で相談するタスクの不足情報", () => {
     expect(result.call_goal).toContain("このタスクは今日1個の案。次の1個は「下書きの一歩1」を09:30から。今日はこの数でいけそう？");
     expect(result.call_goal.match(/？/gu)).toHaveLength(1);
     expect(result.call_goal).not.toMatch(/整理|ゴール|何する|どないする|睡眠|天気/u);
-    expect(result.open_tasks).toContain("ゴール未設定");
-    expect(Object.keys(result)).toHaveLength(15);
+    expect(result.open_tasks).not.toContain("ゴール未設定");
+    expect(result.deadline_risk).toBe("締切が迫っているものはない");
+    const prompt = readFileSync(join(import.meta.dirname, "../../agent/system-prompt.md"), "utf8");
+    const fields = [...prompt.matchAll(/\{\{(\w+)\}\}/gu)].map(match => match[1]);
+    expect(new Set(Object.keys(result))).toEqual(new Set([...fields, "opening_line"]));
     expect(result.call_goal).toEqual((await variables([urgent, missing], kind)).call_goal);
     if (kind === "manual") expect(result.call_goal).toContain("本人の用件を優先");
   });
@@ -172,7 +177,7 @@ describe("夜に一緒に置き直す作業", () => {
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     }, () => 0);
     const result = variables("evening");
-    expect(Object.keys(result)).toHaveLength(15);
+    expect(result.deadline_risk).toBe("締切が迫っているものはない");
     expect(result.call_goal).toContain("「確認」（残り1個、次は「確認の一歩1」）、予備は「下書き」の続き");
     expect(result.call_goal).not.toMatch(/「資料」|なんで|なぜ|どうして|できなかった|やり残し|怠|失敗|サボ|反省|未達|責め/u);
     expect(result.call_goal.match(/？/gu)).toHaveLength(1);
@@ -245,7 +250,7 @@ describe("buildDayPlan", () => {
     }
   });
 
-  it("通話に渡す値に、案と締切とゴール未設定が入る", async () => {
+  it("通話に案と締切を渡し、未設定のゴールは載せない", async () => {
     const plan = await buildDayPlan(input);
     const variables = buildCallVariables({
       kind: "morning", now: input.now, timeZone: input.timeZone, profile, plan, tasks: input.tasks,
@@ -255,7 +260,7 @@ describe("buildDayPlan", () => {
     expect(variables.proposed_plan).toContain("今日は2個の案。次は");
     expect(variables.open_tasks).toContain("残り4個、次は「発表資料の一歩1」");
     expect([variables.proposed_plan, variables.open_tasks, variables.task_weights, variables.task_kinds].join(" ")).not.toMatch(/\d+分|所要時間|見積|何分|倍率/u);
-    expect(variables.open_tasks).toContain("ゴール未設定");
+    expect(variables.open_tasks).not.toContain("ゴール未設定");
     expect(variables.schedule).toBe("10:30-12:00 / 14:40-16:10");
     expect(variables.memory).toContain("レポートは水曜に出す");
     expect(variables.memory).toContain("移動は30分");
@@ -583,12 +588,12 @@ describe("チェックインの第一声", () => {
   });
 });
 
-describe("通話で伝える余裕の目安", () => {
+describe("通話の案に使う余裕の目安", () => {
   it.each([
     { level: "low", score: 30, tasks: [heavy],
-      note: "今日の余裕の目安は低め。休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。あくまで目安として伝え、体調やその原因は断定しない。" },
+      note: "今日の余裕の目安は低め。休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。余裕の目安や理由も話さず、体調やその原因は断定しない。" },
     { level: "low", score: 30, tasks: [normal],
-      note: "今日の余裕の目安は低め。休憩を長めに取りながら進める案にしてある。あくまで目安として伝え、体調やその原因は断定しない。" },
+      note: "今日の余裕の目安は低め。休憩を長めに取りながら進める案にしてある。余裕の目安や理由も話さず、体調やその原因は断定しない。" },
     { level: "good", score: 90, tasks: [normal, heavy], note: "今日の余裕の目安は高め。重い作業を前半に寄せる案にしてある。" },
     { level: "good", score: 90, tasks: [heavy], note: "今日の余裕の目安は高め。" },
     { level: "steady", score: 60, tasks: [normal], note: "今日の余裕の目安はいつもどおり。" },
