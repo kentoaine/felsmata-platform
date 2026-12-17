@@ -1,5 +1,11 @@
 begin;
 insert into auth.users values (md5('tree-api-owner')::uuid), (md5('tree-api-other')::uuid);
+create function pg_temp.reject_first_action() returns trigger language plpgsql as $$
+begin
+  raise sqlstate 'FM001' using message = '最初の節を保存できない';
+end $$;
+create trigger reject_first_action before insert on public.fm_task_nodes
+  for each row when (new.title = '保存失敗の検査') execute function pg_temp.reject_first_action();
 set local role authenticated;
 select set_config('request.jwt.claim.sub', md5('tree-api-owner')::uuid::text, true);
 
@@ -10,6 +16,49 @@ do $$ begin
     left join pg_proc f on f.pronamespace = 'public'::regnamespace and f.proname = rpc.name
     group by rpc.name, rpc.argc having count(f.oid) <> 1 or max(f.pronargs) <> rpc.argc
   ) then raise exception '木の保存・集中の記録で RPC 名または引数が一意に決まらない'; end if;
+end $$;
+
+do $$
+declare
+  task uuid;
+  inbox uuid;
+  closed uuid;
+  from_call uuid;
+begin
+  begin
+    perform public.fm_create_open_task('{"title":"保存失敗の検査","source":"manual"}');
+    raise exception '最初の節なしで登録できた';
+  exception when sqlstate 'FM001' then null; end;
+  if exists (select from public.fm_tasks where title = '保存失敗の検査')
+    then raise exception '最初の節の保存失敗でタスクが残った'; end if;
+  task := public.fm_create_open_task('{"title":"健康診断の予約","source":"manual","kind":"admin","quantity":1,
+    "goal":"予約済み","external_id":"test-open","planned_at":"2026-12-17T13:00:00+09:00","due_at":"2026-12-18T13:00:00+09:00"}');
+  if not exists (select from public.fm_tasks t join public.fm_task_nodes n on t.id = n.task_id
+      join public.fm_task_steps s on n.id = s.id where t.id = task and t.user_id = auth.uid() and t.status = 'open'
+      and t.decompose_failed and t.goal = '予約済み' and t.kind = 'admin' and t.quantity = 1 and t.external_id = 'test-open'
+      and t.planned_at = '2026-12-17T04:00:00Z' and t.due_at = '2026-12-18T04:00:00Z'
+      and n.title = t.title and n.is_action and n.origin = 'ai' and s.minutes = 25)
+    then raise exception '最初の行動と予定・量・旧版の一歩が保存されていない'; end if;
+  insert into public.fm_tasks (title,status,source) values ('受け入れ前','inbox','watch') returning id into inbox;
+  begin
+    update public.fm_tasks set status = 'open', title = '保存失敗の検査' where id = inbox;
+    raise exception '行動を保存できないのに受け入れられた';
+  exception when sqlstate 'FM001' then null; end;
+  if not exists (select from public.fm_tasks where id = inbox and title = '受け入れ前' and status = 'inbox')
+    or exists (select from public.fm_task_steps where task_id = inbox)
+    then raise exception '受け入れに失敗して元の Inbox に戻らなかった'; end if;
+  update public.fm_tasks set status = 'open', title = '受け入れた題名' where id = inbox;
+  update public.fm_tasks set status = 'open' where id = inbox;
+  insert into public.fm_tasks (title,status) values ('再開','done') returning id into closed;
+  update public.fm_tasks set status = 'open' where id = closed;
+  insert into public.fm_tasks (title,source) values ('通話から追加','call') returning id into from_call;
+  set constraints fm_call_task_action immediate;
+  set constraints fm_call_task_action deferred;
+  if exists (select from public.fm_tasks t where t.id in (inbox,closed,from_call) and
+      (select count(*) from public.fm_task_nodes n join public.fm_task_steps s on s.id = n.id
+        where n.task_id = t.id and n.title = t.title and n.origin = 'ai'
+        and n.is_action and n.done_at is null and s.minutes = 25) <> 1)
+    then raise exception '再開したタスク・追加したタスクに最初の行動がないか重複した'; end if;
 end $$;
 
 do $$
@@ -200,7 +249,8 @@ end $$;
 
 set local role anon;
 do $$ begin
-  if has_function_privilege(current_user, 'public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb)', 'execute')
+  if has_function_privilege(current_user, 'public.fm_create_open_task(jsonb)', 'execute')
+    or has_function_privilege(current_user, 'public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb)', 'execute')
     or has_function_privilege(current_user, 'public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text)', 'execute')
     or has_function_privilege(current_user, 'public.fm_finish_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text)', 'execute')
     then raise exception 'anon が編集や記録を実行できる'; end if;

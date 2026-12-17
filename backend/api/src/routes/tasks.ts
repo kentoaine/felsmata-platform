@@ -52,12 +52,6 @@ const decomposeRequest = z.strictObject({
 });
 
 async function startTree(db: Db, env: Env, task: TaskWithTree) {
-  if (task.fm_task_nodes.length === 0) {
-    await db.insert("fm_task_nodes", {
-      task_id: task.id, title: task.title, is_action: true, origin: "ai",
-    }, id);
-    task = await oneTask(db, task.id);
-  }
   await decomposeTaskTree(db, env, task);
   return oneTask(db, task.id);
 }
@@ -65,14 +59,17 @@ async function startTree(db: Db, env: Env, task: TaskWithTree) {
 async function createTask(db: Db, env: Env, input: NewTask) {
   const { kind, quantity } = taskSettings(input);
   const inbox = input.status === "inbox" || input.source === "import" || input.source === "watch";
-  const [task] = await db.insert("fm_tasks", {
+  const values = {
     title: input.title, category_id: input.categoryId, due_at: input.dueAt, planned_at: input.plannedAt,
-    status: inbox ? "inbox" : "open", source: input.source, goal: input.goal, external_id: input.externalId,
-    kind, quantity, decompose_failed: !inbox,
-  }, taskRow.extend({ updated_at: timestamp }));
+    source: input.source, goal: input.goal, external_id: input.externalId, kind, quantity,
+  };
+  if (!inbox) {
+    const taskId = await db.rpc("fm_create_open_task", { p_task: values }, z.uuid());
+    return startTree(db, env, await oneTask(db, taskId));
+  }
+  const [task] = await db.insert("fm_tasks", { ...values, status: "inbox", decompose_failed: false }, taskRow.extend({ updated_at: timestamp }));
   if (!task) throw new HttpError(502, "database_error");
-  const created = { ...task, fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [] };
-  return inbox ? created : startTree(db, env, created);
+  return { ...task, fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [] };
 }
 
 // 0.2.0 は種類を選んで追加した直後に、空の本文で自動的にもう一度分解を求める。

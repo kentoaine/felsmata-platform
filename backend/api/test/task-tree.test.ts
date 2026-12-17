@@ -149,6 +149,27 @@ describe("タスクの一括分解", () => {
 });
 
 describe("分解しない経路と失敗時の保持", () => {
+  it("最初の行動を保存できなければ新規タスクも開始の約束も作らない", async () => {
+    const state = setup({ failFirstAction: true });
+    const response = await state.post("/tasks", { title: "資料を確認する", plannedAt: now });
+    expect(response.status).toBe(502);
+    expect(state.rows).toEqual([]);
+    expect(state.requested).toEqual(["POST rpc/fm_create_open_task"]);
+    expect(state.model).not.toHaveBeenCalled();
+    expect(state.scheduler.agreed).toHaveLength(0);
+  });
+
+  it("受け入れ時の行動保存に失敗したら元の Inbox を保持する", async () => {
+    const row = taskRow({ status: "inbox", source: "watch" });
+    const original = structuredClone(row);
+    const state = setup({ rows: [row], failFirstAction: true });
+    const response = await state.patch(`/tasks/${row.id}`, { status: "open", title: "受け入れ後の題名", plannedAt: now });
+    expect(response.status).toBe(502);
+    expect(state.rows).toEqual([original]);
+    expect(state.scheduler.agreed).toHaveLength(0);
+    expect(state.model).not.toHaveBeenCalled();
+  });
+
   it.each(["watch", "import", "manual"])("Inbox 登録 %s は受け入れまで分けず、受け入れの再送・完了取り消しでは作り直さない", async source => {
     const state = setup();
     const created = await (await state.post("/tasks", { title: "資料", source, status: source === "manual" ? "inbox" : "open" })).json<TaskWithTree>();

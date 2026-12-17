@@ -37,6 +37,7 @@ interface Options {
   answer?: object;
   beforePlan?: (task: TaskWithTree) => void;
   failPlan?: "network" | "database" | "read";
+  failFirstAction?: boolean;
 }
 
 export function modelResult(value: object) {
@@ -75,6 +76,15 @@ export function setup(options: Options = {}) {
       if (task) options.beforePlan?.(task);
       return json(fakeReplaceTree(task, body));
     }
+    if (table === "rpc/fm_create_open_task") {
+      const { p_task } = z.strictObject({ p_task: z.record(z.string(), z.unknown()) }).parse(body);
+      const task = taskWithTree.parse({ ...taskRow(), ...p_task, decompose_failed: true });
+      if (options.failFirstAction) return Promise.resolve(new Response(null, { status: 503 }));
+      fakeNode(task, task.title);
+      project(task);
+      rows.push(task);
+      return json(task.id);
+    }
     if (table === "fm_tasks") {
       if (init.method === "POST") {
         const task = taskWithTree.parse(Object.assign(taskRow(), body));
@@ -85,6 +95,11 @@ export function setup(options: Options = {}) {
         const task = matches[0];
         if (!task || (filter("updated_at") && task.updated_at !== filter("updated_at"))
           || (filter("status") && task.status !== filter("status"))) return json([]);
+        const opening = task.status !== "open" && z.object({ status: z.string().optional() }).parse(body).status === "open";
+        if (opening && !task.fm_task_nodes.some(n => n.is_action)) {
+          if (options.failFirstAction) return Promise.resolve(new Response(null, { status: 503 }));
+          fakeNode(task, z.object({ title: z.string().optional() }).parse(body).title ?? task.title);
+        }
         Object.assign(task, body);
         project(task);
         return json([task]);
@@ -96,14 +111,6 @@ export function setup(options: Options = {}) {
       return json(matches);
     }
     if (table === "fm_task_nodes") {
-      if (init.method === "POST") {
-        const input = z.strictObject({ task_id: z.uuid(), title: z.string(), origin: z.literal("ai"), is_action: z.literal(true) }).parse(body);
-        const task = rows.find(row => row.id === input.task_id);
-        if (!task) throw new Error("missing task");
-        const node = fakeNode(task, input.title);
-        project(task);
-        return json([node]);
-      }
       return json(rows.flatMap(row => row.fm_task_nodes.filter(n => n.id === filter("id"))));
     }
     throw new Error("unexpected database request");

@@ -1,5 +1,37 @@
 begin;
 
+create function public.fm_create_open_task(p_task jsonb) returns uuid
+language plpgsql security invoker set search_path = '' as $$
+declare
+  task uuid;
+begin
+  insert into public.fm_tasks (title, category_id, due_at, planned_at, source, goal, external_id, kind, quantity, decompose_failed)
+    values (p_task->>'title', (p_task->>'category_id')::uuid, (p_task->>'due_at')::timestamptz,
+      (p_task->>'planned_at')::timestamptz, p_task->>'source', coalesce(p_task->>'goal', ''), p_task->>'external_id',
+      p_task->>'kind', (p_task->>'quantity')::integer, true)
+    returning id into task;
+  insert into public.fm_task_nodes (task_id, title, is_action, origin)
+    values (task, p_task->>'title', true, 'ai');
+  return task;
+end $$;
+
+create function fm_private.ensure_open_task_action() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  insert into public.fm_task_steps (user_id, task_id, title)
+    select t.user_id, t.id, t.title from public.fm_tasks t
+      where t.id = new.id and t.status = 'open' and not exists (
+        select from public.fm_task_nodes n where n.task_id = t.id and n.is_action and n.archived_at is null
+      );
+  return null;
+end $$;
+revoke all on function fm_private.ensure_open_task_action() from public, anon, authenticated;
+create trigger fm_open_task_action after update of status on public.fm_tasks
+  for each row when (old.status <> 'open' and new.status = 'open') execute function fm_private.ensure_open_task_action();
+create constraint trigger fm_call_task_action after insert on public.fm_tasks
+  deferrable initially deferred for each row when (new.status = 'open' and new.source = 'call')
+  execute function fm_private.ensure_open_task_action();
+
 -- 元の木の入れ替えと同じロックの中で、分類と根の完了基準も確定する。
 create function public.fm_save_task_tree(
   p_task_id uuid, p_nodes jsonb, p_expected_done_ids uuid[], p_expected_updated_at timestamptz,
@@ -110,10 +142,10 @@ begin
   return true;
 end $$;
 
-revoke all on function public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
+revoke all on function public.fm_create_open_task(jsonb), public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
   public.fm_finish_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text),
   public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb) from public, anon;
-grant execute on function public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
+grant execute on function public.fm_create_open_task(jsonb), public.fm_save_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text),
   public.fm_finish_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text),
   public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb) to authenticated;
 
