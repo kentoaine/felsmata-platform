@@ -117,7 +117,11 @@ actor SampleServer {
                 if parts.last == "decompose" { tasks.decompose(at: found) }
                 if parts.last == "nodes" {
                     let input = try APIClient.decoder.decode(NewTaskNode.self, from: body)
-                    guard tasks.add(input, at: found) else { return try reply(["error": "invalid_parent"], status: 400) }
+                    do {
+                        try tasks.add(input, at: found)
+                    } catch APIClient.Failure.server(let status, let code) {
+                        return try reply(["error": code], status: status)
+                    }
                     return try reply(tasks.rows[found], status: 201)
                 }
             }

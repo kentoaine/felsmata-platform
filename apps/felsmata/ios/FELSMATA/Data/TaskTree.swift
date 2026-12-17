@@ -63,19 +63,21 @@ struct TaskTree: Equatable {
     let unfinishedGoals: [TaskNode]
     let actions: [TaskNode]
     let progress: ActionProgress
+    private let depths: [UUID: Int]
     private let visibleSiblings: [UUID?: [UUID]]
     private let siblingIndex: [UUID: Int]
 
     init(_ nodes: [TaskNode]) {
         let children = Dictionary(grouping: nodes.filter { $0.archivedAt == nil }.sorted(by: TaskNode.precedes), by: \.parentId)
-        var visited: Set<UUID> = []
+        var depths: [UUID: Int] = [:]
         var rows: [Row] = []
         var unfinishedGoals: [TaskNode] = []
         func visit(_ ancestors: [UUID]) -> ActionProgress {
             var result = ActionProgress()
-            for node in children[ancestors.last, default: []] where visited.insert(node.id).inserted {
+            for node in children[ancestors.last, default: []] where depths[node.id] == nil {
                 let index = rows.count
                 rows.append(Row(node: node, ancestors: ancestors, progress: ActionProgress()))
+                depths[node.id] = rows[index].depth
                 let count = node.isAction
                     ? ActionProgress(done: node.done ? 1 : 0, total: 1)
                     : visit(ancestors + [node.id])
@@ -93,6 +95,7 @@ struct TaskTree: Equatable {
         self.nodes = nodes
         self.rows = rows
         self.unfinishedGoals = unfinishedGoals
+        self.depths = depths
         actions = rows.compactMap { $0.node.isAction ? $0.node : nil }
         visibleSiblings = Dictionary(grouping: rows, by: { $0.node.parentId }).mapValues { $0.map(\.id) }
         var indices: [UUID: Int] = [:]
@@ -104,9 +107,12 @@ struct TaskTree: Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.nodes == rhs.nodes }
 
-    func allowsAddition(atParentDepth depth: Int, isAction: Bool) -> Bool {
-        let required = isAction ? 1 : 2
-        return depth + required <= Self.maximumDepth && actions.count < Self.maximumActions
+    func depth(of id: UUID) -> Int? { depths[id] }
+
+    func allowsAddition(atParentDepth depth: Int, isAction: Bool, includingFirstAction: Bool = true) -> Bool {
+        if (isAction || includingFirstAction) && actions.count >= Self.maximumActions { return false }
+        let required = !isAction && includingFirstAction ? 2 : 1
+        return depth + (isAction ? 1 : 2) <= Self.maximumDepth
             && nodes.filter { $0.archivedAt == nil }.count + required <= Self.maximumNodes
     }
 

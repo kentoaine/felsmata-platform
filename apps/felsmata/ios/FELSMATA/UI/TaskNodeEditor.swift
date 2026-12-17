@@ -50,6 +50,22 @@ struct TaskNodeDraft: Identifiable {
             return .edit(id, TaskNodePatch(title: name, doneCriteria: doneCriteria))
         }
     }
+
+    @MainActor
+    mutating func save(in taskID: UUID, store: Store) async throws -> UUID? {
+        guard let edit else { throw APIClient.Failure.server(status: 400, code: "invalid_input") }
+        let existing = Set(store.task(taskID)?.nodes.map(\.id) ?? [])
+        let result = try await store.editTree(edit, in: taskID)
+        guard case .add(let input) = edit else { return nil }
+        guard needsFirstAction else { return input.parentId }
+        guard let goal = result.fmTaskNodes?.first(where: {
+            !existing.contains($0.id) && !$0.isAction && $0.parentId == input.parentId && $0.title == input.title
+        }) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+        self = Self(mode: .add(parent: goal.id), isAction: true, title: firstAction)
+        guard let action = self.edit else { throw APIClient.Failure.server(status: 400, code: "invalid_input") }
+        try await store.editTree(action, in: taskID)
+        return goal.id
+    }
 }
 
 struct TaskNodeEditor: View {
@@ -111,31 +127,17 @@ struct TaskNodeEditor: View {
     }
 
     private func save() async {
-        guard !saving, let edit = draft.edit else { return }
+        guard !saving, canSave else { return }
         saving = true
         defer { saving = false }
-        var createdGoal = false
+        var pending = draft
         do {
-            let existing = Set(store.task(taskID)?.nodes.map(\.id) ?? [])
-            let result = try await store.editTree(edit, in: taskID)
-            var parent: UUID?
-            if case .add(let input) = edit {
-                parent = input.parentId
-                if draft.needsFirstAction {
-                    guard let added = result.fmTaskNodes?.first(where: {
-                        !existing.contains($0.id) && !$0.isAction && $0.parentId == input.parentId && $0.title == input.title
-                    }) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
-                    createdGoal = true
-                    parent = added.id
-                    let first = draft.firstAction
-                    draft = .new(parent: added.id, isAction: true)
-                    draft.title = first
-                    if let action = draft.edit { try await store.editTree(action, in: taskID) }
-                }
-            }
+            let parent = try await pending.save(in: taskID, store: store)
             saved(parent)
             dismiss()
         } catch {
+            let createdGoal = draft.needsFirstAction && pending.isAction
+            draft = pending
             message = (createdGoal ? "ゴールは保存しました。行動の" : "") + TaskTreeEdit.message(for: error)
         }
     }

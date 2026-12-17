@@ -91,14 +91,41 @@ struct SampleTasks {
 
     mutating func decompose(at index: Int) { Self.decompose(&rows[index]) }
 
-    mutating func add(_ input: NewTaskNode, at index: Int) -> Bool {
+    private static func siblingKey(_ title: String) -> String {
+        title.precomposedStringWithCompatibilityMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+
+    private static func checkedTitle(_ title: String, in nodes: [TaskNode], parent: UUID?, except: UUID? = nil) throws -> String {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.utf16.count <= TaskAddDraft.titleLimit else {
+            throw APIClient.Failure.server(status: 400, code: "invalid_input")
+        }
+        let key = siblingKey(name)
+        if nodes.contains(where: { $0.id != except && $0.parentId == parent && siblingKey($0.title) == key }) {
+            throw APIClient.Failure.server(status: 409, code: "duplicate_node")
+        }
+        return name
+    }
+
+    mutating func add(_ input: NewTaskNode, at index: Int) throws {
         var nodes = rows[index].fmTaskNodes ?? []
-        if let id = input.parentId, !nodes.contains(where: { !$0.isAction && $0.id == id }) { return false }
+        let tree = TaskTree(nodes)
+        var depth = 0
+        if let id = input.parentId {
+            guard let parent = nodes.first(where: { $0.id == id }), let parentDepth = tree.depth(of: id) else {
+                throw APIClient.Failure.server(status: 404, code: "node_not_found")
+            }
+            guard !parent.isAction else { throw APIClient.Failure.server(status: 422, code: "invalid_parent") }
+            depth = parentDepth
+        }
+        guard tree.allowsAddition(atParentDepth: depth, isAction: input.isAction, includingFirstAction: false) else {
+            throw APIClient.Failure.server(status: 422, code: "tree_limit")
+        }
+        let name = try Self.checkedTitle(input.title, in: nodes, parent: input.parentId)
         let last = nodes.filter { $0.parentId == input.parentId }.map(\.position).max() ?? -1
-        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: input.title, doneCriteria: input.doneCriteria,
+        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: name, doneCriteria: input.doneCriteria,
                               isAction: input.isAction, position: last + 1, origin: "user"))
         rows[index].fmTaskNodes = nodes
-        return true
     }
 
     mutating func changeNode(_ id: UUID, patch: TaskNodePatch?) throws -> TaskDTO? {
@@ -108,24 +135,32 @@ struct SampleTasks {
         let edit = patch.map { TaskTreeEdit.edit(id, $0) } ?? .delete(id)
         try edit.validate(in: TaskTree(nodes), isDone: rows[index].status == "done")
         if let patch {
-            if let title = patch.title { nodes[i].title = title }
+            if (nodes[i].isAction && patch.doneCriteria != nil) || (!nodes[i].isAction && patch.done != nil) {
+                throw APIClient.Failure.server(status: 422, code: "invalid_node_change")
+            }
+            let original = nodes[i]
+            if let title = patch.title {
+                nodes[i].title = try Self.checkedTitle(title, in: nodes, parent: original.parentId, except: id)
+            }
             if let criteria = patch.doneCriteria { nodes[i].doneCriteria = criteria }
             if let position = patch.position {
                 var siblings = nodes.indices.filter { nodes[$0].parentId == nodes[i].parentId && $0 != i }
                     .sorted { TaskNode.precedes(nodes[$0], nodes[$1]) }
-                guard (0...siblings.count).contains(position) else { return nil }
-                siblings.insert(i, at: position)
+                guard position >= 0 else { throw APIClient.Failure.server(status: 400, code: "invalid_input") }
+                siblings.insert(i, at: min(position, siblings.count))
                 for (rank, j) in siblings.enumerated() { nodes[j].position = rank }
             }
+            if nodes[i] != original { nodes[i].origin = "user" }
             if let done = patch.done {
-                guard nodes[i].isAction else { return nil }
-                nodes[i].doneAt = done ? now : nil
+                nodes[i].doneAt = done ? nodes[i].doneAt ?? now : nil
                 let allDone = nodes.filter(\.isAction).allSatisfy(\.done)
                 rows[index].status = allDone ? "done" : "open"
                 rows[index].completedAt = allDone ? now : nil
             }
         } else {
-            guard !nodes.contains(where: { $0.parentId == id }) else { return nil }
+            guard !nodes.contains(where: { $0.parentId == id }) else {
+                throw APIClient.Failure.server(status: 409, code: "node_has_children")
+            }
             nodes.remove(at: i)
         }
         rows[index].fmTaskNodes = nodes

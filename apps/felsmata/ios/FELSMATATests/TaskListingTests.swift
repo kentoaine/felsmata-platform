@@ -110,8 +110,7 @@ struct TaskListingTests {
         let visible = CGRect(x: 0, y: 0, width: host.view.bounds.width, height: inputTop)
 
         func fullyVisible(_ element: NSObject) -> Bool {
-            let frame = element.accessibilityFrame
-            return !frame.isEmpty && visible.contains(frame)
+            !element.accessibilityFrame.isEmpty && visible.contains(element.accessibilityFrame)
         }
 
         let card = try #require(bottomView)
@@ -125,16 +124,14 @@ struct TaskListingTests {
         try #require(header.accessibilityActivate())
 
         let fitsEntireCard = actionCount == 2
-        let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            let elements = accessibilityElements(in: card)
-            let detail = elements.first { element in
-                let label = element.accessibilityLabel ?? ""
-                return fitsEntireCard ? label == "取り組む" : label.contains("手順")
-            }
-            return detail.map(fullyVisible) == true
-        }, object: nil)
-        let result = await XCTWaiter.fulfillment(of: [revealed], timeout: 3)
-        #expect(result == .completed)
+        func waitForVisible(_ label: String) async throws {
+            let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                accessibilityElements(in: card).first { $0.accessibilityLabel == label }.map(fullyVisible) == true
+            }, object: nil)
+            let result = await XCTWaiter.fulfillment(of: [revealed], timeout: 3)
+            try #require(result == .completed)
+        }
+        try await waitForVisible(fitsEntireCard ? "分け直す" : "手順")
 
         try #require(card.window === window)
         let expanded = accessibilityElements(in: card)
@@ -148,12 +145,19 @@ struct TaskListingTests {
         let actions = expanded.filter { $0.accessibilityLabel == "手順" }
         let requiredActions = fitsEntireCard ? actionCount : 1
         try #require(actions.count >= requiredActions)
-        for action in actions.prefix(requiredActions) {
-            #expect(fullyVisible(action))
-        }
+        for action in actions.prefix(requiredActions) { #expect(fullyVisible(action)) }
         if fitsEntireCard {
-            let start = try #require(expanded.first { $0.accessibilityLabel == "取り組む" })
-            #expect(fullyVisible(start))
+            let starts = expanded.filter { $0.accessibilityLabel == "取り組む" }
+            #expect(starts.count == actionCount)
+            for start in starts { #expect(fullyVisible(start)) }
+        } else {
+            let ancestors = sequence(first: card) { $0.superview }
+            let scroll = try #require(ancestors.first { $0 is UIScrollView } as? UIScrollView)
+            let offset = scroll.contentOffset
+            let end = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            scroll.setContentOffset(CGPoint(x: offset.x, y: end), animated: false)
+            try await waitForVisible("分け直す")
+            scroll.setContentOffset(offset, animated: false)
         }
 
         try #require(openHeader.accessibilityActivate())
