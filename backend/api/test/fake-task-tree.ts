@@ -80,11 +80,17 @@ export function fakeEditNode(task: TaskWithTree | undefined, body: unknown) {
   const { p_task_id, p_node_id, p_change: change, p_expected_updated_at } = editArgs.parse(body);
   if (!task || task.id !== p_task_id) return null;
   if (task.updated_at !== p_expected_updated_at) return false;
+  const undo = task.status === "done" && p_node_id && change.done_at === null
+    && Object.keys(change).every(key => key === "done_at" || key === "plan_date");
+  if (task.status !== "open" && !undo) return false;
   const node = p_node_id ? task.fm_task_nodes.find(n => n.id === p_node_id) : fakeNode(task, change.title ?? "", {
-    is_action: change.is_action, parent_id: change.parent_id ?? null,
+    is_action: change.is_action, parent_id: change.parent_id ?? null, origin: "user",
   });
   if (!node) return null;
-  node.origin = "user";
+  if (undo && !node.is_action) return false;
+  if (change.archive && (task.fm_task_nodes.some(n => n.parent_id === node.id)
+    || (node.is_action && !task.fm_task_nodes.some(n => n !== node && n.is_action && !n.done_at)))) return false;
+  const before = { ...node };
   if (change.title) node.title = change.title;
   if (change.done_criteria) node.done_criteria = change.done_criteria;
   if (change.position !== undefined) {
@@ -92,6 +98,8 @@ export function fakeEditNode(task: TaskWithTree | undefined, body: unknown) {
     siblings.splice(change.position, 0, node);
     siblings.forEach((n, index) => { n.position = index; });
   }
+  if (node.title !== before.title || node.done_criteria !== before.done_criteria || node.position !== before.position
+    || node.parent_id !== before.parent_id) node.origin = "user";
   if (change.done_at !== undefined) {
     node.done_at = change.done_at;
     const done = task.fm_task_nodes.filter(n => n.is_action).every(n => n.done_at);

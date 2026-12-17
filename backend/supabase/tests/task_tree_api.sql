@@ -137,6 +137,67 @@ begin
     then raise exception '他人の木や集中記録に書き込めた'; end if;
 end $$;
 
+do $$
+declare
+  task uuid;
+  action uuid;
+  other uuid;
+  version timestamptz;
+  finish jsonb := jsonb_build_object('done_at',now(),'plan_date',current_date);
+  undo jsonb := jsonb_build_object('done_at',null,'plan_date',current_date);
+  tree jsonb := '[{"key":"a","title":"提出","is_action":true}]';
+begin
+  insert into public.fm_tasks (title, status) values ('進捗の確認', 'inbox') returning id into task;
+  insert into public.fm_task_steps (task_id, title) values (task, '準備') returning id into action;
+  select updated_at into version from public.fm_tasks where id = task;
+  if public.fm_edit_task_node(task, action, version, finish) is distinct from false
+    or public.fm_edit_task_node(task, action, version, undo) is distinct from false
+    or public.fm_edit_task_node(task, action, version, '{"title":"改名"}') is distinct from false
+    or public.fm_edit_task_node(task, action, version, '{"archive":true}') is distinct from false
+    or public.fm_edit_task_node(task, null, version, '{"title":"追加","is_action":true}') is distinct from false
+    or public.fm_replace_task_tree(task, tree) is distinct from '{"conflict":true}'::jsonb
+    then raise exception 'Inbox の節を変更できた'; end if;
+  update public.fm_tasks set status = 'open' where id = task returning updated_at into version;
+  if public.fm_edit_task_node(task, action, version, '{"archive":true}') is distinct from false
+    then raise exception '最後の行動を削除できた'; end if;
+  begin
+    update public.fm_task_nodes set archived_at = now() where id = action;
+    set constraints fm_require_remaining_action immediate;
+    raise exception '直接退避で空にできた';
+  exception when check_violation then null; end;
+  begin
+    delete from public.fm_task_steps where id = action;
+    set constraints fm_require_remaining_action immediate;
+    raise exception '旧表から最後の行動を削除できた';
+  exception when check_violation then null; end;
+  if public.fm_edit_task_node(task, action, version, finish) is distinct from true
+    then raise exception '行動を完了できなかった'; end if;
+  if not exists (select from public.fm_task_nodes where id = action and origin = 'ai' and done_at is not null)
+    then raise exception '完了だけで本人編集になった'; end if;
+  select updated_at into strict version from public.fm_tasks where id = task and status = 'done';
+  if public.fm_edit_task_node(task, action, version, undo || '{"position":0}') is distinct from false
+    or public.fm_edit_task_node(task, action, version, '{"title":"改名"}') is distinct from false
+    or public.fm_edit_task_node(task, action, version, '{"archive":true}') is distinct from false
+    or public.fm_edit_task_node(task, null, version, '{"title":"追加","is_action":true}') is distinct from false
+    then raise exception '完了済みの木を編集できた'; end if;
+  if public.fm_edit_task_node(task, action, version, undo) is distinct from true
+    then raise exception '行動の完了を取り消せなかった'; end if;
+  if not exists (select from public.fm_task_nodes where id = action and origin = 'ai' and done_at is null)
+    then raise exception '完了取り消しだけで本人編集になった'; end if;
+  select updated_at into strict version from public.fm_tasks where id = task and status = 'open';
+  perform public.fm_edit_task_node(task, action, version, '{"title":"準備","position":0}');
+  perform public.fm_replace_task_tree(task, tree);
+  set constraints fm_require_remaining_action immediate;
+  set constraints fm_require_remaining_action deferred;
+  if exists (select from public.fm_task_nodes where id = action)
+    then raise exception '取り消した AI の行動を置き換えられない'; end if;
+  select id into strict other from public.fm_task_nodes where task_id = task and is_action;
+  insert into public.fm_task_steps (task_id, title, done_at) values (task, '完了済み', now());
+  select updated_at into version from public.fm_tasks where id = task;
+  if public.fm_edit_task_node(task, other, version, '{"archive":true}') is distinct from false
+    then raise exception '完了済みだけ残して未完了の行動を削除できた'; end if;
+end $$;
+
 set local role anon;
 do $$ begin
   if has_function_privilege(current_user, 'public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb)', 'execute')

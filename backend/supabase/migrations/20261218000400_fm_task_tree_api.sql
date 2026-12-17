@@ -44,15 +44,18 @@ create function public.fm_edit_task_node(
 language plpgsql security invoker set search_path = '' as $$
 declare
   version timestamptz;
+  task_status text;
   target uuid := p_node_id;
   parent uuid;
+  action boolean;
   slot integer := (p_change->>'position')::integer;
   shifted_ai uuid[];
 begin
-  select updated_at into version from public.fm_tasks where id = p_task_id for update;
+  select updated_at, status into version, task_status from public.fm_tasks where id = p_task_id for update;
   if not found then return null; end if;
   if version is distinct from p_expected_updated_at then return false; end if;
   if target is null then
+    if task_status <> 'open' then return false; end if;
     parent := (p_change->>'parent_id')::uuid;
     if parent is not null and not exists (select from public.fm_task_nodes
       where task_id = p_task_id and id = parent and not is_action and archived_at is null)
@@ -63,17 +66,24 @@ begin
         where task_id = p_task_id and parent_id is not distinct from parent and archived_at is null
       returning id into target;
   else
-    select parent_id into parent from public.fm_task_nodes
+    select parent_id, is_action into parent, action from public.fm_task_nodes
       where task_id = p_task_id and id = target and archived_at is null;
     if not found then return null; end if;
+    if task_status <> 'open' and not (task_status = 'done' and action
+      and (p_change - 'plan_date') = '{"done_at":null}'::jsonb) then return false; end if;
     if (p_change->>'archive')::boolean then
       if exists (select from public.fm_task_nodes where task_id = p_task_id and parent_id = target and archived_at is null)
+        then return false; end if;
+      if action and not exists (select from public.fm_task_nodes where task_id = p_task_id
+          and id <> target and is_action and archived_at is null and done_at is null)
         then return false; end if;
       update public.fm_task_nodes set archived_at = clock_timestamp() where id = target;
       return true;
     end if;
-    update public.fm_task_nodes set title = coalesce(p_change->>'title', title),
-      done_criteria = coalesce(p_change->>'done_criteria', done_criteria), origin = 'user' where id = target;
+    if p_change ?| array['title','done_criteria'] then
+      update public.fm_task_nodes set title = coalesce(p_change->>'title', title),
+        done_criteria = coalesce(p_change->>'done_criteria', done_criteria) where id = target;
+    end if;
     if p_change ? 'done_at' then
       perform public.fm_set_node_done(target, (p_change->>'done_at')::timestamptz, (p_change->>'plan_date')::date);
       if not found then raise check_violation using message = 'expected active action'; end if;

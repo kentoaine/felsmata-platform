@@ -176,11 +176,14 @@ describe("本人のタスクの節", () => {
     if (!child) throw new Error("missing action");
     expect(child.origin).toBe("user");
     expect((await state.send(`/nodes/${parent.id}`, "DELETE")).status).toBe(409);
+    expect((await state.send(`/nodes/${child.id}`, "DELETE")).status).toBe(409);
+    expect(row.fm_task_steps[0]?.id).toBe(child.id);
+    expect((await state.post(path, { title: "提出する", isAction: true })).status).toBe(201);
     expect((await state.send(`/nodes/${child.id}`, "DELETE")).status).toBe(204);
-    expect(row.fm_task_steps).toEqual([]);
+    expect(row.fm_task_steps.map(step => step.title)).toEqual(["提出する"]);
     expect(state.edited.at(-1)).toMatchObject({ p_node_id: child.id, p_change: { archive: true } });
     expect((await state.send(`/nodes/${parent.id}`, "DELETE")).status).toBe(204);
-    expect(row.fm_task_nodes).toEqual([]);
+    expect(row.fm_task_nodes).toMatchObject([{ title: "提出する" }]);
   });
 
   it("行動を完了・取り消しし、合意した開始時刻の同期と計画日の引き渡しを維持する", async () => {
@@ -190,15 +193,47 @@ describe("本人のタスクの節", () => {
     const state = setup({ rows: [row] });
     const path = `/nodes/${child.id}`;
     const done = await state.patch(path, { done: true });
-    expect(await done.json()).toMatchObject({ status: "done", fm_task_nodes: [{ origin: "user", done_at: expect.any(String) as string }] });
+    expect(await done.json()).toMatchObject({ status: "done", fm_task_nodes: [{ origin: "ai", done_at: expect.any(String) as string }] });
     const restored = await state.patch(path, { done: false });
-    expect(await restored.json()).toMatchObject({ status: "open", fm_task_nodes: [{ origin: "user", done_at: null }] });
+    expect(await restored.json()).toMatchObject({ status: "open", fm_task_nodes: [{ origin: "ai", done_at: null }] });
     expect(state.edited).toMatchObject([
       { p_change: { done_at: expect.any(String) as string, plan_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) as string } },
       { p_change: { done_at: null } },
     ]);
     expect(state.scheduler.agreed).toHaveLength(2);
     expect(state.requested.join(" ")).not.toMatch(/actuals|weights/u);
+    expect((await state.post(`/tasks/${row.id}/decompose`, { force: true })).status).toBe(200);
+    expect(row.fm_task_nodes).toMatchObject([{ title: "資料を送る", origin: "ai" }]);
+    expect(row.fm_task_nodes[0]?.id).not.toBe(child.id);
+  });
+
+  it.each(["done", "inbox"] as const)("%s の追加・変更・削除は断り、取り消しとの抱き合わせも許さない", async status => {
+    const { row, last } = tree();
+    row.status = status;
+    last.done_at = now;
+    const state = setup({ rows: [row] });
+    const path = `/nodes/${last.id}`;
+    expect((await state.post(`/tasks/${row.id}/nodes`, { title: "追加", isAction: true })).status).toBe(409);
+    for (const change of [{ title: "改名" }, { position: 1 }, { done: true }, { done: false, title: "別名" }]) {
+      expect((await state.patch(path, change)).status).toBe(409);
+    }
+    if (status === "inbox") expect((await state.patch(path, { done: false })).status).toBe(409);
+    expect((await state.send(path, "DELETE")).status).toBe(409);
+    expect(state.edited).toEqual([]);
+  });
+
+  it("未完了の行動が残らない削除は断り、完了の切り替えや同じ値の再送で作り手を変えない", async () => {
+    const { row, child, last } = tree();
+    const state = setup({ rows: [row] });
+    expect((await state.patch(`/nodes/${last.id}`, { title: last.title, done: true })).status).toBe(200);
+    expect(last.origin).toBe("ai");
+    const response = await state.send(`/nodes/${child.id}`, "DELETE");
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "last_action" });
+    expect((await state.patch(`/nodes/${last.id}`, { position: 0 })).status).toBe(200);
+    expect(last.origin).toBe("user");
+    expect((await state.patch(`/nodes/${last.id}`, { done: false })).status).toBe(200);
+    expect(last.origin).toBe("user");
   });
 
   it("別タスクや本人に見えない節は変更・削除・親指定できない", async () => {
