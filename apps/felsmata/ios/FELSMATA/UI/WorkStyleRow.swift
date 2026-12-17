@@ -14,10 +14,10 @@ struct WorkStyleRow: View {
                 Text("\(kind) / \(phase)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text2)
-                chip(WorkStyle.chip(change: weight.change, multiplier: weight.multiplier), color: Theme.blue)
+                chip(WorkStyle.chip(skip: weight.skip), color: Theme.blue)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(kind)の\(phase)を\(WorkStyle.chip(change: weight.change, multiplier: weight.multiplier))")
+            .accessibilityLabel("\(kind)の\(phase)を\(WorkStyle.chip(skip: weight.skip))")
         } else {
             Text(title).font(.system(size: 15, weight: .semibold))
         }

@@ -4,7 +4,7 @@ import Testing
 
 struct CaptureWireTests {
     private let metadata = WatchCaptureMetadata(id: UUID(), finishedAt: Date(timeIntervalSince1970: 1_800_000_000))
-    private let candidate = WatchCandidate(id: UUID(), title: "予定を確認", minutes: nil)
+    private let candidate = WatchCandidate(id: UUID(), title: "予定を確認")
 
     @Test func recordingMetadataSurvivesPropertyListTransfer() throws {
         let bytes = try PropertyListSerialization.data(fromPropertyList: metadata.dictionary, format: .binary, options: 0)

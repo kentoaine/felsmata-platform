@@ -1,0 +1,156 @@
+import Foundation
+import Testing
+@testable import FELSMATA
+
+@MainActor
+struct TaskTreeStoreTests {
+    @Test func sampleUsesOneRowPerActionAndDoesNotChooseANewNextActionLocally() async throws {
+        let now = try #require(Timestamp.parse("2026-12-11T10:00:00+09:00"))
+        let server = SampleServer(now: now)
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        store.rebuild(now: now)
+        let first = try #require(store.nextAction)
+        let rows = store.timeline.filter { $0.kind == .task }
+        #expect(rows.count == 3)
+        #expect(rows.map(\.isAgreed) == [true, false, false])
+        #expect(rows.map(\.isNext) == [true, false, false])
+        #expect(rows.first?.target?.nodeID == first.action.id)
+        #expect(Set(rows.compactMap(\.target?.nodeID)).count == 3)
+        #expect(store.plan?.actionCount == 3)
+        #expect(first.task.progress == ActionProgress(done: 1, total: 4))
+        #expect(store.plan?.spread?.first?.todayActions == 1)
+        #expect(store.plan?.spread?.first?.remainingActions == 3)
+        store.plan?.nextAction = nil
+        #expect(store.nextAction == nil)
+        #expect(store.watchActionTitle == nil)
+    }
+
+    @Test func sampleRoundTripsGoalActionTitleOrderAndLeafDeletion() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let task = try #require(store.nextAction?.task)
+        let id = task.id
+        try await store.editTree(.root(title: "資料", goal: "資料を渡した。"), in: id)
+        #expect(store.task(id)?.goal == "資料を渡した。")
+        #expect(store.task(id)?.title == "資料")
+        let goal = NewTaskNode(parentId: nil, title: "図版", isAction: false, doneCriteria: "図が読める。")
+        let added = try await store.editTree(.add(goal), in: id)
+        let parent = try #require(added.fmTaskNodes?.first { $0.title == "図版" })
+        #expect(store.task(id)?.tree.rows.contains { $0.id == parent.id } == false)
+        let action = NewTaskNode(parentId: parent.id, title: "ラベルを付ける", isAction: true)
+        let updated = try await store.editTree(.add(action), in: id)
+        let leaf = try #require(updated.fmTaskNodes?.first { $0.parentId == parent.id })
+        #expect(store.task(id)?.progress.total == task.progress.total + 1)
+        let patch = TaskNodePatch(title: "グラフ", doneCriteria: "軸に単位がある。", position: 0)
+        try await store.editTree(.edit(parent.id, patch), in: id)
+        let first = try #require(store.task(id)?.tree.rows.first)
+        #expect(first.node.title == "グラフ" && first.node.doneCriteria == patch.doneCriteria)
+        #expect(first.progress == ActionProgress(done: 0, total: 1))
+        #expect(store.nextAction?.action.id == leaf.id)
+        try await store.editTree(.edit(leaf.id, TaskNodePatch(title: "単位を入れる")), in: id)
+        #expect(store.nextAction?.action.title == "単位を入れる")
+        let save = try #require(store.toggle(action: leaf.id, in: id))
+        await save.value
+        #expect(store.task(id)?.tree.rows.first?.progress.done == 1)
+        let undo = try #require(store.toggle(action: leaf.id, in: id))
+        await undo.value
+        #expect(store.task(id)?.tree.rows.first?.progress.done == 0)
+        try await store.editTree(.delete(leaf.id), in: id)
+        #expect(store.task(id)?.tree.rows.contains { $0.id == parent.id } == false)
+        #expect(store.task(id)?.progress == task.progress)
+        try await store.editTree(.delete(parent.id), in: id)
+        #expect(store.task(id)?.nodes.contains { $0.id == parent.id } == false)
+        let requests = await server.requests
+        #expect(requests.contains("DELETE /v1/nodes/\(leaf.id.uuidString.lowercased())"))
+        #expect(requests.contains("GET /v1/tasks/\(id.uuidString.lowercased())"))
+        #expect(!requests.contains { $0.contains("/steps/") })
+    }
+
+    @Test func completionFromLockScreenMustMatchTheCurrentSession() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let first = try #require(store.nextAction)
+        let now = Date.now
+        store.startFocus(on: first.task.id, nodeID: first.action.id, now: now)
+        let original = try #require(store.focusTracker.session)
+        await store.focusTracker.flush()?.value
+        let opening = try #require(await server.recordings.first)
+        #expect(opening.endReason == nil && opening.nodeId == first.action.id)
+        #expect(store.watchActionTitle == first.action.title)
+        store.restoreFocus(now: now.addingTimeInterval(1_520))
+        #expect(store.focusTracker.session?.phase == .focusEnded)
+        #expect(store.nextAction?.action.id == first.action.id)
+        store.handleFocus(.takeBreak, at: now.addingTimeInterval(1_530))
+        #expect(store.watchActionTitle == "休憩中")
+        await store.completeFromLockScreen(id: original.id, at: now.addingTimeInterval(1_600))
+        #expect(store.focusTracker.session?.phase == .resting)
+        store.restoreFocus(now: now.addingTimeInterval(1_900))
+        #expect(store.watchActionTitle == TaskCopy.breakEnded)
+        store.handleFocus(.continueFocus, at: now.addingTimeInterval(1_910))
+        let second = try #require(store.focusTracker.session)
+        #expect(second.id != original.id)
+        await store.completeFromLockScreen(id: original.id, at: now.addingTimeInterval(1_920))
+        #expect(store.focusTracker.session?.phase == .working)
+        #expect(store.task(first.task.id)?.doneCount == first.task.doneCount)
+        await store.completeFromLockScreen(id: second.id, at: now.addingTimeInterval(1_930))
+        await store.completeFromLockScreen(id: second.id, at: now.addingTimeInterval(1_940))
+        #expect(store.task(first.task.id)?.doneCount == first.task.doneCount + 1)
+        #expect(store.focusTracker.session?.needsActionSave == false)
+        let next = try #require(store.nextAction)
+        #expect(next.action.id != first.action.id)
+        #expect(await server.recordings.map(\.endReason) == [nil, .timerDone, nil, .actionDone])
+        #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/nodes/") }.count == 1)
+        store.startFocus(on: next.task.id, nodeID: next.action.id, now: now.addingTimeInterval(1_950))
+        #expect(store.focus?.nodeID == next.action.id)
+        store.handleFocus(.stop, at: now.addingTimeInterval(1_960))
+        await store.focusTracker.flush()?.value
+        #expect(await server.recordings.last?.endReason == .stopped)
+    }
+
+    @Test func offlineOpeningPrecedesItsEndingAfterRelaunchAndOnlyBelongsToTheOwner() async throws {
+        let owner = UUID()
+        let key = "FocusTrackerTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: key))
+        defer { defaults.removePersistentDomain(forName: key) }
+        let url = try #require(URL(string: "https://sample.invalid"))
+        let offline = APIClient(baseURL: url, accessToken: { "sample" }, transport: { _ in throw APIClient.Failure.offline })
+        let before = FocusTracker(api: offline, owner: owner, defaults: defaults)
+        let target = FocusTarget(taskID: UUID(), nodeID: UUID())
+        let now = Date.now
+        before.start(target, at: now)
+        await before.flush()?.value
+        #expect(before.deliveryFailed)
+        before.detach()
+        let server = SampleServer()
+        let client = APIClient(baseURL: url, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
+        let other = FocusTracker(api: client, owner: UUID(), defaults: defaults)
+        #expect(other.session == nil)
+        #expect(other.flush() == nil)
+        let rebooted = FocusTracker(api: client, owner: owner, defaults: defaults)
+        #expect(rebooted.session?.target == target)
+        #expect(rebooted.apply(.tick, at: now.addingTimeInterval(1_700)))
+        await rebooted.flush()?.value
+        #expect(!rebooted.deliveryFailed && !rebooted.recordingLost)
+        let delivered = await server.recordings
+        #expect(delivered.map(\.endReason) == [nil, .timerDone])
+        #expect(delivered.first?.startedAt == delivered.last?.startedAt)
+        #expect(rebooted.session?.needsActionSave == false)
+        #expect(rebooted.flush() == nil)
+    }
+
+    @Test func expiredSessionIsNotRetriedAsANewStart() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        let tracker = store.focusTracker
+        tracker.start(FocusTarget(taskID: UUID(), nodeID: UUID()), at: Date.now.addingTimeInterval(-90_000))
+        _ = tracker.apply(.tick, at: .now)
+        await tracker.flush()?.value
+        #expect(tracker.recordingLost)
+        #expect(!tracker.deliveryFailed)
+        #expect(tracker.flush() == nil)
+        #expect(await server.recordings.isEmpty)
+    }
+}

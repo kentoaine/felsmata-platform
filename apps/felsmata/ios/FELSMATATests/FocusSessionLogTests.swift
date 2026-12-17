@@ -3,86 +3,183 @@ import Testing
 @testable import FELSMATA
 
 struct FocusSessionLogTests {
-    @Test(arguments: [FocusSessionLog.Outcome.completed, .stopped])
-    func sendsStartAndOneEnding(outcome: FocusSessionLog.Outcome) throws {
-        let task = UUID(), step = UUID()
-        let start = Date(timeIntervalSince1970: 1_000)
-        let end = start.addingTimeInterval(300)
+    private let target = FocusTarget(taskID: UUID(), nodeID: UUID())
+    private let start = Date(timeIntervalSince1970: 1_800_000_000)
+    private func at(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
+
+    private func opened() -> FocusSessionLog {
         var log = FocusSessionLog()
-
-        let opened = log.start(taskId: task, stepId: step, plannedMinutes: 10, at: start)
-        let startBody = try body(of: #require(opened))
-        #expect(Set(startBody.keys) == ["taskId", "stepId", "plannedMinutes", "startedAt", "completed"])
-        #expect(startBody["taskId"] as? String == task.uuidString)
-        #expect(startBody["stepId"] as? String == step.uuidString)
-        #expect(startBody["plannedMinutes"] as? Int == 10)
-        #expect(startBody["startedAt"] as? String == Timestamp.format(start))
-        #expect(startBody["completed"] as? Bool == false)
-        #expect(log.start(taskId: task, stepId: step, plannedMinutes: 10, at: end) == nil)
-
-        let closed = log.end(outcome, at: end)
-        let endBody = try body(of: #require(closed))
-        #expect(Set(endBody.keys) == Set(startBody.keys).union(["endedAt", "pausedSeconds"]))
-        #expect(endBody["taskId"] as? String == task.uuidString)
-        #expect(endBody["stepId"] as? String == step.uuidString)
-        #expect(endBody["plannedMinutes"] as? Int == 10)
-        #expect(endBody["startedAt"] as? String == startBody["startedAt"] as? String)
-        #expect(endBody["endedAt"] as? String == Timestamp.format(end))
-        #expect(endBody["pausedSeconds"] as? Int == 0)
-        #expect(endBody["completed"] as? Bool == (outcome == .completed))
-        #expect(log.end(.stopped, at: end) == nil)
-        #expect(log.end(.completed, at: end) == nil)
-
-        let next = log.start(taskId: task, stepId: step, plannedMinutes: 10, at: end)
-        #expect(next?.startedAt == end)
-        #expect(next?.endedAt == nil)
+        log.start(target, at: start)
+        return log
     }
 
-    @Test func addsResumedPausesBeforeConvertingToSeconds() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        var log = FocusSessionLog()
-        _ = log.start(taskId: UUID(), stepId: UUID(), plannedMinutes: 10, at: start)
-        log.pause(at: start.addingTimeInterval(5))
-        log.resume(at: start.addingTimeInterval(15.75))
-        log.pause(at: start.addingTimeInterval(20))
-        log.resume(at: start.addingTimeInterval(25.75))
-        let entry = log.end(.completed, at: start.addingTimeInterval(50))
-        #expect(entry?.pausedSeconds == 16)
+    private func restored(_ log: FocusSessionLog) throws -> FocusSessionLog {
+        try JSONDecoder().decode(FocusSessionLog.self, from: JSONEncoder().encode(log))
     }
 
-    @Test func closesOutstandingPauseAndStartsNextSessionAtZero() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        var log = FocusSessionLog()
-        _ = log.start(taskId: UUID(), stepId: UUID(), plannedMinutes: 10, at: start)
-        log.pause(at: start.addingTimeInterval(10))
-        let entry = log.end(.stopped, at: start.addingTimeInterval(35))
-        #expect(entry?.pausedSeconds == 25)
-
-        _ = log.start(taskId: UUID(), stepId: UUID(), plannedMinutes: 10, at: start.addingTimeInterval(40))
-        let next = log.end(.completed, at: start.addingTimeInterval(60))
-        #expect(next?.pausedSeconds == 0)
-    }
-
-    @Test func ignoresDuplicatePause() {
-        let start = Date(timeIntervalSince1970: 1_000)
-        var log = FocusSessionLog()
-        _ = log.start(taskId: UUID(), stepId: UUID(), plannedMinutes: 10, at: start)
-        log.pause(at: start.addingTimeInterval(10))
-        log.pause(at: start.addingTimeInterval(15))
-        log.resume(at: start.addingTimeInterval(30))
-        let entry = log.end(.stopped, at: start.addingTimeInterval(40))
-        #expect(entry?.pausedSeconds == 20)
-    }
-
-    @Test(arguments: [0, 26])
-    func ignoresInvalidDurationAndEndingBeforeStart(minutes: Int) {
-        var log = FocusSessionLog()
-        #expect(log.start(taskId: UUID(), stepId: UUID(), plannedMinutes: minutes) == nil)
-        #expect(log.end(.stopped) == nil)
-    }
-
-    private func body(of entry: FocusSessionLog.Entry) throws -> [String: Any] {
+    private func body(_ entry: FocusSessionLog.Entry) throws -> [String: Any] {
         let data = try APIClient.encoder.encode(entry)
-        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    @Test(arguments: [FocusSessionLog.Outcome.actionDone, .stopped, .abandoned, .timerDone])
+    func openingAndEndingIdentifyTheSameAction(outcome: FocusSessionLog.Outcome) throws {
+        var log = opened()
+        log.start(target, at: at(1))
+        #expect(log.pending.count == 1)
+        let opening = try #require(log.pending.first)
+        let first = try body(opening)
+        #expect(Set(first.keys) == ["taskId", "nodeId", "plannedMinutes", "startedAt"])
+        #expect(first["taskId"] as? String == target.taskID.uuidString)
+        #expect(first["nodeId"] as? String == target.nodeID.uuidString)
+        #expect(first["plannedMinutes"] as? Int == 25)
+        #expect(!opening.expired(at: at(86_400)))
+        #expect(opening.expired(at: at(86_401)))
+        switch outcome {
+        case .timerDone: log.apply(.tick, at: at(1_500))
+        case .actionDone: log.apply(.done, at: at(100))
+        case .stopped: log.apply(.stop, at: at(100))
+        case .abandoned: log.apply(.abandon, at: at(100))
+        }
+        #expect((log.session?.needsActionSave == true) == (outcome == .actionDone))
+        let closing = try #require(log.pending.last)
+        let last = try body(closing)
+        #expect(Set(last.keys) == Set(first.keys).union(["endedAt", "pausedSeconds", "endReason"]))
+        #expect(closing.taskId == opening.taskId && closing.nodeId == opening.nodeId)
+        #expect(closing.startedAt == opening.startedAt)
+        #expect(last["endReason"] as? String == outcome.rawValue)
+        #expect(last["pausedSeconds"] as? Int == 0)
+        #expect(closing.endedAt.flatMap(Timestamp.parse) == at(outcome == .timerDone ? 1_500 : 100))
+        log.apply(.stop, at: at(1_501))
+        log.apply(.abandon, at: at(1_502))
+        #expect(log.pending.count == 2)
+        log.remove(opening)
+        #expect(log.pending == [closing])
+    }
+
+    @Test func zeroOnlyOffersABreakOrAnEnd() throws {
+        var log = opened()
+        #expect(log.session?.remaining(at: start) == 1_500)
+        #expect(log.session?.remaining(at: at(1_499.5)) == 1)
+        log.apply(.takeBreak, at: at(1))
+        log.apply(.continueFocus, at: at(2))
+        #expect(log.session?.phase == .working)
+        log.apply(.tick, at: at(1_500))
+        log.apply(.tick, at: at(1_501))
+        #expect(log.session?.phase == .focusEnded)
+        #expect(log.session?.needsActionSave == false)
+        #expect(log.pending.map(\.endReason) == [nil, .timerDone])
+        #expect(FocusAlarm.reminder(log.session, now: at(1_500)) == nil)
+        var stop = log
+        stop.apply(.stop, at: at(1_510))
+        #expect(stop.session == nil && stop.pending == log.pending)
+
+        let original = try #require(log.session)
+        log.apply(.takeBreak, at: at(1_560))
+        #expect(log.session?.remaining(at: at(1_560)) == 300)
+        let reminder = try #require(FocusAlarm.reminder(log.session, now: at(1_560)))
+        #expect(reminder.date == at(1_860) && reminder.title == TaskCopy.breakEnded)
+        log.apply(.continueFocus, at: at(1_700))
+        log.apply(.done, at: at(1_705))
+        #expect(log.session?.phase == .resting)
+        #expect(log.pending == stop.pending)
+        log = try restored(log)
+        log.apply(.tick, at: at(1_900))
+        #expect(log.session?.phase == .breakEnded)
+        #expect(log.session?.needsActionSave == false)
+        var afterBreak = log
+        afterBreak.apply(.stop, at: at(1_930))
+        #expect(afterBreak.session == nil && afterBreak.pending == stop.pending)
+
+        log.apply(.continueFocus, at: at(1_920))
+        let resumed = try #require(log.session)
+        #expect(resumed.target == original.target && resumed.id != original.id)
+        #expect(resumed.startedAt == at(1_920) && resumed.remaining(at: at(1_920)) == 1_500)
+        log.apply(.done, at: at(1_940))
+        #expect(log.session?.needsActionSave == true)
+        #expect(log.pending.map(\.endReason) == [nil, .timerDone, nil, .actionDone])
+        #expect(log.pending[1].endedAt.flatMap(Timestamp.parse) == at(1_500))
+        #expect(Timestamp.parse(log.pending[2].startedAt) == at(1_920))
+        #expect(log.pending[3].pausedSeconds == 0)
+    }
+
+    @Test func pausesAccumulateAndPersistWithoutIncludingRest() throws {
+        var log = opened()
+        log.apply(.pause, at: at(5))
+        log.apply(.pause, at: at(8))
+        #expect(log.session?.remaining(at: at(15)) == 1_495)
+        #expect(FocusAlarm.reminder(log.session, now: at(15)) == nil)
+        log = try restored(log)
+        log.apply(.resume, at: at(15.75))
+        log.apply(.pause, at: at(20))
+        log.apply(.resume, at: at(25.75))
+        #expect(log.session?.focusUntil == at(1_516.5))
+        #expect(FocusAlarm.reminder(log.session, now: at(26))?.date == at(1_516.5))
+        log.apply(.tick, at: at(1_500))
+        #expect(log.session?.remaining(at: at(1_500)) == 17)
+        log.apply(.tick, at: at(1_517))
+        #expect(log.pending.last?.pausedSeconds == 16)
+        #expect(log.pending.last?.endReason == .timerDone)
+    }
+
+    @Test func explicitCompletionDuringPauseSurvivesRestartAndCannotBeRepeated() throws {
+        var log = opened()
+        let id = try #require(log.session?.id)
+        log.apply(.pause, at: at(10))
+        log.apply(.done, at: at(35))
+        log = try restored(log)
+        log.apply(.done, at: at(40))
+        log.apply(.tick, at: at(1_500))
+        #expect(log.pending.count == 2)
+        #expect(log.pending.last?.pausedSeconds == 25)
+        #expect(log.pending.last?.endReason == .actionDone)
+        #expect(log.session?.phase == .completed)
+        log.confirmCompletion(id: UUID())
+        log.start(target, at: at(1_600))
+        #expect(log.session?.needsActionSave == true)
+        log.confirmCompletion(id: id)
+        log.start(target, at: at(1_601))
+        #expect(log.session?.phase == .working)
+        #expect(log.session?.pausedDuration == 0)
+    }
+
+    @Test func foregroundAndRelaunchUseTheDeadlineRatherThanTheWakeTime() throws {
+        var log = try restored(opened())
+        log.apply(.tick, at: at(1_000))
+        #expect(log.session?.remaining(at: at(1_000)) == 500)
+        log = try restored(log)
+        log.apply(.tick, at: at(18_000))
+        #expect(log.session?.phase == .focusEnded)
+        #expect(log.session?.needsActionSave == false)
+        #expect(log.pending.last?.endedAt.flatMap(Timestamp.parse) == at(1_500))
+        log = try restored(log)
+        log.apply(.tick, at: at(18_050))
+        #expect(log.pending.map(\.endReason) == [nil, .timerDone])
+    }
+
+    @Test func fourHoursOfUnfinishedPauseAreAbandonedWithinTheServerLimit() throws {
+        var log = opened()
+        log.apply(.pause, at: at(10))
+        log = try restored(log)
+        log.apply(.resume, at: at(15_000))
+        #expect(log.session == nil)
+        #expect(log.pending.last?.endReason == .abandoned)
+        #expect(log.pending.last?.endedAt.flatMap(Timestamp.parse) == at(14_400))
+        #expect(log.pending.last?.pausedSeconds == 14_390)
+    }
+
+    @Test func lateDoneDoesNotOverwriteTimeoutOrCreateDuplicateEndings() {
+        var log = opened()
+        log.apply(.done, at: at(1_501))
+        #expect(log.session?.needsActionSave == true)
+        #expect(log.pending.map(\.endReason) == [nil, .timerDone])
+    }
+
+    @Test func immediateRestartUsesANewKeyEvenInTheSameMillisecond() {
+        var log = opened()
+        log.apply(.stop, at: start)
+        log.start(target, at: start)
+        #expect(log.pending.count == 3)
+        #expect(log.pending.first?.startedAt != log.pending.last?.startedAt)
     }
 }

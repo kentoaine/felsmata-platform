@@ -42,7 +42,7 @@ struct WatchHomeView: View {
                 face.frame(height: 62)
             }
             VStack(spacing: 1) {
-                Label("いまやる", systemImage: "scope")
+                Label("取り組む行動", systemImage: "scope")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Theme.action)
                 Text(model.nowTask ?? "—")
@@ -338,18 +338,10 @@ struct WatchRecordView: View {
                             Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                                 .font(.system(size: 20))
                                 .foregroundStyle(isOn ? Theme.action : Theme.text3)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(item.title)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(isOn ? .white : Theme.text3)
-                                    .lineLimit(2)
-                                if let minutes = item.minutes {
-                                    Text("\(minutes)分")
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Theme.text3)
-                                }
-                            }
+                            Text(item.title)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(isOn ? .white : Theme.text3)
+                                .lineLimit(2)
                             Spacer(minLength: 0)
                         }
                         .padding(.horizontal, 10)

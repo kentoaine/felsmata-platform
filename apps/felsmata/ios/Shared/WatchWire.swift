@@ -16,7 +16,6 @@ struct WatchCallState: Codable, Equatable {
 struct WatchCandidate: Codable, Equatable, Identifiable {
     var id: UUID
     var title: String
-    var minutes: Int?
 }
 
 enum WatchMessage: Codable, Equatable {

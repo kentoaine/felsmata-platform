@@ -14,12 +14,15 @@ private actor AddServer {
         self.decomposeStatus = decomposeStatus
     }
 
-    private func row(title: String, phases: Bool) -> String {
-        let id = taskID.uuidString.lowercased()
-        let phaseRows = phases
-            ? #"[{"id":"00000000-0000-0000-0000-000000000001","task_id":"\#(id)","phase_key":"outline","title":"構成を決める","todo":"","minutes":30,"base_minutes":30,"load":"heavy","position":0,"skipped":false}]"#
-            : "[]"
-        return #"{"id":"\#(id)","category_id":null,"title":"\#(title)","goal":"","due_at":null,"load":"normal","status":"open","source":"manual","created_at":"2026-12-11T00:00:00Z","completed_at":null,"decompose_failed":false,"kind":"slides","quantity":20,"estimate_minutes":180,"estimate_source":"table","fm_task_phases":\#(phaseRows),"fm_task_steps":[]}"#
+    private func row(title: String) -> String {
+        let id = taskID.uuidString
+        return #"""
+        {"id":"\#(id)","title":"\#(title)","goal":"発表できる。","load":"normal","status":"open",
+         "source":"manual","created_at":"2026-12-11T00:00:00Z","kind":"slides","quantity":20,"fm_task_nodes":[
+            {"id":"00000000-0000-0000-0000-000000000001","title":"構成を決める","is_action":false,"position":0,"done_criteria":"順番が決まった。"},
+            {"id":"00000000-0000-0000-0000-000000000002","title":"見出しを書く","is_action":true,"position":0,
+             "parent_id":"00000000-0000-0000-0000-000000000001"}]}
+        """#
     }
 
     func respond(to request: URLRequest) throws -> (Data, HTTPURLResponse) {
@@ -30,11 +33,9 @@ private actor AddServer {
         if path.hasSuffix("/task-kinds") {
             reply = (kindsStatus, #"{"kinds":[{"kind":"slides","label":"スライド","unit":"枚","default_quantity":20,"max_quantity":200,"phases":[{"key":"outline","name":"構成を決める","todo":"","skippable":false}],"sources":[]}]}"#)
         } else if path.hasSuffix("/decompose") {
-            reply = (decomposeStatus, decomposeStatus == 200 ? row(title: "具体化した題名", phases: true) : "{}")
+            reply = (decomposeStatus, decomposeStatus == 200 ? row(title: "具体化した題名") : "{}")
         } else if path.hasSuffix("/tasks"), method == "POST" {
-            reply = (201, row(title: "ゼミ発表", phases: true))
-        } else if path.hasSuffix("/estimate") {
-            reply = (200, #"{"kind":"slides","quantity":20,"totalMinutes":180,"capped":false,"phases":[{"key":"outline","name":"構成を決める","minutes":30,"skipped":false}]}"#)
+            reply = (201, row(title: "ゼミ発表"))
         } else if path.hasSuffix("/plan/today") {
             reply = (500, "{}")
         }
@@ -130,51 +131,20 @@ struct TaskAddDraftTests {
         #expect(draft.dueAt(calendar: calendar) == nil)
     }
 
-    @Test(arguments: [(180, false, "約3時間"), (150, false, "約2時間半"), (45, false, "約45分"), (60, false, "約1時間"),
-                      (2400, true, "40時間+")])
-    func estimateTextIsShortAndNumeric(minutes: Int, capped: Bool, expected: String) {
-        #expect(TaskEstimateDTO.text(totalMinutes: minutes, capped: capped) == expected)
-    }
-}
-
-struct PhaseBandTests {
-    private func segment(_ minutes: Int, done: Int = 0, skipped: Bool = false) -> PhaseBandSegment {
-        PhaseBandSegment(id: UUID(), name: "工程", minutes: minutes, doneMinutes: done, skipped: skipped)
-    }
-
-    @Test func widthsFollowMinutesAndKeepSkippedPhasesThin() {
-        let segments = [segment(30), segment(60), segment(30, skipped: true)]
-        let widths = PhaseBandBar.widths(for: segments, in: 300)
-
-        #expect(widths[2] == PhaseBandBar.skippedWidth)
-        #expect(abs(widths[1] - widths[0] * 2) < 0.001)
-        #expect(widths.reduce(0, +) + 2 * PhaseBandBar.spacing <= 300.001)
-    }
-
-    @Test func tinyPhasesNeverOverflowTheBar() {
-        let segments = [segment(2000)] + (0..<30).map { _ in segment(5) }
-        let widths = PhaseBandBar.widths(for: segments, in: 200)
-
-        #expect(widths.reduce(0, +) + 30 * PhaseBandBar.spacing <= 200.001)
-        #expect(widths.allSatisfy { $0 > 0 })
-    }
-
-    @Test func fractionCountsOnlyDoneStepsOfThePhase() throws {
-        let phaseA = UUID()
-        let phaseB = UUID()
-        let task = TaskItem(
-            id: UUID(), title: "発表", isPlannedToday: false, category: "", statusIsDone: false,
-            subs: [SubTask(id: UUID(), title: "a1", minutes: 15, done: true, phaseId: phaseA),
-                   SubTask(id: UUID(), title: "a2", minutes: 15, done: false, phaseId: phaseA),
-                   SubTask(id: UUID(), title: "b1", minutes: 25, done: true, phaseId: phaseB),
-                   SubTask(id: UUID(), title: "x", minutes: 25, done: true, phaseId: nil)],
-            phases: [TaskPhase(id: phaseA, name: "構成", minutes: 30, skipped: false),
-                     TaskPhase(id: phaseB, name: "清書", minutes: 25, skipped: true)])
-
-        let bands = task.phaseBands
-        #expect(bands.map(\.doneMinutes) == [15, 25])
-        #expect(bands[0].fraction == 0.5)
-        #expect(PhaseBandBar.summary(bands) == "工程1つ、全体30分のうち15分が完了")
+    @Test func optionalGoalAndQuantityDoNotSendAnEstimate() throws {
+        var draft = TaskAddDraft(title: "資料", goal: "  提出した。  ", kind: .fixed("slides"))
+        let body = try json(draft.input(categoryID: nil))
+        #expect(body["goal"] as? String == "提出した。")
+        #expect(body["minutes"] == nil && body["quantity"] == nil)
+        draft.goal = String(repeating: "長", count: 201)
+        #expect(!draft.canSave(spec: slides))
+        draft.goal = ""
+        var meeting = slides
+        meeting.unit = "分"
+        #expect(!meeting.allowsQuantity)
+        #expect(draft.canSave(spec: meeting))
+        draft.quantityText = "20"
+        #expect(!draft.canSave(spec: meeting))
     }
 }
 
@@ -187,68 +157,51 @@ struct TaskAddStoreTests {
                      sources: DeviceSources(healthMetrics: { _ in [] }, events: { _, _ in [] }, currentPlace: { nil }))
     }
 
-    @Test func kindedTaskIsCreatedThenRefinedInTheBackground() async throws {
-        let id = UUID()
-        let server = AddServer(taskID: id)
-        let store = try store(server)
-        var draft = TaskAddDraft()
-        draft.title = "ゼミ発表"
-        draft.kind = .fixed("slides")
-        draft.quantityText = "20"
-
-        let background = try await store.addTask(draft.input(categoryID: nil))
-        #expect(store.tasks.map(\.title) == ["ゼミ発表"])
-        #expect(store.tasks.first?.phases.map(\.name) == ["構成を決める"])
-
-        await background.value
-        let paths = await server.requests.map(\.path)
-        #expect(paths.contains("/v1/tasks/\(id.uuidString.lowercased())/decompose"))
-        #expect(store.tasks.map(\.title) == ["具体化した題名"])
-    }
-
-    @Test func stepsAreLockedWhileTheBackgroundRefinementRuns() async throws {
-        let id = UUID()
-        let server = AddServer(taskID: id)
-        let store = try store(server)
-        var draft = TaskAddDraft()
-        draft.title = "ゼミ発表"
-        draft.kind = .fixed("slides")
-
-        let background = try await store.addTask(draft.input(categoryID: nil))
-        #expect(store.redecomposing.contains(id))
-        let before = await server.requests.count
-        store.decompose(id)
-        await background.value
-        let paths = await server.requests.map(\.path)
-        #expect(paths.dropFirst(before).filter { $0.hasSuffix("/decompose") }.count == 1)
-        #expect(store.redecomposing.isEmpty)
-    }
-
-    @Test func failedRefinementKeepsTheSkeletonWithoutRaisingAnError() async throws {
-        let server = AddServer(taskID: UUID(), decomposeStatus: 502)
-        let store = try store(server)
-        var draft = TaskAddDraft()
-        draft.title = "ゼミ発表"
-        draft.kind = .auto
-
-        let background = try await store.addTask(draft.input(categoryID: nil))
-        await background.value
-
-        #expect(store.tasks.map(\.title) == ["ゼミ発表"])
-        #expect(!store.failed)
-    }
-
-    @Test func plainTaskIsNotDecomposedAgain() async throws {
+    @Test(arguments: [TaskAddDraft.Kind.none, .auto, .fixed("slides")])
+    func creationUsesTheReturnedTreeOnly(kind: TaskAddDraft.Kind) async throws {
         let server = AddServer(taskID: UUID())
         let store = try store(server)
-        var draft = TaskAddDraft()
-        draft.title = "メール返信"
-
+        let draft = TaskAddDraft(title: "ゼミ発表", kind: kind, quantityText: "20")
         let background = try await store.addTask(draft.input(categoryID: nil))
+        #expect(store.tasks.map(\.title) == ["ゼミ発表"])
+        #expect(store.tasks.first?.actions.map(\.title) == ["見出しを書く"])
+        #expect(store.tasks.first?.progress == ActionProgress(done: 0, total: 1))
         await background.value
-
         let paths = await server.requests.map(\.path)
-        #expect(!paths.contains { $0.hasSuffix("/decompose") })
+        #expect(paths == ["/v1/tasks", "/v1/plan/today"])
+    }
+
+    @Test func explicitRebuildSendsForceAndUpdatesTheTask() async throws {
+        let id = UUID()
+        let server = AddServer(taskID: id)
+        let store = try store(server)
+        let refresh = try await store.addTask(NewTaskInput(title: "ゼミ発表"))
+        await refresh.value
+        try await store.editTree(.decompose, in: id)
+        let requests = await server.requests.filter { $0.path.hasSuffix("/decompose") }
+        #expect(requests.count == 1)
+        let request = try #require(requests.first)
+        #expect(request.path == "/v1/tasks/\(id.uuidString.lowercased())/decompose")
+        #expect(try JSONDecoder().decode([String: Bool].self, from: request.body) == ["force": true])
+        #expect(store.tasks.map(\.title) == ["具体化した題名"])
+        #expect(store.editingTrees.isEmpty)
+    }
+
+    @Test func failedRebuildLeavesTheCurrentTreeEditable() async throws {
+        let id = UUID()
+        let server = AddServer(taskID: id, decomposeStatus: 502)
+        let store = try store(server)
+        let refresh = try await store.addTask(NewTaskInput(title: "ゼミ発表"))
+        await refresh.value
+        let before = store.tasks
+        await #expect(throws: APIClient.Failure.self) { try await store.editTree(.decompose, in: id) }
+        #expect(store.tasks == before)
+        #expect(store.editingTrees.isEmpty)
+        store.editingTrees.insert(id)
+        let action = try #require(store.tasks.first?.actions.first)
+        #expect(store.toggle(action: action.id, in: id) == nil)
+        await #expect(throws: APIClient.Failure.self) { try await store.editTree(.delete(action.id), in: id) }
+        #expect(store.tasks == before)
     }
 
     @Test func unreadableKindTableFallsBackToNil() async throws {
@@ -256,13 +209,11 @@ struct TaskAddStoreTests {
         #expect(await store.taskKinds() == nil)
     }
 
-    @Test func kindTableAndEstimateAreReadAsTheServerSendsThem() async throws {
+    @Test func kindTableRetainsPhaseNamesForOmissionSettings() async throws {
         let store = try store(AddServer(taskID: UUID()))
         let kinds = try #require(await store.taskKinds())
         #expect(kinds.map(\.kind) == ["slides"])
         #expect(kinds.first?.defaultQuantity == 20)
-
-        let estimate = try #require(await store.estimate(kind: "slides", quantity: 20))
-        #expect(estimate.text == "約3時間")
+        #expect(kinds.first?.phases.first?.key == "outline")
     }
 }

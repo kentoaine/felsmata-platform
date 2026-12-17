@@ -7,15 +7,15 @@ enum TaskState: CaseIterable {
 extension TaskItem {
     var state: TaskState {
         if statusIsDone { return .done }
-        let completed = doneCount
-        if !subs.isEmpty && completed == subs.count { return .done }
-        return completed > 0 ? .inProgress : .notStarted
+        let count = progress
+        if count.total > 0 && count.done == count.total { return .done }
+        return count.done > 0 ? .inProgress : .notStarted
     }
 
-    func stepsToReopen(retained: TaskListing.CardPosition?) -> Set<UUID>? {
+    func actionsToReopen(retained: TaskListing.CardPosition?) -> Set<UUID>? {
         guard isDone else { return nil }
         if let retained, retained.taskID == id { return retained.unfinished }
-        return Set(subs.suffix(1).map(\.id))
+        return Set(actions.suffix(1).map(\.id))
     }
 }
 
@@ -45,7 +45,7 @@ struct TaskListing {
         func position(of task: TaskItem) -> CardPosition? {
             guard kind != .done, !task.isDone, let index = tasks.firstIndex(where: { $0.id == task.id }) else { return nil }
             return CardPosition(taskID: task.id, kind: kind, index: index, state: task.state,
-                                unfinished: Set(task.subs.filter { !$0.done }.map(\.id)))
+                                unfinished: Set(task.actions.filter { !$0.done }.map(\.id)))
         }
     }
 

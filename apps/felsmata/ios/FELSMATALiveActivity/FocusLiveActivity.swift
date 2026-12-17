@@ -18,7 +18,7 @@ struct FocusActivityWidget: Widget {
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(Theme.text2)
                         .lineLimit(1)
-                    Text(context.attributes.stepTitle)
+                    Text(headline(context))
                         .font(.system(size: 16, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -28,15 +28,17 @@ struct FocusActivityWidget: Widget {
                         .foregroundStyle(Theme.action)
                 }
                 Spacer(minLength: 0)
-                Button(intent: CompleteFocusIntent()) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 52, height: 52)
-                        .background(Theme.fill, in: Circle())
+                if !context.state.resting {
+                    Button(intent: CompleteFocusIntent(sessionID: context.attributes.sessionID)) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 52, height: 52)
+                            .background(Theme.fill, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("できた")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("できた")
             }
             .padding(16)
             .activityBackgroundTint(Theme.bg)
@@ -44,28 +46,35 @@ struct FocusActivityWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "timer").foregroundStyle(Theme.action)
+                    Image(systemName: context.state.resting ? "cup.and.saucer" : "timer").foregroundStyle(Theme.action)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.attributes.stepTitle).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                    Text(headline(context)).font(.system(size: 15, weight: .bold)).lineLimit(1)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     remaining(context.state).monospacedDigit().foregroundStyle(Theme.action).frame(maxWidth: 64)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Button(intent: CompleteFocusIntent()) {
-                        Label("できた", systemImage: "checkmark").frame(maxWidth: .infinity)
+                    if !context.state.resting {
+                        Button(intent: CompleteFocusIntent(sessionID: context.attributes.sessionID)) {
+                            Label("できた", systemImage: "checkmark").frame(maxWidth: .infinity)
+                        }
+                        .tint(Theme.fill)
                     }
-                    .tint(Theme.fill)
                 }
             } compactLeading: {
-                Image(systemName: "timer").foregroundStyle(Theme.action)
+                Image(systemName: context.state.resting ? "cup.and.saucer" : "timer").foregroundStyle(Theme.action)
             } compactTrailing: {
                 remaining(context.state).monospacedDigit().foregroundStyle(Theme.action).frame(maxWidth: 52)
             } minimal: {
-                Image(systemName: "timer").foregroundStyle(Theme.action)
+                Image(systemName: context.state.resting ? "cup.and.saucer" : "timer").foregroundStyle(Theme.action)
             }
         }
+    }
+
+    private func headline(_ context: ActivityViewContext<FocusActivityAttributes>) -> String {
+        if context.state.resting { return context.isStale ? "休憩終了" : "休憩中" }
+        return context.attributes.actionTitle
     }
 
     @ViewBuilder

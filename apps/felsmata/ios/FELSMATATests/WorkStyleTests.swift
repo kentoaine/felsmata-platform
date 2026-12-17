@@ -12,18 +12,18 @@ struct WorkStyleTests {
         CallItemDTO(id: UUID(), callId: UUID(), itemGroup: group, title: "題名", detail: CallItemDetail(weight: weight))
     }
 
-    @Test func chipsShowReflectedValues() {
-        #expect(WorkStyle.chip(change: "skip", multiplier: 1) == "省略")
-        #expect(WorkStyle.chip(change: "shorter", multiplier: 0.75) == "短めに → ×0.75")
-        #expect(WorkStyle.chip(change: "longer", multiplier: 1.5) == "長めに → ×1.5")
-        #expect(WorkStyle.chip(change: "longer", multiplier: 0.75) == "長めに → ×0.75")
-        #expect(WorkStyle.chip(change: "restore", multiplier: 1) == "基準に戻す")
-    }
-
-    @Test func settingsStatePrefersSkip() {
-        #expect(WorkStyle.state(skip: true, multiplier: 0.75) == "省略")
-        #expect(WorkStyle.state(skip: false, multiplier: 0.5625) == "短め ×0.56")
-        #expect(WorkStyle.state(skip: false, multiplier: 1) == "基準")
+    @Test func approvalsOnlyChangePhaseOmissions() {
+        #expect(WorkStyle.chip(skip: true) == "省略")
+        #expect(WorkStyle.chip(skip: false) == "省略を取り消す")
+        var weight = WeightChangeDTO(kind: "slides", phaseKey: "outline", change: "restore", multiplier: 0.75, skip: false)
+        #expect(ReviewItem(item(group: "memory", weight: weight))?.isWorkStyle == true)
+        for change in ["shorter", "longer", "skip"] {
+            weight.change = change
+            #expect(ReviewItem(item(group: "memory", weight: weight)) == nil)
+        }
+        weight.skip = true
+        weight.phaseKey = "*"
+        #expect(ReviewItem(item(group: "memory", weight: weight)) == nil)
     }
 
     @Test func namesComeFromTheKindTable() {
@@ -38,7 +38,7 @@ struct WorkStyleTests {
         let weight = WeightChangeDTO(kind: "slides", phaseKey: "outline", change: "skip", multiplier: 1, skip: true)
         #expect(ReviewItem(item(group: "memory", weight: weight))?.isWorkStyle == true)
         #expect(ReviewItem(item(group: "memory", weight: nil))?.isWorkStyle == false)
-        #expect(ReviewItem(item(group: "task", weight: weight))?.isWorkStyle == false)
+        #expect(ReviewItem(item(group: "task", weight: weight)) == nil)
     }
 
     @Test func weightsDecodeFromServerShape() throws {

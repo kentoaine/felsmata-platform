@@ -8,7 +8,7 @@ struct CallStartInputTests {
         let boundary = now.addingTimeInterval(7200)
         func task(_ title: String, planned: Bool = false, start: Date? = nil, due: Date? = nil, done: Bool = false) -> TaskItem {
             TaskItem(id: UUID(), title: title, dueAt: due, plannedAt: start, isPlannedToday: planned,
-                     category: "", statusIsDone: done, subs: [])
+                     category: "", statusIsDone: done)
         }
         let tasks = [
             task("今日の計画", planned: true), task("着手の約束", start: now), task("締切間近", due: boundary.addingTimeInterval(-1)),
@@ -31,7 +31,7 @@ struct CallStartInputTests {
     @MainActor @Test func callKeepsPlacementRulesFirstAndOnlySendsBoundedResults() throws {
         let now = try #require(Timestamp.parse("2026-12-07T09:00:00+09:00"))
         let store = try #require(SampleData.store())
-        store.tasks = [TaskItem(id: UUID(), title: "版画実習", dueAt: now, isPlannedToday: false, category: "", statusIsDone: false, subs: [])]
+        store.tasks = [TaskItem(id: UUID(), title: "版画実習", dueAt: now, isPlannedToday: false, category: "", statusIsDone: false)]
         store.lifeBlocks = (0..<60).map { offset in
             LifeBlock(kind: .other, blocksCalls: false, schedule: .weekly(weekdays: [2], startMinute: 600 + offset, endMinute: 620 + offset))
         }

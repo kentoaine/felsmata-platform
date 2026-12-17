@@ -40,6 +40,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         FocusReminders.register()
+        CompleteFocusIntent.complete = { [weak model] id, at in
+            await model?.readyStore()?.completeFromLockScreen(id: id, at: at)
+        }
         ScheduleRefresh.register(model)
         model.listenForCalls()
         Task { @MainActor in await model.start() }
@@ -60,8 +63,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                                        text: (response as? UNTextInputNotificationResponse)?.userText)
             return
         }
-        guard let taskID = FocusReminders.taskID(from: response) else { return }
-        await model.startFocus(on: taskID)
+        guard let start = FocusReminders.start(from: response) else { return }
+        model.startFocus(from: start)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
@@ -78,6 +81,7 @@ final class AppModel {
         didSet {
             if oldValue !== store {
                 oldValue?.schedulingStopped = true
+                oldValue?.detachFocus()
                 voip.reset()
                 push.reset()
             }
@@ -93,7 +97,7 @@ final class AppModel {
     var voipRegistration: PushRegistration { voip.state }
     @ObservationIgnored private var isSigningOut = false
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
-    @ObservationIgnored private var waitingFocus: UUID?
+    @ObservationIgnored private var waitingFocus: FocusReminders.Start?
     @ObservationIgnored private var storeWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var restoringStore = true
 
@@ -157,6 +161,7 @@ final class AppModel {
         let opened = current ?? Store(api: APIClient(baseURL: url, accessToken: { try await auth.accessToken(for: user.id) }), database: database)
         store = opened
         storeOwner = user.id
+        opened.restoreFocus()
         WatchLink.shared.attach(store: opened, owner: user.id)
         if let answer = waitingAnswer {
             waitingAnswer = nil
@@ -174,16 +179,13 @@ final class AppModel {
     private func loadForDisplay(_ opened: Store) async {
         async let registration: Void = registerDevice()
         await refresh(.load)
-        if let taskID = waitingFocus {
-            waitingFocus = nil
-            opened.startFocus(on: taskID)
-        }
         await registration
         await ContextualEmbedder.requestAssets()
         try? opened.memory.reindex()
     }
 
     func becameActive() async {
+        store?.restoreFocus()
         PlaceReader.shared.refresh()
         if let store, !store.isLoaded, !store.failed, storeOwner != nil {
             await loadForDisplay(store)
@@ -203,14 +205,18 @@ final class AppModel {
                 await store.load()
             }
         }?.value
+        if store.isLoaded, self.store === store, let pending = waitingFocus {
+            waitingFocus = nil
+            store.startFocus(from: pending)
+        }
     }
 
     nonisolated static func shouldRefreshOnActivation(lastRefresh: Date, now: Date, calendar: Calendar = .current) -> Bool {
         !calendar.isDate(lastRefresh, inSameDayAs: now) || now.timeIntervalSince(lastRefresh) > 5 * 60
     }
 
-    func startFocus(on taskID: UUID) async {
-        if let store, store.isLoaded { store.startFocus(on: taskID) } else { waitingFocus = taskID }
+    func startFocus(from start: FocusReminders.Start) {
+        if let store, store.isLoaded { store.startFocus(from: start) } else { waitingFocus = start }
     }
 
     func readyStore() async -> Store? {
@@ -229,9 +235,15 @@ final class AppModel {
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
+        waitingFocus = nil
         defer { isSigningOut = false }
         store?.schedulingStopped = true
+        if let store, store.focus != nil {
+            store.handleFocus(.abandon)
+            await store.focusTracker.flush()?.value
+        }
         ScheduleRefresh.cancel()
+        await FocusReminders.cancelPending()
         UIApplication.shared.unregisterForRemoteNotifications()
         PlaceReader.shared.attach(nil)
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
@@ -271,30 +283,6 @@ final class AppModel {
 
     func confirmVoipRegistration(device: Bool, after registration: PushRegistration) {
         if !device, case .registered = registration, voipRegistration == registration { voip.reset() }
-    }
-}
-
-@MainActor
-final class LifecycleRefresh {
-    enum Trigger { case load, activation, dayChanged }
-
-    private var inFlight: Task<Void, Never>?
-    private var lastRefresh = Date.distantPast
-
-    func start(_ trigger: Trigger, now: Date = .now, operation: @escaping @MainActor () async -> Void) -> Task<Void, Never>? {
-        if let inFlight { return inFlight }
-        switch trigger {
-        case .dayChanged where Calendar.current.isDate(lastRefresh, inSameDayAs: now): return nil
-        case .activation where !AppModel.shouldRefreshOnActivation(lastRefresh: lastRefresh, now: now): return nil
-        default: break
-        }
-        lastRefresh = now
-        let task = Task {
-            await operation()
-            inFlight = nil
-        }
-        inFlight = task
-        return task
     }
 }
 
@@ -376,8 +364,10 @@ struct RootView: View {
                 .tabItem { Label("通話", systemImage: "phone") }
                 .tag(AppTab.call)
         }
-        .fullScreenCover(item: $store.focus) { target in
-            FocusView(target: target)
+        .fullScreenCover(isPresented: Binding(get: { store.focus != nil }, set: { showing in
+            if !showing && store.focus != nil { store.handleFocus(.stop) }
+        })) {
+            FocusView().interactiveDismissDisabled()
         }
         .sheet(isPresented: $store.showsSettings) {
             SettingsView()

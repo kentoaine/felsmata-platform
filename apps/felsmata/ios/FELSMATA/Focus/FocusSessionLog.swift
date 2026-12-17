@@ -1,64 +1,170 @@
 import Foundation
-import os
 
-struct FocusSessionLog {
-    enum Outcome {
-        case completed, stopped
+struct FocusSessionLog: Codable, Equatable {
+    private static let timestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    static let focusMinutes = 25
+    static let focusSeconds = TimeInterval(focusMinutes * 60)
+    static let breakSeconds: TimeInterval = 5 * 60
+    static let maximumSession: TimeInterval = 4 * 3600
+    static let deliveryWindow: TimeInterval = 24 * 3600
+
+    enum Outcome: String, Codable, CaseIterable {
+        case timerDone = "timer_done"
+        case actionDone = "action_done"
+        case stopped, abandoned
     }
 
-    struct Entry: Encodable {
-        private static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "focus")
+    enum Phase: String, Codable {
+        case working, paused, focusEnded, resting, breakEnded, completed
+    }
 
+    enum Event {
+        case tick, pause, resume, done, stop, takeBreak, continueFocus, abandon
+    }
+
+    struct Entry: Codable, Equatable {
         let taskId: UUID
-        let stepId: UUID
+        let nodeId: UUID
         let plannedMinutes: Int
-        let startedAt: Date
-        var endedAt: Date?
+        let startedAt: String
+        var endedAt: String?
         var pausedSeconds: Int?
-        var completed = false
+        var endReason: Outcome?
 
-        func send(using api: APIClient) {
-            Task {
-                do {
-                    try await api.send("POST", "/v1/focus-sessions", self)
-                } catch {
-                    Self.logger.error("focus_session_send_failed")
-                }
-            }
+        func expired(at now: Date) -> Bool {
+            guard let start = try? Date(startedAt, strategy: FocusSessionLog.timestamp) else { return true }
+            return now.timeIntervalSince(start) > FocusSessionLog.deliveryWindow
         }
     }
 
-    private var lastEntry: Entry?
-    private var pausedAt: Date?
-    private var pausedDuration: TimeInterval = 0
-    var hasEnded: Bool { lastEntry?.endedAt != nil }
+    struct Session: Codable, Equatable, Identifiable {
+        let id: UUID
+        let target: FocusTarget
+        let startedAt: Date
+        var phase = Phase.working
+        var pausedAt: Date?
+        var pausedDuration: TimeInterval = 0
+        var restUntil: Date?
+        var needsActionSave = false
 
-    mutating func start(taskId: UUID, stepId: UUID, plannedMinutes: Int, at time: Date = .now) -> Entry? {
-        guard lastEntry == nil || hasEnded, (1...25).contains(plannedMinutes) else { return nil }
-        let entry = Entry(taskId: taskId, stepId: stepId, plannedMinutes: plannedMinutes, startedAt: time)
-        lastEntry = entry
-        pausedDuration = 0
-        return entry
+        var focusUntil: Date { startedAt.addingTimeInterval(focusSeconds + pausedDuration) }
+        var limit: Date { startedAt.addingTimeInterval(maximumSession) }
+        var deadline: Date? {
+            switch phase {
+            case .working: min(focusUntil, limit)
+            case .resting: restUntil
+            default: nil
+            }
+        }
+
+        func remaining(at now: Date) -> Int {
+            let value: TimeInterval
+            switch phase {
+            case .working, .paused:
+                value = min(focusSeconds, min(focusUntil, limit).timeIntervalSince(pausedAt ?? now))
+            case .resting:
+                value = min(breakSeconds, restUntil?.timeIntervalSince(now) ?? 0)
+            default: return 0
+            }
+            return Int(max(0, value.rounded(.up)))
+        }
+
+        var opening: Entry {
+            Entry(taskId: target.taskID, nodeId: target.nodeID, plannedMinutes: focusMinutes,
+                  startedAt: startedAt.formatted(FocusSessionLog.timestamp))
+        }
+
+        func closing(_ reason: Outcome, at end: Date) -> Entry {
+            let until = min(limit, max(startedAt, end))
+            let paused = pausedDuration + (pausedAt.map { max(0, until.timeIntervalSince($0)) } ?? 0)
+            var entry = opening
+            entry.endedAt = until.formatted(FocusSessionLog.timestamp)
+            entry.pausedSeconds = Int(min(paused, until.timeIntervalSince(startedAt)))
+            entry.endReason = reason
+            return entry
+        }
     }
 
-    mutating func pause(at time: Date = .now) {
-        guard lastEntry != nil, !hasEnded, pausedAt == nil else { return }
-        pausedAt = time
+    private(set) var session: Session?
+    private(set) var pending: [Entry] = []
+    private var lastStart: Date?
+
+    mutating func start(_ target: FocusTarget, at now: Date) {
+        guard session == nil || (session?.phase == .completed && session?.needsActionSave == false) else { return }
+        // 同一ユーザーの開始時刻が記録のキー。連続して開始したときも別の記録にする。
+        let start: Date
+        if let lastStart, lastStart.timeIntervalSince(now) < 300 {
+            start = max(now, lastStart.addingTimeInterval(0.002))
+        } else {
+            start = now
+        }
+        let active = Session(id: UUID(), target: target, startedAt: start)
+        session = active
+        lastStart = start
+        pending.append(active.opening)
     }
 
-    mutating func resume(at time: Date = .now) {
-        guard let pausedAt else { return }
-        pausedDuration += max(0, time.timeIntervalSince(pausedAt))
-        self.pausedAt = nil
+    mutating func apply(_ event: Event, at now: Date) {
+        advance(to: now)
+        guard var active = session else { return }
+        switch event {
+        case .tick: return
+        case .pause:
+            guard active.phase == .working else { return }
+            active.pausedAt = max(active.startedAt, now)
+            active.phase = .paused
+        case .resume:
+            guard active.phase == .paused, let pausedAt = active.pausedAt else { return }
+            active.pausedDuration += max(0, now.timeIntervalSince(pausedAt))
+            active.pausedAt = nil
+            active.phase = .working
+        case .takeBreak:
+            guard active.phase == .focusEnded else { return }
+            active.phase = .resting
+            active.restUntil = now.addingTimeInterval(Self.breakSeconds)
+        case .continueFocus:
+            guard active.phase == .breakEnded else { return }
+            session = nil
+            start(active.target, at: now)
+            return
+        case .done:
+            guard active.phase == .working || active.phase == .paused || active.phase == .focusEnded else { return }
+            if active.phase == .working || active.phase == .paused {
+                pending.append(active.closing(.actionDone, at: now))
+            }
+            active.phase = .completed
+            active.needsActionSave = true
+        case .stop, .abandon:
+            if active.phase == .working || active.phase == .paused {
+                pending.append(active.closing(event == .stop ? .stopped : .abandoned, at: now))
+            }
+            session = nil
+            return
+        }
+        session = active
     }
 
-    mutating func end(_ outcome: Outcome, at time: Date = .now) -> Entry? {
-        guard var entry = lastEntry, !hasEnded else { return nil }
-        resume(at: time)
-        entry.endedAt = time
-        entry.pausedSeconds = Int(min(pausedDuration, max(0, time.timeIntervalSince(entry.startedAt))))
-        entry.completed = outcome == .completed
-        lastEntry = entry
-        return entry
+    private mutating func advance(to now: Date) {
+        guard let active = session else { return }
+        switch active.phase {
+        case .working where active.focusUntil <= active.limit && now >= active.focusUntil:
+            pending.append(active.closing(.timerDone, at: active.focusUntil))
+            session?.phase = .focusEnded
+        case .working where now >= active.limit, .paused where now >= active.limit:
+            pending.append(active.closing(.abandoned, at: active.limit))
+            session = nil
+        case .resting where now >= (active.restUntil ?? now):
+            session?.phase = .breakEnded
+        default: break
+        }
+    }
+
+    mutating func confirmCompletion(id: UUID) {
+        guard session?.id == id else { return }
+        session?.needsActionSave = false
+    }
+
+    mutating func remove(_ entry: Entry) {
+        pending.removeAll { $0 == entry }
     }
 }

@@ -13,10 +13,7 @@ struct FocusSettings: View {
     var body: some View {
         SettingsPage(title: "集中") {
             Section {
-                LabeledContent("1回の長さ", value: "25分")
-                LabeledContent("休憩", value: "5分")
-            } footer: {
-                Text("余裕が少なめの日は、休憩を長めにします。")
+                Label(TaskCopy.focus, systemImage: "checkmark.circle")
             }
             .listRowBackground(Theme.surface2)
             Section {

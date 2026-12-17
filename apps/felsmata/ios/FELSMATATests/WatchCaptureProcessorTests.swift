@@ -30,7 +30,7 @@ struct WatchCaptureProcessorTests {
     }
 
     @Test func oneRegistrationReturnsAllCreatedCandidates() async {
-        let candidates = (0..<10).map { WatchCandidate(id: UUID(), title: "候補\($0)", minutes: 25) }
+        let candidates = (0..<10).map { WatchCandidate(id: UUID(), title: "候補\($0)") }
         var inputs: [String] = []
         let outcome = await WatchCaptureProcessor.process(id: UUID(), transcribe: { .recognized(" 音声メモ ") }) { text in
             inputs.append(text)
@@ -67,8 +67,10 @@ struct WatchCaptureProcessorTests {
         }
         let rows = try await api.registerCapture(captureID, transcript: "メモ")
         #expect(rows.map(\.id) == [taskID])
-        #expect(rows.first?.minutes == 40)
-        #expect(rows.first?.fmTaskSteps.map(\.minutes) == [25, 15])
+        #expect(rows.first?.fmTaskNodes == nil)
+        let candidates = rows.map { WatchCandidate(id: $0.id, title: $0.title) }
+        let payload = try JSONEncoder().encode(candidates)
+        #expect(!String(decoding: payload, as: UTF8.self).contains("minutes"))
         #expect(rows.first?.status == "inbox")
     }
 

@@ -1,18 +1,11 @@
 import SwiftUI
 
-/// プラスボタンから開く追加シート。類型の表が読めないときは、題名・区分・締切だけで追加する。
+/// プラスボタンから開く追加シート。類型の表が読めないときは、題名・ゴール・区分・締切だけで追加する。
 struct TaskAddSheet: View {
-    private struct EstimateKey: Equatable {
-        var kind: String?
-        var quantity: Int?
-        var isValid: Bool
-    }
-
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TaskAddDraft
     @State private var kinds: [TaskKindDTO] = []
-    @State private var estimate: TaskEstimateDTO?
     @State private var isAddingCategory = false
     @State private var newCategory = ""
     @State private var isSaving = false
@@ -32,10 +25,6 @@ struct TaskAddSheet: View {
 
     private var spec: TaskKindDTO? { kinds.first { $0.kind == draft.fixedKind } }
 
-    private var estimateKey: EstimateKey {
-        EstimateKey(kind: draft.fixedKind, quantity: draft.quantity, isValid: draft.quantityIsValid(in: spec))
-    }
-
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -50,6 +39,15 @@ struct TaskAddSheet: View {
                         .padding(.horizontal, 16)
                         .frame(minHeight: 50)
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                    TextField("完了の基準（任意）", text: $draft.goal, axis: .vertical)
+                        .lineLimit(1...4)
+                        .onChange(of: draft.goal) { _, text in draft.goal = text.clipped(toUTF16: GoalCriteria.rootLimit) }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                    if !draft.goalIsValid {
+                        Text(TaskCopy.oneSentence).font(.footnote).foregroundStyle(Theme.text2)
+                    }
                     categorySection
                     dueSection
                     if !kinds.isEmpty { kindSection }
@@ -78,8 +76,6 @@ struct TaskAddSheet: View {
             titleFocused = true
             kinds = await store.taskKinds() ?? []
         }
-        .task(id: estimateKey) { await refreshEstimate() }
-        .onChange(of: draft.fixedKind) { estimate = nil }
     }
 
     private var categorySection: some View {
@@ -146,24 +142,15 @@ struct TaskAddSheet: View {
     private var kindSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             sectionTitle("作業の種類")
-            TaskKindPicker(kinds: kinds, selection: $draft.kind) { kind in
-                if case .fixed(let key) = kind, let chosen = kinds.first(where: { $0.kind == key }) {
-                    draft.quantityText = String(chosen.defaultQuantity)
-                } else {
-                    draft.quantityText = ""
-                }
-            }
-            if let spec {
-                quantityRow(spec)
-                estimateRow
-            }
+            TaskKindPicker(kinds: kinds, selection: $draft.kind) { _ in draft.quantityText = "" }
+            if let spec, spec.allowsQuantity { quantityRow(spec) }
         }
     }
 
     private func quantityRow(_ spec: TaskKindDTO) -> some View {
         HStack(spacing: 8) {
             Text("×").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2).accessibilityHidden(true)
-            TextField(String(spec.defaultQuantity), text: $draft.quantityText)
+            TextField("任意", text: $draft.quantityText)
                 .accessibilityLabel("量、単位は\(spec.unit)、1から\(spec.maxQuantity)まで")
                 .keyboardType(.numberPad)
                 .font(.system(size: 17, weight: .semibold))
@@ -188,24 +175,6 @@ struct TaskAddSheet: View {
         }
     }
 
-    @ViewBuilder
-    private var estimateRow: some View {
-        if let estimate {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(estimate.text)
-                    .font(.system(size: 28, weight: .bold))
-                    .monospacedDigit()
-                PhaseBandBar(segments: estimate.phases.map {
-                    PhaseBandSegment(id: UUID(), name: $0.name, minutes: $0.minutes, doneMinutes: 0, skipped: $0.skipped)
-                }, height: 8)
-                Text(estimate.phases.filter { !$0.skipped }.map(\.name).joined(separator: " / "))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.text3)
-            }
-            .accessibilityElement(children: .combine)
-        }
-    }
-
     private static let categoryNameLimit = 24
 
     private func sectionTitle(_ title: String) -> some View {
@@ -213,18 +182,6 @@ struct TaskAddSheet: View {
             .font(.system(size: 13, weight: .bold))
             .foregroundStyle(Theme.text3)
             .accessibilityAddTraits(.isHeader)
-    }
-
-    /// 入力が止まってから呼ぶ。量が範囲外のときは古い見込みを残さない。
-    private func refreshEstimate() async {
-        guard let kind = estimateKey.kind, estimateKey.isValid else {
-            estimate = nil
-            return
-        }
-        do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
-        let result = await store.estimate(kind: kind, quantity: estimateKey.quantity)
-        guard !Task.isCancelled else { return }
-        estimate = result
     }
 
     private func addCategory() async {

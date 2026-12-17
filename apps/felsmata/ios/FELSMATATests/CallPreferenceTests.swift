@@ -33,6 +33,25 @@ private actor PreferenceRecorder {
 
 @MainActor
 struct CallPreferenceTests {
+    @Test(arguments: ["task", "plan"])
+    func agreedActionCountIsIndependentOfQuantityAndOlderMinutes(group: String) throws {
+        let json = #"{"minutes":25,"actionCount":2,"quantity":40,"startAt":"2026-12-11T04:00:00Z"}"#
+        let detail = try APIClient.decoder.decode(CallItemDetail.self, from: Data(json.utf8))
+        var row = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: group, title: "スライドを作る", detail: detail)
+        let accepted = try #require(ReviewItem(row, calendar: Timestamp.planCalendar))
+        #expect(accepted.note == "行動2個・▶ 12/11 13:00")
+        row.detail.actionCount = nil
+        #expect(ReviewItem(row, calendar: Timestamp.planCalendar)?.note == "▶ 12/11 13:00")
+        row.detail.actionCount = 0
+        #expect(ReviewItem(row) == nil)
+        row.detail.actionCount = 2
+        row.detail.restMinutes = 20
+        #expect(ReviewItem(row) == nil)
+        row.detail.restMinutes = nil
+        row.itemGroup = "memory"
+        #expect(ReviewItem(row) == nil)
+    }
+
     private func store(_ recorder: PreferenceRecorder) throws -> Store {
         let sample = try #require(SampleData.store(server: recorder.server))
         let api = APIClient(baseURL: sample.api.baseURL, accessToken: sample.api.accessToken,
@@ -308,7 +327,7 @@ struct CallPreferenceTests {
         let detail = CallItemDetail(startAt: start, restMinutes: 10)
         var item = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "plan", title: "休息", detail: detail)
         let row = try #require(ReviewItem(item, calendar: Timestamp.planCalendar))
-        #expect(row.title == "13:00・10分")
+        #expect(row.title == "13:00–13:10")
         for invalid in [CallItemDetail(restMinutes: 20), CallItemDetail(startAt: start, restMinutes: 9),
                         CallItemDetail(startAt: start, restMinutes: 61), CallItemDetail(startAt: start, taskId: UUID(), restMinutes: 20)] {
             item.detail = invalid

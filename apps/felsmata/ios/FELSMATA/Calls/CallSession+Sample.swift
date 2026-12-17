@@ -2,16 +2,25 @@
 import Foundation
 
 extension CallSession {
-    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest / oneoff / memory / placement。
+    /// 起動引数 `-sampleCall <場面>` で、通話をつながずに画面だけを出す。場面は short / long / longest / unsaved / rules / rest / oneoff / memory / placement / actions。
     static func sample(_ scene: String, store: Store) -> CallSession {
         let notes = [
             NotedItem(group: "task", title: "水理学の課題を解く（問題二つ）"),
-            NotedItem(group: "plan", title: "十八時から二十五分、水理学の課題"),
-            NotedItem(group: "memory", title: "夜は十八時以降に二十五分単位で課題を入れるのが合っている"),
+            NotedItem(group: "plan", title: "十八時から水理学の課題を二つ"),
+            NotedItem(group: "memory", title: "課題は夜の十八時以降に入れたい"),
         ]
         let long = "わかった、整理するね。今日やるのは水理学の課題、トータルヘルスマネジメント、SDGs研究演習の三つで、木曜までに英語プレゼンのスライド、"
             + "土曜までに京都ミトのコラボのスライド、来週日曜までに実験レポートとその発表スライドだね。まず水理学の課題、何ができたら終わり？"
         switch scene {
+        case "actions":
+            let call = CallDTO(id: UUID(), kind: "manual", startedAt: .now, endedAt: .now, summary: "")
+            let items = [
+                CallItemDTO(id: UUID(), callId: call.id, itemGroup: "task", title: "資料を作る",
+                            detail: CallItemDetail(actionCount: 2)),
+                CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: "水理学の課題を解く",
+                            detail: CallItemDetail(actionCount: 1, startAt: Timestamp.format(Date.now.addingTimeInterval(3600)))),
+            ]
+            return CallSession(reviewing: PendingReview(call: call, items: items), store: store)
         case "placement":
             let call = CallDTO(id: UUID(), kind: "manual", startedAt: .now, endedAt: .now, summary: "")
             let proposals = [

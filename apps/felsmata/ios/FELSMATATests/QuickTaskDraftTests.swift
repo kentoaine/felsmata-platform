@@ -39,7 +39,8 @@ struct QuickTaskDraftTests {
         #expect(input.title == title)
         #expect(input.dueAt == Timestamp.parse(local + ":00+09:00"))
         #expect(input.plannedAt == nil)
-        #expect(input.minutes == 25)
+        let payload = try APIClient.encoder.encode(input)
+        #expect(!String(decoding: payload, as: UTF8.self).contains("minutes"))
     }
 
     @Test(arguments: [

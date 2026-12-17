@@ -71,6 +71,7 @@ struct CallDTO: Codable, Equatable, Identifiable {
 
 struct CallItemDetail: Codable, Equatable {
     var minutes: Int?
+    var actionCount: Int?
     var dueAt: String?
     var startAt: String?
     var taskId: UUID?

@@ -53,29 +53,55 @@ enum FocusShield {
     #endif
 }
 
-/// ロック画面とDynamic Islandに、集中の残り時間を出す。
 @MainActor
 enum FocusLiveActivity {
-    static func start(task: String, step: String, endsAt: Date) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = FocusActivityAttributes.ContentState(endsAt: endsAt, pausedSecondsLeft: nil)
-        if let current = Activity<FocusActivityAttributes>.activities.first {
-            Task { await current.update(ActivityContent(state: state, staleDate: endsAt)) }
-            return
+    static func sync(_ session: FocusSessionLog.Session?, task: String, action: String) async {
+        let activities = Activity<FocusActivityAttributes>.activities
+        let visible = session.flatMap { value in
+            value.phase == .working || value.phase == .paused || value.phase == .resting ? value : nil
         }
-        _ = try? Activity.request(attributes: FocusActivityAttributes(taskTitle: task, stepTitle: step),
-                                  content: ActivityContent(state: state, staleDate: endsAt))
+        for activity in activities where activity.attributes.sessionID != visible?.id.uuidString {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+        guard let visible, !Task.isCancelled, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = FocusActivityAttributes.ContentState(
+            endsAt: visible.deadline ?? visible.focusUntil,
+            pausedSecondsLeft: visible.phase == .paused ? visible.remaining(at: .now) : nil,
+            resting: visible.phase == .resting)
+        let content = ActivityContent(state: state, staleDate: visible.deadline)
+        if let current = activities.first(where: { $0.attributes.sessionID == visible.id.uuidString }) {
+            await current.update(content)
+        } else if !action.isEmpty {
+            let attributes = FocusActivityAttributes(sessionID: visible.id.uuidString, taskTitle: task, actionTitle: action)
+            do {
+                _ = try Activity.request(attributes: attributes, content: content)
+            } catch {
+                Store.logger.error("focus_live_activity_unavailable")
+            }
+        }
+    }
+}
+
+enum FocusAlarm {
+    static let identifier = "timer.deadline"
+
+    static func reminder(_ session: FocusSessionLog.Session?, now: Date) -> (date: Date, title: String)? {
+        guard let session, let deadline = session.deadline, deadline > now else { return nil }
+        return (deadline, session.phase == .resting ? TaskCopy.breakEnded : TaskCopy.timerEnded)
     }
 
-    static func pause(secondsLeft: Int) {
-        guard let current = Activity<FocusActivityAttributes>.activities.first else { return }
-        let state = FocusActivityAttributes.ContentState(endsAt: .now, pausedSecondsLeft: secondsLeft)
-        Task { await current.update(ActivityContent(state: state, staleDate: nil)) }
-    }
-
-    static func end() {
-        for activity in Activity<FocusActivityAttributes>.activities {
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+    @MainActor static func sync(_ session: FocusSessionLog.Session?) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [identifier])
+        guard let alarm = reminder(session, now: .now), !Task.isCancelled else { return }
+        let content = UNMutableNotificationContent()
+        content.title = alarm.title
+        content.sound = .default
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, alarm.date.timeIntervalSinceNow), repeats: false)
+        do {
+            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: trigger))
+        } catch {
+            Store.logger.error("focus_alarm_unavailable")
         }
     }
 }
@@ -98,8 +124,36 @@ enum FocusReminders {
 
     static let agreedBody = "決めた時間やで。そろそろ始めよか。"
 
+    struct Start: Equatable {
+        let taskID: UUID
+        let nodeID: UUID?
+
+        init(taskID: UUID, nodeID: UUID? = nil) {
+            self.taskID = taskID
+            self.nodeID = nodeID
+        }
+
+        init?(userInfo: [AnyHashable: Any]) {
+            guard let raw = userInfo["taskId"] as? String, let id = UUID(uuidString: raw) else { return nil }
+            taskID = id
+            if let node = userInfo["nodeId"] {
+                guard let rawNode = node as? String, let parsed = UUID(uuidString: rawNode) else { return nil }
+                nodeID = parsed
+            } else {
+                nodeID = nil
+            }
+        }
+
+        var userInfo: [String: String] {
+            var info = ["taskId": taskID.uuidString]
+            info["nodeId"] = nodeID?.uuidString
+            return info
+        }
+    }
+
     struct Reminder: Equatable {
-        var taskID: UUID
+        var start: Start
+        var taskID: UUID { start.taskID }
         var at: Date
         var title: String
         var body: String
@@ -109,23 +163,32 @@ enum FocusReminders {
     static func reminders(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now, limit: Int = 12) -> [Reminder] {
         let soon = now.addingTimeInterval(60)
         let open = tasks.filter { $0.status == "open" }
-        let agreed = open.compactMap { task in
-            task.plannedAt.flatMap { $0 > soon ? Reminder(taskID: task.id, at: $0, title: task.title, body: agreedBody) : nil }
+        let agreed = open.compactMap { task -> Reminder? in
+            guard let at = task.plannedAt, at > soon else { return nil }
+            let nodeID = Timestamp.planDay(at) == plan.date ? plan.blocks.first {
+                $0.kind == "focus" && $0.taskId == task.id
+            }?.stepId : nil
+            return Reminder(start: Start(taskID: task.id, nodeID: nodeID), at: at, title: task.title, body: agreedBody)
         }
         let titles = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0.title) })
         var seen = Set(agreed.map(\.taskID))
         let planned = plan.blocks.compactMap { block -> Reminder? in
             guard block.kind == "focus", block.startDate > soon, let taskID = block.taskId, let title = titles[taskID],
                   seen.insert(taskID).inserted else { return nil }
-            return Reminder(taskID: taskID, at: block.startDate, title: title, body: block.title)
+            return Reminder(start: Start(taskID: taskID, nodeID: block.stepId), at: block.startDate, title: title, body: block.title)
         }
         return Array((agreed + planned).sorted { $0.at < $1.at }.prefix(limit))
     }
 
-    static func schedule(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now) async {
+    static func cancelPending() async {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: pending)
+    }
+
+    static func schedule(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now) async {
+        await cancelPending()
+        let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus == .authorized else { return }
         for reminder in reminders(plan: plan, tasks: tasks, now: now) {
             let content = UNMutableNotificationContent()
@@ -133,14 +196,14 @@ enum FocusReminders {
             content.body = reminder.body
             content.sound = .default
             content.categoryIdentifier = category
-            content.userInfo = ["taskId": reminder.taskID.uuidString]
+            content.userInfo = reminder.start.userInfo
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: reminder.at.timeIntervalSince(now), repeats: false)
             try? await center.add(UNNotificationRequest(identifier: prefix + reminder.taskID.uuidString, content: content, trigger: trigger))
         }
     }
 
-    static func taskID(from response: UNNotificationResponse) -> UUID? {
+    static func start(from response: UNNotificationResponse) -> Start? {
         guard response.notification.request.content.categoryIdentifier == category else { return nil }
-        return (response.notification.request.content.userInfo["taskId"] as? String).flatMap(UUID.init(uuidString:))
+        return Start(userInfo: response.notification.request.content.userInfo)
     }
 }

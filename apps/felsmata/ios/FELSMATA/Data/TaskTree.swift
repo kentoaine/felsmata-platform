@@ -1,0 +1,160 @@
+import Foundation
+
+enum GoalCriteria {
+    static let rootLimit = 200
+    static let childLimit = 400
+
+    static func isSentence(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && !trimmed.contains(where: \.isNewline) && !trimmed.contains(/[。？！!?]\s*\S|\.\s+\S/)
+    }
+}
+
+struct TaskNode: Codable, Identifiable, Equatable {
+    let id: UUID
+    var parentId: UUID?
+    var title: String
+    var doneCriteria: String?
+    var isAction: Bool
+    var position: Int
+    var doneAt: Date?
+    var origin: String?
+    var archivedAt: Date?
+
+    var done: Bool { doneAt != nil }
+
+    static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
+        lhs.position == rhs.position ? lhs.id.uuidString < rhs.id.uuidString : lhs.position < rhs.position
+    }
+}
+
+struct ActionProgress: Equatable {
+    var done = 0
+    var total = 0
+
+    var fraction: Double { total > 0 ? Double(done) / Double(total) : 0 }
+    var label: String { "\(done)/\(total)" }
+    var spoken: String { "行動\(total)個のうち\(done)個完了" }
+
+    mutating func add(_ progress: Self) {
+        done += progress.done
+        total += progress.total
+    }
+}
+
+struct TaskTree: Equatable {
+    struct Row: Identifiable, Equatable {
+        let node: TaskNode
+        let ancestors: [UUID]
+        var progress: ActionProgress
+        var id: UUID { node.id }
+        var depth: Int { ancestors.count + 1 }
+    }
+
+    static let maximumDepth = 4
+    static let maximumNodes = 60
+    static let maximumActions = 40
+
+    let nodes: [TaskNode]
+    let rows: [Row]
+    let actions: [TaskNode]
+    let progress: ActionProgress
+    private let visibleSiblings: [UUID?: [UUID]]
+    private let siblingIndex: [UUID: Int]
+
+    init(_ nodes: [TaskNode]) {
+        let children = Dictionary(grouping: nodes.filter { $0.archivedAt == nil }.sorted(by: TaskNode.precedes), by: \.parentId)
+        var visited: Set<UUID> = []
+        var rows: [Row] = []
+        func visit(_ ancestors: [UUID]) -> ActionProgress {
+            var result = ActionProgress()
+            for node in children[ancestors.last, default: []] where visited.insert(node.id).inserted {
+                let index = rows.count
+                rows.append(Row(node: node, ancestors: ancestors, progress: ActionProgress()))
+                let count = node.isAction
+                    ? ActionProgress(done: node.done ? 1 : 0, total: 1)
+                    : visit(ancestors + [node.id])
+                if count.total == 0 {
+                    rows.removeLast()
+                } else {
+                    rows[index].progress = count
+                    result.add(count)
+                }
+            }
+            return result
+        }
+        progress = visit([])
+        self.nodes = nodes
+        self.rows = rows
+        actions = rows.compactMap { $0.node.isAction ? $0.node : nil }
+        visibleSiblings = Dictionary(grouping: rows, by: { $0.node.parentId }).mapValues { $0.map(\.id) }
+        var indices: [UUID: Int] = [:]
+        for siblings in children.values {
+            for (index, node) in siblings.enumerated() { indices[node.id] = index }
+        }
+        siblingIndex = indices
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.nodes == rhs.nodes }
+
+    var unfinishedGoals: [TaskNode] {
+        let parents = Set(nodes.filter { $0.archivedAt == nil }.compactMap(\.parentId))
+        return nodes.filter { !$0.isAction && $0.origin == "user" && $0.archivedAt == nil && !parents.contains($0.id) }
+    }
+
+    func allowsAddition(atParentDepth depth: Int, isAction: Bool) -> Bool {
+        let required = isAction ? 1 : 2
+        return depth + required <= Self.maximumDepth && actions.count < Self.maximumActions
+            && nodes.filter { $0.archivedAt == nil }.count + required <= Self.maximumNodes
+    }
+
+    func expandedGoals(for actionID: UUID?) -> Set<UUID> {
+        guard let actionID, let row = rows.first(where: { $0.id == actionID && $0.node.isAction }) else { return [] }
+        return Set(row.ancestors)
+    }
+
+    func branch(through goalID: UUID) -> Set<UUID> {
+        guard let row = rows.first(where: { $0.id == goalID && !$0.node.isAction }) else { return [] }
+        return Set(row.ancestors + [goalID])
+    }
+
+    func visibleRows(expanded: Set<UUID>) -> [Row] {
+        rows.filter { $0.ancestors.allSatisfy(expanded.contains) }
+    }
+
+    // API の position は非表示の兄弟を含む、移動後の 0 始まりの添字。
+    func destination(for node: TaskNode, offset: Int) -> Int? {
+        guard offset == -1 || offset == 1, let siblings = visibleSiblings[node.parentId],
+              let index = siblings.firstIndex(of: node.id), siblings.indices.contains(index + offset) else { return nil }
+        return siblingIndex[siblings[index + offset]]
+    }
+}
+
+struct PlannedAction: Codable, Equatable {
+    var taskId: UUID
+    var nodeId: UUID
+    var title: String
+    var start: Double
+
+    var target: FocusTarget { FocusTarget(taskID: taskId, nodeID: nodeId) }
+
+    func resolve(in tasks: [TaskItem]) -> (task: TaskItem, action: TaskNode)? {
+        guard let task = tasks.first(where: { $0.id == taskId }), let action = task.pendingAction(nodeId) else { return nil }
+        return (task, action)
+    }
+
+    func matches(_ block: PlanBlock) -> Bool {
+        block.kind == "focus" && block.taskId == taskId && block.stepId == nodeId && block.start == start
+    }
+}
+
+extension DayPlanDTO {
+    func remainingToday(in tasks: [TaskItem]) -> Int? {
+        guard let actionCount else { return nil }
+        let stale = blocks.filter { block in
+            guard block.kind == "focus", let taskID = block.taskId, let nodeID = block.stepId else { return false }
+            return tasks.first { $0.id == taskID }?.pendingAction(nodeID) == nil
+        }
+        return max(0, actionCount - stale.count)
+    }
+}

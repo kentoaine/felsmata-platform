@@ -21,7 +21,7 @@ struct CallSlotContext: Codable {
             guard self.start <= start, start < end else { return }
             let minute = start..<start.addingTimeInterval(60)
             if !rest, focus.contains(where: { minute.contains($0.start) }) { return }
-            let finish = start.addingTimeInterval(TimeInterval(rest ? 20 : blockMinutes) * 60)
+            let finish = start.addingTimeInterval(TimeInterval(rest ? 20 : FocusSessionLog.focusMinutes) * 60)
             let until = rest ? finish : finish.addingTimeInterval(TimeInterval(breakMinutes) * 60)
             if !rest {
                 focus.append(Window(start: start, end: finish))
@@ -58,7 +58,8 @@ struct CallSlotTools {
             let fields = try decoder.container(keyedBy: Key.self)
             start = fields.contains(.start) ? try fields.decode(String.self, forKey: .start) : nil
             after = fields.contains(.after) ? try fields.decode(String.self, forKey: .after) : nil
-            minutes = fields.contains(.minutes) ? try fields.decode(Int.self, forKey: .minutes) : 25
+            let length = try fields.contains(.minutes) ? fields.decode(Int.self, forKey: .minutes) : FocusSessionLog.focusMinutes
+            minutes = length > 0 ? max(FocusSessionLog.focusMinutes, length) : length
         }
     }
 
@@ -126,8 +127,8 @@ struct CallSlotTools {
         if start < now {
             reason = "過ぎた時刻"
         } else if let day = days.first(where: { $0.start <= start && start < $0.end }) {
-            if minutes > day.blockMinutes {
-                reason = "1回の集中は\(day.blockMinutes)分まで"
+            if minutes > FocusSessionLog.focusMinutes || day.blockMinutes < FocusSessionLog.focusMinutes {
+                reason = "集中1回分の枠を確認して"
             } else if end > day.bedtimeAt {
                 reason = "就寝を過ぎる"
             } else if day.remainingFocusBlocks <= 0 {
@@ -152,7 +153,7 @@ struct CallSlotTools {
     private func candidates(after: Date, minutes: Int, near: Date? = nil) -> [Date] {
         let duration = TimeInterval(minutes) * 60
         var starts: [Date] = []
-        for day in days where day.remainingFocusBlocks > 0 && minutes <= day.blockMinutes {
+        for day in days where day.remainingFocusBlocks > 0 && minutes == FocusSessionLog.focusMinutes && minutes <= day.blockMinutes {
             for window in day.free {
                 let lower = max(after, window.start)
                 let first = Date(timeIntervalSince1970: ceil(lower.timeIntervalSince1970 / 60) * 60)

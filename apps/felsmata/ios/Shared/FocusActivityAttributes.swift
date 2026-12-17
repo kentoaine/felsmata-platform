@@ -7,22 +7,29 @@ struct FocusActivityAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var endsAt: Date
         var pausedSecondsLeft: Int?
+        var resting: Bool
     }
 
+    var sessionID: String
     var taskTitle: String
-    var stepTitle: String
+    var actionTitle: String
 }
 
-extension Notification.Name {
-    static let focusCompleteRequested = Notification.Name("focusCompleteRequested")
-}
-
-/// ロック画面の「できた」。アプリの中で動き、開いている集中画面に完了を伝える。
 struct CompleteFocusIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "できた"
+    @Parameter(title: "集中") var sessionID: String
+    @MainActor static var complete: ((UUID, Date) async -> Void)?
+
+    init() {}
+
+    init(sessionID: String) {
+        self.sessionID = sessionID
+    }
 
     func perform() async throws -> some IntentResult {
-        await MainActor.run { NotificationCenter.default.post(name: .focusCompleteRequested, object: nil) }
+        if let id = UUID(uuidString: sessionID) {
+            await Self.complete?(id, .now)
+        }
         return .result()
     }
 }

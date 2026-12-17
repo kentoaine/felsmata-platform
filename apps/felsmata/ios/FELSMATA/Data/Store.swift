@@ -27,11 +27,12 @@ final class Store {
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
-    var focus: FocusTarget?
+    let focusTracker: FocusTracker
+    var focus: FocusTarget? { focusTracker.session?.target }
+    var savingFocusAction = false
     var showsSettings = false
     var showsAIIntroduction = false
     var cheerCount = 0
-    var nowIndex = 0
     var tasks: [TaskItem] = []
     private(set) var completedPageIsFull = false
     var inbox: [InboxItem] = []
@@ -65,8 +66,7 @@ final class Store {
     @ObservationIgnored private var progressSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var events: [BusyInterval] = []
     @ObservationIgnored var lookahead = Lookahead()
-    /// 歩を作り直している最中のタスク。この間は歩の id が変わるので、チェック・集中・分け直しを受けない。
-    var redecomposing: Set<UUID> = []
+    var editingTrees: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored var callScheduleWrite: Task<Bool, Never>?
@@ -78,6 +78,7 @@ final class Store {
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
+        focusTracker = FocusTracker(api: api, owner: database.owner)
         self.database = database
         self.sources = sources
     }
@@ -93,9 +94,8 @@ final class Store {
         }
     }
 
-    var nowTask: TaskItem? {
-        let list = openTasks
-        return list.isEmpty ? nil : list[nowIndex % list.count]
+    var nextAction: (task: TaskItem, action: TaskNode)? {
+        plan?.nextAction?.resolve(in: tasks)
     }
 
     var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
@@ -124,6 +124,7 @@ final class Store {
             apply(taskResponse)
             failed = false
             isLoaded = true
+            restoreFocus()
         } catch {
             failed = true
             failureNote = APIClient.Failure.note(for: error)
@@ -230,7 +231,7 @@ final class Store {
         plan = day
         sentSchedule = body.schedule
         rebuild(now: now)
-        await FocusReminders.schedule(plan: day, tasks: taskRows, now: now)
+        if database.owner != nil && !schedulingStopped { await FocusReminders.schedule(plan: day, tasks: taskRows, now: now) }
     }
 
     private func apply(_ response: TasksResponse) {
@@ -291,19 +292,16 @@ final class Store {
 
     // MARK: - 操作
 
-    func startFocus(on taskID: UUID) {
-        guard !redecomposing.contains(taskID), let task = task(taskID), let sub = task.nextSub else { return }
-        focus = FocusTarget(taskID: task.id, subID: sub.id)
+    @discardableResult
+    func toggle(action nodeID: UUID, in taskID: UUID) -> Task<Void, Never>? {
+        guard let node = task(taskID)?.actions.first(where: { $0.id == nodeID }) else { return nil }
+        return changeProgress(.action(nodeID, !node.done), in: taskID)
     }
 
-    @discardableResult
-    func toggle(sub subID: UUID, in taskID: UUID) -> Task<Void, Never>? {
-        guard let sub = task(taskID)?.subs.first(where: { $0.id == subID }) else { return nil }
-        return changeProgress(.step(subID, !sub.done), in: taskID)
-    }
+    func waitForProgress(in taskID: UUID) async { await progressSaves[taskID]?.value }
 
     func changeProgress(_ change: TaskProgress, in taskID: UUID) -> Task<Void, Never>? {
-        guard !redecomposing.contains(taskID), let index = tasks.firstIndex(where: { $0.id == taskID }) else { return nil }
+        guard !editingTrees.contains(taskID), let index = tasks.firstIndex(where: { $0.id == taskID }) else { return nil }
         change.apply(to: &tasks[index])
         if change.isCompletion { cheerCount += 1 }
         pendingProgress[taskID, default: []].append(change)
@@ -343,19 +341,11 @@ final class Store {
     /// 同じ名前があればそれを返し、なければサーバーに作る。返した名前でそのまま選べる。
     func createCategory(_ name: String) async throws -> String {
         if categories.contains(where: { $0.name == name }) { return name }
-        let color = TaskMapping.palette[categories.count % TaskMapping.palette.count]
+        let color = Theme.categoryPalette[categories.count % Theme.categoryPalette.count]
         let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
         categoryRows.append(created)
         rebuild(now: .now)
         return created.name
-    }
-
-    func decompose(_ taskID: UUID) {
-        guard !redecomposing.contains(taskID) else { return }
-        attempt { [self] in
-            replace(try await api.send("POST", "/v1/tasks/\(taskID.uuidString)/decompose", [String: String]()))
-            await refreshPlan()
-        }
     }
 
     func accept(_ item: InboxItem) {
