@@ -50,7 +50,6 @@ struct TasksView<CardContent: View>: View {
                         retained = listing.sections.compactMap { $0.position(of: next.task) }.first
                         store.startFocus(on: next.task.id, nodeID: next.action.id)
                     }
-                    .dimmedWhenDisabled(store.editingTrees.contains(next.task.id))
                     .padding(.vertical, 8)
                 }
 
