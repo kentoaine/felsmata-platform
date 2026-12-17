@@ -35,6 +35,7 @@ begin
        or jsonb_typeof(n->'is_action') is distinct from 'boolean'
        or jsonb_typeof(n->'parent_key') not in ('string','null')
        or jsonb_typeof(n->'parent_id') not in ('string','null')
+       or n->>'parent_id' !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
        or (n->>'parent_key' is not null and n->>'parent_id' is not null)
        or jsonb_typeof(n->'phase_key') not in ('string','null')
        or jsonb_typeof(n->'done_criteria') not in ('string','null') or btrim(n->>'done_criteria') = ''
@@ -68,8 +69,14 @@ begin
   select coalesce(array_agg(id) filter (where active), '{}'), coalesce(array_agg(id) filter (where not active), '{}')
     into keep_ids, history_ids from protected;
 
-  if exists (select from jsonb_array_elements(p_nodes) n
-    where n->>'parent_id' is not null and not ((n->>'parent_id')::uuid = any(keep_ids))) then
+  if exists (
+    select from jsonb_array_elements(p_nodes) n
+    where n->>'parent_id' is not null and not exists (
+      select from public.fm_task_nodes g
+      where g.task_id = p_task_id and g.id = (n->>'parent_id')::uuid and g.id = any(keep_ids)
+        and not g.is_action and g.archived_at is null
+    )
+  ) then
     raise check_violation using message = 'parent must be a retained goal';
   end if;
 

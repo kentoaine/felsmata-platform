@@ -56,6 +56,20 @@ begin
      or (select count(*) from public.fm_task_steps) <> 2 then raise exception '失敗した入れ替えで木が変わった'; end if;
 
   begin
+    perform public.fm_replace_task_tree(task, jsonb_set(tree, '{1,parent_id}', '"bad-uuid"'));
+    raise exception 'UUID 以外の親 ID を受理した';
+  exception when check_violation then
+    if sqlerrm <> 'invalid task node' then raise; end if;
+  end;
+  perform public.fm_set_step_done(action, now(), current_date);
+  begin
+    perform public.fm_replace_task_tree(task, jsonb_set(tree, '{1,parent_id}', to_jsonb(action)));
+    raise exception '保持対象の完了した行動を親にできた';
+  exception when check_violation then
+    if sqlerrm <> 'parent must be a retained goal' then raise; end if;
+  end;
+
+  begin
     insert into public.fm_task_nodes (task_id, parent_id, title, is_action) values (other_task, goal, '別の木の親', true);
     raise exception '同じ本人の別タスクの節を親にできた';
   exception when foreign_key_violation or check_violation then null; end;
