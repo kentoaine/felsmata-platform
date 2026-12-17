@@ -74,43 +74,44 @@ struct TaskListingTests {
         #expect(!names.contains("完了にする"))
     }
 
-    @MainActor @Test(arguments: [2, 16], [570, 640])
+    @MainActor @Test(arguments: [2, 16, 46], [570, 640])
     func expandingTheBottomCardRevealsItsActions(actionCount: Int, height: CGFloat) async throws {
         let store = try #require(SampleData.store())
-        var bottom = task("提出の確認", actions: Array(repeating: false, count: actionCount))
+        var bottom = task("提出の確認")
         let goal = TaskNode(id: UUID(), title: "見直し", doneCriteria: "全ページを読んだ。", isAction: false, position: 0)
-        bottom.nodes = [goal] + bottom.actions.map { action in
-            var child = action
-            child.parentId = goal.id
-            return child
+        bottom.nodes = [goal] + (0..<actionCount).map { index in
+            TaskNode(id: UUID(), parentId: goal.id, title: "手順", isAction: true, position: index)
         }
         store.tasks = [task("準備"), task("整理"), task("作成"), bottom]
 
         func configured<Content: View>(_ content: Content) -> some View {
-            content.environment(store)
-                .dynamicTypeSize(.large)
-                .environment(\.accessibilityEnabled, true)
+            content.environment(store).dynamicTypeSize(.large).environment(\.accessibilityEnabled, true)
         }
 
         let bottomID = bottom.id
         weak var bottomView: UIView?
-        let view = configured(TasksView { card in
+        let list = TasksView { card in
             if card.task.id == bottomID {
                 CardAccessibilityHost(content: configured(card)) { bottomView = $0 }
-            } else {
-                card
-            }
-        })
-        let (window, host) = try mounted(view, height: height)
+            } else { card }
+        }
+        var reader: ScrollViewProxy?
+        var phase = ScrollPhase.idle
+        let (window, host) = try mounted(ScrollViewReader { proxy in
+            configured(list)
+                .onAppear { reader = proxy }
+                .onScrollPhaseChange { _, next in phase = next }
+        }, height: height)
         defer { window.isHidden = true }
 
         let input = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "詳しく追加" })
         let inputTop = input.accessibilityFrame.minY
         try #require(inputTop > 0)
-        let visible = CGRect(x: 0, y: 0, width: host.view.bounds.width, height: inputTop)
-
+        func displayPixel(_ value: CGFloat) -> CGFloat { (value * window.traitCollection.displayScale).rounded() }
         func fullyVisible(_ element: NSObject) -> Bool {
-            !element.accessibilityFrame.isEmpty && visible.contains(element.accessibilityFrame)
+            let frame = element.accessibilityFrame
+            return !frame.isEmpty && displayPixel(frame.minX) >= 0 && displayPixel(frame.maxX) <= displayPixel(host.view.bounds.width)
+                && displayPixel(frame.minY) >= 0 && displayPixel(frame.maxY) <= displayPixel(inputTop)
         }
 
         let card = try #require(bottomView)
@@ -126,10 +127,11 @@ struct TaskListingTests {
         let fitsEntireCard = actionCount == 2
         func waitForVisible(_ label: String) async throws {
             let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                accessibilityElements(in: card).first { $0.accessibilityLabel == label }.map(fullyVisible) == true
+                guard phase == .idle, card.layer.presentation()?.bounds == card.bounds else { return false }
+                return accessibilityElements(in: card).first { $0.accessibilityLabel == label }.map(fullyVisible) == true
             }, object: nil)
             let result = await XCTWaiter.fulfillment(of: [revealed], timeout: 3)
-            try #require(result == .completed)
+            try #require(result == .completed, "スクロール停止後に「\(label)」全体が入力欄の上に表示されること")
         }
         try await waitForVisible(fitsEntireCard ? "分け直す" : "手順")
 
@@ -143,21 +145,19 @@ struct TaskListingTests {
         #expect(fullyVisible(openHeader))
         #expect(fullyVisible(goalLabel))
         let actions = expanded.filter { $0.accessibilityLabel == "手順" }
-        let requiredActions = fitsEntireCard ? actionCount : 1
-        try #require(actions.count >= requiredActions)
-        for action in actions.prefix(requiredActions) { #expect(fullyVisible(action)) }
+        try #require(actions.count == actionCount)
+        for action in actions.prefix(fitsEntireCard ? actionCount : 1) { #expect(fullyVisible(action)) }
         if fitsEntireCard {
             let starts = expanded.filter { $0.accessibilityLabel == "取り組む" }
             #expect(starts.count == actionCount)
             for start in starts { #expect(fullyVisible(start)) }
         } else {
-            let ancestors = sequence(first: card) { $0.superview }
-            let scroll = try #require(ancestors.first { $0 is UIScrollView } as? UIScrollView)
-            let offset = scroll.contentOffset
-            let end = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
-            scroll.setContentOffset(CGPoint(x: offset.x, y: end), animated: false)
+            let proxy = try #require(reader)
+            proxy.scrollTo(bottomID, anchor: .bottom)
             try await waitForVisible("分け直す")
-            scroll.setContentOffset(offset, animated: false)
+            proxy.scrollTo(bottomID, anchor: .top)
+            try await waitForVisible("手順")
+            #expect(fullyVisible(openHeader))
         }
 
         try #require(openHeader.accessibilityActivate())
