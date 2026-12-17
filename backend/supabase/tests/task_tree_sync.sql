@@ -35,6 +35,54 @@ end $$;
 
 do $$
 declare
+  route text;
+  task uuid;
+  step uuid;
+  after_done text[];
+  after_undo text[];
+  tomorrow public.fm_placements%rowtype;
+  assignment public.fm_day_assignments%rowtype;
+begin
+  foreach route in array array['/steps', 'fm_set_node_done'] loop
+    insert into public.fm_tasks (title) values ('日をまたぐ最後の行動') returning id into task;
+    insert into public.fm_task_steps (task_id, title) values (task, '最後の一歩') returning id into step;
+    insert into public.fm_placements (task_id, step_id, plan_date, load, placed_at) values
+      (task, step, current_date, 'normal', now()), (task, step, current_date + 1, 'normal', now() + interval '1 day');
+    select * into strict tomorrow from public.fm_placements where step_id = step and plan_date = current_date + 1;
+    insert into public.fm_day_assignments (task_id, plan_date, minutes, action_count)
+      values (task, current_date + 1, 25, 1) returning * into assignment;
+
+    if route = '/steps' then
+      perform public.fm_set_step_done(step, now(), current_date);
+      update public.fm_tasks set status = 'done', completed_at = now() where id = task;
+    else
+      perform public.fm_set_node_done(step, now(), current_date);
+    end if;
+    perform pg_temp.check_legacy_tree(task, 1);
+    select array_agg(outcome order by plan_date) into after_done from public.fm_placements where step_id = step;
+    if not exists (select from public.fm_tasks where id = task and status = 'done' and completed_at = now())
+      or not exists (select from public.fm_placements where step_id = step and plan_date = current_date and done_at = now())
+      then raise exception '% 経由で最後の行動と当日の配置を完了できない', route; end if;
+
+    if route = '/steps' then
+      perform public.fm_set_step_done(step, null, current_date);
+      update public.fm_tasks set status = 'open', completed_at = null where id = task;
+    else
+      perform public.fm_set_node_done(step, null, current_date);
+    end if;
+    perform pg_temp.check_legacy_tree(task, 1);
+    select array_agg(outcome order by plan_date) into after_undo from public.fm_placements where step_id = step;
+    if after_done is distinct from array['done','pending'] or after_undo is distinct from array['pending','pending']
+      or not exists (select from public.fm_tasks where id = task and status = 'open' and completed_at is null)
+      or not exists (select from public.fm_task_nodes where id = step and done_at is null)
+      or (select p from public.fm_placements p where p.id = tomorrow.id) is distinct from tomorrow
+      or (select a from public.fm_day_assignments a where a.task_id = task) is distinct from assignment
+      then raise exception '% 経由で配置が不一致。完了時 %、取り消し後 %', route, after_done, after_undo; end if;
+  end loop;
+end $$;
+
+do $$
+declare
   task uuid;
   step uuid;
   original uuid;

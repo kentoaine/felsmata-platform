@@ -107,18 +107,19 @@ returns setof public.fm_task_nodes
 language plpgsql security invoker set search_path = '' as $$
 declare
   task uuid;
+  all_done boolean;
 begin
   select t.id into task from public.fm_tasks t join public.fm_task_nodes n on n.task_id = t.id
     where n.id = p_node_id and n.is_action and n.archived_at is null for update of t;
   if not found then return; end if;
   perform public.fm_set_step_done(p_node_id, p_done_at, p_plan_date);
   if not found then return; end if;
-  if p_done_at is null then
-    update public.fm_tasks set status = 'open', completed_at = null where id = task and status = 'done';
-  elsif exists (select from public.fm_tasks where id = task and status <> 'done')
-    and not exists (select from public.fm_task_steps where task_id = task and done_at is null) then
-    perform public.fm_complete_task(task, jsonb_build_object('plan_date', p_plan_date));
-  end if;
+
+  -- /steps と同じく配置は fm_set_step_done に任せ、全行動の進捗から親の状態だけを同期する。
+  select not exists (select from public.fm_task_steps where task_id = task and done_at is null) into all_done;
+  update public.fm_tasks set status = case when all_done then 'done' else 'open' end,
+    completed_at = case when all_done then now() end
+    where id = task and (status = 'done') <> all_done;
   return query select * from public.fm_task_nodes where id = p_node_id and task_id = task;
 end $$;
 
