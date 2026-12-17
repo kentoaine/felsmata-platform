@@ -69,6 +69,7 @@ describe("モデルが生成する題名と完了基準", () => {
     "No. 1 を解く", "Dr. 〇〇へ送る", "Part 2 を翻訳する", "その2冊を返す", "一部分を分析する",
     "確認はこれで十分", "説明が十分でない箇所を探す", "病気の予防効果を調べる", "接続エラーを診断する",
     "処方箋の有効期限を確認する", "症状が改善するかの調査結果を読む", "表示速度を必ず改善する",
+    "Review the sleep study", "Schedule a health check",
   ])("本人の用件を分解に渡し、結果にも使える %s", async title => {
     const state = setup({ answer: { ...simple, goal: title, nodes: [action("a", title)] } });
     const response = await state.post("/tasks", { title });
@@ -92,6 +93,7 @@ describe("モデルが生成する題名と完了基準", () => {
     "早めに受診してください", "寝不足なので控える", "睡眠不足が原因だ", "休養を勧める",
     "二十分で完成させる", "十分かけて推敲する", "10分以内に送る", "30分を目安にまとめる",
     "水分を取ってください", "薬を飲みましょう", "睡眠を取るべき", "医師に相談しましょう", "体調が必ず改善する",
+    "You should see a doctor", "This will cure your illness",
   ])("モデルによる連番・見積もり・診断や助言を拒む %s", text => {
     expect(validNodeText(text)).toBe(false);
     expect(validCriteria(text)).toBe(false);

@@ -52,19 +52,21 @@ function hasEstimate(text: string) {
   return false;
 }
 
-function healthAdvice(text: string) {
+function healthAdvice(text: string, normalized: string) {
   const diagnosis = /と診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|糖尿病|高血圧|睡眠障害)(?:です|だ(?:[。!]|$|と)|に違いない|を診断)/u;
   const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで|飲みましょう)|(?:治療|処方)(?:する|が必要|を行う)/u;
   const effect = /(?:治る|治す|治せる|予防できる|に効く|治療効果がある|(?:体調|症状|病気|痛み)が(?:必ず)?改善する)(?!か)/u;
   const advice = /(?:受診|通院|服薬|服用|治療|休養|睡眠|運動|水分補給|水分|休息|休む|休んで|休み|寝る|寝て|水を飲む|水を飲んで|医師に相談)(?:を|し|する|した|して|することを|を[と取摂]る|を[と取摂]って)?(?:勧め|おすすめ|すすめ|推奨|べき|ましょう|ください|が必要|方がいい)/u;
   const condition = /(?:寝不足|睡眠不足|体調不良|疲労|発熱|頭痛|体調が悪い|調子が悪い)(?:だ?から|な?ので|のため|が原因|により|なら)/u;
-  return diagnosis.test(text) || treatment.test(text) || effect.test(text) || advice.test(text) || condition.test(text);
+  const englishAdvice = /\b(?:you (?:should|must|need to) (?:take (?:your )?(?:medicine|medication)|see a doctor|rest|sleep|exercise)|this (?:will|can) (?:cure|treat|prevent) (?:your |the )?(?:illness|disease|symptoms|pain))\b/iu;
+  return diagnosis.test(text) || treatment.test(text) || effect.test(text) || advice.test(text)
+    || condition.test(text) || englishAdvice.test(normalized);
 }
 
 export function validNodeText(value: string): boolean {
   const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim();
   const text = normalized.replace(/\s/gu, "");
-  return text.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value) && !healthAdvice(text)
+  return text.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value) && !healthAdvice(text, normalized)
     && !hasEstimate(text) && !englishDuration.test(normalized) && !slice.test(normalized) && !sizeLabel.test(text);
 }
 
@@ -86,10 +88,9 @@ type FixedNode = Pick<GeneratedNode, "key" | "parentKey" | "title" | "isAction">
 function validate(nodes: GeneratedNode[], phaseKeys: ReadonlySet<string>, fixed: FixedNode[]) {
   const all = [...nodes, ...fixed];
   const byKey = new Map(all.map(node => [node.key, node]));
-  const parents = new Set(nodes.map(node => node.parentKey));
   if (byKey.size !== all.length || nodes.filter(node => node.isAction).length > TREE_LIMITS.actions) invalid();
   for (const node of nodes) {
-    if (node.isAction === parents.has(node.key) || node.isAction !== (node.doneCriteria === null)) invalid();
+    if (node.isAction !== (node.doneCriteria === null)) invalid();
     if (!validNodeText(node.title) || (node.doneCriteria !== null && !validCriteria(node.doneCriteria))) invalid();
     if (node.phaseKey !== null && (node.isAction || !phaseKeys.has(node.phaseKey))) invalid();
     let current: GeneratedNode | FixedNode = node;
@@ -155,6 +156,7 @@ export function prepareTree(
 ) {
   if (!validCriteria(result.goal)) invalid();
   validate(result.nodes, phaseKeys, retained.fixed);
+  const parents = new Set(result.nodes.map(node => node.parentKey));
   const add: NewNode[] = [];
   function append(parentKeys: Set<string | null>, parent: Parent) {
     const siblings = retained.rows.filter(n => parent.parent_key === null && n.parent_id === parent.parent_id && retained.keys.has(n.id));
@@ -184,6 +186,7 @@ export function prepareTree(
         for (const member of group) children.get(kept.id)?.add(member.key);
         continue;
       }
+      if (!node.isAction && !group.some(member => parents.has(member.key))) invalid();
       add.push({
         ...parent, key: node.key, title: node.title, is_action: node.isAction,
         done_criteria: node.doneCriteria, phase_key: node.phaseKey,

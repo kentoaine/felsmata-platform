@@ -60,6 +60,17 @@ describe("本人のタスクの節", () => {
     expect(state.rpcBodies).toHaveLength(1);
   });
 
+  it("子が既にいる確定ゴールをモデルが繰り返しても、空の新規ゴールと誤認しない", async () => {
+    const { row, parent, child } = tree();
+    const state = setup({ rows: [row], answer: { ...simple, nodes: [
+      goal("g", "自分の構成"), action("a", "発表する"),
+    ] } });
+    await state.patch("/nodes/" + parent.id, { title: "自分の構成" });
+    const next = await state.post("/tasks/" + row.id + "/decompose", {});
+    expect(await next.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [parent, child, { title: "発表する" }] });
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: [{ key: "a" }] }]);
+  });
+
   it("本人の改名・追加・完了を固定し、工程のないゴールにも一時キーで子をつなぐ", async () => {
     const { row, parent, child, last } = tree();
     last.done_at = now;
