@@ -66,9 +66,16 @@ enum TaskTreeEdit {
 extension Store {
     @discardableResult
     func reloadTree(_ taskID: UUID) async -> Bool {
-        guard let latest: TaskDTO = try? await api.get("/v1/tasks/\(taskID.uuidString)") else { return false }
-        mergeTasks([latest])
-        await refreshPlan()
+        do {
+            let latest: TaskDTO = try await api.get("/v1/tasks/\(taskID.uuidString)")
+            guard latest.id == taskID, latest.fmTaskNodes != nil || latest.status == "done" else { return false }
+            mergeTasks([latest])
+        } catch APIClient.Failure.server(404, "task_not_found") {
+            removeTask(taskID)
+        } catch {
+            return false
+        }
+        if isLoaded { await refreshPlan() }
         return true
     }
 

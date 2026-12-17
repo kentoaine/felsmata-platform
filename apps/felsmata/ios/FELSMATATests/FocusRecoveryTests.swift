@@ -5,6 +5,77 @@ import Testing
 @MainActor
 struct FocusRecoveryTests {
     @Test(arguments: [false, true])
+    func deletionOnAnotherDeviceEndsTheSaveAfterReload(entireTask: Bool) async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        store.startFocus(on: task.id, nodeID: action.id)
+        let path = entireTask ? "/v1/tasks/\(task.id)" : "/v1/nodes/\(action.id)"
+        try await store.api.delete(path)
+        await store.handleFocus(.done)?.value
+        await store.focusTracker.flush()?.value
+        #expect(await server.requests.contains("GET /v1/tasks/\(task.id.uuidString.lowercased())"))
+        #expect((store.task(task.id) == nil) == entireTask)
+        #expect(store.focusedAction == nil)
+        #expect(store.focusTracker.session?.needsActionSave == false)
+        #expect(store.saveFocusedAction() == nil)
+        #expect(store.cheerCount == 0)
+        #expect(store.nextAction?.action.id != action.id)
+    }
+
+    @Test(arguments: [false, true])
+    func missingNodeNeedsConfirmationFromTheLatestTree(reloadFails: Bool) async throws {
+        let server = SampleServer()
+        let sample = try #require(SampleData.store(server: server))
+        var api = sample.api
+        api.transport = { request in
+            if request.httpMethod == "PATCH" {
+                throw APIClient.Failure.server(status: 404, code: "node_not_found")
+            }
+            if reloadFails, request.url?.path.hasPrefix("/v1/tasks/") == true { throw APIClient.Failure.offline }
+            return try await server.respond(to: request)
+        }
+        let store = Store(api: api, database: sample.database, sources: sample.sources)
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        store.startFocus(on: task.id, nodeID: action.id)
+        await store.handleFocus(.done)?.value
+        await store.focusTracker.flush()?.value
+        #expect(store.focusedAction?.done == false)
+        #expect(store.focusTracker.session?.needsActionSave == true)
+        #expect(!store.savingFocusAction)
+    }
+
+    @Test(arguments: [false, true])
+    func completedTaskDoesNotNeedAnotherPatch(actionRemoved: Bool) async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        let (task, action) = try #require(store.nextAction)
+        store.startFocus(on: task.id, nodeID: action.id)
+        var row: TaskDTO = try await store.api.get("/v1/tasks/\(task.id)")
+        row.status = "done"
+        row.completedAt = nil
+        if actionRemoved { row.fmTaskNodes?.removeAll { $0.id == action.id } }
+        store.mergeTasks([row])
+        await store.handleFocus(.done)?.value
+        await store.focusTracker.flush()?.value
+        #expect(store.focusTracker.session?.needsActionSave == false)
+        #expect(store.saveFocusedAction() == nil)
+        #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/nodes/") }.isEmpty)
+        var completed = try #require(store.task(task.id))
+        #expect(completed.actions.allSatisfy { $0.done })
+        #expect(completed.completedAt == nil)
+        if !actionRemoved {
+            #expect(store.focusedAction?.doneAt == nil)
+            completed.setAction(action.id, done: false)
+            #expect(completed.pendingAction(action.id) != nil)
+            #expect(completed.progress.done == completed.progress.total - 1)
+        }
+    }
+
+    @Test(arguments: [false, true])
     func offlineFocusRemainsAccessibleWithoutTheTaskList(pendingSave: Bool) async throws {
         let store = try #require(SampleData.store(offline: true))
         defer { store.focusTracker.detach() }

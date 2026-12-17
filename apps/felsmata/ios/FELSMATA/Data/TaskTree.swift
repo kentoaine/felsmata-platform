@@ -12,11 +12,18 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var doneCriteria: String?
     var isAction: Bool
     var position: Int
-    var doneAt: Date?
+    var doneAt: Date? {
+        didSet { completedWithoutDate = false }
+    }
     var origin: String?
     var archivedAt: Date?
 
-    var done: Bool { doneAt != nil }
+    var completedWithoutDate = false
+    var done: Bool { doneAt != nil || completedWithoutDate }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt
+    }
 
     static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
         lhs.position == rhs.position ? lhs.id.uuidString < rhs.id.uuidString : lhs.position < rhs.position

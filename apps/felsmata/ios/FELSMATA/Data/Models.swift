@@ -139,6 +139,7 @@ enum TaskMapping {
         if statusIsDone {
             for index in nodes.indices where nodes[index].isAction && !nodes[index].done {
                 nodes[index].doneAt = task.completedAt
+                nodes[index].completedWithoutDate = task.completedAt == nil
             }
         }
         return TaskItem(

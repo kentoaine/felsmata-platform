@@ -276,6 +276,11 @@ final class Store {
         rebuild(now: .now)
     }
 
+    func removeTask(_ id: UUID) {
+        taskRows.removeAll { $0.id == id }
+        rebuild(now: .now)
+    }
+
     @discardableResult
     private func attempt(_ work: @escaping () async throws -> Void) -> Task<Void, Never> {
         Task {
@@ -361,7 +366,7 @@ final class Store {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
             try await api.delete("/v1/tasks/\(item.id.uuidString)")
-            taskRows.removeAll { $0.id == item.id }
+            removeTask(item.id)
         }
     }
 
@@ -369,7 +374,7 @@ final class Store {
         tasks.removeAll { $0.id == taskID }
         attempt { [self] in
             try await api.delete("/v1/tasks/\(taskID.uuidString)")
-            taskRows.removeAll { $0.id == taskID }
+            removeTask(taskID)
             await refreshPlan()
         }
     }
