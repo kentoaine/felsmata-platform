@@ -39,15 +39,16 @@ extension Store {
         syncFocusEffects()
     }
 
-    func restoreFocus(now: Date = .now) {
+    @discardableResult
+    func restoreFocus(now: Date = .now) -> Task<Void, Never>? {
         focusTracker.flush()
-        guard let active = focusTracker.session else { return }
+        guard let active = focusTracker.session else { return nil }
         focusTracker.apply(.tick, at: now)
         if isLoaded, active.phase != .completed, focusedAction?.done != false {
             focusTracker.apply(.abandon, at: now)
         }
         syncFocusEffects()
-        if focusTracker.session?.needsActionSave == true { saveFocusedAction() }
+        return saveFocusedAction()
     }
 
     @discardableResult
@@ -70,27 +71,31 @@ extension Store {
         savingFocusAction = true
         return Task { [self] in
             defer { savingFocusAction = false }
-            let target = active.target
-            await waitForProgress(in: target.taskID)
-            guard focusTracker.session?.id == active.id else { return }
-            if task(target.taskID)?.isDone != true && focusedAction?.done != true {
-                do {
-                    let saved = try await TaskProgress.action(target.nodeID, true).save(in: target.taskID, api: api)
-                    guard focusTracker.session?.id == active.id else { return }
-                    mergeTasks([saved])
-                    cheerCount += 1
-                } catch APIClient.Failure.server(404, "node_not_found"), APIClient.Failure.server(409, "task_changed") {
-                    guard await reloadTree(target.taskID), focusTracker.session?.id == active.id,
-                          task(target.taskID)?.pendingAction(target.nodeID) == nil else { return }
-                    focusTracker.confirmCompletion(active.id)
-                    return
-                } catch {
-                    return
-                }
-            }
-            focusTracker.confirmCompletion(active.id)
-            if isLoaded { await refreshPlan() }
+            await waitForProgress(in: active.target.taskID)
+            await updateTaskList { [self] in await persistFocusedAction(active) }
         }
+    }
+
+    private func persistFocusedAction(_ active: FocusSessionLog.Session) async {
+        let target = active.target
+        guard focusTracker.session?.id == active.id else { return }
+        if task(target.taskID)?.isDone != true && focusedAction?.done != true {
+            do {
+                let saved = try await TaskProgress.action(target.nodeID, true).save(in: target.taskID, api: api)
+                guard focusTracker.session?.id == active.id else { return }
+                mergeTasks([saved])
+                cheerCount += 1
+            } catch APIClient.Failure.server(404, "node_not_found"), APIClient.Failure.server(409, "task_changed") {
+                guard await reloadTree(target.taskID), focusTracker.session?.id == active.id,
+                      task(target.taskID)?.pendingAction(target.nodeID) == nil else { return }
+                focusTracker.confirmCompletion(active.id)
+                return
+            } catch {
+                return
+            }
+        }
+        focusTracker.confirmCompletion(active.id)
+        if isLoaded { await refreshPlan() }
     }
 
     func detachFocus() {

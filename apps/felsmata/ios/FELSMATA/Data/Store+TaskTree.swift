@@ -64,6 +64,17 @@ enum TaskTreeEdit {
 }
 
 extension Store {
+    func updateTaskList(_ operation: @escaping @MainActor () async -> Void) async {
+        let previous = taskListUpdate
+        let update = Task {
+            await previous?.value
+            if !Task.isCancelled { await operation() }
+        }
+        taskListUpdate = update
+        await withTaskCancellationHandler { await update.value } onCancel: { update.cancel() }
+        if taskListUpdate == update { taskListUpdate = nil }
+    }
+
     @discardableResult
     func reloadTree(_ taskID: UUID) async -> Bool {
         do {

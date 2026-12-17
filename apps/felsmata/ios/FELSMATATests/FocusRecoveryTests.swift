@@ -4,6 +4,61 @@ import Testing
 
 @MainActor
 struct FocusRecoveryTests {
+    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
+    func restoringCompletionAndLoadingTheListCannotOverwriteEachOther(saveFirst: Bool) async throws {
+        let server = SampleServer()
+        let sample = try #require(SampleData.store(server: server))
+        await sample.load()
+        let (task, action) = try #require(sample.nextAction)
+        let patch = "PATCH /v1/nodes/\(action.id.uuidString.lowercased())"
+        let list = "GET /v1/tasks"
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        var api = sample.api
+        api.transport = { request in
+            let route = "\(request.httpMethod ?? "") \(request.url?.path ?? "")"
+            if saveFirst && route == patch {
+                started.continuation.finish()
+                for await _ in release.stream {}
+            }
+            let response = try await server.respond(to: request)
+            if !saveFirst && route == list {
+                started.continuation.finish()
+                for await _ in release.stream {}
+            }
+            return response
+        }
+        let store = Store(api: api, database: sample.database, sources: sample.sources)
+        store.focusTracker.start(.init(taskID: task.id, nodeID: action.id), at: .now)
+        let loading: Task<Void, Never>
+        let saving: Task<Void, Never>
+        if saveFirst {
+            store.focusTracker.apply(.done, at: .now)
+            saving = try #require(store.restoreFocus())
+            for await _ in started.stream {}
+            let queued = AsyncStream<Void>.makeStream()
+            loading = Task {
+                queued.continuation.finish()
+                await store.load()
+            }
+            for await _ in queued.stream {}
+        } else {
+            loading = Task { await store.load() }
+            for await _ in started.stream {}
+            saving = try #require(store.handleFocus(.done))
+        }
+        release.continuation.finish()
+        await loading.value
+        await saving.value
+        await store.focusTracker.flush()?.value
+        #expect(store.isLoaded && !store.savingFocusAction)
+        #expect(store.focusedAction?.done == true)
+        #expect(store.focusTracker.session?.needsActionSave == false)
+        let requests = await server.requests.filter { $0 == patch || $0 == list }
+        #expect(requests == (saveFirst ? [list, patch, list] : [list, list, patch]))
+    }
+
     @Test(arguments: [false, true])
     func deletionOnAnotherDeviceEndsTheSaveAfterReload(entireTask: Bool) async throws {
         let server = SampleServer()
@@ -87,10 +142,12 @@ struct FocusRecoveryTests {
         if pendingSave { await store.handleFocus(.done)?.value }
 
         store.tasks = []
-        store.restoreFocus()
+        let restoredSave = store.restoreFocus()
         #expect(store.showsFocus)
         await store.load()
+        await restoredSave?.value
         #expect(!store.isLoaded && store.failed)
+        #expect(!store.savingFocusAction)
         #expect(store.showsFocus)
         #expect(store.focusTitles == .init(task: task.title, action: action.title))
         if pendingSave {

@@ -62,6 +62,7 @@ final class Store {
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
     @ObservationIgnored private var taskRows: [TaskDTO] = []
+    @ObservationIgnored var taskListUpdate: Task<Void, Never>?
     @ObservationIgnored private var pendingProgress: [UUID: [TaskProgress]] = [:]
     @ObservationIgnored private var progressSaves: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private(set) var events: [BusyInterval] = []
@@ -113,6 +114,14 @@ final class Store {
     // MARK: - 読み込み
 
     func load() async {
+        await updateTaskList { [self] in await loadTaskList() }
+        guard isLoaded, !failed, !Task.isCancelled else { return }
+        await refreshDay()
+        await refreshCalls()
+        await refreshTeamOffers()
+    }
+
+    private func loadTaskList() async {
         do {
             lifeBlocks = try database.lifeBlocks()
             lifeRoutine = try database.lifeRoutine()
@@ -128,11 +137,7 @@ final class Store {
         } catch {
             failed = true
             failureNote = APIClient.Failure.note(for: error)
-            return
         }
-        await refreshDay()
-        await refreshCalls()
-        await refreshTeamOffers()
     }
 
     func calendarChanged(now: Date = .now) async {
