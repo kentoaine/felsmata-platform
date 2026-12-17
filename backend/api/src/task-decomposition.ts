@@ -35,6 +35,7 @@ const instructions = [
   "title は120文字以内、goal は200文字以内、doneCriteria は400文字以内です。",
   "fixed は確定済みです。完了済み（done）の行動も本人が決めた節も、作り直さず、言い換えて重ねて作らないでください。",
   "確定済みのゴールの下に必要な未完了の作業は、そのゴールの key を parentKey に入れます。fixed の key を新しい節には使いません。件数と深さには fixed も含めます。",
+  "確定済みの未完了の行動だけで足りるときは nodes を空にして構いません。",
   "ゴールには完了の基準を一文で doneCriteria に書き、必ず子を付けます。工程に対応するゴールだけ phaseKey に表の key を入れ、それ以外は null にします。",
   "葉はすべて isAction が true で、doneCriteria は null。今すぐ手を付けられ、終わったかどうかが目に見える一つの具体的な行動にします。",
   "一回の集中で区切りがつかない作業は子ゴールにして、さらに分けます。簡単なタスクは直下の行動だけで構いません。",
@@ -83,6 +84,14 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity };
 }
 
+async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolean) {
+  if (task.decompose_failed === failed) return;
+  const [marked] = await db.update("fm_tasks",
+    `id=eq.${task.id}&updated_at=eq.${encodeURIComponent(task.updated_at)}&status=eq.open`,
+    { decompose_failed: failed }, z.object({ id: z.uuid() }), "id");
+  if (!marked) throw new HttpError(409, "task_changed");
+}
+
 export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, request: Request = {}) {
   if (task.status !== "open") throw new HttpError(409, "task_changed");
   const settings = taskSettings(request, task);
@@ -92,7 +101,10 @@ export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, re
 
   try {
     const tree = await generate(db, env, task, settings);
-    if (tree.nodes.length === 0) return !task.decompose_failed;
+    if (tree.nodes.length === 0) {
+      await setDecompositionFailed(db, task, false);
+      return true;
+    }
     const result = await db.rpc("fm_save_task_tree", {
       p_task_id: task.id,
       p_nodes: tree.nodes,
@@ -107,13 +119,7 @@ export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, re
     return true;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) throw error;
-    // 遅れて失敗した要求で、先に成功した木に失敗の印を戻さない。
-    if (!task.decompose_failed) {
-      const [marked] = await db.update("fm_tasks",
-        `id=eq.${task.id}&updated_at=eq.${encodeURIComponent(task.updated_at)}&status=eq.open`,
-        { decompose_failed: true }, z.object({ id: z.uuid() }), "id");
-      if (!marked) throw new HttpError(409, "task_changed");
-    }
+    await setDecompositionFailed(db, task, true);
     return false;
   }
 }

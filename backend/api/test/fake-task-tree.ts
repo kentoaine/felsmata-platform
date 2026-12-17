@@ -16,8 +16,9 @@ const args = z.strictObject({
 });
 
 export function fakeNode(task: TaskWithTree, title: string, properties: Partial<NodeRow> = {}) {
+  const siblings = task.fm_task_nodes.filter(n => n.parent_id === (properties.parent_id ?? null));
   const node: NodeRow = {
-    id: crypto.randomUUID(), task_id: task.id, title, position: task.fm_task_nodes.length,
+    id: crypto.randomUUID(), task_id: task.id, title, position: Math.max(-1, ...siblings.map(n => n.position)) + 1,
     is_action: true, parent_id: null, done_criteria: null, done_at: null, phase_key: null, origin: "ai", ...properties,
   };
   task.fm_task_nodes.push(node);
@@ -53,9 +54,8 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
   const ids = new Map(change.p_nodes.map(n => [n.key, crypto.randomUUID()]));
   for (const n of change.p_nodes) {
     const parent = n.parent_key ? ids.get(n.parent_key) ?? null : n.parent_id;
-    const positions = task.fm_task_nodes.filter(item => item.parent_id === parent).map(item => item.position);
     fakeNode(task, n.title, {
-      id: ids.get(n.key), parent_id: parent, position: Math.max(-1, ...positions) + 1,
+      id: ids.get(n.key), parent_id: parent,
       is_action: n.is_action, phase_key: n.phase_key, done_criteria: n.done_criteria,
     });
   }

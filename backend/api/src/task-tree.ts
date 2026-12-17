@@ -32,7 +32,7 @@ export const checkedTree = treeOutput.extend({
     title: z.string().trim().min(1).max(120),
     doneCriteria: z.string().trim().min(1).max(400).nullable(),
     phaseKey: z.string().trim().nullable(),
-  }).array().min(1).max(TREE_LIMITS.nodes),
+  }).array().max(TREE_LIMITS.nodes),
 });
 
 const duration = /(?:\d+(?:\.\d+)?|[一二三四五六七八九十百]+)(?:秒|分|時間)(?:半|間)?(?:程度|ほど|くらい|ぐらい|以内)?(?:[。.!?]?$|[)\]】]|で(?!す|ある)|[か掛]けて|[か掛]かる|読む|書く|作業する|練習する)/u;
@@ -182,8 +182,13 @@ export function prepareTree(
     for (const [id, keys] of children) append(keys, { parent_key: null, parent_id: id });
   }
   append(new Set([null]), { parent_key: null, parent_id: null });
-  const count = [...keptAfterReplacement(task.fm_task_nodes, retained.rows, add), ...add];
+  const kept = [...keptAfterReplacement(task.fm_task_nodes, retained.rows, add)];
+  if (!add.length) {
+    if (!kept.some(n => n.is_action && !n.done_at)) invalid();
+    return add;
+  }
+  const count = [...kept, ...add];
   if (count.length > TREE_LIMITS.nodes || count.filter(n => n.is_action).length > TREE_LIMITS.actions) invalid();
-  if (add.length > 0 && !add.some(n => n.is_action)) invalid();
+  if (!add.some(n => n.is_action)) invalid();
   return add;
 }

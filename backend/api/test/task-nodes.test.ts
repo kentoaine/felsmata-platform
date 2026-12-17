@@ -128,6 +128,33 @@ describe("本人のタスクの節", () => {
     expect(state.rpcBodies).toHaveLength(0);
   });
 
+  it.each(["本人の行動", "編集済みのゴールの子"])("%s だけで足りて追加がない場合も、再分解の失敗を解除する", async source => {
+    const row = taskRow({ decompose_failed: true });
+    if (source === "本人の行動") fakeNode(row, "資料を送る", { origin: "user" });
+    else {
+      const parent = fakeNode(row, "提出", { origin: "user", is_action: false, done_criteria: "提出済み" });
+      fakeNode(row, "資料を送る", { parent_id: parent.id });
+    }
+    project(row);
+    const previous = structuredClone(row.fm_task_nodes);
+    const state = setup({ rows: [row], answer: { ...simple, nodes: [] } });
+    const next = await state.post(`/tasks/${row.id}/decompose`, {});
+    expect(await next.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: previous });
+    expect(state.rpcBodies).toHaveLength(0);
+  });
+
+  it("完了済みしか確定していないときは空の提案で成功にせず、元の未完了の行動を残す", async () => {
+    const row = taskRow();
+    fakeNode(row, "資料を作る", { done_at: now });
+    fakeNode(row, "提出する");
+    project(row);
+    const previous = structuredClone(row.fm_task_nodes);
+    const state = setup({ rows: [row], answer: { ...simple, nodes: [] } });
+    const next = await state.post(`/tasks/${row.id}/decompose`, {});
+    expect(await next.json()).toMatchObject({ decompose_failed: true, fm_task_nodes: previous });
+    expect(state.rpcBodies).toHaveLength(0);
+  });
+
   it("追加・題名・順番・完了基準・完了を保護し、同じゴールの新しい行動だけ足す", async () => {
     const { row, parent, child, last } = tree();
     const answer = { ...simple, nodes: [
@@ -225,6 +252,8 @@ describe("本人のタスクの節", () => {
   it("未完了の行動が残らない削除は断り、完了の切り替えや同じ値の再送で作り手を変えない", async () => {
     const { row, child, last } = tree();
     const state = setup({ rows: [row] });
+    expect((await state.patch(`/nodes/${child.id}`, { position: 0 })).status).toBe(200);
+    expect(child.origin).toBe("ai");
     expect((await state.patch(`/nodes/${last.id}`, { title: last.title, done: true })).status).toBe(200);
     expect(last.origin).toBe("ai");
     const response = await state.send(`/nodes/${child.id}`, "DELETE");
