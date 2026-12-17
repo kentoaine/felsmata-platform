@@ -35,17 +35,28 @@ export const checkedTree = treeOutput.extend({
   }).array().max(TREE_LIMITS.nodes),
 });
 
-const duration = /(?:\d+(?:\.\d+)?|[一二三四五六七八九十百]+)(?:秒|分|時間)(?:半|間)?(?:程度|ほど|くらい|ぐらい|以内)?(?:[。.!?]?$|[)\]】]|で(?!す|ある)|[か掛]けて|[か掛]かる|読む|書く|作業する|練習する)/u;
-const estimate = /(?:所要時間|目安時間|見積もり)[:=]?約?[0-9一二三四五六七八九十百]/u;
+const duration = /(?:\d+(?:\.\d+)?|[一二三四五六七八九十百]+)(?:秒|分|時間)(?:半|間)?/gu;
+const estimateLabel = /(?:所要時間|目安時間|見積もり)[:=]?約?[0-9一二三四五六七八九十百]/u;
+const estimateSuffix = /^(?:程度|ほど|くらい|ぐらい|以内)?(?:[。.!?]?$|[)\]】]|で(?!す|ある)|以内に|を目安に|[か掛]けて|[か掛]かる|読む|書く|作業する|練習する)/u;
 const englishDuration = /\bfor\s+\d+(?:\.\d+)?\s*(?:mins?|minutes?|hours?|hrs?|seconds?)\b|\d+(?:\.\d+)?\s*(?:[hm]|mins?|minutes?|hours?|hrs?|seconds?)\s*(?:[.)\]】]|$)/iu;
 const slice = /(?:\(\s*\d+\s*[\/⁄]\s*\d+\s*\)|(?:その|パート|\bpart)\s*[0-9一二三四五六七八九十]+\s*\)?)[。.!]?$/iu;
 const sizeLabel = /(?:大きさ|サイズ|作業量|粒度|size)[:=](?:小|中|大|[sml]|small|medium|large)/iu;
 
+function hasEstimate(text: string) {
+  if (estimateLabel.test(text)) return true;
+  for (const match of text.matchAll(duration)) {
+    const rest = text.slice(match.index + match[0].length);
+    if (match[0] === "十分" && !/^(?:[か掛]けて|[か掛]かる|[)\]】])/u.test(rest)) continue;
+    if (estimateSuffix.test(rest)) return true;
+  }
+  return false;
+}
+
 function healthAdvice(text: string) {
-  const diagnosis = /(?:と|を)診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|睡眠障害)(?:です|だと|に違いない)/u;
-  const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで)|(?:治療|処方)(?:する|が必要|を行う)/u;
-  const effect = /(?:治る|治す|治せる|予防できる|に効く|必ず改善|治療効果がある|症状が改善する)(?!か)/u;
-  const advice = /(?:受診|通院|服薬|治療|休養|睡眠|運動|水分補給|休息|休む|休んで|休み|寝る|寝て|水を飲む|水を飲んで)(?:を|し|する|した|して|することを|をとる|をとって)?(?:勧め|すすめ|推奨|べき|ましょう|ください|必要|方がいい)/u;
+  const diagnosis = /と診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|糖尿病|高血圧|睡眠障害)(?:です|だ(?:[。!]|$|と)|に違いない|を診断)/u;
+  const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで|飲みましょう)|(?:治療|処方)(?:する|が必要|を行う)/u;
+  const effect = /(?:治る|治す|治せる|予防できる|に効く|治療効果がある|(?:体調|症状|病気|痛み)が(?:必ず)?改善する)(?!か)/u;
+  const advice = /(?:受診|通院|服薬|服用|治療|休養|睡眠|運動|水分補給|水分|休息|休む|休んで|休み|寝る|寝て|水を飲む|水を飲んで|医師に相談)(?:を|し|する|した|して|することを|を[と取摂]る|を[と取摂]って)?(?:勧め|おすすめ|すすめ|推奨|べき|ましょう|ください|が必要|方がいい)/u;
   const condition = /(?:寝不足|睡眠不足|体調不良|疲労|発熱|頭痛|体調が悪い|調子が悪い)(?:だ?から|な?ので|のため|が原因|により|なら)/u;
   return diagnosis.test(text) || treatment.test(text) || effect.test(text) || advice.test(text) || condition.test(text);
 }
@@ -54,7 +65,7 @@ export function validNodeText(value: string): boolean {
   const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim();
   const text = normalized.replace(/\s/gu, "");
   return text.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value) && !healthAdvice(text)
-    && !duration.test(text) && !estimate.test(text) && !englishDuration.test(normalized) && !slice.test(normalized) && !sizeLabel.test(text);
+    && !hasEstimate(text) && !englishDuration.test(normalized) && !slice.test(normalized) && !sizeLabel.test(text);
 }
 
 export function validCriteria(value: string): boolean {
