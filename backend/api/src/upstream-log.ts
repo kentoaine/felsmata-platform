@@ -9,7 +9,7 @@ const slackRpcs = [
 
 const tables = [
   ...slackTables,
-  "fm_captures", "fm_tasks", "fm_task_steps", "fm_categories", "fm_profiles", "fm_condition_daily",
+  "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_memory_embeddings", "fm_query_embeddings",
   "fm_placements", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
@@ -23,6 +23,7 @@ const rpcs = [
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
   "fm_replace_task_steps", "fm_replace_task_plan", "fm_apply_call_review",
+  "fm_replace_task_tree", "fm_set_node_done", "fm_task_time_actuals",
   "fm_missing_memory_embeddings", "fm_save_memory_embedding", "fm_search_call_memories",
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
