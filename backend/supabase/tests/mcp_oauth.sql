@@ -134,6 +134,7 @@ insert into fm_private.mcp_tokens (token_hash, grant_id, kind, expires_at)
   where user_id = '00000000-0000-0000-0000-00000000000c';
 update public.fm_mcp_grants set revoked_at = null where user_id = '00000000-0000-0000-0000-00000000000c';
 \ir mcp_schedule.sql
+\ir mcp_task_tree.sql
 
 -- 接続の一覧と取り消し: 本人だけが見えて、取り消しだけができる。
 set role authenticated;

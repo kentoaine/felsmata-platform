@@ -1,5 +1,5 @@
 import { mergeIntervals, type Interval } from "./day.js";
-import { MINUTE } from "./time.js";
+import { FOCUS_MS } from "./focus-time.js";
 import type { RhythmInput, TaskItem } from "./types.js";
 
 /** Omit waiting tasks, missing prerequisites, and cyclic chains from automatic work. */
@@ -57,11 +57,10 @@ export function deadlineOrder(tasks: TaskItem[], includeUndated = false, prefere
 export interface ScheduledWork { taskId: string; start: number; end: number }
 
 export function allocatedRequiredWork(task: TaskItem, intervals: Interval[]): boolean {
-  if (task.remainingMinutes === 0) return true;
-  const minutes = mergeIntervals(intervals).map(([start, end]) => (end - start) / MINUTE);
-  if (task.splittable === false) return minutes.some(n => n >= task.remainingMinutes);
-  const minimum = Math.min(task.minBlockMinutes ?? 1, task.remainingMinutes);
-  return minutes.reduce((sum, n) => n >= minimum ? sum + n : sum, 0) >= task.remainingMinutes;
+  if (task.remainingActions === 0) return true;
+  const counts = mergeIntervals(intervals).map(([start, end]) => Math.floor((end - start) / FOCUS_MS));
+  if (task.splittable === false) return counts.some(n => n >= task.remainingActions);
+  return counts.reduce((sum, n) => sum + n, 0) >= task.remainingActions;
 }
 
 export function prerequisitesPlaced(

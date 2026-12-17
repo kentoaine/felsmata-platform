@@ -6,7 +6,7 @@ import type { AppEnv } from "../auth";
 import { buildDayPlan, type CallPlanContext, type DayPlan } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
-import { axisBand, busyInterval, conditionRow, sleepNight, type TaskWithSteps } from "../models";
+import { axisBand, busyInterval, conditionRow, sleepNight, type PlanningTask } from "../models";
 import { loadPlacementHabit, recordPlacements } from "../placements";
 import { timePreferences } from "./memories";
 import { loadProfile } from "./profile";
@@ -45,7 +45,7 @@ export type DayInput = z.infer<typeof dayInput>;
 
 export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
-): Promise<{ plan: DayPlan; tasks: TaskWithSteps[] } & CallPlanContext> {
+): Promise<{ plan: DayPlan; tasks: PlanningTask[] } & CallPlanContext> {
   const today = planDateFor(input.now, env.TIME_ZONE);
   const [profile, tasks, rows, habit, times] = await Promise.all([
     loadProfile(db, userId),

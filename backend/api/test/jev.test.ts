@@ -98,7 +98,7 @@ it("午前1時の夜の通話では前日4時からの実績と未完了の配�
   expect(query?.get("fm_placements.outcome")).toBe("eq.pending");
   expect(query?.get("fm_placements.placed_at")).toBe("lt.2026-12-15T16:00:00.000Z");
   expect(query?.getAll("fm_focus_sessions.started_at")).toEqual(["gte.2026-12-14T19:00:00.000Z", "lte.2026-12-15T16:00:00.000Z"]);
-  expect(result.call_goal).toContain("「架空の課題」（まず13分の案）");
+  expect(result.call_goal).toContain("「架空の課題」（残り4個、次は「架空の手順」）");
   expect(result.call_goal).toMatch(/次の開始候補は2026-12-16 \d{2}:\d{2}/u);
   expect(result.opening_line).toContain("起きたあと");
   expect(result.call_goal).not.toContain("明日");
@@ -127,7 +127,7 @@ it("合意の30分前から5分後までの実績を区分にし、次の1つだ
   expect(result.history[0]?.searchParams.getAll("planned_at")).toEqual(["gte.2026-12-08T00:00:00.000Z", "lte.2026-12-14T23:55:00.000Z"]);
   expect(result.call_goal).toContain("次の1つだけ");
   expect(result.call_goal).toContain("「架空の課題」");
-  expect(result.call_goal).toContain("ひと枠で収まりそう？");
+  expect(result.call_goal).toContain("今日はこの数でいけそう？");
   expect(result.proposed_plan.split(" / ")).toHaveLength(1);
   expect(result.sent).toHaveLength(1);
   const [url, init] = result.sent[0] ?? [];

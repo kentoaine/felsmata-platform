@@ -29,7 +29,7 @@ function side(time: string, total: number, done: number, days = 5): PlacementSam
 
 function session(day: string, time: string): FocusSample {
   const startedAt = tokyoTime(day, time);
-  return { startedAt, endedAt: startedAt + 1_500_000, plannedMinutes: 25, pausedSeconds: null };
+  return { startedAt };
 }
 
 function sessions(time: string, count = 20, days = 7): FocusSample[] {
@@ -205,7 +205,7 @@ describe("placementHabit", () => {
   });
 
   it("終了した集中記録は、予定を超えた場合も正味0分の場合も1件ずつ数える", () => {
-    const focusSessions = [...sessions("13:00", 19), { ...session(feb(7), "13:00"), endedAt: null }];
+    const focusSessions = sessions("13:00", 19);
     expect(habit({ focusSessions })).toMatchObject({ boundaryMinute: 720, basis: { sessions: 19 } });
     const completed = session(feb(7), "13:00");
     const shortPlan = { ...completed, plannedMinutes: 5 };
@@ -264,8 +264,7 @@ describe("placementHabit", () => {
     const placements = [valid, { ...other, placedAt: NaN }, { ...other, doneAt: null },
       { ...other, doneAt: NaN }, unknownLoad, unknownOutcome];
     const focus = session(feb(1), "09:00");
-    const focusSessions = [focus, { ...focus, startedAt: NaN }, { ...focus, endedAt: NaN },
-      { ...focus, plannedMinutes: NaN }, { ...focus, pausedSeconds: NaN }];
+    const focusSessions = [focus, { ...focus, startedAt: NaN }, { ...focus, startedAt: Infinity }];
     expect(habit({ placements, focusSessions })).toEqual(habit({ placements: [valid], focusSessions: [focus] }));
   });
 

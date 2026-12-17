@@ -22,7 +22,7 @@ const facts = Array.from({ length: 45 }, (_, i) => memoryRow.parse({
   context: null, created_at: new Date(Date.parse(now) + (i + 1) * 60000).toISOString(),
 }));
 
-function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries">>) {
+function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries" | "relatedFacts">>) {
   return buildCallVariables({
     kind: "morning", now, timeZone: "Asia/Tokyo",
     profile: {
@@ -31,7 +31,7 @@ function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMem
       metric_sources: {}, onboarded_at: null,
     },
     plan: {
-      date: "2026-12-07", level: "steady", blocks: [], events: [], sleepDebtMinutes: 0,
+      date: "2026-12-07", level: "steady", blocks: [], actionCount: 0, nextAction: null, events: [], sleepDebtMinutes: 0,
       windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", pacing: usualPacing,
     },
     tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [], ...input,
@@ -39,6 +39,16 @@ function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMem
 }
 
 describe("通話に渡す記憶", () => {
+  it("古い要約・記憶・端末の記録も、目安の理由や作業時間の補正を通話に戻さない", () => {
+    const result = callMemory({
+      recentSummaries: ["今日の余裕の目安は低め。2個にする", "資料を先に出す"],
+      memories: [{ ...long, body: "回復の傾向が低いので少なめ" }, { ...short, body: "easeToday=true" }],
+      relatedFacts: [{ ...long, body: "sleep_band=low" }],
+      localMemories: ["作業は2時間くらいかかる", "休息は体調のため", "移動は30分かかる"],
+    });
+    expect(result.split("\n")).toEqual(["前回までの通話: 資料を先に出す", "本人の端末の記録: 移動は30分かかる"]);
+  });
+
   it("好みは種類ごとに全件、事実と従来の記憶は合わせて新しい40件、直近の要約3件・短期8件・端末12件を渡す", () => {
     const recent = Array.from({ length: 10 }, (_, i) => ({ ...short, body: `最近の予定${String(i)}`,
       created_at: new Date(Date.parse(now) + i * 60000).toISOString() }));

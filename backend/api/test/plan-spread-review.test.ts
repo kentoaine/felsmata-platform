@@ -111,9 +111,9 @@ describe("spread の今日の分", () => {
       const today = item.days.find((day) => day.date === "2026-12-11")?.minutes ?? 0;
       expect(today).toBe(taskMinutes(plan, item.taskId));
       const total = item.days.reduce((sum, day) => sum + day.minutes, 0) + item.unplacedMinutes;
-      expect(total).toBeGreaterThanOrEqual(item.remainingMinutes);
+      expect(total).toBe(item.remainingMinutes);
     }
-    expect(plan.spread?.find((item) => item.taskId === "late1")?.days[0]).toEqual({ date: "2026-12-11", minutes: 50 });
+    expect(plan.spread?.find((item) => item.taskId === "late1")?.days[0]).toEqual({ date: "2026-12-11", actionCount: 2, minutes: 50 });
   });
 
   it("今日の空きが少ないとき、置けなかった分を今日の分に数えない", async () => {
@@ -123,7 +123,7 @@ describe("spread の今日の分", () => {
       events: [{ start: "2026-12-11T10:40:00+09:00", end: "2026-12-11T23:59:00+09:00", title: "" }],
     });
     const item = plan.spread?.[0];
-    expect(item?.days[0]).toEqual({ date: "2026-12-11", minutes: taskMinutes(plan, "a") });
+    expect(item?.days[0]).toEqual({ date: "2026-12-11", actionCount: focusOf(plan).length, minutes: taskMinutes(plan, "a") });
     expect(taskMinutes(plan, "a")).toBeLessThanOrEqual(75);
   });
 });

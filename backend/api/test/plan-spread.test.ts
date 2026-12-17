@@ -1,7 +1,8 @@
 import { DEFAULT_PLACEMENT_HABIT, DEFAULT_PROFILE } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables } from "../src/call-context";
-import { buildDayPlan, stepLoad, type DayPlanInput } from "../src/day-plan";
+import { stepLoad } from "../src/task-actions";
+import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { futureAvailabilityFor } from "../src/future-days";
 import type { ProfileRow, TaskWithSteps } from "../src/models";
 
@@ -45,18 +46,18 @@ describe("締切までの配分(future)", () => {
     expect(await buildDayPlan({ ...base, tasks, easeToday: false })).toEqual(plan);
   });
 
-  it("180分で締切が7日後のとき、今日1歩以上を置く", async () => {
+  it("旧見積もりが計180分でも8個として7日後までに配る", async () => {
     const tasks = [task("a", "2026-12-18T18:00:00+09:00", [25, 25, 25, 25, 25, 25, 15, 15])];
     const plan = await buildDayPlan({ ...base, tasks, future: future("2026-12-25") });
     expect(taskMinutes(plan, "a")).toBe(25);
-    expect(plan.spread?.[0]).toMatchObject({ taskId: "a", remainingMinutes: 180, unplacedMinutes: 0, horizonComplete: true });
+    expect(plan.spread?.[0]).toMatchObject({ taskId: "a", remainingActions: 8, todayActions: 1, unplacedActions: 0, remainingMinutes: 200, unplacedMinutes: 0, horizonComplete: true });
   });
 
-  it("残り200分で締切が10日先のとき、今日1歩を置く", async () => {
+  it("残り8個で締切が10日先のとき、今日1歩を置く", async () => {
     const tasks = [task("a", "2026-12-21T18:00:00+09:00", steps(8))];
     const plan = await buildDayPlan({ ...base, tasks, future: future("2026-12-25") });
     expect(taskMinutes(plan, "a")).toBe(25);
-    expect(plan.spread?.[0]?.days[0]).toEqual({ date: "2026-12-11", minutes: 25 });
+    expect(plan.spread?.[0]?.days[0]).toEqual({ date: "2026-12-11", actionCount: 1, minutes: 25 });
   });
 
   it("締切を過ぎたタスクは、future があっても今日のブロックに残り、今と同じ50分まで置く", async () => {
@@ -84,19 +85,22 @@ describe("締切までの配分(future)", () => {
     for (const block of morning) expect(block.end - block.start).toBe(25 * 60_000);
   });
 
-  it("spread の日ごとの分数は未完了の歩の合計で、全体では残りと一致する", async () => {
+  it("spread は個数を保存し、旧形式の分数も個数×25で一致する", async () => {
     const tasks = [task("a", "2026-12-16T18:00:00+09:00", [20, 25, 15, 25, 20, 25, 15, 25]), task("b", "2026-12-14T18:00:00+09:00", steps(5))];
     const plan = await buildDayPlan({ ...base, tasks, future: future("2026-12-25") });
     expect(plan.spread).toHaveLength(2);
     for (const item of plan.spread ?? []) {
-      const sizes = first(tasks.filter((candidate) => candidate.id === item.taskId)).fm_task_steps.map((step) => step.minutes);
-      const prefixes = new Set(sizes.map((_, index) => sizes.slice(0, index + 1).reduce((sum, value) => sum + value, 0)));
+      const source = first(tasks.filter(candidate => candidate.id === item.taskId));
+      expect(item.remainingActions).toBe(source.fm_task_steps.length);
+      expect(item.remainingMinutes).toBe(item.remainingActions * 25);
+      expect(item.unplacedMinutes).toBe(item.unplacedActions * 25);
       let cumulative = 0;
       for (const day of item.days) {
-        cumulative += day.minutes;
-        expect(prefixes.has(cumulative)).toBe(true);
+        cumulative += day.actionCount;
+        expect(day.minutes).toBe(day.actionCount * 25);
+        expect(Number.isInteger(day.actionCount)).toBe(true);
       }
-      expect(cumulative + item.unplacedMinutes).toBe(item.remainingMinutes);
+      expect(cumulative + item.unplacedActions).toBe(item.remainingActions);
       expect(item.unplacedMinutes).toBe(0);
     }
   });
@@ -108,7 +112,7 @@ describe("締切までの配分(future)", () => {
     const plan = await buildDayPlan({ ...base, tasks, ...limit, future: future("2026-12-25") });
     const item = first(plan.spread);
     expect(plan.pacing.maxFocusBlocks).toBe(4);
-    expect(item.days[0]).toEqual({ date: "2026-12-11", minutes: 100 });
+    expect(item.days[0]).toEqual({ date: "2026-12-11", actionCount: 4, minutes: 100 });
     expect(taskMinutes(plan, "a")).toBe(100);
     const later = item.days.filter((day) => day.date > "2026-12-11").reduce((sum, day) => sum + day.minutes, 0);
     expect(100 + later + item.unplacedMinutes).toBe(400);
@@ -127,7 +131,65 @@ describe("締切までの配分(future)", () => {
     });
   });
 
-  it("先の日の空きは、日ごとに先頭から250分に切り、明日から through までを覆う", () => {
+  it("明日の約束を先に確保し、1個を今日にも明日にも置かない", async () => {
+    const planned_at = "2026-12-12T15:30:00+09:00";
+    const held = { ...task("a", "2026-12-13T18:00:00+09:00", [5]), planned_at };
+    const plan = await buildDayPlan({ ...base, tasks: [held], future: future("2026-12-13") });
+    expect(plan.actionCount).toBe(0);
+    expect(plan.nextAction).toBeNull();
+    expect(plan.slotContext.days[1]?.focus).toEqual([{ start: planned_at, end: "2026-12-12T15:55:00+09:00" }]);
+    expect(plan.spread).toEqual([{
+      taskId: "a", dueAt: held.due_at, todayActions: 0, remainingActions: 1, remainingMinutes: 25,
+      days: [{ date: "2026-12-12", actionCount: 1, minutes: 25 }], unplacedActions: 0, unplacedMinutes: 0, horizonComplete: true,
+    }]);
+  });
+
+  it("予定を先読みしない場合も、確認した範囲より後の約束も、今日やそれ以前の日へ前倒ししない", async () => {
+    const held = { ...task("a", "2026-12-15T18:00:00+09:00", [25, 25]), planned_at: "2026-12-14T11:00:00+09:00" };
+    const input = { ...base, tasks: [held] };
+    const today = await buildDayPlan(input);
+    expect(today).toMatchObject({ actionCount: 0, nextAction: null });
+    expect(today.spread).toBeUndefined();
+    const partial = await buildDayPlan({ ...input, future: future("2026-12-13") });
+    expect(partial).toMatchObject({ actionCount: 0, nextAction: null });
+    expect(partial.spread).toMatchObject([{ days: [], unplacedActions: 2, horizonComplete: false }]);
+  });
+
+  it("5分単位に丸めず25分あれば仮置きし、24分では締切に間に合わない", async () => {
+    const day = { ...base, now: "2026-12-11T09:02:00+09:00", future: future("2026-12-11") };
+    const one = (time: string) => buildDayPlan({ ...day, tasks: [task("a", `2026-12-11T${time}:00+09:00`, [5])] });
+    const exact = await one("09:27");
+    expect(exact.nextAction).toMatchObject({ nodeId: "a-s0", start: Date.parse(day.now) });
+    expect(exact.spread?.[0]).toMatchObject({ todayActions: 1, unplacedActions: 0 });
+    const short = await one("09:26");
+    expect(short.nextAction).toBeNull();
+    expect(short.spread?.[0]).toMatchObject({ todayActions: 0, unplacedActions: 1, unplacedMinutes: 25 });
+  });
+
+  it.each(["09:28:00.123", "09:28:00.122"])("予定間に25分そろう場合だけ今日と翌日に配置する %s", async end => {
+    const busy = (date: string) => [
+      { start: date + "T07:00:00+09:00", end: date + "T09:03:00.123+09:00", title: "", noTaskOnly: true },
+      { start: date + "T" + end + "+09:00", end: date + "T23:59:00+09:00", title: "", noTaskOnly: true },
+    ];
+    const plan = await buildDayPlan({ ...base, events: busy("2026-12-11"), future: future("2026-12-12", busy("2026-12-12")),
+      tasks: [task("a", "2026-12-12T10:00:00+09:00", [15, 5])] });
+    const fits = end.endsWith("123");
+    expect(plan.nextAction?.start).toBe(fits ? Date.parse("2026-12-11T09:03:00.123+09:00") : undefined);
+    expect(plan.spread?.[0]?.days.map(day => day.actionCount)).toEqual(fits ? [1, 1] : []);
+    expect(plan.spread?.[0]?.unplacedActions).toBe(fits ? 0 : 2);
+  });
+
+  it("今日のいちばん近い約束を強調し、未合意の枠は残す", async () => {
+    const agreed = { ...task("a", null, [20, 10]), planned_at: "2026-12-11T09:30:00+09:00" };
+    const day = { ...base, tasks: [agreed, task("b", "2026-12-11T10:30:00+09:00", [15])] };
+    const plan = await buildDayPlan(day);
+    expect(plan.blocks[0]).toMatchObject({ taskId: "b", start: Date.parse(day.now) });
+    expect(plan.nextAction).toEqual({ taskId: "a", nodeId: "a-s0", title: "aの一歩1", start: Date.parse(agreed.planned_at) });
+    expect(plan.actionCount).toBe(3);
+    expect(await buildDayPlan(day)).toEqual(plan);
+  });
+
+  it("先の日は昼以降の窓も残し、日ごとの配分を10個に制限する", async () => {
     const available = futureAvailabilityFor({
       date: "2026-12-11", timeZone, profile: profileFor(), reserveMorningPrep: false, through: "2026-12-13", busy: [],
     });
@@ -135,7 +197,10 @@ describe("締切までの配分(future)", () => {
     const minutesOn = (date: string) => available.intervals.filter((interval) => interval.start.startsWith(date))
       .reduce((sum, interval) => sum + (Date.parse(interval.end) - Date.parse(interval.start)) / 60_000, 0);
     expect(new Set(available.intervals.map((interval) => interval.start.slice(0, 10)))).toEqual(new Set(["2026-12-12", "2026-12-13"]));
-    expect([minutesOn("2026-12-12"), minutesOn("2026-12-13")]).toEqual([250, 250]);
+    for (const date of ["2026-12-12", "2026-12-13"]) expect(minutesOn(date)).toBeGreaterThan(250);
+    const plan = await buildDayPlan({ ...base, tasks: [task("a", "2026-12-13T23:00:00+09:00", steps(40))], future: future("2026-12-13") });
+    expect(plan.spread?.[0]?.days.map(day => day.actionCount)).toEqual([10, 10, 10]);
+    expect(plan.spread?.[0]?.unplacedActions).toBe(10);
   });
 
   it("through は今日から14日までに切る", () => {

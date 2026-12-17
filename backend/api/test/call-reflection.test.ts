@@ -27,7 +27,7 @@ const transcript = [
   "キャラクター: ほな今日は19時からスライドの見出しを25分やろか。これでええ？",
   "本人: うん。あと水理学のレポートが新しく出た。来週月曜締切で、2時間くらいかかりそう",
   "キャラクター: 2時間なら25分を5つやな。ゴールはどうする？",
-  "本人: 演習問題3問を解いて、考察を1枚にまとめて提出",
+  "本人: 演習問題3問を解いて、考察を2000字、1枚にまとめて提出",
   "本人: ちなみにゼミは毎週水曜の3限で、研究テーマは河川の土砂輸送。いまは実験データの整理をしてる",
   "本人: あと今週はバイトが多い",
 ].join("\n");
@@ -213,7 +213,7 @@ function stubModel(answers: Record<string, Answer>) {
 }
 
 const blank = {
-  minutes: null, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, oneOff: null, reasonLine: null,
+  actionCount: null, kind: null, quantity: null, weight: null, callRule: null, placementRule: null, oneOff: null, reasonLine: null,
   restMinutes: null, dueAt: null, startAt: null, category: null, goal: null, taskId: null, notedIndex: null, lasting: false,
 };
 
@@ -280,7 +280,7 @@ describe("通話で合意した開始時刻", () => {
     expect(asked[0]?.system).toMatch(/新しいやること.*task 自身の startAt.*別の plan を作らない/u);
     expect(items).toMatchObject([
       { item_group: "plan", detail: { taskId: slidesId, taskTitle: existing.title, startAt: today } },
-      { item_group: "task", title: added.title, detail: { minutes: extracted.some(i => i.group === "task") ? 60 : null,
+      { item_group: "task", title: added.title, detail: { minutes: null,
         dueAt: "2026-12-11T14:59:00.000Z", taskId: null } },
     ]);
     expect(Date.parse(String(items[1]?.detail.startAt))).toBe(Date.parse(tomorrow));
@@ -359,7 +359,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(body.items[0]?.detail).toMatchObject({
       taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-10T09:00:00.000Z", startAt: "2026-12-09T19:00:00+09:00",
     });
-    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: 120, kind: "report", quantity: 2000 });
+    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: null, actionCount: null, kind: "report", quantity: 2000 });
     const extraction = asked.find((request) => request.name === "call_outcome");
     expect(extraction?.system).toContain(`"id":"${slidesId}"`);
     expect(extraction?.system).toContain("いまの日時: 2026-12-09T14:00:00+09:00");

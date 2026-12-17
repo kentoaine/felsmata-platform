@@ -33,9 +33,12 @@ describe("protectFree", () => {
     });
   });
 
-  it("P4 keeps exactly 20 minutes available for work", () => {
+  it("P4 集中1枠が入る25分を残し、20分の端数は余白にする", () => {
     expect(protectFree([interval("18:00", "19:20")], leisureOnly, 1, midnight)).toEqual({
-      work: [interval("18:00", "18:20")], workMinutes: 20, leisure: [interval("18:20", "19:20")], margin: [],
+      work: [], workMinutes: 0, leisure: [interval("18:20", "19:20")], margin: [interval("18:00", "18:20")],
+    });
+    expect(protectFree([interval("18:00", "19:25")], leisureOnly, 1, midnight)).toEqual({
+      work: [interval("18:00", "18:25")], workMinutes: 25, leisure: [interval("18:25", "19:25")], margin: [],
     });
   });
 
@@ -90,7 +93,7 @@ describe("deferHeavyToday", () => {
     { name: "H2", factor: 0.8, task: { id: "c", load: 3 } },
   ])("$name runs the original allocation exactly once", ({ factor, task }) => {
     const tasks = [task];
-    const forecast = { allocations: [{ taskId: task.id, unplacedMinutes: 10 }] };
+    const forecast = { allocations: [{ taskId: task.id, unplacedActions: 1 }] };
     const run = vi.fn(() => forecast);
     expect(deferHeavyToday(tasks, factor, run)).toEqual({ tasks: [task], forecast, deferred: [] });
     expect(run).toHaveBeenCalledTimes(1);
@@ -100,13 +103,13 @@ describe("deferHeavyToday", () => {
   it("H3 defers a then b in deadline order without changing the input", () => {
     const tasks = [heavyB, heavyA];
     const run = vi.fn((today: typeof tasks) => ({
-      allocations: [{ taskId: "a", unplacedMinutes: 0 }, { taskId: "b", unplacedMinutes: 0 }],
+      allocations: [{ taskId: "a", unplacedActions: 0 }, { taskId: "b", unplacedActions: 0 }],
       today: today.map(task => task.id),
     }));
     const result = deferHeavyToday(tasks, 0.8, run);
     expect(result).toEqual({
       tasks: [], deferred: ["a", "b"], forecast: {
-        allocations: [{ taskId: "a", unplacedMinutes: 0 }, { taskId: "b", unplacedMinutes: 0 }], today: [],
+        allocations: [{ taskId: "a", unplacedActions: 0 }, { taskId: "b", unplacedActions: 0 }], today: [],
       },
     });
     expect(run.mock.calls.map(([today]) => today.map(task => task.id))).toEqual([["b", "a"], ["b"], []]);
@@ -116,14 +119,14 @@ describe("deferHeavyToday", () => {
   it("H4 keeps b when its shortage increases from the last accepted forecast", () => {
     const tasks = [heavyA, heavyB];
     const forecast = (a: number, b: number) => ({
-      allocations: [{ taskId: "a", unplacedMinutes: a }, { taskId: "b", unplacedMinutes: b }],
+      allocations: [{ taskId: "a", unplacedActions: a }, { taskId: "b", unplacedActions: b }],
     });
     const result = deferHeavyToday(tasks, 0.8, today => {
-      if (today.some(task => task.id === "a")) return forecast(10, 15);
-      if (today.some(task => task.id === "b")) return forecast(10, 5);
-      return { allocations: [{ taskId: "b", unplacedMinutes: 10 }, { taskId: "a", unplacedMinutes: 5 }] };
+      if (today.some(task => task.id === "a")) return forecast(2, 3);
+      if (today.some(task => task.id === "b")) return forecast(2, 1);
+      return { allocations: [{ taskId: "b", unplacedActions: 2 }, { taskId: "a", unplacedActions: 2 }] };
     });
-    expect(result).toEqual({ tasks: [heavyB], deferred: ["a"], forecast: forecast(10, 5) });
+    expect(result).toEqual({ tasks: [heavyB], deferred: ["a"], forecast: forecast(2, 1) });
   });
 
   it("H5 without a forecast defers every heavy task by deadline, then id, with undated tasks last", () => {

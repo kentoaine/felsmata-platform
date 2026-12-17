@@ -171,6 +171,17 @@ export class FakeMcpDb {
       case "fm_mcp_tasks":
         return args.p_updated_since === serverTime ? [] : [{
           ...item, id, planned_at: planned, due_at: due, steps: [{ title: "校正", minutes: 25, done: false, step_id: id }],
+          nodes: [
+            {
+              id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", parent_id: null, title: "文章を整える", done_criteria: "誤字を確認した",
+              is_action: false, position: 0, done: false, phase_key: "proof", kind: "other", easeToday: true,
+            },
+            {
+              id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", parent_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+              title: "校正", done_criteria: null, is_action: true, position: 0, done: false,
+              origin: "ai", minutes: 90, started_at: planned, axes: {}, reason_key: "internal",
+            },
+          ],
         }];
       case "fm_mcp_schedule": {
         const work = {
@@ -185,8 +196,8 @@ export class FakeMcpDb {
         };
         return {
           ...base, timed: [{ ...work, id: "planned:" + id, start: planned, end: null, step: "校正" }],
-          by_day: [{ ...work, id: id + ":2026-12-17", date: "2026-12-17", minutes: 25, next_step: "校正" }],
-          deadlines: [{ ...work, id: "deadline:" + id, remaining_minutes: 50, next_step: "校正" }],
+          by_day: [{ ...work, id: id + ":2026-12-17", date: "2026-12-17", action_count: 1, minutes: 25, next_step: "校正" }],
+          deadlines: [{ ...work, id: "deadline:" + id, remaining_actions: 2, remaining_minutes: 50, next_step: "校正" }],
           removed: [],
         };
       }

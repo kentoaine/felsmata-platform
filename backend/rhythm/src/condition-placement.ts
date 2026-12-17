@@ -47,7 +47,6 @@ export function capacityFor(
     maxFocusBlocks,
     heavyPlacement,
     blockMinutes: STEP_MINUTES,
-    maxFocusMinutes: maxFocusBlocks * STEP_MINUTES,
     breakMinutes: restful ? 10 : BREAK_MINUTES,
     longBreakEvery: restful ? 2 : 4,
     longBreakMinutes: restful ? 20 : 15,

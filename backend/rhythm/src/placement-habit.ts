@@ -18,7 +18,6 @@ const DONE_PERCENTILE = 0.75;
 const EXTRA_BLOCKS = 2;
 const MIN_BLOCKS = 4;
 const MAX_BLOCKS = 12;
-const SECONDS_PER_MINUTE = 60;
 const LOADS: readonly TaskLoad[] = ["light", "normal", "heavy"];
 
 export interface PlacementSample {
@@ -32,9 +31,6 @@ export interface PlacementSample {
 
 export interface FocusSample {
   startedAt: number;
-  endedAt: number | null;
-  plannedMinutes: number;
-  pausedSeconds: number | null;
 }
 
 export interface DayLevel { day: string; level: PlacementLevel }
@@ -85,19 +81,11 @@ function planMinuteOfDay(epoch: number, timeZone: string): number {
   return planDateFor(clock, "UTC") === clock.slice(0, 10) ? minute : minute + 1440;
 }
 
-function completedFocusMinutes({ startedAt, endedAt, plannedMinutes, pausedSeconds }: FocusSample): number | null {
-  const pause = pausedSeconds ?? 0;
-  if (!validTime(startedAt) || !validTime(endedAt) || endedAt < startedAt
-    || !Number.isFinite(plannedMinutes) || plannedMinutes < 0 || !Number.isFinite(pause) || pause < 0) return null;
-  const netMinutes = (endedAt - startedAt) / MINUTE - pause / SECONDS_PER_MINUTE;
-  return Math.max(0, Math.min(plannedMinutes, netMinutes));
-}
-
 function focusBoundary({ timeZone, focusSessions }: PlacementHabitInput, historyDays: ReadonlySet<string>) {
   const startMinutes: number[] = [];
   const days = new Set<string>();
   for (const session of focusSessions) {
-    if (completedFocusMinutes(session) === null) continue;
+    if (!validTime(session.startedAt)) continue;
     const day = planDateFor(new Date(session.startedAt).toISOString(), timeZone);
     if (!historyDays.has(day)) continue;
     days.add(day);

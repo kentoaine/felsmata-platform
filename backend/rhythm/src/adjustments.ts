@@ -1,3 +1,4 @@
+import { FOCUS_MS } from "./focus-time.js";
 import { busyBetween, firstGap, intervalsBetween, mealTimes, morningPrep, type Interval, type MealTimes } from "./day.js";
 import { calendarHolds } from "./calendar-context.js";
 import { allocateDeadlines } from "./deadlines.js";
@@ -172,8 +173,8 @@ function existingAdjustmentConflicts(input: RhythmInput, state: ResolvedDay): Se
       if (block && noTasks.some(hold => overlaps(hold, block))) conflicts.add(pin.targetId);
       const task = input.tasks.find((item) => item.id === pin.taskId);
       const allocated = pinBlocks.filter((other) => other.pin.kind === "task" && other.pin.taskId === pin.taskId)
-        .reduce((total, other) => total + (other.interval ? (other.interval[1] - other.interval[0]) / MINUTE : 0), 0);
-      if (!task || !Number.isFinite(task.remainingMinutes) || allocated > task.remainingMinutes) conflicts.add(pin.targetId);
+        .reduce((total, other) => total + (other.interval ? Math.floor((other.interval[1] - other.interval[0]) / FOCUS_MS) : 0), 0);
+      if (!block || block[1] - block[0] < FOCUS_MS || !task || !Number.isInteger(task.remainingActions) || allocated > task.remainingActions) conflicts.add(pin.targetId);
       if (task && (!eligible.has(task.id) || (block && !resourcesCover(input, task, { start: block[0], end: block[1] })))) conflicts.add(pin.targetId);
     }
   }
@@ -232,16 +233,16 @@ function existingAdjustmentConflicts(input: RhythmInput, state: ResolvedDay): Se
   return conflicts;
 }
 
-/** 日次の提案予算。実際の残り時間は触らず、取消とpinの分だけ自動割当の余地を減らす。 */
+/** 日次の提案予算。残りの行動数は触らず、取消とpinの分だけ自動割当の余地を減らす。 */
 export function automaticAllocationInput(input: RhythmInput): RhythmInput {
   const withheld = new Map<string, number>();
   for (const a of canonicalAdjustments(input)) {
     if (a.kind !== "task" || !a.taskId) continue;
-    const minutes = (Date.parse(a.originalEnd ?? "") - Date.parse(a.originalStart)) / MINUTE;
-    if (Number.isFinite(minutes) && minutes > 0) withheld.set(a.taskId, (withheld.get(a.taskId) ?? 0) + minutes);
+    const count = Math.floor((Date.parse(a.originalEnd ?? "") - Date.parse(a.originalStart)) / FOCUS_MS);
+    if (count > 0) withheld.set(a.taskId, (withheld.get(a.taskId) ?? 0) + count);
   }
   return { ...input, tasks: input.tasks.map((task) => ({ ...task,
-    remainingMinutes: Math.max(0, (Number.isFinite(task.remainingMinutes) ? task.remainingMinutes : 25) - (withheld.get(task.id) ?? 0)) })) };
+    remainingActions: Math.max(0, (Number.isFinite(task.remainingActions) ? task.remainingActions : 1) - (withheld.get(task.id) ?? 0)) })) };
 }
 
 /** 明示したブロックはAIに再選択させず、永続targetをそのまま返す。 */
@@ -254,7 +255,7 @@ export function pinnedSlots(input: RhythmInput, conflicts: Set<string> = new Set
     if (a.kind === "task" && !task) return [];
     const minutes = (interval[1] - interval[0]) / MINUTE;
     const candidate: SlotCandidate = { choice: a.kind, start: iso(interval[0], input.timeZone), end: iso(interval[1], input.timeZone),
-      title: a.kind === "task" ? `${task!.title}を${minutes}分` : a.kind === "nap" ? `昼寝 ${minutes}分` : `軽い散歩 ${minutes}分`,
+      title: a.kind === "task" ? task!.title : a.kind === "nap" ? `昼寝 ${minutes}分` : `軽い散歩 ${minutes}分`,
       reason: "今日の予定として指定した時刻です", ...(task ? { taskId: task.id } : {}), evidence: [], score: 0 };
     return [{ id: a.targetId, targetId: a.targetId, start: candidate.start, end: candidate.end,
       candidates: [candidate], chosen: candidate, chosenBy: "rule" }];

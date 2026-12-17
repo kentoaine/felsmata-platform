@@ -1,7 +1,8 @@
-import { PLAN_DAY_START_MINUTE, atLocal, delayedTaskProposals, planDateFor } from "@felsmata/rhythm";
+import { FOCUS_MS, PLAN_DAY_START_MINUTE, atLocal, delayedTaskProposals, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
+import { taskActions } from "./task-actions";
 import type { Db } from "./db";
-import type { TaskWithSteps } from "./models";
+import type { PlanningTask } from "./models";
 
 const timestamp = z.iso.datetime({ offset: true });
 const history = z.object({
@@ -23,10 +24,12 @@ export async function historyBeforeReplanning(db: Db, now: string, timeZone: str
   return db.select("fm_tasks", query, history, AbortSignal.timeout(2500)).catch(() => []);
 }
 
-function unfinished(task: TaskWithSteps, row: History, now: string) {
+function unfinished(task: PlanningTask, row: History, now: string) {
   const at = Date.parse(now);
-  const steps = new Map(task.fm_task_steps.filter(step => !step.done_at).map(step => [step.id, step]));
-  if (task.fm_task_steps.length && !steps.size) return;
+  const actions = taskActions(task);
+  const first = actions[0];
+  if (!first) return;
+  const steps = new Map(actions.map(step => [step.id, step]));
   const sessions = row.fm_focus_sessions.filter(s => Date.parse(s.started_at) <= at)
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
   const latest = sessions[0];
@@ -37,7 +40,7 @@ function unfinished(task: TaskWithSteps, row: History, now: string) {
     if (session.step_id && started.has(session.step_id)) continue;
     if (session.ended_at && !session.completed && Date.parse(session.ended_at) <= at
       && Date.parse(session.ended_at) > Date.parse(session.started_at) && (!session.step_id || steps.has(session.step_id))) {
-      return { stopped: true, time: Date.parse(session.ended_at) };
+      return { stopped: true, time: Date.parse(session.ended_at), remainingActions: actions.length, nextAction: first.title };
     }
     if (!session.step_id) break;
     started.add(session.step_id);
@@ -49,12 +52,12 @@ function unfinished(task: TaskWithSteps, row: History, now: string) {
   if (!missed || !step) return;
   const time = Date.parse(missed.placed_at);
   const [proposal] = delayedTaskProposals([{
-    id: task.id, title: task.title, status: "open", remainingMinutes: step.minutes, firstStep: step.title,
-  }], now, [{ taskId: task.id, start: missed.placed_at, end: new Date(time + step.minutes * 60_000).toISOString() }]);
-  return { stopped: false, time, minutes: proposal?.steps[0]?.estimatedMinutes };
+    id: task.id, title: task.title, status: "open", remainingActions: actions.length, firstStep: first.title,
+  }], now, [{ taskId: task.id, start: missed.placed_at, end: new Date(time + FOCUS_MS).toISOString() }]);
+  return { stopped: false, time, remainingActions: actions.length, nextAction: proposal?.nextAction ?? first.title, suggestBreakdown: proposal?.suggestBreakdown };
 }
 
-export function eveningCandidates(tasks: TaskWithSteps[], rows: History[], now: string) {
+export function eveningCandidates(tasks: PlanningTask[], rows: History[], now: string) {
   const byId = new Map(rows.map(row => [row.id, row]));
   return tasks.flatMap(task => {
     const row = byId.get(task.id);
@@ -66,7 +69,8 @@ export function eveningCandidates(tasks: TaskWithSteps[], rows: History[], now: 
 }
 
 export function eveningGoal(candidates: ReturnType<typeof eveningCandidates>, nextDay: string, tomorrowStart?: string) {
-  const names = candidates.map(task => `「${task.title}」` + (task.stopped ? "の続き" : task.minutes ? `（まず${String(task.minutes)}分の案）` : ""));
+  const names = candidates.map(task => `「${task.title}」${task.stopped ? "の続き" : ""}`
+    + `（残り${String(task.remainingActions)}個、次は「${task.nextAction}」）`);
   const when = tomorrowStart ? `次の開始候補は${tomorrowStart.slice(0, 16).replace("T", " ")}。量が多ければ小さな一歩に分ける案にする。`
     : `${nextDay}の開始時刻は空きが不明なので推測せず、小さな一歩に分ける案にする。`;
   return `今日できたことを確かめ、今日はここまでと提案する。次の候補は${names.join("、予備は")}。`

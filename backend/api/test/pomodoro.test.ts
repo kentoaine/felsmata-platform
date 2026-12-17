@@ -8,8 +8,8 @@ const noon = Date.parse("2026-12-07T12:00:00+09:00");
 
 function step(overrides: Partial<PendingStep> = {}): PendingStep {
   return {
-    taskId: "t1", stepId: "s1", taskTitle: "レポート", stepTitle: "資料に目を通す", minutes: 25,
-    load: "normal", dueAt: null, todayBudgetMinutes: 100, ...overrides,
+    taskId: "t1", stepId: "s1", taskTitle: "レポート", stepTitle: "資料に目を通す",
+    load: "normal", dueAt: null, todayActions: 4, ...overrides,
   };
 }
 
@@ -52,7 +52,7 @@ describe("placeBlocks", () => {
   it("今日の持ち分を超えて同じタスクを置かない", () => {
     const { blocks } = placeBlocks({
       now, noon, capacity: capacityFor("good", 85), windows: [window],
-      steps: [1, 2, 3].map((n) => step({ stepId: `s${String(n)}`, todayBudgetMinutes: 50 })),
+      steps: [1, 2, 3].map((n) => step({ stepId: `s${String(n)}`, todayActions: 2 })),
     });
     expect(blocks.filter((block) => block.kind === "focus")).toHaveLength(2);
   });

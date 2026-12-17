@@ -3,7 +3,7 @@ import { buildDayPlan } from "../src/day-plan";
 import type { ProfileRow, TaskWithSteps } from "../src/models";
 
 /**
- * 旧ビルド(future も easeToday も送らない)の応答。pacing を足す前の実装で出した値を固定する。
+ * 旧ビルド(future も easeToday も送らない)の応答。旧一歩の15分を含め、全行動を25分枠に置いた応答の型と時刻を固定する。
  * 区間は [kind, start, end, taskId, stepId]。
  */
 const profile: ProfileRow = {
@@ -57,14 +57,14 @@ const expected = {
       ["break", 1796952300000, 1796952600000, null, null],
       ["focus", 1796952600000, 1796954100000, "c", "c-s1"],
       ["break", 1796954100000, 1796955000000, null, null],
-      ["focus", 1796955000000, 1796955900000, "b", "b-s2"],
-      ["break", 1796955900000, 1796956200000, null, null],
       ["focus", 1796958000000, 1796959500000, "a", "a-s0"],
       ["break", 1796959500000, 1796959800000, null, null],
       ["focus", 1796959800000, 1796961300000, "a", "a-s1"],
       ["break", 1796961300000, 1796961600000, null, null],
       ["focus", 1796968800000, 1796970300000, "b", "b-s0"],
-      ["break", 1796970300000, 1796971200000, null, null],
+      ["break", 1796970300000, 1796970600000, null, null],
+      ["focus", 1796970600000, 1796972100000, "b", "b-s1"],
+      ["break", 1796972100000, 1796973000000, null, null],
     ],
   },
   good: {
@@ -78,20 +78,20 @@ const expected = {
       ["break", 1796952300000, 1796952600000, null, null],
       ["focus", 1796952600000, 1796954100000, "c", "c-s1"],
       ["break", 1796954100000, 1796955000000, null, null],
-      ["focus", 1796955000000, 1796955900000, "b", "b-s2"],
-      ["break", 1796955900000, 1796956200000, null, null],
       ["focus", 1796958000000, 1796959500000, "a", "a-s0"],
       ["break", 1796959500000, 1796959800000, null, null],
       ["focus", 1796959800000, 1796961300000, "a", "a-s1"],
       ["break", 1796961300000, 1796961600000, null, null],
       ["focus", 1796968800000, 1796970300000, "b", "b-s0"],
-      ["break", 1796970300000, 1796971200000, null, null],
+      ["break", 1796970300000, 1796970600000, null, null],
+      ["focus", 1796970600000, 1796972100000, "b", "b-s1"],
+      ["break", 1796972100000, 1796973000000, null, null],
     ],
   },
 } as const;
 
 describe("旧ビルドの今日の計画", () => {
-  it.each([["low", 20], ["steady", 60], ["good", 90]] as const)("段階が %s の日は、future と easeToday を送らなければ配置が従来と同じ", async (level, score) => {
+  it.each([["low", 20], ["steady", 60], ["good", 90]] as const)("段階が %s の日は、future と easeToday なしで旧形式の集中と休憩を返す", async (level, score) => {
     const plan = await buildDayPlan({
       now: "2026-12-11T09:00:00+09:00", timeZone: "Asia/Tokyo", profile, level, score, sleep: [], tasks,
       events: [{ start: "2026-12-11T13:00:00+09:00", end: "2026-12-11T15:00:00+09:00", title: "ゼミ" }],

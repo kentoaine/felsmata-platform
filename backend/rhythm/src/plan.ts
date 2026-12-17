@@ -58,9 +58,9 @@ export async function buildPlan(input: RhythmInput, chooser?: SlotChooser): Prom
   const pinnedToday = new Set(selectedWork(pins).map(work => work.taskId));
   const conditioned = deferHeavyToday(base.tasks, shield?.condition.factor ?? 1,
     tasks => input.futureAvailability ? allocateWith(tasks, intervals, pins) : undefined,
-    (task, next, previous) => task.remainingMinutes > 0 && !pinnedToday.has(task.id) &&
+    (task, next, previous) => task.remainingActions > 0 && !pinnedToday.has(task.id) &&
       (!previous || previous.todayWork.some(work => work.taskId === task.id)) && (!task.dueAt ||
-      next?.allocations.some(row => row.taskId === task.id && row.unplacedMinutes === 0 && row.todayMinutes === 0) === true));
+      next?.allocations.some(row => row.taskId === task.id && row.unplacedActions === 0 && row.todayActions === 0) === true));
   const automaticInput = { ...base, tasks: conditioned.tasks };
   const forecast = conditioned.forecast;
   const reasons = forecast && new Map(forecast.allocations.map(r => [r.taskId, r.reason]));
@@ -89,7 +89,7 @@ export async function buildPlan(input: RhythmInput, chooser?: SlotChooser): Prom
   const deadlineAllocations = forecast && allocateWith(automaticInput.tasks, [], slots, automatic).allocations;
   const deferred = conditioned.deferred.filter(id => {
     const published = deadlineAllocations?.find(row => row.taskId === id);
-    return !published || (published.todayMinutes === 0 && published.unplacedMinutes === 0);
+    return !published || (published.todayActions === 0 && published.unplacedActions === 0);
   });
   const lifeDefense = shield && buildLifeDefense({
     input, shield, window, forecast, deadlineAllocations, deferred,
@@ -146,7 +146,7 @@ function adjustmentConflictQuestion(input: RhythmInput, resolved: ResolvedDay): 
   const title = first.kind === "task" ? input.tasks.find((task) => task.id === first.taskId)?.title ?? labels.task : labels[first.kind];
   const at = Date.parse(first.start ?? first.originalStart);
   const time = Number.isFinite(at) ? `${hm(at, input.timeZone)}の` : "";
-  return [{ topic: "calendar", question: `${time}「${title}」の提案が、現在の予定・睡眠や食事の時間・作業の残り時間と両立しなくなっています。この提案の時刻を変えますか？ それとも今日は外しますか？` }];
+  return [{ topic: "calendar", question: `${time}「${title}」の提案が、現在の予定・睡眠や食事の時間・残りの行動数と両立しなくなっています。この提案の時刻を変えますか？ それとも今日は外しますか？` }];
 }
 
 /** 計画の日付。深夜（朝4時まで）は前日の計画の続きとして扱う。 */
@@ -217,10 +217,10 @@ function earlierThanReportedBedtime(input: RhythmInput, window: SleepWindow): bo
 
 type Level = 1 | 2 | 3;
 const taskChecks: Record<TaskQuestion["gap"], { uncertainty: Level; burden: Level; question: string }> = {
-  estimate: { uncertainty: 3, burden: 1, question: "まず25分の案やで。ひと枠で収まりそう？" },
+  count: { uncertainty: 3, burden: 1, question: "まず次の1個からにしよか。今日はこの数でいけそう？" },
   quantity: { uncertainty: 2, burden: 3, question: "このくらいの量で合ってる？" },
-  deadline: { uncertainty: 1, burden: 1, question: "今日は一歩だけ進める案やで。今日中の締切はある？" },
-  breakdown: { uncertainty: 3, burden: 2, question: "まず準備に5分だけ取る案やで。そこから始められそう？" },
+  deadline: { uncertainty: 1, burden: 1, question: "今日の順番を決めよか。今日中の締切はある？" },
+  breakdown: { uncertainty: 3, burden: 2, question: "最初の行動をもう一段分けよか。どこまでできたら一区切りにする？" },
 };
 
 export function taskQuestionScore(candidate: TaskQuestion, now: number, placed: boolean): number {
@@ -244,8 +244,8 @@ export function chooseTaskQuestion(questions: readonly TaskQuestion[], now: numb
 function followUpQuestions(input: RhythmInput, window: SleepWindow, meals: MealTimes, preparation: Interval | null, cancelled: Set<ActionKind>): PlanningQuestion[] {
   const questions: PlanningQuestion[] = [];
   const now = parse(input.now);
-  for (const { id, dueAt, planningGaps, remainingMinutes } of input.tasks) {
-    if (!planningGaps || remainingMinutes <= 0) continue;
+  for (const { id, dueAt, planningGaps, remainingActions } of input.tasks) {
+    if (!planningGaps || remainingActions <= 0) continue;
     const add = (gap: TaskQuestion["gap"], proposal = "") => {
       questions.push({ topic: "task", taskId: id, dueAt, gap, question: proposal + taskChecks[gap].question });
     };
@@ -256,7 +256,7 @@ function followUpQuestions(input: RhythmInput, window: SleepWindow, meals: MealT
         const amount = spec.kind === "exam" ? `講義${String(spec.defaultQuantity)}回分`
           : `${String(spec.defaultQuantity)}${spec.kind === "coordination" ? "人" : spec.unit}`;
         add("quantity", `ひとまず全体で${amount}と見てるで。`);
-      } else if (planningGaps.estimate) add("estimate");
+      } else if (planningGaps.confirmCount) add("count");
     }
     if (planningGaps.breakdown) add("breakdown");
   }

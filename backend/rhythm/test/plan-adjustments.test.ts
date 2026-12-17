@@ -17,7 +17,7 @@ function day(overrides: Partial<RhythmInput> = {}): RhythmInput {
       { id: "class", title: "授業", start: at("10:00"), end: at("11:00"), category: "class", fixed: true },
       { id: "work", title: "作業予定", start: at("14:00"), end: at("15:00"), category: "work", fixed: true },
       { id: "meeting", title: "会議", start: at("18:00"), end: at("19:00"), category: "work", fixed: true },
-    ], tasks: [{ id: "report", title: "レポート", dueAt: at("18:00"), remainingMinutes: 200 }], meals: {}, ...overrides };
+    ], tasks: [{ id: "report", title: "レポート", dueAt: at("18:00"), remainingActions: 8 }], meals: {}, ...overrides };
 }
 function move(kind: ActionKind, original: string, start: string, end?: string, originalEnd?: string): PlanAdjustment {
   return { targetId: `${kind}-target`, kind, originalStart: at(original), action: "move", start: at(start),
@@ -44,16 +44,16 @@ describe("dated plan moves and allocation accounting", () => {
     expect(whileWorking.now).toMatchObject({ kind: "task", start: at("17:00"), end: at("17:50") });
   });
 
-  it("counts every pin and cancellation once and never allocates the withheld task minutes", async () => {
+  it("counts every pin and cancellation once and never allocates the withheld actions", async () => {
     const pin = move("task", "08:20", "17:00", "17:50", "09:10");
     const cancelled: PlanAdjustment = { ...pin, targetId: "second-block", originalStart: at("12:00"), originalEnd: at("12:50"), action: "cancel", start: undefined, end: undefined };
-    const input = day({ tasks: [{ id: "report", title: "レポート", remainingMinutes: 120 }], adjustments: [pin, cancelled, pin] });
+    const input = day({ tasks: [{ id: "report", title: "レポート", remainingActions: 5 }], adjustments: [pin, cancelled, pin] });
     for (let i = 0; i < 3; i++) {
       const plan = await buildPlan(input, taskChooser);
       expect(plan.slots.filter((slot) => slot.targetId === pin.targetId)).toHaveLength(1);
-      expect(taskMinutes(plan)).toBeLessThanOrEqual(70); // 50 pinned + 20 automatic; cancelled 50 stays unallocated.
+      expect(taskMinutes(plan)).toBeLessThanOrEqual(75);
       expect(chosen(plan).filter((c) => c.choice === "task").every((c) => !overlaps(c.start, c.end, at("12:00"), at("12:50")))).toBe(true);
-      expect(input.tasks[0]!.remainingMinutes).toBe(120);
+      expect(input.tasks[0]!.remainingActions).toBe(5);
     }
   });
 
@@ -65,7 +65,7 @@ describe("dated plan moves and allocation accounting", () => {
     const undone = await buildPlan({ ...input, adjustments: [] }, taskChooser);
     expect(taskMinutes(cancelled)).toBeLessThan(taskMinutes(before));
     expect(undone).toEqual(before);
-    expect(input.tasks[0]!.remainingMinutes).toBe(200);
+    expect(input.tasks[0]!.remainingActions).toBe(8);
   });
 
   it("a deleted task cannot be reconstructed by an old pin", async () => {
@@ -227,13 +227,13 @@ describe("saved intent when later context changes", () => {
 
   it("does not shorten or execute a pin that exceeds newly confirmed remaining work", async () => {
     const pin = move("task", "08:20", "17:00", "17:50", "09:10");
-    const input = day({ now: at("17:05"), adjustments: [pin], tasks: [{ id: "report", title: "レポート", remainingMinutes: 20 }] });
+    const input = day({ now: at("17:05"), adjustments: [pin], tasks: [{ id: "report", title: "レポート", remainingActions: 1 }] });
     const plan = await buildPlan(input, taskChooser);
     expect(plan.slots.some((slot) => slot.targetId === pin.targetId)).toBe(false);
     expect(taskMinutes(plan)).toBe(0);
     expect(plan.now).toBeNull();
     expect(plan.sleepPlanning?.needsReplanning).toBe(true);
-    expect(input.tasks[0]!.remainingMinutes).toBe(20);
+    expect(input.tasks[0]!.remainingActions).toBe(1);
     expect(input.adjustments?.[0]?.end).toBe(at("17:50"));
   });
 
@@ -242,7 +242,7 @@ describe("saved intent when later context changes", () => {
     const input = day({ now: at("19:05"), adjustments: [pin] });
     const plan = await buildPlan(input, taskChooser);
     expect(plan.slots.find((slot) => slot.targetId === pin.targetId)?.chosen?.end).toBe(at("17:50"));
-    expect(input.tasks[0]!.remainingMinutes).toBe(200);
+    expect(input.tasks[0]!.remainingActions).toBe(8);
     expect(plan.questions?.some((q) => q.question.includes("両立しなくなっています"))).toBe(false);
   });
 
@@ -278,7 +278,7 @@ describe("move conflict validation", () => {
     const other = { ...move("walk", "12:00", "17:30", "17:50", "12:20"), targetId: "walk-two" };
     expect(planAdjustmentConflicts(day({ adjustments: [first] }), other)).toBe(true);
     const second = { ...move("task", "12:00", "15:30", "16:20", "12:50"), targetId: "task-two" };
-    expect(planAdjustmentConflicts(day({ tasks: [{ id: "report", title: "レポート", remainingMinutes: 80 }], adjustments: [first] }), second)).toBe(true);
+    expect(planAdjustmentConflicts(day({ tasks: [{ id: "report", title: "レポート", remainingActions: 3 }], adjustments: [first] }), second)).toBe(true);
   });
 
   it("rejects sleeping too late, missing duration, malformed time and duration-bearing anchor payloads", () => {

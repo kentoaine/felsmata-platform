@@ -1,3 +1,4 @@
+import { suitableMemory } from "./life-context";
 import type { MemoryRow } from "./models";
 
 export const RECENT_LONG_LIMIT = 40;
@@ -46,18 +47,19 @@ export function selectCallMemories(input: {
   const facts: MemoryRow[] = [];
   const recent: MemoryRow[] = [];
   for (const item of input.memories) {
+    if (!suitableMemory(item.body)) continue;
     if (item.kind === "short") recent.push(item);
     else if (isFactKind(item.context_kind)) facts.push(item);
     else preferences[item.context_kind].push(item);
   }
   const newest = (a: MemoryRow, b: MemoryRow) => Date.parse(b.created_at) - Date.parse(a.created_at);
-  const long = selectFacts(facts.sort(newest), input.relatedFacts);
+  const long = selectFacts(facts.sort(newest), input.relatedFacts?.filter(item => suitableMemory(item.body)));
   const short = recent.sort(newest).slice(0, SHORT_LIMIT);
   const { place, time, way } = preferences;
-  const local = uniqueLocalMemories([...place, ...time, ...way, ...long, ...short], input.localMemories);
+  const local = uniqueLocalMemories([...place, ...time, ...way, ...long, ...short], input.localMemories.filter(suitableMemory));
   const section = (title: string, rows: MemoryRow[]) => rows.length ? [`【${title}】`, ...rows.map(item => `・${item.body}`)] : [];
   const lines = [
-    ...input.recentSummaries.slice(0, SUMMARY_LIMIT).map((summary) => `前回までの通話: ${summary}`),
+    ...input.recentSummaries.filter(suitableMemory).slice(0, SUMMARY_LIMIT).map((summary) => `前回までの通話: ${summary}`),
     ...section("場所", place),
     ...section("時間帯", time),
     ...section("進め方", way),

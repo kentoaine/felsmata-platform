@@ -73,8 +73,8 @@ describe("plan", () => {
   it("carries the chosen task UUID into now without resolving duplicate titles", async () => {
     const taskId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const input = student({ now: "2026-11-02T13:20:00+09:00", sleep: [], meals: { lunch: { eaten: true } },
-      tasks: [{ id: taskId, title: "同じ名前", remainingMinutes: 40 },
-        { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: "同じ名前", remainingMinutes: 40 }] });
+      tasks: [{ id: taskId, title: "同じ名前", remainingActions: 2 },
+        { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: "同じ名前", remainingActions: 2 }] });
     const chooser: SlotChooser = { choose: async input => input.slots.map(slot => ({ slotId: slot.id, choice: "task" })) };
     const plan = await buildPlan(input, chooser);
     expect(plan.now?.kind).toBe("task");
@@ -96,7 +96,7 @@ describe("plan", () => {
     const plan = await buildPlan(student());
     const tasks = plan.slots.flatMap((s) => (s.chosen?.choice === "task" ? [s.chosen] : []));
     expect(tasks.length).toBeGreaterThan(0);
-    expect(tasks.every((t) => (Date.parse(t.end) - Date.parse(t.start)) / 60000 <= 50)).toBe(true);
+    expect(tasks.every((t) => (Date.parse(t.end) - Date.parse(t.start)) / 60000 === 25)).toBe(true);
     expect(tasks.every((t) => Date.parse(t.end) <= Date.parse(plan.windDown))).toBe(true);
   });
 

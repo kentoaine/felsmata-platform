@@ -1,6 +1,7 @@
 import {
   capacityFor, compareDeadlines, isHeavyDeferred, isHeavyPromoted, isNearDeadline, orderForCondition, type PlacementCapacity, type PlacementReasonKey,
 } from "./condition-placement.js";
+import { breakAfter, FOCUS_MS } from "./focus-time.js";
 import type { TaskLoad } from "./task-estimates.js";
 import { MINUTE } from "./time.js";
 
@@ -16,10 +17,9 @@ export interface PendingStep {
   stepId: string;
   taskTitle: string;
   stepTitle: string;
-  minutes: number;
   load: TaskLoad;
   dueAt: number | null;
-  todayBudgetMinutes: number;
+  todayActions: number;
   earliestWindowStart?: number;
 }
 
@@ -42,7 +42,7 @@ interface PlacedFocus {
 }
 
 function placeFocus(step: PendingStep, start: number, windowEnd: number, restMinutes: number): PlacedFocus {
-  const end = start + step.minutes * MINUTE;
+  const end = start + FOCUS_MS;
   return { step, start, end, windowEnd, restEnd: Math.min(windowEnd, end + restMinutes * MINUTE), restMinutes };
 }
 
@@ -64,7 +64,7 @@ function deferHeavyFocus(focus: PlacedFocus[], input: PlacementInput): PlacedFoc
       for (const window of backwards) {
         const restBeforeNext = nextStart < window.end ? slot.restMinutes * MINUTE : 0;
         const latestEnd = Math.min(window.end - restToKeep, nextStart - restBeforeNext);
-        const start = latestEnd - slot.step.minutes * MINUTE;
+        const start = latestEnd - FOCUS_MS;
         if (start < Math.max(window.start, slot.start)) continue;
         last = placeFocus(slot.step, start, window.end, slot.restMinutes);
         break;
@@ -96,6 +96,7 @@ interface PlacementInput {
   now: number;
   noon: number;
   windows: FreeWindow[];
+  reserved?: readonly Block[];
   focusWindows?: FocusWindows;
   steps: PendingStep[];
   capacity: PlacementCapacity;
@@ -114,17 +115,17 @@ function nextFocus(input: PlacementInput, candidates: PendingStep[], cursor: num
   const advance = index < (options.advance ?? 0);
   const choices = candidates.flatMap(step => {
     const times = input.focusWindows?.[step.load];
-    const length = step.minutes * MINUTE;
+    const length = FOCUS_MS;
     const { dueAt } = step;
     const urgent = isNearDeadline(dueAt, input.now);
     const needsToday = urgent && step.earliestWindowStart === undefined && !spent.has(step.taskId);
     const deadline = urgent && dueAt !== null ? dueAt : Infinity;
-    const first = (windows: FreeWindow[], until = deadline) =>
-      windows.find(w => Math.max(w.start, cursor) + length <= Math.min(w.end, until));
+    const first = (windows: FreeWindow[]) =>
+      windows.find(w => Math.max(w.start, cursor) + length <= Math.min(w.end, deadline));
     const preferred = times && !advance && (!urgent || options.prefer !== false) ? first(times.preferred) : undefined;
     const allowed = needsToday && advance ? input.windows : times?.allowed ?? input.windows;
     let window = preferred ?? first(allowed);
-    if (!window && needsToday) window = first(input.windows) ?? first(allowed, Infinity) ?? first(input.windows, Infinity);
+    if (!window && needsToday) window = first(input.windows);
     if (!window) return [];
     const priority = needsToday ? 0 : urgent ? 1 : preferred ? 2 : 3;
     return [{ step, start: Math.max(window.start, cursor), until: Math.min(window.end, deadline), priority }];
@@ -133,7 +134,14 @@ function nextFocus(input: PlacementInput, candidates: PendingStep[], cursor: num
   const target = choices[0];
   if (!target || target.start === cursor) return target;
   const cutoff = choices[input.capacity.maxFocusBlocks - index - 1]?.priority ?? Infinity;
-  return choices.find(c => c.priority <= cutoff && c.start + (c.step.minutes + rest) * MINUTE <= target.start) ?? target;
+  return choices.find(c => c.priority <= cutoff && c.start + FOCUS_MS + rest * MINUTE <= target.start) ?? target;
+}
+
+function windowPacing(input: PlacementInput, window: FreeWindow, placed: number) {
+  const previous = input.reserved?.filter(block => block.end <= window.start) ?? [];
+  const count = previous.length;
+  const rest = previous.some(block => block.end === window.start) ? breakAfter(count + placed, input.capacity) : 0;
+  return { count, start: window.start + rest * MINUTE };
 }
 
 function scheduleFocus(input: PlacementInput, options: DeadlineOptions = {}): PlacedFocus[] {
@@ -145,32 +153,31 @@ function scheduleFocus(input: PlacementInput, options: DeadlineOptions = {}): Pl
   const scheduled = new Set<PendingStep>();
   const spent = new Map<string, number>();
   const focus: PlacedFocus[] = [];
-  let focusMinutes = 0;
 
   for (const window of windows) {
-    let cursor = Math.max(window.start, now);
+    const prior = windowPacing(input, window, focus.length);
+    let cursor = Math.max(prior.start, now);
     while (focus.length < capacity.maxFocusBlocks) {
       const candidates = cursor < noon ? ordered : afternoon;
       const fits = (candidate: PendingStep) =>
-        !scheduled.has(candidate) && candidate.minutes <= capacity.blockMinutes
+        !scheduled.has(candidate)
         && (candidate.earliestWindowStart === undefined || window.start >= candidate.earliestWindowStart)
-        && (spent.get(candidate.taskId) ?? 0) + candidate.minutes <= candidate.todayBudgetMinutes
-        && focusMinutes + candidate.minutes <= capacity.maxFocusMinutes
-        && cursor + candidate.minutes * MINUTE <= window.end;
-      // 同じタスクでは、置ける前の歩があるうちは後ろの歩を選ばない(重さで並べ替えても、歩の順は入力の順)。
+        && (spent.get(candidate.taskId) ?? 0) < candidate.todayActions
+        && cursor + FOCUS_MS <= window.end
+        && (candidate.dueAt === null || candidate.dueAt <= now || cursor + FOCUS_MS <= candidate.dueAt);
+      // 同じタスクの中は、時間帯や工程の負荷が違っても木の順番を守る。
       const first = new Map<string, PendingStep>();
       for (const step of steps) if (!first.has(step.taskId) && fits(step)) first.set(step.taskId, step);
       const ready = (candidate: PendingStep) => first.get(candidate.taskId) === candidate;
-      const rest = (focus.length + 1) % capacity.longBreakEvery === 0 ? capacity.longBreakMinutes : capacity.breakMinutes;
+      const rest = breakAfter(prior.count + focus.length + 1, capacity);
       const choice = input.focusWindows ? nextFocus(input, candidates.filter(ready), cursor, rest, spent, focus.length, options)
         : { step: candidates.find(ready), start: cursor };
-      if (!choice?.step || choice.start + choice.step.minutes * MINUTE > window.end) break;
+      if (!choice?.step || choice.start + FOCUS_MS > window.end) break;
       const { step, start } = choice;
       scheduled.add(step);
       const slot = placeFocus(step, start, window.end, rest);
       focus.push(slot);
-      spent.set(step.taskId, (spent.get(step.taskId) ?? 0) + step.minutes);
-      focusMinutes += step.minutes;
+      spent.set(step.taskId, (spent.get(step.taskId) ?? 0) + 1);
       cursor = slot.restEnd;
     }
   }
@@ -221,12 +228,12 @@ function keepDeadlines(input: PlacementInput, initial: PlacedFocus[]) {
       const choice = order[index] ? choices.find(c => c.step === order[index]) : choices[0];
       if (!choice) return;
       if (!order[index]) {
-        const triedDurations = new Set<string>();
+        const triedLoads = new Set<string>();
         for (const { step } of choices) {
           if (alternativeOrders.length >= maxOrders) break;
-          const key = `${due.has(step.taskId) ? "due" : step.load}-${String(step.minutes)}`;
-          if (triedDurations.has(key)) continue;
-          triedDurations.add(key);
+          const key = due.has(step.taskId) ? "due" : step.load;
+          if (triedLoads.has(key)) continue;
+          triedLoads.add(key);
           if (step !== choice.step) alternativeOrders.push([...prefix.slice(0, index), step]);
         }
       }
@@ -243,7 +250,20 @@ function keepDeadlines(input: PlacementInput, initial: PlacedFocus[]) {
 function plannedFocus(input: PlacementInput) {
   const scheduled = scheduleFocus(input);
   const initial = input.focusWindows ? keepDeadlines(input, scheduled) : scheduled;
-  return input.capacity.heavyPlacement === "later" ? deferHeavyFocus(initial, input) : initial;
+  if (input.capacity.heavyPlacement !== "later") return initial;
+  const later = deferHeavyFocus(initial, input);
+  if (!input.reserved?.length) return later;
+  // 重い作業を約束の後ろに移すと長い休憩の順番も変わる。
+  for (const [index, slot] of later.entries()) {
+    const window = input.windows.find(w => w.start <= slot.start && slot.end <= w.end);
+    if (!window) return initial;
+    const prior = windowPacing(input, window, index);
+    const previous = later[index - 1];
+    const start = previous && previous.end >= window.start
+      ? previous.end + breakAfter(prior.count + index, input.capacity) * MINUTE : prior.start;
+    if (slot.start < start) return initial;
+  }
+  return later;
 }
 
 function placementReason(input: PlacementInput, focus: PlacedFocus[]): PlacementReasonKey | undefined {
@@ -275,15 +295,28 @@ function placementReason(input: PlacementInput, focus: PlacedFocus[]): Placement
   return undefined;
 }
 
+export function withFocusBreaks(focus: readonly Block[], windows: readonly FreeWindow[], capacity: PlacementCapacity): Block[] {
+  const sorted = [...focus].sort((a, b) => a.start - b.start);
+  const blocks: Block[] = [];
+  for (const [index, block] of sorted.entries()) {
+    blocks.push(block);
+    const window = windows.find(w => w.start <= block.end && block.end < w.end);
+    if (!window) continue;
+    const end = Math.min(window.end, sorted[index + 1]?.start ?? Infinity, block.end + breakAfter(index + 1, capacity) * MINUTE);
+    if (end > block.end) blocks.push({ kind: "break", start: block.end, end, title: "休憩" });
+  }
+  return blocks;
+}
+
 export function placeBlocks(input: PlacementInput): { blocks: Block[]; reasonKey?: PlacementReasonKey } {
   const windows = [...input.windows].sort((a, b) => a.start - b.start);
-  const sortedInput = { ...input, windows };
+  const maxFocusBlocks = Math.max(0, input.capacity.maxFocusBlocks - (input.reserved?.length ?? 0));
+  const sortedInput = { ...input, windows, capacity: { ...input.capacity, maxFocusBlocks } };
   const focus = plannedFocus(sortedInput);
   const reasonKey = placementReason(sortedInput, focus);
-  const blocks: Block[] = [];
-  for (const { step, start, end, restEnd } of focus) {
-    blocks.push({ kind: "focus", start, end, taskId: step.taskId, stepId: step.stepId, title: step.stepTitle || step.taskTitle });
-    if (restEnd > end) blocks.push({ kind: "break", start: end, end: restEnd, title: "休憩" });
-  }
+  const automatic = focus.map(({ step, start, end }): Block => ({
+    kind: "focus", start, end, taskId: step.taskId, stepId: step.stepId, title: step.stepTitle || step.taskTitle,
+  }));
+  const blocks = withFocusBreaks([...(input.reserved ?? []), ...automatic], windows, input.capacity);
   return reasonKey ? { blocks, reasonKey } : { blocks };
 }

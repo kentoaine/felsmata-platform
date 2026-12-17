@@ -15,7 +15,7 @@ export {
 } from "./placement-habit.js";
 export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
 export { addDays, atLocal, iso as localIso, localDate, localMinuteOfDay, PLAN_DAY_START_MINUTE, planDayStart } from "./time.js";
-export { placeBlocks, type Block, type FocusWindows, type FreeWindow, type PendingStep } from "./focus-blocks.js";
+export { placeBlocks, withFocusBreaks, type Block, type FocusWindows, type FreeWindow, type PendingStep } from "./focus-blocks.js";
 export * from "./model.js";
 export {
   conditionCapacity, type ConditionBasis, type ConditionCapacity, type ConditionInput, type ConditionMissing, type ConditionSignals,
@@ -29,7 +29,11 @@ export { planAdjustmentConflicts } from "./adjustments.js";
 export { planChanges } from "./plan-changes.js";
 export { delayedTaskProposals, estimateThroughput, type DelayedTaskProposal, type ThroughputEstimate } from "./planning-history.js";
 export { DEFAULT_PROFILE, MIN_SLEEP_NEED_MINUTES, sleepWindow } from "./sleep.js";
-export { DEFAULT_TASK_MINUTES, NAP_DEBT_MINUTES, napInterval } from "./slots.js";
+export { nextAction, pendingActions } from "./actions.js";
+export { FOCUS_MS, focusSlots, breakAfter } from "./focus-time.js";
+export { withoutInterval } from "./day.js";
+export { allocateDeadlines } from "./deadlines.js";
+export { NAP_DEBT_MINUTES, napInterval } from "./slots.js";
 export { weatherFreshness, sleepFreshness } from "./freshness.js";
 export { EVIDENCE } from "./evidence.js";
 export { openAIChooser, type OpenAIChooserOptions } from "./openai.js";

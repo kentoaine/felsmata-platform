@@ -3,7 +3,7 @@ import { buildPlan, type RhythmInput } from "../src/index.js";
 import { student } from "./fixtures.js";
 
 const at = (day: number, time: string) => `2026-11-0${String(day)}T${time}:00+09:00`;
-const heavy = { id: "report", title: "原稿", remainingMinutes: 40, load: 5, dueAt: at(3, "17:00") };
+const heavy = { id: "report", title: "原稿", remainingActions: 2, load: 5, dueAt: at(3, "17:00") };
 const later = { start: at(3, "13:00"), end: at(3, "14:00") };
 const policy = { leisureMinutes: 0, bufferRatio: 0, signals: {
   selfRating: 5, hrv: { today: null, baseline: [] }, restingHr: { today: null, baseline: [] },
@@ -20,8 +20,8 @@ describe("condition-aware deferral", () => {
     const plan = await buildPlan(day());
     expect(plan.lifeDefense?.deferredHeavyTaskIds).toEqual([heavy.id]);
     expect(plan.slots.some(slot => slot.chosen?.taskId === heavy.id)).toBe(false);
-    expect(plan.deadlineAllocations?.[0]).toMatchObject({ todayMinutes: 0, unplacedMinutes: 0,
-      dueAt: heavy.dueAt, days: [{ date: "2026-11-03", minutes: 40 }] });
+    expect(plan.deadlineAllocations?.[0]).toMatchObject({ todayActions: 0, unplacedActions: 0,
+      dueAt: heavy.dueAt, days: [{ date: "2026-11-03", actionCount: 2 }] });
     expect(plan.deadlineAllocations?.[0]?.reason).toContain("今日の負荷");
   });
 
@@ -33,7 +33,7 @@ describe("condition-aware deferral", () => {
 
   it("keeps a person's accepted time and never labels it as a deferral", async () => {
     const pin = { targetId: "accepted", taskId: heavy.id, kind: "task", action: "move",
-      originalStart: at(2, "10:00"), originalEnd: at(2, "10:20"), start: at(2, "14:00"), end: at(2, "14:20") } as const;
+      originalStart: at(2, "10:00"), originalEnd: at(2, "10:25"), start: at(2, "14:00"), end: at(2, "14:25") } as const;
     const plan = await buildPlan(day({ adjustments: [pin] }));
     expect(plan.slots.find(slot => slot.targetId === pin.targetId)?.chosen).toMatchObject({
       taskId: heavy.id, start: pin.start, end: pin.end,

@@ -5,8 +5,8 @@ import type { RhythmInput, TaskItem } from "../src/types.js";
 import { student } from "./fixtures.js";
 
 const at = (hour: string) => `2026-11-02T${hour}:00+09:00`;
-const prior: TaskItem = { id: "prior", title: "調査", remainingMinutes: 40 };
-const next: TaskItem = { id: "next", title: "提出", remainingMinutes: 30, prerequisiteTaskIds: [prior.id] };
+const prior: TaskItem = { id: "prior", title: "調査", remainingActions: 2 };
+const next: TaskItem = { id: "next", title: "提出", remainingActions: 2, prerequisiteTaskIds: [prior.id] };
 const horizon = { knownThrough: at("23:59"), intervals: [] };
 const input = (tasks: TaskItem[], extra?: Partial<RhythmInput>) =>
   student({ now: at("07:00"), sleep: [], tasks, ...extra });
@@ -19,13 +19,13 @@ describe("task prerequisites", () => {
     const before = work.filter(w => w.taskId === prior.id);
     const after = work.filter(w => w.taskId === next.id);
     expect(after.length).toBeGreaterThan(0);
-    expect(before.reduce((sum, w) => sum + (Date.parse(w.end) - Date.parse(w.start)) / 60000, 0)).toBe(40);
+    expect(before.reduce((sum, w) => sum + (Date.parse(w.end) - Date.parse(w.start)) / 60000, 0)).toBe(50);
     expect(Math.max(...before.map(w => Date.parse(w.end)))).toBeLessThanOrEqual(Math.min(...after.map(w => Date.parse(w.start))));
     if (forecast) expect(plan.deadlineAllocations?.map(row => row.taskId)).toEqual([next.id]);
   });
 
   it.each([false, true])("completes both branches before a dependent task (forecast=%s)", async forecast => {
-    const second = { ...prior, id: "second", remainingMinutes: 20 };
+    const second = { ...prior, id: "second", remainingActions: 1 };
     const successor = { ...next, prerequisiteTaskIds: [prior.id, second.id], dueAt: at("21:00") };
     const plan = await buildPlan(input([successor, second, prior], forecast ? { futureAvailability: horizon } : {}));
     const work = plan.slots.flatMap(s => s.chosen?.taskId ? [s.chosen] : []);
@@ -33,11 +33,11 @@ describe("task prerequisites", () => {
     expect(after).toBeDefined();
     const before = work.filter(w => after && Date.parse(w.end) <= Date.parse(after.start));
     for (const task of [prior, second]) expect(before.filter(w => w.taskId === task.id)
-      .reduce((sum, w) => sum + (Date.parse(w.end) - Date.parse(w.start)) / 60000, 0)).toBe(task.remainingMinutes);
+      .reduce((sum, w) => sum + (Date.parse(w.end) - Date.parse(w.start)) / 60000, 0)).toBe(task.remainingActions * 25);
   });
 
   it.each([false, true])("keeps an unsplittable predecessor and dependent out of disconnected windows (forecast=%s)", async forecast => {
-    const large = { ...prior, remainingMinutes: 150, splittable: false, minBlockMinutes: 60 };
+    const large = { ...prior, remainingActions: 6, splittable: false };
     const calendar = ["08", "10", "12", "14", "16", "18", "20", "22"].map(hour => ({
       id: hour, title: "予定", start: at(hour + ":00"), end: at(hour + ":40"), fixed: true, category: "work" as const,
     }));
@@ -45,7 +45,7 @@ describe("task prerequisites", () => {
       events: calendar, ...(forecast ? { futureAvailability: horizon } : {}),
     }));
     expect(plan.slots.flatMap(s => s.candidates.filter(c => c.taskId))).toEqual([]);
-    if (forecast) expect(plan.deadlineAllocations).toContainEqual(expect.objectContaining({ taskId: next.id, unplacedMinutes: 30 }));
+    if (forecast) expect(plan.deadlineAllocations).toContainEqual(expect.objectContaining({ taskId: next.id, unplacedActions: 2 }));
   });
 
   it("removes unknown prerequisites, wait chains, cycles, and their accepted moves from placements", async () => {
@@ -65,17 +65,17 @@ describe("task prerequisites", () => {
       }))),
     });
     expect(plan.slots.flatMap(s => s.candidates.filter(c => c.taskId === next.id))).toEqual([]);
-    expect(plan.deadlineAllocations).toContainEqual(expect.objectContaining({ taskId: next.id, todayMinutes: 0, unplacedMinutes: 30 }));
+    expect(plan.deadlineAllocations).toContainEqual(expect.objectContaining({ taskId: next.id, todayActions: 0, unplacedActions: 2 }));
   });
 
   it("accepts a move after both reserved prerequisites and rejects a move before either completes", () => {
-    const second = { ...prior, id: "second", remainingMinutes: 20 };
+    const second = { ...prior, id: "second", remainingActions: 1 };
     const move = (id: string, start: string, end: string) => ({
       targetId: id, taskId: id, kind: "task" as const, action: "move" as const, start: at(start), end: at(end),
       originalStart: at(start), originalEnd: at(end),
     });
     const day = input([prior, second, { ...next, prerequisiteTaskIds: [prior.id, second.id] }], {
-      events: [], adjustments: [move(prior.id, "09:20", "10:00"), move(second.id, "10:40", "11:00")],
+      events: [], adjustments: [move(prior.id, "09:10", "10:00"), move(second.id, "10:40", "11:05")],
     });
     expect(planAdjustmentConflicts(day, move(next.id, "10:05", "10:35"))).toBe(true);
     expect(planAdjustmentConflicts(day, move(next.id, "13:30", "14:00"))).toBe(false);
@@ -83,16 +83,16 @@ describe("task prerequisites", () => {
 
   it("does not treat an elapsed task reservation as evidence of prerequisite completion", async () => {
     const pin = { targetId: "past", kind: "task" as const, taskId: prior.id, originalStart: at("08:00"),
-      originalEnd: at("08:40"), action: "move" as const, start: at("13:00"), end: at("13:40") };
+      originalEnd: at("08:50"), action: "move" as const, start: at("13:00"), end: at("13:50") };
     const plan = await buildPlan(input([prior, next], { now: at("16:15"), adjustments: [pin] }));
     expect(plan.slots.flatMap(s => s.candidates.filter(c => c.taskId === next.id))).toEqual([]);
   });
 
   it("does not release future work while the prerequisite fails to fit", async () => {
     const later = "2026-11-03T18:00:00+09:00";
-    const plan = await buildPlan(input([{ ...next, dueAt: later }, { ...prior, remainingMinutes: 2000 }], {
+    const plan = await buildPlan(input([{ ...next, dueAt: later }, { ...prior, remainingActions: 80 }], {
       futureAvailability: { knownThrough: later, intervals: [{ start: "2026-11-03T09:00:00+09:00", end: later }] },
     }));
-    expect(plan.deadlineAllocations).toContainEqual(expect.objectContaining({ taskId: next.id, days: [], unplacedMinutes: 30 }));
+    expect(plan.deadlineAllocations).toContainEqual(expect.objectContaining({ taskId: next.id, days: [], unplacedActions: 2 }));
   });
 });
