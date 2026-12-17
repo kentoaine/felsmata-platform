@@ -10,7 +10,6 @@ import { HttpError } from "../http";
 import { categoryRow, stepRow, taskRow, type TaskWithTree } from "../models";
 import { listTaskTrees, oneTask } from "../task-data";
 import { decomposeTaskTree, taskSettings } from "../task-decomposition";
-import { initialActionTitle } from "../task-tree";
 import { markLinkedTeamTasksDoing } from "../team-progress";
 import { taskKinds } from "./task-kinds";
 import { nodes } from "./task-nodes";
@@ -55,7 +54,7 @@ const decomposeRequest = z.strictObject({
 async function startTree(db: Db, env: Env, task: TaskWithTree) {
   if (task.fm_task_nodes.length === 0) {
     await db.insert("fm_task_nodes", {
-      task_id: task.id, title: initialActionTitle(task.title), is_action: true, origin: "ai",
+      task_id: task.id, title: task.title, is_action: true, origin: "ai",
     }, id);
     task = await oneTask(db, task.id);
   }

@@ -192,7 +192,7 @@ describe("分解しない経路と失敗時の保持", () => {
     ["行動に分数", [{ ...action("a", "読む"), minutes: 25 }]],
     ["大きさ", [{ ...action("a", "読む"), size: "short" }]],
     ["題名の大きさ", [action("a", "読む（サイズ：小）")]], ["不可視の題名", [action("a", "\u200b")]],
-    ["輪切り", [action("a", "資料 １／４")]], ["通し番号", [action("a", "資料（その 2）")]],
+    ["輪切り", [action("a", "資料（１／４）")]], ["通し番号", [action("a", "資料（その 2）")]],
     ["所要時間", [action("a", "本文を２５分読む")]], ["時間", [action("a", "一時間練習する")]],
     ["英語の所要時間", [action("a", "Read for 25 minutes before writing")]],
     ["体調", [action("a", "寝不足なので控える")]], ["断定", [action("a", "これで治る")]],
@@ -210,13 +210,12 @@ describe("分解しない経路と失敗時の保持", () => {
     { title: "睡眠不足なので早く帰る" }, { goal: "体調をもとに判断する" }, { goal: "コンディションの値を使う" },
     { title: "心\u200b拍を測る" }, { goal: "blood pressure" }, { goal: "condition_score" },
   ])(
-    "題名や完了基準に体調の話がある場合は外部に送らず、ログや節にも複製しない %j", async fields => {
+    "タスクの題名と基準は記憶の検査にかけず、本人が入力した項目だけを分解に使う %j", async fields => {
       const log = vi.spyOn(console, "error");
       const state = setup();
       const result = await (await state.post("/tasks", { title: "資料", ...fields })).json<TaskWithTree>();
-      expect(result.decompose_failed).toBe(true);
-      expect(state.model).not.toHaveBeenCalled();
-      expect(JSON.stringify(result.fm_task_nodes)).not.toMatch(/睡眠|体調|コンディション|心|blood|condition/u);
+      expect(result.decompose_failed).toBe(false);
+      expect(state.modelInput().input).toMatchObject(fields);
       expect(log).not.toHaveBeenCalled();
     },
   );

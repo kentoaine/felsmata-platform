@@ -6,7 +6,7 @@ import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
 import { isTaskKind, requireQuantityInRange } from "./task-plan";
-import { prepareTree, safeTaskText, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
+import { checkedTree, prepareTree, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 const TREE_TIMEOUT_MS = 20_000;
 const maxQuantity = Math.max(...TASK_KIND_TABLE.map(spec => spec.maxQuantity));
@@ -35,8 +35,8 @@ const instructions = [
   "葉はすべて isAction が true で、doneCriteria は null。今すぐ手を付けられ、終わったかどうかが目に見える一つの具体的な行動にします。",
   "一回の集中で区切りがつかない作業は子ゴールにして、さらに分けます。簡単なタスクは直下の行動だけで構いません。",
   "前提を先に、実行する順に並べます。似た行動や一般的な見直しを各枝に繰り返しません。",
-  "時間では切りません。分数・所要時間・大きさの段階や倍率を書かず、分数表記や「その 2」のような連番で同じ作業を分割しません。",
-  "体調や生活事情に触れず、健康上の助言、診断、処方、原因や効果の断定はしません。",
+  "所要時間の見積もり・大きさの段階や倍率を書かず、時間で切った「(1/4)」「その 2」のような連番で同じ作業を分割しません。",
+  "本人の用件（健康診断の予約など）はそのまま扱い、体調の推測、健康上の助言、診断、処方、原因や効果の断定はしません。",
   `タスクを深さ 0 として深さ ${String(TREE_LIMITS.depth)} まで。行動は 1〜${String(TREE_LIMITS.actions)} 個、節は全部で ${String(TREE_LIMITS.nodes)} 個以内です。`,
 ].join("\n");
 
@@ -56,12 +56,12 @@ async function templates(db: Db, kind: TaskKind | null) {
 
 async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnType<typeof taskSettings>) {
   const { kind, quantity } = settings;
-  if (!safeTaskText(task.title) || !safeTaskText(task.goal)) throw new HttpError(502, "model_output_invalid");
   const { phases, skippedNames } = await templates(db, kind);
-  const result = await askStructured(env, {
+  const output = await askStructured(env, {
     name: "decompose_task_tree", schema: treeOutput, timeoutMs: TREE_TIMEOUT_MS, system: instructions,
     user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, phases }),
   });
+  const result = checkedTree.parse(output);
   if ((kind && kind !== result.kind) || result.nodes.some(node => skippedNames.has(siblingKey(node.title)))) {
     throw new HttpError(502, "model_output_invalid");
   }

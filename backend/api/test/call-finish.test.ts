@@ -258,6 +258,9 @@ describe("通話の終了処理", () => {
     expect(schema.required.sort()).toEqual(Object.keys(schema.properties).sort());
     expect(schema.properties).not.toHaveProperty("minutes");
     for (const key of ["actionCount", "restMinutes", "startAt", "callRule"]) expect(schema.properties).toHaveProperty(key);
+    const counts = z.object({ anyOf: z.array(z.unknown()) });
+    expect(counts.parse(schema.properties.actionCount)).toEqual(counts.parse(schema.properties.quantity));
+    expect(counts.parse(schema.properties.actionCount).anyOf).toContainEqual(expect.objectContaining({ type: "integer", minimum: 1 }));
     expect(JSON.stringify(schema.properties.weight)).not.toMatch(/shorter|longer/);
     expect(JSON.stringify(sent.filter(call => call.method !== "GET"))).not.toMatch(/:120[,}]|2時間/u);
   });

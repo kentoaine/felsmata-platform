@@ -160,15 +160,26 @@ describe("本人のタスクの節", () => {
     expect((await state.post(path, { title: "読む", isAction: true, parentId: child.id })).status).toBe(422);
     expect((await state.post(path, { title: "読む", isAction: false })).status).toBe(400);
     expect((await state.post(path, { title: "読む", isAction: false, doneCriteria: " " })).status).toBe(400);
-    expect((await state.post(path, { title: "読む", isAction: false, doneCriteria: "読む。送る。" })).status).toBe(400);
+    expect((await state.post(path, { title: "読む", isAction: false, doneCriteria: "基".repeat(401) })).status).toBe(400);
     expect((await state.post(path, { title: "読む", isAction: true, doneCriteria: "読んだ" })).status).toBe(400);
     expect((await state.post(path, { title: " 資料を送る ", isAction: true })).status).toBe(409);
     expect((await state.patch(`/nodes/${child.id}`, { doneCriteria: "確認済み" })).status).toBe(422);
     expect((await state.patch(`/nodes/${parent.id}`, { done: true })).status).toBe(422);
-    for (const change of [{}, { origin: "ai" }, { title: " " }, { position: -1 }, { minutes: 20 }, { title: "読む（1/2）" }]) {
+    for (const change of [{}, { origin: "ai" }, { title: " " }, { position: -1 }, { minutes: 20 }, { title: "長".repeat(121) }]) {
       expect((await state.patch(`/nodes/${child.id}`, change)).status).toBe(400);
     }
     expect(state.edited).toHaveLength(0);
+  });
+
+  it("本人が書いた題名・完了基準にはモデルの見積もり・連番・医療表現・文数の検査を適用しない", async () => {
+    const { row, parent, child } = tree();
+    const state = setup({ rows: [row] });
+    const added = { title: " 通院（1/4） ", isAction: false, doneCriteria: "薬を飲む。記録する。" };
+    expect((await state.post("/tasks/" + row.id + "/nodes", added)).status).toBe(201);
+    expect(row.fm_task_nodes.at(-1)).toMatchObject({ title: added.title.trim(), done_criteria: added.doneCriteria });
+    expect((await state.patch("/nodes/" + parent.id, { doneCriteria: "15分で調べる" })).status).toBe(200);
+    expect((await state.patch("/nodes/" + child.id, { title: "健康診断を予約する その2" })).status).toBe(200);
+    expect(state.model).not.toHaveBeenCalled();
   });
 
   it("手で追加するときも深さと行動数を制限する", async () => {

@@ -2,54 +2,64 @@ import { TASK_KINDS } from "@felsmata/rhythm";
 import { z } from "zod";
 import { titleKey } from "./call-context";
 import { HttpError } from "./http";
-import { suitableMemory } from "./life-context";
 import type { NodeRow, TaskWithTree } from "./models";
 
 // fm_replace_task_tree の件数と sync_task_tree の深さ。タスク自体は深さ 0。
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60 } as const;
 
-const nodeKey = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const generatedNode = z.strictObject({
-  key: nodeKey,
-  parentKey: nodeKey.nullable(),
-  title: z.string().trim().min(1).max(120),
+  key: z.string(),
+  parentKey: z.string().nullable(),
+  title: z.string(),
   isAction: z.boolean(),
-  doneCriteria: z.string().trim().min(1).max(400).nullable(),
+  doneCriteria: z.string().nullable(),
   phaseKey: z.string().nullable(),
 });
 type GeneratedNode = z.infer<typeof generatedNode>;
 
 export const treeOutput = z.strictObject({
   kind: z.enum(TASK_KINDS).nullable(),
-  goal: z.string().trim().min(1).max(200),
-  nodes: generatedNode.array().min(1).max(TREE_LIMITS.nodes),
+  goal: z.string(),
+  nodes: generatedNode.array(),
 });
 
-export function safeTaskText(value: string): boolean {
-  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
-  const text = normalized.replace(/\s/gu, "");
-  return suitableMemory(normalized)
-    && !/コンディション|体力|寝[つ付]|寝てない|調子が|体重|血中酸素|受診|処方|治る|効く|治す|予防でき|必ず改善/u.test(text)
-    && !/sleep|fatigue|heart_?rate|easetoday|health|blood_?pressure|recovery_?score|condition_?(?:score|level)/u.test(text);
-}
+const nodeKey = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/);
+export const checkedTree = treeOutput.extend({
+  goal: z.string().trim().min(1).max(200),
+  nodes: generatedNode.extend({
+    key: nodeKey,
+    parentKey: nodeKey.nullable(),
+    title: z.string().trim().min(1).max(120),
+    doneCriteria: z.string().trim().min(1).max(400).nullable(),
+    phaseKey: z.string().trim().nullable(),
+  }).array().min(1).max(TREE_LIMITS.nodes),
+});
 
-const duration = /(?:[0-9一二三四五六七八九十百半]+(?:[.][0-9]+)?\s*(?:秒|分(?!析|類|割|野|岐|解|布|散|配|子|母)|時間|[hm]\b|mins?\b|minutes?\b|hours?\b)|所要時間|目安時間)/iu;
-const slice = /(?:\d+[\/⁄]\d+|その[0-9一二三四五六七八九十]+|(?:part|パート)\d+)/iu;
+const duration = /(?:\d+(?:\.\d+)?|[一二三四五六七八九十百]+)(?:秒|分|時間)(?:半|間)?(?:程度|ほど|くらい|ぐらい|以内)?(?:[。.!?]?$|[)\]】]|で(?!す|ある)|[か掛]けて|[か掛]かる|読む|書く|作業する|練習する)/u;
+const estimate = /(?:所要時間|目安時間|見積もり)[:=]?約?[0-9一二三四五六七八九十百]/u;
+const englishDuration = /\bfor\s+\d+(?:\.\d+)?\s*(?:mins?|minutes?|hours?|hrs?|seconds?)\b|\d+(?:\.\d+)?\s*(?:[hm]|mins?|minutes?|hours?|hrs?|seconds?)\s*(?:[.)\]】]|$)/iu;
+const slice = /(?:\(\s*\d+\s*[\/⁄]\s*\d+\s*\)|(?:その|パート|\bpart)\s*[0-9一二三四五六七八九十]+\s*\)?)[。.!]?$/iu;
 const sizeLabel = /(?:大きさ|サイズ|作業量|粒度|size)[:=](?:小|中|大|[sml]|small|medium|large)/iu;
 
+function healthAdvice(text: string) {
+  const diagnosis = /(?:と|を)診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|睡眠障害)(?:です|だと|に違いない)/u;
+  const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで)|(?:治療|処方)(?:する|が必要|を行う)/u;
+  const effect = /(?:治る|治す|治せる|予防できる|に効く|必ず改善|治療効果がある|症状が改善する)(?!か)/u;
+  const advice = /(?:受診|通院|服薬|治療|休養|睡眠|運動|水分補給|休息|休む|休んで|休み|寝る|寝て|水を飲む|水を飲んで)(?:を|し|する|した|して|することを|をとる|をとって)?(?:勧め|すすめ|推奨|べき|ましょう|ください|必要|方がいい)/u;
+  const condition = /(?:寝不足|睡眠不足|体調不良|疲労|発熱|頭痛|体調が悪い|調子が悪い)(?:だ?から|な?ので|のため|が原因|により|なら)/u;
+  return diagnosis.test(text) || treatment.test(text) || effect.test(text) || advice.test(text) || condition.test(text);
+}
+
 export function validNodeText(value: string): boolean {
-  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim();
   const text = normalized.replace(/\s/gu, "");
-  return text.length > 0 && safeTaskText(value) && !/[\p{Cc}\p{Cs}]/u.test(value)
-    && !duration.test(normalized) && !duration.test(text) && !slice.test(text) && !sizeLabel.test(text);
+  return text.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value) && !healthAdvice(text)
+    && !duration.test(text) && !estimate.test(text) && !englishDuration.test(normalized) && !slice.test(normalized) && !sizeLabel.test(text);
 }
 
 export function validCriteria(value: string): boolean {
-  return validNodeText(value) && !/[。？！!?]\s*\S|\.\s+\S/u.test(value);
-}
-
-export function initialActionTitle(title: string): string {
-  return validNodeText(title) ? title : "作業内容を確認する";
+  const sentences = value.replace(/\b(?:no|dr|mr|mrs|ms|prof|e\.g|i\.e)\.(?=\s)/giu, "");
+  return validNodeText(value) && !/[。？！!?]\s*\S|\.\s+\S/u.test(sentences);
 }
 
 export function siblingKey(title: string): string {

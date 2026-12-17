@@ -8,11 +8,11 @@ import type { Db } from "../db";
 import { HttpError } from "../http";
 import { nodeRow, type NodeRow, type TaskWithTree } from "../models";
 import { oneTask } from "../task-data";
-import { siblingKey, TREE_LIMITS, validCriteria, validNodeText } from "../task-tree";
+import { siblingKey, TREE_LIMITS } from "../task-tree";
 
 const id = z.object({ id: z.uuid().toLowerCase() });
-const title = z.string().trim().min(1).max(120).refine(validNodeText);
-const criteria = z.string().trim().min(1).max(400).refine(validCriteria);
+const title = z.string().trim().min(1).max(120);
+const criteria = z.string().trim().min(1).max(400);
 const position = z.int32().nonnegative().optional();
 const newNode = z.strictObject({
   title, isAction: z.boolean(), doneCriteria: criteria.nullish(), position, parentId: z.uuid().toLowerCase().nullish(),

@@ -29,7 +29,6 @@ import { taskActions } from "../task-actions";
 import { hasCountUnit, spokenCounts, taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
 import { listTaskTrees, listTasks } from "../task-data";
 import { decomposeTaskTree } from "../task-decomposition";
-import { initialActionTitle } from "../task-tree";
 import { inRangeQuantity, loadCallWeights } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
@@ -82,7 +81,7 @@ const extraction = z.object({
       "task=新しいやることとその開始・締切をまとめた1件 / plan=既存タスクの締切・開始の合意、休息、単発の予定 / memory=次回以降の計画や分解に役立つ本人の事情や好み",
     ),
     title: z.string().describe("画面に1行で出す短い文。既存タスクの plan は一覧の題名をそのまま写す。日時は題名に入れない"),
-    actionCount: z.number().int().positive().nullable().describe(
+    actionCount: z.number().int().min(1).nullable().describe(
       "task または plan で、本人が今回やると明示的に合意した行動の個数。時間・量・残りの数から推測しない。ほかは null",
     ),
     kind: z.enum(TASK_KINDS).nullable().describe("task のとき、類型の一覧でもっとも近いもの。当てはまらなければ null"),
@@ -191,7 +190,7 @@ function rowOf(item: Extracted, open: Map<string, PlanningTask>, timeZone: strin
 
 const itemDetail = z.object({
   minutes: z.null().catch(null).default(null),
-  actionCount: z.number().int().positive().nullable().default(null),
+  actionCount: z.number().int().min(1).nullable().default(null),
   kind: z.enum(TASK_KINDS).nullable().catch(null).default(null),
   quantity: z.number().int().min(1).nullable().catch(null).default(null),
   weight: callWeight.nullable().catch(null).default(null),
@@ -381,7 +380,7 @@ function applyChanges(items: CallItemRow[], now: number) {
         item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, planned_at: detail.startAt, goal: (detail.goal ?? "").slice(0, 200),
         kind: detail.kind, quantity: detail.kind === null ? null : detail.quantity,
       });
-      steps.push({ task_id: taskId, title: initialActionTitle(title), minutes: STEP_MINUTES, position: 0 });
+      steps.push({ task_id: taskId, title, minutes: STEP_MINUTES, position: 0 });
     } else if (item.item_group === "memory" && detail.weight) {
       weights.push({
         item_id: item.id, kind: detail.weight.kind, phase_key: detail.weight.phaseKey, multiplier: detail.weight.multiplier, skip: detail.weight.skip,
