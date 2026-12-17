@@ -22,6 +22,26 @@ struct FocusSessionLogTests {
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
+    @Test func titlesSurviveRelaunchAndTheNextFocusButStayOutOfRecordings() throws {
+        let titles = FocusSessionLog.Titles(task: "資料", action: "見出しを書く")
+        var log = FocusSessionLog()
+        log.start(target, titles: titles, at: start)
+        log = try restored(log)
+        #expect(log.session?.titles == titles)
+        log.apply(.tick, at: at(1_500))
+        log.apply(.takeBreak, at: at(1_510))
+        log.apply(.continueFocus, at: at(1_820))
+        #expect(log.session?.phase == .working)
+        #expect(log.session?.titles == titles)
+        for entry in log.pending {
+            let json = String(decoding: try APIClient.encoder.encode(entry), as: UTF8.self)
+            #expect(!json.contains(titles.task) && !json.contains(titles.action))
+        }
+        let previous = try restored(opened())
+        #expect(previous.session?.target == target)
+        #expect(previous.session?.titles == nil)
+    }
+
     @Test(arguments: [FocusSessionLog.Outcome.actionDone, .stopped, .abandoned, .timerDone])
     func openingAndEndingIdentifyTheSameAction(outcome: FocusSessionLog.Outcome) throws {
         var log = opened()

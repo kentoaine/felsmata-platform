@@ -37,9 +37,15 @@ struct FocusSessionLog: Codable, Equatable {
         }
     }
 
+    struct Titles: Codable, Equatable {
+        let task: String
+        let action: String
+    }
+
     struct Session: Codable, Equatable, Identifiable {
         let id: UUID
         let target: FocusTarget
+        let titles: Titles?
         let startedAt: Date
         var phase = Phase.working
         var pausedAt: Date?
@@ -89,7 +95,7 @@ struct FocusSessionLog: Codable, Equatable {
     private(set) var pending: [Entry] = []
     private var lastStart: Date?
 
-    mutating func start(_ target: FocusTarget, at now: Date) {
+    mutating func start(_ target: FocusTarget, titles: Titles? = nil, at now: Date) {
         guard session == nil || (session?.phase == .completed && session?.needsActionSave == false) else { return }
         // 同一ユーザーの開始時刻が記録のキー。連続して開始したときも別の記録にする。
         let start: Date
@@ -98,7 +104,7 @@ struct FocusSessionLog: Codable, Equatable {
         } else {
             start = now
         }
-        let active = Session(id: UUID(), target: target, startedAt: start)
+        let active = Session(id: UUID(), target: target, titles: titles, startedAt: start)
         session = active
         lastStart = start
         pending.append(active.opening)
@@ -125,7 +131,7 @@ struct FocusSessionLog: Codable, Equatable {
         case .continueFocus:
             guard active.phase == .breakEnded else { return }
             session = nil
-            start(active.target, at: now)
+            start(active.target, titles: active.titles, at: now)
             return
         case .done:
             guard active.phase == .working || active.phase == .paused || active.phase == .focusEnded else { return }

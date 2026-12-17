@@ -85,10 +85,11 @@ struct FocusView: View {
     }
 
     private func titles(_ session: FocusSessionLog.Session) -> some View {
-        VStack(spacing: 8) {
-            Text(store.task(session.target.taskID)?.title ?? "")
+        let titles = store.focusTitles
+        return VStack(spacing: 8) {
+            Text(titles?.task ?? "")
                 .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text2)
-            Text(store.focusedAction?.title ?? "")
+            Text(titles?.action ?? "")
                 .font(.title3.bold())
             switch session.phase {
             case .resting: Text("休憩中").foregroundStyle(Theme.action)

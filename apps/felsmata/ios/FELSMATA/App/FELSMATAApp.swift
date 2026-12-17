@@ -79,6 +79,7 @@ final class AppModel {
     let auth: Auth
     private(set) var store: Store? {
         didSet {
+            if store == nil { FocusShield.stop() }
             if oldValue !== store {
                 oldValue?.schedulingStopped = true
                 oldValue?.detachFocus()
@@ -293,7 +294,7 @@ struct AppRoot: View {
     var body: some View {
         Group {
             if let store = model.store {
-                Group {
+                ZStack {
                     if !store.isLoaded, store.failed {
                         ConnectionFailedView(note: store.failureNote) {
                             store.failed = false
@@ -306,6 +307,11 @@ struct AppRoot: View {
                     } else {
                         RootView()
                     }
+                }
+                .fullScreenCover(isPresented: Binding(get: { store.showsFocus }, set: { showing in
+                    if !showing && store.showsFocus { store.handleFocus(.stop) }
+                })) {
+                    FocusView().interactiveDismissDisabled()
                 }
                 .environment(store)
             } else if auth.state == .signedOut {
@@ -363,11 +369,6 @@ struct RootView: View {
             CallView()
                 .tabItem { Label("通話", systemImage: "phone") }
                 .tag(AppTab.call)
-        }
-        .fullScreenCover(isPresented: Binding(get: { store.focus != nil }, set: { showing in
-            if !showing && store.focus != nil { store.handleFocus(.stop) }
-        })) {
-            FocusView().interactiveDismissDisabled()
         }
         .sheet(isPresented: $store.showsSettings) {
             SettingsView()

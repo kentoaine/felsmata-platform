@@ -1,14 +1,22 @@
 import Foundation
 
 extension Store {
+    var showsFocus: Bool { focus != nil && !needsOnboarding }
+
     var focusedAction: TaskNode? {
         guard let focus else { return nil }
         return task(focus.taskID)?.actions.first { $0.id == focus.nodeID }
     }
 
+    var focusTitles: FocusSessionLog.Titles? {
+        guard let session = focusTracker.session else { return nil }
+        guard let task = task(session.target.taskID), let action = focusedAction else { return session.titles }
+        return .init(task: task.title, action: action.title)
+    }
+
     var watchActionTitle: String? {
         switch focusTracker.session?.phase {
-        case .working, .paused, .focusEnded: focusedAction?.title
+        case .working, .paused, .focusEnded: focusTitles?.action
         case .resting: "休憩中"
         case .breakEnded: TaskCopy.breakEnded
         case .completed, nil: nextAction?.action.title
@@ -25,8 +33,9 @@ extension Store {
     }
 
     func startFocus(on taskID: UUID, nodeID: UUID, now: Date = .now) {
-        guard !editingTrees.contains(taskID), task(taskID)?.pendingAction(nodeID) != nil else { return }
-        focusTracker.start(FocusTarget(taskID: taskID, nodeID: nodeID), at: now)
+        guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
+        focusTracker.start(FocusTarget(taskID: taskID, nodeID: nodeID),
+                           titles: .init(task: task.title, action: action.title), at: now)
         syncFocusEffects()
     }
 
@@ -92,10 +101,10 @@ extension Store {
 
     private func syncFocusEffects() {
         guard database.owner != nil else { return }
-        let session = focusTracker.session
+        let session = showsFocus ? focusTracker.session : nil
         if session?.phase == .working { FocusShield.start() } else { FocusShield.stop() }
-        let title = session.flatMap { task($0.target.taskID)?.title } ?? ""
-        FocusPresentation.update(session, task: title, action: focusedAction?.title ?? "")
+        let titles = focusTitles
+        FocusPresentation.update(session, task: titles?.task ?? "", action: titles?.action ?? "")
     }
 }
 

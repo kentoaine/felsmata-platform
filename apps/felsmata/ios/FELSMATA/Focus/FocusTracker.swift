@@ -25,9 +25,9 @@ final class FocusTracker {
             .flatMap { try? JSONDecoder().decode(FocusSessionLog.self, from: $0) } ?? FocusSessionLog()
     }
 
-    func start(_ target: FocusTarget, at now: Date) {
+    func start(_ target: FocusTarget, titles: FocusSessionLog.Titles? = nil, at now: Date) {
         let previousID = log.session?.id
-        log.start(target, at: now)
+        log.start(target, titles: titles, at: now)
         guard previousID != log.session?.id else { return }
         retryDelay = .seconds(3)
         recordingLost = false
