@@ -262,6 +262,7 @@ begin
     then raise exception '本人の取り消しで元の進捗に戻らないか、チームの完了が変わった'; end if;
 
   update public.fm_group_tasks set status = 'todo' where id = team_task;
+  set constraints fm_require_remaining_action immediate;
   reset role;
   alter table public.fm_task_nodes force row level security;
   set local role authenticated;

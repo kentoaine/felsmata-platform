@@ -1,5 +1,20 @@
 begin;
 
+create function fm_private.require_remaining_action() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if (tg_op = 'DELETE' or new.archived_at is not null)
+     and exists (select from public.fm_tasks where id = old.task_id and status = 'open')
+     and not exists (select from public.fm_task_nodes where task_id = old.task_id and is_action
+                     and archived_at is null and (old.done_at is not null or done_at is null))
+    then raise check_violation using message = 'open task requires a remaining action'; end if;
+  return null;
+end $$;
+revoke all on function fm_private.require_remaining_action() from public, anon, authenticated;
+create constraint trigger fm_require_remaining_action after delete or update of archived_at on public.fm_task_nodes
+  deferrable initially deferred for each row when (old.is_action and old.archived_at is null)
+  execute function fm_private.require_remaining_action();
+
 -- 配列内では key と parent_key を使い、残すゴールに足す場合だけ既存の parent_id を指定する。
 create function public.fm_replace_task_tree(
   p_task_id uuid, p_nodes jsonb, p_expected_done_ids uuid[] default null,
@@ -18,7 +33,7 @@ begin
   if not found then return null; end if;
   select coalesce(array_agg(id), '{}') into done_ids from public.fm_task_nodes
     where task_id = p_task_id and is_action and archived_at is null and done_at is not null;
-  if task.status = 'done' or (p_expected_updated_at is not null and p_expected_updated_at <> task.updated_at)
+  if task.status <> 'open' or (p_expected_updated_at is not null and p_expected_updated_at <> task.updated_at)
      or (p_expected_done_ids is not null and not (done_ids @> p_expected_done_ids and done_ids <@ p_expected_done_ids)) then
     return jsonb_build_object('conflict', true);
   end if;
@@ -80,6 +95,18 @@ begin
     raise check_violation using message = 'parent must be a retained goal';
   end if;
 
+  with recursive preserved as (
+    select unnest(keep_ids) as id
+    union
+    select n.id from preserved p
+      join public.fm_task_nodes n on n.parent_id = p.id and n.task_id = p_task_id and n.archived_at is null
+      where not exists (select from jsonb_array_elements(p_nodes) item where (item->>'parent_id')::uuid = p.id)
+  )
+  select coalesce(array_agg(id), '{}') into keep_ids from preserved;
+  if cardinality(keep_ids) + jsonb_array_length(p_nodes) > 60 or
+    (select count(*) from public.fm_task_nodes where task_id = p_task_id and id = any(keep_ids) and is_action) + action_count > 40
+    then raise check_violation using message = 'task tree exceeds capacity'; end if;
+
   delete from public.fm_task_nodes where task_id = p_task_id and archived_at is null
     and not (id = any(keep_ids)) and not (id = any(history_ids));
   update public.fm_task_nodes set archived_at = now() where task_id = p_task_id and archived_at is null
@@ -110,7 +137,7 @@ declare
   all_done boolean;
 begin
   select t.id into task from public.fm_tasks t join public.fm_task_nodes n on n.task_id = t.id
-    where n.id = p_node_id and n.is_action and n.archived_at is null for update of t;
+    where n.id = p_node_id and n.is_action and n.archived_at is null and t.status <> 'inbox' for update of t;
   if not found then return; end if;
   perform public.fm_set_step_done(p_node_id, p_done_at, p_plan_date);
   if not found then return; end if;

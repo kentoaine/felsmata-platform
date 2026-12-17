@@ -1,4 +1,4 @@
-import { TASK_KINDS, taskKindSpec } from "@felsmata/rhythm";
+import { TASK_KINDS, TASK_KIND_TABLE, taskKindSpec } from "@felsmata/rhythm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskWithTree } from "../src/models";
 import { fakeNode, project } from "./fake-task-tree";
@@ -59,16 +59,41 @@ describe("タスクの一括分解", () => {
   });
 
   it.each([{}, { kind: "auto" }, { quantity: 6 }, { kind: "auto", quantity: 6 }])(
-    "種類未定でも工程を仮定せず、題名から一度で分ける %j", async fields => {
-      const state = setup({ answer: { ...simple, kind: "report" } });
+    "種類未定は省略を反映した全種類から一度で分け、選んだ工程を保存する %j", async fields => {
+      const state = setup({ weights: [material, correction], answer: slides });
       const result = await (await state.post("/tasks", { title: "報告書", ...fields })).json<TaskWithTree>();
       const quantity = "quantity" in fields ? fields.quantity : null;
-      expect(state.modelInput().input).toEqual({ title: "報告書", goal: "", kind: null, quantity, phases: [] });
-      expect(result).toMatchObject({ kind: "report", quantity, decompose_failed: false });
-      expect(result.fm_task_steps.map(s => s.title)).toEqual(["資料を送る"]);
-      expect(state.requested).not.toContain("GET fm_task_kind_weights");
+      const templates = TASK_KIND_TABLE.map(({ kind, label, phases }) => ({
+        kind, label, phases: phases.filter(p => kind !== "slides" || p.key !== "material").map(({ key, name, todo }) => ({ key, name, todo })),
+      }));
+      expect(state.modelInput().input).toEqual({ title: "報告書", goal: "", kind: null, quantity, templates });
+      expect(result).toMatchObject({ kind: "slides", quantity, decompose_failed: false });
+      expect(result.fm_task_nodes[0]).toMatchObject({ phase_key: "outline" });
+      expect(state.requested.filter(r => r === "GET fm_task_kind_weights")).toHaveLength(1);
+      expect(state.model).toHaveBeenCalledOnce();
     },
   );
+
+  it.each(TASK_KIND_TABLE)("自動分類した $kind の工程をゴールに使う", async ({ kind, label, phases }) => {
+    const nodes = phases.flatMap(({ key, name }) => [goal(key, name, null, key), action("do_" + key, name, key)]);
+    const state = setup({ answer: { ...simple, kind, nodes } });
+    const result = await (await state.post("/tasks", { title: label })).json<TaskWithTree>();
+    expect(result.kind).toBe(kind);
+    expect(result.fm_task_nodes.filter(n => !n.is_action).map(n => n.phase_key)).toEqual(phases.map(p => p.key));
+  });
+
+  it.each([
+    { kind: "slides", phase: "material", title: "図の用意" },
+    { kind: "slides", phase: null, title: "素材を集める" },
+    { kind: "slides", phase: "research", title: "文献調査" },
+    { kind: null, phase: "outline", title: "章立て" },
+  ])("自動分類でも選択外・省略された工程は保存しない %j", async ({ kind, phase, title }) => {
+    const nodes = [goal("g", title, null, phase), action("a", "集める", "g")];
+    const state = setup({ weights: [material], answer: { ...simple, kind, nodes } });
+    const result = await (await state.post("/tasks", { title: "資料" })).json<TaskWithTree>();
+    expect(result.decompose_failed).toBe(true);
+    expect(state.rpcBodies).toEqual([]);
+  });
 
   it("種類を変えたときだけ別単位の量を引き継がず、本人の指定を優先する", async () => {
     const row = taskRow({ kind: "report", quantity: 2000 });
@@ -124,6 +149,27 @@ describe("タスクの一括分解", () => {
 });
 
 describe("分解しない経路と失敗時の保持", () => {
+  it("最初の行動を保存できなければ新規タスクも開始の約束も作らない", async () => {
+    const state = setup({ failFirstAction: true });
+    const response = await state.post("/tasks", { title: "資料を確認する", plannedAt: now });
+    expect(response.status).toBe(502);
+    expect(state.rows).toEqual([]);
+    expect(state.requested).toEqual(["POST rpc/fm_create_open_task"]);
+    expect(state.model).not.toHaveBeenCalled();
+    expect(state.scheduler.agreed).toHaveLength(0);
+  });
+
+  it("受け入れ時の行動保存に失敗したら元の Inbox を保持する", async () => {
+    const row = taskRow({ status: "inbox", source: "watch" });
+    const original = structuredClone(row);
+    const state = setup({ rows: [row], failFirstAction: true });
+    const response = await state.patch(`/tasks/${row.id}`, { status: "open", title: "受け入れ後の題名", plannedAt: now });
+    expect(response.status).toBe(502);
+    expect(state.rows).toEqual([original]);
+    expect(state.scheduler.agreed).toHaveLength(0);
+    expect(state.model).not.toHaveBeenCalled();
+  });
+
   it.each(["watch", "import", "manual"])("Inbox 登録 %s は受け入れまで分けず、受け入れの再送・完了取り消しでは作り直さない", async source => {
     const state = setup();
     const created = await (await state.post("/tasks", { title: "資料", source, status: source === "manual" ? "inbox" : "open" })).json<TaskWithTree>();
@@ -192,7 +238,7 @@ describe("分解しない経路と失敗時の保持", () => {
     ["行動に分数", [{ ...action("a", "読む"), minutes: 25 }]],
     ["大きさ", [{ ...action("a", "読む"), size: "short" }]],
     ["題名の大きさ", [action("a", "読む（サイズ：小）")]], ["不可視の題名", [action("a", "\u200b")]],
-    ["輪切り", [action("a", "資料 １／４")]], ["通し番号", [action("a", "資料（その 2）")]],
+    ["輪切り", [action("a", "資料（１／４）")]], ["通し番号", [action("a", "資料（その 2）")]],
     ["所要時間", [action("a", "本文を２５分読む")]], ["時間", [action("a", "一時間練習する")]],
     ["英語の所要時間", [action("a", "Read for 25 minutes before writing")]],
     ["体調", [action("a", "寝不足なので控える")]], ["断定", [action("a", "これで治る")]],
@@ -210,13 +256,12 @@ describe("分解しない経路と失敗時の保持", () => {
     { title: "睡眠不足なので早く帰る" }, { goal: "体調をもとに判断する" }, { goal: "コンディションの値を使う" },
     { title: "心\u200b拍を測る" }, { goal: "blood pressure" }, { goal: "condition_score" },
   ])(
-    "題名や完了基準に体調の話がある場合は外部に送らず、ログや節にも複製しない %j", async fields => {
+    "タスクの題名と基準は記憶の検査にかけず、本人が入力した項目だけを分解に使う %j", async fields => {
       const log = vi.spyOn(console, "error");
       const state = setup();
       const result = await (await state.post("/tasks", { title: "資料", ...fields })).json<TaskWithTree>();
-      expect(result.decompose_failed).toBe(true);
-      expect(state.model).not.toHaveBeenCalled();
-      expect(JSON.stringify(result.fm_task_nodes)).not.toMatch(/睡眠|体調|コンディション|心|blood|condition/u);
+      expect(result.decompose_failed).toBe(false);
+      expect(state.modelInput().input).toMatchObject(fields);
       expect(log).not.toHaveBeenCalled();
     },
   );

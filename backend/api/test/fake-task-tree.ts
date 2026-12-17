@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { NodeRow, TaskWithTree } from "../src/models";
+import { keptAfterReplacement, retainedNodes } from "../src/task-tree";
 
 const args = z.strictObject({
   p_task_id: z.uuid(),
@@ -15,8 +16,9 @@ const args = z.strictObject({
 });
 
 export function fakeNode(task: TaskWithTree, title: string, properties: Partial<NodeRow> = {}) {
+  const siblings = task.fm_task_nodes.filter(n => n.parent_id === (properties.parent_id ?? null));
   const node: NodeRow = {
-    id: crypto.randomUUID(), task_id: task.id, title, position: task.fm_task_nodes.length,
+    id: crypto.randomUUID(), task_id: task.id, title, position: Math.max(-1, ...siblings.map(n => n.position)) + 1,
     is_action: true, parent_id: null, done_criteria: null, done_at: null, phase_key: null, origin: "ai", ...properties,
   };
   task.fm_task_nodes.push(node);
@@ -43,22 +45,17 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
   const change = args.parse(body);
   if (!task || task.id !== change.p_task_id) return null;
   const done = task.fm_task_nodes.filter(n => n.is_action && n.done_at).map(n => n.id);
-  if (task.status === "done" || task.updated_at !== change.p_expected_updated_at
+  if (task.status !== "open" || task.updated_at !== change.p_expected_updated_at
     || done.length !== change.p_expected_done_ids.length || done.some(id => !change.p_expected_done_ids.includes(id))) {
     return { conflict: true };
   }
-  const keep = new Set(task.fm_task_nodes.filter(n => n.origin === "user" || done.includes(n.id)).map(n => n.id));
-  for (const id of keep) {
-    const parent = task.fm_task_nodes.find(n => n.id === id)?.parent_id;
-    if (parent) keep.add(parent);
-  }
-  task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n.id));
+  const keep = keptAfterReplacement(task.fm_task_nodes, retainedNodes(task.fm_task_nodes).rows, change.p_nodes);
+  task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n));
   const ids = new Map(change.p_nodes.map(n => [n.key, crypto.randomUUID()]));
   for (const n of change.p_nodes) {
     const parent = n.parent_key ? ids.get(n.parent_key) ?? null : n.parent_id;
-    const positions = task.fm_task_nodes.filter(item => item.parent_id === parent).map(item => item.position);
     fakeNode(task, n.title, {
-      id: ids.get(n.key), parent_id: parent, position: Math.max(-1, ...positions) + 1,
+      id: ids.get(n.key), parent_id: parent,
       is_action: n.is_action, phase_key: n.phase_key, done_criteria: n.done_criteria,
     });
   }
@@ -83,11 +80,17 @@ export function fakeEditNode(task: TaskWithTree | undefined, body: unknown) {
   const { p_task_id, p_node_id, p_change: change, p_expected_updated_at } = editArgs.parse(body);
   if (!task || task.id !== p_task_id) return null;
   if (task.updated_at !== p_expected_updated_at) return false;
+  const undo = task.status === "done" && p_node_id && change.done_at === null
+    && Object.keys(change).every(key => key === "done_at" || key === "plan_date");
+  if (task.status !== "open" && !undo) return false;
   const node = p_node_id ? task.fm_task_nodes.find(n => n.id === p_node_id) : fakeNode(task, change.title ?? "", {
-    is_action: change.is_action, parent_id: change.parent_id ?? null,
+    is_action: change.is_action, parent_id: change.parent_id ?? null, origin: "user",
   });
   if (!node) return null;
-  node.origin = "user";
+  if (undo && !node.is_action) return false;
+  if (change.archive && (task.fm_task_nodes.some(n => n.parent_id === node.id)
+    || (node.is_action && !task.fm_task_nodes.some(n => n !== node && n.is_action && !n.done_at)))) return false;
+  const before = { ...node };
   if (change.title) node.title = change.title;
   if (change.done_criteria) node.done_criteria = change.done_criteria;
   if (change.position !== undefined) {
@@ -95,6 +98,8 @@ export function fakeEditNode(task: TaskWithTree | undefined, body: unknown) {
     siblings.splice(change.position, 0, node);
     siblings.forEach((n, index) => { n.position = index; });
   }
+  if (node.title !== before.title || node.done_criteria !== before.done_criteria || node.position !== before.position
+    || node.parent_id !== before.parent_id) node.origin = "user";
   if (change.done_at !== undefined) {
     node.done_at = change.done_at;
     const done = task.fm_task_nodes.filter(n => n.is_action).every(n => n.done_at);

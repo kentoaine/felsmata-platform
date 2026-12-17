@@ -2,54 +2,77 @@ import { TASK_KINDS } from "@felsmata/rhythm";
 import { z } from "zod";
 import { titleKey } from "./call-context";
 import { HttpError } from "./http";
-import { suitableMemory } from "./life-context";
 import type { NodeRow, TaskWithTree } from "./models";
 
 // fm_replace_task_tree の件数と sync_task_tree の深さ。タスク自体は深さ 0。
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60 } as const;
 
-const nodeKey = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const generatedNode = z.strictObject({
-  key: nodeKey,
-  parentKey: nodeKey.nullable(),
-  title: z.string().trim().min(1).max(120),
+  key: z.string(),
+  parentKey: z.string().nullable(),
+  title: z.string(),
   isAction: z.boolean(),
-  doneCriteria: z.string().trim().min(1).max(400).nullable(),
+  doneCriteria: z.string().nullable(),
   phaseKey: z.string().nullable(),
 });
 type GeneratedNode = z.infer<typeof generatedNode>;
 
 export const treeOutput = z.strictObject({
   kind: z.enum(TASK_KINDS).nullable(),
-  goal: z.string().trim().min(1).max(200),
-  nodes: generatedNode.array().min(1).max(TREE_LIMITS.nodes),
+  goal: z.string(),
+  nodes: generatedNode.array(),
 });
 
-export function safeTaskText(value: string): boolean {
-  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
-  const text = normalized.replace(/\s/gu, "");
-  return suitableMemory(normalized)
-    && !/コンディション|体力|寝[つ付]|寝てない|調子が|体重|血中酸素|受診|処方|治る|効く|治す|予防でき|必ず改善/u.test(text)
-    && !/sleep|fatigue|heart_?rate|easetoday|health|blood_?pressure|recovery_?score|condition_?(?:score|level)/u.test(text);
-}
+const nodeKey = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/);
+export const checkedTree = treeOutput.extend({
+  goal: z.string().trim().min(1).max(200),
+  nodes: generatedNode.extend({
+    key: nodeKey,
+    parentKey: nodeKey.nullable(),
+    title: z.string().trim().min(1).max(120),
+    doneCriteria: z.string().trim().min(1).max(400).nullable(),
+    phaseKey: z.string().trim().nullable(),
+  }).array().max(TREE_LIMITS.nodes),
+});
 
-const duration = /(?:[0-9一二三四五六七八九十百半]+(?:[.][0-9]+)?\s*(?:秒|分(?!析|類|割|野|岐|解|布|散|配|子|母)|時間|[hm]\b|mins?\b|minutes?\b|hours?\b)|所要時間|目安時間)/iu;
-const slice = /(?:\d+[\/⁄]\d+|その[0-9一二三四五六七八九十]+|(?:part|パート)\d+)/iu;
+const duration = /(?:\d+(?:\.\d+)?|[一二三四五六七八九十百]+)(?:秒|分|時間)(?:半|間)?/gu;
+const estimateLabel = /(?:所要時間|目安時間|見積もり)[:=]?約?[0-9一二三四五六七八九十百]/u;
+const estimateSuffix = /^(?:程度|ほど|くらい|ぐらい|以内)?(?:[。.!?]?$|[)\]】]|で(?!す|ある)|以内に|を目安に|[か掛]けて|[か掛]かる|読む|書く|作業する|練習する)/u;
+const englishDuration = /\bfor\s+\d+(?:\.\d+)?\s*(?:mins?|minutes?|hours?|hrs?|seconds?)\b|\d+(?:\.\d+)?\s*(?:[hm]|mins?|minutes?|hours?|hrs?|seconds?)\s*(?:[.)\]】]|$)/iu;
+const slice = /(?:\(\s*\d+\s*[\/⁄]\s*\d+\s*\)|(?:その|パート|\bpart)\s*[0-9一二三四五六七八九十]+\s*\)?)[。.!]?$/iu;
 const sizeLabel = /(?:大きさ|サイズ|作業量|粒度|size)[:=](?:小|中|大|[sml]|small|medium|large)/iu;
 
+function hasEstimate(text: string) {
+  if (estimateLabel.test(text)) return true;
+  for (const match of text.matchAll(duration)) {
+    const rest = text.slice(match.index + match[0].length);
+    if (match[0] === "十分" && !/^(?:[か掛]けて|[か掛]かる|[)\]】])/u.test(rest)) continue;
+    if (estimateSuffix.test(rest)) return true;
+  }
+  return false;
+}
+
+function healthAdvice(text: string, normalized: string) {
+  const diagnosis = /と診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|糖尿病|高血圧|睡眠障害)(?:です|だ(?:[。!]|$|と)|に違いない|を診断)/u;
+  const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで|飲みましょう)|(?:治療|処方)(?:する|が必要|を行う)/u;
+  const effect = /(?:治る|治す|治せる|予防できる|に効く|治療効果がある|(?:体調|症状|病気|痛み)が(?:必ず)?改善する)(?!か)/u;
+  const advice = /(?:受診|通院|服薬|服用|治療|休養|睡眠|運動|水分補給|水分|休息|休む|休んで|休み|寝る|寝て|水を飲む|水を飲んで|医師に相談)(?:を|し|する|した|して|することを|を[と取摂]る|を[と取摂]って)?(?:勧め|おすすめ|すすめ|推奨|べき|ましょう|ください|が必要|方がいい)/u;
+  const condition = /(?:寝不足|睡眠不足|体調不良|疲労|発熱|頭痛|体調が悪い|調子が悪い)(?:だ?から|な?ので|のため|が原因|により|なら)/u;
+  const englishAdvice = /\b(?:you (?:should|must|need to) (?:take (?:your )?(?:medicine|medication)|see a doctor|rest|sleep|exercise)|this (?:will|can) (?:cure|treat|prevent) (?:your |the )?(?:illness|disease|symptoms|pain))\b/iu;
+  return diagnosis.test(text) || treatment.test(text) || effect.test(text) || advice.test(text)
+    || condition.test(text) || englishAdvice.test(normalized);
+}
+
 export function validNodeText(value: string): boolean {
-  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim();
   const text = normalized.replace(/\s/gu, "");
-  return text.length > 0 && safeTaskText(value) && !/[\p{Cc}\p{Cs}]/u.test(value)
-    && !duration.test(normalized) && !duration.test(text) && !slice.test(text) && !sizeLabel.test(text);
+  return text.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value) && !healthAdvice(text, normalized)
+    && !hasEstimate(text) && !englishDuration.test(normalized) && !slice.test(normalized) && !sizeLabel.test(text);
 }
 
 export function validCriteria(value: string): boolean {
-  return validNodeText(value) && !/[。？！!?]\s*\S|\.\s+\S/u.test(value);
-}
-
-export function initialActionTitle(title: string): string {
-  return validNodeText(title) ? title : "作業内容を確認する";
+  const sentences = value.replace(/\b(?:no|dr|mr|mrs|ms|prof|e\.g|i\.e)\.(?=\s)/giu, "");
+  return validNodeText(value) && !/[。？！!?]\s*\S|\.\s+\S/u.test(sentences);
 }
 
 export function siblingKey(title: string): string {
@@ -60,26 +83,28 @@ function invalid(): never {
   throw new HttpError(502, "model_output_invalid");
 }
 
-function validate(nodes: GeneratedNode[], phaseKeys: ReadonlySet<string>) {
-  const byKey = new Map(nodes.map(node => [node.key, node]));
-  const parents = new Set(nodes.map(node => node.parentKey));
-  if (byKey.size !== nodes.length || nodes.filter(node => node.isAction).length > TREE_LIMITS.actions) invalid();
+type FixedNode = Pick<GeneratedNode, "key" | "parentKey" | "title" | "isAction"> & { done: boolean };
+
+function validate(nodes: GeneratedNode[], phaseKeys: ReadonlySet<string>, fixed: FixedNode[]) {
+  const all = [...nodes, ...fixed];
+  const byKey = new Map(all.map(node => [node.key, node]));
+  if (byKey.size !== all.length || nodes.filter(node => node.isAction).length > TREE_LIMITS.actions) invalid();
   for (const node of nodes) {
-    if (node.isAction === parents.has(node.key) || node.isAction !== (node.doneCriteria === null)) invalid();
+    if (node.isAction !== (node.doneCriteria === null)) invalid();
     if (!validNodeText(node.title) || (node.doneCriteria !== null && !validCriteria(node.doneCriteria))) invalid();
     if (node.phaseKey !== null && (node.isAction || !phaseKeys.has(node.phaseKey))) invalid();
-    let current = node;
+    let current: GeneratedNode | FixedNode = node;
     const path = new Set<string>();
     while (current.parentKey !== null) {
       path.add(current.key);
       const parent = byKey.get(current.parentKey);
-      if (!parent || path.has(parent.key) || path.size >= TREE_LIMITS.depth) invalid();
+      if (!parent || parent.isAction || path.has(parent.key) || path.size >= TREE_LIMITS.depth) invalid();
       current = parent;
     }
   }
 }
 
-function retainedNodes(existing: NodeRow[]) {
+export function retainedNodes(existing: NodeRow[]) {
   const byId = new Map(existing.map(node => [node.id, node]));
   const retained = new Map<string, NodeRow>();
   for (const node of existing) {
@@ -90,7 +115,20 @@ function retainedNodes(existing: NodeRow[]) {
       parent = parent.parent_id ? byId.get(parent.parent_id) : undefined;
     }
   }
-  return [...retained.values()];
+  const rows = existing.filter(n => retained.has(n.id));
+  const keys = new Map<string, string>();
+  const fixed: FixedNode[] = [];
+  function visit(parentId: string | null, parentKey: string | null) {
+    for (const node of rows) {
+      if (node.parent_id !== parentId || !node.title.replace(/\p{Cf}/gu, "").trim()) continue;
+      const key = "fixed_" + String(keys.size + 1);
+      keys.set(node.id, key);
+      fixed.push({ key, parentKey, title: node.title, isAction: node.is_action, done: node.done_at !== null });
+      if (!node.is_action) visit(node.id, key);
+    }
+  }
+  visit(null, null);
+  return { rows, keys, fixed };
 }
 
 type Parent = { parent_key: string | null; parent_id: string | null };
@@ -102,14 +140,26 @@ interface NewNode extends Parent {
   phase_key: string | null;
 }
 
-/** 残す節の本文や UUID はモデルへ送らない。兄弟の重複をまとめ、子を残したゴールにつなぎ直す。 */
-export function prepareTree(result: z.infer<typeof treeOutput>, phaseKeys: ReadonlySet<string>, task: TaskWithTree) {
+/** 新しい子の指定がない確定済みゴールの配下は、元の ID のまま残す。 */
+export function keptAfterReplacement(existing: NodeRow[], retained: NodeRow[], additions: Pick<Parent, "parent_id">[]) {
+  const replaced = new Set(additions.map(n => n.parent_id));
+  const keep = new Set(retained);
+  for (const node of keep) {
+    if (node.is_action || replaced.has(node.id)) continue;
+    for (const child of existing) if (child.parent_id === node.id) keep.add(child);
+  }
+  return keep;
+}
+
+export function prepareTree(
+  result: z.infer<typeof treeOutput>, phaseKeys: ReadonlySet<string>, task: TaskWithTree, retained: ReturnType<typeof retainedNodes>,
+) {
   if (!validCriteria(result.goal)) invalid();
-  validate(result.nodes, phaseKeys);
-  const retained = retainedNodes(task.fm_task_nodes);
+  validate(result.nodes, phaseKeys, retained.fixed);
+  const parents = new Set(result.nodes.map(node => node.parentKey));
   const add: NewNode[] = [];
   function append(parentKeys: Set<string | null>, parent: Parent) {
-    const siblings = retained.filter(n => parent.parent_key === null && n.parent_id === parent.parent_id);
+    const siblings = retained.rows.filter(n => parent.parent_key === null && n.parent_id === parent.parent_id && retained.keys.has(n.id));
     const groups = new Map<string, GeneratedNode[]>();
     for (const node of result.nodes) {
       if (!parentKeys.has(node.parentKey)) continue;
@@ -118,7 +168,11 @@ export function prepareTree(result: z.infer<typeof treeOutput>, phaseKeys: Reado
       if (group) group.push(node);
       else groups.set(name, [node]);
     }
-    const matched = new Set<string>();
+    const children = new Map<string, Set<string>>();
+    for (const sibling of siblings) {
+      const key = retained.keys.get(sibling.id);
+      if (key && !sibling.is_action) children.set(sibling.id, new Set([key]));
+    }
     for (const [name, group] of groups) {
       const node = group[0];
       if (!node || group.some(n => n.isAction !== node.isAction || n.phaseKey !== node.phaseKey)) invalid();
@@ -128,25 +182,27 @@ export function prepareTree(result: z.infer<typeof treeOutput>, phaseKeys: Reado
         if (phase.length === 1) kept = phase[0];
       }
       if (kept) {
-        if (node.isAction !== kept.is_action || matched.has(kept.id)) invalid();
-        matched.add(kept.id);
+        if (node.isAction !== kept.is_action) invalid();
+        for (const member of group) children.get(kept.id)?.add(member.key);
+        continue;
       }
-      if (!kept) {
-        add.push({
-          ...parent, key: node.key, title: node.title, is_action: node.isAction,
-          done_criteria: node.doneCriteria, phase_key: node.phaseKey,
-        });
-      }
-      if (!node.isAction) append(new Set(group.map(n => n.key)), {
-        parent_key: kept ? null : node.key, parent_id: kept?.id ?? null,
+      if (!node.isAction && !group.some(member => parents.has(member.key))) invalid();
+      add.push({
+        ...parent, key: node.key, title: node.title, is_action: node.isAction,
+        done_criteria: node.doneCriteria, phase_key: node.phaseKey,
       });
+      if (!node.isAction) append(new Set(group.map(n => n.key)), { parent_key: node.key, parent_id: null });
     }
+    for (const [id, keys] of children) append(keys, { parent_key: null, parent_id: id });
   }
   append(new Set([null]), { parent_key: null, parent_id: null });
-  const count = [...retained, ...add];
+  const kept = [...keptAfterReplacement(task.fm_task_nodes, retained.rows, add)];
+  if (!add.length) {
+    if (!kept.some(n => n.is_action && !n.done_at)) invalid();
+    return add;
+  }
+  const count = [...kept, ...add];
   if (count.length > TREE_LIMITS.nodes || count.filter(n => n.is_action).length > TREE_LIMITS.actions) invalid();
-  const parents = new Set(count.map(n => n.parent_id));
-  if (retained.some(n => !n.is_action && !parents.has(n.id))) invalid();
-  if (!add.some(n => n.is_action) && (add.length > 0 || retained.length !== task.fm_task_nodes.length)) invalid();
+  if (!add.some(n => n.is_action)) invalid();
   return add;
 }

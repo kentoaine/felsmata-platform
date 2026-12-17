@@ -2,12 +2,13 @@
 create extension if not exists dblink;
 insert into auth.users values (md5('tree-race')::uuid);
 insert into public.fm_tasks (id, user_id, title)
-  select md5('race-task-' || i)::uuid, md5('tree-race')::uuid, '競合' from generate_series(1, 7) i;
+  select md5('race-task-' || i)::uuid, md5('tree-race')::uuid, '競合' from generate_series(1, 8) i;
 insert into public.fm_task_steps (id, user_id, task_id, title)
   select md5('race-step-' || i)::uuid, md5('tree-race')::uuid, md5('race-task-' || i)::uuid, '最初'
-  from generate_series(1, 6) i;
+  from generate_series(1, 8) i where i <> 7;
 insert into public.fm_task_steps (id, user_id, task_id, title, position)
-  values (md5('another-step')::uuid, md5('tree-race')::uuid, md5('race-task-6')::uuid, '最後', 1);
+  values (md5('another-step')::uuid, md5('tree-race')::uuid, md5('race-task-6')::uuid, '最後', 1),
+         (md5('other-action')::uuid, md5('tree-race')::uuid, md5('race-task-8')::uuid, '残す', 1);
 insert into public.fm_task_nodes (id, user_id, task_id, title, is_action, done_criteria)
   select md5('race-goal-' || i)::uuid, md5('tree-race')::uuid, md5('race-task-7')::uuid, '親', false, '基準'
   from generate_series(1, 2) i;
@@ -26,6 +27,7 @@ declare
   second_sql text;
   deadline timestamptz;
   result text;
+  version timestamptz;
 begin
   for i in 1..2 loop
     perform dblink_connect('tree' || i, conn);
@@ -33,7 +35,7 @@ begin
     perform dblink_exec('tree' || i, format('set role authenticated; set statement_timeout = ''15s'';
       set request.jwt.claim.sub = %L', md5('tree-race')::uuid));
   end loop;
-  for i in 1..7 loop
+  for i in 1..8 loop
     task := md5('race-task-' || i)::uuid;
     step := md5('race-step-' || i)::uuid;
     save_tree := format('select fm_replace_task_tree(%L, ''[{"key":"a","title":"木","is_action":true}]'', ''{}'')', task);
@@ -55,6 +57,10 @@ begin
           where id = md5(''race-goal-2'')::uuid returning id';
         second_sql := 'update fm_task_nodes set parent_id = md5(''race-goal-2'')::uuid
           where id = md5(''race-goal-1'')::uuid returning id';
+      when 8 then
+        select updated_at into strict version from public.fm_tasks where id = task;
+        first_sql := format('select fm_edit_task_node(%L,%L,%L,''{"archive":true}'')', task, step, version);
+        second_sql := format('select fm_edit_task_node(%L,%L,%L,''{"archive":true}'')', task, md5('other-action')::uuid, version);
     end case;
     perform dblink_exec('tree1', 'begin');
     perform * from dblink('tree1', first_sql) as s(v text);
@@ -87,6 +93,9 @@ begin
       then raise exception '同時に開始した集中が失われた'; end if;
     if i = 6 and not exists (select from public.fm_tasks where id = task and status = 'done')
       then raise exception '同時完了で親が未完了のまま'; end if;
+    if i = 8 and (result::boolean is distinct from false or
+        (select array_agg(id) from public.fm_task_steps where task_id = task) is distinct from array[md5('other-action')::uuid])
+      then raise exception '同時削除で最後の行動が残らなかった'; end if;
   end loop;
   perform dblink_disconnect('tree1');
   perform dblink_disconnect('tree2');
