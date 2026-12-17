@@ -241,7 +241,17 @@ struct TaskTreeStoreTests {
         #expect(before.deliveryFailed)
         before.detach()
         let server = SampleServer()
-        let client = APIClient(baseURL: url, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
+        let client = APIClient(baseURL: url, accessToken: { "sample" }, transport: { request in
+            struct LegacySession: Decodable {
+                let stepId: UUID
+                let completed: Bool
+            }
+            guard let body = request.httpBody, let legacy = try? JSONDecoder().decode(LegacySession.self, from: body),
+                  legacy.stepId == target.nodeID, !legacy.completed else {
+                throw APIClient.Failure.server(status: 400, code: "invalid_input")
+            }
+            return try await server.respond(to: request)
+        })
         let other = FocusTracker(api: client, owner: UUID(), defaults: defaults)
         #expect(other.session == nil)
         #expect(other.flush() == nil)

@@ -75,7 +75,7 @@ final class FocusTracker {
                     log.remove(entry)
                 } else {
                     do {
-                        try await api.send("POST", "/v1/focus-sessions", entry)
+                        try await api.send("POST", "/v1/focus-sessions", FocusSessionLog.Upload(entry: entry))
                         log.remove(entry)
                     } catch APIClient.Failure.server(let status, _) where [400, 404, 422].contains(status) {
                         log.remove(entry)

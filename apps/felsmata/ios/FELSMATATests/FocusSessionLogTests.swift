@@ -18,7 +18,7 @@ struct FocusSessionLogTests {
     }
 
     private func body(_ entry: FocusSessionLog.Entry) throws -> [String: Any] {
-        let data = try APIClient.encoder.encode(entry)
+        let data = try APIClient.encoder.encode(FocusSessionLog.Upload(entry: entry))
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
@@ -34,7 +34,7 @@ struct FocusSessionLogTests {
         #expect(log.session?.phase == .working)
         #expect(log.session?.titles == titles)
         for entry in log.pending {
-            let json = String(decoding: try APIClient.encoder.encode(entry), as: UTF8.self)
+            let json = String(decoding: try APIClient.encoder.encode(FocusSessionLog.Upload(entry: entry)), as: UTF8.self)
             #expect(!json.contains(titles.task) && !json.contains(titles.action))
         }
         let previous = try restored(opened())
@@ -49,9 +49,11 @@ struct FocusSessionLogTests {
         #expect(log.pending.count == 1)
         let opening = try #require(log.pending.first)
         let first = try body(opening)
-        #expect(Set(first.keys) == ["taskId", "nodeId", "plannedMinutes", "startedAt"])
+        #expect(Set(first.keys) == ["taskId", "nodeId", "stepId", "plannedMinutes", "startedAt", "completed"])
         #expect(first["taskId"] as? String == target.taskID.uuidString)
         #expect(first["nodeId"] as? String == target.nodeID.uuidString)
+        #expect(first["stepId"] as? String == target.nodeID.uuidString)
+        #expect(first["completed"] as? Bool == false)
         #expect(first["plannedMinutes"] as? Int == 25)
         #expect(!opening.expired(at: at(86_400)))
         #expect(opening.expired(at: at(86_401)))
@@ -68,6 +70,8 @@ struct FocusSessionLogTests {
         #expect(closing.taskId == opening.taskId && closing.nodeId == opening.nodeId)
         #expect(closing.startedAt == opening.startedAt)
         #expect(last["endReason"] as? String == outcome.rawValue)
+        #expect(last["stepId"] as? String == target.nodeID.uuidString)
+        #expect(last["completed"] as? Bool == (outcome == .actionDone))
         #expect(last["pausedSeconds"] as? Int == 0)
         #expect(closing.endedAt.flatMap(Timestamp.parse) == at(outcome == .timerDone ? 1_500 : 100))
         log.apply(.stop, at: at(1_501))

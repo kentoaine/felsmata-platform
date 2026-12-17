@@ -37,6 +37,19 @@ struct FocusSessionLog: Codable, Equatable {
         }
     }
 
+    struct Upload: Encodable {
+        let entry: Entry
+
+        private enum CodingKeys: String, CodingKey { case stepId, completed }
+
+        func encode(to encoder: Encoder) throws {
+            try entry.encode(to: encoder)
+            var legacy = encoder.container(keyedBy: CodingKeys.self)
+            try legacy.encode(entry.nodeId, forKey: .stepId)
+            try legacy.encode(entry.endReason == .actionDone, forKey: .completed)
+        }
+    }
+
     struct Titles: Codable, Equatable {
         let task: String
         let action: String
