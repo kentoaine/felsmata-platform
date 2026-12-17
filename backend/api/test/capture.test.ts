@@ -6,6 +6,7 @@ import { Db } from "../src/db";
 import { app } from "../src/index";
 import { stepRow, taskRow, taskWithSteps, type StepRow, type TaskRow } from "../src/models";
 import { fakeScheduler } from "./fake-scheduler";
+import { oldTask } from "./old-build-models";
 
 const userId = "a0e1c50e-3d82-4004-af0a-6507d10dbb39";
 const captureId = "9468d61c-fa19-4234-b650-26a639ab1639";
@@ -118,6 +119,21 @@ async function createdTasks(response: Response) {
 }
 
 describe("POST /v1/capture/extract", () => {
+  it("0.2.0 の registerCapture は分数のない Inbox のタスクを一歩なしで読める", async () => {
+    const db = setup();
+    const response = await request({ transcript, captureId });
+    expect(response.status).toBe(200);
+    const body: unknown = await response.json();
+    const decoded = z.object({ createdTasks: oldTask.array() }).parse(body);
+    expect(decoded.createdTasks).toEqual([{
+      ...db.tasks[0], title: "資料を送る", due_at: dueAt, status: "inbox", source: "watch",
+      fm_task_steps: [], fm_task_phases: [],
+    }]);
+    expect(body).not.toHaveProperty("createdTasks.0.minutes");
+    expect(db.saveSteps).not.toHaveBeenCalled();
+    expect(await (await request()).json()).toEqual(body);
+  });
+
   it("従来の要求には候補だけを返し、DB に触れない", async () => {
     const { fetcher } = setup();
     const response = await request({ transcript });
