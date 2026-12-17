@@ -65,6 +65,54 @@ describe("POST /v1/focus-sessions", () => {
     expect(scheduler.focusStarts).toEqual([Date.parse(startedAt)]);
   });
 
+  it.each(["timer_done", "action_done", "stopped", "abandoned"])(
+    "行動の集中を %s で閉じ、25分を超える実働と休止秒を丸めずに渡す", async endReason => {
+      const { post, writes, scheduler } = endpoint();
+      const input = { taskId, nodeId: stepId, startedAt };
+      const start = await post(input);
+      const end = "2026-12-07T09:37:00+09:00";
+      vi.setSystemTime(new Date(end));
+      const finish = await post({
+        ...input, endedAt: end, endReason, pausedSeconds: 120,
+        kind: "report", phaseKey: "other", goalIds: [taskId], actualSeconds: 99,
+      });
+      for (const response of [start, finish]) {
+        expect(response.status).toBe(201);
+        expect(await response.json()).toEqual({ id: sessionId });
+      }
+      const common = { p_task_id: taskId, p_step_id: stepId, p_planned_minutes: 25, p_started_at: startedAt };
+      expect(writes).toEqual([
+        { ...common, p_ended_at: null, p_completed: false, p_paused_seconds: null },
+        { ...common, p_ended_at: end, p_completed: endReason === "action_done", p_paused_seconds: 120, p_end_reason: endReason },
+      ]);
+      expect(scheduler.focusStarts).toEqual([Date.parse(startedAt)]);
+    },
+  );
+
+  it("旧 stepId と新 nodeId が同じ行動なら併記でき、終了理由を優先する", async () => {
+    const { post, writes } = endpoint();
+    const uuid = "a0000000-0000-4000-8000-000000000002";
+    const result = await post({ ...started, stepId: uuid, nodeId: uuid.toUpperCase(), completed: true, endedAt, endReason: "timer_done" });
+    expect(result.status).toBe(201);
+    expect(writes).toMatchObject([{ p_step_id: uuid, p_completed: false, p_end_reason: "timer_done" }]);
+  });
+
+  it("見えない行動・ゴールには集中の開始を記録しない", async () => {
+    const { post, scheduler } = endpoint(false);
+    expect((await post({ taskId, nodeId: stepId, startedAt })).status).toBe(404);
+    expect(scheduler.focusStarts).toEqual([]);
+  });
+
+  it.each([
+    { nodeId: stepId, stepId: taskId }, { nodeId: "invalid" }, { nodeId: stepId, endedAt },
+    { nodeId: stepId, endReason: "stopped" }, { endedAt, endReason: "action_done" },
+    { nodeId: stepId, endedAt, endReason: "completed" }, { nodeId: stepId, endedAt, endReason: "invalid" },
+  ])("行動と終了理由が矛盾する入力 %j は書き込まない", async fields => {
+    const { post, fetcher } = endpoint();
+    expect((await post({ ...started, ...fields })).status).toBe(400);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
   it.each([
     { pause: {}, expected: null },
     { pause: { pausedSeconds: 0 }, expected: 0 },

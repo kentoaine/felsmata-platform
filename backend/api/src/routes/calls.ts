@@ -1,4 +1,4 @@
-import { MAX_TASK_MINUTES, TASK_KINDS, addDays, atLocal, localIso, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import { MAX_TASK_MINUTES, STEP_MINUTES, TASK_KINDS, addDays, atLocal, localIso, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
@@ -26,6 +26,9 @@ import { recordPlacements } from "../placements";
 import { missedCall, missedLabel, missedRule, preferredTime, type MissedCall } from "../ring-history";
 import { schedulerFor } from "../scheduler";
 import { taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
+import { listTaskTrees, listTasks } from "../task-data";
+import { decomposeTaskTree } from "../task-decomposition";
+import { initialActionTitle } from "../task-tree";
 import { inRangeQuantity, loadAllWeights } from "../task-plan";
 import { logUpstreamStatus } from "../upstream-log";
 import { deleteConversation } from "../voice-cleanup";
@@ -33,7 +36,6 @@ import { capture } from "./capture";
 import { activeMemories } from "./memories";
 import { dayInput, todaysPlan } from "./plan";
 import { loadProfile } from "./profile";
-import { decomposeIntoPlan, initialTaskSteps, listTasks } from "./tasks";
 
 const ELEVENLABS = "https://api.elevenlabs.io/v1/convai";
 const CATEGORY_COLORS = ["#3EC5AD", "#887DDD", "#7491D0", "#C94EB9", "#E97660"];
@@ -42,8 +44,6 @@ const DAY_MS = 86_400_000;
 const MAX_NOTED_ITEMS = 30;
 const MAX_EXTRACTED_ITEMS = 20;
 const PENDING_DAYS = 30;
-// 類型が決まっていない新しいタスクは、分類を2回まで試し、題名づけを1回する(各20秒で、通話の反映の期限に収める)。
-const CLASSIFY_ATTEMPTS = 2;
 const DATE_TIME_EXAMPLE = "2026-12-10T18:00:00+09:00";
 
 const id = z.object({ id: z.uuid() });
@@ -351,16 +351,13 @@ async function summarizeApprovedTasks(db: Db, callId: string, timeZone: string) 
   await db.update("fm_calls", `id=eq.${callId}`, { summary: parts.join("。") + "。" }, callRow);
 }
 
-interface CreatedTask { id: string; kind: TaskKind | null; statedMinutes: number | null }
-
 function applyChanges(items: CallItemRow[], now: number) {
   const expires = (days: number) => new Date(now + days * DAY_MS).toISOString();
   const tasks: {
     item_id: string; id: string; title: string; category: string | null; due_at: string | null; planned_at: string | null; goal: string;
     kind: TaskKind | null; quantity: number | null;
   }[] = [];
-  const created: CreatedTask[] = [];
-  const steps: ReturnType<typeof initialTaskSteps> = [];
+  const steps: { task_id: string; title: string; minutes: number; position: number }[] = [];
   const plans: { item_id: string; task_id: string | null; task_title: string | null; due_at: string | null; planned_at: string | null }[] = [];
   const memories: { item_id: string; kind: "short" | "long"; body: string; expires_at: string | null; category: string | null }[] = [];
   const weights: { item_id: string; kind: string; phase_key: string; multiplier: number; skip: boolean }[] = [];
@@ -375,8 +372,7 @@ function applyChanges(items: CallItemRow[], now: number) {
         item_id: item.id, id: taskId, title, category, due_at: detail.dueAt, planned_at: detail.startAt, goal: (detail.goal ?? "").slice(0, 200),
         kind: detail.kind, quantity: detail.kind === null ? null : detail.quantity,
       });
-      created.push({ id: taskId, kind: detail.kind, statedMinutes: detail.minutes });
-      steps.push(...initialTaskSteps(taskId, title, detail.minutes ?? 25));
+      steps.push({ task_id: taskId, title: initialActionTitle(title), minutes: STEP_MINUTES, position: 0 });
     } else if (item.item_group === "memory" && detail.weight) {
       weights.push({
         item_id: item.id, kind: detail.weight.kind, phase_key: detail.weight.phaseKey, multiplier: detail.weight.multiplier, skip: detail.weight.skip,
@@ -395,23 +391,20 @@ function applyChanges(items: CallItemRow[], now: number) {
       });
     }
   }
-  return { created, args: { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories, p_weights: weights } };
+  return { created: tasks.map(task => task.id), args: { p_tasks: tasks, p_steps: steps, p_plans: plans, p_memories: memories, p_weights: weights } };
 }
 
-/**
- * 通話で作ったタスクを、類型と本人の進め方に沿って工程と歩に分ける。
- * 分けられなかったタスクは25分の歩と作成時の印のまま残る。
- */
-async function planCreated(db: Db, env: Env, created: CreatedTask[]) {
-  let failed = created.map((task) => task.id);
+async function planCreated(db: Db, env: Env, created: string[]) {
+  let failed = created;
   let decomposed = 0;
   if (failed.length === 0) return { decomposed, failed };
   try {
-    const current = await listTasks(db, `id=in.(${failed.join(",")})`);
-    const results = await Promise.allSettled(current.map((task) => decomposeIntoPlan(db, env, task, {}, {
-      classifyAttempts: CLASSIFY_ATTEMPTS, statedMinutes: created.find((item) => item.id === task.id)?.statedMinutes ?? null,
-    })));
-    failed = current.filter((_, index) => results[index]?.status === "rejected").map((task) => task.id);
+    const current = await listTaskTrees(db, `id=in.(${failed.join(",")})`);
+    const results = await Promise.allSettled(current.map(task => decomposeTaskTree(db, env, task)));
+    failed = current.filter((_, index) => {
+      const result = results[index];
+      return result?.status !== "fulfilled" || !result.value;
+    }).map(task => task.id);
     decomposed = current.length - failed.length;
   } catch {
     logUpstreamStatus("PostgREST", "decompose_context", 0);

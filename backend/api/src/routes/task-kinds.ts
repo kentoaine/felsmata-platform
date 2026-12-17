@@ -1,9 +1,9 @@
-import { TASK_KIND_TABLE, TASK_KINDS, taskKindSpec } from "@felsmata/rhythm";
+import { TASK_KIND_TABLE, TASK_KINDS, estimateTask, taskKindSpec } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { weightRow, estimateFor, loadWeights } from "../task-plan";
+import { weightRow, loadWeights, requireQuantityInRange } from "../task-plan";
 
 const keyPattern = /^[a-z][a-z0-9_]{1,31}$/;
 const weightKey = z.object({
@@ -30,7 +30,8 @@ export const taskKinds = new Hono<AppEnv>()
   .post("/tasks/estimate", zValidator("json", estimateInput), async (c) => {
     const input = c.req.valid("json");
     const spec = taskKindSpec(input.kind);
-    const estimate = estimateFor(spec, { quantity: input.quantity ?? null, scale: null }, await loadWeights(c.var.db, input.kind));
+    requireQuantityInRange(spec, input.quantity ?? null);
+    const estimate = estimateTask(spec, input.quantity ?? null, await loadWeights(c.var.db, input.kind));
     return c.json({
       kind: estimate.kind,
       quantity: estimate.quantity,

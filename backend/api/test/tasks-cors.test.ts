@@ -59,6 +59,7 @@ it.each<[string, string, string]>([
 
 it.each<[string, string]>([
   [`/v1/tasks/${taskId}`, "PATCH"], [`/v1/tasks/${taskId}`, "DELETE"], [`/v1/tasks/${taskId}/decompose`, "POST"],
+  [`/v1/tasks/${taskId}/nodes`, "POST"], [`/v1/nodes/${taskId}`, "PATCH"], [`/v1/nodes/${taskId}`, "DELETE"],
   [`/v1/tasks/${taskId}`, "GET"], ["/v1/tasks/actuals", "GET"], ["/v1/tasks", "PATCH"], ["/v1/tasks", "DELETE"],
   ["/v1/tasks/estimate", "GET"], ["/v1/task-kinds", "POST"], ["/v1/condition/today", "PUT"],
   ["/v1/condition", "GET"], ["/v1/condition/2026-12-11", "PUT"], ["/v1/task-weights", "GET"],

@@ -4,7 +4,7 @@ import type { AppEnv } from "../src/auth";
 import type { CallSlotContext } from "../src/call-slots";
 import type { DayPlan } from "../src/day-plan";
 import { Db } from "../src/db";
-import type { TaskWithSteps } from "../src/models";
+import type { TaskWithSteps, TaskWithTree } from "../src/models";
 import { logPlacementFailure } from "../src/upstream-log";
 import { calls } from "../src/routes/calls";
 import { plan } from "../src/routes/plan";
@@ -18,7 +18,8 @@ const date = "2026-12-07";
 const userId = "00000000-0000-4000-8000-000000000001";
 const taskId = "11111111-1111-4111-8111-111111111111";
 const stepIds = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333"];
-const task: TaskWithSteps = {
+const task: TaskWithTree = {
+  updated_at: now, fm_task_nodes: [],
   id: taskId, title: "発表資料", goal: "原稿を共有する", source: "manual", status: "open", load: "heavy",
   due_at: null, category_id: null, created_at: now, completed_at: null, decompose_failed: false,
   fm_task_phases: [], fm_task_steps: stepIds.map((id, position) => ({
@@ -52,13 +53,16 @@ describe("POST /v1/tasks の日時", () => {
     const at = new Date(Date.now() + 3_600_000).toISOString();
     const scheduler = fakeScheduler();
     const writes: unknown[] = [];
+    const created = { ...task, due_at: start ? null : at, planned_at: start ? at : null, decompose_failed: true };
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ choices: [{ message: { content: null } }] })));
     const db = new Db("https://example.invalid", "", "", (url, init) => {
       if (init.method === "GET") {
+        if (new URL(url).searchParams.get("select") !== "planned_at") return Promise.resolve(Response.json([created]));
         return Promise.resolve(available ? Response.json([{ planned_at: at }]) : new Response(null, { status: 503 }));
       }
       if (new URL(url).pathname.endsWith("/fm_tasks")) {
         writes.push(requestBody(init));
-        return Promise.resolve(Response.json([{ ...task, due_at: start ? null : at, planned_at: start ? at : null }]));
+        return Promise.resolve(Response.json([created]));
       }
       return Promise.resolve(Response.json(task.fm_task_steps.slice(0, 1)));
     });
@@ -316,6 +320,9 @@ describe("PATCH /v1/tasks/:id の配置記録", () => {
     const updates: unknown[] = [];
     const db = new Db("https://example.invalid", "", "", (url, init) => {
       const { pathname, searchParams } = new URL(url);
+      if (init.method === "GET" && searchParams.get("id") && !updates.length) {
+        return Promise.resolve(Response.json([{ ...task, status: "done", completed_at: now }]));
+      }
       if (init.method !== "GET") updates.push([init.method, pathname, searchParams.get("id"), requestBody(init)]);
       return Promise.resolve(Response.json(searchParams.get("id") ? [task] : []));
     });

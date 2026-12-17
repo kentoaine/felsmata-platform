@@ -1,6 +1,6 @@
 import { capacityFor } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
-import { placeBlocks, splitMinutes, type PendingStep } from "../src/pomodoro";
+import { placeBlocks, type PendingStep } from "../src/pomodoro";
 
 const MINUTE = 60_000;
 const now = Date.parse("2026-12-07T09:00:00+09:00");
@@ -12,15 +12,6 @@ function step(overrides: Partial<PendingStep> = {}): PendingStep {
     load: "normal", dueAt: null, todayBudgetMinutes: 100, ...overrides,
   };
 }
-
-describe("splitMinutes", () => {
-  it("25分以下の一歩に割り、端数は最後に入れる", () => {
-    expect(splitMinutes(25)).toEqual([25]);
-    expect(splitMinutes(60)).toEqual([25, 25, 10]);
-    expect(splitMinutes(10)).toEqual([10]);
-    expect(splitMinutes(52)).toEqual([25, 25]);
-  });
-});
 
 describe("placeBlocks", () => {
   const window = { start: now, end: now + 120 * MINUTE };

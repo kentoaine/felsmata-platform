@@ -9,7 +9,6 @@ import { HttpError } from "../src/http";
 import { callItemRow, callRow } from "../src/models";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { calls } from "../src/routes/calls";
-import { initialTaskSteps } from "../src/routes/tasks";
 import { fakeScheduler } from "./fake-scheduler";
 import { apns, DAY, env as ringEnv, rules, scheduler as makeScheduler, start, token } from "./ring-support";
 
@@ -1369,7 +1368,7 @@ describe("通話の確認結果の反映", () => {
       item_id: task.id, id: taskId, title: task.title, category: "区".repeat(24), due_at: "2026-12-10T09:00:00+09:00", planned_at: null,
       goal: "提出する", kind: null, quantity: null,
     }]);
-    expect(args.p_steps).toEqual(initialTaskSteps(taskId, task.title, 60));
+    expect(args.p_steps).toEqual([{ task_id: taskId, title: task.title, minutes: 25, position: 0 }]);
     expect(args.p_plans).toEqual([{ item_id: plan.id, task_id: null, task_title: "水理学", due_at: "2026-12-09T18:00:00+09:00", planned_at: null }]);
     expect(args.p_memories).toEqual([
       { item_id: lasting.id, kind: "long", body: lasting.title, expires_at: null, category: "生活" },

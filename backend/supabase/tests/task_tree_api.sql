@@ -1,0 +1,132 @@
+begin;
+insert into auth.users values (md5('tree-api-owner')::uuid), (md5('tree-api-other')::uuid);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', md5('tree-api-owner')::uuid::text, true);
+
+do $$
+declare
+  task uuid;
+  root uuid;
+  first_action uuid;
+  second_action uuid;
+  extra uuid;
+  version timestamptz;
+  started timestamptz := now() - interval '2 hours';
+  finished timestamptz := started + interval '37 minutes';
+  session_id uuid;
+  tree jsonb := '[
+    {"key":"g","title":"構成","is_action":false,"done_criteria":"順序が決まる","phase_key":"outline"},
+    {"key":"a","parent_key":"g","title":"見出しを書く","is_action":true},
+    {"key":"b","parent_key":"g","title":"順序を確かめる","is_action":true}
+  ]';
+  replacement jsonb := '[{"key":"a","title":"提出する","is_action":true}]';
+begin
+  insert into public.fm_tasks (title, decompose_failed) values ('発表資料', true) returning id, updated_at into task, version;
+  if public.fm_replace_task_tree(task, tree, '{}', version, 'slides', 3, '完成した資料を提出する')
+      is distinct from '{"nodes":3,"actions":2}'::jsonb then raise exception '初回の保存に失敗した'; end if;
+  if public.fm_replace_task_tree(task, replacement, '{}', version, 'report', 4, '別の基準')
+      is distinct from '{"conflict":true}'::jsonb then raise exception '同じ版の二重保存を許した'; end if;
+  if not exists (select from public.fm_tasks where id = task and not decompose_failed and kind = 'slides'
+      and quantity = 3 and goal = '完成した資料を提出する' and estimate_minutes is null and estimate_before_actuals is null)
+    then raise exception '競合した要求が親を変更した'; end if;
+  select id into strict root from public.fm_task_nodes where task_id = task and not is_action;
+  select id into strict first_action from public.fm_task_nodes where task_id = task and is_action and position = 0;
+  select id into strict second_action from public.fm_task_nodes where task_id = task and is_action and position = 1;
+  select updated_at into version from public.fm_tasks where id = task;
+  begin
+    perform public.fm_replace_task_tree(task, replacement, '{}', version, 'slides', -1, '不正な量');
+    raise exception '不正な量を保存できた';
+  exception when check_violation then null; end;
+  if not exists (select from public.fm_task_nodes where id = second_action) then raise exception '親の失敗時に木だけ残った'; end if;
+
+  if not public.fm_edit_task_node(task, root, version, '{"title":"骨子","done_criteria":"見出しが並ぶ"}')
+    then raise exception 'ゴールを編集できない'; end if;
+  if public.fm_edit_task_node(task, first_action, version, '{"title":"上書き"}') is distinct from false
+    then raise exception '古い版で変更できた'; end if;
+  if public.fm_replace_task_tree(task, replacement, '{}', version, 'report', 4, '上書き')
+      is distinct from '{"conflict":true}'::jsonb
+    or not exists (select from public.fm_task_nodes where id = root and title = '骨子' and origin = 'user')
+    or not exists (select from public.fm_task_nodes where id = second_action and archived_at is null)
+    then raise exception '生成中に編集した木を上書きした'; end if;
+  select updated_at into version from public.fm_tasks where id = task;
+  if public.fm_edit_task_node(task, null, version, jsonb_build_object('parent_id',first_action,'is_action',true,'title','子'))
+    is not null then raise exception '行動に子を作れた'; end if;
+  perform public.fm_edit_task_node(task, null, version, jsonb_build_object(
+    'parent_id',root,'is_action',true,'title','要点をまとめる','position',0));
+  select id into strict extra from public.fm_task_nodes where task_id = task and is_action and origin = 'user';
+  if (select array_agg(id order by position) from public.fm_task_steps where task_id = task)
+      is distinct from array[extra, first_action, second_action]
+    then raise exception '指定した位置に本人の節を挿入できない'; end if;
+  select updated_at into version from public.fm_tasks where id = task;
+  perform public.fm_edit_task_node(task, first_action, version, jsonb_build_object(
+    'title','見出しを並べる','position',0,'done_at',now(),'plan_date',current_date));
+  if (select array_agg(id order by position) from public.fm_task_steps where task_id = task)
+      is distinct from array[first_action, extra, second_action]
+    or not exists (select from public.fm_task_nodes where id = first_action and origin = 'user' and done_at is not null)
+    or not exists (select from public.fm_task_nodes where id = second_action and origin = 'ai')
+    then raise exception '順番と完了を反映できないか兄弟の作り手が変わった'; end if;
+
+  select id into strict session_id from public.fm_upsert_focus_session(task, second_action, 25, started, null, false, null);
+  perform public.fm_upsert_focus_session(task, second_action, 25, started + interval '1 hour', null, false, null);
+  if not exists (select from public.fm_task_nodes where id = second_action and started_at = started)
+    then raise exception '最初の開始時刻が変わった'; end if;
+  begin
+    perform public.fm_upsert_focus_session(task, second_action, 25, started, finished, true, 120, 'timer_done');
+    raise exception 'タイマー終了を行動完了として記録できた';
+  exception when check_violation then null; end;
+  if not exists (select from public.fm_focus_sessions where id = session_id and ended_at is null and end_reason is null)
+    then raise exception '無効な終了で開始の記録を変えた'; end if;
+  perform public.fm_upsert_focus_session(task, first_action, 25, started + interval '40 minutes', started + interval '46 minutes',
+    true, 0, 'action_done');
+  if not exists (select from public.fm_focus_sessions where node_id = first_action and completed and end_reason = 'action_done'
+      and task_kind = 'slides' and phase_key = 'outline' and goal_ids = array[root])
+    then raise exception '本人による完了の種類・工程・終了理由が変わった'; end if;
+  select updated_at into version from public.fm_tasks where id = task;
+  perform public.fm_replace_task_tree(task, replacement, array[first_action], version, 'report', 1000, '異なる基準');
+  if (select count(*) from public.fm_task_nodes where id in (root,first_action,extra) and origin = 'user' and archived_at is null) <> 3
+     or not exists (select from public.fm_task_nodes where id = second_action and archived_at is not null)
+     or not exists (select from public.fm_tasks where id = task and goal = '完成した資料を提出する' and kind = 'report')
+     then raise exception '再分解で編集・追加・完了・退避・元の完了基準を保持できない'; end if;
+  for i in 1..2 loop
+    if (select id from public.fm_upsert_focus_session(task, second_action, 25, started, finished, false, 120, 'timer_done'))
+      is distinct from session_id then raise exception '退避後に終了を再送できない'; end if;
+  end loop;
+  perform public.fm_upsert_focus_session(task, second_action, 25, started, null, false, null);
+  if not exists (select from public.fm_focus_sessions where id = session_id and task_kind = 'slides' and phase_key = 'outline'
+      and goal_ids = array[root] and node_id = second_action and step_id is null and end_reason = 'timer_done' and not completed)
+    or not exists (select from public.fm_task_time_actuals(task) where scope = 'action' and node_id = second_action
+      and session_count = 1 and actual_seconds = 2100)
+    or exists (select from public.fm_task_nodes where id = second_action and done_at is not null)
+    then raise exception '終了理由・開始時の種類や工程・25分超の実働・未完了の記録が違う'; end if;
+  select updated_at into version from public.fm_tasks where id = task;
+  perform public.fm_edit_task_node(task, first_action, version, jsonb_build_object('done_at',null,'plan_date',current_date));
+  if not exists (select from public.fm_task_steps where id = first_action and done_at is null and minutes = 25)
+    then raise exception '取り消しが旧版に反映されない'; end if;
+  perform public.fm_upsert_focus_session(task, extra, 25, started + interval '70 minutes', now(), false, 0, 'abandoned');
+  select updated_at into version from public.fm_tasks where id = task;
+  if public.fm_edit_task_node(task, root, version, '{"archive":true}') is distinct from false
+    then raise exception '子ごと消せた'; end if;
+  perform public.fm_edit_task_node(task, extra, version, '{"archive":true}');
+  if exists (select from public.fm_task_steps where id = extra)
+    or not exists (select from public.fm_focus_sessions where node_id = extra and end_reason = 'abandoned')
+    then raise exception '削除で履歴が消えたか旧版の一歩が残った'; end if;
+
+  select updated_at into version from public.fm_tasks where id = task;
+  perform set_config('request.jwt.claim.sub', md5('tree-api-other')::uuid::text, true);
+  if public.fm_edit_task_node(task, first_action, version, '{"title":"侵入"}') is not null
+    or public.fm_edit_task_node(task, null, version, '{"title":"侵入","is_action":true}') is not null
+    or public.fm_edit_task_node(task, first_action, version, '{"archive":true}') is not null
+    or public.fm_replace_task_tree(task, replacement, '{}', version, null, null, '') is not null
+    or exists (select from public.fm_upsert_focus_session(task, first_action, 25, started, finished, false, 0, 'stopped'))
+    then raise exception '他人の木や集中記録に書き込めた'; end if;
+end $$;
+
+set local role anon;
+do $$ begin
+  if has_function_privilege(current_user, 'public.fm_edit_task_node(uuid,uuid,timestamptz,jsonb)', 'execute')
+    or has_function_privilege(current_user, 'public.fm_replace_task_tree(uuid,jsonb,uuid[],timestamptz,text,integer,text)', 'execute')
+    or has_function_privilege(current_user, 'public.fm_upsert_focus_session(uuid,uuid,integer,timestamptz,timestamptz,boolean,integer,text)', 'execute')
+    then raise exception 'anon が編集や記録を実行できる'; end if;
+end $$;
+rollback;
+select 'task tree api ok' as result;

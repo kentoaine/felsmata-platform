@@ -84,6 +84,27 @@ export const taskWithSteps = taskRow.extend({
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
 
+// 取りかかった時刻や計測情報は個人タスクの応答にも含めない。
+export const nodeRow = z.object({
+  id: uuid,
+  task_id: uuid,
+  parent_id: uuid.nullable(),
+  title: z.string(),
+  done_criteria: z.string().nullable(),
+  is_action: z.boolean(),
+  position: z.number().int(),
+  done_at: timestamp.nullable(),
+  origin: z.enum(["ai", "user"]),
+  phase_key: z.string().nullable(),
+});
+export type NodeRow = z.infer<typeof nodeRow>;
+
+export const taskWithTree = taskWithSteps.extend({
+  updated_at: timestamp,
+  fm_task_nodes: nodeRow.array(),
+});
+export type TaskWithTree = z.infer<typeof taskWithTree>;
+
 /** 軸ごとの段階。値の意味は @felsmata/rhythm の AxisBand。 */
 export const axisBand = z.enum(["high", "mid", "low"]);
 

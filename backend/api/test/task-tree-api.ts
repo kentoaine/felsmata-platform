@@ -1,0 +1,138 @@
+import { Hono } from "hono";
+import { vi } from "vitest";
+import { z } from "zod";
+import type { AppEnv } from "../src/auth";
+import { Db } from "../src/db";
+import { HttpError } from "../src/http";
+import { taskWithTree, type TaskWithTree } from "../src/models";
+import { tasks } from "../src/routes/tasks";
+import { fakeScheduler } from "./fake-scheduler";
+import { fakeEditNode, fakeNode, fakeReplaceTree, project } from "./fake-task-tree";
+
+export const now = "2026-12-09T08:00:00.000Z";
+export function taskRow(overrides: Partial<TaskWithTree> = {}): TaskWithTree {
+  return {
+    id: crypto.randomUUID(), title: "発表の資料", goal: "", load: "normal", status: "open", source: "manual",
+    category_id: null, due_at: null, created_at: now, updated_at: now, completed_at: null, decompose_failed: false,
+    kind: null, quantity: null, estimate_minutes: null, estimate_source: null, estimate_scale: null,
+    fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [], ...overrides,
+  };
+}
+
+export function action(key: string, title: string, parentKey: string | null = null) {
+  return { key, parentKey, title, isAction: true, doneCriteria: null, phaseKey: null };
+}
+export function goal(key: string, title: string, parentKey: string | null = null, phaseKey: string | null = null) {
+  return { key, parentKey, title, isAction: false, doneCriteria: `${title}が揃う`, phaseKey };
+}
+export const simple = { goal: "提出が済んでいる", kind: null, nodes: [action("a", "資料を送る")] };
+export const slides = {
+  kind: "slides", goal: "発表の資料が提出される",
+  nodes: [goal("g", "構成", null, "outline"), action("a", "見出しを並べる", "g"), action("b", "資料を送る")],
+};
+
+interface Options {
+  rows?: TaskWithTree[];
+  weights?: { kind: string; phase_key: string; source: string; skip: boolean; multiplier: number; updated_at: string }[];
+  answer?: object;
+  beforePlan?: (task: TaskWithTree) => void;
+  failPlan?: "network" | "database" | "read";
+}
+
+export function modelResult(value: object) {
+  return Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
+}
+
+export function setup(options: Options = {}) {
+  const rows = options.rows ?? [];
+  const rpcBodies: unknown[] = [];
+  const edited: unknown[] = [];
+  const requested: string[] = [];
+  const scheduler = fakeScheduler();
+  const db = new Db("https://example.invalid", "", "", (url, init) => {
+    const { pathname, searchParams } = new URL(url);
+    const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
+    const table = pathname.slice("/rest/v1/".length);
+    requested.push(`${init.method ?? "GET"} ${table}`);
+    const json = (data: unknown) => Promise.resolve(Response.json(data));
+    const filter = (name: string) => searchParams.get(name)?.slice(3);
+    const matches = rows.filter(row => !filter("id") || filter("id") === row.id);
+    if (table === "fm_categories" || table === "fm_group_task_links") return json([]);
+    if (table === "fm_task_kind_weights") {
+      return json((options.weights ?? []).filter(row => (!filter("kind") || row.kind === filter("kind"))
+        && (!searchParams.has("skip") || row.skip) && (!filter("source") || row.source === filter("source"))));
+    }
+    if (table === "rpc/fm_replace_task_tree" || table === "rpc/fm_edit_task_node") {
+      const { p_task_id } = z.object({ p_task_id: z.uuid() }).parse(body);
+      const task = rows.find(row => row.id === p_task_id);
+      if (table === "rpc/fm_edit_task_node") {
+        edited.push(body);
+        return json(fakeEditNode(task, body));
+      }
+      rpcBodies.push(body);
+      if (options.failPlan === "database") return Promise.resolve(new Response(null, { status: 503 }));
+      if (options.failPlan === "network") return Promise.reject(new TypeError("network unavailable"));
+      if (task) options.beforePlan?.(task);
+      return json(fakeReplaceTree(task, body));
+    }
+    if (table === "fm_tasks") {
+      if (init.method === "POST") {
+        const task = taskWithTree.parse(Object.assign(taskRow(), body));
+        rows.push(task);
+        return json([task]);
+      }
+      if (init.method === "PATCH") {
+        const task = matches[0];
+        if (!task || (filter("updated_at") && task.updated_at !== filter("updated_at"))
+          || (filter("status") && task.status !== filter("status"))) return json([]);
+        Object.assign(task, body);
+        project(task);
+        return json([task]);
+      }
+      if (searchParams.get("select") === "planned_at") return json([]);
+      if (options.failPlan === "read" && rpcBodies.length > 0) return Promise.resolve(new Response(null, { status: 503 }));
+      if (searchParams.get("status") === "eq.done") return json(matches.filter(t => t.status === "done"));
+      if (searchParams.get("status") === "neq.done") return json(matches.filter(t => t.status !== "done"));
+      return json(matches);
+    }
+    if (table === "fm_task_nodes") {
+      if (init.method === "POST") {
+        const input = z.strictObject({ task_id: z.uuid(), title: z.string(), origin: z.literal("ai"), is_action: z.literal(true) }).parse(body);
+        const task = rows.find(row => row.id === input.task_id);
+        if (!task) throw new Error("missing task");
+        const node = fakeNode(task, input.title);
+        project(task);
+        return json([node]);
+      }
+      return json(rows.flatMap(row => row.fm_task_nodes.filter(n => n.id === filter("id"))));
+    }
+    throw new Error("unexpected database request");
+  });
+  const model = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(modelResult(options.answer ?? simple)));
+  vi.stubGlobal("fetch", model);
+  const api = new Hono<AppEnv>().use(async (c, next) => {
+    c.set("db", db);
+    c.set("user", { userId: crypto.randomUUID(), accessToken: "" });
+    await next();
+  }).route("/v1", tasks).onError((error, c) => {
+    if (error instanceof HttpError) return c.json({ error: error.code }, error.status);
+    throw error;
+  });
+  const send = (path: string, method: string, json?: unknown) => api.request(`/v1${path}`, {
+    method, ...(json === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(json) }),
+  }, { TIME_ZONE: "Asia/Tokyo", ...scheduler.bindings });
+  const modelInput = () => {
+    const raw = model.mock.calls[0]?.[1].body;
+    if (typeof raw !== "string") throw new Error("missing model call");
+    const { messages, response_format } = z.object({
+      messages: z.tuple([z.object({ content: z.string() }), z.object({ content: z.string() })]),
+      response_format: z.object({ json_schema: z.object({ name: z.literal("decompose_task_tree"), strict: z.literal(true), schema: z.unknown() }) }),
+    }).parse(JSON.parse(raw));
+    return { system: messages[0].content, input: JSON.parse(messages[1].content) as unknown, schema: response_format.json_schema.schema };
+  };
+  return {
+    rows, db, model, modelInput, rpcBodies, edited, requested, scheduler, send,
+    post: (path: string, json?: unknown) => send(path, "POST", json),
+    patch: (path: string, json: unknown) => send(path, "PATCH", json),
+  };
+}

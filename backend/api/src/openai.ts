@@ -9,7 +9,7 @@ const completion = z.object({
 const errorResponse = z.object({
   error: z.object({ code: z.unknown().optional(), type: z.unknown().optional() }),
 });
-// iOS は終了と反映に各90秒。終了の抽出30秒と記憶の整理25秒は並列。反映の分類2回と題名づけは各20秒。
+// iOS は終了と反映に各90秒。終了の抽出30秒と記憶の整理25秒は並列。タスクの分解には個別の期限を使う。
 const MODEL_TIMEOUT_MS = 30_000;
 
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
