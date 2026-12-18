@@ -25,20 +25,20 @@ function SessionGate({ children }: AuthGateProps) {
     return () => subscription?.unsubscribe();
   }, []);
 
-  async function changeSession() {
+  async function changeSession(provider?: "google" | "apple") {
     if (!auth || pending) return;
     setPending(true);
     setError("");
     try {
-      const result = user
-        ? await auth.signOut({ scope: "local" })
-        : await auth.signInWithOAuth({ provider: "google", options: {
-          redirectTo: window.location.origin + (window.location.pathname === "/slack/callback" ? "/" : window.location.pathname),
-          queryParams: { prompt: "select_account" },
-        } });
+      const redirectTo = window.location.origin + (window.location.pathname === "/slack/callback" ? "/" : window.location.pathname);
+      const result = provider
+        ? await auth.signInWithOAuth({ provider, options: {
+          redirectTo, ...(provider === "google" ? { queryParams: { prompt: "select_account" } } : {}),
+        } })
+        : await auth.signOut({ scope: "local" });
       if (result.error) throw result.error;
     } catch {
-      setError(user ? "ログアウトできませんでした。" : "ログインできませんでした。");
+      setError(provider ? "ログインできませんでした。" : "ログアウトできませんでした。");
     } finally {
       setPending(false);
     }
@@ -46,16 +46,16 @@ function SessionGate({ children }: AuthGateProps) {
 
   if (user) return <Fragment key={user.id}>
     {error && <p role="alert">{error}</p>}
-    {children({ userId: user.id, email: user.email ?? "", onSignOut: changeSession })}
+    {children({ userId: user.id, email: user.email ?? "", onSignOut: () => changeSession() })}
   </Fragment>;
   const loading = Boolean(auth && user === undefined);
   return <main className="login"><section className="login-card">
     <h1>ブッチング</h1>
-    <p>FELSMATA アプリと同じ Google アカウントで入ります。</p>
-    <button disabled={!auth || loading || pending} onClick={() => void changeSession()}>Google でログイン</button>
+    <p>FELSMATA アプリと同じアカウントで入ります。</p>
+    <button disabled={!auth || loading || pending} onClick={() => void changeSession("google")}>Google でログイン</button>
+    <button disabled={!auth || loading || pending} onClick={() => void changeSession("apple")}>Apple でログイン</button>
     {!auth && <p role="status">設定が必要です</p>}
     {loading && <p role="status">ログイン状態を確認しています。</p>}
     {error && <p role="alert">{error}</p>}
-    <small>iPhone アプリで Apple を使っている方は、先にアプリの設定で Google を連携してください。</small>
   </section></main>;
 }
