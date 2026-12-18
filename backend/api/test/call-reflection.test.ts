@@ -251,6 +251,124 @@ function calledTimes(asked: { name: string }[], name: string) {
   return asked.filter((request) => request.name === name).length;
 }
 
+describe("通話で決めた締切", () => {
+  const original = "図版 A を作る";
+  const title = "図版　Ａ  を作る";
+  const dueAt = "2026-12-15T18:00:00+09:00";
+  const startAt = "2026-12-12T11:00:00+09:00";
+  const added = { ...blank, group: "task", title };
+  const deadline = { ...blank, group: "plan", title, dueAt };
+
+  it.each([
+    ["締切だけの plan", [deadline], null],
+    ["既存と同名の task", [{ ...added, dueAt, startAt }], startAt],
+    ["task と別の締切", [added, deadline], null],
+    ["ID 付きの締切と開始を含む task", [{ ...deadline, taskId: slidesId }, { ...added, startAt }], startAt],
+    ["開始と締切の別々の plan", [{ ...deadline, dueAt: null, startAt }, deadline], startAt],
+  ] as const)("%s を既存の1件にまとめ、承認した時にだけ更新する", async (_, extracted, planned) => {
+    const { db, tasks, items, writes } = fakeDb();
+    const previous = "2026-12-10T10:00:00+09:00";
+    tasks[0] = { ...task(slidesId, original), planned_at: previous };
+    stubModel({ call_outcome: { summary: "", items: extracted } });
+    const response = await post(db, `/calls/${callId}/finish`, { transcript: "fixture" });
+    expect(await response.json()).toMatchObject({ items: [{ item_group: "plan", title: original,
+      detail: { taskId: slidesId, taskTitle: original, dueAt, startAt: planned } }] });
+    expect(tasks).toMatchObject([{ due_at: null, planned_at: previous }]);
+    const approve = () => post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) });
+    expect(await (await approve()).json()).toMatchObject({ applied: 1, decomposed: 0 });
+    const args = applyArgs.parse(writes.find(w => w.table === "rpc/fm_apply_call_review")?.body);
+    expect(args).toMatchObject({ p_tasks: [], p_steps: [], p_plans: [{ task_id: slidesId, due_at: dueAt, planned_at: planned }] });
+    expect(tasks).toMatchObject([{ id: slidesId, due_at: dueAt, planned_at: planned ?? previous }]);
+  });
+
+  it.each([
+    ["抽出が2件", [deadline, added], []],
+    ["締切がメモだけ", [added], [deadline]],
+    ["新規がメモだけ", [deadline], [added]],
+    ["新規がメモだけで開始と締切も別々", [deadline, { ...deadline, dueAt: null, startAt }], [added]],
+  ] as const)("新しい作業は締切と一緒に1件だけ作る（%s）", async (_, extracted, noted) => {
+    const { db, items, tasks } = fakeDb();
+    stubModel({ call_outcome: { summary: "", items: extracted }, ...models });
+    await post(db, `/calls/${callId}/finish`, { transcript: "fixture", noted });
+    expect(items).toMatchObject([{ item_group: "task", title, detail: { dueAt, startAt: extracted.find(item => item.startAt)?.startAt ?? null } }]);
+    expect((await post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) })).status).toBe(200);
+    expect(tasks).toMatchObject([{ id: slidesId, due_at: null }, { title, due_at: dueAt }]);
+  });
+
+  it.each([
+    ["同名が複数", [added, deadline], original],
+    ["期限が競合", [deadline, { ...deadline, dueAt: startAt }], "別の作業"],
+    ["ID と題名が不一致", [{ ...deadline, taskId: slidesId }], "別の作業"],
+    ["知らない ID", [{ ...deadline, taskId: crypto.randomUUID() }], "別の作業"],
+    ["部分一致のみ", [{ ...deadline, title: "図版" }], "別の作業"],
+  ] as const)("対象が決まらない締切を確認に残し、追加も変更もしない（%s）", async (_, extracted, first) => {
+    const { db, tasks, items, writes } = fakeDb();
+    tasks[0] = task(slidesId, first);
+    tasks.push(task(crypto.randomUUID(), title));
+    stubModel({ call_outcome: { summary: "", items: extracted } });
+    await post(db, `/calls/${callId}/finish`, { transcript: "fixture" });
+    const expected = extracted.filter(item => item.dueAt).map(item =>
+      ({ item_group: "plan", detail: { taskId: null, taskTitle: null, dueAt: item.dueAt } }));
+    expect(items).toMatchObject(expected);
+    const oldClient = await post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) });
+    expect(oldClient.status).toBe(409);
+    expect(writes.some(w => w.table === "rpc/fm_apply_call_review")).toBe(false);
+    expect((await post(db, `/calls/${callId}/apply`, { acceptedIds: [] })).status).toBe(200);
+    expect(tasks).toMatchObject([{ due_at: null }, { due_at: null }]);
+  });
+
+  it.each(["id", "completed"] as const)("同名でも明示した ID と未完了の範囲を守る（%s）", async mode => {
+    const { db, items, tasks } = fakeDb();
+    tasks[0] = task(slidesId, original);
+    tasks.push({ ...task(crypto.randomUUID(), title), completed_at: mode === "completed" ? now : null });
+    const taskId = mode === "id" ? slidesId.toUpperCase() : null;
+    stubModel({ call_outcome: { summary: "", items: [{ ...deadline, taskId }] } });
+    await post(db, `/calls/${callId}/finish`, { transcript: "fixture" });
+    expect(items).toMatchObject([{ item_group: "plan", detail: { taskId: slidesId, dueAt } }]);
+    expect((await post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) })).status).toBe(200);
+    expect(tasks).toMatchObject([{ due_at: dueAt }, { due_at: null }]);
+  });
+
+  it("同名の作業が複数なら番号のないメモの締切を別の変更に結び付けず、確認に残す", async () => {
+    const { db, tasks, items } = fakeDb();
+    tasks[0] = task(slidesId, original);
+    tasks.push(task(crypto.randomUUID(), title));
+    stubModel({ call_outcome: { summary: "", items: [{ ...deadline, taskId: slidesId, dueAt: null, startAt }] } });
+    await post(db, `/calls/${callId}/finish`, { noted: [deadline] });
+    expect(items).toMatchObject([
+      { item_group: "plan", detail: { taskId: slidesId, startAt, dueAt: null } },
+      { item_group: "plan", detail: { taskId: null, taskTitle: null, dueAt } },
+    ]);
+  });
+
+  it("日時が含まれても対象不明の締切を隠さず、単発予定になりうる題名は保存しない", async () => {
+    const { db, items, writes } = fakeDb();
+    const name = "非公開の項目";
+    stubModel({ call_outcome: { summary: "", items: [{ ...deadline, title: name }] } });
+    await post(db, `/calls/${callId}/finish`, { transcript: ["本人:", name, "明日18時"].join(" ") });
+    expect(items).toMatchObject([{ item_group: "plan", detail: { taskId: null, taskTitle: null, dueAt } }]);
+    expect(JSON.stringify(writes)).not.toContain(name);
+  });
+
+  it("番号のないメモの締切を、別々に抽出された同じ作業と開始に補う", async () => {
+    const { db, items, tasks } = fakeDb();
+    tasks[0] = task(slidesId, original);
+    stubModel({ call_outcome: { summary: "", items: [added, { ...deadline, dueAt: null, startAt }] } });
+    await post(db, `/calls/${callId}/finish`, { noted: [deadline] });
+    expect(items).toMatchObject([{ item_group: "plan", detail: { taskId: slidesId, dueAt, startAt } }]);
+  });
+
+  it("読めない締切は内容を保存せず、締切なしのタスクとして反映しない", async () => {
+    const { db, items, writes } = fakeDb();
+    const invalid = "2026-02-30";
+    stubModel({ call_outcome: { summary: "", items: [{ ...added, notedIndex: 0 }] } });
+    await post(db, `/calls/${callId}/finish`, { noted: [{ ...added, dueAt: invalid }] });
+    expect(items).toMatchObject([{ item_group: "task", detail: { dueAt: null, invalidDue: true } }]);
+    expect(JSON.stringify(writes)).not.toContain(invalid);
+    expect((await post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) })).status).toBe(409);
+  });
+});
+
 describe("通話で合意した開始時刻", () => {
   const today = "2026-12-09T15:00:00+09:00";
   const tomorrow = "2026-12-10T10:00:00+09:00";
@@ -328,7 +446,7 @@ describe("通話で合意した開始時刻", () => {
   it.each([
     ["同名の未完了が複数", existing.title, existing, []],
     ["題名が部分一致", "別の作業", { ...existing, title: "英語プレゼン" }, []],
-    ["同名の新規と既存", "別の作業", existing, [{ ...added, title: existing.title, notedIndex: null }]],
+    ["同名の新規が複数", "別の作業", { ...existing, title: added.title }, [added, added]],
     ["IDと題名が別のタスク", "別の作業", { ...existing, taskId: otherId }, []],
   ] as const)("%sなら合意を推測で書き込まない",
     async (_, title, plan, extra) => {
@@ -675,6 +793,10 @@ describe("日時の形をそろえる", () => {
     ["2026-12-10T18:00", "2026-12-10T09:00:00.000Z"],
     ["2026-12-10 18:00:00", "2026-12-10T09:00:00.000Z"],
     ["2026-12-10", "2026-12-10T14:59:00.000Z"],
+    ["２０２６-１２-１０　１８：００", "2026-12-10T09:00:00.000Z"],
+    ["2026-12-10 18:00+09:00", "2026-12-10T18:00:00+09:00"],
+    ["2026-02-30", null],
+    ["2026-12-10 25:00", null],
     ["木曜の18時", null],
     ["12/10", null],
     ["2026-13-45T99:00:00+09:00", null],

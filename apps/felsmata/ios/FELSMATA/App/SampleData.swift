@@ -100,6 +100,13 @@ actor SampleServer {
             return try reply(SampleTasks.kinds)
         case ("GET", "task-weights", 2):
             return try reply(TaskWeightsResponse(weights: []))
+        case ("POST", "categories", 2):
+            struct Input: Decodable { let name: String; let color: String }
+            let input = try APIClient.decoder.decode(Input.self, from: body)
+            if let existing = categories.first(where: { $0.name == input.name }) { return try reply(existing, status: 201) }
+            let category = CategoryDTO(id: UUID(), name: input.name, color: input.color, position: categories.count)
+            categories.append(category)
+            return try reply(category, status: 201)
         case ("GET", "tasks", 2):
             return try reply(TasksResponse(categories: categories, tasks: tasks.rows))
         case ("POST", "tasks", 2):

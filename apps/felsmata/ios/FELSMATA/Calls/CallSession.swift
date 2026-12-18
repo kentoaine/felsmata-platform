@@ -33,6 +33,7 @@ final class CallSession: Identifiable {
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
+    var requiresPhoneReview: Bool { items.contains { !$0.canApply } }
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
     private(set) var degradedNote: String?
@@ -192,9 +193,12 @@ final class CallSession: Identifiable {
         guard existing != nil || noted.count < Self.notedLimit else { return false }
         if group == .plan, let start = item.startAt {
             slotTools.reserve(start: start, rest: item.title == "休息")
-            if let existing, noted[existing].startAt == nil { noted[existing].startAt = start }
         }
-        if existing != nil { return true }
+        if let existing {
+            if let due = item.dueAt { noted[existing].dueAt = due }
+            if noted[existing].startAt == nil { noted[existing].startAt = item.startAt }
+            return true
+        }
         noted.append(item)
         withAnimation(.easeOut(duration: 0.28)) { caught.append(group) }
         return true
@@ -303,7 +307,8 @@ final class CallSession: Identifiable {
         await store.refreshCalls()
     }
 
-    func apply() async -> Bool {
+    func apply(fromWatch: Bool = false) async -> Bool {
+        guard !fromWatch || !requiresPhoneReview else { return false }
         guard let callID, phase == .review, finishFailure == nil, !isApplying, !hasApplied else { return false }
         isApplying = true
         defer { isApplying = false }

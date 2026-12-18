@@ -15,7 +15,7 @@ struct TaskTreeStoreTests {
         let empty = try #require(store.task(task.id)?.tree)
         #expect(empty.unfinishedGoals.map(\.id) == [goal.id])
         #expect(empty.progress.total == task.progress.total - 1)
-        let replacement = NewTaskNode(parentId: goal.id, title: "要点を書く", isAction: true)
+        let replacement = NewTaskNode(parentId: goal.id, title: "要点を書く")
         try await store.editTree(.add(replacement), in: task.id)
         let refilled = try #require(store.task(task.id)?.tree)
         #expect(refilled.unfinishedGoals.isEmpty)
@@ -50,42 +50,34 @@ struct TaskTreeStoreTests {
         #expect(store.watchActionTitle == nil)
     }
 
-    @Test func sampleRoundTripsGoalActionTitleOrderAndLeafDeletion() async throws {
+    @Test func editingAHeadingPreservesItsCriteriaAndActionProgress() async throws {
         let server = SampleServer()
         let store = try #require(SampleData.store(server: server))
         await store.load()
         let task = try #require(store.nextAction?.task)
         let id = task.id
-        try await store.editTree(.root(title: "資料", goal: "資料を渡した。"), in: id)
-        #expect(store.task(id)?.goal == "資料を渡した。")
-        #expect(store.task(id)?.title == "資料")
-        let goal = NewTaskNode(parentId: nil, title: "図版", isAction: false, doneCriteria: "図が読める。")
-        let added = try await store.editTree(.add(goal), in: id)
-        let parent = try #require(added.fmTaskNodes?.first { $0.title == "図版" })
-        #expect(store.task(id)?.tree.rows.contains { $0.id == parent.id } == false)
-        let action = NewTaskNode(parentId: parent.id, title: "ラベルを付ける", isAction: true)
-        let updated = try await store.editTree(.add(action), in: id)
-        let leaf = try #require(updated.fmTaskNodes?.first { $0.parentId == parent.id })
+        let parent = try #require(task.tree.rows.last { $0.depth == 1 && !$0.node.isAction })
+        try #require(parent.node.doneCriteria != nil)
+        let action = NewTaskNode(parentId: parent.id, title: "ラベルを付ける")
+        try await store.editTree(.add(action), in: id)
+        let leaf = try #require(store.task(id)?.actions.first { $0.title == action.title })
         #expect(store.task(id)?.progress.total == task.progress.total + 1)
-        let patch = TaskNodePatch(title: "グラフ", doneCriteria: "軸に単位がある。", position: 0)
+        let patch = TaskNodePatch(title: "グラフ", position: 0)
         try await store.editTree(.edit(parent.id, patch), in: id)
         let first = try #require(store.task(id)?.tree.rows.first)
-        #expect(first.node.title == "グラフ" && first.node.doneCriteria == patch.doneCriteria)
-        #expect(first.progress == ActionProgress(done: 0, total: 1))
-        #expect(store.nextAction?.action.id == leaf.id)
-        try await store.editTree(.edit(leaf.id, TaskNodePatch(title: "単位を入れる")), in: id)
+        #expect(first.node.title == "グラフ" && first.node.doneCriteria == parent.node.doneCriteria)
+        #expect(first.progress == ActionProgress(done: parent.progress.done, total: parent.progress.total + 1))
+        try await store.editTree(.edit(leaf.id, TaskNodePatch(title: "単位を入れる", position: 0)), in: id)
         #expect(store.nextAction?.action.title == "単位を入れる")
         let save = try #require(store.toggle(action: leaf.id, in: id))
         await save.value
-        #expect(store.task(id)?.tree.rows.first?.progress.done == 1)
+        #expect(store.task(id)?.tree.rows.first?.progress.done == parent.progress.done + 1)
         let undo = try #require(store.toggle(action: leaf.id, in: id))
         await undo.value
-        #expect(store.task(id)?.tree.rows.first?.progress.done == 0)
+        #expect(store.task(id)?.tree.rows.first?.progress.done == parent.progress.done)
         try await store.editTree(.delete(leaf.id), in: id)
-        #expect(store.task(id)?.tree.rows.contains { $0.id == parent.id } == false)
+        #expect(store.task(id)?.tree.rows.first?.progress == parent.progress)
         #expect(store.task(id)?.progress == task.progress)
-        try await store.editTree(.delete(parent.id), in: id)
-        #expect(store.task(id)?.nodes.contains { $0.id == parent.id } == false)
         let requests = await server.requests
         #expect(requests.contains("DELETE /v1/nodes/\(leaf.id.uuidString.lowercased())"))
         #expect(requests.contains("GET /v1/tasks/\(id.uuidString.lowercased())"))
@@ -136,8 +128,8 @@ struct TaskTreeStoreTests {
         try #require(done.isDone)
         let requests = await server.requests
         let blocked: [TaskTreeEdit] = [
-            .add(NewTaskNode(parentId: nil, title: "提出", isAction: true)),
-            .edit(goal.id, TaskNodePatch(doneCriteria: "図がそろった。")),
+            .add(NewTaskNode(parentId: nil, title: "提出")),
+            .edit(goal.id, TaskNodePatch(title: "図版")),
             .edit(goal.id, TaskNodePatch(done: false)),
             .edit(action.id, TaskNodePatch(position: 1)),
             .edit(action.id, TaskNodePatch(done: true)),

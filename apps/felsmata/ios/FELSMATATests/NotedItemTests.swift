@@ -50,6 +50,50 @@ struct NotedItemTests {
         ])
     }
 
+    @Test(arguments: ["task", "plan"])
+    func laterNotesAddAndCorrectTheDeadlineWithoutReplacingTheFirstStart(group: String) throws {
+        let session = try resumed()
+        func note(_ due: String, _ start: String = "") throws {
+            let body = ["group": group, "title": "図版を作る", "due": due, "start": start]
+            let data = try JSONSerialization.data(withJSONObject: body)
+            #expect(session.handleTool(name: "note_item", parameters: data).text == "noted")
+        }
+        try note("", "2026-12-12 10:00")
+        try note("2026-12-14")
+        #expect(session.noted.first?.dueAt == "2026-12-14")
+        try note("2026-12-15 18:00", "2026-12-12 14:00")
+        try note("")
+        #expect(session.noted == [NotedItem(group: group, title: "図版を作る", dueAt: "2026-12-15 18:00", startAt: "2026-12-12 10:00")])
+    }
+
+    @Test func onlyIdentifiedDeadlineChangesAndNewTasksCanBeSelected() throws {
+        let detail = CallItemDetail(dueAt: "2026-12-15T14:59:00.000Z")
+        var row = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: "plan", title: "図版を作る", detail: detail)
+        var unresolved = try #require(ReviewItem(row, calendar: Timestamp.planCalendar))
+        #expect(unresolved.note.contains("締切 12/15 23:59"))
+        #expect(unresolved.note.contains("反映できません"))
+        #expect(!unresolved.on)
+        unresolved.on = true
+        row.id = UUID()
+        row.detail.taskId = UUID()
+        let change = try #require(ReviewItem(row, calendar: Timestamp.planCalendar))
+        #expect(change.note == "締切 12/15 23:59")
+        row = CallItemDTO(id: UUID(), callId: row.callId, itemGroup: "task", title: "表を作る", detail: detail)
+        let added = try #require(ReviewItem(row, calendar: Timestamp.planCalendar))
+        #expect(added.note == change.note)
+        #expect(ReviewSelection([unresolved, change, added]).ids == [change.id, added.id])
+    }
+
+    @Test(arguments: ["task", "plan"])
+    func unreadableDeadlineIsVisibleAndCannotBeApplied(group: String) throws {
+        let detail = try APIClient.decoder.decode(CallItemDetail.self, from: Data(#"{"invalidDue":true}"#.utf8))
+        let item = CallItemDTO(id: UUID(), callId: UUID(), itemGroup: group, title: "図版を作る", detail: detail)
+        let review = try #require(ReviewItem(item))
+        #expect(review.note.contains("締切を読み取れません"))
+        #expect(!review.canApply && !review.on)
+        #expect(ReviewSelection([review]).ids.isEmpty)
+    }
+
     @Test func clippingCountsUtf16AndKeepsGraphemesWhole() {
         #expect("あいう".clipped(toUTF16: 2) == "あい")
         #expect("a👨‍👩‍👧b".clipped(toUTF16: 3) == "a")

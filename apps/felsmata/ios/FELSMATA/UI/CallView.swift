@@ -227,8 +227,9 @@ struct CallSessionView: View {
     }
 
     private var review: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(session.items.isEmpty ? "おつかれさま" : "反映する？")
+        let canApply = session.items.contains(where: \.canApply)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(session.items.isEmpty ? "おつかれさま" : canApply ? "反映する？" : "通話の確認")
                 .font(.system(size: 24, weight: .bold))
                 .padding(.top, 20)
                 .padding(.bottom, 12)
@@ -278,8 +279,8 @@ struct CallSessionView: View {
                     .accessibilityLabel("理由 \(reason)")
             }
 
-            let count = session.items.filter(\.on).count
-            if !session.items.isEmpty {
+            let count = session.items.filter { $0.canApply && $0.on }.count
+            if canApply {
                 reviewButton(session.selectionLocked ? "もう一度保存" : "\(count)", symbol: "checkmark") {
                     Task {
                         guard await session.apply(), session.decomposeFailedCount == 0 else { return }
@@ -290,7 +291,7 @@ struct CallSessionView: View {
                 .accessibilityLabel(session.selectionLocked ? "もう一度保存" : "\(count)件を反映")
             }
 
-            Button(session.items.isEmpty || session.selectionLocked ? "閉じる" : "しない") {
+            Button(!canApply || session.selectionLocked ? "閉じる" : "しない") {
                 store.activeCall = nil
                 Task { await session.skipAll() }
             }
@@ -359,18 +360,19 @@ struct CallSessionView: View {
                                     Label(item.title, systemImage: rule.symbol)
                                         .font(.system(size: 15, weight: .semibold)).monospacedDigit()
                                 } else {
-                                    Text(item.title).font(.system(size: 15, weight: .semibold))
+                                    Text(item.title).font(.subheadline.weight(.semibold))
                                 }
                                 if !item.note.isEmpty {
                                     Text(item.note)
-                                        .font(.system(size: 12, weight: .semibold))
+                                        .font(.caption.weight(.semibold))
                                         .monospacedDigit()
-                                        .foregroundStyle(Theme.text3)
+                                        .foregroundStyle(Theme.text2)
+                                        .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
                         }
                         .tint(Theme.fill)
-                        .disabled(session.selectionLocked)
+                        .disabled(session.selectionLocked || !item.canApply)
                         .frame(minHeight: 56)
                     }
                 }

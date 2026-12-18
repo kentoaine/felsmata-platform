@@ -117,26 +117,22 @@ function incompatibleReview(req: HonoRequest, item: CallItemRow): boolean {
     || (missed.data?.adjustsTime === true && req.query("supportsEveningShifts") !== "true");
 }
 
-const OFFSET_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
-const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})(?::\d{2})?$/;
-const LOCAL_DATE = /^(\d{4}-\d{2}-\d{2})$/;
+const dateOnly = z.iso.date();
+const dateTime = z.iso.datetime({ local: true, offset: true });
 
 /** モデルが返した日時を、オフセット付きの ISO にそろえる。オフセットの無い日時は本人のタイムゾーンとして読む。 */
-export function normalizeDateTime(value: string | null, timeZone: string): string | null {
-  const text = value?.trim() ?? "";
-  if (OFFSET_DATE_TIME.test(text)) return Number.isNaN(Date.parse(text)) ? null : text;
-  const local = LOCAL_DATE_TIME.exec(text);
-  if (local?.[1]) return new Date(atLocal(local[1], Number(local[2]) * 60 + Number(local[3]), timeZone)).toISOString();
-  const day = LOCAL_DATE.exec(text);
-  if (day?.[1]) return new Date(atLocal(day[1], 23 * 60 + 59, timeZone)).toISOString();
-  return null;
+export function normalizeDateTime(value: string | null, timeZone: string, field: "due" | "start" = "due"): string | null {
+  const text = value?.normalize("NFKC").trim().replace(" ", "T").replace(/(T\d{2}:\d{2})(?=Z|[+-])/, "$1:00");
+  if (!text) return null;
+  if (field === "due" && dateOnly.safeParse(text).success) return new Date(atLocal(text, 23 * 60 + 59, timeZone)).toISOString();
+  if (!dateTime.safeParse(text).success) return null;
+  if (/(?:Z|[+-]\d{2}:\d{2})$/.test(text)) return Number.isNaN(Date.parse(text)) ? null : text;
+  const minutes = Number(text.slice(11, 13)) * 60 + Number(text.slice(14, 16));
+  return new Date(atLocal(text.slice(0, 10), minutes, timeZone) + Number(text.slice(17)) * 1000).toISOString();
 }
 
-const startTime = z.iso.datetime({ local: true, offset: true });
 function normalizeStart(value: string | null, timeZone: string): string | null {
-  const time = value?.trim().replace(" ", "T");
-  if (!time || !startTime.safeParse(time).success) return null;
-  return normalizeDateTime(time, timeZone);
+  return normalizeDateTime(value, timeZone, "start");
 }
 
 async function elevenLabs<S extends z.ZodType>(env: Env, path: string, schema: S): Promise<z.infer<S>> {
@@ -158,10 +154,8 @@ function memoryCandidate(text: string) {
 
 type ReviewRow = { item_group: CallItemRow["item_group"]; title: string; detail: z.infer<typeof itemDetail> };
 
-/** 抽出した1件を、確認画面に出して反映できる形にする。既存タスクを指す task は、そのタスクの置き直し（plan）にする。 */
-function rowOf(item: Extracted, open: Map<string, PlanningTask>, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
-  const target = item.taskId ? open.get(item.taskId.toLowerCase()) : undefined;
-  const group = item.group === "task" && target ? "plan" : item.group;
+function rowOf(item: Extracted, timeZone: string, weights: readonly CurrentWeight[]): ReviewRow {
+  const group = item.group === "task" && item.taskId ? "plan" : item.group;
   const kind = group === "task" ? item.kind : null;
   if (group === "memory" && item.callRule && !item.weight) {
     return { item_group: group, title: ruleTitle(item.callRule), detail: itemDetail.parse({ callRule: item.callRule }) };
@@ -177,12 +171,11 @@ function rowOf(item: Extracted, open: Map<string, PlanningTask>, timeZone: strin
       quantity: kind === null || !hasCountUnit(kind) ? null : inRangeQuantity(taskKindSpec(kind), item.quantity),
       weight: reflected?.weight ?? null,
       callRule: null,
-      dueAt: normalizeDateTime(item.dueAt, timeZone),
-      startAt: normalizeStart(item.startAt, timeZone),
+      ...reviewTimes(item, timeZone),
       category: item.category,
       goal: item.goal,
-      taskId: group === "plan" ? target?.id ?? null : null,
-      taskTitle: group === "plan" ? target?.title ?? null : null,
+      taskId: group === "plan" ? item.taskId : null,
+      taskTitle: null,
       lasting: item.lasting,
     },
   };
@@ -199,6 +192,7 @@ const itemDetail = z.object({
   restMinutes: restMinutes.optional(),
   summaryFromApproval: z.literal(true).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
+  invalidDue: z.boolean().optional(),
   startAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
   category: z.string().nullable().default(null),
   goal: z.string().nullable().default(null),
@@ -241,9 +235,9 @@ function extractionPrompt(input: {
   return [
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
     "通話の中で合意したこと、本人が口にしたやること・締切・事情だけを取り出す。話に出ていないことを作らない。",
-    "いまあるタスクの締切や開始の合意は plan にする。話し方が違っても対象が1件に決まれば一覧の id を taskId に、題名を title にそのまま写し、合意した開始を startAt に入れる。推測で選ばない。",
+    "既存タスクは締切だけの変更でも plan 1件にまとめる。対象が1件に決まれば一覧の id を taskId に、題名を title にそのまま写す。変更後の締切は dueAt、合意した開始だけを startAt に入れる。同じ作業を task にも出さない。対象が不明なら推測で選ばず taskId を null にする。",
     "新しいやることは task 1件にまとめる。締切は dueAt、ゴールは goal。本人が最初の作業を始める時刻に合意したら、その task 自身の startAt に入れる。taskId と oneOff は null。別の plan を作らない。",
-    "通話中のメモが新規の task とその開始の plan に分かれていても同じ task にまとめ、notedIndex は task の番号にする。例「図版を作る。明日10時からやる」なら task「図版を作る」に明日10時の startAt。提案だけ、辞退、撤回、日付だけなら開始は null。",
+    "通話中のメモが新規の task とその締切・開始の plan に分かれていても同じ task にまとめ、notedIndex は task の番号にする。例「図版を作る。明日10時からやる」なら task「図版を作る」に明日10時の startAt。提案だけ、辞退、撤回、日付だけなら開始は null。",
     "その日だけの約束・外出・実験・やりたいことは、本人が日と開始を明言した場合だけplanにして、startAtとoneOffに根拠の行番号と終了日時（言っていなければnull）を入れる。午後だけなら12時開始。題名は本人の発言から日時を除いた短い連続する語を使う。",
     "既存タスク、繰り返し、提案、仮定、辞退、撤回、体調の話を単発の予定にしない。単発の予定はtaskId・actionCount・区分・ゴール・締切をnull、lastingをfalseにし、summaryや他の項目、記憶には一切書かない。",
     "休息は本人が開始時刻に合意した場合だけ、題名「休息」の plan に startAt と restMinutes を入れ、taskId は null にする。提案だけ・断ったものは出さない。休息と体調の理由は summary や memory に書かない。",
@@ -287,53 +281,71 @@ function notedTimes(item: NotedItem): string {
   return times.length > 0 ? `[${times.join("・")}]` : "";
 }
 
-/** メモの締切と始める時刻を、抽出が落とした欄にだけ補う。 */
-function withNotedTimes(row: ReviewRow, note: NotedItem | undefined, timeZone: string): ReviewRow {
-  if (!note || row.detail.callRule) return row;
-  return {
-    ...row,
-    detail: {
-      ...row.detail,
-      dueAt: row.detail.dueAt ?? normalizeDateTime(note.dueAt, timeZone),
-      startAt: row.detail.startAt ?? normalizeStart(note.startAt, timeZone),
-    },
-  };
+function reviewTimes(item: NotedItem, timeZone: string) {
+  const dueAt = normalizeDateTime(item.dueAt, timeZone);
+  const startAt = normalizeStart(item.startAt, timeZone);
+  return { dueAt, startAt, ...(!dueAt && item.dueAt?.trim() ? { invalidDue: true } : {}) };
 }
 
-function linkTaskStarts<T extends ReviewRow>(rows: T[], open: PlanningTask[]): T[] {
-  const uniqueByTitle = new Map<string, PlanningTask | T | null>();
-  for (const task of [...open, ...rows.filter(row => row.item_group === "task")]) {
+function fillMissingTimes(detail: ReviewRow["detail"], other: ReturnType<typeof reviewTimes>) {
+  detail.dueAt ??= other.dueAt;
+  detail.startAt ??= other.startAt;
+  if (detail.dueAt) delete detail.invalidDue;
+  else if (other.invalidDue) detail.invalidDue = true;
+}
+
+function uniqueByTitle<T extends { title: string }>(tasks: T[]) {
+  const index = new Map<string, T | null>();
+  for (const task of tasks) {
     const key = titleKey(task.title);
-    uniqueByTitle.set(key, uniqueByTitle.has(key) ? null : task);
+    index.set(key, index.has(key) ? null : task);
   }
-  const plans = rows.filter(row => row.item_group === "plan");
+  return index;
+}
+
+function linkTaskChanges<T extends ReviewRow>(rows: T[], open: PlanningTask[], existing: Map<string, PlanningTask | null>): T[] {
+  const byId = new Map(open.map(task => [task.id.toLowerCase(), task]));
+  const added = uniqueByTitle(rows.filter(row => row.item_group === "task" && !existing.has(titleKey(row.title))));
+  const changes = new Map<PlanningTask | T, T[]>();
   const merged = new Set<T>();
-  for (const plan of plans) {
-    const { taskId, taskTitle, startAt, dueAt } = plan.detail;
-    if (!startAt) continue;
-    const key = titleKey(plan.title);
-    if (taskId && taskTitle) {
-      if (uniqueByTitle.has(key) && titleKey(taskTitle) !== key) {
-        plan.detail.taskId = null;
-        plan.detail.taskTitle = null;
-      } else plan.title = taskTitle;
-      continue;
+  for (const row of rows) {
+    if (row.item_group === "memory") continue;
+    const key = titleKey(row.title);
+    if (row.item_group === "task") {
+      if (!existing.has(key)) continue;
+      row.item_group = "plan";
+      row.detail.kind = null;
+      row.detail.quantity = null;
+      if (!row.detail.startAt && !row.detail.dueAt && !row.detail.invalidDue && !row.detail.actionCount
+        && rows.some(other => other !== row && other.item_group === "plan" && titleKey(other.title) === key)) {
+        merged.add(row);
+        continue;
+      }
     }
-    const target = uniqueByTitle.get(key);
-    if (!target) continue;
-    if (plans.some(other => other !== plan && titleKey(other.detail.taskTitle ?? other.title) === key && other.detail.startAt
-      && Date.parse(other.detail.startAt) !== Date.parse(startAt))) continue;
-    if ("item_group" in target) {
-      if (target.detail.startAt && Date.parse(target.detail.startAt) !== Date.parse(startAt)) continue;
-      if (target.detail.dueAt && dueAt && Date.parse(target.detail.dueAt) !== Date.parse(dueAt)) continue;
-      target.detail.startAt ??= startAt;
-      target.detail.actionCount ??= plan.detail.actionCount;
-      target.detail.dueAt ??= dueAt;
-      merged.add(plan);
-    } else {
-      plan.title = target.title;
-      plan.detail.taskId = target.id;
-      plan.detail.taskTitle = target.title;
+    const id = row.detail.taskId;
+    row.detail.taskId = null;
+    const target = id ? byId.get(id.toLowerCase()) : existing.has(key) ? existing.get(key) : added.get(key);
+    if (!target || (id && titleKey(target.title) !== key && (existing.has(key) || added.has(key)))) continue;
+    const parts = changes.get(target) ?? [];
+    parts.push(row);
+    changes.set(target, parts);
+  }
+  for (const [target, parts] of changes) {
+    const change = "item_group" in target ? target : parts[0];
+    if (!change) continue;
+    const conflicts = (field: "startAt" | "dueAt") => new Set([change, ...parts].flatMap(row =>
+      row.detail[field] ? [Date.parse(row.detail[field])] : [])).size > 1;
+    if (conflicts("startAt") || conflicts("dueAt")) continue;
+    if (!("item_group" in target)) {
+      change.title = target.title;
+      change.detail.taskId = target.id;
+      change.detail.taskTitle = target.title;
+    }
+    for (const part of parts) {
+      if (part === change) continue;
+      fillMissingTimes(change.detail, part.detail);
+      change.detail.actionCount ??= part.detail.actionCount;
+      merged.add(part);
     }
   }
   return rows.filter(row => !merged.has(row));
@@ -371,6 +383,7 @@ function applyChanges(items: CallItemRow[], now: number) {
   const weights: { item_id: string; kind: string; phase_key: string; multiplier: number; skip: boolean }[] = [];
   for (const item of items) {
     const detail = itemDetail.parse(item.detail);
+    if (detail.invalidDue && item.item_group !== "memory") throw new HttpError(409, "call_items_changed");
     if (item.item_group === "memory" && (detail.callRule || detail.memoryChange)) continue;
     const category = (detail.category ?? "").trim().slice(0, 24) || null;
     if (item.item_group === "task") {
@@ -386,6 +399,7 @@ function applyChanges(items: CallItemRow[], now: number) {
         item_id: item.id, kind: detail.weight.kind, phase_key: detail.weight.phaseKey, multiplier: detail.weight.multiplier, skip: detail.weight.skip,
       });
     } else if (item.item_group === "plan") {
+      if (detail.dueAt && !detail.taskId && !detail.taskTitle) throw new HttpError(409, "call_items_changed");
       if ((detail.taskId ?? detail.taskTitle) && (detail.dueAt ?? detail.startAt)) {
         plans.push({ item_id: item.id, task_id: detail.taskId, task_title: detail.taskTitle, due_at: detail.dueAt, planned_at: detail.startAt });
       }
@@ -484,7 +498,7 @@ export const calls = new Hono<AppEnv>()
     const supportsChanges = c.req.query("supportsMemoryChanges") === "true";
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
-    const [[record], categories, open, confirmed, memories, weights] = await Promise.all([
+    const [[record], categories, tasks, confirmed, memories, weights] = await Promise.all([
       db.select("fm_calls", `select=*&id=eq.${callId}`, callRow.extend({ missed_call: missedCall.nullish() })),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
@@ -493,6 +507,7 @@ export const calls = new Hono<AppEnv>()
       loadCallWeights(db),
     ]);
     if (!record) throw new HttpError(404, "call_not_found");
+    const open = tasks.filter(task => task.status === "open" && !task.completed_at);
     const { missed_call: question, ...started } = record;
     const missed = question && started.kind !== "nudge" && c.req.query("supportsMissedCalls") === "true" ? question : undefined;
     // 文字起こしは ElevenLabs から取りに行かない。端末が送ってきた分だけを使い、向こうの記録はここで消す。
@@ -578,11 +593,16 @@ export const calls = new Hono<AppEnv>()
       ? [item.placementRule] : []);
     const placementItems = localPlacements(callId, placements, lines);
     const restItems = regular.filter(isRest);
-    const openById = new Map(open.map((task) => [task.id.toLowerCase(), task]));
-    const candidates = lastRuleOnly(lastWeightOnly(regular.filter((item) => !isRest(item)).map((item) => ({
-      call_id: callId,
-      ...withNotedTimes(rowOf(item, openById, c.env.TIME_ZONE, weights), item.notedIndex === null ? undefined : noted[item.notedIndex], c.env.TIME_ZONE),
-    }))))
+    const existing = uniqueByTitle(open);
+    const candidates = lastRuleOnly(lastWeightOnly(regular.filter((item) => !isRest(item)).map((item) => {
+      const row = rowOf(item, c.env.TIME_ZONE, weights);
+      const note = noted[item.notedIndex ?? -1];
+      if (note && note.group !== "memory" && row.item_group !== "memory" && !privateText(note.title)) {
+        if (!row.detail.taskId && !existing.has(titleKey(row.title)) && existing.has(titleKey(note.title))) row.title = note.title;
+        fillMissingTimes(row.detail, reviewTimes(note, c.env.TIME_ZONE));
+      }
+      return { call_id: callId, ...row };
+    })))
       .filter((row) => row.title.length > 0 && !confirmedKeys.has(itemKey(row.item_group, row.title)));
     const rowKeys = new Set(candidates.map((row) => itemKey(row.item_group, row.title)));
     const coveredNotes = new Set(result.items.flatMap((item) => (item.notedIndex === null ? [] : [item.notedIndex])));
@@ -591,29 +611,48 @@ export const calls = new Hono<AppEnv>()
     const ruleTitles = new Set([...renamed, ...candidates.filter(row => row.detail.callRule || row.detail.weight)]
       .map(item => titleKey(item.title)));
     const modelTitles = new Set([...candidates, ...renamed, ...restItems, ...reasons].map((item) => titleKey(item.title)));
-    const openTitles = new Set("summary" in result ? open.map((task) => titleKey(task.title)) : []);
-    const startsWithoutId = new Set(candidates.filter(row => row.item_group === "plan" && !row.detail.taskId && row.detail.startAt)
-      .map(row => titleKey(row.title)));
-    const floor = noted.filter((item, index) => !isRestNote(item) && !privateText(item.title)
-      && !(item.group === "memory" && missedNote(item.title))
-      && !coveredNotes.has(index) && (!modelTitles.has(titleKey(item.title))
-        || (item.group === "task" && startsWithoutId.has(titleKey(item.title)))
-        || (item.group === "plan" && item.startAt && rowKeys.has(itemKey("task", item.title))))
-      && !(item.group === "task" && openTitles.has(titleKey(item.title))));
-    for (const item of floor) {
+    const unbound = candidates.filter(row => row.item_group === "plan" && !row.detail.taskId);
+    const timeNotes: NotedItem[] = [];
+    for (const [index, item] of noted.entries()) {
+      if (coveredNotes.has(index) || isRestNote(item) || privateText(item.title) || (item.group === "memory" && missedNote(item.title))) continue;
+      const title = titleKey(item.title);
+      const newTask = item.group === "task" && !existing.has(title) && !rowKeys.has(itemKey("task", item.title))
+        && unbound.some(row => titleKey(row.title) === title && (row.detail.startAt || row.detail.dueAt || row.detail.invalidDue || item.dueAt || item.startAt));
+      if (modelTitles.has(title) && !newTask) {
+        if (item.group !== "memory" && (item.dueAt || item.startAt)) timeNotes.push(item);
+        continue;
+      }
+      if (item.group === "task" && existing.has(title) && "summary" in result && !item.startAt && !item.dueAt) continue;
       const key = itemKey(item.group, item.title);
       if (rowKeys.has(key)) continue;
       candidates.push({
         call_id: callId, item_group: item.group, title: item.title,
-        detail: itemDetail.parse({
-          dueAt: item.group === "memory" ? null : normalizeDateTime(item.dueAt, c.env.TIME_ZONE),
-          startAt: item.group === "memory" ? null : normalizeStart(item.startAt, c.env.TIME_ZONE),
-        }),
+        detail: itemDetail.parse(item.group === "memory" ? {} : reviewTimes(item, c.env.TIME_ZONE)),
       });
       rowKeys.add(key);
     }
-    const rows = linkTaskStarts(candidates, open).filter(row => !unlinkedPlan(row));
+    const linked = linkTaskChanges(candidates, open, existing);
+    const linkedByTitle = uniqueByTitle(linked.filter(row => row.item_group !== "memory"));
+    for (const note of timeNotes) {
+      const key = titleKey(note.title);
+      const match = linkedByTitle.get(key);
+      const times = reviewTimes(note, c.env.TIME_ZONE);
+      if (match && (!match.detail.taskId || existing.get(key) !== null)) {
+        fillMissingTimes(match.detail, times);
+      } else if (note.dueAt && linkedByTitle.has(key) && !linked.some(row => titleKey(row.title) === key && row.detail.dueAt)) {
+        linked.push({ call_id: callId, item_group: "plan", title: note.title, detail: itemDetail.parse(times) });
+      }
+    }
+    const rows = linked.flatMap(row => {
+      if (confirmedKeys.has(itemKey(row.item_group, row.title))) return [];
+      if (!unlinkedPlan(row)) return [row];
+      const { dueAt, invalidDue } = row.detail;
+      if (row.item_group !== "plan" || !(dueAt || invalidDue)) return [];
+      const title = existing.has(titleKey(row.title)) ? row.title : "締切の変更";
+      return [{ ...row, title, detail: itemDetail.parse({ dueAt, invalidDue }) }];
+    });
     const summaryFromApproval = !!question || !!counts || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
+      || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
       || ("summary" in result && !suitableMemory(result.summary))
       || noted.some((item) => item.group === "memory" && mentionsPlacement(item.title))
       || restItems.length > 0 || restNotes.length > 0 || ("summary" in result && result.summary.includes("休息"));

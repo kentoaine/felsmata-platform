@@ -10,7 +10,7 @@
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
 通話の終わりと Worker の定期実行で会話ごと消す。zero_retention_mode は使わない（本人が 2026-10-31 に、Luna を保つため一時保持と通話後削除を承認）。
 通話はサーバーが発行する conversation token で始めるので、エージェント ID だけでは話せないよう認証を必須にする。
-声を変えるときは環境変数 FELSMATA_VOICE_ID を使う。通話のモデルは AGENT_LLM に固定する。
+声を変えるときは環境変数 FELSMATA_VOICE_ID を使う。通話の主モデルと予備モデルは AGENT_LLMS の順に固定する。
 既定の声は「Goro - Kansai/Osaka Dialect」。関西弁の話者から作られた日本語の声で、旧アプリで本人が試聴して選んだ。
 TTS のモデルと数値も、そのとき本人が承認した組み合わせ（音声タグなし）に合わせている。
 """
@@ -41,7 +41,7 @@ HERE = pathlib.Path(__file__).parent
 
 VOICE_ID = "OixLI492Bx532sSKQRim"
 TTS_MODEL = "eleven_v4_turbo"
-AGENT_LLM = "gpt-6.1-terra"
+AGENT_LLMS = ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna")
 
 PLACEHOLDERS = {
     "call_kind": "manual",
@@ -73,7 +73,7 @@ NOTE_TOOL = {
         "properties": {
             "group": {
                 "type": "string",
-                "description": "task=新しいやること / plan=いつ何をやるかの合意 / memory=本人の好みや生活の事情（家では集中しにくい、図書館だと進む、夜のほうが重い作業が進む、ゼミは水曜3限など）。体調・病気・薬・休息・座標は記憶に入れない。",
+                "description": "task=新しいやること / plan=既存タスクの締切変更や、いつ何をやるかの合意 / memory=本人の好みや生活の事情（家では集中しにくい、図書館だと進む、夜のほうが重い作業が進む、ゼミは水曜3限など）。体調・病気・薬・休息・座標は記憶に入れない。",
                 "enum": ["task", "plan", "memory"],
             },
             "title": {"type": "string", "description": "拾った内容を短い日本語で。40字まで。タスクの締切や合意した開始日時は別の欄に入れる。個数や所要時間は題名に含めない。"},
@@ -139,7 +139,11 @@ def post(path: str, body: dict, key: str) -> dict:
 
 
 def prompt_settings(with_prompt: bool) -> dict:
-    settings = {"llm": AGENT_LLM}
+    primary, *backups = AGENT_LLMS
+    settings = {
+        "llm": primary,
+        "backup_llm_config": {"preference": "override", "order": backups},
+    }
     if with_prompt:
         settings["prompt"] = (HERE / "system-prompt.md").read_text()
     return settings
@@ -210,8 +214,10 @@ def check_settings(agent: dict, *, tools_key: str | None = None) -> None:
             sys.exit(f"privacy.{name} が {privacy.get(name)!r} のまま（期待 {value!r}）。")
     if (settings.get("auth") or {}).get("enable_auth") is not True:
         sys.exit("auth.enable_auth が true になっていない。")
-    if agent_prompt(agent).get("llm") != AGENT_LLM:
-        sys.exit(f"conversation_config.agent.prompt.llm が {AGENT_LLM} になっていない。")
+    prompt = agent_prompt(agent)
+    for name, value in prompt_settings(with_prompt=False).items():
+        if prompt.get(name) != value:
+            sys.exit(f"conversation_config.agent.prompt.{name} が {value} になっていない。")
     if tools_key is not None:
         connected = connected_tools(agent, tools_key)
         missing = [name for name in TOOLS if name not in connected]

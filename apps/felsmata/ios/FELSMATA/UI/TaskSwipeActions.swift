@@ -35,8 +35,6 @@ struct TaskSwipeActions: ViewModifier {
                 .contentShape(Rectangle())
                 .gesture(TaskPan(action: drag))
                 .sensoryFeedback(.impact(weight: .medium), trigger: reached) { _, reached in reached }
-                .accessibilityAction(named: Text(isDone ? "未完了に戻す" : "完了にする")) { perform(.completion) }
-                .accessibilityAction(named: "削除") { perform(.confirmDeletion) }
                 .onDisappear {
                     if swipe.action(for: id) != nil { swipe.close() }
                     translation = 0

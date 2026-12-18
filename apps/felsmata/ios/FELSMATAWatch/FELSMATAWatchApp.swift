@@ -134,7 +134,10 @@ struct WatchCallView: View {
                     ProgressView().tint(Theme.action)
                     Text("まとめています").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text2)
                 }
-            case .review: summary
+            case .review:
+                if model.call.requiresPhoneReview == true {
+                    Label("iPhone で締切を確認", systemImage: "iphone")
+                } else { summary }
             case .failed:
                 WatchDoneView(symbol: "iphone.slash", text: "iPhone につながらない") { model.send(.closeCall) }
             }

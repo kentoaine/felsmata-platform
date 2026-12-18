@@ -115,6 +115,16 @@ begin
     then raise exception '承認済みの plan に記憶を添えて再送できた'; end if;
 
   insert into public.fm_calls (kind) values ('manual') returning id into call;
+  insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', 'スライド') returning id into plan_item;
+  plans := jsonb_build_array(jsonb_build_object('item_id', plan_item, 'task_id', new_task,
+    'task_title', 'スライド', 'planned_at', null, 'due_at', '2026-12-21 23:59+09'));
+  if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', plans, '[]', '[]', colors, true) is distinct from 1
+    then raise exception '締切だけの承認に失敗した'; end if;
+  if not exists (select 1 from public.fm_tasks where id = new_task
+      and planned_at = '2026-12-19 14:00+09' and due_at = '2026-12-21 23:59+09')
+    then raise exception '締切だけの変更で開始が変わったか、締切が更新されなかった'; end if;
+
+  insert into public.fm_calls (kind) values ('manual') returning id into call;
   insert into public.fm_call_items (call_id, item_group, title) values (call, 'plan', '時刻のない合意') returning id into plan_item;
   if public.fm_apply_call_review(call, array[plan_item], '[]', '[]', '[]', '[]', '[]', colors, true) is distinct from 1
     then raise exception 'タスクと時刻のない plan の承認に失敗した'; end if;

@@ -28,7 +28,7 @@ struct TasksView<CardContent: View>: View {
                 ScreenHeader(title: "タスク")
 
                 HStack(spacing: 4) {
-                    CategoryBar(selection: category, includesAll: true) { category = $0 }
+                    CategoryBar(selection: category, includesAll: true) { category = $0?.name }
                     Button {
                         store.startCall()
                     } label: {

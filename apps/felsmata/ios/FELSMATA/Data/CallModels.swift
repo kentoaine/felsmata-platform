@@ -73,6 +73,7 @@ struct CallItemDetail: Codable, Equatable {
     var minutes: Int?
     var actionCount: Int?
     var dueAt: String?
+    var invalidDue: Bool?
     var startAt: String?
     var taskId: UUID?
     var category: String?

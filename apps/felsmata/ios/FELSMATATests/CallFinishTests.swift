@@ -321,7 +321,8 @@ struct CallFinishTests {
         let call = callID.uuidString.lowercased()
         let pending = #"{"calls":[{"call":{"id":"\#(call)","kind":"evening","started_at":"2026-12-08T00:19:15Z","ended_at":"2026-12-08T00:22:30Z","summary":""},"#
             + #""items":[{"id":"\#(itemID)","call_id":"\#(call)","item_group":"plan","title":"英語のスライドを19時から","#
-            + #""detail":{"startAt":"2026-12-09T19:00:00+09:00","taskId":"8b0a8e43-5b2f-4f7e-9a51-0d6f0d1c2a11"},"accepted":null}]}]}"#
+            + #""detail":{"startAt":"2026-12-09T19:00:00+09:00","dueAt":"2026-12-10T18:00:00+09:00","taskId":"8b0a8e43-5b2f-4f7e-9a51-0d6f0d1c2a11"},"accepted":null},"#
+            + #"{"id":"\#(UUID())","call_id":"\#(call)","item_group":"plan","title":"図版を作る","detail":{"dueAt":"2026-12-10T18:00:00+09:00"},"accepted":null}]}]}"#
         let server = FinishServer(callID: callID, finishReplies: [], applyReplies: [(200, #"{"applied":1,"decomposed":0}"#)], pending: pending)
         let store = try store(server)
 
@@ -330,8 +331,13 @@ struct CallFinishTests {
         store.resumeReview(waiting)
         let session = try #require(store.activeCall)
         #expect(session.phase == .review)
-        #expect(session.items.map(\.title) == ["英語のスライドを19時から"])
+        #expect(session.items.map(\.title) == ["英語のスライドを19時から", "図版を作る"])
         #expect(session.items.first?.note.hasPrefix("▶") == true)
+        #expect(session.items.first?.note.contains("締切") == true)
+        #expect(session.items.last?.canApply == false)
+        #expect(session.requiresPhoneReview)
+        #expect(!(await session.apply(fromWatch: true)))
+        #expect(await server.applyBodies.isEmpty)
 
         #expect(await session.apply())
         let requests = try await server.applyBodies.map { try JSONDecoder().decode([String: [String]].self, from: $0) }

@@ -158,18 +158,15 @@ struct TaskTreeTests {
         #expect(SpreadStrip.unplaced(2, complete: true) == "入りきらない行動 2個")
     }
 
-    @Test func newGoalWithFirstActionRespectsTreeLimits() {
+    @Test func addingActionsRespectsDepthAndCapacity() {
         let empty = TaskTree([])
-        #expect(empty.allowsAddition(atParentDepth: 2, isAction: false))
-        #expect(!empty.allowsAddition(atParentDepth: 3, isAction: false))
-        #expect(empty.allowsAddition(atParentDepth: 3, isAction: true))
-        #expect(!empty.allowsAddition(atParentDepth: 4, isAction: true))
-        let nearlyFull = TaskTree((0..<59).map { node("工程\($0)", goal: true, position: $0) })
-        #expect(!nearlyFull.allowsAddition(atParentDepth: 0, isAction: false))
-        #expect(nearlyFull.allowsAddition(atParentDepth: 0, isAction: true))
+        #expect(empty.canAddAction(atParentDepth: 3))
+        #expect(!empty.canAddAction(atParentDepth: 4))
+        let headings = (0..<59).map { node("工程\($0)", goal: true, position: $0) }
+        #expect(TaskTree(headings).canAddAction(atParentDepth: 0))
+        #expect(!TaskTree(headings + [node("行動")]).canAddAction(atParentDepth: 0))
         let full = TaskTree((0..<40).map { node("行動\($0)", position: $0) })
-        #expect(!full.allowsAddition(atParentDepth: 0, isAction: false))
-        #expect(!full.allowsAddition(atParentDepth: 0, isAction: true))
+        #expect(!full.canAddAction(atParentDepth: 0))
     }
 
     @Test func emptyGoalsRetainTheirDepthEvenWhenTheirBranchHasNoVisibleRows() throws {
@@ -183,7 +180,7 @@ struct TaskTreeTests {
             let empty = try #require(tree.unfinishedGoals.first)
             let depth = try #require(tree.depth(of: empty.id))
             #expect(depth == branch.count)
-            #expect(tree.allowsAddition(atParentDepth: depth, isAction: true) == (branch.count == 3))
+            #expect(tree.canAddAction(atParentDepth: depth) == (branch.count == 3))
         }
     }
 
@@ -202,43 +199,30 @@ struct TaskTreeTests {
         #expect(TaskTree(tree.nodes + [other]).hasPendingAction(excluding: last.id))
     }
 
-    @Test func manualGoalsAllowSeveralSentencesAndLineBreaksWithinTheUtf16Limits() {
-        let text = "下書きを共有した。\nコメントを確認した。"
-        var draft = TaskNodeDraft.editing(node("資料（1/4）", goal: true))
-        draft.criteria = "  \(text)  "
-        guard case .edit(_, let patch) = draft.edit else { Issue.record("子ゴールを編集できない"); return }
-        #expect(patch == TaskNodePatch(title: "資料（1/4）", doneCriteria: text))
-        draft.criteria = "  \n "
+    @Test(arguments: [true, false])
+    func editingAHeadingOrActionOnlySendsTheTrimmedTitle(heading: Bool) throws {
+        let original = node("資料", goal: heading)
+        var draft = TaskNodeDraft.editing(original)
+        #expect(draft.heading == (heading ? "見出し" : "行動"))
+        draft.title = "  構成  "
+        guard case .edit(let id, let patch) = draft.edit else { Issue.record("題名を編集できない"); return }
+        #expect(id == original.id)
+        #expect(try JSONDecoder().decode([String: String].self, from: APIClient.encoder.encode(patch)) == ["title": "構成"])
+        draft.title = "  \n "
         #expect(draft.edit == nil)
-        draft.criteria = String(repeating: "𠮷", count: 200)
-        #expect(draft.edit != nil)
-        draft.criteria += "字"
+        draft.title = String(repeating: "𠮷", count: 61)
         #expect(draft.edit == nil)
-
-        var root = TaskNodeDraft(mode: .root, isAction: false, title: "発表資料", criteria: text)
-        #expect(root.edit != nil)
-        root.criteria = String(repeating: "字", count: 201)
-        #expect(root.edit == nil)
-        root.criteria = " \n "
-        guard case .root(_, let criteria) = root.edit else { Issue.record("タスクの完了基準を消せない"); return }
-        #expect(criteria.isEmpty)
     }
 
-    @Test func goalDraftRequiresCriteriaAndAFirstActionButAnActionNeverSendsCriteria() throws {
+    @Test func addingAnActionOnlyRequiresATitle() throws {
         let parent = UUID()
-        var goal = TaskNodeDraft.new(parent: parent, isAction: false)
-        goal.title = "  構成  "
-        #expect(goal.edit == nil)
-        goal.criteria = "順番が決まった。"
-        #expect(goal.edit == nil)
-        goal.firstAction = "見出しを書く"
-        guard case .add(let input) = goal.edit else { Issue.record("ゴールを追加できない"); return }
-        #expect(input == NewTaskNode(parentId: parent, title: "構成", isAction: false, doneCriteria: goal.criteria))
-        let action = node("読む")
-        var draft = TaskNodeDraft.editing(action)
-        draft.criteria = "行動には付けない"
-        guard case .edit(let id, let patch) = draft.edit else { Issue.record("行動を編集できない"); return }
-        #expect(id == action.id)
-        #expect(patch == TaskNodePatch(title: action.title))
+        var draft = TaskNodeDraft(mode: .add(parent: parent))
+        #expect(draft.edit == nil)
+        draft.title = "  見出しを書く  "
+        guard case .add(let input) = draft.edit else { Issue.record("行動を追加できない"); return }
+        #expect(input == NewTaskNode(parentId: parent, title: "見出しを書く"))
+        let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
+        #expect(body["isAction"] as? Bool == true)
+        #expect(body["doneCriteria"] == nil)
     }
 }
