@@ -1,53 +1,10 @@
 import Charts
 import SwiftUI
 
-private enum Period: String, CaseIterable {
-    case d30 = "30日", m3 = "3か月", m6 = "6か月", y1 = "1年"
-
-    var days: Int {
-        switch self {
-        case .d30: 30
-        case .m3: 90
-        case .m6: 180
-        case .y1: 360
-        }
-    }
-}
-
-private struct ChartPoint: Identifiable {
-    let id: Int
-    let date: Date
-    let value: Double
-    let low: Double
-    let high: Double
-}
-
-/// 期間が長いほど、何日かぶんを平均して 1 点にまとめる。帯は直近 10 点の平均 ± ばらつき。
-private func chartPoints(for series: MetricSeries, period: Period, now: Date = .now) -> [ChartPoint] {
-    let calendar = Calendar.current
-    let today = calendar.startOfDay(for: now)
-    let bucket = period.days / 30
-    var sums: [Int: (total: Double, count: Int)] = [:]
-    for item in series.values {
-        let age = calendar.dateComponents([.day], from: item.date, to: today).day ?? 0
-        guard age >= 0, age < period.days else { continue }
-        let slot = age / bucket
-        sums[slot, default: (0, 0)].total += item.value
-        sums[slot, default: (0, 0)].count += 1
-    }
-    let ordered = sums.sorted { $0.key > $1.key }.map { (slot: $0.key, value: $0.value.total / Double($0.value.count)) }
-    return ordered.indices.map { index in
-        let window = ordered[max(0, index - 9)...index].map(\.value)
-        let mean = window.reduce(0, +) / Double(window.count)
-        let variance = window.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(window.count)
-        let half = max(variance.squareRoot(), abs(mean) * 0.05)
-        return ChartPoint(id: index,
-                          date: calendar.date(byAdding: .day, value: -ordered[index].slot * bucket, to: today) ?? today,
-                          value: ordered[index].value, low: mean - half, high: mean + half)
-    }
-}
-
 struct MetricDetailView: View {
+    private typealias Period = MetricChart.Period
+    private typealias ChartPoint = MetricChart.Point
+
     let metric: Metric
     @Environment(\.dismiss) private var dismiss
     @State private var seriesID: String
@@ -65,7 +22,8 @@ struct MetricDetailView: View {
     }
 
     var body: some View {
-        let points = chartPoints(for: series, period: period)
+        let data = MetricChart(values: series.values, period: period)
+        let points = data.points
         let selected = selectedPoint(in: points)
         let average = points.reduce(0) { $0 + $1.value } / Double(max(points.count, 1))
 
@@ -112,24 +70,28 @@ struct MetricDetailView: View {
                     .scrollIndicators(.hidden)
                     .padding(.top, 18)
 
-                    if let selected {
-                        Text(series.about + comparison(selected))
-                            .font(.system(size: 14, weight: .medium))
-                            .lineSpacing(4)
-                            .foregroundStyle(Theme.text2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 16)
-                    }
-
                     if points.isEmpty {
                         Label("まだ記録がありません", systemImage: "hourglass")
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(Theme.text3)
                             .frame(maxWidth: .infinity, minHeight: 250)
                     } else {
-                        chart(points, selected: selected, average: average)
+                        Text(series.about)
+                            .font(.system(size: 14, weight: .medium))
+                            .lineSpacing(4)
+                            .foregroundStyle(Theme.text2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 16)
+                        chart(data, selected: selected, average: average)
                             .frame(height: 250)
                             .padding(.top, 18)
+                        if !data.bands.isEmpty {
+                            Text("色の帯は、直前の2週間でよくあった範囲")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(Theme.text2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(.top, 8)
+                        }
                     }
 
                     Picker("期間", selection: $period) {
@@ -182,8 +144,7 @@ struct MetricDetailView: View {
     }
 
     private func header(_ point: ChartPoint) -> some View {
-        let inRange = point.value >= point.low && point.value <= point.high
-        return HStack(alignment: .bottom) {
+        HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
                     Text(series.text(point.value))
@@ -197,16 +158,19 @@ struct MetricDetailView: View {
                     .foregroundStyle(Theme.text3)
             }
             Spacer()
-            VStack(alignment: .trailing, spacing: 5) {
-                Text(inRange ? "いつもの範囲" : "範囲の外")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(inRange ? Theme.action : Theme.text2)
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(metric.color.opacity(0.35))
-                        .frame(width: 14, height: 10)
-                    Text("\(series.text(point.low)) – \(series.text(point.high))")
-                        .font(.system(size: 15, weight: .semibold))
+            if let comparison = point.comparison(in: period, unit: series.unit) {
+                let range = comparison.range
+                VStack(alignment: .trailing, spacing: 5) {
+                    Text(comparison.label)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(range.contains(point.value) ? Theme.action : Theme.text2)
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(metric.color.opacity(0.35))
+                            .frame(width: 14, height: 10)
+                        Text("\(series.text(range.lowerBound)) – \(series.text(range.upperBound))")
+                            .font(.system(size: 15, weight: .semibold))
+                    }
                 }
             }
         }
@@ -215,22 +179,17 @@ struct MetricDetailView: View {
         .animation(.easeOut(duration: 0.15), value: point.id)
     }
 
-    private func chart(_ points: [ChartPoint], selected: ChartPoint?, average: Double) -> some View {
-        let lows = points.map { min($0.low, $0.value) }
-        let highs = points.map { max($0.high, $0.value) }
-        let low = lows.min() ?? 0
-        let high = highs.max() ?? 1
-        let pad = (high - low) * 0.12
+    private func chart(_ data: MetricChart, selected: ChartPoint?, average: Double) -> some View {
+        let low = data.points.map { min($0.range?.lowerBound ?? $0.value, $0.value) }.min() ?? 0
+        let high = data.points.map { max($0.range?.upperBound ?? $0.value, $0.value) }.max() ?? 1
+        let pad = high == low ? max(abs(high) * 0.05, 1) : (high - low) * 0.12
 
         return Chart {
-            ForEach(points) { point in
-                AreaMark(x: .value("日", point.date),
-                         yStart: .value("下", point.low),
-                         yEnd: .value("上", point.high))
-                    .interpolationMethod(.monotone)
+            ForEach(data.bands.indices, id: \.self) { index in
+                band(data.bands[index], index: index)
                     .foregroundStyle(metric.color.opacity(0.2))
             }
-            ForEach(points) { point in
+            ForEach(data.points) { point in
                 LineMark(x: .value("日", point.date), y: .value("値", point.value))
                     .interpolationMethod(.monotone)
                     .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
@@ -239,7 +198,7 @@ struct MetricDetailView: View {
             RuleMark(y: .value("平均", average))
                 .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [1, 5]))
                 .foregroundStyle(metric.color)
-                .annotation(position: .overlay, alignment: .center) {
+                .annotation(position: .overlay, alignment: data.points.count == 1 ? .leading : .center) {
                     Text("平均 \(series.text(average))")
                         .font(.system(size: 12, weight: .bold))
                         .monospacedDigit()
@@ -264,7 +223,7 @@ struct MetricDetailView: View {
         .chartXSelection(value: $selectedDate)
         .chartXAxis {
             AxisMarks(values: .automatic(desiredCount: 4)) {
-                AxisValueLabel(format: .dateTime.month(.defaultDigits).day())
+                AxisValueLabel(format: .dateTime.month(.defaultDigits).day(), collisionResolution: .greedy)
                     .foregroundStyle(Theme.text3)
             }
         }
@@ -331,10 +290,21 @@ struct MetricDetailView: View {
         }
     }
 
-    private func comparison(_ point: ChartPoint) -> String {
-        if point.value > point.high { return "この日はいつもより高め。" }
-        if point.value < point.low { return "この日はいつもより低め。" }
-        return "この日はいつもの範囲。"
+    @ChartContentBuilder
+    private func band(_ points: [ChartPoint], index: Int) -> some ChartContent {
+        ForEach(points) { point in
+            if let range = point.range {
+                let x = PlottableValue.value("日", point.date)
+                let low = PlottableValue.value("下", range.lowerBound)
+                let high = PlottableValue.value("上", range.upperBound)
+                if points.count == 1 {
+                    RectangleMark(x: x, yStart: low, yEnd: high, width: .fixed(6))
+                } else {
+                    AreaMark(x: x, yStart: low, yEnd: high, series: .value("区間", index))
+                        .interpolationMethod(.monotone)
+                }
+            }
+        }
     }
 
     private func selectedPoint(in points: [ChartPoint]) -> ChartPoint? {

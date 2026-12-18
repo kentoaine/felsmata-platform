@@ -45,9 +45,9 @@ struct ActivationRefreshTests {
 struct SleepAndScheduleTests {
     @Test func overlappingSleepRecordsAreCountedOnce() {
         let nights = SleepNights.summarize([
-            SleepSegment(stage: .core, start: at(23, day: 6), end: at(7)),
-            SleepSegment(stage: .core, start: at(0), end: at(6)),
-            SleepSegment(stage: .deep, start: at(1), end: at(2)),
+            SleepSegment(stage: .core, start: at(23, day: 6), end: at(7), sourceID: "a"),
+            SleepSegment(stage: .core, start: at(0), end: at(6), sourceID: "a"),
+            SleepSegment(stage: .deep, start: at(1), end: at(2), sourceID: "a"),
         ], calendar: tokyo)
         #expect(nights.count == 1)
         #expect(nights.first?.day == "2026-12-07")
@@ -57,7 +57,8 @@ struct SleepAndScheduleTests {
     }
 
     @Test func shortNapsAreNotNights() {
-        #expect(SleepNights.summarize([SleepSegment(stage: .core, start: at(14), end: at(14, 40))], calendar: tokyo).isEmpty)
+        let nap = SleepSegment(stage: .core, start: at(14), end: at(14, 40), sourceID: "a")
+        #expect(SleepNights.summarize([nap], calendar: tokyo).isEmpty)
     }
 
     @Test func scheduleLoadMergesOverlappingEvents() {
