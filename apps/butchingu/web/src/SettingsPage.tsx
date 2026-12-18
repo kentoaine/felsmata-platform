@@ -5,6 +5,7 @@ import { useDayRefresh } from "./dayRefresh";
 import { MuripoConsentSettings } from "./MuripoConsent";
 import { muripoApi, type MuripoApi } from "./muripo";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
+import { NoticeCard } from "./NoticeCard";
 import { currentPolicyVersion, policyTexts } from "./sharePolicy";
 import {
   getShare as defaultGetShare, hideAllShares as defaultHideAllShares, listShares as defaultListShares,
@@ -201,6 +202,7 @@ export function SettingsPage({ team, teams, email, hash, title, onSignOut, api =
     <header className="task-spread"><h1><Settings aria-hidden="true" />{title}</h1></header>
     {only("#share") && (team ? <>
       <ShareCard key={`${team.id}:${hiddenAll}`} team={team} api={api} onChanged={() => setRevision(value => value + 1)} />
+      {team.status !== "stopped" && <NoticeCard key={`notice:${team.id}:${revision}`} groupId={team.id} />}
       <OtherTeams teams={teams} current={team.id} shares={shares} />
       <HideAll api={api} onDone={() => { setShares(undefined); setHiddenAll(value => value + 1); setRevision(value => value + 1); }} />
     </> : <section className="other-tasks"><h2>共有設定</h2><p>チームに入ると、チームごとに共有の範囲を選べます。</p></section>)}

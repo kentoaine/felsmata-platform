@@ -1,0 +1,18 @@
+.notice-card { overflow-wrap: anywhere; }
+.notice-card a { color: var(--action); }
+.notice-card [role=switch] {
+  display: inline-flex; gap: 8px; align-items: center; min-height: 44px;
+  padding: 0; border: 0; background: none; font-size: var(--caption);
+}
+.notice-card [role=switch] span {
+  display: flex; width: 42px; padding: 3px; border-radius: var(--radius-card); background: var(--track);
+}
+.notice-card [role=switch] span::after {
+  content: ""; width: 18px; height: 18px; border-radius: var(--radius-avatar); background: var(--text);
+}
+.notice-card [aria-checked=true] span { background: var(--fill); justify-content: flex-end; }
+.notice-destinations { display: grid; gap: 4px; list-style: none; padding: 0; margin: 0; }
+.notice-destinations li { display: grid; grid-template-columns: 5em minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.notice-destinations strong { color: var(--text-2); font-size: var(--caption); }
+.notice-consent { display: flex; gap: 8px; align-items: baseline; }
+.notice-card .task-actions button { min-height: 44px; }
