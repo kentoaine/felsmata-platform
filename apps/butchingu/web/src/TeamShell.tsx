@@ -3,7 +3,7 @@ import { CalendarDays, ChartNoAxesColumn, Check, ChevronDown, SquareCheck, Plug,
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
-import { SlackPage } from "./SlackPage";
+import { ConnectorsPage } from "./ConnectorsPage";
 import { TasksPage } from "./TasksPage";
 import { MeetingsPage } from "./MeetingsPage";
 import { MuripoPage } from "./MuripoPage";
@@ -218,7 +218,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
         : team && section === "condition"
         ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
         : team && section === "connectors" && !creating
-        ? <SlackPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
+        ? <ConnectorsPage key={team.id} groupId={team.id} stopped={team.status === "stopped"} />
         : <main className="content">
         <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
         {!team ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}

@@ -1,14 +1,14 @@
 import { Errors } from "@fivesheepco/cloudflare-apns2";
 
-const slackTables = ["fm_group_slack_connections"] as const;
-const slackRpcs = [
-  "fm_group_role", "fm_group_slack_begin", "fm_group_slack_state_group", "fm_group_slack_complete",
-  "fm_group_slack_set_channel", "fm_group_slack_disconnect", "fm_group_slack_token",
-  "fm_group_slack_disable", "fm_group_slack_send_begin", "fm_group_slack_send_finish",
+const connectorTables = ["fm_group_connector_connections"] as const;
+const connectorRpcs = [
+  "fm_group_role", "fm_group_connector_begin", "fm_group_connector_state_group", "fm_group_connector_complete",
+  "fm_group_connector_set_channel", "fm_group_connector_disconnect", "fm_group_connector_target", "fm_group_connector_line_leave",
+  "fm_group_connector_disable", "fm_group_connector_send_begin", "fm_group_connector_send_finish",
 ] as const;
 
 const tables = [
-  ...slackTables,
+  ...connectorTables,
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_memory_embeddings", "fm_query_embeddings",
@@ -17,7 +17,7 @@ const tables = [
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
 ] as const;
 const rpcs = [
-  ...slackRpcs,
+  ...connectorRpcs,
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task",
   "fm_mcp_pairing_offer", "fm_replace_day_assignments", "fm_mcp_schedule",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",

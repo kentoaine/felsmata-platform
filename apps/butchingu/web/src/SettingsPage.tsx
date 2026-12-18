@@ -147,7 +147,7 @@ function HideAll({ api, onDone }: { api: SettingsApi; onDone: () => void }) {
   return <section className="other-tasks"><h2>取り消し</h2>
     <p>すべてのチームで、1回の操作で非公開に戻せます。</p>
     {confirming ? <>
-      <p role="alertdialog" aria-label="すべて非公開にする確認">すべてのチームで、あなたのコンディションが見えなくなります。Slack にすでに投稿されたお知らせは消えません。</p>
+      <p role="alertdialog" aria-label="すべて非公開にする確認">すべてのチームで、あなたのコンディションが見えなくなります。連携先に投稿済みのお知らせは消えません。</p>
       <div className="task-actions">
         <button disabled={busy} onClick={() => setConfirming(false)}>やめる</button>
         <button className="primary" disabled={busy} onClick={() => void hide()}>非公開にする</button>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { connectorFetch, ConnectorRateLimited, memberMessage, type OAuthConnector, type Target } from "./connector";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 
@@ -8,7 +9,7 @@ const decode = (value: string) => Uint8Array.from(atob(value), ch => ch.charCode
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const field = z.string().min(1);
 
-export async function slackConfig(env: Env) {
+async function slackConfig(env: Env) {
   const { SLACK_CLIENT_ID: id, SLACK_CLIENT_SECRET: secret, SLACK_TOKEN_KEY: encoded } = env;
   if (!id || !secret || !encoded) throw new HttpError(503, "slack_not_configured");
   try {
@@ -20,21 +21,14 @@ export async function slackConfig(env: Env) {
     throw new HttpError(503, "slack_not_configured");
   }
 }
-export type SlackConfig = Awaited<ReturnType<typeof slackConfig>>;
+type SlackConfig = Awaited<ReturnType<typeof slackConfig>>;
 
-export function authorizationUrl(clientId: string, redirectUri: string, state: string) {
+function authorizationUrl(clientId: string, redirectUri: string, state: string) {
   const url = new URL("https://slack.com/oauth/v2/authorize");
   url.search = new URLSearchParams({
     client_id: clientId, redirect_uri: redirectUri, state, scope: "chat:write,channels:read,groups:read",
   }).toString();
   return url.href;
-}
-
-/** Slack の 429。待って再送はせず、秒数を呼び出し元に返す（AC-2-13）。 */
-export class SlackRateLimited extends HttpError {
-  constructor(readonly retryAfter: number) {
-    super(429, "slack_rate_limited");
-  }
 }
 
 // Slack がトークンの失効・Bot の取り外しを示すときの error。接続を無効にして再接続を待つ（AC-2-15）。
@@ -59,10 +53,8 @@ function retryAfter(header: string | null) {
 
 async function slackRequest(url: URL, init: RequestInit, posting = false): Promise<unknown> {
   const unavailable = () => new HttpError(502, posting ? "slack_delivery_unknown" : "slack_unavailable");
-  const response = await fetch(url.href, { ...init, redirect: "error", signal: AbortSignal.timeout(10000) })
-    .catch(() => { throw unavailable(); });
-  if (response.status >= 500) throw unavailable();
-  if (response.status === 429) throw new SlackRateLimited(retryAfter(response.headers.get("Retry-After")));
+  const response = await connectorFetch("slack", url.href, init, posting);
+  if (response.status === 429) throw new ConnectorRateLimited("slack", retryAfter(response.headers.get("Retry-After")));
   if (!response.ok) throw new HttpError(502, "slack_request_failed");
   const body: unknown = await response.json().catch(() => { throw unavailable(); });
   const status = z.object({ ok: z.boolean(), error: z.string().optional() }).safeParse(body);
@@ -75,7 +67,7 @@ async function slackRequest(url: URL, init: RequestInit, posting = false): Promi
   return body;
 }
 
-export async function exchange(config: SlackConfig, code: string, redirectUri: string) {
+async function exchange(config: SlackConfig, code: string, redirectUri: string) {
   const grant = z.object({ token_type: z.literal("bot"), team: z.object({ id: field, name: field }),
     bot_user_id: field, access_token: field }).parse(await slackRequest(new URL("oauth.v2.access", api), {
     method: "POST", headers: { Authorization: `Basic ${btoa(`${config.id}:${config.secret}`)}` },
@@ -111,10 +103,10 @@ export async function decryptToken(key: CryptoKey, groupId: string, value: strin
   }
 }
 
-export const channelId = z.string().regex(/^[CG][A-Z0-9]+$/u);
+const channelId = z.string().regex(/^[CG][A-Z0-9]+$/u);
 const channel = z.object({ id: channelId, name: field });
 const page = z.object({ channels: channel.array(), response_metadata: z.object({ next_cursor: z.string().optional() }).optional() });
-export async function channels(token: string) {
+async function channels(token: string) {
   const result: z.infer<typeof channel>[] = [];
   const url = new URL("users.conversations", api);
   url.search = new URLSearchParams({ types: "public_channel,private_channel", exclude_archived: "true", limit: "200" }).toString();
@@ -130,7 +122,7 @@ export async function channels(token: string) {
   }
 }
 
-export async function postMessage(token: string, channel: string, text: string) {
+async function postMessage(token: string, channel: string, text: string) {
   await slackRequest(new URL("chat.postMessage", api), {
     method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ channel, text, mrkdwn: false, unfurl_links: false, unfurl_media: false }),
@@ -138,7 +130,7 @@ export async function postMessage(token: string, channel: string, text: string) 
 }
 
 /** 解除したトークンを Slack 側でも失効させる。 */
-export async function revoke(token: string) {
+async function revoke(token: string) {
   await slackRequest(new URL("auth.revoke", api), { method: "POST", headers: { Authorization: `Bearer ${token}` } });
 }
 
@@ -150,16 +142,39 @@ export function escapeText(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-/** 流れB の本文。送り主は Bot なので、本人の表示名を前に付ける（§3.2.6 の〔案〕）。 */
-export function memberMessage(displayName: string, text: string) {
-  const name = displayName.trim() || "メンバー";
-  return `${escapeText(name)} さんからの連絡（ブッチングから送信）\n${escapeText(text)}`;
-}
-
 // チーム通知の文面。「会議の参加は厳しいかも」と段階だけで、受けるのは low だけ。
 // 段階の言葉は WEB のコンディション画面（apps/butchingu/web/src/conditions.ts）の low と同じ。
 // 会議名・回復の見込み・軸・数値は入れない。
 export function conditionNoticeText(displayName: string, level: "low") {
   z.literal("low").parse(level);
   return `${escapeText(displayName)}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。`;
+}
+
+export async function slackConnector(env: Env): Promise<OAuthConnector> {
+  const config = await slackConfig(env);
+  async function token(row: Target) {
+    const stored = await decryptToken(config.key, row.groupId, row.token_cipher ?? "");
+    if (stored.workspaceId !== row.workspace_id) throw new HttpError(502, "invalid_slack_token");
+    return stored.token;
+  }
+  return {
+    provider: "slack",
+    oauth: {
+      callback: "/slack/callback",
+      authorize: (redirect, state) => authorizationUrl(config.id, redirect, state),
+      async exchange(code, redirect, groupId) {
+        const grant = await exchange(config, code, redirect);
+        const cipher = await encryptToken(config.key, groupId, { workspaceId: grant.team.id, token: grant.access_token });
+        return { workspaceId: grant.team.id, workspaceName: grant.team.name, botUserId: grant.bot_user_id, cipher };
+      },
+    },
+    channels: async row => channels(await token(row)),
+    format(name, text) {
+      if (!/^.{1,2000}$/su.test(text)) throw new HttpError(400, "invalid_input");
+      return escapeText(memberMessage(name, text));
+    },
+    post: async (row, channel, text) => postMessage(await token(row), channelId.parse(channel), text),
+    disconnectWithoutTarget: true,
+    disconnect: row => token(row).then(revoke).catch(() => undefined),
+  };
 }

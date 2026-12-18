@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import { InviteEntry } from "./InviteEntry";
 import { auth } from "./auth";
+import { callbackProvider } from "./connector-callback";
 
 type Account = { userId: string; email: string; onSignOut: () => Promise<void> };
 
@@ -30,7 +31,7 @@ function SessionGate({ children }: AuthGateProps) {
     setPending(true);
     setError("");
     try {
-      const redirectTo = window.location.origin + (window.location.pathname === "/slack/callback" ? "/" : window.location.pathname);
+      const redirectTo = window.location.origin + (callbackProvider() ? "/" : window.location.pathname);
       const result = provider
         ? await auth.signInWithOAuth({ provider, options: {
           redirectTo, ...(provider === "google" ? { queryParams: { prompt: "select_account" } } : {}),

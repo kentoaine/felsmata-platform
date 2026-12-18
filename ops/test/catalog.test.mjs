@@ -2,11 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { resolve } from "node:path";
-import { generateSecretValue, getSecretSpec, loadCatalog, validateSecretValue, verifyCatalogSync } from "../secrets/catalog.mjs";
+import { generateSecretValue, getSecretSpec, loadCatalog, validateSecretValue, verifyCatalogSync, workerVars } from "../secrets/catalog.mjs";
 
 test("実際の Worker と WEB の全キーにカタログが一致する", () => {
   const catalog = loadCatalog();
-  assert.equal(catalog.length, 25);
+  assert.equal(catalog.length, 30);
   assert.equal(catalog.filter(s => s.required && s.target === "worker-secret").length, 6);
   assert.equal(catalog.filter(s => s.target === "vault-only").length, 2);
   const sarashina = getSecretSpec("SARASHINA_API_KEY");
@@ -33,4 +33,22 @@ test("生成・フォーマット・公開鍵の検証", () => {
     assert.throws(() => validateSecretValue(getSecretSpec(name), value));
   }
   assert.throws(() => generateSecretValue(getSecretSpec("OPENAI_API_KEY")));
+});
+
+test("コネクタごとの鍵は任意で、LINE の公開 ID だけを vars に置く", () => {
+  const vars = workerVars(resolve(import.meta.dirname, "../../backend/api"));
+  assert.ok(Object.hasOwn(vars, "LINE_BOT_BASIC_ID"));
+  assert.throws(() => getSecretSpec("LINE_BOT_BASIC_ID"));
+  for (const [feature, names] of Object.entries({
+    discord: ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_BOT_TOKEN"],
+    line: ["LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN"],
+    connectors: ["SUPABASE_SERVICE_ROLE_KEY"],
+  })) {
+    for (const name of names) {
+      const spec = getSecretSpec(name);
+      assert.deepEqual([spec.target, spec.required, spec.feature], ["worker-secret", false, feature]);
+      assert.ok(spec.hint.includes("→"));
+      assert.equal(Object.hasOwn(vars, name), false);
+    }
+  }
 });
