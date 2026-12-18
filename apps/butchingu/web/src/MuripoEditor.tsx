@@ -44,6 +44,7 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
   const [failure, setFailure] = useState<string>();
   const [copy, setCopy] = useState<"done" | "failed">();
   const controller = useRef<AbortController | null>(null);
+  const edits = useRef(0);
   const status = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const purpose = result?.reason === "needs_judge_consent" ? "judge"
@@ -68,6 +69,7 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
 
   async function create(consent?: Purpose, templateOnly = false) {
     if (busy || disabled) return;
+    const startedAtEdit = edits.current;
     const request = new AbortController();
     controller.current = request;
     setBusy(true);
@@ -89,8 +91,9 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
       if (request.signal.aborted) return;
       setOutcome({ result: reply, templateOnly });
       if (reply.reason === "needs_judge_consent" || reply.reason === "needs_generate_consent") return;
+      const editedWhileWaiting = edits.current !== startedAtEdit;
       setWriting(current => {
-        if (current.text && current.text !== current.original?.draft) {
+        if (editedWhileWaiting || (current.text && current.text !== current.original?.draft)) {
           return { ...current, suggestion: reply.source === "none" ? undefined : reply };
         }
         return reply.source === "none" ? { text: "" } : { text: reply.draft, original: reply };
@@ -160,7 +163,10 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
       </div>
       {original && <DraftNote draft={original} />}
       <textarea id="muripo-text" ref={field} value={text} rows={5} placeholder="ここに自分で書くこともできます"
-        onChange={event => setWriting({ ...writing, text: event.target.value, original: event.target.value ? original : undefined })} />
+        onChange={event => {
+          edits.current++;
+          setWriting({ ...writing, text: event.target.value, original: event.target.value ? original : undefined });
+        }} />
       <small>自動送信やカレンダーの出欠変更はしません。</small>
     </div>
     <div className="task-actions">

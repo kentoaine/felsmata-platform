@@ -203,6 +203,24 @@ it("応答待ちも編集でき、新しい下書きで手書きを上書きし�
   expect(field().value).toBe(ai.draft);
 });
 
+it("作り直しの途中で空欄に戻した場合も、自動で書き込まない", async () => {
+  const { draft } = await open();
+  click("文面を作る");
+  await screen.findByText("AI の下書き");
+  let finish: ((reply: DraftResult) => void) | undefined;
+  draft.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  click("作り直す");
+  type("");
+  assert(finish);
+  finish(template);
+  await screen.findByText("新しい文面");
+  expect(field().value).toBe("");
+  expect(screen.queryByText("AI の下書き")).toBeNull();
+  expect(button("コピー").disabled).toBe(true);
+  click("入力した文面を残す");
+  expect(screen.queryByText("ひな形")).toBeNull();
+});
+
 it("制限とクリップボードの失敗を伝え、本文を選択して残す", async () => {
   const { draft, writeText } = await open();
   draft.mockRejectedValueOnce(new ApiRequestError("POST", 429));
