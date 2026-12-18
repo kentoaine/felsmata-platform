@@ -124,11 +124,13 @@ function allocate(input: RhythmInput, todayIntervals: Interval[], nextWake: numb
   const bookings: ScheduledWork[] = [...fixed];
   const todayCaps = new Map(automaticTasks.map(task => [task.id, remainingActions(task)]));
   const allocations: DeadlineAllocation[] = [];
+  const availableByTask = new Map<string, number[]>();
   const todayWork: ScheduledWork[] = [];
   const assigned = finalAutomaticToday?.slice();
   for (const { task, due: inheritedDue } of ordered) {
-    const due = task.dueAt ? Date.parse(task.dueAt) : Number.isFinite(inheritedDue) ? inheritedDue : nextWake;
-    const complete = due <= knownThrough;
+    const deadline = task.dueAt ? Date.parse(task.dueAt) : Number.isFinite(inheritedDue) ? inheritedDue : nextWake;
+    const complete = deadline <= knownThrough;
+    const due = task.workUntil ? Math.min(deadline, Date.parse(task.workUntil)) : deadline;
     ancestors.set(task.id, new Set((task.prerequisiteTaskIds ?? []).flatMap(id => [id, ...(ancestors.get(id) ?? [])])));
     const ready = readyAt(task, completions);
     const placed: Interval[] = [];
@@ -172,6 +174,10 @@ function allocate(input: RhythmInput, todayIntervals: Interval[], nextWake: numb
         day.capacity = day.free.length;
       }
     }
+    // 先の締切を配ったあと、自分の予約を含めて使える枠。今日の必要数で切る前に数える。
+    const available = new Map(byDate);
+    for (const day of byDay.values()) if (day.capacity) available.set(day.date, day.fixed + day.capacity);
+    availableByTask.set(task.id, [...available].sort(([a], [b]) => a.localeCompare(b)).map(([, count]) => count));
     const today = byDay.get(input.date);
     if (today) today.capacity = Math.min(today.capacity, todayCaps.get(task.id) ?? 0);
     const days = [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date));
@@ -247,5 +253,5 @@ function allocate(input: RhythmInput, todayIntervals: Interval[], nextWake: numb
         .sort((left, right) => right.actionCount - left.actionCount || left.taskId.localeCompare(right.taskId));
     }
   }
-  return { todayWork, allocations, capacity, held: fixed };
+  return { todayWork, allocations, capacity, held: fixed, availableByTask };
 }

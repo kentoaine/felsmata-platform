@@ -1,11 +1,12 @@
 import {
-  addDays, allocateDeadlines, atLocal, buildPlan, capacityFor, DEFAULT_PLACEMENT_HABIT, DEFAULT_PROFILE, futureWorkday, localIso,
+  addDays, atLocal, buildPlan, capacityFor, DEFAULT_PLACEMENT_HABIT, DEFAULT_PROFILE, futureWorkday, localIso,
   FOCUS_MS, NAP_DEBT_MINUTES, napInterval, isNearDeadline, nextAction, placeBlocks, planDateFor, withoutInterval,
   type Block, type CalendarEvent, type ConditionAxes, type FocusWindows, type FreeWindow, type MealClockMinutes,
   type PendingStep, type PlacementHabit, type PlacementReasonKey, type RhythmInput, type RhythmPlan, type TaskQuestion,
 } from "@felsmata/rhythm";
 import { agreedBlocks, type AgreedAction } from "./agreed-blocks";
-import { stepLoad, taskActions } from "./task-actions";
+import { knownActionCount, stepLoad, taskActions } from "./task-actions";
+import { deadlineRisks, deadlineSpread, type DeadlineRisk } from "./deadline-risk";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
 import { futureAvailabilityFor } from "./future-days";
 import { hasCountUnit } from "./task-kind-text";
@@ -62,6 +63,7 @@ export interface DayPlan {
 
 export interface CallPlanContext {
   slotContext: CallSlotContext;
+  deadlineRisks: DeadlineRisk[];
   currentWindow?: FreeWindow;
   taskQuestions: TaskQuestion[];
   tomorrowStart?: string;
@@ -90,10 +92,9 @@ export interface DayPlanInput {
 
 /** 今日の実配置を確保したうえで先の日へ配り直す。約束や回避帯で今日の個数が変わっても重複させない。 */
 function spreadFor(input: RhythmInput, plan: RhythmPlan, blocks: readonly Block[]): SpreadItem[] {
-  const held = blocks.flatMap(({ taskId, kind, start, end }) => kind === "focus" && taskId ? [{ taskId, start, end }] : []);
-  const { allocations } = allocateDeadlines(input, [], Date.parse(plan.wakeTomorrow), held, []);
+  const { allocations } = deadlineSpread(input, plan, blocks);
   return allocations.map(({ taskId, dueAt, remainingActions, days, horizonComplete }) => {
-    const todayActions = held.filter(block => block.taskId === taskId).length;
+    const todayActions = blocks.filter(block => block.kind === "focus" && block.taskId === taskId).length;
     const later = days.filter(day => day.date > input.date);
     const unplacedActions = remainingActions - todayActions - later.reduce((n, day) => n + day.actionCount, 0);
     const assigned = [...(todayActions ? [{ date: input.date, actionCount: todayActions }] : []), ...later];
@@ -182,8 +183,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
     category: "unknown",
     fixed: true,
   }));
-  const open = input.tasks.filter(task => task.status === "open" && !task.completed_at)
-    .map(task => ({ task, actions: taskActions(task) })).filter(item => item.actions.length);
+  const unfinished = input.tasks.filter(task => task.status === "open" && !task.completed_at);
+  const open = unfinished.map(task => ({ task, actions: taskActions(task) })).filter(item => item.actions.length);
   const agreements = open.flatMap(({ task, actions }): AgreedAction[] => {
     const first = actions[0];
     if (!first || !task.planned_at || !Number.isFinite(Date.parse(task.planned_at))) return [];
@@ -323,12 +324,23 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
   });
   const proposedRest = input.offerRest || axes?.sleep === "low" || plan.sleepDebtMinutes >= NAP_DEBT_MINUTES
     ? proposeRest(rhythmInput, plan, free) : undefined;
+  const known = new Set(open.filter(({ task, actions }) => knownActionCount(task, actions)).map(({ task }) => task.id));
+  const reserved = placement.blocks.filter(b => b.taskId && b.stepId && held.get(b.taskId) === b.stepId);
+  const horizon = rhythmInput.futureAvailability ?? { knownThrough: plan.wakeTomorrow, intervals: [] };
+  const beforeStart = agreements.filter(a => a.at > now && (!future || a.date === date))
+    .map(a => ({ taskId: a.taskId, start: input.now, end: localIso(a.at, input.timeZone) }));
+  const riskInput = {
+    ...rhythmInput, tasks: rhythmInput.tasks.filter(t => known.has(t.id)), todayCapacity: { ...capacity, maxFocusBlocks },
+    futureAvailability: { ...horizon, excluded: [...(horizon.excluded ?? []), ...beforeStart] },
+  };
   return {
     date,
     level: capacity.level,
     hasConditionToday,
     ...(axes ? { axes } : {}),
     currentWindow: windows.find((window) => window.start <= now && now < window.end),
+    deadlineRisks: deadlineRisks(riskInput, plan, windows, reserved, future?.futureAvailability.bedtimes ?? new Map(),
+      unfinished.map(t => t.id)),
     slotContext: { timeZone: input.timeZone, days: tomorrowSlots ? [todaySlots, tomorrowSlots] : [todaySlots] },
     tomorrowStart,
     taskQuestions: plan.questions?.filter(question => question.topic === "task") ?? [],

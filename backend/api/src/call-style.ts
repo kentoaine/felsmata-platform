@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { CallContextInput } from "./call-context";
 import { NUDGE_AFTER_MS, NUDGE_EARLY_START_MS, startedAsAgreed } from "./call-rules";
 import type { Db } from "./db";
+import { RISK_LEVELS } from "./deadline-risk";
 import type { Env } from "./env";
 import { askChoice, rateBand } from "./jev";
 import { hasAIConsent } from "./routes/profile";
@@ -13,6 +14,7 @@ const styleState = z.strictObject({
   period: z.enum(["morning", "afternoon", "evening", "night"]),
   open_tasks: countBand,
   due_48h: z.enum(["0", "1", "2+"]),
+  deadline_risk: z.enum(RISK_LEVELS),
   focus_blocks: countBand,
   agreed_today: z.enum(["yes", "no"]),
   on_time_7d: z.enum(["rarely", "sometimes", "usually", "unknown"]),
@@ -22,7 +24,7 @@ const styleState = z.strictObject({
 const styleQuestion = {
   name: "style",
   state: styleState,
-  instructions: "予定とタスクの確認をどう進めるか。朝は順に確認し、詰まっている場合は数を絞る。unknown は判断材料にしない。",
+  instructions: "予定とタスクの確認をどう進めるか。朝は順に確認し、詰まっている場合は数を絞る。behind（枠が不足）や tight（余白が少ない）では締切のある一歩を優先する。unknown は判断材料にしない。",
   criteria: {
     confirm_all: "予定とタスクを確かめ、配置の案を順に相談する。",
     one_only: "短く話し、次の1つだけ決める。",
@@ -55,7 +57,7 @@ function count(n: number) {
 }
 
 export async function chooseCallStyle(
-  db: Db, env: Env, { kind, profile, now, tasks, plan }: Pick<CallContextInput, "kind" | "profile" | "now" | "tasks" | "plan">,
+  db: Db, env: Env, { kind, profile, now, tasks, plan, deadlineRisks }: Pick<CallContextInput, "kind" | "profile" | "now" | "tasks" | "plan" | "deadlineRisks">,
 ): Promise<CallStyle | undefined> {
   if (kind === "manual") return;
   if (kind === "nudge") return "one_only";
@@ -76,6 +78,7 @@ export async function chooseCallStyle(
       period: hour < 5 || hour >= 22 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening",
       open_tasks: count(tasks.length),
       due_48h: due === 0 ? "0" : due === 1 ? "1" : "2+",
+      deadline_risk: RISK_LEVELS.find(level => deadlineRisks?.some(r => r.level === level)) ?? "unknown",
       focus_blocks: count(focus),
       agreed_today: tasks.some((t) => t.planned_at && localDate(Date.parse(t.planned_at), env.TIME_ZONE) === plan.date) ? "yes" : "no",
       on_time_7d: await startRate(db, at, signal).catch(() => "unknown" as const),

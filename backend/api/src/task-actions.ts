@@ -8,6 +8,16 @@ interface TaskAction {
   provisional?: boolean;
 }
 
+export function titleKey(title: string): string {
+  return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
+}
+
+export function knownActionCount(task: PlanningTask, actions: TaskAction[]): boolean {
+  const first = actions[0];
+  return !!first && !first.provisional && !task.decompose_failed
+    && (actions.length > 1 || titleKey(first.title) !== titleKey(task.title));
+}
+
 /** 木を取得したときは空の木・全完了にも旧投影から行動を復活させない。 */
 export function taskActions(task: PlanningTask): TaskAction[] {
   if (task.fm_task_nodes) {

@@ -1,4 +1,5 @@
 import io
+import re
 import sys
 import unittest
 from urllib.parse import parse_qs, urlsplit
@@ -104,8 +105,31 @@ class AgentSettingsTests(unittest.TestCase):
         examples = create_agent.PLACEHOLDERS
         self.assertIn("今日は1個", examples["proposed_plan"])
         self.assertIn("残り3個、次は", examples["open_tasks"])
-        for key in ("proposed_plan", "task_kinds", "task_weights", "open_tasks"):
+        for key in ("proposed_plan", "task_kinds", "task_weights", "open_tasks", "deadline_risk"):
             self.assertNotRegex(examples[key], r"\d+分|倍率|計算式|所要時間")
+
+    def test_call_variables_match_prompt_on_create_and_update(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            agent = self.api.saved["conversation_config"]["agent"]
+            placeholders = agent["dynamic_variables"]["dynamic_variable_placeholders"]
+            names = set(re.findall(r"{{(\w+)}}", prompt))
+            self.assertEqual(set(placeholders), names | {"opening_line"})
+            self.assertEqual(placeholders["deadline_risk"], "締切が迫っているものはない")
+            self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
+
+    def test_deferral_respects_choice_sleep_and_health(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        self.assertNotRegex(prompt, "ゴール未設定|何ができたら終わり|増やす案は出さない")
+        for phrase in ("何をどれだけやるか（中身と量）", "寝る時刻を越えて作業を勧めない",
+                       "締切が迫っているタスクの次の 1 個", "段階やその理由は話さない"):
+            self.assertIn(phrase, prompt)
+        response = prompt.split("# 弱音・見送りへの応え方")[1].split("# 拾う")[0]
+        for phrase in ("気持ちを 1 文", "さらに小さく", "今日の別の時刻", "相談できる相手", "2 手まで",
+                       "翌日の開始時刻と個数", "合意した時刻だけを plan の start", "そこで引く",
+                       "体調不良を明言したら、作業は勧めない", "連絡や相談", "通話中に 1 回だけ", "個数を推測しない"):
+            self.assertIn(phrase, response)
+        self.assertNotRegex(response, "治す|治る|処方する|予防できる|診断する|必ず|！")
 
     def test_existing_task_deadline_uses_plan_even_without_a_start(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
@@ -116,6 +140,7 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual(self.invoke(["--update", "sample"]), {
             "llm": "gpt-6.1-terra", "backup_llm_config": EXPECTED_BACKUP,
         })
+        self.assertNotIn("dynamic_variables", self.api.saved["conversation_config"]["agent"])
         self.assertEqual(self.api.saved["platform_settings"], create_agent.PLATFORM_SETTINGS)
         self.assertEqual([path for _, path, _ in self.api.calls], ["agents/sample", "agents/sample"])
 

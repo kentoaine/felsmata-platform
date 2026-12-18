@@ -81,7 +81,7 @@ async function start(options: {
   }, { TIME_ZONE: "Asia/Tokyo", ...fakeScheduler().bindings, TYPESAFE_API_KEY: options.key ?? "fixture", JEV_MODEL: options.version });
   expect(response.status).toBe(201);
   const { variables } = z.object({ variables: z.object({
-    call_goal: z.string(), proposed_plan: z.string(), opening_line: z.string(), schedule: z.string(),
+    call_goal: z.string(), proposed_plan: z.string(), opening_line: z.string(), schedule: z.string(), deadline_risk: z.string(),
   }) }).parse(await response.json());
   const sent = upstream.mock.calls.filter(([url]) => !url.startsWith("https://api.elevenlabs.io/"));
   return { sent, history, eveningReads, events, ...variables };
@@ -99,6 +99,7 @@ it("午前1時の夜の通話では前日4時からの実績と未完了の配�
   expect(query?.get("fm_placements.placed_at")).toBe("lt.2026-12-15T16:00:00.000Z");
   expect(query?.getAll("fm_focus_sessions.started_at")).toEqual(["gte.2026-12-14T19:00:00.000Z", "lte.2026-12-15T16:00:00.000Z"]);
   expect(result.call_goal).toContain("「架空の課題」（残り4個、次は「架空の手順」）");
+  expect(result.call_goal).toContain("先に起きたあとの開始時刻と個数");
   expect(result.call_goal).toMatch(/次の開始候補は2026-12-16 \d{2}:\d{2}/u);
   expect(result.opening_line).toContain("起きたあと");
   expect(result.call_goal).not.toContain("明日");
@@ -129,6 +130,7 @@ it("合意の30分前から5分後までの実績を区分にし、次の1つだ
   expect(result.call_goal).toContain("「架空の課題」");
   expect(result.call_goal).toContain("今日はこの数でいけそう？");
   expect(result.proposed_plan.split(" / ")).toHaveLength(1);
+  expect(result.deadline_risk).toBe("架空の課題: 締切までの余白が少ない");
   expect(result.sent).toHaveLength(1);
   const [url, init] = result.sent[0] ?? [];
   expect(url).toBe("https://api.typesafe.ai/v1/systemone");
@@ -138,7 +140,7 @@ it("合意の30分前から5分後までの実績を区分にし、次の1つだ
   expect(body).toMatchObject({ model, questions: { style: { type: "choice" } } });
   expect(z.object({ state: z.unknown() }).parse(body).state).toEqual({
     kind: "morning", period: "morning", open_tasks: "1-3", due_48h: "1", focus_blocks: "4-7",
-    agreed_today: "yes", on_time_7d: "sometimes", plan_load: "sparse",
+    agreed_today: "yes", on_time_7d: "sometimes", plan_load: "sparse", deadline_risk: "tight",
   });
   expect(init.body).not.toMatch(/架空|睡眠|体調|condition|recovery|sleep|2026|09:00|67/);
   expect(init.body).not.toContain(taskId);

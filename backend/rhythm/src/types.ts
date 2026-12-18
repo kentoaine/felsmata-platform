@@ -43,6 +43,8 @@ export interface TaskItem {
   id: string;
   title: string;
   dueAt?: string;
+  /** 締切順と予定の確認範囲を変えずに、作業を置く期限だけを早める。 */
+  workUntil?: string;
   /** 未完了の行動の個数。 */
   remainingActions: number;
   provisional?: boolean;
