@@ -4,6 +4,8 @@ const connectorTables = ["fm_group_connector_connections"] as const;
 const connectorRpcs = [
   "fm_group_role", "fm_group_connector_begin", "fm_group_connector_state_group", "fm_group_connector_complete",
   "fm_group_connector_set_channel", "fm_group_connector_disconnect", "fm_group_connector_target", "fm_group_connector_line_leave",
+  "fm_group_notice", "fm_group_set_notice", "fm_group_notice_candidates", "fm_group_notice_begin",
+  "fm_group_notice_send_begin", "fm_group_notice_finish",
   "fm_group_connector_disable", "fm_group_connector_send_begin", "fm_group_connector_send_finish",
 ] as const;
 

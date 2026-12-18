@@ -1,0 +1,79 @@
+import { z } from "zod";
+import { target, type Connector, type Installation, type Provider } from "./connector";
+import { Db } from "./db";
+import { discordConnector } from "./discord";
+import type { Env } from "./env";
+import { HttpError } from "./http";
+import { lineConnector } from "./line";
+import { noticeDecision, type NoticeKey, type NoticeResult } from "./notice";
+import { slackConnector } from "./slack";
+
+type Channel = { revision: number; id: string; name: string };
+const noticeTarget = z.strictObject({ ...target.shape, display_name: z.string() });
+const noticeArgs = ({ group_id, user_id, day }: NoticeKey) => ({ p_group_id: group_id, p_user_id: user_id, p_day: day });
+
+function serviceDb(env: Env) {
+  const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!key) return;
+  const db = new Db(env.SUPABASE_URL, key);
+  const disable = (name: Provider, groupId: string, revision: number) =>
+    db.rpc("fm_group_connector_disable", { p_group_id: groupId, p_provider: name, p_revision: revision },
+      z.unknown(), AbortSignal.timeout(5000));
+  return {
+    connector: (name: Provider) => ({
+      target: async (groupId: string) => {
+        const [row] = await db.rpc("fm_group_connector_target", { p_group_id: groupId, p_provider: name }, target.array());
+        return row ? { ...row, groupId } : null;
+      },
+      disable: (groupId: string, revision: number) => disable(name, groupId, revision),
+      complete: (userId: string | null, hash: string, installed: Installation) =>
+        db.rpc("fm_group_connector_complete", {
+          p_provider: name, p_user_id: userId, p_state_hash: hash, p_workspace_id: installed.workspaceId,
+          p_workspace_name: installed.workspaceName, p_bot_user_id: installed.botUserId ?? null,
+          p_token_cipher: installed.cipher ?? null, p_event_at: installed.eventAt ?? null,
+        }, z.uuid().nullable()),
+      setChannel: async (userId: string, groupId: string, channel: Channel) => {
+        await db.rpc("fm_group_connector_set_channel", { p_provider: name, p_user_id: userId, p_group_id: groupId,
+          p_revision: channel.revision, p_channel_id: channel.id, p_channel_name: channel.name }, z.unknown());
+      },
+      lineLeave: async (workspaceId: string, eventAt: string) => {
+        await db.rpc("fm_group_connector_line_leave", { p_workspace_id: workspaceId, p_event_at: eventAt }, z.unknown());
+      },
+    }),
+    notices: {
+      disable,
+      candidates: (day: string) =>
+        db.rpc("fm_group_notice_candidates", { p_day: day }, z.array(z.unknown()), AbortSignal.timeout(5000)),
+      begin: (key: NoticeKey) =>
+        db.rpc("fm_group_notice_begin", noticeArgs(key), noticeDecision.array().max(1), AbortSignal.timeout(5000)),
+      prepare: (key: NoticeKey, name: Provider, revision: number, factsRevision: string) =>
+        db.rpc("fm_group_notice_send_begin", { ...noticeArgs(key), p_provider: name,
+          p_revision: revision, p_facts_revision: factsRevision }, noticeTarget.array().max(1), AbortSignal.timeout(5000)),
+      finish: (key: NoticeKey, name: Provider | null, result: NoticeResult) =>
+        db.rpc("fm_group_notice_finish", { ...noticeArgs(key), p_provider: name, p_result: result },
+          z.unknown(), AbortSignal.timeout(5000)),
+    },
+  };
+}
+
+export function connectorService(env: Env, name: Provider) {
+  const service = serviceDb(env);
+  if (!service) throw new HttpError(503, `${name}_not_configured`);
+  return service.connector(name);
+}
+
+export function noticeService(env: Env) {
+  return serviceDb(env)?.notices;
+}
+
+export async function configure(env: Env, name: Provider): Promise<Connector> {
+  switch (name) {
+    case "slack": return slackConnector(env);
+    case "discord": return discordConnector(env);
+    case "line": return lineConnector(env);
+  }
+}
+
+export function reconnect(error: unknown, name: Provider) {
+  return error instanceof HttpError && error.code === `${name}_reconnect_required`;
+}
