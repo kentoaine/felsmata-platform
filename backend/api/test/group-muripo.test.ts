@@ -135,6 +135,35 @@ it("ひな形の指定と生成停止中も、両方の判断が許す場合だ�
   expect(upstream.mock.calls.map(([url]) => url)).toEqual(Array<string>(5).fill(jev));
 });
 
+it("生成の同意と鍵があっても、明示的に有効にするまでは Jev の判定だけを使う", async () => {
+  const { upstream } = simulate();
+  for (const enabled of [undefined, "false", "1"]) {
+    const res = await post({}, { MURIPO_SARASHINA_ENABLED: enabled });
+    expect(await res.json()).toEqual({ ...fallback, reason: "disabled" });
+  }
+  expect(upstream.mock.calls.map(([url]) => url)).toEqual([jev, jev, jev]);
+});
+
+it("初日の総合だけの記録に、過去や軸を補わない。題名の記号はひな形にも下書きにも差し込まない", async () => {
+  const { upstream, log } = simulate({ baseline: [], today: { level: "steady" }, title: "連絡＠全員" });
+  for (const template_only of [true, false]) {
+    const res = await post({ template_only });
+    expect(await res.json()).toMatchObject({
+      source: template_only ? "template" : "sarashina",
+      draft: template_only ? "「会議」は欠席いたします。よろしくお願いいたします。" : "お疲れさまです。「会議」は欠席いたします。",
+    });
+  }
+  expect(upstream.mock.calls.map(([url]) => url)).toEqual([jev, jev, sarashina]);
+  for (const [url, init] of upstream.mock.calls) {
+    assert(typeof init.body === "string");
+    expect(init.body).not.toContain("連絡＠全員");
+    if (url === jev) expect(JSON.parse(init.body)).toHaveProperty("state", {
+      baseline: [], today: { level: "steady" }, meeting: { start: "09:30", minutes: 45, participants: 3 },
+    });
+  }
+  expect(log).not.toHaveBeenCalled();
+});
+
 it("同意後に入口から判定し直し、今度は許さなければ作らない", async () => {
   const { upstream, replace } = simulate(noGenerate);
   expect(await (await post()).json()).toEqual(needsGeneration);

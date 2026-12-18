@@ -17,6 +17,7 @@ it.each(["decline", "reschedule", "async"] as const)("%s のひな形は調子�
     expect(validDraft(text, { kind, tone })).toBe(true);
     expect(insertMeeting(text, "資料の確認").split("資料の確認")).toHaveLength(2);
     expect(insertMeeting(text, "確認$&")).toContain("確認$&");
+    expect(insertMeeting(text, "リリース 2.0")).toContain("「リリース 2.0」");
     expect(insertMeeting(text, "資料の確認")).not.toContain("{{");
   }
 });
@@ -40,7 +41,11 @@ it.each([
   expect(validDraft(content + extra, style)).toBe(false);
 });
 
-it.each(["連絡@here", "全体会議！", "連絡\n<@peer>", "https://example.invalid", "確認\u{1f642}", "{{meeting}}", "体調 80点"])(
+it.each([
+  "連絡@here", "全体会議！", "連絡\n<@peer>", "https://example.invalid", "確認\u{1f642}", "{{meeting}}", "体調 80点",
+  "七十点", "HRVの確認", "頭が痛い", "休みましょう", "必ず治ります", "風邪のため", "３８℃", "120mmHg", "寝不足",
+  "資料」には出てください。「会議", "連絡\u2028別の行", "\u{1f3fd}", "＠全員", "example.invalid",
+])(
   "題名からメンションや説明を差し込まない %#", title => {
     expect(insertMeeting(content, title)).toBe("お疲れさまです。今回は「会議」への参加を辞退いたします。");
   });

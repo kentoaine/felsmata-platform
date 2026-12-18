@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { suitableMemory } from "./life-context";
 
 export const draftStyle = z.strictObject({
   kind: z.enum(["decline", "reschedule", "async"]),
@@ -51,8 +52,9 @@ export function template({ kind, tone }: DraftStyle) {
 
 export function insertMeeting(text: string, title: string) {
   const compact = title.normalize("NFKC").replace(/\s/gu, "");
-  const unsafe = /[!@#<>{}\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]|https?:|www\.|\w\.\w/iu.test(compact)
-    || /[\p{Cc}\p{Cf}]/u.test(title)
-    || /診断|治療|必ず|治す|効果|体調|発熱|頭痛|睡眠|心拍|血圧|点数|スコア|[\d一二三四五六七八九十百零〇]点|べき|ください/u.test(compact);
+  const unsafe = !compact || !suitableMemory(title)
+    || /[!@#<>{}「」\p{Extended_Pictographic}\p{Regional_Indicator}\p{Emoji_Modifier}\u20e3]|https?:|\w+:\/\/|www\.|[\p{L}\d]\.[a-z]{2}/iu.test(compact)
+    || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(title)
+    || /必ず|治[するり]|効果|予防|処方|受診|検診|体重|血中酸素|点数|スコア|[\d一二三四五六七八九十百零〇]点|\d(?:°[CF]?|mmHg|拍\/分)|べき|ください|休みましょう/iu.test(compact);
   return text.replace(marker, () => unsafe ? "会議" : title);
 }
