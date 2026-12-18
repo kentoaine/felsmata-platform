@@ -107,6 +107,11 @@ class AgentSettingsTests(unittest.TestCase):
         for key in ("proposed_plan", "task_kinds", "task_weights", "open_tasks"):
             self.assertNotRegex(examples[key], r"\d+分|倍率|計算式|所要時間")
 
+    def test_existing_task_deadline_uses_plan_even_without_a_start(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        self.assertRegex(prompt, r"plan: .*既存タスク.*締切.*due")
+        self.assertIn("締切", create_agent.NOTE_TOOL["parameters"]["properties"]["group"]["description"])
+
     def test_update_changes_model_without_replacing_prompt(self):
         self.assertEqual(self.invoke(["--update", "sample"]), {
             "llm": "gpt-6.1-terra", "backup_llm_config": EXPECTED_BACKUP,

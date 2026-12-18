@@ -47,7 +47,8 @@ final class WatchLink: NSObject, WCSessionDelegate {
             call.aiTalking = active.aiTalking
             call.micOn = active.micOn
             call.caught = active.caught.map(\.wire)
-            call.itemCount = active.items.count
+            call.requiresPhoneReview = active.requiresPhoneReview
+            call.itemCount = active.requiresPhoneReview ? 0 : active.items.count
         }
         return .state(nowTask: store?.watchActionTitle, call: call)
     }
@@ -69,7 +70,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
         case .toggleMic: store.activeCall?.toggleMic()
         case .applyCall:
             Task {
-                guard let session = store.activeCall, await session.apply(), store.activeCall === session else { return }
+                guard let session = store.activeCall, await session.apply(fromWatch: true), store.activeCall === session else { return }
                 store.activeCall = nil
             }
         case .closeCall:

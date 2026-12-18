@@ -11,6 +11,7 @@ struct WatchCallState: Codable, Equatable {
     var micOn = true
     var caught: [String] = []
     var itemCount = 0
+    var requiresPhoneReview: Bool?
 }
 
 struct WatchCandidate: Codable, Equatable, Identifiable {

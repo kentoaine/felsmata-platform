@@ -538,12 +538,33 @@ describe("通話の終了処理", () => {
     expect(body.items.map((item) => `${item.item_group}:${item.title}`)).toEqual(["memory:英語のスライド 2"]);
   });
 
-  it("モデルが落ちて縮退したときは、既にあるタスクと同名のメモも保存する", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    stubUpstreams({ model: new Response(null, { status: 429 }) });
-    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: ["英語のスライド"] });
-    const response = await finish(db, { noted: [{ group: "task", title: "英語のスライド" }] });
-    expect(await response.json()).toMatchObject({ degraded: true, items: [{ item_group: "task", title: "英語のスライド" }] });
+  it("抽出失敗時も同名のメモは残し、締切がなくても重複を作らない", async () => {
+    const task = openTask("図版 A");
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const items = await saveDegradedNotes(db, [{ group: "task", title: task.title }]);
+    expect(items).toMatchObject([{ item_group: "plan", title: task.title, detail: { taskId: task.id, dueAt: null } }]);
+  });
+
+  it.each([
+    ["抽出が空", [], false],
+    ["番号付きのメモを言い換えた task", [{ ...extracted.items[0], title: "図版の下書き", notedIndex: 0 }], false],
+    ["同名の task にメモ番号がない", [{ ...extracted.items[0], title: "図版 A" }], false],
+    ["開始だけの plan にメモ番号がない", [{ ...extracted.items[0], group: "plan", title: "図版 A", startAt: "2026-12-10 09:00" }], false],
+    ["抽出に失敗", [], true],
+  ] as const)("既存の作業と同名のメモの締切を変更案に残す（%s）", async (_, items, degraded) => {
+    const task = openTask("図版 A");
+    const model = degraded ? new Response(null, { status: 429 })
+      : Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items }) } }] });
+    const asked = stubUpstreams({ model });
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const response = await finish(db, { noted: [{ group: "task", title: "図版　Ａ", dueAt: "2026-12-15" }] });
+    const body = z.object({ items: callItemRow.array(), degraded: z.boolean().default(false) }).parse(await response.json());
+    expect(body.degraded).toBe(degraded);
+    expect(body.items).toMatchObject([{ item_group: "plan", title: task.title,
+      detail: { taskId: task.id, taskTitle: task.title, dueAt: "2026-12-15T14:59:00.000Z" } }]);
+    expect(asked[0]?.system).toMatch(/締切だけ.*plan.*taskId.*dueAt/u);
+    await postCall(db, "apply", { acceptedIds: [] });
+    expect(applyCalls(sent)).toMatchObject([{ p_tasks: [], p_plans: [] }]);
   });
 
   it("モデルが確認済みと同じ title を返して捨てられても、group 違いのメモは残す", async () => {
