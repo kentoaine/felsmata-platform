@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChartNoAxesColumn, Check, ChevronDown, SquareCheck, MessageCircle, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
+import { CalendarDays, ChartNoAxesColumn, Check, ChevronDown, SquareCheck, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
 import { SlackPage } from "./SlackPage";
 import { TasksPage } from "./TasksPage";
+import { MeetingsPage } from "./MeetingsPage";
+import { MuripoPage } from "./MuripoPage";
 import { CreateTeamPage } from "./CreateTeamPage";
 import { JoinPage } from "./JoinPage";
 import { MembersPage } from "./MembersPage";
@@ -14,7 +16,7 @@ import { SettingsPage } from "./SettingsPage";
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
   { path: "tasks", label: "タスク", title: "タスク", Icon: SquareCheck },
-  { path: "muripo", label: "無理ぽ", title: "無理ぽAI", Icon: MessageCircle }, // TODO(Q7) TODO(Q11) TODO(Q18) TODO(Q19): 同意と判定
+  { path: "meetings", label: "会議", title: "会議", Icon: CalendarDays },
   { path: "members", label: "メンバー", title: "メンバー", Icon: Users }, // TODO(Q6) TODO(Q17): 招待の承認とリンクの受け渡し
   { path: "connectors", label: "コネクタ", title: "コネクタ", Icon: Plug },
 ];
@@ -109,8 +111,10 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const location = useLocation();
   const navigate = useNavigate();
   const detail = useMatch("/t/:teamId/members/:memberId");
+  const muripo = useMatch("/t/:teamId/meetings/:meetingId/muripo");
   const shallow = useMatch("/t/:teamId/:page?");
-  const params = detail ? { teamId: detail.params.teamId, page: "members" } : shallow?.params;
+  const params = muripo ? { teamId: muripo.params.teamId, page: "meetings" }
+    : detail ? { teamId: detail.params.teamId, page: "members" } : shallow?.params;
   useEffect(() => {
     let active = true;
     async function load() {
@@ -140,6 +144,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
   const creating = location.pathname === createPath;
   const selectedId = creating ? new URLSearchParams(location.search).get("team") : params?.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
+  if (team && team.id === params?.teamId && params.page === "muripo") return <Navigate replace to={teamPath(team, "meetings")} />;
   const page = navigation.find(item => item.path === params?.page);
   const accountSettings = location.pathname === "/settings";
   const settings = params?.page === "settings" || accountSettings;
@@ -175,7 +180,7 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
         </Menu>
         <nav aria-label="チーム" className="team-nav">
           {navigation.map(({ path, label, title, Icon }) => {
-            const className = path === "muripo" ? "nav-link muripo" : "nav-link";
+            const className = path === "meetings" ? "nav-link meetings" : "nav-link";
             const content = <><Icon aria-hidden="true" />{label}</>;
             return team
               ? <NavLink key={path} to={teamPath(team, path)} title={title} className={className}>{content}</NavLink>
@@ -200,6 +205,10 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
       }} />
         : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        : team && section === "meetings" && muripo
+        ? <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id} meetingId={muripo.params.meetingId ?? ""} readOnly={team.status === "stopped"} />
+        : team && section === "meetings"
+        ? <MeetingsPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
         : team && section === "members" && detail
         ? <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team} userId={userId} memberId={detail.params.memberId ?? ""} />
         : team && section === "members"
