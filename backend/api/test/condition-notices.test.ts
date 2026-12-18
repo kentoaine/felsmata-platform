@@ -242,3 +242,22 @@ it.each(["SUPABASE_SERVICE_ROLE_KEY","TYPESAFE_API_KEY"])("%s なしでも定期
   expect(post).not.toHaveBeenCalled();
   expect(cleanup).toHaveBeenCalledOnce();
 });
+
+it("確認した投稿先の鍵がなければ、他の接続が使えても Jev に段階を送らない", async () => {
+  const { db, jev, prepare, post } = job();
+  await sendConditionNotices({ ...runtime, DISCORD_BOT_TOKEN: undefined });
+  expect(jev).not.toHaveBeenCalled();
+  expect(prepare).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+  expect(bodyOf(db, "_finish")).toEqual({ ...args, p_provider: null, p_result: "skipped" });
+});
+
+it("鍵が欠けた接続だけを見送り、他の確認済みの投稿先には送れる", async () => {
+  const { begin, jev, prepare, post } = job();
+  begin.mockReturnValueOnce(Response.json([{ ...decision, targets: { discord: 3, line: 3 } }]));
+  const result = await sendConditionNotices({ ...runtime, DISCORD_BOT_TOKEN: undefined });
+  expect(jev).toHaveBeenCalledOnce();
+  expect(prepare.mock.calls).toEqual([["line"]]);
+  expect(post).toHaveBeenCalledOnce();
+  expect(result).toMatchObject({ sent: 1, skipped: 1 });
+});

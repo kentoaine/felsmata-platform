@@ -122,6 +122,27 @@ begin
   perform public.fm_group_set_notice(g,null,null,null,null);
   if exists (select from public.fm_group_notice_candidates(today)) then raise exception 'disabled notice'; end if;
   perform pg_temp.enable_notice(g,approved);
+  select preview_id into preview from public.fm_group_notice(g);
+  update public.fm_profiles set display_name = '見本' where user_id = u;
+  if (select status from public.fm_group_notice(g)) is distinct from 'consent_required'
+      or exists (select from public.fm_group_notice_candidates(today)) then raise exception 'display name changed'; end if;
+  begin
+    perform pg_temp.enable_notice(g,approved,preview);
+    raise exception 'old name accepted';
+  exception when sqlstate 'PT409' then null;
+  end;
+  update public.fm_profiles set display_name = 'サンプル' where user_id = u;
+  perform pg_temp.enable_notice(g,approved);
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  perform public.fm_group_connector_begin(g,'discord',repeat('4',64));
+  perform public.fm_group_connector_complete('discord',owner_id,repeat('4',64),'456','サーバー',null,null,null);
+  perform public.fm_group_connector_set_channel('discord',owner_id,g,1,'789','お知らせ');
+  if exists (select from public.fm_group_notice_candidates(today)) then raise exception 'new destination'; end if;
+  perform public.fm_group_connector_disconnect(g,'discord',2);
+  perform set_config('request.jwt.claim.sub',u::text,true);
+  if (select status from public.fm_group_notice(g)) is distinct from 'destination_changed'
+      or exists (select from public.fm_group_notice_candidates(today)) then raise exception 'old destinations revived'; end if;
+  perform pg_temp.enable_notice(g,approved);
   perform public.fm_group_connector_set_channel('slack',owner_id,g,2,'C2','変更先');
   if (select status from public.fm_group_notice(g)) is distinct from 'destination_changed'
       or exists (select from public.fm_group_notice_candidates(today)) then raise exception 'channel changed'; end if;

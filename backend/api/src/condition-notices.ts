@@ -1,5 +1,5 @@
 import { localDate, localMinuteOfDay } from "@felsmata/rhythm";
-import { provider, type Provider } from "./connector";
+import { provider, type Connector, type Provider } from "./connector";
 import { configure, noticeService, reconnect } from "./connector-service";
 import type { Env } from "./env";
 import { HttpError } from "./http";
@@ -7,6 +7,7 @@ import { askChoice } from "./jev";
 import { conditionNoticeText, noticeCandidate, noticeQuestion, type NoticeKey, type NoticeResult } from "./notice";
 
 type Service = NonNullable<ReturnType<typeof noticeService>>;
+type Batch = { env: Env; service: Service; connectors: ReadonlyMap<Provider, Connector> };
 const batchSize = 4;
 
 function noticeDay(env: Env) {
@@ -15,11 +16,11 @@ function noticeDay(env: Env) {
   return minute >= 8 * 60 && minute < 21 * 60 ? localDate(now, env.TIME_ZONE) : undefined;
 }
 
-async function deliver(env: Env, service: Service, key: NoticeKey, name: Provider, revision: number, factsRevision: string) {
+async function deliver({ env, service, connectors }: Batch, key: NoticeKey, name: Provider, revision: number, factsRevision: string) {
   let result: NoticeResult = "skipped";
   try {
-    if (noticeDay(env) !== key.day) return result;
-    const connector = await configure(env, name);
+    const connector = connectors.get(name);
+    if (!connector || noticeDay(env) !== key.day) return result;
     const [row] = await service.prepare(key, name, revision, factsRevision);
     if (!row?.channel_id || row.disabled || row.revision !== revision || noticeDay(env) !== key.day) return result;
     const text = conditionNoticeText(row.display_name, "low");
@@ -47,6 +48,12 @@ export async function sendConditionNotices(env: Env) {
     counts.failed++;
     return [];
   });
+  if (!rows.length) return counts;
+  const connectors = new Map<Provider, Connector>();
+  for (const name of provider.options) {
+    const connector = await configure(env, name).catch(() => undefined);
+    if (connector) connectors.set(name, connector);
+  }
   for (const row of rows.slice(0, batchSize)) {
     if (noticeDay(env) !== day) break;
     const candidate = noticeCandidate.safeParse(row);
@@ -55,7 +62,8 @@ export async function sendConditionNotices(env: Env) {
     try {
       const [decision] = await service.begin(key);
       if (!decision) continue;
-      if (noticeDay(env) !== day || await askChoice(env, noticeQuestion, () => decision.facts) !== "allow") {
+      const canPost = provider.options.some(name => decision.targets[name] !== undefined && connectors.has(name));
+      if (!canPost || noticeDay(env) !== day || await askChoice(env, noticeQuestion, () => decision.facts) !== "allow") {
         await service.finish(key, null, "skipped");
         counts.skipped++;
         continue;
@@ -63,7 +71,7 @@ export async function sendConditionNotices(env: Env) {
       for (const name of provider.options) {
         const revision = decision.targets[name];
         if (revision === undefined) continue;
-        const result = await deliver(env, service, key, name, revision, decision.facts_revision)
+        const result = await deliver({ env, service, connectors }, key, name, revision, decision.facts_revision)
           .catch(() => "failed" as const);
         counts[result]++;
       }

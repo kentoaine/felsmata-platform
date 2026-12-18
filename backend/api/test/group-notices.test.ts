@@ -78,6 +78,6 @@ it("非所属・停止中は403、許可外の情報が混じったら応答を�
   }
 });
 
-it.each(["", "@everyone", "見本\n別の文", "記号！", "見本\u{1f4de}", "字".repeat(41)])("表示名から投稿へ余分な内容を入れない", name => {
+it.each(["", "@everyone", "見本\n別の文", "記号！", "見本\u{1f4de}", "1\ufe0f\u20e3", "字".repeat(41)])("表示名から投稿へ余分な内容を入れない", name => {
   expect(conditionNoticeText(name, "low")).toBe(preview.replace("サンプル","メンバー"));
 });

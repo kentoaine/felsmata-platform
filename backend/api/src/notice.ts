@@ -32,6 +32,7 @@ export type NoticeResult = "sent" | "skipped" | "failed" | "rate_limited" | "unk
 export function conditionNoticeText(displayName: string, level: "low") {
   z.literal("low").parse(level);
   const name = displayName.trim();
-  const label = /^[\p{L}\p{M}\p{N} ・.&'’-]{1,40}$/u.test(name) ? name : "メンバー";
+  const label = /^[\p{L}\p{M}\p{N} ・.&'’-]{1,40}$/u.test(name)
+    && !/[\p{Extended_Pictographic}\u20e3]/u.test(name) ? name : "メンバー";
   return `${label}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。`;
 }
