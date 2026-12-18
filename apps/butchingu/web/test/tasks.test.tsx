@@ -28,7 +28,7 @@ function openTasks() {
       data.tasks.push({ ...draft, id: "new", groupId, status: "todo", createdBy: "a", assigneeIds: [] });
       return Promise.resolve("new");
     }),
-    update: vi.fn(), assign: vi.fn(), share: vi.fn(), unshare: vi.fn(), plan: vi.fn(),
+    update: vi.fn(), assign: vi.fn(), share: vi.fn(), unshare: vi.fn(), plan: vi.fn(), suggestDistribution: vi.fn(),
   } satisfies TaskRepository;
   render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={() => Promise.resolve([])} />);
   return repository;

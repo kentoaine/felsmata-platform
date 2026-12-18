@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } from "lucide-react";
 import { ApiRequestError } from "./api";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
-import { assignees, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
+import { assignees, canDistribute, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
+import { TaskDistribution } from "./TaskDistribution";
 import { TaskEditor } from "./TaskEditor";
 import { Timeline } from "./Timeline";
 import "./tasks.css";
@@ -102,6 +103,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const [who, setWho] = useState("");
   const [state, setState] = useState<Task["status"]>();
   const [editing, setEditing] = useState<Task | "new" | null>(null);
+  const [distribution, setDistribution] = useState<Pick<TaskData, "tasks" | "members">>();
   const refresh = useCallback(async () => {
     const request = ++loads.current.started;
     try {
@@ -132,14 +134,18 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     }
   };
 
+  const offerDistribution = kind === "team" && !readOnly && data?.tasks.some(task => canDistribute(task, groupId));
+  const members = data?.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member) ?? [];
   const header = <header className="task-spread"><h1><SquareCheck aria-hidden="true" />タスク</h1>
-    {data && !readOnly && <button className="primary" onClick={() => setEditing("new")}><Plus />タスクを追加</button>}</header>;
+    {data && !readOnly && <div className="task-actions">
+      {offerDistribution && <button aria-haspopup="dialog" onClick={() => setDistribution({ tasks: data.tasks, members })}>配分を提案</button>}
+      <button className="primary" onClick={() => setEditing("new")}><Plus />タスクを追加</button>
+    </div>}</header>;
   if (!data) return <main className="content task-page">{header}{data === null
     ? <div role="alert">タスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
     : <p role="status">タスクを読み込み中</p>}</main>;
 
   const { tasks, types } = data;
-  const members = data.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member);
   const matching = tasks.filter(task => {
     if (task.groupId !== groupId || task.kind !== kind || (typeId && task.typeId !== typeId)) return false;
     if (kind === "personal" && !members.some(member => member.id === task.createdBy)) return false;
@@ -186,6 +192,8 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
     </>}
     {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} add={readOnly ? undefined : taskAdd} />}
+    {distribution && offerDistribution && <TaskDistribution groupId={groupId} userId={userId} {...distribution}
+      repository={repository} onClose={refresh => { setDistribution(undefined); if (refresh) reload(); }} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}

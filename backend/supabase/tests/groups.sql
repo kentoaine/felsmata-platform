@@ -33,6 +33,7 @@ declare
   denied text[] := array['42501']; invalid text[] := array['23514'];
   change_status text := 'update fm_group_tasks set status=case status when ''todo'' then ''doing'' when ''doing'' then ''done'' else ''todo'' end where id=$1';
   assign text := 'insert into fm_group_task_assignments(task_id,user_id) values ($1,$2)';
+  distribute text := 'select fm_group_assign_task($1,$2,$3,true)';
   add_task text := 'insert into fm_group_tasks(group_id,type_id,scope,title) values ($1,$2,''team'',''チーム'')';
   token text; expired_token text; revoked_token text; other_token text; token_hash text;
   preview text := 'select fm_group_invite_preview($4)';
@@ -128,13 +129,23 @@ begin
   perform pg_temp.expect(add_task, 0, array[grp,other_kind], array['23503']);
   perform pg_temp.expect('select fm_group_assign_task($1,$2,$3)', 0, array[second_group,team,member_id], denied);
   perform fm_group_assign_task(grp,team,member_id);
+  perform pg_temp.expect(distribute, 0, array[grp,team,assignee], array['PT409']);
+  perform pg_temp.expect(distribute, 0, array[grp,personal,assignee], array['PT409']);
   perform pg_temp.expect('delete from fm_group_task_assignments where task_id=$1 and user_id=$2', 1, array[team,member_id]);
+  perform pg_temp.login(member_id);
+  perform pg_temp.expect(distribute, 0, array[grp,team,outsider], array['23503']);
+  perform pg_temp.expect(distribute, 1, array[grp,team,author_id]);
+  perform pg_temp.login(author_id);
   perform pg_temp.expect(assign, 1, array[team,assignee]);
+  perform pg_temp.expect('delete from fm_group_task_assignments where task_id=$1 and user_id=$2', 1, array[team,author_id]);
   perform pg_temp.expect(assign, 0, array[team,outsider], array['23503']);
   perform pg_temp.expect(assign, 0, array[personal,assignee], denied);
   perform pg_temp.login(assignee);
   perform pg_temp.expect(change_status, 1, array[team]);
   perform pg_temp.expect('select id from fm_group_tasks where id=$1 and status=''done''', 1, array[team]);
+  perform pg_temp.expect('delete from fm_group_task_assignments where task_id=$1', 1, array[team]);
+  perform pg_temp.expect(distribute, 0, array[grp,team,member_id], array['PT409']);
+  perform fm_group_assign_task(grp,team,assignee);
   perform pg_temp.expect('update fm_group_tasks set title=''変更'',status=''todo'' where id=$1', 0, array[team], denied);
   perform pg_temp.login(member_id);
   perform pg_temp.expect('select id from fm_group_tasks', 2);
@@ -196,6 +207,7 @@ begin
       perform pg_temp.expect(format('select 1 from %I',relation), 0);
     end loop;
     perform pg_temp.expect(add_task, 0, array[grp,kind], denied);
+    perform pg_temp.expect(distribute, 0, array[grp,team,member_id], denied);
     perform pg_temp.expect(change_status, 0, array[team], denied);
     perform pg_temp.login(member_id);
     perform pg_temp.expect('select user_id from fm_group_memberships where group_id=$1 and user_id=$2', 1, array[grp,assignee]);
@@ -263,6 +275,7 @@ begin
   perform fm_group_set_role(shared_owners_group,assignee,'owner');
   perform pg_temp.login(assignee);
   update fm_group_groups set status='stopped' where id=grp;
+  perform pg_temp.expect(distribute, 0, array[grp,team,member_id], denied);
   perform pg_temp.expect(preview, 0, '{}', denied, token);
   reset role;
   perform pg_temp.expect(issue_invite, 0, array[grp], denied, '1 day');
@@ -283,6 +296,7 @@ delete from auth.users where id=md5('owner')::uuid;
 select pg_temp.expect('select id from fm_group_groups where name=''グループB'' and status=''stopped''', 1);
 select pg_temp.expect('select id from fm_group_groups where name=''グループC'' and status=''active''', 1);
 set local role anon;
+select pg_temp.expect('select fm_group_assign_task(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),true)', 0, '{}', array['42501']);
 select pg_temp.expect('select fm_group_accept_invite(p_token => ''placeholder'')', 0, '{}', array['42501']);
 select pg_temp.expect('select 1 from unnest(array[''fm_group_accept_invite(text)'',''fm_group_invite_preview(text)'',''fm_group_issue_invite_link(uuid)'',''fm_group_issue_invite(uuid,interval)'',''fm_group_set_join_approval(uuid,text)''])
   as f where has_function_privilege(current_user,f,''execute'')', 0);
