@@ -8,6 +8,7 @@ import create_agent
 
 
 WITH_PROMPT = ["--update", "sample", "--with-prompt"]
+EXPECTED_BACKUP = {"preference": "override", "order": ["gpt-6.1-sol", "gpt-6-luna"]}
 
 
 class ToolAPI:
@@ -17,6 +18,7 @@ class ToolAPI:
         self.saved = None
         self.omit = None
         self.model = "gpt-6.1-terra"
+        self.backup = EXPECTED_BACKUP
         self.calls = []
 
     def send(self, method, path, body, key):
@@ -38,9 +40,12 @@ class ToolAPI:
             return {"tool_config": self.tools[tool_id]}
         if method == "GET" and path == "agents/sample":
             ids = [tool_id for tool_id in self.ids if not self.saved or tool_id != self.omit]
+            prompt = {"llm": self.model, "tool_ids": ids}
+            if self.backup is not None:
+                prompt["backup_llm_config"] = self.backup
             return {
                 "platform_settings": create_agent.PLATFORM_SETTINGS,
-                "conversation_config": {"agent": {"prompt": {"llm": self.model, "tool_ids": ids}}},
+                "conversation_config": {"agent": {"prompt": prompt}},
             }
         if (method, path) in [("POST", "agents/create"), ("PATCH", "agents/sample")]:
             self.saved = body
@@ -69,6 +74,7 @@ class AgentSettingsTests(unittest.TestCase):
     def test_create_pins_model_and_connects_three_client_tools(self):
         prompt = self.invoke([])
         self.assertEqual(prompt["llm"], "gpt-6.1-terra")
+        self.assertEqual(prompt["backup_llm_config"], EXPECTED_BACKUP)
         self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "new-find_slots"])
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
         self.assertEqual(self.api.tools["new-note_item"], create_agent.NOTE_TOOL)
@@ -102,7 +108,9 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertNotRegex(examples[key], r"\d+分|倍率|計算式|所要時間")
 
     def test_update_changes_model_without_replacing_prompt(self):
-        self.assertEqual(self.invoke(["--update", "sample"]), {"llm": "gpt-6.1-terra"})
+        self.assertEqual(self.invoke(["--update", "sample"]), {
+            "llm": "gpt-6.1-terra", "backup_llm_config": EXPECTED_BACKUP,
+        })
         self.assertEqual(self.api.saved["platform_settings"], create_agent.PLATFORM_SETTINGS)
         self.assertEqual([path for _, path, _ in self.api.calls], ["agents/sample", "agents/sample"])
 
@@ -112,6 +120,7 @@ class AgentSettingsTests(unittest.TestCase):
         self.api.tools = {"note": {"type": "client", "name": "note_item"}, "other": other}
         prompt = self.invoke(WITH_PROMPT)
         self.assertEqual(prompt["llm"], "gpt-6.1-terra")
+        self.assertEqual(prompt["backup_llm_config"], EXPECTED_BACKUP)
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
         self.assertEqual(prompt["tool_ids"], ["other", "note", "new-check_slot", "new-find_slots"])
         self.assertEqual(self.api.tools["note"], create_agent.NOTE_TOOL)
@@ -172,13 +181,31 @@ class AgentSettingsTests(unittest.TestCase):
 
     def test_readback_with_wrong_or_missing_model_fails(self):
         for args in [[], ["--update", "sample"], WITH_PROMPT]:
-            for model in ["other", None]:
+            for model in ["deepseek-v41-flash", "other", None]:
                 with self.subTest(args=args, model=model):
                     self.api = ToolAPI()
                     self.api.model = model
                     with self.assertRaisesRegex(SystemExit, r"prompt\.llm") as failure:
                         self.invoke(args)
                     self.assertNotEqual(failure.exception.code, 0)
+
+    def test_readback_requires_exact_openai_backup_order(self):
+        order = EXPECTED_BACKUP["order"]
+        for args in [[], ["--update", "sample"], WITH_PROMPT]:
+            for backup in [
+                None, {"preference": "default"}, {"preference": "disabled"},
+                {"preference": "default", "order": order}, {"preference": "override"},
+                {"preference": "override", "order": order[::-1]},
+                {"preference": "override", "order": order[:1]},
+                {"preference": "override", "order": [*order, "deepseek-v41-flash"]},
+                {"preference": "override", "order": [order[0], "gemini-3.5-flash"]},
+                {"preference": "override", "order": [order[0], "gpt-4o"]},
+            ]:
+                with self.subTest(args=args, backup=backup):
+                    self.api = ToolAPI()
+                    self.api.backup = backup
+                    with self.assertRaisesRegex(SystemExit, r"prompt\.backup_llm_config"):
+                        self.invoke(args)
 
 
 if __name__ == "__main__":
