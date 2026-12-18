@@ -1,23 +1,47 @@
 import * as z from "zod/mini";
-import { apiErrorCode, apiRequest, json, readJson } from "./api";
+import { ApiError, apiErrorCode, apiRequest, json, readJson } from "./api";
 import { callbackPaths, type OAuthProvider } from "./connector-callback";
 
 export const providers = ["slack", "discord", "line"] as const;
 const provider = z.enum(providers);
 export type Provider = z.infer<typeof provider>;
 export const labels = { slack: "Slack", discord: "Discord", line: "LINE" };
+export const connectionStates = {
+  disconnected: "未接続", active: "接続済み", reconnect_required: "再接続が必要", not_configured: "サーバー未設定",
+};
+export function channelLabel(name: Provider, channel: string | null) {
+  return channel ? (name === "line" ? channel : "#" + channel) : "未設定";
+}
 
 const path = (groupId: string) => `/v1/groups/${encodeURIComponent(groupId)}/connectors` as const;
+const destination = z.object({ channel_name: z.nullable(z.string()), revision: z.int().check(z.positive()) });
 const connection = z.union([
   z.object({ provider, connected: z.literal(false), status: z.enum(["disconnected", "not_configured"]) }),
-  z.object({ provider, connected: z.literal(true), workspace_name: z.string(), channel_name: z.nullable(z.string()),
-    revision: z.number(), status: z.enum(["active", "reconnect_required"]) }),
+  z.object({ provider, connected: z.literal(true), workspace_name: z.string(), ...destination.shape,
+    status: z.enum(["active", "reconnect_required"]) }),
 ]);
+const limit = z.int().check(z.nonnegative());
+const listing = z.object({
+  owner: z.boolean(),
+  connectors: z.array(connection).check(z.length(providers.length), z.refine(rows =>
+    providers.every(name => rows.some(row => row.provider === name)))),
+  message_limits: z.optional(z.object({ slack: limit, discord: limit, line: limit })),
+});
+const sendError = z.object({
+  error: z.string(), destination: z.optional(z.nullable(destination)), retry_after: z.optional(z.number()),
+});
 const channelList = z.object({
   channels: z.array(z.object({ id: z.string(), name: z.string() })), revision: z.number(), selected_id: z.nullable(z.string()),
 });
 const pairing = z.object({ phrase: z.string(), friend_url: z.url(), expires_at: z.string() });
 export type Connection = z.infer<typeof connection>;
+export type MessageTarget = Extract<Connection, { connected: true }> & { status: "active"; channel_name: string };
+export type SendResult =
+  | { status: "sent" }
+  | { status: "unknown"; final: boolean }
+  | { status: "changed"; current: Connection }
+  | { status: "waiting"; until: number; final: boolean }
+  | { status: "failed" | "retry"; message: string };
 export type ChannelList = z.infer<typeof channelList>;
 export type Pairing = z.infer<typeof pairing>;
 const authorization = {
@@ -26,8 +50,41 @@ const authorization = {
 };
 
 export const connectors = {
-  list(groupId: string) {
-    return readJson(apiRequest(path(groupId)), z.object({ owner: z.boolean(), connectors: z.array(connection) }));
+  list(groupId: string, include?: "message_limits") {
+    return readJson(apiRequest(`${path(groupId)}${include ? "?include=" + include : ""}`), listing);
+  },
+  async send(groupId: string, target: MessageTarget, text: string, sendId: string): Promise<SendResult> {
+    const { provider, revision } = target;
+    const uncertain = { status: "unknown", final: false } as const;
+    try {
+      const response = await apiRequest(`${path(groupId)}/${provider}/messages`, json("POST", { sendId, revision, text }));
+      return response.status === 204 ? { status: "sent" } : uncertain;
+    } catch (failure) {
+      if (!(failure instanceof ApiError)) return uncertain;
+      const { response } = failure;
+      const data = sendError.safeParse(await response.json().catch(() => null)).data;
+      const code = data?.error;
+      if (response.status === 409 && data?.error === `${provider}_destination_changed`) {
+        return { status: "changed", current: data.destination
+          ? { ...target, ...data.destination } : { provider, connected: false, status: "disconnected" } };
+      }
+      if (code === `${provider}_reconnect_required`) return { status: "changed", current: { ...target, status: "reconnect_required" } };
+      if (code === `${provider}_not_configured`) return { status: "changed", current: { provider, connected: false, status: "not_configured" } };
+      if (response.status === 429 && code !== "line_monthly_limit") {
+        const seconds = data?.retry_after ?? Number(response.headers.get("Retry-After"));
+        const wait = Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 60;
+        return { status: "waiting", until: Date.now() + wait * 1000, final: code === `${provider}_rate_limited` };
+      }
+      if (response.status === 401) return { status: "retry", message: "ログインし直してください。" };
+      if (response.status === 403) return { status: "retry", message: "チームの状態と参加権限を owner に確認してください。" };
+      if (code === `${provider}_delivery_unknown`) return { status: "unknown", final: true };
+      if (code === `${provider}_request_failed`) {
+        return { status: "failed", message: `${labels[provider]} に送れませんでした。owner に投稿先と Bot の権限を確認してもらってください。` };
+      }
+      if (!code || code === `${provider}_send_in_progress`
+          || (response.status >= 500 && code !== `${provider}_unavailable` && code !== "invalid_slack_token")) return uncertain;
+      return { status: response.status === 400 ? "retry" : "failed", message: connectorProblem(provider, code) };
+    }
   },
   async read(groupId: string, name: Provider, signal?: AbortSignal) {
     const current = await readJson(apiRequest(`${path(groupId)}/${name}`, { signal }), connection);
@@ -89,6 +146,7 @@ export function connectorProblem(provider: Provider, code: string | null) {
     case "discord_leave_failed": return "接続を解除しました。Discord の管理者が Bot の退出を確認してください。";
     case "line_monthly_limit": return "LINE の月間通数を確認し、管理者が利用枠を見直してください。";
     case "line_pairing_required": return "owner が新しい合言葉で投稿先をつないでください。";
+    case "message_too_long": return "表示名を含めると上限を超えます。文面を短くしてください。";
     case "rate_limited":
     case `${provider}_rate_limited`: return "操作が続きました。少し待ってからお試しください。";
     case `${provider}_not_configured`: return `管理者がサーバーに ${label} の接続設定を追加してください。`;

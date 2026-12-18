@@ -7,6 +7,7 @@ import { ConnectorsPage } from "./ConnectorsPage";
 import { TasksPage } from "./TasksPage";
 import { MeetingsPage } from "./MeetingsPage";
 import { MuripoPage } from "./MuripoPage";
+import { MuripoDestination } from "./MuripoDestination";
 import { CreateTeamPage } from "./CreateTeamPage";
 import { JoinPage } from "./JoinPage";
 import { MembersPage } from "./MembersPage";
@@ -205,7 +206,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
         : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
         : team && section === "meetings" && muripo
-        ? <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id} meetingId={muripo.params.meetingId ?? ""} readOnly={team.status === "stopped"} />
+        ? <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id} meetingId={muripo.params.meetingId ?? ""}
+          readOnly={team.status === "stopped"} Destination={MuripoDestination} />
         : team && section === "meetings"
         ? <MeetingsPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
         : team && section === "members" && detail

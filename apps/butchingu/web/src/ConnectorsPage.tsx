@@ -2,12 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Plug } from "lucide-react";
 import { apiErrorCode } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
-import { connectorProblem, connectors, labels, providers, type Connection, type Pairing } from "./connectors";
+import { channelLabel, connectionStates, connectorProblem, connectors, labels, providers, type Connection, type Pairing } from "./connectors";
 import { LinePairing } from "./LinePairing";
 
-const states = {
-  disconnected: "未接続", active: "接続済み", reconnect_required: "再接続が必要", not_configured: "サーバー未設定",
-};
 type Props = { groupId: string; stopped: boolean };
 
 function ConnectorCard({ groupId, stopped, owner, initial }: Props & { owner: boolean; initial: Connection }) {
@@ -75,11 +72,11 @@ function ConnectorCard({ groupId, stopped, owner, initial }: Props & { owner: bo
   });
 
   return <>
-    <span className="connector-state" data-status={current.status} role="status">{states[current.status]}</span>
+    <span className="connector-state" data-status={current.status} role="status">{connectionStates[current.status]}</span>
     {current.status === "not_configured" && <p>{connectorProblem(name, name + "_not_configured")}</p>}
     {current.connected && <div className="connector-target">
       {name !== "line" && <p>{name === "slack" ? "ワークスペース" : "サーバー"} <strong>{current.workspace_name}</strong></p>}
-      <p>現在の投稿先 {current.channel_name ? (name === "line" ? current.channel_name : "#" + current.channel_name) : "未設定"}</p>
+      <p>現在の投稿先 {channelLabel(name, current.channel_name)}</p>
     </div>}
     {reconnect && <p>{connectorProblem(name, name + "_reconnect_required")}</p>}
     {error && <p role="alert">{error}</p>}
@@ -111,8 +108,7 @@ export function ConnectorsPage({ groupId, stopped }: Props) {
     setFailed(false);
     void connectors.list(groupId).then(result => {
       if (!active) return;
-      if (providers.every(name => result.connectors.some(row => row.provider === name))) setData(result);
-      else setFailed(true);
+      setData(result);
     }, () => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [groupId, attempt]);

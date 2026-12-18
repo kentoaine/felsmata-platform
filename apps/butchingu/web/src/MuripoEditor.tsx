@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { Copy, PenLine, RefreshCw } from "lucide-react";
 import { ApiRequestError } from "./api";
 import type { Meeting } from "./meetings";
 import { ConsentPrompt } from "./MuripoConsent";
 import { muripoApi, type DraftResult, type Kind, type Purpose, type Tone } from "./muripo";
 
-export interface MuripoDestinationProps { meeting: Meeting; text: string }
+export interface MuripoDestinationProps {
+  meeting: Meeting; text: string; disabled: boolean; actions: (send?: ReactNode) => ReactNode;
+}
 interface Props { meeting: Meeting; disabled: boolean; Destination?: ComponentType<MuripoDestinationProps> }
 type Draft = Extract<DraftResult, { draft: string }>;
 interface Writing { text: string; original?: Draft; suggestion?: Draft }
@@ -118,6 +120,12 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
 
   if (disabled && !text) return null;
   const retry = result || original || failure;
+  const actions = (send?: ReactNode) => <div className="task-actions">
+    {copy === "done" && <small role="status">コピーしました</small>}
+    {copy === "failed" && <small role="alert">コピーできませんでした。選択した文面を手動でコピーできます。</small>}
+    <button className={send ? undefined : "primary"} disabled={!text.trim()} onClick={() => void copyText()}><Copy aria-hidden="true" />コピー</button>
+    {send}
+  </div>;
   return <section className="other-tasks muripo-editor" aria-label="会議の文面">
     {!disabled && <>
       <div className="muripo-controls">
@@ -169,11 +177,6 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
         }} />
       <small>自動送信やカレンダーの出欠変更はしません。</small>
     </div>
-    <div className="task-actions">
-      {copy === "done" && <small role="status">コピーしました</small>}
-      {copy === "failed" && <small role="alert">コピーできませんでした。選択した文面を手動でコピーできます。</small>}
-      {!disabled && Destination && <Destination meeting={meeting} text={text} />}
-      <button className="primary" disabled={!text.trim()} onClick={() => void copyText()}><Copy aria-hidden="true" />コピー</button>
-    </div>
+    {Destination ? <Destination meeting={meeting} text={text} disabled={disabled} actions={actions} /> : actions()}
   </section>;
 }
