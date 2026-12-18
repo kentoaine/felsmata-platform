@@ -5,7 +5,7 @@ FELSMATA で個人の予定とタスクを組み立て、ブッチングでチ�
 | 開発対象 | 入り口 | 主な実装 |
 |---|---|---|
 | FELSMATA | [iOS と Apple Watch](apps/felsmata/README.md) | SwiftUI、予定、タスク、コンディション、通話 |
-| ブッチング | [Web](apps/butchingu/README.md) | React、Vite、グループ、タスク、共有設定 |
+| ブッチング | [Web](apps/butchingu/README.md) | React、Vite、グループ、タスク、会議、共有設定 |
 | 共有機能 | [バックエンド](backend/README.md) | Cloudflare Workers、Supabase、計画ロジック、MCP |
 
 ## 開発時の確認

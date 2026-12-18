@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { msUntilNextDay } from "./conditions";
 
-export function useDayRefresh(enabled = true) {
+export function useDayRefresh(enabled = true, delay = msUntilNextDay) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!enabled) return;
@@ -11,8 +11,8 @@ export function useDayRefresh(enabled = true) {
   }, [enabled]);
   useEffect(() => {
     if (!enabled) return;
-    const timer = setTimeout(() => setTick(value => value + 1), msUntilNextDay(new Date()));
+    const timer = setTimeout(() => setTick(value => value + 1), delay(new Date()));
     return () => clearTimeout(timer);
-  }, [enabled, tick]);
+  }, [enabled, tick, delay]);
   return tick;
 }

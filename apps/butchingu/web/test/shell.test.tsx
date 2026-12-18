@@ -18,8 +18,8 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
   openShell("/");
   await screen.findByRole("heading", { name: "タスク" });
   const links = within(screen.getByRole("navigation")).getAllByRole("link");
-  expect(links.map(link => link.textContent)).toEqual(["状態", "タスク", "無理ぽ", "メンバー", "コネクタ"]);
-  const titles = ["コンディション", "タスク", "無理ぽAI", "メンバー", "コネクタ"];
+  expect(links.map(link => link.textContent)).toEqual(["状態", "タスク", "会議", "メンバー", "コネクタ"]);
+  const titles = ["コンディション", "タスク", "会議", "メンバー", "コネクタ"];
   for (const [index, link] of links.entries()) {
     expect(link.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
     fireEvent.click(link);
@@ -27,10 +27,14 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
     expect(link.getAttribute("aria-current")).toBe("page");
     if (titles[index] === "タスク") expect(screen.getByRole("status").textContent).toContain("読み込み");
     else if (titles[index] === "コネクタ") expect(screen.getByRole("region", { name: "Slack" })).toBeTruthy();
-    else if (titles[index] === "コンディション") expect(screen.queryByText("準備中")).toBeNull();
-    else if (titles[index] === "メンバー") expect(screen.queryByText("準備中")).toBeNull();
-    else expect(screen.getByText("準備中")).toBeTruthy();
+    else expect(screen.queryByText("準備中")).toBeNull();
   }
+});
+
+it("旧無理ぽのリンクは同じチームの会議へ移す", async () => {
+  openShell("/t/b/muripo");
+  await screen.findByRole("heading", { name: "会議" });
+  expect(screen.getByRole("link", { name: "会議", current: "page" }).getAttribute("href")).toBe("/t/b/meetings");
 });
 
 it("チームを開くと、そのチームのタスク画面になる", async () => {
