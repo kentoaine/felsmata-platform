@@ -77,9 +77,9 @@ describe("通話の用件と第一声", () => {
     expect(result.line).toBe("昨日19時の「星図の下書き」は25分の予定で、集中の記録は40分やったで。今日16時から25分、始めてええ？");
     expect(call({ agreements: [{ ...agreement, focus: { ...focus, actualMinutes: 0 } }] }).line).toContain("集中の記録は0分");
     const missing = call({ agreements: [agreement] });
-    expect(missing.reason.kind).toBe("today");
+    expect(missing.reason.kind).toBe("shortage");
     expect(missing.line).not.toMatch(/未着手|手つかず|やってない|記録|どっち/u);
-    expect(call({ agreements: null }).reason.kind).toBe("today");
+    expect(call({ agreements: null }).reason.kind).toBe("shortage");
     const shortage = call();
     expect(shortage.reason).toMatchObject({ kind: "shortage", taskId: "a", daysUntilDue: 2, remainingMinutes: 125, shortageMinutes: 50 });
     expect(shortage.line).toBe("「星図の下書き」は締切まであと2日、残り2時間5分ぶんのうち50分が空きに入らへんで。今日16時から25分、始めてええ？");

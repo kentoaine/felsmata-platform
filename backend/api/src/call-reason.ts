@@ -59,15 +59,13 @@ export function chooseCallReason(input: ReasonInput, open: OpenTask[], work: Blo
   });
   const dated = open.flatMap(item => item.task.due_at ? [{ ...item, due: Date.parse(item.task.due_at) }] : [])
     .sort((a, b) => a.due - b.due || a.task.id.localeCompare(b.task.id, "en"));
-  if (!past.length && input.agreements !== null) {
-    const shortages = new Map(input.deadlineRisks?.map(r => [r.taskId, r.shortageMinutes]));
-    for (const item of dated) {
-      const { task, actions } = item;
-      const row = spread.get(task.id);
-      if (item.due <= now || row?.horizonComplete === false || !knownActionCount(task, actions)) continue;
-      const shortage = row?.unplacedMinutes ?? shortages.get(task.id);
-      if (shortage && shortage > 0) return { ...subject(task), ...left(item), kind: "shortage", shortageMinutes: shortage };
-    }
+  const shortages = new Map(input.deadlineRisks?.map(r => [r.taskId, r.shortageMinutes]));
+  for (const item of dated) {
+    const { task, actions } = item;
+    const row = spread.get(task.id);
+    if (item.due <= now || row?.horizonComplete === false || !knownActionCount(task, actions)) continue;
+    const shortage = row?.unplacedMinutes ?? shortages.get(task.id);
+    if (shortage && shortage > 0) return { ...subject(task), ...left(item), kind: "shortage", shortageMinutes: shortage };
   }
   const first = tasks.get(blocks[0]?.taskId ?? "");
   if (first) {
@@ -136,7 +134,7 @@ export function describeReason(reason: CallReason, input: ReasonInput, guard: "l
     fact = `${when(reason.plannedAt)}の${name}は${duration(reason.plannedMinutes)}の予定で、集中の記録は${actual}やったで`;
   } else {
     const days = reason.daysUntilDue;
-    const due = days === null ? "" : days < 0 ? `締切から${String(-days)}日` : days === 0 ? "今日が締切" : `締切まであと${String(days)}日`;
+    const due = days === null ? "" : days < 0 ? `締切を${String(-days)}日超過` : days === 0 ? "今日が締切" : `締切まであと${String(days)}日`;
     const left = reason.remainingMinutes ? `残り${amount(reason.remainingMinutes)}` : "";
     const details = [due, left].filter(Boolean).join("、");
     if (reason.kind === "shortage") {
