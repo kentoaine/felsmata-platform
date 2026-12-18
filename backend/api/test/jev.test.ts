@@ -28,6 +28,7 @@ const task = {
 
 async function start(options: {
   events?: BusyInterval[];
+  agreements?: object[]; results?: object[];
   kind?: CallKind; consent?: string | null; key?: string; level?: string; history?: object[]; version?: string;
   reply?: () => Response; sleepBand?: string; offerRest?: boolean; at?: string; eveningRows?: object[];
 } = {}) {
@@ -39,11 +40,20 @@ async function start(options: {
     ai_consent_version: options.consent === undefined ? AI_CONSENT_VERSION : options.consent, ai_consent_at: now,
   };
   const history: URL[] = [];
+  const agreementReads: URLSearchParams[] = [];
   const eveningReads: URL[] = [];
   const events: string[] = [];
   const db = new Db("https://example.invalid", "", "", (input, init) => {
     const url = new URL(input);
     const table = url.pathname.slice("/rest/v1/".length);
+    if (table === "fm_calls" && url.searchParams.get("select")?.includes("fm_call_items")) {
+      agreementReads.push(url.searchParams);
+      return Promise.resolve(Response.json([{ fm_call_items: options.agreements ?? [] }]));
+    }
+    if (table === "fm_tasks" && url.searchParams.get("select")?.includes("planned_minutes")) {
+      agreementReads.push(url.searchParams);
+      return Promise.resolve(Response.json(options.results ?? []));
+    }
     if (table === "rpc/fm_replace_day_assignments" || table === "rpc/fm_record_placements") events.push("record");
     if (table === "fm_tasks" && url.searchParams.get("select")?.includes("fm_placements(")) {
       eveningReads.push(url);
@@ -84,8 +94,35 @@ async function start(options: {
     call_goal: z.string(), proposed_plan: z.string(), opening_line: z.string(), schedule: z.string(), deadline_risk: z.string(),
   }) }).parse(await response.json());
   const sent = upstream.mock.calls.filter(([url]) => !url.startsWith("https://api.elevenlabs.io/"));
-  return { sent, history, eveningReads, events, ...variables };
+  return { sent, history, eveningReads, agreementReads, events, ...variables };
 }
+
+it("前の通話で承認した時刻と同じタスクの終了記録から休止を引き、進行の選択には渡さない", async () => {
+  const at = "2026-12-15T10:00:00+09:00";
+  const agreements = [{ title: task.title, start_at: now, task_id: task.id }];
+  const focus = { started_at: now, ended_at: "2026-12-15T09:45:00+09:00", planned_minutes: 25, paused_seconds: 300 };
+  const read = (changes: object) => start({ at, agreements, results: [{ ...task, fm_focus_sessions: [{ ...focus, ...changes }] }] });
+  const result = await read({});
+  const [call, tasks] = result.agreementReads;
+  expect(call?.get("fm_call_items.accepted")).toBe("is.true");
+  expect(call?.get("ended_at")).toBe("lte.2026-12-15T01:00:00.000Z");
+  expect(call?.get("limit")).toBe("1");
+  expect(tasks?.get("planned_at")).toBe("in.(2026-12-15T00:00:00.000Z)");
+  expect(tasks?.get("fm_focus_sessions.ended_at")).toBe("lte.2026-12-15T01:00:00.000Z");
+  expect(result.opening_line).toBe("今日9時の「架空の課題」は25分の予定で、集中の記録は40分やったで。今日10時から25分、始めてええ？");
+  expect(result.call_goal).toContain("集中の記録は40分");
+  expect(result.call_goal).not.toContain(task.id);
+  expect(result.sent[0]?.[1].body).not.toMatch(/架空|planned_minutes|paused_seconds|40分/u);
+  for (const change of [{ ended_at: null }, { ended_at: "2026-12-15T10:01:00+09:00" }, { started_at: "2026-12-15T08:29:00+09:00" }]) {
+    expect((await read(change)).opening_line).not.toMatch(/集中の記録|手つかず|やってない/u);
+  }
+  const sameTitle = { ...task, id: crypto.randomUUID(), fm_focus_sessions: [focus] };
+  expect((await start({ at, agreements, results: [sameTitle] })).opening_line).not.toContain("集中の記録");
+  const added = [{ title: task.title, start_at: now, task_id: null }];
+  expect((await start({ at, agreements: added, results: [sameTitle] })).opening_line).toContain("集中の記録は40分");
+  expect((await start({ at, agreements: added, results: [sameTitle, { ...sameTitle, id: task.id }] })).opening_line).not.toContain("集中の記録");
+  for (const kind of ["manual", "nudge"] as const) expect((await start({ kind, agreements, at })).agreementReads).toEqual([]);
+});
 
 it("午前1時の夜の通話では前日4時からの実績と未完了の配置を再計画の前に読み、外部の進行選択には載せない", async () => {
   const result = await start({ kind: "evening", at: "2026-12-16T01:00:00+09:00", eveningRows: [{
@@ -161,11 +198,12 @@ it("睡眠時刻がなくても端末の印で休息を提案し、印はJevに�
   expect(result.sent[0]?.[1].body).not.toMatch(/offerRest|sleep|休息/);
 });
 
-it("境界の0.75は採用し、数を絞ることを最初に伝える", async () => {
+it("境界の0.75は採用し、数を絞っても第一声の用件は変えない", async () => {
   const result = await start({ reply: () => Response.json(answer({
     choice: "reduce", confidence: 0.75, probabilities: { confirm_all: 1 / 12, one_only: 1 / 12, reduce: 5 / 6 },
   })) });
-  expect(result.opening_line).toContain("絞って");
+  expect(result.opening_line).toBe("「架空の課題」は今日が締切、残り1時間40分ぶんやで。今日9時から25分、始めてええ？");
+  expect(result.opening_line).toBe((await start()).opening_line);
   expect(result.call_goal).toContain("数を減らす");
   expect(result.proposed_plan.split(" / ")).toHaveLength(2);
 });

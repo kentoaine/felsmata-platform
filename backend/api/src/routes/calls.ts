@@ -4,6 +4,7 @@ import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
+import { previousStarts } from "../call-agreements";
 import { buildCallVariables, titleKey } from "../call-context";
 import { LOCAL_LIMIT, RECENT_LONG_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { chooseCallStyle } from "../call-style";
@@ -447,7 +448,7 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, today, categories, recent, memories, taskWeights, token, history] = await Promise.all([
+    const [profile, today, categories, recent, memories, taskWeights, token, history, agreements] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
@@ -456,6 +457,7 @@ export const calls = new Hono<AppEnv>()
       loadCallWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
       input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
+      input.kind === "nudge" || input.kind === "manual" ? undefined : previousStarts(db, nowIso).catch(() => null),
     ]);
     const { slotContext, ...context } = today;
     const { plan, tasks } = context;
@@ -490,7 +492,7 @@ export const calls = new Hono<AppEnv>()
       callId: call.id,
       conversationToken: token.token,
       slotContext,
-      variables: buildCallVariables({ ...callContext, missedCall: question, style, relatedFacts }),
+      variables: buildCallVariables({ ...callContext, agreements, missedCall: question, style, relatedFacts }),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {

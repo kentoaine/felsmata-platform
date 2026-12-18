@@ -64,13 +64,13 @@ describe("通話用の締切の見通し", () => {
     expect((await risk(1, at(25))).level).toBe("tight");
     const tasks = [task("後", at(30), [5]), task("先", at(25), [5])];
     const plan = await buildDayPlan({ ...day, tasks });
-    expect(plan.deadlineRisks).toEqual([{ taskId: "後", level: "behind" }, { taskId: "先", level: "tight" }]);
+    expect(plan.deadlineRisks).toEqual([{ taskId: "後", level: "behind", shortageMinutes: 25 }, { taskId: "先", level: "tight" }]);
   });
 
   it("合意した開始より前の空きを足さず、合意した最初の1個と休憩を二重に使わない", async () => {
     const held = { ...task("原稿", "2026-12-11T15:50:00+09:00", [1, 1]), planned_at: "2026-12-11T15:00:00+09:00" };
     const before = await buildDayPlan({ ...day, tasks: [held] });
-    expect(before.deadlineRisks).toEqual([{ taskId: held.id, level: "behind" }]);
+    expect(before.deadlineRisks).toEqual([{ taskId: held.id, level: "behind", shortageMinutes: 25 }]);
     const just = await buildDayPlan({ ...day, tasks: [{ ...held, due_at: "2026-12-11T15:55:00+09:00" }] });
     expect(just.deadlineRisks).toEqual([{ taskId: held.id, level: "tight" }]);
   });
@@ -81,7 +81,7 @@ describe("通話用の締切の見通し", () => {
     expect((await risk(21, "2026-12-13T14:59:00Z")).level).toBe("behind");
     const late = { ...task("資料", "2026-12-13T14:59:00Z", [25]), planned_at: "2026-12-13T09:00:00+09:00" };
     const plan = await buildDayPlan({ ...day, tasks: [late] });
-    expect(plan.deadlineRisks).toEqual([{ taskId: late.id, level: "behind", projection: { todayActions: 0, remainingOnEve: 1 } }]);
+    expect(plan.deadlineRisks).toEqual([{ taskId: late.id, level: "behind", shortageMinutes: 25, projection: { todayActions: 0, remainingOnEve: 1 } }]);
     expect(plan.spread?.[0]?.days).toEqual([{ date: "2026-12-13", actionCount: 1, minutes: 25 }]);
   });
 
@@ -119,7 +119,7 @@ describe("通話用の締切の見通し", () => {
     expect(result.deadline_risk).toContain("今の配分では、締切前日に1個残る見込み");
     expect(result.open_tasks).toContain("12/13 09:00 から");
     expect(result.proposed_plan).toContain("開始時刻は合意済み");
-    expect(result.opening_line).toContain("決めてた時間から何個");
+    expect(result.opening_line).toBe("今日の案に置ける作業はないで。「確認」は決めてた12月13日の9時からでええ？");
     expect(result.call_goal).toContain("合意済みの開始時刻と個数");
     expect(result.call_goal).not.toContain("次の開始候補");
   });
@@ -128,6 +128,7 @@ describe("通話用の締切の見通し", () => {
     const other = { ...task("整理", null, [25]), planned_at: now };
     const result = await variables([other, task("提出", "2026-12-11T11:00:00+09:00", [25])]);
     expect(result.proposed_plan).toContain("今日は1個の案。次は09:35 提出「提出の一歩1」");
+    expect(result.opening_line).toContain("「提出」");
     expect(result.proposed_plan).not.toContain("整理");
     expect(result.open_tasks).toContain("整理（12/11 09:00 から");
   });
