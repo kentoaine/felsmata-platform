@@ -29,6 +29,8 @@ APNS_TEAM_ID = "VNKR8Z6NX4"
 OPENAI_MODEL = "gpt-6-luna"
 ANTHROPIC_MODEL = "claude-opus-5-5"
 JEV_MODEL = "jev-1.13.0"
+SARASHINA_MODEL = "sarashina3.2-mini-thinking"
+MURIPO_SARASHINA_ENABLED = "false"
 # LINE 公式アカウントの公開 ID（@ から始まるベーシック ID）。空欄なら LINE は未設定。
 LINE_BOT_BASIC_ID = ""
 BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev"
@@ -44,7 +46,7 @@ name = "OAUTH_LIMITER"
 namespace_id = "1001"
 simple = { limit = 20, period = 60 }
 
-# グループ作成と招待受け入れは、利用者ごとに各操作を1分5回までにする。
+# グループ作成、招待、無理ぽの下書きなどは、利用者ごとに各操作を1分5回までにする。
 [[ratelimits]]
 name = "GROUP_LIMITER"
 namespace_id = "1002"

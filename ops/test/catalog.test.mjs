@@ -10,10 +10,12 @@ test("実際の Worker と WEB の全キーにカタログが一致する", () =
   assert.equal(catalog.filter(s => s.required && s.target === "worker-secret").length, 6);
   assert.equal(catalog.filter(s => s.target === "vault-only").length, 2);
   const sarashina = getSecretSpec("SARASHINA_API_KEY");
+  assert.match(sarashina.hint, /無理ぽの下書き/);
   assert.deepEqual([sarashina.target, sarashina.required, sarashina.feature], ["worker-secret", false, "sarashina"]);
   const claude = getSecretSpec("ANTHROPIC_API_KEY");
   assert.deepEqual([claude.target, claude.required, claude.feature], ["worker-secret", false, "anthropic"]);
   const jev = getSecretSpec("TYPESAFE_API_KEY");
+  assert.match(jev.hint, /無理ぽの判定/);
   assert.deepEqual([jev.target, jev.required, jev.feature], ["worker-secret", false, "jev"]);
   assert.deepEqual(verifyCatalogSync(resolve(import.meta.dirname, "../..")), []);
 });

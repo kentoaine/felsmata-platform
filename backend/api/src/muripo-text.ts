@@ -1,0 +1,58 @@
+import { z } from "zod";
+
+export const draftStyle = z.strictObject({
+  kind: z.enum(["decline", "reschedule", "async"]),
+  tone: z.enum(["polite", "brief"]),
+});
+export type DraftStyle = z.infer<typeof draftStyle>;
+const marker = "{{meeting}}";
+const meeting = `「${marker}」`;
+const requests = {
+  decline: {
+    brief: [`${meeting}は欠席します。`, `${meeting}への参加を見送ります。`],
+    polite: [`${meeting}は欠席いたします。`, `今回は${meeting}への参加を辞退いたします。`],
+  },
+  reschedule: {
+    brief: [`${meeting}の日程を変更できますか。`, `${meeting}を別の日に移せますか。`],
+    polite: [`${meeting}の日程を変更していただけますか。`, `${meeting}を別の日時に調整できないでしょうか。`],
+  },
+  async: {
+    brief: [`${meeting}には非同期で参加できますか。`, `${meeting}には文面で参加したいです。`],
+    polite: [`${meeting}には非同期で参加してもよろしいでしょうか。`, `${meeting}にはメッセージで参加できれば幸いです。`],
+  },
+} as const;
+function wording({ kind, tone }: DraftStyle) {
+  return {
+    greetings: tone === "brief" ? ["", "お疲れさまです。"] : ["", "お疲れさまです。", "お世話になっております。"],
+    requests: requests[kind][tone],
+    closings: tone === "brief" ? [""] : ["", "よろしくお願いいたします。", "どうぞよろしくお願いします。"],
+  };
+}
+
+export function draftInstructions(style: DraftStyle) {
+  return [
+    "会議の参加者に向けた日本語の連絡文を作り、本文だけを返してください。",
+    "decline は辞退、reschedule は日程の変更、async は非同期での参加です。polite は丁寧に、brief は簡潔にします。",
+    "次の各配列から一つずつ選び、順にそのまま連結します。空文字は省略です。改行や理由、注釈は加えません。",
+    JSON.stringify(wording(style)),
+  ].join("\n");
+}
+
+export function validDraft(text: string, style: DraftStyle) {
+  if (text.length < 16 || text.length > 140 || text.split(marker).length !== 2) return false;
+  const { greetings, requests, closings } = wording(style);
+  return requests.some(request => greetings.some(greeting =>
+    closings.some(closing => text === greeting + request + closing)));
+}
+
+export function template({ kind, tone }: DraftStyle) {
+  return requests[kind][tone][0] + (tone === "brief" ? "" : "よろしくお願いいたします。");
+}
+
+export function insertMeeting(text: string, title: string) {
+  const compact = title.normalize("NFKC").replace(/\s/gu, "");
+  const unsafe = /[!@#<>{}\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]|https?:|www\.|\w\.\w/iu.test(compact)
+    || /[\p{Cc}\p{Cf}]/u.test(title)
+    || /診断|治療|必ず|治す|効果|体調|発熱|頭痛|睡眠|心拍|血圧|点数|スコア|[\d一二三四五六七八九十百零〇]点|べき|ください/u.test(compact);
+  return text.replace(marker, () => unsafe ? "会議" : title);
+}

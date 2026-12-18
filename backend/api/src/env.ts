@@ -28,6 +28,8 @@ export interface Env {
   TYPESAFE_API_KEY?: string;
   JEV_MODEL?: string;
   SARASHINA_API_KEY?: string;
+  SARASHINA_MODEL?: string;
+  MURIPO_SARASHINA_ENABLED?: string;
   ELEVENLABS_API_KEY: string;
   ELEVENLABS_AGENT_ID: string;
   OURA_CLIENT_ID: string;
