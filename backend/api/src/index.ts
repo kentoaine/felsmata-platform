@@ -9,6 +9,7 @@ import { HttpError } from "./http";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
+import { groupMeetings } from "./routes/group-meetings";
 import { groupMyTasks } from "./routes/group-my-tasks";
 import { groups } from "./routes/groups";
 import { groupSlack } from "./routes/group-slack";
@@ -27,6 +28,7 @@ import { sweepConversations } from "./voice-cleanup";
 export { CallScheduler } from "./scheduler";
 
 const groupApi = new Hono<AppEnv>()
+  .route("/", groupMeetings)
   .route("/", groupMyTasks)
   .route("/", groupShares)
   .route("/", groupSlack)

@@ -1,0 +1,130 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { env, fakeDb, request, userId, web } from "./group-request";
+
+const groupId = crypto.randomUUID();
+const id = crypto.randomUUID();
+const member = crypto.randomUUID();
+const base = `/v1/groups/${groupId}/meetings`;
+const item = `${base}/${id}`;
+const fields = {
+  title: "資料の確認", start_at: "2026-12-19T09:00:00+09:00", end_at: "2026-12-19T10:00:00+09:00",
+  meeting_url: "https://meet.example.invalid/room?mode=video",
+};
+const row = {
+  ...fields, id, group_id: groupId, created_by: userId, created_at: "2026-12-17T15:00:00Z",
+  updated_at: "2026-12-18T01:00:00Z", participants: [{ user_id: member }],
+};
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it("既定では日本時間の今日0時と重なる会議から、時刻とID順で100件まで返す", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-18T15:01:00Z"));
+  const db = fakeDb(Array.from({ length: 101 }, () => row));
+  const res = await request("GET", base, undefined, { origin: web, bindings: { ...env, BUTCHINGU_WEB_ORIGINS: web } });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Access-Control-Allow-Origin")).toBe(web);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual({ meetings: Array.from({ length: 100 }, () => row), has_more: true });
+  expect(db.mock.calls.map(([url]) => [url.pathname, Object.fromEntries(url.searchParams)])).toEqual([
+    ["/rest/v1/fm_group_meetings", {
+      select: "id,group_id,title,start_at,end_at,meeting_url,created_by,created_at,updated_at,participants:fm_group_meeting_participants(user_id)",
+      group_id: `eq.${groupId}`, end_at: "gt.2026-12-18T15:00:00.000Z", order: "start_at.asc,id.asc", limit: "101", offset: "0",
+    }],
+  ]);
+});
+
+it("期間は開始を含み終了を含まず、参加者はIDだけ返す", async () => {
+  const db = fakeDb([{ ...row, extra: true, participants: [{ user_id: member, extra: true }] }]);
+  const query = new URLSearchParams({ from: fields.start_at, to: fields.end_at, limit: "1", offset: "4" });
+  const res = await request("GET", `${base}?${query.toString()}`);
+  expect(await res.json()).toEqual({ meetings: [row], has_more: false });
+  expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toMatchObject([{
+    end_at: "gt.2026-12-19T00:00:00.000Z", start_at: "lt.2026-12-19T01:00:00.000Z", limit: "2", offset: "4",
+  }]);
+});
+
+it("一覧の期間外でもチームと会議の両方を指定して1件を読む", async () => {
+  const db = fakeDb([row]);
+  const res = await request("GET", item);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual(row);
+  expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toMatchObject([{
+    group_id: `eq.${groupId}`, id: `eq.${id}`,
+  }]);
+});
+
+it("会議と参加者を1回で登録し、部分編集では省略と解除を区別する", async () => {
+  const db = fakeDb([{ id }]);
+  const create = await request("POST", base, { ...fields, title: ` ${fields.title} `, participant_ids: [userId, member] });
+  expect(create.status).toBe(201);
+  expect(await create.json()).toEqual({ id });
+  const title = "題".repeat(120);
+  expect((await request("PATCH", item, { title })).status).toBe(200);
+  expect((await request("PATCH", item, { meeting_url: null, participant_ids: [] })).status).toBe(200);
+  const rpc = "/rest/v1/rpc/fm_group_save_meeting";
+  const target = { p_group_id: groupId, p_meeting_id: id };
+  expect(db.mock.calls.map(([url, init]) => [url.pathname + url.search, init.method, init.body])).toEqual([
+    [rpc, "POST", JSON.stringify({ ...target, p_meeting_id: null, p_fields: fields, p_participant_ids: [userId, member] })],
+    [rpc, "POST", JSON.stringify({ ...target, p_fields: { title } })],
+    [rpc, "POST", JSON.stringify({ ...target, p_fields: { meeting_url: null }, p_participant_ids: [] })],
+  ]);
+});
+
+it("削除ではグループと会議の両方で絞り込む", async () => {
+  const db = fakeDb([{ id }]);
+  const res = await request("DELETE", item);
+  expect(res.status).toBe(204);
+  expect(await res.text()).toBe("");
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.method, Object.fromEntries(url.searchParams)])).toEqual([
+    ["/rest/v1/fm_group_meetings", "DELETE", { group_id: `eq.${groupId}`, id: `eq.${id}`, select: "id" }],
+  ]);
+});
+
+it.each(["GET", "DELETE", "PATCH"])("対象の行が無い %s は404を返す", async method => {
+  fakeDb();
+  const res = await request(method, item, method === "PATCH" ? { title: "確認" } : undefined);
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: "not_found" });
+});
+
+it("会議の不正な入力はDBに送らず、入力内容を返さない", async () => {
+  const db = fakeDb();
+  for (const change of [
+    { title: "　 " }, { title: "題".repeat(121) }, { start_at: "2026-12-19" }, { end_at: fields.start_at },
+    { end_at: "2026-12-18T23:59:00Z" }, { end_at: "2026-12-20T00:00:01Z" }, { participant_ids: ["no"] },
+    { participant_ids: [member, member.toUpperCase()] }, { created_by: userId }, { group_id: groupId },
+    ...["http://meet.example.invalid", "https:room", "https:///bad", "javascript:bad", "https://meet.example.invalid:0",
+      "https://meet.example.invalid:67890", "https://a@b", "https://a b", "https://a\\b", "https://a/" + "a".repeat(2048)]
+      .map(meeting_url => ({ meeting_url })),
+  ]) {
+    const res = await request("POST", base, { ...fields, ...change });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_input" });
+  }
+  for (const body of [{}, { start_at: fields.end_at, end_at: fields.start_at }, { id }, { participant_ids: null }]) {
+    expect((await request("PATCH", item, body)).status).toBe(400);
+  }
+  expect((await request("POST", base, { title: "打ち合わせ" })).status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+});
+
+it("不正なID、絞り込み、順序が逆の期間を拒否する", async () => {
+  const db = fakeDb();
+  for (const query of ["?from=bad", "?to=bad", "?limit=0", "?limit=101", "?offset=-1", "?other=1",
+    "?from=2026-12-19T01:00:00Z&to=2026-12-19T00:00:00Z", "/bad"]) {
+    expect((await request("GET", base + query)).status).toBe(400);
+  }
+  expect((await request("GET", "/v1/groups/bad/meetings")).status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["42501", 403, "forbidden"], ["23503", 409, "conflict"], ["23514", 400, "invalid_input"],
+] as const)("DBの拒否 %s は会議の内容をログや応答に残さない", async (code, status, error) => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  fakeDb({ code, message: fields.title, details: fields.meeting_url }, status);
+  const res = await request("PATCH", item, { start_at: fields.start_at });
+  expect(res.status).toBe(status);
+  expect(await res.json()).toEqual({ error });
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_save_meeting", status]]);
+});
