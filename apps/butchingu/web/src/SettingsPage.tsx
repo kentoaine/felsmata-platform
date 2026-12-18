@@ -189,14 +189,14 @@ export function SettingsPage({ team, teams, email, hash, title, onSignOut, api =
   const [shares, setShares] = useState<TeamShare[] | null>();
   const [revision, setRevision] = useState(0);
   const [hiddenAll, setHiddenAll] = useState(0);
-  const teamId = team?.id;
+  const only = (section: string) => hash === "" || hash === section;
+  const teamId = only("#share") ? team?.id : undefined;
   useEffect(() => {
     if (!teamId) return;
     let active = true;
     void api.listShares().then(rows => { if (active) setShares(rows); }, () => { if (active) setShares(null); });
     return () => { active = false; };
   }, [api, teamId, revision]);
-  const only = (section: string) => hash === "" || hash === section;
   return <main className="content task-page">
     <header className="task-spread"><h1><Settings aria-hidden="true" />{title}</h1></header>
     {only("#share") && (team ? <>

@@ -113,6 +113,7 @@ it("無理ぽの送信先と範囲を読み返し、下書きだけを取り消�
   expect(generate.queryByRole("button")).toBeNull();
   expect(judge.getByText("同意済み")).toBeTruthy();
   expect(services.loadMyCondition).not.toHaveBeenCalled();
+  expect(services.listShares).not.toHaveBeenCalled();
 });
 
 it("同意の取得に失敗したら再試行でき、取り消しの失敗は同意済みのまま伝える", async () => {
