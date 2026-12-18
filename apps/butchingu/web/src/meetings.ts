@@ -27,7 +27,7 @@ const meetingRow = z.object({
   created_by: id, participants: z.array(z.object({ user_id: id })),
 });
 const rows = z.object({ meetings: z.array(meetingRow), has_more: z.boolean() });
-const item = (group: string, id: string) => `${groupPath(group)}/meetings/${encodeURIComponent(id)}` as const;
+export const meetingPath = (group: string, id: string) => `${groupPath(group)}/meetings/${encodeURIComponent(id)}` as const;
 
 function toMeeting(row: z.infer<typeof meetingRow>): Meeting {
   return {
@@ -55,7 +55,7 @@ export const meetingRepository: MeetingRepository = {
     };
   },
   async get(groupId, id) {
-    const row = await readJson(apiRequest(item(groupId, id)), meetingRow);
+    const row = await readJson(apiRequest(meetingPath(groupId, id)), meetingRow);
     if (row.group_id !== groupId || row.id !== id) throw new Error("会議が見つかりません。");
     return toMeeting(row);
   },
@@ -63,10 +63,10 @@ export const meetingRepository: MeetingRepository = {
     await apiRequest(`${groupPath(groupId)}/meetings`, json("POST", body(draft)));
   },
   async update(groupId, id, patch) {
-    await apiRequest(item(groupId, id), json("PATCH", body(patch)));
+    await apiRequest(meetingPath(groupId, id), json("PATCH", body(patch)));
   },
   async remove(groupId, id) {
-    await apiRequest(item(groupId, id), { method: "DELETE" });
+    await apiRequest(meetingPath(groupId, id), { method: "DELETE" });
   },
 };
 

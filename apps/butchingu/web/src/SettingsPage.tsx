@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Lock, Settings } from "lucide-react";
 import { levelLabels } from "./conditions";
 import { useDayRefresh } from "./dayRefresh";
+import { MuripoConsentSettings } from "./MuripoConsent";
+import { muripoApi, type MuripoApi } from "./muripo";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
 import { currentPolicyVersion, policyTexts } from "./sharePolicy";
 import {
@@ -24,10 +26,11 @@ export interface SettingsApi {
   listShares: typeof defaultListShares;
   hideAllShares: typeof defaultHideAllShares;
   loadMyCondition: LoadMyCondition;
+  muripo: Pick<MuripoApi, "consents" | "setConsent">;
 }
 export const settingsApi: SettingsApi = {
   getShare: defaultGetShare, saveShare: defaultSaveShare, listShares: defaultListShares,
-  hideAllShares: defaultHideAllShares, loadMyCondition: defaultLoadMyCondition,
+  hideAllShares: defaultHideAllShares, loadMyCondition: defaultLoadMyCondition, muripo: muripoApi,
 };
 
 type Failure = "failed" | "not_ready" | "scope_not_allowed";
@@ -202,6 +205,6 @@ export function SettingsPage({ team, teams, email, hash, title, onSignOut, api =
       <HideAll api={api} onDone={() => { setShares(undefined); setHiddenAll(value => value + 1); setRevision(value => value + 1); }} />
     </> : <section className="other-tasks"><h2>共有設定</h2><p>チームに入ると、チームごとに共有の範囲を選べます。</p></section>)}
     {only("#account") && <Account email={email} onSignOut={onSignOut} load={api.loadMyCondition} />}
-    {only("#ai-consent") && <section className="other-tasks"><h2>無理ぽAI の同意</h2><p className="placeholder">準備中</p></section>}
+    {only("#ai-consent") && <MuripoConsentSettings api={api.muripo} showTitle={!hash} />}
   </main>;
 }
