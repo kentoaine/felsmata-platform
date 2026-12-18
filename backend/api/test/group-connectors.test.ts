@@ -23,12 +23,27 @@ it("一覧は公開列に絞り、鍵の無いサービスも個別の状態を�
     { provider: "line", connected: false, status: "disconnected" },
   ] });
   expect(db.mock.calls[1]?.[0].searchParams.get("group_id")).toBe("eq." + groupId);
+  expect(db).toHaveBeenCalledTimes(2);
   expect(service).not.toHaveBeenCalled();
+});
+
+it.each(["  サンプル  ", ""])("送信時の一覧には本人の表示名を含めず、本文の上限だけを加える", async display_name => {
+  const { db, provider } = mockConnector({ "rpc/fm_group_role": "member", fm_profiles: [{ display_name }] });
+  const response = await send("GET", list + "?include=message_limits");
+  const prefix = memberMessage(display_name, "").length;
+  expect(await response.json()).toEqual({ owner: false, connectors: [
+    { provider: "slack", connected: false, status: "not_configured" },
+    { provider: "discord", connected: false, status: "disconnected" },
+    { provider: "line", connected: false, status: "disconnected" },
+  ],
+    message_limits: { slack: 2000, discord: 2000 - prefix, line: 5000 - prefix } });
+  expect(db.mock.calls.at(-1)?.[0].search).toBe(`?user_id=eq.${userId}&select=display_name`);
+  expect(provider).not.toHaveBeenCalled();
 });
 
 it("チーム外の人が接続先を読んだり本人の送信を始めたりできない", async () => {
   const { db, service, provider } = mockConnector({ "rpc/fm_group_role": null });
-  for (const path of [list, discord, line]) expect((await send("GET", path)).status).toBe(403);
+  for (const path of [list, list + "?include=message_limits", discord, line]) expect((await send("GET", path)).status).toBe(403);
   expect(db.mock.calls.every(([url]) => url.pathname.endsWith("/fm_group_role"))).toBe(true);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   db.mockImplementation(url => url.pathname.endsWith("_send_begin") ? new Response(null, { status: 403 }) : Response.json([]));

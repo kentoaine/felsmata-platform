@@ -278,7 +278,11 @@ it("次の送り先部品に会議と編集後の本文を渡し、会議を替�
   const page = (id: string) => <MemoryRouter><MuripoPage groupId="g" meetingId={id} Destination={destination} /></MemoryRouter>;
   view.rerender(page("one"));
   type("手書きの文");
-  expect(destination.mock.calls.at(-1)?.[0]).toEqual({ meeting, text: "手書きの文" });
+  const props = destination.mock.calls.at(-1)?.[0];
+  assert(props);
+  const { actions, ...input } = props;
+  expect(input).toEqual({ meeting, text: "手書きの文", disabled: false });
+  expect(actions).toBeTypeOf("function");
   get.mockResolvedValue({ ...meeting, id: "other", title: "相談" });
   view.rerender(page("other"));
   await screen.findByText("相談");
