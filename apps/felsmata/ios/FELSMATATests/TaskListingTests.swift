@@ -44,18 +44,6 @@ struct TaskListingTests {
         #expect(TaskMapping.inboxSymbol(source: "unknown") == "plus")
     }
 
-    @MainActor private func mounted<Content: View>(_ view: Content, height: CGFloat) throws -> (UIWindow, UIViewController) {
-        let host = UIHostingController(rootView: view)
-        host.safeAreaRegions = []
-        host.view.frame = CGRect(x: 0, y: 0, width: 375, height: height)
-        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.addSubview(host.view)
-        window.isHidden = false
-        host.view.layoutIfNeeded()
-        return (window, host)
-    }
-
     @MainActor @Test(arguments: [false, true])
     func completedCardActionsRespectRedecomposition(busy: Bool) throws {
         let store = try #require(SampleData.store())
@@ -125,25 +113,27 @@ struct TaskListingTests {
         try #require(header.accessibilityActivate())
 
         let fitsEntireCard = actionCount == 2
-        func waitForVisible(_ label: String) async throws {
+        func waitForVisible(_ label: String, fromEnd: Bool = false) async throws {
             let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 guard phase == .idle, card.layer.presentation()?.bounds == card.bounds else { return false }
-                return accessibilityElements(in: card).first { $0.accessibilityLabel == label }.map(fullyVisible) == true
+                let matches = accessibilityElements(in: card).filter { $0.accessibilityLabel == label }
+                return (fromEnd ? matches.last : matches.first).map(fullyVisible) == true
             }, object: nil)
             let result = await XCTWaiter.fulfillment(of: [revealed], timeout: 3)
             try #require(result == .completed, "スクロール停止後に「\(label)」全体が入力欄の上に表示されること")
         }
-        try await waitForVisible(fitsEntireCard ? "分け直す" : "手順")
+        try await waitForVisible(fitsEntireCard ? "行動を追加" : "手順")
 
         try #require(card.window === window)
         let expanded = accessibilityElements(in: card)
-        let openHeader = try #require(expanded.first { $0.accessibilityLabel?.contains(bottom.title) == true })
+        let openHeader = try #require(expanded.first { $0.accessibilityLabel == "詳細を閉じる" })
         #expect(openHeader.accessibilityCustomActions?.contains { $0.name == "完了にする" } == true)
         #expect(openHeader.accessibilityCustomActions?.contains { $0.name == "削除" } == true)
         let goalLabel = try #require(expanded.first { $0.accessibilityLabel?.contains("見直し") == true })
         #expect(openHeader.accessibilityFrame.minY < initialTop)
         #expect(fullyVisible(openHeader))
         #expect(fullyVisible(goalLabel))
+        #expect(!expanded.contains { $0.accessibilityLabel?.contains("全ページを読んだ。") == true })
         let actions = expanded.filter { $0.accessibilityLabel == "手順" }
         try #require(actions.count == actionCount)
         for action in actions.prefix(fitsEntireCard ? actionCount : 1) { #expect(fullyVisible(action)) }
@@ -154,7 +144,7 @@ struct TaskListingTests {
         } else {
             let proxy = try #require(reader)
             proxy.scrollTo(bottomID, anchor: .bottom)
-            try await waitForVisible("分け直す")
+            try await waitForVisible("手順", fromEnd: true)
             proxy.scrollTo(bottomID, anchor: .top)
             try await waitForVisible("手順")
             #expect(fullyVisible(openHeader))
@@ -187,10 +177,6 @@ struct TaskListingTests {
             guard let width = proposal.width, width.isFinite else { return nil }
             return host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
         }
-    }
-
-    @MainActor private func accessibilityElements(in view: UIView) -> [NSObject] {
-        (view.accessibilityElements as? [NSObject] ?? []).filter(\.isAccessibilityElement)
     }
 
     @Test func stateUsesTaskStatusAndActionCompletion() {

@@ -1,10 +1,5 @@
 import Foundation
 
-enum GoalCriteria {
-    static let rootLimit = 200
-    static let childLimit = 400
-}
-
 struct TaskNode: Codable, Identifiable, Equatable {
     let id: UUID
     var parentId: UUID?
@@ -109,11 +104,9 @@ struct TaskTree: Equatable {
 
     func depth(of id: UUID) -> Int? { depths[id] }
 
-    func allowsAddition(atParentDepth depth: Int, isAction: Bool, includingFirstAction: Bool = true) -> Bool {
-        if (isAction || includingFirstAction) && actions.count >= Self.maximumActions { return false }
-        let required = !isAction && includingFirstAction ? 2 : 1
-        return depth + (isAction ? 1 : 2) <= Self.maximumDepth
-            && nodes.filter { $0.archivedAt == nil }.count + required <= Self.maximumNodes
+    func canAddAction(atParentDepth depth: Int) -> Bool {
+        depth < Self.maximumDepth && actions.count < Self.maximumActions
+            && nodes.filter { $0.archivedAt == nil }.count < Self.maximumNodes
     }
 
     func hasPendingAction(excluding id: UUID) -> Bool {

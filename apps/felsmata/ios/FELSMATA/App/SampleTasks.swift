@@ -47,7 +47,7 @@ struct SampleTasks {
     }
 
     mutating func create(_ input: NewTaskInput) -> TaskDTO {
-        var row = TaskDTO(id: UUID(), categoryId: input.categoryId, title: input.title, goal: input.goal, dueAt: input.dueAt,
+        var row = TaskDTO(id: UUID(), categoryId: input.categoryId, title: input.title, goal: input.goal ?? "", dueAt: input.dueAt,
                           plannedAt: input.plannedAt, load: "normal", status: input.status, source: input.source,
                           createdAt: now, fmTaskNodes: [], kind: input.kind, quantity: input.quantity)
         if row.status == "open" { Self.decompose(&row) }
@@ -56,6 +56,7 @@ struct SampleTasks {
     }
 
     static func decompose(_ task: inout TaskDTO) {
+        task.decomposeFailed = false
         if task.goal.isEmpty { task.goal = task.title }
         if TaskTree(task.fmTaskNodes ?? []).actions.isEmpty {
             task.fmTaskNodes = [TaskNode(id: UUID(), title: task.title, isAction: true, position: 0, origin: "ai")]
@@ -65,9 +66,8 @@ struct SampleTasks {
     mutating func update(at index: Int, patch: TaskPatch) {
         var task = rows[index]
         task.title = patch.title ?? task.title
-        task.goal = patch.goal ?? task.goal
         task.categoryId = patch.categoryId ?? task.categoryId
-        task.dueAt = patch.dueAt ?? task.dueAt
+        if let dueAt = patch.dueAt { task.dueAt = dueAt }
         if let status = patch.status, status != task.status {
             if task.status == "inbox", status == "open" { Self.decompose(&task) }
             var nodes = task.fmTaskNodes ?? []
@@ -96,8 +96,7 @@ struct SampleTasks {
     }
 
     private static func checkedTitle(_ title: String, in nodes: [TaskNode], parent: UUID?, except: UUID? = nil) throws -> String {
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.utf16.count <= TaskAddDraft.titleLimit else {
+        guard let name = TaskField.title.validated(title) else {
             throw APIClient.Failure.server(status: 400, code: "invalid_input")
         }
         let key = siblingKey(name)
@@ -118,13 +117,12 @@ struct SampleTasks {
             guard !parent.isAction else { throw APIClient.Failure.server(status: 422, code: "invalid_parent") }
             depth = parentDepth
         }
-        guard tree.allowsAddition(atParentDepth: depth, isAction: input.isAction, includingFirstAction: false) else {
+        guard tree.canAddAction(atParentDepth: depth) else {
             throw APIClient.Failure.server(status: 422, code: "tree_limit")
         }
         let name = try Self.checkedTitle(input.title, in: nodes, parent: input.parentId)
         let last = nodes.filter { $0.parentId == input.parentId }.map(\.position).max() ?? -1
-        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: name, doneCriteria: input.doneCriteria,
-                              isAction: input.isAction, position: last + 1, origin: "user"))
+        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: name, isAction: true, position: last + 1, origin: "user"))
         rows[index].fmTaskNodes = nodes
     }
 
@@ -135,14 +133,13 @@ struct SampleTasks {
         let edit = patch.map { TaskTreeEdit.edit(id, $0) } ?? .delete(id)
         try edit.validate(in: TaskTree(nodes), isDone: rows[index].status == "done")
         if let patch {
-            if (nodes[i].isAction && patch.doneCriteria != nil) || (!nodes[i].isAction && patch.done != nil) {
+            if !nodes[i].isAction && patch.done != nil {
                 throw APIClient.Failure.server(status: 422, code: "invalid_node_change")
             }
             let original = nodes[i]
             if let title = patch.title {
                 nodes[i].title = try Self.checkedTitle(title, in: nodes, parent: original.parentId, except: id)
             }
-            if let criteria = patch.doneCriteria { nodes[i].doneCriteria = criteria }
             if let position = patch.position {
                 var siblings = nodes.indices.filter { nodes[$0].parentId == nodes[i].parentId && $0 != i }
                     .sorted { TaskNode.precedes(nodes[$0], nodes[$1]) }

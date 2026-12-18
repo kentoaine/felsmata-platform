@@ -84,7 +84,7 @@ struct QuickTaskDraftTests {
     }
 
     @Test func validatesExtractedTitleWithoutCuttingOriginalText() {
-        let title = String(repeating: "文", count: TaskAddDraft.titleLimit)
+        let title = String(repeating: "文", count: TaskField.title.limit)
         var draft = draft("明日 " + title)
         #expect(draft.input(categoryID: nil)?.title == title)
         draft.removeSuggestion()

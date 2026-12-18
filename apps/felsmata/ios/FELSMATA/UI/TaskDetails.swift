@@ -22,23 +22,15 @@ struct TaskDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            CategoryBar(selection: task.category) { name in
-                if let name { store.setCategory(name, for: task.id) }
-            }
-            .padding(.vertical, 8)
-            HStack(spacing: 8) {
-                Button { editor = .root(task) } label: {
-                    Label(task.goal.isEmpty ? "完了の基準" : task.goal, systemImage: "target")
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
-                .accessibilityHint("題名と完了の基準を編集")
-                if !task.isDone && (tree.allowsAddition(atParentDepth: 0, isAction: true) || !tree.unfinishedGoals.isEmpty) {
-                    addMenu
+            CategoryBar(selection: task.category) { category in
+                if let category, category.name != task.category {
+                    apply(.root(TaskPatch(categoryId: category.serverID)))
                 }
             }
-            .foregroundStyle(Theme.text2)
+            .padding(.vertical, 4)
+            if let error {
+                Text(error).font(.footnote).foregroundStyle(Theme.text2)
+            }
             ForEach(tree.visibleRows(expanded: openGoals)) { row in
                 HStack(alignment: .center, spacing: 0) {
                     if row.node.isAction { actionRow(row.node) }
@@ -47,27 +39,26 @@ struct TaskDetails: View {
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
             }
-
-            if let error {
-                Text(error).font(.footnote).foregroundStyle(Theme.text2)
-            }
             if !task.isDone {
-                HStack {
-                    if task.decomposeFailed {
-                        Text(TaskCopy.decomposeFailed).font(.footnote)
-                    }
-                    Spacer(minLength: 4)
-                    if store.editingTrees.contains(task.id) {
-                        ProgressView()
-                    } else {
-                        Button { apply(.decompose) } label: {
-                            Label("分け直す", systemImage: "wand.and.stars")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 44)
-                        }
-                    }
+                HStack(spacing: 8) {
+                    if tree.canAddAction(atParentDepth: 0) { addAction(parent: nil) }
+                    Spacer(minLength: 0)
+                    if !tree.unfinishedGoals.isEmpty { emptyHeadings }
+                    if store.editingTrees.contains(task.id) { ProgressView() }
                 }
                 .foregroundStyle(Theme.text2)
+                if task.decomposeFailed {
+                    HStack {
+                        Text(TaskCopy.decomposeFailed).font(.footnote)
+                        Spacer(minLength: 4)
+                        Button { apply(.decompose) } label: {
+                            Label("再試行", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                    }
+                    .foregroundStyle(Theme.text2)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -89,26 +80,29 @@ struct TaskDetails: View {
         } message: { node in Text(node.title) }
     }
 
-    private var addMenu: some View {
+    private var emptyHeadings: some View {
         Menu {
-            addCommands(parent: nil, depth: 0)
-            let unfinished = tree.unfinishedGoals
-            if !unfinished.isEmpty {
-                Section("行動を追加していないゴール") {
-                    ForEach(unfinished) { node in
-                        Menu(node.title) {
-                            if let depth = tree.depth(of: node.id), tree.allowsAddition(atParentDepth: depth, isAction: true) {
-                                Button("行動を追加", systemImage: "plus") { editor = .new(parent: node.id, isAction: true) }
-                            }
-                            Button("削除", systemImage: "trash", role: .destructive) { deleting = node }
-                        }
+            ForEach(tree.unfinishedGoals) { node in
+                Menu(node.title) {
+                    if let depth = tree.depth(of: node.id), tree.canAddAction(atParentDepth: depth) {
+                        addAction(parent: node.id)
                     }
+                    Button("削除", systemImage: "trash", role: .destructive) { deleting = node }
                 }
             }
         } label: {
-            Image(systemName: "plus").frame(width: 44, height: 44)
+            Label("行動のない見出し", systemImage: "list.bullet")
+                .font(.footnote)
+                .frame(minHeight: 44)
         }
-        .accessibilityLabel("タスクに追加")
+    }
+
+    private func addAction(parent: UUID?) -> some View {
+        Button { editor = TaskNodeDraft(mode: .add(parent: parent)) } label: {
+            Label("行動を追加", systemImage: "plus")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
     }
 
     private func actionRow(_ node: TaskNode) -> some View {
@@ -164,9 +158,6 @@ struct TaskDetails: View {
                     .font(.caption.bold()).frame(width: 16)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(row.node.title).font(.subheadline.bold())
-                    if let criteria = row.node.doneCriteria {
-                        Text(criteria).font(.footnote).foregroundStyle(Theme.text2)
-                    }
                     ProgressView(value: row.progress.fraction)
                         .tint(Theme.action)
                         .accessibilityHidden(true)
@@ -189,7 +180,7 @@ struct TaskDetails: View {
         let node = row.node
         return Menu {
             Button("編集", systemImage: "pencil") { editor = .editing(node) }
-            if !node.isAction { addCommands(parent: node.id, depth: row.depth) }
+            if !node.isAction && tree.canAddAction(atParentDepth: row.depth) { addAction(parent: node.id) }
             if let up = tree.destination(for: node, offset: -1) {
                 Button("上へ", systemImage: "arrow.up") { apply(.edit(node.id, TaskNodePatch(position: up))) }
             }
@@ -203,16 +194,6 @@ struct TaskDetails: View {
             Image(systemName: "ellipsis").foregroundStyle(Theme.text2).frame(width: 44, height: 44)
         }
         .accessibilityLabel("\(node.title)の操作")
-    }
-
-    @ViewBuilder
-    private func addCommands(parent: UUID?, depth: Int) -> some View {
-        if tree.allowsAddition(atParentDepth: depth, isAction: true) {
-            Button("行動を追加", systemImage: "plus") { editor = .new(parent: parent, isAction: true) }
-        }
-        if tree.allowsAddition(atParentDepth: depth, isAction: false) {
-            Button("ゴールを追加", systemImage: "target") { editor = .new(parent: parent, isAction: false) }
-        }
     }
 
     private func apply(_ edit: TaskTreeEdit) {

@@ -1,19 +1,13 @@
 import SwiftUI
 
-/// プラスボタンから開く追加シート。類型の表が読めないときは、題名・ゴール・区分・締切だけで追加する。
 struct TaskAddSheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var draft: TaskAddDraft
     @State private var kinds: [TaskKindDTO] = []
-    @State private var isAddingCategory = false
-    @State private var newCategory = ""
     @State private var isSaving = false
     @State private var saveFailed = false
-    @State private var isCreatingCategory = false
-    @State private var categoryFailed = false
     @FocusState private var titleFocused: Bool
-    @FocusState private var categoryFocused: Bool
     let onAdded: (String?) -> Void
 
     init(category: String?, onAdded: @escaping (String?) -> Void) {
@@ -32,20 +26,14 @@ struct TaskAddSheet: View {
                     TextField("タスクの名前", text: $draft.title)
                         .font(.system(size: 17, weight: .semibold))
                         .focused($titleFocused)
-                        .onChange(of: draft.title) { _, text in
-                            let clipped = text.clipped(toUTF16: TaskAddDraft.titleLimit)
-                            if clipped != text { draft.title = clipped }
-                        }
                         .padding(.horizontal, 16)
                         .frame(minHeight: 50)
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-                    TextField("完了の基準（任意）", text: $draft.goal, axis: .vertical)
-                        .lineLimit(1...4)
-                        .onChange(of: draft.goal) { _, text in draft.goal = text.clipped(toUTF16: GoalCriteria.rootLimit) }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 48)
-                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-                    categorySection
+                    TaskFieldLimit(field: .title, text: draft.title)
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionTitle("区分")
+                        CategoryBar(selection: draft.category) { draft.category = $0?.name }
+                    }
                     dueSection
                     if !kinds.isEmpty { kindSection }
                     if saveFailed {
@@ -72,51 +60,6 @@ struct TaskAddSheet: View {
         .task {
             titleFocused = true
             kinds = await store.taskKinds() ?? []
-        }
-    }
-
-    private var categorySection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            sectionTitle("区分")
-            HStack(spacing: 4) {
-                CategoryBar(selection: draft.category) { draft.category = $0 }
-                Button {
-                    isAddingCategory.toggle()
-                    categoryFailed = false
-                    categoryFocused = isAddingCategory
-                } label: {
-                    Image(systemName: isAddingCategory ? "xmark" : "plus")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text2)
-                        .frame(width: 44, height: 44)
-                }
-                .accessibilityLabel(isAddingCategory ? "区分の追加をやめる" : "区分を追加")
-            }
-            if isAddingCategory {
-                HStack(spacing: 8) {
-                    TextField("区分の名前", text: $newCategory)
-                        .submitLabel(.done)
-                        .focused($categoryFocused)
-                        .onChange(of: newCategory) { _, text in
-                            let clipped = text.clipped(toUTF16: Self.categoryNameLimit)
-                            if clipped != text { newCategory = clipped }
-                        }
-                        .onSubmit { Task { await addCategory() } }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 44)
-                        .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-                    Button("作る") { Task { await addCategory() } }
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.text2)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .disabled(newCategory.trimmingCharacters(in: .whitespaces).isEmpty || isCreatingCategory)
-                }
-                if categoryFailed {
-                    Text("区分を作れませんでした。もう一度試してください")
-                        .font(.footnote)
-                        .foregroundStyle(Theme.text2)
-                }
-            }
         }
     }
 
@@ -172,8 +115,6 @@ struct TaskAddSheet: View {
         }
     }
 
-    private static let categoryNameLimit = 24
-
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 13, weight: .bold))
@@ -181,22 +122,8 @@ struct TaskAddSheet: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func addCategory() async {
-        let name = newCategory.trimmingCharacters(in: .whitespaces)
-        guard !name.isEmpty, !isCreatingCategory else { return }
-        isCreatingCategory = true
-        defer { isCreatingCategory = false }
-        do {
-            draft.category = try await store.createCategory(name)
-            newCategory = ""
-            isAddingCategory = false
-            categoryFailed = false
-        } catch {
-            categoryFailed = true
-        }
-    }
-
     private func save() async {
+        guard !isSaving, draft.canSave(spec: spec) else { return }
         isSaving = true
         saveFailed = false
         defer { isSaving = false }
