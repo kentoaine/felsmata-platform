@@ -142,14 +142,6 @@ export function escapeText(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-// チーム通知の文面。「会議の参加は厳しいかも」と段階だけで、受けるのは low だけ。
-// 段階の言葉は WEB のコンディション画面（apps/butchingu/web/src/conditions.ts）の low と同じ。
-// 会議名・回復の見込み・軸・数値は入れない。
-export function conditionNoticeText(displayName: string, level: "low") {
-  z.literal("low").parse(level);
-  return `${escapeText(displayName)}さんは今日、会議の参加は厳しいかもしれません。今日のコンディションは『余裕は少なめ』です。`;
-}
-
 export async function slackConnector(env: Env): Promise<OAuthConnector> {
   const config = await slackConfig(env);
   async function token(row: Target) {
@@ -171,9 +163,9 @@ export async function slackConnector(env: Env): Promise<OAuthConnector> {
     channels: async row => channels(await token(row)),
     format(name, text) {
       if (!/^.{1,2000}$/su.test(text)) throw new HttpError(400, "invalid_input");
-      return escapeText(memberMessage(name, text));
+      return memberMessage(name, text);
     },
-    post: async (row, channel, text) => postMessage(await token(row), channelId.parse(channel), text),
+    post: async (row, channel, text) => postMessage(await token(row), channelId.parse(channel), escapeText(text)),
     disconnectWithoutTarget: true,
     disconnect: row => token(row).then(revoke).catch(() => undefined),
   };

@@ -3,61 +3,20 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { ConnectorRateLimited, provider, target, type Connector, type Installation, type Provider } from "../connector";
-import { Db } from "../db";
-import { discordConnector } from "../discord";
-import type { Env } from "../env";
+import { ConnectorRateLimited, provider, type Connector, type Provider } from "../connector";
+import { configure, connectorService, reconnect } from "../connector-service";
+import type { Db } from "../db";
 import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "../group-http";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
-import { lineConnector, receiveLineWebhook } from "../line";
-import { slackConnector } from "../slack";
+import { receiveLineWebhook } from "../line";
 
-type Channel = { revision: number; id: string; name: string };
-
-/** 本人の JWT による照合か LINE の署名検証を通った後だけ、限定した RPC を呼ぶ。 */
-function serviceDb(env: Env, name: Provider) {
-  const key = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) throw new HttpError(503, `${name}_not_configured`);
-  const db = new Db(env.SUPABASE_URL, key);
-  return {
-    target: async (groupId: string) => {
-      const [row] = await db.rpc("fm_group_connector_target", { p_group_id: groupId, p_provider: name }, target.array());
-      return row ? { ...row, groupId } : null;
-    },
-    disable: async (groupId: string, revision: number) => {
-      await db.rpc("fm_group_connector_disable", { p_group_id: groupId, p_provider: name, p_revision: revision }, z.unknown());
-    },
-    complete: (userId: string | null, hash: string, installed: Installation) =>
-      db.rpc("fm_group_connector_complete", {
-        p_provider: name, p_user_id: userId, p_state_hash: hash, p_workspace_id: installed.workspaceId,
-        p_workspace_name: installed.workspaceName, p_bot_user_id: installed.botUserId ?? null,
-        p_token_cipher: installed.cipher ?? null, p_event_at: installed.eventAt ?? null,
-      }, z.uuid().nullable()),
-    setChannel: async (userId: string, groupId: string, channel: Channel) => {
-      await db.rpc("fm_group_connector_set_channel", { p_provider: name, p_user_id: userId, p_group_id: groupId,
-        p_revision: channel.revision, p_channel_id: channel.id, p_channel_name: channel.name }, z.unknown());
-    },
-    lineLeave: async (workspaceId: string, eventAt: string) => {
-      await db.rpc("fm_group_connector_line_leave", { p_workspace_id: workspaceId, p_event_at: eventAt }, z.unknown());
-    },
-  };
-}
-
-type ConnectorEnv = AppEnv & { Variables: { connector: Connector; service: ReturnType<typeof serviceDb> } };
-
-async function configure(env: Env, name: Provider): Promise<Connector> {
-  switch (name) {
-    case "slack": return slackConnector(env);
-    case "discord": return discordConnector(env);
-    case "line": return lineConnector(env);
-  }
-}
+type ConnectorEnv = AppEnv & { Variables: { connector: Connector; service: ReturnType<typeof connectorService> } };
 
 const configured = createMiddleware<ConnectorEnv>(async (c, next) => {
   const name = provider.safeParse(c.req.param("provider")).data;
   if (!name) throw new HttpError(404, "not_found");
-  c.set("service", serviceDb(c.env, name));
+  c.set("service", connectorService(c.env, name));
   c.set("connector", await configure(c.env, name));
   await next();
 });
@@ -94,10 +53,6 @@ async function memberRole(c: Context<ConnectorEnv>, groupId: string, write = fal
 
 async function requireOwner(c: Context<ConnectorEnv>, groupId: string, write: boolean) {
   if (await memberRole(c, groupId, write) !== "owner") throw new HttpError(403, "forbidden");
-}
-
-function reconnect(error: unknown, name: Provider) {
-  return error instanceof HttpError && error.code === `${name}_reconnect_required`;
 }
 
 async function ownerChannels(c: Context<ConnectorEnv>, groupId: string, expected?: number) {
@@ -190,7 +145,7 @@ export const groupConnectors = new Hono<ConnectorEnv>()
     const rows = await connections(c.var.db, groupId);
     const connectors = await Promise.all(provider.options.map(async name => {
       try {
-        serviceDb(c.env, name);
+        connectorService(c.env, name);
         await configure(c.env, name);
       } catch (error) {
         if (!(error instanceof HttpError && error.status === 503)) throw error;
@@ -271,7 +226,7 @@ export const groupConnectors = new Hono<ConnectorEnv>()
 
 export const lineWebhook = new Hono<AppEnv>()
   .post("/line/webhook", bodyLimit({ maxSize: 1024 * 1024, onError: c => c.json({ error: "invalid_input" }, 413) }), async c => {
-    const service = serviceDb(c.env, "line");
+    const service = connectorService(c.env, "line");
     await receiveLineWebhook(c.env, c.req.raw, {
       complete: (hash, installed) => service.complete(null, hash, installed),
       leave: service.lineLeave,

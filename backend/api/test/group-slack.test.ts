@@ -1,7 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { sha256Hex } from "../src/hash";
-import { conditionNoticeText, decryptToken, encryptToken, escapeText } from "../src/slack";
+import { conditionNoticeText } from "../src/notice";
+import { decryptToken, encryptToken } from "../src/slack";
 import { env, fakeDb, request, userId, web } from "./group-request";
 
 const groupId = crypto.randomUUID();
@@ -508,6 +509,6 @@ it("流れAは low だけを受け、good・steady・未知の段階は例外に
 
 it("流れAの表示名は Slack 記法を無害にする", () => {
   const text = conditionNoticeText("<!channel> & <@U1>", "low");
-  expect(text.startsWith(`${escapeText("<!channel> & <@U1>")}さんは`)).toBe(true);
+  expect(text.startsWith("メンバーさんは")).toBe(true);
   for (const raw of ["<!channel>", "<@U1>", "<", ">"]) expect(text).not.toContain(raw);
 });

@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
+import { sendConditionNotices } from "./condition-notices";
 import type { Env } from "./env";
 import { butchinguWebOrigin, noStore } from "./group-http";
 import { HttpError } from "./http";
@@ -12,6 +13,7 @@ import { focusSessions } from "./routes/focus-sessions";
 import { groupMeetings } from "./routes/group-meetings";
 import { consentPath, draftPath, groupMuripo } from "./routes/group-muripo";
 import { groupMyTasks } from "./routes/group-my-tasks";
+import { groupNotices } from "./routes/group-notices";
 import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
@@ -33,6 +35,7 @@ const groupApi = new Hono<AppEnv>()
   .route("/", groupMuripo)
   .route("/", groupMyTasks)
   .route("/", groupShares)
+  .route("/", groupNotices)
   .route("/", groupConnectors)
   .route("/", groups)
   .route("/", groupTasks)
@@ -91,10 +94,10 @@ export const app = new Hono<AppEnv>()
     return c.json({ error: "internal_error" }, 500);
   });
 
-/** 定期実行では、通話の記録を ElevenLabs に残さないよう、終わった会話を消す（wrangler.toml の triggers）。 */
 export default {
   fetch: app.fetch,
   scheduled: (_controller, env, ctx) => {
     ctx.waitUntil(sweepConversations(env));
+    ctx.waitUntil(sendConditionNotices(env));
   },
 } satisfies ExportedHandler<Env>;
