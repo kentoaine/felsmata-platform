@@ -162,6 +162,7 @@ it("チームの切替と全チーム非公開で確認内容を破棄し、停�
     getShare: () => Promise.resolve({ scope: "overall", policy_version: "policy", confirmed_at: null, consent_current: true }),
     listShares: () => Promise.resolve([]), hideAllShares: () => Promise.resolve(new Response(null, { status: 204 })),
     saveShare: vi.fn(), loadMyCondition: vi.fn(),
+    muripo: { consents: vi.fn(), setConsent: vi.fn() },
   };
   const page = (team: Team) => <MemoryRouter><SettingsPage team={team} teams={[first,next]} hash="#share"
     title="共有設定" onSignOut={vi.fn()} api={api} /></MemoryRouter>;
@@ -185,6 +186,8 @@ it("チームの切替と全チーム非公開で確認内容を破棄し、停�
   view.rerender(page({ ...next, status: "stopped" }));
   expect(screen.queryByRole("switch")).toBeNull();
   expect(request).toHaveBeenCalledTimes(3);
+  expect(api.muripo.consents).not.toHaveBeenCalled();
+  expect(api.muripo.setConsent).not.toHaveBeenCalled();
 });
 
 it("許可外の情報や重複した投稿先のある応答を使わない", async () => {
