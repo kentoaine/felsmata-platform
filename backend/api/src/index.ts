@@ -12,7 +12,7 @@ import { focusSessions } from "./routes/focus-sessions";
 import { groupMeetings } from "./routes/group-meetings";
 import { groupMyTasks } from "./routes/group-my-tasks";
 import { groups } from "./routes/groups";
-import { groupSlack } from "./routes/group-slack";
+import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
 import { groupTasks } from "./routes/group-tasks";
 import { mcp } from "./routes/mcp";
@@ -31,7 +31,7 @@ const groupApi = new Hono<AppEnv>()
   .route("/", groupMeetings)
   .route("/", groupMyTasks)
   .route("/", groupShares)
-  .route("/", groupSlack)
+  .route("/", groupConnectors)
   .route("/", groups)
   .route("/", groupTasks)
   .onError((error, c) => {
@@ -79,6 +79,7 @@ export const app = new Hono<AppEnv>()
   .route("/", oauth)
   .route("/", mcp)
   .route("/", notionCallback)
+  .route("/", lineWebhook)
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);

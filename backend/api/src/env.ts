@@ -4,10 +4,13 @@ export interface Env {
   SLACK_CLIENT_ID?: string;
   SLACK_CLIENT_SECRET?: string;
   SLACK_TOKEN_KEY?: string;
-  /**
-   * Slack のトークンの読み出し・書き込み（導入）・無効化と、投稿先の設定（fm_group_slack_token・fm_group_slack_complete・
-   * fm_group_slack_disable・fm_group_slack_set_channel）にだけ使う。ほかの経路では使わない。
-   */
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  DISCORD_BOT_TOKEN?: string;
+  LINE_CHANNEL_SECRET?: string;
+  LINE_CHANNEL_ACCESS_TOKEN?: string;
+  LINE_BOT_BASIC_ID?: string;
+  /** コネクタの接続先・導入・投稿先・失効と署名済みの退出だけに使う。 */
   SUPABASE_SERVICE_ROLE_KEY?: string;
   BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;

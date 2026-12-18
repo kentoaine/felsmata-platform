@@ -25,9 +25,11 @@ for f in "$here"/../migrations/*.sql; do
       continue ;;
     20261218000100_fm_task_nodes.sql) run "$here/task_tree_seed.sql" ;;
     20261218000102_fm_task_node_sync.sql) sh "$here/task_tree_rollback.sh" "$work" "$f" ;;
+    20261219000100_fm_group_connectors.sql) run "$here/group_connector_seed.sql" ;;
   esac
   migrate -f "$f"
 done
+run "$here/group_connectors.sql"
 run "$here/task_tree_migration.sql"
 run "$here/rls.sql"
 run "$here/task_completion.sql"

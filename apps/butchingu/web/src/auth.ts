@@ -1,4 +1,4 @@
-import { slackCallback } from "./slack-callback";
+import { returnedFromConnector } from "./connector-callback";
 import { createClient } from "@supabase/supabase-js";
 
 function httpBase(value: unknown) {
@@ -12,5 +12,5 @@ const rawKey: unknown = import.meta.env.VITE_SUPABASE_ANON_KEY;
 const anonKey = typeof rawKey === "string" ? rawKey.trim() : "";
 export const apiBase = httpBase(import.meta.env.VITE_API_BASE_URL);
 export const auth = supabaseUrl && anonKey && apiBase
-  ? createClient(supabaseUrl, anonKey, { auth: { flowType: "pkce", detectSessionInUrl: !slackCallback?.fromUrl } }).auth
+  ? createClient(supabaseUrl, anonKey, { auth: { flowType: "pkce", detectSessionInUrl: !returnedFromConnector } }).auth
   : null;
