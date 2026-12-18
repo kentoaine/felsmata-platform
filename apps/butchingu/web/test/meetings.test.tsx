@@ -178,7 +178,7 @@ it("無理ぽで選んだ会議だけを開き、会議の一覧へ戻れる", a
   const get = vi.spyOn(meetingRepository, "get").mockResolvedValue(meeting);
   openTeam("/t/g/meetings");
   fireEvent.click(await screen.findByRole("button", { name: "無理ぽ" }));
-  await screen.findByText("準備中");
+  await screen.findByRole("button", { name: "文面を作る" });
   expect(get.mock.calls).toEqual([["g", "first"]]);
   expect(screen.getByRole("heading", { name: meeting.title })).toBeTruthy();
   expect(screen.getByText(/10:00〜10:45/)).toBeTruthy();
@@ -193,7 +193,7 @@ it.each([
   vi.spyOn(meetingRepository, "get").mockResolvedValue(row);
   openTeam(`/t/g/meetings/${row.id}/muripo`, status);
   await screen.findByText(message);
-  expect(screen.queryByText("準備中")).toBeNull();
+  expect(screen.queryByRole("button", { name: "文面を作る" })).toBeNull();
   expect(screen.getByRole("link", { name: "会議の一覧に戻る" }).getAttribute("href")).toBe("/t/g/meetings");
 });
 

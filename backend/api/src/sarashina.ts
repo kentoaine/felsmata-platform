@@ -2,9 +2,20 @@ import { z } from "zod";
 import type { Env } from "./env";
 import { readLimitedJson } from "./http";
 import { suitableMemory } from "./life-context";
+import { draftInstructions, draftStyle, validDraft, type DraftStyle } from "./muripo-text";
 import { logUpstreamStatus } from "./upstream-log";
 
 export const EMBEDDING_MODEL = "sarashina3-embedding";
+const chatModel = "sarashina3.2-mini-thinking";
+const chatAnswer = z.object({
+  model: z.literal(chatModel),
+  choices: z.tuple([z.object({
+    finish_reason: z.literal("stop"),
+    message: z.object({
+      role: z.literal("assistant"), content: z.string(), refusal: z.null().optional(), tool_calls: z.tuple([]).nullish(),
+    }),
+  })]),
+});
 const answer = z.object({ data: z.tuple([z.object({ embedding: z.array(z.number()).length(1536) })]) });
 
 function luhn(digits: string) {
@@ -75,4 +86,38 @@ export async function embed(
     status = signal.aborted ? 0 : status;
   }
   logUpstreamStatus("Sarashina", "embeddings", status);
+}
+
+export async function composeMuripo(
+  env: Pick<Env, "SARASHINA_API_KEY" | "SARASHINA_MODEL">, style: DraftStyle,
+): Promise<string | undefined> {
+  const model = env.SARASHINA_MODEL ?? chatModel;
+  if (!env.SARASHINA_API_KEY?.trim() || model !== chatModel) return;
+  const input = draftStyle.parse(style);
+  const signal = AbortSignal.timeout(8000);
+  let status = 0;
+  try {
+    const response = await fetch("https://api.sarashina.ai/v1/chat/completions", {
+      method: "POST", signal, redirect: "error",
+      headers: { Authorization: "Bearer " + env.SARASHINA_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model, reasoning_effort: "low", max_completion_tokens: 4096, stream: false,
+        messages: [
+          { role: "system", content: draftInstructions(input) },
+          { role: "user", content: JSON.stringify(input) },
+        ],
+      }),
+    });
+    status = response.status;
+    if (response.ok) {
+      const { choices: [{ message }] } = chatAnswer.parse(await readLimitedJson(response, 256 * 1024));
+      signal.throwIfAborted();
+      if (validDraft(message.content, input)) return message.content;
+    } else {
+      await response.body?.cancel();
+    }
+  } catch {
+    status = signal.aborted ? 0 : status;
+  }
+  logUpstreamStatus("Sarashina", "chat_completions", status);
 }

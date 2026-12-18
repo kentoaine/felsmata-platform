@@ -23,8 +23,37 @@ a.meeting-link:hover { text-decoration: underline; }
 .meeting-editor :is(input, strong) { min-width: 0; overflow-wrap: anywhere; }
 .meeting-editor .task-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .meeting-editor .task-choices { max-height: 220px; overflow-y: auto; }
-.muripo-meeting { max-width: 540px; }
-.muripo-meeting [role=status] { color: var(--text-2); }
+.task-page.muripo-page { max-width: 800px; gap: 16px; }
+.muripo-page > header p { margin-top: 8px; color: var(--text-2); font-size: var(--caption); }
+.muripo-meeting { gap: 4px; }
+.muripo-meeting time, .muripo-meeting [role=status] { color: var(--text-2); font-size: var(--body); font-weight: 400; }
+.muripo-meeting h2 { font-size: 20px; }
+.muripo-editor { gap: 16px; padding: 20px; overflow-wrap: anywhere; }
+.muripo-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
+.muripo-controls .task-actions { margin-inline-start: auto; }
+.muripo-controls fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
+.muripo-controls legend { color: var(--text-2); font-size: var(--caption); padding: 0 0 6px; }
+.muripo-controls label, .muripo-editor .share-consent label {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; cursor: pointer;
+}
+.muripo-controls label { border: 1px solid var(--line); padding: 6px 10px; border-radius: var(--radius-button); }
+.muripo-controls label:has(:checked) { background: var(--action-soft); border-color: var(--action); }
+.muripo-controls input { margin: 0; }
+.muripo-editor .task-actions button { min-height: 44px; }
+.muripo-editor .task-actions .muripo-create, .muripo-editor .share-consent .task-actions button:first-child:enabled {
+  border-color: var(--action); color: var(--action);
+}
+.muripo-editor .task-actions .primary { min-height: 48px; min-width: 128px; }
+.muripo-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; scroll-margin-top: 16px; }
+.muripo-writing { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.muripo-writing label { font-weight: 600; }
+.muripo-writing textarea {
+  width: 100%; min-width: 0; resize: vertical; min-height: 120px; padding: 12px 16px; font: inherit; font-size: var(--team-name);
+  color: var(--text); background: var(--surface-2); border: 1px solid var(--track); border-radius: var(--radius-button);
+}
+.muripo-writing textarea::placeholder { color: var(--text-2); }
+.muripo-source { font-size: var(--caption); padding: 2px 10px; border-radius: var(--radius-small); background: var(--neutral-soft); }
+.muripo-source.sarashina { background: var(--lavender-soft); }
 @media (max-width: 1100px) {
   .meeting-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -32,5 +61,9 @@ a.meeting-link:hover { text-decoration: underline; }
   .meeting-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 520px) {
-  .meeting-editor { padding: 16px; }
+  .meeting-editor, .muripo-editor, .muripo-meeting { padding: 16px; }
+  .muripo-controls fieldset { gap: 6px; }
+  .muripo-controls label { font-size: var(--account-name); padding-inline: 8px; gap: 4px; }
+  .muripo-editor .task-actions button { flex: 1 1 auto; }
+  .muripo-editor .share-consent .task-actions button { width: 100%; }
 }

@@ -9,20 +9,20 @@ export class HttpError extends Error {
 
 const MAX_BYTES = 64 * 1024;
 
-export async function readLimitedJson(response: Response): Promise<unknown> {
-  if (!response.body || Number(response.headers.get("content-length")) > MAX_BYTES) {
+export async function readLimitedJson(response: Response, maxBytes = MAX_BYTES): Promise<unknown> {
+  if (!response.body || Number(response.headers.get("content-length")) > maxBytes) {
     await response.body?.cancel();
     return null;
   }
   const reader = response.body.getReader();
-  const buffer = new Uint8Array(MAX_BYTES);
+  const buffer = new Uint8Array(maxBytes);
   let size = 0;
   try {
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) return JSON.parse(new TextDecoder().decode(buffer.subarray(0, size))) as unknown;
       const value: unknown = chunk.value;
-      if (!(value instanceof Uint8Array) || size + value.byteLength > MAX_BYTES) return null;
+      if (!(value instanceof Uint8Array) || size + value.byteLength > maxBytes) return null;
       buffer.set(value, size);
       size += value.byteLength;
     }

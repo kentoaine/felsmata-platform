@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { SettingsPage, type SettingsApi } from "../src/SettingsPage";
@@ -18,6 +18,10 @@ function api(overrides: Partial<SettingsApi> = {}): SettingsApi {
       { group_id: "h", scope: "overall" as const, consent_current: true }])),
     hideAllShares: vi.fn(() => Promise.resolve(new Response(null, { status: 204 }))),
     loadMyCondition: vi.fn(() => Promise.resolve({ day: "2026-12-11", level: "steady" as const, score: 72, updatedAt: "2026-12-11T01:00:00Z" })),
+    muripo: {
+      consents: vi.fn(() => Promise.resolve({ judge: true, generate: true })),
+      setConsent: vi.fn(() => Promise.resolve({ judge: true, generate: false })),
+    },
     ...overrides,
   };
 }
@@ -94,9 +98,36 @@ it("アカウントには本人の段階と点数を出し、記録が無い日�
   expect(await screen.findByText("更新待ち")).toBeTruthy();
 });
 
-it("無理ぽAI の同意は準備中のまま", () => {
-  open(api(), "#ai-consent");
-  expect(screen.getByText("準備中")).toBeTruthy();
+it("無理ぽの送信先と範囲を読み返し、下書きだけを取り消せる", async () => {
+  const services = api();
+  open(services, "#ai-consent");
+  const judge = within(await screen.findByRole("region", { name: "Jev" }));
+  const generate = within(screen.getByRole("region", { name: "Sarashina" }));
+  expect(judge.getByText(/過去7日間の総合の段階/)).toBeTruthy();
+  expect(generate.getByText(/文面の種類と調子だけ/)).toBeTruthy();
+  expect(screen.getByText(/氏名・メール・会議名・自由記述・点数・実測値/)).toBeTruthy();
+  fireEvent.click(generate.getByRole("button", { name: /取り消す/ }));
+  await screen.findByText("Sarashina への同意を取り消しました。");
+  expect(services.muripo.setConsent).toHaveBeenCalledExactlyOnceWith("generate", false);
+  expect(generate.getByText("未同意")).toBeTruthy();
+  expect(generate.queryByRole("button")).toBeNull();
+  expect(judge.getByText("同意済み")).toBeTruthy();
+  expect(services.loadMyCondition).not.toHaveBeenCalled();
+  expect(services.listShares).not.toHaveBeenCalled();
+});
+
+it("同意の取得に失敗したら再試行でき、取り消しの失敗は同意済みのまま伝える", async () => {
+  const muripo = {
+    consents: vi.fn<SettingsApi["muripo"]["consents"]>().mockRejectedValueOnce(new Error())
+      .mockResolvedValue({ judge: true, generate: false }),
+    setConsent: vi.fn(() => Promise.reject(new Error())),
+  };
+  open(api({ muripo }), "#ai-consent");
+  fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Jev への同意を取り消す" }));
+  await screen.findByText(/取り消せませんでした/);
+  expect(muripo.setConsent).toHaveBeenCalledExactlyOnceWith("judge", false);
+  expect(screen.getByText("同意済み")).toBeTruthy();
 });
 
 it("同意が切れたほかのチームは共有中と出さない", async () => {
