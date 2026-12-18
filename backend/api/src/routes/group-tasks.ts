@@ -2,8 +2,10 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
-import { groupFilter, groupParam, one, validate } from "../group-http";
+import { loadGroupConditions } from "../group-conditions";
+import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
 import { HttpError } from "../http";
+import { suggestDistribution } from "../task-distribution";
 
 const uuid = z.uuid();
 const itemParam = groupParam.extend({ id: uuid });
@@ -26,6 +28,14 @@ const taskRow = z.object({
   start_at: date, due_at: date, created_by: uuid, created_at: timestamp, completed_at: timestamp.nullable(),
 });
 const assignee = z.strictObject({ user_id: uuid });
+const assignment = assignee.extend({ if_unassigned: z.boolean().optional() });
+const openTask = z.strictObject({ id: uuid, due_at: date, assignments: z.array(assignee) });
+const distribution = z.strictObject({
+  suggestions: z.array(z.discriminatedUnion("reason", [
+    z.strictObject({ task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks") }),
+    z.strictObject({ task_id: uuid, user_id: z.null(), reason: z.literal("no_candidate") }),
+  ])),
+});
 const shareTask = z.strictObject({ fm_task_id: uuid });
 const taskLink = shareTask.extend({ direction: z.enum(["to_group", "to_felsmata"]) });
 const taskListRow = taskRow.extend({ assignments: z.array(assignee), links: z.array(taskLink) });
@@ -81,6 +91,19 @@ export const groupTasks = new Hono<AppEnv>()
       ...task, linked_fm_task_id: link?.fm_task_id ?? null, linked_direction: link?.direction ?? null,
     })) });
   })
+  .get("/:groupId/tasks/distribution", noStore, validate("param", groupParam), async (c) => {
+    const { groupId } = c.req.valid("param");
+    // 共有関数は担当の追加と同じ fm_group_role(group_id, true) を確かめ、在籍中の全員を返す。
+    const members = await loadGroupConditions(c.var.db, groupId);
+    checkListLimit(members);
+    const query = "select=id,due_at,assignments:fm_group_task_assignments(user_id)"
+      + `&${groupFilter(groupId)}&scope=eq.team&status=in.(todo,doing)&order=id.asc`;
+    const tasks = await c.var.db.selectAll("fm_group_tasks", query, openTask);
+    const suggestions = suggestDistribution(tasks, members.map(member => ({
+      user_id: member.user_id, level: member.state === "shared" ? member.level : null,
+    })));
+    return c.json(distribution.parse({ suggestions }));
+  })
   .post("/:groupId/task-links", validate("param", groupParam), validate("json", shareTask), async (c) => {
     const { groupId } = c.req.valid("param");
     const id = await c.var.db.rpc("fm_group_share_task", {
@@ -112,10 +135,11 @@ export const groupTasks = new Hono<AppEnv>()
     await c.var.db.remove("fm_group_tasks", itemFilter(c.req.valid("param")), "id");
     return c.body(null, 204);
   })
-  .post("/:groupId/tasks/:id/assignments", validate("param", itemParam), validate("json", assignee), async (c) => {
+  .post("/:groupId/tasks/:id/assignments", validate("param", itemParam), validate("json", assignment), async (c) => {
     const { groupId, id } = c.req.valid("param");
+    const { user_id, if_unassigned } = c.req.valid("json");
     await c.var.db.rpc("fm_group_assign_task", {
-      p_group_id: groupId, p_task_id: id, p_user_id: c.req.valid("json").user_id,
+      p_group_id: groupId, p_task_id: id, p_user_id: user_id, p_if_unassigned: if_unassigned,
     }, z.unknown());
     return c.body(null, 204);
   })

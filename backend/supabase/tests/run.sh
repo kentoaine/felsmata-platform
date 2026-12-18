@@ -46,6 +46,7 @@ local_psql -U postgres -v contexts="$(cat "$here/life_context.json")" -f "$here/
 run "$here/memory_embeddings.sql"
 run "$here/groups.sql"
 run "$here/group_membership_concurrent.sql"
+run "$here/group_assignment_concurrent.sql"
 run "$here/group_condition_shares.sql"
 run "$here/group_share_concurrent.sql"
 run "$here/group_slack.sql"
