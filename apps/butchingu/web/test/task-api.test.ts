@@ -58,3 +58,31 @@ it("選んだチームタスクを POST し、作成した本人のタスク ID 
   expect(await repo.plan("g", "t")).toBe("inbox-task");
   expect(request.mock.calls).toEqual([["/v1/groups/g/tasks/t/plan", { method: "POST" }]]);
 });
+
+it("配分の読み取りは担当の候補と候補なしを区別する", async () => {
+  request.mockResolvedValueOnce(Response.json({ suggestions: [
+    { task_id: "a", user_id: "m", reason: "fewest_tasks" },
+    { task_id: "b", user_id: null, reason: "no_candidate" },
+  ] }));
+  expect(await repo.suggestDistribution("g/1")).toEqual([{ taskId: "a", userId: "m" }, { taskId: "b", userId: null }]);
+  expect(request.mock.calls).toEqual([["/v1/groups/g%2F1/tasks/distribution"]]);
+});
+
+it("配分の反映は既存の担当追加に担当なしの条件を付ける", async () => {
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await repo.assign("g", "t", "m", true, { ifUnassigned: true });
+  expect(request.mock.calls).toEqual([["/v1/groups/g/tasks/t/assignments",
+    expect.objectContaining({ method: "POST", body: '{"user_id":"m","if_unassigned":true}' })]]);
+});
+
+it("配分に想定外の理由や段階などが含まれる応答を拒む", async () => {
+  const row = { task_id: "a", user_id: "m", reason: "fewest_tasks" };
+  for (const response of [
+    { suggestions: [row], level: "low" },
+    ...[{ reason: "low" }, { level: "low" }, { score: 1 }, { axes: {} }, { user_id: null }]
+      .map(extra => ({ suggestions: [{ ...row, ...extra }] })),
+  ]) {
+    request.mockResolvedValueOnce(Response.json(response));
+    await expect(repo.suggestDistribution("g")).rejects.toThrow();
+  }
+});

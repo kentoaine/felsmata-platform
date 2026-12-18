@@ -47,6 +47,15 @@
 
 .member-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .member-list li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.task-distribution[open] { display: flex; flex-direction: column; gap: 16px; }
+.task-distribution h2 { margin: 0; }
+.distribution-list { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
+.distribution-list li > span { display: grid; flex: 1 1 160px; overflow-wrap: anywhere; }
+.distribution-list select { max-width: 100%; min-height: 44px; }
+@media (max-width: 520px) {
+  .task-distribution { padding: 16px; }
+  .distribution-list select { width: 100%; }
+}
 
 .share-options { display: grid; gap: 8px; }
 .share-options label { display: flex; gap: 8px; align-items: flex-start; }

@@ -10,6 +10,7 @@ export interface Task {
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
+export interface TaskSuggestion { taskId: string; userId: string | null }
 export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, string> }
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
 export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
@@ -20,9 +21,12 @@ export interface TaskRepository {
   create(groupId: string, draft: TaskDraft): Promise<string>;
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
   plan(groupId: string, taskId: string): Promise<string>;
-  assign(groupId: string, taskId: string, userId: string, selected: boolean): Promise<void>;
+  suggestDistribution(groupId: string): Promise<TaskSuggestion[]>;
+  assign(groupId: string, taskId: string, userId: string, selected: boolean, options?: { ifUnassigned: boolean }): Promise<void>;
 }
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
+export const canDistribute = (task: Task, groupId: string) => task.groupId === groupId && task.kind === "team"
+  && task.linkDirection !== "to_group" && task.status !== "done" && !task.assigneeIds.length;
 // TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
 export const memberName = (userId: string) => `メンバー ${userId.slice(0, 8)}`;
 export const memberInitial = (name: string) => Array.from(name.replace(/^メンバー\s*/, "") || name)[0];
@@ -33,6 +37,10 @@ export function typeColor(type?: TaskType) {
 
 const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
+const distribution = z.strictObject({ suggestions: z.array(z.discriminatedUnion("reason", [
+  z.strictObject({ task_id: id, user_id: id, reason: z.literal("fewest_tasks") }),
+  z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate") }),
+])) });
 const taskRows = z.object({ tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
   start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
@@ -90,9 +98,13 @@ export const taskRepository: TaskRepository = {
     const response = apiRequest(`${taskPath(groupId, taskId)}/plan`, { method: "POST" });
     return (await readJson(response, z.object({ fm_task_id: id }))).fm_task_id;
   },
-  async assign(groupId, taskId, userId, selected) {
+  async suggestDistribution(groupId) {
+    const { suggestions } = await readJson(apiRequest(`${groupPath(groupId)}/tasks/distribution`), distribution);
+    return suggestions.map(row => ({ taskId: row.task_id, userId: row.user_id }));
+  },
+  async assign(groupId, taskId, userId, selected, options) {
     const path = `${taskPath(groupId, taskId)}/assignments` as const;
-    if (selected) await apiRequest(path, json("POST", { user_id: userId }));
+    if (selected) await apiRequest(path, json("POST", { user_id: userId, if_unassigned: options?.ifUnassigned }));
     else await apiRequest(`${path}/${encodeURIComponent(userId)}`, { method: "DELETE" });
   },
 };
