@@ -67,6 +67,10 @@ export function addDays(date: string, days: number): string {
   return t.toISOString().slice(0, 10);
 }
 
+export function calendarDaysBetween(from: string, to: string): number {
+  return (Date.parse(to) - Date.parse(from)) / 86_400_000;
+}
+
 export function parse(iso: string): number {
   const t = Date.parse(iso);
   if (Number.isNaN(t)) throw new Error(`invalid time: ${iso}`);

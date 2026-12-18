@@ -1,4 +1,4 @@
-import { pendingActions } from "@felsmata/rhythm";
+import { pendingActions, STEP_MINUTES } from "@felsmata/rhythm";
 import type { PlanningTask } from "./models";
 
 interface TaskAction {
@@ -10,6 +10,10 @@ interface TaskAction {
 
 export function titleKey(title: string): string {
   return title.normalize("NFKC").trim().replace(/\s+/gu, " ");
+}
+
+export function minutesForActions(count: number): number {
+  return count * STEP_MINUTES;
 }
 
 export function knownActionCount(task: PlanningTask, actions: TaskAction[]): boolean {

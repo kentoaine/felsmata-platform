@@ -2,7 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_PLACEMENT_HABIT } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
-import { buildCallVariables, MANUAL_OPENINGS } from "../src/call-context";
+import { buildCallVariables, MANUAL_OPENINGS, type CallContextInput } from "../src/call-context";
+import { chooseCallReason } from "../src/call-reason";
+import { taskActions } from "../src/task-actions";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { eveningCandidates } from "../src/evening";
 import { busyInterval, type CallKind, type ProfileRow, type TaskWithSteps } from "../src/models";
@@ -45,6 +47,80 @@ const input: DayPlanInput = {
   tasks: [task("11111111-1111-4111-8111-111111111111", "発表資料", "2026-12-08T18:00:00+09:00", 4)],
 };
 
+describe("通話の用件と第一声", () => {
+  const now = "2026-12-07T16:00:00+09:00";
+  const planned_at = "2026-12-06T19:00:00+09:00";
+  const source = task("a", "星図の下書き", "2026-12-09T18:00:00+09:00", 5);
+  const agreement = { taskId: source.id, title: source.title, plannedAt: Date.parse(planned_at), finished: false };
+  const focus = { plannedMinutes: 25, actualMinutes: 40 };
+  async function example(tasks = [source], through = "2026-12-09") {
+    const plan = await buildDayPlan({ ...input, now, tasks, events: [], future: { through, busy: [] },
+      habit: { ...DEFAULT_PLACEMENT_HABIT, maxFocusBlocks: 1 } });
+    const vars: CallContextInput = {
+      kind: "morning", profile, now, timeZone: input.timeZone, plan, tasks, categories: [], recentSummaries: [],
+      memories: [], localMemories: [], taskWeights: [],
+    };
+    const open = tasks.map(task => ({ task, actions: taskActions(task) }));
+    return (options: Pick<CallContextInput, "agreements" | "tomorrowStart"> = {}) => {
+      const context = { ...vars, ...options };
+      const { opening_line, call_goal } = buildCallVariables(context);
+      expect(opening_line).toMatch(/^[^。！？!?]+。[^。！？!?]+？$/u);
+      expect(call_goal).toContain(opening_line.split("。")[0]);
+      return { reason: chooseCallReason(context, open, plan.blocks), line: opening_line };
+    };
+  }
+
+  it("約束の結果を不足より優先し、実働ゼロと記録なしを区別する", async () => {
+    const call = await example([{ ...source, planned_at }]);
+    const result = call({ agreements: [{ ...agreement, focus }] });
+    expect(result.reason).toMatchObject({ kind: "result", taskId: "a", plannedMinutes: 25, actualMinutes: 40 });
+    expect(result.line).toBe("昨日19時の「星図の下書き」は25分の予定で、集中の記録は40分やったで。今日16時から25分、始めてええ？");
+    expect(call({ agreements: [{ ...agreement, focus: { ...focus, actualMinutes: 0 } }] }).line).toContain("集中の記録は0分");
+    const missing = call({ agreements: [agreement] });
+    expect(missing.reason.kind).toBe("shortage");
+    expect(missing.line).not.toMatch(/未着手|手つかず|やってない|記録|どっち/u);
+    expect(call({ agreements: null }).reason.kind).toBe("shortage");
+    const shortage = call();
+    expect(shortage.reason).toMatchObject({ kind: "shortage", taskId: "a", daysUntilDue: 2, remainingMinutes: 125, shortageMinutes: 50 });
+    expect(shortage.line).toBe("「星図の下書き」は締切まであと2日、残り2時間5分ぶんのうち50分が空きに入らへんで。今日16時から25分、始めてええ？");
+  });
+
+  it("完了した約束を再提案せず、30分の端数は半、1分未満はゼロと区別する", async () => {
+    const call = await example([]);
+    const finished = (actualMinutes: number) => call({ agreements: [{ ...agreement, finished: true, focus: { ...focus, actualMinutes } }] });
+    expect(finished(90).line).toBe("昨日19時の「星図の下書き」は25分の予定で、集中の記録は1時間半やったで。この作業、思ってたより重かった？");
+    expect(finished(0.1).line).toContain("集中の記録は1分未満");
+    expect(call({ agreements: [agreement] }).reason.kind).toBe("empty");
+  });
+
+  it("締切までの予定が不明なら不足を断定せず、確認した二枠があるときだけ二択にする", async () => {
+    const call = await example([source], "2026-12-08");
+    expect(call().reason).toMatchObject({ kind: "today", taskId: "a", today: { start: Date.parse(now), minutes: 25 } });
+    expect(call().line).toBe("「星図の下書き」は締切まであと2日、残り2時間5分ぶんやで。今日16時から25分、始めてええ？");
+    expect(call({ tomorrowStart: "2026-12-08T09:00:00+09:00" }).line).toContain("今日16時から25分か、明日9時から25分か、どっちにする？");
+    expect(call({ tomorrowStart: "2026-12-09T19:00:00+09:00" }).line).toBe(call().line);
+    const empty = (await example([]))();
+    expect(empty.reason.kind).toBe("empty");
+    expect(empty.line).toBe("締切のあるタスクはまだないで。今日中に済ませる用事で、カレンダーにないもんはある？");
+  });
+
+  it("長い題名は20文字までの区切りで止め、体調に触れる題名を読まない", async () => {
+    const read = async (title: string) => (await example([{ ...source, title }]))().line;
+    expect(await read("星図の凡例を描き直す、冬の星座と春の星座の色を決めて印刷する")).toContain("「星図の凡例を描き直す」");
+    expect(await read("星".repeat(21))).toContain(`「${"星".repeat(20)}」`);
+    expect(await read("体調と心拍の記録")).not.toMatch(/体調|心拍/u);
+  });
+
+  it("エージェントは最初の用件を引き継ぎ、進まなかった理由は選択式で、中身と量は別々に聞く", () => {
+    const prompt = readFileSync(join(import.meta.dirname, "../../agent/system-prompt.md"), "utf8");
+    expect(prompt).toContain("途中でもその 1 件に沿って話す");
+    expect(prompt).toContain("対象のタスク・予定・時刻を名指しする");
+    expect(prompt).toContain("量が多かった、最初の一歩が分からんかった、場所が合わんかった");
+    expect(prompt).toContain("中身と量は別々に聞く");
+    expect(prompt).not.toMatch(/ゴール未設定|何ができたら終わり|どこまでできたら一区切り/u);
+  });
+});
+
 describe("通話で相談するタスクの不足情報", () => {
   const due = "2026-12-08T18:00:00+09:00";
   const urgent = task("a", "下書き", due, 1);
@@ -85,9 +161,13 @@ describe("通話で相談するタスクの不足情報", () => {
     expect(noSlot.call_goal).not.toContain("今日はこの数でいけそう");
   });
 
-  it.each(["checkin", "nudge", "evening"] as const)("%s は相談を追加しない", async kind => {
+  it.each(["checkin", "nudge", "evening"] as const)("%s は用件以外に不足情報の相談を追加しない", async kind => {
     const result = await variables([urgent, missing], kind);
-    expect(result.call_goal).toEqual((await variables([], kind)).call_goal);
+    const base = (await variables([], kind)).call_goal;
+    expect(result.call_goal.split("今回の用件")[0]).toEqual(base.split("今回の用件")[0]);
+    expect(result.call_goal).not.toContain("？");
+    if (kind === "nudge") expect(result.call_goal).toBe(base);
+    else expect(result.call_goal).toContain("今回の用件は一つ。「下書き」は締切まであと1日、残り25分やで。開始候補は今日9時30分から25分。");
   });
 
   it("未入力の量・締切・分解を区別し、過去の見積もりで個数や量の確認を変えない", async () => {
@@ -178,7 +258,8 @@ describe("夜に一緒に置き直す作業", () => {
     }, () => 0);
     const result = variables("evening");
     expect(result.deadline_risk).toBe("締切が迫っているものはない");
-    expect(result.call_goal).toContain("「確認」（残り1個、次は「確認の一歩1」）、予備は「下書き」の続き");
+    expect(result.opening_line).toContain("「下書き」");
+    expect(result.call_goal).toContain("「下書き」の続き（残り2個、次は「下書きの一歩1」）、予備は「確認」（残り1個、次は「確認の一歩1」）");
     expect(result.call_goal).not.toMatch(/「資料」|なんで|なぜ|どうして|できなかった|やり残し|怠|失敗|サボ|反省|未達|責め/u);
     expect(result.call_goal.match(/？/gu)).toHaveLength(1);
     expect(result.call_goal).toContain("空きが不明なので推測せず");
@@ -272,11 +353,10 @@ describe("buildDayPlan", () => {
       kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, currentWindow: plan.currentWindow, tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     }, () => 0).opening_line;
-    expect(line("morning", input.tasks)).toMatch(/^テストさん、おはよう。今日は\d{2}:\d{2}に「発表資料」から始める案を作ったで。聞いてくれる？$/);
-    expect(line("morning", [])).toBe("テストさん、おはよう。今日の予定を見て案を作ったで。聞いてくれる？");
-    expect(line("evening", input.tasks)).toBe("テストさん、おつかれさん。今日の分を一緒に確かめて、明日どこに置くか決めよか。");
-    expect(line("checkin", input.tasks)).toMatch(/^テストさん、いまちょっと空いてるやん。\d{2}:\d{2}に「発表資料」を1個だけ進めへん？$/);
-    expect(line("checkin", [])).toBe("テストさん、いまちょっと空いてるやん。1つだけ進めへん？");
+    for (const kind of ["morning", "evening", "checkin"] as const) {
+      expect(line(kind, input.tasks)).toBe("「発表資料」は締切まであと1日、残り1時間40分ぶんやで。今日9時30分から25分、始めてええ？");
+      expect(line(kind, [])).toBe("締切のあるタスクはまだないで。今日中に済ませる用事で、カレンダーにないもんはある？");
+    }
     expect(line("manual", input.tasks)).toBe("テストさん、どないしたん？");
   });
 
@@ -553,24 +633,24 @@ describe("チェックインの第一声", () => {
     const { plan, variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
     const first = plan.blocks.find((block) => block.kind === "focus");
     expect(first?.start).toBeGreaterThanOrEqual(Date.parse("2026-12-07T12:00:00+09:00"));
-    expect(variables.opening_line).toBe("テストさん、いまちょっと空いてるやん。1つだけ進めへん？");
+    expect(variables.opening_line).toBe("「原稿の推敲」は今日の案に入ってるで。次に作業できる時間を一緒に決めよか？");
   });
 
   it("いまの空きに集中が収まるときは時刻と作業名で誘う", async () => {
     const { variables } = await checkinFor({ ...input, level: "low", score: 30, tasks: [normal] });
-    expect(variables.opening_line).toBe("テストさん、いまちょっと空いてるやん。09:30に「資料の整理」を1個だけ進めへん？");
+    expect(variables.opening_line).toBe("「資料の整理」は今日9時30分から25分の案やで。この時間に始めてええ？");
   });
 
   it("いまの空きの後半に寄せた集中も時刻付きで誘う", async () => {
     const events = [{ start: "2026-12-07T10:30:00+09:00", end: "2026-12-07T23:59:00+09:00", title: "予定" }];
     const { variables } = await checkinFor({ ...input, events, level: "low", score: 30, tasks: [heavy] });
-    expect(variables.opening_line).toBe("テストさん、いまちょっと空いてるやん。09:55に「原稿の推敲」を1個だけ進めへん？");
+    expect(variables.opening_line).toBe("「原稿の推敲」は今日9時55分から25分の案やで。この時間に始めてええ？");
   });
 
   it.each([
-    { at: "09:30", invitation: "1つだけ進めへん？" },
-    { at: "11:29", invitation: "1つだけ進めへん？" },
-    { at: "11:30", invitation: "12:00に「原稿の推敲」を1個だけ進めへん？" },
+    { at: "09:30", invitation: "今日の案に入ってるで。次に作業できる時間を一緒に決めよか？" },
+    { at: "11:29", invitation: "今日の案に入ってるで。次に作業できる時間を一緒に決めよか？" },
+    { at: "11:30", invitation: "今日12時から25分の案やで。この時間に始めてええ？" },
   ])("夕方まで空いていても、正午に寄せた集中の時刻を伝えるのは30分前から（$at）", ({ at, invitation }) => {
     const noon = Date.parse("2026-12-07T12:00:00+09:00");
     const variables = buildCallVariables({
@@ -584,7 +664,7 @@ describe("チェックインの第一声", () => {
       },
       tasks: [heavy], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });
-    expect(variables.opening_line).toBe(`テストさん、いまちょっと空いてるやん。${invitation}`);
+    expect(variables.opening_line).toBe(`「原稿の推敲」は${invitation}`);
   });
 });
 

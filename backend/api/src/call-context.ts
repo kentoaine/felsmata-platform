@@ -1,10 +1,11 @@
 import { addDays, chooseTaskQuestion, conditionDrivers, FOCUS_MS, localDate, nextAction, planDayStart, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
+import type { PreviousStart } from "./call-agreements";
 import { selectCallMemories } from "./call-memories";
+import { chooseCallReason, describeReason, nextDayLabel, safeTaskTitle } from "./call-reason";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
 import { eveningGoal, type eveningCandidates, type PriorityTask } from "./evening";
 import type { CallStyle } from "./call-style";
-import { suitableMemory } from "./life-context";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "./models";
 import { missedLabel, type MissedCall } from "./ring-history";
 import { hasAIConsent } from "./routes/profile";
@@ -21,6 +22,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   timeZone: string;
   profile: ProfileRow;
   plan: DayPlan;
+  agreements?: PreviousStart[] | null;
   eveningTasks?: ReturnType<typeof eveningCandidates>;
   tasks: PlanningTask[];
   categories: string[];
@@ -201,48 +203,29 @@ export function callMemoryTitles(input: CallContextInput): string[] {
   ];
 }
 
-function nextDayLabel(input: CallContextInput) {
-  return localDate(Date.parse(input.now), input.timeZone) === input.plan.date ? "明日" : "起きたあと";
-}
-
-function opening(input: CallContextInput, firstFocus: string | null, random: () => number, deferWork: boolean, hasPlaceOrTime: boolean,
-  agreed: ReturnType<typeof agreedTask>, priority?: PriorityTask): string {
+function opening(input: CallContextInput, reason: ReturnType<typeof describeReason> | undefined, random: () => number,
+  deferWork: boolean, hasPlaceOrTime: boolean, agreed: ReturnType<typeof agreedTask>): string {
+  if (reason) return `${reason.fact}。${reason.question}`;
   const name = input.profile.display_name ? `${input.profile.display_name}さん、` : "";
   if (deferWork) return `${name}${agreed ? `「${agreed.title}」、` : ""}次に作業できる時間を一緒に決めよか？`;
-  if (input.kind === "evening" && priority) {
-    const question = priority.hasStart ? "決めてた時間から何個にしよか？" : `${nextDayLabel(input)}いつ始めるか相談しよか？`;
-    return `${name}おつかれさん。「${priority.task.title}」、${question}`;
+  if (input.style === "reduce") return `${name}やることを少し絞ってみよか？`;
+  if (input.kind === "nudge") {
+    if (hasPlaceOrTime) return `${name}${agreed ? `「${agreed.title}」のことやねん` : "決めてた時間やで"}。いまちょっと話せる？`;
+    return agreed
+      ? `${name}${clock(agreed.planned_at, input.timeZone)}から「${agreed.title}」やるって決めてたやろ。次の1個、一緒に始めよか？`
+      : `${name}決めてた時間過ぎてるで。次の1個、始めよか？`;
   }
-  if (input.style === "reduce") {
-    const greeting = input.kind === "morning" ? "おはよう。" : input.kind === "evening" ? "おつかれさん。" : "";
-    return `${name}${greeting}やることを少し絞ってみよか？`;
-  }
-  switch (input.kind) {
-    case "morning":
-      return firstFocus && !hasPlaceOrTime
-        ? `${name}おはよう。今日は${firstFocus}から始める案を作ったで。聞いてくれる？`
-        : `${name}おはよう。今日の予定を見て案を作ったで。聞いてくれる？`;
-    case "evening":
-      return `${name}おつかれさん。今日の分を一緒に確かめて、${nextDayLabel(input)}どこに置くか決めよか。`;
-    case "nudge": {
-      if (hasPlaceOrTime) return `${name}${agreed ? `「${agreed.title}」のことやねん` : "決めてた時間やで"}。いまちょっと話せる？`;
-      return agreed
-        ? `${name}${clock(agreed.planned_at, input.timeZone)}から「${agreed.title}」やるって決めてたやろ。次の1個、一緒に始めよか？`
-        : `${name}決めてた時間過ぎてるで。次の1個、始めよか？`;
-    }
-    case "checkin":
-      if (hasPlaceOrTime) return `${name}いまちょっと空いてるやん。このあとの相談しよか？`;
-      return firstFocus ? `${name}いまちょっと空いてるやん。${firstFocus}を1個だけ進めへん？` : `${name}いまちょっと空いてるやん。1つだけ進めへん？`;
-    case "manual": {
-      const line = MANUAL_OPENINGS[Math.floor(random() * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
-      return line.replace("{name}", () => name);
-    }
-  }
+  const line = MANUAL_OPENINGS[Math.floor(random() * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
+  return line.replace("{name}", () => name);
 }
 
-function callGoal(input: CallContextInput, priority?: PriorityTask) {
-  const { kind, style, eveningTasks, tomorrowStart } = input;
-  if (kind === "evening" && (eveningTasks?.length || priority)) return eveningGoal(eveningTasks ?? [], nextDayLabel(input), tomorrowStart, priority);
+function callGoal(input: CallContextInput, taskId?: string, priority?: PriorityTask) {
+  const { kind, style, tomorrowStart, eveningTasks = [] } = input;
+  if (kind === "evening") {
+    const first = eveningTasks.find(t => t.id === taskId);
+    const candidates = first ? [first, ...eveningTasks.filter(t => t !== first)] : [];
+    if (first || priority) return eveningGoal(candidates, nextDayLabel(input), tomorrowStart, priority);
+  }
   if (!style || kind === "nudge" || (kind === "morning" && style === "confirm_all")) return GOALS[kind];
   const intro = kind === "morning" ? "今日の予定とタスクを短く確認する。" : "";
   const close = kind === "evening" ? "最後に就寝の時刻を確認する。" : "";
@@ -269,10 +252,15 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const { work, target } = callWork(input);
   const keep = priority.map(({ task, actions, hasStart }) => work.find(block => block.taskId === task.id)
     ?? { taskId: task.id, title: actions[0]?.title ?? task.title, hasStart });
+  const urgentBlock = keep.find((b): b is Block => "start" in b);
+  const firstChoice = urgentBlock && input.kind !== "checkin" ? [urgentBlock, ...work.filter(b => b !== urgentBlock)] : work;
+  const reason = input.kind === "manual" || input.kind === "nudge" ? undefined : chooseCallReason(input, open, firstChoice);
+  const subject = reason?.taskId ? work.find(b => b.taskId === reason.taskId) : undefined;
   const extra = Math.max(0, Math.min(2, Math.ceil(work.length / 2)) - keep.length);
-  const single = input.kind === "morning" && keep.length ? keep : work;
-  const selected = input.style === "one_only" ? single.slice(0, 1)
-    : input.style === "reduce" ? [...keep, ...work.filter(b => !keep.includes(b)).slice(0, extra)] : work;
+  const candidates = input.style === "reduce" ? [...keep, ...work.filter(b => !keep.includes(b)).slice(0, extra)] : work;
+  const topic = subject ?? keep.find(b => b.taskId === reason?.taskId);
+  const ordered = topic ? [topic, ...candidates.filter(b => b !== topic)] : candidates;
+  const selected = input.style === "one_only" ? ordered.slice(0, 1) : ordered;
   const focus = selected.filter((block): block is Block => "start" in block);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
   const proposals = selected.map(block => {
@@ -283,20 +271,24 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   });
   const deferWork = (input.kind === "checkin" || input.kind === "nudge") && (now + FOCUS_MS > Date.parse(plan.windDownAt)
     || plan.events.some(event => event.noTaskOnly && Date.parse(event.start) < now + FOCUS_MS && Date.parse(event.end) > now));
-  let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input, priority[0]);
+  const memory = selectCallMemories(input);
+  const later = deferWork || (input.kind === "checkin" && (!subject || !inCurrentGap(input, subject)));
+  const openingReason = reason && describeReason(reason, input, later ? "later" : memory.hasPlaceOrTime ? "place" : undefined);
+  const mainTask = priority.find(p => p.task.id === reason?.taskId);
+  let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input, reason?.taskId, mainTask);
+  if (openingReason) goal += `今回の用件は一つ。${openingReason.fact}。${openingReason.decision}`;
   if (input.kind === "morning" || input.kind === "manual") {
     const placed = new Set(focus.flatMap(block => block.taskId ? [block.taskId] : []));
-    const narrowed = input.style === "one_only" || input.style === "reduce";
-    const candidates = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId)
-      && (!narrowed || (priority.length ? q.taskId === priority[0]?.task.id : placed.has(q.taskId))));
-    const selected = chooseTaskQuestion(candidates, now, placed);
+    const questions = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId) && (!reason || q.taskId === reason.taskId));
+    const selected = chooseTaskQuestion(questions, now, placed);
     if (selected) {
       const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
       const proposed = focus.filter(block => block.taskId === selected.taskId);
       const first = proposed[0];
-      const question = selected.gap !== "count" ? selected.question : first
-        ? `このタスクは今日${String(proposed.length)}個の案。次の1個は「${first.title}」を${at(first.start)}から。今日はこの数でいけそう？`
-        : "今日はこのタスクを置いていない。締切に向けて、どこに入れよか？";
+      const question = selected.gap === "breakdown" ? "最初の行動をもう一段分けよか。まず何を扱う作業か、確認してええ？"
+        : selected.gap !== "count" ? selected.question : first
+          ? `このタスクは今日${String(proposed.length)}個の案。次の1個は「${first.title}」を${at(first.start)}から。今日はこの数でいけそう？`
+          : "今日はこのタスクを置いていない。締切までに入る時間を一緒に探そか？";
       goal += `${when}「${taskTitle.get(selected.taskId) ?? ""}」について未確認なら一度だけ。${question}答えに合わせて今日の案を直し、合意を待つ。`;
     }
   }
@@ -313,16 +305,12 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     goal += `${label}の電話に出られなかったので、責めずに理由を1回だけ軽く聞き、答えてくれたら「${label}は何時ごろなら出やすい？」と希望も1回だけ聞く。すでに話したことは聞き直さず、答えがなければ深追いしない。`;
   }
   if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
-  const first = focus[0];
-  const firstFocus = first && (input.kind !== "checkin" || inCurrentGap(input, first))
-    ? `${at(first.start)}に「${taskTitle.get(first.taskId ?? "") ?? first.title}」` : null;
-  const memory = selectCallMemories(input);
   const today = localDate(now, timeZone);
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
   return {
     call_kind: input.kind,
     call_goal: goal,
-    opening_line: opening(input, firstFocus, random, deferWork, memory.hasPlaceOrTime, target, priority[0]),
+    opening_line: opening(input, openingReason, random, deferWork, memory.hasPlaceOrTime, target),
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
@@ -330,7 +318,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     schedule: fixedSchedule(input),
     proposed_plan: proposals.join(" / "),
     deadline_risk: urgent.slice(0, MAX_DEADLINE_NOTES).map(({ task, actions, due, risk }) => {
-      const title = suitableMemory(task.title) && !/余裕|点数/u.test(task.title) ? task.title : "タスク";
+      const title = safeTaskTitle(task.title);
       if (!risk.projection) return `${title}: 締切までの余白が少ない`;
       const { todayActions, remainingOnEve } = risk.projection;
       const condition = todayActions > 0 ? `今日の${String(todayActions)}個を見送り、明日から案どおり進めると` : "今の配分では";

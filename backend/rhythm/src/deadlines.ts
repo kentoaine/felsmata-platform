@@ -1,7 +1,7 @@
 import { canonicalAdjustments } from "./adjustments.js";
 import { datedIntervals, mergeIntervals, withoutInterval, type DatedInterval, type Interval } from "./day.js";
 import { breakAfter, FOCUS_MS, focusSlots, STANDARD_CAPACITY } from "./focus-time.js";
-import { MINUTE, hm, localDate, localParts } from "./time.js";
+import { MINUTE, calendarDaysBetween, hm, localDate, localParts } from "./time.js";
 import { remainingActions } from "./slots.js";
 import { hasPreferences, preferredWindows, readyAt, resourcesCover, resourceWindows, schedulesUndatedWork, transition } from "./placement.js";
 import { allocatedRequiredWork, deadlineOrder, readyTaskGraph, type ScheduledWork } from "./task-dependencies.js";
@@ -184,7 +184,7 @@ function allocate(input: RhythmInput, todayIntervals: Interval[], nextWake: numb
     // Until the full calendar is known, pace the proposal over civil days; only show checked intervals.
     if (input.futureAvailability && task.dueAt && !complete && inheritedDue > knownThrough && task.splittable !== false) {
       const dueDate = localDate(due, input.timeZone);
-      const calendarDays = Math.max(1, 1 + (Date.parse(dueDate) - Date.parse(input.date)) / 86400000);
+      const calendarDays = Math.max(1, 1 + calendarDaysBetween(input.date, dueDate));
       const dailyLimit = Math.ceil(remainingActions(task) / calendarDays);
       for (const day of days) day.capacity = Math.min(day.capacity, Math.max(0, dailyLimit - day.fixed));
     }

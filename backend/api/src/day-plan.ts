@@ -5,7 +5,7 @@ import {
   type PendingStep, type PlacementHabit, type PlacementReasonKey, type RhythmInput, type RhythmPlan, type TaskQuestion,
 } from "@felsmata/rhythm";
 import { agreedBlocks, type AgreedAction } from "./agreed-blocks";
-import { knownActionCount, stepLoad, taskActions } from "./task-actions";
+import { knownActionCount, minutesForActions, stepLoad, taskActions } from "./task-actions";
 import { deadlineRisks, deadlineSpread, type DeadlineRisk } from "./deadline-risk";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
 import { futureAvailabilityFor } from "./future-days";
@@ -13,7 +13,7 @@ import { hasCountUnit } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
 import { commonTimes, intersect, localInterval, timeBandsFor, toWindow, type TimePreference } from "./time-preferences";
 import {
-  STEP_MINUTES, type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type PlanningTask,
+  type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type PlanningTask,
 } from "./models";
 
 const MINUTE = 60_000;
@@ -100,8 +100,8 @@ function spreadFor(input: RhythmInput, plan: RhythmPlan, blocks: readonly Block[
     const assigned = [...(todayActions ? [{ date: input.date, actionCount: todayActions }] : []), ...later];
     return {
       taskId, dueAt, remainingActions, todayActions, unplacedActions, horizonComplete,
-      days: assigned.map(day => ({ ...day, minutes: day.actionCount * STEP_MINUTES })),
-      remainingMinutes: remainingActions * STEP_MINUTES, unplacedMinutes: unplacedActions * STEP_MINUTES,
+      days: assigned.map(day => ({ ...day, minutes: minutesForActions(day.actionCount) })),
+      remainingMinutes: minutesForActions(remainingActions), unplacedMinutes: minutesForActions(unplacedActions),
     };
   });
 }

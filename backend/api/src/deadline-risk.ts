@@ -2,6 +2,7 @@ import {
   addDays, allocateDeadlines, localDate, localMinuteOfDay,
   type Block, type DeadlineAllocation, type FreeWindow, type RhythmInput, type RhythmPlan,
 } from "@felsmata/rhythm";
+import { minutesForActions } from "./task-actions";
 
 const TIGHT_RATIO = 0.7;
 const TIGHT_SPARE_DAYS = 1;
@@ -10,6 +11,7 @@ export const RISK_LEVELS = ["behind", "tight", "on_track", "unknown"] as const;
 export interface DeadlineRisk {
   taskId: string;
   level: typeof RISK_LEVELS[number];
+  shortageMinutes?: number;
   projection?: { todayActions: number; remainingOnEve: number };
 }
 
@@ -51,6 +53,7 @@ export function deadlineRisks(input: RhythmInput, plan: RhythmPlan, windows: Fre
       const { taskId, remainingActions, days } = row;
       const level = levelFor(row, availableByTask.get(taskId) ?? []);
       const risk: DeadlineRisk = { taskId, level };
+      if (level === "behind") risk.shortageMinutes = minutesForActions(row.unplacedActions);
       const before = eve(Date.parse(row.dueAt));
       if ((level === "behind" || level === "tight") && before > today && today === input.date) {
         const later = days.filter(day => day.date > today && day.date < before);
