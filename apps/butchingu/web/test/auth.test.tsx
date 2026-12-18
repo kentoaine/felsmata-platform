@@ -36,6 +36,7 @@ it.each(["VITE_SUPABASE_URL", "VITE_SUPABASE_ANON_KEY", "VITE_API_BASE_URL"])(
     render(<AuthGate>{() => <p>保護された画面</p>}</AuthGate>, { wrapper: BrowserRouter });
     expect(screen.getByRole("status").textContent).toBe("設定が必要です");
     expect(screen.getByRole("button", { name: "Google でログイン" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Apple でログイン" }).hasAttribute("disabled")).toBe(true);
     expect(screen.queryByText("保護された画面")).toBeNull();
     expect(sdk.subscribe).not.toHaveBeenCalled();
   },
@@ -59,6 +60,18 @@ it("Google ログインを開始し、セッションに従ってアカウント
   expect(screen.getByRole("button", { name: "Google でログイン" })).toBeTruthy();
   unmount();
   expect(sdk.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it("Apple ログインは Apple を指定して開始し、Google 用のアカウント選択は付けない", async () => {
+  const { AuthGate } = await import("../src/AuthGate");
+  render(<AuthGate>{() => <p>保護された画面</p>}</AuthGate>, { wrapper: BrowserRouter });
+  const listener = sdk.subscribe.mock.calls[0]?.[0];
+  if (!listener) throw new Error("セッションの購読が必要です");
+  act(() => listener("INITIAL_SESSION", null));
+  fireEvent.click(screen.getByRole("button", { name: "Apple でログイン" }));
+  await waitFor(() => expect(sdk.signInWithOAuth).toHaveBeenCalledWith({
+    provider: "apple", options: { redirectTo: window.location.origin + "/" },
+  }));
 });
 
 it("API は現在の認証情報を付け、ログアウト後は送信しない", async () => {

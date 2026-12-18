@@ -8,7 +8,7 @@ const messages = {
   pending: "owner の承認を待っています。",
   invite_expired: "招待リンクの期限が切れています。新しいリンクを依頼してください。",
   invite_revoked: "招待リンクは取り消されました。新しいリンクを依頼してください。",
-  app_required: "このアカウントでは FELSMATA アプリの利用が見つかりません。iPhone アプリと同じ Google アカウントでログインしているか確かめてください。Apple でログインしている場合は、アプリの設定から Google を連携してください。",
+  app_required: "このアカウントでは FELSMATA アプリの利用が見つかりません。iPhone アプリと同じアカウント（Google か Apple）でログインしているか確かめてください。",
   invalid: "招待リンクが無効です。リンクを確認してください。",
 };
 
