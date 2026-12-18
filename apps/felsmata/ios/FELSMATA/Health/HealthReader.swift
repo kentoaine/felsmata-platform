@@ -7,6 +7,7 @@ struct SleepSegment: Equatable {
     var stage: Stage
     var start: Date
     var end: Date
+    let sourceID: String
 }
 
 struct NightSummary: Equatable {
@@ -19,29 +20,72 @@ struct NightSummary: Equatable {
 }
 
 enum SleepNights {
-    /// 眠りの記録を、起きた日ごとの一晩にまとめる。複数の機器が同じ時間を記録していても二重に数えない。
-    static func summarize(_ segments: [SleepSegment], calendar: Calendar = .current) -> [NightSummary] {
-        let sorted = segments.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
-        var nights: [[SleepSegment]] = []
-        for segment in sorted {
-            if let last = nights.last?.map(\.end).max(), segment.start.timeIntervalSince(last) < 3 * 3600 {
-                nights[nights.count - 1].append(segment)
-            } else {
-                nights.append([segment])
+    private static let nightGap: TimeInterval = 3 * 3600
+    private static let rankingDays = 14
+
+    private struct SourceNights {
+        let id: String
+        let nights: [NightSummary]
+        let recentCount: Int
+        let hasStages: Bool
+
+        func preferred(to other: Self) -> Bool {
+            if recentCount != other.recentCount { return recentCount > other.recentCount }
+            if hasStages != other.hasStages { return hasStages }
+            return id < other.id
+        }
+    }
+
+    static func summarize(_ segments: [SleepSegment], now: Date = .now, calendar: Calendar = .current) -> [NightSummary] {
+        let firstDay = calendar.date(byAdding: .day, value: 1 - rankingDays, to: calendar.startOfDay(for: now)) ?? now
+        let sources = Dictionary(grouping: segments, by: \.sourceID).map { id, records in
+            let nights = sourceNights(records, calendar: calendar)
+            let recent = nights.filter { (firstDay...now).contains($0.end) }
+            return SourceNights(id: id, nights: nights, recentCount: Set(recent.map(\.day)).count,
+                                hasStages: recent.contains { $0.deepMinutes != nil || $0.remMinutes != nil })
+        }.sorted { $0.preferred(to: $1) }
+
+        var chosen: [NightSummary] = []
+        for source in sources {
+            for night in source.nights where !chosen.contains(where: { sameNight($0, night) }) {
+                chosen.append(night)
             }
         }
         var byDay: [String: NightSummary] = [:]
-        for night in nights {
-            let asleep = unionMinutes(night)
-            guard asleep >= 60, let start = night.map(\.start).min(), let end = night.map(\.end).max() else { continue }
-            let deep = night.filter { $0.stage == .deep }
-            let rem = night.filter { $0.stage == .rem }
-            let summary = NightSummary(day: Timestamp.day(end, calendar: calendar), start: start, end: end, asleepMinutes: asleep,
-                                       deepMinutes: deep.isEmpty ? nil : unionMinutes(deep),
-                                       remMinutes: rem.isEmpty ? nil : unionMinutes(rem))
-            if (byDay[summary.day]?.asleepMinutes ?? 0) < asleep { byDay[summary.day] = summary }
+        for night in chosen where (byDay[night.day]?.asleepMinutes ?? 0) < night.asleepMinutes {
+            byDay[night.day] = night
         }
         return byDay.values.sorted { $0.day < $1.day }
+    }
+
+    private static func sameNight(_ first: NightSummary, _ second: NightSummary) -> Bool {
+        let laterStart = max(first.start, second.start)
+        let earlierEnd = min(first.end, second.end)
+        return laterStart.timeIntervalSince(earlierEnd) < nightGap
+    }
+
+    private static func sourceNights(_ segments: [SleepSegment], calendar: Calendar) -> [NightSummary] {
+        let sorted = segments.filter { $0.end > $0.start }.sorted { $0.start < $1.start }
+        var nights: [[SleepSegment]] = []
+        var lastEnd: Date?
+        for segment in sorted {
+            if let end = lastEnd, segment.start.timeIntervalSince(end) < nightGap {
+                nights[nights.count - 1].append(segment)
+                lastEnd = max(end, segment.end)
+            } else {
+                nights.append([segment])
+                lastEnd = segment.end
+            }
+        }
+        return nights.compactMap { night in
+            let asleep = unionMinutes(night)
+            guard asleep >= 60, let start = night.first?.start, let end = night.map(\.end).max() else { return nil }
+            let deep = night.filter { $0.stage == .deep }
+            let rem = night.filter { $0.stage == .rem }
+            return NightSummary(day: Timestamp.day(end, calendar: calendar), start: start, end: end, asleepMinutes: asleep,
+                                deepMinutes: deep.isEmpty ? nil : unionMinutes(deep),
+                                remMinutes: rem.isEmpty ? nil : unionMinutes(rem))
+        }
     }
 
     static func unionMinutes(_ segments: [SleepSegment]) -> Double {
@@ -85,9 +129,11 @@ struct HealthReader {
             case .asleepCore, .asleepUnspecified: stage = .core
             default: return nil
             }
-            return SleepSegment(stage: stage, start: sample.startDate, end: sample.endDate)
+            let revision = sample.sourceRevision
+            let sourceID = "\(revision.source.bundleIdentifier)/\(revision.productType ?? "")"
+            return SleepSegment(stage: stage, start: sample.startDate, end: sample.endDate, sourceID: sourceID)
         }
-        return SleepNights.summarize(segments)
+        return SleepNights.summarize(segments, now: now)
     }
 
     /// 日ごとの平均。キーは yyyy-MM-dd。
