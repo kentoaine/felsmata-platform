@@ -10,6 +10,7 @@ import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { groupMeetings } from "./routes/group-meetings";
+import { groupMuripo } from "./routes/group-muripo";
 import { groupMyTasks } from "./routes/group-my-tasks";
 import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
@@ -29,6 +30,7 @@ export { CallScheduler } from "./scheduler";
 
 const groupApi = new Hono<AppEnv>()
   .route("/", groupMeetings)
+  .route("/", groupMuripo)
   .route("/", groupMyTasks)
   .route("/", groupShares)
   .route("/", groupConnectors)
