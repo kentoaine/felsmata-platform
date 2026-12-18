@@ -70,6 +70,22 @@ def find_build(key: dict, app_id: str, number: str) -> dict | None:
     return {"id": build["id"], "state": build["attributes"]["processingState"], "internal": detail.get("internalBuildState")}
 
 
+def next_step(build: dict | None) -> str:
+    """ビルドの状態から次の動きを決める。wait: まだ待つ、add: グループに入れる、done: 配布済み、stopped: Apple の処理で止まった。
+
+    処理が VALID になっても、テストの状態（internalBuildState）が付くまではグループに入れられない（404 が返る）。
+    """
+    if build is None or build["state"] == "PROCESSING":
+        return "wait"
+    if build["state"] != "VALID":
+        return "stopped"
+    if build["internal"] is None or build["internal"] == "PROCESSING":
+        return "wait"
+    if build["internal"] == "IN_BETA_TESTING":
+        return "done"
+    return "add" if build["internal"] == "READY_FOR_BETA_TESTING" else "stopped"
+
+
 def main() -> None:
     config = json.loads(pathlib.Path(sys.argv[1]).read_text())
     number = sys.argv[2]
@@ -77,18 +93,19 @@ def main() -> None:
     deadline = time.time() + config.get("processing_timeout_seconds", 1800)
 
     build = find_build(key, app_id, number)
-    while build is None or build["state"] == "PROCESSING":
+    while next_step(build) == "wait":
         if time.time() > deadline:
             sys.exit(f"{number} の処理が時間内に終わらなかった。Apple からの指摘メールが届いていないか確かめる。")
         time.sleep(POLL_SECONDS)
         build = find_build(key, app_id, number)
-    if build["state"] != "VALID":
-        sys.exit(f"{number} は Apple の処理で止まった（{build['state']}）。Apple からのメールを確かめる。")
+    if build is None or next_step(build) == "stopped":
+        state = build and (build["internal"] if build["state"] == "VALID" else build["state"])
+        sys.exit(f"{number} は Apple の処理で止まった（{state}）。Apple からのメールと App Store Connect を確かめる。")
 
-    if build["internal"] != "IN_BETA_TESTING":
+    if next_step(build) == "add":
         call(key, f"builds/{build['id']}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": group}]})
         build = find_build(key, app_id, number)
-    if build is None or build["internal"] != "IN_BETA_TESTING":
+    if next_step(build) != "done":
         sys.exit(f"{number} をグループに入れたが、テスト中にならなかった。App Store Connect で状態を確かめる。")
     sys.stdout.write(f"{number} を「{config['internal_group_name']}」に配った。\n")
 
