@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { ConnectorRateLimited, provider, type Connector, type Provider } from "../connector";
+import { ConnectorRateLimited, memberMessage, provider, type Connector, type Provider } from "../connector";
 import { configure, connectorService, reconnect } from "../connector-service";
 import type { Db } from "../db";
 import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "../group-http";
@@ -153,7 +153,11 @@ export const groupConnectors = new Hono<ConnectorEnv>()
       }
       return rows.find(row => row.provider === name) ?? disconnected(name);
     }));
-    return c.json({ connectors, owner });
+    if (c.req.query("include") !== "message_limits") return c.json({ connectors, owner });
+    const senderLineLength = memberMessage(await senderName(c), "").length;
+    return c.json({ connectors, owner, message_limits: {
+      slack: 2000, discord: Math.max(0, 2000 - senderLineLength), line: Math.max(0, 5000 - senderLineLength),
+    } });
   })
   .post("/connectors/:provider/complete", noStore, configured, validate("json", callback), async c => {
     const { connector, service, db, user } = c.var;
