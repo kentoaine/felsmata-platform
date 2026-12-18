@@ -4,13 +4,13 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireUser, type AppEnv } from "./auth";
 import type { Env } from "./env";
-import { butchinguWebOrigin } from "./group-http";
+import { butchinguWebOrigin, noStore } from "./group-http";
 import { HttpError } from "./http";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
 import { groupMeetings } from "./routes/group-meetings";
-import { groupMuripo } from "./routes/group-muripo";
+import { consentPath, draftPath, groupMuripo } from "./routes/group-muripo";
 import { groupMyTasks } from "./routes/group-my-tasks";
 import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
@@ -55,6 +55,8 @@ function ownDataForWeb(methods: string[]): MiddlewareHandler<AppEnv> {
 }
 
 const v1 = new Hono<AppEnv>()
+  .use(`/groups${consentPath}`, noStore)
+  .use(`/groups${draftPath}`, noStore)
   .use("/groups/*", cors({
     origin: butchinguWebOrigin,
     allowHeaders: ["Authorization", "Content-Type"],
