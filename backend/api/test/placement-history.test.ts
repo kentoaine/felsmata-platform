@@ -44,7 +44,7 @@ function setup(count = 8) {
     const query = url.searchParams;
     if (init.method === "GET") {
       reads.push(url);
-      if (failure.has(resource) || (query.get("context_kind") === "eq.time" && failure.has("time"))) {
+      if (failure.has(resource) || (query.get("context_kind") === "in.(time,place)" && failure.has("time"))) {
         return new Response(null, { status: 503 });
       }
       const offset = Number(query.get("offset"));
@@ -117,7 +117,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     const [query] = state.queries("fm_memories");
     expect(query?.get("select")).toBe("context_kind,context,created_at");
     expect(query?.get("kind")).toBe("eq.long");
-    expect(query?.get("context_kind")).toBe("eq.time");
+    expect(query?.get("context_kind")).toBe("in.(time,place)");
     expect(query?.get("order")).toBe("created_at.desc,id.asc");
     expect(plan.blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
     expect(JSON.stringify(plan)).not.toMatch(/午前に進めやすい|startMinute|context_kind/u);
@@ -132,7 +132,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     expect(state.records[0]).toMatchObject({ p_placements: [{ placed_at: "2026-12-07T01:00:00.000Z" }] });
   });
 
-  it("場所の記憶は使わず、時間帯を読めない日にも履歴どおりの計画を返す", async () => {
+  it("場所が届かない日は場所の記憶を効かせず、記憶を読めない日にも履歴どおりの計画を返す", async () => {
     const state = setup();
     const plain = await state.getPlan();
     state.memories.push({ context_kind: "place", created_at: now, context: { place: "home", stance: "avoid", load: "heavy" } });
@@ -143,7 +143,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
   });
 
-  it("通話開始で配置用の時間帯だけが読めなくても、履歴どおりの案を返す", async () => {
+  it("通話開始で配置用の記憶だけが読めなくても、履歴どおりの案を返す", async () => {
     const state = setup();
     state.failure.add("time");
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
