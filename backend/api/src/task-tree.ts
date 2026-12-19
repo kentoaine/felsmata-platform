@@ -17,10 +17,13 @@ const generatedNode = z.strictObject({
 });
 type GeneratedNode = z.infer<typeof generatedNode>;
 
+export const generatedQuestion = z.strictObject({ text: z.string(), options: z.string().array() });
+
 export const treeOutput = z.strictObject({
   kind: z.enum(TASK_KINDS).nullable(),
   goal: z.string(),
   nodes: generatedNode.array(),
+  questions: generatedQuestion.array(),
 });
 
 const nodeKey = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/);

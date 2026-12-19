@@ -28,6 +28,7 @@ async function sentRequest(item: EvalCase, withContext: boolean) {
     env: { OPENAI_MODEL: process.env.OPENAI_MODEL ?? deployedModel ?? "", SARASHINA_API_KEY: "eval" },
     context: withContext ? {
       memories: Object.values(memories), related: item.related, categories: [{ name: item.category }], archived: removedActions,
+      answers: item.answers,
     } : { consent: false },
   });
   const response = await state.post("/tasks", { ...item.task, categoryId });
@@ -53,6 +54,7 @@ describe("分解の評価用の入力", () => {
     expect(plainSystem.content).not.toContain("context");
     expect(personal.body.response_format).toEqual(plain.body.response_format);
     expect(context).toMatchObject({ category: item.category });
+    expect(context.answers).toEqual(item.answers);
     expect(JSON.stringify(context)).not.toMatch(/\d+\s*(?:分|時間)(?:くらい|ほど|かか)|体調|睡眠|緯度/u);
     const name = `${String(item.index + 1).padStart(2, "0")}-${item.slug}`;
     summary.push(`## ${name}: ${item.task.title}`, "", "文脈ありで足される入力（context）:", "", "```json",

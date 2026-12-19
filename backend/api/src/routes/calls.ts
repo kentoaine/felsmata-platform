@@ -5,8 +5,9 @@ import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { previousStarts } from "../call-agreements";
-import { buildCallVariables, titleKey } from "../call-context";
+import { buildCall, buildCallVariables, titleKey } from "../call-context";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
+import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, markAsked, questionAnswer, spokenAnswer, unaskedQuestions } from "../call-questions";
 import { chooseCallStyle } from "../call-style";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
@@ -53,6 +54,8 @@ const id = z.object({ id: z.uuid() });
 const startCall = dayInput.extend({
   kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
   localMemories: z.array(z.string().max(300)).max(LOCAL_LIMIT).default([]),
+  // 通話で聞いた質問の答えを確認画面に出せる版だけが、質問を通話に渡す。
+  supportsTaskQuestions: z.boolean().default(false),
 });
 
 const notedItem = z.object({
@@ -72,6 +75,7 @@ const finishCall = z.object({
   supportsLocalPlans: z.boolean().default(false),
   supportsPlacementRules: z.boolean().default(false),
   supportsOneOffPlans: z.boolean().default(false),
+  supportsTaskQuestions: z.boolean().default(false),
   transcript: z.string().max(40_000).default(""),
 });
 
@@ -191,6 +195,7 @@ const itemDetail = z.object({
   weight: callWeight.nullable().catch(null).default(null),
   callRule: z.union([callRule, missedRule]).nullable().default(null),
   memoryChange: memoryChange.optional(),
+  questionAnswer: questionAnswer.optional(),
   restMinutes: restMinutes.optional(),
   summaryFromApproval: z.literal(true).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().catch(null).default(null),
@@ -220,6 +225,7 @@ function localRest(callId: string, item: Extracted | undefined, note: NotedItem 
 function extractionPrompt(input: {
   evening: boolean;
   missed?: MissedCall;
+  asked?: Parameters<typeof answerPrompt>[0];
   startedAt: string;
   timeZone: string;
   categories: string[];
@@ -248,6 +254,7 @@ function extractionPrompt(input: {
       `${missedLabel(input.missed.weekday, input.missed.kind)}の電話に出られなかった理由を本人が話したときだけmissedAnswerを返す。`,
       "提案・推測・否定・返事なしならnull。体調の理由はotherにして本文を残さない。本人がその曜日のその電話に出やすいと明言した時刻だけpreferredMinutesに入れる。夜の9時半は1290、翌1時は60。希望なしならnull。元の着信時刻や予定の時刻を使わない。",
     ] : []),
+    ...(input.asked ? answerPrompt(input.asked) : []),
     "今日は何個、どれを、何時から行うかを区別する。本人が合意した行動の個数だけを actionCount に入れる。枚数や残りの数とは別。開始時刻への合意だけなら個数は null。",
     "「2時間くらいかかる」のような所要時間から行動の数を逆算しない。見積もりの補正はしない。所要時間は題名、ゴール、量、要約、記憶のどこにも残さない。",
     "task には、下の類型の一覧でもっとも近いものを kind に、その単位での量を quantity に入れる。当てはまらない、または量が話に出ていなければ null にする。",
@@ -449,7 +456,8 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [profile, today, categories, recent, memories, taskWeights, token, history, agreements] = await Promise.all([
+    const asksQuestions = input.supportsTaskQuestions && (input.kind === "morning" || input.kind === "manual");
+    const [profile, today, categories, recent, memories, taskWeights, token, history, agreements, decisionQuestions] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
@@ -459,6 +467,7 @@ export const calls = new Hono<AppEnv>()
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
       input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
       input.kind === "nudge" || input.kind === "manual" ? undefined : previousStarts(db, nowIso).catch(() => null),
+      asksQuestions ? unaskedQuestions(db) : [],
     ]);
     const { slotContext, ...context } = today;
     const { plan, tasks } = context;
@@ -489,11 +498,14 @@ export const calls = new Hono<AppEnv>()
         throw error;
       }
     }
+    const spoken = { ...callContext, agreements, missedCall: question, style, relatedMemories };
+    const built = buildCall({ ...spoken, decisionQuestions });
+    const asking = built.askedQuestionId === undefined || await markAsked(db, built.askedQuestionId, call.id);
     return c.json({
       callId: call.id,
       conversationToken: token.token,
       slotContext,
-      variables: buildCallVariables({ ...callContext, agreements, missedCall: question, style, relatedMemories }),
+      variables: asking ? built.variables : buildCallVariables(spoken),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
@@ -501,13 +513,14 @@ export const calls = new Hono<AppEnv>()
     const supportsChanges = c.req.query("supportsMemoryChanges") === "true";
     const callId = c.req.valid("param").id;
     const input = c.req.valid("json");
-    const [[record], categories, tasks, confirmed, memories, weights] = await Promise.all([
+    const [[record], categories, tasks, confirmed, memories, weights, asked] = await Promise.all([
       db.select("fm_calls", `select=*&id=eq.${callId}`, callRow.extend({ missed_call: missedCall.nullish() })),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
       db.select("fm_call_items", `select=item_group,title&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
       activeMemories(db, new Date().toISOString()),
       loadCallWeights(db),
+      input.supportsTaskQuestions ? askedQuestion(db, callId) : undefined,
     ]);
     if (!record) throw new HttpError(404, "call_not_found");
     const open = tasks.filter(task => task.status === "open" && !task.completed_at);
@@ -532,15 +545,17 @@ export const calls = new Hono<AppEnv>()
     const noted = input.noted.filter((item) => !confirmedKeys.has(itemKey(item.group, item.title)));
     const lines = input.transcript.split("\n");
     const evening = started.kind === "evening";
-    const transcript = (missed || evening || input.supportsPlacementRules || input.supportsOneOffPlans) && input.transcript
+    const outcomeSchema = missed ? withMissedAnswer : extraction;
+    const transcript = (missed || evening || asked || input.supportsPlacementRules || input.supportsOneOffPlans) && input.transcript
       ? lines.map((line, index) => `${String(index)}: ${line}`).join("\n") : input.transcript;
     const [outcome, life] = await Promise.allSettled([
       askStructured(c.env, {
         name: "call_outcome",
-        schema: missed ? withMissedAnswer : extraction,
+        schema: asked ? outcomeSchema.extend({ questionAnswer: spokenAnswer }) : outcomeSchema,
         system: extractionPrompt({
           evening,
           missed,
+          asked,
           startedAt: started.started_at,
           timeZone: c.env.TIME_ZONE,
           categories: categories.map((category) => category.name),
@@ -688,6 +703,12 @@ export const calls = new Hono<AppEnv>()
       });
       if (reason) review.push({ call_id: callId, item_group: "memory", title: reason.title.trim().slice(0, 200), detail: itemDetail.parse({ lasting: false }) });
     }
+    const answeredTask = asked && open.find(task => task.id === asked.task_id);
+    const decided = answeredTask && "questionAnswer" in result ? confirmedAnswer(asked, result.questionAnswer, lines) : undefined;
+    if (answeredTask && decided) {
+      review.push({ call_id: callId, item_group: "plan", title: `${asked.question} → ${decided}`.slice(0, 200),
+        detail: itemDetail.parse({ taskId: answeredTask.id, taskTitle: answeredTask.title, questionAnswer: { id: asked.id, answer: decided } }) });
+    }
     for (const proposal of proposals) {
       review.push({ call_id: callId, item_group: "memory", title: proposal.title,
         detail: itemDetail.parse({ memoryChange: proposal.memoryChange, lasting: true }) });
@@ -759,15 +780,18 @@ export const calls = new Hono<AppEnv>()
       });
     }
     // 反映は済んでいる。合意した時刻の電話を置けなくても、アプリが次に着信の規則を送るときに置き直す。
-    const [{ decomposed, failed }] = await Promise.all([
+    const answers = items.flatMap(item => wanted.has(item.id) && item.item_group === "plan"
+      ? questionAnswer.safeParse(item.detail.questionAnswer).data ?? [] : []);
+    const [{ decomposed, failed }, answered] = await Promise.all([
       planCreated(db, c.env, changes.created),
+      applyAnswers(db, c.env, answers),
       syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
     ]);
     if (applied > 0) indexAfterSave(c);
     if (applied > 0 && items.some((item) => item.detail.summaryFromApproval === true)) {
       await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);
     }
-    return c.json({ applied, decomposed, decomposeFailed: failed });
+    return c.json({ applied, decomposed, decomposeFailed: failed, ...(answered ? { answered } : {}) });
   })
   .get("/calls", async (c) => {
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);

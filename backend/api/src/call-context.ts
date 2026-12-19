@@ -32,6 +32,15 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
+  /** 分解のときに作った、まだ答えも通話での確認もしていない選択式の質問。 */
+  decisionQuestions?: DecisionQuestion[];
+}
+
+export interface DecisionQuestion {
+  id: string;
+  taskId: string;
+  question: string;
+  options: string[];
 }
 
 /** ElevenLabs のエージェントに通話ごとに渡す値。プロンプトの {{名前}} と対応する。 */
@@ -234,6 +243,11 @@ function callGoal(input: CallContextInput, taskId?: string, priority?: PriorityT
 }
 
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
+  return buildCall(input, random).variables;
+}
+
+/** 通話に渡す値と、その通話で聞く「決めてほしいこと」の質問。聞くのは1件だけで、今日の案にあるタスクに限る。 */
+export function buildCall(input: CallContextInput, random = Math.random): { variables: CallVariables; askedQuestionId?: string } {
   const { plan, timeZone } = input;
   const now = Date.parse(input.now);
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
@@ -275,12 +289,21 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const mainTask = priority.find(p => p.task.id === reason?.taskId);
   let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input, reason?.taskId, mainTask);
   if (openingReason) goal += `今回の用件は一つ。${openingReason.fact}。${openingReason.decision}`;
+  let askedQuestionId: string | undefined;
   if (input.kind === "morning" || input.kind === "manual") {
     const placed = new Set(focus.flatMap(block => block.taskId ? [block.taskId] : []));
+    const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
+    const decision = [...placed].flatMap(taskId => (input.decisionQuestions ?? []).filter(q => q.taskId === taskId))
+      .find(q => !reason || q.taskId === reason.taskId);
     const questions = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId) && (!reason || q.taskId === reason.taskId));
-    const selected = chooseTaskQuestion(questions, now, placed);
+    const selected = decision ? undefined : chooseTaskQuestion(questions, now, placed);
+    if (decision) {
+      askedQuestionId = decision.id;
+      const choices = decision.options.map(option => `「${option}」`).join("");
+      goal += `${when}「${taskTitle.get(decision.taskId) ?? ""}」について決めてほしいことが一つ。「${decision.question}」と一度だけ聞き、${choices}から選んでもらう。`
+        + "選択肢に無い答えもそのまま受け取る。答えを短く復唱して確かめ、答えがなければ深追いしない。";
+    }
     if (selected) {
-      const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
       const proposed = focus.filter(block => block.taskId === selected.taskId);
       const first = proposed[0];
       const question = selected.gap === "breakdown" ? "最初の行動をもう一段分けよか。まず何を扱う作業か、確認してええ？"
@@ -305,7 +328,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
   const today = localDate(now, timeZone);
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
-  return {
+  const variables: CallVariables = {
     call_kind: input.kind,
     call_goal: goal,
     opening_line: opening(input, openingReason, random, deferWork, memory.hasPlaceOrTime, target),
@@ -339,4 +362,5 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     task_kinds: taskKindsForCall(),
     task_weights: taskWeightsText(input.taskWeights, false) || "まだない",
   };
+  return { variables, askedQuestionId };
 }

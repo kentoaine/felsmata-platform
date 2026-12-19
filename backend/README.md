@@ -67,10 +67,23 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 | `past` | 同じ種類か題名の近い完了済みタスクの、本人が一つずつ完了にした行動（`did`）、本人が足した・直した節（`own`）、本人が外した行動（`removed`） | 2 件 |
 | `category` | タスクの区分の名前 | 1 件 |
 | `excerpt` | 取り込み元が渡した出どころの抜粋 | 400 文字 |
+| `answers` | 同じ種類の別のタスクで、本人が選択式の質問に答えた内容 | 4 件 |
 
 場所と時間帯の好みは配置に使うもので、分解には渡しません。健康・位置・作業時間の見積もりに触れる文は除きます。
 
 `api` で `npm test -- decomposition-eval` を実行すると、架空のタスク 8 件について文脈なし・ありで OpenAI に送る本文を比べます。`DECOMPOSITION_EVAL_DIR=<出力先>` を付けると、Chat Completions にそのまま送れる JSON（`NN-<名前>.without.json` と `.with.json`）と差分の一覧（`context-diff.md`）を書き出します。外部には接続しません。
+
+## タスクの分解で確かめる選択式の質問
+
+分解のとき、答えによって木が大きく変わる点があれば、モデルが選択式の質問を最大 2 つ（各 2〜4 択）返します。木は最善の推測で先に完成させ、質問は `fm_task_questions` に保存します。ゴール・締切・かかる時間・体調を聞く質問、開いた質問、長すぎる質問は保存しません。質問を作るのは 1 つのタスクにつき 1 回だけです。
+
+- タスクを返す API は、未回答の質問を `fm_task_questions`（`id`、`question`、`options`、`position`）に含めます。
+- `POST /v1/tasks/:id/questions/:questionId/answer` に `{ "option": 番号 }`、`{ "text": "短い自由文" }`、`{ "dismiss": true }` のどれかを送ります。答えると、確定済みの節を保ったまま答えを入力（`answers`）に渡して分け直します。体調や所要時間に触れる自由文は `422 invalid_answer` で保存しません。
+- 通話では、`POST /v1/calls` と `POST /v1/calls/:id/finish` に `supportsTaskQuestions: true` を付けた版にだけ、今日の案にあるタスクの質問を 1 件、朝の通話と本人からの通話の目標に載せます。本人が答えたら確認項目（`plan`、`detail.questionAnswer`）にし、本人が承認したときに質問を閉じて分け直します。
+
+反映は、マイグレーション（`fm_task_questions`）を Worker より先に当てます。タスクの一覧がこの表を読むためです。
+
+`api` で `npm test -- questions` を実行すると、外部に接続せずに検証できます。
 
 ## ブッチングの無理ぽ
 

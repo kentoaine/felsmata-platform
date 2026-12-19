@@ -14,6 +14,7 @@ import { decomposeTaskTree, taskSettings } from "../task-decomposition";
 import { markLinkedTeamTasksDoing } from "../team-progress";
 import { taskKinds } from "./task-kinds";
 import { nodes } from "./task-nodes";
+import { questions } from "./task-questions";
 
 export { listTasks } from "../task-data";
 
@@ -70,7 +71,7 @@ async function createTask(db: Db, env: Env, input: NewTask) {
   }
   const [task] = await db.insert("fm_tasks", { ...values, status: "inbox", decompose_failed: false }, taskRow.extend({ updated_at: timestamp }));
   if (!task) throw new HttpError(502, "database_error");
-  return { ...task, fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [] };
+  return { ...task, fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [], fm_task_questions: [] };
 }
 
 // 0.2.0 は種類を選んで追加した直後に、空の本文で自動的にもう一度分解を求める。
@@ -194,4 +195,5 @@ export const tasks = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .route("/", nodes)
+  .route("/", questions)
   .route("/", taskKinds);
