@@ -247,7 +247,7 @@ final class AppModel {
             await store.focusTracker.flush()?.value
         }
         ScheduleRefresh.cancel()
-        await FocusReminders.cancelPending()
+        await FocusReminders.cancelPending(owner: store?.database.owner)
         UIApplication.shared.unregisterForRemoteNotifications()
         PlaceReader.shared.attach(nil)
         WatchLink.shared.attach(store: nil, owner: nil, signingOut: true)
