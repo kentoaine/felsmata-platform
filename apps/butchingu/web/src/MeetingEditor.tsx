@@ -1,14 +1,12 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ApiRequestError } from "./api";
-import { meetingDate, meetingTime, meetingUrl, type Meeting, type MeetingDraft, type MeetingRepository } from "./meetings";
+import { dayMs, meetingDate, meetingIssues, meetingTime, type Meeting, type MeetingDraft, type MeetingRepository } from "./meetings";
 import type { Member } from "./tasks";
 
 interface Props {
   groupId: string; meeting?: Meeting; members: Member[]; repository: MeetingRepository;
   onClose: () => void; onSaved: () => void;
 }
-
-const dayMs = 86_400_000;
 
 function changes(meeting: Meeting, draft: MeetingDraft) {
   const patch: Partial<MeetingDraft> = {};
@@ -46,9 +44,7 @@ export function MeetingEditor({ groupId, meeting, members, repository, onClose, 
   const [error, setError] = useState("");
   const startMs = Date.parse(`${day}T${start}:00+09:00`);
   const endMs = Date.parse(`${day}T${end}:00+09:00`) + (overnight ? dayMs : 0);
-  const tooLong = [...title.trim()].length > 120;
-  const badTime = Boolean(day && start && end && !(endMs > startMs && endMs - startMs <= dayMs));
-  const badLink = Boolean(url.trim() && !meetingUrl.safeParse(url.trim()).success);
+  const { tooLong, badTime, badLink } = meetingIssues(title, startMs, endMs, url);
   const valid = title.trim() && !tooLong && day && start && end && !badTime && !badLink;
 
   async function save(event: FormEvent) {
@@ -114,7 +110,7 @@ export function MeetingEditor({ groupId, meeting, members, repository, onClose, 
           <small>日本時間</small>
           <label><input type="checkbox" checked={overnight} onChange={event => setOvernight(event.target.checked)} />翌日に終了</label>
         </div>
-        {badTime && <small role="alert">終了は開始より後、24時間以内にしてください。</small>}
+        {day && start && end && badTime && <small role="alert">終了は開始より後、24時間以内にしてください。</small>}
         <fieldset className="task-choices"><legend>参加者</legend>
           {members.map(person => <label key={person.id}><input type="checkbox" checked={people.includes(person.id)}
             onChange={event => setPeople(event.target.checked ? [...people, person.id] : people.filter(id => id !== person.id))} />{person.name}</label>)}

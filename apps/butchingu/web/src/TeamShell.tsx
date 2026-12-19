@@ -91,6 +91,7 @@ function Menu({ label, description, className, trigger, children }: MenuProps) {
 interface Props {
   userId: string;
   email?: string;
+  googleLogin?: boolean;
   onSignOut: () => Promise<void>;
   listTeams?: ListTeams;
 }
@@ -105,7 +106,7 @@ const teamPath = (team: Pick<Team, "id">, page: string) => `/t/${encodeURICompon
 const createPath = "/teams/new";
 const settingsSections = new Map([["#share", "共有設定"], ["#account", "アカウント"], ["#ai-consent", "無理ぽAI の同意"]]);
 
-export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTeams }: Props) {
+export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = defaultListTeams }: Props) {
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
@@ -209,7 +210,8 @@ export function TeamShell({ userId, email, onSignOut, listTeams = defaultListTea
         ? <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id} meetingId={muripo.params.meetingId ?? ""}
           readOnly={team.status === "stopped"} Destination={MuripoDestination} />
         : team && section === "meetings"
-        ? <MeetingsPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
+        ? <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}
+          googleLogin={googleLogin} readOnly={team.status === "stopped"} />
         : team && section === "members" && detail
         ? <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team} userId={userId} memberId={detail.params.memberId ?? ""} />
         : team && section === "members"

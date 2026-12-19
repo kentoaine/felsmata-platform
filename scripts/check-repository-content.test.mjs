@@ -20,10 +20,14 @@ test("ローカル設定、資料、録画、旧アプリのモックの再混�
 });
 
 test("Web と API は指定の接続先のみを許可する", () => {
-  const web = "connect-src 'self' __SUPABASE_ORIGIN__ https://felsmata-api.felsmata.workers.dev;";
+  const calendar = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+  const web = `connect-src 'self' __SUPABASE_ORIGIN__ https://felsmata-api.felsmata.workers.dev ${calendar};`;
   const api = 'BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev"';
   assert.equal(checkOrigins(web, api), true);
   assert.equal(checkOrigins(web.replace(";", " https://other.invalid;"), api), false);
+  for (const broader of ["https://www.googleapis.com", "https://*.googleapis.com", "https://www.googleapis.com/calendar/"]) {
+    assert.equal(checkOrigins(web.replace(calendar, broader), api), false);
+  }
   assert.equal(checkOrigins(web, api.replace(/"$/, ',https://other.invalid"')), false);
   assert.equal(checkOrigins("", ""), false);
 });

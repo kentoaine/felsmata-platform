@@ -44,13 +44,58 @@ it("期間は開始を含み終了を含まず、参加者はIDだけ返す", as
 });
 
 it("一覧の期間外でもチームと会議の両方を指定して1件を読む", async () => {
-  const db = fakeDb([row]);
+  const db = fakeDb([{ ...row, google_event_key: "a".repeat(64) }]);
   const res = await request("GET", item);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
   expect(await res.json()).toEqual(row);
   expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toMatchObject([{
     group_id: `eq.${groupId}`, id: `eq.${id}`,
   }]);
+});
+
+it("照合時だけグループの登録済みキーを全ページ分返し、個々の予定を問い合わせさせない", async () => {
+  const key = "a".repeat(64);
+  const db = fakeDb([{ google_event_key: key, ...row }]);
+  const page = Array.from({ length: 500 }, (_, index) => ({ google_event_key: index.toString(16).padStart(64, "0") }));
+  db.mockReturnValueOnce(Response.json(page));
+  const path = base + "/google-imports";
+  const res = await request("GET", path);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual({ google_event_keys: [...page.map(item => item.google_event_key), key] });
+  expect((await request("GET", path + "?id=bad")).status).toBe(400);
+  expect(db.mock.calls.map(([url]) => [url.pathname, Object.fromEntries(url.searchParams)])).toEqual(
+    ["0", "500"].map(offset => ["/rest/v1/fm_group_meetings", {
+      select: "google_event_key", group_id: `eq.${groupId}`, google_event_key: "not.is.null", order: "google_event_key.asc",
+      limit: "500", offset,
+    }]));
+});
+
+it("取り込みは新規登録に限り、照合用の値と会議の項目だけを保存する", async () => {
+  const db = fakeDb([{ id }]);
+  const imported = { ...fields, google_event_key: "b".repeat(64) };
+  const res = await request("POST", base, imported);
+  expect(res.status).toBe(201);
+  expect(await res.json()).toEqual({ id });
+  expect(db.mock.calls[0]?.[1].body).toBe(JSON.stringify({ p_group_id: groupId, p_meeting_id: null, p_fields: imported }));
+  for (const change of [
+    { google_event_key: null }, { google_event_key: "raw-id" }, { google_event_key: "x".repeat(64) },
+    { google_event_key: "f".repeat(65) }, { participant_ids: [member] },
+    { description: "説明" }, { location: "場所" }, { attendees: [] }, { provider_token: "invalid" },
+  ]) {
+    expect((await request("POST", base, { ...imported, ...change })).status).toBe(400);
+  }
+  expect((await request("PATCH", item, imported)).status).toBe(400);
+  expect(db).toHaveBeenCalledOnce();
+});
+
+it("同じ予定の同時取り込みには照合用の値を含まない409を返す", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const google_event_key = "b".repeat(64);
+  fakeDb({ code: "23505", details: google_event_key }, 409);
+  const res = await request("POST", base, { ...fields, google_event_key });
+  expect(res.status).toBe(409);
+  expect(await res.json()).toEqual({ error: "conflict" });
+  expect(log.mock.calls).toEqual([["PostgREST", "fm_group_save_meeting", 409]]);
 });
 
 it("会議と参加者を1回で登録し、部分編集では省略と解除を区別する", async () => {

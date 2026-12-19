@@ -23,7 +23,7 @@ export function isPrivatePath(path) {
 export function checkOrigins(webHeaders, apiConfig) {
   const connect = webHeaders.match(/\bconnect-src\s+([^;]+)/)?.[1].trim().split(/\s+/);
   const origins = apiConfig.match(/^BUTCHINGU_WEB_ORIGINS\s*=\s*"([^"]+)"\s*$/m)?.[1];
-  return connect?.join(" ") === "'self' __SUPABASE_ORIGIN__ https://felsmata-api.felsmata.workers.dev"
+  return connect?.join(" ") === "'self' __SUPABASE_ORIGIN__ https://felsmata-api.felsmata.workers.dev https://www.googleapis.com/calendar/v3/calendars/primary/events"
     && origins === "https://butchingu-web.felsmata.workers.dev";
 }
 

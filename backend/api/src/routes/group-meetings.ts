@@ -24,7 +24,9 @@ function validDuration({ start_at, end_at }: { start_at?: string; end_at?: strin
   const duration = Date.parse(end_at) - Date.parse(start_at);
   return duration > 0 && duration <= 86_400_000;
 }
-const create = fields.refine(validDuration);
+const googleEventKey = z.string().regex(/^[0-9a-f]{64}$/);
+const create = fields.extend({ google_event_key: googleEventKey.optional() })
+  .refine(validDuration).refine(values => !values.google_event_key || !values.participant_ids?.length);
 const patch = fields.partial().refine(values => Object.keys(values).length > 0).refine(validDuration);
 const query = z.strictObject({
   from: timestamp.optional(), to: timestamp.optional(),
@@ -39,7 +41,7 @@ const meeting = z.object({
 const select = "select=id,group_id,title,start_at,end_at,meeting_url,created_by,created_at,updated_at,participants:fm_group_meeting_participants(user_id)";
 const itemFilter = ({ groupId, meetingId }: z.infer<typeof itemParam>) => `${groupFilter(groupId)}&id=eq.${meetingId}`;
 
-async function saveMeeting(db: Db, groupId: string, meetingId: string | null, values: z.infer<typeof patch>) {
+async function saveMeeting(db: Db, groupId: string, meetingId: string | null, values: z.infer<typeof create> | z.infer<typeof patch>) {
   const { participant_ids, ...changes } = values;
   return one(await db.rpc("fm_group_save_meeting", {
     p_group_id: groupId, p_meeting_id: meetingId, p_fields: changes, p_participant_ids: participant_ids,
@@ -57,6 +59,13 @@ export const groupMeetings = new Hono<AppEnv>()
     const params = `${select}&${filters.join("&")}&order=start_at.asc,id.asc&limit=${String(limit + 1)}&offset=${String(offset)}`;
     const rows = await c.var.db.select("fm_group_meetings", params, meeting);
     return c.json({ meetings: rows.slice(0, limit), has_more: rows.length > limit });
+  })
+  .get("/:groupId/meetings/google-imports", noStore, validate("param", groupParam), validate("query", z.strictObject({})), async c => {
+    const filter = groupFilter(c.req.valid("param").groupId);
+    const rows = await c.var.db.selectAll("fm_group_meetings",
+      `select=google_event_key&${filter}&google_event_key=not.is.null&order=google_event_key.asc`,
+      z.object({ google_event_key: googleEventKey }));
+    return c.json({ google_event_keys: rows.map(row => row.google_event_key) });
   })
   .get("/:groupId/meetings/:meetingId", noStore, validate("param", itemParam), async c => {
     const filter = itemFilter(c.req.valid("param"));

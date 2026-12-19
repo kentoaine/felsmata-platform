@@ -33,6 +33,7 @@ const data = (meetings: Meeting[]) => ({ meetings, members, hasMore: false });
 function open(meetings: Meeting[] = [meeting], userId = "member", readOnly = false) {
   const repo = {
     load: vi.fn<MeetingRepository["load"]>().mockResolvedValue(data(meetings)), get: vi.fn<MeetingRepository["get"]>(),
+    googleImports: vi.fn<MeetingRepository["googleImports"]>().mockResolvedValue(new Set()),
     create: vi.fn<MeetingRepository["create"]>().mockResolvedValue(undefined),
     update: vi.fn<MeetingRepository["update"]>().mockResolvedValue(undefined),
     remove: vi.fn<MeetingRepository["remove"]>().mockResolvedValue(undefined),
