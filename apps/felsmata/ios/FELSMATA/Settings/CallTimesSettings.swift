@@ -215,7 +215,7 @@ private struct CallLearningSettings: View {
             }
             if let failure { Text(failure) }
         } footer: {
-            Text("＋は電話に出やすい傾向、−は控える目安です。")
+            Text("予定のあとの声かけで、＋は出やすい傾向、−は控える目安です。")
         }
         .monospacedDigit()
         .listRowBackground(Theme.surface2)

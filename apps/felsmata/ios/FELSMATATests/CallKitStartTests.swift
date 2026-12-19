@@ -7,6 +7,23 @@ import Testing
 struct CallKitStartTests {
     private enum AudioFailure: Error { case category }
 
+    @Test(arguments: [
+        ("morning", "朝の確認"), ("evening", "夜のふり返り"),
+        ("checkin", "予定のあとの声かけ"), ("nudge", "取りかかりの確認"),
+        ("manual", "FELSMATA"), ("unknown", "FELSMATA")
+    ])
+    func incomingCallShowsOnlyItsPurpose(raw: String, name: String) {
+        let update = CallKitService.incomingUpdate(for: CallKind(rawValue: raw))
+        #expect(update.localizedCallerName == name)
+        #expect(update.remoteHandle?.value == name)
+        #expect(update.remoteHandle?.type == .generic)
+        #expect(!update.hasVideo)
+    }
+
+    @Test func missingKindDoesNotSuggestAnEvent() {
+        #expect(CallKitService.incomingUpdate(for: nil).localizedCallerName == "FELSMATA")
+    }
+
     @Test func acceptedTransactionStillPropagatesProviderFailure() async {
         let starts = OutgoingCallStarts()
         let id = UUID()
