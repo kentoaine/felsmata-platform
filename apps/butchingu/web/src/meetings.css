@@ -34,7 +34,6 @@ a.meeting-link:hover { text-decoration: underline; }
 .meeting-editor .task-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .meeting-editor .task-choices { max-height: 220px; overflow-y: auto; }
 .task-page.muripo-page { max-width: 800px; gap: 16px; }
-.muripo-page > header p { margin-top: 8px; color: var(--text-2); font-size: var(--caption); }
 .muripo-meeting { gap: 4px; }
 .muripo-meeting time, .muripo-meeting [role=status] { color: var(--text-2); font-size: var(--body); font-weight: 400; }
 .muripo-meeting h2 { font-size: 20px; }

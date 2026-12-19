@@ -1,11 +1,9 @@
 import { useEffect, useState } from "react";
-import { Lock, Settings } from "lucide-react";
+import { Eye, Lock, Settings } from "lucide-react";
 import { levelLabels } from "./conditions";
 import { useDayRefresh } from "./dayRefresh";
-import { MuripoConsentSettings } from "./MuripoConsent";
-import { muripoApi, type MuripoApi } from "./muripo";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
-import { NoticeCard } from "./NoticeCard";
+import { PageHeader } from "./PageHeader";
 import { currentPolicyVersion, policyTexts } from "./sharePolicy";
 import {
   getShare as defaultGetShare, hideAllShares as defaultHideAllShares, listShares as defaultListShares,
@@ -21,17 +19,14 @@ const scopeNotes = {
   overall: "「余裕あり」「いつもどおり」「余裕は少なめ」のどれかと、更新時刻。",
 };
 
-export interface SettingsApi {
+export interface ShareApi {
   getShare: typeof defaultGetShare;
   saveShare: typeof defaultSaveShare;
   listShares: typeof defaultListShares;
   hideAllShares: typeof defaultHideAllShares;
-  loadMyCondition: LoadMyCondition;
-  muripo: Pick<MuripoApi, "consents" | "setConsent">;
 }
-export const settingsApi: SettingsApi = {
-  getShare: defaultGetShare, saveShare: defaultSaveShare, listShares: defaultListShares,
-  hideAllShares: defaultHideAllShares, loadMyCondition: defaultLoadMyCondition, muripo: muripoApi,
+export const shareApi: ShareApi = {
+  getShare: defaultGetShare, saveShare: defaultSaveShare, listShares: defaultListShares, hideAllShares: defaultHideAllShares,
 };
 
 type Failure = "failed" | "not_ready" | "scope_not_allowed";
@@ -41,7 +36,7 @@ const failureText: Record<Failure, string> = {
   scope_not_allowed: "この範囲は、いまの同意文では選べません。",
 };
 
-function ShareCard({ team, api, onChanged }: { team: Team; api: SettingsApi; onChanged: () => void }) {
+function ShareCard({ team, api, onChanged }: { team: Team; api: ShareApi; onChanged: () => void }) {
   const [share, setShare] = useState<Share | null>();
   const [revision, setRevision] = useState(0);
   const [choice, setChoice] = useState<"hidden" | "overall">("hidden");
@@ -130,7 +125,7 @@ function OtherTeams({ teams, current, shares }: { teams: readonly Team[]; curren
   </section>;
 }
 
-function HideAll({ api, onDone }: { api: SettingsApi; onDone: () => void }) {
+function HideAll({ api, onDone }: { api: ShareApi; onDone: () => void }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [state, setState] = useState<"done" | "failed">();
@@ -154,7 +149,7 @@ function HideAll({ api, onDone }: { api: SettingsApi; onDone: () => void }) {
       <p role="alertdialog" aria-label="すべて非公開にする確認">すべてのチームで、あなたのコンディションが見えなくなります。連携先に投稿済みのお知らせは消えません。</p>
       <div className="task-actions">
         <button disabled={busy} onClick={() => setConfirming(false)}>やめる</button>
-        <button className="primary" disabled={busy} onClick={() => void hide()}>非公開にする</button>
+        <button disabled={busy} onClick={() => void hide()}>非公開にする</button>
       </div>
     </> : <div className="task-actions"><button onClick={() => { setConfirming(true); setState(undefined); }}><Lock aria-hidden="true" />すべて非公開にする</button></div>}
     {state === "done" && <p role="status">すべてのチームを非公開にしました。</p>}
@@ -162,7 +157,9 @@ function HideAll({ api, onDone }: { api: SettingsApi; onDone: () => void }) {
   </section>;
 }
 
-function Account({ email, onSignOut, load }: { email?: string; onSignOut: () => Promise<void>; load: LoadMyCondition }) {
+export function SettingsPage({ email, onSignOut, load = defaultLoadMyCondition }: {
+  email?: string; onSignOut: () => Promise<void>; load?: LoadMyCondition;
+}) {
   const [today, setToday] = useState<MyCondition | null | "failed">();
   const tick = useDayRefresh();
   useEffect(() => {
@@ -170,43 +167,35 @@ function Account({ email, onSignOut, load }: { email?: string; onSignOut: () => 
     void load().then(result => { if (active) setToday(result); }, () => { if (active) setToday("failed"); });
     return () => { active = false; };
   }, [load, tick]);
-  return <section className="other-tasks" id="account"><h2>アカウント</h2>
-    <p>ログイン中 <strong>{email}</strong></p>
-    <div><h3>今日のあなたの余裕</h3>
-      {today === undefined ? <p role="status">読み込み中</p>
-        : today === "failed" ? <p role="alert">今日の目安を読み込めませんでした。</p>
-          : today === null ? <p>更新待ち</p>
-            : <p><strong>{levelLabels[today.level]}</strong>・{today.score}点</p>}
-      <small>点数はあなたの画面にだけ出ます。チームに見えるのは、あなたが選んだ範囲の段階だけです。体の状態を判定するものではありません。</small>
-    </div>
-    <div className="task-actions"><button onClick={() => void onSignOut()}>ログアウト</button></div>
-  </section>;
+  return <main className="content task-page">
+    <PageHeader title="設定" Icon={Settings} />
+    <section className="other-tasks" aria-labelledby="account"><h2 id="account">アカウント</h2>
+      <p>ログイン中 <strong>{email}</strong></p>
+      <div><h3>今日のあなたの余裕</h3>
+        {today === undefined ? <p role="status">読み込み中</p>
+          : today === "failed" ? <p role="alert">今日の目安を読み込めませんでした。</p>
+            : today === null ? <p>更新待ち</p>
+              : <p><strong>{levelLabels[today.level]}</strong>・{today.score}点</p>}
+        <small>点数はあなたの画面にだけ出ます。チームに見えるのは、あなたが選んだ範囲の段階だけです。体の状態を判定するものではありません。</small>
+      </div>
+      <div className="task-actions"><button onClick={() => void onSignOut()}>ログアウト</button></div>
+    </section>
+  </main>;
 }
 
-interface Props {
-  team?: Team; teams: readonly Team[]; email?: string; hash: string; title: string; onSignOut: () => Promise<void>; api?: SettingsApi;
-}
-export function SettingsPage({ team, teams, email, hash, title, onSignOut, api = settingsApi }: Props) {
+export function SharePage({ team, teams, api = shareApi }: { team: Team; teams: readonly Team[]; api?: ShareApi }) {
   const [shares, setShares] = useState<TeamShare[] | null>();
   const [revision, setRevision] = useState(0);
   const [hiddenAll, setHiddenAll] = useState(0);
-  const only = (section: string) => hash === "" || hash === section;
-  const teamId = only("#share") ? team?.id : undefined;
   useEffect(() => {
-    if (!teamId) return;
     let active = true;
     void api.listShares().then(rows => { if (active) setShares(rows); }, () => { if (active) setShares(null); });
     return () => { active = false; };
-  }, [api, teamId, revision]);
+  }, [api, revision]);
   return <main className="content task-page">
-    <header className="task-spread"><h1><Settings aria-hidden="true" />{title}</h1></header>
-    {only("#share") && (team ? <>
-      <ShareCard key={`${team.id}:${hiddenAll}`} team={team} api={api} onChanged={() => setRevision(value => value + 1)} />
-      {team.status !== "stopped" && <NoticeCard key={`notice:${team.id}:${revision}`} groupId={team.id} />}
-      <OtherTeams teams={teams} current={team.id} shares={shares} />
-      <HideAll api={api} onDone={() => { setShares(undefined); setHiddenAll(value => value + 1); setRevision(value => value + 1); }} />
-    </> : <section className="other-tasks"><h2>共有設定</h2><p>チームに入ると、チームごとに共有の範囲を選べます。</p></section>)}
-    {only("#account") && <Account email={email} onSignOut={onSignOut} load={api.loadMyCondition} />}
-    {only("#ai-consent") && <MuripoConsentSettings api={api.muripo} showTitle={!hash} />}
+    <PageHeader title="共有範囲" Icon={Eye} />
+    <ShareCard key={`${team.id}:${hiddenAll}`} team={team} api={api} onChanged={() => setRevision(value => value + 1)} />
+    <OtherTeams teams={teams} current={team.id} shares={shares} />
+    <HideAll api={api} onDone={() => { setShares(undefined); setHiddenAll(value => value + 1); setRevision(value => value + 1); }} />
   </main>;
 }

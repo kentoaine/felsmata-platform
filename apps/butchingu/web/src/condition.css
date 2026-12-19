@@ -1,20 +1,19 @@
 .condition-page { width: 100%; max-width: 1440px; display: grid; align-content: start; gap: 20px; }
 .condition-page h2 { margin: 0; font-size: var(--team-name); }
 .condition-page small { color: var(--text-2); font-size: var(--caption); }
-.condition-heading p { color: var(--text-2); }
 .condition-page [role=alert] button {
-  margin-inline-start: 12px; min-height: 36px; padding: 4px 14px;
+  margin-inline-start: 12px; min-height: 44px; padding: 4px 14px;
   color: var(--text-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-button);
 }
 .condition-spread { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-.condition-card { display: grid; gap: 16px; min-width: 0; padding: 20px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
+.condition-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; padding: 20px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
 
 .condition-page [data-tone=good] { --tone: var(--action); --tone-soft: var(--action-soft); }
 .condition-page [data-tone=steady] { --tone: var(--blue); --tone-soft: var(--blue-soft); }
 .condition-page [data-tone=low] { --tone: var(--lavender); --tone-soft: var(--lavender-soft); }
 .condition-page :is([data-tone=waiting], [data-tone=unshared]) { --tone: var(--pending); --tone-soft: var(--neutral-soft); }
 
-.condition-summary ul { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; margin: 0; padding: 0; list-style: none; }
+.condition-summary ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), max-content)); gap: 8px 32px; margin: 0; padding: 0; list-style: none; }
 .condition-summary li { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .condition-summary li > i { width: 10px; height: 10px; border-radius: var(--radius-avatar); background: var(--tone); }
 .condition-summary li strong { font-size: 22px; }

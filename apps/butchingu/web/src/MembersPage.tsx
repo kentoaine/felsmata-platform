@@ -5,6 +5,7 @@ import { approveMember, issueInvite, listInvites, removeMember, revokeInvite, se
 import { listGroupMembers, memberName, type GroupMember } from "./tasks";
 import type { ApprovalMode, Team } from "./teams";
 import "./tasks.css";
+import { PageHeader } from "./PageHeader";
 
 const inviteDate = new Intl.DateTimeFormat("ja-JP", { dateStyle: "short", timeStyle: "short" });
 
@@ -76,9 +77,9 @@ export function MembersPage({ team, userId, onModeChange }: {
   }
 
   return <main className="content task-page">
-    <header className="task-spread"><h1><Users aria-hidden="true" />メンバー</h1>
+    <PageHeader title="メンバー" Icon={Users}>
       {owner && !url && <button className="primary" disabled={busy} onClick={() => void change(issue)}>招待リンクを作る</button>}
-    </header>
+    </PageHeader>
     {owner && <label><input type="checkbox" checked={team.join_approval === "required"} disabled={busy}
       onChange={event => {
         const mode = event.target.checked ? "required" : "none";

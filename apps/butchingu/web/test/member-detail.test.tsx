@@ -57,7 +57,7 @@ it("チームにいない人の詳細は開かない", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("いません");
 });
 
-it("自分の詳細は conditions の失敗に巻き込まれず、注記は共有設定への案内になる", async () => {
+it("自分の詳細は conditions の失敗に巻き込まれず、注記は共有範囲への案内になる", async () => {
   const load = vi.fn<ConditionRepository["load"]>(() => Promise.reject(new Error()));
   open("a", [], {
     conditions: { load },
@@ -68,7 +68,7 @@ it("自分の詳細は conditions の失敗に巻き込まれず、注記は共�
   expect(await screen.findByText(/88点/)).toBeTruthy();
   expect(load).not.toHaveBeenCalled();
   expect(screen.queryByText(/本人が選んだ共有範囲/)).toBeNull();
-  expect(screen.getByRole("link", { name: "共有設定" }).getAttribute("href")).toBe("/t/g/settings#share");
+  expect(screen.getByRole("link", { name: "共有範囲" }).getAttribute("href")).toBe("/t/g/share");
 });
 
 it("他人の conditions が失敗しても、今日の節だけに伝えて担当タスクは出す", async () => {

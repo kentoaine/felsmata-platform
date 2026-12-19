@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { ApiError } from "./api";
 import { createTeam } from "./teams";
 import "./tasks.css";
+import { PageHeader } from "./PageHeader";
 
 function creationErrorMessage(error: unknown) {
   if (error instanceof ApiError) {
@@ -37,7 +38,7 @@ export function CreateTeamPage({ onCreated }: { onCreated: (team: { id: string }
   }
 
   return <main className="content task-page">
-    <h1><Plus aria-hidden="true" />チームを作成</h1>
+    <PageHeader title="チームを作成" Icon={Plus} />
     <form className="task-fields team-create" onSubmit={event => void submit(event)}>
       <label>グループ名<input required value={submittedName ?? name} disabled={submittedName !== undefined} aria-invalid={tooLong}
         onChange={event => setName(event.target.value)} /></label>
