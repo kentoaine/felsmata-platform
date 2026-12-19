@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
+import { placeTag } from "./plan";
 import { schedulerFor } from "../scheduler";
 import { markLinkedTeamTasksDoing } from "../team-progress";
 
@@ -34,6 +35,8 @@ const focusSession = z.object({
   endedAt: timestamp.optional(),
   pausedSeconds: z.int32().nonnegative().optional(),
   completed: z.boolean().optional(),
+  /** 始めたときの場所。最初に届いた値だけを残す。 */
+  place: placeTag.optional(),
 }).refine((input) => !input.completed || input.endedAt !== undefined, {
   path: ["endedAt"], error: "endedAt is required for a completed session",
 }).superRefine((input, ctx) => {
@@ -74,6 +77,11 @@ export const focusSessions = new Hono<AppEnv>()
       ...(input.endReason ? { p_end_reason: input.endReason } : {}),
     }, idRow.array());
     if (!session) throw new HttpError(404, "task_not_found");
+    if (input.place) {
+      await c.var.db.rpc("fm_set_focus_place", {
+        p_session_id: session.id, p_place_kind: input.place.kind, p_place_name: input.place.name ?? null,
+      }, z.unknown());
+    }
     if (input.endedAt === undefined) {
       await Promise.all([
         schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt)),

@@ -107,6 +107,11 @@ function proposalNote(plan: DayPlan): string {
     + (plan.pacing.eased ? EASED_NOTE : "");
 }
 
+function placeSource(plan: DayPlan): string {
+  const reason = plan.blocks.find(b => b.where?.reason === "memory_suits" || b.where?.reason === "record_suits")?.where?.reason;
+  return reason === "record_suits" ? "これまでの記録でよく進んでいた" : "本人が進めやすいと話していた";
+}
+
 function timePreferenceNote(plan: DayPlan): string {
   switch (plan.reasonKey) {
     case "time_suits_heavy": return "本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。";
@@ -114,10 +119,10 @@ function timePreferenceNote(plan: DayPlan): string {
     case "time_suits": return "本人が進めやすいと話していた時間帯に作業を寄せる案にしてある。";
     case "time_avoid": return "本人が進めにくいと話していた作業と時間帯の組み合わせを避けてある。";
     case "deadline_over_avoid": return "締切が48時間以内の作業を今日に残すため、本人が進めにくいと話していた時間帯や場所にも作業を置く案にしてある。";
-    case "place_suits_heavy": return "本人が進めやすいと話していた場所の空きに重い作業を寄せる案にしてある。";
-    case "place_suits_light": return "本人が進めやすいと話していた場所の空きに軽い作業を寄せる案にしてある。";
-    case "place_suits": return "本人が進めやすいと話していた場所の空きに作業を寄せる案にしてある。";
-    case "place_avoid": return "本人が進めにくいと話していた作業と場所の組み合わせを避けてある。";
+    case "place_suits_heavy": return `${placeSource(plan)}場所の空きに重い作業を寄せる案にしてある。`;
+    case "place_suits_light": return `${placeSource(plan)}場所の空きに軽い作業を寄せる案にしてある。`;
+    case "place_suits": return `${placeSource(plan)}場所の空きに作業を寄せる案にしてある。`;
+    case "place_avoid": return "本人の話やこれまでの記録をもとに、進めにくい作業と場所の組み合わせを避けてある。";
     default: return "";
   }
 }

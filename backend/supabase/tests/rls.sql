@@ -576,8 +576,8 @@ begin
   if exists (
     select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fm_placements'
       and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'first_placed_at',
-                              'outcome', 'done_at', 'created_at', 'updated_at')
-  ) then raise exception '配置に行動記録以外の列がある'; end if;
+                              'outcome', 'done_at', 'created_at', 'updated_at', 'place_kind', 'place_name')
+  ) then raise exception '配置に行動記録と場所の種類・名前以外の列がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
   if exists (select from public.fm_mcp_grants where client_id = 'client-a' and last_schedule_read_at is not null)
     then raise exception 'タスク一覧や候補の追加で予定の読取時刻が付いた'; end if;

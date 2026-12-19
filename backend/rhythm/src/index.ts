@@ -11,7 +11,7 @@ export {
 } from "./condition-placement.js";
 export {
   DEFAULT_PLACEMENT_HABIT, PLACEMENT_HISTORY_DAYS, placementHabit,
-  type DayLevel, type FocusSample, type PlacementHabit, type PlacementHabitInput, type PlacementSample,
+  type DayLevel, type FocusSample, type PlacementHabit, type PlacementHabitInput, type PlacementSample, type PlaceTendency,
 } from "./placement-habit.js";
 export { AXIS_ORDER, conditionDrivers, type AxisBand, type AxisKind, type ConditionAxes, type ConditionDrivers } from "./condition-axes.js";
 export { addDays, atLocal, calendarDaysBetween, durationJa, iso as localIso, localDate, localMinuteOfDay, PLAN_DAY_START_MINUTE, planDayStart } from "./time.js";
