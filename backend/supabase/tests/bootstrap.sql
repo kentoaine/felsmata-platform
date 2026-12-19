@@ -4,6 +4,8 @@ create role authenticated nologin;
 create role service_role nologin bypassrls;
 create schema auth;
 create schema extensions;
+-- vector は superuser で準備し、本番と同じマイグレーションは権限を絞った fm_migrator で流す。
+create extension if not exists vector with schema extensions;
 create table auth.users (id uuid primary key);
 create function auth.uid() returns uuid language sql stable as
   $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;

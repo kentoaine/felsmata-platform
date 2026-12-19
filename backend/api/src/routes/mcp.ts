@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import { sha256Hex } from "../hash";
+import { indexAfterSave } from "../memory-background";
 import { isToolName, SERVER_INSTRUCTIONS, toolList, TOOLS } from "../mcp-tools";
 import { MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl, SCOPE } from "../oauth";
 
@@ -55,6 +56,7 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
     const data = await TOOLS[name].run({ db, tokenHash }, args);
+    if (name === "add_task" && "id" in data && typeof data.id === "string") indexAfterSave(c, data.id);
     return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
   } catch (error) {
     const text = error instanceof z.ZodError

@@ -10,7 +10,7 @@ export interface Env {
   LINE_CHANNEL_SECRET?: string;
   LINE_CHANNEL_ACCESS_TOKEN?: string;
   LINE_BOT_BASIC_ID?: string;
-  /** コネクタの管理・投稿と、同意済みの定期通知に使う限定 RPC 専用。 */
+  /** コネクタの管理・投稿、同意済みの定期通知と記憶検索の処理用 RPC 専用。 */
   SUPABASE_SERVICE_ROLE_KEY?: string;
   BUTCHINGU_WEB_ORIGINS?: string;
   TIME_ZONE: string;

@@ -9,7 +9,7 @@ const PAGE_SIZE = 500;
 /**
  * PostgREST への薄い窓口。
  * 利用者のトークン（MCP では公開キー）で呼ぶので、見える範囲は RLS と DB の関数が決める。
- * コネクタの service role は connector-service.ts で許した RPC に限る。
+ * service role は connector-service.ts で許した RPC に限る。
  */
 export class Db {
   constructor(

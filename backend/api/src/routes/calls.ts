@@ -6,7 +6,7 @@ import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { previousStarts } from "../call-agreements";
 import { buildCallVariables, titleKey } from "../call-context";
-import { LOCAL_LIMIT, RECENT_LONG_LIMIT, SUMMARY_LIMIT } from "../call-memories";
+import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { chooseCallStyle } from "../call-style";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
@@ -17,7 +17,8 @@ import type { Env } from "../env";
 import { eveningCandidates, historyBeforeReplanning } from "../evening";
 import { HttpError } from "../http";
 import { MAX_MEMORY_CHANGES, memoryChange, mentionsWorkEstimate, privatePlanningContext, proposeMemories, suitableMemory } from "../life-context";
-import { embedApprovedFacts, searchCallFacts } from "../memory-search";
+import { indexAfterSave } from "../memory-background";
+import { searchCallMemories } from "../memory-search";
 import { confirmedMissed, missedAnswer, repeatsMissed } from "../missed-call";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type PlanningTask } from "../models";
 import { localOneOffs, mentionsDatedTime, mentionsOneOffTime, oneOffProposal } from "../one-off-plan";
@@ -453,7 +454,7 @@ export const calls = new Hono<AppEnv>()
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
-      activeMemories(db, nowIso, RECENT_LONG_LIMIT + 1),
+      activeMemories(db, nowIso),
       loadCallWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
       input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
@@ -470,10 +471,10 @@ export const calls = new Hono<AppEnv>()
       localMemories: input.localMemories,
       taskWeights,
     };
-    const [[call], style, relatedFacts] = await Promise.all([
+    const [[call], style, relatedMemories] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind }, callRow),
       chooseCallStyle(db, c.env, callContext),
-      searchCallFacts(db, c.env, callContext),
+      searchCallMemories(c, callContext),
       recordPlacements(db, plan, tasks, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
@@ -492,7 +493,7 @@ export const calls = new Hono<AppEnv>()
       callId: call.id,
       conversationToken: token.token,
       slotContext,
-      variables: buildCallVariables({ ...callContext, agreements, missedCall: question, style, relatedFacts }),
+      variables: buildCallVariables({ ...callContext, agreements, missedCall: question, style, relatedMemories }),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
@@ -761,8 +762,8 @@ export const calls = new Hono<AppEnv>()
     const [{ decomposed, failed }] = await Promise.all([
       planCreated(db, c.env, changes.created),
       syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
-      embedApprovedFacts(db, c.env, callId),
     ]);
+    if (applied > 0) indexAfterSave(c);
     if (applied > 0 && items.some((item) => item.detail.summaryFromApproval === true)) {
       await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);
     }

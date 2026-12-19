@@ -12,7 +12,7 @@
 
 ## ローカル検証
 
-`backend` から実行します。DB テストには PostgreSQL の `initdb`、`pg_ctl`、`psql` が必要です。
+`backend` から実行します。DB テストには PostgreSQL の `initdb`、`pg_ctl`、`psql` と、同じメジャーバージョン向けの `dblink`、`pgvector` が必要です。
 
 ```sh
 (cd rhythm && npm ci && npm run lint && npm run typecheck && npm test)
@@ -22,6 +22,40 @@ sh supabase/tests/run.sh
 ```
 
 API の利用者別アクセスは認証と DB のポリシーで制限します。チームへの共有は同意した範囲を守り、実測値を含めません。接続設定の例には実際の秘密値を入れず、デプロイと検証を分けてください。
+
+## FELSMATA の記憶検索
+
+本人の `Db` で [relatedTaskMemories](api/src/memory-search.ts) に未完了・Inbox のタスク ID を優先順で渡します。`await relatedTaskMemories(db, [task.id], { limit: 5 })` は承認済みの長期記憶を `MemoryRow[]` で返します。最大8タスクから各1位、各2位の順に重複を除き、全体で最大16件です。検索は本人の AI 同意を確認します。結び付けのないタスクには同じ RPC で類似順、ベクトルがなければ新着順を使います。500ms の期限切れや取得失敗では空配列を返し、通話は取得済みの直近の記憶を使います。通話では許可された予定名のハッシュも最大8件渡します。初めての予定名は裏で埋め込み、次回以降に利用できます。
+
+1. Supabase の `extensions` スキーマで `vector` 拡張を有効にし、`20261220000400` から `20261220000403` を順に適用してから Worker を更新します。先頭の移行でも拡張を作成します。表の型変更中は書き込みを待たせるため、低負荷時に実施します。既存の有効な記憶・予定のベクトルは `vector(1536)` に変換します。旧検索 RPC は廃止します。
+2. 本番利用前に、Sarashina に送るタスクのゴールと OpenAI による関連度の採点が同意の説明に含まれることを確認します。処理には `ai-v2` の同意日時と Worker の `SUPABASE_SERVICE_ROLE_KEY`、`SARASHINA_API_KEY`、採点には `OPENAI_API_KEY` と `OPENAI_MODEL` が必要です。本人の取り消しや原文の変更後は処理中だった結果を採用しません。
+3. DB は本文を複製せず、未計算の長期記憶（場所・時間・進め方・事実）と未完了・Inbox のタスクを登録します。保存後の `waitUntil` と15分ごとの cron が、記憶は本文、タスクは題名とゴールを1件ずつ埋め込みます。送信対象外の文は除外し、通信失敗や中断は2分後から再取得できます。予定名も含め、DB で直近60秒に合計60件まで予約します。移行時の不足分も同じ経路で順次埋まります。
+4. 本人・モデルで絞ってコサイン距離の小さい12件を選びます。1人あたり数百件を想定し、全件を正確に比較します。採点には構造化した点数を返せる既存の `askStructured` を使い、候補が変わったタスクにつき1回のリクエストにまとめます。0点を除いた上位5件を `fm_task_memory_links` に保存します。`fm_task_embeddings` の `user_id,task_id,model,embedding,updated_at,ranked_at` は本人として列を指定して読めます。
+
+本人の認証付きで `GET /v1/memories/search-status` を呼びます。入力は不要です。`memoryCount` と `embeddedMemoryCount` は長期記憶の総数と埋め込み済み件数、`taskCount` と `embeddedTaskCount` は未完了・Inbox の同じ件数です。`lastEmbeddedAt` は最後の埋め込み、`lastCalculatedAt` は最後の採点の日時です。`tasks` は `taskId`、`linkCount`、`lastCalculatedAt` の配列です。未計算の日時は `null` です。送信対象外の文も総数に含めるので、埋め込み済み件数と差が残ることがあります。採点済みで全件0点の場合は結び付けが0件でも採点日時が残ります。
+
+### 架空データでの評価
+
+`backend` で `FM_MEMORY_BENCHMARK=1 sh supabase/tests/run.sh` を実行すると、長期記憶300件で1・8タスクの類似検索と8タスクの保存結果の読み出しを比較します。最初の3回を除く30回の中央値と95パーセンタイルを出します。`api` の `npm test -- memory-evaluation` は記憶30件・タスク10件の埋め込みと採点を差し替えて順位を検査します。実モデルの精度は次の手順で別に測ります。
+
+以下は `backend/api` から実行します。CLI 自体は通信せず、架空データだけを使って Secret Broker の `http_request` 用の JSON を1行1件で作ります。鍵はプレースホルダーのままにし、実行する対話の `conversation_id` を各行に加えてください。承認待ちは同じ依頼の結果を待ち、拒否・403・応答の欠落時はその段階で中止します。ファイルには成功した HTTP 応答の JSON 本文だけを依頼順に1行ずつ保存し、ヘッダーや Broker の応答全体を入れません。
+
+```sh
+work=$(mktemp -d /private/tmp/fm-memory-eval.XXXXXX)
+node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts embeddings > "$work/embeddings.jsonl"
+```
+
+Sarashina に40件を順番に送り、`$work/vectors.jsonl` に保存します。日本国内から、同じ鍵の他の利用分も含めて60件/分以内で実行します。
+
+```sh
+node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts scores < "$work/vectors.jsonl" > "$work/scores.jsonl"
+```
+
+次に OpenAI に10件を送り、`$work/ratings.jsonl` に保存します。次のコマンドで各タスクの上位5件の番号、Recall@5、nDCG@5 と全体平均を確認します。正解は[各組](api/test/memory-evaluation.ts)の先頭2件で、利得は順に3と1です。3件目は題材だけが似た例です。
+
+```sh
+cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts report
+```
 
 ## ブッチングの無理ぽ
 
