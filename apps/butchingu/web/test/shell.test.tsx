@@ -24,16 +24,16 @@ function openShell(path: string, listTeams: ListTeams = () => Promise.resolve(te
 }
 afterEach(cleanup);
 
-const labels = ["状態", "タスク", "会議", "チーム設定", "メンバー", "コネクタ", "通知", "自分の担当", "共有範囲", "無理ぽAI", "設定"];
+const labels = ["今日", "状態", "タスク", "会議", "チーム設定", "メンバー", "コネクタ", "通知", "自分の担当", "共有範囲", "無理ぽAI", "設定"];
 
 it("区分けしたナビを表示し、各画面へ移動すると見出しと上の帯の項目名が替わる", async () => {
   openShell("/");
-  await screen.findByRole("heading", { level: 1, name: "タスク" });
+  await screen.findByRole("heading", { level: 1, name: "今日" });
   const nav = screen.getByRole("navigation", { name: "メニュー" });
   expect(within(nav).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["チーム", "人", "連携", "自分"]);
   const links = within(nav).getAllByRole("link");
   expect(links.map(link => link.textContent)).toEqual(labels);
-  const titles = ["コンディション", "タスク", "会議", "チーム設定", "メンバー", "コネクタ", "通知", "自分の担当", "共有範囲", "無理ぽAI", "設定"];
+  const titles = ["今日", "コンディション", "タスク", "会議", "チーム設定", "メンバー", "コネクタ", "通知", "自分の担当", "共有範囲", "無理ぽAI", "設定"];
   const topbar = document.querySelector(".topbar strong");
   for (const [index, link] of links.entries()) {
     expect(link.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
@@ -86,14 +86,14 @@ it("旧無理ぽのリンクは同じチームの会議へ移す", async () => {
   expect(screen.getByRole("link", { name: "会議", current: "page" }).getAttribute("href")).toBe("/t/b/meetings");
 });
 
-it("チームを開くと、そのチームのタスク画面になる", async () => {
+it("チームを開くと、そのチームの今日の画面になる", async () => {
   openShell("/t/b");
-  await screen.findByRole("heading", { name: "タスク" });
-  const tasks = screen.getByRole("link", { name: "タスク", current: "page" });
-  expect(tasks.getAttribute("href")).toBe("/t/b/tasks");
+  await screen.findByRole("heading", { level: 1, name: "今日" });
+  const today = screen.getByRole("link", { name: "今日", current: "page" });
+  expect(today.getAttribute("href")).toBe("/t/b/today");
 });
 
-it("状態の深いリンクから開くと、タスクへ移らずに状態の画面のままになる", async () => {
+it("状態の深いリンクから開くと、今日へ移らずに状態の画面のままになる", async () => {
   openShell("/t/a/condition");
   await screen.findByRole("heading", { name: "コンディション" });
   const condition = screen.getByRole("link", { name: "状態", current: "page" });
@@ -138,7 +138,7 @@ it("チームが0件でも作成への導線と、チームに依らない画面
   openShell("/t/missing/tasks", () => Promise.resolve([]));
   const create = await screen.findByRole("link", { name: "チームを作成" });
   const nav = screen.getByRole("navigation");
-  expect(nav.querySelectorAll('[aria-disabled="true"]')).toHaveLength(8);
+  expect(nav.querySelectorAll('[aria-disabled="true"]')).toHaveLength(9);
   expect(within(nav).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/my-tasks", "/ai-consent", "/settings"]);
   fireEvent.click(create);
   expect(screen.getByRole("heading", { name: "チームを作成" })).toBeTruthy();
@@ -153,8 +153,8 @@ it("チーム一覧の失敗から再試行し、所属外のURLを既定のチ�
   const listTeams = vi.fn<ListTeams>().mockRejectedValueOnce(new Error()).mockResolvedValueOnce(teams);
   openShell("/t/missing/connectors", listTeams);
   fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
-  await screen.findByRole("heading", { name: "タスク" });
-  expect(screen.getByRole("link", { name: "タスク" }).getAttribute("href")).toBe("/t/a/tasks");
+  await screen.findByRole("heading", { level: 1, name: "今日" });
+  expect(screen.getByRole("link", { name: "今日", current: "page" }).getAttribute("href")).toBe("/t/a/today");
   expect(listTeams).toHaveBeenCalledTimes(2);
 });
 
@@ -170,6 +170,6 @@ it("チーム設定で名前を変えると切替の表示も替わり、退出�
   fireEvent.click(screen.getByRole("button", { name: "このチームから退出" }));
   fireEvent.click(screen.getByRole("button", { name: "退出する" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /チームを切り替え/ }).textContent).toContain("チームB"));
-  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("タスク");
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("今日");
   expect(listTeams).toHaveBeenCalledTimes(2);
 });
