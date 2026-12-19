@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  Bell, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, Eye, ListTodo, Menu as MenuIcon, Plug, Plus, Settings, Settings2,
+  Bell, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, Eye, House, ListTodo, Menu as MenuIcon, Plug, Plus, Settings, Settings2,
   ShieldCheck, SquareCheck, UserRound, Users, type LucideIcon,
 } from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
@@ -21,10 +21,12 @@ import { MemberDetailPage } from "./MemberDetailPage";
 import { PageHeader } from "./PageHeader";
 import { SettingsPage, SharePage } from "./SettingsPage";
 import { TeamSettingsPage } from "./TeamSettingsPage";
+import { TodayPage } from "./TodayPage";
 
 interface NavItem { path: string; label: string; Icon: LucideIcon; needsTeam: boolean }
 const navigation: { label: string; items: NavItem[] }[] = [
   { label: "チーム", items: [
+    { path: "today", label: "今日", Icon: House, needsTeam: true },
     { path: "condition", label: "状態", Icon: ChartNoAxesColumn, needsTeam: true }, // TODO(Q1): 状態の共有範囲
     { path: "tasks", label: "タスク", Icon: SquareCheck, needsTeam: true },
     { path: "meetings", label: "会議", Icon: CalendarDays, needsTeam: true },
@@ -218,10 +220,10 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   const page = items.find(item => item.path === params.page && (team || !item.needsTeam));
   const accountPage = page && !page.needsTeam && !params.teamId;
   if (team && !creating && (!params.teamId || team.id !== params.teamId || !page)) {
-    return <Navigate replace to={teamPath(team, accountPage ? page.path : "tasks")} />;
+    return <Navigate replace to={teamPath(team, accountPage ? page.path : "today")} />;
   }
   if (!team && !creating && !accountPage && location.pathname !== "/") return <Navigate replace to="/" />;
-  const section = page?.path ?? "tasks";
+  const section = page?.path ?? "today";
   const createLink = team ? createPath + "?" + new URLSearchParams({ team: team.id }).toString() : createPath;
   const caption = team?.memberCount === undefined ? "ブッチング" : `ブッチング・${team.memberCount}人`;
   const readOnly = team?.status === "stopped";
@@ -231,7 +233,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   let content: ReactNode;
   if (creating) content = <CreateTeamPage onCreated={created => {
     setAttempt(value => value + 1);
-    void navigate(teamPath(created, "tasks"), { replace: true });
+    void navigate(teamPath(created, "today"), { replace: true });
   }} />;
   else if (section === "settings") content = <SettingsPage email={email} onSignOut={onSignOut} />;
   else if (section === "ai-consent") content = <MuripoConsentPage />;
@@ -259,7 +261,8 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
     meetingId={muripo.params.meetingId ?? ""} readOnly={readOnly} Destination={MuripoDestination} />;
   else if (section === "meetings") content = <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}
     googleLogin={googleLogin} readOnly={readOnly} />;
-  else content = <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} />;
+  else if (section === "tasks") content = <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} />;
+  else content = <TodayPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} />;
 
   return (
     <div className="shell" data-drawer={drawer.open ? "open" : "closed"}>

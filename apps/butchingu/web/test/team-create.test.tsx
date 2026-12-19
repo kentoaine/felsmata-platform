@@ -27,18 +27,18 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it.each(["組", "𠮷".repeat(40)])("グループ名 %s で作成し、一覧を読み直して新しいチームのタスクを開く", async name => {
+it.each(["組", "𠮷".repeat(40)])("グループ名 %s で作成し、一覧を読み直して新しいチームの今日を開く", async name => {
   request.mockResolvedValueOnce(Response.json({ id }, { status: 201 })).mockRejectedValue(new Error());
   const { input, button, listTeams, uuid } = await openForm(name);
   fireEvent.change(input, { target: { value: ` ${name} ` } });
   fireEvent.click(button);
 
-  await screen.findByRole("heading", { name: "タスク" });
+  await screen.findByRole("heading", { level: 1, name: "今日" });
   expect(request).toHaveBeenNthCalledWith(1, "/v1/groups", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, name }),
   });
   expect(listTeams).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole("link", { name: "タスク", current: "page" }).getAttribute("href")).toBe(`/t/${id}/tasks`);
+  expect(screen.getByRole("link", { name: "今日", current: "page" }).getAttribute("href")).toBe(`/t/${id}/today`);
   expect(uuid).toHaveBeenCalledOnce();
 });
 
@@ -62,7 +62,7 @@ it("作成に失敗しても、入力した名前と同じ ID で再送できる
   expect((await screen.findByRole("alert")).textContent).toBe("作成できませんでした。もう一度お試しください。");
   expect(listTeams).toHaveBeenCalledTimes(1);
   fireEvent.click(button);
-  await screen.findByRole("heading", { name: "タスク" });
+  await screen.findByRole("heading", { level: 1, name: "今日" });
   const posts = request.mock.calls.filter(([, init]) => init?.method === "POST");
   const body = JSON.stringify({ id, name });
   expect(posts.map(([path, init]) => [path, init?.body])).toEqual([["/v1/groups", body], ["/v1/groups", body]]);
@@ -74,7 +74,7 @@ it("作成後にメニューから開き直すと名前は空で、2回目は別
   const { input, button, uuid } = await openForm("開発");
   fireEvent.change(input, { target: { value: "開発" } });
   fireEvent.click(button);
-  await screen.findByRole("heading", { name: "タスク" });
+  await screen.findByRole("heading", { level: 1, name: "今日" });
 
   const secondId = "d9e793ee-6b1f-4d14-93a1-cf1596e7c996";
   uuid.mockReturnValueOnce(secondId);

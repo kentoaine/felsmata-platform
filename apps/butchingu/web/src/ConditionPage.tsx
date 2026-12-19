@@ -20,7 +20,7 @@ function Segments({ filled, className }: { filled: number; className: string }) 
   </span>;
 }
 
-function State({ member }: { member: MemberCondition }) {
+export function ConditionState({ member }: { member: MemberCondition }) {
   if (member.state === "hidden") return <span className="condition-state" data-tone="unshared">
     <Lock className="condition-lock" aria-hidden="true" /><span className="condition-chip">{stateLabels.hidden}</span>
   </span>;
@@ -40,7 +40,7 @@ function Axis({ axis, band }: { axis: keyof Axes; band: Band | null | undefined 
   </td>;
 }
 
-function Summary({ members }: { members: MemberCondition[] }) {
+export function ConditionSummary({ members }: { members: MemberCondition[] }) {
   const count = (key: typeof legend[number]) => members.filter(member =>
     member.state === "shared" ? member.level === key : key === "unshared").length;
   const shared = members.length - count("unshared");
@@ -87,7 +87,7 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
     : <p role="status">状態を読み込み中</p>}</main>;
 
   return <main className="content condition-page">{header}
-    <Summary members={data.members} />
+    <ConditionSummary members={data.members} />
     <section className="condition-card" aria-labelledby="condition-members">
       <header className="condition-spread"><h2 id="condition-members">メンバー</h2><small>余裕が少ない順</small></header>
       <div className="condition-scroll"><table>
@@ -98,7 +98,7 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
           return <tr key={member.id}>
             <th scope="row"><span className="condition-member"><span className="condition-initial" aria-hidden="true">{memberInitial(member.name)}</span>
               {member.name}{member.id === userId && "（あなた）"}</span></th>
-            <td><State member={member} /></td>
+            <td><ConditionState member={member} /></td>
             {shared && !shared.axes
               ? <td colSpan={2} className="condition-overall">軸の段階なし</td>
               : <><Axis axis="sleep" band={shared?.axes?.sleep} /><Axis axis="schedule" band={shared?.axes?.schedule} /></>}

@@ -107,3 +107,35 @@
 .type-list li > i { flex: none; width: 10px; height: 10px; border-radius: var(--radius-avatar); }
 .type-list li > strong { flex: 1 1 120px; min-width: 0; overflow-wrap: anywhere; }
 .type-list li > :is(.team-name-form, .task-delete) { flex: 1 1 100%; }
+
+.today-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr); align-items: start; gap: 16px; }
+.today-side { display: grid; gap: 16px; min-width: 0; }
+.today-card { display: grid; gap: 12px; min-width: 0; padding: 20px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); }
+.today-count { font-size: 32px; line-height: 1.2; white-space: nowrap; }
+.today-count small { margin-inline-start: 4px; font-weight: 400; }
+.today-meetings, .today-members { display: grid; margin: 0; padding: 0; list-style: none; }
+.today-meetings li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.today-meetings li:first-child { border-top: 0; }
+.today-meetings li[data-ended=true] { opacity: var(--done-opacity); }
+.today-meetings time { font-size: 20px; font-weight: 700; white-space: nowrap; }
+.today-meeting-title { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.today-meeting-title small { display: inline-flex; align-items: center; gap: 4px; }
+.today-meeting-title svg { width: 14px; height: 14px; }
+.today-muripo {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 4px 16px; white-space: nowrap;
+  color: var(--action); font-weight: 600; text-decoration: none; border: 1px solid var(--action); border-radius: var(--radius-button);
+}
+.today-muripo:hover { background: var(--action-soft); }
+.today-muripo svg { width: 18px; height: 18px; }
+.today-members { gap: 4px; }
+.today-members li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; }
+.today-card .text-link { display: inline-flex; align-items: center; min-height: 44px; }
+.today-member-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 1100px) {
+  .today-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .today-card { padding: 16px; }
+  .today-meetings li { grid-template-columns: minmax(0, 1fr) auto; }
+  .today-meetings time { grid-column: 1 / -1; font-size: 18px; }
+}
