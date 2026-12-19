@@ -5,6 +5,7 @@ import type { AppEnv } from "../src/auth";
 import { Db } from "../src/db";
 import { HttpError } from "../src/http";
 import { taskWithTree, type TaskWithTree } from "../src/models";
+import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { tasks } from "../src/routes/tasks";
 import { fakeScheduler } from "./fake-scheduler";
 import { fakeEditNode, fakeNode, fakeReplaceTree, project } from "./fake-task-tree";
@@ -38,7 +39,19 @@ interface Options {
   beforePlan?: (task: TaskWithTree) => void;
   failPlan?: "network" | "database" | "read";
   failFirstAction?: boolean;
+  context?: {
+    consent?: boolean;
+    memories?: object[];
+    related?: object[];
+    categories?: object[];
+    archived?: object[];
+    fail?: string;
+    slow?: string;
+  };
+  env?: Record<string, string>;
 }
+
+export const consented = { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: now };
 
 export function modelResult(value: object) {
   return Response.json({ choices: [{ message: { content: JSON.stringify(value) } }] });
@@ -49,16 +62,32 @@ export function setup(options: Options = {}) {
   const rpcBodies: unknown[] = [];
   const edited: unknown[] = [];
   const requested: string[] = [];
+  const searches: unknown[] = [];
+  const queries: string[] = [];
+  const embedded: unknown[] = [];
+  const queryId = crypto.randomUUID();
   const scheduler = fakeScheduler();
   const db = new Db("https://example.invalid", "", "", (url, init) => {
     const { pathname, searchParams } = new URL(url);
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : null;
     const table = pathname.slice("/rest/v1/".length);
     requested.push(`${init.method ?? "GET"} ${table}`);
+    queries.push(`${table}?${decodeURIComponent(searchParams.toString())}`);
     const json = (data: unknown) => Promise.resolve(Response.json(data));
     const filter = (name: string) => searchParams.get(name)?.slice(3);
     const matches = rows.filter(row => !filter("id") || filter("id") === row.id);
-    if (table === "fm_categories" || table === "fm_group_task_links") return json([]);
+    const context = options.context;
+    if (context?.fail === table) return Promise.resolve(new Response(null, { status: 503 }));
+    if (context?.slow === table) return new Promise<Response>(() => undefined);
+    if (table === "fm_profiles") return json(context?.consent === false || !context ? [] : [consented]);
+    if (table === "fm_memories") return json(context?.memories ?? []);
+    if (table === "fm_categories") return json(context?.categories ?? []);
+    if (table === "fm_query_embeddings") return json(init.method === "PATCH" ? [] : [{ id: queryId, text_hash: z.object({ text_hash: z.string() }).array().parse(body)[0]?.text_hash }]);
+    if (table === "rpc/fm_search_call_memories") {
+      searches.push(body);
+      return json(context?.related ?? []);
+    }
+    if (table === "fm_group_task_links") return json([]);
     if (table === "fm_task_kind_weights") {
       return json((options.weights ?? []).filter(row => (!filter("kind") || row.kind === filter("kind"))
         && (!searchParams.has("skip") || row.skip) && (!filter("source") || row.source === filter("source"))));
@@ -111,11 +140,18 @@ export function setup(options: Options = {}) {
       return json(matches);
     }
     if (table === "fm_task_nodes") {
-      return json(rows.flatMap(row => row.fm_task_nodes.filter(n => n.id === filter("id"))));
+      const taskIds = searchParams.get("task_id")?.slice(4, -1).split(",");
+      if (!taskIds) return json(rows.flatMap(row => row.fm_task_nodes.filter(n => n.id === filter("id"))));
+      const active = rows.flatMap(row => taskIds.includes(row.id) ? row.fm_task_nodes.map(n => ({ archived_at: null, ...n })) : []);
+      return json([...active, ...(context?.archived ?? [])]);
     }
     throw new Error("unexpected database request");
   });
-  const model = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(() => Promise.resolve(modelResult(options.answer ?? simple)));
+  const model = vi.fn<(url: string, init: RequestInit) => Promise<Response>>((url, init) => {
+    if (!url.startsWith("https://api.sarashina.ai/")) return Promise.resolve(modelResult(options.answer ?? simple));
+    embedded.push(typeof init.body === "string" ? JSON.parse(init.body) : null);
+    return Promise.resolve(Response.json({ data: [{ embedding: [3, 4, ...Array<number>(1534).fill(0)] }] }));
+  });
   vi.stubGlobal("fetch", model);
   const api = new Hono<AppEnv>().use(async (c, next) => {
     c.set("db", db);
@@ -127,9 +163,9 @@ export function setup(options: Options = {}) {
   });
   const send = (path: string, method: string, json?: unknown) => api.request(`/v1${path}`, {
     method, ...(json === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(json) }),
-  }, { TIME_ZONE: "Asia/Tokyo", ...scheduler.bindings });
+  }, { TIME_ZONE: "Asia/Tokyo", ...scheduler.bindings, ...options.env });
   const modelInput = () => {
-    const raw = model.mock.calls[0]?.[1].body;
+    const raw = model.mock.calls.find(([url]) => url.startsWith("https://api.openai.com/"))?.[1].body;
     if (typeof raw !== "string") throw new Error("missing model call");
     const { messages, response_format } = z.object({
       messages: z.tuple([z.object({ content: z.string() }), z.object({ content: z.string() })]),
@@ -138,7 +174,7 @@ export function setup(options: Options = {}) {
     return { system: messages[0].content, input: JSON.parse(messages[1].content) as unknown, schema: response_format.json_schema.schema };
   };
   return {
-    rows, db, model, modelInput, rpcBodies, edited, requested, scheduler, send,
+    rows, db, model, modelInput, rpcBodies, edited, requested, queries, searches, embedded, scheduler, send,
     post: (path: string, json?: unknown) => send(path, "POST", json),
     patch: (path: string, json: unknown) => send(path, "PATCH", json),
   };

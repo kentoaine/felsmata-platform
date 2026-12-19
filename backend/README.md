@@ -57,6 +57,21 @@ node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli
 cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts report
 ```
 
+## タスクの分解に渡す本人の文脈
+
+本人が外部の AI への送信に同意しているときだけ、分解の入力に `context` を足します。同意が無い、または 3 秒以内に取れないときは、題名・ゴール・種類・量・工程表だけで分解します。
+
+| 項目 | 中身 | 上限 |
+|---|---|---|
+| `memories` | 本人が承認した進め方（way）と事実（fact）。`SARASHINA_API_KEY` があり題名を送れるときは題名との類似順、そうでなければ進め方を先にして新しい順 | 5 件、各 200 文字 |
+| `past` | 同じ種類か題名の近い完了済みタスクの、本人が一つずつ完了にした行動（`did`）、本人が足した・直した節（`own`）、本人が外した行動（`removed`） | 2 件 |
+| `category` | タスクの区分の名前 | 1 件 |
+| `excerpt` | 取り込み元が渡した出どころの抜粋 | 400 文字 |
+
+場所と時間帯の好みは配置に使うもので、分解には渡しません。健康・位置・作業時間の見積もりに触れる文は除きます。
+
+`api` で `npm test -- decomposition-eval` を実行すると、架空のタスク 8 件について文脈なし・ありで OpenAI に送る本文を比べます。`DECOMPOSITION_EVAL_DIR=<出力先>` を付けると、Chat Completions にそのまま送れる JSON（`NN-<名前>.without.json` と `.with.json`）と差分の一覧（`context-diff.md`）を書き出します。外部には接続しません。
+
 ## ブッチングの無理ぽ
 
 判定には `TYPESAFE_API_KEY` を使います。本人の判定への同意と今日の段階が必要です。判定できない場合や判定が許さない場合も、本人が書いてコピーできます。
