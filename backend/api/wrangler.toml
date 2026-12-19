@@ -30,7 +30,7 @@ OPENAI_MODEL = "gpt-6-luna"
 ANTHROPIC_MODEL = "claude-opus-5-5"
 JEV_MODEL = "jev-1.13.0"
 SARASHINA_MODEL = "sarashina3.2-mini-thinking"
-MURIPO_SARASHINA_ENABLED = "false"
+MURIPO_SARASHINA_ENABLED = "true"
 # LINE 公式アカウントの公開 ID（@ から始まるベーシック ID）。空欄なら LINE は未設定。
 LINE_BOT_BASIC_ID = ""
 BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev"
