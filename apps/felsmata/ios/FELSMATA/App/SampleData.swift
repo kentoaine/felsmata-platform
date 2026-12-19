@@ -112,6 +112,18 @@ actor SampleServer {
         case ("POST", "tasks", 2):
             let input = try APIClient.decoder.decode(NewTaskInput.self, from: body)
             return try reply(tasks.create(input), status: 201)
+        case ("POST", "tasks", 6) where parts[3] == "questions" && parts[5] == "answer":
+            guard let found = index(of: parts[2]), let id = UUID(uuidString: parts[4]) else {
+                return try reply(["error": "task_not_found"], status: 404)
+            }
+            struct Input: Decodable { let option: Int?; let dismiss: Bool? }
+            let input = try APIClient.decoder.decode(Input.self, from: body)
+            do {
+                try tasks.answer(id, at: found, option: input.option, dismiss: input.dismiss)
+                return try reply(tasks.rows[found])
+            } catch APIClient.Failure.server(let status, let code) {
+                return try reply(["error": code], status: status)
+            }
         case ("GET", "tasks", 3), ("PATCH", "tasks", 3), ("DELETE", "tasks", 3), ("POST", "tasks", 4):
             guard let found = index(of: parts[2]) else { return try reply(["error": "task_not_found"], status: 404) }
             if method == "DELETE" {
