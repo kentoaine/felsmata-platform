@@ -15,7 +15,11 @@ const group = z.object({
 });
 const member = z.object({
   group_id: uuid, user_id: uuid, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]),
-  joined_at: timestamp.nullable(),
+  joined_at: timestamp.nullable(), display_name: z.string().nullable().default(null),
+});
+// 本人が入力した名前だけを受け取る。前後の空白を除いて20字（コードポイント）まで、制御文字なし。空は名前を消す。
+const displayName = z.strictObject({
+  display_name: z.string().trim().regex(/^\P{Cc}{0,20}$/u).nullable().transform(value => value || null),
 });
 const memberParam = groupParam.extend({ userId: uuid });
 const inviteParam = groupParam.extend({ inviteId: uuid });
@@ -57,6 +61,11 @@ export const groups = new Hono<AppEnv>()
   .get("/:groupId/members", validate("param", groupParam), async (c) => {
     const filter = groupFilter(c.req.valid("param").groupId);
     return c.json({ members: await c.var.db.select("fm_group_memberships", `${filter}&status=in.(active,pending)&order=user_id`, member) });
+  })
+  .put("/:groupId/display-name", validate("param", groupParam), validate("json", displayName), async (c) => {
+    const { groupId } = c.req.valid("param");
+    await c.var.db.rpc("fm_group_set_display_name", { p_group_id: groupId, p_name: c.req.valid("json").display_name }, z.unknown());
+    return c.body(null, 204);
   })
   .post("/:groupId/members/:userId/approve", validate("param", memberParam), async (c) => {
     const { groupId, userId } = c.req.valid("param");

@@ -342,3 +342,28 @@ it("個人タスクの一覧は team を返し、作成時の source=team は拒
   expect(list.status).toBe(200);
   expect(await list.json()).toEqual({ categories: [], tasks: [row] });
 });
+
+it("メンバーの一覧は本人が付けた表示名を返し、付けていない人は null にする", async () => {
+  const row = { group_id: groupId, user_id: memberId, role: "member", status: "active", joined_at: null };
+  const db = fakeDb([{ ...row, display_name: "さくら" }, { ...row, user_id: userId, display_name: null }]);
+  const res = await request("GET", `${base}/members`);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ members: [{ ...row, display_name: "さくら" }, { ...row, user_id: userId, display_name: null }] });
+  expect(db).toHaveBeenCalledOnce();
+});
+
+it("表示名は前後の空白を除いて20字までを本人の RPC に送り、空は名前を消す", async () => {
+  const db = fakeDb(null, 204);
+  const path = `${base}/display-name`;
+  for (const [input, sent] of [[" さくら ", "さくら"], ["𠮷".repeat(20), "𠮷".repeat(20)], ["　", null], [null, null]] as const) {
+    expect((await request("PUT", path, { display_name: input })).status).toBe(204);
+    expect(db.mock.lastCall?.[1].body).toBe(JSON.stringify({ p_group_id: groupId, p_name: sent }));
+  }
+  expect(db.mock.calls.every(([url]) => url.pathname === "/rest/v1/rpc/fm_group_set_display_name")).toBe(true);
+  db.mockClear();
+  for (const body of [{ display_name: "名".repeat(21) }, { display_name: "さく\nら" }, { display_name: 1 }, {},
+    { display_name: "さくら", user_id: memberId }]) {
+    expect((await request("PUT", path, body)).status).toBe(400);
+  }
+  expect(db).not.toHaveBeenCalled();
+});
