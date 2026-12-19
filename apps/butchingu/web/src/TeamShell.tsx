@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { startTransition, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Bell, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, Eye, House, ListTodo, Menu as MenuIcon, Plug, Plus, Settings, Settings2,
   ShieldCheck, SquareCheck, UserRound, Users, type LucideIcon,
@@ -230,11 +230,14 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   const current = creating ? "チームを作成" : page?.label ?? "チーム";
   const updateTeams = (updated: readonly Team[]) => setResult({ loader: listTeams, attempt, teams: updated });
 
-  let content: ReactNode;
-  if (creating) content = <CreateTeamPage onCreated={created => {
+  // 画面の移動は Router が transition で反映する。一覧の読み直しも同じ transition に入れ、
+  // 移動前の画面（作成フォームなど）を読み直しの結果で作り直さないようにする。
+  const reloadTeamsAt = (path: string) => startTransition(() => {
     setAttempt(value => value + 1);
-    void navigate(teamPath(created, "today"), { replace: true });
-  }} />;
+    void navigate(path, { replace: true });
+  });
+  let content: ReactNode;
+  if (creating) content = <CreateTeamPage onCreated={created => reloadTeamsAt(teamPath(created, "today"))} />;
   else if (section === "settings") content = <SettingsPage email={email} onSignOut={onSignOut} />;
   else if (section === "ai-consent") content = <MuripoConsentPage />;
   else if (section === "my-tasks") content = <AssignedTasksPage />;
@@ -245,10 +248,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   </main>;
   else if (section === "team") content = <TeamSettingsPage key={team.id} team={team} userId={userId}
     onRenamed={name => updateTeams(teams.map(item => item.id === team.id ? { ...item, name } : item))}
-    onLeft={() => {
-      setAttempt(value => value + 1);
-      void navigate("/", { replace: true });
-    }} />;
+    onLeft={() => reloadTeamsAt("/")} />;
   else if (section === "share") content = <SharePage key={team.id} team={team} teams={teams} />;
   else if (section === "notices") content = <NoticesPage key={team.id} team={team} />;
   else if (section === "condition") content = <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={readOnly} />;
