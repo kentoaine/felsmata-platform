@@ -167,6 +167,7 @@ final class AppModel {
     }
 
     func becameActive() async {
+        if storeOwner != nil { WatchLink.shared.resumePending() }
         if let store {
             let refresh = store.isLoaded ? await store.updateReminderAccess() : nil
             if refresh == nil { store.restoreFocus() }

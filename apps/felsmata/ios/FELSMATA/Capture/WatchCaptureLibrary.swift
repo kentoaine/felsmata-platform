@@ -6,6 +6,8 @@ struct CaptureNotice: Identifiable {
     let finishedAt: Date
     let text: String
     let canRetry: Bool
+    let detail: CaptureFailureDetail?
+    let isDeferred: Bool
 }
 
 struct CaptureEntry: Codable, Identifiable {
@@ -15,6 +17,9 @@ struct CaptureEntry: Codable, Identifiable {
     let owner: UUID?
     var attempt = 0
     var outcome: CaptureOutcome?
+    var detail: CaptureFailureDetail?
+    var deferred: Bool?
+    var savedTranscript: String?
     var needsReply = false
 
     var retainedSince: Date { receivedAt ?? finishedAt }
@@ -24,14 +29,17 @@ struct CaptureEntry: Codable, Identifiable {
         return !needsReply
     }
 
-    mutating func finish(with result: CaptureOutcome) {
+    mutating func finish(with result: CaptureOutcome, detail: CaptureFailureDetail? = nil) {
         attempt = max(1, attempt)
         outcome = result
+        self.detail = result.isRetryable ? detail : nil
+        deferred = false
+        if !result.isRetryable { savedTranscript = nil }
         needsReply = true
     }
 
     func recoveringInterruptedAttempt() -> Self? {
-        guard outcome == nil else { return nil }
+        guard outcome == nil, deferred != true else { return nil }
         var recovered = self
         recovered.finish(with: .apiFailed)
         return recovered
@@ -78,7 +86,9 @@ final class WatchCaptureLibrary {
         case .noTasks, .success:
             try removeIfPresent(audioURL(entry.id))
         default:
-            if !FileManager.default.fileExists(atPath: audioURL(entry.id).path) {
+            let hasAudio = FileManager.default.fileExists(atPath: audioURL(entry.id).path)
+            let hasTranscript = entry.savedTranscript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            if !hasAudio && !hasTranscript {
                 try remove(entry.id)
                 return
             }
@@ -118,16 +128,44 @@ final class WatchCaptureLibrary {
         owner = newOwner
     }
 
+    func entry(_ id: UUID) -> CaptureEntry? {
+        entries[id]
+    }
+
     var notices: [CaptureNotice] {
         guard let owner else { return [] }
         let visible = entries.values.filter { $0.owner == owner }
             .sorted { $0.retainedSince > $1.retainedSince }
         return visible.map { entry in
             let processing = active.contains(entry.id)
-            return CaptureNotice(id: entry.id, finishedAt: entry.finishedAt,
-                                 text: processing ? "タスクを探しています" : entry.outcome?.text ?? "録音を受信しました",
-                                 canRetry: !processing && entry.outcome?.isRetryable != false)
+            let isDeferred = !processing && entry.outcome == nil && entry.deferred == true
+            let text: String
+            if processing {
+                text = "タスクを探しています"
+            } else if isDeferred {
+                text = "あとで続きを処理します"
+            } else if let detail = entry.detail, entry.outcome?.isRetryable == true {
+                text = detail.text
+            } else {
+                text = entry.outcome?.text ?? "録音を受信しました"
+            }
+            return CaptureNotice(id: entry.id, finishedAt: entry.finishedAt, text: text,
+                                 canRetry: !processing && entry.outcome?.isRetryable != false,
+                                 detail: entry.detail, isDeferred: isDeferred)
         }
+    }
+
+    func resumableIDs(speechAuthorized: Bool) -> [UUID] {
+        guard let owner else { return [] }
+        return entries.values
+            .filter { entry in
+                guard entry.owner == owner, !active.contains(entry.id) else { return false }
+                if entry.outcome == nil && entry.deferred == true { return true }
+                if speechAuthorized && entry.detail?.requiresSpeechPermission == true { return true }
+                return false
+            }
+            .sorted { $0.retainedSince < $1.retainedSince }
+            .map(\.id)
     }
 
     var pendingReplies: [CaptureEntry] {
@@ -176,11 +214,27 @@ final class WatchCaptureLibrary {
         }
         guard entries[metadata.id] == nil else { return false }
         let entry = CaptureEntry(id: metadata.id, finishedAt: metadata.finishedAt, receivedAt: receivedAt, owner: lastOwner)
-        // 音声を引き取った瞬間に、再起動しても所有者と録音を復元できるようにする。
         try JSONEncoder().encode(entry).write(to: metadataURL(entry.id), options: .atomic)
         try FileManager.default.moveItem(at: file, to: audioURL(entry.id))
         entries[entry.id] = entry
         return true
+    }
+
+    func saveTranscript(_ id: UUID, transcript: String) throws {
+        guard var entry = entries[id] else { return }
+        entry.savedTranscript = transcript
+        try save(entry)
+    }
+
+    func deferProcessing(_ id: UUID, transcript: String? = nil) throws {
+        active.remove(id)
+        guard var entry = entries[id] else { return }
+        entry.outcome = nil
+        entry.detail = nil
+        entry.deferred = true
+        entry.needsReply = false
+        if let transcript { entry.savedTranscript = transcript }
+        try save(entry)
     }
 
     func begin(_ id: UUID) throws -> CaptureEntry? {
@@ -188,16 +242,18 @@ final class WatchCaptureLibrary {
               !active.contains(id), entry.outcome?.isRetryable != false else { return nil }
         entry.attempt += 1
         entry.outcome = nil
+        entry.detail = nil
+        entry.deferred = false
         entry.needsReply = false
         try save(entry)
         active.insert(id)
         return entry
     }
 
-    func finish(_ id: UUID, outcome: CaptureOutcome) throws {
+    func finish(_ id: UUID, outcome: CaptureOutcome, detail: CaptureFailureDetail? = nil) throws {
         defer { active.remove(id) }
         guard var entry = entries[id] else { return }
-        entry.finish(with: outcome)
+        entry.finish(with: outcome, detail: detail)
         try save(entry)
         if !outcome.isRetryable { try removeIfPresent(audioURL(id)) }
     }

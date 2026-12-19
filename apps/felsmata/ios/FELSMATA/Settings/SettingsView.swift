@@ -56,6 +56,7 @@ struct SettingsView: View {
                             .background(Theme.surface)
                             .navigationTitle("タスクの取り込み")
                     }
+                    link("Watch の録音", "applewatch", Theme.lavender, value: CapturePermissions.summary) { WatchCaptureSettings() }
                     link("AI エージェント", "sparkles", Theme.lavender) { AgentSettings() }
                     link("チームへの共有", "person.2.fill", Theme.fill) { ShareSettings() }
                 }
