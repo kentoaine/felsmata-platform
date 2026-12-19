@@ -20,6 +20,7 @@ export interface TaskRepository {
   unshare(groupId: string, groupTaskId: string): Promise<void>;
   create(groupId: string, draft: TaskDraft): Promise<string>;
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
+  remove(groupId: string, taskId: string): Promise<void>;
   plan(groupId: string, taskId: string): Promise<string>;
   suggestDistribution(groupId: string): Promise<TaskSuggestion[]>;
   assign(groupId: string, taskId: string, userId: string, selected: boolean, options?: { ifUnassigned: boolean }): Promise<void>;
@@ -51,6 +52,10 @@ export type GroupMember = z.infer<typeof memberRows>["members"][number];
 const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
 const groupPath = (id: string) => `/v1/groups/${encodeURIComponent(id)}` as const;
 export const listGroupMembers = (groupId: string) => readJson(apiRequest(`${groupPath(groupId)}/members`), memberRows);
+export async function listTaskTypes(groupId: string): Promise<TaskType[]> {
+  const { types } = await readJson(apiRequest(`${groupPath(groupId)}/task-types`), typeRows);
+  return types.map(row => ({ id: row.id, name: row.name, color: row.color_token }));
+}
 const taskPath = (group: string, id: string) => `${groupPath(group)}/tasks/${encodeURIComponent(id)}` as const;
 
 export { groupPath };
@@ -58,10 +63,8 @@ export { groupPath };
 export const taskRepository: TaskRepository = {
   async load(groupId) {
     const group = groupPath(groupId);
-    const [{ tasks: rows }, { types }, { members }] = await Promise.all([
-      readJson(apiRequest(`${group}/tasks`), taskRows),
-      readJson(apiRequest(`${group}/task-types`), typeRows),
-      listGroupMembers(groupId),
+    const [{ tasks: rows }, types, { members }] = await Promise.all([
+      readJson(apiRequest(`${group}/tasks`), taskRows), listTaskTypes(groupId), listGroupMembers(groupId),
     ]);
     const tasks = rows.map(row => ({
       id: row.id, groupId: row.group_id, kind: row.scope, title: row.title, typeId: row.type_id,
@@ -74,8 +77,7 @@ export const taskRepository: TaskRepository = {
       if (task.linkDirection === "to_group" && task.linkedFmTaskId) taskLinks.set(task.linkedFmTaskId, task.id);
     }
     return {
-      taskLinks, tasks,
-      types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
+      taskLinks, tasks, types,
       members: members.filter(row => row.status === "active").map(row => ({
         id: row.user_id, name: memberName(row.user_id), role: row.role,
       })),
@@ -93,6 +95,9 @@ export const taskRepository: TaskRepository = {
   },
   async update(groupId, taskId, patch) {
     await apiRequest(taskPath(groupId, taskId), json("PATCH", { status: patch.status, start_at: patch.startAt, due_at: patch.dueAt }));
+  },
+  async remove(groupId, taskId) {
+    await apiRequest(taskPath(groupId, taskId), { method: "DELETE" });
   },
   async plan(groupId, taskId) {
     const response = apiRequest(`${taskPath(groupId, taskId)}/plan`, { method: "POST" });
