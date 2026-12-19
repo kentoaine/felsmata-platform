@@ -38,6 +38,15 @@ struct WatchHomeView: View {
                     }
                 }
                 .buttonStyle(.plain)
+            } else if model.phoneSpeechReady == false {
+                VStack(spacing: 2) {
+                    face.frame(height: 42)
+                    Label("iPhone で音声認識を許可", systemImage: "iphone")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.text2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
             } else {
                 face.frame(height: 62)
             }
@@ -235,151 +244,6 @@ struct WatchCallView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Theme.text2)
                     .padding(.top, 2)
-            }
-            .padding(.horizontal, 4)
-        }
-    }
-}
-
-struct WatchRecordView: View {
-    @Environment(WatchModel.self) private var model
-    let close: () -> Void
-    private static let levels: [CGFloat] = [0.3, 0.7, 0.45, 0.9, 0.6, 0.35, 0.8, 0.5, 0.65]
-
-    var body: some View {
-        Group {
-            switch model.recordPhase {
-            case .idle, .sendingSelection: ProgressView().tint(Theme.lavender)
-            case .recording(let startedAt): recording(startedAt)
-            case .capture(let capture):
-                switch capture.phase {
-                case .extracting: extracting
-                case .checkOnPhone:
-                    WatchDoneView(symbol: "iphone", text: "iPhone で確認", close: close)
-                case .transferFailed:
-                    WatchDoneView(symbol: "iphone.slash", text: "録音を送れませんでした") { finish() }
-                case .result(.success): review
-                case .result(let outcome):
-                    WatchDoneView(symbol: outcome.symbol, text: outcome.text, close: close)
-                }
-            case .selectionSent:
-                WatchDoneView(symbol: "checkmark", text: "選択を iPhone に送りました") { finish() }
-            case .checkSelectionOnPhone:
-                WatchDoneView(symbol: "iphone", text: "iPhone で確認") { finish() }
-            case .failed:
-                WatchDoneView(symbol: "exclamationmark.triangle", text: "録音を送れなかった") { finish() }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg.ignoresSafeArea())
-        .toolbar(.hidden, for: .navigationBar)
-    }
-
-    private func finish() {
-        model.resetRecording()
-        close()
-    }
-
-    private func recording(_ startedAt: Date) -> some View {
-        TimelineView(.periodic(from: startedAt, by: 0.5)) { context in
-            let ticks = Int(context.date.timeIntervalSince(startedAt) * 2)
-            VStack(spacing: 8) {
-                Label("録音中", systemImage: "mic.fill")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Theme.lavender)
-                Text(clock(max(0, ticks / 2)))
-                    .font(.system(size: 38, weight: .bold))
-                    .monospacedDigit()
-                HStack(alignment: .center, spacing: 4) {
-                    ForEach(0..<Self.levels.count, id: \.self) { index in
-                        Capsule()
-                            .fill(Theme.lavender)
-                            .frame(width: 5, height: 30 * Self.levels[(index + max(0, ticks)) % Self.levels.count])
-                    }
-                }
-                .frame(height: 30)
-                .animation(.easeInOut(duration: 0.4), value: ticks)
-                .accessibilityHidden(true)
-                WatchRoundButton(symbol: "stop.fill", label: "録音を終える", size: 52,
-                                 background: Theme.caution, foreground: .white) { model.stopRecording() }
-            }
-        }
-    }
-
-    private var extracting: some View {
-        VStack(spacing: 10) {
-            Image("face_smile")
-                .resizable()
-                .scaledToFit()
-                .frame(height: 64)
-                .accessibilityHidden(true)
-            ProgressView()
-                .tint(Theme.lavender)
-            Text("タスクを探しています")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(Theme.text2)
-            Button("閉じる", action: close)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text3)
-                .buttonStyle(.plain)
-        }
-    }
-
-    private var review: some View {
-        ScrollView {
-            VStack(spacing: 6) {
-                Label("Inbox に \(model.candidates.count)件", systemImage: "tray.and.arrow.down")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(Theme.action)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                ForEach(model.candidates) { item in
-                    let isOn = model.kept.contains(item.id)
-                    Button {
-                        if isOn { model.kept.remove(item.id) } else { model.kept.insert(item.id) }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 20))
-                                .foregroundStyle(isOn ? Theme.action : Theme.text3)
-                            Text(item.title)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(isOn ? .white : Theme.text3)
-                                .lineLimit(2)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!model.isReachable)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
-                Button {
-                    if model.kept.count == model.candidates.count {
-                        finish()
-                    } else {
-                        model.confirmCandidates(keeping: model.kept)
-                    }
-                } label: {
-                    Label("\(model.kept.count)", systemImage: "checkmark")
-                        .font(.system(size: 16, weight: .bold))
-                        .monospacedDigit()
-                }
-                .tint(Theme.fill)
-                .disabled(model.kept.isEmpty)
-                .accessibilityLabel("\(model.kept.count)件を Inbox に残す")
-                Button(model.isReachable ? "すべて外す" : "iPhone で確認") {
-                    if model.isReachable {
-                        model.confirmCandidates(keeping: [])
-                    } else {
-                        finish()
-                    }
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.text3)
-                .buttonStyle(.plain)
-                .padding(.top, 2)
             }
             .padding(.horizontal, 4)
         }

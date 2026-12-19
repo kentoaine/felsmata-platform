@@ -188,6 +188,7 @@ final class AppModel {
     func becameActive() async {
         store?.restoreFocus()
         PlaceReader.shared.refresh()
+        WatchLink.shared.resumePending()
         if let store, !store.isLoaded, !store.failed, storeOwner != nil {
             await loadForDisplay(store)
             return
