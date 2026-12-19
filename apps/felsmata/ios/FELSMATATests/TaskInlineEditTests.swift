@@ -48,6 +48,37 @@ struct TaskInlineEditTests {
         #expect(schedule.count == 1 && schedule["dueAt"] as? String == Timestamp.format(date))
         let clear = try body(.deadline(nil))
         #expect(clear.count == 1 && clear["dueAt"] is NSNull)
+        let start = try body(.start(date))
+        #expect(start.count == 1 && start["plannedAt"] as? String == Timestamp.format(date))
+        let unscheduled = try body(.start(nil))
+        #expect(unscheduled.count == 1 && unscheduled["plannedAt"] is NSNull)
+        for patch in [TaskPatch(title: "発表"), .start(date), .start(nil), .deadline(nil)] {
+            let data = try APIClient.encoder.encode(patch)
+            let decoded = try APIClient.decoder.decode(TaskPatch.self, from: data)
+            #expect(decoded.dueAt == patch.dueAt)
+            #expect(decoded.plannedAt == patch.plannedAt)
+        }
+    }
+
+    @MainActor @Test func startCanBeSetMovedAndRemovedIndependentlyOfDeadline() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let start = TaskStartTime.proposed(nil).addingTimeInterval(3600)
+        let due = start.addingTimeInterval(86400)
+        let draft = TaskAddDraft(title: "資料の図", hasDue: true, due: due, plannedAt: start)
+        var created: UUID?
+        try await store.addTask(draft.input(categoryID: nil)) { created = $0 }.value
+        let id = try #require(created)
+        let original = try #require(store.task(id))
+        #expect(original.plannedAt == start)
+        for date in [start.addingTimeInterval(3600), nil, start] {
+            try await store.editTree(.root(.start(date)), in: id)
+            await store.load()
+            let result = try #require(store.task(id))
+            #expect(result.plannedAt == date)
+            #expect(result.dueAt == original.dueAt)
+            #expect(result.nodes == original.nodes)
+        }
     }
 
     @MainActor @Test func editingDoesNotOverwriteTheServerGoalActionsStartOrOtherFields() async throws {
@@ -196,6 +227,35 @@ extension TaskListingTests {
         let saved = try #require(store.task(item.id)?.dueAt)
         #expect(calendar.isDate(saved, inSameDayAs: now))
         #expect(ClockTime.minutes(saved) == (timed ? 10 * 60 + 15 : 23 * 60 + 59))
+        #expect(store.task(item.id)?.plannedAt == item.plannedAt)
+        #expect(!toggled)
+    }
+
+    @Test(arguments: [false, true])
+    func tappingStartOpensCalendarAndWaitsForConfirmation(hasStart: Bool) async throws {
+        let store = try #require(SampleData.store())
+        let now = Date.now
+        let initial = hasStart ? now.addingTimeInterval(3600) : nil
+        try await store.addTask(NewTaskInput(title: "資料", plannedAt: initial)).value
+        let item = try #require(store.tasks.first { $0.title == "資料" })
+        var toggled = false
+        let card = TaskCard(task: item, isOpen: false, undo: nil, swipe: .constant(.closed), toggle: { toggled = true }, retain: {})
+        let (window, host) = try mounted(card.environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        let label = item.start.map { "\($0)に始める" } ?? "始める時刻を設定"
+        let start = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == label })
+        #expect(start.accessibilityTraits.contains(.button))
+        #expect(start.accessibilityFrame.width >= 44 && start.accessibilityFrame.height >= 44)
+        try #require(start.accessibilityActivate())
+        try await waitUntil("始める時刻のカレンダーが開く") {
+            guard let modal = host.presentedViewController else { return false }
+            return modal.transitionCoordinator == nil && subview(UICalendarView.self, in: modal.view) != nil
+        }
+        let modal = try #require(host.presentedViewController)
+        let view = try #require(subview(UICalendarView.self, in: modal.view))
+        let selection = try #require(view.selectionBehavior as? UICalendarSelectionSingleDate)
+        let day = Calendar.current.dateComponents([.year, .month, .day], from: now.addingTimeInterval(86400))
+        selection.delegate?.dateSelection(selection, didSelectDate: day)
         #expect(store.task(item.id)?.plannedAt == item.plannedAt)
         #expect(!toggled)
     }

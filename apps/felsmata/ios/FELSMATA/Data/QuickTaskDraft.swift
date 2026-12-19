@@ -28,13 +28,11 @@ struct QuickTaskDraft {
     }
 
     func input(categoryID: UUID?, now: Date = .now, calendar: Calendar = .current) -> NewTaskInput? {
-        let draft = TaskAddDraft(title: title, hasDue: dismissed == nil && suggestion?.starts != true, due: suggestion?.date ?? now)
-        guard draft.canSave(spec: nil) else { return nil }
+        let draft = TaskAddDraft(title: title, hasDue: dismissed == nil && suggestion?.starts != true,
+                                 due: suggestion?.date ?? now, plannedAt: suggestion?.starts == true ? suggestion?.date : nil)
+        guard draft.canSave(spec: nil, now: now) else { return nil }
         var input = draft.input(categoryID: categoryID, calendar: calendar)
-        if let suggestion, suggestion.timed {
-            if suggestion.starts { input.plannedAt = suggestion.date }
-            else { input.dueAt = suggestion.date }
-        }
+        if let suggestion, suggestion.timed, !suggestion.starts { input.dueAt = suggestion.date }
         return input
     }
 

@@ -6,11 +6,14 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
 import {
-  authorizationUrl, grant, listDatabases, NOTION_CALLBACK_PATH, NotionUnauthorized, openRows, openState, revoke, sealState,
+  authorizationUrl, grant, listDatabases, NOTION_CALLBACK_PATH, NotionUnauthorized,
+  openRows, openState, revoke, sealState,
   type TokenGrant,
 } from "../notion";
+import { listSources, openAllCandidates, openPageTodos } from "../notion-pages";
 
 const APP_RETURN = "felsmata://notion";
+const notionIdParam = z.object({ id: z.string().regex(/^[0-9a-f-]{32,36}$/i) });
 const tokenRow = z.object({ access_token: z.string(), refresh_token: z.string().nullable() });
 const savedRow = z.object({ user_id: z.uuid() });
 const statusRow = z.object({ workspace_name: z.string() });
@@ -95,13 +98,39 @@ export const notion = new Hono<AppEnv>()
     const databases = await withNotion(c.var.db, c.env, listDatabases);
     return c.json({ databases });
   })
-  .get("/notion/databases/:id/rows", zValidator("param", z.object({ id: z.string().regex(/^[0-9a-f-]{32,36}$/i) })), async (c) => {
+  .get("/notion/sources", async (c) => {
+    const sources = await withNotion(c.var.db, c.env, listSources);
+    return c.json({ sources });
+  })
+  .get("/notion/candidates", async (c) => {
+    const [bundle, imported] = await Promise.all([
+      withNotion(c.var.db, c.env, (token) => openAllCandidates(token, c.env.TIME_ZONE)),
+      importedIds(c.var.db),
+    ]);
+    return c.json({
+      sources: bundle.sources,
+      rows: bundle.rows.filter((row) => !imported.has(row.externalId)),
+      truncated: bundle.truncated,
+    });
+  })
+  .get("/notion/databases/:id/rows", zValidator("param", notionIdParam), async (c) => {
     const id = c.req.valid("param").id;
     const [rows, imported] = await Promise.all([
       withNotion(c.var.db, c.env, (token) => openRows(token, id, c.env.TIME_ZONE)),
       importedIds(c.var.db),
     ]);
     return c.json({ rows: rows.filter((row) => !imported.has(row.externalId)) });
+  })
+  .get("/notion/pages/:id/rows", zValidator("param", notionIdParam), async (c) => {
+    const id = c.req.valid("param").id;
+    const [result, imported] = await Promise.all([
+      withNotion(c.var.db, c.env, (token) => openPageTodos(token, id, c.env.TIME_ZONE)),
+      importedIds(c.var.db),
+    ]);
+    return c.json({
+      rows: result.rows.filter((row) => !imported.has(row.externalId)),
+      truncated: result.truncated,
+    });
   });
 
 /** Notion の認可画面からの戻り先。利用者のトークンは届かないので、検証した code と state をアプリに渡すだけにする。 */

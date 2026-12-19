@@ -138,6 +138,19 @@ describe("Notion の接続", () => {
     expect(calls[1]?.body).toMatchObject({ access_token: "access-1", refresh_token: "refresh-1", bot_id: "bot", workspace_name: "研究室" });
   });
 
+  it("refresh_token のキーが無い応答でも接続できる", async () => {
+    const state = (await authorize()).searchParams.get("state") ?? "";
+    const calls = stubFetch(
+      (url) => url.href === "https://api.notion.com/v1/oauth/token"
+        ? Response.json({ access_token: "access-1", bot_id: "bot", workspace_name: "研究室", token_type: "bearer" })
+        : undefined,
+      (url, init) => url.href.startsWith(tokensURL) && init.method === "POST" ? Response.json([{ user_id: userId }]) : undefined,
+    );
+    const response = await post("/v1/notion/connect", { code: "c-1", state });
+    expect(response.status).toBe(200);
+    expect(calls[1]?.body).toMatchObject({ access_token: "access-1", refresh_token: null, bot_id: "bot" });
+  });
+
   it("別の利用者に発行した state では接続できない", async () => {
     currentUser = otherUser;
     const state = (await authorize()).searchParams.get("state") ?? "";
@@ -222,6 +235,7 @@ describe("Notion のデータベース", () => {
 });
 
 const statusSchema = {
+  title: [{ plain_text: "授業の課題" }],
   properties: {
     名前: { id: "title", type: "title" },
     締切: { id: "due", type: "date" },
@@ -287,8 +301,14 @@ describe("Notion の行", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       rows: [
-        { externalId: "notion:p-1", title: "統計の課題", dueAt: "2026-12-15T14:59:00.000Z", goal: "第3章の演習", labels: ["統計学", "授業", "提出"] },
-        { externalId: "notion:p-2", title: "実験ノートの整理", dueAt: "2026-12-12T01:00:00.000Z", goal: "", labels: ["研究"] },
+        {
+          externalId: "notion:p-1", title: "統計の課題", dueAt: "2026-12-15T14:59:00.000Z", goal: "第3章の演習",
+          labels: ["統計学", "授業", "提出"], sourceType: "database", sourceId: dataSourceId, sourceTitle: "授業の課題",
+        },
+        {
+          externalId: "notion:p-2", title: "実験ノートの整理", dueAt: "2026-12-12T01:00:00.000Z", goal: "",
+          labels: ["研究"], sourceType: "database", sourceId: dataSourceId, sourceTitle: "授業の課題",
+        },
       ],
     });
     const queries = calls.filter((call) => call.url.pathname.endsWith("/query"));
@@ -311,6 +331,144 @@ describe("Notion の行", () => {
     expect(calls.find((call) => call.url.pathname.endsWith("/query"))?.body).toMatchObject({
       filter: { property: "完了", checkbox: { equals: false } },
     });
+  });
+
+  it("列 ID に % を含んでも filter_properties を二重エンコードしない", async () => {
+    const encodedSchema = {
+      title: [{ plain_text: "研究メモ" }],
+      properties: {
+        名前: { id: "title", type: "title" },
+        締切: { id: "%3AUPp", type: "date" },
+        メモ: { id: "f%5C%5C%3Ap", type: "rich_text" },
+        タグ: { id: "a%25b", type: "multi_select" },
+      },
+    };
+    const encodedPage = {
+      object: "page",
+      id: "p-encoded",
+      properties: {
+        名前: { id: "title", type: "title", title: [{ plain_text: "論文の下読み" }] },
+        締切: { id: "%3AUPp", type: "date", date: { start: "2026-12-20", end: null } },
+        メモ: { id: "f%5C%5C%3Ap", type: "rich_text", rich_text: [{ plain_text: "図2を確認" }] },
+        タグ: { id: "a%25b", type: "multi_select", multi_select: [{ name: "研究" }] },
+      },
+    };
+    const calls = stubFetch(savedToken(), imported([]), notionRows(encodedSchema, [[encodedPage]]));
+    const response = await request(`/v1/notion/databases/${dataSourceId}/rows`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      rows: [{
+        externalId: "notion:p-encoded", title: "論文の下読み", dueAt: "2026-12-20T14:59:00.000Z",
+        goal: "図2を確認", labels: ["研究"], sourceType: "database", sourceId: dataSourceId, sourceTitle: "研究メモ",
+      }],
+    });
+    const queryUrl = calls.find((call) => call.url.pathname.endsWith("/query"))?.url;
+    expect(queryUrl?.search).toBe(
+      "?filter_properties=title&filter_properties=%3AUPp&filter_properties=f%5C%5C%3Ap&filter_properties=a%25b",
+    );
+    expect(queryUrl?.search).not.toContain("%253A");
+  });
+
+  it("完了ではない名前の checkbox 列（重要・公開・未完了）で行を除外しない", async () => {
+    const schema = {
+      properties: {
+        名前: { id: "title", type: "title" },
+        重要: { id: "imp", type: "checkbox" },
+        公開: { id: "pub", type: "checkbox" },
+        未完了: { id: "todo", type: "checkbox" },
+      },
+    };
+    const rows = [[{
+      object: "page",
+      id: "p-important",
+      properties: {
+        名前: { id: "title", type: "title", title: [{ plain_text: "発表スライド" }] },
+        重要: { id: "imp", type: "checkbox", checkbox: true },
+        公開: { id: "pub", type: "checkbox", checkbox: true },
+        未完了: { id: "todo", type: "checkbox", checkbox: true },
+      },
+    }]];
+    const calls = stubFetch(savedToken(), imported([]), notionRows(schema, rows));
+    const response = await request(`/v1/notion/databases/${dataSourceId}/rows`);
+    const body: { rows: { title: string }[] } = await response.json();
+    expect(body.rows.map((row) => row.title)).toEqual(["発表スライド"]);
+    expect(calls.find((call) => call.url.pathname.endsWith("/query"))?.body).not.toHaveProperty("filter");
+  });
+
+  it("status のグループ名が日本語の完了でも完了行を除き、判断できないグループ名なら除外しない", async () => {
+    const localized = {
+      properties: {
+        名前: { id: "title", type: "title" },
+        進捗: {
+          id: "st", type: "status",
+          status: {
+            options: [{ id: "o1", name: "作業中" }, { id: "o2", name: "終わり" }],
+            groups: [{ name: "進行中", option_ids: ["o1"] }, { name: "完了", option_ids: ["o2"] }],
+          },
+        },
+      },
+    };
+    stubFetch(savedToken(), imported([]), notionRows(localized, [[
+      page("p-1", { title: "残っている", status: "作業中" }),
+      page("p-2", { title: "終わった", status: "終わり" }),
+    ]]));
+    const localizedRes: { rows: { title: string }[] } = await (await request(`/v1/notion/databases/${dataSourceId}/rows`)).json();
+    expect(localizedRes.rows.map((row) => row.title)).toEqual(["残っている"]);
+
+    const ambiguous = {
+      properties: {
+        名前: { id: "title", type: "title" },
+        分類: {
+          id: "st", type: "status",
+          status: {
+            options: [{ id: "o1", name: "案" }, { id: "o2", name: "確定" }],
+            groups: [{ name: "A", option_ids: ["o1"] }, { name: "B", option_ids: ["o2"] }],
+          },
+        },
+      },
+    };
+    stubFetch(savedToken(), imported([]), notionRows(ambiguous, [[
+      page("p-1", { title: "案の項目", status: "案" }),
+      page("p-2", { title: "確定の項目", status: "確定" }),
+    ]]));
+    const ambiguousRes: { rows: { title: string }[] } = await (await request(`/v1/notion/databases/${dataSourceId}/rows`)).json();
+    expect(ambiguousRes.rows.map((row) => row.title)).toEqual(["案の項目", "確定の項目"]);
+  });
+
+  it("ステータス名の select 列で完了値だけを除き、一般の select 列は除外しない", async () => {
+    const schema = {
+      properties: {
+        名前: { id: "title", type: "title" },
+        ステータス: { id: "subj", type: "select" },
+      },
+    };
+    stubFetch(savedToken(), imported([]), notionRows(schema, [[
+      page("p-1", { title: "まだ途中", subject: "進行中" }),
+      page("p-2", { title: "すでに済んだ", subject: "完了" }),
+    ]]));
+    const res: { rows: { title: string }[] } = await (await request(`/v1/notion/databases/${dataSourceId}/rows`)).json();
+    expect(res.rows.map((row) => row.title)).toEqual(["まだ途中"]);
+  });
+
+  it("429 は短い Retry-After なら再試行し、長ければ 429 を返す", async () => {
+    let attempts = 0;
+    stubFetch(savedToken(), (url) => {
+      if (url.href !== "https://api.notion.com/v1/search") return undefined;
+      attempts += 1;
+      if (attempts === 1) return new Response(null, { status: 429, headers: { "Retry-After": "0" } });
+      return Response.json({ results: [], has_more: false, next_cursor: null });
+    });
+    expect((await request("/v1/notion/databases")).status).toBe(200);
+    expect(attempts).toBe(2);
+
+    stubFetch(savedToken(), (url) => (
+      url.href === "https://api.notion.com/v1/search"
+        ? new Response(null, { status: 429, headers: { "Retry-After": "30" } })
+        : undefined
+    ));
+    const limited = await request("/v1/notion/databases");
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: "notion_rate_limited" });
   });
 
   it("データベースの ID の形でなければ Notion を呼ばない", async () => {

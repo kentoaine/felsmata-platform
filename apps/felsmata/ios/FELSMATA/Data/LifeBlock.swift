@@ -52,15 +52,17 @@ struct LifeBlock: Codable, Equatable, Identifiable {
     let id: UUID
     let kind: Kind
     var name: String
+    var place: PlaceLabel?
     let blocksTasks: Bool
     let blocksCalls: Bool
     var schedule: Schedule
 
-    init(id: UUID = UUID(), kind: Kind, name: String = "", blocksTasks: Bool = true,
+    init(id: UUID = UUID(), kind: Kind, name: String = "", place: PlaceLabel? = nil, blocksTasks: Bool = true,
          blocksCalls: Bool = true, schedule: Schedule) {
         self.id = id
         self.kind = kind
         self.name = name
+        self.place = place
         self.blocksTasks = kind.blocksTasks(blocksTasks)
         self.blocksCalls = blocksCalls
         self.schedule = schedule
@@ -71,6 +73,7 @@ struct LifeBlock: Codable, Equatable, Identifiable {
         try self.init(id: values.decode(UUID.self, forKey: .id),
                       kind: values.decode(Kind.self, forKey: .kind),
                       name: values.decode(String.self, forKey: .name),
+                      place: values.decodeIfPresent(PlaceLabel.self, forKey: .place),
                       blocksTasks: values.decode(Bool.self, forKey: .blocksTasks),
                       blocksCalls: values.decode(Bool.self, forKey: .blocksCalls),
                       schedule: values.decode(Schedule.self, forKey: .schedule))

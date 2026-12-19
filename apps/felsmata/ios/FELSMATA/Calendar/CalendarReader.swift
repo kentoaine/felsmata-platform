@@ -1,5 +1,24 @@
+import CoreLocation
 import EventKit
 import Foundation
+
+struct CalendarPlace: Equatable {
+    let label: PlaceLabel
+    let savedID: UUID?
+
+    init?(point: CLLocation?, location: String?, title: String?, places: [SavedPlace]) {
+        let fields = [location, title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let closest = point.flatMap { SavedPlace.nearest(to: $0, in: places) }
+        let match = closest ?? places.filter { place in
+            guard let name = place.name, !name.isEmpty else { return false }
+            return fields.contains { $0.localizedStandardContains(name) }
+        }.max { ($0.name?.count ?? 0) < ($1.name?.count ?? 0) }
+        guard match != nil || !fields.isEmpty else { return nil }
+        label = match?.label ?? .away
+        savedID = match?.id
+    }
+}
 
 /// iPhone のカレンダー（Google カレンダーを iPhone に追加していれば、それも含む）から予定の時間帯を読む。
 struct CalendarReader {
@@ -11,14 +30,21 @@ struct CalendarReader {
         (try? await store.requestFullAccessToEvents()) ?? false
     }
 
-    func events(from start: Date, to end: Date) -> [BusyInterval] {
+    func events(from start: Date, to end: Date, places: [SavedPlace]?) -> [BusyInterval] {
         guard Self.isAuthorized else { return [] }
         return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
             .filter { event in
                 !event.isAllDay && event.availability != .free && event.status != .canceled
                     && event.attendees?.first(where: \.isCurrentUser)?.participantStatus != .declined
             }
-            .map { BusyInterval(start: $0.startDate, end: $0.endDate, title: String(($0.title ?? "").prefix(80))) }
+            .map { event in
+                let place = places.flatMap {
+                    CalendarPlace(point: event.structuredLocation?.geoLocation, location: event.location,
+                                  title: event.structuredLocation?.title, places: $0)
+                }
+                return BusyInterval(start: event.startDate, end: event.endDate,
+                                    title: String((event.title ?? "").prefix(80)), place: place)
+            }
             .sorted { $0.start < $1.start }
     }
 }

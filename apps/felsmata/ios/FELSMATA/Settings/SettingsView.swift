@@ -42,6 +42,8 @@ struct SettingsView: View {
                     link("進め方", "slider.horizontal.3", Theme.blue) { WorkStyleSettings() }
                 }
                 Section("生活") {
+                    ReminderSettingsRow()
+                        .listRowBackground(Theme.surface2)
                     link("起床・就寝", "bed.double.fill", Theme.lavender, value: sleepTimes) { SleepSettings() }
                     link("生活の時間帯", "clock.fill", Theme.fill) { LifeBlockSettings() }
                     link("集中", "timer", Theme.blue, value: FocusShield.isOn ? "制限あり" : nil) { FocusSettings() }
@@ -54,6 +56,7 @@ struct SettingsView: View {
                             .background(Theme.surface)
                             .navigationTitle("タスクの取り込み")
                     }
+                    link("Watch の録音", "applewatch", Theme.lavender, value: CapturePermissions.summary) { WatchCaptureSettings() }
                     link("AI エージェント", "sparkles", Theme.lavender) { AgentSettings() }
                     link("チームへの共有", "person.2.fill", Theme.fill) { ShareSettings() }
                 }

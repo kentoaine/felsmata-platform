@@ -41,14 +41,20 @@ enum SettingsCopy {
     """
     static let calendarSharing = "同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送り、記憶の検索には Sarashina にも送ります。"
     static let placeSharing = "「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。"
+    static let placeDetails = """
+    \(placeSharing)着信の予約では「出先」と「その他」を「外」にまとめます。計画と通話の開始、集中の記録、作業の提案では、この2つを分けて扱います。
+    """
+    static let watchRecording = """
+    Apple Watch の録音はこのiPhoneの中で文字にして、音声を消します。タスク候補を探すため、音声はサーバーに送らず、文字にした内容だけをサーバー経由で OpenAI に送ります。
+    """
     static let aiPrivacy = """
-    \(calendarSharing)\(placeSharing)
+    \(calendarSharing)\(placeDetails)
     AI の利用がオフでも、\(wakeSharing)心拍などの健康の実測値は送りません。
     話した内容は音声や文字起こしに含まれます。通話で話した場所の名前や予定のタイトルも、承認した記憶に含まれる場合は次の通話やタスクの整理に使います。
     """
     static let aiChoice = "オフでも、カレンダーから予定の名前を送らずに通話できます。同意は設定でいつでも取り消せます。"
 
     static var all: [String] {
-        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, sarashina, aiPrivacy, aiChoice]
+        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, sarashina, aiPrivacy, aiChoice, watchRecording]
     }
 }

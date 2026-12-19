@@ -19,7 +19,7 @@ struct CallTiming {
             switch label {
             case .home: .home
             case .work: .work
-            case .away: .away
+            case .away, .other: .away
             case nil: .unknown
             }
         }
@@ -39,7 +39,6 @@ struct CallTiming {
     private struct Sample {
         var at: Date
         var place: PlaceLabel?
-        var event: Bool
         var accepted: Bool
         var strength: Double
         var declined = false
@@ -60,13 +59,18 @@ struct CallTiming {
     init(outcomes: [CallOutcome] = [], notifications: [EventEnd] = [], now: Date = .now, calendar: Calendar = .current) {
         self.calendar = calendar
         var samples: [Sample] = []
+        var otherDecline: Date?
         for row in outcomes where row.at <= now {
             responses[row.response, default: 0] += 1
-            if row.kind == CallKind.checkin.rawValue { lastCheckin = max(lastCheckin, row.at) }
+            let declined = row.response == .declined || row.response == .badTime
+            guard row.kind == CallKind.checkin.rawValue else {
+                if declined { otherDecline = max(otherDecline ?? .distantPast, row.at) }
+                continue
+            }
+            lastCheckin = max(lastCheckin, row.at)
             if row.response == .answered { answeredBands.insert(.band(calendar.component(.hour, from: row.at))) }
-            samples.append(Sample(at: row.at, place: row.place, event: row.kind == CallKind.checkin.rawValue,
-                                  accepted: row.response == .answered, strength: row.response == .timedOut ? 0.20 : 1,
-                                  declined: row.response == .declined || row.response == .badTime))
+            samples.append(Sample(at: row.at, place: row.place, accepted: row.response == .answered,
+                                  strength: row.response == .timedOut ? 0.20 : 1, declined: declined))
         }
         for row in notifications where row.at <= now {
             notifiedEnds.insert(Int(row.at.timeIntervalSince1970 - EventEnd.delay))
@@ -79,11 +83,11 @@ struct CallTiming {
             case .none: 0.20
             case .ignored: 0.05
             }
-            samples.append(Sample(at: row.at, event: true, accepted: reply == .call || reply == .add,
+            samples.append(Sample(at: row.at, accepted: reply == .call || reply == .add,
                                   strength: strength, notification: true))
         }
         for sample in samples.sorted(by: { $0.at < $1.at }) {
-            let terms = features(at: sample.at, place: sample.place, event: sample.event, notification: sample.notification)
+            let terms = features(at: sample.at, place: sample.place, notification: sample.notification)
             let error = (sample.accepted ? 1.0 : 0) - probability(terms)
             for term in terms {
                 let w = weight(term)
@@ -93,14 +97,15 @@ struct CallTiming {
             }
             if sample.declined { declinedAt = sample.at }
         }
+        if let otherDecline { declinedAt = max(declinedAt ?? .distantPast, otherDecline) }
     }
 
     func weight(_ feature: Feature) -> Double { weights[feature] ?? feature.prior }
 
-    private func features(at: Date, place: PlaceLabel?, event: Bool, notification: Bool) -> [Feature] {
+    private func features(at: Date, place: PlaceLabel?, notification: Bool) -> [Feature] {
         var terms: [Feature] = [.base, .band(calendar.component(.hour, from: at))]
         if !notification { terms.append(.place(place)) }
-        if event { terms.append(.event) }
+        terms.append(.event)
         if let declinedAt, (0..<7200).contains(at.timeIntervalSince(declinedAt)) { terms.append(.recent) }
         return terms
     }
@@ -110,7 +115,7 @@ struct CallTiming {
     }
 
     func score(at: Date, place: PlaceLabel?) -> Double {
-        probability(features(at: at, place: place, event: true, notification: false))
+        probability(features(at: at, place: place, notification: false))
     }
 }
 

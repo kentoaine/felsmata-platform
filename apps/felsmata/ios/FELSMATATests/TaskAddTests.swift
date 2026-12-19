@@ -55,6 +55,31 @@ private func json(_ input: NewTaskInput) throws -> [String: Any] {
 }
 
 struct TaskAddDraftTests {
+    @Test func optionalStartUsesTheNextQuarterAndKeepsTheDeadlineIndependent() throws {
+        let now = try #require(Timestamp.parse("2026-12-31T23:58:40+09:00"))
+        let calendar = Timestamp.planCalendar
+        let date = TaskStartTime.proposed(nil, now: now, calendar: calendar)
+        #expect(date == Timestamp.parse("2027-01-01T00:00:00+09:00"))
+        #expect(TaskStartTime.proposed(now.addingTimeInterval(-1), now: now, calendar: calendar) == date)
+        let chosen = date.addingTimeInterval(420)
+        #expect(TaskStartTime.proposed(chosen, now: now, calendar: calendar) == chosen)
+        var draft = TaskAddDraft(title: "資料", plannedAt: chosen)
+        #expect(draft.canSave(spec: nil, now: now))
+        #expect(!draft.canSave(spec: nil, now: chosen))
+        let startOnly = try json(draft.input(categoryID: nil, calendar: calendar))
+        #expect(startOnly["plannedAt"] as? String == Timestamp.format(chosen))
+        #expect(startOnly["dueAt"] == nil)
+        draft.hasDue = true
+        draft.due = chosen
+        let both = draft.input(categoryID: nil, calendar: calendar)
+        #expect(both.plannedAt == chosen)
+        #expect(both.dueAt == Timestamp.parse("2027-01-01T23:59:00+09:00"))
+        draft.plannedAt = nil
+        let cleared = draft.input(categoryID: nil, calendar: calendar)
+        #expect(try json(cleared)["plannedAt"] == nil)
+        #expect(cleared.dueAt == both.dueAt)
+    }
+
     @Test func quantityKeepsOnlyAsciiDigits() {
         #expect(TaskAddDraft.asciiDigits("２０") == "20")
         #expect(TaskAddDraft.asciiDigits("五½ 3a") == "3")
