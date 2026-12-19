@@ -186,7 +186,10 @@ final class AppModel {
     }
 
     func becameActive() async {
-        store?.restoreFocus()
+        if let store {
+            let refresh = store.isLoaded ? await store.updateReminderAccess() : nil
+            if refresh == nil { store.restoreFocus() }
+        }
         PlaceReader.shared.refresh()
         if let store, !store.isLoaded, !store.failed, storeOwner != nil {
             await loadForDisplay(store)

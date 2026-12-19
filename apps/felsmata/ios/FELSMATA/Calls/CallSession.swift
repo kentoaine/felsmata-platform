@@ -344,6 +344,9 @@ final class CallSession: Identifiable {
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
+        if !fromWatch, let start = selection.latestPlannedStart, start > .now {
+            await store.updateReminderAccess(.plannedTask)
+        }
         hasApplied = true
         decomposeFailedCount = response.decomposeFailed?.count ?? 0
         return true

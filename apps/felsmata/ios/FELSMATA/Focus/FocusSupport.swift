@@ -122,10 +122,6 @@ enum FocusReminders {
             [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: []), EventEnd.category])
     }
 
-    static func requestAccess() async -> Bool {
-        (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
-    }
-
     static let agreedBody = "決めた時間やで。そろそろ始めよか。"
 
     struct Start: Equatable {
@@ -193,7 +189,7 @@ enum FocusReminders {
     static func schedule(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now) async {
         await cancelPending()
         let center = UNUserNotificationCenter.current()
-        guard await center.notificationSettings().authorizationStatus == .authorized else { return }
+        guard await center.notificationSettings().authorizationStatus.canDeliverReminders else { return }
         for reminder in reminders(plan: plan, tasks: tasks, now: now) {
             let content = UNMutableNotificationContent()
             content.title = reminder.title
