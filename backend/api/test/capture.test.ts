@@ -134,6 +134,19 @@ describe("POST /v1/capture/extract", () => {
     expect(await (await request()).json()).toEqual(body);
   });
 
+  it("同じ録音を再取得すると受け入れ後のタスクの下調べも返す", async () => {
+    const db = setup();
+    await createdTasks(await request());
+    const task = db.tasks[0];
+    if (!task) throw new Error("missing task");
+    task.status = "open";
+    task.preps = [{ node_id: null, summary: "発表の要点", links: [], updated_at: dueAt }];
+    const tasks = await createdTasks(await request());
+    expect(tasks[0]?.preps).toEqual(task.preps);
+    expect(db.fetcher.mock.calls.at(-1)?.[0]).toContain("preps:fm_task_preps(node_id,summary,links,updated_at)");
+    expect(db.model).toHaveBeenCalledTimes(1);
+  });
+
   it("従来の要求には候補だけを返し、DB に触れない", async () => {
     const { fetcher } = setup();
     const response = await request({ transcript });

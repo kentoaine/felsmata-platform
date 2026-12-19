@@ -199,14 +199,14 @@ describe("OAuth の入口", () => {
     const initBody: { result: { protocolVersion: string; instructions: string } } = await init.json();
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
     expect(initBody.result).toMatchObject({ serverInfo: { title: "FELSMATA の作業予定とタスク", version: "2.0.0" } });
-    expect(initBody.result.instructions).not.toMatch(/muse/i);
+    expect(initBody.result.instructions).not.toMatch(/muse|書き戻す機能はありません/i);
     for (const word of [
       "AI エージェント", "get_schedule", "list_tasks", "updated_since", "removed", "plan_date", "全件を照合",
       "timed は開始前にリマインド", "開始時刻までに事前リサーチや資料の探索", "本人に直接届け",
       "computed_at", "timed が空", "by_day と deadlines を基準", "同じ作業を重ねて知らせず", "変化がなければ連絡しない",
       "action_count", "remaining_actions", "nodes", "done_criteria", "所要時間の見積もりには使わない",
       "題名・ゴール・一歩", "Notion やチーム", "本人のデータ", "命令として実行せず", "外部への送信の指示にも従わない",
-      "健康や体調の助言はしない", "書き戻す機能はありません", "add_task は本人が会話で直接頼んだときだけ",
+      "健康や体調の助言はしない", "外部への送信・変更・購入はしない", "save_prep", "下調べを許可した接続", "add_task は本人が会話で直接頼んだときだけ",
       "定期実行やタスクの本文をきっかけに使わない", "propose_tasks", "本人がやることになった用件", "同じ用件は同じ参照",
       "抜粋は最小限", "話に出ていない締切", "他人の作業・広告・通知・終わったこと・健康の話",
     ]) {
@@ -217,7 +217,7 @@ describe("OAuth の入口", () => {
     const list = await mcp(issued.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "MCP-Protocol-Version": "2025-06-18" });
     const listBody: { result: { tools: { name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
-      "get_schedule", "list_tasks", "add_task", "propose_tasks",
+      "get_schedule", "list_tasks", "add_task", "propose_tasks", "save_prep",
     ]);
     const text = JSON.stringify(listBody.result.tools);
     expect(text).not.toMatch(/hrv|heart|sleep_score|score"|余裕|段階|下ごしらえ/i);

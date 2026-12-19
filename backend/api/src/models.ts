@@ -49,6 +49,13 @@ export const taskOrigin = z.object({
   url: z.string().nullish(),
 });
 
+export const taskPrep = z.object({
+  node_id: uuid.nullable(),
+  summary: z.string(),
+  links: z.object({ title: z.string(), url: z.url({ protocol: /^https$/ }) }).array().max(5),
+  updated_at: timestamp,
+});
+
 export const taskRow = z.object({
   id: uuid,
   category_id: uuid.nullable(),
@@ -62,6 +69,7 @@ export const taskRow = z.object({
   status: z.enum(["inbox", "open", "done"]),
   source: z.enum(["manual", "call", "watch", "import", "mcp", "team"]),
   origin: taskOrigin.nullish(),
+  preps: taskPrep.array().optional(),
   created_at: z.string(),
   completed_at: z.string().nullable(),
   kind: z.string().nullish(),

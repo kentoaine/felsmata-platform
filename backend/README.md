@@ -48,3 +48,15 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 本人の `GET /v1/tasks` と `GET /v1/tasks/:id` では、`source: "mcp"` の候補に任意の `origin` が付きます。参照は返しません。本人が `PATCH /v1/tasks/:id` で `{"status":"open"}` を送るまで Inbox に留まります。
 
 重複は本人と接続元ごとの参照、本人の未完了・Inbox の題名で照合します。AI 同意と鍵が有効な場合に限り、送信可能な題名を Sarashina の問いのキャッシュで比較します。出どころは送信しません。埋め込みのない組は文字の重なりで比較します。外部接続を差し替えた検査は `api` で `npm test -- mcp-proposals memory-search`、DB の権限・競合の検査は上の `sh supabase/tests/run.sh` で実行できます。
+
+## FELSMATA の下調べ
+
+接続時の確認画面で「下調べを許可する」を選んだ接続だけが対象です。以前の接続では無効です。変更するときはアプリで接続を取り消してつなぎ直します。本人の `GET /v1/mcp/connections` の各接続に `prep_enabled` が付きます。
+
+- MCP の `list_tasks` は未完了タスクの `goal` と、木を上からたどった最初の未完了行動 `next_action`（`{id,title}`、なければ `null`）を返します。許可した接続には `origin` と `preps` も返します。ほかの許可済み接続が保存した下調べも読めます。生活の記憶、位置や健康の数値は渡しません。
+- `save_prep` に `task_id`、`summary`（1〜1200字）と任意の `links`（`{title,url}` を5件まで。題名は1〜80字、URL は HTTPS）を渡します。未完了の行動を指定する場合は `node_id` を添えます。省略または `null` はタスク全体です。同じ対象は最新の1件に置き換え、リンクの省略は空配列になります。候補とは別に、本人の全接続で直近24時間に上書きも合わせて20回まで保存できます。
+- 成功時の `structuredContent` は `{status:"saved",task_id,node_id,updated_at}` です。未許可は `consent_required`、対象外は `not_found`、上限は `limit`、DB での検査違反は `invalid` を `status` に返します。これらとツールの引数違反（`invalid_arguments`）は `isError: true` です。
+- 本人用のタスク一覧・詳細と許可済みの `list_tasks` の `preps` は `{node_id,summary,links,updated_at}` の配列です。タスク全体の下調べは `DELETE /v1/tasks/:id/prep`、行動の下調べは `DELETE /v1/tasks/:id/prep/:nodeId` で本人が削除できます。成功は204、対象がない場合は404です。保存・削除は `list_tasks` の `updated_since` に反映し、予定やタスク編集用の更新時刻は変えません。
+- 外部由来の要点・抜粋・資料名は平文として扱います。下調べの保存では資料を取得せず、チーム共有や計画・分解・通話の入力にも使いません。
+
+外部接続を差し替えた検査は `api` で `npm test -- mcp`、実際の SQL での許可・削除・上限の検査は上の `sh supabase/tests/run.sh` で実行できます。

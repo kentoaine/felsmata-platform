@@ -175,6 +175,7 @@ export class FakeMcpDb {
       case "fm_mcp_tasks":
         return args.p_updated_since === serverTime ? [] : [{
           ...item, id, planned_at: planned, due_at: due, steps: [{ title: "校正", minutes: 25, done: false, step_id: id }],
+          next_action: { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: "校正" },
           nodes: [
             {
               id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", parent_id: null, title: "文章を整える", done_criteria: "誤字を確認した",

@@ -55,7 +55,8 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
     const data = await TOOLS[name].run({ db, tokenHash, env: c.env }, args);
-    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
+    const isError = name === "save_prep" && "status" in data && data.status !== "saved";
+    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError };
   } catch (error) {
     const text = error instanceof z.ZodError
       ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`

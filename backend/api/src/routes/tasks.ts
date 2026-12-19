@@ -136,6 +136,12 @@ export const tasks = new Hono<AppEnv>()
     const task = await oneTask(c.var.db, taskId);
     return c.json(accepting ? await startTree(c.var.db, c.env, task) : task);
   })
+  .delete("/tasks/:id/prep/:nodeId?", zValidator("param", id.extend({ nodeId: z.uuid().optional() })), async (c) => {
+    const { id: taskId, nodeId } = c.req.valid("param");
+    const target = nodeId ? `eq.${nodeId}` : "is.null";
+    await c.var.db.remove("fm_task_preps", `task_id=eq.${taskId}&node_id=${target}`, "task_id");
+    return c.body(null, 204);
+  })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_tasks", `id=eq.${c.req.valid("param").id}`);
     await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);

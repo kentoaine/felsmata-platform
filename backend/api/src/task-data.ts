@@ -4,6 +4,8 @@ import { nodeRow, planningFields, planningNode, planningTask, taskWithTree } fro
 
 const relations = "*,fm_task_steps(*),fm_task_phases(*)";
 const order = "fm_task_steps.order=position.asc&fm_task_phases.order=position.asc";
+export const taskMaterials = "origin:fm_task_origins(kind,label,excerpt,url),preps:fm_task_preps(node_id,summary,links,updated_at)";
+export const prepOrder = "preps.order=node_id.asc.nullsfirst";
 const nodeFields = Object.keys(nodeRow.shape).join(",");
 
 const planningRelations = [Object.keys(planningFields.shape).join(","),
@@ -18,7 +20,7 @@ export function listTasks(db: Db, filter: string) {
 
 export function listTaskTrees(db: Db, filter: string) {
   return db.select("fm_tasks",
-    `select=${relations},fm_task_nodes(${nodeFields}),origin:fm_task_origins(kind,label,excerpt,url)&${order}&${activeTree}&${filter}`,
+    `select=${relations},fm_task_nodes(${nodeFields}),${taskMaterials}&${prepOrder}&${order}&${activeTree}&${filter}`,
     taskWithTree);
 }
 

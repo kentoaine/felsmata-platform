@@ -11,7 +11,7 @@ const connectorRpcs = [
 
 const tables = [
   ...connectorTables,
-  "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_categories", "fm_profiles", "fm_condition_daily",
+  "fm_captures", "fm_tasks", "fm_task_preps", "fm_task_steps", "fm_task_nodes", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_memory_embeddings", "fm_query_embeddings",
   "fm_group_meetings",
@@ -21,7 +21,7 @@ const tables = [
 const rpcs = [
   ...connectorRpcs,
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
-  "fm_mcp_pairing_offer", "fm_replace_day_assignments", "fm_mcp_schedule",
+  "fm_mcp_save_prep", "fm_mcp_pairing_offer", "fm_replace_day_assignments", "fm_mcp_schedule",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
