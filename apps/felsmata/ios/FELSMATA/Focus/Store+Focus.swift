@@ -1,6 +1,17 @@
 import Foundation
 
 extension Store {
+    var focusPlaceAccess: FocusTracker.PlaceAccess {
+        if profile == nil, !schedulingStopped { return .awaitingProfile }
+        return canSharePlace ? .allowed : .denied
+    }
+
+    func updateFocusPlaceAccess() {
+        guard profile != nil else { return }
+        if !canSharePlace { focusTracker.forgetPlaces() }
+        focusTracker.flush()
+    }
+
     var showsFocus: Bool { focus != nil && !needsOnboarding }
 
     var focusedAction: TaskNode? {
@@ -35,7 +46,7 @@ extension Store {
     func startFocus(on taskID: UUID, nodeID: UUID, now: Date = .now) {
         guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
         focusTracker.start(FocusTarget(taskID: taskID, nodeID: nodeID),
-                           titles: .init(task: task.title, action: action.title), at: now)
+                           titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now))
         syncFocusEffects()
     }
 
@@ -53,7 +64,8 @@ extension Store {
 
     @discardableResult
     func handleFocus(_ event: FocusSessionLog.Event, at now: Date = .now) -> Task<Void, Never>? {
-        guard focusTracker.apply(event, at: now) else { return nil }
+        let nextPlace = event == .continueFocus ? sharedPlace(at: now) : nil
+        guard focusTracker.apply(event, at: now, nextPlace: nextPlace) else { return nil }
         syncFocusEffects()
         return event == .done ? saveFocusedAction() : nil
     }

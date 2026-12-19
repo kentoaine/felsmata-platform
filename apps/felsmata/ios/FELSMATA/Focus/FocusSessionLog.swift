@@ -27,6 +27,7 @@ struct FocusSessionLog: Codable, Equatable {
         let nodeId: UUID
         let plannedMinutes: Int
         let startedAt: String
+        var place: PlaceTag?
         var endedAt: String?
         var pausedSeconds: Int?
         var endReason: Outcome?
@@ -38,7 +39,13 @@ struct FocusSessionLog: Codable, Equatable {
     }
 
     struct Upload: Encodable {
-        let entry: Entry
+        private let entry: Entry
+
+        init(entry: Entry, sharePlace: Bool = false) {
+            var body = entry
+            if !sharePlace { body.place = nil }
+            self.entry = body
+        }
 
         private enum CodingKeys: String, CodingKey { case stepId, completed }
 
@@ -60,6 +67,7 @@ struct FocusSessionLog: Codable, Equatable {
         let target: FocusTarget
         let titles: Titles?
         let startedAt: Date
+        var place: PlaceTag?
         var phase = Phase.working
         var pausedAt: Date?
         var pausedDuration: TimeInterval = 0
@@ -90,7 +98,7 @@ struct FocusSessionLog: Codable, Equatable {
 
         var opening: Entry {
             Entry(taskId: target.taskID, nodeId: target.nodeID, plannedMinutes: focusMinutes,
-                  startedAt: startedAt.formatted(FocusSessionLog.timestamp))
+                  startedAt: startedAt.formatted(FocusSessionLog.timestamp), place: place)
         }
 
         func closing(_ reason: Outcome, at end: Date) -> Entry {
@@ -108,7 +116,7 @@ struct FocusSessionLog: Codable, Equatable {
     private(set) var pending: [Entry] = []
     private var lastStart: Date?
 
-    mutating func start(_ target: FocusTarget, titles: Titles? = nil, at now: Date) {
+    mutating func start(_ target: FocusTarget, titles: Titles? = nil, at now: Date, place: PlaceTag? = nil) {
         guard session == nil || (session?.phase == .completed && session?.needsActionSave == false) else { return }
         // 同一ユーザーの開始時刻が記録のキー。連続して開始したときも別の記録にする。
         let start: Date
@@ -117,13 +125,13 @@ struct FocusSessionLog: Codable, Equatable {
         } else {
             start = now
         }
-        let active = Session(id: UUID(), target: target, titles: titles, startedAt: start)
+        let active = Session(id: UUID(), target: target, titles: titles, startedAt: start, place: place)
         session = active
         lastStart = start
         pending.append(active.opening)
     }
 
-    mutating func apply(_ event: Event, at now: Date) {
+    mutating func apply(_ event: Event, at now: Date, nextPlace: PlaceTag? = nil) {
         advance(to: now)
         guard var active = session else { return }
         switch event {
@@ -144,7 +152,7 @@ struct FocusSessionLog: Codable, Equatable {
         case .continueFocus:
             guard active.phase == .breakEnded else { return }
             session = nil
-            start(active.target, titles: active.titles, at: now)
+            start(active.target, titles: active.titles, at: now, place: nextPlace)
             return
         case .done:
             guard active.phase == .working || active.phase == .paused || active.phase == .focusEnded else { return }
@@ -184,6 +192,11 @@ struct FocusSessionLog: Codable, Equatable {
     }
 
     mutating func remove(_ entry: Entry) {
-        pending.removeAll { $0 == entry }
+        pending.removeAll { $0.startedAt == entry.startedAt && $0.endedAt == entry.endedAt }
+    }
+
+    mutating func forgetPlaces() {
+        session?.place = nil
+        for index in pending.indices { pending[index].place = nil }
     }
 }

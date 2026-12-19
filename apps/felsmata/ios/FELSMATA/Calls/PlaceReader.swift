@@ -173,6 +173,7 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     func refresh() {
         readPermission()
         guard store != nil else { return }
+        if !hasPermission { store?.focusTracker.forgetPlaces() }
         syncRegions()
         if !canMonitor, visits.last != nil {
             visits.clear()
