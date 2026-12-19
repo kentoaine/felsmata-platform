@@ -1,0 +1,77 @@
+import { z } from "zod";
+import { sha256Hex } from "./hash";
+import { externalField, materialUrl, safeMaterial, taskContent } from "./mcp-content";
+import type { ToolContext } from "./mcp-tools";
+import { profileRow, taskOrigin } from "./models";
+import { cacheRow, prepareQueries, withinDeadline } from "./query-embeddings";
+import { hasAIConsent } from "./routes/profile";
+import { EMBEDDING_MODEL } from "./sarashina";
+import { titleKey } from "./task-actions";
+
+const candidate = z.strictObject({
+  title: externalField(120).refine(taskContent).describe("本人がやることになった用件"),
+  due_at: z.iso.datetime({ offset: true }).optional().describe("明示された締切だけ。ISO 8601、オフセット付き"),
+  origin: z.strictObject({
+    kind: taskOrigin.shape.kind,
+    label: externalField(80).refine(safeMaterial).describe("出どころの表示名。例「メール: 研究室の連絡」"),
+    excerpt: externalField(300).optional().describe("本人が担当する根拠に限った短い抜粋"),
+    url: materialUrl.optional().describe("元の資料への https リンク"),
+  }),
+  reference: externalField(200).optional().describe("同じ用件に使い続ける不透明な参照。本文や個人情報を含めない"),
+});
+
+export const proposalInput = z.strictObject({
+  candidates: candidate.array().min(1).max(10),
+});
+const batch = proposalInput.extend({ candidates: z.unknown().array().min(1).max(10) });
+const outcome = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("created"), id: z.uuid() }),
+  z.object({ status: z.literal("duplicate"), id: z.uuid() }),
+  z.object({ status: z.literal("limit") }),
+  z.object({ status: z.literal("invalid") }),
+]);
+
+async function cleanCandidate(value: unknown) {
+  const parsed = candidate.safeParse(value);
+  if (!parsed.success) return null;
+  const { origin, reference, ...task } = parsed.data;
+  return {
+    ...task,
+    origin: { ...origin, excerpt: origin.excerpt && safeMaterial(origin.excerpt) ? origin.excerpt : undefined },
+    reference_hash: reference && await sha256Hex(reference),
+  };
+}
+
+const contextRow = profileRow.pick({ ai_consent_version: true, ai_consent_at: true }).extend({
+  titles: z.string().array(), cached: cacheRow.array(),
+});
+
+async function proposalQueries({ db, tokenHash, env }: ToolContext, inputs: string[]) {
+  if (!env.SARASHINA_API_KEY?.trim()) return;
+  const titles = new Set(inputs.map(titleKey).filter(safeMaterial));
+  if (!titles.size) return;
+  return withinDeadline(5000, async signal => {
+    const context = await db.rpc("fm_mcp_proposal_context", {
+      p_token_hash: tokenHash, p_model: EMBEDDING_MODEL, p_titles: [...titles],
+    }, contextRow.nullable(), signal);
+    if (!context || !hasAIConsent(context)) return;
+    for (const text of context.titles) {
+      const title = titleKey(text);
+      if (safeMaterial(title)) titles.add(title);
+    }
+    const { hashes, values } = await prepareQueries(env, [...titles], signal, () => Promise.resolve(context.cached));
+    return { model: EMBEDDING_MODEL, hashes, values: values.map(({ text_hash, embedding }) => ({ text_hash, embedding })) };
+  });
+}
+
+export async function proposeTasks(context: ToolContext, args: Record<string, unknown>) {
+  const { candidates } = batch.parse(args);
+  const cleaned = await Promise.all(candidates.map(cleanCandidate));
+  const titles = cleaned.flatMap(item => item ? [item.title] : []);
+  if (!titles.length) return { results: cleaned.map(() => ({ status: "invalid" })) };
+  const queries = await proposalQueries(context, titles);
+  const results = await context.db.rpc("fm_mcp_propose_tasks", {
+    p_token_hash: context.tokenHash, p_candidates: cleaned, p_queries: queries ?? null,
+  }, outcome.array().length(candidates.length));
+  return { results };
+}

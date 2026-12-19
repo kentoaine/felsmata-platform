@@ -44,11 +44,14 @@ function containsPhoneOrCard(text: string) {
   return false;
 }
 
+export function suitableTitle(text: string) {
+  return suitableMemory(text) && !/受診|健診|検診|診察|クリニック|歯医者|予防接種|体重|血中酸素/u.test(text.normalize("NFKC").replace(/[\p{Cf}\s]+/gu, ""));
+}
+
 export function canSendToSarashina(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[‐‑‒–—―−]/gu, "-").trim();
-  if (!normalized || !suitableMemory(normalized)) return false;
+  if (!normalized || !suitableTitle(normalized)) return false;
   const compact = normalized.replace(/\s+/gu, "");
-  if (/受診|健診|検診|診察|クリニック|歯医者|予防接種|体重|血中酸素/u.test(compact)) return false;
   if (/\S@\S+[.。]\S/u.test(compact) || containsPhoneOrCard(normalized)) return false;
   const address = normalized.replace(/(?<=\d)\s*[-ー]\s*(?=\d)/gu, "-");
   if (/〒|(?<!\d)\d{3}[\s-]?\d{4}(?!\d)/u.test(address)) return false;

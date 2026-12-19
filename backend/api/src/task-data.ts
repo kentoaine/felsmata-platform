@@ -18,7 +18,7 @@ export function listTasks(db: Db, filter: string) {
 
 export function listTaskTrees(db: Db, filter: string) {
   return db.select("fm_tasks",
-    `select=${relations},fm_task_nodes(${nodeFields})&${order}&${activeTree}&${filter}`,
+    `select=${relations},fm_task_nodes(${nodeFields}),origin:fm_task_origins(kind,label,excerpt,url)&${order}&${activeTree}&${filter}`,
     taskWithTree);
 }
 
