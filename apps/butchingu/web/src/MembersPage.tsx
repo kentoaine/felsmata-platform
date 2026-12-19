@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { approveMember, issueInvite, listInvites, removeMember, revokeInvite, setJoinApproval, type InviteLink } from "./members";
-import { listGroupMembers, memberName, type GroupMember } from "./tasks";
+import { listGroupMembers, memberLabels, unnamedMember, type GroupMember } from "./tasks";
 import type { ApprovalMode, Team } from "./teams";
 import "./tasks.css";
 import { PageHeader } from "./PageHeader";
@@ -21,6 +21,7 @@ export function MembersPage({ team, userId, onModeChange }: {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const names = memberLabels(members ?? []);
   const owner = team.status !== "stopped" && members?.some(m => m.user_id === userId && m.role === "owner" && m.status === "active");
 
   useEffect(() => {
@@ -111,16 +112,19 @@ export function MembersPage({ team, userId, onModeChange }: {
     {error && <p role="alert">{error}</p>}
     {members === undefined ? <p role="status">メンバーを読み込み中</p>
       : members === null ? <div role="alert">メンバーを読み込めませんでした。<button onClick={reload}>再試行</button></div>
-      : <ul className="member-list">{members.map(member => <li key={member.user_id} className="task-spread">
-        {member.status === "pending" ? <span>{memberName(member.user_id)}</span>
-          : <Link to={`/t/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`}>
-            {member.user_id === userId ? "あなた" : memberName(member.user_id)}</Link>}
-        <div className="task-actions"><small>{member.status === "pending" ? "承認待ち" : "参加中"}</small>
-          {owner && member.user_id !== userId && <>
-            {member.status === "pending" && <button disabled={busy} onClick={() => void change(() => updateMember(member.user_id, true))}>承認</button>}
-            <button disabled={busy} onClick={() => void change(() => updateMember(member.user_id, false))}>外す</button>
-          </>}
-        </div>
-      </li>)}</ul>}
+      : <ul className="member-list">{members.map(member => {
+        const name = names.get(member.user_id) ?? unnamedMember;
+        return <li key={member.user_id} className="task-spread">
+          {member.status === "pending" ? <span>{name}</span>
+            : <Link to={`/t/${encodeURIComponent(team.id)}/members/${encodeURIComponent(member.user_id)}`}>
+              {member.user_id === userId ? "あなた" : name}</Link>}
+          <div className="task-actions"><small>{member.status === "pending" ? "承認待ち" : "参加中"}</small>
+            {owner && member.user_id !== userId && <>
+              {member.status === "pending" && <button disabled={busy} onClick={() => void change(() => updateMember(member.user_id, true))}>承認</button>}
+              <button disabled={busy} onClick={() => void change(() => updateMember(member.user_id, false))}>外す</button>
+            </>}
+          </div>
+        </li>;
+      })}</ul>}
   </main>;
 }

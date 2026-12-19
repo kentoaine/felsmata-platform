@@ -249,7 +249,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   else if (section === "team") content = <TeamSettingsPage key={team.id} team={team} userId={userId}
     onRenamed={name => updateTeams(teams.map(item => item.id === team.id ? { ...item, name } : item))}
     onLeft={() => reloadTeamsAt("/")} />;
-  else if (section === "share") content = <SharePage key={team.id} team={team} teams={teams} />;
+  else if (section === "share") content = <SharePage key={team.id} team={team} teams={teams} userId={userId} />;
   else if (section === "notices") content = <NoticesPage key={team.id} team={team} />;
   else if (section === "condition") content = <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={readOnly} />;
   else if (section === "connectors") content = <ConnectorsPage key={team.id} groupId={team.id} stopped={readOnly} />;

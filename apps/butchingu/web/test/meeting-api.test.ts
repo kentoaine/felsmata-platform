@@ -21,7 +21,7 @@ it("会議と在籍中のメンバーだけを読み、個別の経路でも同�
     ] })).mockResolvedValueOnce(Response.json(row));
   const meeting = { ...draft, id: "m", groupId: "g", createdBy: "member" };
   expect(await repo.load("g", 100)).toEqual({
-    meetings: [meeting], hasMore: true, members: [{ id: "member", name: "メンバー member", role: "member" }],
+    meetings: [meeting], hasMore: true, members: [{ id: "member", name: "メンバー 1", role: "member" }],
   });
   expect(await repo.get("g", "m")).toEqual(meeting);
   expect(request.mock.calls.map(([path]) => path)).toEqual([base + "?offset=100", "/v1/groups/g/members", base + "/m"]);

@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { apiRequest, json, readJson } from "./api";
-import { groupPath, listGroupMembers, memberName, type Member } from "./tasks";
+import { groupPath, listGroupMembers, memberLabels, unnamedMember, type Member } from "./tasks";
 
 export interface MeetingDraft {
   title: string; startAt: string; endAt: string; meetingUrl: string | null; participantIds: string[];
@@ -49,10 +49,11 @@ export const meetingRepository: MeetingRepository = {
     const [data, { members }] = await Promise.all([
       readJson(apiRequest(`${groupPath(groupId)}/meetings${page}`), rows), listGroupMembers(groupId),
     ]);
+    const names = memberLabels(members);
     return {
       meetings: data.meetings.filter(row => row.group_id === groupId).map(toMeeting), hasMore: data.has_more,
       members: members.filter(row => row.status === "active").map(row => ({
-        id: row.user_id, role: row.role, name: memberName(row.user_id),
+        id: row.user_id, role: row.role, name: names.get(row.user_id) ?? unnamedMember,
       })),
     };
   },

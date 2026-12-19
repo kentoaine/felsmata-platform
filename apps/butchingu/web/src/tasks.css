@@ -165,3 +165,4 @@
   .setup-icon { display: none; }
   .setup-link { grid-column: 2; }
 }
+.display-name { max-width: 480px; }

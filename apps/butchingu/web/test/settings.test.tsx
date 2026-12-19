@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
 import { MuripoConsentPage } from "../src/MuripoConsent";
-import { SettingsPage, SharePage, type ShareApi } from "../src/SettingsPage";
+import { SettingsPage, SharePage, type NameApi, type ShareApi } from "../src/SettingsPage";
 import { currentPolicyVersion } from "../src/sharePolicy";
 
 afterEach(cleanup);
@@ -21,7 +21,11 @@ function api(overrides: Partial<ShareApi> = {}): ShareApi {
     ...overrides,
   };
 }
-const open = (services: ShareApi) => render(<SharePage team={team} teams={[team, other]} api={services} />);
+function nameApi(current: string | null = null) {
+  return { load: vi.fn<NameApi["load"]>(() => Promise.resolve(current)), save: vi.fn<NameApi["save"]>(() => Promise.resolve()) };
+}
+const open = (services: ShareApi, names: NameApi = nameApi()) =>
+  render(<SharePage team={team} teams={[team, other]} userId="me" api={services} names={names} />);
 const consents = () => ({
   consents: vi.fn(() => Promise.resolve({ judge: true, generate: true })),
   setConsent: vi.fn(() => Promise.resolve({ judge: true, generate: false })),
@@ -158,4 +162,36 @@ it("共有中は見えないものと同意した内容を読み返せる", asyn
   expect(await screen.findByText(/見えないもの/)).toBeTruthy();
   expect(screen.getByText("同意した内容")).toBeTruthy();
   expect(screen.getByText(/今日の余裕の目安の段階/)).toBeTruthy();
+});
+
+it("このチームでの名前は本人が入力したものだけを保存し、空にすると消す", async () => {
+  const names = nameApi("さくら");
+  open(api(), names);
+  const input = await screen.findByRole<HTMLInputElement>("textbox", { name: /名前/ });
+  expect(input.value).toBe("さくら");
+  expect(names.load).toHaveBeenCalledWith("g", "me");
+  const save = screen.getByRole<HTMLButtonElement>("button", { name: "名前を保存" });
+  expect(save.disabled).toBe(true);
+  fireEvent.change(input, { target: { value: "名".repeat(21) } });
+  expect(save.disabled).toBe(true);
+  expect(screen.getByText("20字以内で入力してください。")).toBeTruthy();
+  fireEvent.change(input, { target: { value: "  もみじ " } });
+  fireEvent.click(save);
+  await screen.findByText("保存しました");
+  expect(input.value).toBe("もみじ");
+  fireEvent.change(input, { target: { value: " " } });
+  fireEvent.click(save);
+  await waitFor(() => expect(names.save.mock.calls).toEqual([["g", "もみじ"], ["g", null]]));
+  expect(screen.getByText(/メールアドレスやアカウントの氏名は出しません/)).toBeTruthy();
+});
+
+it("名前の保存に失敗したら知らせ、入力を残す", async () => {
+  const names = nameApi();
+  names.save.mockRejectedValueOnce(new Error());
+  open(api(), names);
+  const input = await screen.findByRole<HTMLInputElement>("textbox", { name: /名前/ });
+  fireEvent.change(input, { target: { value: "さくら" } });
+  fireEvent.click(screen.getByRole("button", { name: "名前を保存" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("保存できませんでした。もう一度お試しください。");
+  expect(input.value).toBe("さくら");
 });

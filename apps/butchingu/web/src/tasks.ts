@@ -28,8 +28,13 @@ export interface TaskRepository {
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
 export const canDistribute = (task: Task, groupId: string) => task.groupId === groupId && task.kind === "team"
   && task.linkDirection !== "to_group" && task.status !== "done" && !task.assigneeIds.length;
-// TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
-export const memberName = (userId: string) => `メンバー ${userId.slice(0, 8)}`;
+export const unnamedMember = "メンバー";
+// 本人が付けたチームごとの表示名を使う。付けていない人は、参加した順の番号で呼ぶ（ID の断片は出さない）。
+export function memberLabels(rows: readonly Pick<GroupMember, "user_id" | "joined_at" | "display_name">[]) {
+  const order = [...rows].sort((a, b) => Number(!a.joined_at) - Number(!b.joined_at)
+    || (a.joined_at ?? "").localeCompare(b.joined_at ?? "") || a.user_id.localeCompare(b.user_id));
+  return new Map(order.map((row, index) => [row.user_id, row.display_name ?? `${unnamedMember} ${index + 1}`]));
+}
 export const memberInitial = (name: string) => Array.from(name.replace(/^メンバー\s*/, "") || name)[0];
 const colors = new Set(["lavender", "blue", "action", "magenta", "text-2"]);
 export function typeColor(type?: TaskType) {
@@ -47,7 +52,10 @@ const taskRows = z.object({ tasks: z.array(z.object({
   start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
   linked_fm_task_id: z.nullable(id), linked_direction: z.optional(z.nullable(z.enum(["to_group", "to_felsmata"]))),
 })) });
-const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
+const memberRows = z.object({ members: z.array(z.object({
+  user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]),
+  joined_at: z.optional(z.nullable(z.iso.datetime({ offset: true }))), display_name: z.optional(z.nullable(z.string())),
+})) });
 export type GroupMember = z.infer<typeof memberRows>["members"][number];
 const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
 const groupPath = (id: string) => `/v1/groups/${encodeURIComponent(id)}` as const;
@@ -72,6 +80,7 @@ export const taskRepository: TaskRepository = {
       assigneeIds: row.assignments.map(assignment => assignment.user_id),
       linkedFmTaskId: row.linked_fm_task_id, linkDirection: row.linked_fm_task_id ? (row.linked_direction ?? "to_group") : null,
     }));
+    const names = memberLabels(members);
     const taskLinks = new Map<string, string>();
     for (const task of tasks) {
       if (task.linkDirection === "to_group" && task.linkedFmTaskId) taskLinks.set(task.linkedFmTaskId, task.id);
@@ -79,7 +88,7 @@ export const taskRepository: TaskRepository = {
     return {
       taskLinks, tasks, types,
       members: members.filter(row => row.status === "active").map(row => ({
-        id: row.user_id, name: memberName(row.user_id), role: row.role,
+        id: row.user_id, name: names.get(row.user_id) ?? unnamedMember, role: row.role,
       })),
     };
   },
