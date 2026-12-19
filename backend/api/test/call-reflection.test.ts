@@ -687,7 +687,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
     first.abort(deadline);
     expect(await (await applying).json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
-    expect(timeout.mock.calls).toEqual([[20_000]]);
+    expect(timeout.mock.calls).toEqual([[20_000], [3000]]);
     expect(fetchModel).toHaveBeenCalledTimes(1);
     expect(saved?.decompose_failed).toBe(true);
   });

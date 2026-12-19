@@ -14,7 +14,7 @@ const missingFact = z.object({ id: z.uuid(), body: z.string() });
 const cacheRow = z.object({ id: z.uuid(), text_hash: z.string() });
 const cacheColumns = "id,text_hash";
 
-async function withinDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+export async function withinDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   const signal = AbortSignal.timeout(ms);
   if (signal.aborted) return;
   const expired = new Promise<undefined>(resolve => {
@@ -56,7 +56,7 @@ export async function embedApprovedFacts(db: Db, env: Env, callId: string) {
   });
 }
 
-async function queryIds(db: Db, env: Env, titles: string[], signal: AbortSignal) {
+async function queryIds(db: Db, env: Pick<Env, "SARASHINA_API_KEY">, titles: string[], signal: AbortSignal) {
   const queries = await Promise.all(titles.map(async title => ({ title, hash: await sha256Hex(title) })));
   const hashes = queries.map(query => query.hash);
   const filter = `model=eq.${EMBEDDING_MODEL}&text_hash=in.(${hashes.join(",")})`;
@@ -96,4 +96,15 @@ export async function searchCallFacts(db: Db, env: Env, input: CallContextInput)
     signal.throwIfAborted();
     if (matches.length) return matches;
   });
+}
+
+/** タスクの題名に近い事実と進め方。同意は呼び出し側で確かめ、引けなければ空を返す。 */
+export async function searchTaskMemories(db: Db, env: Pick<Env, "SARASHINA_API_KEY">, title: string, limit: number, signal: AbortSignal) {
+  const query = titleKey(title);
+  if (!env.SARASHINA_API_KEY?.trim() || !canSendToSarashina(query)) return [];
+  const ids = await queryIds(db, env, [query], signal);
+  if (!ids || signal.aborted) return [];
+  return db.rpc("fm_search_call_memories", {
+    p_query_ids: ids, p_model: EMBEDDING_MODEL, p_limit: limit, p_kinds: ["fact", "way"],
+  }, memoryRow.array().max(limit), signal);
 }
