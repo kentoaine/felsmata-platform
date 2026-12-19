@@ -153,10 +153,12 @@ export function MuripoEditor({ meeting, disabled, Destination }: Props) {
           ? "今日の余裕が記録されていないため、判定できません。iPhone の FELSMATA で記録すると判定できます。"
           : "判定できませんでした。"}</small>}
         {result.reason === "changed" && <small>同意や会議の情報が変わりました。もう一度お試しください。</small>}
-        {(result.reason === "judge_unavailable" || result.reason === "denied") && <div className="task-actions">
+        {(result.reason === "judge_unavailable" || result.reason === "denied") && <>
           <small>下の欄に自分で書いて、コピーできます。</small>
-          <button onClick={() => field.current?.focus()}><PenLine aria-hidden="true" />自分で書く</button>
-        </div>}
+          <div className="task-actions">
+            <button onClick={() => field.current?.focus()}><PenLine aria-hidden="true" />自分で書く</button>
+          </div>
+        </>}
       </div>}
       {purpose && <ConsentPrompt key={purpose} purpose={purpose} onAccept={() => void create(purpose, outcome?.templateOnly)}
         onTemplate={() => void create(undefined, true)} onCancel={() => setOutcome(undefined)} />}
