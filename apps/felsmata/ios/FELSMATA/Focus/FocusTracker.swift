@@ -4,6 +4,8 @@ import Observation
 @MainActor
 @Observable
 final class FocusTracker {
+    enum PlaceAccess { case awaitingProfile, allowed, denied }
+
     private let api: APIClient
     private let key: String?
     private let defaults: UserDefaults
@@ -11,6 +13,7 @@ final class FocusTracker {
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var retryDelay: Duration = .seconds(3)
+    @ObservationIgnored var placeAccess: @MainActor () -> PlaceAccess = { .denied }
     private(set) var deliveryFailed = false
     private(set) var recordingLost = false
 
@@ -25,9 +28,9 @@ final class FocusTracker {
             .flatMap { try? JSONDecoder().decode(FocusSessionLog.self, from: $0) } ?? FocusSessionLog()
     }
 
-    func start(_ target: FocusTarget, titles: FocusSessionLog.Titles? = nil, at now: Date) {
+    func start(_ target: FocusTarget, titles: FocusSessionLog.Titles? = nil, at now: Date, place: PlaceTag? = nil) {
         let previousID = log.session?.id
-        log.start(target, titles: titles, at: now)
+        log.start(target, titles: titles, at: now, place: place)
         guard previousID != log.session?.id else { return }
         retryDelay = .seconds(3)
         recordingLost = false
@@ -36,9 +39,9 @@ final class FocusTracker {
     }
 
     @discardableResult
-    func apply(_ event: FocusSessionLog.Event, at now: Date) -> Bool {
+    func apply(_ event: FocusSessionLog.Event, at now: Date, nextPlace: PlaceTag? = nil) -> Bool {
         var updated = log
-        updated.apply(event, at: now)
+        updated.apply(event, at: now, nextPlace: nextPlace)
         guard log != updated else { return false }
         log = updated
         persist()
@@ -48,6 +51,12 @@ final class FocusTracker {
 
     func confirmCompletion(_ id: UUID) {
         log.confirmCompletion(id: id)
+        persist()
+    }
+
+    func forgetPlaces() {
+        guard log.session?.place != nil || log.pending.contains(where: { $0.place != nil }) else { return }
+        log.forgetPlaces()
         persist()
     }
 
@@ -75,7 +84,13 @@ final class FocusTracker {
                     log.remove(entry)
                 } else {
                     do {
-                        try await api.send("POST", "/v1/focus-sessions", FocusSessionLog.Upload(entry: entry))
+                        let access = placeAccess()
+                        if entry.place != nil, access == .awaitingProfile {
+                            sending = nil
+                            return
+                        }
+                        let body = FocusSessionLog.Upload(entry: entry, sharePlace: access == .allowed)
+                        try await api.send("POST", "/v1/focus-sessions", body)
                         log.remove(entry)
                     } catch APIClient.Failure.server(let status, _) where [400, 404, 422].contains(status) {
                         log.remove(entry)

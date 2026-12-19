@@ -31,6 +31,11 @@ extension Store {
         !schedulingStopped && profile?.allowsAdditionalAI == true && sources.locationAvailable()
     }
 
+    func sharedPlace(at now: Date) -> PlaceTag? {
+        guard canSharePlace, let label = sources.currentPlace()?.current(at: now) else { return nil }
+        return PlaceTag(kind: label.kind)
+    }
+
     var plannedPlaceIDs: Set<UUID> {
         guard sources.calendarAvailable(), let window = LifeBlockSchedule.planWindow(now: .now) else { return [] }
         return Set(events.compactMap { event in

@@ -25,7 +25,9 @@ final class Store {
     var lifeBlocks: [LifeBlock] = []
     var lifeRoutine = LifeRoutine()
 
-    var profile: ProfileDTO?
+    var profile: ProfileDTO? {
+        didSet { updateFocusPlaceAccess() }
+    }
     var plan: DayPlanDTO?
     var condition: ConditionEstimate?
     var metrics: [DailyMetrics] = []
@@ -68,6 +70,7 @@ final class Store {
         focusTracker = FocusTracker(api: api, owner: database.owner)
         self.database = database
         self.sources = sources
+        focusTracker.placeAccess = { [weak self] in self?.focusPlaceAccess ?? .denied }
     }
 
     // MARK: - 画面から読む値
@@ -234,6 +237,7 @@ final class Store {
     }
 
     func clearPlannedPlaces() {
+        focusTracker.forgetPlaces()
         planRequest += 1
         sentSchedule?.currentPlace = nil
         events = events.map { source in
