@@ -110,7 +110,8 @@ extension Store {
         do {
             let response = try await edit.save(in: taskID, api: api)
             mergeTasks([response])
-            await refreshPlan()
+            let changedStart = response.status == "open" && response.plannedAt != current.plannedAt
+            await refreshAfterTaskChange(plannedStart: changedStart ? response.plannedAt : nil)
         } catch {
             await reloadTree(taskID)
             throw error

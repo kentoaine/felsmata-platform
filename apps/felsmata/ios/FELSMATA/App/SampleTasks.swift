@@ -68,6 +68,7 @@ struct SampleTasks {
         task.title = patch.title ?? task.title
         task.categoryId = patch.categoryId ?? task.categoryId
         if let dueAt = patch.dueAt { task.dueAt = dueAt }
+        if let plannedAt = patch.plannedAt { task.plannedAt = plannedAt }
         if let status = patch.status, status != task.status {
             if task.status == "inbox", status == "open" { Self.decompose(&task) }
             var nodes = task.fmTaskNodes ?? []
