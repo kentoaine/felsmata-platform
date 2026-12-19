@@ -12,7 +12,7 @@ const sdk = vi.hoisted(() => ({
   onAuthStateChange: vi.fn<(listener: (event: string, session: { user: { id: string } } | null) => void) => unknown>()
     .mockReturnValue({ data: { subscription: { unsubscribe: vi.fn() } } }),
 }));
-vi.mock("../src/auth", () => ({ auth: sdk }));
+vi.mock("../src/auth", async original => ({ ...await original<typeof import("../src/auth")>(), auth: sdk }));
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
 const oldTeam = { id: "old", name: "既存", join_approval: "none" as const };

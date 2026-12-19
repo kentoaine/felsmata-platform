@@ -88,7 +88,7 @@ it.each([
   window.history.replaceState(null, "", path + "?code=connector&state=once&guild_id=99");
   const { AuthGate } = await import("../src/AuthGate");
   const first = render(<AuthGate>{() => null}</AuthGate>, { wrapper: BrowserRouter });
-  expect(sdk.init).toHaveBeenLastCalledWith({ auth: { flowType: "pkce", detectSessionInUrl: false } });
+  expect(sdk.init.mock.lastCall?.[0]).toMatchObject({ auth: { flowType: "pkce", detectSessionInUrl: false } });
   expect(window.location.search).toBe("");
   act(() => sdk.subscribe.mock.calls[0]?.[0]("INITIAL_SESSION", null));
   fireEvent.click(screen.getByRole("button", { name: login + " でログイン" }));
@@ -111,7 +111,7 @@ it.each([
     <Route path="/" element={<ResumeConnector><p>チーム</p></ResumeConnector>} />
     <Route path={`/t/${group}/connectors`} element={<p>接続先の確認</p>} />
   </Routes>}</LoggedIn>, { wrapper: BrowserRouter });
-  expect(sdk.init).toHaveBeenLastCalledWith({ auth: { flowType: "pkce", detectSessionInUrl: true } });
+  expect(sdk.init.mock.lastCall?.[0]).toMatchObject({ auth: { flowType: "pkce", detectSessionInUrl: true } });
   expect(window.location.search).toBe("?code=login");
   act(() => sdk.subscribe.mock.calls[1]?.[0]("INITIAL_SESSION", { user: { id: "sample", email: "" } }));
   await screen.findByText("接続先の確認");

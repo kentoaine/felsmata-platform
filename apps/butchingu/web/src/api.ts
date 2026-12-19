@@ -21,10 +21,10 @@ export async function apiErrorCode(error: unknown): Promise<string | null> {
 
 export const json = (method: string, body: object) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
-export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}): Promise<Response> {
+export async function apiRequest(path: `/v1/${string}`, init: RequestInit = {}, expectedUserId?: string): Promise<Response> {
   if (!auth || !apiBase) throw new Error("設定が必要です");
   const { data, error } = await auth.getSession();
-  if (error || !data.session) throw new Error("ログインが必要です");
+  if (error || !data.session || (expectedUserId && data.session.user.id !== expectedUserId)) throw new Error("ログインが必要です");
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${data.session.access_token}`);
   const endpoint = `${apiBase}/${path.replace(/^\/+/, "")}`;

@@ -1,10 +1,10 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import type { User } from "@supabase/supabase-js";
 import { InviteEntry } from "./InviteEntry";
-import { auth } from "./auth";
+import { auth, googleLogin } from "./auth";
 import { callbackProvider } from "./connector-callback";
 
-type Account = { userId: string; email: string; onSignOut: () => Promise<void> };
+type Account = { userId: string; email: string; googleLogin: boolean; onSignOut: () => Promise<void> };
 
 type AuthGateProps = { children: (account: Account) => ReactNode };
 
@@ -47,7 +47,7 @@ function SessionGate({ children }: AuthGateProps) {
 
   if (user) return <Fragment key={user.id}>
     {error && <p role="alert">{error}</p>}
-    {children({ userId: user.id, email: user.email ?? "", onSignOut: () => changeSession() })}
+    {children({ userId: user.id, email: user.email ?? "", googleLogin: googleLogin(user), onSignOut: () => changeSession() })}
   </Fragment>;
   const loading = Boolean(auth && user === undefined);
   return <main className="login"><section className="login-card">
