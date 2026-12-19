@@ -22,6 +22,7 @@
 		149BA801A27FCEBA8BF85D60 /* ClockTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADAFC8E636D5794DDBF99167 /* ClockTime.swift */; };
 		160CB5000B5900B2FD7FA5B5 /* EaseSignal.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6FBD72E7D0998A3102D5E9B3 /* EaseSignal.swift */; };
 		161F7C17E1B87D305815EFA2 /* ConditionAxis.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6603CC9550598648671E2DF3 /* ConditionAxis.swift */; };
+		184FF4C2AE8FB307B26C7274 /* TaskStartPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7EE7C9A8D1EF8C7250489A0 /* TaskStartPicker.swift */; };
 		19306D967A4D70F958A522A5 /* CaptureSpeech.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0CECCA6F81AA34BD76F3F1A /* CaptureSpeech.swift */; };
 		198BC538DACB940A1D690BC5 /* TaskTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8280ABB58BE4C3160C1B5296 /* TaskTree.swift */; };
 		19FC1CD158E56C836896404E /* AppDelegate+Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = 878546F6ACC08D65657FA3BE /* AppDelegate+Push.swift */; };
@@ -364,6 +365,7 @@
 		A19E30255C67F1E73C5CFCA6 /* FutureBusy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FutureBusy.swift; sourceTree = "<group>"; };
 		A67F713FF7629F243DF5C2D0 /* TaskTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTreeTests.swift; sourceTree = "<group>"; };
 		A6AFEAFB781B36D388483A09 /* CallFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFailureTests.swift; sourceTree = "<group>"; };
+		A7EE7C9A8D1EF8C7250489A0 /* TaskStartPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskStartPicker.swift; sourceTree = "<group>"; };
 		A81447BA2EE8CDBA56AA7F89 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A85956BE5032756A591301F5 /* ConditionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionView.swift; sourceTree = "<group>"; };
 		A8AEE3E346203FD4565813A8 /* TaskImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskImport.swift; sourceTree = "<group>"; };
@@ -756,6 +758,7 @@
 				F1B9FA3CFBFD4D26724C2D19 /* TaskDetails.swift */,
 				846320221C0F54306C04D9BF /* TaskKindPicker.swift */,
 				DE4E7D9E7C78BBFD3B3A1FCD /* TaskNodeEditor.swift */,
+				A7EE7C9A8D1EF8C7250489A0 /* TaskStartPicker.swift */,
 				D54DB17676004BA91E246190 /* TaskStateChips.swift */,
 				1C695226ECBB20E9C8FF1411 /* TasksView.swift */,
 				DA57104F930510DB96E5EDCF /* TaskSwipe.swift */,
@@ -1095,6 +1098,7 @@
 				408F358B0173C1F109F2EDC0 /* TaskKinds.swift in Sources */,
 				25719D027AC23AC5C255B3A0 /* TaskListing.swift in Sources */,
 				B0553FE60104FC6562FC19DD /* TaskNodeEditor.swift in Sources */,
+				184FF4C2AE8FB307B26C7274 /* TaskStartPicker.swift in Sources */,
 				F4DF605C60F036A01DA3702E /* TaskStateChips.swift in Sources */,
 				B684E4FA523FE09EF83E7FFB /* TaskSwipe.swift in Sources */,
 				A29593FAE56CC3DA9A28F0A8 /* TaskSwipeActions.swift in Sources */,

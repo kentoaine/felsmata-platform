@@ -51,7 +51,7 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var title: String
     var goal: String
     var dueAt: Date?
-    /// 通話で合意した、始める時刻。
+    /// 本人が決めた、始める時刻。
     var plannedAt: Date?
     var load: String
     var status: String
@@ -164,9 +164,11 @@ struct TaskPatch: Codable {
     var title: String?
     var categoryId: UUID?
     var dueAt: Date??
+    var plannedAt: Date??
     var status: String?
 
     static func deadline(_ value: Date?) -> Self { TaskPatch(dueAt: .some(value)) }
+    static func start(_ value: Date?) -> Self { TaskPatch(plannedAt: .some(value)) }
 }
 
 extension TaskPatch {
@@ -175,6 +177,7 @@ extension TaskPatch {
         title = try fields.decodeIfPresent(String.self, forKey: .title)
         categoryId = try fields.decodeIfPresent(UUID.self, forKey: .categoryId)
         if fields.contains(.dueAt) { dueAt = .some(try fields.decodeIfPresent(Date.self, forKey: .dueAt)) }
+        if fields.contains(.plannedAt) { plannedAt = .some(try fields.decodeIfPresent(Date.self, forKey: .plannedAt)) }
         status = try fields.decodeIfPresent(String.self, forKey: .status)
     }
 }
