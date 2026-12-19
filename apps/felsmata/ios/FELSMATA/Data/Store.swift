@@ -27,6 +27,7 @@ final class Store {
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
+    let reminderAccess = ReminderAccess()
     let focusTracker: FocusTracker
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
@@ -114,6 +115,7 @@ final class Store {
     // MARK: - 読み込み
 
     func load() async {
+        if reminderAccess.status == nil { await updateReminderAccess() }
         await updateTaskList { [self] in await loadTaskList() }
         guard isLoaded, !failed, !Task.isCancelled else { return }
         await refreshDay()

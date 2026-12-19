@@ -64,7 +64,7 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
     static func schedule(_ dates: [Date], database: LocalDatabase) async throws {
         guard let owner = database.owner else { return }
         let center = UNUserNotificationCenter.current()
-        let allowed = await center.notificationSettings().authorizationStatus == .authorized
+        let allowed = await center.notificationSettings().authorizationStatus.canDeliverReminders
         let kept = try await cancelPending(keeping: allowed ? dates : [], database: database)
         guard allowed else { return }
         let content = UNMutableNotificationContent()

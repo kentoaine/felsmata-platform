@@ -195,31 +195,21 @@ struct FocusView: View {
 
 private struct BreakNotificationAccess: View {
     @Environment(Store.self) private var store
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var authorization: UNAuthorizationStatus?
 
     var body: some View {
+        let access = store.reminderAccess
         VStack {
-            if authorization == .notDetermined {
+            if access.status == .notDetermined {
                 Button("休憩の終了を通知する") {
-                    Task {
-                        if await FocusReminders.requestAccess() { store.restoreFocus() }
-                        await refresh()
-                    }
+                    Task { await store.updateReminderAccess(.request) }
                 }
                 .frame(minHeight: 44)
-            } else if authorization == .denied, let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
+                .disabled(access.requesting)
+            } else if access.status == .denied, let settings = URL(string: UIApplication.openNotificationSettingsURLString) {
                 Link("通知をオンにする", destination: settings)
                     .frame(minHeight: 44)
             }
         }
         .font(.subheadline.weight(.semibold))
-        .task(id: scenePhase) {
-            if scenePhase == .active { await refresh() }
-        }
-    }
-
-    private func refresh() async {
-        authorization = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 }

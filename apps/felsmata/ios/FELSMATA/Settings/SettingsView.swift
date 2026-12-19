@@ -42,6 +42,8 @@ struct SettingsView: View {
                     link("進め方", "slider.horizontal.3", Theme.blue) { WorkStyleSettings() }
                 }
                 Section("生活") {
+                    ReminderSettingsRow()
+                        .listRowBackground(Theme.surface2)
                     link("起床・就寝", "bed.double.fill", Theme.lavender, value: sleepTimes) { SleepSettings() }
                     link("生活の時間帯", "clock.fill", Theme.fill) { LifeBlockSettings() }
                     link("集中", "timer", Theme.blue, value: FocusShield.isOn ? "制限あり" : nil) { FocusSettings() }
