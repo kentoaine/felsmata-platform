@@ -14,6 +14,7 @@ type Channel = { revision: number; id: string; name: string };
 const noticeTarget = z.strictObject({ ...target.shape, display_name: z.string() });
 const noticeArgs = ({ group_id, user_id, day }: NoticeKey) => ({ p_group_id: group_id, p_user_id: user_id, p_day: day });
 type MemoryScope = { userId?: string; taskId?: string };
+type QueryScope = { userId: string } | { tokenHash: string };
 const memoryArgs = (scope: MemoryScope) => ({ p_user_id: scope.userId ?? null, p_task_id: scope.taskId ?? null });
 
 function serviceDb(env: Env) {
@@ -30,8 +31,11 @@ function serviceDb(env: Env) {
       finishEmbedding: (ticket: string, embedding: number[] | null, signal: AbortSignal) =>
         db.rpc("fm_finish_embedding", { p_ticket: ticket, p_model: EMBEDDING_MODEL,
           p_embedding: embedding && JSON.stringify(embedding) }, z.boolean(), signal),
-      reserveQueries: (userId: string, count: number, signal: AbortSignal) =>
-        db.rpc("fm_reserve_query_embeddings", { p_user_id: userId, p_count: count }, z.int().min(0).max(count), signal),
+      reserveQueries: (scope: QueryScope, count: number, signal: AbortSignal) =>
+        db.rpc("fm_reserve_query_embeddings", {
+          p_count: count, p_user_id: "userId" in scope ? scope.userId : null,
+          p_token_hash: "tokenHash" in scope ? scope.tokenHash : undefined,
+        }, z.int().min(0).max(count), signal),
       claimRank: (scope: MemoryScope, signal: AbortSignal) =>
         db.rpc("fm_claim_memory_rank", memoryArgs(scope), rankingJob.nullable(), signal),
       finishRank: (ticket: string, scores: number[], signal: AbortSignal) =>

@@ -2,7 +2,6 @@ import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { Db } from "./db";
 import { contextInstructions, loadDecompositionContext } from "./decomposition-context";
-import type { Env } from "./env";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
@@ -19,7 +18,7 @@ const savedTree = z.union([
 
 /** excerpt はタスクの出どころの抜粋。取り込み元が持っているときだけ渡す。 */
 type Request = { kind?: TaskKind | "auto"; quantity?: number; excerpt?: string };
-type DecompositionEnv = Parameters<typeof askStructured>[0] & Pick<Env, "SARASHINA_API_KEY">;
+type DecompositionEnv = Parameters<typeof askStructured>[0];
 
 export function taskSettings(request: Request, task?: TaskWithTree) {
   const selected = request.kind ?? task?.kind;
@@ -70,7 +69,7 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   const { kind, quantity } = settings;
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
   const [choices, context, asked] = await Promise.all([
-    templates(db, kind), loadDecompositionContext(db, env, task, kind, excerpt), taskQuestionState(db, task.id, signal),
+    templates(db, kind), loadDecompositionContext(db, task, kind, excerpt), taskQuestionState(db, task.id, signal),
   ]);
   const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);

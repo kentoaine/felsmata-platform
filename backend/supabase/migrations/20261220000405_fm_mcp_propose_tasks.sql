@@ -2,18 +2,22 @@ begin;
 
 create function fm_private.mcp_title_match(u uuid, proposed text, hashes text[]) returns uuid
 language sql stable set search_path = '' as $$
-  with needle as (
+  with vectors as materialized (
+    select v.text_hash, coalesce(q.embedding, t.embedding) embedding
+    from fm_private.mcp_title_sources(u, 'sarashina3-embedding') v
+    left join public.fm_query_embeddings q on q.user_id = u and q.id = v.query_id
+    left join public.fm_task_embeddings t on t.user_id = u and t.task_id = v.task_id
+    where cardinality(hashes) > 0 and v.text_hash = any(hashes)
+  ), needle as (
     select fm_private.mcp_title_key(proposed) name, q.embedding
     from (select fm_private.task_query_hash(proposed) h) s
-    left join public.fm_query_embeddings q on q.user_id = u and q.model = 'sarashina3-embedding'
-      and q.text_hash = s.h and q.text_hash = any(hashes)
+    left join vectors q on q.text_hash = s.h
   ), scores as materialized (
     select t.id, t.status, t.created_at, fm_private.mcp_title_key(t.title) = n.name exact,
       fm_private.mcp_similarity(n.name, fm_private.mcp_title_key(t.title), n.embedding, q.embedding) score,
       case when n.embedding is not null and q.embedding is not null then 0.90::real else 0.80::float8 end threshold
     from public.fm_tasks t cross join needle n
-    left join public.fm_query_embeddings q on q.user_id = u and q.model = 'sarashina3-embedding'
-      and q.text_hash = fm_private.task_query_hash(t.title) and q.text_hash = any(hashes)
+    left join vectors q on q.text_hash = fm_private.task_query_hash(t.title)
     where t.user_id = u and t.status in ('open','inbox')
   )
   select id from scores where exact or score >= threshold

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { AI_CONSENT_VERSION } from "../src/ai-consent";
 import type { AppEnv } from "../src/auth";
 import { buildCall, type CallContextInput, type DecisionQuestion } from "../src/call-context";
 import { confirmedAnswer } from "../src/call-questions";
@@ -134,7 +135,10 @@ const modelRequest = z.object({
 });
 
 /** 通話・タスク・質問・確認項目を持つ PostgREST の代わり。 */
-function setup(options: { questions?: StoredQuestion[]; tasks?: TaskWithTree[]; kind?: CallKind; fail?: (table: string, method: string) => boolean } = {}) {
+function setup(options: {
+  questions?: StoredQuestion[]; tasks?: TaskWithTree[]; kind?: CallKind; related?: string;
+  fail?: (table: string, method: string) => boolean;
+} = {}) {
   const tasks = options.tasks ?? [slides()];
   const questions = options.questions ?? [stored()];
   const items: Item[] = [];
@@ -151,7 +155,10 @@ function setup(options: { questions?: StoredQuestion[]; tasks?: TaskWithTree[]; 
     if (options.fail?.(table, method)) return Promise.resolve(new Response(null, { status: 503 }));
     switch (table) {
       case "fm_profiles":
-        return json([{ ...profile, morning_call_auto: true, evening_call_auto: true, ai_consent_version: null, ai_consent_at: null }]);
+        return json([{ ...profile, morning_call_auto: true, evening_call_auto: true,
+          ai_consent_version: options.related ? AI_CONSENT_VERSION : null, ai_consent_at: options.related ? now : null }]);
+      case "rpc/fm_related_task_memories":
+        return json([{ id: crypto.randomUUID(), kind: "long", body: options.related, created_at: now, expires_at: null }]);
       case "fm_calls":
         if (method === "PATCH") Object.assign(call, body);
         return json(filter("summary") ? [] : [call]);
@@ -211,11 +218,12 @@ function setup(options: { questions?: StoredQuestion[]; tasks?: TaskWithTree[]; 
   const post = (path: string, body: object) => api.request(path, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, env);
-  async function start(body: object = { supportsTaskQuestions: true }) {
+  async function startVariables(body: object = { supportsTaskQuestions: true }) {
     const response = await post("/calls", { kind: call.kind, now, events: [], ...body });
     expect(response.status).toBe(201);
-    return z.object({ variables: z.object({ call_goal: z.string() }) }).parse(await response.json()).variables.call_goal;
+    return z.object({ variables: z.object({ call_goal: z.string(), memory: z.string() }) }).parse(await response.json()).variables;
   }
+  const start = async (body?: object) => (await startVariables(body)).call_goal;
   async function finish(outcome: object, body: object = { supportsTaskQuestions: true }) {
     answers.call_outcome = { summary: "スライドの枚数を決めた。", items: [], ...outcome };
     const response = await post(`/calls/${callId}/finish`, { transcript, ...body });
@@ -223,7 +231,7 @@ function setup(options: { questions?: StoredQuestion[]; tasks?: TaskWithTree[]; 
     return z.object({ items: callItemRow.array() }).parse(await response.json()).items;
   }
   const apply = (ids: string[]) => post(`/calls/${callId}/apply`, { acceptedIds: ids });
-  return { tasks, questions, items, asked, answers, start, finish, apply };
+  return { tasks, questions, items, asked, answers, start, startVariables, finish, apply };
 }
 
 const transcript = [
@@ -243,6 +251,15 @@ afterEach(() => {
 });
 
 describe("通話の開始で質問を1件だけ渡す", () => {
+  it.each([true, false])("質問を聞いた記録の保存可否にかかわらず関連記憶を残す（保存 %s）", async saved => {
+    const related = "発表は構成を先に固める";
+    const state = setup({ related, fail: (table, method) => !saved && table === "fm_task_questions" && method === "PATCH" });
+    const variables = await state.startVariables();
+    expect(variables.memory).toContain(related);
+    expect(variables.call_goal.includes(question.question)).toBe(saved);
+    expect(state.questions[0]?.asked_call_id).toBe(saved ? callId : null);
+  });
+
   it("対応した版には今日の案にあるタスクの質問を渡し、その通話で聞いたと記録する", async () => {
     const state = setup();
     expect(await state.start()).toContain("「スライドは何枚くらい？」と一度だけ聞き");

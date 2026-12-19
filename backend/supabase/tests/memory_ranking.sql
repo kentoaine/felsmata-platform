@@ -23,6 +23,9 @@ begin
       now()+ k*interval '1 minute' from generate_series(1,14) k;
   if (select body from fm_related_task_memories(array[task],'{}',model,1)) is distinct from '資料14'
     then raise exception '未計算は新しい順'; end if;
+  select array_agg(body) into names from fm_related_task_memories(array[task],'{}',model,5,array['way','fact']);
+  if names is distinct from array['資料14','資料10','資料6','資料2','資料11']
+    then raise exception '分解では未計算のとき進め方を先にして新しい順'; end if;
   set local role service_role;
   job := fm_claim_embedding(null, task);
   if job->>'goal' is distinct from '提出する' or job->>'title' is distinct from '図案を作る'
@@ -45,6 +48,9 @@ begin
   set local role authenticated;
   select array_agg(body) into names from fm_related_task_memories(array[task,inbox],'{}',model,4);
   if names is distinct from array['資料1','資料14','資料2','資料13'] then raise exception 'タスク別のコサイン距離 %',names; end if;
+  select array_agg(body) into names from fm_related_task_memories(array[task],'{}',model,3,array['way','fact']);
+  if names is distinct from array['資料2','資料3','資料6']
+    then raise exception '分解の類似順で場所・時間帯の記憶が枠を占めた'; end if;
   if exists (select from fm_related_task_memories(array[task],'{}',model,2) m where to_jsonb(m) ? 'embedding')
     then raise exception '検索にベクトルが含まれる'; end if;
   insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('b',64),model,y);
@@ -64,6 +70,9 @@ begin
   select array_agg(body) into names from fm_related_task_memories(array[task],'{}',model,16);
   if names is distinct from array['資料11','資料12','資料10','資料9','資料8']
     then raise exception '2段目の上位と同点処理 %',names; end if;
+  select array_agg(body) into names from fm_related_task_memories(array[task],'{}',model,5,array['way','fact']);
+  if names is distinct from array['資料11','資料10']
+    then raise exception '分解で採点済みの事実と進め方の順序が違う'; end if;
   if (select count(*) from fm_related_task_memories(array[task,task],'{}',model,16)) <> 5
     or (select count(*) from fm_task_memory_links where score = 100) <> 2
     then raise exception '重複か保存した点数'; end if;

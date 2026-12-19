@@ -6,8 +6,9 @@ import { newSecret } from "../src/oauth";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { EMBEDDING_MODEL } from "../src/sarashina";
 import { hash, SUPABASE_URL } from "./fake-mcp-db";
+import { background } from "./group-request";
 import { oldTask } from "./old-build-models";
-import { now, setup, taskRow } from "./task-tree-api";
+import { now, setup, simple, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -17,7 +18,14 @@ const context = { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: now, ti
 const vector = [3, 4, ...Array<number>(1534).fill(0)];
 const dbArgs = z.record(z.string(), z.unknown());
 
-function fixture(options: { key?: string; auth?: boolean; context?: object | null; response?: object; fail?: boolean } = {}) {
+function fixture(options: {
+  key?: string; auth?: boolean; context?: object | null; response?: object; fail?: boolean;
+  slots?: number[]; service?: boolean; reservationError?: boolean; onReservation?: () => void;
+} = {}) {
+  const work = background();
+  const service = options.service === false ? undefined : "service-fixture";
+  const reservations: number[] = [];
+  const claims: unknown[] = [];
   const token = newSecret("fma_");
   const inputs: string[] = [];
   const calls: { name: string; args: Record<string, unknown> }[] = [];
@@ -30,10 +38,23 @@ function fixture(options: { key?: string; auth?: boolean; context?: object | nul
       return Promise.resolve(options.fail ? new Response(null, { status: 503 }) : Response.json({ data: [{ embedding: vector }] }));
     }
     const name = url.slice((SUPABASE_URL + "/rest/v1/rpc/").length);
+    const privileged = new Headers(init.headers).get("apikey") === service;
+    if (name === "fm_claim_embedding" || name === "fm_claim_memory_rank") {
+      if (!privileged) return Promise.resolve(new Response(null, { status: 403 }));
+      claims.push(args);
+      return Promise.resolve(Response.json(null));
+    }
     calls.push({ name, args });
-    if (args.p_token_hash !== hash(token)) return Promise.resolve(new Response(null, { status: 403 }));
+    if (privileged !== (name === "fm_reserve_query_embeddings") || args.p_token_hash !== hash(token)) return Promise.resolve(new Response(null, { status: 403 }));
     if (name === "fm_mcp_auth") return Promise.resolve(Response.json(options.auth ?? true));
     if (name === "fm_mcp_proposal_context") return Promise.resolve(Response.json(options.context === undefined ? context : options.context));
+    if (name === "fm_reserve_query_embeddings") {
+      const count = z.int().min(1).max(8).parse(args.p_count);
+      reservations.push(count);
+      options.onReservation?.();
+      if (options.reservationError) return Promise.resolve(new Response(null, { status: 503 }));
+      return Promise.resolve(Response.json(options.slots?.[reservations.length - 1] ?? count));
+    }
     if (name === "fm_mcp_propose_tasks") {
       const items = z.array(z.unknown()).parse(args.p_candidates);
       return Promise.resolve(Response.json(options.response ?? items.map(item => item ? { status: "created", id } : { status: "invalid" })));
@@ -44,9 +65,12 @@ function fixture(options: { key?: string; auth?: boolean; context?: object | nul
   const send = (candidates: unknown[], extra?: object) => app.request("/mcp", {
     method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "propose_tasks", arguments: { candidates, ...extra } } }),
-  }, { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY: "publishable", SARASHINA_API_KEY: options.key });
+  }, {
+    SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY: "publishable", SARASHINA_API_KEY: options.key,
+    SUPABASE_SERVICE_ROLE_KEY: service, OPENAI_API_KEY: "", OPENAI_MODEL: "",
+  }, work.ctx);
   const saved = () => calls.find(call => call.name === "fm_mcp_propose_tasks")?.args;
-  return { send, saved, calls, inputs, id };
+  return { send, saved, calls, inputs, id, work, reservations, claims };
 }
 
 it("提案の入力仕様と定期実行の許可を公開し、add_task の条件を引き継がない", () => {
@@ -138,12 +162,14 @@ it("認可された題名だけを一度送って通話検索の問いを再利�
   const existing = "英語プレゼンの資料";
   const state = fixture({ key: "fixture", context: {
     ...context, titles: [existing, "通院の話", "宛先 test@example.invalid", "ＰＤＦ　を印刷", "PDF を印刷"],
-    cached: [{ id: crypto.randomUUID(), text_hash: hash(existing) }],
+    cached: [{ text_hash: hash(existing) }],
   } });
   const response = await state.send([candidate, { ...candidate, title: "英語のスライド", reference: "again" },
     { ...candidate, title: "連絡先 test@example.invalid" }]);
   expect(response.status).toBe(200);
   expect(state.inputs).toEqual([candidate.title, "PDF を印刷"]);
+  expect(state.reservations).toEqual([2]);
+  expect(state.calls[2]?.args).toMatchObject({ p_user_id: null, p_count: 2 });
   expect(state.calls[1]).toMatchObject({ name: "fm_mcp_proposal_context", args: { p_titles: [candidate.title], p_model: EMBEDDING_MODEL } });
   const q = z.object({ model: z.literal(EMBEDDING_MODEL), hashes: z.string().array(),
     values: z.object({ text_hash: z.string(), embedding: z.number().array().length(1536) }).array() }).parse(state.saved()?.p_queries);
@@ -151,6 +177,63 @@ it("認可された題名だけを一度送って通話検索の問いを再利�
   expect(q.values.map(value => value.embedding.slice(0, 2))).toEqual([[0.6, 0.8], [0.6, 0.8]]);
   expect(q.values.map(value => value.text_hash)).toEqual(state.inputs.map(hash));
   expect(JSON.stringify(await response.json())).not.toMatch(/hash|embedding|資料|連絡先|英語|example/);
+});
+
+it("10件の候補と既存の題名を8件ずつ予約し、残りの枠が少なければ取れた分だけ送信する", async () => {
+  const titles = Array.from({ length: 16 }, (_, i) => "既存の用件" + String(i));
+  const input = Array.from({ length: 10 }, (_, i) => ({ ...candidate, title: "新しい候補" + String(i) }));
+  const state = fixture({ key: "fixture", slots: [8, 3], context: { ...context, titles } });
+  await state.send(input);
+  expect(state.reservations).toEqual([8, 8]);
+  expect(state.inputs).toEqual([...input.map(row => row.title), titles[0]]);
+  const queries = z.object({ hashes: z.string().array(), values: z.unknown().array() }).parse(state.saved()?.p_queries);
+  expect(queries.hashes).toHaveLength(26);
+  expect(queries.values).toHaveLength(11);
+});
+
+it.each([{ slots: [0] }, { service: false }])("送信枠がないときも許可済みのキャッシュで照合し、新規送信しない %#", async options => {
+  const existing = context.titles[0] ?? "";
+  const state = fixture({ key: "fixture", ...options, context: { ...context, cached: [{ text_hash: hash(existing) }] } });
+  await state.send([candidate]);
+  expect(state.inputs).toEqual([]);
+  expect(state.saved()?.p_queries).toEqual({
+    model: EMBEDDING_MODEL, hashes: [hash(candidate.title), hash(existing)], values: [],
+  });
+});
+
+it("全件が保存済みなら送信枠を使わず、登録されたタスクだけをバックグラウンド処理に渡す", async () => {
+  const created = crypto.randomUUID();
+  const results = [{ status: "duplicate", id: crypto.randomUUID() }, { status: "created", id: created }, { status: "limit" }];
+  const cached = [candidate.title, ...context.titles].map(title => ({ text_hash: hash(title) }));
+  const state = fixture({ key: "fixture", context: { ...context, cached }, response: results });
+  const reply: unknown = await (await state.send([candidate, candidate, candidate])).json();
+  await state.work.finish();
+  expect(reply).toMatchObject({ result: { structuredContent: { results } } });
+  expect(state.inputs).toEqual([]);
+  expect(state.reservations).toEqual([]);
+  expect(state.claims).toEqual([{ p_user_id: null, p_task_id: created }]);
+});
+
+it("予約の取得に失敗したら無予約で外部へ送らず文字照合を続ける", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const state = fixture({ key: "fixture", reservationError: true });
+  const response = await state.send([candidate]);
+  expect(state.reservations).toEqual([2]);
+  expect(state.inputs).toEqual([]);
+  expect(state.saved()?.p_queries).toBeNull();
+  expect(await response.json()).toMatchObject({ result: { isError: false } });
+});
+
+it("5秒の期限が予約中に切れたら、後から枠を取得しても題名を送信しない", async () => {
+  const deadline = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 5000 ? deadline.signal : new AbortController().signal);
+  const state = fixture({ key: "fixture", onReservation: () => { deadline.abort(); } });
+  const response = await state.send([candidate]);
+  await state.work.finish();
+  expect(state.reservations).toEqual([2]);
+  expect(state.inputs).toEqual([]);
+  expect(state.saved()?.p_queries).toBeNull();
+  expect(await response.json()).toMatchObject({ result: { isError: false } });
 });
 
 it("失効や上流障害時に外部の本文を返さず、埋め込みが無い項目は文字で判定する", async () => {
@@ -165,9 +248,14 @@ it("失効や上流障害時に外部の本文を返さず、埋め込みが無�
   expect(await response.json()).toMatchObject({ result: { isError: false, structuredContent: { results: [{ status: "created", id: state.id }] } } });
 });
 
-it("Inbox 一覧と詳細と受け入れ結果に出どころを返し、分解には抜粋・リンクを送らない", async () => {
+it("Inbox の出どころと未回答の質問を本人に返し、AI 同意があっても出どころを分解に送らない", async () => {
   const row = taskRow({ source: "mcp", status: "inbox", origin });
-  const state = setup({ rows: [row] });
+  const question = { text: "形式は？", options: ["口頭", "文書"] };
+  const body = "原稿は見出しから作る";
+  const state = setup({
+    rows: [row], answer: { ...simple, questions: [question] },
+    context: { related: [{ id: crypto.randomUUID(), kind: "long", body, context_kind: "way", context: null, created_at: now, expires_at: null }] },
+  });
   const path = "/tasks/" + row.id;
   const list = await (await state.send("/tasks", "GET")).json<{ tasks: unknown[] }>();
   const detail: unknown = await (await state.send(path, "GET")).json();
@@ -177,7 +265,11 @@ it("Inbox 一覧と詳細と受け入れ結果に出どころを返し、分解�
     expect(task).toMatchObject({ id: row.id, origin });
     expect(oldTask.parse(task).id).toBe(row.id);
   }
-  expect(accepted).toMatchObject({ status: "open" });
+  expect(accepted).toMatchObject({ status: "open", fm_task_questions: [{ question: question.text, options: question.options }] });
+  const select = state.queries.find(q => q.startsWith("fm_tasks?") && q.includes("fm_task_questions("));
+  expect(select).toContain("fm_task_questions.closed_at=is.null");
+  expect(select).toContain("origin:fm_task_origins(kind,label,excerpt,url)");
   expect(state.model).toHaveBeenCalledOnce();
+  expect(state.modelInput().input).toMatchObject({ context: { memories: [{ kind: "way", body }] } });
   expect(JSON.stringify(state.modelInput().input)).not.toMatch(/ゼミ|担当分|lab\.example|origin/u);
 });

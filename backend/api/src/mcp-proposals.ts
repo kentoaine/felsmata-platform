@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { hasAIConsent } from "./ai-consent";
 import { sha256Hex } from "./hash";
+import { withinDeadline } from "./http";
 import { externalField, materialUrl, safeMaterial, taskContent } from "./mcp-content";
 import type { ToolContext } from "./mcp-tools";
 import { profileRow, taskOrigin } from "./models";
-import { cacheRow, prepareQueries, withinDeadline } from "./query-embeddings";
-import { hasAIConsent } from "./routes/profile";
+import { cacheRow, embedMissingQueries, hashQueries } from "./query-embeddings";
 import { EMBEDDING_MODEL } from "./sarashina";
 import { titleKey } from "./task-actions";
 
@@ -46,7 +47,7 @@ const contextRow = profileRow.pick({ ai_consent_version: true, ai_consent_at: tr
   titles: z.string().array(), cached: cacheRow.array(),
 });
 
-async function proposalQueries({ db, tokenHash, env }: ToolContext, inputs: string[]) {
+async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolContext, inputs: string[]) {
   if (!env.SARASHINA_API_KEY?.trim()) return;
   const titles = new Set(inputs.map(titleKey).filter(safeMaterial));
   if (!titles.size) return;
@@ -59,8 +60,9 @@ async function proposalQueries({ db, tokenHash, env }: ToolContext, inputs: stri
       const title = titleKey(text);
       if (safeMaterial(title)) titles.add(title);
     }
-    const { hashes, values } = await prepareQueries(env, [...titles], signal, () => Promise.resolve(context.cached));
-    return { model: EMBEDDING_MODEL, hashes, values: values.map(({ text_hash, embedding }) => ({ text_hash, embedding })) };
+    const queries = await hashQueries([...titles]);
+    const values = await embedMissingQueries(env, queries, context.cached, signal, reserveQueries);
+    return { model: EMBEDDING_MODEL, hashes: queries.map(q => q.hash), values };
   });
 }
 
@@ -73,5 +75,6 @@ export async function proposeTasks(context: ToolContext, args: Record<string, un
   const results = await context.db.rpc("fm_mcp_propose_tasks", {
     p_token_hash: context.tokenHash, p_candidates: cleaned, p_queries: queries ?? null,
   }, outcome.array().length(candidates.length));
+  for (const result of results) if (result.status === "created") context.onCreated(result.id);
   return { results };
 }

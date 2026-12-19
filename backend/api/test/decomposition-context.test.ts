@@ -27,7 +27,7 @@ const memory = (body: string, kind: "way" | "fact" | null = "fact") => ({
 const way = memory("発表は先に紙へ構成を書いてから作る", "way");
 const fact = memory("ゼミの発表は水曜3限にある");
 const legacy = memory("研究室の共有フォルダにひな形がある", null);
-const key = { SARASHINA_API_KEY: "test-key" };
+const search = "rpc/fm_related_task_memories";
 
 function doneTask(title: string, kind: string | null, build: (task: TaskWithTree) => void, extra: object = {}) {
   const task = Object.assign(taskRow({ title, kind, status: "done", completed_at: now }), extra);
@@ -38,8 +38,12 @@ function doneTask(title: string, kind: string | null, build: (task: TaskWithTree
 
 describe("分解に渡す本人の文脈", () => {
   it("同意があれば進め方・事実・区分を資料として渡し、健康と位置に触れる記憶と場所・時間帯の好みは渡さない", async () => {
-    const hidden = [memory("通院は木曜の午後"), memory("実験室は北緯35.01、東経135.76"), memory("レポートは2時間くらいかかる", "way")];
-    const state = setup({ answer: slides, context: { memories: [fact, ...hidden, legacy, way], categories: [{ name: "ゼミ" }] } });
+    const hidden = [
+      { ...memory("作業場所"), context_kind: "place", context: { place: "home", stance: "avoid", load: "heavy" } },
+      { ...memory("作業時間帯"), context_kind: "time",
+        context: { startMinute: 480, endMinute: 780, weekdays: null, stance: "suits", load: "any" } },
+    ];
+    const state = setup({ answer: slides, context: { related: [way, ...hidden, fact, legacy], categories: [{ name: "ゼミ" }] } });
     const categoryId = crypto.randomUUID();
     const response = await state.post("/tasks", { title: "ゼミ発表のスライド", kind: "slides", categoryId });
     expect(await response.json()).toMatchObject({ decompose_failed: false });
@@ -52,17 +56,17 @@ describe("分解に渡す本人の文脈", () => {
     expect(system).toContain("一般論の工程を足しません");
     expect(system).toContain("context に無いことを推測で書きません");
     expect(system).toMatch(/体調の推測、健康上の助言、診断/u);
-    const memories = state.queries.filter(q => q.startsWith("fm_memories?"));
-    expect(memories).toHaveLength(1);
-    expect(memories[0]).toContain("or=(context_kind.is.null,context_kind.in.(fact,way))");
+    expect(state.searches).toEqual([{
+      p_task_ids: [state.rows[0]?.id], p_query_hashes: [], p_model: "sarashina3-embedding", p_limit: 5, p_kinds: ["way", "fact"],
+    }]);
+    expect(state.requested).not.toContain("GET fm_memories");
     expect(state.queries).toContain(`fm_categories?select=name&id=eq.${categoryId}`);
     expect(state.queries.find(q => q.startsWith("fm_profiles?"))).toBe("fm_profiles?select=ai_consent_version,ai_consent_at");
     expect(state.embedded).toEqual([]);
-    expect(state.searches).toEqual([]);
   });
 
   it.each([{ consent: false }, undefined])("同意が無ければ文脈を読まず、指示文も入力も元のままにする %j", async options => {
-    const state = setup({ context: options && { ...options, memories: [way] } });
+    const state = setup({ context: options && { ...options, related: [way] } });
     await state.post("/tasks", { title: "ゼミ発表のスライド" });
     const { system, input } = state.modelInput();
     expect(input).not.toHaveProperty("context");
@@ -72,47 +76,52 @@ describe("分解に渡す本人の文脈", () => {
 
   it("記憶は5件まで、本文は200文字までに絞る", async () => {
     const many = Array.from({ length: 9 }, (_, i) => memory(`進め方${String(i)}` + "あ".repeat(300), "way"));
-    const state = setup({ context: { memories: many } });
+    const state = setup({ context: { related: many } });
     await state.post("/tasks", { title: "実験レポート" });
     const memories = context(state)?.memories ?? [];
     expect(memories.map(item => item.body.slice(0, 4))).toEqual(["進め方0", "進め方1", "進め方2", "進め方3", "進め方4"]);
     expect(memories.every(item => Array.from(item.body).length === 200)).toBe(true);
   });
 
-  it("鍵があれば件数にかかわらず題名との類似で選び、類似で引けた記憶だけを渡す", async () => {
-    const state = setup({ env: key, context: { memories: [fact, way], related: [legacy, fact] } });
-    await state.post("/tasks", { title: " ゼミ発表の スライド " });
-    expect(state.embedded).toEqual([{ model: "sarashina3-embedding", input: "ゼミ発表の スライド", task_type: "RETRIEVAL_QUERY" }]);
-    expect(state.searches).toMatchObject([{ p_model: "sarashina3-embedding", p_limit: 5, p_kinds: ["fact", "way"] }]);
-    expect(context(state)?.memories?.map(item => item.body)).toEqual([legacy.body, fact.body]);
+  it("事実・進め方でも健康、位置、作業時間の見積もり、制御文字を含む記憶は使わない", async () => {
+    const related = [memory("通院は木曜の午後"), memory("実験室の緯度"), memory("レポートは2時間くらいかかる", "way"),
+      memory("連絡先\nを読む"), fact];
+    const state = setup({ context: { related } });
+    await state.post("/tasks", { title: "実験レポート" });
+    expect(context(state)?.memories).toEqual([{ kind: "fact", body: fact.body }]);
   });
 
-  it("類似で1件も引けなければ、進め方を先にして新しい順で選ぶ", async () => {
-    const state = setup({ env: key, context: { memories: [fact, way], related: [] } });
-    await state.post("/tasks", { title: "ゼミ発表のスライド" });
-    expect(state.searches).toHaveLength(1);
-    expect(context(state)?.memories?.map(item => item.body)).toEqual([way.body, fact.body]);
-  });
-
-  it.each(["歯医者の予約を取る", "090-1234-5678 に電話する"])("Sarashina に送れない題名 %s は埋め込まず、新しい順で選ぶ", async title => {
-    const state = setup({ env: key, context: { memories: [fact, way], related: [legacy] } });
+  it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("題名 %s は埋め込まず、保存済みの順位で選ぶ", async title => {
+    const state = setup({ env: { SARASHINA_API_KEY: "fixture" }, context: { related: [legacy, way, fact] } });
     await state.post("/tasks", { title });
     expect(state.embedded).toEqual([]);
-    expect(state.searches).toEqual([]);
-    expect(context(state)?.memories?.map(item => item.body)).toEqual([way.body, fact.body]);
+    expect(state.searches).toHaveLength(1);
+    expect(JSON.stringify(state.searches)).not.toContain(title);
+    expect(context(state)?.memories?.map(item => item.body)).toEqual([legacy.body, way.body, fact.body]);
   });
 
-  it("類似検索が失敗しても新しい順で選び、分解を続ける", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const state = setup({ env: key, context: { memories: [fact, way], fail: "rpc/fm_search_call_memories" } });
-    const response = await state.post("/tasks", { title: "ゼミ発表のスライド" });
-    expect(await response.json()).toMatchObject({ decompose_failed: false });
-    expect(context(state)?.memories?.map(item => item.body)).toEqual([way.body, fact.body]);
+  it("検索が空なら別の経路で記憶を読み直さずに分解する", async () => {
+    const state = setup({ context: { related: [] } });
+    await state.post("/tasks", { title: "ゼミ発表のスライド" });
+    expect(state.searches).toHaveLength(1);
+    expect(state.requested).not.toContain("GET fm_memories");
+    expect(context(state)).toBeUndefined();
   });
 
-  it.each(["fm_profiles", "fm_memories"])("%s が失敗しても、文脈の残りか文脈なしで分解する", async table => {
+  it("検索が500msで期限切れになっても区分は渡し、分解を続ける", async () => {
+    const deadline = new AbortController();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 500 ? deadline.signal : new AbortController().signal);
+    const state = setup({ context: { categories: [{ name: "ゼミ" }], slow: search } });
+    const pending = state.post("/tasks", { title: "ゼミ発表のスライド", categoryId: crypto.randomUUID() });
+    await vi.waitFor(() => { expect(state.requested).toContain("POST " + search); });
+    deadline.abort();
+    expect(await (await pending).json()).toMatchObject({ decompose_failed: false });
+    expect(context(state)).toEqual({ category: "ゼミ" });
+  });
+
+  it.each(["fm_profiles", search])("%s が失敗しても、文脈の残りか文脈なしで分解する", async table => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const state = setup({ context: { memories: [way], categories: [{ name: "ゼミ" }], fail: table } });
+    const state = setup({ context: { related: [way], categories: [{ name: "ゼミ" }], fail: table } });
     const response = await state.post("/tasks", { title: "ゼミ発表のスライド", categoryId: crypto.randomUUID() });
     expect(await response.json()).toMatchObject({ decompose_failed: false });
     expect(context(state)).toEqual(table === "fm_profiles" ? undefined : { category: "ゼミ" });
@@ -121,14 +130,14 @@ describe("分解に渡す本人の文脈", () => {
   it("文脈の取得が期限内に終わらなければ、文脈なしで分解する", async () => {
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 3000 ? deadline.signal : new AbortController().signal);
-    const state = setup({ context: { memories: [way], slow: "fm_memories" } });
-    const pending = state.post("/tasks", { title: "ゼミ発表のスライド" });
-    await vi.waitFor(() => { expect(state.requested).toContain("GET fm_memories"); });
+    const state = setup({ context: { related: [way], slow: "fm_categories" } });
+    const pending = state.post("/tasks", { title: "ゼミ発表のスライド", categoryId: crypto.randomUUID() });
+    await vi.waitFor(() => { expect(state.requested).toContain("GET fm_categories"); });
     expect(state.model).not.toHaveBeenCalled();
     deadline.abort(new DOMException("context deadline", "TimeoutError"));
     expect(await (await pending).json()).toMatchObject({ decompose_failed: false });
     expect(state.modelInput().input).not.toHaveProperty("context");
-    expect(timeout.mock.calls).toEqual([[20_000], [3000], [1000]]);
+    expect(timeout.mock.calls).toEqual([[20_000], [3000], [500]]);
   });
 
   it("出どころの抜粋は呼び出し側が渡したときだけ、同意の範囲で文脈に入れる", async () => {

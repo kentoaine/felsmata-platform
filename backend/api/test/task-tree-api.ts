@@ -42,7 +42,6 @@ interface Options {
   failFirstAction?: boolean;
   context?: {
     consent?: boolean;
-    memories?: object[];
     related?: object[];
     categories?: object[];
     archived?: object[];
@@ -75,7 +74,6 @@ export function setup(options: Options = {}) {
   const searches: unknown[] = [];
   const queries: string[] = [];
   const embedded: unknown[] = [];
-  const queryId = crypto.randomUUID();
   const questions = options.questions ?? [];
   const showOpenQuestions = () => {
     for (const row of rows) {
@@ -98,10 +96,8 @@ export function setup(options: Options = {}) {
     if (context?.fail === table) return Promise.resolve(new Response(null, { status: 503 }));
     if (context?.slow === table) return new Promise<Response>(() => undefined);
     if (table === "fm_profiles") return json(context?.consent === false || !context ? [] : [consented]);
-    if (table === "fm_memories") return json(context?.memories ?? []);
     if (table === "fm_categories") return json(context?.categories ?? []);
-    if (table === "fm_query_embeddings") return json(init.method === "PATCH" ? [] : [{ id: queryId, text_hash: z.object({ text_hash: z.string() }).array().parse(body)[0]?.text_hash }]);
-    if (table === "rpc/fm_search_call_memories") {
+    if (table === "rpc/fm_related_task_memories") {
       searches.push(body);
       return json(context?.related ?? []);
     }

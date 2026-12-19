@@ -2,6 +2,10 @@ insert into auth.users values (md5('memory-race-a')::uuid),(md5('memory-race-b')
 insert into fm_profiles(user_id,ai_consent_version,ai_consent_at)
   select md5(label)::uuid,'ai-v2',now() from unnest(array['memory-race-a','memory-race-b']) label;
 insert into fm_tasks(user_id,title,status) values (md5('memory-race-a')::uuid,'架空の候補','inbox');
+insert into fm_mcp_grants(id,user_id,client_id,client_name,redirect_host,scope)
+  values (md5('race-grant')::uuid,md5('memory-race-b')::uuid,'race','提案テスト','agent.example.invalid','schedule');
+insert into fm_private.mcp_tokens(token_hash,grant_id,kind,expires_at)
+  values (md5('race-query'),md5('race-grant')::uuid,'access',now()+interval '1 hour');
 do $$
 declare
   a uuid := md5('memory-race-a')::uuid; b uuid := md5('memory-race-b')::uuid;
@@ -23,7 +27,7 @@ begin
     select n into amount from dblink('save',format('select fm_reserve_query_embeddings(%L,8)',a)) as t(n int);
     if amount <> 8 then raise exception '先行予約の件数が違う'; end if;
   end loop;
-  perform dblink_send_query('cron',format('select fm_reserve_query_embeddings(%L,8)',b));
+  perform dblink_send_query('cron',format('select fm_reserve_query_embeddings(null,8,%L)',md5('race-query')));
   deadline := clock_timestamp()+interval '10 seconds';
   while not (pid_a = any(pg_blocking_pids(pid_b))) loop
     if clock_timestamp() > deadline then raise exception '別利用者の処理と送信枠を共有していない'; end if;
@@ -32,7 +36,8 @@ begin
   perform dblink_exec('save','commit');
   select n into strict amount from dblink_get_result('cron') as t(n int);
   if amount <> 3 or (select sum(slots) from fm_private.embedding_requests) <> 60
-    then raise exception '競合時に60件を超えた'; end if;
+    or fm_reserve_query_embeddings(b,1) <> 0 or fm_reserve_query_embeddings(null,1,md5('race-query')) <> 0
+    then raise exception 'タスク・予定・別利用者のMCP提案の競合時に60件を超えた'; end if;
   perform * from dblink_get_result('cron') as t(n int);
   perform dblink_disconnect('save');
   perform dblink_disconnect('cron');

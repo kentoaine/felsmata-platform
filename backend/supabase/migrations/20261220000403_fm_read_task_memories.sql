@@ -1,12 +1,21 @@
 begin;
 
 -- 結び付けがないタスクだけをその場で比較する。複数件では各タスクの1位、2位…の順で重複を除く。
-create function public.fm_related_task_memories(p_task_ids uuid[], p_query_hashes text[], p_model text, p_limit int)
+create function public.fm_related_task_memories(
+  p_task_ids uuid[], p_query_hashes text[], p_model text, p_limit int, p_kinds text[] default null
+)
 returns setof public.fm_memories language sql stable security invoker set search_path = '' as $$
   with me as materialized (
     select user_id from public.fm_profiles where user_id = (select auth.uid())
       and not coalesce((auth.jwt()->>'is_anonymous')::boolean, false)
       and ai_consent_version = 'ai-v2' and ai_consent_at is not null
+  ), eligible as (
+    select m.id, m.user_id, m.created_at, array_position(p_kinds, coalesce(m.context_kind, 'fact')) priority
+    from public.fm_memories m join me on m.user_id = me.user_id
+    where m.kind = 'long' and (p_kinds is null or coalesce(m.context_kind, 'fact') = any(p_kinds))
+  ), embedded as not materialized (
+    select e.memory_id, e.user_id, e.embedding from public.fm_memory_embeddings e
+    join eligible m on m.id = e.memory_id and m.user_id = e.user_id where e.model = p_model
   ), tasks as materialized (
     select t.id, t.user_id, r.ord, e.embedding from unnest(p_task_ids[1:8]) with ordinality as r(id,ord)
     join public.fm_tasks t on t.id = r.id join me on t.user_id = me.user_id
@@ -15,7 +24,7 @@ returns setof public.fm_memories language sql stable security invoker set search
   ), linked as materialized (
     select l.memory_id, l.position, t.ord from tasks t
     join public.fm_task_memory_links l on l.task_id = t.id and l.user_id = t.user_id
-    join public.fm_memory_embeddings e on e.memory_id = l.memory_id and e.user_id = t.user_id and e.model = p_model
+    join embedded e on e.memory_id = l.memory_id and e.user_id = t.user_id
     where t.embedding is not null
   ), queries as (
     select t.user_id, t.ord, t.embedding from tasks t where t.embedding is not null
@@ -29,15 +38,14 @@ returns setof public.fm_memories language sql stable security invoker set search
     select v.memory_id, row_number() over (partition by q.ord order by v.distance, v.memory_id), q.ord
     from queries q cross join lateral (
       select e.memory_id, e.embedding operator(extensions.<=>) q.embedding as distance
-      from public.fm_memory_embeddings e where e.user_id = q.user_id and e.model = p_model
+      from embedded e where e.user_id = q.user_id
       order by distance, e.memory_id limit 16
     ) v
     union all
-    select m.id, row_number() over (order by m.created_at desc, m.id), 17
-    from public.fm_memories m join me on m.user_id = me.user_id
-    where m.kind = 'long' and exists (
+    select m.id, row_number() over (order by m.priority, m.created_at desc, m.id), 17
+    from eligible m where exists (
       select from tasks t where t.embedding is null or not exists (
-        select from public.fm_memory_embeddings e where e.user_id = t.user_id and e.model = p_model
+        select from embedded e where e.user_id = t.user_id
       )
     )
   ), best as (
@@ -75,9 +83,9 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
   ) from tasks
 $$;
 
-revoke all on function public.fm_related_task_memories(uuid[],text[],text,int), public.fm_memory_search_status(text)
+revoke all on function public.fm_related_task_memories(uuid[],text[],text,int,text[]), public.fm_memory_search_status(text)
   from public, anon, authenticated, service_role;
-grant execute on function public.fm_related_task_memories(uuid[],text[],text,int), public.fm_memory_search_status(text)
+grant execute on function public.fm_related_task_memories(uuid[],text[],text,int,text[]), public.fm_memory_search_status(text)
   to authenticated;
 
 commit;

@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { cases, memories, pastTasks, removedActions, type EvalCase } from "./decomposition-eval-cases";
+import { cases, pastTasks, removedActions, type EvalCase } from "./decomposition-eval-cases";
 import { setup } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -25,9 +25,9 @@ async function sentRequest(item: EvalCase, withContext: boolean) {
   const categoryId = crypto.randomUUID();
   const state = setup({
     rows: structuredClone(pastTasks),
-    env: { OPENAI_MODEL: process.env.OPENAI_MODEL ?? deployedModel ?? "", SARASHINA_API_KEY: "eval" },
+    env: { OPENAI_MODEL: process.env.OPENAI_MODEL ?? deployedModel ?? "" },
     context: withContext ? {
-      memories: Object.values(memories), related: item.related, categories: [{ name: item.category }], archived: removedActions,
+      related: item.related, categories: [{ name: item.category }], archived: removedActions,
       answers: item.answers,
     } : { consent: false },
   });
@@ -55,6 +55,7 @@ describe("分解の評価用の入力", () => {
     expect(personal.body.response_format).toEqual(plain.body.response_format);
     expect(context).toMatchObject({ category: item.category });
     expect(context.answers).toEqual(item.answers);
+    expect(context.memories ?? []).toEqual(item.related.map(row => ({ kind: row.context_kind, body: row.body })));
     expect(JSON.stringify(context)).not.toMatch(/\d+\s*(?:分|時間)(?:くらい|ほど|かか)|体調|睡眠|緯度/u);
     const name = `${String(item.index + 1).padStart(2, "0")}-${item.slug}`;
     summary.push(`## ${name}: ${item.task.title}`, "", "文脈ありで足される入力（context）:", "", "```json",

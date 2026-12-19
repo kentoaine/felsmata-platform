@@ -131,7 +131,8 @@ begin
   reset role;
   if (select count(*) from public.fm_query_embeddings where user_id = u) <> 3 then raise exception '問いを再利用できない'; end if;
   insert into public.fm_query_embeddings(user_id, text_hash, model, embedding, used_at)
-    select u, encode(sha256(convert_to(i::text,'UTF8')), 'hex'), 'earlier', array_fill(0::real,array[1536]), now() - interval '1 day'
+    select u, encode(sha256(convert_to(i::text,'UTF8')), 'hex'), 'earlier',
+      array[1]::real[] || array_fill(0::real,array[1535]), now() - interval '1 day'
     from generate_series(1,125) i;
   set local role anon;
   perform public.fm_mcp_propose_tasks(token, jsonb_build_array(pg_temp.proposal('再確認')), jsonb_build_object(
@@ -142,6 +143,8 @@ begin
     or (select count(*) from public.fm_query_embeddings where user_id = u and fm_query_embeddings.model = 'sarashina3-embedding') <> 4
     then raise exception 'anon 経由の問いで本人のキャッシュ上限を保てない'; end if;
   update public.fm_profiles set ai_consent_version = null, ai_consent_at = null where user_id = u;
+  set local role service_role;
+  if fm_reserve_query_embeddings(null,1,token) <> 0 then raise exception '同意撤回後の送信予約'; end if;
   set local role anon;
   r := public.fm_mcp_propose_tasks(token, jsonb_build_array(pg_temp.proposal(b)), queries);
   if r#>>'{0,status}' is distinct from 'created' then raise exception '同意を取り消した後も埋め込みを使った'; end if;
@@ -157,12 +160,90 @@ begin
   reset role;
   update fm_private.mcp_writes set written_at = now() - interval '25 hours' where user_id = u;
   update public.fm_mcp_grants set revoked_at = now() where id = md5('propose-grant-2')::uuid;
+  set local role service_role;
+  begin
+    perform fm_reserve_query_embeddings(null,1,token);
+    raise exception '取り消した接続で送信予約できた';
+  exception when invalid_authorization_specification then null; end;
   set local role anon;
   perform public.fm_mcp_add_task(md5('proposal-3'), '翌日の用件');
   begin
     perform public.fm_mcp_proposal_context(token, model, array[a]);
     raise exception '取り消した許可で文脈が読めた';
   exception when invalid_authorization_specification then null; end;
+  reset role;
 end
 $$;
+
+do $$
+declare
+  u uuid := md5('proposal-vectors')::uuid; token text := md5('vector-scope');
+  model text := 'sarashina3-embedding';
+  target uuid := gen_random_uuid(); other uuid := md5('propose-other')::uuid;
+  name text := '研究計画の概要'; proposed text := '論文の構想を要約'; unrelated text := '機材を借りる';
+  x extensions.vector := (array[1]::real[] || array_fill(0::real,array[1535]))::extensions.vector;
+  y extensions.vector := (array[0,1]::real[] || array_fill(0::real,array[1534]))::extensions.vector;
+  h text := fm_private.task_query_hash(name); queries jsonb; r jsonb; job jsonb;
+begin
+  if has_function_privilege('anon','fm_private.mcp_title_sources(uuid,text)','execute')
+    or has_function_privilege('authenticated','fm_private.mcp_title_sources(uuid,text)','execute')
+    then raise exception '内部のベクトル参照先を直接取得できた'; end if;
+  if abs(fm_private.mcp_similarity(name, proposed, x,
+      (array[3,4]::real[] || array_fill(0::real,array[1534]))::extensions.vector) - 0.6) > 0.000001
+    then raise exception '移行前のベクトルの長さが類似度を変えた'; end if;
+  insert into auth.users values (u);
+  insert into fm_profiles(user_id,ai_consent_version,ai_consent_at) values (u,'ai-v2',now());
+  insert into fm_mcp_grants(id,user_id,client_id,client_name,redirect_host,scope)
+    values (u,u,'vectors','照合テスト','agent.example.invalid','schedule');
+  insert into fm_private.mcp_tokens(token_hash,grant_id,kind,expires_at) values (token,u,'access',now()+interval '1 hour');
+  insert into fm_tasks(id,user_id,title,goal,status) values
+    (target,u,name,'','inbox'),(gen_random_uuid(),u,'発表の準備','成果を報告する','open'),
+    (gen_random_uuid(),u,'ＰＤＦ　作成','','open'),(gen_random_uuid(),u,'古いモデル','','open'),
+    (gen_random_uuid(),other,'別の利用者','','inbox');
+  set local role service_role;
+  if fm_reserve_query_embeddings(u,1,token) <> 0 or fm_reserve_query_embeddings(null,9,token) <> 0
+    then raise exception '予約対象または件数が不正'; end if;
+  job := fm_claim_embedding(null,target);
+  if not fm_finish_embedding((job->>'ticket')::uuid,model,x) then raise exception 'Inbox の埋め込み'; end if;
+  reset role;
+  insert into fm_task_embeddings(user_id,task_id,model,embedding)
+    select user_id,id,case when title = '古いモデル' then 'previous' else model end,y
+    from fm_tasks where (user_id = u and id <> target) or (user_id = other and title = '別の利用者');
+  queries := jsonb_build_object('model',model,
+    'hashes',(select jsonb_agg(fm_private.task_query_hash(t)) from unnest(array[
+      name,proposed,unrelated,'発表の準備','ＰＤＦ　作成','古いモデル','別の利用者'
+    ]) t),
+    'values',jsonb_build_array(pg_temp.query_item(proposed,0.91),pg_temp.query_item(unrelated,0)));
+  set local role anon;
+  r := fm_mcp_proposal_context(token,model,array[proposed,unrelated]);
+  if r->'cached' is distinct from jsonb_build_array(jsonb_build_object('text_hash',h))
+    or r::text ~ '別の利用者|成果を報告する|task_id|embedding'
+    then raise exception '題名と同一の本人のタスクベクトル以外を再利用した'; end if;
+  r := fm_mcp_propose_tasks(token,jsonb_build_array(pg_temp.proposal(proposed),pg_temp.proposal(unrelated)),queries);
+  if r#>>'{0,status}' is distinct from 'duplicate' or r#>>'{0,id}' is distinct from target::text
+    or r#>>'{1,status}' is distinct from 'created' then raise exception '保存済みタスクとの照合'; end if;
+  reset role;
+  if exists (select from fm_query_embeddings where user_id = u and text_hash = h)
+    then raise exception 'タスクのベクトルを問いのキャッシュにも保存した'; end if;
+  insert into fm_query_embeddings(user_id, text_hash, model, embedding) values (u,h,model,y);
+  if (select task_id from fm_private.mcp_title_sources(u,model) where text_hash = h) is not null
+    or fm_private.mcp_title_match(u,proposed,array[h,fm_private.task_query_hash(proposed)]) is not null
+    then raise exception '同じ題名のキャッシュとタスクを二重に照合した'; end if;
+  delete from fm_query_embeddings where user_id = u and text_hash = h;
+  update fm_tasks set goal = '別のゴール' where id = target;
+  if exists (select from fm_private.mcp_title_sources(u,model) where text_hash = h)
+    then raise exception 'ゴール変更後のベクトルを再利用した'; end if;
+  with tasks as (
+    insert into fm_tasks(user_id,title,status) select u,'保存済みの課題'||i,'open' from generate_series(1,120) i
+    returning id
+  )
+  insert into fm_task_embeddings(user_id,task_id,model,embedding) select u,id,model,x from tasks;
+  insert into fm_tasks(user_id,title,status) select u,'未計算の課題'||i,'open' from generate_series(1,24) i;
+  set local role anon;
+  r := fm_mcp_proposal_context(token,model,array['会議の報告書']);
+  if jsonb_array_length(r->'titles') is distinct from 118 or jsonb_array_length(r->'cached') is distinct from 102
+    then raise exception '候補10件の余白または既存題名の新規計算16件の上限が違う'; end if;
+  reset role;
+end $$;
 rollback;
+select 'mcp proposals ok' as result;

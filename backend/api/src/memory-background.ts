@@ -1,16 +1,15 @@
 import type { Context } from "hono";
-import { z } from "zod";
 import { hasAIConsent } from "./ai-consent";
 import type { AppEnv } from "./auth";
 import { memoryService } from "./connector-service";
 import type { Db } from "./db";
 import type { Env } from "./env";
 import { scoreMemories, taskEmbeddingText } from "./memory-ranking";
+import { cacheRow, embedMissingQueries, type Query, type ReserveQueries } from "./query-embeddings";
 import { canSendToSarashina, embed, EMBEDDING_MODEL } from "./sarashina";
 
 type Service = NonNullable<ReturnType<typeof memoryService>>;
 type Scope = Parameters<Service["claimEmbedding"]>[0];
-type Query = { title: string; hash: string };
 
 async function indexRows(env: Env, service: Service, scope: Scope, signal: AbortSignal, limit: number) {
   for (let i = 0; i < limit && !signal.aborted; i++) {
@@ -59,21 +58,20 @@ export async function catchUpMemoryIndex(env: Env) {
   if (service && env.SARASHINA_API_KEY?.trim()) await processJobs(env, service, {}, true);
 }
 
-const cacheRow = z.object({ text_hash: z.string() });
+export function reserveMcpQueries(env: Env, tokenHash: string): ReserveQueries {
+  return (count, signal) => memoryService(env)?.reserveQueries({ tokenHash }, count, signal) ?? Promise.resolve(0);
+}
+
 async function cacheEventQueries(db: Db, env: Env, userId: string, service: Service, queries: Query[]) {
   const signal = AbortSignal.timeout(8000);
   const filter = `model=eq.${EMBEDDING_MODEL}&text_hash=in.(${queries.map(q => q.hash).join(",")})`;
   const used_at = new Date().toISOString();
   const hits = await db.update("fm_query_embeddings", filter, { used_at }, cacheRow, "text_hash", signal);
-  const saved = new Set(hits.map(row => row.text_hash));
-  const missing = queries.filter(q => !saved.has(q.hash));
-  if (!missing.length) return;
-  const count = await service.reserveQueries(userId, missing.length, signal);
-  const rows = await Promise.all(missing.slice(0, count).map(async ({ title, hash }) => {
-    const vector = await embed(env, title, "RETRIEVAL_QUERY", signal);
-    return vector ? [{ text_hash: hash, model: EMBEDDING_MODEL, used_at, embedding: JSON.stringify(vector) }] : [];
+  const rows = await embedMissingQueries(env, queries, hits, signal,
+    (count, attempt) => service.reserveQueries({ userId }, count, attempt));
+  const values = rows.map(({ text_hash, embedding }) => ({
+    text_hash, model: EMBEDDING_MODEL, used_at, embedding: JSON.stringify(embedding),
   }));
-  const values = rows.flat();
   if (values.length && !signal.aborted) {
     await db.upsert("fm_query_embeddings", "user_id,text_hash,model", values, cacheRow, "text_hash", signal);
   }

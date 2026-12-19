@@ -1,6 +1,6 @@
 begin;
 
--- 保存後、定期実行、予定名の検索で同じ送信枠を使う。分の境界をまたぐ直近60秒も数える。
+-- 保存後、定期実行、予定名、MCP の提案で同じ送信枠を使う。分の境界をまたぐ直近60秒も数える。
 create table fm_private.embedding_requests (reserved_at timestamptz not null, slots int not null);
 alter table fm_private.embedding_requests enable row level security;
 revoke all on fm_private.embedding_requests from public, anon, authenticated, service_role;
@@ -33,13 +33,15 @@ begin
   return available;
 end $$;
 
-create function public.fm_reserve_query_embeddings(p_user_id uuid, p_count int) returns int
-language plpgsql security definer set search_path = '' as $$
+create function public.fm_reserve_query_embeddings(p_user_id uuid, p_count int, p_token_hash text default null)
+returns int language plpgsql security definer set search_path = '' as $$
+declare u uuid := p_user_id;
 begin
-  if p_count between 1 and 8 and exists (select from public.fm_profiles
-    where user_id = p_user_id and ai_consent_version = 'ai-v2' and ai_consent_at is not null)
-    then return fm_private.reserve_embeddings(p_count); end if;
-  return 0;
+  if (p_user_id is null) = (p_token_hash is null) or p_count is null or p_count not between 1 and 8 then return 0; end if;
+  if p_token_hash is not null then u := (fm_private.mcp_grant(p_token_hash)).user_id; end if;
+  perform from public.fm_profiles where user_id = u and ai_consent_version = 'ai-v2' and ai_consent_at is not null for share;
+  if not found then return 0; end if;
+  return fm_private.reserve_embeddings(p_count);
 end $$;
 
 -- 定期実行は古い順、保存直後は本人の新しい分を優先。MCP からは作成済みのタスク ID で絞る。
@@ -96,10 +98,10 @@ begin
   return true;
 end $$;
 
-revoke all on function fm_private.reserve_embeddings(int), public.fm_reserve_query_embeddings(uuid,int),
+revoke all on function fm_private.reserve_embeddings(int), public.fm_reserve_query_embeddings(uuid,int,text),
   public.fm_claim_embedding(uuid,uuid), public.fm_finish_embedding(uuid,text,extensions.vector)
   from public, anon, authenticated, service_role;
-grant execute on function public.fm_reserve_query_embeddings(uuid,int), public.fm_claim_embedding(uuid,uuid),
+grant execute on function public.fm_reserve_query_embeddings(uuid,int,text), public.fm_claim_embedding(uuid,uuid),
   public.fm_finish_embedding(uuid,text,extensions.vector) to service_role;
 
 commit;

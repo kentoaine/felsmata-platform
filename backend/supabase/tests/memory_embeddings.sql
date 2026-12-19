@@ -15,12 +15,12 @@ begin
     or exists (select from fm_private.embedding_jobs where item_id in (md5('embedded-fact')::uuid, md5('seed-short')::uuid))
     or public.fm_claim_embedding(u, null) is not null then raise exception '型・既存データの移行または未同意分の扱いが違う'; end if;
   foreach permission in array array['fm_claim_embedding(uuid,uuid)'::regprocedure,
-    'fm_finish_embedding(uuid,text,extensions.vector)'::regprocedure, 'fm_reserve_query_embeddings(uuid,int)'::regprocedure,
+    'fm_finish_embedding(uuid,text,extensions.vector)'::regprocedure, 'fm_reserve_query_embeddings(uuid,int,text)'::regprocedure,
     'fm_claim_memory_rank(uuid,uuid)'::regprocedure, 'fm_finish_memory_rank(uuid,int[])'::regprocedure] loop
     if has_function_privilege('anon', permission, 'execute') or has_function_privilege('authenticated', permission, 'execute')
       or not has_function_privilege('service_role', permission, 'execute') then raise exception '処理専用 RPC の権限 %', permission; end if;
   end loop;
-  foreach permission in array array['fm_related_task_memories(uuid[],text[],text,int)'::regprocedure,
+  foreach permission in array array['fm_related_task_memories(uuid[],text[],text,int,text[])'::regprocedure,
     'fm_memory_search_status(text)'::regprocedure] loop
     if has_function_privilege('anon',permission,'execute') or has_function_privilege('service_role',permission,'execute')
       or not has_function_privilege('authenticated',permission,'execute') then raise exception '本人の RPC の権限 %', permission; end if;

@@ -1,14 +1,13 @@
 import { z } from "zod";
+import { hasStoredAIConsent } from "./ai-consent";
 import type { Db } from "./db";
-import type { Env } from "./env";
+import { withinDeadline } from "./http";
 import { suitableMemory } from "./life-context";
-import { searchTaskMemories, withinDeadline } from "./memory-search";
-import { memoryRow, nodeRow, taskRow, type MemoryRow, type TaskWithTree } from "./models";
-import { hasStoredAIConsent } from "./routes/profile";
+import { relatedTaskMemories } from "./memory-search";
+import { nodeRow, taskRow, type TaskWithTree } from "./models";
 import { siblingKey } from "./task-tree";
 
 const CONTEXT_TIMEOUT_MS = 3000;
-const SEARCH_TIMEOUT_MS = 1000;
 const MEMORY_LIMIT = 5;
 const MEMORY_BODY_LENGTH = 200;
 const PAST_CANDIDATES = 40;
@@ -23,7 +22,6 @@ const pastNode = nodeRow.pick({
   id: true, task_id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, origin: true,
 }).extend({ archived_at: z.string().nullable() });
 type PastNode = z.infer<typeof pastNode>;
-type SearchEnv = Pick<Env, "SARASHINA_API_KEY">;
 
 export interface DecompositionContext {
   category?: string;
@@ -49,24 +47,13 @@ function sendable(text: string) {
   return text.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(text) && suitableMemory(text);
 }
 
-function memoryKind(item: MemoryRow) {
-  return item.context_kind === "way" ? "way" : "fact";
-}
-
-async function memories(db: Db, env: SearchEnv, title: string, signal: AbortSignal) {
-  const filter = "kind=eq.long&or=(context_kind.is.null,context_kind.in.(fact,way))&order=created_at.desc,id.asc";
-  const [recent, related] = await Promise.all([
-    db.select("fm_memories", `select=*&${filter}&limit=${String(MEMORY_LIMIT * 4)}`, memoryRow, signal),
-    withinDeadline(SEARCH_TIMEOUT_MS, inner => searchTaskMemories(db, env, title, MEMORY_LIMIT, AbortSignal.any([signal, inner]))),
-  ]);
-  // 類似で引けたときはその順位だけを使う。引けないときは、どの作業にも効きやすい進め方を先にして新しい順。
-  const ordered = related?.length ? related : [...recent.filter(item => memoryKind(item) === "way"), ...recent];
-  const seen = new Set<string>();
-  return ordered.filter(item => {
-    if (seen.has(item.id) || item.kind !== "long" || !sendable(item.body)) return false;
-    seen.add(item.id);
-    return true;
-  }).slice(0, MEMORY_LIMIT).map(item => ({ kind: memoryKind(item), body: Array.from(item.body).slice(0, MEMORY_BODY_LENGTH).join("") } as const));
+async function memories(db: Db, taskId: string) {
+  const related = await relatedTaskMemories(db, [taskId], { limit: MEMORY_LIMIT, kinds: ["way", "fact"] });
+  return related.flatMap(item => {
+    const kind = item.context_kind ?? "fact";
+    if ((kind !== "way" && kind !== "fact") || !sendable(item.body)) return [];
+    return [{ kind, body: Array.from(item.body).slice(0, MEMORY_BODY_LENGTH).join("") } as const];
+  });
 }
 
 function bigrams(title: string) {
@@ -156,12 +143,12 @@ async function categoryName(db: Db, task: TaskWithTree, signal: AbortSignal) {
  * 健康や位置に触れる記憶・題名は除く。
  */
 export async function loadDecompositionContext(
-  db: Db, env: SearchEnv, task: TaskWithTree, kind: string | null, excerpt?: string,
+  db: Db, task: TaskWithTree, kind: string | null, excerpt?: string,
 ): Promise<DecompositionContext | undefined> {
   return withinDeadline(CONTEXT_TIMEOUT_MS, async signal => {
     if (!(await hasStoredAIConsent(db, signal))) return;
     const [remembered, past, category, answers] = await Promise.all([
-      memories(db, env, task.title, signal).catch(() => []),
+      memories(db, task.id),
       pastTrees(db, task, kind, signal).catch(() => []),
       categoryName(db, task, signal).catch(() => undefined),
       pastAnswers(db, task, kind, signal).catch(() => []),
