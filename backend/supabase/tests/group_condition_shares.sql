@@ -10,9 +10,15 @@ insert into public.fm_condition_daily (user_id, day, score, level, sleep_score, 
   from unnest(array['owner','overall','axes','hidden','pending','outsider']) actor, unnest(array[0, 1]) lag;
 insert into public.fm_condition_daily (user_id, day, score, level)
   values (md5('share-waiting')::uuid, fm_private.group_plan_day(now()) - 1, 30, 'low');
+-- マイグレーションが入れる版は、同意文 v1 の1行だけで、許す範囲は総合の段階だけ。
 do $$ begin
-  if exists (select from fm_private.share_policy_versions) then raise exception 'マイグレーションが承認した版を入れた'; end if;
+  if (select array_agg(version || ':' || array_to_string(scopes, ',')) from fm_private.share_policy_versions)
+      is distinct from array['2026-12-11-v1-provisional:overall'] then
+    raise exception 'マイグレーションが承認した版が想定と違う';
+  end if;
 end $$;
+-- 以下は版の出し入れを確かめるため、承認した版が一つも無い状態から始める（トランザクションの終わりに戻る）。
+delete from fm_private.share_policy_versions;
 -- 承認した版の出し入れと、本人が書ける updated_at の書き換えを、テストの中から管理者の権限で行う。
 create function pg_temp.as_admin(cmd text, id uuid default null) returns void language plpgsql security definer as
 $$ begin execute cmd using id; end $$;
