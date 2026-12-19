@@ -110,3 +110,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 本人の `GET /v1/tasks` と `GET /v1/tasks/:id` では、`source: "mcp"` の候補に任意の `origin` が付きます。参照は返しません。本人が `PATCH /v1/tasks/:id` で `{"status":"open"}` を送るまで Inbox に留まります。
 
 重複は本人と接続元ごとの参照、本人の未完了・Inbox の題名で照合します。AI 同意と鍵が有効な場合に限り、送信可能な題名を Sarashina の問いのキャッシュで比較します。出どころは送信しません。埋め込みのない組は文字の重なりで比較します。外部接続を差し替えた検査は `api` で `npm test -- mcp-proposals memory-search`、DB の権限・競合の検査は上の `sh supabase/tests/run.sh` で実行できます。
+
+## 場所の扱い
+
+場所は種類（`home` / `work` / `away` / `other`）と本人が付けた短い名前（例 図書館）だけを受け取ります。座標は端末から出しません。計画の入力（`POST /v1/plan/today`、`POST /v1/calls`）は、予定ごとの `place` と、空き時間にいる場所の `places` を任意で受け取ります。場所の記憶（向く・向かない × 負荷）は時間帯の記憶と同じ帯として配置に効かせ、置いた集中に `where` を付けます。場所が届かないときの案は変わりません。

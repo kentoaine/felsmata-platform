@@ -4,7 +4,8 @@ import type { PreviousStart } from "./call-agreements";
 import { selectCallMemories } from "./call-memories";
 import { chooseCallReason, describeReason, nextDayLabel, safeTaskTitle } from "./call-reason";
 import type { CurrentWeight } from "./call-weight";
-import type { CallPlanContext, DayPlan } from "./day-plan";
+import type { CallPlanContext, DayPlan, PlacedBlock } from "./day-plan";
+import type { PlaceTag } from "./place-preferences";
 import { eveningGoal, type eveningCandidates, type PriorityTask } from "./evening";
 import type { CallStyle } from "./call-style";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "./models";
@@ -121,7 +122,11 @@ function timePreferenceNote(plan: DayPlan): string {
     case "time_suits_light": return "本人が進めやすいと話していた時間帯に軽い作業を寄せる案にしてある。";
     case "time_suits": return "本人が進めやすいと話していた時間帯に作業を寄せる案にしてある。";
     case "time_avoid": return "本人が進めにくいと話していた作業と時間帯の組み合わせを避けてある。";
-    case "deadline_over_avoid": return "締切が48時間以内の作業を今日に残すため、本人が進めにくいと話していた時間帯にも作業を置く案にしてある。";
+    case "deadline_over_avoid": return "締切が48時間以内の作業を今日に残すため、本人が進めにくいと話していた時間帯や場所にも作業を置く案にしてある。";
+    case "place_suits_heavy": return "本人が進めやすいと話していた場所の空きに重い作業を寄せる案にしてある。";
+    case "place_suits_light": return "本人が進めやすいと話していた場所の空きに軽い作業を寄せる案にしてある。";
+    case "place_suits": return "本人が進めやすいと話していた場所の空きに作業を寄せる案にしてある。";
+    case "place_avoid": return "本人が進めにくいと話していた作業と場所の組み合わせを避けてある。";
     default: return "";
   }
 }
@@ -154,23 +159,34 @@ function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 }
 
+const PLACE_KIND_LABEL: Record<PlaceTag["kind"], string> = { home: "自宅", work: "学校・職場", away: "出先", other: "" };
+
+/** 本人が付けた名前は、題名と同じく現行の同意があるときだけ渡す。種類だけなら同意がなくても言える。 */
+function placeLabel(place: PlaceTag | undefined, includeNames: boolean): string {
+  if (!place) return "";
+  const name = includeNames ? place.name?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim() : "";
+  return name || PLACE_KIND_LABEL[place.kind];
+}
+
 function fixedEvents({ plan, profile, timeZone }: CallContextInput) {
   const includeTitles = hasAIConsent(profile);
   const from = planDayStart(plan.date, timeZone);
   const until = planDayStart(addDays(plan.date, 1), timeZone);
-  return plan.events.filter(event => !event.noTaskOnly).map(({ start, end, title }) => ({
-    start, end, title: includeTitles && Date.parse(start) < until && Date.parse(end) > from ? title : "",
-  }));
+  return plan.events.filter(event => !event.noTaskOnly).map(({ start, end, title, place }) => {
+    const today = Date.parse(start) < until && Date.parse(end) > from;
+    return { start, end, title: includeTitles && today ? title : "", place: today ? placeLabel(place, includeTitles) : "" };
+  });
 }
 
 function fixedSchedule(input: CallContextInput): string {
   const fixed = fixedEvents(input);
   if (!fixed.length) return "今日の固定の予定はない";
   const { timeZone } = input;
-  return fixed.map(({ start, end, title }) => {
+  return fixed.map(({ start, end, title, place }) => {
     const time = `${clock(start, timeZone)}-${clock(end, timeZone)}`;
     const name = title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim();
-    return name ? `${time} ${name}` : time;
+    const label = name ? `${time} ${name}` : time;
+    return place ? `${label}（${place}）` : label;
   }).join(" / ");
 }
 
@@ -275,11 +291,16 @@ export function buildCall(input: CallContextInput, random = Math.random): { vari
   const selected = input.style === "one_only" ? ordered.slice(0, 1) : ordered;
   const focus = selected.filter((block): block is Block => "start" in block);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
+  const includeNames = hasAIConsent(input.profile);
+  const where = (block: PlacedBlock) => {
+    const label = placeLabel(block.where, includeNames);
+    return label ? `${label}で ` : "";
+  };
   const proposals = selected.map(block => {
     const action = `${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」`;
     if (!("start" in block)) return block.hasStart ? `開始時刻は合意済み: ${action}` : `開始時刻を相談する候補: ${action}`;
     const lead = block === focus[0] ? `今日は${String(focus.length)}個の案。次は` : "";
-    return `${lead}${at(block.start)} ${action}`;
+    return `${lead}${at(block.start)} ${where(block)}${action}`;
   });
   const deferWork = (input.kind === "checkin" || input.kind === "nudge") && (now + FOCUS_MS > Date.parse(plan.windDownAt)
     || plan.events.some(event => event.noTaskOnly && Date.parse(event.start) < now + FOCUS_MS && Date.parse(event.end) > now));

@@ -8,6 +8,8 @@ import { indexAfterSave } from "../memory-background";
 import { memoryColumns } from "../memory-context";
 import { memoryRow, type MemoryRow } from "../models";
 import { EMBEDDING_MODEL } from "../sarashina";
+import type { PlacePreference } from "../place-preferences";
+import type { TimePreference } from "../time-preferences";
 
 const LONG_QUERY = "kind=eq.long&order=created_at.desc,id.asc";
 const SHORT_LIMIT = 20;
@@ -25,11 +27,16 @@ export function recentLongMemories(db: Db, scope: "all" | "facts", limit = RECEN
   return db.select("fm_memories", `select=*&${LONG_QUERY}${filter}&limit=${String(limit)}`, memoryRow);
 }
 
-export async function timePreferences(db: Db) {
-  const rows = await db.selectAll("fm_memories", `select=context_kind,context,created_at&${LONG_QUERY}&context_kind=eq.time`,
+/** 配置に効かせる本人の自覚。時間帯と場所の向き不向きを1回で読む。読めないときは記憶なしとして配置する。 */
+export async function placementPreferences(db: Db): Promise<{ time: TimePreference[]; place: PlacePreference[] }> {
+  const rows = await db.selectAll("fm_memories", `select=context_kind,context,created_at&${LONG_QUERY}&context_kind=in.(time,place)`,
     placementMemory, AbortSignal.timeout(2500)).catch(() => []);
-  return rows.flatMap(({ context_kind, context, created_at }) =>
-    context_kind === "time" && context && "startMinute" in context ? [{ context, created_at }] : []);
+  return {
+    time: rows.flatMap(({ context_kind, context, created_at }) =>
+      context_kind === "time" && context && "startMinute" in context ? [{ context, created_at }] : []),
+    place: rows.flatMap(({ context_kind, context, created_at }) =>
+      context_kind === "place" && context && "place" in context ? [{ context, created_at }] : []),
+  };
 }
 
 /** 長く覚えることと、期限の切れていない最近のこと。どちらも本人が通話のあとに確かめて反映したものだけ。 */
