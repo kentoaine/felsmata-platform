@@ -34,7 +34,7 @@ struct FELSMATAApp: App {
     }
 }
 
-final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate {
     @MainActor let model = AppModel()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -47,28 +47,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         model.listenForCalls()
         Task { @MainActor in await model.start() }
         return true
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        let request = response.notification.request
-        if request.trigger is UNPushNotificationTrigger,
-           let kind = CallAlert.kind(userInfo: request.content.userInfo, action: response.actionIdentifier) {
-            await model.readyStore()?.startCall(kind)
-            return
-        }
-        if request.content.categoryIdentifier == EventEnd.prefix,
-           let value = request.content.userInfo["owner"] as? String, let owner = UUID(uuidString: value) {
-            await model.respondToEvent(id: request.identifier, owner: owner,
-                                       reply: EventEnd.Reply(rawValue: response.actionIdentifier) ?? .ignored,
-                                       text: (response as? UNTextInputNotificationResponse)?.userText)
-            return
-        }
-        guard let start = FocusReminders.start(from: response) else { return }
-        model.startFocus(from: start)
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
     }
 }
 
@@ -180,6 +158,9 @@ final class AppModel {
     private func loadForDisplay(_ opened: Store) async {
         async let registration: Void = registerDevice()
         await refresh(.load)
+        if store === opened, opened.isLoaded, UIApplication.shared.applicationState == .active {
+            PlaceReader.shared.refresh(onActivation: true)
+        }
         await registration
         await ContextualEmbedder.requestAssets()
         try? opened.memory.reindex()
@@ -190,13 +171,13 @@ final class AppModel {
             let refresh = store.isLoaded ? await store.updateReminderAccess() : nil
             if refresh == nil { store.restoreFocus() }
         }
-        PlaceReader.shared.refresh()
         if let store, !store.isLoaded, !store.failed, storeOwner != nil {
             await loadForDisplay(store)
             return
         }
         async let registration: Void = registerDevice()
         await refresh(.activation)
+        if store?.isLoaded == true, storeOwner != nil { PlaceReader.shared.refresh(onActivation: true) }
         await registration
     }
 

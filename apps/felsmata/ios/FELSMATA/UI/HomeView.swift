@@ -49,6 +49,9 @@ struct HomeView: View {
                     .accessibilityAddTraits(.isButton)
 
                 VStack(spacing: 0) {
+                    if let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner {
+                        PlaceSuggestionCard(prompt: prompt).padding(.bottom, 12)
+                    }
                     if let count = store.plan?.remainingToday(in: store.tasks) {
                         PacingStrip(count: count)
                     }
@@ -96,6 +99,38 @@ struct HomeView: View {
                 then()
             }
         }
+    }
+}
+
+private struct PlaceSuggestionCard: View {
+    @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let prompt: PlaceSuggestion
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(prompt.notice.title, systemImage: "location").font(.caption).foregroundStyle(Theme.text2)
+            Text(verbatim: prompt.notice.body).font(.subheadline.weight(.semibold)).monospacedDigit()
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+            layout {
+                Button("始める", systemImage: "play.fill") { reply(.accepted) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                Button("今はしない") { reply(.declined) }
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(Theme.text2)
+            }
+            .buttonStyle(.bordered)
+            .dimmedWhenDisabled(store.placeSuggestions.replying != nil)
+            if store.placeSuggestions.replyFailed {
+                Text("応答できませんでした").font(.caption).foregroundStyle(Theme.text2)
+            }
+        }
+        .padding(16)
+        .card()
+    }
+
+    private func reply(_ reaction: PlaceSuggestion.Reaction) {
+        Task { await store.respond(to: prompt, with: reaction) }
     }
 }
 

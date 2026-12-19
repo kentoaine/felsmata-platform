@@ -11,6 +11,7 @@ final class Store {
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
     let reminderAccess = ReminderAccess()
+    @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
     let focusTracker: FocusTracker
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
@@ -59,7 +60,9 @@ final class Store {
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
     @ObservationIgnored private var planRequest = 0
     @ObservationIgnored var callScheduleWrite: Task<Bool, Never>?
-    @ObservationIgnored var schedulingStopped = false
+    @ObservationIgnored var schedulingStopped = false {
+        didSet { if schedulingStopped { placeSuggestions.clear() } }
+    }
     @ObservationIgnored var sendingEventTasks = false
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
@@ -237,7 +240,7 @@ final class Store {
     }
 
     func clearPlannedPlaces() {
-        focusTracker.forgetPlaces()
+        stopSharingPlaces()
         planRequest += 1
         sentSchedule?.currentPlace = nil
         events = events.map { source in

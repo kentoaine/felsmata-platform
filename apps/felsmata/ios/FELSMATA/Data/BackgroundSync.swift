@@ -5,21 +5,28 @@ enum BackgroundSync {
     typealias StoreProvider = @MainActor () async -> Store?
 
     /// 認証の復元や先行する書き込みを待つ時間も含め、OS への完了報告に余裕を残す。
-    static func run(now: Date = .now, limit: Duration = .seconds(25),
+    static func run(now: Date = .now, limit: Duration = .seconds(25), suggestion: PlaceSuggestion.Trigger? = nil,
                     storeWhenReady: @escaping StoreProvider) async -> UIBackgroundFetchResult {
+        await within(limit, fallback: .failed) {
+            guard !Task.isCancelled, let store = await storeWhenReady(), !Task.isCancelled, !store.schedulingStopped else {
+                return .noData
+            }
+            let sent = await store.scheduleCalls(now: now, background: true, suggestion: suggestion)
+            return sent ? .newData : .failed
+        }
+    }
+
+    static func within<Value: Sendable>(_ limit: Duration, fallback: Value,
+                                         operation: @escaping @MainActor () async -> Value) async -> Value {
         let deadline = ContinuousClock.now.advanced(by: limit)
-        let (results, continuation) = AsyncStream<UIBackgroundFetchResult>.makeStream()
+        let (results, continuation) = AsyncStream<Value>.makeStream()
         let timeout = Task {
             do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-            continuation.yield(.failed)
+            continuation.yield(fallback)
         }
         let work = Task {
-            guard !Task.isCancelled, let store = await storeWhenReady(), !Task.isCancelled, !store.schedulingStopped else {
-                continuation.yield(.noData)
-                return
-            }
-            let sent = await store.scheduleCalls(now: now, background: true)
-            continuation.yield(sent ? .newData : .failed)
+            guard !Task.isCancelled else { return }
+            continuation.yield(await operation())
         }
         defer {
             continuation.finish()
@@ -27,23 +34,29 @@ enum BackgroundSync {
             timeout.cancel()
         }
         var iterator = results.makeAsyncIterator()
-        return await iterator.next() ?? .failed
+        return await iterator.next() ?? fallback
     }
 }
 
 extension Store {
-    func refreshBackgroundSchedule(now: Date) async throws -> Bool {
+    func loadProfileIfNeeded() async throws {
         if profile == nil {
             let me: MeResponse = try await api.get("/v1/me")
             try Task.checkCancellation()
-            guard !schedulingStopped else { return false }
+            guard !schedulingStopped else { throw CancellationError() }
             if profile == nil { profile = me.profile }
         }
+    }
+
+    func refreshBackgroundSchedule(now: Date, suggestion: PlaceSuggestion.Trigger? = nil) async throws -> Bool {
+        try await loadProfileIfNeeded()
+        async let prompt: Void = suggestHere(suggestion, now: now)
         lifeBlocks = try database.lifeBlocks()
         async let calls = writeCallSchedule(now: now)
         lifeRoutine = try database.lifeRoutine()
         readPlanCalendar(now: now)
         let planned = await refreshPlan(now: now, reloadingTasks: true)
+        await prompt
         let sent = try await calls
         return sent && planned
     }

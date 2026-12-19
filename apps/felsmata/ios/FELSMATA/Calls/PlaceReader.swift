@@ -103,6 +103,7 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     private weak var store: Store?
     @ObservationIgnored var storeWhenReady: BackgroundSync.StoreProvider = { nil }
     private let visits = PlaceVisits()
+    @ObservationIgnored private var activationPending = false
     private(set) var regionFailure = false
     private(set) var canMonitor = false
     private(set) var places: [SavedPlace] = []
@@ -130,6 +131,7 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     var hasPermission: Bool { isEnabled && manager.authorizationStatus == authorization }
 
     func attach(_ store: Store?) {
+        activationPending = false
         self.store = store
         visits.clear()
         point = nil
@@ -170,20 +172,35 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
             && CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
     }
 
-    func refresh() {
+    func refresh(onActivation: Bool = false) {
         readPermission()
         guard store != nil else { return }
-        if !hasPermission { store?.focusTracker.forgetPlaces() }
+        if !hasPermission {
+            activationPending = false
+            store?.stopSharingPlaces()
+        } else if onActivation {
+            activationPending = true
+        }
         syncRegions()
         if !canMonitor, visits.last != nil {
             visits.clear()
             reschedule()
         }
-        if isEnabled { manager.requestLocation() }
+        if isEnabled {
+            if canMonitor, currentPlace?.untilExit == true { finishActivation() }
+            manager.requestLocation()
+        }
         else if point != nil {
             point = nil
             reschedule()
         }
+    }
+
+    private func finishActivation() {
+        guard activationPending, let store else { return }
+        activationPending = false
+        let whenInUse = authorization == .authorizedWhenInUse
+        Task { await store.suggestOnActivation(whenInUse: whenInUse) }
     }
 
     private func syncRegions() {
@@ -214,15 +231,15 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
-        if state == .inside, visits.last == nil { crossed(region, entered: true) }
+        if state == .inside, visits.last == nil { crossed(region, entered: true, stateCheck: true) }
     }
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) { crossed(region, entered: true) }
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) { crossed(region, entered: false) }
 
-    private func crossed(_ region: CLRegion, entered: Bool) {
-        guard let change = PlaceCrossing(identifier: region.identifier, entered: entered) else { return }
-        RegionWake().run(at: change.at) { [weak self] in
+    private func crossed(_ region: CLRegion, entered: Bool, stateCheck: Bool = false) {
+        guard let change = PlaceCrossing(identifier: region.identifier, entered: entered, stateCheck: stateCheck) else { return }
+        RegionWake().run(change) { [weak self] in
             guard let self, let store = await self.storeWhenReady(), store === self.store, !Task.isCancelled,
                   self.visits.accept(change, authorized: self.canMonitor, places: self.places) else { return nil }
             return store
@@ -236,12 +253,14 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
         let now = Date.now
         let previous = currentPlace?.current(at: now)
         point = locations.last(where: { Self.usable($0, now: now) })
+        finishActivation()
         if store.isLoaded, store.canSharePlace, previous != currentPlace?.current(at: now) { store.refreshPlaces() }
         reschedule()
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         point = nil
+        finishActivation()
         reschedule()
     }
 
