@@ -1,6 +1,7 @@
 import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { Db } from "./db";
+import { contextInstructions, loadDecompositionContext } from "./decomposition-context";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
@@ -15,7 +16,9 @@ const savedTree = z.union([
   z.object({ nodes: z.number().int(), actions: z.number().int() }),
 ]).nullable();
 
-type Request = { kind?: TaskKind | "auto"; quantity?: number };
+/** excerpt はタスクの出どころの抜粋。取り込み元が持っているときだけ渡す。 */
+type Request = { kind?: TaskKind | "auto"; quantity?: number; excerpt?: string };
+type DecompositionEnv = Parameters<typeof askStructured>[0] & Pick<Env, "SARASHINA_API_KEY">;
 
 export function taskSettings(request: Request, task?: TaskWithTree) {
   const selected = request.kind ?? task?.kind;
@@ -62,17 +65,19 @@ async function templates(db: Db, kind: TaskKind | null) {
   });
 }
 
-async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnType<typeof taskSettings>) {
+async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
   const { kind, quantity } = settings;
-  const choices = await templates(db, kind);
+  const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
+  const [choices, context] = await Promise.all([templates(db, kind), loadDecompositionContext(db, env, task, kind, excerpt)]);
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const guide = kind ? { phases: choices[0]?.phases } : {
     templates: choices.map(({ kind, label, phases }) => ({ kind, label, phases })),
   };
   const output = await askStructured(env, {
-    name: "decompose_task_tree", schema: treeOutput, timeoutMs: TREE_TIMEOUT_MS, system: instructions,
-    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed }),
+    name: "decompose_task_tree", schema: treeOutput, signal,
+    system: context ? `${instructions}\n${contextInstructions}` : instructions,
+    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed, context }),
   });
   const result = checkedTree.parse(output);
   const inferred = result.kind && quantity !== null && quantity > taskKindSpec(result.kind).maxQuantity ? null : result.kind;
@@ -92,7 +97,7 @@ async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolea
   if (!marked) throw new HttpError(409, "task_changed");
 }
 
-export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, request: Request = {}) {
+export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: TaskWithTree, request: Request = {}) {
   if (task.status !== "open") throw new HttpError(409, "task_changed");
   const settings = taskSettings(request, task);
   const actions = task.fm_task_nodes.filter(n => n.is_action);
@@ -100,7 +105,7 @@ export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, re
   if (actions.length && done.length === actions.length) return true;
 
   try {
-    const tree = await generate(db, env, task, settings);
+    const tree = await generate(db, env, task, settings, request.excerpt);
     if (tree.nodes.length === 0) {
       await setDecompositionFailed(db, task, false);
       return true;

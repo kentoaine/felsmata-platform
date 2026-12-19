@@ -27,7 +27,7 @@ describe("タスクの一括分解", () => {
     expect(state.model).toHaveBeenCalledOnce();
   });
 
-  it("任意の量と基準を保ち、工程の省略だけを反映し、体調・生活・記憶・時間の値は送信も保存もしない", async () => {
+  it("外部の AI への送信に未同意なら、任意の量と基準を保ち、工程の省略だけを反映し、体調・生活・記憶・時間の値は送信も保存もしない", async () => {
     const state = setup({ weights: [material, correction], answer: slides });
     const input = {
       title: "発表の資料", goal: "発表会に提出する", kind: "slides", quantity: 7, minutes: 120,
@@ -50,7 +50,8 @@ describe("タスクの一括分解", () => {
     expect(system).toMatch(/今すぐ.*一つの具体的な行動/u);
     expect(system).toContain("一回の集中");
     expect(system).toContain("診断");
-    expect(state.requested.join(" ")).not.toMatch(/memories|profiles|condition|actuals|categories/u);
+    expect(state.requested.filter(r => r.endsWith("fm_profiles"))).toEqual(["GET fm_profiles"]);
+    expect(state.requested.join(" ")).not.toMatch(/memories|condition|actuals|categories|embeddings|task_nodes/u);
     expect(JSON.stringify([schema, state.rpcBodies, body.fm_task_nodes])).not.toMatch(
       /minutes|estimate|multiplier|duration|size|scale|load|1\/4|その 2|非送信|生活の事情|easeToday|sleep/iu,
     );
