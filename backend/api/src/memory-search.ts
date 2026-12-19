@@ -5,23 +5,13 @@ import type { Db } from "./db";
 import type { Env } from "./env";
 import { sha256Hex } from "./hash";
 import { memoryRow } from "./models";
+import { cacheRow, prepareQueries, withinDeadline } from "./query-embeddings";
 import { hasAIConsent, hasStoredAIConsent } from "./routes/profile";
 import { canSendToSarashina, embed, EMBEDDING_MODEL } from "./sarashina";
 
 const DOCUMENT_LIMIT = 8;
 const PAGE_SIZE = 64;
 const missingFact = z.object({ id: z.uuid(), body: z.string() });
-const cacheRow = z.object({ id: z.uuid(), text_hash: z.string() });
-const cacheColumns = "id,text_hash";
-
-async function withinDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
-  const signal = AbortSignal.timeout(ms);
-  if (signal.aborted) return;
-  const expired = new Promise<undefined>(resolve => {
-    signal.addEventListener("abort", () => { resolve(undefined); }, { once: true });
-  });
-  return Promise.race([work(signal), expired]).catch(() => undefined);
-}
 
 async function pendingFacts(db: Db, callId: string, signal: AbortSignal) {
   const candidates: z.infer<typeof missingFact>[] = [];
@@ -57,20 +47,14 @@ export async function embedApprovedFacts(db: Db, env: Env, callId: string) {
 }
 
 async function queryIds(db: Db, env: Env, titles: string[], signal: AbortSignal) {
-  const queries = await Promise.all(titles.map(async title => ({ title, hash: await sha256Hex(title) })));
-  const hashes = queries.map(query => query.hash);
-  const filter = `model=eq.${EMBEDDING_MODEL}&text_hash=in.(${hashes.join(",")})`;
-  signal.throwIfAborted();
-  const used_at = new Date().toISOString();
-  const hits = await db.update("fm_query_embeddings", filter, { used_at }, cacheRow, cacheColumns, signal);
-  const ids = new Map(hits.map(row => [row.text_hash, row.id]));
-  const missing = queries.filter(query => !ids.has(query.hash));
-  if (missing.length) {
-    const values = await Promise.all(missing.map(async ({ title, hash }) => ({
-      text_hash: hash, model: EMBEDDING_MODEL, used_at, embedding: await embed(env, title, "RETRIEVAL_QUERY", signal),
-    })));
-    if (signal.aborted || values.some(row => !row.embedding)) return;
-    const saved = await db.upsert("fm_query_embeddings", "user_id,text_hash,model", values, cacheRow, cacheColumns, signal);
+  const columns = "id,text_hash";
+  const { hashes, ids, values } = await prepareQueries(env, titles, signal, (keys, used_at) => {
+    const filter = `model=eq.${EMBEDDING_MODEL}&text_hash=in.(${keys.join(",")})`;
+    return db.update("fm_query_embeddings", filter, { used_at }, cacheRow, columns, signal);
+  });
+  if (ids.size + values.length !== hashes.length) return;
+  if (values.length) {
+    const saved = await db.upsert("fm_query_embeddings", "user_id,text_hash,model", values, cacheRow, columns, signal);
     for (const row of saved) ids.set(row.text_hash, row.id);
   }
   const found = hashes.flatMap(hash => ids.get(hash) ?? []);
