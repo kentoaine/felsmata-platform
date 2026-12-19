@@ -101,6 +101,14 @@ it("古いコールバックや権限がないセッションを使い回さな�
   expect(send).toHaveBeenCalledOnce();
 });
 
+it("交換前に閉じた場合は同じチームに戻っても認証を再開しない", async () => {
+  const oauth = await returnFromGoogle();
+  oauth.forgetCalendarCallback(group);
+  expect(oauth.returningToMeetings(group)).toBe(false);
+  await expect(oauth.takeCalendarToken(group, userId)).rejects.toThrow();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it.each(["#error=access_denied", "?error=cancelled&code=example", ""])("許可がない場合は交換も取得もしない (%#)", async query => {
   const { takeCalendarToken } = await returnFromGoogle(query);
   await expect(takeCalendarToken(group, userId)).rejects.toThrow();

@@ -20,6 +20,16 @@ a.meeting-link:hover { text-decoration: underline; }
 .meeting-card .muripo:hover { outline: 1px solid var(--action); }
 .meeting-card .task-actions button:hover { color: var(--text); }
 .meeting-empty { display: grid; justify-items: start; }
+.meeting-actions { justify-content: start; }
+.meeting-actions button, .calendar-import .task-actions button { min-height: 44px; }
+.calendar-import[open] { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }
+.calendar-import h2 { margin: 0; }
+.calendar-choices { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
+.calendar-choices label { display: flex; align-items: start; gap: 12px; min-height: 44px; }
+.calendar-choices label:has(:enabled) { cursor: pointer; }
+.calendar-choices input { margin-top: 6px; flex: none; }
+.calendar-choices span { display: grid; gap: 2px; min-width: 0; }
+.calendar-choices label:has(:disabled) strong { color: var(--text-2); }
 .meeting-editor :is(input, strong) { min-width: 0; overflow-wrap: anywhere; }
 .meeting-editor .task-dates { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .meeting-editor .task-choices { max-height: 220px; overflow-y: auto; }
@@ -67,7 +77,7 @@ a.meeting-link:hover { text-decoration: underline; }
   .meeting-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 520px) {
-  .meeting-editor, .muripo-editor, .muripo-meeting { padding: 16px; }
+  .meeting-editor, .calendar-import, .muripo-editor, .muripo-meeting { padding: 16px; }
   .muripo-controls fieldset { gap: 6px; }
   .muripo-controls label { font-size: var(--account-name); padding-inline: 8px; gap: 4px; }
   .muripo-editor .task-actions button { flex: 1 1 auto; }

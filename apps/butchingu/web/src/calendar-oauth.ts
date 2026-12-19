@@ -51,6 +51,10 @@ function takeCallback() {
 let callback = takeCallback();
 export const returningToMeetings = (groupId: string) => callback?.groupId === groupId;
 
+export function forgetCalendarCallback(groupId: string) {
+  if (returningToMeetings(groupId)) callback = undefined;
+}
+
 export async function takeCalendarToken(groupId: string, userId: string) {
   const attempt = callback;
   callback = undefined;
