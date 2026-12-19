@@ -80,7 +80,7 @@ function MyFelsmataTasks({ load, taskLinks, onShare, add }: {
   }
 
   return <section className="my-felsmata-tasks" aria-labelledby="my-felsmata-tasks">
-    <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small>グループに出したタスクは、題名つきでチームに見えます。</small></header>
+    <header className="task-spread"><h2 id="my-felsmata-tasks">FELSMATA のタスク</h2><small>FELSMATA の未完了のタスクです。グループに出すと、題名つきでチームに見えます。</small></header>
     {add && (adding
       ? <MyTaskAdd {...add} onCreated={() => { setAdding(false); reload(); }} />
       : <div className="task-actions"><button onClick={() => setAdding(true)}><Plus />個人タスクを追加</button></div>)}
@@ -147,6 +147,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     : <p role="status">タスクを読み込み中</p>}</main>;
 
   const { tasks, types } = data;
+  const noTeamTasks = kind === "team" && !tasks.some(task => task.groupId === groupId && task.kind === "team");
   const matching = tasks.filter(task => {
     if (task.groupId !== groupId || task.kind !== kind || (typeId && task.typeId !== typeId)) return false;
     if (kind === "personal" && !members.some(member => member.id === task.createdBy)) return false;
@@ -169,7 +170,15 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
         <button aria-pressed={timeline} onClick={() => setTimeline(true)}><CalendarRange />タイムライン</button>
       </Choices>
     </div>
-    <div className="task-filters">
+    {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks}
+      onShare={readOnly ? undefined : toggleShare} add={readOnly ? undefined : taskAdd} />}
+    {noTeamTasks ? <section className="other-tasks" aria-labelledby="no-team-tasks">
+      <h2 id="no-team-tasks">チームのタスクはまだありません</h2>
+      {!readOnly && <>
+        <p className="page-note">「タスクを追加」で作るか、FELSMATA のタスクをチームに出します。</p>
+        <div className="task-actions"><button onClick={() => setKind("personal")}>FELSMATA のタスクから選ぶ</button></div>
+      </>}
+    </section> : <><div className="task-filters">
       <Choices label="種類"><button aria-pressed={!typeId} onClick={() => setTypeId("")}>すべて</button>
         {types.map(type => <button key={type.id} aria-pressed={typeId === type.id} onClick={() => setTypeId(type.id)}>
           <i style={{ backgroundColor: typeColor(type) }} />{type.name}</button>)}</Choices>
@@ -191,8 +200,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
           {column.map(card)}{!column.length && <small>タスクはありません</small>}</section>;
       })}</div>
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
-    </>}
-    {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} add={readOnly ? undefined : taskAdd} />}
+    </>}</>}
     {distribution && offerDistribution && <TaskDistribution groupId={groupId} userId={userId} {...distribution}
       repository={repository} onClose={refresh => { setDistribution(undefined); if (refresh) reload(); }} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}

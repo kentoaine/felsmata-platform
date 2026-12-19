@@ -139,3 +139,29 @@
   .today-meetings li { grid-template-columns: minmax(0, 1fr) auto; }
   .today-meetings time { grid-column: 1 / -1; font-size: 18px; }
 }
+.setup-card { gap: 16px; }
+.setup-progress { display: flex; gap: 6px; }
+.setup-progress i { flex: 1; height: 6px; border-radius: 3px; background: var(--track); }
+.setup-progress i[data-done=true] { background: var(--action); }
+.setup-steps { display: grid; margin: 0; padding: 0; list-style: none; }
+.setup-steps li {
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 8px 12px;
+  min-height: 56px; padding: 8px 0; border-top: 1px solid var(--line);
+}
+.setup-steps li:first-child { border-top: 0; }
+.setup-number {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-avatar);
+  color: var(--text-2); font-size: var(--caption); font-weight: 700; border: 1px solid var(--track);
+}
+.setup-icon { width: 22px; height: 22px; color: var(--action); }
+.setup-text { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.setup-link {
+  display: inline-flex; align-items: center; gap: 2px; min-height: 44px; padding: 0 4px;
+  color: var(--action); font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.setup-link svg { width: 18px; height: 18px; }
+@media (max-width: 520px) {
+  .setup-steps li { grid-template-columns: auto minmax(0, 1fr); }
+  .setup-icon { display: none; }
+  .setup-link { grid-column: 2; }
+}

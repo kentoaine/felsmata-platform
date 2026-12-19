@@ -74,7 +74,6 @@ function ConnectorCard({ groupId, stopped, owner, initial }: Props & { owner: bo
 
   return <>
     <span className="connector-state" data-status={current.status} role="status">{connectionStates[current.status]}</span>
-    {current.status === "not_configured" && <p>{connectorProblem(name, name + "_not_configured")}</p>}
     {current.connected && <div className="connector-target">
       {name !== "line" && <p>{name === "slack" ? "ワークスペース" : "サーバー"} <strong>{current.workspace_name}</strong></p>}
       <p>現在の投稿先 {channelLabel(name, current.channel_name)}</p>
@@ -89,7 +88,7 @@ function ConnectorCard({ groupId, stopped, owner, initial }: Props & { owner: bo
           await connectors.setChannel(groupId, name, id, revision);
           update(await connectors.read(groupId, name));
         })} />}
-    {owner && current.status !== "not_configured" && <div className="connector-actions">
+    {owner && <div className="connector-actions">
       {manage && !pairing && (reconnect || !current.connected) && <button disabled={busy} onClick={install}>
         {reconnect ? `${label} に再接続` : name === "line" ? "LINE をつなぐ" : `${label} に追加`}
       </button>}
@@ -114,6 +113,9 @@ export function ConnectorsPage({ groupId, stopped }: Props) {
     return () => { active = false; };
   }, [groupId, attempt]);
 
+  const rows = providers.flatMap(name => data?.connectors.find(row => row.provider === name) ?? []);
+  const ready = rows.filter(row => row.status !== "not_configured");
+  const waiting = rows.filter(row => row.status === "not_configured");
   return <main className="content task-page"><PageHeader title="コネクタ" Icon={Plug} />
     {failed && <div className="connector-actions">
       <p role="alert">接続を読み込めませんでした。</p>
@@ -121,15 +123,17 @@ export function ConnectorsPage({ groupId, stopped }: Props) {
     </div>}
     {!failed && !data && <p role="status">接続を読み込み中</p>}
     {data && stopped && <p>停止中のチームです。</p>}
-    {data && !stopped && !data.owner && <p>接続の管理は owner が行います。</p>}
-    <div className="connector-list">
-      {providers.map(name => {
-        const initial = data?.connectors.find(row => row.provider === name);
-        return <section key={name} className="connector-card" aria-label={labels[name]}>
-          <h2>{labels[name]}</h2>
-          {data && initial && <ConnectorCard groupId={groupId} initial={initial} stopped={stopped} owner={data.owner} />}
-        </section>;
-      })}
-    </div>
+    {data && !stopped && !data.owner && ready.length > 0 && <p>接続の管理は owner が行います。</p>}
+    {waiting.length > 0 && <section className="connector-pending" aria-labelledby="connector-pending">
+      <h2 id="connector-pending">{ready.length ? `${waiting.map(row => labels[row.provider]).join("・")} は準備中` : "連携は準備中"}</h2>
+      <p>サーバーの準備が済んでいないため、いまは{ready.length ? "" : "連携を"}追加できません。準備が済むと、ここに追加の操作が出ます。</p>
+      <ul aria-label="準備中の連携先">{waiting.map(row => <li key={row.provider}>{labels[row.provider]}</li>)}</ul>
+    </section>}
+    {ready.length > 0 && <div className="connector-list">
+      {ready.map(initial => <section key={initial.provider} className="connector-card" aria-label={labels[initial.provider]}>
+        <h2>{labels[initial.provider]}</h2>
+        <ConnectorCard groupId={groupId} initial={initial} stopped={stopped} owner={data?.owner ?? false} />
+      </section>)}
+    </div>}
   </main>;
 }

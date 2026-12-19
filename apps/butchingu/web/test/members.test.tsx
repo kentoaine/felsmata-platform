@@ -13,11 +13,25 @@ const path = "/v1/groups/g/members";
 const me: GroupMember = { user_id: "me", role: "owner", status: "active" };
 const other: GroupMember = { user_id: "other", role: "member", status: "pending" };
 
+// 応答は「方法 + パス」ごとに積む。画面は一覧と招待リンクを別々の時機に読むため、呼ばれた順の Once では取り違える。
+// 各パスの最後の応答は、それ以降の同じ呼び出しにも返す。
+type Reply = () => Response;
+const routes = new Map<string, Reply[]>();
+function reply(method: string, url: string, ...replies: Reply[]) {
+  routes.set(`${method} ${url}`, [...(routes.get(`${method} ${url}`) ?? []), ...replies]);
+}
+const ok = (): Response => new Response(null, { status: 204 });
+const body = (value: object): Reply => () => Response.json(value);
+
 function open(members: GroupMember[], invites: typeof invite[] = []) {
-  request.mockImplementation((url) => {
-    if (url === invitesPath) return Promise.resolve(Response.json({ invites }));
-    throw new Error("想定外のリクエスト");
-  }).mockResolvedValueOnce(Response.json({ members }));
+  routes.clear();
+  reply("GET", path, body({ members }));
+  reply("GET", invitesPath, body({ invites }));
+  request.mockImplementation((url, init) => {
+    const queue = routes.get(`${init?.method ?? "GET"} ${url}`);
+    const next = queue && (queue.length > 1 ? queue.shift() : queue[0]);
+    return next ? Promise.resolve(next()) : Promise.reject(new Error(`想定外のリクエスト ${url}`));
+  });
   render(<MemoryRouter initialEntries={["/t/g/members"]}><TeamShell userId="me" onSignOut={vi.fn()}
     listTeams={() => Promise.resolve([{ id: "g", name: "研究会", join_approval: "none" }])} /></MemoryRouter>);
 }
@@ -31,12 +45,12 @@ it("owner は承認待ちのメンバーを承認し、取り外せる", async (
   expect(list.getByText("承認待ち")).toBeTruthy();
   expect(list.getByText("メンバー other").closest("a")).toBeNull();
   expect(list.getByText("あなた").closest("a")?.getAttribute("href")).toBe("/t/g/members/me");
-  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
-    .mockResolvedValueOnce(Response.json({ members: [me, { ...other, status: "active" }] }));
+  reply("POST", path + "/other/approve", ok);
+  routes.set(`GET ${path}`, [body({ members: [me, { ...other, status: "active" }] })]);
   fireEvent.click(list.getByRole("button", { name: "承認" }));
   await waitFor(() => expect(screen.getAllByText("参加中")).toHaveLength(2));
-  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
-    .mockResolvedValueOnce(Response.json({ members: [me] }));
+  reply("DELETE", path + "/other", ok);
+  routes.set(`GET ${path}`, [body({ members: [me] })]);
   fireEvent.click(screen.getByRole("button", { name: "外す" }));
   await waitFor(() => expect(screen.queryByText("メンバー other")).toBeNull());
   const memberCalls = () => request.mock.calls.filter(([url]) => url !== invitesPath);
@@ -52,11 +66,11 @@ it("owner は承認設定を保存し、発行したリンクを閉じるまで�
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   open([me]);
   const toggle = await screen.findByRole<HTMLInputElement>("checkbox", { name: "参加に承認を求める" });
-  request.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  reply("PATCH", "/v1/groups/g/join-approval", ok);
   fireEvent.click(toggle);
   await waitFor(() => expect(toggle.checked).toBe(true));
   expect(request).toHaveBeenCalledWith("/v1/groups/g/join-approval", expect.objectContaining({ method: "PATCH", body: '{"mode":"required"}' }));
-  request.mockResolvedValueOnce(Response.json({ id: invite.id, url }));
+  reply("POST", invitesPath, body({ id: invite.id, url }));
   fireEvent.click(screen.getByRole("button", { name: "招待リンクを作る" }));
   expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "招待リンク" })).value).toBe(url);
   expect(request).toHaveBeenCalledWith("/v1/groups/g/invites", { method: "POST" });
@@ -73,7 +87,8 @@ it("owner は発行済みのリンクを日時で確認し、選んだリンク�
   const revoke = await screen.findByRole("button", { name: "取り消す" });
   expect(Array.from(revoke.closest("li")?.querySelectorAll("time") ?? [], time => time.dateTime))
     .toEqual([invite.created_at, invite.expires_at]);
-  request.mockResolvedValueOnce(new Response(null, { status: 204 })).mockResolvedValueOnce(Response.json({ invites: [] }));
+  reply("DELETE", invitesPath + "/link", ok);
+  routes.set(`GET ${invitesPath}`, [body({ invites: [] })]);
   fireEvent.click(revoke);
   await screen.findByText("有効な招待リンクはありません。");
   expect(request).toHaveBeenCalledWith(invitesPath + "/link", { method: "DELETE" });
@@ -91,10 +106,26 @@ it("一般メンバーには一覧だけが見える", async () => {
 it("発行したリンクの URL が null のときは案内を表示し、発行後の一覧を読み直す", async () => {
   open([me]);
   await screen.findByText("有効な招待リンクはありません。");
-  request.mockResolvedValueOnce(Response.json({ id: invite.id, url: null }))
-    .mockResolvedValueOnce(Response.json({ invites: [invite] }));
+  reply("POST", invitesPath, body({ id: invite.id, url: null }));
+  routes.set(`GET ${invitesPath}`, [body({ invites: [invite] })]);
   fireEvent.click(screen.getByRole("button", { name: "招待リンクを作る" }));
   await screen.findByText("このサイトでは招待リンクを表示できません。");
   await screen.findByRole("button", { name: "取り消す" });
   expect(screen.queryByRole("textbox", { name: "招待リンク" })).toBeNull();
+});
+
+const requirement = /招待された人は、iPhone の FELSMATA を同じアカウント（Google か Apple）で一度使ってから参加します。/;
+it("owner には、招待した人に必要な条件を招待リンクの近くに出す。ひとりのときはそれも伝える", async () => {
+  open([me]);
+  const note = await screen.findByText(requirement);
+  expect(note.textContent).toMatch(/^まだあなただけです。/);
+  cleanup();
+  open([me, { ...other, status: "active" }]);
+  expect((await screen.findByText(requirement)).textContent).not.toMatch(/まだあなただけです/);
+});
+
+it("一般メンバーには条件の案内を出さない", async () => {
+  open([{ ...me, role: "member" }, { ...other, status: "active" }]);
+  await screen.findByText("メンバー other");
+  expect(screen.queryByText(requirement)).toBeNull();
 });

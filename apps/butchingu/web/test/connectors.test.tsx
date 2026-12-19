@@ -46,17 +46,33 @@ it.each([true, false])("未接続なら owner だけに追加ボタンを表示�
   expect(request).toHaveBeenCalledExactlyOnceWith(base);
 });
 
-it("member は接続と投稿先を確認できる。未設定はサービスごとに表示する", async () => {
+it("member は接続と投稿先を確認できる。サーバー側が未設定のサービスは1か所にまとめる", async () => {
   list(false, { slack: active("slack", "team"), discord: { ...available("discord"), status: "not_configured" },
     line: active("line", "トーク") });
   open();
   await screen.findByText("サンプル");
   expect(region("slack").getByText(/#team/)).toBeTruthy();
-  expect(region("discord").getByText("サーバー未設定")).toBeTruthy();
   expect(region("line").getByText("現在の投稿先 トーク")).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "Discord" })).toBeNull();
+  const pending = within(screen.getByRole("region", { name: "Discord は準備中" }));
+  expect(pending.getByText(/いまは追加できません/)).toBeTruthy();
+  expect(pending.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Discord"]);
   expect(screen.queryByRole("combobox")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
   expect(request).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("サーバー側がすべて未設定なら、同じ文を繰り返さず操作も出さない owner=%s", async owner => {
+  const unset = (name: Provider) => ({ ...available(name), status: "not_configured" });
+  list(owner, { slack: unset("slack"), discord: unset("discord"), line: unset("line") });
+  open();
+  const pending = within(await screen.findByRole("region", { name: "連携は準備中" }));
+  expect(pending.getByText("サーバーの準備が済んでいないため、いまは連携を追加できません。準備が済むと、ここに追加の操作が出ます。"))
+    .toBeTruthy();
+  expect(pending.getAllByRole("listitem").map(item => item.textContent)).toEqual(["Slack", "Discord", "LINE"]);
+  expect(screen.getAllByRole("region")).toHaveLength(1);
+  expect(screen.queryByText(/管理者|サーバー未設定|owner が行います/)).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
 });
 
 it.each(["slack", "discord"] as const)("%s の候補を更新し、投稿先を保存して解除できる", async name => {

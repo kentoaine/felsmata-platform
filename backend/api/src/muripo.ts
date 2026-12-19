@@ -58,7 +58,8 @@ export async function makeMuripoDraft(
   const unavailable = { ...empty, decision: "unavailable" } as const;
   if (!initial.consent.judge) return { ...unavailable, reason: "needs_judge_consent" };
   const { today, baseline, start_at, end_at, participant_count } = initial;
-  if (!today) return { ...unavailable, reason: "judge_unavailable" };
+  // cause は判定できない理由の種類だけを返す。段階の中身や欠けた値は返さない。
+  if (!today) return { ...unavailable, reason: "judge_unavailable", cause: "no_today_record" };
   const start = Date.parse(start_at);
   const choice = await askChoice(env, judgement, () => ({
     today, baseline, meeting: {
@@ -66,7 +67,7 @@ export async function makeMuripoDraft(
       minutes: Math.ceil((Date.parse(end_at) - start) / 60_000), participants: participant_count,
     },
   }));
-  if (!choice) return { ...unavailable, reason: "judge_unavailable" };
+  if (!choice) return { ...unavailable, reason: "judge_unavailable", cause: "judge_failed" };
   if (choice.allow_generate !== "yes" || choice.decline_reasonable !== "yes") {
     return { ...empty, decision: "denied", reason: "denied" };
   }

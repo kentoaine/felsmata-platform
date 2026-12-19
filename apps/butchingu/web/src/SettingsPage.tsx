@@ -32,7 +32,7 @@ export const shareApi: ShareApi = {
 type Failure = "failed" | "not_ready" | "scope_not_allowed";
 const failureText: Record<Failure, string> = {
   failed: "保存できませんでした。もう一度お試しください。",
-  not_ready: "共有の同意文は準備中です。準備ができるまで、共有は始められません。",
+  not_ready: "共有の同意文がまだ承認されていないため、いまは共有を始められません。あなたの段階は、このチームに見えないままです。",
   scope_not_allowed: "この範囲は、いまの同意文では選べません。",
 };
 
@@ -73,6 +73,10 @@ function ShareCard({ team, api, onChanged }: { team: Team; api: ShareApi; onChan
     } catch (error) {
       const reason = await shareFailure(error);
       setFailure(reason === "consent_version_not_approved" ? "not_ready" : reason === "share_scope_not_allowed" ? "scope_not_allowed" : "failed");
+      if (reason === "consent_version_not_approved") {
+        setChoice(share?.scope === "hidden" ? "hidden" : "overall");
+        setAgreed(false);
+      }
     } finally {
       setBusy(false);
     }

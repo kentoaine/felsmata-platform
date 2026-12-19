@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConditionPage } from "../src/ConditionPage";
 import type { ConditionRepository, MemberCondition } from "../src/conditions";
@@ -110,4 +111,16 @@ it("停止中のチームでは読み込まない", () => {
   render(<ConditionPage groupId="g" userId="a" stopped repository={repository} />);
   expect(screen.getByRole("status").textContent).toBe("停止中のチームでは状態を表示しません。");
   expect(repository.load).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["hidden", "あなたの段階は、このチームに見えていません。", "/t/g/share"],
+  ["waiting", "今日のあなたの余裕は、iPhone の FELSMATA で記録すると更新されます。Web からは記録できません。", null],
+  ["good", null, null],
+] as const)("自分が %s のときの次の一手", async (userId, note, link) => {
+  render(<MemoryRouter><ConditionPage groupId="g" userId={userId} repository={{ load: () => Promise.resolve(members) }} /></MemoryRouter>);
+  await screen.findByRole("table");
+  const shown = document.querySelector(".condition-next");
+  expect(shown?.firstChild?.textContent ?? null).toBe(note);
+  expect(screen.queryByRole("link", { name: "共有範囲を選ぶ" })?.getAttribute("href") ?? null).toBe(link);
 });

@@ -279,3 +279,24 @@ it("量の表記だけが変わっても見込みは計算中のまま止まら�
   fireEvent.change(within(form).getByLabelText(/量/), { target: { value: "020" } });
   expect(within(form).getByRole("status", { name: "見込み" }).textContent).toContain("約3時間");
 });
+
+it("チームのタスクが無いときは、FELSMATA のタスクから選ぶ入口を出し、個人の表示ではそれを先頭に置く", async () => {
+  const myTasks = vi.fn<ListMyTasks>(() => Promise.resolve([{ id: "t1", title: "レポートを書く", dueAt: null }]));
+  openPersonal(myTasks);
+  const empty = within(await screen.findByRole("region", { name: "チームのタスクはまだありません" }));
+  expect(screen.queryByRole("group", { name: "種類" })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /タスクを追加/ })).toHaveLength(1);
+  fireEvent.click(empty.getByRole("button", { name: "FELSMATA のタスクから選ぶ" }));
+  expect(screen.getByRole("button", { name: "個人" }).getAttribute("aria-pressed")).toBe("true");
+  const section = await screen.findByRole("region", { name: "FELSMATA のタスク" });
+  await within(section).findByText("レポートを書く");
+  const board = screen.getByRole("heading", { name: "未着手" });
+  expect(section.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("region", { name: "チームのタスクはまだありません" })).toBeNull();
+});
+
+it("停止中のチームでは、空の案内に操作を出さない", async () => {
+  openPersonal(() => Promise.resolve([]), true);
+  const empty = within(await screen.findByRole("region", { name: "チームのタスクはまだありません" }));
+  expect(empty.queryByRole("button")).toBeNull();
+});

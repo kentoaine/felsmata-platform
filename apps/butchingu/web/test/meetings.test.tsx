@@ -208,3 +208,14 @@ it("削除済みの会議への直接リンクからチームを替えると他�
   expect(screen.getByRole("link", { name: "会議", current: "page" }).getAttribute("href")).toBe("/t/other/meetings");
   expect(get).toHaveBeenCalledOnce();
 });
+
+it("会議が無いときは、登録で何ができるかを1行で伝える。停止中は案内も操作も出さない", async () => {
+  open([]);
+  expect(await screen.findByText("これからの会議はありません。登録すると、出にくい会議に無理ぽで連絡文を用意できます。")).toBeTruthy();
+  expect(button("会議を登録")).toBeTruthy();
+  cleanup();
+  open([], "owner", true);
+  expect(await screen.findByText("会議はありません")).toBeTruthy();
+  expect(screen.queryByText(/これからの会議はありません/)).toBeNull();
+  expect(screen.queryAllByRole("button")).toHaveLength(0);
+});

@@ -123,7 +123,10 @@ export function MeetingsPage({ groupId, userId, teamName, googleLogin, readOnly,
   </div>;
   return <main className="content task-page meetings-page">
     <PageHeader title="会議" Icon={CalendarDays}>{days.size > 0 && register}</PageHeader>
-    {!days.size && <div className="meeting-empty">{readOnly ? <small>会議はありません</small> : register}</div>}
+    {!days.size && <div className="meeting-empty">{readOnly ? <small>会議はありません</small> : <>
+      <p className="page-note">これからの会議はありません。登録すると、出にくい会議に無理ぽで連絡文を用意できます。</p>
+      {register}
+    </>}</div>}
     {calendarError && <p role="alert">{calendarError}</p>}
     {googleLogin && !readOnly && importing && <CalendarImport groupId={groupId} userId={userId} teamName={teamName}
       repository={repository} onClose={changed => {

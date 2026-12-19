@@ -3,9 +3,13 @@ import { House, MessageCircle, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ConditionState, ConditionSummary } from "./ConditionPage";
 import { conditionRepository, sortConditions, type ConditionRepository } from "./conditions";
+import { connectors as connectorApi } from "./connectors";
 import { useDayRefresh } from "./dayRefresh";
 import { dateLabel, meetingDate, meetingRepository, timeRange, type MeetingRepository } from "./meetings";
+import { loadMyCondition, type LoadMyCondition } from "./myCondition";
 import { PageHeader } from "./PageHeader";
+import { setupItems } from "./setup";
+import { SetupChecklist } from "./SetupChecklist";
 import { canDistribute, memberInitial, taskRepository, type TaskRepository } from "./tasks";
 import "./condition.css";
 import "./meetings.css";
@@ -34,24 +38,47 @@ function Pending({ failed, what, retry }: { failed: boolean; what: string; retry
     : <div role="alert">{what}を読み込めませんでした。<button onClick={retry}>再試行</button></div>;
 }
 
+export type ListConnectors = (groupId: string) => Promise<Pick<Awaited<ReturnType<typeof connectorApi.list>>, "connectors">>;
+const listConnectors: ListConnectors = groupId => connectorApi.list(groupId);
+
 interface Props {
-  groupId: string; userId: string; readOnly?: boolean;
+  groupId: string; userId: string; readOnly?: boolean; googleLogin?: boolean;
   meetings?: Pick<MeetingRepository, "load">; conditions?: ConditionRepository; tasks?: Pick<TaskRepository, "load">;
+  myCondition?: LoadMyCondition; connectors?: ListConnectors;
 }
-export function TodayPage({ groupId, userId, readOnly, meetings = meetingRepository, conditions = conditionRepository, tasks = taskRepository }: Props) {
+export function TodayPage({
+  groupId, userId, readOnly, googleLogin, meetings = meetingRepository, conditions = conditionRepository, tasks = taskRepository,
+  myCondition = loadMyCondition, connectors = listConnectors,
+}: Props) {
   const tick = useDayRefresh();
   const base = `/t/${encodeURIComponent(groupId)}`;
   const meetingSection = useSection(useCallback(() => meetings.load(groupId), [meetings, groupId]), tick);
   const conditionSection = useSection(useCallback(() => conditions.load(groupId), [conditions, groupId]), tick);
   const taskSection = useSection(useCallback(() => tasks.load(groupId), [tasks, groupId]), tick);
+  const recordSection = useSection(useCallback(() => myCondition().then(today => today !== null), [myCondition]), tick);
+  const connectorSection = useSection(useCallback(() => connectors(groupId), [connectors, groupId]), tick);
   const today = meetingDate(Date.now());
   const todays = meetingSection.state?.value.meetings.filter(meeting => meetingDate(meeting.startAt) === today);
   const members = conditionSection.state && sortConditions(conditionSection.state.value);
   const self = members?.find(member => member.id === userId);
   const unassigned = taskSection.state?.value.tasks.filter(task => canDistribute(task, groupId)).length;
+  const sections = [meetingSection, conditionSection, taskSection, recordSection, connectorSection];
+  const team = taskSection.state?.value.members;
+  const rows = connectorSection.state?.value.connectors;
+  const setup = readOnly || sections.some(section => section.state === undefined) ? [] : setupItems({
+    owner: team && team.some(member => member.id === userId && member.role === "owner"),
+    activeMembers: team?.length,
+    selfHidden: self && self.state === "hidden",
+    recordedToday: recordSection.state?.value,
+    upcomingMeetings: meetingSection.state?.value.meetings.length,
+    connectors: rows && {
+      configured: rows.filter(row => row.status !== "not_configured").length, connected: rows.filter(row => row.connected).length,
+    },
+  });
 
   return <main className="content task-page today-page">
     <PageHeader title="今日" Icon={House}><p className="page-note">{dateLabel(today)}</p></PageHeader>
+    <SetupChecklist items={setup} base={base} googleLogin={googleLogin} />
     <div className="today-grid">
       <Card id="meetings" title="今日の会議" aside={todays && <strong className="today-count">{todays.length}<small>件</small></strong>}>
         {!todays ? <Pending failed={meetingSection.state === null} what="会議" retry={meetingSection.retry} />
@@ -78,6 +105,7 @@ export function TodayPage({ groupId, userId, readOnly, meetings = meetingReposit
           </li>)}</ul>
           {self?.state === "hidden" && <p className="page-note">あなたの段階はこのチームに見えていません。
             <Link className="text-link" to={`${base}/share`}>共有範囲を選ぶ</Link></p>}
+          {self?.state === "waiting" && <p className="page-note">iPhone の FELSMATA で今日の余裕を記録すると、ここに出ます。</p>}
         </Card>}
         <Card id="tasks" title="担当のいないタスク">
           {unassigned === undefined
