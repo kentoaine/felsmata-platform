@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  Bell, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, Eye, Menu as MenuIcon, Plug, Plus, Settings, ShieldCheck,
-  SquareCheck, UserRound, Users, type LucideIcon,
+  Bell, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, Eye, ListTodo, Menu as MenuIcon, Plug, Plus, Settings, Settings2,
+  ShieldCheck, SquareCheck, UserRound, Users, type LucideIcon,
 } from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
+import { AssignedTasksPage } from "./AssignedTasksPage";
 import { ConditionPage } from "./ConditionPage";
 import { ConnectorsPage } from "./ConnectorsPage";
 import { TasksPage } from "./TasksPage";
@@ -19,6 +20,7 @@ import { MembersPage } from "./MembersPage";
 import { MemberDetailPage } from "./MemberDetailPage";
 import { PageHeader } from "./PageHeader";
 import { SettingsPage, SharePage } from "./SettingsPage";
+import { TeamSettingsPage } from "./TeamSettingsPage";
 
 interface NavItem { path: string; label: string; Icon: LucideIcon; needsTeam: boolean }
 const navigation: { label: string; items: NavItem[] }[] = [
@@ -26,6 +28,7 @@ const navigation: { label: string; items: NavItem[] }[] = [
     { path: "condition", label: "状態", Icon: ChartNoAxesColumn, needsTeam: true }, // TODO(Q1): 状態の共有範囲
     { path: "tasks", label: "タスク", Icon: SquareCheck, needsTeam: true },
     { path: "meetings", label: "会議", Icon: CalendarDays, needsTeam: true },
+    { path: "team", label: "チーム設定", Icon: Settings2, needsTeam: true },
   ] },
   { label: "人", items: [
     { path: "members", label: "メンバー", Icon: Users, needsTeam: true }, // TODO(Q6) TODO(Q17): 招待の承認とリンクの受け渡し
@@ -35,6 +38,7 @@ const navigation: { label: string; items: NavItem[] }[] = [
     { path: "notices", label: "通知", Icon: Bell, needsTeam: true },
   ] },
   { label: "自分", items: [
+    { path: "my-tasks", label: "自分の担当", Icon: ListTodo, needsTeam: false },
     { path: "share", label: "共有範囲", Icon: Eye, needsTeam: true },
     { path: "ai-consent", label: "無理ぽAI", Icon: ShieldCheck, needsTeam: false },
     { path: "settings", label: "設定", Icon: Settings, needsTeam: false },
@@ -222,6 +226,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   const caption = team?.memberCount === undefined ? "ブッチング" : `ブッチング・${team.memberCount}人`;
   const readOnly = team?.status === "stopped";
   const current = creating ? "チームを作成" : page?.label ?? "チーム";
+  const updateTeams = (updated: readonly Team[]) => setResult({ loader: listTeams, attempt, teams: updated });
 
   let content: ReactNode;
   if (creating) content = <CreateTeamPage onCreated={created => {
@@ -230,11 +235,18 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   }} />;
   else if (section === "settings") content = <SettingsPage email={email} onSignOut={onSignOut} />;
   else if (section === "ai-consent") content = <MuripoConsentPage />;
+  else if (section === "my-tasks") content = <AssignedTasksPage />;
   else if (!team) content = <main className="content task-page">
     <PageHeader title="チーム" Icon={Users} />
     <p className="empty-state">所属しているチームはありません。</p>
     <Link className="text-link" to={createPath}>チームを作成</Link>
   </main>;
+  else if (section === "team") content = <TeamSettingsPage key={team.id} team={team} userId={userId}
+    onRenamed={name => updateTeams(teams.map(item => item.id === team.id ? { ...item, name } : item))}
+    onLeft={() => {
+      setAttempt(value => value + 1);
+      void navigate("/", { replace: true });
+    }} />;
   else if (section === "share") content = <SharePage key={team.id} team={team} teams={teams} />;
   else if (section === "notices") content = <NoticesPage key={team.id} team={team} />;
   else if (section === "condition") content = <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={readOnly} />;
@@ -242,8 +254,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   else if (section === "members" && detail) content = <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team}
     userId={userId} memberId={detail.params.memberId ?? ""} />;
   else if (section === "members") content = <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
-    setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
-      item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />;
+    updateTeams(teams.map(item => item.id === team.id ? { ...item, join_approval: mode } : item))} />;
   else if (section === "meetings" && muripo) content = <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id}
     meetingId={muripo.params.meetingId ?? ""} readOnly={readOnly} Destination={MuripoDestination} />;
   else if (section === "meetings") content = <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}

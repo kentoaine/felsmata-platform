@@ -35,6 +35,7 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [planFailed, setPlanFailed] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const member = members.find(person => person.id === userId);
   const active = Boolean(member && !readOnly);
   const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
@@ -42,6 +43,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const sharedToGroup = saved?.linkDirection === "to_group";
   const canEditDates = manage && !sharedToGroup;
   const canAssign = active && kind === "team" && !sharedToGroup;
+  const canDelete = active && Boolean(saved) && !sharedToGroup
+    && (saved?.createdBy === userId || (saved?.kind === "team" && member?.role === "owner"));
   const canPlan = active && saved?.kind === "team" && saved.status !== "done" && saved.assigneeIds.includes(userId);
   const alreadyPlanned = Boolean(saved?.linkedFmTaskId);
   const reversed = Boolean(start && due && start > due);
@@ -61,6 +64,18 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
     } catch {
       setPlanFailed(true);
     } finally {
+      setBusy(false);
+    }
+  }
+  async function remove() {
+    if (!saved || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await repository.remove(groupId, saved.id);
+      onSaved(saved.kind);
+    } catch {
+      setError("削除できませんでした。もう一度お試しください。");
       setBusy(false);
     }
   }
@@ -131,10 +146,17 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
             <button type="button" aria-describedby="task-plan-note" onClick={() => void plan()}>{planFailed ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
           </div>)}
         {error && <p role="alert">{error}</p>}
-        <div className="task-actions">
+        {deleting ? <div className="task-delete" role="group" aria-labelledby="task-delete-note">
+          <p id="task-delete-note">このタスクを削除します。元に戻せません。</p>
+          <div className="task-actions">
+            <button type="button" onClick={() => setDeleting(false)}>やめる</button>
+            <button type="button" className="caution" onClick={() => void remove()}>削除する</button>
+          </div>
+        </div> : <div className="task-actions">
+          {canDelete && <button type="button" className="caution leading" onClick={() => { setDeleting(true); setError(""); }}>削除</button>}
           <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>
           {(manage || canStatus || canAssign) && <button className="primary" disabled={!valid}>{saved ? "保存" : "追加する"}</button>}
-        </div>
+        </div>}
       </fieldset>
     </form>
   </dialog>;

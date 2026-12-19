@@ -22,6 +22,7 @@ function openEditor(task?: Task, userId = "b", readOnly = false) {
     plan: vi.fn<TaskRepository["plan"]>().mockResolvedValue("inbox-task"),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
     update: vi.fn<TaskRepository["update"]>().mockResolvedValue(undefined),
+    remove: vi.fn<TaskRepository["remove"]>().mockResolvedValue(undefined),
   };
   const onSaved = vi.fn();
   render(<TaskEditor kind="team" task={task} groupId="group" members={members} userId={userId} readOnly={readOnly}
@@ -127,4 +128,28 @@ it.each(["to_group", "to_felsmata"] as const)("リンク済みなら再取り込
   expect(screen.getByRole("status").textContent).toBe("入れました。FELSMATA で確認してください");
   expect(screen.queryByRole("button", { name: "FELSMATA の Inbox に入れる" })).toBeNull();
   expect(Boolean(screen.queryByText(planNote))).toBe(linkDirection === "to_felsmata");
+});
+
+it("作成者か owner だけが、確認を挟んでタスクを削除できる", async () => {
+  const assignee = openEditor(team, "b");
+  expect(screen.queryByRole("button", { name: "削除" })).toBeNull();
+  cleanup();
+  const { repository, onSaved } = openEditor(team, "a");
+  fireEvent.click(screen.getByRole("button", { name: "削除" }));
+  expect(screen.getByText(/元に戻せません/)).toBeTruthy();
+  expect(repository.remove).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "やめる" }));
+  fireEvent.click(screen.getByRole("button", { name: "削除" }));
+  repository.remove.mockRejectedValueOnce(new Error());
+  fireEvent.click(screen.getByRole("button", { name: "削除する" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("削除できませんでした");
+  fireEvent.click(screen.getByRole("button", { name: "削除する" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith("team"));
+  expect(repository.remove.mock.calls).toEqual([["group", "task"], ["group", "task"]]);
+  expect(assignee.repository.remove).not.toHaveBeenCalled();
+});
+
+it("FELSMATA から出したタスクは削除ではなく共有をやめる側で扱う", () => {
+  openEditor({ ...team, createdBy: "b", linkedFmTaskId: "fm-task", linkDirection: "to_group" }, "b");
+  expect(screen.queryByRole("button", { name: "削除" })).toBeNull();
 });

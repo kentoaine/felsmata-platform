@@ -1,8 +1,18 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { TeamShell } from "../src/TeamShell";
+import type { TeamSettingsRepository } from "../src/teamSettings";
 import type { ListTeams } from "../src/teams";
+
+const settings = vi.hoisted(() => ({
+  load: () => Promise.resolve({ owner: true, types: [] }),
+  rename: vi.fn(() => Promise.resolve()), leave: vi.fn(() => Promise.resolve()),
+  addType: vi.fn(), renameType: vi.fn(), removeType: vi.fn(),
+}));
+vi.mock("../src/teamSettings", async original => ({
+  ...await original<typeof import("../src/teamSettings")>(), teamSettingsRepository: settings satisfies TeamSettingsRepository,
+}));
 
 const teams = [{ id: "a", name: "チームA", join_approval: "none" as const }, { id: "b", name: "チームB", join_approval: "required" as const }];
 function openShell(path: string, listTeams: ListTeams = () => Promise.resolve(teams)) {
@@ -14,7 +24,7 @@ function openShell(path: string, listTeams: ListTeams = () => Promise.resolve(te
 }
 afterEach(cleanup);
 
-const labels = ["状態", "タスク", "会議", "メンバー", "コネクタ", "通知", "共有範囲", "無理ぽAI", "設定"];
+const labels = ["状態", "タスク", "会議", "チーム設定", "メンバー", "コネクタ", "通知", "自分の担当", "共有範囲", "無理ぽAI", "設定"];
 
 it("区分けしたナビを表示し、各画面へ移動すると見出しと上の帯の項目名が替わる", async () => {
   openShell("/");
@@ -23,7 +33,7 @@ it("区分けしたナビを表示し、各画面へ移動すると見出しと�
   expect(within(nav).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual(["チーム", "人", "連携", "自分"]);
   const links = within(nav).getAllByRole("link");
   expect(links.map(link => link.textContent)).toEqual(labels);
-  const titles = ["コンディション", "タスク", "会議", "メンバー", "コネクタ", "通知", "共有範囲", "無理ぽAI", "設定"];
+  const titles = ["コンディション", "タスク", "会議", "チーム設定", "メンバー", "コネクタ", "通知", "自分の担当", "共有範囲", "無理ぽAI", "設定"];
   const topbar = document.querySelector(".topbar strong");
   for (const [index, link] of links.entries()) {
     expect(link.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
@@ -128,8 +138,8 @@ it("チームが0件でも作成への導線と、チームに依らない画面
   openShell("/t/missing/tasks", () => Promise.resolve([]));
   const create = await screen.findByRole("link", { name: "チームを作成" });
   const nav = screen.getByRole("navigation");
-  expect(nav.querySelectorAll('[aria-disabled="true"]')).toHaveLength(7);
-  expect(within(nav).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/ai-consent", "/settings"]);
+  expect(nav.querySelectorAll('[aria-disabled="true"]')).toHaveLength(8);
+  expect(within(nav).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["/my-tasks", "/ai-consent", "/settings"]);
   fireEvent.click(create);
   expect(screen.getByRole("heading", { name: "チームを作成" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: /自分のメニュー/ }));
@@ -145,5 +155,21 @@ it("チーム一覧の失敗から再試行し、所属外のURLを既定のチ�
   fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
   await screen.findByRole("heading", { name: "タスク" });
   expect(screen.getByRole("link", { name: "タスク" }).getAttribute("href")).toBe("/t/a/tasks");
+  expect(listTeams).toHaveBeenCalledTimes(2);
+});
+
+it("チーム設定で名前を変えると切替の表示も替わり、退出すると一覧を読み直して入口へ戻る", async () => {
+  const listTeams = vi.fn<ListTeams>().mockResolvedValue(teams);
+  openShell("/t/a/team", listTeams);
+  fireEvent.change(await screen.findByLabelText("チームの名前"), { target: { value: "新しい名前" } });
+  fireEvent.click(within(screen.getByRole("region", { name: "名前" })).getByRole("button", { name: "保存" }));
+  await screen.findByText("名前を変えました。");
+  expect(settings.rename).toHaveBeenCalledWith("a", "新しい名前");
+  expect(screen.getByRole("button", { name: /チームを切り替え/ }).textContent).toContain("新しい名前");
+  listTeams.mockResolvedValue(teams.slice(1));
+  fireEvent.click(screen.getByRole("button", { name: "このチームから退出" }));
+  fireEvent.click(screen.getByRole("button", { name: "退出する" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: /チームを切り替え/ }).textContent).toContain("チームB"));
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("タスク");
   expect(listTeams).toHaveBeenCalledTimes(2);
 });
