@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ESLint } from "eslint";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const ruleId = "felsmata/console-gateway";
 const placementPath = "src/placement-log.ts";
@@ -34,6 +34,11 @@ async function expectGatewayError(code: string, filePath?: string, count = 1) {
     expect(message.message).toMatch(/backend\/api\/src\/upstream-log\.ts.*logUpstreamStatus.*logPlacementFailure.*logOauthRequest/);
   }
 }
+
+// 最初の検査は ESLint の設定と型情報の読み込みを含むため、各テストの制限時間に入れず準備として済ませる。
+beforeAll(async () => {
+  await lint(placementLogger, placementPath);
+}, 60_000);
 
 describe("console の参照は共通のログ関数に限定する", () => {
   it.each([
@@ -528,6 +533,10 @@ describe("API 全体の lint 対象", () => {
   const js = "console.warn(event);";
   const ts = 'declare const event: "placement_record_failed"; console.warn(event);';
   const jsx = "<div>{console.warn(event)}</div>;";
+
+  beforeAll(async () => {
+    await configuredESLint.lintText(ts, { filePath: "lib/placement-log.ts" });
+  }, 60_000);
 
   it.each([
     ["lib/placement-log.js", js],
