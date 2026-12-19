@@ -114,9 +114,19 @@ export const planningTask = planningFields.extend({
 });
 export type PlanningTask = z.infer<typeof planningTask>;
 
+/** 分解のときに AI が作った選択式の質問のうち、本人がまだ答えていないもの。 */
+export const taskQuestionRow = z.object({
+  id: uuid,
+  question: z.string(),
+  options: z.string().array(),
+  position: z.number().int(),
+});
+export type TaskQuestionRow = z.infer<typeof taskQuestionRow>;
+
 export const taskWithTree = taskWithSteps.extend({
   updated_at: timestamp,
   fm_task_nodes: nodeRow.array(),
+  fm_task_questions: taskQuestionRow.array().default([]),
 });
 export type TaskWithTree = z.infer<typeof taskWithTree>;
 

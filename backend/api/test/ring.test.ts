@@ -95,7 +95,7 @@ it("通知からのタスク追加を再送しても同じ行を返す", async (
   const externalId = `event-end-${crypto.randomUUID()}`;
   const task = { id: crypto.randomUUID(), title: "確認", source: "manual", goal: "", load: "normal", status: "open",
     category_id: null, created_at: new Date().toISOString(), completed_at: null, due_at: null,
-    updated_at: new Date().toISOString(), fm_task_nodes: [], decompose_failed: false, fm_task_steps: [], fm_task_phases: [] };
+    updated_at: new Date().toISOString(), fm_task_nodes: [], fm_task_questions: [], decompose_failed: false, fm_task_steps: [], fm_task_phases: [] };
   const db = fakeDb([task]);
   const response = await request("POST", "/v1/tasks", { title: task.title, externalId });
   expect(await response.json()).toEqual(task);

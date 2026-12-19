@@ -81,20 +81,25 @@ export interface EvalCase {
   category: string;
   /** Sarashina が題名に近いと返す想定の記憶。実際の順位は本番の埋め込みで確かめる。 */
   related: Memory[];
+  /** 同じ種類の別のタスクで、本人が選択式の質問に答えた想定の内容。 */
+  answers?: { question: string; answer: string }[];
 }
 
 const m = memories;
 export const cases: EvalCase[] = [
   { slug: "report", task: { title: "社会調査法の期末レポート", kind: "report", quantity: 4000 }, category: "授業",
-    related: [m.referencesFirst, m.surveyCourse, m.draftThenFix] },
+    related: [m.referencesFirst, m.surveyCourse, m.draftThenFix],
+    answers: [{ question: "どこから始める？", answer: "参考文献集めから" }] },
   { slug: "slides", task: { title: "ゼミ発表のスライド", kind: "slides", quantity: 12 }, category: "ゼミ",
-    related: [m.paperFirst, m.seminar, m.figuresFirst, m.seminarTemplate] },
+    related: [m.paperFirst, m.seminar, m.figuresFirst, m.seminarTemplate],
+    answers: [{ question: "発表は誰に向ける？", answer: "研究室の中" }, { question: "原稿は用意する？", answer: "用意しない" }] },
   { slug: "video", task: { title: "サークル紹介動画の編集" }, category: "サークル", related: [m.audioFirst, m.circle] },
   { slug: "coordination", task: { title: "読書会の日程調整", kind: "coordination", quantity: 5 }, category: "サークル",
     related: [m.readingGroup, m.circle] },
   { slug: "bot", task: { title: "出欠確認 Bot の開発" }, category: "サークル", related: [m.smallCommits, m.circle] },
   { slug: "literature", task: { title: "輪講で読む論文の要約", kind: "literature" }, category: "ゼミ",
     related: [m.seminar, m.draftThenFix] },
-  { slug: "exam", task: { title: "統計学の期末試験の勉強", kind: "exam" }, category: "授業", related: [m.pastExams, m.statistics] },
+  { slug: "exam", task: { title: "統計学の期末試験の勉強", kind: "exam" }, category: "授業", related: [m.pastExams, m.statistics],
+    answers: [{ question: "範囲は全部やる？", answer: "過去問に出た所だけ" }] },
   { slug: "admin", task: { title: "奨学金の継続手続き", kind: "admin" }, category: "手続き", related: [] },
 ];

@@ -16,6 +16,7 @@ const PAST_LIMIT = 2;
 const PAST_NODES = 240;
 const SIMILAR_TITLE = 0.35;
 const LIST_LIMITS = { did: 12, own: 8, removed: 6 } as const;
+const ANSWER_LIMIT = 4;
 
 const pastTask = taskRow.pick({ id: true, title: true, kind: true }).extend({ completed_step_ids: z.uuid().array().nullish() });
 const pastNode = nodeRow.pick({
@@ -29,6 +30,7 @@ export interface DecompositionContext {
   excerpt?: string;
   memories?: { kind: "way" | "fact"; body: string }[];
   past?: { title: string; kind: string | null; did?: string[]; own?: string[]; removed?: string[] }[];
+  answers?: { question: string; answer: string }[];
 }
 
 /** 文脈を渡したときだけ分解の指示に足す。 */
@@ -37,6 +39,7 @@ export const contextInstructions = [
   "context.memories の way は本人の進め方の好み、fact は授業・研究・生活の事実です。このタスクに関係するものだけを使い、関係のないものは無視します。",
   "context.past は本人が以前に終えた近いタスクです。did は本人が一つずつ完了にした行動の並び、own は本人が自分で足した・直した節、removed は本人が木から外した行動です。",
   "本人の進め方と言葉づかい、行動の細かさに合わせます。removed と同じ種類の行動や、本人がやっていない一般論の工程を足しません。",
+  "context.answers は本人が以前、同じ種類の別のタスクで選んだ答えです。今回の手がかりにし、今回も当てはまりそうな問いを questions で聞き直しません。",
   "context.category はタスクの区分、context.excerpt はタスクの出どころの抜粋です。範囲を読み取る手がかりにだけ使います。",
   "context に無いことを推測で書きません。context の文を行動の題名へそのまま写さず、このタスクの行動として書きます。",
   "いつ・どこでやるかは別に決めるので、context に場所や時間帯、分数や時間の話があっても、行動や完了の基準に場所・時刻・分数・所要時間を書きません。",
@@ -127,6 +130,21 @@ async function pastTrees(db: Db, task: TaskWithTree, kind: string | null, signal
   return chosen.flatMap(({ row }) => pastEntry(row, nodes.filter(n => n.task_id === row.id)));
 }
 
+/** 同じ種類の別のタスクで、本人が以前に答えた質問。 */
+async function pastAnswers(db: Db, task: TaskWithTree, kind: string | null, signal: AbortSignal) {
+  if (!kind) return [];
+  const rows = await db.select("fm_task_questions",
+    `select=question,answer,fm_tasks!inner(kind)&answer=not.is.null&fm_tasks.kind=eq.${kind}&task_id=neq.${task.id}`
+    + `&order=closed_at.desc,id.asc&limit=${String(ANSWER_LIMIT * 2)}`, z.object({ question: z.string(), answer: z.string() }), signal);
+  const seen = new Set<string>();
+  return rows.filter(({ question, answer }) => {
+    const key = siblingKey(question);
+    if (seen.has(key) || !sendable(question) || !sendable(answer)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, ANSWER_LIMIT).map(({ question, answer }) => ({ question, answer }));
+}
+
 async function categoryName(db: Db, task: TaskWithTree, signal: AbortSignal) {
   if (!task.category_id) return;
   const [category] = await db.select("fm_categories", `select=name&id=eq.${task.category_id}`, z.object({ name: z.string() }), signal);
@@ -142,17 +160,19 @@ export async function loadDecompositionContext(
 ): Promise<DecompositionContext | undefined> {
   return withinDeadline(CONTEXT_TIMEOUT_MS, async signal => {
     if (!(await hasStoredAIConsent(db, signal))) return;
-    const [remembered, past, category] = await Promise.all([
+    const [remembered, past, category, answers] = await Promise.all([
       memories(db, env, task.title, signal).catch(() => []),
       pastTrees(db, task, kind, signal).catch(() => []),
       categoryName(db, task, signal).catch(() => undefined),
+      pastAnswers(db, task, kind, signal).catch(() => []),
     ]);
     const note = excerpt && sendable(excerpt) ? Array.from(excerpt.trim()).slice(0, 400).join("") : undefined;
-    if (!remembered.length && !past.length && !category && !note) return;
+    if (!remembered.length && !past.length && !category && !note && !answers.length) return;
     return {
       category, excerpt: note,
       memories: remembered.length ? remembered : undefined,
       past: past.length ? past : undefined,
+      answers: answers.length ? answers : undefined,
     };
   });
 }
