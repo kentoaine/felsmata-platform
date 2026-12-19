@@ -32,13 +32,19 @@ enum BackgroundSync {
 }
 
 extension Store {
-    func prepareBackgroundSchedule() async throws {
+    func refreshBackgroundSchedule(now: Date) async throws -> Bool {
         if profile == nil {
             let me: MeResponse = try await api.get("/v1/me")
             try Task.checkCancellation()
-            guard !schedulingStopped else { return }
+            guard !schedulingStopped else { return false }
             if profile == nil { profile = me.profile }
         }
         lifeBlocks = try database.lifeBlocks()
+        async let calls = writeCallSchedule(now: now)
+        lifeRoutine = try database.lifeRoutine()
+        readPlanCalendar(now: now)
+        let planned = await refreshPlan(now: now, reloadingTasks: true)
+        let sent = try await calls
+        return sent && planned
     }
 }

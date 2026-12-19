@@ -115,6 +115,7 @@ enum FocusReminders {
     static let category = "FOCUS"
     static let startAction = "FOCUS_START"
     private static let prefix = "focus-"
+    @MainActor private static var writing: Task<Void, Never>?
 
     static func register() {
         let start = UNNotificationAction(identifier: startAction, title: "25分 取り組む", options: [.foreground])
@@ -157,49 +158,115 @@ enum FocusReminders {
         var at: Date
         var title: String
         var body: String
+        var agreed = false
     }
 
-    /// 通話で合意した開始時刻（今日以外も）を先に、残りは今日の計画の集中の始まりを、タスクごとに1件。
-    static func reminders(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now, limit: Int = 12) -> [Reminder] {
-        let soon = now.addingTimeInterval(60)
+    static func reminders(plan: DayPlanDTO?, tasks: [TaskDTO], now: Date = .now, limit: Int = 12,
+                          reminded: Set<UUID> = [], focusing: Bool = false) -> [Reminder] {
+        guard limit > 0 else { return [] }
+        let blocks = plan?.blocks ?? []
         let open = tasks.filter { $0.status == "open" }
         let agreed = open.compactMap { task -> Reminder? in
-            guard let at = task.plannedAt, at > soon else { return nil }
-            let nodeID = Timestamp.planDay(at) == plan.date ? plan.blocks.first {
+            guard let at = task.plannedAt, at > now else { return nil }
+            let nodeID = Timestamp.planDay(at) == plan?.date ? blocks.first {
                 $0.kind == "focus" && $0.taskId == task.id
             }?.stepId : nil
-            return Reminder(start: Start(taskID: task.id, nodeID: nodeID), at: at, title: task.title, body: agreedBody)
-        }
+            return Reminder(start: Start(taskID: task.id, nodeID: nodeID), at: at, title: task.title, body: agreedBody, agreed: true)
+        }.sorted { $0.at < $1.at }
         let titles = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0.title) })
-        var seen = Set(agreed.map(\.taskID))
-        let planned = plan.blocks.compactMap { block -> Reminder? in
-            guard block.kind == "focus", block.startDate > soon, let taskID = block.taskId, let title = titles[taskID],
+        var seen = reminded.union(agreed.map(\.taskID))
+        let planned = blocks.sorted { $0.start < $1.start }.compactMap { block -> Reminder? in
+            guard block.kind == "focus", block.endDate > now, block.end > block.start,
+                  let taskID = block.taskId, let title = titles[taskID],
+                  !(focusing && block.startDate <= now),
                   seen.insert(taskID).inserted else { return nil }
-            return Reminder(start: Start(taskID: taskID, nodeID: block.stepId), at: block.startDate, title: title, body: block.title)
+            let body = block.startDate <= now ? "今から始められます。\(block.title)" : block.title
+            return Reminder(start: Start(taskID: taskID, nodeID: block.stepId), at: max(now, block.startDate), title: title, body: body)
         }
-        return Array((agreed + planned).sorted { $0.at < $1.at }.prefix(limit))
+        return (agreed + planned).prefix(limit).sorted { $0.at < $1.at }
     }
 
-    static func cancelPending() async {
+    static func elapsed(_ reservations: [String: Date], now: Date) -> [String: Date] {
+        let today = Timestamp.planDay(now)
+        return reservations.filter { $0.value <= now && Timestamp.planDay($0.value) == today }
+    }
+
+    private static func historyKey(_ owner: UUID) -> String { "focus.reminders.\(owner.uuidString)" }
+
+    @MainActor static func cancelPending(owner: UUID?) async {
+        writing?.cancel()
+        await writing?.value
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: pending)
+        if let owner { UserDefaults.standard.removeObject(forKey: historyKey(owner)) }
     }
 
-    static func schedule(plan: DayPlanDTO, tasks: [TaskDTO], now: Date = .now) async {
-        await cancelPending()
-        let center = UNUserNotificationCenter.current()
-        guard await center.notificationSettings().authorizationStatus.canDeliverReminders else { return }
-        for reminder in reminders(plan: plan, tasks: tasks, now: now) {
-            let content = UNMutableNotificationContent()
-            content.title = reminder.title
-            content.body = reminder.body
-            content.sound = .default
-            content.categoryIdentifier = category
-            content.userInfo = reminder.start.userInfo
-            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: reminder.at.timeIntervalSince(now), repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: prefix + reminder.taskID.uuidString, content: content, trigger: trigger))
+    @MainActor static func schedule(plan: DayPlanDTO?, tasks: [TaskDTO], owner: UUID, focusing: Bool) async {
+        let previous = writing
+        previous?.cancel()
+        let write = Task {
+            await previous?.value
+            guard !Task.isCancelled else { return }
+            await replace(plan: plan, tasks: tasks, owner: owner, focusing: focusing)
         }
+        writing = write
+        await withTaskCancellationHandler { await write.value } onCancel: { write.cancel() }
+        if writing == write { writing = nil }
+    }
+
+    static func retainedSuggestions(_ pending: [UNNotificationRequest], tasks: [TaskDTO]) -> [UUID] {
+        let open = Set(tasks.filter { $0.status == "open" && $0.plannedAt == nil }.map(\.id))
+        return pending.compactMap { request in
+            let info = request.content.userInfo
+            guard request.content.categoryIdentifier == category, info["agreed"] as? Bool != true,
+                  let start = Start(userInfo: info), open.contains(start.taskID) else { return nil }
+            return start.taskID
+        }
+    }
+
+    @MainActor private static func replace(plan: DayPlanDTO?, tasks: [TaskDTO], owner: UUID, focusing: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        let allowed = await center.notificationSettings().authorizationStatus.canDeliverReminders
+        let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(prefix) }
+        guard !Task.isCancelled else { return }
+        let key = historyKey(owner)
+        let now = Date.now
+        let previous = UserDefaults.standard.dictionary(forKey: key) as? [String: Date] ?? [:]
+        var reservations = elapsed(previous, now: now)
+        let reminded = Set(reservations.keys.compactMap(UUID.init(uuidString:)))
+        let next = allowed ? reminders(plan: plan, tasks: tasks, now: now, reminded: reminded, focusing: focusing) : []
+        var keep = Set(next.map { prefix + $0.taskID.uuidString })
+        if allowed, plan == nil {
+            for taskID in retainedSuggestions(pending, tasks: tasks) {
+                keep.insert(prefix + taskID.uuidString)
+                reservations[taskID.uuidString] = previous[taskID.uuidString]
+            }
+        }
+        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { !keep.contains($0) })
+        defer { UserDefaults.standard.set(reservations, forKey: key) }
+        for reminder in next {
+            guard !Task.isCancelled else { return }
+            do {
+                try await center.add(request(for: reminder))
+                reservations[reminder.taskID.uuidString] = reminder.at
+            } catch {
+                Store.logger.error("focus_reminder_schedule_failed")
+            }
+        }
+    }
+
+    static func request(for reminder: Reminder, now: Date = .now) -> UNNotificationRequest {
+        let content = UNMutableNotificationContent()
+        content.title = reminder.title
+        content.body = reminder.body
+        content.sound = .default
+        content.categoryIdentifier = category
+        content.userInfo = reminder.start.userInfo
+        if reminder.agreed { content.userInfo["agreed"] = true }
+        let interval = reminder.at.timeIntervalSince(now)
+        let trigger = interval > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false) : nil
+        return UNNotificationRequest(identifier: prefix + reminder.taskID.uuidString, content: content, trigger: trigger)
     }
 
     static func start(from response: UNNotificationResponse) -> Start? {

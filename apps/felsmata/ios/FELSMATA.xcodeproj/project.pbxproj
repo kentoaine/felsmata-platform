@@ -76,6 +76,7 @@
 		5DAE512523E0155629788124 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A56524904AD0804762BFCBE /* LiveKit */; };
 		622BC041D90AE8EA176AB5FC /* TaskAddBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0588ADBEFF24F881D43F8 /* TaskAddBar.swift */; };
 		62EBF1BC63583201370FBA83 /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
+		64AB4E88F5A2080B80170AC5 /* DeviceSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */; };
 		6535BD17158B9DCF76D66863 /* TaskTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67F713FF7629F243DF5C2D0 /* TaskTreeTests.swift */; };
 		654BEE3F496F7AA48DDFF7B5 /* BackgroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109ACE5AC7ADAA56B89E0447 /* BackgroundSync.swift */; };
 		674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */; };
@@ -363,6 +364,7 @@
 		9F33837BAECE97462FC3A8BB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		A155004F792EEA99DF0C03D9 /* FocusSessionLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSessionLog.swift; sourceTree = "<group>"; };
 		A19E30255C67F1E73C5CFCA6 /* FutureBusy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FutureBusy.swift; sourceTree = "<group>"; };
+		A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceSources.swift; sourceTree = "<group>"; };
 		A67F713FF7629F243DF5C2D0 /* TaskTreeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTreeTests.swift; sourceTree = "<group>"; };
 		A6AFEAFB781B36D388483A09 /* CallFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallFailureTests.swift; sourceTree = "<group>"; };
 		A7EE7C9A8D1EF8C7250489A0 /* TaskStartPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskStartPicker.swift; sourceTree = "<group>"; };
@@ -668,6 +670,7 @@
 				109ACE5AC7ADAA56B89E0447 /* BackgroundSync.swift */,
 				632EB2B56C52A8ADDB9379EB /* CallModels.swift */,
 				516696403577837215652E1A /* DayInput.swift */,
+				A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */,
 				A19E30255C67F1E73C5CFCA6 /* FutureBusy.swift */,
 				5406435405F86AA28C651D63 /* LifeBlock.swift */,
 				B2A52147C4EA01F689D5586F /* LifeBlockSchedule.swift */,
@@ -1032,6 +1035,7 @@
 				DD1EC0850AA2A554DD1230B5 /* CycleReader.swift in Sources */,
 				E9E4387819F52BC9E2CEB4D5 /* DayInput.swift in Sources */,
 				F237F53FEC012F32C6023A6B /* DeviceRegistration.swift in Sources */,
+				64AB4E88F5A2080B80170AC5 /* DeviceSources.swift in Sources */,
 				160CB5000B5900B2FD7FA5B5 /* EaseSignal.swift in Sources */,
 				D2120870A5C0E6DF9B2D976C /* EventEnd.swift in Sources */,
 				447DA6DF13C4D251463ABE9D /* FELSMATAApp.swift in Sources */,
