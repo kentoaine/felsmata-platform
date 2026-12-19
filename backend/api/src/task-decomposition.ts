@@ -7,6 +7,7 @@ import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
 import { isTaskKind, requireQuantityInRange } from "./task-plan";
+import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 const TREE_TIMEOUT_MS = 20_000;
@@ -68,7 +69,10 @@ async function templates(db: Db, kind: TaskKind | null) {
 async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
   const { kind, quantity } = settings;
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
-  const [choices, context] = await Promise.all([templates(db, kind), loadDecompositionContext(db, env, task, kind, excerpt)]);
+  const [choices, context, asked] = await Promise.all([
+    templates(db, kind), loadDecompositionContext(db, env, task, kind, excerpt), taskQuestionState(db, task.id, signal),
+  ]);
+  const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const guide = kind ? { phases: choices[0]?.phases } : {
@@ -76,8 +80,8 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   };
   const output = await askStructured(env, {
     name: "decompose_task_tree", schema: treeOutput, signal,
-    system: context ? `${instructions}\n${contextInstructions}` : instructions,
-    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed, context }),
+    system: [instructions, questionInstructions(asked.mayAsk, !!answers), ...(context ? [contextInstructions] : [])].join("\n"),
+    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed, answers, context }),
   });
   const result = checkedTree.parse(output);
   const inferred = result.kind && quantity !== null && quantity > taskKindSpec(result.kind).maxQuantity ? null : result.kind;
@@ -86,7 +90,8 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
     throw new HttpError(502, "model_output_invalid");
   }
   const nodes = prepareTree(result, new Set(chosen?.phases.map(phase => phase.key)), task, retained);
-  return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity };
+  const questions = asked.mayAsk ? checkedQuestions(result.questions) : [];
+  return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity, questions };
 }
 
 async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolean) {
@@ -108,6 +113,7 @@ export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: Tas
     const tree = await generate(db, env, task, settings, request.excerpt);
     if (tree.nodes.length === 0) {
       await setDecompositionFailed(db, task, false);
+      await saveQuestions(db, task.id, tree.questions);
       return true;
     }
     const result = await db.rpc("fm_save_task_tree", {
@@ -121,6 +127,7 @@ export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: Tas
     }, savedTree);
     if (result === null) throw new HttpError(404, "task_not_found");
     if ("conflict" in result) throw new HttpError(409, "task_changed");
+    await saveQuestions(db, task.id, tree.questions);
     return true;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) throw error;
