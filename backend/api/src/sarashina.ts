@@ -45,11 +45,15 @@ function containsPhoneOrCard(text: string) {
   return false;
 }
 
+export function suitableTitle(text: string) {
+  return suitableMemory(text) && !/受診|健診|検診|診察|クリニック|歯医者|予防接種|体重|血中酸素/u.test(text.normalize("NFKC").replace(/[\p{Cf}\s]+/gu, ""));
+}
+
 export function canSendToSarashina(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[‐‑‒–—―−]/gu, "-").trim();
-  if (!normalized || !suitableMemory(normalized)) return false;
+  if (!normalized || !suitableTitle(normalized)) return false;
   const compact = normalized.replace(/\s+/gu, "");
-  if (/受診|健診|検診|診察|クリニック|歯医者|予防接種|体重|血中酸素|体脂肪|倦怠感|体力低下|座標|度\d+分\d+秒/u.test(compact)) return false;
+  if (/体脂肪|倦怠感|体力低下|座標|度\d+分\d+秒/u.test(compact)) return false;
   if (/息切れ|動悸|悪寒|咳が|鼻水|呼吸数|安静時脈|血液検査|胸痛|体温計|\d{2}(?:\.\d+)?°C/iu.test(compact)) return false;
   if (/[ns][-+]?\d{1,2}(?:\.\d+)?°?[,、/]?[ew][-+]?\d{1,3}(?:\.\d+)?|\d{1,2}°?[ns][,、/]?\d{1,3}°?[ew]/iu.test(compact)) return false;
   if (/\b(?:health|heart[ _-]?rate|blood[ _-]?(?:pressure|sugar)|sleep|fever|fatigue|headache|diagnosis|hospital|clinic|spo2)\b/iu.test(normalized)) return false;

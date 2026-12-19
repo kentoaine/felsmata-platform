@@ -55,12 +55,12 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   if (!isToolName(name)) return null;
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
-    const data = await TOOLS[name].run({ db, tokenHash }, args);
+    const data = await TOOLS[name].run({ db, tokenHash, env: c.env }, args);
     if (name === "add_task" && "id" in data && typeof data.id === "string") indexAfterSave(c, data.id);
     return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
   } catch (error) {
     const text = error instanceof z.ZodError
-      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
+      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`
       : "temporarily_unavailable";
     return { content: [{ type: "text", text }], isError: true };
   }

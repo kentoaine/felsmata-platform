@@ -55,7 +55,7 @@ function hasEstimate(text: string) {
   return false;
 }
 
-function healthAdvice(text: string, normalized: string) {
+export function healthAdvice(text: string, normalized: string) {
   const diagnosis = /と診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|糖尿病|高血圧|睡眠障害)(?:です|だ(?:[。!]|$|と)|に違いない|を診断)/u;
   const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで|飲みましょう)|(?:治療|処方)(?:する|が必要|を行う)/u;
   const effect = /(?:治る|治す|治せる|予防できる|に効く|治療効果がある|(?:体調|症状|病気|痛み)が(?:必ず)?改善する)(?!か)/u;

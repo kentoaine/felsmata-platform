@@ -307,6 +307,8 @@ begin
     jsonb_build_object('id', 'deadline:' || task, 'reason', 'rescheduled')) then raise exception '削除した予定を取り消せない'; end if;
   if public.fm_mcp_schedule(token, 7, (r->>'server_time')::timestamptz)->'removed' <> '[]'
     then raise exception '同じ取り消しが再度出た'; end if;
+  -- 本人による削除の遅延制約は、MCP の anon に切り替える前に本人の権限で検査する。
+  set constraints fm_require_remaining_action immediate;
   set local role anon;
   for i in 1..20 loop
     perform public.fm_mcp_add_task(token, '図を確認する', now());
