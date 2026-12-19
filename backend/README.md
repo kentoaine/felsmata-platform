@@ -27,7 +27,7 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 
 判定には `TYPESAFE_API_KEY` を使います。本人の判定への同意と今日の段階が必要です。判定できない場合や判定が許さない場合も、本人が書いてコピーできます。
 
-文面の生成は `MURIPO_SARASHINA_ENABLED` の初期値が `"false"` です。判定が許すときだけ、固定のひな形を返します。`"true"` の場合も、生成への同意と `SARASHINA_API_KEY` がそろうまで Sarashina を呼びません。通話用の埋め込みにはこの設定を使いません。
+文面の生成は `MURIPO_SARASHINA_ENABLED` が `"true"` のときに Sarashina を使います。本番の設定は `"true"` です。生成への同意と `SARASHINA_API_KEY` がそろうまでは Sarashina を呼ばず、判定が許すときだけ固定のひな形を返します。`"false"` にすると常にひな形です。通話用の埋め込みにはこの設定を使いません。
 
 判定と生成の分岐は `api` で `npm test -- muripo` を実行すると、外部に接続せずに検証できます。
 
