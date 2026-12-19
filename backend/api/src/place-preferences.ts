@@ -1,4 +1,4 @@
-import { withoutInterval, type FreeWindow, type PlacementReasonKey } from "@felsmata/rhythm";
+import { withoutInterval, type FreeWindow, type PlacementReasonKey, type PlaceTendency } from "@felsmata/rhythm";
 import type { z } from "zod";
 import type { memoryContext, PlaceKind } from "./memory-context";
 import { loads, type Bands, type Load } from "./time-preferences";
@@ -7,7 +7,7 @@ type PlaceContext = Extract<z.infer<typeof memoryContext>, { contextKind: "place
 export interface PlacePreference { context: PlaceContext; created_at: string }
 export interface PlaceTag { kind: PlaceKind; name?: string }
 export interface PlaceSpan extends PlaceTag, FreeWindow {}
-export type PlaceReason = "memory_suits" | "deadline_over_avoid" | "location";
+export type PlaceReason = "memory_suits" | "record_suits" | "deadline_over_avoid" | "location";
 export interface BlockPlace extends PlaceTag { reason: PlaceReason }
 
 /**
@@ -18,6 +18,11 @@ const SAME_PLACE_GAP_MS = 180 * 60_000;
 
 export function placeKey(name: string) {
   return name.normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
+}
+
+/** 実績を場所ごとに数える鍵。名前があれば種類と名前、無ければ種類だけ。 */
+export function placeSampleKey({ kind, name }: PlaceTag): string {
+  return name === undefined ? kind : `${kind}:${placeKey(name)}`;
 }
 
 function samePlace(a: PlaceTag, b: PlaceTag) {
@@ -63,15 +68,26 @@ function matchRank({ context }: PlacePreference, span: PlaceSpan): number {
   return context.place === span.kind ? 1 : 0;
 }
 
-export function placeBandsFor(spans: readonly PlaceSpan[], preferences: readonly PlacePreference[] = []): Bands {
+/**
+ * 実績からの傾向は、その場所と負荷に本人の記憶が当たらないときだけ、重い行動の置き場所にだけ使う。
+ * 軽い行動まで寄せたり外したりすると、推測だけでほかの場所の空きを使わなくなるため。
+ */
+function tendencyStance(tendency: PlaceTendency | undefined, load: Load): PlaceTendency["stance"] | undefined {
+  return load === "heavy" ? tendency?.stance : undefined;
+}
+
+export function placeBandsFor(spans: readonly PlaceSpan[], preferences: readonly PlacePreference[] = [],
+  tendencies: readonly PlaceTendency[] = []): Bands {
   const bands = emptyBands();
-  if (!preferences.length) return bands;
+  if (!preferences.length && !tendencies.length) return bands;
   const newest = [...preferences].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const byPlace = new Map(tendencies.map(tendency => [tendency.place, tendency]));
   for (const span of spans) {
     for (const load of loads) {
       const applicable = newest.filter(({ context }) => context.load === load || context.load === "any");
       const chosen = applicable.find(p => matchRank(p, span) === 2) ?? applicable.find(p => matchRank(p, span) === 1);
-      if (chosen) bands[load][chosen.context.stance].push({ start: span.start, end: span.end });
+      const stance = chosen?.context.stance ?? tendencyStance(byPlace.get(placeSampleKey(span)), load);
+      if (stance) bands[load][stance].push({ start: span.start, end: span.end });
     }
   }
   return bands;
@@ -109,11 +125,13 @@ function overlaps(windows: readonly FreeWindow[], block: FreeWindow) {
   return windows.some(w => w.start < block.end && block.start < w.end);
 }
 
-export function placeOf(block: FreeWindow, load: Load, spans: readonly PlaceSpan[], place: Bands): BlockPlace | undefined {
+/** `memory` は本人の記憶だけから作った帯。`place` は実績の傾向も含めた帯。 */
+export function placeOf(block: FreeWindow, load: Load, spans: readonly PlaceSpan[], place: Bands, memory: Bands): BlockPlace | undefined {
   const span = spans.find(s => s.start <= block.start && block.start < s.end);
   if (!span) return undefined;
-  const reason: PlaceReason = covers(place[load].suits, block) ? "memory_suits"
-    : overlaps(place[load].avoid, block) ? "deadline_over_avoid" : "location";
+  const reason: PlaceReason = covers(memory[load].suits, block) ? "memory_suits"
+    : covers(place[load].suits, block) ? "record_suits"
+      : overlaps(place[load].avoid, block) ? "deadline_over_avoid" : "location";
   return { ...tag(span), reason };
 }
 

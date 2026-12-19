@@ -13,6 +13,12 @@ const DEFAULT_BOUNDARY = 720;
 const MIN_HEAVY_PER_SIDE = 8;
 const MIN_HEAVY_DAYS = 5;
 const MIN_RATE_DIFFERENCE = 0.20;
+/**
+ * 場所ごとのやれた割合を使う下限。重い作業の前半・後半と同じく、1か所8件・4日以上と、比べる残りの場所にも8件を求める。
+ * 1日だけの外出や数件の取りこぼしで、その場所を向く・向かないと決めないため。
+ */
+const MIN_PLACE_SAMPLES = 8;
+const MIN_PLACE_DAYS = 4;
 const MIN_CAPACITY_DAYS = 7;
 const DONE_PERCENTILE = 0.75;
 const EXTRA_BLOCKS = 2;
@@ -27,6 +33,8 @@ export interface PlacementSample {
   placedAt: number;
   outcome: "pending" | "done" | "missed" | "dropped";
   doneAt: number | null;
+  /** 置いた空きの場所を表す鍵。場所が分からなかった配置には付かない。 */
+  place?: string;
 }
 
 export interface FocusSample {
@@ -43,10 +51,19 @@ export interface PlacementHabitInput {
   levels: readonly DayLevel[];
 }
 
+export interface PlaceTendency {
+  place: string;
+  stance: "suits" | "avoid";
+  done: number;
+  total: number;
+}
+
 export interface PlacementHabit {
   heavyPlacement: "earlier" | "later" | "unchanged";
   boundaryMinute: number;
   maxFocusBlocks: number | null;
+  /** ほかの場所よりやれた割合が 0.20 以上高い・低い場所。 */
+  places: PlaceTendency[];
   basis: { days: number; heavyFirst: number; heavySecond: number; sessions: number };
 }
 
@@ -54,6 +71,7 @@ export const DEFAULT_PLACEMENT_HABIT: PlacementHabit = {
   heavyPlacement: "unchanged",
   boundaryMinute: DEFAULT_BOUNDARY,
   maxFocusBlocks: null,
+  places: [],
   basis: { days: 0, heavyFirst: 0, heavySecond: 0, sessions: 0 },
 };
 
@@ -122,6 +140,26 @@ function focusBlockLimit(dailyDone: readonly number[]): number | null {
   return count === undefined ? null : Math.max(MIN_BLOCKS, Math.min(MAX_BLOCKS, count + EXTRA_BLOCKS));
 }
 
+function placeTendencies(samples: readonly PlacementSample[]): PlaceTendency[] {
+  const byPlace = new Map<string, { done: number; total: number; days: Set<string> }>();
+  for (const sample of samples) {
+    if (sample.place === undefined) continue;
+    const count = byPlace.get(sample.place) ?? { done: 0, total: 0, days: new Set<string>() };
+    count.total++;
+    if (sample.outcome === "done") count.done++;
+    count.days.add(sample.planDate);
+    byPlace.set(sample.place, count);
+  }
+  const located = [...byPlace.values()].reduce((sum, c) => ({ done: sum.done + c.done, total: sum.total + c.total }), { done: 0, total: 0 });
+  return [...byPlace.entries()].flatMap(([place, { done, total, days }]) => {
+    const rest = { done: located.done - done, total: located.total - total };
+    if (total < MIN_PLACE_SAMPLES || days.size < MIN_PLACE_DAYS || rest.total < MIN_PLACE_SAMPLES) return [];
+    const difference = (done * rest.total - rest.done * total) / (total * rest.total);
+    if (Math.abs(difference) < MIN_RATE_DIFFERENCE) return [];
+    return [{ place, stance: difference > 0 ? "suits" as const : "avoid" as const, done, total }];
+  }).sort((a, b) => a.place.localeCompare(b.place, "en"));
+}
+
 export function placementHabit(input: PlacementHabitInput): PlacementHabit {
   if (!validDateAndTimeZone(input.date, input.timeZone)) return structuredClone(DEFAULT_PLACEMENT_HABIT);
   const historyDays = new Set(Array.from({ length: PLACEMENT_HISTORY_DAYS }, (_, i) => addDays(input.date, -1 - i)));
@@ -135,12 +173,14 @@ export function placementHabit(input: PlacementHabitInput): PlacementHabit {
   const first: SideCount = { done: 0, total: 0 };
   const second: SideCount = { done: 0, total: 0 };
   const dailyDone: number[] = [];
+  const located: PlacementSample[] = [];
   let heavyDays = 0;
   for (const [day, placements] of byDay) {
     if (placements.length === 0) continue;
     const done = placements.filter(sample => sample.outcome === "done").length;
     dailyDone.push(done);
     if (done === 0 || nonSteadyDays.has(day)) continue;
+    located.push(...placements);
     const heavy = placements.filter(sample => sample.load === "heavy");
     if (heavy.length > 0) heavyDays++;
     for (const sample of heavy) {
@@ -153,6 +193,7 @@ export function placementHabit(input: PlacementHabitInput): PlacementHabit {
     heavyPlacement: heavyPreference(first, second, heavyDays),
     boundaryMinute,
     maxFocusBlocks: focusBlockLimit(dailyDone),
+    places: placeTendencies(located),
     basis: { days: dailyDone.length, heavyFirst: first.total, heavySecond: second.total, sessions },
   };
 }

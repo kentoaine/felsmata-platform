@@ -1,3 +1,4 @@
+import { DEFAULT_PLACEMENT_HABIT } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables } from "../src/call-context";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
@@ -188,5 +189,42 @@ describe("場所の記憶を効かせた配置", () => {
     const relaxed = await buildDayPlan({ ...night, tasks: [{ ...due, due_at: "2026-12-28T18:00:00+09:00" }] });
     expect(focus(relaxed)).toEqual([]);
     expect(relaxed.reasonKey).toBe("place_avoid");
+  });
+});
+
+describe("場所ごとの実績を配置に返す", () => {
+  const habit = {
+    ...DEFAULT_PLACEMENT_HABIT,
+    places: [
+      { place: "other:図書館", stance: "suits" as const, done: 7, total: 8 },
+      { place: "home", stance: "avoid" as const, done: 3, total: 8 },
+    ],
+  };
+  const morning = { ...day, now: at("07:30"), events, places, habit };
+  const call = (plan: Awaited<ReturnType<typeof buildDayPlan>>) => buildCallVariables({
+    kind: "morning", now: morning.now, timeZone: morning.timeZone, profile: agreed, plan, tasks: morning.tasks,
+    categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+  });
+
+  it("記憶が無くても、やれた割合の高い場所に寄せ、低い場所では重い作業だけを避ける", async () => {
+    const plan = await buildDayPlan(morning);
+    expect(focus(plan)).toEqual([
+      { at: "07:45", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } },
+      { at: "10:30", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "record_suits" } },
+      { at: "11:00", taskId: "slides", title: "図を1枚", where: { kind: "other", name: "図書館", reason: "record_suits" } },
+    ]);
+    expect(call(plan).condition_note).toContain("これまでの記録でよく進んでいた場所の空きに重い作業を寄せる案にしてある。");
+  });
+
+  it("本人の記憶が当たる場所では、実績からの推測より記憶を使う", async () => {
+    const atHome = remembered({ place: "home", stance: "suits", load: "heavy" }, "2026-12-19T00:00:00+09:00");
+    const plan = await buildDayPlan({ ...morning, placePreferences: [atHome] });
+    expect(focus(plan)[0]).toEqual({ at: "07:45", taskId: "slides", title: "見出しを3つ", where: { kind: "home", reason: "memory_suits" } });
+    expect(focus(plan).find(block => block.where?.kind === "other")?.where?.reason).toBe("record_suits");
+  });
+
+  it("場所が届かない日は実績の傾向があっても、いまと同じ案になる", async () => {
+    const plain = await buildDayPlan({ ...day, now: at("07:30") });
+    expect(await buildDayPlan({ ...day, now: at("07:30"), habit })).toEqual(plain);
   });
 });
