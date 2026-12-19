@@ -228,6 +228,29 @@ struct BackgroundSyncTests {
         #expect(await transport.server.requests.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func expirationStopsWaitingForWatchAfterScheduling() async throws {
+        let subject = try store(ScheduleTransport())
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        var resumed = 0
+        let work = Task {
+            await BackgroundSync.run(resumeRecordings: {
+                resumed += 1
+                started.continuation.finish()
+                for await _ in release.stream {}
+            }) { subject }
+        }
+        for await _ in started.stream {}
+        #expect(subject.plan != nil)
+        work.cancel()
+        #expect(await work.value == .failed)
+        subject.schedulingStopped = true
+        let stopped = await BackgroundSync.run(resumeRecordings: { resumed += 1 }) { subject }
+        #expect(stopped == .noData)
+        #expect(resumed == 1)
+    }
+
     @Test func offlineProfileDoesNotReplaceRules() async throws {
         let transport = ScheduleTransport()
         await transport.server.disconnect()

@@ -23,6 +23,7 @@ struct CaptureEntry: Codable, Identifiable {
     var needsReply = false
 
     var retainedSince: Date { receivedAt ?? finishedAt }
+    var hasSavedTranscript: Bool { savedTranscript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
 
     var isQueuedSuccess: Bool {
         guard case .success = outcome else { return false }
@@ -86,9 +87,9 @@ final class WatchCaptureLibrary {
         case .noTasks, .success:
             try removeIfPresent(audioURL(entry.id))
         default:
-            let hasAudio = FileManager.default.fileExists(atPath: audioURL(entry.id).path)
-            let hasTranscript = entry.savedTranscript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            if !hasAudio && !hasTranscript {
+            if entry.hasSavedTranscript {
+                try removeIfPresent(audioURL(entry.id))
+            } else if !FileManager.default.fileExists(atPath: audioURL(entry.id).path) {
                 try remove(entry.id)
                 return
             }
@@ -204,6 +205,7 @@ final class WatchCaptureLibrary {
     private func save(_ entry: CaptureEntry) throws {
         try JSONEncoder().encode(entry).write(to: metadataURL(entry.id), options: .atomic)
         entries[entry.id] = entry
+        if entry.hasSavedTranscript { try removeIfPresent(audioURL(entry.id)) }
     }
 
     @discardableResult

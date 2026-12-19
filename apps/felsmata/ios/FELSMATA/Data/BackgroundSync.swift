@@ -6,12 +6,14 @@ enum BackgroundSync {
 
     /// 認証の復元や先行する書き込みを待つ時間も含め、OS への完了報告に余裕を残す。
     static func run(now: Date = .now, limit: Duration = .seconds(25), suggestion: PlaceSuggestion.Trigger? = nil,
+                    resumeRecordings: (@MainActor () async -> Void)? = nil,
                     storeWhenReady: @escaping StoreProvider) async -> UIBackgroundFetchResult {
         await within(limit, fallback: .failed) {
             guard !Task.isCancelled, let store = await storeWhenReady(), !Task.isCancelled, !store.schedulingStopped else {
                 return .noData
             }
             let sent = await store.scheduleCalls(now: now, background: true, suggestion: suggestion)
+            if !Task.isCancelled, !store.schedulingStopped { await resumeRecordings?() }
             return sent ? .newData : .failed
         }
     }

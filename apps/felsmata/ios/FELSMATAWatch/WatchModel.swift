@@ -335,9 +335,9 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
         try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
         guard let error, let metadata = WatchCaptureMetadata(fileTransfer.file.metadata) else { return }
-        let nsError = error as NSError
-        Self.logger.error("watch_transfer_failed domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public)")
+        let code = (error as NSError).code
         Task { @MainActor in
+            Self.logger.error("watch_transfer_failed code=\(code, privacy: .public)")
             guard case .capture(var capture) = recordPhase, capture.metadata.id == metadata.id else { return }
             capture.transferFailed(id: metadata.id)
             recordPhase = .capture(capture)

@@ -138,8 +138,8 @@ enum TaskImport {
 
     static func input(for candidate: ImportCandidate, categories: [TaskCategory]) -> NewTaskInput {
         let category = candidate.labels.lazy.compactMap { label in categories.first { $0.name == label } }.first
-        return NewTaskInput(title: candidate.title, categoryId: category?.serverID, dueAt: candidate.dueAt, source: "import",
-                            goal: String(candidate.goal.prefix(200)), externalId: candidate.externalId)
+        return NewTaskInput(title: candidate.title, categoryId: category?.serverID, dueAt: candidate.dueAt,
+                            status: "inbox", source: "import", goal: String(candidate.goal.prefix(200)), externalId: candidate.externalId)
     }
 
     static func notice(for error: Error) -> ImportNotice {

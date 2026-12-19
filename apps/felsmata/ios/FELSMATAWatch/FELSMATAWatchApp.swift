@@ -41,7 +41,7 @@ struct WatchHomeView: View {
             } else if model.phoneSpeechReady == false {
                 VStack(spacing: 2) {
                     face.frame(height: 42)
-                    Label("iPhone で音声認識を許可", systemImage: "iphone")
+                    Label("iPhone で音声認識を確認", systemImage: "iphone")
                         .font(.caption2)
                         .foregroundStyle(Theme.text2)
                         .lineLimit(1)

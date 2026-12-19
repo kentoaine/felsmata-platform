@@ -16,6 +16,8 @@ struct NotionImportTests {
         #expect(candidates[0].sourceTitle == "ゼミ議事録")
         #expect(candidates[1].sourceType == nil)
         #expect(candidates[1].sourceTitle == nil)
+        #expect(candidates[1].goal == "メモ")
+        #expect(candidates[1].labels == ["授業"])
     }
 
     @Test func distinguishesNotionErrorNotices() {

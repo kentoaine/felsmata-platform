@@ -77,6 +77,7 @@ struct TaskImportView: View {
                         .frame(width: 36, height: 36)
                 }
                 .accessibilityLabel("Notion の接続を解除")
+                .disabled(busy)
             }
         }
         .scrollIndicators(.hidden)
@@ -174,12 +175,18 @@ struct TaskImportView: View {
                     Toggle(isOn: $candidate.on) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(candidate.title).font(.system(size: 15, weight: .semibold)).lineLimit(2)
+                            if !candidate.goal.isEmpty {
+                                Text(candidate.goal)
+                                    .font(.footnote)
+                                    .foregroundStyle(Theme.text2)
+                                    .lineLimit(2)
+                            }
                             let detail = candidateDetail(candidate)
                             if !detail.isEmpty {
                                 Text(detail.joined(separator: " · "))
                                     .font(.system(size: 12, weight: .semibold))
                                     .foregroundStyle(Theme.text3)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                             }
                         }
                     }
@@ -292,48 +299,31 @@ struct TaskImportView: View {
                 return
             }
         }
-        await loadNotionSourcesAndInitialCandidates()
+        await loadAllNotionCandidates()
     }
 
-    private func loadNotionSourcesAndInitialCandidates() async {
-        busy = true
-        candidates = []
-        truncated = false
-        do {
+    private func loadAllNotionCandidates() async {
+        await loadCandidates {
             let bundle = try await TaskImport.notionAllCandidates(api: store.api)
             sources = bundle.sources
             if bundle.sources.isEmpty {
                 chosenSource = nil
-                busy = false
                 notice = .notionNoSharedSources
-                return
+                return nil
             }
             chosenSource = bundle.sources.count == 1 ? bundle.sources.first.map(NotionSelection.source) : .all
-            applyLoadedCandidates(bundle.load)
-            busy = false
-        } catch {
-            busy = false
-            handleNotionError(error)
+            return bundle.load
         }
     }
 
-    private func loadAllNotionCandidates() async {
+    private func loadCandidates(_ fetch: () async throws -> NotionCandidateLoad?) async {
         busy = true
         defer { busy = false }
+        candidates = []
+        truncated = false
+        notice = nil
         do {
-            let bundle = try await TaskImport.notionAllCandidates(api: store.api)
-            sources = bundle.sources
-            applyLoadedCandidates(bundle.load)
-        } catch {
-            handleNotionError(error)
-        }
-    }
-
-    private func loadCandidates(_ fetch: () async throws -> NotionCandidateLoad) async {
-        busy = true
-        defer { busy = false }
-        do {
-            applyLoadedCandidates(try await fetch())
+            if let load = try await fetch() { applyLoadedCandidates(load) }
         } catch {
             handleNotionError(error)
         }
@@ -381,16 +371,13 @@ struct TaskImportView: View {
         busy = true
         defer { busy = false }
         let result = await TaskImport.importCandidates(candidates, categories: store.categories) { input in
-            let _: TaskDTO = try await store.api.send("POST", "/v1/tasks", input)
+            try await store.addTask(input)
         }
         candidates = result.remaining
         truncated = false
         notice = TaskImport.notice(for: result)
         if result.failedCount > 0 {
             Self.logger.error("task_import_failed count=\(result.failedCount, privacy: .public)")
-        }
-        if result.imported > 0 {
-            await store.load()
         }
     }
 }

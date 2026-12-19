@@ -38,8 +38,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @MainActor let model = AppModel()
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = self
-        FocusReminders.register()
+        let notifications = UNUserNotificationCenter.current()
+        notifications.delegate = self
+        notifications.setNotificationCategories(FocusReminders.categories)
         CompleteFocusIntent.complete = { [weak model] id, at in
             await model?.readyStore()?.completeFromLockScreen(id: id, at: at)
         }

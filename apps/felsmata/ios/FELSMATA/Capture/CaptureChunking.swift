@@ -9,7 +9,6 @@ struct CaptureChunk: Equatable {
 struct CaptureAPIErrorInfo: Equatable {
     let detail: CaptureFailureDetail
     let status: Int
-    let code: String
 }
 
 enum CaptureChunking {
@@ -70,27 +69,25 @@ enum CaptureChunking {
     static func classifyAPIError(_ error: Error) -> CaptureAPIErrorInfo {
         switch error {
         case APIClient.Failure.offline:
-            return CaptureAPIErrorInfo(detail: .networkOffline, status: 0, code: "offline")
+            return CaptureAPIErrorInfo(detail: .networkOffline, status: 0)
         case APIClient.Failure.signedOut:
-            return CaptureAPIErrorInfo(detail: .authRequired, status: 401, code: "signed_out")
+            return CaptureAPIErrorInfo(detail: .authRequired, status: 401)
         case APIClient.Failure.notConfigured:
-            return CaptureAPIErrorInfo(detail: .apiOther, status: 0, code: "not_configured")
-        case APIClient.Failure.server(let status, let code):
-            let sanitized = code.isEmpty ? "http_\(status)" : code
+            return CaptureAPIErrorInfo(detail: .apiOther, status: 0)
+        case APIClient.Failure.server(let status, _):
             if (400..<500).contains(status) {
-                return CaptureAPIErrorInfo(detail: .apiClientError, status: status, code: sanitized)
+                return CaptureAPIErrorInfo(detail: .apiClientError, status: status)
             }
             if (500..<600).contains(status) {
-                return CaptureAPIErrorInfo(detail: .apiServerError, status: status, code: sanitized)
+                return CaptureAPIErrorInfo(detail: .apiServerError, status: status)
             }
-            return CaptureAPIErrorInfo(detail: .apiOther, status: status, code: sanitized)
+            return CaptureAPIErrorInfo(detail: .apiOther, status: status)
         case is DecodingError:
-            return CaptureAPIErrorInfo(detail: .apiDecodingError, status: 0, code: "decoding_error")
+            return CaptureAPIErrorInfo(detail: .apiDecodingError, status: 0)
         case let urlError as URLError:
-            return CaptureAPIErrorInfo(detail: .networkOffline, status: urlError.errorCode, code: "url_error")
+            return CaptureAPIErrorInfo(detail: .networkOffline, status: urlError.errorCode)
         default:
-            let nsError = error as NSError
-            return CaptureAPIErrorInfo(detail: .apiOther, status: nsError.code, code: nsError.domain)
+            return CaptureAPIErrorInfo(detail: .apiOther, status: (error as NSError).code)
         }
     }
 }

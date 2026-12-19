@@ -339,7 +339,7 @@ private struct CallPlaceSettings: View {
         } header: {
             Text("よく行く場所")
         } footer: {
-            Text("電話に出やすい場所をこのiPhoneで覚えます。\(SettingsCopy.placeSharing)")
+            Text("電話に出やすい場所をこのiPhoneで覚えます。\(SettingsCopy.placeDetails)")
         }
         .listRowBackground(Theme.surface2)
         .onAppear { reader.refresh() }

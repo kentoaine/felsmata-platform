@@ -84,9 +84,7 @@ extension PlaceSuggestion {
 }
 
 struct PlaceNotifications {
-    var enabled: () async -> Bool = {
-        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus.canDeliverReminders
-    }
+    var enabled: () async -> Bool = ReminderAccess.canDeliver
     var deliver: (PlaceSuggestion) async throws -> Void = { prompt in
         try await UNUserNotificationCenter.current().add(prompt.request)
     }

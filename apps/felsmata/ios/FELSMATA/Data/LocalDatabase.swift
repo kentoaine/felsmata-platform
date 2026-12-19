@@ -98,6 +98,10 @@ final class LocalDatabase: Sendable {
     init(path: String?, owner: UUID? = nil) throws {
         self.owner = owner
         queue = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
+        try Self.migrator.migrate(queue)
+    }
+
+    static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
             try db.create(table: DailyMetrics.databaseTableName) { table in
@@ -187,7 +191,7 @@ final class LocalDatabase: Sendable {
             }
         }
         migrator.registerMigration("planningPlaces") { db in try Self.migratePlanningPlaces(db) }
-        try migrator.migrate(queue)
+        return migrator
     }
 
     static func migratePlanningPlaces(_ db: Database) throws {

@@ -38,8 +38,16 @@ final class ReminderAccess {
     private(set) var requesting = false
     private(set) var requestFailed = false
 
+    nonisolated static func currentStatus() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+    }
+
+    nonisolated static func canDeliver() async -> Bool {
+        await currentStatus().canDeliverReminders
+    }
+
     init(defaults: UserDefaults = .standard,
-         read: @escaping () async -> UNAuthorizationStatus = { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus },
+         read: @escaping () async -> UNAuthorizationStatus = ReminderAccess.currentStatus,
          request: @escaping () async throws -> Bool = { try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) }) {
         self.defaults = defaults
         self.read = read

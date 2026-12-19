@@ -13,7 +13,9 @@ extension Store {
         let created: TaskDTO = try await api.send("POST", "/v1/tasks", input)
         mergeTasks([created])
         onAdded(created.id)
-        return Task { await refreshAfterTaskChange(plannedStart: created.status == "open" ? created.plannedAt : nil) }
+        return Task {
+            if created.status == "open" { await refreshAfterTaskChange(plannedStart: created.plannedAt) }
+        }
     }
 
     @discardableResult

@@ -5,6 +5,17 @@ import UserNotifications
 
 @MainActor
 struct ReminderAccessTests {
+    @Test func launchRegistersAllReminderActionsTogether() {
+        let categories = FocusReminders.categories
+        #expect(Set(categories.map(\.identifier)) == [FocusReminders.category, EventEnd.prefix, PlaceSuggestion.categoryID])
+        func actions(_ id: String) -> [String]? {
+            categories.first { $0.identifier == id }?.actions.map(\.identifier)
+        }
+        #expect(actions(FocusReminders.category) == [FocusReminders.startAction])
+        #expect(actions(EventEnd.prefix) == ["add", "call", "none"])
+        #expect(actions(PlaceSuggestion.categoryID) == ["accepted", "declined"])
+    }
+
     @Test(arguments: [
         (UNAuthorizationStatus.notDetermined, false, "未設定"),
         (.denied, false, "オフ"),

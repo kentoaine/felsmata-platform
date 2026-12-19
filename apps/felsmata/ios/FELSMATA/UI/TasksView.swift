@@ -165,10 +165,7 @@ struct TasksView<CardContent: View>: View {
             Spacer(minLength: 0)
             if notice.detail == .speechNotDetermined {
                 Button {
-                    Task {
-                        _ = await CapturePermissions.requestSpeechAuthorization()
-                        WatchLink.shared.resumePending()
-                    }
+                    Task { await WatchLink.shared.requestSpeechAccess() }
                 } label: {
                     Text("許可する")
                         .font(.subheadline.weight(.semibold))

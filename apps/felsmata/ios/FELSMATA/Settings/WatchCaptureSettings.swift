@@ -16,9 +16,8 @@ struct WatchCaptureSettings: View {
                 if speechStatus == .notDetermined {
                     Button("音声認識を許可する") {
                         Task {
-                            speechStatus = await CapturePermissions.requestSpeechAuthorization()
+                            await WatchLink.shared.requestSpeechAccess()
                             refreshStatus()
-                            WatchLink.shared.resumePending()
                         }
                     }
                 } else if speechStatus == .denied {
@@ -34,7 +33,7 @@ struct WatchCaptureSettings: View {
             } header: {
                 Text("文字起こし")
             } footer: {
-                Text("Apple Watch で録った音声は外部サーバーへ送らず、この iPhone の中で文字にして消します。文字起こし後の文章だけをタスク候補の抽出に使います。")
+                Text(SettingsCopy.watchRecording)
             }
             .listRowBackground(Theme.surface2)
 
@@ -53,7 +52,7 @@ struct WatchCaptureSettings: View {
             } header: {
                 Text("マイク")
             } footer: {
-                Text("Apple Watch のマイクは、Watch で最初に録音を始めるときに Watch 側で許可を求めます。")
+                Text("iPhone のマイクは通話に使います。録音用のマイクは、Apple Watch で初めて録音するときに許可を求めます。")
             }
             .listRowBackground(Theme.surface2)
         }

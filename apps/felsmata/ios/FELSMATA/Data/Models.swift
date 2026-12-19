@@ -196,6 +196,12 @@ enum TaskMapping {
             questions: TaskQuestion.pending(task.fmTaskQuestions))
     }
 
+    static func inboxItem(_ task: TaskDTO) -> InboxItem? {
+        guard task.status == "inbox" else { return nil }
+        return InboxItem(id: task.id, title: task.title, symbol: inboxSymbol(source: task.source),
+                         origin: InboxOrigin(task.origin))
+    }
+
     static func inboxSymbol(source: String) -> String {
         switch source {
         case "call": "phone"

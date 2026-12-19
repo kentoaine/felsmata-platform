@@ -35,13 +35,20 @@ final class WatchLink: NSObject, WCSessionDelegate {
         session?.activate()
     }
 
-    func syncSpeechReadiness() {
+    private func syncSpeechReadiness() {
         guard let session, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
         do {
             try session.updateApplicationContext([WatchCaptureMetadata.speechReadyKey: CapturePermissions.isSpeechReady])
         } catch {
             WatchCaptureProcessor.log.error("watch_context_update_failed")
         }
+    }
+
+    @discardableResult
+    func requestSpeechAccess() async -> Bool {
+        let granted = await CapturePermissions.requestSpeechAuthorization() == .authorized
+        resumePending()
+        return granted
     }
 
     func resumePending() {
@@ -127,27 +134,26 @@ final class WatchLink: NSObject, WCSessionDelegate {
                 return
             }
             let savedTranscript = entry.savedTranscript
-            let task = Task {
+            let file = captures.audioURL(id)
+            let task = Task { [weak self] in
                 guard !Task.isCancelled else { return }
                 let result = await WatchCaptureProcessor.processDetailed(
                     id: id,
                     savedTranscript: savedTranscript,
-                    onTranscribed: { [weak self] text in
+                    onTranscribed: { text in
                         self?.saveTranscript(id, transcript: text)
                     },
-                    transcribe: { [weak self] in
-                        guard let self else { return .failed(.recognition(domain: "released", code: 0)) }
-                        return await CaptureSpeech.transcribe(captures.audioURL(id))
-                    },
-                    registerChunk: { [weak self] chunkID, chunkText in
-                        guard let self, self.store === store else { throw APIClient.Failure.signedOut(response: nil) }
+                    transcribe: { await CaptureSpeech.transcribe(file) },
+                    registerChunk: { chunkID, chunkText in
+                        guard self?.store === store else { throw APIClient.Failure.signedOut(response: nil) }
                         let rows = try await store.api.registerCapture(chunkID, transcript: chunkText)
                         try Task.checkCancellation()
+                        guard self?.store === store else { throw APIClient.Failure.signedOut(response: nil) }
                         store.mergeTasks(rows)
                         return rows.map { WatchCandidate(id: $0.id, title: $0.title) }
                     }
                 )
-                guard !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled else { return }
                 if result.deferred {
                     deferCapture(id, transcript: result.transcript)
                 } else {

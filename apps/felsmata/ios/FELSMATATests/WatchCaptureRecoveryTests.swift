@@ -48,12 +48,14 @@ struct WatchCaptureRecoveryTests {
         try Data([9, 8]).write(to: incoming)
         try library.receive(file: incoming, metadata: capture, receivedAt: .now)
         _ = try #require(try library.begin(capture.id))
-        try library.saveTranscript(capture.id, transcript: "金曜までに提出する")
+        let sample = String(repeating: "仮", count: 8)
+        try library.saveTranscript(capture.id, transcript: sample)
+        #expect(!FileManager.default.fileExists(atPath: library.audioURL(capture.id).path))
         try library.deferProcessing(capture.id)
 
         let restored = WatchCaptureLibrary(directory: directory)
         try restored.attach(owner: owner)
-        #expect(restored.entry(capture.id)?.savedTranscript == "金曜までに提出する")
+        #expect(restored.entry(capture.id)?.savedTranscript == sample)
         #expect(restored.resumableIDs(speechAuthorized: false) == [capture.id])
 
         _ = try #require(try restored.begin(capture.id))

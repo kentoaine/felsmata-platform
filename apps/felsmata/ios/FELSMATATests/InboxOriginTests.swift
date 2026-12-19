@@ -51,6 +51,28 @@ struct InboxOriginTests {
         }
     }
 
+    @Test func importingPreservesTheWatchCandidateTheProposalAndTheOpenTaskTree() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let original = store.inbox
+        let task = try #require(store.tasks.first { !$0.questions.isEmpty })
+        let candidate = ImportCandidate(title: "取り込み候補", externalId: "notion:block:sample",
+                                        sourceTitle: "候補の一覧", sourceType: .page)
+        let result = await TaskImport.importCandidates([candidate], categories: store.categories) { input in
+            let refresh = try await store.addTask(input)
+            await refresh.value
+        }
+        #expect(result.imported == 1)
+        #expect(store.inbox.count == original.count + 1)
+        #expect(original.allSatisfy { store.inbox.contains($0) })
+        let imported = try #require(store.inbox.first { $0.title == candidate.title })
+        #expect(imported.symbol == "tray.and.arrow.down" && imported.origin == nil)
+        #expect(store.task(imported.id) == nil)
+        #expect(store.task(task.id)?.questions == task.questions)
+        await store.load()
+        #expect(store.inbox.filter { $0.id == imported.id } == [imported])
+    }
+
     @Test func sampleKeepsDetailsOnlyOnTheProposal() async throws {
         let store = try #require(SampleData.store())
         await store.load()

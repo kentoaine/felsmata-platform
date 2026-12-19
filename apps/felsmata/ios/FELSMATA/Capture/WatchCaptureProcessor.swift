@@ -138,7 +138,7 @@ enum WatchCaptureProcessor {
             }
             let elapsed = milliseconds(since: apiStart)
             let info = CaptureChunking.classifyAPIError(error)
-            log.error("extract_failed recording=\(recording, privacy: .public) ms=\(elapsed, privacy: .public) detail=\(info.detail.rawValue, privacy: .public) status=\(info.status, privacy: .public) code=\(info.code, privacy: .public)")
+            log.error("extract_failed recording=\(recording, privacy: .public) ms=\(elapsed, privacy: .public) detail=\(info.detail.rawValue, privacy: .public) status=\(info.status, privacy: .public)")
             return CaptureProcessResult(outcome: .apiFailed, detail: info.detail, deferred: false, transcript: text)
         }
     }

@@ -1,4 +1,3 @@
-import AVFAudio
 import SwiftUI
 
 /// はじめての起動で、選べば済むことをキャラクターと会話するように決める。話した方が早いことは、最後の電話で聞く。
@@ -182,8 +181,9 @@ struct OnboardingView: View {
                 OnboardingReminders(enabled: $remindersEnabled).disabled(saving)
                 permission("heart", "ヘルスケア") { (try? await HealthReader().requestAccess()) != nil }
                 permission("calendar", "カレンダー") { await CalendarReader().requestAccess() }
-                permission("mic", "マイク") { await AVAudioApplication.requestRecordPermission() }
-                permission("waveform", "音声認識") { await CapturePermissions.requestSpeechAuthorization() == .authorized }
+                permission("mic", "通話用のマイク") { await CapturePermissions.requestMicrophonePermission() }
+                permission("waveform", "Watch 録音の文字起こし") { await WatchLink.shared.requestSpeechAccess() }
+                Text(SettingsCopy.watchRecording).font(.footnote).foregroundStyle(Theme.text2)
             }
         case .categories:
             ChipFlow(options: Self.categoryOptions, selected: chosenCategories) { name in

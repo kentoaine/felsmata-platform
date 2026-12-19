@@ -97,7 +97,7 @@ enum FocusAlarm {
     @MainActor static func sync(_ session: FocusSessionLog.Session?) async {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        guard let alarm = reminder(session, now: .now), !Task.isCancelled else { return }
+        guard let alarm = reminder(session, now: .now), await ReminderAccess.canDeliver(), !Task.isCancelled else { return }
         let content = UNMutableNotificationContent()
         content.title = alarm.title
         content.sound = .default
@@ -117,11 +117,10 @@ enum FocusReminders {
     private static let prefix = "focus-"
     @MainActor private static var writing: Task<Void, Never>?
 
-    static func register() {
+    static var categories: Set<UNNotificationCategory> {
         let start = UNNotificationAction(identifier: startAction, title: "25分 取り組む", options: [.foreground])
-        UNUserNotificationCenter.current().setNotificationCategories(
-            [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: []),
-             EventEnd.category, PlaceSuggestion.category])
+        return [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: []),
+                EventEnd.category, PlaceSuggestion.category]
     }
 
     static let agreedBody = "決めた時間やで。そろそろ始めよか。"
@@ -228,7 +227,7 @@ enum FocusReminders {
 
     @MainActor private static func replace(plan: DayPlanDTO?, tasks: [TaskDTO], owner: UUID, focusing: Bool) async {
         let center = UNUserNotificationCenter.current()
-        let allowed = await center.notificationSettings().authorizationStatus.canDeliverReminders
+        let allowed = await ReminderAccess.canDeliver()
         let pending = await center.pendingNotificationRequests().filter { $0.identifier.hasPrefix(prefix) }
         guard !Task.isCancelled else { return }
         let key = historyKey(owner)

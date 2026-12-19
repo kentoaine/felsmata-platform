@@ -33,6 +33,26 @@ struct PlanningPlacesTests {
         #expect(match(nil) == nil)
     }
 
+    @Test func upgradingFromEventLearningAndReopeningKeepsBothFeatures() throws {
+        let queue = try DatabaseQueue()
+        let migrator = LocalDatabase.migrator
+        let order = ["v1", "v2", "v3", "v4", "eventEnd", "callPlaces", "eventLearning", "planningPlaces"]
+        #expect(Array(migrator.migrations.prefix(order.count)) == order)
+        try migrator.migrate(queue, upTo: "eventLearning")
+        let event = EventEnd(at: now, reply: .ignored, excludedFromLearning: true)
+        try queue.write { db in try event.insert(db) }
+        try migrator.migrate(queue)
+        let block = LifeBlock(kind: .other, place: .other, schedule: .weekly(weekdays: [2], startMinute: 480, endMinute: 540))
+        try queue.write { db in try block.insert(db) }
+        try LocalDatabase.migrator.migrate(queue)
+        try queue.read { db in
+            #expect(try migrator.appliedMigrations(db) == migrator.migrations)
+            let saved = try #require(try EventEnd.fetchOne(db, key: event.id))
+            #expect(saved.reply == .ignored && saved.excludedFromLearning)
+            #expect(try LifeBlock.fetchAll(db) == [block])
+        }
+    }
+
     @Test func migratingDoesNotRelabelExistingRows() throws {
         let queue = try DatabaseQueue()
         try queue.write { db in
