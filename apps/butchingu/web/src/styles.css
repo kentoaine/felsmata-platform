@@ -99,7 +99,15 @@ h1 { font-size: var(--title); line-height: 1.3; }
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; min-width: 0;
   padding: clamp(16px, 3vw, 24px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card);
 }
-.connector-card h2 { margin: 0; font-size: var(--team-name); }
+.connector-card h2, .connector-pending h2 { margin: 0; font-size: var(--team-name); }
+.connector-pending {
+  display: grid; gap: 12px; max-width: 760px; margin-top: 24px; padding: clamp(16px, 3vw, 24px);
+  border: 1px dashed var(--track); border-radius: var(--radius-card);
+}
+.connector-pending p { margin: 0; color: var(--text-2); }
+.connector-pending ul { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.connector-pending li { padding: 3px 10px; font-size: var(--caption); color: var(--text-2); background: var(--neutral-soft); border-radius: var(--radius-small); }
+.connector-pending + .connector-list { margin-top: 0; }
 .connector-state {
   padding: 3px 10px; font-size: var(--caption); border-radius: var(--radius-small);
   color: var(--text-2); background: var(--neutral-soft);

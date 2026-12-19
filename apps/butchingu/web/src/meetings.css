@@ -19,7 +19,8 @@ a.meeting-link:hover { text-decoration: underline; }
 .meeting-card .muripo { background: transparent; border-color: var(--action); color: var(--action); font-weight: 600; }
 .meeting-card .muripo:hover { outline: 1px solid var(--action); }
 .meeting-card .task-actions button:hover { color: var(--text); }
-.meeting-empty { display: grid; justify-items: start; }
+.meeting-empty { display: grid; justify-items: start; gap: 12px; }
+.meeting-empty p { margin: 0; }
 .meeting-actions { justify-content: start; }
 .meeting-actions button, .calendar-import .task-actions button { min-height: 44px; }
 .calendar-import[open] { display: flex; flex-direction: column; gap: 12px; overflow-wrap: anywhere; }

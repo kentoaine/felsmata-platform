@@ -6,6 +6,8 @@
   color: var(--text-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-button);
 }
 .condition-spread { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.condition-next { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--text-2); }
+.condition-next .text-link { display: inline-flex; align-items: center; min-height: 44px; }
 .condition-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-width: 0; padding: 20px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
 
 :is(.condition-page, .today-page) [data-tone=good] { --tone: var(--action); --tone-soft: var(--action-soft); }

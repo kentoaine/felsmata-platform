@@ -262,7 +262,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   else if (section === "meetings") content = <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}
     googleLogin={googleLogin} readOnly={readOnly} />;
   else if (section === "tasks") content = <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} />;
-  else content = <TodayPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} />;
+  else content = <TodayPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} googleLogin={googleLogin} />;
 
   return (
     <div className="shell" data-drawer={drawer.open ? "open" : "closed"}>

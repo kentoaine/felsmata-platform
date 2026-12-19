@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChartNoAxesColumn, Lock } from "lucide-react";
+import { Link } from "react-router-dom";
 import {
   axisLabels, conditionRepository, levelLabels, sortConditions, stateLabels, timeLabel, todayLabel,
   type Axes, type Band, type ConditionRepository, type Level, type MemberCondition,
@@ -86,7 +87,11 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
     ? <div role="alert">状態を読み込めませんでした。<button onClick={reload}>再試行</button></div>
     : <p role="status">状態を読み込み中</p>}</main>;
 
+  const self = data.members.find(member => member.id === userId);
   return <main className="content condition-page">{header}
+    {self?.state === "hidden" && <p className="condition-next">あなたの段階は、このチームに見えていません。
+      <Link className="text-link" to={`/t/${encodeURIComponent(groupId)}/share`}>共有範囲を選ぶ</Link></p>}
+    {self?.state === "waiting" && <p className="condition-next">今日のあなたの余裕は、iPhone の FELSMATA で記録すると更新されます。Web からは記録できません。</p>}
     <ConditionSummary members={data.members} />
     <section className="condition-card" aria-labelledby="condition-members">
       <header className="condition-spread"><h2 id="condition-members">メンバー</h2><small>余裕が少ない順</small></header>

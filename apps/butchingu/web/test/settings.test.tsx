@@ -59,12 +59,16 @@ it("同意が古いときは再同意を求める", async () => {
   expect(screen.getByRole("checkbox", { name: "上の内容に同意します" })).toBeTruthy();
 });
 
-it("同意の版がまだ承認されていないときは準備中と伝える", async () => {
+it("同意の版がまだ承認されていないときは、共有を始められないことと非公開のままであることを伝える", async () => {
   open(api({ saveShare: () => Promise.reject(conflict("consent_version_not_approved")) }));
   fireEvent.click(await screen.findByRole("radio", { name: /総合の段階だけ/ }));
   fireEvent.click(screen.getByRole("checkbox"));
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("準備中");
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toContain("まだ承認されていないため、いまは共有を始められません");
+  expect(alert).toContain("見えないまま");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: /非公開/ }).checked).toBe(true);
+  expect(screen.queryByRole("checkbox")).toBeNull();
 });
 
 it("版が許さない範囲は理由を出す", async () => {

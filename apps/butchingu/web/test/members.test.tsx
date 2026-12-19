@@ -113,3 +113,19 @@ it("発行したリンクの URL が null のときは案内を表示し、発�
   await screen.findByRole("button", { name: "取り消す" });
   expect(screen.queryByRole("textbox", { name: "招待リンク" })).toBeNull();
 });
+
+const requirement = /招待された人は、iPhone の FELSMATA を同じアカウント（Google か Apple）で一度使ってから参加します。/;
+it("owner には、招待した人に必要な条件を招待リンクの近くに出す。ひとりのときはそれも伝える", async () => {
+  open([me]);
+  const note = await screen.findByText(requirement);
+  expect(note.textContent).toMatch(/^まだあなただけです。/);
+  cleanup();
+  open([me, { ...other, status: "active" }]);
+  expect((await screen.findByText(requirement)).textContent).not.toMatch(/まだあなただけです/);
+});
+
+it("一般メンバーには条件の案内を出さない", async () => {
+  open([{ ...me, role: "member" }, { ...other, status: "active" }]);
+  await screen.findByText("メンバー other");
+  expect(screen.queryByText(requirement)).toBeNull();
+});

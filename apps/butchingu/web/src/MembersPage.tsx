@@ -80,6 +80,8 @@ export function MembersPage({ team, userId, onModeChange }: {
     <PageHeader title="メンバー" Icon={Users}>
       {owner && !url && <button className="primary" disabled={busy} onClick={() => void change(issue)}>招待リンクを作る</button>}
     </PageHeader>
+    {owner && <p className="page-note">{members?.length === 1 && "まだあなただけです。"}
+      招待された人は、iPhone の FELSMATA を同じアカウント（Google か Apple）で一度使ってから参加します。</p>}
     {owner && <label><input type="checkbox" checked={team.join_approval === "required"} disabled={busy}
       onChange={event => {
         const mode = event.target.checked ? "required" : "none";
