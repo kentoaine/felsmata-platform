@@ -25,10 +25,13 @@ struct RegionChanges {
     var stop: [CLRegion]
     var start: [CLCircularRegion]
 
-    init(current: Set<CLRegion>, places: [SavedPlace], authorized: Bool) {
+    init(current: Set<CLRegion>, places: [SavedPlace], authorized: Bool, preferred: Set<UUID> = []) {
         let owned = current.filter { $0.identifier.hasPrefix(PlaceCrossing.prefix) }
         let available = max(0, SavedPlace.limit - (current.count - owned.count))
-        let wanted = places.prefix(authorized ? available : 0)
+        func priority(_ place: SavedPlace) -> Int {
+            preferred.contains(place.id) ? 0 : place.label == .home ? 1 : 2
+        }
+        let wanted = places.sorted { priority($0) < priority($1) }.prefix(authorized ? available : 0)
         let identifiers = Set(wanted.map(\.regionID))
         stop = owned.filter { !identifiers.contains($0.identifier) }
         let registered = Set(owned.map(\.identifier))
@@ -49,11 +52,11 @@ final class PlaceVisits {
 
     func reading(point: CLLocation?, places: [SavedPlace]) -> PlaceReading? {
         if let last, last.entered, let place = places.first(where: { $0.id == last.id }) {
-            return PlaceReading(label: place.label, measuredAt: last.at, untilExit: true)
+            return PlaceReading(label: place.label, measuredAt: last.at, untilExit: true, name: place.name)
         }
         guard let point, point.timestamp > (last?.at ?? .distantPast),
               let place = SavedPlace.nearest(to: point, in: places) else { return nil }
-        return PlaceReading(label: place.label, measuredAt: point.timestamp)
+        return PlaceReading(label: place.label, measuredAt: point.timestamp, name: place.name)
     }
 
     func accept(_ change: PlaceCrossing, authorized: Bool, places: [SavedPlace]) -> Bool {

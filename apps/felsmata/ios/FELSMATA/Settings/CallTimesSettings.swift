@@ -241,26 +241,56 @@ private struct CallPlaceSettings: View {
     @AppStorage("requestedAlwaysLocation") private var requestedAlways = false
     @State private var failure: String?
     @State private var removing = false
+    @State private var name = ""
     private let reader = PlaceReader.shared
+
+    private var nearby: SavedPlace? {
+        reader.point.flatMap { SavedPlace.nearest(to: $0, in: reader.places) }
+    }
+
+    private func save(_ label: PlaceLabel) {
+        do {
+            guard let point = reader.point else { throw SavedPlace.Failure.unavailable }
+            try store.database.labelPlace(point, as: label, name: name)
+            reader.reload()
+            name = nearby?.name ?? ""
+            store.refreshPlaces()
+            failure = nil
+        } catch SavedPlace.Failure.full { failure = "登録は20件までです" }
+        catch SavedPlace.Failure.unavailable {
+            reader.refresh()
+            failure = "現在地を確認してもう一度お試しください"
+        } catch { failure = "保存できませんでした" }
+    }
 
     var body: some View {
         Section {
             if reader.isEnabled {
                 HStack {
+                    TextField("名前（任意）", text: $name)
+                        .onChange(of: name) { _, value in
+                            if value.count > SavedPlace.nameLimit { name = SavedPlace.cleanedName(value) ?? "" }
+                        }
+                        .onChange(of: nearby?.id, initial: true) { name = nearby?.name ?? "" }
+                        .onSubmit { if let nearby { save(nearby.label) } }
+                    if let nearby, SavedPlace.cleanedName(name) != nearby.name {
+                        Button("保存") { save(nearby.label) }.buttonStyle(.borderless)
+                    }
+                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        ForEach(["図書館", "研究室", "カフェ", "コワーキング"], id: \.self) { choice in
+                            Button(choice) { name = choice }
+                                .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                                .font(.caption).frame(minHeight: 44)
+                        }
+                    }
+                }
+                .scrollIndicators(.hidden)
+                HStack {
                     ForEach(PlaceLabel.allCases, id: \.self) { label in
                         let selected = reader.currentPlace?.current(at: .now) == label
-                        Button {
-                            do {
-                                guard let point = reader.point else { throw SavedPlace.Failure.unavailable }
-                                try store.database.labelPlace(point, as: label)
-                                reader.reload()
-                                failure = nil
-                            } catch SavedPlace.Failure.full { failure = "登録は20件までです" }
-                            catch SavedPlace.Failure.unavailable {
-                                reader.refresh()
-                                failure = "現在地を確認してもう一度お試しください"
-                            } catch { failure = "保存できませんでした" }
-                        } label: {
+                        Button { save(label) } label: {
                             Image(systemName: label.symbol)
                                 .frame(maxWidth: .infinity, minHeight: 48)
                                 .background(selected ? Theme.fill : Theme.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -291,21 +321,23 @@ private struct CallPlaceSettings: View {
             }
             if reader.failed { Text("場所を読み込めませんでした") }
             if let failure { Text(failure) }
-            if !reader.places.isEmpty {
-                Button("場所を消す（\(reader.places.count)）", systemImage: "trash") { removing = true }
+            let count = reader.places.count + store.lifeBlocks.filter { $0.place != nil }.count
+            if count > 0 {
+                Button("場所を消す（\(count)）", systemImage: "trash") { removing = true }
                     .confirmationDialog("このiPhoneに保存した場所をすべて消しますか？", isPresented: $removing, titleVisibility: .visible) {
                         Button("すべて消す", role: .destructive) {
                             do {
-                                try store.database.removePlaces()
-                                store.callFeedback?.outcome.place = nil
+                                try store.removePlaces()
                                 reader.reload()
+                                store.refreshPlaces()
+                                name = ""
                                 failure = nil
                             } catch { failure = "消せませんでした" }
                         }
                     }
             }
         } header: {
-            Text("いまいる場所")
+            Text("よく行く場所")
         } footer: {
             Text("電話に出やすい場所をこのiPhoneで覚えます。\(SettingsCopy.placeSharing)")
         }
