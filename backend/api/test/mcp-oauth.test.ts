@@ -72,7 +72,11 @@ async function openAuthorize(clientId: string, name = "AI エージェント", e
   expect(html).toContain("agent.example");
   expect(html).toContain("今後の作業予定とタスク");
   expect(html).toContain("Inbox へのタスク候補");
-  expect(html).toContain("書き戻せません");
+  expect(html).toContain("下調べを許可する（任意）");
+  expect(html).toContain("抜粋・リンクを含む");
+  expect(html).toContain("保存・上書き");
+  expect(html).toMatch(/<input type="checkbox" name="prep" value="1"/);
+  expect(html).not.toMatch(/<input[^>]*checked/);
   expect(html).toContain("心拍などの健康の数値、余裕の段階、通話の内容は渡しません");
   return /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
 }
@@ -137,6 +141,20 @@ function mcp(token: string | null, body: object, headers: Record<string, string>
 }
 
 describe("OAuth の入口", () => {
+  it("認可画面で選択した場合だけ下調べを許可し、URL の指定や再送で許可を広げない", async () => {
+    const clientId = await register();
+    for (const allow of [false, true]) {
+      db.offerPairing(PAIRING);
+      const request = await openAuthorize(clientId, "AI エージェント", { prep: "1" });
+      const approval = { request, code: PAIRING, action: "approve" };
+      const code = approvedCode(await form("/oauth/authorize", allow ? { ...approval, prep: "1" } : approval));
+      expect(db.calls.at(-1)).toMatchObject({ name: "fm_oauth_approve", args: { p_allow_prep: allow } });
+      expect(approvedCode(await form("/oauth/authorize", { ...approval, prep: "1" }))).toBe(code);
+      expect((await exchange(code, { client_id: clientId })).status).toBe(200);
+      expect([...db.grants.values()].at(-1)?.prepEnabled).toBe(allow);
+    }
+  });
+
   it("PKCE の S256 は RFC 7636 の例と一致する", async () => {
     expect(await pkceChallenge(VERIFIER)).toBe(CHALLENGE);
   });

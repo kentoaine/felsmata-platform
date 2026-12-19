@@ -10,13 +10,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("本人の有効な schedule 接続について、戻り先と予定の最終読取時刻を返す", async () => {
+it("本人の有効な schedule 接続について、戻り先と予定の最終読取時刻、下調べの許可を返す", async () => {
   const grant = {
     id: crypto.randomUUID(), client_name: "AI エージェント", redirect_host: "agent.example",
-    created_at: "2026-12-15T07:00:00+09:00", last_used_at: "2026-12-16T07:00:00+09:00", last_schedule_read_at: null,
+    created_at: "2026-12-15T07:00:00+09:00", last_used_at: "2026-12-16T07:00:00+09:00", last_schedule_read_at: null, prep_enabled: false,
   };
   const connections = [grant, {
-    ...grant, id: crypto.randomUUID(), redirect_host: "other.example", last_schedule_read_at: "2026-12-16T06:35:00+09:00",
+    ...grant, id: crypto.randomUUID(), redirect_host: "other.example", prep_enabled: true, last_schedule_read_at: "2026-12-16T06:35:00+09:00",
   }];
   const db = fakeDb(connections.map((row) => ({ ...row, client_id: "internal" })));
   const response = await request("GET", origin + path);
@@ -25,7 +25,7 @@ it("本人の有効な schedule 接続について、戻り先と予定の最終
   expect(await response.json()).toEqual({ serverUrl: origin + "/mcp", connections });
   const url = db.mock.calls[0]?.[0];
   expect(url?.pathname).toBe("/rest/v1/fm_mcp_grants");
-  expect(url?.searchParams.get("select")).toBe("id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at");
+  expect(url?.searchParams.get("select")).toBe("id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at,prep_enabled");
   expect(url?.searchParams.get("scope")).toBe("eq.schedule");
   expect(url?.searchParams.get("revoked_at")).toBe("is.null");
 });
