@@ -7,13 +7,17 @@ struct PlaceCrossing: Equatable {
     let id: UUID
     let entered: Bool
     let at: Date
+    let stateCheck: Bool
 
-    init?(identifier: String, entered: Bool, at: Date = .now) {
+    var suggestion: PlaceSuggestion.Trigger? { stateCheck ? nil : (entered ? .arrived : .left) }
+
+    init?(identifier: String, entered: Bool, at: Date = .now, stateCheck: Bool = false) {
         guard identifier.hasPrefix(Self.prefix),
               let id = UUID(uuidString: String(identifier.dropFirst(Self.prefix.count))) else { return nil }
         self.id = id
         self.entered = entered
         self.at = at
+        self.stateCheck = stateCheck
     }
 }
 
@@ -62,7 +66,8 @@ final class PlaceVisits {
     func accept(_ change: PlaceCrossing, authorized: Bool, places: [SavedPlace]) -> Bool {
         guard authorized, places.contains(where: { $0.id == change.id }),
               change.at >= (last?.at ?? .distantPast) else { return false }
-        if let last, last.id == change.id, last.entered == change.entered { return false }
+        if let last, last.id == change.id, last.entered == change.entered,
+           !last.stateCheck || change.stateCheck { return false }
         if !change.entered, let last, last.entered, last.id != change.id { return false }
         last = change
         return true
@@ -74,14 +79,14 @@ final class RegionWake {
     private var background: UIBackgroundTaskIdentifier = .invalid
     private var task: Task<Void, Never>?
 
-    func run(at date: Date, storeWhenReady: @escaping BackgroundSync.StoreProvider) {
+    func run(_ change: PlaceCrossing, storeWhenReady: @escaping BackgroundSync.StoreProvider) {
         background = UIApplication.shared.beginBackgroundTask(withName: "PlaceCrossing") { [weak self] in
             self?.finish()
         }
         task = Task {
             defer { finish() }
             guard !Task.isCancelled else { return }
-            _ = await BackgroundSync.run(now: date, storeWhenReady: storeWhenReady)
+            _ = await BackgroundSync.run(now: change.at, suggestion: change.suggestion, storeWhenReady: storeWhenReady)
         }
     }
 

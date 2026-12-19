@@ -116,8 +116,10 @@ struct FocusSessionLog: Codable, Equatable {
     private(set) var pending: [Entry] = []
     private var lastStart: Date?
 
+    var canStart: Bool { session == nil || (session?.phase == .completed && session?.needsActionSave == false) }
+
     mutating func start(_ target: FocusTarget, titles: Titles? = nil, at now: Date, place: PlaceTag? = nil) {
-        guard session == nil || (session?.phase == .completed && session?.needsActionSave == false) else { return }
+        guard canStart else { return }
         // 同一ユーザーの開始時刻が記録のキー。連続して開始したときも別の記録にする。
         let start: Date
         if let lastStart, lastStart.timeIntervalSince(now) < 300 {

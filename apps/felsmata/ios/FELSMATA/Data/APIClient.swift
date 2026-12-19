@@ -100,6 +100,7 @@ struct APIClient: Sendable {
             request.httpBody = Data(json.replacing(jsonUUIDValue) { $0.output.lowercased() }.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
+        try Task.checkCancellation()
         let (data, response) = try await transport(request)
         guard (200..<300).contains(response.statusCode) else {
             let code = (try? JSONDecoder().decode([String: String].self, from: data))?["error"] ?? ""

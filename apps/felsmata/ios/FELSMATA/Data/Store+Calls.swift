@@ -4,14 +4,14 @@ import GRDB
 /// 通話まわりの操作。通話を始める・まとめをやり直す・確かめていない項目を出す・反映した記憶を見て消す。
 extension Store {
     @discardableResult
-    func scheduleCalls(now: Date, background: Bool = false) async -> Bool {
+    func scheduleCalls(now: Date, background: Bool = false, suggestion: PlaceSuggestion.Trigger? = nil) async -> Bool {
         guard !schedulingStopped, !Task.isCancelled else { return false }
         let previous = callScheduleWrite
         let write = Task<Bool, Never> {
             _ = await previous?.value
             guard !Task.isCancelled, !schedulingStopped else { return false }
             do {
-                if background { return try await refreshBackgroundSchedule(now: now) }
+                if background { return try await refreshBackgroundSchedule(now: now, suggestion: suggestion) }
                 return try await writeCallSchedule(now: now)
             } catch {
                 if !Task.isCancelled { Self.logger.error("schedule_update_failed") }
