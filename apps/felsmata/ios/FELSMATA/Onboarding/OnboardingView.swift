@@ -171,6 +171,7 @@ struct OnboardingView: View {
                 permission("heart", "ヘルスケア") { (try? await HealthReader().requestAccess()) != nil }
                 permission("calendar", "カレンダー") { await CalendarReader().requestAccess() }
                 permission("mic", "マイク") { await AVAudioApplication.requestRecordPermission() }
+                permission("waveform", "音声認識") { await CapturePermissions.requestSpeechAuthorization() == .authorized }
             }
         case .categories:
             ChipFlow(options: Self.categoryOptions, selected: chosenCategories) { name in

@@ -63,6 +63,7 @@ enum ScheduleRefresh {
             }
             let work = Task { @MainActor in
                 let result = await model.syncSchedule()
+                if !Task.isCancelled { await WatchLink.shared.resumePendingAndWait() }
                 model.requestScheduleRefresh()
                 refresh.setTaskCompleted(success: !Task.isCancelled && result != .failed)
             }

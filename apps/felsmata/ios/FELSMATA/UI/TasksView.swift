@@ -163,7 +163,30 @@ struct TasksView<CardContent: View>: View {
             .monospacedDigit()
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
-            if notice.canRetry {
+            if notice.detail == .speechNotDetermined {
+                Button {
+                    Task {
+                        _ = await CapturePermissions.requestSpeechAuthorization()
+                        WatchLink.shared.resumePending()
+                    }
+                } label: {
+                    Text("許可する")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("音声認識を許可して再試行")
+            } else if notice.detail == .speechDenied {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    Text("設定を開く")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("音声認識の設定を開く")
+            } else if notice.canRetry {
                 Button { WatchLink.shared.retry(notice.id) } label: {
                     Text("再試行")
                         .font(.subheadline.weight(.semibold))
