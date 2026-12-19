@@ -8,6 +8,7 @@ import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
 import { taskWithSteps } from "../models";
 import { askStructured } from "../openai";
+import { prepOrder, taskMaterials } from "../task-data";
 
 const MAX_TASKS = 10;
 const input = z.object({ transcript: z.string().trim().min(1).max(20_000), captureId: z.uuid().optional() });
@@ -48,7 +49,8 @@ async function extractToInbox(db: Db, env: Env, userId: string, captureId: strin
   const idFor = (index: number) => prefix + index.toString(16);
   const ids = Array.from({ length: MAX_TASKS }, (_, index) => idFor(index));
   const savedTasks = () => db.select(
-    "fm_tasks", `select=*,fm_task_steps(*)&source=eq.watch&id=in.(${ids.join(",")})&order=id.asc&fm_task_steps.order=position.asc`, taskWithSteps,
+    "fm_tasks", `select=*,fm_task_steps(*),${taskMaterials}&${prepOrder}&source=eq.watch&id=in.(${ids.join(",")})`
+      + "&order=id.asc&fm_task_steps.order=position.asc", taskWithSteps,
   );
   const [processed] = await db.select(
     "fm_captures", `select=capture_id&capture_id=eq.${captureId}`, z.object({ capture_id: z.uuid() }),

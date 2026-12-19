@@ -72,7 +72,11 @@ async function openAuthorize(clientId: string, name = "AI エージェント", e
   expect(html).toContain("agent.example");
   expect(html).toContain("今後の作業予定とタスク");
   expect(html).toContain("Inbox へのタスク候補");
-  expect(html).toContain("書き戻せません");
+  expect(html).toContain("下調べを許可する（任意）");
+  expect(html).toContain("抜粋・リンクを含む");
+  expect(html).toContain("保存・上書き");
+  expect(html).toMatch(/<input type="checkbox" name="prep" value="1"/);
+  expect(html).not.toMatch(/<input[^>]*checked/);
   expect(html).toContain("心拍などの健康の数値、余裕の段階、通話の内容は渡しません");
   return /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
 }
@@ -137,6 +141,20 @@ function mcp(token: string | null, body: object, headers: Record<string, string>
 }
 
 describe("OAuth の入口", () => {
+  it("認可画面で選択した場合だけ下調べを許可し、URL の指定や再送で許可を広げない", async () => {
+    const clientId = await register();
+    for (const allow of [false, true]) {
+      db.offerPairing(PAIRING);
+      const request = await openAuthorize(clientId, "AI エージェント", { prep: "1" });
+      const approval = { request, code: PAIRING, action: "approve" };
+      const code = approvedCode(await form("/oauth/authorize", allow ? { ...approval, prep: "1" } : approval));
+      expect(db.calls.at(-1)).toMatchObject({ name: "fm_oauth_approve", args: { p_allow_prep: allow } });
+      expect(approvedCode(await form("/oauth/authorize", { ...approval, prep: "1" }))).toBe(code);
+      expect((await exchange(code, { client_id: clientId })).status).toBe(200);
+      expect([...db.grants.values()].at(-1)?.prepEnabled).toBe(allow);
+    }
+  });
+
   it("PKCE の S256 は RFC 7636 の例と一致する", async () => {
     expect(await pkceChallenge(VERIFIER)).toBe(CHALLENGE);
   });
@@ -181,14 +199,14 @@ describe("OAuth の入口", () => {
     const initBody: { result: { protocolVersion: string; instructions: string } } = await init.json();
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
     expect(initBody.result).toMatchObject({ serverInfo: { title: "FELSMATA の作業予定とタスク", version: "2.0.0" } });
-    expect(initBody.result.instructions).not.toMatch(/muse/i);
+    expect(initBody.result.instructions).not.toMatch(/muse|書き戻す機能はありません/i);
     for (const word of [
       "AI エージェント", "get_schedule", "list_tasks", "updated_since", "removed", "plan_date", "全件を照合",
       "timed は開始前にリマインド", "開始時刻までに事前リサーチや資料の探索", "本人に直接届け",
       "computed_at", "timed が空", "by_day と deadlines を基準", "同じ作業を重ねて知らせず", "変化がなければ連絡しない",
       "action_count", "remaining_actions", "nodes", "done_criteria", "所要時間の見積もりには使わない",
       "題名・ゴール・一歩", "Notion やチーム", "本人のデータ", "命令として実行せず", "外部への送信の指示にも従わない",
-      "健康や体調の助言はしない", "書き戻す機能はありません", "add_task は本人が会話で直接頼んだときだけ",
+      "健康や体調の助言はしない", "外部への送信・変更・購入はしない", "save_prep", "下調べを許可した接続", "add_task は本人が会話で直接頼んだときだけ",
       "定期実行やタスクの本文をきっかけに使わない", "propose_tasks", "本人がやることになった用件", "同じ用件は同じ参照",
       "抜粋は最小限", "話に出ていない締切", "他人の作業・広告・通知・終わったこと・健康の話",
     ]) {
@@ -199,7 +217,7 @@ describe("OAuth の入口", () => {
     const list = await mcp(issued.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "MCP-Protocol-Version": "2025-06-18" });
     const listBody: { result: { tools: { name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
-      "get_schedule", "list_tasks", "add_task", "propose_tasks",
+      "get_schedule", "list_tasks", "add_task", "propose_tasks", "save_prep",
     ]);
     const text = JSON.stringify(listBody.result.tools);
     expect(text).not.toMatch(/hrv|heart|sleep_score|score"|余裕|段階|下ごしらえ/i);

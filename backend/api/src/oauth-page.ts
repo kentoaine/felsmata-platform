@@ -17,6 +17,8 @@ h1{font-size:1.4rem;line-height:1.4;margin:0 0 1rem}
 .card{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:1.25rem;margin:1rem 0}
 ul{margin:.25rem 0;padding-left:1.2rem}
 label{display:block;font-weight:700;margin-bottom:.5rem}
+label.prep{display:flex;gap:.6rem;align-items:center;margin:1rem 0 0;min-height:44px}
+input[name=prep]{flex-shrink:0;width:1.25rem;height:1.25rem;margin:0;accent-color:var(--fill)}
 input[name=code]{box-sizing:border-box;width:100%;font-size:1.5rem;letter-spacing:.12em;text-align:center;padding:.75rem;border:2px solid var(--border);border-radius:12px;text-transform:uppercase;color:var(--text)}
 button{width:100%;margin-top:1rem;font-size:1.1rem;font-weight:700;border-radius:12px;padding:.9rem}
 .submitting{opacity:.65;pointer-events:none}
@@ -73,12 +75,14 @@ export function authorizePage(input: {
 <div class="card"><strong>読み取れるもの</strong><ul>
 <li>作業の日付・時刻・分数と、変更や完了</li><li>タスクの題名・ゴール・締切・一歩</li></ul>
 <strong>追加できるもの</strong><ul><li>Inbox へのタスク候補と出どころ（定期的な提案も、あなたが確認するまで計画には入りません）</li></ul>
-<p class="note">調べた結果は FELSMATA に書き戻せません。心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
+<p class="note">心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
 <p class="note">接続はアプリの「設定 → AI エージェント」からいつでも取り消せます。</p></div>
 <form method="post" action="/oauth/authorize" class="card">${problem}
 <label for="code">FELSMATA アプリに出ている確認コード</label>
 <input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="${String(PAIRING_INPUT_LIMIT)}" placeholder="XXXXX-XXXXX" required autofocus>
 <input type="hidden" name="request" value="${escapeHtml(input.request)}">
+<label class="prep"><input type="checkbox" name="prep" value="1" aria-describedby="prep-note" autocomplete="off">下調べを許可する（任意）</label>
+<p class="note" id="prep-note">この AI は、受け入れたタスクの出どころ（抜粋・リンクを含む）と、ほかの AI が保存した下調べも読めます。要点と資料のリンクを保存・上書きできます。チームには共有しません。</p>
 <button class="approve" type="submit" name="action" value="approve">許可する</button>
 <button class="deny" type="submit" name="action" value="deny" formnovalidate>許可しない</button>
 <p class="note">コードはアプリの「設定 → AI エージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,

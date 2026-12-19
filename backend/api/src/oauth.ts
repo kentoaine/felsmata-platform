@@ -329,6 +329,7 @@ async function postAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutco
     p_request: request.data,
     p_pairing_hash: await sha256Hex(pairing ?? "-"),
     p_code_hash: await sha256Hex(code),
+    p_allow_prep: form.get("prep") === "1",
   }, approveResult);
   switch (result.status) {
     case "ok":

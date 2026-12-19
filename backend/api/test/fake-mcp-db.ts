@@ -10,9 +10,9 @@ export const hash = (text: string) => createHash("sha256").update(text).digest("
 
 interface AuthRequest {
   clientId: string; clientName: string; redirectUri: string; challenge: string; state: string | null; scope: string;
-  attempts: number; userId?: string; codeHash?: string; codeExpiresAt?: number; grantId?: string; expiresAt: number;
+  attempts: number; prepEnabled?: boolean; userId?: string; codeHash?: string; codeExpiresAt?: number; grantId?: string; expiresAt: number;
 }
-interface Grant { id: string; userId: string; clientId: string; revoked: boolean; scope: string }
+interface Grant { id: string; userId: string; clientId: string; revoked: boolean; scope: string; prepEnabled: boolean }
 interface Token { grantId: string; kind: "access" | "refresh"; expiresAt: number; used: boolean }
 
 type Args = Record<string, unknown>;
@@ -99,6 +99,7 @@ export class FakeMcpDb {
         this.pairing.delete(text(args, "p_pairing_hash"));
         r.userId = offer.userId;
         r.codeHash = codeHash;
+        r.prepEnabled = args.p_allow_prep === true;
         r.codeExpiresAt = Date.now() + 120_000;
         return { status: "ok", redirect_uri: r.redirectUri, state: r.state, repeat: false };
       }
@@ -126,7 +127,10 @@ export class FakeMcpDb {
           r.codeExpiresAt = Date.now() - 1;
           return { error: "invalid_grant", reason };
         }
-        const grant = { id: crypto.randomUUID(), userId: r.userId, clientId: r.clientId, revoked: false, scope: r.scope };
+        const grant = {
+          id: crypto.randomUUID(), userId: r.userId, clientId: r.clientId, revoked: false, scope: r.scope,
+          prepEnabled: r.prepEnabled === true,
+        };
         this.grants.set(grant.id, grant);
         r.grantId = grant.id;
         this.issue(grant.id, args, "p_refresh_hash");
@@ -171,6 +175,7 @@ export class FakeMcpDb {
       case "fm_mcp_tasks":
         return args.p_updated_since === serverTime ? [] : [{
           ...item, id, planned_at: planned, due_at: due, steps: [{ title: "校正", minutes: 25, done: false, step_id: id }],
+          next_action: { id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: "校正" },
           nodes: [
             {
               id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", parent_id: null, title: "文章を整える", done_criteria: "誤字を確認した",

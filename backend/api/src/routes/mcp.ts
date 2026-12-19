@@ -55,7 +55,8 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
     const data = await TOOLS[name].run({ db, tokenHash, env: c.env }, args);
-    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
+    const isError = name === "save_prep" && "status" in data && data.status !== "saved";
+    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError };
   } catch (error) {
     const text = error instanceof z.ZodError
       ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`
@@ -140,10 +141,10 @@ export const mcp = new Hono<AppEnv>()
   .get("/v1/mcp/connections", requireUser, async (c) => {
     const grants = await c.var.db.select(
       "fm_mcp_grants",
-      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at&scope=eq.${SCOPE}&revoked_at=is.null&order=created_at.desc`,
+      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at,prep_enabled&scope=eq.${SCOPE}&revoked_at=is.null&order=created_at.desc`,
       z.object({
         id: z.uuid(), client_name: z.string(), redirect_host: z.string(), created_at: z.string(), last_used_at: z.string().nullable(),
-        last_schedule_read_at: z.string().nullable(),
+        last_schedule_read_at: z.string().nullable(), prep_enabled: z.boolean(),
       }),
     );
     c.header("Cache-Control", "no-store");
