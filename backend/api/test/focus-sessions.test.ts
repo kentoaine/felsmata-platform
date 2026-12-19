@@ -20,6 +20,10 @@ function endpoint(visibleTask = true) {
     expect(init.method).toBe("POST");
     if (typeof init.body !== "string") throw new Error("expected JSON body");
     const body: unknown = JSON.parse(init.body);
+    if (new URL(url).pathname === "/rest/v1/rpc/fm_set_focus_place") {
+      writes.push({ place: body });
+      return Promise.resolve(Response.json(null));
+    }
     const withReason = typeof body === "object" && body !== null && "p_end_reason" in body;
     expect(new URL(url).pathname).toBe(withReason ? "/rest/v1/rpc/fm_finish_focus_session" : "/rest/v1/rpc/fm_upsert_focus_session");
     writes.push(body);
@@ -58,6 +62,20 @@ describe("POST /v1/focus-sessions", () => {
       ]);
     },
   );
+
+  it("始めたときの場所を種類と名前だけで記録し、座標は受け付けない", async () => {
+    const { post, writes } = endpoint();
+    const response = await post({ ...started, place: { kind: "other", name: "図書館" } });
+    expect(response.status).toBe(201);
+    expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "other", p_place_name: "図書館" } });
+    await post({ ...started, place: { kind: "home" } });
+    expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "home", p_place_name: null } });
+    const before = writes.length;
+    for (const place of [{ kind: "home", latitude: 35.6, longitude: 139.7 }, { kind: "other", name: "35.68,139.76" }, { kind: "cafe" }]) {
+      expect((await post({ ...started, place })).status).toBe(400);
+    }
+    expect(writes).toHaveLength(before);
+  });
 
   it("始めたときだけ着信の予定に知らせ、終わりの記録では知らせない", async () => {
     const { post, scheduler } = endpoint();

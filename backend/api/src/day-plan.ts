@@ -220,9 +220,10 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
   const reserveMorningPrep = input.prepMinutes !== undefined;
   const timeBands = timeBandsFor(date, input.timeZone, input.timePreferences);
   const spans = placeTimeline(input.events, input.places);
-  const placeBands = placeBandsFor(spans, input.placePreferences);
+  const memoryPlaceBands = placeBandsFor(spans, input.placePreferences);
+  const placeBands = placeBandsFor(spans, input.placePreferences, input.habit?.places);
   const bands = withPlaceBands(timeBands, placeBands);
-  const hasPreferences = !!input.timePreferences?.length || !!input.placePreferences?.length;
+  const hasPreferences = !!input.timePreferences?.length || !!input.placePreferences?.length || !!input.habit?.places.length;
   const avoidAll = commonTimes(bands, "avoid");
   const noTask = input.events.filter(event => event.noTaskOnly);
   const standard = capacityFor(null, null);
@@ -336,7 +337,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
   const loads = new Map(steps.map(step => [step.stepId, step.load]));
   const located = placement.blocks.map((block): PlacedBlock => {
     const load = block.kind === "focus" && block.stepId ? loads.get(block.stepId) : undefined;
-    const where = load && placeOf(block, load, spans, placeBands);
+    const where = load && placeOf(block, load, spans, placeBands, memoryPlaceBands);
     return where ? { ...block, where } : block;
   });
   const placeReason = placeAwareReason(reasonKey, located.flatMap(block => {

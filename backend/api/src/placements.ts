@@ -6,16 +6,20 @@ import type { DayPlan } from "./day-plan";
 import { stepLoad, taskActions } from "./task-actions";
 import type { Db } from "./db";
 import { HttpError } from "./http";
+import { placeKind } from "./memory-context";
 import { conditionRow, STEP_MINUTES, taskRow, type PlanningTask } from "./models";
+import { placeSampleKey } from "./place-preferences";
 import { logPlacementFailure, logUpstreamStatus } from "./upstream-log";
 
 const instant = z.iso.datetime({ offset: true }).transform(Date.parse);
 const placement = z.object({
   plan_date: z.iso.date(), load: taskRow.shape.load, first_placed_at: instant, placed_at: instant,
   outcome: z.enum(["done", "missed"]), done_at: instant.nullable(),
+  place_kind: placeKind.nullable(), place_name: z.string().nullable(),
 }).transform((row) => ({
   planDate: row.plan_date, load: row.load, firstPlacedAt: row.first_placed_at, placedAt: row.placed_at,
   outcome: row.outcome, doneAt: row.done_at,
+  ...(row.place_kind ? { place: placeSampleKey({ kind: row.place_kind, ...(row.place_name ? { name: row.place_name } : {}) }) } : {}),
 }));
 const focus = z.object({ started_at: instant }).transform(row => ({ startedAt: row.started_at }));
 const historyLevel = conditionRow.pick({ day: true, level: true });
@@ -31,7 +35,7 @@ export async function loadPlacementHabit(db: Db, date: string, timeZone: string)
   const signal = AbortSignal.timeout(2500);
   try {
     const [placements, focusSessions, levels] = await Promise.all([
-      db.selectAll("fm_placements", "select=plan_date,load,first_placed_at,placed_at,outcome,done_at"
+      db.selectAll("fm_placements", "select=plan_date,load,first_placed_at,placed_at,outcome,done_at,place_kind,place_name"
         + `&plan_date=gte.${from}&plan_date=lt.${date}&outcome=in.(done,missed)&order=plan_date.desc,id.asc`, placement, signal),
       db.selectAll("fm_focus_sessions", "select=started_at"
         + `&started_at=gte.${start(from)}&started_at=lt.${start(date)}&ended_at=not.is.null&order=started_at.desc`, focus, signal),
@@ -54,6 +58,7 @@ export async function recordPlacements(db: Db, plan: DayPlan, tasks: PlanningTas
     return [{
       task_id: task.id, step_id: step.id,
       load: stepLoad(task, step), placed_at: new Date(block.start).toISOString(),
+      ...(block.where ? { place_kind: block.where.kind, ...(block.where.name ? { place_name: block.where.name } : {}) } : {}),
     }];
   });
 
