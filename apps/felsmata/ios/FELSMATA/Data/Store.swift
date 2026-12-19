@@ -274,7 +274,8 @@ final class Store {
                 return task
             }
         inbox = taskRows.filter { $0.status == "inbox" }
-            .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
+            .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source),
+                             origin: InboxOrigin($0.origin)) }
         guard let plan else { return }
         let slots = Timeline.slots(plan: plan, tasks: taskRows, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
         if replaceEmptyTimeline || Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
