@@ -4,9 +4,9 @@ import type { memoryContext } from "./memory-context";
 
 type TimeContext = Extract<z.infer<typeof memoryContext>, { contextKind: "time" }>["context"];
 export interface TimePreference { context: TimeContext; created_at: string }
-type Load = PendingStep["load"];
-type Bands = Record<Load, Record<TimeContext["stance"], FreeWindow[]>>;
-const loads: Load[] = ["light", "normal", "heavy"];
+export type Load = PendingStep["load"];
+export type Bands = Record<Load, Record<TimeContext["stance"], FreeWindow[]>>;
+export const loads: Load[] = ["light", "normal", "heavy"];
 const DAY = 1440;
 
 function append(windows: FreeWindow[], start: number, end: number) {

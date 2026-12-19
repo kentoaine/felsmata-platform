@@ -1,11 +1,12 @@
 import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { Db } from "./db";
-import type { Env } from "./env";
+import { contextInstructions, loadDecompositionContext } from "./decomposition-context";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
 import { isTaskKind, requireQuantityInRange } from "./task-plan";
+import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 const TREE_TIMEOUT_MS = 20_000;
@@ -15,7 +16,9 @@ const savedTree = z.union([
   z.object({ nodes: z.number().int(), actions: z.number().int() }),
 ]).nullable();
 
-type Request = { kind?: TaskKind | "auto"; quantity?: number };
+/** excerpt はタスクの出どころの抜粋。取り込み元が持っているときだけ渡す。 */
+type Request = { kind?: TaskKind | "auto"; quantity?: number; excerpt?: string };
+type DecompositionEnv = Parameters<typeof askStructured>[0];
 
 export function taskSettings(request: Request, task?: TaskWithTree) {
   const selected = request.kind ?? task?.kind;
@@ -62,17 +65,22 @@ async function templates(db: Db, kind: TaskKind | null) {
   });
 }
 
-async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnType<typeof taskSettings>) {
+async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
   const { kind, quantity } = settings;
-  const choices = await templates(db, kind);
+  const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
+  const [choices, context, asked] = await Promise.all([
+    templates(db, kind), loadDecompositionContext(db, task, kind, excerpt), taskQuestionState(db, task.id, signal),
+  ]);
+  const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const guide = kind ? { phases: choices[0]?.phases } : {
     templates: choices.map(({ kind, label, phases }) => ({ kind, label, phases })),
   };
   const output = await askStructured(env, {
-    name: "decompose_task_tree", schema: treeOutput, timeoutMs: TREE_TIMEOUT_MS, system: instructions,
-    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed }),
+    name: "decompose_task_tree", schema: treeOutput, signal,
+    system: [instructions, questionInstructions(asked.mayAsk, !!answers), ...(context ? [contextInstructions] : [])].join("\n"),
+    user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed, answers, context }),
   });
   const result = checkedTree.parse(output);
   const inferred = result.kind && quantity !== null && quantity > taskKindSpec(result.kind).maxQuantity ? null : result.kind;
@@ -81,7 +89,8 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     throw new HttpError(502, "model_output_invalid");
   }
   const nodes = prepareTree(result, new Set(chosen?.phases.map(phase => phase.key)), task, retained);
-  return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity };
+  const questions = asked.mayAsk ? checkedQuestions(result.questions) : [];
+  return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity, questions };
 }
 
 async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolean) {
@@ -92,7 +101,7 @@ async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolea
   if (!marked) throw new HttpError(409, "task_changed");
 }
 
-export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, request: Request = {}) {
+export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: TaskWithTree, request: Request = {}) {
   if (task.status !== "open") throw new HttpError(409, "task_changed");
   const settings = taskSettings(request, task);
   const actions = task.fm_task_nodes.filter(n => n.is_action);
@@ -100,9 +109,10 @@ export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, re
   if (actions.length && done.length === actions.length) return true;
 
   try {
-    const tree = await generate(db, env, task, settings);
+    const tree = await generate(db, env, task, settings, request.excerpt);
     if (tree.nodes.length === 0) {
       await setDecompositionFailed(db, task, false);
+      await saveQuestions(db, task.id, tree.questions);
       return true;
     }
     const result = await db.rpc("fm_save_task_tree", {
@@ -116,6 +126,7 @@ export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, re
     }, savedTree);
     if (result === null) throw new HttpError(404, "task_not_found");
     if ("conflict" in result) throw new HttpError(409, "task_changed");
+    await saveQuestions(db, task.id, tree.questions);
     return true;
   } catch (error) {
     if (error instanceof HttpError && error.status < 500) throw error;

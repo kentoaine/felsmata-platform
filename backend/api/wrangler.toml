@@ -36,7 +36,7 @@ LINE_BOT_BASIC_ID = ""
 BUTCHINGU_WEB_ORIGINS = "https://butchingu-web.felsmata.workers.dev"
 ELEVENLABS_AGENT_ID = "agent_4701m96ry69bf1n9s8vdfk1dxggq"
 
-# ElevenLabs に残った通話の記録（終了済みの会話）を消す。通話の終わりにも1件ずつ消しているので、これは消し損ねを拾う。
+# 通話記録の削除、同意済みの定期通知、記憶の埋め込みと関連付けの再処理。
 [triggers]
 crons = ["*/15 * * * *"]
 

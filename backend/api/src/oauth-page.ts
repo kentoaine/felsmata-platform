@@ -72,7 +72,7 @@ export function authorizePage(input: {
 <p class="note">戻り先: ${escapeHtml(input.redirect.host)}</p>
 <div class="card"><strong>読み取れるもの</strong><ul>
 <li>作業の日付・時刻・分数と、変更や完了</li><li>タスクの題名・ゴール・締切・一歩</li></ul>
-<strong>追加できるもの</strong><ul><li>Inbox へのタスク候補（あなたが確認するまで計画には入りません）</li></ul>
+<strong>追加できるもの</strong><ul><li>Inbox へのタスク候補と出どころ（定期的な提案も、あなたが確認するまで計画には入りません）</li></ul>
 <p class="note">調べた結果は FELSMATA に書き戻せません。心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
 <p class="note">接続はアプリの「設定 → AI エージェント」からいつでも取り消せます。</p></div>
 <form method="post" action="/oauth/authorize" class="card">${problem}

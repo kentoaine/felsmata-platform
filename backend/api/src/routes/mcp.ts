@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import { sha256Hex } from "../hash";
+import { indexAfterSave, reserveMcpQueries } from "../memory-background";
 import { isToolName, SERVER_INSTRUCTIONS, toolList, TOOLS } from "../mcp-tools";
 import { MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl, SCOPE } from "../oauth";
 
@@ -54,11 +55,14 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   if (!isToolName(name)) return null;
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
-    const data = await TOOLS[name].run({ db, tokenHash }, args);
+    const data = await TOOLS[name].run({
+      db, tokenHash, env: c.env, reserveQueries: reserveMcpQueries(c.env, tokenHash),
+      onCreated: taskId => { indexAfterSave(c, taskId); },
+    }, args);
     return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
   } catch (error) {
     const text = error instanceof z.ZodError
-      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
+      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`
       : "temporarily_unavailable";
     return { content: [{ type: "text", text }], isError: true };
   }

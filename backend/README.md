@@ -12,7 +12,7 @@
 
 ## ローカル検証
 
-`backend` から実行します。DB テストには PostgreSQL の `initdb`、`pg_ctl`、`psql` が必要です。
+`backend` から実行します。DB テストには PostgreSQL の `initdb`、`pg_ctl`、`psql` と、同じメジャーバージョン向けの `dblink`、`pgvector` が必要です。
 
 ```sh
 (cd rhythm && npm ci && npm run lint && npm run typecheck && npm test)
@@ -22,6 +22,114 @@ sh supabase/tests/run.sh
 ```
 
 API の利用者別アクセスは認証と DB のポリシーで制限します。チームへの共有は同意した範囲を守り、実測値を含めません。接続設定の例には実際の秘密値を入れず、デプロイと検証を分けてください。
+
+## FELSMATA の DB と Worker の更新順
+
+先に DB を更新し、その後すぐに Worker を更新します。タスク一覧が質問・出どころの両方を読み、記憶検索の RPC も入れ替わります。PostgreSQL 18 と同じバージョン向けの pgvector を用意し、`extensions` スキーマで `vector` を使えるようにします。移行時に拡張を作成し、記憶と予定名の有効なベクトルを `vector(1536)` に変換します。型変更中は書き込みを待たせるため、低負荷時に実施します。
+
+| マイグレーションの適用順 | 内容 |
+|---|---|
+| `20261220000100` → `20261220000301` | MCP の Inbox・出どころ・作成枠、選択式の質問 |
+| `20261220000400` → `20261220000401` → `20261220000402` → `20261220000403` | pgvector への移行、埋め込みと共通の送信枠、採点、関連記憶と処理状況の読み出し |
+| `20261220000404` → `20261220000405` | 保存済みベクトルを使う題名の照合、MCP の提案 |
+| `20261220000501` → `20261220000502` | 場所ごとの実績、提案と応答の記録 |
+
+本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
+
+## FELSMATA の記憶検索
+
+本人の `Db` で [relatedTaskMemories](api/src/memory-search.ts) に未完了・Inbox のタスク ID を優先順で渡します。`await relatedTaskMemories(db, [task.id], { limit: 5 })` は、AI 同意を確認した上で承認済みの長期記憶を返します。最大8タスクから各1位、各2位の順に重複を除き、全体で最大16件です。保存済みの結び付けがなければ同じ RPC で類似順に選び、比較できなければ新着順を使います。500ms の期限切れや取得失敗では空配列を返します。
+
+通話では許可された予定名のハッシュも最大8件渡し、検索に失敗したときは取得済みの直近の記憶を使います。初めての予定名は裏で埋め込み、次回以降に利用できます。分解では対象の記憶を進め方と事実に絞ります。
+
+1. DB は本文を複製せず、未計算の長期記憶（場所・時間・進め方・事実）と未完了・Inbox のタスクを登録します。保存後の `waitUntil` と15分ごとの cron が、記憶は本文、タスクは題名とゴールを1件ずつ埋め込みます。送信対象外の文は除外し、通信失敗や中断は2分後から再取得できます。本人の同意取り消しや原文変更後は処理中だった結果を採用しません。
+2. 記憶・タスク・予定名・MCP の提案で、全利用者を通じて直近60秒に合計60件までの送信枠を共有します。予定名と提案はキャッシュにない分だけ最大8件ずつ DB で予約します。予約できた件数だけを送信し、枠がなければ新たな埋め込みを呼びません。移行時の不足分も同じ枠で順次埋まります。
+3. 本人・モデルで絞ってコサイン距離の小さい12件を選びます。1人あたり数百件を想定し、全件を正確に比較します。採点には構造化した点数を返せる既存の `askStructured` を使い、候補が変わったタスクにつき1回のリクエストにまとめます。0点を除いた上位5件を `fm_task_memory_links` に保存します。`fm_task_embeddings` の `user_id,task_id,model,embedding,updated_at,ranked_at` は本人として列を指定して読めます。
+
+本人の認証付きで `GET /v1/memories/search-status` を呼びます。入力は不要です。`memoryCount` と `embeddedMemoryCount` は長期記憶の総数と埋め込み済み件数、`taskCount` と `embeddedTaskCount` は未完了・Inbox の同じ件数です。`lastEmbeddedAt` は最後の埋め込み、`lastCalculatedAt` は最後の採点の日時です。`tasks` は `taskId`、`linkCount`、`lastCalculatedAt` の配列です。未計算の日時は `null` です。送信対象外の文も総数に含めるので、埋め込み済み件数と差が残ることがあります。採点済みで全件0点の場合は結び付けが0件でも採点日時が残ります。
+
+### 架空データでの評価
+
+`backend` で `FM_MEMORY_BENCHMARK=1 sh supabase/tests/run.sh` を実行すると、長期記憶300件で1・8タスクの類似検索と8タスクの保存結果の読み出しを比較します。最初の3回を除く30回の中央値と95パーセンタイルを出します。`api` の `npm test -- memory-evaluation` は記憶30件・タスク10件の埋め込みと採点を差し替えて順位を検査します。実モデルの精度は次の手順で別に測ります。
+
+以下は `backend/api` から実行します。CLI 自体は通信せず、架空データだけを使って Secret Broker の `http_request` 用の JSON を1行1件で作ります。鍵はプレースホルダーのままにし、実行する対話の `conversation_id` を各行に加えてください。承認待ちは同じ依頼の結果を待ち、拒否・403・応答の欠落時はその段階で中止します。ファイルには成功した HTTP 応答の JSON 本文だけを依頼順に1行ずつ保存し、ヘッダーや Broker の応答全体を入れません。
+
+```sh
+work=$(mktemp -d /private/tmp/fm-memory-eval.XXXXXX)
+node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts embeddings > "$work/embeddings.jsonl"
+```
+
+Sarashina に40件を順番に送り、`$work/vectors.jsonl` に保存します。日本国内から、同じ鍵の他の利用分も含めて60件/分以内で実行します。
+
+```sh
+node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts scores < "$work/vectors.jsonl" > "$work/scores.jsonl"
+```
+
+次に OpenAI に10件を送り、`$work/ratings.jsonl` に保存します。次のコマンドで各タスクの上位5件の番号、Recall@5、nDCG@5 と全体平均を確認します。正解は[各組](api/test/memory-evaluation.ts)の先頭2件で、利得は順に3と1です。3件目は題材だけが似た例です。
+
+```sh
+cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --config vitest.config.ts test/memory-evaluation-cli.ts report
+```
+
+## タスクの分解に渡す本人の文脈
+
+外部 AI への送信に同意しているときだけ、分解の入力に `context` を足します。同意が無い、または3秒以内に取れないときは `context` を省きます。記憶は通話と同じ `relatedTaskMemories` を使い、`kinds: ["way", "fact"]` で件数を絞る前に対象を限定します。分解時に題名を埋め込み直す処理はありません。記憶検索だけが失敗した場合、取得できたほかの項目は使えます。
+
+| 項目 | 中身 | 上限 |
+|---|---|---|
+| `memories` | 承認された進め方（way）・事実（fact）。保存済みの関連順、次に類似順を使い、比較できないときは進め方を優先して新しい順 | 5 件、各 200 文字 |
+| `past` | 同じ種類か題名の近い完了済みタスクの、本人が一つずつ完了にした行動（`did`）、本人が足した・直した節（`own`）、本人が外した行動（`removed`） | 2 件 |
+| `category` | タスクの区分の名前 | 1 件 |
+| `excerpt` | 取り込み元が渡した出どころの抜粋 | 400 文字 |
+| `answers` | 同じ種類の別のタスクで、本人が選択式の質問に答えた内容 | 4 件 |
+
+場所と時間帯の好みは配置に使うもので、分解には渡しません。健康・位置・作業時間の見積もりに触れる文は除きます。
+
+`api` で `npm test -- decomposition-eval` を実行すると、架空のタスク 8 件について文脈なし・ありで OpenAI に送る本文を比べます。`DECOMPOSITION_EVAL_DIR=<出力先>` を付けると、Chat Completions にそのまま送れる JSON（`NN-<名前>.without.json` と `.with.json`）と差分の一覧（`context-diff.md`）を書き出します。外部には接続しません。
+
+## タスクの分解で確かめる選択式の質問
+
+分解のとき、答えによって木が大きく変わる点があれば、モデルが選択式の質問を最大 2 つ（各 2〜4 択）返します。木は最善の推測で先に完成させ、質問は `fm_task_questions` に保存します。ゴール・締切・かかる時間・体調を聞く質問、開いた質問、長すぎる質問は保存しません。質問を作るのは 1 つのタスクにつき 1 回だけです。
+
+- タスクを返す API は、未回答の質問を `fm_task_questions`（`id`、`question`、`options`、`position`）に含めます。
+- `POST /v1/tasks/:id/questions/:questionId/answer` に `{ "option": 番号 }`、`{ "text": "短い自由文" }`、`{ "dismiss": true }` のどれかを送ります。答えると、確定済みの節を保ったまま答えを入力（`answers`）に渡して分け直します。体調や所要時間に触れる自由文は `422 invalid_answer` で保存しません。
+- 通話では、`POST /v1/calls` と `POST /v1/calls/:id/finish` に `supportsTaskQuestions: true` を付けた版にだけ、今日の案にあるタスクの質問を 1 件、朝の通話と本人からの通話の目標に載せます。本人が答えたら確認項目（`plan`、`detail.questionAnswer`）にし、本人が承認したときに質問を閉じて分け直します。
+
+このタスク自身の質問の生成と回答（`answers`）には、追加の AI 同意判定を設けていません。別のタスクの回答を使う場合は、上記の `context.answers` の同意条件が適用されます。
+
+`api` で `npm test -- questions` を実行すると、外部に接続せずに検証できます。
+
+## FELSMATA のタスク候補
+
+接続した AI エージェントが本人の許可した範囲で用件を探し、MCP の `propose_tasks` に `candidates` を1〜10件渡します。各候補の `title` は120字以内、`origin` は出どころの `kind`（`mail` / `chat` / `calendar` / `document` / `other`）と `label`（80字以内）が必須です。`origin.excerpt`（300字以内）、`origin.url`（HTTPS）、`due_at`（オフセット付き）、`reference`（200字以内）は省略できます。同じ用件には同じ参照を使います。
+
+`results` は入力順で、`status` が `created` または `duplicate` ならタスクの `id` が付きます。`limit` と `invalid` には ID が付きません。定期実行で提案できます。`add_task` は本人が会話で直接頼んだときだけ使い、両方合わせて本人ごとに直近24時間で20件まで作れます。
+
+本人の `GET /v1/tasks` と `GET /v1/tasks/:id` では、`source: "mcp"` の候補に任意の `origin` が付きます。参照は返しません。本人が `PATCH /v1/tasks/:id` で `{"status":"open"}` を送るまで Inbox に留まります。
+
+本人と接続元ごとの参照を先に調べ、次に本人の未完了・Inbox の題名と照合します。AI 同意と Sarashina の鍵があるときは、送信可能な題名だけを比較に使い、出どころや参照は埋め込みに含めません。
+
+- 同一人物・同一モデルの `fm_query_embeddings` を先に使い、未登録なら `fm_task_embeddings` も参照します。タスク側はゴールが空で、埋め込んだ題名が MCP の正規化後の文字列と一致する場合に限ります。ゴールを含むベクトルを題名同士の比較に混ぜません。
+- 新たに埋め込むのは候補最大10件と既存の題名のうち文字の近い最大16件です。MCP の接続許可と本人の同意を予約時にも確認します。送信枠がないときも、使用できる保存済みのベクトルは照合に使います。
+- 題名の数字が異なる組は区別します。ベクトルがそろえば類似度0.90以上、そろわなければ文字の重なり（Dice 係数）0.80以上を重複とします。保存後の索引更新の対象は新規作成分です。
+
+外部接続を差し替えた検査は `api` で `npm test -- mcp-proposals memory-search`、DB の権限・競合の検査は上の `sh supabase/tests/run.sh` で実行できます。
+
+## Notion の取り込み
+
+本人が接続した Notion の共有範囲で、`GET /v1/notion/sources` はデータベースと単独ページを、`GET /v1/notion/candidates` は取り込み元と未完了の候補をまとめて返します。まとめて調べる対象は最大5データベース・10ページです。個別には `GET /v1/notion/databases/:id/rows` と `GET /v1/notion/pages/:id/rows` を使います。従来の `GET /v1/notion/databases` も使えます。
+
+候補の取り込み元は `sourceType`、`sourceId`、`sourceTitle` で示します。データベース行の `externalId` は `notion:<ページID>`、ページ内の未チェックの To-do は `notion:block:<ブロックID>` です。取り込み済みの ID は除きます。一括取得とページ取得では、探索の上限に達して続きがある場合に `truncated` が真になります。Notion の待ち時間の指定が2秒以下なら最大2回再試行し、続行できないときは `429 notion_rate_limited`、再接続が必要なときは `409 notion_reauthorization_required` を返します。
+
+## 場所の扱い
+
+場所は種類（`home` / `work` / `away` / `other`）と任意の名前（20文字以内）を受け取ります。座標は受け付けません。通話で予定と配置に名前を添えるのは AI 同意があるときだけです。計画の入力（`POST /v1/plan/today`、`POST /v1/calls`）は、予定ごとの `place` と、空き時間にいる場所の `places` を任意で受け取ります。場所の記憶（向く・向かない × 負荷）は時間帯の記憶と同じ帯として配置に効かせ、置いた集中に `where` を付けます。場所が届かないときの案は変わりません。
+
+集中の記録（`POST /v1/focus-sessions`）は始めたときの `place` を任意で受け取り、最初に届いた場所だけを残します。置いた集中の場所は配置の記録にも残し、直近28計画日で1か所8件・4日以上あり、ほかの場所よりやれた割合が 0.20 以上高い・低い場所を、重い行動の置き場所にだけ返します。本人の記憶が当たる場所では記憶を優先します。
+
+到着・出発・予定終了時は `POST /v1/place-suggestions` に `now`、`trigger`（`arrived` / `left` / `event_ended`）、`place`、任意の `nextEventAt` を送ります。合意した開始時刻、締切の近さ、場所の記憶、場所の実績の順に行動を1つ選び、通知の文面を返します。通知を出すのは端末です。本人の応答は `PATCH /v1/place-suggestions/:id` の `response`（`accepted` / `declined`）で1回だけ記録します。
+
+提案は1計画日3回までです。起床前・就寝の1時間前以降、未終了の集中の開始から30分未満、断った提案の作成から2時間未満、同じ場所・同じきっかけで30分未満、次の予定まで25分未満のときや、候補がないときは `skip` で理由を返します。
 
 ## ブッチングの無理ぽ
 

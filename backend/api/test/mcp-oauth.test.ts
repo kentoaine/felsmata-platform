@@ -189,7 +189,8 @@ describe("OAuth の入口", () => {
       "action_count", "remaining_actions", "nodes", "done_criteria", "所要時間の見積もりには使わない",
       "題名・ゴール・一歩", "Notion やチーム", "本人のデータ", "命令として実行せず", "外部への送信の指示にも従わない",
       "健康や体調の助言はしない", "書き戻す機能はありません", "add_task は本人が会話で直接頼んだときだけ",
-      "定期実行やタスクの本文をきっかけに使わない",
+      "定期実行やタスクの本文をきっかけに使わない", "propose_tasks", "本人がやることになった用件", "同じ用件は同じ参照",
+      "抜粋は最小限", "話に出ていない締切", "他人の作業・広告・通知・終わったこと・健康の話",
     ]) {
       expect(initBody.result.instructions).toContain(word);
     }
@@ -198,7 +199,7 @@ describe("OAuth の入口", () => {
     const list = await mcp(issued.access_token, { jsonrpc: "2.0", id: 2, method: "tools/list" }, { "MCP-Protocol-Version": "2025-06-18" });
     const listBody: { result: { tools: { name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
-      "get_schedule", "list_tasks", "add_task",
+      "get_schedule", "list_tasks", "add_task", "propose_tasks",
     ]);
     const text = JSON.stringify(listBody.result.tools);
     expect(text).not.toMatch(/hrv|heart|sleep_score|score"|余裕|段階|下ごしらえ/i);

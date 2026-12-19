@@ -52,7 +52,7 @@ describe("placementHabit", () => {
   it("履歴が空なら既定値を返す", () => {
     expect(habit()).toEqual(DEFAULT_PLACEMENT_HABIT);
     expect(habit()).toEqual({
-      heavyPlacement: "unchanged", boundaryMinute: 720, maxFocusBlocks: null,
+      heavyPlacement: "unchanged", boundaryMinute: 720, maxFocusBlocks: null, places: [],
       basis: { days: 0, heavyFirst: 0, heavySecond: 0, sessions: 0 },
     });
   });
@@ -278,5 +278,34 @@ describe("placementHabit", () => {
     expect(history).toEqual(before);
     expect(habit({ placements: [...placements].reverse(), focusSessions: [...focusSessions].reverse(), levels: [...levels].reverse() }))
       .toEqual(result);
+  });
+
+  describe("場所ごとのやれた割合", () => {
+    const at = (place: string, total: number, done: number, days = 4) =>
+      side("10:00", total, done, days).map(sample => ({ ...sample, place }));
+
+    it("8件・4日以上で、ほかの場所より 0.20 以上高いか低い場所だけを返す", () => {
+      const result = habit({ placements: [...at("other:図書館", 8, 7), ...at("home", 8, 3)] });
+      expect(result.places).toEqual([
+        { place: "home", stance: "avoid", done: 3, total: 8 },
+        { place: "other:図書館", stance: "suits", done: 7, total: 8 },
+      ]);
+    });
+
+    it("件数・日数・比べる相手が足りない、または差が小さいときは使わない", () => {
+      expect(habit({ placements: [...at("other:図書館", 7, 7), ...at("home", 8, 3)] }).places)
+        .toEqual([]);
+      expect(habit({ placements: [...at("other:図書館", 8, 8, 3), ...at("home", 8, 4)] }).places)
+        .toEqual([{ place: "home", stance: "avoid", done: 4, total: 8 }]);
+      expect(habit({ placements: at("other:図書館", 16, 15) }).places).toEqual([]);
+      expect(habit({ placements: [...at("other:図書館", 10, 7), ...at("home", 10, 6)] }).places).toEqual([]);
+    });
+
+    it("何もやれなかった日と、場所が分からない配置は数えない", () => {
+      const idle = Array.from({ length: 8 }, (_, i) => ({ ...placement(feb(20 + i % 4), "10:00", "missed"), place: "home" }));
+      const unknown = side("10:00", 8, 0, 4);
+      const result = habit({ placements: [...at("other:図書館", 8, 7), ...at("home", 8, 6), ...idle, ...unknown] });
+      expect(result.places).toEqual([]);
+    });
   });
 });

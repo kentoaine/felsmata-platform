@@ -26,14 +26,19 @@ for f in "$here"/../migrations/*.sql; do
     20261218000100_fm_task_nodes.sql) run "$here/task_tree_seed.sql" ;;
     20261218000102_fm_task_node_sync.sql) sh "$here/task_tree_rollback.sh" "$work" "$f" ;;
     20261219000100_fm_group_connectors.sql) run "$here/group_connector_seed.sql" ;;
+    20261220000400_fm_memory_vectors.sql) run "$here/memory_embeddings_seed.sql" ;;
   esac
   migrate -f "$f"
 done
+run "$here/memory_embeddings.sql"
+run "$here/memory_ranking.sql"
+if [ "${FM_MEMORY_BENCHMARK:-0}" = 1 ]; then run "$here/memory_search_benchmark.sql"; fi
 run "$here/group_connectors.sql"
 run "$here/task_tree_migration.sql"
 run "$here/rls.sql"
 run "$here/task_completion.sql"
 run "$here/mcp_oauth.sql"
+run "$here/mcp_proposals.sql"
 sh "$here/mcp_oauth_approve_concurrent.sh" "$work"
 run "$here/task_actuals.sql"
 run "$here/replace_task_steps.sql"
@@ -43,13 +48,16 @@ run "$here/task_tree.sql"
 run "$here/task_tree_sync.sql"
 run "$here/task_tree_api.sql"
 run "$here/task_time_actuals.sql"
+run "$here/place_outcomes.sql"
+run "$here/place_prompts.sql"
 run "$here/call_review.sql"
 local_psql -U postgres -v contexts="$(cat "$here/life_context.json")" -f "$here/life_context.sql"
-run "$here/memory_embeddings.sql"
+run "$here/task_questions.sql"
 run "$here/groups.sql"
 run "$here/group_meetings.sql"
 run "$here/group_muripo.sql"
 run "$here/group_membership_concurrent.sql"
+run "$here/memory_jobs_concurrent.sql"
 run "$here/group_assignment_concurrent.sql"
 run "$here/group_condition_shares.sql"
 run "$here/group_share_concurrent.sql"
@@ -59,3 +67,4 @@ run "$here/group_slack.sql"
 run "$here/group_slack_concurrent.sql"
 run "$here/group_task_links.sql"
 run "$here/task_tree_concurrent.sql"
+run "$here/mcp_proposals_concurrent.sql"

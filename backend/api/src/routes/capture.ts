@@ -6,6 +6,7 @@ import type { Db } from "../db";
 import type { Env } from "../env";
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
+import { indexAfterSave } from "../memory-background";
 import { taskWithSteps } from "../models";
 import { askStructured } from "../openai";
 
@@ -73,5 +74,6 @@ export const capture = new Hono<AppEnv>()
     const { transcript, captureId } = c.req.valid("json");
     if (!captureId) return c.json(await extract(c.env, transcript));
     const createdTasks = await extractToInbox(c.var.db, c.env, c.var.user.userId, captureId, transcript);
+    if (createdTasks.length) indexAfterSave(c);
     return c.json({ createdTasks });
   });

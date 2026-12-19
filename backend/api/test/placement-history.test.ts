@@ -25,9 +25,9 @@ function setup(count = 8) {
   const days = Array.from({ length: count }, (_, i) => addDays(today, i === 7 ? -28 : -1 - i));
   const placements = days.flatMap((day, i) => [
     { plan_date: day, first_placed_at: at(day, "13:00"), placed_at: at(day, "16:00"), load: "heavy",
-      outcome: i === 0 ? "pending" : "missed", done_at: null },
+      outcome: i === 0 ? "pending" : "missed", done_at: null, place_kind: null, place_name: null },
     { plan_date: day, first_placed_at: at(day, "15:00"), placed_at: at(day, "10:00"), load: "heavy",
-      outcome: "done", done_at: at(day, "10:25") },
+      outcome: "done", done_at: at(day, "10:25"), place_kind: null, place_name: null },
   ]);
   const sessions = days.flatMap((day) => ["14:30", "14:00", "13:30"].map((clock) => ({
     started_at: at(day, clock), ended_at: new Date(Date.parse(at(day, clock)) + 25 * 60_000).toISOString(),
@@ -44,7 +44,7 @@ function setup(count = 8) {
     const query = url.searchParams;
     if (init.method === "GET") {
       reads.push(url);
-      if (failure.has(resource) || (query.get("context_kind") === "eq.time" && failure.has("time"))) {
+      if (failure.has(resource) || (query.get("context_kind") === "in.(time,place)" && failure.has("time"))) {
         return new Response(null, { status: 503 });
       }
       const offset = Number(query.get("offset"));
@@ -117,7 +117,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     const [query] = state.queries("fm_memories");
     expect(query?.get("select")).toBe("context_kind,context,created_at");
     expect(query?.get("kind")).toBe("eq.long");
-    expect(query?.get("context_kind")).toBe("eq.time");
+    expect(query?.get("context_kind")).toBe("in.(time,place)");
     expect(query?.get("order")).toBe("created_at.desc,id.asc");
     expect(plan.blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
     expect(JSON.stringify(plan)).not.toMatch(/午前に進めやすい|startMinute|context_kind/u);
@@ -132,7 +132,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     expect(state.records[0]).toMatchObject({ p_placements: [{ placed_at: "2026-12-07T01:00:00.000Z" }] });
   });
 
-  it("場所の記憶は使わず、時間帯を読めない日にも履歴どおりの計画を返す", async () => {
+  it("場所が届かない日は場所の記憶を効かせず、記憶を読めない日にも履歴どおりの計画を返す", async () => {
     const state = setup();
     const plain = await state.getPlan();
     state.memories.push({ context_kind: "place", created_at: now, context: { place: "home", stance: "avoid", load: "heavy" } });
@@ -143,7 +143,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
   });
 
-  it("通話開始で配置用の時間帯だけが読めなくても、履歴どおりの案を返す", async () => {
+  it("通話開始で配置用の記憶だけが読めなくても、履歴どおりの案を返す", async () => {
     const state = setup();
     state.failure.add("time");
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -169,7 +169,7 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     const state = setup();
     const plan = await state.getPlan();
     const [placed] = state.queries("fm_placements");
-    expect(placed?.get("select")).toBe("plan_date,load,first_placed_at,placed_at,outcome,done_at");
+    expect(placed?.get("select")).toBe("plan_date,load,first_placed_at,placed_at,outcome,done_at,place_kind,place_name");
     expect(placed?.getAll("plan_date")).toEqual(["gte.2026-11-09", "lt.2026-12-07"]);
     expect(placed?.get("outcome")).toBe("in.(done,missed)");
     const [focus] = state.queries("fm_focus_sessions");
@@ -217,11 +217,30 @@ describe("直近28計画日の履歴を使う朝の案", () => {
     expect((await state.getPlan()).blocks[0]?.start).toBe(Date.parse(now));
   });
 
+  it("置いた空きの場所ごとのやれた割合を読み、場所の分かる今日の空きに返す", async () => {
+    const state = setup();
+    for (const row of state.placements) {
+      Object.assign(row, row.done_at ? { place_kind: "other", place_name: "図書館" } : { place_kind: "home" });
+    }
+    const places = [
+      { start: now, end: at(today, "13:00"), kind: "home" },
+      { start: at(today, "13:00"), end: at(today, "18:00"), kind: "other", name: "図書館" },
+    ];
+    const response = await request("POST", "/v1/plan/today", { now, events: [], places });
+    expect(response.status).toBe(200);
+    const plan = await response.json<DayPlan>();
+    const [first] = plan.blocks.filter(block => block.kind === "focus");
+    expect(first?.where).toEqual({ kind: "other", name: "図書館", reason: "record_suits" });
+    expect(Date.parse(at(today, "13:00")) <= (first?.start ?? 0)).toBe(true);
+    expect(state.records.at(-1)).toMatchObject({ p_placements: [{ place_kind: "other", place_name: "図書館" }] });
+  });
+
   it("1ページに収まらない配置も読み切る", async () => {
     const state = setup();
     const day = "2026-12-06";
     state.placements.unshift(...Array.from({ length: 500 }, () => ({
       plan_date: day, first_placed_at: at(day, "08:00"), placed_at: at(day, "08:00"), load: "normal", outcome: "missed", done_at: null,
+      place_kind: null, place_name: null,
     })));
     expect((await state.getPlan()).blocks[0]?.start).toBe(Date.parse(at(today, "14:00")));
     expect(state.queries("fm_placements").map((q) => q.get("offset"))).toEqual(["0", "500"]);

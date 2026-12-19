@@ -1,14 +1,15 @@
 import { addDays, chooseTaskQuestion, conditionDrivers, FOCUS_MS, localDate, nextAction, planDayStart, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
+import { hasAIConsent } from "./ai-consent";
 import type { PreviousStart } from "./call-agreements";
 import { selectCallMemories } from "./call-memories";
 import { chooseCallReason, describeReason, nextDayLabel, safeTaskTitle } from "./call-reason";
 import type { CurrentWeight } from "./call-weight";
-import type { CallPlanContext, DayPlan } from "./day-plan";
+import type { CallPlanContext, DayPlan, PlacedBlock } from "./day-plan";
+import type { PlaceTag } from "./place-preferences";
 import { eveningGoal, type eveningCandidates, type PriorityTask } from "./evening";
 import type { CallStyle } from "./call-style";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "./models";
 import { missedLabel, type MissedCall } from "./ring-history";
-import { hasAIConsent } from "./routes/profile";
 import { knownActionCount, taskActions } from "./task-actions";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
@@ -28,10 +29,19 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   categories: string[];
   recentSummaries: string[];
   memories: MemoryRow[];
-  relatedFacts?: MemoryRow[];
+  relatedMemories?: MemoryRow[];
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
+  /** 分解のときに作った、まだ答えも通話での確認もしていない選択式の質問。 */
+  decisionQuestions?: DecisionQuestion[];
+}
+
+export interface DecisionQuestion {
+  id: string;
+  taskId: string;
+  question: string;
+  options: string[];
 }
 
 /** ElevenLabs のエージェントに通話ごとに渡す値。プロンプトの {{名前}} と対応する。 */
@@ -106,13 +116,22 @@ function proposalNote(plan: DayPlan): string {
     + (plan.pacing.eased ? EASED_NOTE : "");
 }
 
+function placeSource(plan: DayPlan): string {
+  const reason = plan.blocks.find(b => b.where?.reason === "memory_suits" || b.where?.reason === "record_suits")?.where?.reason;
+  return reason === "record_suits" ? "これまでの記録でよく進んでいた" : "本人が進めやすいと話していた";
+}
+
 function timePreferenceNote(plan: DayPlan): string {
   switch (plan.reasonKey) {
     case "time_suits_heavy": return "本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。";
     case "time_suits_light": return "本人が進めやすいと話していた時間帯に軽い作業を寄せる案にしてある。";
     case "time_suits": return "本人が進めやすいと話していた時間帯に作業を寄せる案にしてある。";
     case "time_avoid": return "本人が進めにくいと話していた作業と時間帯の組み合わせを避けてある。";
-    case "deadline_over_avoid": return "締切が48時間以内の作業を今日に残すため、本人が進めにくいと話していた時間帯にも作業を置く案にしてある。";
+    case "deadline_over_avoid": return "締切が48時間以内の作業を今日に残すため、本人が進めにくいと話していた時間帯や場所にも作業を置く案にしてある。";
+    case "place_suits_heavy": return `${placeSource(plan)}場所の空きに重い作業を寄せる案にしてある。`;
+    case "place_suits_light": return `${placeSource(plan)}場所の空きに軽い作業を寄せる案にしてある。`;
+    case "place_suits": return `${placeSource(plan)}場所の空きに作業を寄せる案にしてある。`;
+    case "place_avoid": return "本人の話やこれまでの記録をもとに、進めにくい作業と場所の組み合わせを避けてある。";
     default: return "";
   }
 }
@@ -145,23 +164,34 @@ function clock(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat("ja-JP", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(iso));
 }
 
+const PLACE_KIND_LABEL: Record<PlaceTag["kind"], string> = { home: "自宅", work: "学校・職場", away: "出先", other: "" };
+
+/** 本人が付けた名前は、題名と同じく現行の同意があるときだけ渡す。種類だけなら同意がなくても言える。 */
+function placeLabel(place: PlaceTag | undefined, includeNames: boolean): string {
+  if (!place) return "";
+  const name = includeNames ? place.name?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim() : "";
+  return name || PLACE_KIND_LABEL[place.kind];
+}
+
 function fixedEvents({ plan, profile, timeZone }: CallContextInput) {
   const includeTitles = hasAIConsent(profile);
   const from = planDayStart(plan.date, timeZone);
   const until = planDayStart(addDays(plan.date, 1), timeZone);
-  return plan.events.filter(event => !event.noTaskOnly).map(({ start, end, title }) => ({
-    start, end, title: includeTitles && Date.parse(start) < until && Date.parse(end) > from ? title : "",
-  }));
+  return plan.events.filter(event => !event.noTaskOnly).map(({ start, end, title, place }) => {
+    const today = Date.parse(start) < until && Date.parse(end) > from;
+    return { start, end, title: includeTitles && today ? title : "", place: today ? placeLabel(place, includeTitles) : "" };
+  });
 }
 
 function fixedSchedule(input: CallContextInput): string {
   const fixed = fixedEvents(input);
   if (!fixed.length) return "今日の固定の予定はない";
   const { timeZone } = input;
-  return fixed.map(({ start, end, title }) => {
+  return fixed.map(({ start, end, title, place }) => {
     const time = `${clock(start, timeZone)}-${clock(end, timeZone)}`;
     const name = title.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "").trim();
-    return name ? `${time} ${name}` : time;
+    const label = name ? `${time} ${name}` : time;
+    return place ? `${label}（${place}）` : label;
   }).join(" / ");
 }
 
@@ -190,17 +220,15 @@ function callWork(input: CallContextInput) {
   return { target, work };
 }
 
-export function callMemoryTitles(input: CallContextInput): string[] {
+export function callMemorySources(input: CallContextInput) {
   const { target, work } = callWork(input);
-  const open = new Map(input.tasks.filter(task => task.status === "open" && !task.completed_at).map(task => [task.id, task.title]));
-  const first = [target?.id, ...(input.eveningTasks ?? []).map(task => task.id), work[0]?.taskId];
-  const names = (ids: (string | undefined)[]) => ids.flatMap(id => id ? open.get(id) ?? [] : []);
-  return [
-    ...names(first),
-    ...fixedEvents(input).map(event => event.title),
-    ...names(work.slice(1).map(block => block.taskId)),
-    ...open.values(),
-  ];
+  const open = new Map(input.tasks.filter(task => task.status === "open" && !task.completed_at).map(task => [task.id, task]));
+  const order = new Set([target?.id, ...(input.eveningTasks ?? []).map(task => task.id),
+    ...work.map(block => block.taskId), ...open.keys()]);
+  return {
+    tasks: [...order].flatMap(id => id ? open.get(id) ?? [] : []),
+    eventTitles: fixedEvents(input).map(event => event.title),
+  };
 }
 
 function opening(input: CallContextInput, reason: ReturnType<typeof describeReason> | undefined, random: () => number,
@@ -236,6 +264,11 @@ function callGoal(input: CallContextInput, taskId?: string, priority?: PriorityT
 }
 
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
+  return buildCall(input, random).variables;
+}
+
+/** 通話に渡す値と、その通話で聞く「決めてほしいこと」の質問。聞くのは1件だけで、今日の案にあるタスクに限る。 */
+export function buildCall(input: CallContextInput, random = Math.random): { variables: CallVariables; askedQuestionId?: string } {
   const { plan, timeZone } = input;
   const now = Date.parse(input.now);
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
@@ -263,11 +296,16 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const selected = input.style === "one_only" ? ordered.slice(0, 1) : ordered;
   const focus = selected.filter((block): block is Block => "start" in block);
   const taskTitle = new Map(input.tasks.map((task) => [task.id, task.title]));
+  const includeNames = hasAIConsent(input.profile);
+  const where = (block: PlacedBlock) => {
+    const label = placeLabel(block.where, includeNames);
+    return label ? `${label}で ` : "";
+  };
   const proposals = selected.map(block => {
     const action = `${taskTitle.get(block.taskId ?? "") ?? ""}「${block.title}」`;
     if (!("start" in block)) return block.hasStart ? `開始時刻は合意済み: ${action}` : `開始時刻を相談する候補: ${action}`;
     const lead = block === focus[0] ? `今日は${String(focus.length)}個の案。次は` : "";
-    return `${lead}${at(block.start)} ${action}`;
+    return `${lead}${at(block.start)} ${where(block)}${action}`;
   });
   const deferWork = (input.kind === "checkin" || input.kind === "nudge") && (now + FOCUS_MS > Date.parse(plan.windDownAt)
     || plan.events.some(event => event.noTaskOnly && Date.parse(event.start) < now + FOCUS_MS && Date.parse(event.end) > now));
@@ -277,12 +315,21 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const mainTask = priority.find(p => p.task.id === reason?.taskId);
   let goal = deferWork ? "いまの作業は提案せず、次に作業できる時刻だけを一緒に決める。" : callGoal(input, reason?.taskId, mainTask);
   if (openingReason) goal += `今回の用件は一つ。${openingReason.fact}。${openingReason.decision}`;
+  let askedQuestionId: string | undefined;
   if (input.kind === "morning" || input.kind === "manual") {
     const placed = new Set(focus.flatMap(block => block.taskId ? [block.taskId] : []));
+    const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
+    const decision = [...placed].flatMap(taskId => (input.decisionQuestions ?? []).filter(q => q.taskId === taskId))
+      .find(q => !reason || q.taskId === reason.taskId);
     const questions = (input.taskQuestions ?? []).filter(q => taskTitle.has(q.taskId) && (!reason || q.taskId === reason.taskId));
-    const selected = chooseTaskQuestion(questions, now, placed);
+    const selected = decision ? undefined : chooseTaskQuestion(questions, now, placed);
+    if (decision) {
+      askedQuestionId = decision.id;
+      const choices = decision.options.map(option => `「${option}」`).join("");
+      goal += `${when}「${taskTitle.get(decision.taskId) ?? ""}」について決めてほしいことが一つ。「${decision.question}」と一度だけ聞き、${choices}から選んでもらう。`
+        + "選択肢に無い答えもそのまま受け取る。答えを短く復唱して確かめ、答えがなければ深追いしない。";
+    }
     if (selected) {
-      const when = input.kind === "manual" ? "本人の用件を優先し、計画の相談になったら" : "今日の案を話すとき、";
       const proposed = focus.filter(block => block.taskId === selected.taskId);
       const first = proposed[0];
       const question = selected.gap === "breakdown" ? "最初の行動をもう一段分けよか。まず何を扱う作業か、確認してええ？"
@@ -307,7 +354,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   if (proposals.length === 0) proposals.push("いまの空き時間に置ける作業はない");
   const today = localDate(now, timeZone);
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
-  return {
+  const variables: CallVariables = {
     call_kind: input.kind,
     call_goal: goal,
     opening_line: opening(input, openingReason, random, deferWork, memory.hasPlaceOrTime, target),
@@ -341,4 +388,5 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     task_kinds: taskKindsForCall(),
     task_weights: taskWeightsText(input.taskWeights, false) || "まだない",
   };
+  return { variables, askedQuestionId };
 }

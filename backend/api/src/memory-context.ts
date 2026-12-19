@@ -5,11 +5,19 @@ const preference = {
   load: z.enum(["heavy", "light", "any"]),
 };
 
+export const placeKind = z.enum(["home", "work", "away", "other"]);
+export type PlaceKind = z.infer<typeof placeKind>;
+
+/** 本人が呼ぶ場所の名前（例 図書館、研究室）。座標や住所の番地に見える文字列は受け取らない。 */
+export const placeName = z.string().trim().min(1).max(20)
+  .refine(name => !/[\p{Cc}\p{Cf}]/u.test(name) && !/\d+[.,．]\d+|\d+(?:-\d+){1,}|丁目|番地/u.test(name.normalize("NFKC")));
+
 export const memoryContext = z.discriminatedUnion("contextKind", [
   z.strictObject({
     contextKind: z.literal("place"),
     context: z.strictObject({
-      place: z.enum(["home", "work", "away", "other"]).describe("自宅、学校・職場、出先、その他の順"),
+      place: placeKind.describe("自宅、学校・職場、出先、その他の順"),
+      name: placeName.optional().describe("本人が言った場所の呼び名（例 図書館、研究室）。種類だけの話なら省く。住所や座標は書かない"),
       ...preference,
     }),
   }),

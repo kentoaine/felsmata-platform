@@ -40,6 +40,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql postgresql-contrib
+          sudo apt-get install -y "postgresql-$(pg_config --version | cut -d' ' -f2 | cut -d. -f1)-pgvector"
           pg_config --bindir >> "$GITHUB_PATH"
       - run: node ops/cli.mjs catalog check
       - run: node ops/cli.mjs secrets scan

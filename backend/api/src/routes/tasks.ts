@@ -7,12 +7,14 @@ import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { HttpError } from "../http";
+import { indexAfterSave } from "../memory-background";
 import { categoryRow, stepRow, taskRow, type TaskWithTree } from "../models";
 import { listTaskTrees, oneTask } from "../task-data";
 import { decomposeTaskTree, taskSettings } from "../task-decomposition";
 import { markLinkedTeamTasksDoing } from "../team-progress";
 import { taskKinds } from "./task-kinds";
 import { nodes } from "./task-nodes";
+import { questions } from "./task-questions";
 
 export { listTasks } from "../task-data";
 
@@ -69,7 +71,7 @@ async function createTask(db: Db, env: Env, input: NewTask) {
   }
   const [task] = await db.insert("fm_tasks", { ...values, status: "inbox", decompose_failed: false }, taskRow.extend({ updated_at: timestamp }));
   if (!task) throw new HttpError(502, "database_error");
-  return { ...task, fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [] };
+  return { ...task, fm_task_steps: [], fm_task_phases: [], fm_task_nodes: [], fm_task_questions: [] };
 }
 
 // 0.2.0 は種類を選んで追加した直後に、空の本文で自動的にもう一度分解を求める。
@@ -100,6 +102,7 @@ export const tasks = new Hono<AppEnv>()
       if (existing) return c.json(existing);
     }
     const created = await createTask(c.var.db, c.env, input);
+    indexAfterSave(c);
     if (created.status === "open" && created.planned_at) {
       await syncAgreedStarts(c.var.db, c.env, c.var.user.userId).catch(() => undefined);
     }
@@ -134,7 +137,11 @@ export const tasks = new Hono<AppEnv>()
     if (patch.plannedAt !== undefined || patch.status !== undefined) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     if (patch.status === "open") await markLinkedTeamTasksDoing(c.var.db, taskId);
     const task = await oneTask(c.var.db, taskId);
-    return c.json(accepting ? await startTree(c.var.db, c.env, task) : task);
+    const result = accepting ? await startTree(c.var.db, c.env, task) : task;
+    if (patch.title !== undefined || patch.goal !== undefined || patch.status === "open" || patch.status === "inbox") {
+      indexAfterSave(c);
+    }
+    return c.json(result);
   })
   .delete("/tasks/:id", zValidator("param", id), async (c) => {
     await c.var.db.remove("fm_tasks", `id=eq.${c.req.valid("param").id}`);
@@ -149,6 +156,7 @@ export const tasks = new Hono<AppEnv>()
     const task = await oneTask(db, c.req.valid("param").id);
     if (isCreationFollowUp(task, request.data)) return c.json(task);
     await decomposeTaskTree(db, c.env, task, request.data);
+    indexAfterSave(c);
     return c.json(await oneTask(db, task.id));
   })
   .patch("/steps/:id", zValidator("param", id), zValidator("json", z.object({ done: z.boolean() })), async (c) => {
@@ -169,6 +177,7 @@ export const tasks = new Hono<AppEnv>()
       }, taskRow);
     }
     const result = await oneTask(db, task.id);
+    if (result.status === "open" && !step.done_at) indexAfterSave(c);
     if (result.planned_at && result.status !== task.status) await syncAgreedStarts(db, c.env, c.var.user.userId);
     return c.json(result);
   })
@@ -186,4 +195,5 @@ export const tasks = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .route("/", nodes)
+  .route("/", questions)
   .route("/", taskKinds);

@@ -2,25 +2,17 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import { planDateFor } from "@felsmata/rhythm";
+import { AI_CONSENT_VERSION } from "../ai-consent";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
+import { indexAfterSave } from "../memory-background";
 import { axisBand, categoryRow, conditionRow, profileRow, type ProfileRow } from "../models";
 import { schedulerFor } from "../scheduler";
 
+export { AI_CONSENT_VERSION, hasAIConsent, hasStoredAIConsent } from "../ai-consent";
+
 const source = z.enum(["oura", "apple"]);
-export const AI_CONSENT_VERSION = "ai-v2";
-
-export function hasAIConsent(me: Pick<ProfileRow, "ai_consent_version" | "ai_consent_at">): boolean {
-  return me.ai_consent_version === AI_CONSENT_VERSION && z.iso.datetime({ offset: true }).safeParse(me.ai_consent_at).success;
-}
-
-export async function hasStoredAIConsent(db: Db, signal: AbortSignal): Promise<boolean> {
-  const [profile] = await db.select("fm_profiles", "select=ai_consent_version,ai_consent_at",
-    profileRow.pick({ ai_consent_version: true, ai_consent_at: true }), signal);
-  return !signal.aborted && !!profile && hasAIConsent(profile);
-}
-
 const profilePatch = z.object({
   aiConsent: z.discriminatedUnion("enabled", [
     z.strictObject({ enabled: z.literal(true), version: z.literal(AI_CONSENT_VERSION) }),
@@ -102,6 +94,7 @@ export const profile = new Hono<AppEnv>()
       updated_at: now,
     }, profileRow);
     if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(Date.parse(now));
+    if (patch.aiConsent?.enabled) indexAfterSave(c);
     if (patch.categories && patch.categories.length > 0) {
       await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
     }

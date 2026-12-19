@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { sha256Hex } from "../src/hash";
+import worker, { app } from "../src/index";
+import { env as workerEnv } from "./ring-support";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeScheduler } from "./fake-scheduler";
-import { fakeDb, request } from "./group-request";
+import { background, fakeDb, request, userId } from "./group-request";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -24,47 +25,60 @@ const items = [
   item("却下した項目", { lasting: true }),
 ];
 const acceptedIds = items.slice(0, 3).map(row => row.id);
-const document = z.strictObject({ task_type: z.literal("RETRIEVAL_DOCUMENT"), model: z.literal(model), input: z.string() });
-const saved = z.strictObject({ p_memory_id: z.uuid(), p_body_hash: z.string(), p_model: z.literal(model), p_embedding: z.number().array() });
-const page = z.object({ p_call_id: z.literal(callId), p_model: z.literal(model), p_offset: z.int(), p_limit: z.int() });
+const consent = { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: now };
+const job = (body: string) => ({ kind: "memory", ticket: crypto.randomUUID(), body, ...consent });
+const task = (title: string, goal: string) => ({ kind: "task", ticket: crypto.randomUUID(), title, goal, ...consent });
+const embedding = { data: [{ embedding: [3, 4, ...Array<number>(1534).fill(0)] }] };
+const sentText = z.strictObject({ task_type: z.string(), model: z.literal(model), input: z.string() });
+const saved = z.strictObject({ p_ticket: z.uuid(), p_model: z.literal(model), p_embedding: z.string().nullable() });
+const service = "service-fixture";
 
 function fixture(options: {
-  consent?: string | null; key?: string; missing?: typeof approved; conflict?: boolean;
-  failure?: string; status?: number; abort?: AbortController;
+  jobs?: object[]; ranks?: object[]; conflict?: boolean; key?: string; role?: string; reply?: () => Response;
+  scores?: number[]; failure?: string; status?: number;
 } = {}) {
-  const missing = options.missing ?? approved;
-  const calls: { name: string; body: unknown; signal?: AbortSignal | null; query: URLSearchParams }[] = [];
+  const jobs = options.jobs ?? approved.map(item => job(item.body));
+  const ranks = options.ranks ?? [];
+  const calls: { name: string; body: unknown; signal?: AbortSignal | null; role: boolean }[] = [];
+  const work = background();
   fakeDb().mockImplementation((url, init) => {
     const name = url.pathname.split("/").at(-1) ?? "";
     const body: unknown = typeof init.body === "string" ? JSON.parse(init.body) : undefined;
-    calls.push({ name, body, signal: init.signal, query: url.searchParams });
+    calls.push({ name, body, signal: init.signal, role: new Headers(init.headers).get("apikey") === service });
     if (options.failure === name) return new Response(null, { status: options.status ?? 503 });
     switch (name) {
       case "fm_calls":
         return Response.json([{ id: callId, kind: "manual", conversation_id: null, started_at: now, ended_at: null, summary: "" }]);
       case "fm_call_items": return Response.json(url.searchParams.has("accepted") ? [] : items);
       case "fm_apply_call_review": return Response.json(options.conflict ? null : acceptedIds.length);
-      case "fm_profiles": return Response.json([{
-        ai_consent_at: now, ai_consent_version: options.consent === undefined ? AI_CONSENT_VERSION : options.consent,
-      }]);
-      case "fm_missing_memory_embeddings": {
-        const { p_offset, p_limit } = page.parse(body);
-        return Response.json(missing.slice(p_offset, p_offset + p_limit));
-      }
-      case "embeddings":
-        options.abort?.abort();
-        return Response.json({ data: [{ embedding: [3, 4, ...Array<number>(1534).fill(0)] }] });
-      case "fm_save_memory_embedding": return Response.json(true);
-      case "completions": return Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items: [] }) } }] });
+      case "fm_claim_embedding": return Response.json(jobs.shift() ?? null);
+      case "fm_claim_memory_rank": return Response.json(ranks.shift() ?? null);
+      case "fm_finish_memory_rank":
+      case "fm_finish_embedding": return Response.json(true);
+      case "embeddings": return options.reply?.() ?? Response.json(embedding);
+      case "completions": return Response.json({
+        choices: [{
+          message: {
+            content: JSON.stringify(options.scores ? { scores: options.scores } : { summary: "", items: [] }),
+          }
+        }]
+      });
+      case "fm_tasks": return Response.json(init.method === "POST" ? [{
+        id: crypto.randomUUID(), title: "候補", goal: "提出", status: "inbox", source: "manual", category_id: null,
+        created_at: now, updated_at: now, due_at: null, completed_at: null, load: "normal", decompose_failed: false,
+      }] : []);
       default: return Response.json([]);
     }
   });
-  const bindings = { ...fakeScheduler().bindings, SARASHINA_API_KEY: options.key ?? "fixture", OPENAI_API_KEY: "fixture", OPENAI_MODEL: "test" };
+  const bindings = {
+    ...fakeScheduler().bindings, SARASHINA_API_KEY: options.key ?? "fixture", SUPABASE_SERVICE_ROLE_KEY: options.role ?? service,
+    OPENAI_API_KEY: "fixture", OPENAI_MODEL: "test",
+  };
   const sent = (name: string) => calls.filter(call => call.name === name);
-  const post = (path: string, body: object) => request("POST", `/v1/calls/${callId}/${path}?supportsMemoryChanges=true`, body, { bindings });
+  const post = (path: string, body: object) => request("POST", `/v1/calls/${callId}/${path}?supportsMemoryChanges=true`, body,
+    { bindings, ctx: work.ctx });
   return {
-    calls, sent, post,
-    inputs: () => sent("embeddings").map(call => document.parse(call.body).input),
+    calls, sent, post, work, bindings, inputs: () => sent("embeddings").map(call => sentText.parse(call.body).input),
     async apply() {
       const response = await post("apply", { acceptedIds });
       expect(response.status).toBe(200);
@@ -73,91 +87,162 @@ function fixture(options: {
   };
 }
 
-it("終了時は鍵と同意があっても、確認前の文を Sarashina に渡さない", async () => {
-  const state = fixture();
-  const response = await state.post("finish", { noted: [{ group: "memory", title: "未承認の候補" }] });
-  expect(response.status).toBe(200);
-  expect(state.sent("completions")).toHaveLength(1);
-  expect(state.inputs()).toEqual([]);
-  expect(state.sent("fm_missing_memory_embeddings")).toHaveLength(0);
-  expect(state.sent("fm_memories").find(call => call.query.has("or"))?.query.get("limit")).toBe("40");
-});
-
-it("承認が衝突したときは後追い分も送らない", async () => {
+it("通話終了の未承認の文と衝突時のデータを送らない", async () => {
   const state = fixture({ conflict: true });
+  expect((await state.post("finish", { noted: [{ group: "memory", title: "未承認の候補" }] })).status).toBe(200);
+  expect(state.sent("completions")).toHaveLength(1);
   expect((await state.post("apply", { acceptedIds })).status).toBe(409);
   expect(state.inputs()).toEqual([]);
-  expect(state.sent("fm_profiles")).toHaveLength(0);
+  expect(state.work.waits).toHaveLength(0);
 });
 
-it("反映後に同意を確認し、追加・更新・従来形式の本文を1件ずつ直列で保存する", async () => {
-  const timeout = vi.spyOn(AbortSignal, "timeout");
-  const state = fixture();
+it("反映の応答は埋め込みを待たず、追加・変更・従来形式の文を個別に正規化して保存する", async () => {
+  let release: (() => void) | undefined;
+  const state = fixture({
+    reply: () => {
+      if (release) return Response.json(embedding);
+      return new Response(new ReadableStream({
+        start(controller) {
+          release = () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(embedding)));
+            controller.close();
+          };
+        },
+      }));
+    }
+  });
   await state.apply();
+  expect(state.work.waits).toHaveLength(1);
   expect(state.sent("fm_apply_call_review")[0]?.body).toMatchObject({
     p_item_ids: acceptedIds, p_memories: [{ item_id: acceptedIds[2], kind: "long", body: "従来の形式の事実" }],
   });
-  expect(state.sent("fm_profiles")[0]?.query.get("select")).toBe("ai_consent_version,ai_consent_at");
-  const chain = state.calls.filter(call => !["fm_call_items", "fm_tasks"].includes(call.name));
-  expect(chain.map(call => call.name)).toEqual([
-    "fm_apply_call_review", "fm_profiles", "fm_missing_memory_embeddings",
-    ...approved.flatMap(() => ["embeddings", "fm_save_memory_embedding"]),
-  ]);
-  expect(timeout.mock.calls.filter(([ms]) => ms === 5000)).toHaveLength(1);
-  const signal = chain[1]?.signal;
-  expect(signal).toBeInstanceOf(AbortSignal);
-  expect(chain.slice(1).every(call => call.signal === signal)).toBe(true);
+  expect(state.sent("fm_finish_embedding")).toHaveLength(0);
+  expect(state.inputs()).toHaveLength(1);
+  release?.();
+  await state.work.finish();
   expect(state.inputs()).toEqual(approved.map(row => row.body));
-  const writes = state.sent("fm_save_memory_embedding").map(call => saved.parse(call.body));
-  expect(writes.map(write => write.p_memory_id)).toEqual(approved.map(row => row.id));
-  expect(writes.map(write => write.p_body_hash)).toEqual(await Promise.all(approved.map(row => sha256Hex(row.body))));
-  for (const write of writes) expect(write.p_embedding.slice(0, 2)).toEqual([0.6, 0.8]);
+  expect(state.sent("embeddings").map(call => sentText.parse(call.body).task_type)).toEqual(Array<string>(3).fill("RETRIEVAL_DOCUMENT"));
+  expect(state.calls.filter(call => call.role).map(call => call.name)).toEqual([
+    ...approved.flatMap(() => ["fm_claim_embedding", "fm_finish_embedding"]), "fm_claim_embedding", "fm_claim_memory_rank",
+  ]);
+  for (const call of state.sent("fm_claim_embedding")) expect(call.body).toEqual({ p_user_id: userId, p_task_id: null });
+  for (const call of state.sent("fm_finish_embedding")) {
+    const vector = z.number().array().length(1536).parse(JSON.parse(saved.parse(call.body).p_embedding ?? "null"));
+    expect(vector.slice(0, 2)).toEqual([0.6, 0.8]);
+  }
 });
 
-it("対象外の文で1ページを超えても、送れる後追い分を含め最大8件で止める", async () => {
-  const blocked = Array.from({ length: 70 }, (_, i) => fact(i % 2 ? "体調の記録" : "連絡先 a@example.invalid"));
-  const backlog = Array.from({ length: 10 }, (_, i) => fact("過去の教材" + String(i)));
-  const state = fixture({ missing: [...blocked, ...approved, ...backlog] });
+it("Inbox 保存からも別々のタスクを題名とゴールで引き、送信対象外も再取得し続けない", async () => {
+  const state = fixture({
+    jobs: [
+      task("ゼミの図案", "資料を提出する"), task("貸出本の返却", ""), task("教材の確認", "睡眠時間"),
+      task("電話 03 0000 0000", "確認"), job("服薬"), job("架空町1-2-3"), job("場所は図書館"),
+    ]
+  });
+  const response = await request("POST", "/v1/tasks", { status: "inbox", title: "候補", goal: "提出" },
+    { bindings: state.bindings, ctx: state.work.ctx });
+  expect(response.status).toBe(201);
+  await state.work.finish();
+  expect(state.inputs()).toEqual(["ゼミの図案\n資料を提出する", "貸出本の返却", "場所は図書館"]);
+  expect(state.sent("embeddings").map(call => sentText.parse(call.body).task_type))
+    .toEqual(["RETRIEVAL_QUERY", "RETRIEVAL_QUERY", "RETRIEVAL_DOCUMENT"]);
+  expect(state.sent("fm_finish_embedding").filter(call => saved.parse(call.body).p_embedding === null)).toHaveLength(4);
+});
+
+it.each([{ key: "" }, { role: "" }, { jobs: [{ ...job("未同意"), ai_consent_version: "ai-v1" }] },
+{ jobs: [{ ...job("未同意"), ai_consent_at: null }] }])("鍵か有効な同意が無い場合は送らない %#", async options => {
+  const state = fixture(options);
   await state.apply();
-  expect(state.sent("fm_missing_memory_embeddings").map(call => page.parse(call.body).p_offset)).toEqual([0, 64]);
-  expect(state.inputs()).toEqual([...approved, ...backlog.slice(0, 5)].map(row => row.body));
-  expect(state.sent("fm_save_memory_embedding")).toHaveLength(8);
+  await state.work.finish();
+  expect(state.inputs()).toEqual([]);
+  if ("key" in options || "role" in options) expect(state.sent("fm_claim_embedding")).toHaveLength(0);
 });
 
-it.each([{ key: "" }, { consent: null }, { consent: "ai-v1" }, { missing: [fact("服薬"), fact("架空町1-2-3")] }])(
-  "鍵なし・未同意・対象外なら送らず反映を返す %#", async options => {
+it.each([{ failure: "fm_claim_embedding" }, { failure: "fm_finish_embedding" },
+{ failure: "embeddings", status: 429 }, { failure: "embeddings", status: 403 }])(
+  "DB・上流障害時も保存の結果は変えず、次の文を送らない %#", async options => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     const state = fixture(options);
     await state.apply();
-    expect(state.inputs()).toEqual([]);
-    if ("key" in options) expect(state.sent("fm_profiles")).toHaveLength(0);
-    if (!("missing" in options)) expect(state.sent("fm_missing_memory_embeddings")).toHaveLength(0);
+    await state.work.finish();
+    expect(state.inputs()).toHaveLength(options.failure === "fm_claim_embedding" ? 0 : 1);
+    if (options.failure === "embeddings") expect(state.sent("fm_finish_embedding")).toHaveLength(0);
   },
 );
 
-it.each(["fm_profiles", "fm_missing_memory_embeddings", "fm_save_memory_embedding", "embeddings"])(
-  "%s の障害で打ち切り、反映の結果は変えない", async failure => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const state = fixture({ failure });
-    await state.apply();
-    expect(state.inputs()).toHaveLength(["embeddings", "fm_save_memory_embedding"].includes(failure) ? 1 : 0);
-  },
-);
-
-it.each([429, 403])("HTTP %i のあとの文は送らず、反映は成功する", async status => {
+it("中断した応答を保存しない", async () => {
+  const abort = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockReturnValue(abort.signal);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const state = fixture({ failure: "embeddings", status });
+  const state = fixture({ reply: () => { abort.abort(); return Response.json(embedding); } });
   await state.apply();
+  await state.work.finish();
   expect(state.inputs()).toHaveLength(1);
-  expect(state.sent("fm_save_memory_embedding")).toHaveLength(0);
+  expect(state.sent("fm_finish_embedding")).toHaveLength(0);
 });
 
-it("5秒の期限を過ぎた応答を保存せず、次の文を送らない", async () => {
-  const abort = new AbortController();
-  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(abort.signal);
+it("MCP からの追加は作成した候補だけを処理し、本人の記憶を MCP 応答に含めない", async () => {
+  const id = crypto.randomUUID();
+  const db = fakeDb().mockImplementation(url => {
+    if (url.pathname.endsWith("/fm_mcp_auth")) return Response.json(true);
+    if (url.pathname.endsWith("/fm_mcp_add_task")) return Response.json(id);
+    return Response.json(null);
+  });
+  const work = background();
+  const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+    .replaceAll("/", "_").replaceAll("+", "-").replaceAll("=", "");
+  const response = await app.request("/mcp", {
+    method: "POST", headers: { Authorization: "Bearer fma_" + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_task", arguments: { title: "発表" } } }),
+  }, {
+    SUPABASE_URL: "https://db.example.invalid", SUPABASE_PUBLISHABLE_KEY: "publishable",
+    SUPABASE_SERVICE_ROLE_KEY: service, SARASHINA_API_KEY: "fixture", OPENAI_API_KEY: "fixture", OPENAI_MODEL: "test",
+  }, work.ctx);
+  await work.finish();
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ result: { structuredContent: { id, status: "inbox" } } });
+  expect(work.waits).toHaveLength(1);
+  const claims = db.mock.calls.filter(([url]) => url.pathname.includes("/fm_claim_"));
+  expect(claims.every(([, init]) => new Headers(init.headers).get("apikey") === service)).toBe(true);
+  expect(claims.map(([, init]) => JSON.parse(z.string().parse(init.body)) as unknown))
+    .toEqual([{ p_task_id: id, p_user_id: null }, { p_task_id: id, p_user_id: null }]);
+});
+
+const rank = {
+  ...task("模型の発表", "教室で実演する"),
+  candidates: [
+    { id: crypto.randomUUID(), context_kind: "time", body: "実演準備は午前がよい" },
+    { context_kind: "place", body: "架空町1-2-3" }, { context_kind: "way", body: "最初に模型を組む" },
+    { context_kind: "fact", body: "架空の連絡先 a@example.invalid" },
+  ],
+};
+
+it("15分 cron は本人を指定せず取りこぼしを埋め、同じ候補を飛ばし、許可した文だけを1回で採点する", async () => {
+  const state = fixture({
+    jobs: Array.from({ length: 11 }, (_, i) => job("記録" + String(i))),
+    ranks: [{ unchanged: true }, rank], scores: [60, 90]
+  });
+  const runtime = { ...await workerEnv("INDEX"), ...state.bindings, ELEVENLABS_AGENT_ID: "", SUPABASE_URL: "https://db.example.invalid" };
+  const waits: Promise<unknown>[] = [];
+  const ctx = { waitUntil: (promise: Promise<unknown>) => { waits.push(promise); } } as ExecutionContext;
+  worker.scheduled({ cron: "*/15 * * * *", scheduledTime: 0, noRetry: () => undefined }, runtime, ctx);
+  await Promise.all(waits);
+  expect(state.inputs()).toHaveLength(11);
+  expect(state.sent("fm_claim_embedding")[0]?.body).toEqual({ p_user_id: null, p_task_id: null });
+  expect(state.sent("completions")).toHaveLength(1);
+  const { messages } = z.object({ messages: z.array(z.object({ content: z.string() })) }).parse(state.sent("completions")[0]?.body);
+  expect(JSON.parse(messages[1]?.content ?? "null")).toEqual({
+    task: { title: rank.title, goal: rank.goal },
+    memories: [{ body: "実演準備は午前がよい", context_kind: "time" }, { body: "最初に模型を組む", context_kind: "way" }],
+  });
+  expect(state.sent("fm_finish_memory_rank")[0]?.body).toEqual({ p_ticket: rank.ticket, p_scores: [60, 0, 90, 0] });
+});
+
+it.each([[101, 1], [1], [0.5, 6]])("不完全または不正な採点を保存しない %#", async (...scores) => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const state = fixture({ abort });
+  const state = fixture({ jobs: [], ranks: [rank], scores });
   await state.apply();
-  expect(timeout).toHaveBeenCalledWith(5000);
-  expect(state.inputs()).toHaveLength(1);
-  expect(state.sent("fm_save_memory_embedding")).toHaveLength(0);
+  await state.work.finish();
+  expect(state.sent("completions")).toHaveLength(1);
+  expect(state.sent("fm_finish_memory_rank")).toHaveLength(0);
 });

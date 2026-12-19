@@ -1,0 +1,39 @@
+import { z } from "zod";
+import { MEMORY_QUERY_LIMIT } from "./call-memories";
+import type { Env } from "./env";
+import { sha256Hex } from "./hash";
+import { embed } from "./sarashina";
+
+export type Query = { title: string; hash: string };
+export type ReserveQueries = (count: number, signal: AbortSignal) => Promise<number>;
+export const cacheRow = z.object({ text_hash: z.string() });
+
+export function hashQueries(titles: string[]) {
+  return Promise.all(titles.map(async title => ({ title, hash: await sha256Hex(title) })));
+}
+
+/** 予定名と Inbox の題名は、キャッシュにない分だけを同じ送信枠から予約する。 */
+export async function embedMissingQueries(
+  env: Pick<Env, "SARASHINA_API_KEY">, queries: Query[], hits: z.infer<typeof cacheRow>[],
+  signal: AbortSignal, reserve: ReserveQueries,
+) {
+  const saved = new Set(hits.map(row => row.text_hash));
+  const missing = queries.filter(q => !saved.has(q.hash));
+  const values = [];
+  for (let start = 0; start < missing.length; start += MEMORY_QUERY_LIMIT) {
+    signal.throwIfAborted();
+    const size = Math.min(MEMORY_QUERY_LIMIT, missing.length - start);
+    const count = await reserve(size, signal);
+    signal.throwIfAborted();
+    if (!count) break;
+    const batch = await Promise.all(missing.slice(start, start + count).map(async ({ title, hash }) => {
+      const embedding = await embed(env, title, "RETRIEVAL_QUERY", signal);
+      return embedding ? { text_hash: hash, embedding } : undefined;
+    }));
+    const completed = batch.filter(row => row !== undefined);
+    values.push(...completed);
+    if (completed.length < size) break;
+  }
+  signal.throwIfAborted();
+  return values;
+}

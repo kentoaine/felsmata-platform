@@ -42,6 +42,13 @@ export const stepRow = z.object({
 });
 export type StepRow = z.infer<typeof stepRow>;
 
+export const taskOrigin = z.object({
+  kind: z.enum(["mail", "chat", "calendar", "document", "other"]),
+  label: z.string(),
+  excerpt: z.string().nullish(),
+  url: z.string().nullish(),
+});
+
 export const taskRow = z.object({
   id: uuid,
   category_id: uuid.nullable(),
@@ -54,6 +61,7 @@ export const taskRow = z.object({
   decompose_failed: z.boolean(),
   status: z.enum(["inbox", "open", "done"]),
   source: z.enum(["manual", "call", "watch", "import", "mcp", "team"]),
+  origin: taskOrigin.nullish(),
   created_at: z.string(),
   completed_at: z.string().nullable(),
   kind: z.string().nullish(),
@@ -114,9 +122,19 @@ export const planningTask = planningFields.extend({
 });
 export type PlanningTask = z.infer<typeof planningTask>;
 
+/** 分解のときに AI が作った選択式の質問のうち、本人がまだ答えていないもの。 */
+export const taskQuestionRow = z.object({
+  id: uuid,
+  question: z.string(),
+  options: z.string().array(),
+  position: z.number().int(),
+});
+export type TaskQuestionRow = z.infer<typeof taskQuestionRow>;
+
 export const taskWithTree = taskWithSteps.extend({
   updated_at: timestamp,
   fm_task_nodes: nodeRow.array(),
+  fm_task_questions: taskQuestionRow.array().default([]),
 });
 export type TaskWithTree = z.infer<typeof taskWithTree>;
 

@@ -54,7 +54,7 @@ interface WeightRow { kind: string; phase_key: string; multiplier: number; skip:
 function task(id: string, title: string): TaskWithTree {
   return {
     id, category_id: null, title, goal: "", due_at: null, planned_at: null, load: "normal", status: "open", source: "manual",
-    created_at: "2026-12-01T00:00:00Z", updated_at: now, fm_task_nodes: [], completed_at: null, decompose_failed: false, fm_task_phases: [], fm_task_steps: [],
+    created_at: "2026-12-01T00:00:00Z", updated_at: now, fm_task_nodes: [], completed_at: null, decompose_failed: false, fm_task_phases: [], fm_task_steps: [], fm_task_questions: [],
   };
 }
 
@@ -234,6 +234,7 @@ const outcome = {
 const tree = {
   kind: "report", goal: "資料を提出する",
   nodes: [{ key: "a", parentKey: null, title: "下書きを書く", doneCriteria: null, isAction: true, phaseKey: null }],
+  questions: [],
 };
 const models = {
   decompose_task_tree: (user: string) => {
@@ -687,7 +688,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
     first.abort(deadline);
     expect(await (await applying).json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
-    expect(timeout.mock.calls).toEqual([[20_000]]);
+    expect(timeout.mock.calls).toEqual([[20_000], [3000]]);
     expect(fetchModel).toHaveBeenCalledTimes(1);
     expect(saved?.decompose_failed).toBe(true);
   });
