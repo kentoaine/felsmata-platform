@@ -22,7 +22,7 @@ const facts = Array.from({ length: 45 }, (_, i) => memoryRow.parse({
   context: null, created_at: new Date(Date.parse(now) + (i + 1) * 60000).toISOString(),
 }));
 
-function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries" | "relatedFacts">>) {
+function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries" | "relatedMemories">>) {
   return buildCallVariables({
     kind: "morning", now, timeZone: "Asia/Tokyo",
     profile: {
@@ -43,7 +43,7 @@ describe("通話に渡す記憶", () => {
     const result = callMemory({
       recentSummaries: ["今日の余裕の目安は低め。2個にする", "資料を先に出す"],
       memories: [{ ...long, body: "回復の傾向が低いので少なめ" }, { ...short, body: "easeToday=true" }],
-      relatedFacts: [{ ...long, body: "sleep_band=low" }],
+      relatedMemories: [{ ...long, body: "sleep_band=low" }],
       localMemories: ["作業は2時間くらいかかる", "休息は体調のため", "移動は30分かかる"],
     });
     expect(result.split("\n")).toEqual(["前回までの通話: 資料を先に出す", "本人の端末の記録: 移動は30分かかる"]);

@@ -6,6 +6,7 @@ import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { HttpError } from "../http";
+import { indexAfterSave } from "../memory-background";
 import { nodeRow, type NodeRow, type TaskWithTree } from "../models";
 import { oneTask } from "../task-data";
 import { siblingKey, TREE_LIMITS } from "../task-tree";
@@ -90,6 +91,7 @@ export const nodes = new Hono<AppEnv>()
       ...(input.done === undefined ? {} : { done_at: input.done ? now : null, plan_date: planDateFor(now, c.env.TIME_ZONE) }),
     });
     const result = await oneTask(c.var.db, task.id);
+    if (undo) indexAfterSave(c);
     if (result.planned_at && result.status !== task.status) await syncAgreedStarts(c.var.db, c.env, c.var.user.userId);
     return c.json(result);
   })
