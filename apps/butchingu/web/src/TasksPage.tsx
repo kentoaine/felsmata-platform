@@ -8,6 +8,7 @@ import { TaskDistribution } from "./TaskDistribution";
 import { TaskEditor } from "./TaskEditor";
 import { Timeline } from "./Timeline";
 import "./tasks.css";
+import { PageHeader } from "./PageHeader";
 
 const states = ["todo", "doing", "done"] as const;
 const stateIcons = { todo: Circle, doing: CircleDot, done: Check };
@@ -136,11 +137,11 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
 
   const offerDistribution = kind === "team" && !readOnly && data?.tasks.some(task => canDistribute(task, groupId));
   const members = data?.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member) ?? [];
-  const header = <header className="task-spread"><h1><SquareCheck aria-hidden="true" />タスク</h1>
+  const header = <PageHeader title="タスク" Icon={SquareCheck}>
     {data && !readOnly && <div className="task-actions">
       {offerDistribution && <button aria-haspopup="dialog" onClick={() => setDistribution({ tasks: data.tasks, members })}>配分を提案</button>}
       <button className="primary" onClick={() => setEditing("new")}><Plus />タスクを追加</button>
-    </div>}</header>;
+    </div>}</PageHeader>;
   if (!data) return <main className="content task-page">{header}{data === null
     ? <div role="alert">タスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
     : <p role="status">タスクを読み込み中</p>}</main>;

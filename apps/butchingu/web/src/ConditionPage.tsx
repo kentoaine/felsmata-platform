@@ -7,6 +7,7 @@ import {
 import { useDayRefresh } from "./dayRefresh";
 import { memberInitial } from "./tasks";
 import "./condition.css";
+import { PageHeader } from "./PageHeader";
 
 const bandCount: Record<Band, number> = { low: 1, mid: 2, high: 3 };
 const levelCount: Record<Level, number> = { low: 1, steady: 2, good: 3 };
@@ -77,10 +78,9 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
 
   const updates = data?.members.flatMap(member => member.state === "shared" ? [Date.parse(member.updatedAt)] : []) ?? [];
   const latest = updates.length ? new Date(Math.max(...updates)).toISOString() : undefined;
-  const header = <header className="condition-heading">
-    <h1><ChartNoAxesColumn aria-hidden="true" />コンディション</h1>
-    {data && <p>{todayLabel(data.loadedAt)}{latest && `・最終更新 ${timeLabel(latest)}`}</p>}
-  </header>;
+  const header = <PageHeader title="コンディション" Icon={ChartNoAxesColumn}>
+    {data && <p className="page-note">{todayLabel(data.loadedAt)}{latest && `・最終更新 ${timeLabel(latest)}`}</p>}
+  </PageHeader>;
   if (stopped) return <main className="content condition-page">{header}<p role="status">停止中のチームでは状態を表示しません。</p></main>;
   if (!data) return <main className="content condition-page">{header}{data === null
     ? <div role="alert">状態を読み込めませんでした。<button onClick={reload}>再試行</button></div>

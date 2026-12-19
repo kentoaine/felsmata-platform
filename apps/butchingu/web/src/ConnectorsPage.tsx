@@ -4,6 +4,7 @@ import { apiErrorCode } from "./api";
 import { ChannelPicker } from "./ChannelPicker";
 import { channelLabel, connectionStates, connectorProblem, connectors, labels, providers, type Connection, type Pairing } from "./connectors";
 import { LinePairing } from "./LinePairing";
+import { PageHeader } from "./PageHeader";
 
 type Props = { groupId: string; stopped: boolean };
 
@@ -113,7 +114,7 @@ export function ConnectorsPage({ groupId, stopped }: Props) {
     return () => { active = false; };
   }, [groupId, attempt]);
 
-  return <main className="content"><h1><Plug aria-hidden="true" />コネクタ</h1>
+  return <main className="content task-page"><PageHeader title="コネクタ" Icon={Plug} />
     {failed && <div className="connector-actions">
       <p role="alert">接続を読み込めませんでした。</p>
       <button onClick={() => setAttempt(n => n + 1)}>再試行</button>

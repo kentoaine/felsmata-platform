@@ -1,5 +1,8 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { CalendarDays, ChartNoAxesColumn, Check, ChevronDown, SquareCheck, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
+import {
+  Bell, CalendarDays, ChartNoAxesColumn, Check, ChevronDown, Eye, Menu as MenuIcon, Plug, Plus, Settings, ShieldCheck,
+  SquareCheck, UserRound, Users, type LucideIcon,
+} from "lucide-react";
 import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
@@ -8,19 +11,38 @@ import { TasksPage } from "./TasksPage";
 import { MeetingsPage } from "./MeetingsPage";
 import { MuripoPage } from "./MuripoPage";
 import { MuripoDestination } from "./MuripoDestination";
+import { MuripoConsentPage } from "./MuripoConsent";
+import { NoticesPage } from "./NoticeCard";
 import { CreateTeamPage } from "./CreateTeamPage";
 import { JoinPage } from "./JoinPage";
 import { MembersPage } from "./MembersPage";
 import { MemberDetailPage } from "./MemberDetailPage";
-import { SettingsPage } from "./SettingsPage";
+import { PageHeader } from "./PageHeader";
+import { SettingsPage, SharePage } from "./SettingsPage";
 
-const navigation = [
-  { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
-  { path: "tasks", label: "タスク", title: "タスク", Icon: SquareCheck },
-  { path: "meetings", label: "会議", title: "会議", Icon: CalendarDays },
-  { path: "members", label: "メンバー", title: "メンバー", Icon: Users }, // TODO(Q6) TODO(Q17): 招待の承認とリンクの受け渡し
-  { path: "connectors", label: "コネクタ", title: "コネクタ", Icon: Plug },
+interface NavItem { path: string; label: string; Icon: LucideIcon; needsTeam: boolean }
+const navigation: { label: string; items: NavItem[] }[] = [
+  { label: "チーム", items: [
+    { path: "condition", label: "状態", Icon: ChartNoAxesColumn, needsTeam: true }, // TODO(Q1): 状態の共有範囲
+    { path: "tasks", label: "タスク", Icon: SquareCheck, needsTeam: true },
+    { path: "meetings", label: "会議", Icon: CalendarDays, needsTeam: true },
+  ] },
+  { label: "人", items: [
+    { path: "members", label: "メンバー", Icon: Users, needsTeam: true }, // TODO(Q6) TODO(Q17): 招待の承認とリンクの受け渡し
+  ] },
+  { label: "連携", items: [
+    { path: "connectors", label: "コネクタ", Icon: Plug, needsTeam: true },
+    { path: "notices", label: "通知", Icon: Bell, needsTeam: true },
+  ] },
+  { label: "自分", items: [
+    { path: "share", label: "共有範囲", Icon: Eye, needsTeam: true },
+    { path: "ai-consent", label: "無理ぽAI", Icon: ShieldCheck, needsTeam: false },
+    { path: "settings", label: "設定", Icon: Settings, needsTeam: false },
+  ] },
 ];
+const items = navigation.flatMap(group => group.items);
+const legacySettings = new Map([["#share", "share"], ["#ai-consent", "ai-consent"], ["#account", "settings"]]);
+const narrowScreen = "(max-width: 900px)";
 
 interface MenuProps {
   label: string;
@@ -59,6 +81,7 @@ function Menu({ label, description, className, trigger, children }: MenuProps) {
   }
   function handleKey(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
+      if (open) event.preventDefault();
       closeAndFocusButton();
       return;
     }
@@ -88,6 +111,43 @@ function Menu({ label, description, className, trigger, children }: MenuProps) {
   );
 }
 
+function useDrawer(pathname: string) {
+  const [openedAt, setOpenedAt] = useState<string | null>(null);
+  const open = openedAt === pathname;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef<"toggle" | "content" | null>(null);
+  useEffect(() => {
+    if (open) {
+      returnFocus.current = "content";
+      sidebar.current?.querySelector<HTMLElement>("button, a[href]")?.focus({ preventScroll: true });
+      const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        returnFocus.current = "toggle";
+        setOpenedAt(null);
+      };
+      const wide = window.matchMedia?.(narrowScreen);
+      const closeWhenWide = () => { if (!wide?.matches) setOpenedAt(null); };
+      document.addEventListener("keydown", closeOnEscape);
+      wide?.addEventListener("change", closeWhenWide);
+      return () => {
+        document.removeEventListener("keydown", closeOnEscape);
+        wide?.removeEventListener("change", closeWhenWide);
+      };
+    }
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    if (target === "toggle") toggle.current?.focus({ preventScroll: true });
+    if (target === "content") content.current?.focus({ preventScroll: true });
+  }, [open]);
+  return {
+    open, toggle, sidebar, content,
+    show: () => setOpenedAt(pathname),
+    hide: () => { returnFocus.current = "toggle"; setOpenedAt(null); },
+  };
+}
+
 interface Props {
   userId: string;
   email?: string;
@@ -102,20 +162,23 @@ interface TeamResult {
 }
 
 const teamPath = (team: Pick<Team, "id">, page: string) => `/t/${encodeURIComponent(team.id)}/${page}`;
+const itemPath = (team: Team | undefined, page: string) => team ? teamPath(team, page) : `/${page}`;
 // TODO(Q5): iPhone アプリの利用条件の確認は、参加側は #50 で実装済み、作成側は未実装。
 const createPath = "/teams/new";
-const settingsSections = new Map([["#share", "共有設定"], ["#account", "アカウント"], ["#ai-consent", "無理ぽAI の同意"]]);
 
 export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = defaultListTeams }: Props) {
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
+  const drawer = useDrawer(location.pathname);
   const detail = useMatch("/t/:teamId/members/:memberId");
   const muripo = useMatch("/t/:teamId/meetings/:meetingId/muripo");
   const shallow = useMatch("/t/:teamId/:page?");
+  const topLevel = useMatch("/:page");
   const params = muripo ? { teamId: muripo.params.teamId, page: "meetings" }
-    : detail ? { teamId: detail.params.teamId, page: "members" } : shallow?.params;
+    : detail ? { teamId: detail.params.teamId, page: "members" }
+      : shallow?.params ?? { teamId: undefined, page: topLevel?.params.page };
   useEffect(() => {
     let active = true;
     async function load() {
@@ -143,26 +206,59 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   if (location.pathname === "/join") return <JoinPage teams={teams} listTeams={listTeams} onJoined={updated =>
     setResult({ loader: listTeams, attempt, teams: updated })} />;
   const creating = location.pathname === createPath;
-  const selectedId = creating ? new URLSearchParams(location.search).get("team") : params?.teamId;
+  const selectedId = creating ? new URLSearchParams(location.search).get("team") : params.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
-  if (team && team.id === params?.teamId && params.page === "muripo") return <Navigate replace to={teamPath(team, "meetings")} />;
-  const page = navigation.find(item => item.path === params?.page);
-  const accountSettings = location.pathname === "/settings";
-  const settings = params?.page === "settings" || accountSettings;
-  if (team && !creating && (!params || team.id !== params.teamId || (!page && !settings))) {
-    const target = accountSettings ? teamPath(team, "settings") + location.hash : teamPath(team, "tasks");
-    return <Navigate replace to={target} />;
+  if (team && team.id === params.teamId && params.page === "muripo") return <Navigate replace to={teamPath(team, "meetings")} />;
+  const legacy = params.page === "settings" ? legacySettings.get(location.hash) : undefined;
+  if (legacy) return <Navigate replace to={itemPath(team, legacy)} />;
+  const page = items.find(item => item.path === params.page && (team || !item.needsTeam));
+  const accountPage = page && !page.needsTeam && !params.teamId;
+  if (team && !creating && (!params.teamId || team.id !== params.teamId || !page)) {
+    return <Navigate replace to={teamPath(team, accountPage ? page.path : "tasks")} />;
   }
-  if (!team && !creating && !accountSettings && location.pathname !== "/") return <Navigate replace to="/" />;
-  const section = settings ? "settings" : page?.path ?? "tasks";
-  const settingsPath = team ? teamPath(team, "settings") : "/settings";
+  if (!team && !creating && !accountPage && location.pathname !== "/") return <Navigate replace to="/" />;
+  const section = page?.path ?? "tasks";
   const createLink = team ? createPath + "?" + new URLSearchParams({ team: team.id }).toString() : createPath;
-  const settingsTitle = settingsSections.get(location.hash) ?? "設定";
-  const heading = page ?? { title: "チーム", Icon: Users };
   const caption = team?.memberCount === undefined ? "ブッチング" : `ブッチング・${team.memberCount}人`;
+  const readOnly = team?.status === "stopped";
+  const current = creating ? "チームを作成" : page?.label ?? "チーム";
+
+  let content: ReactNode;
+  if (creating) content = <CreateTeamPage onCreated={created => {
+    setAttempt(value => value + 1);
+    void navigate(teamPath(created, "tasks"), { replace: true });
+  }} />;
+  else if (section === "settings") content = <SettingsPage email={email} onSignOut={onSignOut} />;
+  else if (section === "ai-consent") content = <MuripoConsentPage />;
+  else if (!team) content = <main className="content task-page">
+    <PageHeader title="チーム" Icon={Users} />
+    <p className="empty-state">所属しているチームはありません。</p>
+    <Link className="text-link" to={createPath}>チームを作成</Link>
+  </main>;
+  else if (section === "share") content = <SharePage key={team.id} team={team} teams={teams} />;
+  else if (section === "notices") content = <NoticesPage key={team.id} team={team} />;
+  else if (section === "condition") content = <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={readOnly} />;
+  else if (section === "connectors") content = <ConnectorsPage key={team.id} groupId={team.id} stopped={readOnly} />;
+  else if (section === "members" && detail) content = <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team}
+    userId={userId} memberId={detail.params.memberId ?? ""} />;
+  else if (section === "members") content = <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
+    setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
+      item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />;
+  else if (section === "meetings" && muripo) content = <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id}
+    meetingId={muripo.params.meetingId ?? ""} readOnly={readOnly} Destination={MuripoDestination} />;
+  else if (section === "meetings") content = <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}
+    googleLogin={googleLogin} readOnly={readOnly} />;
+  else content = <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={readOnly} />;
+
   return (
-    <div className="shell">
-      <aside className="sidebar">
+    <div className="shell" data-drawer={drawer.open ? "open" : "closed"}>
+      <header className="topbar" inert={drawer.open}>
+        <button ref={drawer.toggle} className="drawer-toggle" aria-label="メニューを開く" aria-expanded={drawer.open}
+          aria-controls="app-sidebar" onClick={drawer.show}><MenuIcon aria-hidden="true" /></button>
+        <strong>{current}</strong>
+      </header>
+      <div className="scrim" aria-hidden="true" onClick={drawer.hide} />
+      <aside className="sidebar" id="app-sidebar" ref={drawer.sidebar}>
         <Menu className="team-switch" label="チームを切り替え" description={team?.name ?? "チーム"} trigger={<>
           <span className="team-initial" aria-hidden="true">{team ? Array.from(team.name)[0] : <Users />}</span>
           <span className="identity"><strong>{team?.name ?? "チーム"}</strong><small>{caption}</small></span>
@@ -170,8 +266,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
         </>}>
           <small role="presentation">所属しているチーム</small>
           {teams.map(item => (
-            <Link role="menuitemradio" aria-checked={item.id === team?.id} tabIndex={-1} key={item.id}
-              to={teamPath(item, section) + (settings ? location.hash : "")}>
+            <Link role="menuitemradio" aria-checked={item.id === team?.id} tabIndex={-1} key={item.id} to={teamPath(item, section)}>
               <span className="team-initial" aria-hidden="true">{Array.from(item.name)[0]}</span>
               <span className="identity">{item.name}{item.memberCount !== undefined && <small>{item.memberCount}人</small>}</span>
               {team?.id === item.id && <Check aria-hidden="true" />}
@@ -179,53 +274,26 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
           ))}
           <Link role="menuitem" tabIndex={-1} to={createLink}><Plus aria-hidden="true" />チームを作成</Link>
         </Menu>
-        <nav aria-label="チーム" className="team-nav">
-          {navigation.map(({ path, label, title, Icon }) => {
-            const className = path === "meetings" ? "nav-link meetings" : "nav-link";
-            const content = <><Icon aria-hidden="true" />{label}</>;
-            return team
-              ? <NavLink key={path} to={teamPath(team, path)} title={title} className={className}>{content}</NavLink>
-              : <span key={path} aria-disabled="true" title={title} className={className}>{content}</span>;
-          })}
+        <nav aria-label="メニュー" className="team-nav">
+          {navigation.map(group => <section key={group.label} aria-labelledby={`nav-${group.label}`}>
+            <h2 id={`nav-${group.label}`}>{group.label}</h2>
+            {group.items.map(({ path, label, Icon, needsTeam }) => {
+              const content = <><Icon aria-hidden="true" />{label}</>;
+              return team || !needsTeam
+                ? <NavLink key={path} to={itemPath(team, path)} className="nav-link">{content}</NavLink>
+                : <span key={path} aria-disabled="true" className="nav-link">{content}</span>;
+            })}
+          </section>)}
         </nav>
         <Menu className="account" label="自分のメニュー" description={email ?? "あなた"} trigger={<>
           <span className="avatar"><UserRound aria-hidden="true" /></span>
-          <span className="identity"><strong>あなた</strong><small>{email}</small></span><Settings aria-hidden="true" />
+          <span className="identity"><strong>あなた</strong><small>{email}</small></span><ChevronDown aria-hidden="true" />
         </>}>
-          {Array.from(settingsSections, ([hash, label]) => (
-            <Link key={hash} role="menuitem" tabIndex={-1} to={settingsPath + hash}>{label}</Link>
-          ))}
-          <Link role="menuitem" tabIndex={-1} to={settingsPath}>設定</Link>
+          <Link role="menuitem" tabIndex={-1} to={itemPath(team, "settings")}>設定</Link>
           <button role="menuitem" tabIndex={-1} onClick={() => void onSignOut()}>ログアウト</button>
         </Menu>
       </aside>
-      {settings ? <SettingsPage team={team} teams={teams} email={email} hash={settingsSections.has(location.hash) ? location.hash : ""} title={settingsTitle} onSignOut={onSignOut} />
-        : creating ? <CreateTeamPage onCreated={created => {
-        setAttempt(value => value + 1);
-        void navigate(teamPath(created, "tasks"), { replace: true });
-      }} />
-        : team && section === "tasks"
-        ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
-        : team && section === "meetings" && muripo
-        ? <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id} meetingId={muripo.params.meetingId ?? ""}
-          readOnly={team.status === "stopped"} Destination={MuripoDestination} />
-        : team && section === "meetings"
-        ? <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}
-          googleLogin={googleLogin} readOnly={team.status === "stopped"} />
-        : team && section === "members" && detail
-        ? <MemberDetailPage key={`${team.id}:${detail.params.memberId}`} team={team} userId={userId} memberId={detail.params.memberId ?? ""} />
-        : team && section === "members"
-        ? <MembersPage key={team.id} team={team} userId={userId} onModeChange={mode =>
-          setResult(current => current?.teams ? { ...current, teams: current.teams.map(item =>
-            item.id === team.id ? { ...item, join_approval: mode } : item) } : current)} />
-        : team && section === "condition"
-        ? <ConditionPage key={team.id} groupId={team.id} userId={userId} stopped={team.status === "stopped"} />
-        : team && section === "connectors" && !creating
-        ? <ConnectorsPage key={team.id} groupId={team.id} stopped={team.status === "stopped"} />
-        : <main className="content">
-        <h1><heading.Icon aria-hidden="true" />{heading.title}</h1>
-        {!team ? <Link to={createPath}>チームを作成</Link> : <p className="placeholder">準備中</p>}
-      </main>}
+      <div className="main" ref={drawer.content} tabIndex={-1} inert={drawer.open}>{content}</div>
     </div>
   );
 }

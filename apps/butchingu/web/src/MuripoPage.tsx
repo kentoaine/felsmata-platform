@@ -7,6 +7,7 @@ import { dateLabel, meetingDate, meetingRepository, nextMeetingRefresh, timeRang
 import { MuripoEditor, type MuripoDestinationProps } from "./MuripoEditor";
 import "./tasks.css";
 import "./meetings.css";
+import { PageHeader } from "./PageHeader";
 
 interface Props {
   groupId: string; meetingId: string; readOnly?: boolean; repository?: MeetingRepository;
@@ -42,9 +43,8 @@ export function MuripoPage({ groupId, meetingId, readOnly, repository = meetingR
   const retry = <button onClick={() => setAttempt(value => value + 1)}>再試行</button>;
   return <main className="content task-page muripo-page">
     <Link className="member-back" to={`/t/${encodeURIComponent(groupId)}/meetings`}><ArrowLeft aria-hidden="true" />会議の一覧に戻る</Link>
-    <header><h1><MessageCircle aria-hidden="true" />無理ぽ</h1>
-      <p>無理ぽは、あなたの申告です。押すことも送ることも、コンディションの段階とは関係なくできます。</p>
-    </header>
+    <PageHeader title="無理ぽ" Icon={MessageCircle} />
+    <p className="page-note">無理ぽは、あなたの申告です。押すことも送ることも、コンディションの段階とは関係なくできます。</p>
     {meeting === "missing" ? <p role="alert">会議が見つかりません。</p>
       : meeting === "failed" ? <div role="alert">会議を読み込めませんでした。{retry}</div>
       : current && day ? <>

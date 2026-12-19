@@ -8,10 +8,11 @@ import { useDayRefresh } from "./dayRefresh";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
 import { listMyTasks as defaultListMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
-import { memberInitial, memberName, statusLabels, taskRepository, type Task, type TaskData, type TaskRepository } from "./tasks";
+import { memberName, statusLabels, taskRepository, type Task, type TaskData, type TaskRepository } from "./tasks";
 import type { Team } from "./teams";
 import "./condition.css";
 import "./tasks.css";
+import { PageHeader } from "./PageHeader";
 
 type Loaded = { data: TaskData; condition?: MemberCondition; conditionFailed: boolean };
 interface Props {
@@ -93,7 +94,7 @@ export function MemberDetailPage({
   }, [team.id, memberId, self, tasks, conditions, revision, tick, stopped]);
 
   const back = <Link className="member-back" to={`/t/${encodeURIComponent(team.id)}/members`}><ArrowLeft aria-hidden="true" />メンバーに戻る</Link>;
-  const title = <h1><Users aria-hidden="true" />{self ? "あなた" : memberName(memberId)}</h1>;
+  const title = <PageHeader title={self ? "あなた" : memberName(memberId)} Icon={Users} />;
   if (stopped) return <main className="content task-page">{back}{title}<p role="status">停止中のチームではメンバーの詳細を表示しません。</p></main>;
   if (!loaded) return <main className="content task-page">{back}{title}{loaded === null
     ? <div role="alert">メンバーを読み込めませんでした。<button onClick={() => { setLoaded(undefined); setRevision(value => value + 1); }}>再試行</button></div>
@@ -105,14 +106,13 @@ export function MemberDetailPage({
   }
   const assigned = loaded.data.tasks.filter((task: Task) => task.groupId === team.id && task.kind === "team" && task.assigneeIds.includes(memberId));
   return <main className="content task-page">{back}
-    <header className="task-spread">{title}<div className="task-people">
-      <span className="task-initial" aria-hidden="true">{memberInitial(member.name)}</span></div>
-      <small>{member.role === "owner" ? "作成者" : "メンバー"}</small></header>
+    <PageHeader title={self ? "あなた" : memberName(memberId)} Icon={Users}>
+      <small>{member.role === "owner" ? "作成者" : "メンバー"}</small></PageHeader>
     <section className="other-tasks" aria-labelledby="member-today"><h2 id="member-today">今日</h2>
       {self ? <OwnToday load={loadMyCondition} tick={tick} />
         : loaded.conditionFailed ? <p role="alert">今日の目安を読み込めませんでした。</p>
           : loaded.condition ? <TodayShared condition={loaded.condition} /> : <p>{stateLabels.hidden}</p>}
-      {self ? <small>チームに見える範囲は <Link to={`/t/${encodeURIComponent(team.id)}/settings#share`}>共有設定</Link> で選べます。体の状態を判定するものではありません。</small>
+      {self ? <small>チームに見える範囲は <Link to={`/t/${encodeURIComponent(team.id)}/share`}>共有範囲</Link> で選べます。体の状態を判定するものではありません。</small>
         : <small>本人が選んだ共有範囲です。これは今日の余裕の目安で、体の状態を判定するものではありません。</small>}
     </section>
     <section className="other-tasks" aria-labelledby="member-tasks"><h2 id="member-tasks">担当のチームタスク</h2>

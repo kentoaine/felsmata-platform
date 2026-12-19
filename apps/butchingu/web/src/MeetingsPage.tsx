@@ -12,6 +12,7 @@ import {
 import type { Member } from "./tasks";
 import "./tasks.css";
 import "./meetings.css";
+import { PageHeader } from "./PageHeader";
 
 interface Props {
   groupId: string; userId: string; teamName?: string; googleLogin?: boolean; readOnly?: boolean; repository?: MeetingRepository;
@@ -105,8 +106,7 @@ export function MeetingsPage({ groupId, userId, teamName, googleLogin, readOnly,
     }
   }
 
-  const title = <h1><CalendarDays aria-hidden="true" />会議</h1>;
-  if (!data) return <main className="content task-page">{title}{data === null
+  if (!data) return <main className="content task-page"><PageHeader title="会議" Icon={CalendarDays} />{data === null
     ? <div role="alert">会議を読み込めませんでした。<button onClick={reload}>再試行</button></div>
     : <p role="status">会議を読み込み中</p>}</main>;
 
@@ -122,7 +122,7 @@ export function MeetingsPage({ groupId, userId, teamName, googleLogin, readOnly,
       <Plus aria-hidden="true" />会議を登録</button>
   </div>;
   return <main className="content task-page meetings-page">
-    <header className="task-spread">{title}{days.size > 0 && register}</header>
+    <PageHeader title="会議" Icon={CalendarDays}>{days.size > 0 && register}</PageHeader>
     {!days.size && <div className="meeting-empty">{readOnly ? <small>会議はありません</small> : register}</div>}
     {calendarError && <p role="alert">{calendarError}</p>}
     {googleLogin && !readOnly && importing && <CalendarImport groupId={groupId} userId={userId} teamName={teamName}

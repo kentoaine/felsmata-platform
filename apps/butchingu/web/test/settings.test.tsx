@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError } from "../src/api";
-import { SettingsPage, type SettingsApi } from "../src/SettingsPage";
+import { MuripoConsentPage } from "../src/MuripoConsent";
+import { SettingsPage, SharePage, type ShareApi } from "../src/SettingsPage";
 import { currentPolicyVersion } from "../src/sharePolicy";
 
 afterEach(cleanup);
@@ -10,23 +11,21 @@ const team = { id: "g", name: "研究会", join_approval: "none" as const };
 const other = { id: "h", name: "ゼミ", join_approval: "none" as const };
 const hidden = { scope: "hidden" as const, policy_version: null, confirmed_at: null, consent_current: true };
 
-function api(overrides: Partial<SettingsApi> = {}): SettingsApi {
+function api(overrides: Partial<ShareApi> = {}): ShareApi {
   return {
     getShare: vi.fn(() => Promise.resolve(hidden)),
     saveShare: vi.fn(() => Promise.resolve()),
     listShares: vi.fn(() => Promise.resolve([{ group_id: "g", scope: "hidden" as const, consent_current: true },
       { group_id: "h", scope: "overall" as const, consent_current: true }])),
     hideAllShares: vi.fn(() => Promise.resolve(new Response(null, { status: 204 }))),
-    loadMyCondition: vi.fn(() => Promise.resolve({ day: "2026-12-11", level: "steady" as const, score: 72, updatedAt: "2026-12-11T01:00:00Z" })),
-    muripo: {
-      consents: vi.fn(() => Promise.resolve({ judge: true, generate: true })),
-      setConsent: vi.fn(() => Promise.resolve({ judge: true, generate: false })),
-    },
     ...overrides,
   };
 }
-const open = (services: SettingsApi, hash = "#share") => render(<SettingsPage team={team} teams={[team, other]} email="member@example.invalid"
-  hash={hash} title="共有設定" onSignOut={vi.fn(() => Promise.resolve())} api={services} />);
+const open = (services: ShareApi) => render(<SharePage team={team} teams={[team, other]} api={services} />);
+const consents = () => ({
+  consents: vi.fn(() => Promise.resolve({ judge: true, generate: true })),
+  setConsent: vi.fn(() => Promise.resolve({ judge: true, generate: false })),
+});
 const conflict = (error: string) => new ApiError(Response.json({ error }, { status: 409 }), "PATCH");
 
 it("段階だけを選ぶには同意が要り、同意すると版つきで保存する。軸の選択肢は出さない", async () => {
@@ -87,20 +86,25 @@ it("すべて非公開にするには確認を挟み、実行後に範囲を読�
   await waitFor(() => expect(services.getShare).toHaveBeenCalledTimes(2));
 });
 
-it("アカウントには本人の段階と点数を出し、記録が無い日は更新待ちと出す", async () => {
-  const services = api();
-  const view = open(services, "#account");
+it("設定にはアカウントと本人の段階と点数を出し、記録が無い日は更新待ちと出す", async () => {
+  const onSignOut = vi.fn(() => Promise.resolve());
+  const load = vi.fn(() => Promise.resolve({ day: "2026-12-11", level: "steady" as const, score: 72, updatedAt: "2026-12-11T01:00:00Z" }));
+  const view = render(<SettingsPage email="member@example.invalid" onSignOut={onSignOut} load={load} />);
+  expect(screen.getByRole("heading", { level: 1, name: "設定" })).toBeTruthy();
   expect(await screen.findByText("member@example.invalid")).toBeTruthy();
   expect((await screen.findByText(/72点/)).textContent).toContain("いつもどおり");
   expect(screen.queryByText("このチームに見えるもの")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "ログアウト" }));
+  expect(onSignOut).toHaveBeenCalledOnce();
   view.unmount();
-  open(api({ loadMyCondition: () => Promise.resolve(null) }), "#account");
+  render(<SettingsPage onSignOut={onSignOut} load={() => Promise.resolve(null)} />);
   expect(await screen.findByText("更新待ち")).toBeTruthy();
 });
 
 it("無理ぽの送信先と範囲を読み返し、下書きだけを取り消せる", async () => {
-  const services = api();
-  open(services, "#ai-consent");
+  const muripo = consents();
+  render(<MuripoConsentPage api={muripo} />);
+  expect(screen.getByRole("heading", { level: 1, name: "無理ぽAI" })).toBeTruthy();
   const judge = within(await screen.findByRole("region", { name: "Jev" }));
   const generate = within(screen.getByRole("region", { name: "Sarashina" }));
   expect(judge.getByText(/過去7日間の総合の段階/)).toBeTruthy();
@@ -108,21 +112,19 @@ it("無理ぽの送信先と範囲を読み返し、下書きだけを取り消�
   expect(screen.getByText(/氏名・メール・会議名・自由記述・点数・実測値/)).toBeTruthy();
   fireEvent.click(generate.getByRole("button", { name: /取り消す/ }));
   await screen.findByText("Sarashina への同意を取り消しました。");
-  expect(services.muripo.setConsent).toHaveBeenCalledExactlyOnceWith("generate", false);
+  expect(muripo.setConsent).toHaveBeenCalledExactlyOnceWith("generate", false);
   expect(generate.getByText("未同意")).toBeTruthy();
   expect(generate.queryByRole("button")).toBeNull();
   expect(judge.getByText("同意済み")).toBeTruthy();
-  expect(services.loadMyCondition).not.toHaveBeenCalled();
-  expect(services.listShares).not.toHaveBeenCalled();
 });
 
 it("同意の取得に失敗したら再試行でき、取り消しの失敗は同意済みのまま伝える", async () => {
   const muripo = {
-    consents: vi.fn<SettingsApi["muripo"]["consents"]>().mockRejectedValueOnce(new Error())
+    consents: vi.fn<ReturnType<typeof consents>["consents"]>().mockRejectedValueOnce(new Error())
       .mockResolvedValue({ judge: true, generate: false }),
     setConsent: vi.fn(() => Promise.reject(new Error())),
   };
-  open(api({ muripo }), "#ai-consent");
+  render(<MuripoConsentPage api={muripo} />);
   fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
   fireEvent.click(await screen.findByRole("button", { name: "Jev への同意を取り消す" }));
   await screen.findByText(/取り消せませんでした/);

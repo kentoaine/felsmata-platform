@@ -2,9 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { ApiError, apiRequest, json } from "../src/api";
-import { NoticeCard } from "../src/NoticeCard";
+import { NoticeCard, NoticesPage } from "../src/NoticeCard";
 import { getNotice } from "../src/notices";
-import { SettingsPage, type SettingsApi } from "../src/SettingsPage";
 import type { Team } from "../src/teams";
 
 vi.mock("../src/api", { spy: true });
@@ -139,6 +138,7 @@ it("非公開や共有の同意が無効な間は有効にできない", async (
   await open({ ...off, scope: "hidden" });
   expect(toggle().disabled).toBe(true);
   expect(screen.getByText(/段階を共有/u)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "共有範囲を選ぶ" }).getAttribute("href")).toBe(`/t/${groupId}/share`);
   expect(screen.queryByText(preview)).toBeNull();
 });
 
@@ -155,19 +155,13 @@ it("保存結果が読めないときは成功を出さず、再読込でいま�
   expect(request.mock.calls.map(([, init]) => init?.method)).toEqual([undefined,"PUT",undefined]);
 });
 
-it("チームの切替と全チーム非公開で確認内容を破棄し、停止中のチームには表示しない", async () => {
+it("チームを替えると確認内容を破棄し、停止中のチームには表示しない", async () => {
   const first: Team = { id: groupId, name: "試作", join_approval: "none" };
   const next: Team = { ...first, id: "other", name: "別チーム" };
-  const api: SettingsApi = {
-    getShare: () => Promise.resolve({ scope: "overall", policy_version: "policy", confirmed_at: null, consent_current: true }),
-    listShares: () => Promise.resolve([]), hideAllShares: () => Promise.resolve(new Response(null, { status: 204 })),
-    saveShare: vi.fn(), loadMyCondition: vi.fn(),
-    muripo: { consents: vi.fn(), setConsent: vi.fn() },
-  };
-  const page = (team: Team) => <MemoryRouter><SettingsPage team={team} teams={[first,next]} hash="#share"
-    title="共有設定" onSignOut={vi.fn()} api={api} /></MemoryRouter>;
+  const page = (team: Team) => <MemoryRouter><NoticesPage team={team} /></MemoryRouter>;
   reply(off);
   const view = render(page(first));
+  expect(screen.getByRole("heading", { level: 1, name: "通知" })).toBeTruthy();
   fireEvent.click(await screen.findByRole("switch"));
   fireEvent.click(consent());
   reply({ ...off, scope: "axes" });
@@ -177,17 +171,10 @@ it("チームの切替と全チーム非公開で確認内容を破棄し、停�
   expect(screen.queryByText(preview)).toBeNull();
   fireEvent.click(toggle());
   expect(consent().checked).toBe(false);
-  reply({ ...off, scope: "hidden" });
-  fireEvent.click(screen.getByRole("button", { name: /すべて非公開にする/u }));
-  fireEvent.click(screen.getByRole("button", { name: "非公開にする" }));
-  await screen.findByText(/段階を共有/u);
-  expect(toggle().disabled).toBe(true);
-  expect(screen.queryByText(preview)).toBeNull();
   view.rerender(page({ ...next, status: "stopped" }));
   expect(screen.queryByRole("switch")).toBeNull();
-  expect(request).toHaveBeenCalledTimes(3);
-  expect(api.muripo.consents).not.toHaveBeenCalled();
-  expect(api.muripo.setConsent).not.toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toContain("停止中");
+  expect(request).toHaveBeenCalledTimes(2);
 });
 
 it("許可外の情報や重複した投稿先のある応答を使わない", async () => {

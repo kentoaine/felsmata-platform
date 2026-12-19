@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import { ShieldCheck } from "lucide-react";
 import { useDayRefresh } from "./dayRefresh";
-import type { Consents, MuripoApi, Purpose } from "./muripo";
+import { muripoApi, type Consents, type MuripoApi, type Purpose } from "./muripo";
+import { PageHeader } from "./PageHeader";
 
 const providers = { judge: "Jev", generate: "Sarashina" };
 const purposes = { judge: "判定", generate: "下書き" };
@@ -18,7 +20,7 @@ function Disclosure({ purpose }: { purpose: Purpose }) {
 
 function ConsentScope() {
   return <small>氏名・メール・会議名・自由記述・点数・実測値は送りません。同意は全チーム共通で180日間有効です。
-    設定の「無理ぽAI の同意」で取り消せます。送信済みの情報は取り戻せません。</small>;
+    メニューの「無理ぽAI」で取り消せます。送信済みの情報は取り戻せません。</small>;
 }
 
 export function ConsentPrompt({ purpose, onAccept, onTemplate, onCancel }: {
@@ -40,9 +42,7 @@ export function ConsentPrompt({ purpose, onAccept, onTemplate, onCancel }: {
   </section>;
 }
 
-export function MuripoConsentSettings({ api, showTitle }: {
-  api: Pick<MuripoApi, "consents" | "setConsent">; showTitle: boolean;
-}) {
+export function MuripoConsentPage({ api = muripoApi }: { api?: Pick<MuripoApi, "consents" | "setConsent"> }) {
   const [state, setState] = useState<Consents | null>();
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -68,23 +68,25 @@ export function MuripoConsentSettings({ api, showTitle }: {
       setBusy(false);
     }
   }
-  return <section className="other-tasks muripo-settings" id="ai-consent" aria-label="無理ぽAI の同意">
-    {showTitle && <h2>無理ぽAI の同意</h2>}
-    {state === undefined ? <p role="status">同意の状態を読み込み中</p>
-      : state === null ? <div role="alert">同意の状態を読み込めませんでした。
-        <button onClick={() => { setState(undefined); setAttempt(n => n + 1); }}>再試行</button></div>
-      : (["judge", "generate"] as const).map(purpose => <section key={purpose} aria-label={providers[purpose]}>
-        <header className="task-spread">
-          <h3>{providers[purpose]} による{purposes[purpose]}</h3>
-          <strong>{state[purpose] ? "同意済み" : "未同意"}</strong>
-        </header>
-        <Disclosure purpose={purpose} />
-        {state[purpose] && <div className="task-actions">
-          <button disabled={busy} onClick={() => void revoke(purpose)}>{providers[purpose]} への同意を取り消す</button>
-        </div>}
-      </section>)}
-    {result && <p role="status">{result}</p>}
-    <ConsentScope />
-    <small>同意は会議の「無理ぽ」で、文面を作るときに確認します。</small>
-  </section>;
+  return <main className="content task-page">
+    <PageHeader title="無理ぽAI" Icon={ShieldCheck} />
+    <section className="other-tasks muripo-settings" aria-label="無理ぽAI の同意">
+      {state === undefined ? <p role="status">同意の状態を読み込み中</p>
+        : state === null ? <div role="alert">同意の状態を読み込めませんでした。
+          <button onClick={() => { setState(undefined); setAttempt(n => n + 1); }}>再試行</button></div>
+        : (["judge", "generate"] as const).map(purpose => <section key={purpose} aria-label={providers[purpose]}>
+          <header className="task-spread">
+            <h2>{providers[purpose]} による{purposes[purpose]}</h2>
+            <strong>{state[purpose] ? "同意済み" : "未同意"}</strong>
+          </header>
+          <Disclosure purpose={purpose} />
+          {state[purpose] && <div className="task-actions">
+            <button disabled={busy} onClick={() => void revoke(purpose)}>{providers[purpose]} への同意を取り消す</button>
+          </div>}
+        </section>)}
+      {result && <p role="status">{result}</p>}
+      <ConsentScope />
+      <small>同意は会議の「無理ぽ」で、文面を作るときに確認します。</small>
+    </section>
+  </main>;
 }

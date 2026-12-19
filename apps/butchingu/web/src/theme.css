@@ -27,10 +27,10 @@
   --radius-avatar: 50%;
   --disabled-opacity: 0.4;
   --font: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
-  --body: 15px;
+  --body: 16px;
   --title: 28px;
-  --caption: 13px;
+  --caption: 14px;
   --team-name: 16px;
   --account-name: 14px;
-  --meta: 12px;
+  --meta: 13px;
 }
