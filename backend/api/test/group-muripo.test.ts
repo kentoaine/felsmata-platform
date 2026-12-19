@@ -21,7 +21,8 @@ const row = {
 const noGenerate = { muripo_generate_version: null, muripo_generate_at: null };
 const noJudge = { muripo_judge_version: null, muripo_judge_at: null };
 const none = { source: "none", draft: null };
-const unavailable = { ...none, decision: "unavailable", reason: "judge_unavailable" };
+const unavailable = { ...none, decision: "unavailable", reason: "judge_unavailable", cause: "judge_failed" };
+const noRecord = { ...unavailable, cause: "no_today_record" };
 const denied = { ...none, decision: "denied", reason: "denied" };
 const needsGeneration = { ...none, decision: "allowed", reason: "needs_generate_consent" };
 const fallback = { decision: "allowed", source: "template", draft: "「資料の確認」は欠席いたします。よろしくお願いいたします。" };
@@ -177,7 +178,9 @@ it("Jev の同意・鍵・今日の記録がなければ外部に送らず、ひ
   for (const change of [noJudge, { muripo_judge_version: "ai-v2" }, { today: null }, {}]) {
     const { upstream } = simulate(change);
     const res = await post({ template_only: true }, Object.keys(change).length ? {} : { TYPESAFE_API_KEY: "" });
-    expect(await res.json()).toEqual("muripo_judge_version" in change ? { ...unavailable, reason: "needs_judge_consent" } : unavailable);
+    const expected = "muripo_judge_version" in change ? { ...none, decision: "unavailable", reason: "needs_judge_consent" }
+      : "today" in change ? noRecord : unavailable;
+    expect(await res.json()).toEqual(expected);
     expect(upstream).not.toHaveBeenCalled();
   }
 });
@@ -209,7 +212,7 @@ it.each([noJudge, noGenerate, { today: { level: "low" } }, { participant_count: 
     replace(change);
     assert(finish);
     finish(judge());
-    expect(await (await res).json()).toEqual({ ...unavailable, reason: "changed" });
+    expect(await (await res).json()).toEqual({ ...none, decision: "unavailable", reason: "changed" });
     expect(upstream).toHaveBeenCalledOnce();
   });
 
@@ -219,7 +222,7 @@ it("Sarashina の応答待ちの取り消しも反映する", async () => {
     replace(noGenerate);
     return Promise.resolve(generate());
   });
-  expect(await (await post()).json()).toEqual({ ...unavailable, reason: "changed" });
+  expect(await (await post()).json()).toEqual({ ...none, decision: "unavailable", reason: "changed" });
 });
 
 it("Jev を待つ間に生成の同意が180日を迎えれば、保存値に変更がなくても止める", async () => {
@@ -228,7 +231,7 @@ it("Jev を待つ間に生成の同意が180日を迎えれば、保存値に変
     vi.mocked(Date.now).mockReturnValue(now + 1);
     return Promise.resolve(judge());
   });
-  expect(await (await post()).json()).toEqual({ ...unavailable, reason: "changed" });
+  expect(await (await post()).json()).toEqual({ ...none, decision: "unavailable", reason: "changed" });
   expect(upstream).toHaveBeenCalledOnce();
 });
 

@@ -40,3 +40,20 @@ it("会議のIDと選択肢だけを送り、判定と矛盾する文面や点�
     await expect(create()).rejects.toThrow();
   }
 });
+
+it("判定できない理由は種類だけを受け取り、知らない理由や他の判定への付加は拒む", async () => {
+  const create = () => muripoApi.draft("g", "m", "decline", "polite", false, new AbortController().signal);
+  const base = { decision: "unavailable", reason: "judge_unavailable", source: "none", draft: null };
+  for (const cause of [undefined, "no_today_record", "judge_failed"]) {
+    const row = cause ? { ...base, cause } : base;
+    request.mockResolvedValueOnce(Response.json(row));
+    expect(await create()).toEqual(row);
+  }
+  for (const row of [
+    { ...base, cause: "sleep_short" }, { ...base, cause: "no_today_record", today: { level: "low" } },
+    { ...base, reason: "needs_judge_consent", cause: "no_today_record" },
+  ]) {
+    request.mockResolvedValueOnce(Response.json(row));
+    await expect(create()).rejects.toThrow();
+  }
+});

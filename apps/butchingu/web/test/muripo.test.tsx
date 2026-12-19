@@ -119,6 +119,30 @@ it.each([denied, unavailable, { ...unavailable, reason: "changed" } as const])("
   expect(writeText).toHaveBeenCalledWith("別の日に相談できますか。");
 });
 
+it("今日の余裕が記録されていなくて判定できないときは、理由と自分で書く入口を出す", async () => {
+  const { draft, writeText } = await open();
+  draft.mockResolvedValueOnce({ ...unavailable, cause: "no_today_record" });
+  click("文面を作る");
+  expect(await screen.findByText("今日の余裕が記録されていないため、判定できません。iPhone の FELSMATA で記録すると判定できます。"))
+    .toBeTruthy();
+  expect(screen.queryByText("判定できませんでした。")).toBeNull();
+  expect(screen.queryByText(/ひな形|体調|診断|実測値/)).toBeNull();
+  click("自分で書く");
+  expect(document.activeElement).toBe(field());
+  type("今回は欠席します。");
+  click("コピー");
+  await screen.findByText("コピーしました");
+  expect(writeText).toHaveBeenCalledWith("今回は欠席します。");
+});
+
+it("判定の処理が応答しないときは、判定できなかったとだけ伝える", async () => {
+  const { draft } = await open();
+  draft.mockResolvedValueOnce({ ...unavailable, cause: "judge_failed" });
+  click("文面を作る");
+  expect(await screen.findByText("判定できませんでした。")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "自分で書く" })).toBeTruthy();
+});
+
 it.each([judge, generate])("同意をやめても手書きを残す $reason", async reply => {
   const { draft, save } = await open();
   draft.mockResolvedValueOnce(reply);

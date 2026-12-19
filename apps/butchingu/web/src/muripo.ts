@@ -14,7 +14,11 @@ const empty = { source: z.literal("none"), draft: z.null() };
 const generated = { decision: z.literal("allowed"), draft: z.string().check(z.minLength(1), z.maxLength(400)) };
 const result = z.union([
   z.strictObject({ ...empty, decision: z.literal("denied"), reason: z.literal("denied") }),
-  z.strictObject({ ...empty, decision: z.literal("unavailable"), reason: z.enum(["needs_judge_consent", "judge_unavailable", "changed"]) }),
+  z.strictObject({ ...empty, decision: z.literal("unavailable"), reason: z.enum(["needs_judge_consent", "changed"]) }),
+  z.strictObject({
+    ...empty, decision: z.literal("unavailable"), reason: z.literal("judge_unavailable"),
+    cause: z.optional(z.enum(["no_today_record", "judge_failed"])),
+  }),
   z.strictObject({ ...empty, decision: z.literal("allowed"), reason: z.literal("needs_generate_consent") }),
   z.strictObject({ ...generated, source: z.literal("sarashina"), reason: z.literal("ready") }),
   z.strictObject({ ...generated, source: z.literal("template"), reason: z.enum(["requested", "disabled", "not_configured", "generation_failed"]) }),
