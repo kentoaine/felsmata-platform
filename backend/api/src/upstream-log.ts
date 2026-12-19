@@ -15,7 +15,7 @@ const tables = [
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_memory_embeddings", "fm_query_embeddings",
   "fm_group_meetings",
-  "fm_placements", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
+  "fm_placements", "fm_place_prompts", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
 ] as const;
 const rpcs = [

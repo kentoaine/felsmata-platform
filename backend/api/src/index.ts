@@ -22,6 +22,7 @@ import { mcp } from "./routes/mcp";
 import { memories } from "./routes/memories";
 import { notion, notionCallback } from "./routes/notion";
 import { oura } from "./routes/oura";
+import { placeSuggestions } from "./routes/place-suggestions";
 import { plan } from "./routes/plan";
 import { profile } from "./routes/profile";
 import { schedule } from "./routes/schedule";
@@ -75,6 +76,7 @@ const v1 = new Hono<AppEnv>()
   .route("/", tasks)
   .route("/", focusSessions)
   .route("/", plan)
+  .route("/", placeSuggestions)
   .route("/", calls)
   .route("/", memories)
   .route("/", schedule)
