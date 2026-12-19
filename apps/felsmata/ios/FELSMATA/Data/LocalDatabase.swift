@@ -186,7 +186,13 @@ final class LocalDatabase: Sendable {
                 table.add(column: "excludedFromLearning", .boolean).notNull().defaults(to: false)
             }
         }
+        migrator.registerMigration("planningPlaces") { db in try Self.migratePlanningPlaces(db) }
         try migrator.migrate(queue)
+    }
+
+    static func migratePlanningPlaces(_ db: Database) throws {
+        try db.alter(table: SavedPlace.databaseTableName) { $0.add(column: "name", .text) }
+        try db.alter(table: LifeBlock.databaseTableName) { $0.add(column: "place", .text) }
     }
 
     static func onDevice(owner: UUID) throws -> LocalDatabase {

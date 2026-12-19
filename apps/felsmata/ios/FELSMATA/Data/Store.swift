@@ -49,7 +49,9 @@ final class Store {
     @ObservationIgnored var taskListUpdate: Task<Void, Never>?
     @ObservationIgnored private var pendingProgress: [UUID: [TaskProgress]] = [:]
     @ObservationIgnored private var progressSaves: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private(set) var events: [BusyInterval] = []
+    @ObservationIgnored private(set) var events: [BusyInterval] = [] {
+        didSet { if database.owner != nil { PlaceReader.shared.calendarChanged(in: self) } }
+    }
     @ObservationIgnored var lookahead = Lookahead()
     var editingTrees: Set<UUID> = []
     @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
@@ -72,18 +74,6 @@ final class Store {
 
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
 
-    var openTasks: [TaskItem] {
-        let order = plan?.blocks.compactMap(\.taskId) ?? []
-        return tasks.filter { !$0.isDone }.sorted { left, right in
-            (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
-        }
-    }
-
-    var nextAction: (task: TaskItem, action: TaskNode)? {
-        plan?.nextAction?.resolve(in: tasks)
-    }
-
-    var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
     var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
     var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
 
@@ -243,6 +233,21 @@ final class Store {
         return !Task.isCancelled && !schedulingStopped
     }
 
+    func clearPlannedPlaces() {
+        planRequest += 1
+        sentSchedule?.currentPlace = nil
+        events = events.map { source in
+            var event = source
+            event.place = nil
+            return event
+        }
+        if var day = plan {
+            for i in day.blocks.indices { day.blocks[i].where = nil }
+            plan = day
+        }
+        for i in timeline.indices { timeline[i].place = nil }
+    }
+
     private func apply(_ response: TasksResponse, now: Date = .now) {
         categoryRows = response.categories
         taskRows = response.tasks
@@ -383,6 +388,6 @@ final class Store {
         profile = response.profile
         categoryRows = response.categories
         rebuild(now: .now)
-        if patch.aiConsent != nil { await scheduleCalls(now: .now) }
+        if patch.aiConsent != nil { await calendarChanged() }
     }
 }

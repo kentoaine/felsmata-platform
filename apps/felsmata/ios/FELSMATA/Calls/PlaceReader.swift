@@ -4,21 +4,25 @@ import GRDB
 import Observation
 
 enum PlaceLabel: String, Codable, CaseIterable {
-    case home = "自宅", work = "学校・職場", away = "出先"
+    case home = "自宅", work = "学校・職場", away = "出先", other = "その他"
 
-    var scheduleLabel: String {
+    var kind: PlaceKind {
         switch self {
-        case .home: "home"
-        case .work: "work"
-        case .away: "away"
+        case .home: .home
+        case .work: .work
+        case .away: .away
+        case .other: .other
         }
     }
+
+    var scheduleLabel: String { self == .other ? PlaceKind.away.rawValue : kind.rawValue }
 
     var symbol: String {
         switch self {
         case .home: "house"
         case .work: "building.2"
         case .away: "figure.walk"
+        case .other: "mappin.and.ellipse"
         }
     }
 }
@@ -28,6 +32,7 @@ struct PlaceReading: Equatable {
     let label: PlaceLabel
     let measuredAt: Date
     var untilExit = false
+    var name: String?
 
     func current(at date: Date) -> PlaceLabel? {
         guard date >= measuredAt else { return nil }
@@ -39,10 +44,17 @@ struct SavedPlace: Codable, FetchableRecord, PersistableRecord, Equatable {
     enum Failure: Error { case full, unavailable }
     static let radius: CLLocationDistance = 150
     static let limit = 20
+    static let nameLimit = 20
     var id = UUID()
     let latitude: Double
     let longitude: Double
     var label: PlaceLabel
+    var name: String?
+
+    static func cleanedName(_ name: String?) -> String? {
+        guard let text = name?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return String(text.prefix(nameLimit)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     var center: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
 
@@ -58,16 +70,19 @@ extension LocalDatabase {
         try queue.read { db in try SavedPlace.fetchAll(db) }
     }
 
-    func labelPlace(_ point: CLLocation, as label: PlaceLabel, now: Date = .now) throws {
+    func labelPlace(_ point: CLLocation, as label: PlaceLabel, name: String? = nil, now: Date = .now) throws {
         guard PlaceReader.usable(point, now: now) else { throw SavedPlace.Failure.unavailable }
+        let name = SavedPlace.cleanedName(name)
         try queue.write { db in
             let places = try SavedPlace.fetchAll(db)
             if var place = SavedPlace.nearest(to: point, in: places) {
                 place.label = label
+                place.name = name
                 try place.update(db)
             } else {
                 guard places.count < SavedPlace.limit else { throw SavedPlace.Failure.full }
-                try SavedPlace(latitude: point.coordinate.latitude, longitude: point.coordinate.longitude, label: label).insert(db)
+                try SavedPlace(latitude: point.coordinate.latitude, longitude: point.coordinate.longitude,
+                               label: label, name: name).insert(db)
             }
         }
     }
@@ -76,6 +91,7 @@ extension LocalDatabase {
         try queue.write { db in
             try SavedPlace.deleteAll(db)
             try CallOutcome.updateAll(db, Column("place").set(to: nil))
+            try LifeBlock.updateAll(db, Column("place").set(to: nil))
         }
     }
 }
@@ -106,11 +122,12 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     var currentPlace: PlaceReading? {
-        guard isEnabled, manager.authorizationStatus == authorization else { return nil }
+        guard hasPermission else { return nil }
         return visits.reading(point: point, places: places)
     }
 
     var isEnabled: Bool { authorization == .authorizedWhenInUse || authorization == .authorizedAlways }
+    var hasPermission: Bool { isEnabled && manager.authorizationStatus == authorization }
 
     func attach(_ store: Store?) {
         self.store = store
@@ -169,10 +186,15 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     private func syncRegions() {
-        let changes = RegionChanges(current: manager.monitoredRegions, places: places, authorized: canMonitor && store != nil)
+        let changes = RegionChanges(current: manager.monitoredRegions, places: places, authorized: canMonitor && store != nil,
+                                    preferred: store?.plannedPlaceIDs ?? [])
         if !canMonitor || places.isEmpty || !changes.start.isEmpty { regionFailure = false }
         for region in changes.stop { manager.stopMonitoring(for: region) }
         for region in changes.start { manager.startMonitoring(for: region) }
+    }
+
+    func calendarChanged(in store: Store) {
+        if store === self.store, canMonitor { syncRegions() }
     }
 
     func locationManager(_ manager: CLLocationManager, monitoringDidFailFor region: CLRegion?, withError error: Error) {
@@ -209,8 +231,11 @@ final class PlaceReader: NSObject, @preconcurrency CLLocationManagerDelegate {
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { refresh() }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard isEnabled, store != nil else { return }
-        point = locations.last(where: { Self.usable($0, now: .now) })
+        guard isEnabled, let store else { return }
+        let now = Date.now
+        let previous = currentPlace?.current(at: now)
+        point = locations.last(where: { Self.usable($0, now: now) })
+        if store.isLoaded, store.canSharePlace, previous != currentPlace?.current(at: now) { store.refreshPlaces() }
         reschedule()
     }
 

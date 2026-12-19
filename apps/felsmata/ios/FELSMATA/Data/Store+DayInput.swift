@@ -14,6 +14,31 @@ extension CallKind {
 
 /// 計画と通話の開始に送る「今日の入力」を端末の状態から組み立てる。
 extension Store {
+    var openTasks: [TaskItem] {
+        let order = plan?.blocks.compactMap(\.taskId) ?? []
+        return tasks.filter { !$0.isDone }.sorted { left, right in
+            (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
+        }
+    }
+
+    var nextAction: (task: TaskItem, action: TaskNode)? {
+        plan?.nextAction?.resolve(in: tasks)
+    }
+
+    var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
+
+    var canSharePlace: Bool {
+        !schedulingStopped && profile?.allowsAdditionalAI == true && sources.locationAvailable()
+    }
+
+    var plannedPlaceIDs: Set<UUID> {
+        guard sources.calendarAvailable(), let window = LifeBlockSchedule.planWindow(now: .now) else { return [] }
+        return Set(events.compactMap { event in
+            guard event.start < window.upperBound, event.end > window.lowerBound else { return nil }
+            return event.place?.savedID
+        })
+    }
+
     static func offerRest(_ metrics: [DailyMetrics], now: Date) -> Bool {
         let day = Timestamp.planDay(now)
         guard let row = metrics.last(where: { $0.day == day }), let start = row.sleepStart, let end = row.sleepEnd,
@@ -26,9 +51,13 @@ extension Store {
     }
 
     func planRequestBody(now: Date, callTitleWindow: Range<Date>? = nil) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now, readEvents: sources.events)
+        var schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now,
+                                              readEvents: { [sources] in sources.events($0, $1) })
+        let places = canSharePlace ? PlanningPlaces(now: now, reading: sources.currentPlace(), events: events,
+                                                   blocks: lifeBlocks, calendarAvailable: sources.calendarAvailable()) : nil
+        schedule.currentPlace = places?.current
         var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now),
-                             routine: lifeRoutine, callTitleWindow: callTitleWindow)
+                             routine: lifeRoutine, callTitleWindow: callTitleWindow, planningPlaces: places)
         if lookahead.day == Timestamp.day(now) { input.easeToday = lookahead.easeToday ? true : nil }
         if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
         return (input, schedule)

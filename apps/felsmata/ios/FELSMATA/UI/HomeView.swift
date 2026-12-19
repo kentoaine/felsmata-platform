@@ -192,6 +192,16 @@ private struct TimelineRow: View {
                     .font(slot.isNext ? .headline : .subheadline.weight(.semibold))
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(slot.kind == .task ? Color.primary : Theme.text2)
+                if let place = slot.place, let label = place.label, store.canSharePlace {
+                    HStack(spacing: 4) {
+                        Label(place.name ?? label.rawValue, systemImage: label.symbol)
+                        if place.suits {
+                            Image(systemName: "checkmark.circle").accessibilityLabel("取り組みやすい場所")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+                }
             }
             .padding(.vertical, 8)
             Spacer(minLength: 0)

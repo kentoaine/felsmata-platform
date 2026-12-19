@@ -90,6 +90,7 @@ struct Slot: Identifiable, Equatable {
     var agreedTime: String?
     var target: FocusTarget?
     var isNext = false
+    var place: PlanBlock.Location?
 
     var isAgreed: Bool { agreedTime != nil }
 
@@ -110,6 +111,7 @@ struct Slot: Identifiable, Equatable {
     static func == (lhs: Slot, rhs: Slot) -> Bool {
         lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name
             && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target && lhs.isNext == rhs.isNext
+            && lhs.place == rhs.place
     }
 }
 
@@ -249,9 +251,14 @@ enum Timeline {
                 target = FocusTarget(taskID: taskID, nodeID: nodeID)
             }
             let nextDay = entry.kind == .task && entry.start >= day.upperBound
+            var place = entry.block?.where
+            if let block = entry.block, let current = sentSchedule?.currentPlace, current.matches(block) {
+                place?.name = current.name
+            }
             return Slot(time: (nextDay ? "翌" : "") + time(entry.start), kind: entry.kind, name: entry.name, state: state,
                         agreedTime: entry.agreedAt.map { ($0 >= day.upperBound ? "翌" : "") + time($0) }, target: target,
-                        isNext: target != nil && entry.block.map { plan.nextAction?.matches($0) == true } == true)
+                        isNext: target != nil && entry.block.map { plan.nextAction?.matches($0) == true } == true,
+                        place: place)
         }
     }
 

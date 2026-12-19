@@ -17,6 +17,12 @@ struct LifeBlockEditor: View {
                     ForEach(LifeBlock.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
                 }
                 TextField("名前（任意）", text: $draft.name)
+                Picker("場所", selection: $draft.place) {
+                    Text("指定なし").tag(PlaceLabel?.none)
+                    ForEach(PlaceLabel.allCases, id: \.self) { place in
+                        Label(place.rawValue, systemImage: place.symbol).tag(Optional(place))
+                    }
+                }
             } footer: {
                 Text("名前はこのiPhoneにだけ保存します。")
             }
@@ -100,6 +106,7 @@ struct LifeBlockDraft {
         }
     }
     var name: String
+    var place: PlaceLabel?
     private var taskChoice: Bool
     var blocksCalls: Bool
     private var weeklyChoice: Bool?
@@ -126,6 +133,7 @@ struct LifeBlockDraft {
         isNew = original == nil
         kind = block.kind
         name = block.name
+        place = block.place
         taskChoice = block.blocksTasks
         blocksCalls = block.blocksCalls
         switch block.schedule {
@@ -157,7 +165,7 @@ struct LifeBlockDraft {
             ? .weekly(weekdays: weekdays, startMinute: startMinute, endMinute: endMinute)
             : .once(start: start, end: end)
         return LifeBlock(id: id, kind: kind, name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-                         blocksTasks: blocksTasks, blocksCalls: blocksCalls, schedule: schedule)
+                         place: place, blocksTasks: blocksTasks, blocksCalls: blocksCalls, schedule: schedule)
     }
 
     var scheduleNote: String? {

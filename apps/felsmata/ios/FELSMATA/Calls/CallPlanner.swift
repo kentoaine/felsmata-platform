@@ -19,7 +19,7 @@ struct CallTiming {
             switch label {
             case .home: .home
             case .work: .work
-            case .away: .away
+            case .away, .other: .away
             case nil: .unknown
             }
         }
