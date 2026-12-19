@@ -6,9 +6,10 @@ import type { AppEnv } from "../auth";
 import { buildDayPlan, type CallPlanContext, type DayPlan } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
+import { placeKind, placeName } from "../memory-context";
 import { axisBand, busyInterval, conditionRow, sleepNight, type PlanningTask } from "../models";
 import { loadPlacementHabit, recordPlacements } from "../placements";
-import { timePreferences } from "./memories";
+import { placementPreferences } from "./memories";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
@@ -22,9 +23,15 @@ const planCondition = z.object({
 });
 
 const mealMinute = z.number().int().min(0).max(1439);
+/** 場所は種類と短い名前だけ。座標などほかの項目が来たら受け付けない。 */
+export const placeTag = z.strictObject({ kind: placeKind, name: placeName.optional() });
+const placeStay = z.strictObject({ start: busyInterval.shape.start, end: busyInterval.shape.end, ...placeTag.shape })
+  .refine(({ start, end }) => Date.parse(start) < Date.parse(end));
 export const dayInput = z.object({
   now: z.iso.datetime({ offset: true }),
-  events: busyInterval.array().max(60),
+  events: busyInterval.extend({ place: placeTag.optional() }).array().max(60),
+  /** 空き時間に本人がいる場所。端末が現在地や登録した生活の流れから伝える。 */
+  places: placeStay.array().max(48).optional(),
   sleep: sleepNight.array().max(21).default([]),
   offerRest: z.boolean().optional(),
   meals: z.object({
@@ -47,17 +54,18 @@ export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
 ): Promise<{ plan: DayPlan; tasks: PlanningTask[] } & CallPlanContext> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit, times] = await Promise.all([
+  const [profile, tasks, rows, habit, preferences] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
     db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
     loadPlacementHabit(db, today, env.TIME_ZONE),
-    timePreferences(db),
+    placementPreferences(db),
   ]);
   const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   const { currentWindow, taskQuestions, tomorrowStart, slotContext, deadlineRisks, ...plan } = await buildDayPlan({
-    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, timePreferences: times,
+    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit,
+    timePreferences: preferences.time, placePreferences: preferences.place,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   });
   return { plan, tasks, currentWindow, taskQuestions, tomorrowStart, slotContext, deadlineRisks };

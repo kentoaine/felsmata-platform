@@ -13,6 +13,10 @@ import { hasCountUnit } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
 import { commonTimes, intersect, localInterval, timeBandsFor, toWindow, type TimePreference } from "./time-preferences";
 import {
+  placeAwareReason, placeBandsFor, placeOf, placeTimeline, withPlaceBands,
+  type BlockPlace, type PlacePreference, type PlaceTag,
+} from "./place-preferences";
+import {
   type BusyInterval, type ConditionLevel, type ProfileRow, type SleepNight, type PlanningTask,
 } from "./models";
 
@@ -41,6 +45,11 @@ export interface SpreadItem {
   horizonComplete: boolean;
 }
 
+/** `where` は場所が分かる空きに置いたときだけ付く。 */
+export type PlacedBlock = Block & { where?: BlockPlace };
+export type PlacedEvent = BusyInterval & { place?: PlaceTag };
+export interface PlaceStay extends PlaceTag { start: string; end: string }
+
 export interface DayPlan {
   date: string;
   level: ConditionLevel;
@@ -48,10 +57,10 @@ export interface DayPlan {
   /** 今日の目安があるときだけ付く、軸ごとの段階。 */
   axes?: ConditionAxes;
   reasonKey?: PlacementReasonKey;
-  blocks: Block[];
+  blocks: PlacedBlock[];
   actionCount: number;
   nextAction: { taskId: string; nodeId: string; title: string; start: number } | null;
-  events: BusyInterval[];
+  events: PlacedEvent[];
   windDownAt: string;
   bedtimeAt: string;
   sleepDebtMinutes: number;
@@ -73,7 +82,9 @@ export interface DayPlanInput {
   now: string;
   timeZone: string;
   profile: ProfileRow;
-  events: BusyInterval[];
+  events: PlacedEvent[];
+  /** 端末が伝えた、空き時間に本人がいる場所。座標は受け取らない。 */
+  places?: PlaceStay[];
   sleep: SleepNight[];
   offerRest?: boolean;
   meals?: MealClockMinutes;
@@ -84,6 +95,7 @@ export interface DayPlanInput {
   axes?: ConditionAxes | null;
   habit?: PlacementHabit;
   timePreferences?: readonly TimePreference[];
+  placePreferences?: readonly PlacePreference[];
   /** 端末が「今日は抑える」と伝えたときだけ true。理由は受け取らず、保存もしない。 */
   easeToday?: boolean;
   /** 明日から `through` までの予定。あるときだけ、締切までの配分を先の日の空きに広げる。 */
@@ -206,7 +218,11 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
     prepMinutes: input.prepMinutes ?? DEFAULT_PROFILE.prepMinutes,
   };
   const reserveMorningPrep = input.prepMinutes !== undefined;
-  const bands = timeBandsFor(date, input.timeZone, input.timePreferences);
+  const timeBands = timeBandsFor(date, input.timeZone, input.timePreferences);
+  const spans = placeTimeline(input.events, input.places);
+  const placeBands = placeBandsFor(spans, input.placePreferences);
+  const bands = withPlaceBands(timeBands, placeBands);
+  const hasPreferences = !!input.timePreferences?.length || !!input.placePreferences?.length;
   const avoidAll = commonTimes(bands, "avoid");
   const noTask = input.events.filter(event => event.noTaskOnly);
   const standard = capacityFor(null, null);
@@ -302,7 +318,7 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
     return { maxFocusBlocks, ...rest };
   };
   let proposal = place(agreed);
-  if (agreed.length && input.timePreferences?.length && focusWindowsFor(windowsBeforePreferences, steps, bands, now)) {
+  if (agreed.length && hasPreferences && focusWindowsFor(windowsBeforePreferences, steps, bands, now)) {
     const due = new Set(steps.filter(s => isNearDeadline(s.dueAt, now)).map(s => s.taskId));
     const count = (p: typeof proposal) => new Set(p.blocks.flatMap(b => b.taskId && due.has(b.taskId) ? [b.taskId] : [])).size;
     for (const block of proposal.blocks) {
@@ -316,7 +332,17 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
       }
     }
   }
-  const { maxFocusBlocks, ...placement } = proposal;
+  const { maxFocusBlocks, reasonKey, ...placement } = proposal;
+  const loads = new Map(steps.map(step => [step.stepId, step.load]));
+  const located = placement.blocks.map((block): PlacedBlock => {
+    const load = block.kind === "focus" && block.stepId ? loads.get(block.stepId) : undefined;
+    const where = load && placeOf(block, load, spans, placeBands);
+    return where ? { ...block, where } : block;
+  });
+  const placeReason = placeAwareReason(reasonKey, located.flatMap(block => {
+    const load = block.kind === "focus" && block.stepId ? loads.get(block.stepId) : undefined;
+    return load ? [{ start: block.start, end: block.end, load }] : [];
+  }), timeBands, placeBands);
   const free = placement.blocks.reduce(withoutInterval, windows);
   const todaySlots = callSlotDay({
     date, timeZone: input.timeZone, now, bedtimeAt: plan.latestBedtime, free, blocks: placement.blocks,
@@ -344,7 +370,8 @@ export async function buildDayPlan(input: DayPlanInput): Promise<DayPlan & CallP
     slotContext: { timeZone: input.timeZone, days: tomorrowSlots ? [todaySlots, tomorrowSlots] : [todaySlots] },
     tomorrowStart,
     taskQuestions: plan.questions?.filter(question => question.topic === "task") ?? [],
-    ...placement,
+    ...(placeReason ? { reasonKey: placeReason } : {}),
+    blocks: located,
     actionCount: placement.blocks.filter(block => block.kind === "focus").length,
     nextAction: highlightedAction(open, placement.blocks, now),
     events: input.events,

@@ -16,7 +16,8 @@ const placementByLevel = {
 
 export type PlacementLevel = keyof typeof placementByLevel;
 export type PlacementReasonKey = "low_heavy_later" | "good_heavy_morning" | "sleep_heavy_later"
-  | "time_suits_heavy" | "time_suits_light" | "time_suits" | "time_avoid" | "deadline_over_avoid";
+  | "time_suits_heavy" | "time_suits_light" | "time_suits" | "time_avoid" | "deadline_over_avoid"
+  | "place_suits_heavy" | "place_suits_light" | "place_suits" | "place_avoid";
 
 /**
  * 段階に加えて軸ごとの段階を効かせる。
