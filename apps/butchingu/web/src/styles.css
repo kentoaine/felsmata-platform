@@ -130,3 +130,8 @@ h1 { font-size: var(--title); line-height: 1.3; }
 .line-pairing > div { align-items: center; }
 .line-pairing code { user-select: all; font-size: var(--team-name); letter-spacing: 0.04em; }
 .line-pairing [role="status"] { font-size: var(--caption); }
+.join-name { display: grid; gap: 6px; }
+.join-name input {
+  min-height: 44px; padding: 6px 12px; color: var(--text); font: inherit;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-small);
+}

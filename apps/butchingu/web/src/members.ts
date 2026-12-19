@@ -43,3 +43,7 @@ export async function inviteFailure(error: unknown) {
   const code = result.data.error;
   return code === "forbidden" || code === "invalid_input" ? "invalid" : code;
 }
+export function setDisplayName(groupId: string, name: string | null) {
+  return apiRequest(`${groupPath(groupId)}/display-name`, json("PUT", { display_name: name }));
+}
+export const displayNameLimit = 20;

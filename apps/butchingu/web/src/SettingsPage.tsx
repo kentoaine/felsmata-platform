@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Eye, Lock, Settings } from "lucide-react";
 import { levelLabels } from "./conditions";
 import { useDayRefresh } from "./dayRefresh";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
+import { displayNameLimit, setDisplayName } from "./members";
 import { PageHeader } from "./PageHeader";
 import { currentPolicyVersion, policyTexts } from "./sharePolicy";
 import {
   getShare as defaultGetShare, hideAllShares as defaultHideAllShares, listShares as defaultListShares,
   saveShare as defaultSaveShare, shareFailure, type Share, type ShareScope, type TeamShare,
 } from "./shares";
+import { listGroupMembers } from "./tasks";
 import type { Team } from "./teams";
 import "./tasks.css";
 
@@ -187,7 +189,71 @@ export function SettingsPage({ email, onSignOut, load = defaultLoadMyCondition }
   </main>;
 }
 
-export function SharePage({ team, teams, api = shareApi }: { team: Team; teams: readonly Team[]; api?: ShareApi }) {
+export interface NameApi {
+  load(groupId: string, userId: string): Promise<string | null>;
+  save(groupId: string, name: string | null): Promise<unknown>;
+}
+export const nameApi: NameApi = {
+  async load(groupId, userId) {
+    const { members } = await listGroupMembers(groupId);
+    return members.find(member => member.user_id === userId)?.display_name ?? null;
+  },
+  save: setDisplayName,
+};
+
+function DisplayNameCard({ team, userId, api }: { team: Team; userId: string; api: NameApi }) {
+  const [saved, setSaved] = useState<{ name: string | null } | null>();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [state, setState] = useState<"done" | "failed">();
+  const stopped = team.status === "stopped";
+  useEffect(() => {
+    if (stopped) return;
+    let active = true;
+    void api.load(team.id, userId).then(name => {
+      if (!active) return;
+      setSaved({ name });
+      setDraft(name ?? "");
+    }, () => { if (active) setSaved(null); });
+    return () => { active = false; };
+  }, [api, team.id, userId, stopped]);
+  const trimmed = draft.trim();
+  const tooLong = [...trimmed].length > displayNameLimit;
+  const changed = Boolean(saved) && (trimmed || null) !== saved?.name;
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy || tooLong || !changed) return;
+    setBusy(true);
+    setState(undefined);
+    try {
+      await api.save(team.id, trimmed || null);
+      setSaved({ name: trimmed || null });
+      setDraft(trimmed);
+      setState("done");
+    } catch {
+      setState("failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (stopped) return null;
+  return <section className="other-tasks" aria-labelledby="display-name"><h2 id="display-name">このチームでの名前</h2>
+    {saved === undefined ? <p role="status">読み込み中</p> : saved === null ? <p role="alert">名前を読み込めませんでした。</p>
+      : <form className="task-fields display-name" onSubmit={event => void save(event)}>
+        <label>名前（{displayNameLimit}字まで）<input value={draft} aria-invalid={tooLong} placeholder="未設定"
+          onChange={event => { setDraft(event.target.value); setState(undefined); }} /></label>
+        <small>チームのメンバーに見えます。入力した名前だけを使い、メールアドレスやアカウントの氏名は出しません。空にすると番号で表示します。</small>
+        {tooLong && <small role="alert">{displayNameLimit}字以内で入力してください。</small>}
+        {state === "done" && <p role="status">保存しました</p>}
+        {state === "failed" && <p role="alert">保存できませんでした。もう一度お試しください。</p>}
+        <div className="task-actions"><button type="submit" disabled={busy || tooLong || !changed}>名前を保存</button></div>
+      </form>}
+  </section>;
+}
+
+export function SharePage({ team, teams, userId, api = shareApi, names = nameApi }: {
+  team: Team; teams: readonly Team[]; userId: string; api?: ShareApi; names?: NameApi;
+}) {
   const [shares, setShares] = useState<TeamShare[] | null>();
   const [revision, setRevision] = useState(0);
   const [hiddenAll, setHiddenAll] = useState(0);
@@ -198,6 +264,7 @@ export function SharePage({ team, teams, api = shareApi }: { team: Team; teams: 
   }, [api, revision]);
   return <main className="content task-page">
     <PageHeader title="共有範囲" Icon={Eye} />
+    <DisplayNameCard key={team.id} team={team} userId={userId} api={names} />
     <ShareCard key={`${team.id}:${hiddenAll}`} team={team} api={api} onChanged={() => setRevision(value => value + 1)} />
     <OtherTeams teams={teams} current={team.id} shares={shares} />
     <HideAll api={api} onDone={() => { setShares(undefined); setHiddenAll(value => value + 1); setRevision(value => value + 1); }} />

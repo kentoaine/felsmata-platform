@@ -8,7 +8,7 @@ import { useDayRefresh } from "./dayRefresh";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { loadMyCondition as defaultLoadMyCondition, type LoadMyCondition, type MyCondition } from "./myCondition";
 import { listMyTasks as defaultListMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
-import { memberName, statusLabels, taskRepository, type Task, type TaskData, type TaskRepository } from "./tasks";
+import { statusLabels, unnamedMember, taskRepository, type Task, type TaskData, type TaskRepository } from "./tasks";
 import type { Team } from "./teams";
 import "./condition.css";
 import "./tasks.css";
@@ -94,7 +94,7 @@ export function MemberDetailPage({
   }, [team.id, memberId, self, tasks, conditions, revision, tick, stopped]);
 
   const back = <Link className="member-back" to={`/t/${encodeURIComponent(team.id)}/members`}><ArrowLeft aria-hidden="true" />メンバーに戻る</Link>;
-  const title = <PageHeader title={self ? "あなた" : memberName(memberId)} Icon={Users} />;
+  const title = <PageHeader title={self ? "あなた" : unnamedMember} Icon={Users} />;
   if (stopped) return <main className="content task-page">{back}{title}<p role="status">停止中のチームではメンバーの詳細を表示しません。</p></main>;
   if (!loaded) return <main className="content task-page">{back}{title}{loaded === null
     ? <div role="alert">メンバーを読み込めませんでした。<button onClick={() => { setLoaded(undefined); setRevision(value => value + 1); }}>再試行</button></div>
@@ -106,7 +106,7 @@ export function MemberDetailPage({
   }
   const assigned = loaded.data.tasks.filter((task: Task) => task.groupId === team.id && task.kind === "team" && task.assigneeIds.includes(memberId));
   return <main className="content task-page">{back}
-    <PageHeader title={self ? "あなた" : memberName(memberId)} Icon={Users}>
+    <PageHeader title={self ? "あなた" : member.name} Icon={Users}>
       <small>{member.role === "owner" ? "作成者" : "メンバー"}</small></PageHeader>
     <section className="other-tasks" aria-labelledby="member-today"><h2 id="member-today">今日</h2>
       {self ? <OwnToday load={loadMyCondition} tick={tick} />

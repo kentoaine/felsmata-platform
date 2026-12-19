@@ -68,7 +68,7 @@ it("未ログインでフラグメントを消し、Google から戻って参加
 
 it.each([
   ["app_required", "このアカウントでは FELSMATA アプリの利用が見つかりません。iPhone アプリと同じアカウント（Google か Apple）でログインしているか確かめてください。"],
-  ["pending", "owner の承認を待っています。"],
+  ["pending", "owner の承認を待っています。承認されたら、「共有範囲」でこのチームでの名前を付けられます。"],
   ["invite_expired", "招待リンクの期限が切れています。新しいリンクを依頼してください。"],
   ["invite_revoked", "招待リンクは取り消されました。新しいリンクを依頼してください。"],
   ["forbidden", "招待リンクが無効です。リンクを確認してください。"],
@@ -118,7 +118,7 @@ it("参加時の通信エラー後に同じリンクで再試行できる", asyn
   await screen.findByText("参加できませんでした。もう一度お試しください。");
   expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "参加する" }));
-  await screen.findByText("owner の承認を待っています。");
+  await screen.findByText("owner の承認を待っています。承認されたら、「共有範囲」でこのチームでの名前を付けられます。");
   expect(sessionStorage.getItem(inviteStorageKey)).toBeNull();
 });
 
@@ -131,4 +131,35 @@ it("プレビューの通信失敗後も、保存領域を空にしたまま同�
   fireEvent.click(retry);
   await screen.findByRole("heading", { name: "参加先 に参加します" });
   expect(request.mock.calls[1]).toEqual(request.mock.calls[0]);
+});
+
+it("参加時に入れた名前は、参加できたチームにだけ本人の名前として保存する", async () => {
+  const listTeams = vi.fn<ListTeams>().mockResolvedValueOnce([oldTeam]).mockResolvedValue([oldTeam, newTeam]);
+  request.mockResolvedValueOnce(Response.json({ name: newTeam.name }))
+    .mockResolvedValueOnce(Response.json({ status: "active" })).mockResolvedValue(Response.json({}));
+  history.replaceState(null, "", "/join#example");
+  open(listTeams);
+  const input = await screen.findByRole("textbox", { name: /このチームでの名前/ });
+  fireEvent.change(input, { target: { value: "名".repeat(21) } });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "参加する" }).disabled).toBe(true);
+  fireEvent.change(input, { target: { value: " さくら " } });
+  fireEvent.click(screen.getByRole("button", { name: "参加する" }));
+  await screen.findByRole("heading", { name: "タスク" });
+  expect(request.mock.calls[2]).toEqual(["/v1/groups/new/display-name", expect.objectContaining({
+    method: "PUT", body: JSON.stringify({ display_name: "さくら" }),
+  })]);
+});
+
+it("名前を保存できなかったときは参加したことと後で付けられることを伝え、チームへ進める", async () => {
+  const listTeams = vi.fn<ListTeams>().mockResolvedValueOnce([oldTeam]).mockResolvedValue([oldTeam, newTeam]);
+  request.mockResolvedValueOnce(Response.json({ name: newTeam.name }))
+    .mockResolvedValueOnce(Response.json({ status: "active" })).mockRejectedValueOnce(new Error())
+    .mockResolvedValue(Response.json({}));
+  history.replaceState(null, "", "/join#example");
+  open(listTeams);
+  fireEvent.change(await screen.findByRole("textbox", { name: /このチームでの名前/ }), { target: { value: "さくら" } });
+  fireEvent.click(screen.getByRole("button", { name: "参加する" }));
+  await screen.findByText("参加しました。名前を保存できませんでした。「共有範囲」で付けられます。");
+  fireEvent.click(screen.getByRole("link", { name: "参加先" }));
+  await screen.findByRole("heading", { name: "タスク" });
 });

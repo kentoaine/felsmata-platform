@@ -1,6 +1,6 @@
 import * as z from "zod/mini";
 import { apiRequest, readJson } from "./api";
-import { memberName } from "./tasks";
+import { listGroupMembers, memberLabels, unnamedMember } from "./tasks";
 
 // 他人に見せる段階だけを扱う。点数・回復の軸・実測値は API の応答に無く、来たら strictObject が拒む。
 export type Level = "good" | "steady" | "low";
@@ -30,9 +30,12 @@ const rows = z.object({ members: z.array(z.discriminatedUnion("state", [
 
 export const conditionRepository: ConditionRepository = {
   async load(groupId) {
-    const { members } = await readJson(apiRequest(`/v1/groups/${encodeURIComponent(groupId)}/conditions`), rows);
+    const [{ members }, team] = await Promise.all([
+      readJson(apiRequest(`/v1/groups/${encodeURIComponent(groupId)}/conditions`), rows), listGroupMembers(groupId),
+    ]);
+    const names = memberLabels(team.members);
     return members.map(row => {
-      const member = { id: row.user_id, name: memberName(row.user_id) };
+      const member = { id: row.user_id, name: names.get(row.user_id) ?? unnamedMember };
       return row.state === "shared"
         ? { ...member, state: row.state, level: row.level, axes: row.axes, updatedAt: row.updated_at }
         : { ...member, state: row.state };

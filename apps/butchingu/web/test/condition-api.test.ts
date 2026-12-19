@@ -8,21 +8,25 @@ afterEach(() => request.mockReset());
 const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const at = "2026-12-10T09:05:00+09:00";
 
-it("グループのコンディションの応答を画面の項目に変換する", async () => {
+it("グループのコンディションの応答を画面の項目に変換し、名前はメンバーの一覧から付ける", async () => {
+  const named = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
   request.mockResolvedValueOnce(Response.json({ members: [
     { user_id: id, state: "hidden" },
     { user_id: id, state: "waiting" },
     { user_id: id, state: "shared", level: "steady", axes: null, updated_at: at },
-    { user_id: id, state: "shared", level: "good", axes: { sleep: "high", schedule: null }, updated_at: at },
+    { user_id: named, state: "shared", level: "good", axes: { sleep: "high", schedule: null }, updated_at: at },
+  ] })).mockResolvedValueOnce(Response.json({ members: [
+    { user_id: id, role: "member", status: "active", joined_at: "2026-12-02T00:00:00Z", display_name: null },
+    { user_id: named, role: "owner", status: "active", joined_at: "2026-12-01T00:00:00Z", display_name: "さくら" },
   ] }));
-  const name = "メンバー 0f8fad5b";
+  const name = "メンバー 2";
   expect(await repo.load("g/1")).toEqual([
     { id, name, state: "hidden" },
     { id, name, state: "waiting" },
     { id, name, state: "shared", level: "steady", axes: null, updatedAt: at },
-    { id, name, state: "shared", level: "good", axes: { sleep: "high", schedule: null }, updatedAt: at },
+    { id: named, name: "さくら", state: "shared", level: "good", axes: { sleep: "high", schedule: null }, updatedAt: at },
   ]);
-  expect(request).toHaveBeenCalledWith("/v1/groups/g%2F1/conditions");
+  expect(request.mock.calls.map(([path]) => path)).toEqual(["/v1/groups/g%2F1/conditions", "/v1/groups/g%2F1/members"]);
 });
 
 it("点数・回復の軸・形の合わない行を含む応答を拒む", async () => {
@@ -36,7 +40,7 @@ it("点数・回復の軸・形の合わない行を含む応答を拒む", asyn
     { ...shared, level: "great" },
     { ...shared, updated_at: "yesterday" },
   ]) {
-    request.mockResolvedValueOnce(Response.json({ members: [row] }));
+    request.mockResolvedValueOnce(Response.json({ members: [row] })).mockResolvedValueOnce(Response.json({ members: [] }));
     await expect(repo.load("g")).rejects.toThrow();
   }
 });

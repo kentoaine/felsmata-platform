@@ -41,9 +41,9 @@ it("owner は承認待ちのメンバーを承認し、取り外せる", async (
   open([me, other]);
   const list = within(await screen.findByRole("list"));
   expect(list.getByText("あなた")).toBeTruthy();
-  expect(list.getByText("メンバー other")).toBeTruthy();
+  expect(list.getByText("メンバー 2")).toBeTruthy();
   expect(list.getByText("承認待ち")).toBeTruthy();
-  expect(list.getByText("メンバー other").closest("a")).toBeNull();
+  expect(list.getByText("メンバー 2").closest("a")).toBeNull();
   expect(list.getByText("あなた").closest("a")?.getAttribute("href")).toBe("/t/g/members/me");
   reply("POST", path + "/other/approve", ok);
   routes.set(`GET ${path}`, [body({ members: [me, { ...other, status: "active" }] })]);
@@ -52,7 +52,7 @@ it("owner は承認待ちのメンバーを承認し、取り外せる", async (
   reply("DELETE", path + "/other", ok);
   routes.set(`GET ${path}`, [body({ members: [me] })]);
   fireEvent.click(screen.getByRole("button", { name: "外す" }));
-  await waitFor(() => expect(screen.queryByText("メンバー other")).toBeNull());
+  await waitFor(() => expect(screen.queryByText("メンバー 2")).toBeNull());
   const memberCalls = () => request.mock.calls.filter(([url]) => url !== invitesPath);
   await waitFor(() => expect(memberCalls()).toHaveLength(5));
   expect(memberCalls()).toEqual([
@@ -97,7 +97,7 @@ it("owner は発行済みのリンクを日時で確認し、選んだリンク�
 
 it("一般メンバーには一覧だけが見える", async () => {
   open([{ ...me, role: "member" }, { ...other, status: "active" }]);
-  await screen.findByText("メンバー other");
+  await screen.findByText("メンバー 2");
   expect(screen.queryByRole("button", { name: /招待リンク|承認|外す/ })).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(request).not.toHaveBeenCalledWith(invitesPath);
@@ -126,6 +126,19 @@ it("owner には、招待した人に必要な条件を招待リンクの近く�
 
 it("一般メンバーには条件の案内を出さない", async () => {
   open([{ ...me, role: "member" }, { ...other, status: "active" }]);
-  await screen.findByText("メンバー other");
+  await screen.findByText("メンバー 2");
   expect(screen.queryByText(requirement)).toBeNull();
+});
+
+it("本人が付けた表示名で出し、付けていない人は参加した順の番号で出す", async () => {
+  open([
+    { ...me, joined_at: "2026-12-01T00:00:00Z", display_name: null },
+    { user_id: "b-id", role: "member", status: "active", joined_at: "2026-12-03T00:00:00Z", display_name: null },
+    { user_id: "a-id", role: "member", status: "active", joined_at: "2026-12-02T00:00:00Z", display_name: "さくら" },
+    { ...other, display_name: "もみじ" },
+  ]);
+  const list = within(await screen.findByRole("list"));
+  await list.findByText("さくら");
+  expect(list.getAllByRole("listitem").map(item => item.querySelector("a, span")?.textContent)).toEqual(["あなた", "メンバー 3", "さくら", "もみじ"]);
+  expect(screen.queryByText(/b-id|a-id/)).toBeNull();
 });
