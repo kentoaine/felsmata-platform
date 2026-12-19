@@ -28,6 +28,7 @@ declare
   grp uuid := md5('meeting-group')::uuid;
   other_group uuid := md5('meeting-other')::uuid;
   meeting uuid; second_meeting uuid; actor uuid; fields jsonb;
+  imported uuid; event_key text := repeat('b', 64);
   draft jsonb := '{"title":"打ち合わせ","start_at":"2026-12-19T01:00:00Z","end_at":"2026-12-19T02:00:00Z",
     "meeting_url":"https://meet.example.invalid/room?key=1#section"}';
 begin
@@ -37,6 +38,38 @@ begin
     raise exception '匿名に会議の権限がある';
   end if;
   perform pg_temp.login(author);
+  if has_column_privilege('fm_group_meetings', 'google_event_key', 'update') then
+    raise exception '取り込み元を差し替えられる';
+  end if;
+  begin
+    perform fm_group_save_meeting(grp, null, draft || '{"google_event_key":"raw-id"}');
+    raise exception '照合用の値以外が保存された';
+  exception when check_violation then null;
+  end;
+  fields := draft || jsonb_build_object('google_event_key', event_key);
+  select id into strict imported from fm_group_save_meeting(grp, null, fields);
+  perform fm_group_save_meeting(grp, imported, '{"title":"変更後","google_event_key":null}');
+  if not exists (select from fm_group_meetings where id = imported and title = '変更後' and google_event_key = event_key)
+      or exists (select from fm_group_meeting_participants where meeting_id = imported) then
+    raise exception '編集で照合用の値が失われたか、取り込み時に参加者が追加された';
+  end if;
+  perform pg_temp.login(peer);
+  begin
+    perform fm_group_save_meeting(grp, null, fields);
+    raise exception '別のメンバーが同じ予定を二重に登録できた';
+  exception when unique_violation then null;
+  end;
+  perform pg_temp.login(outsider);
+  if exists (select from fm_group_meetings where google_event_key = event_key) then
+    raise exception '所属外の取り込みが見える';
+  end if;
+  perform fm_group_save_meeting(other_group, null, fields);
+  perform pg_temp.login(author);
+  delete from fm_group_meetings where id = imported;
+  perform fm_group_save_meeting(grp, null, fields);
+  if (select count(*) from fm_group_meetings where google_event_key = event_key) <> 1 then
+    raise exception '削除後の再登録かグループごとの絞り込みができない';
+  end if;
   select id into strict meeting from fm_group_save_meeting(grp, null, draft, array[author,peer]);
   if not exists (select from fm_group_meetings where id = meeting and created_by = author and created_at = updated_at)
     then raise exception '作成者か作成日時が違う'; end if;
