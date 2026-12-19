@@ -1,151 +1,152 @@
 \set ON_ERROR_STOP on
 begin;
-insert into auth.users values ('00000000-0000-0000-0000-0000000000e1'), ('00000000-0000-0000-0000-0000000000e2');
-set local role authenticated;
-set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
-
 do $$
-declare
-  call uuid;
-  added uuid;
-  changed uuid;
-  legacy uuid;
-  original uuid;
-  older uuid;
-  qx uuid;
-  qy uuid;
-  stale uuid;
-  x real[] := array[1,0]::real[] || array_fill(0::real, array[1534]);
-  y real[] := array[0,1]::real[] || array_fill(0::real, array[1534]);
-  mixed real[] := array[0.6,0.8]::real[] || array_fill(0::real, array[1534]);
-  unrelated real[] := array[0,0,1]::real[] || array_fill(0::real, array[1533]);
-  ranked text[];
-  preference text;
+declare u uuid := md5('embedding-seed')::uuid; permission regprocedure;
 begin
-  insert into public.fm_memories(kind, body, context_kind) values ('long', '変更前', 'fact') returning id into original;
-  insert into public.fm_memory_embeddings(memory_id, model, embedding) values (original, 'current', x);
-  insert into public.fm_memories(kind, body, created_at) values ('long', '別の通話', now() + interval '1 minute') returning id into older;
-  insert into public.fm_memory_embeddings(memory_id, model, embedding) values (older, 'previous', x);
-  insert into public.fm_memories(kind, body, context_kind) values ('long', '好み', 'way'), ('short', '短期', null);
-
-  insert into public.fm_calls(kind) values ('manual') returning id into call;
-  insert into public.fm_call_items(call_id, item_group, title, detail) values
-    (call, 'memory', '追加', '{"memoryChange":{"action":"add","contextKind":"fact","context":null}}') returning id into added;
-  insert into public.fm_call_items(call_id, item_group, title, detail) values
-    (call, 'memory', '変更後', jsonb_build_object('memoryChange',
-      jsonb_build_object('action', 'update', 'before', '変更前', 'id', original, 'contextKind', 'fact'))) returning id into changed;
-  insert into public.fm_call_items(call_id, item_group, title) values (call, 'memory', '従来形式') returning id into legacy;
-  insert into public.fm_call_items(call_id, item_group, title) values (call, 'memory', '却下');
-  if public.fm_apply_call_review(call, array[added, changed, legacy], '[]', '[]', '[]',
-      jsonb_build_array(jsonb_build_object('item_id', legacy, 'kind', 'long', 'body', '従来形式')), '[]', '{}', true)
-      is distinct from 3 then raise exception '承認した件数が違う'; end if;
-  if (select count(*) from public.fm_missing_memory_embeddings(call, 'current', 0, 100)) <> 4
-    or (select count(*) from public.fm_missing_memory_embeddings(call, 'current', 0, 3)
-          where body in ('追加', '変更後', '従来形式')) <> 3
-    or (select id from public.fm_missing_memory_embeddings(call, 'current', 3, 1)) is distinct from older
-    then raise exception '今回の3経路の事実を既存分より優先していない'; end if;
-  if exists (select 1 from public.fm_memory_embeddings where memory_id = original)
-    or public.fm_save_memory_embedding(original, encode(sha256(convert_to('変更前','UTF8')), 'hex'), 'current', x)
-    then raise exception '変更前の埋め込みが残った、または書き戻せた'; end if;
-  if not public.fm_save_memory_embedding(original, encode(sha256(convert_to('変更後','UTF8')), 'hex'), 'current', y)
-    then raise exception '変更後の本文の保存に失敗'; end if;
-  insert into public.fm_memory_embeddings(memory_id, model, embedding)
-    select id, 'current', case when body = '従来形式' then mixed else unrelated end
-    from public.fm_memories where body in ('追加', '従来形式');
-  if (select count(*) from public.fm_missing_memory_embeddings(call, 'current', 0, 100)) <> 1
-    then raise exception '現行モデルで保存済みの記憶が再度候補に出た'; end if;
-
-  insert into public.fm_query_embeddings(text_hash, model, embedding) values (repeat('a',64), 'current', x) returning id into qx;
-  insert into public.fm_query_embeddings(text_hash, model, embedding) values (repeat('b',64), 'current', y) returning id into qy;
-  insert into public.fm_query_embeddings(text_hash, model, embedding) values (repeat('a',64), 'previous', x) returning id into stale;
-  select array_agg(body) into ranked from public.fm_search_call_memories(array[qx,qy,stale], 'current', 16);
-  if ranked is distinct from array['変更後', '従来形式', '追加']
-    or (select body from public.fm_search_call_memories(array[qx], 'current', 1)) is distinct from '従来形式'
-    or exists (select 1 from public.fm_search_call_memories(array[stale], 'current', 16))
-    or (select body from public.fm_search_call_memories(array[stale], 'previous', 16)) is distinct from '別の通話'
-    then raise exception '最大の内積の順、上限、またはモデルが違う'; end if;
-  if exists (select 1 from public.fm_search_call_memories(array[qx,qy], 'current', 16) m where to_jsonb(m) ? 'embedding')
-    then raise exception '検索結果がベクトルを含む'; end if;
-
-  foreach preference in array array['place','time','way'] loop
-    update public.fm_memories set context_kind = preference,
-      context = case when preference <> 'way' then '{}'::jsonb end where id = original;
-    if exists (select 1 from public.fm_memory_embeddings where memory_id = original)
-      or public.fm_save_memory_embedding(original, encode(sha256(convert_to('変更後','UTF8')), 'hex'), 'current', x)
-      then raise exception '事実からの変更で埋め込みが失効しなかった'; end if;
-    update public.fm_memories set context_kind = 'fact', context = null where id = original;
-    insert into public.fm_memory_embeddings(memory_id, model, embedding) values (original, 'current', x);
+  if (select count(*) from pg_attribute where attname = 'embedding'
+      and attrelid in ('public.fm_query_embeddings'::regclass,'public.fm_memory_embeddings'::regclass,
+        'public.fm_task_embeddings'::regclass)
+      and atttypid = 'extensions.vector'::regtype and atttypmod = 1536) <> 3
+    or (select extensions.vector_norm(embedding) from fm_memory_embeddings where memory_id = md5('embedded-fact')::uuid)
+      is distinct from 5::float8
+    or (select extensions.vector_norm(embedding) from fm_query_embeddings where user_id = u) is distinct from 5::float8
+    or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'task') <> 2
+    or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'memory') <> 3
+    or exists (select from fm_private.embedding_jobs where item_id in (md5('embedded-fact')::uuid, md5('seed-short')::uuid))
+    or public.fm_claim_embedding(u, null) is not null then raise exception '型・既存データの移行または未同意分の扱いが違う'; end if;
+  foreach permission in array array['fm_claim_embedding(uuid,uuid)'::regprocedure,
+    'fm_finish_embedding(uuid,text,extensions.vector)'::regprocedure, 'fm_reserve_query_embeddings(uuid,int)'::regprocedure,
+    'fm_claim_memory_rank(uuid,uuid)'::regprocedure, 'fm_finish_memory_rank(uuid,int[])'::regprocedure] loop
+    if has_function_privilege('anon', permission, 'execute') or has_function_privilege('authenticated', permission, 'execute')
+      or not has_function_privilege('service_role', permission, 'execute') then raise exception '処理専用 RPC の権限 %', permission; end if;
   end loop;
-  update public.fm_memories set body = body where id = original;
-  if not exists (select 1 from public.fm_memory_embeddings where memory_id = original)
-    then raise exception '本文が同じなのに失効した'; end if;
-  delete from public.fm_memories where id = original;
-  if exists (select 1 from public.fm_memory_embeddings where memory_id = original)
-    then raise exception '記憶を消しても埋め込みが残った'; end if;
-  begin
-    update public.fm_memory_embeddings set embedding = array[1]::real[] where memory_id = older;
-    raise exception '次元の違う事実の埋め込みを保存できた';
-  exception when check_violation then null; end;
-  begin
-    update public.fm_query_embeddings set embedding = array[1]::real[] where id = qx;
-    raise exception '次元の違う問いの埋め込みを保存できた';
-  exception when check_violation then null; end;
-  perform set_config('test.owned_query', qx::text, true);
-  perform set_config('test.owned_memory', older::text, true);
-end
-$$;
-
-set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e2';
+  foreach permission in array array['fm_related_task_memories(uuid[],text[],text,int)'::regprocedure,
+    'fm_memory_search_status(text)'::regprocedure] loop
+    if has_function_privilege('anon',permission,'execute') or has_function_privilege('service_role',permission,'execute')
+      or not has_function_privilege('authenticated',permission,'execute') then raise exception '本人の RPC の権限 %', permission; end if;
+  end loop;
+  if has_table_privilege('authenticated','fm_private.embedding_jobs','select,insert,update,delete')
+    or has_table_privilege('authenticated','fm_private.embedding_requests','select,insert,update,delete')
+    or has_table_privilege('authenticated','fm_memory_embeddings','insert,update,delete')
+    or has_table_privilege('authenticated','fm_task_embeddings','insert,update,delete')
+    or has_table_privilege('authenticated','fm_task_memory_links','insert,update,delete')
+    then raise exception '処理待ち・計算結果への直接書き込みが可能'; end if;
+end $$;
+insert into auth.users values (md5('embedding-a')::uuid), (md5('embedding-b')::uuid);
+set local role authenticated;
+select set_config('request.jwt.claim.sub', md5('embedding-a')::uuid::text, true);
 do $$
 declare
-  other_query uuid := current_setting('test.owned_query')::uuid;
-  other_memory uuid := current_setting('test.owned_memory')::uuid;
-  own uuid;
-  v real[] := array[1::real] || array_fill(0::real, array[1535]);
+  u uuid := auth.uid(); v uuid := md5('embedding-b')::uuid;
+  call uuid; added uuid; changed uuid; legacy uuid; original uuid; job jsonb; previous uuid;
+  vec extensions.vector := (array[1]::real[] || array_fill(0::real,array[1535]))::extensions.vector;
+  model text := 'sarashina3-embedding'; reply jsonb; seen text[] := '{}';
 begin
-  if exists (select 1 from public.fm_memory_embeddings) or exists (select 1 from public.fm_query_embeddings)
-    or exists (select 1 from public.fm_missing_memory_embeddings(gen_random_uuid(), 'current', 0, 100))
-    then raise exception '他人の行を読めた'; end if;
+  insert into fm_profiles(user_id,ai_consent_version,ai_consent_at) values (u,'ai-v1',now());
+  insert into fm_memories(kind,body,context_kind) values ('long','変更前','fact') returning id into original;
+  insert into fm_memories(kind,body,context_kind) values ('long','好み','way'),('short','短期',null);
+  insert into fm_calls(kind) values ('manual') returning id into call;
+  insert into fm_call_items(call_id,item_group,title,detail) values
+    (call,'memory','追加','{"memoryChange":{"action":"add","contextKind":"fact","context":null}}') returning id into added;
+  insert into fm_call_items(call_id,item_group,title,detail) values
+    (call,'memory','変更後',jsonb_build_object('memoryChange',
+      jsonb_build_object('action','update','before','変更前','id',original,'contextKind','fact'))) returning id into changed;
+  insert into fm_call_items(call_id,item_group,title) values (call,'memory','従来形式') returning id into legacy;
+  insert into fm_call_items(call_id,item_group,title) values (call,'memory','却下');
+  if fm_apply_call_review(call,array[added,changed,legacy],'[]','[]','[]',
+    jsonb_build_array(jsonb_build_object('item_id',legacy,'kind','long','body','従来形式')),'[]','{}',true)
+    is distinct from 3 then raise exception '承認件数'; end if;
+
+  set local role service_role;
+  if fm_claim_embedding(u,null) is not null or fm_reserve_query_embeddings(u,1) <> 0
+    then raise exception '旧版の同意で取得できた'; end if;
+  set local role authenticated;
+  update fm_profiles set ai_consent_version = 'ai-v2';
+  set local role service_role;
+  for i in 1..4 loop
+    job := fm_claim_embedding(u,null);
+    seen := array_append(seen,job->>'body');
+    if job is null or job->>'kind' <> 'memory' or not fm_finish_embedding((job->>'ticket')::uuid,model,vec)
+      then raise exception '保存失敗'; end if;
+  end loop;
+  if not (seen @> array['追加','変更後','従来形式','好み']) or fm_claim_embedding(u,null) is not null
+    then raise exception '却下と短期を除く承認分が違う'; end if;
+
+  set local role authenticated;
+  update fm_memories set body = body where id = original;
+  if (select count(*) from fm_memory_embeddings) <> 4 then raise exception '無変更でも失効'; end if;
+  update fm_memories set body = '中間' where id = original;
+  set local role service_role;
+  previous := (fm_claim_embedding(u,null)->>'ticket')::uuid;
+  if previous is null or fm_claim_embedding(u,null) is not null then raise exception '二重取得'; end if;
+  set local role authenticated;
+  update fm_memories set body = '最終' where id = original;
+  set local role service_role;
+  job := fm_claim_embedding(u,null);
+  if fm_finish_embedding(previous,model,vec) or job->>'body' is distinct from '最終' then raise exception '変更前の書き戻し'; end if;
+  set local role authenticated;
+  update fm_profiles set ai_consent_version = null, ai_consent_at = null;
   begin
-    insert into public.fm_memory_embeddings(memory_id, model, embedding) values (other_memory, 'current', v);
-    raise exception '他人の記憶に書き込めた';
+    insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('e',64),model,vec);
+    raise exception '同意撤回後に予定の埋め込みを保存できた';
   exception when insufficient_privilege then null; end;
+  set local role service_role;
+  if fm_finish_embedding((job->>'ticket')::uuid,model,vec) then raise exception '同意撤回中に書き戻せた'; end if;
+  set local role authenticated;
+  update fm_profiles set ai_consent_version = 'ai-v2', ai_consent_at = now();
+  set local role service_role;
+  previous := (job->>'ticket')::uuid;
+  if fm_finish_embedding(previous,model,vec) then raise exception '再同意後に撤回前の結果を保存できた'; end if;
+  job := fm_claim_embedding(u,null);
+  if job is null then raise exception '再同意時に取得できない'; end if;
+  set local role postgres;
+  update fm_private.embedding_jobs set ready_at = now() - interval '1 second' where item_id = original;
+  set local role service_role;
+  previous := (job->>'ticket')::uuid;
+  job := fm_claim_embedding(u,null);
+  if job is null or fm_finish_embedding(previous,model,vec) then raise exception '回収時の古い結果を保存できた'; end if;
   begin
-    insert into public.fm_query_embeddings(user_id, text_hash, model, embedding)
-      values ('00000000-0000-0000-0000-0000000000e1', repeat('d',64), 'current', v);
+    perform fm_finish_embedding((job->>'ticket')::uuid,model,'[1]'::extensions.vector);
+    raise exception '次元が違う';
+  exception when data_exception then null; end;
+  if not fm_finish_embedding((job->>'ticket')::uuid,model,null) or fm_claim_embedding(u,null) is not null
+    then raise exception '対象外の文を毎回拾う'; end if;
+  set local role authenticated;
+  if exists (select from fm_memory_embeddings where memory_id = original) then raise exception '変更前が残存'; end if;
+  insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('a',64),model,vec);
+  insert into fm_query_embeddings(text_hash,model,embedding,used_at)
+    select lpad(i::text,64,'0'),model,vec,now()-i*interval '1 minute' from generate_series(1,127) i;
+  update fm_query_embeddings set used_at = now() where text_hash = lpad('127',64,'0');
+  insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('f',64),model,vec);
+  if (select count(*) from fm_query_embeddings) <> 128
+    or exists (select from fm_query_embeddings where text_hash = lpad('126',64,'0'))
+    or not exists (select from fm_query_embeddings where text_hash = lpad('127',64,'0'))
+    then raise exception '問いの使用順'; end if;
+  begin
+    insert into fm_query_embeddings(text_hash,model,embedding) values (repeat('b',64),model,'[1]');
+    raise exception '問いの次元が違う';
+  exception when data_exception then null; end;
+  begin
+    insert into fm_query_embeddings(user_id,text_hash,model,embedding) values (v,repeat('d',64),model,vec);
     raise exception '他人のキャッシュを作成できた';
   exception when insufficient_privilege then null; end;
-  insert into public.fm_memories(kind, body) values ('long', '別の利用者の事実') returning id into own;
-  insert into public.fm_memory_embeddings(memory_id, model, embedding) values (own, 'current', v);
-  if exists (select 1 from public.fm_search_call_memories(array[other_query], 'current', 16))
-    then raise exception '他人の問いを使えた'; end if;
-  insert into public.fm_query_embeddings(text_hash, model, embedding) values (repeat('a',64), 'current', v);
-  insert into public.fm_query_embeddings(text_hash, model, embedding, used_at)
-    select lpad(i::text, 64, '0'), 'current', v, now() - i * interval '1 minute' from generate_series(1,127) i;
-  update public.fm_query_embeddings set used_at = now() where text_hash = lpad('127',64,'0');
-  insert into public.fm_query_embeddings(text_hash, model, embedding) values (repeat('f',64), 'current', v);
-  if (select count(*) from public.fm_query_embeddings) <> 128
-    or exists (select 1 from public.fm_query_embeddings where text_hash = lpad('126',64,'0'))
-    or not exists (select 1 from public.fm_query_embeddings where text_hash = lpad('127',64,'0'))
-    then raise exception '最終使用日が一番古い問いを削除していない'; end if;
-end
-$$;
+  perform set_config('request.jwt.claim.sub',v::text,true);
+  reply := fm_memory_search_status(model);
+  if exists (select from fm_memory_embeddings) or exists (select from fm_query_embeddings)
+    or reply->>'memoryCount' <> '0' or reply->'tasks' <> '[]'::jsonb then raise exception '他人の行を読めた'; end if;
 
-set local request.jwt.claim.sub = '00000000-0000-0000-0000-0000000000e1';
-do $$
-begin
-  if (select count(*) from public.fm_query_embeddings) <> 3
-    or (select count(*) from public.fm_search_call_memories(array[current_setting('test.owned_query')::uuid], 'current', 16)) <> 2
-    then raise exception '他人の記憶が混ざった、または本人の問いが消えた'; end if;
-end
-$$;
-set local role anon;
-do $$
-begin
-  perform public.fm_search_call_memories('{}', 'current', 16);
-  raise exception 'anon が検索できた';
-exception when insufficient_privilege then null;
-end
-$$;
+  set local role postgres;
+  delete from fm_private.embedding_requests;
+  set local role service_role;
+  if fm_reserve_query_embeddings(v,8) <> 0 then raise exception '同意なしで予約できた'; end if;
+  for i in 1..7 loop
+    if fm_reserve_query_embeddings(u,8) <> 8 then raise exception '送信枠不足'; end if;
+  end loop;
+  if fm_reserve_query_embeddings(u,8) <> 4 or fm_reserve_query_embeddings(u,1) <> 0 then raise exception '60件を超えて予約'; end if;
+  set local role postgres;
+  update fm_private.embedding_requests set reserved_at = now() - interval '61 seconds';
+  if fm_reserve_query_embeddings(u,1) <> 1 then raise exception '送信枠が戻らない'; end if;
+end $$;
 rollback;
+delete from auth.users where id = md5('embedding-seed')::uuid;
 select 'memory embeddings ok' as result;

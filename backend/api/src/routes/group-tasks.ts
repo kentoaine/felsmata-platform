@@ -5,6 +5,7 @@ import type { Db } from "../db";
 import { loadGroupConditions } from "../group-conditions";
 import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
 import { HttpError } from "../http";
+import { indexAfterSave } from "../memory-background";
 import { suggestDistribution } from "../task-distribution";
 
 const uuid = z.uuid();
@@ -125,6 +126,7 @@ export const groupTasks = new Hono<AppEnv>()
     const params = c.req.valid("param");
     one(await c.var.db.select("fm_group_tasks", `${itemFilter(params)}&select=id`, z.object({ id: uuid })));
     const id = await c.var.db.rpc("fm_group_plan_task", { p_group_task_id: params.id }, uuid);
+    indexAfterSave(c);
     return c.json({ fm_task_id: id }, 201);
   })
   .patch("/:groupId/tasks/:id", validate("param", itemParam), validate("json", taskPatch), async (c) =>

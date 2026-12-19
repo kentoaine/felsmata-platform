@@ -7,6 +7,7 @@ import { sendConditionNotices } from "./condition-notices";
 import type { Env } from "./env";
 import { butchinguWebOrigin, noStore } from "./group-http";
 import { HttpError } from "./http";
+import { catchUpMemoryIndex } from "./memory-background";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { focusSessions } from "./routes/focus-sessions";
@@ -99,5 +100,6 @@ export default {
   scheduled: (_controller, env, ctx) => {
     ctx.waitUntil(sweepConversations(env));
     ctx.waitUntil(sendConditionNotices(env));
+    ctx.waitUntil(catchUpMemoryIndex(env));
   },
 } satisfies ExportedHandler<Env>;

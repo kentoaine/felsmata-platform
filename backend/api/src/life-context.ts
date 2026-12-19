@@ -1,9 +1,9 @@
 import { z } from "zod";
+import { hasStoredAIConsent } from "./ai-consent";
 import type { Db } from "./db";
 import { memoryContext } from "./memory-context";
 import type { MemoryRow } from "./models";
 import { askStructured } from "./openai";
-import { hasStoredAIConsent } from "./routes/profile";
 
 export const MAX_MEMORY_CHANGES = 5;
 const body = z.string().trim().min(1).max(200);

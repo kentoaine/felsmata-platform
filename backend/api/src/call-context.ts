@@ -1,4 +1,5 @@
 import { addDays, chooseTaskQuestion, conditionDrivers, FOCUS_MS, localDate, nextAction, planDayStart, type AxisKind, type Block, type ConditionAxes } from "@felsmata/rhythm";
+import { hasAIConsent } from "./ai-consent";
 import type { PreviousStart } from "./call-agreements";
 import { selectCallMemories } from "./call-memories";
 import { chooseCallReason, describeReason, nextDayLabel, safeTaskTitle } from "./call-reason";
@@ -8,7 +9,6 @@ import { eveningGoal, type eveningCandidates, type PriorityTask } from "./evenin
 import type { CallStyle } from "./call-style";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "./models";
 import { missedLabel, type MissedCall } from "./ring-history";
-import { hasAIConsent } from "./routes/profile";
 import { knownActionCount, taskActions } from "./task-actions";
 import { taskKindsForCall, taskWeightsText } from "./task-kind-text";
 
@@ -28,7 +28,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   categories: string[];
   recentSummaries: string[];
   memories: MemoryRow[];
-  relatedFacts?: MemoryRow[];
+  relatedMemories?: MemoryRow[];
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
@@ -190,17 +190,15 @@ function callWork(input: CallContextInput) {
   return { target, work };
 }
 
-export function callMemoryTitles(input: CallContextInput): string[] {
+export function callMemorySources(input: CallContextInput) {
   const { target, work } = callWork(input);
-  const open = new Map(input.tasks.filter(task => task.status === "open" && !task.completed_at).map(task => [task.id, task.title]));
-  const first = [target?.id, ...(input.eveningTasks ?? []).map(task => task.id), work[0]?.taskId];
-  const names = (ids: (string | undefined)[]) => ids.flatMap(id => id ? open.get(id) ?? [] : []);
-  return [
-    ...names(first),
-    ...fixedEvents(input).map(event => event.title),
-    ...names(work.slice(1).map(block => block.taskId)),
-    ...open.values(),
-  ];
+  const open = new Map(input.tasks.filter(task => task.status === "open" && !task.completed_at).map(task => [task.id, task]));
+  const order = new Set([target?.id, ...(input.eveningTasks ?? []).map(task => task.id),
+    ...work.map(block => block.taskId), ...open.keys()]);
+  return {
+    tasks: [...order].flatMap(id => id ? open.get(id) ?? [] : []),
+    eventTitles: fixedEvents(input).map(event => event.title),
+  };
 }
 
 function opening(input: CallContextInput, reason: ReturnType<typeof describeReason> | undefined, random: () => number,
