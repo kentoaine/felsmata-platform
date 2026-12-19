@@ -39,11 +39,12 @@ struct SampleTasks {
                  }),
             task("メールの返信", goal: "返信を送信した。", due: 0, category: 2,
                  nodes: [TaskNode(id: UUID(), title: "返信を送る", isAction: true, position: 0)]),
-            task("研究室の資料を確認する", goal: "", due: 0, category: 1, source: "call"),
+            task("研究室の資料を確認する", goal: "", due: 0, category: 1, source: "mcp"),
             task("ミーティングの日程を返信する", goal: "", due: 0, category: 2, source: "watch"),
         ]
         rows[0].plannedAt = now
         rows[0].fmTaskPhases = [.init(id: skipped, skipped: true)]
+        rows[3].origin = .init(kind: "mail", label: "資料の案内", excerpt: "抜粋の表示例", url: "https://example.com/")
     }
 
     mutating func create(_ input: NewTaskInput) -> TaskDTO {

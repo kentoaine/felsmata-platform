@@ -79,6 +79,7 @@
 		64AB4E88F5A2080B80170AC5 /* DeviceSources.swift in Sources */ = {isa = PBXBuildFile; fileRef = A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */; };
 		6535BD17158B9DCF76D66863 /* TaskTreeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A67F713FF7629F243DF5C2D0 /* TaskTreeTests.swift */; };
 		654BEE3F496F7AA48DDFF7B5 /* BackgroundSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109ACE5AC7ADAA56B89E0447 /* BackgroundSync.swift */; };
+		67068A2906D91A755247865F /* InboxOriginTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2247F9570A308AD1131683A /* InboxOriginTests.swift */; };
 		674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */; };
 		684A7A9C520B838C17D30ABC /* TaskNodeEditingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D86AF8D57710385E1571AB /* TaskNodeEditingTests.swift */; };
 		68D1A523E89B1E09212AE35D /* ReminderAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 153FF1BCE032CC305CB7BFA5 /* ReminderAccess.swift */; };
@@ -374,6 +375,7 @@
 		AB29F0C07A92E2C171F1710E /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		ADAFC8E636D5794DDBF99167 /* ClockTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClockTime.swift; sourceTree = "<group>"; };
 		AE289B38E23855B34EBC511F /* FocusSessionLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusSessionLogTests.swift; sourceTree = "<group>"; };
+		B2247F9570A308AD1131683A /* InboxOriginTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InboxOriginTests.swift; sourceTree = "<group>"; };
 		B2A52147C4EA01F689D5586F /* LifeBlockSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlockSchedule.swift; sourceTree = "<group>"; };
 		B3E1819B92035B854681DA25 /* SleepSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SleepSettings.swift; sourceTree = "<group>"; };
 		B41D749B1B411EF2A79F9C28 /* SignInNonce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInNonce.swift; sourceTree = "<group>"; };
@@ -498,6 +500,7 @@
 				36CB8F4C8028A5CBA837DEA7 /* EventEndTests.swift */,
 				62782E211BC73E42E09C6EF9 /* FocusRecoveryTests.swift */,
 				AE289B38E23855B34EBC511F /* FocusSessionLogTests.swift */,
+				B2247F9570A308AD1131683A /* InboxOriginTests.swift */,
 				2A52AB0136BA5D068E537912 /* LifeBlockDatabaseTests.swift */,
 				1EFB9D1259631FF171C65CC7 /* LifeBlockPresentationTests.swift */,
 				FB086D0B9121C8938A9F68BE /* LifeBlockScheduleTests.swift */,
@@ -1145,6 +1148,7 @@
 				1FFF5D6EB61A6AAA4AC4383C /* EventEndTests.swift in Sources */,
 				EDE0A7D3FC96D9B9E46201D2 /* FocusRecoveryTests.swift in Sources */,
 				E9C4D50DB19313434D0BC6B5 /* FocusSessionLogTests.swift in Sources */,
+				67068A2906D91A755247865F /* InboxOriginTests.swift in Sources */,
 				CCCC87F4192CC2AA76A9FA4C /* LifeBlockDatabaseTests.swift in Sources */,
 				2DF757D4450CE6E959CEE230 /* LifeBlockPresentationTests.swift in Sources */,
 				722979AC94617D2649D5CF6A /* LifeBlockScheduleTests.swift in Sources */,
