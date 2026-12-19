@@ -15,6 +15,7 @@ struct TaskItem: Identifiable, Equatable {
     var statusIsDone: Bool
     var decomposeFailed = false
     var tree = TaskTree([])
+    var questions: [TaskQuestion] = []
 
     var nodes: [TaskNode] {
         get { tree.nodes }
@@ -189,7 +190,8 @@ enum TaskMapping {
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,
             decomposeFailed: task.decomposeFailed ?? false,
-            tree: TaskTree(nodes))
+            tree: TaskTree(nodes),
+            questions: TaskQuestion.pending(task.fmTaskQuestions))
     }
 
     static func inboxSymbol(source: String) -> String {
