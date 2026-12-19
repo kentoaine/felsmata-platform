@@ -124,6 +124,7 @@
 		A76784A92D9B1E38EDF563AF /* MetricDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD3497FA5A49B7A65A0378B8 /* MetricDetailView.swift */; };
 		A8A6A8B40D77DB98E5ACFD14 /* LifecycleRefresh.swift in Sources */ = {isa = PBXBuildFile; fileRef = 570501EF48F5A21F0BF9C507 /* LifecycleRefresh.swift */; };
 		A8B5CBB60D170C5B1A34595D /* LogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 364C19EE51FC84BEA009CA84 /* LogicTests.swift */; };
+		A9846ACE094D61B8B48D1CB7 /* NotionImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FEC06A95344540D2DA0FBF /* NotionImportTests.swift */; };
 		AC2A0F80F1B2F15DE9FCA755 /* CallSlotTools.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2602DBD073CDC54B7B52D57D /* CallSlotTools.swift */; };
 		AEC7E42B81B18ED06C3B9F88 /* MetricChartTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6741138E724C8850BBEF7750 /* MetricChartTests.swift */; };
 		B0553FE60104FC6562FC19DD /* TaskNodeEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE4E7D9E7C78BBFD3B3A1FCD /* TaskNodeEditor.swift */; };
@@ -191,6 +192,7 @@
 		F5F94211C39E69912F510E14 /* AppConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7CCD14F4DEC0672AF38582F /* AppConfig.swift */; };
 		F7CA1E7885E1D56028DBFB44 /* LocalDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D89835E317CCCD82A85FA2B /* LocalDatabase.swift */; };
 		FC17E2916EC68CDF1B9D45C4 /* WorkStyleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB39549697C9959724896252 /* WorkStyleTests.swift */; };
+		FC5E243E0F5DCE4C906D9838 /* TaskImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B10584A19C5E65AD84639F5 /* TaskImportView.swift */; };
 		FEF8977D166307DA9D05DDA1 /* CallModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 632EB2B56C52A8ADDB9379EB /* CallModels.swift */; };
 /* End PBXBuildFile section */
 
@@ -294,6 +296,7 @@
 		49F1355CC64425E7D5FBF890 /* SpreadStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpreadStrip.swift; sourceTree = "<group>"; };
 		4AA4986F8E1D87528AB0DF9F /* TaskListingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskListingTests.swift; sourceTree = "<group>"; };
 		4AE4EC9CDC2930048B1F8CF6 /* CallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallView.swift; sourceTree = "<group>"; };
+		4B10584A19C5E65AD84639F5 /* TaskImportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskImportView.swift; sourceTree = "<group>"; };
 		4C86385A406660396E28B44D /* CalendarSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarSettings.swift; sourceTree = "<group>"; };
 		4CA99E2760C92182E2ADBD2A /* WorkStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkStyle.swift; sourceTree = "<group>"; };
 		4D4203E2A50AF6259388A095 /* WorkStyleRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkStyleRow.swift; sourceTree = "<group>"; };
@@ -411,6 +414,7 @@
 		F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceHistoryTests.swift; sourceTree = "<group>"; };
 		F1910953ED995EDC829F735A /* CallPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallPlanner.swift; sourceTree = "<group>"; };
 		F1B9FA3CFBFD4D26724C2D19 /* TaskDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDetails.swift; sourceTree = "<group>"; };
+		F1FEC06A95344540D2DA0FBF /* NotionImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionImportTests.swift; sourceTree = "<group>"; };
 		F23DFC0881660C459F3A5191 /* MemoryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryIndex.swift; sourceTree = "<group>"; };
 		F44FE8D5959645FF148184A2 /* TaskSwipeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskSwipeTests.swift; sourceTree = "<group>"; };
 		F47D0FFEB8544619002C2594 /* MemoryRankingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryRankingTests.swift; sourceTree = "<group>"; };
@@ -495,6 +499,7 @@
 				F47D0FFEB8544619002C2594 /* MemoryRankingTests.swift */,
 				6741138E724C8850BBEF7750 /* MetricChartTests.swift */,
 				581B8F957E53747231AA71DD /* NotedItemTests.swift */,
+				F1FEC06A95344540D2DA0FBF /* NotionImportTests.swift */,
 				F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */,
 				572C0D4C8CE087534A7F9DAD /* PlaceRegionTests.swift */,
 				3AF7AD9C3D5E86A7C1FA57FD /* QuickTaskDraftTests.swift */,
@@ -607,6 +612,7 @@
 			isa = PBXGroup;
 			children = (
 				A8AEE3E346203FD4565813A8 /* TaskImport.swift */,
+				4B10584A19C5E65AD84639F5 /* TaskImportView.swift */,
 			);
 			path = Import;
 			sourceTree = "<group>";
@@ -1076,6 +1082,7 @@
 				1D88E2A1940FCD360E8284A6 /* TaskCopy.swift in Sources */,
 				5781434EC7FF0A4501BC4DD0 /* TaskDetails.swift in Sources */,
 				C03BCC05613CEC109F372D62 /* TaskImport.swift in Sources */,
+				FC5E243E0F5DCE4C906D9838 /* TaskImportView.swift in Sources */,
 				7D828CA5946E925E8461FFBD /* TaskKindPicker.swift in Sources */,
 				408F358B0173C1F109F2EDC0 /* TaskKinds.swift in Sources */,
 				25719D027AC23AC5C255B3A0 /* TaskListing.swift in Sources */,
@@ -1131,6 +1138,7 @@
 				2C5BF254B1A89DCCDC5D5516 /* MemoryRankingTests.swift in Sources */,
 				AEC7E42B81B18ED06C3B9F88 /* MetricChartTests.swift in Sources */,
 				9E0E13E1318902020593C435 /* NotedItemTests.swift in Sources */,
+				A9846ACE094D61B8B48D1CB7 /* NotionImportTests.swift in Sources */,
 				8FE71166B19FFF281121CD68 /* PlaceHistoryTests.swift in Sources */,
 				521CE282608C60BF8A79059E /* PlaceRegionTests.swift in Sources */,
 				F4F08AD143C28A509E8C1D28 /* QuickTaskDraftTests.swift in Sources */,
