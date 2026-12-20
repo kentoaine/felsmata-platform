@@ -6,10 +6,22 @@ const chars = (text: string) => Array.from(text).length;
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
 describe("task kind table", () => {
-  it("covers the ten kinds exactly once", () => {
+  it("covers the fifteen kinds once in display order", () => {
+    expect(TASK_KINDS).toEqual([
+      "report", "lab_report", "problemset", "exam", "literature", "slides", "rehearsal", "seminar", "progress",
+      "meeting", "youtube", "reel", "proposal", "admin", "coordination",
+    ]);
     expect(TASK_KIND_TABLE.map(spec => spec.kind)).toEqual([...TASK_KINDS]);
-    expect(TASK_KINDS).toHaveLength(10);
+    expect(taskKindSpec("report").label).toBe("文章レポート");
+    expect(taskKindSpec("problemset").label).toBe("問題を解く課題");
     expect(taskKindSpec("exam").label).toBe("試験勉強");
+  });
+
+  it("offers an optional reference sheet between reading and practice", () => {
+    const exam = taskKindSpec("exam");
+    expect(exam.phases.map(phase => phase.key)).toEqual(["scope", "read", "sheet", "practice", "spaced", "final"]);
+    expect(exam.phases[2]).toMatchObject({ name: "持ち込み資料を作る", skippable: true });
+    expect(exam.hearingQuestions).toContain("持ち込みできる資料はありますか?");
   });
 
   describe.each(TASK_KIND_TABLE)("$kind", spec => {
@@ -30,6 +42,17 @@ describe("task kind table", () => {
         expect(entry.minutesPerUnit).toBeGreaterThanOrEqual(0);
       }
     });
+    it("gives each phase two to five distinct, nonempty action examples of up to 60 characters", () => {
+      for (const { key, steps } of spec.phases) {
+        expect(steps.length, key).toBeGreaterThanOrEqual(2);
+        expect(steps.length, key).toBeLessThanOrEqual(5);
+        expect(new Set(steps.map(step => step.trim())).size, key).toBe(steps.length);
+        for (const step of steps) {
+          expect(step.trim(), key).not.toBe("");
+          expect(chars(step), step).toBeLessThanOrEqual(60);
+        }
+      }
+    });
     it("stays within 2,400 minutes at the largest quantity", () => {
       expect(Number.isInteger(spec.maxQuantity)).toBe(true);
       expect(spec.defaultQuantity).toBeGreaterThanOrEqual(1);
@@ -47,7 +70,9 @@ describe("task kind table", () => {
 
   it("shows no source for the kinds whose numbers have no research behind them", () => {
     const unsourced = TASK_KIND_TABLE.filter(spec => spec.sources.length === 0).map(spec => spec.kind);
-    expect(unsourced).toEqual(["slides", "rehearsal", "proposal", "coordination"]);
+    expect(unsourced).toEqual([
+      "lab_report", "slides", "rehearsal", "seminar", "progress", "youtube", "reel", "proposal", "coordination",
+    ]);
   });
 
   it("counts a report in characters, so 2,000 characters is the default and 21,000 is out of range", () => {

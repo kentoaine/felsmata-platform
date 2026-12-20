@@ -4,7 +4,8 @@ import {
 } from "../src/task-kinds.js";
 
 const phase = (key: string, over: Partial<TaskPhaseSpec> = {}): TaskPhaseSpec => ({
-  key, name: `工程${key}`, todo: `${key}をやる。`, fixedMinutes: 10, minutesPerUnit: 4, skippable: false, load: "normal", ...over,
+  key, name: `工程${key}`, todo: `${key}をやる。`, steps: [`${key}を準備する`, `${key}を仕上げる`],
+  fixedMinutes: 10, minutesPerUnit: 4, skippable: false, load: "normal", ...over,
 });
 const toy: TaskKindSpec = {
   kind: "slides", label: "試し", unit: "枚", defaultQuantity: 5, maxQuantity: 1000, sources: [], hearingQuestions: [],

@@ -32,11 +32,15 @@ describe("POST /tasks/estimate", () => {
 });
 
 describe("GET /task-kinds と /task-weights", () => {
-  it("10類型の工程と出典を返す", async () => {
+  it("15類型の工程と出典を返し、分解用の行動の手本は含めない", async () => {
     const { send } = setup();
     const { kinds } = await (await send("/task-kinds", "GET")).json<{ kinds: { kind: string; phases: object[]; sources: object[] }[] }>();
     expect(kinds.map((kind) => kind.kind)).toEqual([...TASK_KINDS]);
-    expect(kinds[0]?.phases[0]).toEqual({ key: expect.any(String) as string, name: expect.any(String) as string, todo: expect.any(String) as string, skippable: expect.any(Boolean) as boolean });
+    for (const [index, kind] of TASK_KINDS.entries()) {
+      const { phases, sources } = taskKindSpec(kind);
+      expect(kinds[index]?.phases).toEqual(phases.map(({ key, name, todo, skippable }) => ({ key, name, todo, skippable })));
+      expect(kinds[index]?.sources).toEqual(sources);
+    }
   });
 
   it("重みを camelCase で返し、基準に戻す操作は行が無くても204", async () => {

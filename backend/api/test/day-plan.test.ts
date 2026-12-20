@@ -36,7 +36,7 @@ const input: DayPlanInput = {
   profile,
   level: "steady",
   events: [
-    { start: "2026-12-07T10:30:00+09:00", end: "2026-12-07T12:00:00+09:00", title: "ゼミ" },
+    { start: "2026-12-07T10:30:00+09:00", end: "2026-12-07T12:00:00+09:00", title: "天体観測ゼミ" },
     { start: "2026-12-07T14:40:00+09:00", end: "2026-12-07T16:10:00+09:00", title: "研究室" },
   ],
   sleep: [
@@ -410,7 +410,7 @@ async function checkinFor(day: DayPlanInput) {
 
 describe("通話に渡す固定の予定", () => {
   const agreed = { ...profile, ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: input.now };
-  const seminar = { start: "2026-12-07T13:00:00+09:00", end: "2026-12-07T14:30:00+09:00", title: "ゼミ" };
+  const seminar = { start: "2026-12-07T13:00:00+09:00", end: "2026-12-07T14:30:00+09:00", title: "天体観測ゼミ" };
 
   it.each([
     ["ゼミ", "13:00-14:30 ゼミ"],
@@ -426,7 +426,7 @@ describe("通話に渡す固定の予定", () => {
     const excluded = { ...seminar, title: "作業を置かない時間", noTaskOnly: true };
     const tomorrow = { start: "2026-12-08T04:00:00+09:00", end: "2026-12-08T05:00:00+09:00", title: "翌日の予定" };
     const { variables } = await checkinFor({ ...input, profile: agreed, events: [seminar, excluded, tomorrow] });
-    expect(variables.schedule).toBe("13:00-14:30 ゼミ / 04:00-05:00");
+    expect(variables.schedule).toBe("13:00-14:30 天体観測ゼミ / 04:00-05:00");
     const only = await checkinFor({ ...input, profile: agreed, events: [excluded] });
     expect(only.variables.schedule).toBe("今日の固定の予定はない");
   });
@@ -613,7 +613,7 @@ describe("端末で承認した作業の除外時間", () => {
     expect(blocked.proposed_plan).toContain("資料の整理");
     expect(blocked.schedule).toBe(original.schedule);
     expect(blocked.memory).toBe("本人の端末の記録: 作業を置かない時間 9:30から60分");
-    expect(JSON.stringify(blocked)).not.toMatch(/ゼミ|研究室/);
+    for (const event of input.events) expect(JSON.stringify(blocked)).not.toContain(event.title);
     expect(await variables("morning", false)).toEqual(original);
   });
 
