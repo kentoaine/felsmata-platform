@@ -1,4 +1,4 @@
-import { TASK_KINDS, TASK_KIND_TABLE, taskKindSpec } from "@felsmata/rhythm";
+import { TASK_KINDS, TASK_KIND_TABLE, taskKindSpec, type TaskPhaseSpec } from "@felsmata/rhythm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskWithTree } from "../src/models";
 import { fakeNode, project } from "./fake-task-tree";
@@ -8,6 +8,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 const material = { kind: "slides", phase_key: "material", multiplier: 1, skip: true, source: "call", updated_at: now };
 const correction = { ...material, phase_key: "@actuals", multiplier: 1.6, skip: false, source: "actuals" };
+const modelPhase = ({ key, name, todo, steps }: TaskPhaseSpec) => ({ key, name, todo, steps });
 const actions = (count: number) => Array.from({ length: count }, (_, i) => action(`a${String(i)}`, `設問${String(i)}に答える`));
 const pairs = (count: number) => Array.from({ length: count }, (_, i) => {
   const key = `g${String(i)}`;
@@ -15,16 +16,28 @@ const pairs = (count: number) => Array.from({ length: count }, (_, i) => {
 }).flat();
 
 describe("タスクの一括分解", () => {
-  it.each(TASK_KINDS)("種類 %s の工程表から時間と負荷を外し、量は未入力のままにする", async kind => {
+  it.each(TASK_KINDS)("種類 %s の工程と行動の手本を渡し、時間と負荷を外して量は未入力のままにする", async kind => {
     const state = setup({ answer: { ...simple, kind } });
     const response = await state.post("/tasks", { title: "草案を出す", kind });
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ kind, quantity: null, decompose_failed: false, goal: simple.goal });
     expect(state.modelInput().input).toEqual({
       title: "草案を出す", goal: "", kind, quantity: null,
-      phases: taskKindSpec(kind).phases.map(({ key, name, todo }) => ({ key, name, todo })),
+      phases: taskKindSpec(kind).phases.map(modelPhase),
     });
     expect(state.model).toHaveBeenCalledOnce();
+  });
+
+  it("持ち込み資料を省く設定なら工程と手本を渡さず、モデルが復活させても保存しない", async () => {
+    const sheet = { ...material, kind: "exam", phase_key: "sheet" };
+    const nodes = [goal("g", "公式集", null, "sheet"), action("a", "公式を清書する", "g")];
+    const state = setup({ weights: [sheet], answer: { ...simple, kind: "exam", nodes } });
+    const response = await state.post("/tasks", { title: "期末試験の準備", kind: "exam" });
+    expect(state.modelInput().input).toMatchObject({
+      phases: taskKindSpec("exam").phases.filter(phase => phase.key !== "sheet").map(modelPhase),
+    });
+    expect(await response.json()).toMatchObject({ decompose_failed: true });
+    expect(state.rpcBodies).toEqual([]);
   });
 
   it("任意の量と基準を保ち、工程の省略だけを反映し、体調・生活・記憶・時間の値は送信も保存もしない", async () => {
@@ -45,8 +58,12 @@ describe("タスクの一括分解", () => {
     const { input: sent, system, schema } = state.modelInput();
     expect(sent).toEqual({
       title: input.title, goal: input.goal, kind: input.kind, quantity: input.quantity,
-      phases: taskKindSpec("slides").phases.filter(p => p.key !== "material").map(({ key, name, todo }) => ({ key, name, todo })),
+      phases: taskKindSpec("slides").phases.filter(p => p.key !== "material").map(modelPhase),
     });
+    expect(system).toMatch(/steps は各工程の行動の手本.*題名・完了の基準・量.*具体的/u);
+    expect(system).toMatch(/当てはまらない手本は省き.*足りない作業は足し.*そのまま写し/u);
+    expect(system).toMatch(/件数の上限.*中身のまとまりで行動を分け/u);
+    expect(system).toMatch(/所要時間の見積もり.*時間で切った.*連番.*分割しません/u);
     expect(system).toMatch(/今すぐ.*一つの具体的な行動/u);
     expect(system).toContain("一回の集中");
     expect(system).toContain("診断");
@@ -64,7 +81,7 @@ describe("タスクの一括分解", () => {
       const result = await (await state.post("/tasks", { title: "報告書", ...fields })).json<TaskWithTree>();
       const quantity = "quantity" in fields ? fields.quantity : null;
       const templates = TASK_KIND_TABLE.map(({ kind, label, phases }) => ({
-        kind, label, phases: phases.filter(p => kind !== "slides" || p.key !== "material").map(({ key, name, todo }) => ({ key, name, todo })),
+        kind, label, phases: phases.filter(p => kind !== "slides" || p.key !== "material").map(modelPhase),
       }));
       expect(state.modelInput().input).toEqual({ title: "報告書", goal: "", kind: null, quantity, templates });
       expect(result).toMatchObject({ kind: "slides", quantity, decompose_failed: false });
