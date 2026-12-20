@@ -21,6 +21,7 @@ describe("task kind table", () => {
     const exam = taskKindSpec("exam");
     expect(exam.phases.map(phase => phase.key)).toEqual(["scope", "read", "sheet", "practice", "spaced", "final"]);
     expect(exam.phases[2]).toMatchObject({ name: "持ち込み資料を作る", skippable: true });
+    expect(exam.phases[3]?.steps.join()).toContain("持ち込み資料があれば");
     expect(exam.hearingQuestions).toContain("持ち込みできる資料はありますか?");
   });
 
@@ -41,6 +42,10 @@ describe("task kind table", () => {
         expect(entry.fixedMinutes).toBeGreaterThanOrEqual(0);
         expect(entry.minutesPerUnit).toBeGreaterThanOrEqual(0);
       }
+    });
+    it("says in one or two short sentences when the kind applies", () => {
+      expect(chars(spec.useWhen)).toBeGreaterThan(0);
+      expect(chars(spec.useWhen)).toBeLessThanOrEqual(60);
     });
     it("gives each phase two to five distinct, nonempty action examples of up to 60 characters", () => {
       for (const { key, steps } of spec.phases) {

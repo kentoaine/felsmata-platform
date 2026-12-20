@@ -60,9 +60,10 @@ describe("タスクの一括分解", () => {
       title: input.title, goal: input.goal, kind: input.kind, quantity: input.quantity,
       phases: taskKindSpec("slides").phases.filter(p => p.key !== "material").map(modelPhase),
     });
-    expect(system).toMatch(/steps は各工程の行動の手本.*題名・完了の基準・量.*具体的/u);
-    expect(system).toMatch(/当てはまらない手本は省き.*足りない作業は足し.*そのまま写し/u);
-    expect(system).toMatch(/件数の上限.*中身のまとまりで行動を分け/u);
+    expect(system).toMatch(/steps は各工程の行動の手本.*具体的な対象があれば.*入力に無い番号や固有名は作りません/u);
+    expect(system).toMatch(/当てはまらない工程と手本は省き.*足りない作業は足し.*一つの行動にまとめ/u);
+    expect(system).toMatch(/一単位を一行動にせず.*中身のまとまり.*件数の上限に収め/u);
+    expect(system).toMatch(/useWhen は種類の使いどころ.*専用の種類/u);
     expect(system).toMatch(/所要時間の見積もり.*時間で切った.*連番.*分割しません/u);
     expect(system).toMatch(/今すぐ.*一つの具体的な行動/u);
     expect(system).toContain("一回の集中");
@@ -80,8 +81,8 @@ describe("タスクの一括分解", () => {
       const state = setup({ weights: [material, correction], answer: slides });
       const result = await (await state.post("/tasks", { title: "報告書", ...fields })).json<TaskWithTree>();
       const quantity = "quantity" in fields ? fields.quantity : null;
-      const templates = TASK_KIND_TABLE.map(({ kind, label, phases }) => ({
-        kind, label, phases: phases.filter(p => kind !== "slides" || p.key !== "material").map(modelPhase),
+      const templates = TASK_KIND_TABLE.map(({ kind, label, useWhen, phases }) => ({
+        kind, label, useWhen, phases: phases.filter(p => kind !== "slides" || p.key !== "material").map(modelPhase),
       }));
       expect(state.modelInput().input).toEqual({ title: "報告書", goal: "", kind: null, quantity, templates });
       expect(result).toMatchObject({ kind: "slides", quantity, decompose_failed: false });

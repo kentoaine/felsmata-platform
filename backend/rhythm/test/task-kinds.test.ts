@@ -8,7 +8,7 @@ const phase = (key: string, over: Partial<TaskPhaseSpec> = {}): TaskPhaseSpec =>
   fixedMinutes: 10, minutesPerUnit: 4, skippable: false, load: "normal", ...over,
 });
 const toy: TaskKindSpec = {
-  kind: "slides", label: "試し", unit: "枚", defaultQuantity: 5, maxQuantity: 1000, sources: [], hearingQuestions: [],
+  kind: "slides", label: "試し", useWhen: "試しの種類。", unit: "枚", defaultQuantity: 5, maxQuantity: 1000, sources: [], hearingQuestions: [],
   phases: [phase("aa"), phase("bb", { skippable: true, load: "heavy" }), phase("cc", { fixedMinutes: 0, minutesPerUnit: 1, load: "light" })],
 };
 const chars = (text: string) => Array.from(text).length;

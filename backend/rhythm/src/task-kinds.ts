@@ -18,7 +18,7 @@ export interface TaskPhaseSpec {
 }
 
 export interface TaskKindSpec {
-  kind: TaskKind; label: string; unit: string; defaultQuantity: number; maxQuantity: number;
+  kind: TaskKind; label: string; useWhen: string; unit: string; defaultQuantity: number; maxQuantity: number;
   phases: TaskPhaseSpec[]; sources: { title: string; url: string }[]; hearingQuestions: string[];
 }
 

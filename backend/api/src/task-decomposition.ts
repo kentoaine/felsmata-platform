@@ -31,9 +31,10 @@ const instructions = [
   "指定された kind を守り、未指定なら明らかな場合だけ templates から種類を選んで、その種類の phases だけを使います。種類が決まらないときは kind と phaseKey を null にします。",
   "量は作業の範囲の参考にします。",
   "goal は終わったと本人が確かめられる状態を一文で。工程表があれば子ゴールのひな形とし、省かれた工程を復活させません。",
-  "steps は各工程の行動の手本です。題名・完了の基準・量に合わせて、問の番号、章、図表、ページ、素材の名前など、対象を具体的な言葉に置き換えて行動にします。",
-  "当てはまらない手本は省き、足りない作業は足します。手本をそのまま写しただけの一般的な行動にしません。",
-  "量が分かるときは、件数の上限を守りながら、問・章・図・ページなど中身のまとまりで行動を分けます。",
+  "useWhen は種類の使いどころです。専用の種類に当てはまるときは、一般のスライド作成や文章レポートよりそちらを選びます。",
+  "steps は各工程の行動の手本です。題名・完了の基準・量に、問の番号、章、図表、素材の名前など具体的な対象があれば、それに置き換えて行動にします。入力に無い番号や固有名は作りません。",
+  "タスクに当てはまらない工程と手本は省き、足りない作業は足します。小さなタスクでは複数の手本を一つの行動にまとめます。",
+  "量が多いときは一単位を一行動にせず、一回の集中で区切りがつく中身のまとまり（問の束、章、シーン、数枚など）で分け、件数の上限に収めます。",
   "youtube と reel は動画の編集から納品までを扱い、企画・台本作成・撮影・サムネイル作成・投稿は含めません。",
   "nodes は平らな配列です。各節に一意な key（半角英数字・_・- で1〜64文字）を付け、親の key を parentKey に、タスク直下なら null を入れます。",
   "title は120文字以内、goal は200文字以内、doneCriteria は400文字以内です。",
@@ -62,7 +63,7 @@ async function templates(db: Db, kind: TaskKind | null) {
       skippedNames.add(siblingKey(name));
       return [];
     });
-    return { kind: spec.kind, label: spec.label, phases, skippedNames };
+    return { kind: spec.kind, label: spec.label, useWhen: spec.useWhen, phases, skippedNames };
   });
 }
 
@@ -72,7 +73,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const guide = kind ? { phases: choices[0]?.phases } : {
-    templates: choices.map(({ kind, label, phases }) => ({ kind, label, phases })),
+    templates: choices.map(({ kind, label, useWhen, phases }) => ({ kind, label, useWhen, phases })),
   };
   const output = await askStructured(env, {
     name: "decompose_task_tree", schema: treeOutput, timeoutMs: TREE_TIMEOUT_MS, system: instructions,
