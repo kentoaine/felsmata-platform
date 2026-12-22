@@ -63,12 +63,7 @@ export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
 }
 
 function settings(row: ProfileRow) {
-  return {
-    displayName: row.display_name, lifeContext: row.life_context, bedtimeMinutes: row.bedtime_minutes, wakeMinutes: row.wake_minutes,
-    morningCallMinutes: row.morning_call_minutes, morningCallAuto: row.morning_call_auto,
-    eveningCallMinutes: row.evening_call_minutes, eveningCallAuto: row.evening_call_auto,
-    ringForCalls: row.ring_for_calls ?? false, metricSources: row.metric_sources, onboarded: row.onboarded_at !== null,
-  };
+  return { ...row, ring_for_calls: row.ring_for_calls ?? false };
 }
 
 async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatch>) {
@@ -103,22 +98,17 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
     await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
   }
   const categories = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
-  return { profile: updated, categories };
+  return { profile: settings(updated), categories };
 }
 
 export const profile = new Hono<AppEnv>()
-  .get("/profile", async (c) => c.json(settings(await loadProfile(c.var.db, c.var.user.userId))))
-  .patch("/profile", zValidator("json", profilePatch), async (c) => {
-    const { profile } = await saveProfile(c, c.req.valid("json"));
-    return c.json(settings(profile));
-  })
   .get("/me", async (c) => {
     const db = c.var.db;
     const [me, categories] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
     ]);
-    return c.json({ profile: me, categories });
+    return c.json({ profile: settings(me), categories });
   })
   .put("/me", zValidator("json", profilePatch), async (c) => {
     return c.json(await saveProfile(c, c.req.valid("json")));

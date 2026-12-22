@@ -29,16 +29,26 @@ it("新規と旧版は既定で切。朝夜の時刻・おまかせは新旧ど�
     expect(response.status).toBe(200);
     return response.json();
   };
-  expect(await send("GET", "/v1/profile")).toMatchObject({ ringForCalls: false, morningCallMinutes: 480 });
-  expect(await send("PATCH", "/v1/profile", { ringForCalls: true })).toMatchObject({ ringForCalls: true, eveningCallAuto: false });
+  expect(await send("GET", "/v1/me")).toEqual({ profile: { ...row, ring_for_calls: false }, categories: [] });
+  expect(await send("PUT", "/v1/me", { ringForCalls: true })).toMatchObject({
+    profile: { ring_for_calls: true, morning_call_minutes: 480, morning_call_auto: true, evening_call_auto: false },
+  });
+  expect(await send("GET", "/v1/me")).toMatchObject({ profile: { ring_for_calls: true } });
   expect(await send("PUT", "/v1/me", { morningCallAuto: false, eveningCallMinutes: 1380 }))
     .toMatchObject({ profile: { ring_for_calls: true, morning_call_auto: false, morning_call_minutes: 480, evening_call_minutes: 1380 } });
-  expect(await send("PATCH", "/v1/profile", { ringForCalls: false })).toMatchObject({
-    ringForCalls: false, morningCallAuto: false, eveningCallMinutes: 1380, eveningCallAuto: false,
+  expect(await send("PUT", "/v1/me", { ringForCalls: false })).toMatchObject({
+    profile: { ring_for_calls: false, morning_call_auto: false, evening_call_minutes: 1380, evening_call_auto: false },
   });
   expect(await send("GET", "/v1/me")).toMatchObject({ profile: { ring_for_calls: false, evening_call_minutes: 1380 } });
   expect(await send("PUT", "/v1/calls/schedule", { ...automatic, checkinAfter: [], ringForCalls: true }))
     .toEqual({ calls: [] });
+});
+
+it.each([null, "true", 1])("着信の許可は真偽値だけを受け付ける（%s）", async ringForCalls => {
+  const db = fakeDb();
+  const response = await request("PUT", "/v1/me", { ringForCalls });
+  expect(response.status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
 });
 
 it.each(["morning", "evening", "checkin", "nudge", "retry", "reconsider"] as const)(
