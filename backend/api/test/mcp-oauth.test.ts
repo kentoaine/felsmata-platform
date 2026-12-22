@@ -275,7 +275,7 @@ describe("OAuth の入口", () => {
     const schedule: { result: { structuredContent: { preparations: unknown[] } } } = await response.json();
     expect(schedule.result.structuredContent.preparations).toEqual([{
       action_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", task_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
-      title: "統計のレポート", step: "校正", start: "2026-12-16T09:00:00+09:00",
+      title: "統計のレポート", step: "校正", start: "2026-12-16T09:00:00+09:00", requested: true,
     }]);
     const refreshed = await form("/oauth/token", { grant_type: "refresh_token", refresh_token: issued.refresh_token, client_id: clientId });
     expect(await refreshed.json()).toHaveProperty("scope", "schedule context");
