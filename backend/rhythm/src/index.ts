@@ -1,5 +1,6 @@
 export * from "./types.js";
 export type { ActionWork, Demand, EstimateSource } from "./action-work.js";
+export { decideDay } from "./day-engine/index.js";
 export type {
   Band, DayDecision, DayWindow, EngineInput, EngineTask, Next, Outlook, Placed, Reason, Remedy, Rest,
 } from "./day-engine/types.js";
