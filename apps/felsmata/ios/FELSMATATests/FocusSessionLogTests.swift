@@ -42,7 +42,7 @@ struct FocusSessionLogTests {
         #expect(previous.session?.titles == nil)
     }
 
-    @Test(arguments: [(10, 10), (50, 50), (90, 50), (0, 1)])
+    @Test(arguments: [(10, 10), (50, 50), (90, 90), (180, 180), (200, 180), (0, 1)])
     func lengthFollowsThePlanInTheTimerTheRecordingAndTheNextRound(planned: Int, minutes: Int) throws {
         var log = FocusSessionLog()
         log.start(target, at: start, minutes: planned, more: true)
@@ -57,6 +57,19 @@ struct FocusSessionLogTests {
         log.apply(.takeBreak, at: at(end + 1))
         log.apply(.continueFocus, at: at(end + 400))
         #expect(log.session?.minutes == minutes && log.session?.more == true)
+    }
+
+    @Test func aLongFocusIsRecordedToItsEndWithinTheLengthTheServerAccepts() throws {
+        var log = FocusSessionLog()
+        log.start(target, at: start, minutes: 90)
+        log.apply(.tick, at: at(3_600))
+        #expect(log.session?.phase == .working && log.session?.remaining(at: at(3_600)) == 1_800)
+        log.apply(.tick, at: at(5_400))
+        #expect(log.pending.map(\.endReason) == [nil, .timerDone])
+        for entry in log.pending {
+            #expect(try body(entry)["plannedMinutes"] as? Int == 50)
+        }
+        #expect(log.pending.last?.endedAt.flatMap(Timestamp.parse) == at(5_400))
     }
 
     @Test func aSessionSavedWithoutALengthKeepsTheDefault() throws {

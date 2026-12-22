@@ -56,7 +56,7 @@ struct NowCardView: View {
             .font(.subheadline)
             .foregroundStyle(Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
-        if node?.preparation != nil {
+        if task?.preparation(for: piece.actionId) != nil {
             Label(HomeCopy.prepared, systemImage: "doc.text")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(Theme.lavender)

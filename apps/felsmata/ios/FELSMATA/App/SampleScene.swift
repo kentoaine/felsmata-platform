@@ -3,7 +3,7 @@ import Foundation
 
 /// ホームの見た目を確かめる場面。起動引数 `-sampleData -sampleScene <場面>` で選ぶ。
 enum SampleScene: String, CaseIterable {
-    case usual, short, norecord, night, tired
+    case usual, short, norecord, night, tired, long
 
     static func requested(_ arguments: [String]) -> SampleScene? {
         guard let flag = arguments.firstIndex(of: "-sampleScene"), arguments.indices.contains(flag + 1) else { return nil }
@@ -14,6 +14,7 @@ enum SampleScene: String, CaseIterable {
         switch self {
         case .usual, .short: 9 * 60 + 30
         case .norecord: 10 * 60
+        case .long: 13 * 60
         case .tired: 14 * 60
         case .night: 21 * 60 + 30
         }
@@ -46,6 +47,11 @@ enum SampleScene: String, CaseIterable {
         rows[0].plannedAt = nil
         rows[0].dueAt = self == .night ? tomorrow : tomorrow.addingTimeInterval(2 * 86_400)
         rows[1].dueAt = tomorrow.addingTimeInterval(self == .short ? 0 : 3 * 86_400)
+        if self == .long {
+            rows[0].title = "模擬試験"
+            rows[0].fmTaskNodes = [TaskNode(id: UUID(), title: "通しで解く", isAction: true, position: 0, minutes: 90, splittable: false)]
+            rows[0].preparation = Preparation(summary: "出題の範囲と配点を1枚にまとめました。")
+        }
         guard self == .usual, let first = rows[0].fmTaskNodes?.firstIndex(where: { $0.isAction && !$0.done }),
               let link = URL(string: "https://example.com/") else { return }
         rows[0].fmTaskNodes?[first].preparation = Preparation(summary: "昨年の発表は「背景・方法・結果」の3部構成でした。", links: [link])
@@ -89,13 +95,14 @@ struct SamplePlanner {
                 let size = Self.sizes[action.title] ?? (25, 1)
                 let level = bands.last { $0.start <= cursor.timeIntervalSince1970 * 1000 }?.band ?? 1
                 let longest = light || size.need > level + 1 ? 10 : size.need == level + 1 ? 25 : 50
-                let minutes = min(size.minutes, longest)
+                let whole = action.splittable == false ? action.minutes : nil
+                let minutes = whole ?? min(size.minutes, longest)
                 let start = fit(cursor, minutes: minutes, events: input.events)
                 guard start.addingTimeInterval(Double(minutes) * 60) <= windDown else { break }
                 let first = decision.blocks.isEmpty
                 decision.blocks.append(.init(
                     actionId: action.id, taskId: task.id, title: action.title, start: start.timeIntervalSince1970 * 1000,
-                    end: start.timeIntervalSince1970 * 1000 + Double(minutes) * 60_000, part: .init(more: minutes < size.minutes),
+                    end: start.timeIntervalSince1970 * 1000 + Double(minutes) * 60_000, part: .init(more: whole == nil && minutes < size.minutes),
                     need: size.need, reasons: first ? reasons(task, minutes: minutes, input: input) : [], starter: minutes == 10 && size.minutes > 10))
                 cursor = start.addingTimeInterval(Double(minutes + (size.need > level ? 10 : 5)) * 60)
                 if minutes < size.minutes { break }
@@ -121,7 +128,7 @@ struct SamplePlanner {
         if minutes == 10, scene == .night { return [.init(kind: .dueSoon, dueAt: task.dueAt.map { $0.timeIntervalSince1970 * 1000 }), .init(kind: .starter)] }
         if input.rest == .unknown { return [.init(kind: .unknownRest)] }
         if scene == .short { return [.init(kind: .dueSoon, dueAt: task.dueAt.map { $0.timeIntervalSince1970 * 1000 }), .init(kind: .shortRest)] }
-        return [.init(kind: .fitsGap, minutes: 65), .init(kind: .suitsTime)]
+        return [.init(kind: .fitsGap, minutes: scene == .long ? 120 : 65), .init(kind: .suitsTime)]
     }
 
     private func outlooks(_ open: [TaskDTO], declined: Set<UUID>, urgent: Int) -> [DayDecision.Outlook] {

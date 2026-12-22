@@ -17,15 +17,18 @@ struct CallSlotContext: Codable {
         var blockMinutes: Int
         var breakMinutes: Int
 
-        mutating func reserve(start: Date, rest: Bool) {
+        /// 今日この先に置ける分数。`blockMinutes` は、枠の数を数えるときの1回の長さ。
+        var remainingMinutes: Int { max(0, remainingFocusBlocks * blockMinutes) }
+
+        mutating func reserve(start: Date, minutes: Int, rest: Bool) {
             guard self.start <= start, start < end else { return }
             let minute = start..<start.addingTimeInterval(60)
             if !rest, focus.contains(where: { minute.contains($0.start) }) { return }
-            let finish = start.addingTimeInterval(TimeInterval(rest ? 20 : FocusSessionLog.focusMinutes) * 60)
+            let finish = start.addingTimeInterval(TimeInterval(rest ? 20 : minutes) * 60)
             let until = rest ? finish : finish.addingTimeInterval(TimeInterval(breakMinutes) * 60)
             if !rest {
                 focus.append(Window(start: start, end: finish))
-                remainingFocusBlocks = max(0, remainingFocusBlocks - 1)
+                remainingFocusBlocks = max(0, remainingMinutes - minutes) / max(1, blockMinutes)
             }
             free = free.flatMap { window -> [Window] in
                 guard start < window.end, window.start < until else { return [window] }
@@ -58,13 +61,14 @@ struct CallSlotTools {
             let fields = try decoder.container(keyedBy: Key.self)
             start = fields.contains(.start) ? try fields.decode(String.self, forKey: .start) : nil
             after = fields.contains(.after) ? try fields.decode(String.self, forKey: .after) : nil
-            let length = try fields.contains(.minutes) ? fields.decode(Int.self, forKey: .minutes) : FocusSessionLog.focusMinutes
-            minutes = length > 0 ? max(FocusSessionLog.focusMinutes, length) : length
+            minutes = try fields.contains(.minutes) ? fields.decode(Int.self, forKey: .minutes) : FocusSessionLog.focusMinutes
         }
     }
 
     private let clock = DateFormatter()
     private var days: [CallSlotContext.Day] = []
+    /// 置けると答えた時刻と、そのとき聞かれた行動の分数。
+    private var offered: [Date: Int] = [:]
 
     init(context: CallSlotContext? = nil) {
         guard let context, let zone = TimeZone(identifier: context.timeZone) else { return }
@@ -78,22 +82,24 @@ struct CallSlotTools {
     mutating func reserve(start text: String, rest: Bool) {
         guard !days.isEmpty, let start = parse(text) else { return }
         for index in days.indices {
-            days[index].reserve(start: start, rest: rest)
+            days[index].reserve(start: start, minutes: offered[start] ?? days[index].blockMinutes, rest: rest)
         }
     }
 
-    func reply(name: String, parameters: Data, now: Date) -> CallToolReply {
+    mutating func reply(name: String, parameters: Data, now: Date) -> CallToolReply {
         guard !days.isEmpty else {
             return CallToolReply(text: "空き時間を確認できない", isError: true)
         }
         let invalid = CallToolReply(text: "日時か分数が正しくない", isError: true)
         do {
             let args = try JSONDecoder().decode(Arguments.self, from: parameters)
-            guard args.minutes > 0 else { return invalid }
+            guard FocusSessionLog.allowedMinutes.contains(args.minutes) else { return invalid }
             switch name {
             case "check_slot":
                 guard args.after == nil, let text = args.start, let start = parse(text) else { return invalid }
-                return CallToolReply(text: check(start, minutes: args.minutes, now: now))
+                let result = check(start, minutes: args.minutes, now: now)
+                for slot in result.slots { offered[slot] = args.minutes }
+                return CallToolReply(text: result.text)
             case "find_slots":
                 guard args.start == nil else { return invalid }
                 var after = now
@@ -101,8 +107,9 @@ struct CallSlotTools {
                     guard let time = parse(text) else { return invalid }
                     after = max(now, time)
                 }
-                let slots = candidates(after: after, minutes: args.minutes).map { display($0, now: now) }.joined(separator: "、")
-                return CallToolReply(text: slots.isEmpty ? "置ける候補なし" : "候補: " + slots)
+                let slots = candidates(after: after, minutes: args.minutes)
+                for slot in slots { offered[slot] = args.minutes }
+                return CallToolReply(text: slots.isEmpty ? "置ける候補なし" : "候補: " + list(slots, now: now))
             default:
                 return CallToolReply(text: "対応していない道具", isError: true)
             }
@@ -121,20 +128,25 @@ struct CallSlotTools {
         return value.prefix(10) == clock.string(from: now).prefix(10) ? String(value.suffix(5)) : value
     }
 
-    private func check(_ start: Date, minutes: Int, now: Date) -> String {
+    private func list(_ dates: [Date], now: Date) -> String {
+        dates.map { display($0, now: now) }.joined(separator: "、")
+    }
+
+    private func check(_ start: Date, minutes: Int, now: Date) -> (text: String, slots: [Date]) {
         let end = start.addingTimeInterval(TimeInterval(minutes) * 60)
         let reason: String
         if start < now {
             reason = "過ぎた時刻"
         } else if let day = days.first(where: { $0.start <= start && start < $0.end }) {
-            if minutes > FocusSessionLog.focusMinutes || day.blockMinutes < FocusSessionLog.focusMinutes {
-                reason = "集中1回分の枠を確認して"
-            } else if end > day.bedtimeAt {
+            let name = day.start <= now ? "今日" : "その日"
+            if end > day.bedtimeAt {
                 reason = "就寝を過ぎる"
-            } else if day.remainingFocusBlocks <= 0 {
-                reason = day.start <= now ? "今日の上限に達している" : "その日の上限に達している"
+            } else if day.remainingMinutes <= 0 {
+                reason = name + "の上限に達している"
+            } else if minutes > day.remainingMinutes {
+                reason = "\(name)置けるのはあと\(day.remainingMinutes)分"
             } else if day.free.contains(where: { $0.start <= start && end <= $0.end }) {
-                return "置ける"
+                return ("置ける", [start])
             } else if let busy = day.busy.first(where: { start < $0.end && $0.start < end }) {
                 reason = busy.noTaskOnly == true ? "作業を置かない時間"
                     : "\(display(busy.start, now: now))-\(display(busy.end, now: now)) の予定と重なる"
@@ -144,16 +156,16 @@ struct CallSlotTools {
                 reason = "作業を置かない時間"
             }
         } else {
-            return "置けない: その日の空きは未確認"
+            return ("置けない: その日の空きは未確認", [])
         }
-        let alternatives = candidates(after: now, minutes: minutes, near: start).map { display($0, now: now) }.joined(separator: "、")
-        return "置けない: \(reason)。" + (alternatives.isEmpty ? "候補なし" : "近い候補: " + alternatives)
+        let alternatives = candidates(after: now, minutes: minutes, near: start)
+        return ("置けない: \(reason)。" + (alternatives.isEmpty ? "候補なし" : "近い候補: " + list(alternatives, now: now)), alternatives)
     }
 
     private func candidates(after: Date, minutes: Int, near: Date? = nil) -> [Date] {
         let duration = TimeInterval(minutes) * 60
         var starts: [Date] = []
-        for day in days where day.remainingFocusBlocks > 0 && minutes == FocusSessionLog.focusMinutes && minutes <= day.blockMinutes {
+        for day in days where minutes <= day.remainingMinutes {
             for window in day.free {
                 let lower = max(after, window.start)
                 let first = Date(timeIntervalSince1970: ceil(lower.timeIntervalSince1970 / 60) * 60)

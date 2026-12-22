@@ -24,7 +24,7 @@ struct FocusView: View {
                             .frame(width: 120, height: 120)
                             .accessibilityHidden(true)
                         titles(session)
-                        if session.phase != .completed, store.focusedAction?.preparation != nil {
+                        if session.phase != .completed, store.focusedPreparation != nil {
                             Button(HomeCopy.prepared, systemImage: "doc.text") { showsPreparation = true }
                                 .font(.subheadline.weight(.semibold))
                                 .frame(minHeight: 44)
@@ -48,7 +48,7 @@ struct FocusView: View {
         }
         .screenBackground()
         .sheet(isPresented: $showsPreparation) {
-            if let preparation = store.focusedAction?.preparation { PreparationSheet(preparation: preparation) }
+            if let preparation = store.focusedPreparation { PreparationSheet(preparation: preparation) }
         }
         .onReceive(tick) { _ in
             now = clockNow

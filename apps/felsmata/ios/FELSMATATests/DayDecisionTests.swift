@@ -89,6 +89,16 @@ struct DayDecisionTests {
         #expect(node.preparation?.links.map(\.absoluteString) == ["https://example.com/a"])
         let bare = try APIClient.decoder.decode(TaskNode.self, from: Data(#"{"id":"\#(first)","title":"見出し","is_action":true,"position":0,"minutes":null,"preparation":null}"#.utf8))
         #expect(bare.minutes == nil && bare.preparation == nil)
+        let task = UUID(), own = UUID(), other = UUID()
+        let row = try APIClient.decoder.decode(TaskDTO.self, from: Data(#"""
+        {"id":"\#(task)","title":"資料","goal":"","load":"normal","status":"open","source":"manual","created_at":"2026-12-12T00:00:00Z",
+         "preparation":{"summary":"全体の要点","links":[]},"fm_task_nodes":[
+          {"id":"\#(own)","title":"見出し","is_action":true,"position":0,"splittable":false,"preparation":{"summary":"見出しの案","links":[]}},
+          {"id":"\#(other)","title":"本文","is_action":true,"position":1}]}
+        """#.utf8))
+        let item = TaskMapping.item(row, categories: [], plannedToday: [])
+        #expect(item.preparation(for: own)?.summary == "見出しの案" && item.preparation(for: other)?.summary == "全体の要点")
+        #expect(item.actions.map(\.splittable) == [false, nil])
     }
 }
 

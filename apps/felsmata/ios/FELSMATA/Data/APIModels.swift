@@ -83,6 +83,8 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var fmTaskPhases: [LegacyPhase]?
     var kind: String?
     var quantity: Int?
+    /// どの行動にも付いていない下準備。
+    var preparation: Preparation?
 }
 
 struct MeResponse: Codable {

@@ -19,6 +19,10 @@ extension Store {
         return task(focus.taskID)?.actions.first { $0.id == focus.nodeID }
     }
 
+    var focusedPreparation: Preparation? {
+        focus.flatMap { target in task(target.taskID)?.preparation(for: target.nodeID) }
+    }
+
     var focusTitles: FocusSessionLog.Titles? {
         guard let session = focusTracker.session else { return nil }
         guard let task = task(session.target.taskID), let action = focusedAction else { return session.titles }
@@ -40,10 +44,13 @@ extension Store {
     func focusLength(of target: FocusTarget, offered: Int? = nil) -> (minutes: Int, more: Bool) {
         let planned = nowCard.piece.flatMap { $0.target == target ? $0 : nil }
             ?? plan?.decision?.blocks.filter { $0.target == target }.min { $0.start < $1.start }
-        let estimated = task(target.taskID)?.actions.first { $0.id == target.nodeID }?.minutes
-        let minutes = planned?.minutes ?? offered ?? estimated ?? FocusSessionLog.focusMinutes
+        let action = task(target.taskID)?.actions.first { $0.id == target.nodeID }
+        let minutes = planned?.minutes ?? offered ?? action?.minutes ?? FocusSessionLog.focusMinutes
         let allowed = FocusSessionLog.allowedMinutes
-        return (min(max(minutes, allowed.lowerBound), allowed.upperBound), planned?.part.more ?? (minutes > allowed.upperBound))
+        // 計画と通知の分数は、分けた後の長さ。見積もりだけのときは、分けられない行動だけを通しで始める。
+        let isWhole = planned != nil || offered != nil || action?.splittable == false
+        let longest = isWhole ? allowed.upperBound : FocusSessionLog.partMinutes
+        return (min(max(minutes, allowed.lowerBound), longest), planned?.part.more ?? (minutes > longest))
     }
 
     func focusTarget(from notification: FocusReminders.Start) -> FocusTarget? {

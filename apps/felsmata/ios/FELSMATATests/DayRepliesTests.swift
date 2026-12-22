@@ -179,6 +179,34 @@ struct DayRepliesTests {
         #expect(!store.replies.answerFailed)
     }
 
+    @Test func anActionThatCannotBeSplitRunsForItsWholeLength() async throws {
+        let (store, _) = try store(.long)
+        await store.load()
+        let piece = try startPiece(store)
+        #expect(piece.minutes == 90 && !piece.part.more)
+        let now = Date.now
+        store.startNow(piece, at: now)
+        let session = try #require(store.focusTracker.session)
+        #expect(session.minutes == 90 && session.more == false)
+        #expect(FocusAlarm.reminder(session, now: now)?.date == session.startedAt.addingTimeInterval(90 * 60))
+        #expect(store.focusedPreparation == store.task(piece.taskId)?.preparation && store.focusedPreparation != nil)
+        store.handleFocus(.stop, at: now)
+        await store.focusTracker.flush()?.value
+    }
+
+    @Test(arguments: [(false, 90, false), (true, 50, true), (nil, 50, true)])
+    func anUnplannedLongActionIsOnlyKeptWholeWhenItCannotBeSplit(splittable: Bool?, minutes: Int, more: Bool) async throws {
+        let (store, _) = try store(.long)
+        await store.load()
+        let piece = try startPiece(store)
+        store.plan = nil
+        var row = try #require(store.taskRows.first { $0.id == piece.taskId })
+        row.fmTaskNodes?[0].splittable = splittable
+        store.mergeTasks([row])
+        let length = store.focusLength(of: piece.target)
+        #expect(length.minutes == minutes && length.more == more)
+    }
+
     @Test func aFailedAnswerKeepsTheQuestion() async throws {
         let (store, transport) = try store(.norecord)
         await store.load()

@@ -16,6 +16,7 @@ struct TaskItem: Identifiable, Equatable {
     var decomposeFailed = false
     var tree = TaskTree([])
     var questions: [TaskQuestion] = []
+    var preparation: Preparation?
 
     var nodes: [TaskNode] {
         get { tree.nodes }
@@ -35,6 +36,11 @@ struct TaskItem: Identifiable, Equatable {
     func pendingAction(_ id: UUID) -> TaskNode? {
         guard !statusIsDone else { return nil }
         return actions.first { $0.id == id && !$0.done }
+    }
+
+    /// 行動に付いた下準備。無ければタスクに付いた物。
+    func preparation(for action: UUID) -> Preparation? {
+        actions.first { $0.id == action }?.preparation ?? preparation
     }
 
     mutating func setAction(_ id: UUID, done: Bool, now: Date = .now) {
@@ -195,7 +201,8 @@ enum TaskMapping {
             statusIsDone: statusIsDone,
             decomposeFailed: task.decomposeFailed ?? false,
             tree: TaskTree(nodes),
-            questions: TaskQuestion.pending(task.fmTaskQuestions))
+            questions: TaskQuestion.pending(task.fmTaskQuestions),
+            preparation: task.preparation)
     }
 
     static func inboxItem(_ task: TaskDTO) -> InboxItem? {

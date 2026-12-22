@@ -69,9 +69,13 @@ struct CallSlotToolsTests {
         let f = try fixture()
         #expect(f.run("check_slot", #"{"start":"2026-12-12 15:35"}"#) == CallToolReply(text: "置ける"))
         #expect(f.check("15:36").contains("予定と重なる"))
-        #expect(f.check("15:36", minutes: 24).contains("予定と重なる"))
-        #expect(f.check("18:00", minutes: 26).contains("集中1回分の枠を確認して"))
-        #expect(f.run("find_slots", #"{"minutes":26}"#).text == "置ける候補なし")
+        #expect(f.check("15:36", minutes: 24) == "置ける")
+        #expect(f.check("15:51", minutes: 10).contains("予定と重なる"))
+        #expect(f.check("18:00", minutes: 50) == "置ける")
+        #expect(f.check("18:11", minutes: 50).contains("すでに置いた集中と重なる"))
+        #expect(f.check("18:00", minutes: 51).contains("今日置けるのはあと50分。候補なし"))
+        #expect(f.run("find_slots", #"{"after":"2026-12-12 15:00","minutes":50}"#).text == "候補: 15:10、18:00")
+        #expect(f.run("find_slots", #"{"minutes":51}"#).text == "置ける候補なし")
         #expect(f.check("14:50").contains("作業を置かない時間"))
         #expect(f.check("17:00") == "置ける")
         #expect(f.check("19:25").contains("置けない"))
@@ -108,7 +112,8 @@ struct CallSlotToolsTests {
         #expect(f.check("23:50") == "置ける")
         #expect(f.check("23:51").contains("置けない"))
         let nearMidnight = f.run("find_slots", #"{"after":"2026-12-13 00:00","minutes":15}"#)
-        #expect(nearMidnight.text == "置ける候補なし")
+        #expect(nearMidnight.text == "候補: 2026-12-13 00:00")
+        try f.verifyCandidates(nearMidnight.text, minutes: 15)
         #expect(f.check("2026-12-13 01:15").contains("就寝を過ぎる"))
         #expect(f.check("2026-12-13 14:00").contains("未確認"))
     }
@@ -146,11 +151,28 @@ struct CallSlotToolsTests {
         #expect(f.check("15:10").contains("今日の上限"))
     }
 
+    @Test func aLongerActionKeepsItsWholeLengthOnceAgreed() throws {
+        let f = try fixture()
+        var context = f.context
+        context.days[0].remainingFocusBlocks = 6
+        var tools = CallSlotTools(context: context)
+        func ask(_ name: String, _ json: String) -> String {
+            tools.reply(name: name, parameters: Data(json.utf8), now: f.now).text
+        }
+        #expect(ask("check_slot", #"{"start":"2026-12-12 18:00","minutes":50}"#) == "置ける")
+        tools.reserve(start: "2026-12-12 18:00", rest: false)
+        #expect(ask("check_slot", #"{"start":"2026-12-12 18:30"}"#).contains("集中と重なる"))
+        #expect(ask("find_slots", #"{"after":"2026-12-12 15:00","minutes":50}"#) == "候補: 15:10")
+        tools.reserve(start: "2026-12-12 15:10", rest: false)
+        #expect(ask("check_slot", #"{"start":"2026-12-12 15:35"}"#).contains("集中と重なる"))
+        #expect(ask("find_slots", #"{"minutes":51}"#) == "置ける候補なし")
+    }
+
     @Test func invalidArgumentsAndOlderServerAreErrorsWithoutEchoingTheInput() throws {
         let f = try fixture()
         for json in ["{}", "null", "[]", "invalid", #"{"start":1}"#, #"{"start":"2026-02-31 09:00"}"#,
                      #"{"start":"2026-12-12 9:00"}"#, #"{"start":"2026-12-12 24:00"}"#,
-                     #"{"start":"2026-12-12 15:10","minutes":0}"#, #"{"start":"2026-12-12 15:10","minutes":"25"}"#] {
+                     #"{"start":"2026-12-12 15:10","minutes":0}"#, #"{"start":"2026-12-12 15:10","minutes":181}"#, #"{"start":"2026-12-12 15:10","minutes":"25"}"#] {
             #expect(f.run("check_slot", json) == CallToolReply(text: "日時か分数が正しくない", isError: true))
         }
         for json in [#"{"after":"invalid"}"#, #"{"minutes":-1}"#, #"{"minutes":1.5}"#, #"{"after":false}"#,
@@ -160,7 +182,8 @@ struct CallSlotToolsTests {
         let old = try response(withSlots: false)
         #expect(old.slotContext == nil)
         for name in ["check_slot", "find_slots"] {
-            let reply = CallSlotTools(context: old.slotContext).reply(name: name, parameters: Data("{}".utf8), now: f.now)
+            var tools = CallSlotTools(context: old.slotContext)
+            let reply = tools.reply(name: name, parameters: Data("{}".utf8), now: f.now)
             #expect(reply == CallToolReply(text: "空き時間を確認できない", isError: true))
         }
     }
