@@ -17,6 +17,17 @@ const plan = await buildPlan(
 
 Worker の `GET /v1/plan/today` は `TodayResponse`（`{ plan, events }`）を返す。
 
+## 今日の作業を配置する
+
+[`decideDay(input)`](src/day-engine/decide.ts) は [`EngineInput`](src/day-engine/types.ts) を受け取り、作業枠、次の一手、締切の見通し、保留した行動と合意枠の衝突を返す。現在時刻と各区間の時刻はエポックミリ秒で渡す。各区間は開始を含み、終了を含まない。
+
+- `days[0]` は `planDateFor` で決めた今日。予定・食事・睡眠・前後の余白を除いた空きを `free` に、朝の時点での合計分数を `freeMinutes` に渡す。5分の空きも残す。
+- `actions` は未完了の行動を木の順に、締切のないタスクは古い順に渡す。`minutes` は個人の補正を適用した分数。`agreed` に入れるのは本人が時刻を決めた枠だけ。
+- `next.kind` が `start` または `wait` なら `next.block` は `blocks` の一片。`part.index` は行動ごとに1から始まり、`part.more` が真なら続きがある。`rest` は `until` まで休み、`wind_down` は寝る準備、`clear` は提案できる作業がない状態。
+- `todayMinutes` はそのタスクに今日置いた合計。`usedMinutes` は今日の完了分と全作業枠の合計。期限超過は `overdue` として見通しに残す。
+
+[`compareAnswers(input, questions)`](src/day-engine/answers.ts) の各回答には、回答を反映した `input` を渡す。`ranked` には変化のある質問と回答別の計画が入る。`card` は2点以上、`contact` は3点以上の最上位の1問。候補がなければどちらも `null` になる。
+
 ## ルール
 
 | 決めるもの | ルール | 根拠 |
@@ -47,3 +58,6 @@ npm test          # vitest
 npm run typecheck
 UPDATE_FIXTURES=1 npm test   # fixtures/today-response.json を作り直す（iOS のテストも読む）
 ```
+
+固定した乱数による500件を含む配置のテストは `npm test -- test/day-engine` で実行する。
+`node_modules/.bin/vite-node test/day-engine/report.ts` は架空の5場面と30行動・14日分の処理時間を JSON で出力する。100回の準備運転後、入力作成と結果の検査を計測から外し、100回ずつ5組で `decideDay` の中央値、95パーセンタイル、最大値をミリ秒で示す。
