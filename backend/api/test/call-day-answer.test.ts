@@ -56,7 +56,11 @@ it.each([
   ["task", "first-1", "資料から", "資料から始める"],
   ["shortage", "prep-" + task.id, "「見出し」の下準備をAIに任せ、確認に5分残す", "下準備をAIに任せる"],
   ["shortage", "move-" + task.id, "「片付け」の開始指定を外して後に回す", "片付けを後に回す"],
-  ["context", "accept", "入れる", "空けて"],
+  ["context", "accept", "この時間を空ける", "空けて"],
+  ["context", "accept", "この時間を空ける", "はい、そこは空けといて。"],
+  ["context", "accept", "この時間を空ける", "その時間を空けておいて"],
+  ["context", "accept", "作業を避ける", "避けて"],
+  ["context", "accept", "軽い作業を優先する", "軽い作業を優先して"],
   ["context", "decline", "入れない", "入れないで"],
 ] as const)("%s の選択肢 %s を一つに絞れるときだけ取り出す", async (topic, id, label, speech) => {
   const option = { id, label, effect: topic === "context" ? { context: { id: contextId, accept: id === "accept" } } : { task } };
@@ -65,6 +69,13 @@ it.each([
   expect(answer?.record).toEqual({ id: current.id, hash: await sha256Hex(current.id + "/" + id), effect: option.effect });
   expect(await spokenChoice(current, ["キャラクター: " + speech], now, zone)).toBeUndefined();
   expect(await spokenChoice(current, ["本人: " + speech + "かも"], now, zone)).toBeUndefined();
+});
+
+it("時間帯の希望と逆の返事や取り消しを承認にしない", async () => {
+  const current = await prompt("context", [{ id: "accept", label: "作業を優先する", effect: { context: { id: contextId, accept: true } } }]);
+  for (const speech of ["空けて", "作業を避けて", "やっぱりやめる", "優先しないで", "優先して、いややめとく"]) {
+    expect(await spokenChoice(current, ["本人: " + speech], now, zone)).toBeUndefined();
+  }
 });
 
 it("下準備の対象が二つあれば『AIに任せる』だけで選ばない", async () => {

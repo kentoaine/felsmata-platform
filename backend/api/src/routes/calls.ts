@@ -571,7 +571,7 @@ export const calls = new Hono<AppEnv>()
           const taskId = dayAnswer.effect.task?.id;
           const task = open.find(t => t.id === taskId);
           if (taskId && !task) throw new HttpError(409, "question_changed");
-          const title = (task ? subject(task.title) + " " : dayAnswer.effect.context ? "生活の時間帯を" : "") + label;
+          const title = task ? subject(task.title) + " " + label : label;
           review.push({ item_group: "plan", call_id: callId, title: title.slice(0, 200), detail: itemDetail.parse({ taskId, dayAnswer }) });
           keep = { id: dayAnswer.id };
         }

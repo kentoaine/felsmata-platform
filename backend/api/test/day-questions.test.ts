@@ -23,7 +23,8 @@ it("時間の確認で次の開始が動くときだけ1問にし、承認前は
   expect(decision.next.kind).toBe("start");
   expect(decision.question).toMatchObject({
     topic: "context", contextId: id, contact: true, expiresAt: Date.parse(instant("09:05")),
-    options: [{ id: "accept", outcome: "「下書き」の開始が9時から10時に移る。" }, { id: "decline", outcome: "計画はそのまま。" }],
+    text: "「下書き」の予定が変わるけど、今日の9時5分から10時を空ける？",
+    options: [{ id: "accept", label: "この時間を空ける", outcome: "「下書き」の開始が9時から10時に移る。" }, { id: "decline", outcome: "計画はそのまま。" }],
   });
   expect((await buildDayPlan({ ...input, now: instant("09:01") })).decision.question?.id).toBe(decision.question?.id);
   expect((await buildDayPlan(work("09:05"))).decision.question).toBeUndefined();

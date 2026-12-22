@@ -42,7 +42,13 @@ function matches(speech: string, { key, label }: StoredOption) {
       return text === title + "の下準備をAIに任せる" || /^(?:下準備を)?AIに任せる$/iu.test(text);
     }
     case "move": return speech.replace(/[「」]/gu, "") === target.replace(/[「」]/gu, "").replace("の開始指定を外して", "を");
-    case "accept": return /^(?:空けて|空ける|入れて|そうする)$/u.test(speech);
+    case "accept": {
+      if (speech === "そうする") return true;
+      const text = speech.replace(/^(?:そこ|[こそ]の時間)[はを]?/u, "");
+      if (target.endsWith("空ける")) return /^空け(?:る|て|といて|ておいて)$/u.test(text);
+      const request = text.replace(/避けて$/u, "避ける").replace(/優先して$/u, "優先する");
+      return request === target || request === target.split("を")[1];
+    }
     case "decline": return /^(?:入れないで|このまま|変えない|そのままにする)$/u.test(speech);
     case "busy": return /^(?:予定)?(?:が|は)?ある$/u.test(speech);
     case "free": return /^(?:予定[がは]?ない|空いてる|ない)$/u.test(speech);

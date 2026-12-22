@@ -42,23 +42,34 @@ function repeated(weekdays: number[] | null) {
   return weekdays ? "毎週" + weekdays.map(d => "日月火水木金土"[d - 1]).join("・") + "曜の" : "毎日";
 }
 
+function spokenDay(date: string, today: string) {
+  if (date === today) return "今日の";
+  if (date === addDays(today, 1)) return "明日の";
+  const [, month, day] = date.split("-");
+  return String(Number(month)) + "月" + String(Number(day)) + "日の";
+}
+
 export function contextQuestions({ state, day }: QuestionInput): Candidate[] {
   const { now, timeZone } = day.engine;
+  const today = localDate(now, timeZone);
   return state.pending.flatMap((item): Candidate[] => {
     if (item.status !== "pending" || !item.structured) return [];
     const contextId = item.id;
     let time: TimeChange;
     let when: string;
+    let label: string;
     let expiresAt = item.expiresAt ? Date.parse(item.expiresAt) : undefined;
     if (item.kind === "preference" && item.structured.contextKind === "time") {
       const preference = item.structured.context;
       const load = preference.load === "heavy" ? "重い作業" : preference.load === "light" ? "軽い作業" : "作業";
-      when = `${repeated(preference.weekdays)}${clockTime(preference.startMinute)}から${clockTime(preference.endMinute)}は${load}を${preference.stance === "avoid" ? "避ける" : "優先する"}`;
+      label = load + (preference.stance === "avoid" ? "を避ける" : "を優先する");
+      when = `${repeated(preference.weekdays)}${clockTime(preference.startMinute)}から${clockTime(preference.endMinute)}は${label}`;
       time = { preference };
     } else if (item.kind === "commitment" || item.kind === "routine") {
       const slot = occurrences(item.structured, day).find(w => w.start > now);
       if (!slot) return [];
-      const date = item.kind === "routine" ? repeated(item.structured.weekdays) : localDate(slot.start, timeZone).slice(5).replace("-", "/") + "の";
+      const date = item.kind === "routine" ? repeated(item.structured.weekdays) : spokenDay(localDate(slot.start, timeZone), today);
+      label = "この時間を空ける";
       when = `${date}${clockTime(localMinuteOfDay(slot.start, timeZone))}から${clockTime(localMinuteOfDay(slot.end, timeZone))}を空ける`;
       expiresAt = Math.min(expiresAt ?? Infinity, slot.start);
       time = { structured: item.structured };
@@ -67,8 +78,8 @@ export function contextQuestions({ state, day }: QuestionInput): Candidate[] {
       id: "context-" + contextId, contextId, topic: "context", expiresAt,
       ask: what => `${what}の予定が変わるけど、${when}？`,
       choices: [
-        { id: "accept", label: "入れる", effect: { context: { id: contextId, accept: true } }, time },
-        { id: "decline", label: "入れない", effect: { context: { id: contextId, accept: false } } },
+        { id: "accept", label, effect: { context: { id: contextId, accept: true } }, time },
+        { id: "decline", label: "このままにする", effect: { context: { id: contextId, accept: false } } },
       ],
     }];
   });
