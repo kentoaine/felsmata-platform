@@ -46,25 +46,12 @@ struct LifeBlockEditor: View {
                     Text("毎週").tag(true)
                     Text("一度きり").tag(false)
                 }
-                if draft.isWeekly {
-                    Menu {
-                        ForEach(1...7, id: \.self) { day in
-                            Toggle("\(LifeBlock.Schedule.weekdayNames[day - 1])曜日", isOn: weekdaySelection(day))
-                        }
-                    } label: {
-                        LabeledContent("曜日", value: draft.weekdays.isEmpty ? "選ぶ" : LifeBlock.Schedule.weekdayText(draft.weekdays))
-                    }
-                    .menuActionDismissBehavior(.disabled)
-                }
-                let components: DatePickerComponents = draft.isWeekly ? .hourAndMinute : [.date, .hourAndMinute]
-                DatePicker("開始", selection: $draft.start, displayedComponents: components)
-                DatePicker("終了", selection: $draft.end, displayedComponents: components)
+                LifeBlockTimeFields(draft: $draft)
             } footer: {
                 if let note = draft.scheduleNote { Text(note) }
             }
             .listRowBackground(Theme.surface2)
         }
-        .environment(\.timeZone, Timestamp.planCalendar.timeZone)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") { save() }
@@ -76,20 +63,44 @@ struct LifeBlockEditor: View {
         }
     }
 
-    private func weekdaySelection(_ day: Int) -> Binding<Bool> {
-        Binding {
-            draft.weekdays.contains(day)
-        } set: { selected in
-            if selected { draft.weekdays.insert(day) } else { draft.weekdays.remove(day) }
-        }
-    }
-
     private func save() {
         do {
             try store.saveLifeBlock(draft.block)
             dismiss()
         } catch {
             saveFailed = true
+        }
+    }
+}
+
+/// 曜日と開始・終了の入力。時刻は計画と同じ時間帯で読む。
+struct LifeBlockTimeFields: View {
+    @Binding var draft: LifeBlockDraft
+
+    var body: some View {
+        Group {
+            if draft.isWeekly {
+                Menu {
+                    ForEach(1...7, id: \.self) { day in
+                        Toggle("\(LifeBlock.Schedule.weekdayNames[day - 1])曜日", isOn: weekdaySelection(day))
+                    }
+                } label: {
+                    LabeledContent("曜日", value: draft.weekdays.isEmpty ? "選ぶ" : LifeBlock.Schedule.weekdayText(draft.weekdays))
+                }
+                .menuActionDismissBehavior(.disabled)
+            }
+            let components: DatePickerComponents = draft.isWeekly ? .hourAndMinute : [.date, .hourAndMinute]
+            DatePicker("開始", selection: $draft.start, displayedComponents: components)
+            DatePicker("終了", selection: $draft.end, displayedComponents: components)
+        }
+        .environment(\.timeZone, Timestamp.planCalendar.timeZone)
+    }
+
+    private func weekdaySelection(_ day: Int) -> Binding<Bool> {
+        Binding {
+            draft.weekdays.contains(day)
+        } set: { selected in
+            if selected { draft.weekdays.insert(day) } else { draft.weekdays.remove(day) }
         }
     }
 }

@@ -92,7 +92,7 @@ struct TaskListingTests {
         }, height: height)
         defer { window.isHidden = true }
 
-        let input = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "詳しく追加" })
+        let input = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "追加の方法" })
         let inputTop = input.accessibilityFrame.minY
         try #require(inputTop > 0)
         func displayPixel(_ value: CGFloat) -> CGFloat { (value * window.traitCollection.displayScale).rounded() }
