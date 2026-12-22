@@ -182,10 +182,29 @@ extension Store {
     private func place(_ item: ContextItem, accept: Bool, time: LifeBlock?) throws -> Task<Void, Never>? {
         let placed = placedBlock(for: item)
         guard accept else { return placed == nil ? nil : try removeLifeBlock(id: item.id) }
-        guard let block = time ?? (placed == nil ? item.block : nil), block != placed else { return nil }
+        return try (time ?? (placed == nil ? item.block : nil)).flatMap(place)
+    }
+
+    private func place(_ block: LifeBlock) throws -> Task<Void, Never>? {
+        let placed = lifeBlocks.first { $0.id == block.id }
+        guard block != placed else { return nil }
         var events: [BusyInterval] = []
         if case let .once(start, end) = block.schedule { events = sources.events(start, end) }
         return placed == nil && block.isCovered(by: lifeBlocks, events: events) ? nil : try saveLifeBlock(block)
+    }
+
+    /// 計画についての質問の答えに付いた時間帯を置く。同じ質問には同じ ID を使うので、答え直しても1つにしかならない。
+    func place(_ structured: ContextItemDTO.Structured?, answering question: DayDecision.Question) throws -> Task<Void, Never>? {
+        let asked = intake.pending.first { $0.id == question.contextId }
+        let kind: ContextItem.Kind = structured?.weekdays == nil ? .commitment : .routine
+        let replanning = try structured?.schedule(for: kind).flatMap { schedule -> Task<Void, Never>? in
+            let block = LifeBlock(id: question.contextId ?? UUID(derivedFrom: question.id), kind: .other,
+                                  name: asked?.statement ?? HomeCopy.answeredName(question.topic),
+                                  blocksCalls: structured?.blocksCalls ?? (kind == .commitment), schedule: schedule)
+            return block.isValid ? try place(block) : nil
+        }
+        if let asked { intake.remove(asked.id) }
+        return replanning
     }
 
     func placedBlock(for item: ContextItem) -> LifeBlock? { lifeBlocks.first { $0.id == item.id } }

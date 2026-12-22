@@ -22,6 +22,10 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                                        opened: action == UNNotificationDefaultActionIdentifier)
             return
         }
+        if request.content.categoryIdentifier == QuestionNotices.category {
+            await model.readyStore()?.openQuestion(from: request)
+            return
+        }
         guard let start = FocusReminders.start(from: response) else { return }
         model.startFocus(from: start)
     }

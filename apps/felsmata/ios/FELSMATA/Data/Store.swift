@@ -13,6 +13,9 @@ final class Store {
     let reminderAccess = ReminderAccess()
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
     @ObservationIgnored private(set) lazy var replies = DayReplies(owner: database.owner)
+    @ObservationIgnored private(set) lazy var questionNotices = QuestionNotices(owner: database.owner)
+    /// 通知から開いた質問。ホームの一番上に置く。
+    var openedQuestion: String?
     let focusTracker: FocusTracker
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
@@ -65,7 +68,11 @@ final class Store {
     @ObservationIgnored var planRequest = 0
     @ObservationIgnored var callScheduleWrite: Task<Bool, Never>?
     @ObservationIgnored var schedulingStopped = false {
-        didSet { if schedulingStopped { placeSuggestions.clear() } }
+        didSet {
+            guard schedulingStopped else { return }
+            placeSuggestions.clear()
+            Task { await questionNotices.update(nil, task: nil, hours: nil, now: sources.now()) }
+        }
     }
     @ObservationIgnored var sendingEventTasks = false
     @ObservationIgnored private var ouraNights: [OuraNight] = []

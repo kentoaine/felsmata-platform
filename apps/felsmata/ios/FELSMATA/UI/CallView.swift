@@ -15,7 +15,7 @@ struct CallView: View {
     var body: some View {
         VStack(spacing: 36) {
             Spacer()
-            BubbleText(text: "今日は何から始める？")
+            BubbleText(text: store.callQuestion == nil ? HomeCopy.openCall : HomeCopy.questionCall)
                 .padding(.bottom, -24)
             Image("face_neutral")
                 .resizable()

@@ -88,6 +88,7 @@ extension Store {
         let outcome = recordCallOutcome(kind: kind, response: .answered, at: .now, save: callKitID != nil)
         callFeedback = (session.id, outcome)
         activeCall = session
+        Task { await updateQuestionNotice() }
         Task { await session.start() }
     }
 

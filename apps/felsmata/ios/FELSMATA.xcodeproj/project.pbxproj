@@ -129,6 +129,7 @@
 		8A075CA293A0D690A52E34CE /* Store.swift in Sources */ = {isa = PBXBuildFile; fileRef = 994FF32EDF3A3D5A55BD0047 /* Store.swift */; };
 		8A5D6C80A71D36D821FA2A06 /* MemoryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23DFC0881660C459F3A5191 /* MemoryIndex.swift */; };
 		8B22532F28398B9859E780FE /* TeamOffersSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 874DF6B0147C7EB64B1F934A /* TeamOffersSection.swift */; };
+		8DFCD4CF7A46F1B6262D9A6D /* QuestionNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = E077CEADCAD5BD5727B18F00 /* QuestionNotices.swift */; };
 		8E39B5B876DCDCEC98CE028D /* SpreadStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49F1355CC64425E7D5FBF890 /* SpreadStrip.swift */; };
 		8FE71166B19FFF281121CD68 /* PlaceHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1470F16D92E19069C22A9F1 /* PlaceHistoryTests.swift */; };
 		90F37C1D837A4E1305DA6F55 /* HomeCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B43E5FD15B324315CAF84C8 /* HomeCards.swift */; };
@@ -177,6 +178,7 @@
 		BD00A704E79B57805ED9DC9F /* NotificationResponses.swift in Sources */ = {isa = PBXBuildFile; fileRef = 195607D0E1BE979341CD1E7D /* NotificationResponses.swift */; };
 		BDD56FED29734A3AF2C7F38B /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 48997B359C88A94153107A61 /* GoogleSignIn */; };
 		BE13E61C3DBFFF0E7758663F /* Store+Calls.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7054C552520CD5B8EA034F7 /* Store+Calls.swift */; };
+		BE2A2D587F06AA860772CCA1 /* QuestionNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5241766D688F316B72948EE9 /* QuestionNoticeTests.swift */; };
 		BE2B94EC338487EC720D7E4E /* LifeBlockSchedule.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2A52147C4EA01F689D5586F /* LifeBlockSchedule.swift */; };
 		BEA0D10F2533F1D6832D7D77 /* WatchCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2831F33B0AC7155B2E3A9069 /* WatchCapture.swift */; };
 		BF95A8FCED2F1F3FE01FBBFE /* PlaceSuggestion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09DC75E022C37ABE6FE70E2F /* PlaceSuggestion.swift */; };
@@ -379,6 +381,7 @@
 		50597B3C27ECF20B315E30A0 /* NowCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowCard.swift; sourceTree = "<group>"; };
 		516696403577837215652E1A /* DayInput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayInput.swift; sourceTree = "<group>"; };
 		5225E687E8D5CA781CB04262 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		5241766D688F316B72948EE9 /* QuestionNoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionNoticeTests.swift; sourceTree = "<group>"; };
 		534E4B835E5EB5B6076BBF81 /* FocusPlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusPlaceTests.swift; sourceTree = "<group>"; };
 		5406435405F86AA28C651D63 /* LifeBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlock.swift; sourceTree = "<group>"; };
 		554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusLiveActivity.swift; sourceTree = "<group>"; };
@@ -499,6 +502,7 @@
 		DB7FA7D9E70B1C90DE4BC0C9 /* TaskKinds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskKinds.swift; sourceTree = "<group>"; };
 		DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSettings.swift; sourceTree = "<group>"; };
 		DE4E7D9E7C78BBFD3B3A1FCD /* TaskNodeEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskNodeEditor.swift; sourceTree = "<group>"; };
+		E077CEADCAD5BD5727B18F00 /* QuestionNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionNotices.swift; sourceTree = "<group>"; };
 		E472B9D808237AF544ABA9D3 /* BackgroundSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundSyncTests.swift; sourceTree = "<group>"; };
 		E5A6D2DECBCC83E3B11DB5DC /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		E613185AC58449FB015AB811 /* Store+TaskTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+TaskTree.swift"; sourceTree = "<group>"; };
@@ -625,6 +629,7 @@
 				572C0D4C8CE087534A7F9DAD /* PlaceRegionTests.swift */,
 				C122C891E9D3E176C60CF4F5 /* PlaceSuggestionTests.swift */,
 				4B3B5F5FB4BD189E631CC292 /* PlanningPlacesTests.swift */,
+				5241766D688F316B72948EE9 /* QuestionNoticeTests.swift */,
 				3AF7AD9C3D5E86A7C1FA57FD /* QuickTaskDraftTests.swift */,
 				F2D9AEA6A59D7A1D5FE2E032 /* ReminderAccessTests.swift */,
 				8628A5CBB7A4024838A57EBC /* RestLevelTests.swift */,
@@ -812,6 +817,7 @@
 				E5A6D2DECBCC83E3B11DB5DC /* Models.swift */,
 				50597B3C27ECF20B315E30A0 /* NowCard.swift */,
 				44C2DB482877EEDB525E879B /* PlanningPlaces.swift */,
+				E077CEADCAD5BD5727B18F00 /* QuestionNotices.swift */,
 				F715B166C016BB011286F703 /* QuickTaskDraft.swift */,
 				81CB59A021FFD005634FA149 /* ShareStatus.swift */,
 				994FF32EDF3A3D5A55BD0047 /* Store.swift */,
@@ -1253,6 +1259,7 @@
 				B271D71A19AB534A0224CBC0 /* PlaceRegions.swift in Sources */,
 				BF95A8FCED2F1F3FE01FBBFE /* PlaceSuggestion.swift in Sources */,
 				B71DAD45AE709357F473B375 /* PlanningPlaces.swift in Sources */,
+				8DFCD4CF7A46F1B6262D9A6D /* QuestionNotices.swift in Sources */,
 				6DEFEE6D27DDFAB1592F9ADE /* QuickTaskDraft.swift in Sources */,
 				68D1A523E89B1E09212AE35D /* ReminderAccess.swift in Sources */,
 				DC9BFBE8E085C159CCB0AE1F /* ReminderSettingsRow.swift in Sources */,
@@ -1374,6 +1381,7 @@
 				521CE282608C60BF8A79059E /* PlaceRegionTests.swift in Sources */,
 				ACC6F85FE5E25B32AE356993 /* PlaceSuggestionTests.swift in Sources */,
 				0C12EE3E8BC7FC7893F78739 /* PlanningPlacesTests.swift in Sources */,
+				BE2A2D587F06AA860772CCA1 /* QuestionNoticeTests.swift in Sources */,
 				F4F08AD143C28A509E8C1D28 /* QuickTaskDraftTests.swift in Sources */,
 				1F861A5DD760848AC1552A9A /* ReminderAccessTests.swift in Sources */,
 				336D2163AE5D761499D53BE5 /* RestLevelTests.swift in Sources */,

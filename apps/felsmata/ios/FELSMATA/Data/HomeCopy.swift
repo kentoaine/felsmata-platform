@@ -14,6 +14,10 @@ enum HomeCopy {
     static let prepared = "資料あり"
     static let more = "続きあり"
     static let later = "このあと"
+    static let answerByCall = "話して答える"
+    static let questionCall = "1つだけ確かめる"
+    static let openCall = "頭の中を話す"
+    static let questionBody = "\(questionCall)・30秒"
 
     static func line(for card: NowCard) -> String {
         switch card {
@@ -60,6 +64,22 @@ enum HomeCopy {
         case .overAvoid: return "避けたい時間だけど、今日必要な分"
         case .starter: return "まず\(piece.minutes)分だけ"
         }
+    }
+
+    /// 通知の用件。質問の文には予定や暮らしのことが入るので、タスク名のほかは出さない。
+    static func questionTitle(_ topic: DayDecision.Question.Topic?, task: String?) -> String {
+        switch (topic, task) {
+        case (.shortage, let task?): "「\(task)」を締切に間に合わせる手"
+        case (.task, let task?): "「\(task)」の進め方"
+        case (.evening, _): "夕方の予定"
+        case (.context, _): "予定の確認"
+        default: "今日の計画"
+        }
+    }
+
+    /// 答えから端末に置く時間帯の名前。
+    static func answeredName(_ topic: DayDecision.Question.Topic?) -> String {
+        topic == .evening ? "夕方の予定" : "予定"
     }
 
     static func deadline(_ date: Date, now: Date) -> String {

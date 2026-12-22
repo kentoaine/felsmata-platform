@@ -89,9 +89,20 @@ struct DayDecision: Codable, Equatable {
             var outcome: String
         }
 
+        enum Topic: String, Codable { case shortage, context, task, evening }
+
         var id: String
         var text: String
         var options: [Option]
+        var topic: Topic?
+        var taskId: UUID?
+        var contextId: UUID?
+        /// 答えで計画が大きく変わる。真のときだけ、通知と通話でも聞く。
+        var contact = false
+        var expiresAt: Double?
+
+        func isOpen(at now: Date) -> Bool { closesAt.map { $0 > now } ?? true }
+        var closesAt: Date? { expiresAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
     }
 }
 
@@ -147,6 +158,20 @@ extension DayDecision.Outlook {
         shortageMinutes = try fields.decodeIfPresent(Double.self, forKey: .shortageMinutes).map { Int($0.rounded(.up)) } ?? 0
         estimated = try fields.decodeIfPresent(Bool.self, forKey: .estimated) ?? false
         remedies = try fields.decodeReadable(forKey: .remedies)
+    }
+}
+
+extension DayDecision.Question {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        id = try fields.decode(String.self, forKey: .id)
+        text = try fields.decode(String.self, forKey: .text)
+        options = try fields.decode([Option].self, forKey: .options)
+        topic = try? fields.decode(Topic.self, forKey: .topic)
+        taskId = try fields.decodeIfPresent(UUID.self, forKey: .taskId)
+        contextId = try fields.decodeIfPresent(UUID.self, forKey: .contextId)
+        contact = try fields.decodeIfPresent(Bool.self, forKey: .contact) ?? false
+        expiresAt = try fields.decodeIfPresent(Double.self, forKey: .expiresAt)
     }
 }
 

@@ -119,7 +119,7 @@ struct SamplePlanner {
             decision.question = .init(id: Self.question, text: "「講義」は毎週ある？", options: [
                 .init(id: "weekly", label: "毎週ある", outcome: "来週から、この時間に作業を置かない"),
                 .init(id: "once", label: "今週だけ", outcome: "来週はこの時間も使う"),
-            ])
+            ], topic: .context, contact: true, expiresAt: windDown.timeIntervalSince1970 * 1000)
         }
         return decision
     }

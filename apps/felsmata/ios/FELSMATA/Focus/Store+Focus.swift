@@ -152,6 +152,7 @@ extension Store {
     }
 
     private func syncFocusEffects() {
+        Task { await updateQuestionNotice() }
         guard database.owner != nil else { return }
         let session = showsFocus ? focusTracker.session : nil
         if session?.phase == .working { FocusShield.start() } else { FocusShield.stop() }

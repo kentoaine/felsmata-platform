@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 struct LifeBlock: Codable, Equatable, Identifiable {
@@ -115,5 +116,13 @@ struct LifeRoutine: Codable, Equatable {
     var isValid: Bool {
         [breakfast, lunch, dinner].compactMap { $0 }.allSatisfy((0..<1440).contains)
             && (prepMinutes.map((0...180).contains) ?? true)
+    }
+}
+
+extension UUID {
+    /// 同じ文字列からは、いつも同じ ID を作る。
+    init(derivedFrom text: String) {
+        let bytes = Array(SHA256.hash(data: Data(text.utf8)).prefix(16))
+        self = bytes.withUnsafeBytes { UUID(uuid: $0.loadUnaligned(as: uuid_t.self)) }
     }
 }

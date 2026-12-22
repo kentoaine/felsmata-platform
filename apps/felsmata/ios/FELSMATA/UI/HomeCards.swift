@@ -75,6 +75,13 @@ struct QuestionCard: View {
                 }
             }
             .dimmedWhenDisabled(store.replies.answering != nil)
+            if question.contact {
+                Button(HomeCopy.answerByCall, systemImage: "phone.fill") { store.talk(about: question) }
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Theme.action)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .dimmedWhenDisabled(store.replies.answering != nil)
+            }
             if store.replies.answerFailed {
                 Text("答えを届けられませんでした").font(.caption).foregroundStyle(Theme.text2)
             }

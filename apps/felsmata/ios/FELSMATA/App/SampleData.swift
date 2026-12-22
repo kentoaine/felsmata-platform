@@ -183,11 +183,14 @@ actor SampleServer {
             return try reply(tasks.plan(for: try APIClient.decoder.decode(SamplePlanner.Input.self, from: body), planner: planner))
         case ("POST", "questions", 4) where parts[2] == SamplePlanner.question:
             struct Input: Decodable { let optionId: String; let day: SamplePlanner.Input }
-            struct Answered: Encodable { let plan: DayPlanDTO; let changed: String }
+            struct Answered: Encodable { let plan: DayPlanDTO; let changed: String; let structured: ContextItemDTO.Structured? }
             let input = try APIClient.decoder.decode(Input.self, from: body)
             planner?.answered = true
+            let weekly = input.optionId == "weekly"
+            let day = Timestamp.planCalendar.component(.weekday, from: now)
             return try reply(Answered(plan: tasks.plan(for: input.day, planner: planner),
-                                      changed: input.optionId == "weekly" ? "来週から、この時間に作業を置かない" : "来週はこの時間も使う"))
+                                      changed: weekly ? "来週から、この時間に作業を置かない" : "来週はこの時間も使う",
+                                      structured: weekly ? .init(weekdays: [day], startMinute: 645, endMinute: 735) : nil))
         case ("PUT", "calls", 3):
             return try reply(["calls": [String]()])
         case ("POST", "calls", 4) where parts.last == "apply":

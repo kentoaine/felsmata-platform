@@ -52,6 +52,7 @@ extension Store {
         lifeRoutine = LifeRoutine()
         lookahead = Lookahead()
         replies.clear()
+        Task { await questionNotices.erase() }
         rebuild(now: .now, replaceEmptyTimeline: true)
     }
 

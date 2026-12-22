@@ -80,12 +80,13 @@ extension Store {
     func answer(_ question: DayDecision.Question, with option: DayDecision.Question.Option) async {
         guard replies.answering == nil, !schedulingStopped else { return }
         struct Input: Encodable { let optionId: String; let day: DayInput }
-        struct Response: Decodable { let plan: DayPlanDTO; let changed: String }
+        struct Response: Decodable { let plan: DayPlanDTO; let changed: String; let structured: ContextItemDTO.Structured? }
         let now = sources.now()
         let path = question.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? question.id
         replies.answering = option.id
         replies.answerFailed = false
         defer { replies.answering = nil }
+        questionNotices.respond(to: question.id, now: now)
         planRequest += 1
         let request = planRequest
         let body = planRequestBody(now: now)
@@ -94,9 +95,14 @@ extension Store {
             // 答えで締切や行動も変わるので、計画と一緒に読み直す。
             let tasks: TasksResponse? = try? await api.get("/v1/tasks")
             guard !schedulingStopped else { return }
+            let isLatest = request == planRequest
+            let replanning = try place(response.structured, answering: question)
             replies.note = response.changed
-            if request == planRequest {
-                adopt(response.plan, from: body.schedule, now: now, tasks: tasks)
+            if isLatest { adopt(response.plan, from: body.schedule, now: now, tasks: tasks) }
+            if let replanning {
+                await replanning.value
+            } else if isLatest {
+                await updateQuestionNotice()
             } else {
                 await refreshPlan(reloadingTasks: true)
             }

@@ -179,6 +179,57 @@ struct DayRepliesTests {
         #expect(!store.replies.answerFailed)
     }
 
+    @Test func aTimeInTheAnswerIsKeptOnTheDeviceOnceAndThePlanIsReadOnce() async throws {
+        let (store, transport) = try store(.norecord)
+        await store.load()
+        let question = try #require(store.question)
+        let plans = await transport.plans.count
+        await store.answer(question, with: try #require(question.options.first))
+        let block = try #require(store.lifeBlocks.first)
+        let day = Timestamp.planCalendar.component(.weekday, from: store.sources.now())
+        #expect(block.schedule == .weekly(weekdays: [day], startMinute: 645, endMinute: 735))
+        #expect(await transport.plans.count == plans + 1)
+
+        await store.answer(question, with: try #require(question.options.first))
+        #expect(try store.database.lifeBlocks() == [block])
+        #expect(await transport.plans.count == plans + 1)
+    }
+
+    @Test func answeringAgainReplacesTheTimeKeptForTheSameQuestion() async throws {
+        let (store, _) = try store(.norecord)
+        await store.load()
+        let question = try #require(store.question), option = try #require(question.options.first)
+        await store.answer(question, with: option)
+        let answered = try #require(store.lifeBlocks.first)
+        var moved = answered
+        moved.schedule = .weekly(weekdays: [1], startMinute: 480, endMinute: 540)
+        await (try store.saveLifeBlock(moved)).value
+        await store.answer(question, with: option)
+        #expect(try store.database.lifeBlocks() == [answered])
+    }
+
+    @Test func anAnswerWithoutATimeLeavesTheDeviceAlone() async throws {
+        let (store, transport) = try store(.norecord)
+        await store.load()
+        let question = try #require(store.question)
+        let plans = await transport.plans.count
+        await store.answer(question, with: try #require(question.options.last))
+        #expect(store.lifeBlocks.isEmpty && store.question == nil)
+        #expect(await transport.plans.count == plans)
+    }
+
+    @Test func answeringAboutAPendingCandidateUsesItsNameAndIdentity() async throws {
+        let (store, _) = try store(.norecord)
+        await store.load()
+        let candidate = try #require(store.intake.pending.first { $0.kind == .routine })
+        var question = try #require(store.question)
+        question.contextId = candidate.id
+        await store.answer(question, with: try #require(question.options.first))
+        #expect(store.lifeBlocks.map(\.id) == [candidate.id])
+        #expect(store.lifeBlocks.first?.name == candidate.statement)
+        #expect(!store.intake.pending.contains(candidate))
+    }
+
     @Test func anActionThatCannotBeSplitRunsForItsWholeLength() async throws {
         let (store, _) = try store(.long)
         await store.load()

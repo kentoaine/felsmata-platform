@@ -34,12 +34,14 @@ extension Store {
             if let owner = database.owner, isLoaded || list != nil {
                 await FocusReminders.schedule(plan: nil, tasks: list?.tasks ?? taskRows, owner: owner, focusing: focus != nil)
             }
+            await updateQuestionNotice()
             return false
         }
         adopt(day, from: body.schedule, now: now, tasks: list)
         if let owner = database.owner {
             await FocusReminders.schedule(plan: plan, tasks: taskRows, owner: owner, focusing: focus != nil)
         }
+        await updateQuestionNotice()
         return !Task.isCancelled && !schedulingStopped
     }
 

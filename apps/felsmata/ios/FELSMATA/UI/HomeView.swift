@@ -19,14 +19,18 @@ struct HomeView: View {
         // 待つ・休むの残りは時計だけで進むので、1分ごとに読み直す。
         TimelineView(.everyMinute) { _ in
             let card = store.nowCard
+            let question = store.question
+            // 通知から開いた質問は、探さずに答えられるよう一番上に置く。
+            let opened = question.map { $0.id == store.openedQuestion } ?? false
             ScrollView {
                 VStack(spacing: 0) {
                     header
                     character(for: card)
                     VStack(spacing: 12) {
+                        if opened, let question { QuestionCard(question: question) }
                         NowCardView(card: card)
                         if let outlook = store.shortage { ShortageCard(outlook: outlook) }
-                        if let question = store.plan?.decision?.question { QuestionCard(question: question) }
+                        if !opened, let question { QuestionCard(question: question) }
                         if let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
                            prompt.start.taskID != card.piece?.taskId || prompt.start.nodeID != card.piece?.actionId {
                             PlaceSuggestionCard(prompt: prompt)
@@ -40,6 +44,7 @@ struct HomeView: View {
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: card)
             .task(id: card.changesAt) { await waitForChange(at: card.changesAt) }
+            .id(store.openedQuestion)
         }
         .scrollIndicators(.hidden)
         .screenBackground()
