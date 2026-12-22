@@ -9,13 +9,9 @@ function read(command, args, cwd) {
   return execFileSync(command, args, { cwd, env, timeout: 30000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
 
-function requireCloudMac() {
-  const socket = process.env.CURSOR_AGENT_SOCKET || "/run/cursor/api.sock";
-  if (process.platform !== "darwin" || !existsSync(socket) ||
-      read("curl", ["-q", "-fsS", "--noproxy", "*", "--unix-socket", socket,
-        "http://cursor-agent/v1/meta-data/agent/runtime"]) !== "managed") {
-    throw new Error("BLOCKED: Grok Build 管理下の macOS VM 専用です。");
-  }
+export function isCloudMac(platform, agent, hasRepos, sysctl) {
+  return platform === "darwin" && agent === "1" && hasRepos &&
+    sysctl("kern.hv_vmm_present") === "1" && /^VirtualMac\d+,\d+$/.test(sysctl("hw.model"));
 }
 
 export function choosePhone(devices) {
@@ -39,7 +35,9 @@ export function verdict(exit, summary) {
 }
 
 async function run(number, sha) {
-  requireCloudMac();
+  const sysctl = key => read("/usr/sbin/sysctl", ["-n", key]);
+  if (!isCloudMac(process.platform, process.env.CURSOR_AGENT, existsSync("/agent/repos"), sysctl))
+    throw new Error("BLOCKED: Grok Build の macOS VM 専用です。");
   const current = () => get("/pulls/" + number);
   checkHead(await current(), sha);
   const head = read("git", ["rev-parse", "HEAD"]);

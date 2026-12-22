@@ -3,15 +3,22 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { checkHead, get, prNumber, repository } from "./grok-qa/github.mjs";
 import { inbox, summarize } from "./grok-qa/inbox.mjs";
-import { choosePhone, verdict } from "./grok-qa/run.mjs";
+import { choosePhone, isCloudMac, verdict } from "./grok-qa/run.mjs";
 
 const sha = "a".repeat(40);
 const repo = { full_name: repository };
 const pr = { number: 7, state: "open", head: { sha, repo }, base: { repo } };
 
-test("VM 外では GitHub や Xcode に進まない", () => {
+test("物理 Mac や通常の仮想マシンでは GitHub や Xcode に進まない", () => {
+  const mac = key => ({ "kern.hv_vmm_present": "1", "hw.model": "VirtualMac2,1" })[key];
+  assert.ok(isCloudMac("darwin", "1", true, mac));
+  assert.equal(isCloudMac("linux", "1", true, mac), false);
+  assert.equal(isCloudMac("darwin", "1", false, mac), false);
+  assert.equal(isCloudMac("darwin", undefined, true, mac), false);
+  assert.equal(isCloudMac("darwin", "1", true, () => "0"), false);
+  assert.equal(isCloudMac("darwin", "1", true, key => key === "hw.model" ? "Mac16,10" : "1"), false);
   assert.throws(() => execFileSync(process.execPath, ["scripts/grok-qa/run.mjs", "7", sha],
-    { env: { PATH: "", CURSOR_AGENT_SOCKET: "/dev/null/nonexistent" }, stdio: "pipe" }),
+    { env: { PATH: "" }, stdio: "pipe" }),
     error => error.status === 1 && error.stderr.toString().includes("macOS VM 専用"));
 });
 

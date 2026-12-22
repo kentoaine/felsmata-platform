@@ -4,7 +4,9 @@
 
 [Cloud Agents](https://grok.com/dashboard/cloud-agents) で `kentoaine/felsmata-platform` 専用の macOS 環境を選びます。実データや個人・チームの秘密が注入される環境は使いません。環境の設定ファイルに [`.cursor/environment.json`](../../.cursor/environment.json) を指定し、初回 Build で XcodeGen を準備します。既存の Web 環境は変更しません。
 
-[Grok Build Automations](https://docs.grok.com/build/agents-window/cloud-agent/automations) に以下を登録します。リポジトリへの追加だけでは起動しません。
+VM 専用コマンドは Darwin、`CURSOR_AGENT=1`、`/agent/repos`、ハイパーバイザと VirtualMac の機種名を照合します。これは手元での誤起動を防ぐ検査であり、アクセス権の認証には使えません。
+
+[Grok Build のルーティン](https://cursor.com/automations) で「自分」から以下を登録します。[起動条件の仕様](https://docs.grok.com/build/agents-window/cloud-agent/automations)も参照してください。リポジトリへの追加だけでは起動しません。
 
 - Source control の対象を上記リポジトリに限定し、Draft opened、Pull request opened、Pull request pushed を選択。コメントとマージは対象外です。fork の PR は対象外です。
 - [指示全文](prompt.txt) を固定プロンプトにします。PR のブランチからプロンプトを読み込ませません。初回は検証コードが main に入ってから有効にします。
