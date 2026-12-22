@@ -133,13 +133,6 @@ export const planningFields = taskRow.pick({
 export const planningNode = nodeRow.pick({
   id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, phase_key: true,
 }).extend(actionSize.shape);
-export const planningTask = planningFields.extend({
-  fm_task_nodes: planningNode.array().optional(),
-  fm_task_steps: stepRow.pick({ id: true, title: true, position: true, phase_id: true, done_at: true }).array(),
-  fm_task_phases: phaseRow.pick({ id: true, load: true }).array().default([]),
-});
-export type PlanningTask = z.infer<typeof planningTask>;
-
 /** 分解のときに AI が作った選択式の質問のうち、本人がまだ答えていないもの。 */
 export const taskQuestionRow = z.object({
   id: uuid,
@@ -148,6 +141,14 @@ export const taskQuestionRow = z.object({
   position: z.number().int(),
 });
 export type TaskQuestionRow = z.infer<typeof taskQuestionRow>;
+
+export const planningTask = planningFields.extend({
+  fm_task_nodes: planningNode.array().optional(),
+  fm_task_questions: taskQuestionRow.array().optional(),
+  fm_task_steps: stepRow.pick({ id: true, title: true, position: true, phase_id: true, done_at: true }).array(),
+  fm_task_phases: phaseRow.pick({ id: true, load: true }).array().default([]),
+});
+export type PlanningTask = z.infer<typeof planningTask>;
 
 export const taskWithTree = taskWithSteps.extend({
   updated_at: timestamp,

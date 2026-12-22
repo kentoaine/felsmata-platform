@@ -16,7 +16,7 @@ const openQuestions = `fm_task_questions(${Object.keys(taskQuestionRow.shape).jo
 const questionOrder = "fm_task_questions.closed_at=is.null&fm_task_questions.order=position.asc";
 
 export function listTasks(db: Db, filter: string) {
-  return db.select("fm_tasks", `select=${planningRelations}&${order}&${activeTree}&${filter}`
+  return db.select("fm_tasks", `select=${planningRelations},${openQuestions}&${order}&${activeTree}&${questionOrder}&fm_task_questions.asked_call_id=is.null&${filter}`
     + "&order=due_at.asc.nullslast,created_at.asc,id.asc", planningTask);
 }
 

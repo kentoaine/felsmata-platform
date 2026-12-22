@@ -1,6 +1,8 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { asksDeadline, deadlineFrom } from "../answer-deadline";
+import { saveAnswer } from "../day-answers";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
 import { indexAfterSave } from "../memory-background";
@@ -31,6 +33,17 @@ export const questions = new Hono<AppEnv>()
     if (task.status !== "open") throw new HttpError(409, "task_changed");
     const chosen = "option" in input ? question.options[input.option] : freeAnswer(input.text);
     if (chosen === undefined) throw new HttpError(422, "option" in input ? "invalid_option" : "invalid_answer");
+    if (asksDeadline.test(question.question)) {
+      const due_at = deadlineFrom(chosen, Date.now(), c.env.TIME_ZONE);
+      await saveAnswer(db, "task-" + questionId, {
+        id: due_at ? "due-" + String(Date.parse(due_at)) : "undecided", label: chosen,
+        effect: {
+          task: { id: task.id, updated_at: task.updated_at, due_at },
+          question: "option" in input ? { id: questionId, option: input.option } : { id: questionId, answer: chosen },
+        },
+      });
+      return c.json(await oneTask(db, id));
+    }
     if (!(await closeQuestion(db, questionId, chosen))) throw new HttpError(409, "question_closed");
     await decomposeTaskTree(db, c.env, task);
     indexAfterSave(c);

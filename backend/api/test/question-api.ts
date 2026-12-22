@@ -14,6 +14,12 @@ export const context = (kind: string, structured: object) => ({
 });
 
 const rpc = z.object({ p_id: z.string(), p_hash: z.string(), p_effect: z.record(z.string(), z.unknown()) });
+const change = z.object({
+  id: z.uuid(), updated_at: z.string(), due_at: z.string().optional(), quantity: z.number().optional(),
+  planned_at: z.null().optional(),
+  nodes: z.object({ id: z.uuid(), position: z.number().optional(), minutes: z.number().optional(), prep_requested: z.boolean().optional() }).array().optional(),
+});
+
 const reply = z.object({ id: z.string(), accept: z.boolean() });
 
 export function server(items: ReturnType<typeof context>[] = []) {
@@ -41,6 +47,21 @@ export function server(items: ReturnType<typeof context>[] = []) {
           item.status = accept ? "accepted" : "rejected";
           if (accept && item.kind === "preference" && "context" in item.structured) {
             memories.push({ context_kind: "time", context: item.structured.context, created_at: day.now });
+          }
+        }
+        if (p_effect.task) {
+          const { id, updated_at, nodes, ...fields } = change.parse(p_effect.task);
+          const saved = tasks.find(t => t.id === id && t.updated_at === updated_at);
+          if (!saved) return Response.json("conflict");
+          Object.assign(saved, fields);
+          for (const patch of nodes ?? []) {
+            const original = saved.fm_task_nodes.find(n => n.id === patch.id);
+            if (!original) throw new Error("対象の節がない");
+            Object.assign(original, patch, patch.minutes ? { minutes_source: "table" } : {});
+          }
+          if (p_effect.question) {
+            const closed = z.object({ id: z.uuid() }).parse(p_effect.question);
+            saved.fm_task_questions = saved.fm_task_questions.filter(q => q.id !== closed.id);
           }
         }
         answers.push({ question_id: p_id, option_hash: p_hash });

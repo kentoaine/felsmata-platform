@@ -3,6 +3,7 @@ import type { ContextItem } from "./context-items";
 import type { DayPlanInput } from "./day-plan";
 import { prepareDay, type PreparedDay } from "./day-projection";
 import { contextQuestions, eveningQuestions, withTimeChange, type TimeChange } from "./time-questions";
+import { taskQuestions, withTaskChange, type TaskChange } from "./task-choices";
 import { planChange } from "./question-text";
 
 export interface Question {
@@ -24,7 +25,11 @@ export interface QuestionState {
 export interface Choice {
   id: string;
   label: string;
-  effect: { context?: { id: string; accept: boolean } };
+  effect: {
+    context?: { id: string; accept: boolean };
+    task?: TaskChange;
+    question?: { id: string; option?: number; answer?: string };
+  };
   time?: TimeChange;
 }
 
@@ -38,6 +43,7 @@ export interface QuestionInput { input: DayPlanInput; day: PreparedDay; decision
 
 const sources: ((data: QuestionInput) => Candidate[])[] = [
   contextQuestions,
+  taskQuestions,
   eveningQuestions,
 ];
 
@@ -47,7 +53,7 @@ export function chooseQuestion(input: DayPlanInput, day: PreparedDay, decision: 
   if (!candidates.length) return;
   const { ranked, card } = compareAnswers(day.engine, candidates.map(({ id, dueAt, choices }) => ({
     id, dueAt, answers: choices.map(choice => {
-      const trial = withTimeChange(input, choice.time, day);
+      const trial = withTimeChange(withTaskChange(input, choice.effect.task), choice.time, day);
       return { id: choice.id, input: trial === input ? day.engine : prepareDay(trial, trial.events === input.events ? day : undefined).engine };
     }),
   })));
