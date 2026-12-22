@@ -1530,10 +1530,10 @@ describe("未応答の着信から本人の確認まで", () => {
     return { object, values, sent, begin, open, review, apply, request };
   }
 
-  it("nudge では使わず、次の手動通話の目標にだけ曜日と朝夜を付ける", async () => {
+  it("着信に出られなかった理由はどの通話でも聞かない", async () => {
     const { open } = await setup();
     expect(await open("nudge")).not.toContain("出られなかった");
-    expect(await open()).toContain("火曜の朝の電話に出られなかったので、責めずに理由を1回だけ軽く聞き");
+    expect(await open()).not.toContain("出られなかった");
     expect(await open("checkin")).not.toContain("出られなかった");
   });
 
@@ -1546,10 +1546,10 @@ describe("未応答の着信から本人の確認まで", () => {
     expect(items).toEqual([]);
   });
 
-  it("通話開始の保存が失敗したら、渡していない質問を次に成功した通話で一度だけ聞く", async () => {
+  it("通話開始の保存が失敗しても次の通話で不在の理由を聞かない", async () => {
     const { begin, open } = await setup({ failQuestion: true });
     expect((await begin("manual")).status).toBe(502);
-    expect(await open("checkin")).toContain("火曜の朝の電話に出られなかった");
+    expect(await open("checkin")).not.toContain("火曜の朝の電話に出られなかった");
     expect(await open()).not.toContain("火曜の朝の電話に出られなかった");
   });
 
@@ -1590,8 +1590,7 @@ describe("未応答の着信から本人の確認まで", () => {
   it.each([true, false])("出なかった夜の希望を選んだときだけ次の同じ曜日に反映する（選択 %s）", async accept => {
     const { object, open, review, values, apply, sent } = await setup({ night: true });
     const goal = await open("morning");
-    expect(goal).toContain("火曜の夜の電話に出られなかったので、責めずに理由を1回だけ");
-    expect(goal).toContain("火曜の夜は何時ごろなら出やすい？");
+    expect(goal).not.toMatch(/出られなかった|何時ごろ|理由/u);
     const repeated = { ...extracted.items[0], group: "memory", title: "夜の時刻", callRule: { kind: "evening", minutes: 1290 } };
     const { call, items } = await review(nightAnswer, nightText, true, [repeated], [{ group: "memory", title: "火曜の夜の電話は21時半" }]);
     expect(call.summary).toBe("");

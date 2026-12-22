@@ -1,7 +1,7 @@
 import {
-  DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES, taskQuestionsFor,
+  DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES,
   withoutInterval, type Block, type ConditionAxes, type DayDecision, type EngineTask, type FreeWindow, type MealClockMinutes,
-  type PlacementHabit, type PlacementReasonKey, type Rest, type TaskQuestion,
+  type PlacementHabit, type PlacementReasonKey, type Rest,
 } from "@felsmata/rhythm";
 import { loadFor } from "./action-works";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
@@ -11,8 +11,6 @@ import { deadlineRisks, type DeadlineRisk } from "./deadline-risk";
 import { chooseQuestion, type Question, type QuestionState, type Selection } from "./day-questions";
 import type { PlanWindow } from "./future-days";
 import type { BusyInterval, ConditionLevel, ProfileRow, SleepNight, PlanningTask } from "./models";
-import { hasCountUnit } from "./task-kind-text";
-import { isTaskKind } from "./task-plan";
 import { commonTimes, intersect, timeBandsFor, toWindow, type Bands, type TimePreference } from "./time-preferences";
 import {
   placeOf, type BlockPlace, type PlacePreference, type PlaceTag,
@@ -69,7 +67,6 @@ export interface CallPlanContext {
   slotContext: CallSlotContext;
   deadlineRisks: DeadlineRisk[];
   currentWindow?: FreeWindow;
-  taskQuestions: TaskQuestion[];
   tomorrowStart?: string;
   tomorrowMinutes?: number;
   selectedRemainingMinutes?: number;
@@ -205,14 +202,6 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
       ? candidate.start : preferred?.start ?? choices[0]?.start;
     if (start !== undefined && available.remainingFocusBlocks > 0) tomorrowStart = localIso(start, timeZone);
   }
-  const counts = new Map(tasks.map(t => [t.id, t.actions.length]));
-  const taskQuestions = taskQuestionsFor({ now: input.now, tasks: open.map(task => ({
-    id: task.id, title: task.title, dueAt: task.due_at ?? undefined, remainingActions: counts.get(task.id) ?? 0,
-    planningGaps: {
-      confirmCount: !task.decompose_failed, breakdown: task.decompose_failed,
-      missingQuantityFor: isTaskKind(task.kind) && hasCountUnit(task.kind) && task.quantity == null ? task.kind : undefined,
-    },
-  })) });
   const proposedRest = proposeRest(input, today, free);
   const hasConditionToday = input.level != null && Number.isFinite(input.score);
   const reasonKey = reasonFor(decision, tasks, blocks, today.free.filter(w => w.end > now), timeBands, place);
@@ -232,6 +221,6 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
     ...(input.future ? { spread, assignments } : {}),
     currentWindow: windows.find(w => w.start <= now && now < w.end),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
-    slotContext, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, taskQuestions,
+    slotContext, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes,
   });
 }

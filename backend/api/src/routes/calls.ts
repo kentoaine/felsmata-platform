@@ -4,18 +4,15 @@ import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
-import { previousStarts } from "../call-agreements";
-import { buildCall, buildCallVariables, titleKey } from "../call-context";
+import { buildCallVariables, titleKey } from "../call-context";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
-import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, markAsked, questionAnswer, spokenAnswer, unaskedQuestions } from "../call-questions";
-import { chooseCallStyle } from "../call-style";
+import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
   WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
 } from "../call-weight";
 import type { Db } from "../db";
 import type { Env } from "../env";
-import { eveningCandidates, historyBeforeReplanning } from "../evening";
 import { HttpError } from "../http";
 import { MAX_MEMORY_CHANGES, memoryChange, mentionsWorkEstimate, privatePlanningContext, proposeMemories, suitableMemory } from "../life-context";
 import { indexAfterSave } from "../memory-background";
@@ -54,7 +51,6 @@ const id = z.object({ id: z.uuid() });
 const startCall = dayInput.extend({
   kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
   localMemories: z.array(z.string().max(300)).max(LOCAL_LIMIT).default([]),
-  // 通話で聞いた質問の答えを確認画面に出せる版だけが、質問を通話に渡す。
   supportsTaskQuestions: z.boolean().default(false),
 });
 
@@ -456,32 +452,26 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const asksQuestions = input.supportsTaskQuestions && (input.kind === "morning" || input.kind === "manual");
-    const [today, categories, recent, memories, taskWeights, token, history, agreements, decisionQuestions] = await Promise.all([
+    const [today, categories, recent, memories, taskWeights, token] = await Promise.all([
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
       activeMemories(db, nowIso),
       loadCallWeights(db),
       elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
-      input.kind === "evening" ? historyBeforeReplanning(db, input.now, c.env.TIME_ZONE) : undefined,
-      input.kind === "nudge" || input.kind === "manual" ? undefined : previousStarts(db, nowIso).catch(() => null),
-      asksQuestions ? unaskedQuestions(db) : [],
     ]);
     const { slotContext, assignments, profile, ...context } = today;
     const { plan, tasks } = context;
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
-      eveningTasks: history && eveningCandidates(tasks, history, input.now),
       categories: categories.map((category) => category.name),
       recentSummaries: recent.map((item) => item.summary),
       memories: [...memories.long, ...memories.short],
       localMemories: input.localMemories,
       taskWeights,
     };
-    const [[call], style, relatedMemories] = await Promise.all([
+    const [[call], relatedMemories] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind }, callRow),
-      chooseCallStyle(db, c.env, callContext),
       searchCallMemories(c, callContext),
       recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
@@ -497,14 +487,11 @@ export const calls = new Hono<AppEnv>()
         throw error;
       }
     }
-    const spoken = { ...callContext, agreements, missedCall: question, style, relatedMemories };
-    const built = buildCall({ ...spoken, decisionQuestions });
-    const asking = built.askedQuestionId === undefined || await markAsked(db, built.askedQuestionId, call.id);
     return c.json({
       callId: call.id,
       conversationToken: token.token,
       slotContext, decision: plan.decision,
-      variables: asking ? built.variables : buildCallVariables(spoken),
+      variables: buildCallVariables({ ...callContext, relatedMemories }),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {

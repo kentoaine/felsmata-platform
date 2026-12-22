@@ -174,11 +174,10 @@ it("時刻を決めた5分の行動を、負荷を抑えた通話の先頭と空
   const common = { ...input, plan, deadlineRisks: plan.deadlineRisks,
     memories: [], recentSummaries: [], localMemories: [], taskWeights: [], categories: [] };
   for (const kind of ["morning", "nudge", "checkin", "manual", "evening"] as const) {
-    for (const style of ["one_only", "reduce", "confirm_all"] as const) {
-      const vars = buildCallVariables({ ...common, kind, style });
-      expect(vars.proposed_plan).toContain("次は09:00 返信「返す」（5分）");
-      expect(vars.deadline_risk).toContain("52分");
-    }
+    const vars = buildCallVariables({ ...common, kind });
+    expect(vars.proposed_plan).toContain("次は09:00 返信「返す」（5分）");
+    expect(vars.next_action).toContain("「返す」（5分）");
+    expect(vars.deadline_risk).toContain("52分");
   }
   expect(plan.slotContext.days[0]).toMatchObject({ blockMinutes: 5 });
   expect(plan.slotContext.days[0]?.free).toContainEqual({ start: instant("09:05"), end: instant("09:10") });
@@ -205,7 +204,8 @@ it("締切のない行動も通話と計画で個人の補正後の分数が一�
     memories: [], recentSummaries: [], localMemories: [], taskWeights: [], categories: [] });
   expect(plan.decision.usedMinutes).toBe(20);
   expect(call.proposed_plan).toContain("（20分）");
-  expect(call.opening_line).toContain("残り20分");
+  expect(call.next_action).toContain("（20分）");
+  expect(call.opening_line).not.toContain("残り");
 });
 
 it("明日の空きが続きの10分にしか合わないとき、今日の50分をそのまま移す候補にしない", async () => {
@@ -229,7 +229,7 @@ it("取りかかりの通話で今すぐ始められる案を、約束を過ぎ�
   const plan = await buildDayPlan(input);
   expect(plan.decision.next).toMatchObject({ kind: "start", block: { agreed: false } });
   const { buildCallVariables } = await import("../src/call-context");
-  const call = buildCallVariables({ ...input, ...plan, plan, kind: "nudge", style: "one_only",
+  const call = buildCallVariables({ ...input, ...plan, plan, kind: "nudge",
     memories: [], recentSummaries: [], localMemories: [], taskWeights: [], categories: [] });
   expect(call.proposed_plan).toContain("次は09:00 原稿「本文を書く」（45分）");
   expect(call.opening_line).not.toMatch(/決めてた|過ぎてる/u);

@@ -45,20 +45,23 @@ AGENT_LLMS = ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna")
 
 PLACEHOLDERS = {
     "call_kind": "manual",
-    "call_goal": "今日は何個、どの行動を、何時から始めるかを一緒に決める。",
-    "opening_line": "おつかれさん。次の1個、いつから始めよか？",
+    "call_goal": "頭の中を話す。本人の話を聞く。",
+    "question_text": "なし",
+    "question_options": "[]",
+    "next_action": "見出しを決める（20分）",
+    "opening_line": "聞いてるで。まとまってなくてもええよ。",
     "user_name": "テスト",
     "now_local": "14:00",
     "today_local": "2026-12-12（土）",
     "condition_note": "いつもどおりの余裕がある。",
     "schedule": "16:00-17:00 ミーティング",
-    "proposed_plan": "今日は1個の案。次は14:10 発表資料の作成「スライドの見出しを決める」",
+    "proposed_plan": "次は14:10 発表資料の作成「見出しを決める」（20分）",
     "open_tasks": "発表資料の作成（締切 12/18、残り3個、次は「スライドの見出しを決める」）",
     "deadline_risk": "締切が迫っているものはない",
     "categories": "FELSMATA、Lab",
     "bedtime": "0:00",
     "memory": "まだ記録はない",
-    "task_kinds": "スライド作成(単位: 枚)。聞くこと: スライドは全部で何枚くらいになりそうですか?",
+    "task_kinds": "スライド作成（単位は枚）",
     "task_weights": "まだない",
 }
 DYNAMIC_VARIABLES = {"dynamic_variable_placeholders": PLACEHOLDERS}
@@ -104,9 +107,9 @@ def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
             "type": "object",
             "properties": {
                 argument: {"type": "string", "description": when + "「2026-12-12 19:00」の形。"},
-                "minutes": {"type": "integer", "description": "案にある行動の分数。分割しているときはその一片だけ。省略時は25。"},
+                "minutes": {"type": "integer", "description": "案にある行動の分数。分割しているときはその一片だけ。変数で渡された値だけを使う。"},
             },
-            "required": ["start"] if argument == "start" else [],
+            "required": ["start", "minutes"] if argument == "start" else ["minutes"],
         },
     }
 

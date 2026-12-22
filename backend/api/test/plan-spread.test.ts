@@ -95,7 +95,7 @@ describe("通話用の締切の見通し", () => {
 
   async function variables(tasks: TaskWithSteps[], kind: "morning" | "evening" = "morning") {
     const plan = await buildDayPlan({ ...day, level: "low", tasks });
-    return buildCallVariables({ plan, tasks, deadlineRisks: plan.deadlineRisks, tomorrowStart: plan.tomorrowStart, now, profile, timeZone, kind, style: "reduce",
+    return buildCallVariables({ plan, tasks, deadlineRisks: plan.deadlineRisks, tomorrowStart: plan.tomorrowStart, now, profile, timeZone, kind,
       memories: [], localMemories: [], taskWeights: [], categories: [], recentSummaries: [] });
   }
 
@@ -115,11 +115,11 @@ describe("通話用の締切の見通し", () => {
     const result = await variables([{ ...task("確認", due, [25]), planned_at: "2026-12-13T09:00:00+09:00" }], "evening");
     expect(result.deadline_risk).not.toContain("見送り");
     expect(result.open_tasks).toContain("12/13 09:00 から");
-    expect(result.proposed_plan).toContain("開始時刻は合意済み");
+    expect(result.proposed_plan).not.toContain("次は");
     expect(result.call_goal).not.toContain("次の開始候補");
   });
 
-  it("reduce でも今の合意を先頭にし、締切の迫る作業は見通しに残す", async () => {
+  it("今の合意を先頭にし、締切の迫る作業は見通しに残す", async () => {
     const other = { ...task("整理", null, [25]), planned_at: now };
     const result = await variables([other, task("提出", "2026-12-11T09:50:00+09:00", [25])]);
     expect(result.proposed_plan).toContain("次は09:00 整理「整理の一歩1」");

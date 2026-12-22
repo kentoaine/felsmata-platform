@@ -88,9 +88,9 @@ async function loadDay(
 
 async function assemble(input: DayPlanInput, structured?: LocalTime) {
   const day = structured ? withTimeChange(input, { structured }, prepareDay(input)) : input;
-  const { selection, currentWindow, taskQuestions, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext,
+  const { selection, currentWindow, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext,
     deadlineRisks, assignments, ...plan } = await buildDayPlan(day);
-  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, currentWindow, taskQuestions,
+  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, currentWindow,
     tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext, deadlineRisks };
 }
 

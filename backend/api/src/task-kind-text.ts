@@ -59,10 +59,7 @@ function label(kind: TaskKind) {
 }
 
 export function taskKindsForCall(): string {
-  return TASK_KIND_TABLE.map(spec => {
-    const questions = spec.hearingQuestions.filter(q => !q.includes("何分"));
-    return `${label(spec.kind)}。聞くこと: ${questions.join(" / ")}`;
-  }).join("\n");
+  return TASK_KIND_TABLE.map(spec => label(spec.kind)).join("\n");
 }
 
 /** 通話の抽出で、モデルが kind と省略できる工程の key を選ぶための一覧。 */

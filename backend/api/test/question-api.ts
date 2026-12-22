@@ -32,7 +32,11 @@ export function server(items: ReturnType<typeof context>[] = []) {
   const answers: { question_id: string; option_hash: string }[] = [];
   const effects: object[] = [];
   const db = fakeDb().mockImplementation((url, init) => {
+    if (url.hostname === "api.elevenlabs.io") return Response.json({ token: "" });
     switch (url.pathname.replace("/rest/v1/", "")) {
+      case "fm_calls": return Response.json(init.method === "GET" ? [] : [{
+        id: crypto.randomUUID(), kind: "manual", started_at: day.now, conversation_id: null, ended_at: null, summary: "",
+      }]);
       case "fm_profiles": return Response.json([profile]);
       case "fm_tasks": return Response.json(url.searchParams.get("select") === "planned_at" ? tasks.filter(t => t.planned_at) : tasks);
       case "fm_mcp_grants": return Response.json(grants);

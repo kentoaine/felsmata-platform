@@ -42,7 +42,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function fixture(options: {
   consent?: string | null; consentAt?: string | null; key?: string; count?: number; tasks?: object[];
-  reply?: (init: RequestInit) => Response; search?: () => Response; cacheStatus?: number; slots?: number; style?: () => Response;
+  reply?: (init: RequestInit) => Response; search?: () => Response; cacheStatus?: number; slots?: number;
 } = {}) {
   const profile = {
     user_id: userId, display_name: "", life_context: "", bedtime_minutes: 1440, wake_minutes: 420,
@@ -56,7 +56,6 @@ function fixture(options: {
   let maxActive = 0;
   const db = fakeDb().mockImplementation((url, init) => {
     if (url.hostname === "api.elevenlabs.io") return Response.json({ token: "" });
-    if (url.hostname === "api.typesafe.ai" && options.style) return options.style();
     if (url.hostname === "api.sarashina.ai") {
       if (options.reply) return options.reply(init);
       active++;
@@ -106,7 +105,7 @@ function fixture(options: {
     async start(events: BusyInterval[] = [event("ゼミ")], kind: CallKind = "morning") {
       const response = await request("POST", "/v1/calls", {
         now, kind, events, localMemories: ["端末の控え", short.body],
-      }, { ctx: work.ctx, bindings: { ...fakeScheduler().bindings, SUPABASE_SERVICE_ROLE_KEY: "service-fixture", SARASHINA_API_KEY: options.key ?? "fixture", TYPESAFE_API_KEY: options.style ? "fixture" : "" } });
+      }, { ctx: work.ctx, bindings: { ...fakeScheduler().bindings, SUPABASE_SERVICE_ROLE_KEY: "service-fixture", SARASHINA_API_KEY: options.key ?? "fixture" } });
       expect(response.status).toBe(201);
       const { variables } = z.object({ variables: z.object({ memory: z.string() }) }).parse(await response.json());
       const lines = variables.memory.split("\n");
@@ -235,28 +234,10 @@ it("予定名の埋め込みを待たず通話を開始する", async () => {
   expect(state.cache.size).toBe(1);
 });
 
-it("通話の進め方を選んでいる間に検索し、該当が少ないときも直近の8件を補う", async () => {
-  let release: (() => void) | undefined;
-  let parallel = false;
-  const state = fixture({
-    style: () => new Response(new ReadableStream({
-      start(controller) {
-        release = () => {
-          const answer = { type: "choice", choice: "one_only", probabilities: { confirm_all: 0.05, one_only: 0.9, reduce: 0.05 }, confidence: 0.85 };
-          controller.enqueue(new TextEncoder().encode(JSON.stringify({ model: "jev-1.13.0", answers: { style: answer } })));
-          controller.close();
-        };
-      },
-    })),
-    search: () => {
-      parallel = !!release;
-      release?.();
-      return Response.json(matches.slice(0, 1));
-    },
-  });
+it("検索の該当が少ないときは直近の8件を補う", async () => {
+  const state = fixture({ search: () => Response.json(matches.slice(0, 1)) });
   const { selected } = await state.start();
   await state.work.finish();
-  expect(parallel).toBe(true);
   expect(selected).toEqual(factLines([...matches.slice(0, 1), ...facts.slice(0, 8)]));
 });
 
