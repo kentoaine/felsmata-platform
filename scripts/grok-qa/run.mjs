@@ -1,9 +1,9 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync } from "node:fs";
-import { userInfo } from "node:os";
+import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdtempSync, openSync, readdirSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { checkHead, get, prNumber } from "./github.mjs";
+import { checkHead, get, prNumber, repository } from "./github.mjs";
 
 export function buildEnvironment({ HOME, PATH, TMPDIR }) {
   const { username } = userInfo();
@@ -40,25 +40,35 @@ export function verdict(exit, summary) {
   return "PASS";
 }
 
+export function prepareProject(sha, dir = mkdtempSync(resolve(tmpdir(), "felsmata-qa-"))) {
+  const root = "apps/felsmata/ios";
+  const projectAndFixtures = [root, "backend/rhythm/fixtures"];
+  if (/^(120000|160000) /m.test(read("git", ["ls-tree", "-r", sha, "--", ...projectAndFixtures])))
+    throw new Error("BLOCKED: リンクまたはサブモジュールを確認してください。");
+  const harness = ["project.qa.yml", "FELSMATAUITests"];
+  read("git", ["archive", "--output=" + dir + "/ios.tar", sha, "--", ...projectAndFixtures,
+    ...harness.map(file => ":(exclude)" + root + "/" + file)]);
+  read("tar", ["-xf", "ios.tar"], dir);
+  const cwd = resolve(dir, root);
+  for (const file of harness) cpSync(resolve(import.meta.dirname, "../..", root, file), cwd + "/" + file,
+    { recursive: true, force: false, errorOnExist: true });
+  copyFileSync(cwd + "/Config/App.example.xcconfig", cwd + "/Config/App.xcconfig", constants.COPYFILE_EXCL);
+  return cwd;
+}
+
 async function run(number, sha) {
   const sysctl = key => read("/usr/sbin/sysctl", ["-n", key]);
   if (!isCloudMac(process.platform, process.env.CURSOR_AGENT, existsSync("/agent/repos"), sysctl))
     throw new Error("BLOCKED: Grok Build の macOS VM 専用です。");
   const current = () => get("/pulls/" + number);
-  checkHead(await current(), sha);
+  const ref = () => read("git", ["ls-remote", "https://github.com/" + repository + ".git", "refs/pull/" + number + "/head"]).split("\t")[0];
+  await checkHead(sha, current, ref);
   const head = read("git", ["rev-parse", "HEAD"]);
   const clean = () => !read("git", ["status", "--porcelain"]) && head === read("git", ["rev-parse", "HEAD"]);
   if (!clean()) throw new Error("BLOCKED: 作業ツリーに変更があります。");
 
-  const root = "apps/felsmata/ios";
-  if (/^(120000|160000) /m.test(read("git", ["ls-tree", "-r", sha + ":" + root])))
-    throw new Error("BLOCKED: iOS のリンクまたはサブモジュールを確認してください。");
-  mkdirSync(root + "/.build", { recursive: true });
-  const cwd = mkdtempSync(resolve(root, ".build/qa-"));
+  const cwd = prepareProject(sha);
   console.log("PR", number, sha, cwd);
-  read("git", ["archive", "--output=" + cwd + "/ios.tar", sha + ":" + root]);
-  read("tar", ["-xf", "ios.tar"], cwd);
-  copyFileSync(cwd + "/Config/App.example.xcconfig", cwd + "/Config/App.xcconfig", constants.COPYFILE_EXCL);
   function logged(name, command, args) {
     const log = openSync(cwd + "/" + name + ".log", "wx", 0o600);
     try {
@@ -87,7 +97,7 @@ async function run(number, sha) {
   read("xcrun", ["xcresulttool", "export", "attachments", "--path", "FELSMATAUITests.xcresult",
     "--output-path", "screenshots"], cwd);
   if (!clean()) throw new Error("BLOCKED: 作業ツリーが変化しました。");
-  checkHead(await current(), sha);
+  await checkHead(sha, current, ref);
   const images = readdirSync(cwd + "/screenshots").filter(file => /\.(png|jpe?g|heic)$/i.test(file));
   if (images.length < 3) throw new Error("BLOCKED: UI の証跡が不足しています。");
   if (results.some(result => result !== "PASS")) process.exitCode = 1;

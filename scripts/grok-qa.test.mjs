@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve } from "node:path";
 import { test } from "node:test";
 import { checkHead, get, prNumber, repository } from "./grok-qa/github.mjs";
 import { inbox, summarize } from "./grok-qa/inbox.mjs";
-import { buildEnvironment, choosePhone, isCloudMac, verdict } from "./grok-qa/run.mjs";
+import { buildEnvironment, choosePhone, isCloudMac, prepareProject, verdict } from "./grok-qa/run.mjs";
 
 const sha = "a".repeat(40);
 const repo = { full_name: repository };
@@ -28,14 +31,36 @@ test("物理 Mac や通常の仮想マシンでは GitHub や Xcode に進まな
     error => error.status === 1 && error.stderr.toString().includes("macOS VM 専用"));
 });
 
-test("同一リポジトリ、open、依頼時の完全な head SHA が必須", () => {
+test("同一リポジトリ、open、依頼時の完全な head SHA が必須", async () => {
   assert.equal(prNumber("7"), 7);
   for (const value of ["7/../", "0", "-1", "7?"]) assert.throws(() => prNumber(value));
-  checkHead(pr, sha);
-  assert.throws(() => checkHead({ ...pr, state: "closed" }, sha), /BLOCKED/);
-  assert.throws(() => checkHead({ ...pr, head: { sha, repo: null } }, sha), /BLOCKED/);
-  assert.throws(() => checkHead(pr, sha.slice(0, 7)), /STALE/);
-  assert.throws(() => checkHead(pr, "b".repeat(40)), /STALE/);
+  const ref = () => sha;
+  await checkHead(sha, () => pr, ref);
+  await assert.rejects(checkHead(sha, () => ({ ...pr, state: "closed" }), ref), /BLOCKED/);
+  await assert.rejects(checkHead(sha, () => ({ ...pr, head: { sha, repo: null } }), ref), /BLOCKED/);
+  await assert.rejects(checkHead(sha.slice(0, 7), () => pr, ref), /STALE/);
+  await assert.rejects(checkHead(sha, () => pr, () => "b".repeat(40)), /STALE/);
+});
+
+test("push 直後に Git だけ先行したら再照合し、不一致が続けば実行しない", async () => {
+  const old = { ...pr, head: { sha: "b".repeat(40), repo } };
+  const delays = [];
+  const pause = delay => delays.push(delay);
+  await checkHead(sha, () => delays.length ? pr : old, () => sha, pause);
+  assert.equal(delays.length, 1);
+  await assert.rejects(checkHead(sha, () => old, () => sha, pause), /BLOCKED/);
+  assert.equal(delays.length, 4);
+});
+
+test("QA 用コピーから Swift と同じ相対位置で対象コミットの共有データを読める", t => {
+  const dir = mkdtempSync(resolve(tmpdir(), "qa-fixture-test-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  const cwd = prepareProject("HEAD", dir);
+  const source = resolve(cwd, "FELSMATATests/ConditionEstimatorTests.swift");
+  const fixture = "backend/rhythm/fixtures/condition-drivers.json";
+  assert.ok(readFileSync(source, "utf8").includes(fixture));
+  assert.deepEqual(readFileSync(resolve(source, "../../../../..", fixture)), execFileSync("git", ["show", "HEAD:" + fixture]));
+  assert.deepEqual(readFileSync(cwd + "/project.qa.yml"), readFileSync("apps/felsmata/ios/project.qa.yml"));
 });
 
 test("起動中、保護端末、古い OS、利用不可を除いた iPhone を選ぶ", () => {
@@ -74,6 +99,7 @@ test("ページをまたいだ open Issue と通常・レビュー・行コメ�
     assert.equal(options.method ?? "GET", "GET");
     assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.redirect, "error");
+    assert.equal(options.cache, "no-store");
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith("/issues")) return Response.json(searchParams.get("page") === "1"
       ? Array(100).fill({ pull_request: {} }) : [{ number: 1 }]);

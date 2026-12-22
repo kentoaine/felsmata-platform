@@ -1,6 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { createRedactor } from "../../ops/broker/redact.mjs";
-import { get, list, prNumber, repository } from "./github.mjs";
+import { eligible, get, list, prNumber } from "./github.mjs";
 
 const redact = createRedactor();
 const text = value => redact(value ?? "").replace(/\b(?:gh[pousr]_|github_pat_|Bearer +)\S+/gi, "[REDACTED]");
@@ -14,8 +14,7 @@ export function summarize(pr, entries) {
       item.user.login === "cursor[bot]" ? { sha: result[2], status: result[3] } : null;
     return { url: item.html_url, path: item.path, author: item.user?.login, body: text(item.body), qa };
   });
-  const eligible = pr.state === "open" && pr.head.repo?.full_name === repository && pr.base.repo?.full_name === repository;
-  const latest = eligible && comments.findLast(item => item.qa?.sha === pr.head.sha);
+  const latest = eligible(pr) && comments.findLast(item => item.qa?.sha === pr.head.sha);
   return { pr: pr.number, head: pr.head.sha, state: pr.state, currentReport: latest?.qa ?? null, comments };
 }
 
