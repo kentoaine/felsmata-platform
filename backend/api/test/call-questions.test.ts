@@ -337,3 +337,30 @@ describe("確認した答えの反映", () => {
     expect(trees(state)).toEqual([]);
   });
 });
+
+describe("旧版の通話で既に聞いた締切の質問", () => {
+  async function review(speech: string) {
+    const state = setup({ questions: [stored({
+      asked_call_id: callId, question: "締切はいつ？", options: ["明日9時", "明後日17時"],
+    })] });
+    const items = await state.finish(chosen, {
+      transcript: "キャラクター: 明後日17時？\n本人: " + speech, supportsTaskQuestions: true,
+    });
+    return { ...state, items };
+  }
+
+  it("抽出が違う選択肢を指しても本人が言った日時だけを確認に出す", async () => {
+    const { items, asked } = await review("明日の午後3時に決まった");
+    expect(items).toMatchObject([{ item_group: "plan", detail: { dayAnswer: {
+      id: "task-" + questionId, effect: { task: { id: slidesId, due_at: "2026-12-08T06:00:00.000Z" },
+        question: { id: questionId, answer: "2026年12月8日15時" } },
+    } } }]);
+    expect(asked).toEqual([]);
+  });
+
+  it.each(["うん", "まだ決まってない", "明日17時かも", "明日か明後日の17時"])("「%s」では提案された日時を採用しない", async speech => {
+    const { items, asked } = await review(speech);
+    expect(items).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+});

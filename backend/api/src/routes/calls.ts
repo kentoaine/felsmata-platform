@@ -4,8 +4,9 @@ import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
+import { asksDeadline } from "../answer-deadline";
 import { answerRecord } from "../answer-record";
-import { callPrompt, eveningTime, spokenChoice, storedPrompt } from "../call-day-answer";
+import { callPrompt, eveningTime, spokenChoice, spokenDeadline, storedPrompt } from "../call-day-answer";
 import { buildCallVariables, titleKey } from "../call-context";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
@@ -533,7 +534,13 @@ export const calls = new Hono<AppEnv>()
     // 文字起こしは ElevenLabs から取りに行かない。端末が送ってきた分だけを使い、向こうの記録はここで消す。
     const forgetVoice = input.conversationId ? deleteConversation(c.env, input.conversationId) : Promise.resolve(true);
     const lines = input.transcript.split("\n");
-    const spoken = prompt?.options && await spokenChoice(prompt, lines, Date.parse(started.started_at), c.env.TIME_ZONE);
+    const at = Date.parse(started.started_at);
+    const previous = !prompt && asked && asksDeadline.test(asked.question) ? asked : undefined;
+    const target = previous && open.find(t => t.id === previous.task_id);
+    const spoken = prompt?.options ? await spokenChoice(prompt, lines, at, c.env.TIME_ZONE)
+      : previous && target?.updated_at && !started.ended_at ? await spokenDeadline({
+        id: "task-" + previous.id, task: { id: target.id, updated_at: target.updated_at }, questionId: previous.id,
+      }, lines, at, c.env.TIME_ZONE) : undefined;
     const slot = prompt?.localHash ? await eveningTime(prompt.id, prompt.localHash, lines, c.env.TIME_ZONE) : spoken?.local;
     const local = slot && input.supportsOneOffPlans ? localOneOff(callId, "予定", slot.start, slot.end, callId) : undefined;
     if (started.ended_at) {
@@ -550,23 +557,23 @@ export const calls = new Hono<AppEnv>()
       await forgetVoice;
       throw new HttpError(422, "call_empty");
     }
-    if (prompt?.options) {
+    if (prompt?.options || previous) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [];
       let keep: z.infer<typeof storedPrompt> | null = null;
       if (spoken && (!spoken.local || local)) {
         const { record: dayAnswer, label } = spoken;
-        if (prompt.id.startsWith("evening-")) {
+        if (dayAnswer.id.startsWith("evening-")) {
           await saveRecord(db, dayAnswer);
           await schedulerFor(c.env, c.var.user.userId).setQuestion(0, Date.now());
-          if (local) keep = { id: prompt.id, localHash: dayAnswer.hash };
+          if (local) keep = { id: dayAnswer.id, localHash: dayAnswer.hash };
         } else {
           const taskId = dayAnswer.effect.task?.id;
           const task = open.find(t => t.id === taskId);
           if (taskId && !task) throw new HttpError(409, "question_changed");
           const title = (task ? subject(task.title) + " " : dayAnswer.effect.context ? "生活の時間帯を" : "") + label;
           review.push({ item_group: "plan", call_id: callId, title: title.slice(0, 200), detail: itemDetail.parse({ taskId, dayAnswer }) });
-          keep = { id: prompt.id };
+          keep = { id: dayAnswer.id };
         }
       }
       const { call, items } = await saveReview(db, started, input.conversationId, review, {

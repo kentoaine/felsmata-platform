@@ -1,7 +1,7 @@
 import { atLocal, PLAN_DAY_START_MINUTE } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deadlineFrom, deadlineLabel } from "./answer-deadline";
-import { answerRecord, optionHash, recordFor } from "./answer-record";
+import { answerRecord, optionHash, recordFor, type TaskChange } from "./answer-record";
 import type { Selection } from "./day-questions";
 import { compact, spokenWindow, unclear } from "./placement-rule";
 
@@ -50,17 +50,25 @@ function matches(speech: string, { key, label }: StoredOption) {
   }
 }
 
-async function decidedDate(id: string, speech: string, date: StoredOption, now: number, zone: string) {
-  const task = date.effect.task;
-  if (!task) return;
-  if (date.key === "ask" && !/締め?切|期限|納期|決まった|変更|確定|決定/u.test(speech)) return;
+interface Deadline {
+  id: string;
+  task: Pick<TaskChange, "id" | "updated_at">;
+  questionId?: string;
+}
+
+export async function spokenDeadline({ id, task, questionId }: Deadline, lines: string[], now: number, zone: string) {
+  const speech = said(lines);
+  if (!speech) return;
+  if (!questionId && !/締め?切|期限|納期|決まった|変更|確定|決定/u.test(speech)) return;
   const due_at = deadlineFrom(speech.replace(/^締め?切り?を相談して[、,]?/u, ""), now, zone);
   if (!due_at || Date.parse(due_at) <= now) return;
   const at = Date.parse(due_at);
   const value = deadlineLabel(at, zone);
-  const question = date.effect.question;
-  const effect = { task: { ...task, due_at }, question: question ? { id: question.id, answer: value } : undefined };
-  const record = await recordFor(id, { id: date.key + "-" + String(at), effect });
+  const effect = {
+    task: { id: task.id, updated_at: task.updated_at, due_at },
+    question: questionId ? { id: questionId, answer: value } : undefined,
+  };
+  const record = await recordFor(id, { id: (questionId ? "due-" : "ask-") + String(at), effect });
   return { record, label: "締切を" + value + "にする", local: undefined };
 }
 
@@ -83,7 +91,10 @@ export async function spokenChoice(prompt: StoredPrompt, lines: string[], now: n
   const date = options.find(o => o.key === "due" || o.key === "ask");
   const matching = options.filter(o => matches(speech, o));
   const choice = matching[0];
-  if (!choice) return date && decidedDate(id, speech, date, now, zone);
+  if (!choice) {
+    if (!date?.effect.task) return;
+    return spokenDeadline({ id, task: date.effect.task, questionId: date.effect.question?.id }, lines, now, zone);
+  }
   if (matching.length > 1) return;
   const { hash, effect, label } = choice;
   const local = choice.key === "busy" ? await eveningTime(id, hash, lines, zone) : undefined;
