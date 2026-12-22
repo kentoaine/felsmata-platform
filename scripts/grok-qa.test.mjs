@@ -3,11 +3,17 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { checkHead, get, prNumber, repository } from "./grok-qa/github.mjs";
 import { inbox, summarize } from "./grok-qa/inbox.mjs";
-import { choosePhone, isCloudMac, verdict } from "./grok-qa/run.mjs";
+import { buildEnvironment, choosePhone, isCloudMac, verdict } from "./grok-qa/run.mjs";
 
 const sha = "a".repeat(40);
 const repo = { full_name: repository };
 const pr = { number: 7, state: "open", head: { sha, repo }, base: { repo } };
+
+test("XcodeGen に OS の実行ユーザーを渡し、親の任意の変数は渡さない", () => {
+  const env = buildEnvironment({ PATH: "/bin", NODE_OPTIONS: "unexpected", EXTRA: "unexpected" });
+  assert.ok(env.USER && env.USER === env.LOGNAME);
+  assert.deepEqual(Object.keys(env).sort(), ["HOME", "LANG", "LOGNAME", "PATH", "TMPDIR", "USER"]);
+});
 
 test("物理 Mac や通常の仮想マシンでは GitHub や Xcode に進まない", () => {
   const mac = key => ({ "kern.hv_vmm_present": "1", "hw.model": "VirtualMac2,1" })[key];

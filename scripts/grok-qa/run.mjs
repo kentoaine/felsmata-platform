@@ -1,10 +1,16 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync } from "node:fs";
+import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { checkHead, get, prNumber } from "./github.mjs";
 
-const env = { HOME: process.env.HOME, PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, LANG: "en_US.UTF-8" };
+export function buildEnvironment({ HOME, PATH, TMPDIR }) {
+  const { username } = userInfo();
+  return { HOME, PATH, TMPDIR, USER: username, LOGNAME: username, LANG: "en_US.UTF-8" };
+}
+
+const env = buildEnvironment(process.env);
 function read(command, args, cwd) {
   return execFileSync(command, args, { cwd, env, timeout: 30000, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
 }
@@ -53,20 +59,20 @@ async function run(number, sha) {
   read("git", ["archive", "--output=" + cwd + "/ios.tar", sha + ":" + root]);
   read("tar", ["-xf", "ios.tar"], cwd);
   copyFileSync(cwd + "/Config/App.example.xcconfig", cwd + "/Config/App.xcconfig", constants.COPYFILE_EXCL);
-  read("xcodegen", ["generate", "--no-env", "--spec", "project.qa.yml"], cwd);
+  function logged(name, command, args) {
+    const log = openSync(cwd + "/" + name + ".log", "wx", 0o600);
+    try {
+      return spawnSync(command, args, { cwd, env, timeout: 1800000, stdio: ["ignore", log, log] }).status;
+    } finally { closeSync(log); }
+  }
+  if (logged("project", "xcodegen", ["generate", "--no-env", "--spec", "project.qa.yml"]) !== 0)
+    throw new Error("BLOCKED: XcodeGen 失敗。VM 内で project.log を確認してください。");
   const phone = choosePhone(JSON.parse(read("xcrun", ["simctl", "list", "devices", "available", "-j"])).devices);
   console.log(read("xcodebuild", ["-version"]), phone.name, "iOS", phone.ios);
   const args = ["-project", "FELSMATA.xcodeproj", "-scheme", "FELSMATA", "-configuration", "Debug",
     "-destination", "platform=iOS Simulator,id=" + phone.udid, "-derivedDataPath", ".build/dd",
     "-onlyUsePackageVersionsFromResolvedFile", "-parallel-testing-enabled", "NO"];
-  function build(name, ...actions) {
-    const log = openSync(cwd + "/" + name + ".log", "wx", 0o600);
-    try {
-      return spawnSync("xcodebuild", [...args, ...actions], {
-        cwd, env, timeout: 1800000, stdio: ["ignore", log, log]
-      }).status;
-    } finally { closeSync(log); }
-  }
+  const build = (name, ...actions) => logged(name, "xcodebuild", [...args, ...actions]);
   if (build("build", "build-for-testing") !== 0) throw new Error("ビルド失敗。VM 内で build.log を確認してください。");
   console.log("build PASS");
   const results = [];
