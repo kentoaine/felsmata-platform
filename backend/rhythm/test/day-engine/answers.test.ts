@@ -1,0 +1,83 @@
+import { expect, it } from "vitest";
+import { compareAnswers, decideDay, type EngineInput } from "../../src/index.js";
+import { action, at, day, input, task, window } from "./fixtures.js";
+
+function evening(delay = 0): EngineInput {
+  return input({
+    now: at(12, 30), days: [day(0, {
+      free: [window(at(8), 180), window(at(12, 30), 30), window(at(18, delay), 150 - delay)],
+    })],
+    tasks: [task("a", at(21), action("a"), action("a", 25, 2, 1), action("a", 25, 2, 2))],
+  });
+}
+
+it("予定が18時の作業と重なり2片が1時間動けば、今の一手も見通しも同じでも4点になる", () => {
+  const plan = evening();
+  const result = compareAnswers(plan, [{
+    id: "evening", answers: [{ id: "free", input: plan }, { id: "out", input: evening(60) }],
+  }]);
+  expect(result.ranked).toHaveLength(1);
+  expect(result.card).toMatchObject({ id: "evening", score: 4 });
+  expect(result.contact).toEqual(result.card);
+  expect(result.card?.answers.map(a => a.score)).toEqual([0, 4]);
+  expect(result.card?.answers[0]?.decision).toEqual(decideDay(plan));
+  expect(result.card?.answers[1]?.decision.blocks.map(b => b.start)).toEqual([at(12, 30), at(19), at(19, 25)]);
+});
+
+it("移動が10分でも予定が重なれば画面で確認し、3点未満なら通知・通話に回さない", () => {
+  const result = compareAnswers(evening(), [{ id: "out", answers: [{ id: "yes", input: evening(10) }] }]);
+  expect(result.card).toMatchObject({ id: "out", score: 2 });
+  expect(result.contact).toBeNull();
+});
+
+it("答えても計画が変わらない質問と選択肢のない質問は残さない", () => {
+  const plan = evening();
+  const unchanged = { ...plan, days: [day(0, { free: [
+    window(at(8), 180), window(at(12, 30), 30), window(at(18), 70), window(at(19, 30), 60),
+  ] })] };
+  expect(compareAnswers(plan, [
+    { id: "empty", answers: [] }, { id: "later", answers: [{ id: "yes", input: unchanged }] },
+  ])).toEqual({ ranked: [], card: null, contact: null });
+});
+
+it("種類と見通しの変化は各3点。同点なら締切順とID順で1問だけを選ぶ", () => {
+  const plan = input({ tasks: [task("a", at(11), action("a", 25, 1))], days: [day(0, { free: [window(at(8), 120)] })] });
+  const tired = { ...plan, ease: { tiredAt: at(8) } };
+  const more = { ...plan, tasks: [task("a", at(11), action("a", 100, 1))] };
+  const result = compareAnswers(plan, [
+    { id: "c", answers: [{ id: "tired", input: tired }] },
+    { id: "b", dueAt: at(11), answers: [{ id: "more", input: more }] },
+    { id: "a", dueAt: at(11), answers: [{ id: "more", input: more }] },
+    { id: "d", dueAt: at(12), answers: [{ id: "tired", input: tired }] },
+  ]);
+  expect(result.ranked.map(q => [q.id, q.score])).toEqual([["a", 3], ["b", 3], ["d", 3], ["c", 3]]);
+  expect(result.card?.id).toBe("a");
+  expect(result.contact?.id).toBe("a");
+});
+
+it("種類が同じでも今の行動が変わる答えを拾い、複数回答の最大を採る", () => {
+  const plan = input({ tasks: [task("a", at(13), action("a")), task("b", at(14), action("b"))] });
+  const later = { ...plan, declined: [{ actionId: "a0", until: at(9) }] };
+  const result = compareAnswers(plan, [{ id: "task", answers: [
+    { id: "yes", input: plan }, { id: "no", input: later }, { id: "again", input: later },
+  ] }]);
+  expect(result.contact).toMatchObject({ score: 4, answers: [{ score: 0 }, { score: 4 }, { score: 4 }] });
+  expect(result.contact?.answers[1]?.decision.next).toMatchObject({ kind: "start", block: { actionId: "b0" } });
+});
+
+it("30分ちょうどの移動を行動と一片の番号で数え、移動は合計3点までにする", () => {
+  const plan = input({ tasks: [task("a", at(19), action("a", 180))], days: [day(0, { free: [window(at(9), 480)] })] });
+  const later = { ...plan, days: [day(0, { free: [window(at(9, 30), 450)] })] };
+  const result = compareAnswers(plan, [{ id: "later", answers: [{ id: "yes", input: later }] }]);
+  expect(result.contact?.score).toBe(5);
+  expect(result.contact?.answers[0]?.decision.blocks).toHaveLength(4);
+});
+
+it("合いそうな時間で1片だけ30分動くなら得点を残し、質問は表示しない", () => {
+  const plan = input({ tasks: [task("a", at(12), action("a"))], days: [day(0, { free: [window(at(9), 180)] })] });
+  const later = { ...plan, times: { 2: { suits: [window(at(9, 30), 25)], avoid: [] } } };
+  const result = compareAnswers(plan, [{ id: "time", answers: [{ id: "yes", input: later }] }]);
+  expect(result.ranked[0]?.score).toBe(1);
+  expect(result.card).toBeNull();
+  expect(result.contact).toBeNull();
+});
