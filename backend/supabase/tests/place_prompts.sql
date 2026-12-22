@@ -16,6 +16,8 @@ begin
   insert into public.fm_place_prompts (plan_date, trigger, place_kind, place_name, task_id, reason)
     values ('2026-12-21', 'arrived', 'other', '図書館', own_task, 'place_suits_memory') returning id into prompt;
   perform set_config('test.prompt_id', prompt::text, false);
+  if exists (select 1 from public.fm_place_prompts where id = prompt and place_name is not null)
+    then raise exception '提案に場所の名前が残った'; end if;
 
   begin
     insert into public.fm_place_prompts (plan_date, trigger, place_kind, task_id, reason)
@@ -23,12 +25,10 @@ begin
     raise exception '別の人のタスクで提案を記録できた';
   exception when insufficient_privilege then null;
   end;
-  begin
-    insert into public.fm_place_prompts (plan_date, trigger, place_kind, place_name, task_id, reason)
-      values ('2026-12-21', 'arrived', 'other', '35.68,139.76', own_task, 'open_task');
-    raise exception '座標に見える場所の名前を保存できた';
-  exception when check_violation then null;
-  end;
+  insert into public.fm_place_prompts (plan_date, trigger, place_kind, place_name, task_id, reason)
+    values ('2026-12-21', 'arrived', 'other', '35.68,139.76', own_task, 'open_task');
+  if exists (select from public.fm_place_prompts where place_name is not null)
+    then raise exception '提案に座標を保存した'; end if;
   begin
     update public.fm_place_prompts set reason = 'deadline' where id = prompt;
     raise exception '応答以外の列を書き換えられた';

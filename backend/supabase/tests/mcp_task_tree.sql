@@ -30,8 +30,8 @@ begin
     (task, goal, '退避した作業', true, 2, null, now());
   plan := jsonb_build_array(jsonb_build_object('task_id', task, 'plan_date', today + 1, 'action_count', 2, 'minutes', 15));
   perform public.fm_replace_day_assignments(today, plan, now(), '[]');
-  if not exists (select from public.fm_day_assignments where task_id = task and action_count = 2 and minutes = 50)
-    then raise exception '行動の個数と互換用の分数が一致しない'; end if;
+  if not exists (select from public.fm_day_assignments where task_id = task and action_count = 2 and minutes = 15)
+    then raise exception '行動の個数から分数を作り直した'; end if;
 
   set local role anon;
   r := public.fm_mcp_schedule(token);
@@ -48,7 +48,7 @@ begin
     or exists (select from jsonb_array_elements(listed#>'{0,nodes}') n where not n ?& allowed or n - allowed <> '{}')
     or (listed::text || r::text) ~ 'phase|kind|origin|level|axes|ease|reason_key|started_at|archived_at|退避|別の人'
     then raise exception '木で同意の範囲・順序・完了が崩れた'; end if;
-  if r#>>'{by_day,0,action_count}' is distinct from '2' or r#>>'{by_day,0,minutes}' is distinct from '50'
+  if r#>>'{by_day,0,action_count}' is distinct from '2' or r#>>'{by_day,0,minutes}' is distinct from '15'
     or r#>>'{deadlines,0,remaining_actions}' is distinct from '2' or r#>>'{deadlines,0,remaining_minutes}' is distinct from '50'
     or r#>>'{by_day,0,next_step}' is distinct from '図を描く' or r#>>'{deadlines,0,next_step}' is distinct from '図を描く'
     then raise exception '未完了の行動の数または順序が違う'; end if;
@@ -62,7 +62,7 @@ begin
     then raise exception '完了基準だけの変更を取得できない'; end if;
   since := (public.fm_mcp_schedule(token)->>'server_time')::timestamptz;
   update public.fm_task_nodes set done_at = now() where id = leaf;
-  perform public.fm_replace_day_assignments(today, jsonb_set(plan, '{0,action_count}', '1'), now(), '[]');
+  perform public.fm_replace_day_assignments(today, jsonb_set(plan #- '{0,minutes}', '{0,action_count}', '1'), now(), '[]');
   r := public.fm_mcp_schedule(token, 7, since);
   if r#>>'{by_day,0,action_count}' is distinct from '1' or r#>>'{by_day,0,minutes}' is distinct from '25'
     or r#>>'{deadlines,0,remaining_actions}' is distinct from '1'

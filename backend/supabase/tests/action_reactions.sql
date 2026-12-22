@@ -26,7 +26,7 @@ begin
     then raise exception '返事の受理と再送'; end if;
   if (select count(*) from public.fm_action_reactions) <> 1 or not exists (
       select from public.fm_action_history where action_id = a and task_id = t and kind = 'not_now'
-        and reason = 'wrong_place' and load = 'heavy' and place_kind = 'work' and at = stamp and active_seconds = 0)
+        and reason = 'wrong_place' and load = 'heavy' and place_kind = 'work' and at = stamp and active_seconds is null)
     then raise exception '最初の返事を1回だけ読む'; end if;
   if not public.fm_record_action_reaction(gen_random_uuid(), other_task, other_task, 'lighter', 'not_feeling', 5, stamp)
     then raise exception '未分解の行動への返事'; end if;
@@ -41,6 +41,10 @@ begin
   if not exists (select from public.fm_action_history where kind = 'completed' and action_id = a
       and load = 'heavy' and active_seconds = 840 and place_kind = 'home')
     then raise exception '休憩を除いた集中と場所の種類がない'; end if;
+  insert into public.fm_focus_sessions(task_id, step_id, planned_minutes, started_at, completed)
+    values (t, a, 15, now() - interval '2 minutes', false);
+  if not exists (select from public.fm_action_history where kind = 'started' and action_id = a and active_seconds = 0)
+    then raise exception '開始の返事と未終了の集中を区別できない'; end if;
   if has_table_privilege('anon', 'public.fm_action_reactions', 'select')
       or has_table_privilege('authenticated', 'public.fm_action_reactions', 'update')
       or has_table_privilege('authenticated', 'public.fm_action_reactions', 'delete')

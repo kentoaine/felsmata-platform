@@ -18,8 +18,8 @@ begin
   block := jsonb_build_object('step_id', step.id, 'task_id', step.task_id, 'load', 'heavy',
                               'placed_at', '2026-12-21 10:30+09', 'place_kind', 'other', 'place_name', '図書館');
   perform public.fm_record_placements('2026-12-21', '2026-12-21 08:00+09', jsonb_build_array(block));
-  if not exists (select 1 from public.fm_placements where step_id = step.id and place_kind = 'other' and place_name = '図書館')
-    then raise exception '置いた空きの場所を保存できなかった'; end if;
+  if not exists (select 1 from public.fm_placements where step_id = step.id and place_kind = 'other' and place_name is null)
+    then raise exception '配置に場所の種類だけを保存していない'; end if;
 
   perform public.fm_record_placements('2026-12-21', '2026-12-21 09:00+09',
     jsonb_build_array(block - 'place_kind' - 'place_name' || '{"placed_at":"2026-12-21 11:00+09"}'));
@@ -27,23 +27,19 @@ begin
                    and placed_at = '2026-12-21 11:00+09')
     then raise exception '場所が分からない空きへの置き直しで前の場所が残った'; end if;
 
-  begin
-    perform public.fm_record_placements('2026-12-21', '2026-12-21 09:30+09',
-      jsonb_build_array(block || '{"place_name":"35.68,139.76"}'));
-    raise exception '座標に見える場所の名前を保存できた';
-  exception when check_violation then null;
-  end;
-  begin
-    perform public.fm_record_placements('2026-12-21', '2026-12-21 09:30+09',
-      jsonb_build_array(block - 'place_kind'));
-    raise exception '種類のない場所の名前を保存できた';
-  exception when check_violation then null;
-  end;
+  perform public.fm_record_placements('2026-12-21', '2026-12-21 09:30+09',
+    jsonb_build_array(block || '{"place_name":"35.68,139.76"}'));
+  if exists (select from public.fm_placements where place_name is not null)
+    then raise exception '配置に場所の名前や座標を保存した'; end if;
+
+  perform public.fm_record_placements('2026-12-21', '2026-12-21 09:30+09', jsonb_build_array(block - 'place_kind'));
+  if exists (select from public.fm_placements where place_name is not null or place_kind is not null)
+    then raise exception '種類がない場合に場所の名前を残した'; end if;
 
   select id into strict session_id from public.fm_upsert_focus_session(step.task_id, step.id, 25, now() - interval '5 minutes', null, false);
   perform public.fm_set_focus_place(session_id, 'other', '図書館');
   perform public.fm_set_focus_place(session_id, 'home', null);
-  if not exists (select 1 from public.fm_focus_sessions where id = session_id and place_kind = 'other' and place_name = '図書館')
+  if not exists (select 1 from public.fm_focus_sessions where id = session_id and place_kind = 'other' and place_name is null)
     then raise exception '始めたときの場所が後の送信で書き換わった'; end if;
   perform set_config('test.place_session_id', session_id::text, false);
 

@@ -59,7 +59,7 @@ grant execute on function public.fm_expire_action_reactions() to service_role;
 
 create view public.fm_action_history with (security_invoker = true) as
   with samples as (
-    select r.event_id as id, r.task_id, r.action_id, r.at, r.kind, r.reason, r.place_kind, 0 as active_seconds
+    select r.event_id as id, r.task_id, r.action_id, r.at, r.kind, r.reason, r.place_kind, null::int as active_seconds
     from public.fm_action_reactions r
     union all
     select f.id, f.task_id, coalesce(f.node_id, f.step_id, f.task_id), f.started_at,

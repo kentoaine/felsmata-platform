@@ -1,6 +1,6 @@
 create function pg_temp.check_schedule_keys(payload jsonb, today date) returns void language plpgsql as $$
 declare
-  root_keys text[] := array['server_time', 'plan_date', 'computed_at', 'timed', 'by_day', 'deadlines', 'removed'];
+  root_keys text[] := array['server_time', 'plan_date', 'computed_at', 'timed', 'by_day', 'deadlines', 'preparations', 'removed'];
   common_keys text[] := array['id', 'task_id', 'updated_at'];
   work_keys text[] := common_keys || array['title', 'goal', 'due_at'];
   bucket text;
@@ -12,7 +12,8 @@ begin
   for bucket, allowed in values
     ('timed', work_keys || array['start', 'end', 'step']),
     ('by_day', work_keys || array['date', 'action_count', 'minutes', 'next_step']),
-    ('deadlines', work_keys || array['remaining_actions', 'remaining_minutes', 'next_step']),
+    ('deadlines', work_keys || array['remaining_actions', 'remaining_minutes', 'next_step', 'outlook', 'today_minutes', 'shortage_minutes', 'estimated']),
+    ('preparations', array['task_id', 'action_id', 'title', 'step', 'start']),
     ('removed', common_keys || array['reason'])
   loop
     if jsonb_typeof(payload->bucket) is distinct from 'array' or exists (
@@ -140,7 +141,7 @@ begin
   perform pg_temp.check_schedule_keys(r, today);
   if (r#>>'{timed,0,due_at}')::timestamptz is distinct from now() + interval '3 days'
     or (r#>>'{by_day,0,due_at}')::timestamptz is distinct from now() + interval '3 days'
-    or r#>>'{by_day,0,action_count}' is distinct from '1' or r#>>'{by_day,0,minutes}' is distinct from '25'
+    or r#>>'{by_day,0,action_count}' is distinct from '1' or r#>>'{by_day,0,minutes}' is distinct from '10'
     or r#>>'{by_day,1,next_step}' is distinct from '先行研究を読む'
     then raise exception '時刻・日付ごとの締切または一歩が違う'; end if;
   if r->>'computed_at' is null or jsonb_array_length(r->'timed') <> 1 or r#>>'{timed,0,id}' <> 'planned:' || task
@@ -161,7 +162,7 @@ begin
     then raise exception '再計算だけで配分の更新時刻が動いた'; end if;
   r := public.fm_mcp_schedule(token, 7, since);
   perform pg_temp.check_schedule_keys(r, today);
-  if r - 'server_time' - 'computed_at' - 'plan_date' <> '{"timed":[],"by_day":[],"deadlines":[],"removed":[]}'::jsonb
+  if r - 'server_time' - 'computed_at' - 'plan_date' <> '{"timed":[],"by_day":[],"deadlines":[],"preparations":[],"removed":[]}'::jsonb
     or public.fm_mcp_tasks(token, since) <> '[]' then raise exception '同じ計画に差分がある'; end if;
   perform public.fm_replace_day_assignments(today, '[]', now(), '[]');
   r := public.fm_mcp_schedule(token, 7, since);

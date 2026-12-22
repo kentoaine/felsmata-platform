@@ -44,14 +44,14 @@ begin
   perform set_config('test.placement_task_id', step.task_id::text, false);
   today := jsonb_build_object('step_id', step.id, 'task_id', step.task_id,
                               'load', 'normal', 'placed_at', '2026-12-07 09:00+09');
-  yesterday := today || '{"placed_at":"2026-12-06 09:00+09"}';
+  yesterday := today || '{"placed_at":"2026-12-06 09:00+09","agreed":true}';
   perform public.fm_record_placements('2026-12-06', '2026-12-06 08:00+09', jsonb_build_array(yesterday));
   perform public.fm_record_placements('2026-12-06', '2026-12-06 09:00+09', '[]');
   if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'pending')
-    then raise exception '開始時刻ちょうどの再計画で配置が取り下げられた'; end if;
+    then raise exception '開始時刻ちょうどの再計画で合意済みの配置が取り下げられた'; end if;
   perform public.fm_record_placements('2026-12-06', '2026-12-06 20:00+09', '[]');
   if not exists (select 1 from public.fm_placements where step_id = step.id and plan_date = '2026-12-06' and outcome = 'pending')
-    then raise exception '夜の再計画で朝の未実行の配置が取り下げられた'; end if;
+    then raise exception '夜の再計画で朝の合意済みの配置が取り下げられた'; end if;
   perform public.fm_set_step_done(step.id, finished_at, '2026-12-07');
   if not exists (select 1 from public.fm_placements where plan_date = '2026-12-06' and outcome = 'pending')
     then raise exception '今日の配置がないときの完了で前日の配置が変わった'; end if;
@@ -576,8 +576,9 @@ begin
   if exists (
     select 1 from information_schema.columns where table_schema = 'public' and table_name = 'fm_placements'
       and column_name not in ('id', 'user_id', 'plan_date', 'task_id', 'step_id', 'load', 'placed_at', 'first_placed_at',
-                              'outcome', 'done_at', 'created_at', 'updated_at', 'place_kind', 'place_name')
-  ) then raise exception '配置に行動記録と場所の種類・名前以外の列がある'; end if;
+                              'outcome', 'done_at', 'created_at', 'updated_at', 'place_kind', 'place_name',
+                              'part_index', 'planned_minutes', 'agreed')
+  ) then raise exception '配置に一片・合意・行動記録・場所の既存列以外の情報がある'; end if;
   if (select count(*) from public.fm_tasks where status = 'inbox' and source = 'mcp') <> 1 then raise exception 'MCP の追加が Inbox に入っていない'; end if;
   if exists (select from public.fm_mcp_grants where client_id = 'client-a' and last_schedule_read_at is not null)
     then raise exception 'タスク一覧や候補の追加で予定の読取時刻が付いた'; end if;

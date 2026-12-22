@@ -85,8 +85,8 @@ export async function contextRequest({ db, tokenHash }: ToolContext) {
 }
 
 export const preparationInput = z.strictObject({
-  task_id: z.uuid().describe("list_tasks のタスクの id"),
-  action_id: z.uuid().optional().describe("nodes のうち is_action が true で未完了の id。省くとタスク全体に付く"),
+  task_id: z.uuid().describe("get_schedule の preparations の task_id または list_tasks のタスクの id"),
+  action_id: z.uuid().optional().describe("preparations の action_id または nodes のうち is_action が true で未完了の id。省くとタスク全体に付く"),
   summary: externalField(300).refine(quotable).describe("調べて分かったことの要点"),
   links: materialUrl.array().max(5).default([]).describe("根拠や資料への https リンク"),
 });
