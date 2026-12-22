@@ -159,7 +159,7 @@ describe("場所の記憶を効かせた配置", () => {
       kind: "morning", now: located.now, timeZone: located.timeZone, profile: agreed, plan, tasks: located.tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });
-    expect(variables.proposed_plan).toMatch(/^今日は\d個の案。次は10:45 図書館で 発表資料「見出しを3つ」/u);
+    expect(variables.proposed_plan).toMatch(/^次は10:45 図書館で 発表資料「見出しを3つ」/u);
     expect(variables.schedule).toBe("09:00-10:30 講義（講義棟） / 14:00-16:00 研究室ミーティング（研究室） / 18:00-18:30 駅前の用事（駅前）");
     expect(variables.condition_note).toContain("本人が進めやすいと話していた場所の空きに重い作業を寄せる案にしてある。");
   });

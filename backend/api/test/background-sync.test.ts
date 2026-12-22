@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as pushes from "../src/apns";
+import { callRulesInput } from "../src/scheduler";
 import { fakeDb, request, userId } from "./group-request";
-import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, start, token } from "./ring-support";
+import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const pushToken = "cd".repeat(32);
 const minute = 60_000;
@@ -70,12 +71,13 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
   const wakeMinutesByWeekday = [480, 420, 420, 435, 450, 465, 495];
   const body = { ...daily, wakeMinutesByWeekday, place, aiConsent: true };
   const path = "/v1/calls/schedule";
-  const profile = { morning_call_auto: false, evening_call_auto: false, evening_call_minutes: 1320,
+  const profile = { ring_for_calls: true, morning_call_auto: false, evening_call_auto: false, evening_call_minutes: 1320,
     wake_minutes: 450, ai_consent_version: "ai-v2", ai_consent_at: observedAt };
 
   it("端末が曜日の目安を送れないときも、本人のおまかせ設定と起床時刻で次の朝を返す", async () => {
     fakeDb(new Map([["fm_profiles", [{ ...profile, morning_call_auto: true }]], ["fm_tasks", []]]));
-    const { send } = await routes();
+    const { send, object } = await routes();
+    await object.setQuestion(Date.now() + 2 * DAY, Date.now());
     expect((await send("PUT", path, { ...daily, morningCallAuto: false, wakeMinutes: 600 })).status).toBe(200);
     const status = await send("GET", "/v1/calls/ring-status");
     const { morning } = z.object({ morning: z.iso.datetime() }).parse(await status.json());
@@ -91,7 +93,7 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
     expect(await response.json()).toEqual({ calls: await object.scheduled() });
     const previous = await object.scheduled();
     expect((await send("PUT", path, daily)).status).toBe(200);
-    expect(values.get("rules")).toEqual({ ...daily, avoidCalls: [], morningCallAuto: false, eveningCallAuto: false, wakeMinutes: 450 });
+    expect(values.get("rules")).toEqual({ ...callRulesInput.parse(daily), avoidCalls: [], morningCallAuto: false, eveningCallAuto: false, wakeMinutes: 450 });
     expect(await object.scheduled()).toEqual(previous);
   });
 
@@ -101,6 +103,7 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
     const current = { ...profile, evening_call_auto: true, evening_call_minutes: 1320 as number | null };
     fakeDb(new Map([["fm_profiles", [current]], ["fm_tasks", []]]));
     const { object, send } = await routes();
+    await object.setQuestion(start + 2 * DAY, start);
     const sync = async () => {
       expect((await send("PUT", path, { ...daily, eveningCallAuto: !current.evening_call_auto, eveningShifts: { 3: 90 } })).status).toBe(200);
       const response = await send("GET", "/v1/calls/ring-status");
@@ -169,7 +172,7 @@ describe("着信前の同期", () => {
   });
 
   async function setup(register = true) {
-    const state = scheduler(await env("SYNC"));
+    const state = await schedulerWithQuestion(await env("SYNC"));
     await state.object.setDevice(token, "production");
     await state.object.setRules(daily);
     if (register) await state.object.setDevice(pushToken, "production", "push");

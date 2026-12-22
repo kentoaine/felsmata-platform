@@ -1,0 +1,57 @@
+import { ACTION_MINUTES, addDays, atLocal, localDate, localMinuteOfDay, type DayDecision } from "@felsmata/rhythm";
+import { hasAIConsent } from "./ai-consent";
+import { deadlineLabel } from "./answer-deadline";
+import { MINUTE } from "./day-projection";
+import type { Candidate, Choice, QuestionInput } from "./day-questions";
+import { subject } from "./question-text";
+
+export function shortageQuestions({ day, input, state, decision }: QuestionInput): Candidate[] {
+  const { now, timeZone } = day.engine;
+  const today = localDate(now, timeZone);
+  return decision.outlooks.flatMap(({ taskId, dueAt, remedies, shortageMinutes }): Candidate[] => {
+    const task = day.open.find(t => t.id === taskId);
+    if (!task?.updated_at || !remedies.includes("ask")) return [];
+    const target = { id: task.id, updated_at: task.updated_at };
+    const improves = (after: DayDecision) =>
+      after.outlooks.some(row => row.taskId === taskId && row.shortageMinutes < shortageMinutes);
+    const choices: Choice[] = [];
+    if (remedies.includes("prep") && state.preparationGrant && hasAIConsent(input.profile)) {
+      const work = day.tasks.find(t => t.id === taskId);
+      for (const action of work?.actions ?? []) {
+        if (action.aiAssist !== "prep" || action.minutes <= ACTION_MINUTES.min || day.engine.agreed.some(b => b.actionId === action.id)
+          || action.minutesSource === "stated" || action.minutesSource === "observed") continue;
+        choices.push({
+          id: "prep-" + action.id,
+          label: `${subject(action.title)}の下準備をAIに任せ、確認に${String(ACTION_MINUTES.min)}分残す`,
+          effect: { task: { ...target, nodes: [{ id: action.id, prep_requested: true }] } },
+          applicable: after => improves(after) && after.blocks.some(b => b.actionId === action.id),
+        });
+      }
+    }
+    if (remedies.includes("move")) {
+      const laterThan = Math.max(dueAt, now + 24 * 60 * MINUTE);
+      for (const other of day.open) {
+        if (other.id === taskId || !other.updated_at || !other.planned_at || Date.parse(other.planned_at) < now
+          || (other.due_at && Date.parse(other.due_at) <= laterThan)
+          || !decision.blocks.some(b => b.taskId === other.id && b.agreed && b.start < dueAt)) continue;
+        choices.push({
+          id: "move-" + other.id, label: subject(other.title) + "の開始指定を外して後に回す",
+          effect: { task: { id: other.id, updated_at: other.updated_at, planned_at: null } },
+          applicable: after => improves(after) && !after.outlooks.some(row => row.taskId === other.id && row.shortageMinutes > 0),
+        });
+      }
+    }
+    const date = addDays(dueAt < now ? today : localDate(dueAt, timeZone), 1);
+    const proposed = atLocal(date, localMinuteOfDay(dueAt, timeZone), timeZone);
+    choices.push({
+      id: "ask-" + String(proposed), label: `締切を相談して${deadlineLabel(proposed, timeZone)}に決まった`,
+      effect: { task: { ...target, due_at: new Date(proposed).toISOString() } },
+    }, { id: "decline", label: "このままにする", effect: {} });
+    const name = subject(task.title);
+    return [{
+      id: "shortage-" + taskId + "-" + String(dueAt), topic: "shortage", taskId, dueAt, choices,
+      expiresAt: dueAt > now ? dueAt : undefined,
+      ask: what => `${what}の見通しが変わるけど、${what === name ? "" : name + "の"}締切に向けてどうする？`,
+    }];
+  });
+}

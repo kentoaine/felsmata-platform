@@ -190,7 +190,7 @@ export class FakeMcpDb {
         };
         const preparations = grant.scope === "schedule context" ? [{
           task_id: id, action_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: item.title,
-          step: "校正", start: planned, axes: {}, load: "heavy",
+          step: "校正", start: planned, requested: true, axes: {}, load: "heavy",
         }] : [];
         const base = { preparations, server_time: serverTime, plan_date: "2026-12-15", computed_at: item.updated_at, level: "steady", memories: [], wake_minutes: 480 };
         if (args.p_updated_since === serverTime) return {

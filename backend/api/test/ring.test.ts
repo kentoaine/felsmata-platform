@@ -3,7 +3,7 @@ import { sendVoipPush } from "../src/apns";
 import { NUDGE_AFTER_MS } from "../src/call-rules";
 import { app } from "../src/index";
 import { fakeDb, request, userId } from "./group-request";
-import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, start, token } from "./ring-support";
+import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const push = { callId: "c", kind: "evening", expiresAt: "2026-12-08T08:01:00Z" } as const;
 
@@ -107,8 +107,8 @@ it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻�
   vi.useRealTimers();
   const now = Date.now();
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
-  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]], ["fm_profiles", [{ wake_minutes: 450, evening_call_minutes: null }]]]));
-  const { object } = scheduler(await env("SCHEDULE"));
+  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]], ["fm_profiles", [{ ring_for_calls: true, wake_minutes: 450, evening_call_minutes: null }]]]));
+  const { object } = await schedulerWithQuestion(await env("SCHEDULE"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const response = await request("PUT", "/v1/calls/schedule", {
     ...rules({ morningMinutes: null }), checkinAfter: [at(60), at(80), at(200)],
@@ -223,7 +223,7 @@ describe("DELETE /v1/devices/voip", () => {
 describe("CallScheduler", () => {
   it("規則を送り直すと、避ける帯の鳴らし直しと約束後の電話も消える", async () => {
     apns(200);
-    const { object } = scheduler(await env("AVOID"));
+    const { object } = await schedulerWithQuestion(await env("AVOID"));
     const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
     await object.setDevice(token, "production");
     await object.setRules(rules());
@@ -237,7 +237,7 @@ describe("CallScheduler", () => {
 
   it("アラームの到着が遅れて避ける帯に入ったら送信しない", async () => {
     const push = apns(200);
-    const { object } = scheduler(await env("DELAY"));
+    const { object } = await schedulerWithQuestion(await env("DELAY"));
     const at = (minutes: number) => new Date(start + minutes * 60_000).toISOString();
     await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes: null, avoidCalls: [{ start: at(10), end: at(60) }] }));
@@ -250,7 +250,7 @@ describe("CallScheduler", () => {
 
   it("時刻が来たら送り、結果を直近の記録として返す", async () => {
     apns(200);
-    const { object, alarmAt } = scheduler(await env("KEYSENT000"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYSENT000"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
     expect(alarmAt()).toBe(start + 60_000);
@@ -269,7 +269,7 @@ describe("CallScheduler", () => {
   });
 
   it("古い形式の lastRing は初回の追記後も履歴に残す", async () => {
-    const { object, values } = scheduler(await env("KEYLEGACY0"));
+    const { object, values } = await schedulerWithQuestion(await env("KEYLEGACY0"));
     const previous = { at: new Date(start - DAY).toISOString(), kind: "evening", test: false, outcome: "sent", status: 200, reason: null };
     values.set("lastRing", previous);
     values.set("voipToken", token);
@@ -284,7 +284,7 @@ describe("CallScheduler", () => {
   });
 
   it("古い記録から捨てて10件を保存し、新しい順に返す", async () => {
-    const { object, values } = scheduler(await env("KEYHISTORY"));
+    const { object, values } = await schedulerWithQuestion(await env("KEYHISTORY"));
     const attempts = [];
     for (let i = 0; i < 12; i++) {
       const at = await object.ringTest(60);
@@ -301,7 +301,7 @@ describe("CallScheduler", () => {
 
   it("アプリが開かれなくても、次の日の朝を自分で置いて毎日鳴らす", async () => {
     const fetchMock = apns(200);
-    const { object, alarmAt } = scheduler(await env("KEYDAILY00"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYDAILY00"));
     await object.setDevice(token, "production");
     await object.setRules(rules({ eveningMinutes: 1320 }));
     const rang: string[] = [];
@@ -323,7 +323,7 @@ describe("CallScheduler", () => {
 
   it("朝に出なければ 10 分後に 1 回だけ鳴らし直し、出たら鳴らし直さない", async () => {
     apns(200);
-    const { object, alarmAt } = scheduler(await env("KEYRETRY00"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYRETRY00"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
     vi.setSystemTime(start + 60_000);
@@ -346,7 +346,7 @@ describe("CallScheduler", () => {
   ])("$kind は APNs が拒否した日は鳴らし直さず、送信できた日だけ10分後に鳴らし直す", async ({ kind, at, morningMinutes, eveningMinutes }) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(403, "InvalidProviderToken");
-    const { object, alarmAt } = scheduler(await env("KEYANCHORS"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYANCHORS"));
     await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes, eveningMinutes }));
     vi.setSystemTime(at);
@@ -369,7 +369,7 @@ describe("CallScheduler", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     if (status === 0) vi.stubGlobal("fetch", () => Promise.reject(new TypeError("fetch failed")));
     else apns(status, reason);
-    const { object, alarmAt } = scheduler(await env("KEYRETRYPM"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYRETRYPM"));
     await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes: null, eveningMinutes: 1320 }));
     const at = start + 14 * 3_600_000;
@@ -394,7 +394,7 @@ describe("CallScheduler", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const bindings = status === 0 ? await env("", "x") : await env("KEYNORETRY");
     if (status !== 0) apns(status, reason);
-    const { object, alarmAt } = scheduler(bindings);
+    const { object, alarmAt } = await schedulerWithQuestion(bindings);
     await object.setDevice(token, "production");
     await object.setRules(rules());
     const at = start + 60_000;
@@ -405,7 +405,7 @@ describe("CallScheduler", () => {
   });
 
   it("朝の時刻が予定と重なれば、予定のあとへずらして鳴らす", async () => {
-    const { object } = scheduler(await env("KEYSHIFT00"));
+    const { object } = await schedulerWithQuestion(await env("KEYSHIFT00"));
     const busy = [{ start: "2026-12-08T07:50:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
     await object.setRules(rules({ busy }));
     expect((await object.status()).morning).toBe(new Date(Date.parse("2026-12-08T09:10:00+09:00")).toISOString());
@@ -414,7 +414,7 @@ describe("CallScheduler", () => {
   it("送信の失敗を記録に残す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(403, "InvalidProviderToken");
-    const { object } = scheduler(await env("KEYFAILED0"));
+    const { object } = await schedulerWithQuestion(await env("KEYFAILED0"));
     await object.setDevice(token, "production");
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
@@ -427,7 +427,7 @@ describe("CallScheduler", () => {
 
   it("端末が登録されていなければ no_device と記録し、鳴らし直さない", async () => {
     const fetchMock = apns(200);
-    const { object } = scheduler(await env("KEYNODEV00"));
+    const { object } = await schedulerWithQuestion(await env("KEYNODEV00"));
     await object.setRules(rules());
     vi.setSystemTime(start + 60_000);
     await object.alarm();
@@ -441,7 +441,7 @@ describe("CallScheduler", () => {
   it("410 で登録時刻を消し、再登録した時刻を返す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     apns(410, "Unregistered");
-    const { object } = scheduler(await env("KEYGONE000"));
+    const { object } = await schedulerWithQuestion(await env("KEYGONE000"));
     await object.setDevice(token, "production");
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
@@ -458,7 +458,7 @@ describe("CallScheduler", () => {
     { kind: "別の", renewed: "cd".repeat(32), registeredAt: start + 60_000 },
   ])("送信中に $kind トークンを登録し直した場合、前の送信への410で消さない", async ({ renewed, registeredAt }) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { object } = scheduler(await env("KEYREPLACE"));
+    const { object } = await schedulerWithQuestion(await env("KEYREPLACE"));
     await object.ringTest(60);
     vi.setSystemTime(start + 60_000);
     await object.setDevice(token, "production");
@@ -474,7 +474,7 @@ describe("CallScheduler", () => {
   });
 
   it("試しの着信は、アプリが規則を送り直しても残り、朝も消さない", async () => {
-    const { object, alarmAt } = scheduler(await env("KEYKEEP000"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYKEEP000"));
     const morning = new Date(start + 120_000).toISOString();
     await object.setRules(rules({ morningMinutes: 482 }));
     const at = await object.ringTest(60);
@@ -491,7 +491,7 @@ describe("CallScheduler", () => {
   });
 
   it("サインアウトしたら、規則も端末も外して鳴らさない", async () => {
-    const { object, alarmAt } = scheduler(await env("KEYCLEAR00"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYCLEAR00"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
     await object.clear();
@@ -526,7 +526,7 @@ describe("CallScheduler の取りかかりの電話", () => {
   }
 
   it("合意の後に避ける帯が届いたら外し、次の約束も集中を始めたら消す", async () => {
-    const { object, alarmAt } = scheduler(await env("KEYNUDGE01"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYNUDGE01"));
     await object.setRules(schedule);
     await object.setAgreed([start, later]);
     expect(alarmAt()).toBe(first);
@@ -540,7 +540,7 @@ describe("CallScheduler の取りかかりの電話", () => {
   });
 
   it("集中で最初の電話が消えれば同日の次の合意を候補に残す", async () => {
-    const { object, alarmAt } = scheduler(await env("KEYNUDGE02"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYNUDGE02"));
     await object.setRules(schedule);
     await object.setAgreed([later, start]);
     await object.focusStarted(start);
@@ -549,7 +549,7 @@ describe("CallScheduler の取りかかりの電話", () => {
 
   it("上限まで送信した記録が直近10件から消えても同日中は鳴らさず、現地の翌日0時にまた鳴らす", async () => {
     const fetchMock = apns(200);
-    const state = scheduler(await env("KEYNUDGE03"));
+    const state = await schedulerWithQuestion(await env("KEYNUDGE03"));
     const { object, alarmAt } = state;
     const beforeMidnight = midnight - NUDGE_AFTER_MS;
     const agreed = [...today, extra, beforeMidnight, start + DAY];
@@ -575,7 +575,7 @@ describe("CallScheduler の取りかかりの電話", () => {
 
   it("日付をまたいで遅れた着信は実際に送った日の分に数える", async () => {
     const fetchMock = apns(200);
-    const state = scheduler(await env("KEYNUDGE07"));
+    const state = await schedulerWithQuestion(await env("KEYNUDGE07"));
     const { object, alarmAt } = state;
     const tomorrow = dailyStarts(start + DAY);
     await object.setDevice(token, "production");
@@ -589,12 +589,14 @@ describe("CallScheduler の取りかかりの電話", () => {
     expect(alarmAt()).toBeNull();
   });
 
-  it("規則が届く前は環境のタイムゾーンを使い、届いた後は送信済みの時刻も利用者の現地日付で数え直す", async () => {
+  it("設定が届くまでは鳴らさず、規則の変更後は送信済みの時刻も利用者の現地日付で数え直す", async () => {
     apns(200);
-    const state = scheduler({ ...await env("KEYNUDGE08"), TIME_ZONE: "UTC" });
+    const state = await schedulerWithQuestion({ ...await env("KEYNUDGE08"), TIME_ZONE: "UTC" });
     const { object, alarmAt } = state;
     await object.setDevice(token, "production");
     await object.setAgreed([...today, extra]);
+    expect(await object.scheduled()).toEqual([]);
+    await object.setRules({ ...schedule, timeZone: "UTC" });
     await sendNudges(state, today);
     expect(alarmAt()).toBe(extra + NUDGE_AFTER_MS);
     await object.setRules(schedule);
@@ -603,7 +605,7 @@ describe("CallScheduler の取りかかりの電話", () => {
 
   it("夏時間の終了で25時間ある日も、最初の送信から24時間後に上限を解除しない", async () => {
     apns(200);
-    const state = scheduler(await env("KEYNUDGE09"));
+    const state = await schedulerWithQuestion(await env("KEYNUDGE09"));
     const { object, alarmAt } = state;
     const early = Date.parse("2026-11-01T00:01:00-04:00");
     const late = Date.parse("2026-11-01T23:35:00-05:00");
@@ -620,7 +622,7 @@ describe("CallScheduler の取りかかりの電話", () => {
 
   it("遅れたアラームが予定の余白に入ったら送信せず、同日の次の合意を残す", async () => {
     const fetchMock = apns(200);
-    const { object, alarmAt } = scheduler(await env("KEYNUDGE04"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYNUDGE04"));
     const busy = [{ start: "2026-12-08T08:20:00+09:00", end: "2026-12-08T09:00:00+09:00" }];
     await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes: null, busy }));
@@ -635,7 +637,7 @@ describe("CallScheduler の取りかかりの電話", () => {
 
   it("旧形式の履歴で同日の上限に達していれば、すでに保存済みの電話も鳴らさない", async () => {
     const fetchMock = apns(200);
-    const { object, values, alarmAt } = scheduler(await env("KEYNUDGE05"));
+    const { object, values, alarmAt } = await schedulerWithQuestion(await env("KEYNUDGE05"));
     await object.setDevice(token, "production");
     await object.setRules(schedule);
     await object.setAgreed([start, later]);
@@ -649,7 +651,7 @@ describe("CallScheduler の取りかかりの電話", () => {
   });
 
   it("試しの電話、端末未登録、APNs が拒否した送信は上限に数えない", async () => {
-    const state = scheduler(await env("KEYNUDGE06"));
+    const state = await schedulerWithQuestion(await env("KEYNUDGE06"));
     const { object, values, alarmAt } = state;
     const remaining = dailyStarts(later + hour);
     values.set("rings", [{ at: new Date(start - minute).toISOString(), kind: "nudge", test: true, outcome: "sent", status: 200, reason: null }]);
@@ -677,7 +679,7 @@ describe("CallScheduler の APNs 環境", () => {
   });
 
   async function ringOnce(environment: "sandbox" | "production", key: string) {
-    const state = scheduler(await env(key));
+    const state = await schedulerWithQuestion(await env(key));
     await state.object.setDevice(token, environment);
     await state.object.ringTest(60);
     vi.setSystemTime(start + 60_000);
@@ -694,7 +696,7 @@ describe("CallScheduler の APNs 環境", () => {
 
   it("環境を持たない古い登録は production に送る", async () => {
     const fetchMock = apnsByEnvironment({ production: [200], sandbox: [400, "BadDeviceToken"] });
-    const { object, values } = scheduler(await env("KEYENVOLD0"));
+    const { object, values } = await schedulerWithQuestion(await env("KEYENVOLD0"));
     values.set("voipToken", token);
     values.set("deviceRegisteredAt", new Date(start).toISOString());
     await object.ringTest(60);
@@ -729,7 +731,7 @@ describe("CallScheduler の APNs 環境", () => {
 
   it("もう一方が 403 BadEnvironmentKeyIdInToken なら端末を残し、その失敗を記録する（鳴らし直さない）", async () => {
     apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [403, "BadEnvironmentKeyIdInToken"] });
-    const { object, alarmAt } = scheduler(await env("KEYENVOTHER"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYENVOTHER"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
     const at = start + 60_000;
@@ -748,7 +750,7 @@ describe("CallScheduler の APNs 環境", () => {
     ["503", () => apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [503, "ServiceUnavailable"] })],
   ])("もう一方が %s なら端末を残し、その失敗を記録して10分後に鳴らし直す", async (_name, arrange) => {
     arrange();
-    const { object, alarmAt } = scheduler(await env("KEYENVTRANS"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYENVTRANS"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
     const at = start + 60_000;
@@ -809,7 +811,7 @@ describe("CallScheduler の APNs 環境", () => {
 
   it("朝の着信が別の環境で通ったときも、10分後の鳴らし直しを置く", async () => {
     apnsByEnvironment({ production: [400, "BadDeviceToken"], sandbox: [200] });
-    const { object, alarmAt } = scheduler(await env("KEYENVMORN0"));
+    const { object, alarmAt } = await schedulerWithQuestion(await env("KEYENVMORN0"));
     await object.setDevice(token, "production");
     await object.setRules(rules());
     const at = start + 60_000;

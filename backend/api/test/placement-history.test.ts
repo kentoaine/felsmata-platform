@@ -112,7 +112,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "今日は1個の案。次は10:00 原稿「構成」",
+      proposed_plan: "次は10:00 原稿「構成」（25分）",
       condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
     } });
     expect(state.records).toHaveLength(2);
@@ -138,7 +138,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "今日は1個の案。次は10:00 原稿「構成」", condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      proposed_plan: "次は10:00 原稿「構成」（25分）", condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
     } });
     expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
   });
@@ -166,6 +166,18 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect((await state.getPlan()).nextAction?.start).toBe(Date.parse(now));
     expect(state.writes).not.toContain("fm_placements");
     expect(state.queries("fm_placements")).toEqual([]);
+  });
+
+  it.each([1, 50, 51, 90, 180])("今日終えた%i分は開始の反応と重ねず、正味の長さで案の消費分に足す", async minutes => {
+    const state = setup(0);
+    const action = { task_id: taskId, action_id: crypto.randomUUID(), at: at(today, "05:00"),
+      load: "heavy", reason: null, place_kind: null };
+    state.history.push({ ...action, kind: "started", active_seconds: null },
+      { ...action, kind: "completed", active_seconds: minutes * 60 },
+      { ...action, at: at(today, "03:30"), kind: "completed", active_seconds: 1200 });
+    const { decision } = await state.getPlan();
+    const placed = decision.blocks.reduce((sum, block) => sum + (block.end - block.start) / 60_000, 0);
+    expect(decision.usedMinutes - placed).toBe(minutes);
   });
 
   it("朝からの集中の正味時間を使い、同じ行動に気が乗らないと3回答えたら分け直しを勧める", async () => {

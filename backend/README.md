@@ -33,9 +33,11 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 | `20261220000400` → `20261220000401` → `20261220000402` → `20261220000403` | pgvector への移行、埋め込みと共通の送信枠、採点、関連記憶と処理状況の読み出し |
 | `20261220000404` → `20261220000405` | 保存済みベクトルを使う題名の照合、MCP の提案 |
 | `20261220000501` → `20261220000502` | 場所ごとの実績、提案と応答の記録 |
-| `20261223000100` → `20261223000101` → `20261223000102` | 行動の大きさ、50分までの集中の記録、行動ごとの実績の読み出し |
+| `20261223000100` → `20261223000101` → `20261223000102` | 行動の大きさ、集中の予定分数、行動ごとの実績の読み出し |
 | `20261223000200` → `20261223000201` → `20261223000202` → `20261223000203` | 接続の範囲 `context`、確認待ちの前提、タスクの下準備、文章の取り込み |
 | `20261223000300` → `20261223000301` → `20261223000302` | 行動への返事、配置と見通しの一括記録、MCP が読む時間割と下準備の候補 |
+| `20261223000400` → `20261223000401` → `20261223000402` | 自動着信の許可、計画を変える質問の回答、通話後の承認 |
+| `20261223000403` → `20261223000404` | 本人が依頼した下準備、180分までの集中記録 |
 
 本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加、貼り付け・共有した文章の整理が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
 
@@ -108,6 +110,8 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - `actionWorks(task, ratios)` は、終えていない行動を木の順番で返します。欠けた分数は工程表、既定の25分の順に、欠けた負荷は工程表、タスクの `load` の順に補います。
 - `loadEffortRatios(db)` は、種類ごとに「実績 ÷ 見積もり」の倍率（0.5〜2.0）を返します。1件ごとの比を範囲に収め、見積もりどおりの3件を足して平均します。1分未満、未完了、放置で閉じた記録、種類の無いタスクは使いません。倍率は `actionWorks` で1回だけ掛け、本人が指定した分数には掛けません。
 
+`POST /v1/focus-sessions` の `plannedMinutes` は1〜180の整数です。省略時は25分です。分割できない行動にも開始と終了で同じ予定分数と開始時刻を送ります。当日の集中時間と上の倍率には、開始から終了までの秒数から `pausedSeconds` を引いた実働を使います。
+
 ## 今日の計画と通話
 
 `POST /v1/plan/today` と `POST /v1/calls` は、[同じ計画](api/src/day-plan.ts)の `decision` を返します。時刻はエポックミリ秒です。`decision.next` が `start` または `wait` のとき、計画の `nextAction` はその一片です。ほかのときは `null` です。
@@ -115,9 +119,28 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - `rest` は `usual`、`short`、`very_short`、`unknown` のいずれかです。省略時は保存済みの `sleep_band` を使います。`easeToday` は `rest` がないときだけ効きます。
 - `dayStart`、`tiredAt`、`lighterUntil` と `declined` の各項目の `until` は時差付きの日時です。`declined` は `actionId` と `until` の組の配列です。これらの入力と `rest` は保存しません。
 - 同じ行動を分けたとき、`spread` の個数は初めて置いた日にだけ加え、分数は各日に置いた分を加えます。続きを置いた日は0個でも分数があります。
-- MCP の `get_schedule` は、保存した一片の開始と終了、日ごとの個数と分数、締切の見通しを返します。タスクを変更してから計画を作り直すまでは見通しを `unknown` にします。`context` の許可がある場合、`preparations` に24時間以内に始まる未準備の `aiAssist: "prep"` の行動が入ります。差分取得でも一覧全体を返します。`task_id` と `action_id` を `attach_preparation` に渡すと候補から外れます。
+- MCP の `get_schedule` は、保存した一片の開始と終了、日ごとの個数と分数、締切の見通しを返します。タスクを変更してから計画を作り直すまでは見通しを `unknown` にします。`context` の許可がある場合、`preparations` に24時間以内に始まる未準備の `aiAssist: "prep"` の行動が入ります。本人が下準備を依頼した行動は `requested: true` です。許可と AI 同意が有効なら、開始時刻を過ぎても当日の未完了の枠に残っている間は取得できます。差分取得でも一覧全体を返します。`task_id` と `action_id` を `attach_preparation` に渡すと候補から外れます。
 
 `POST /v1/recommendations/reactions` には `eventId`、`taskId`、`actionId`、`kind`（`started`、`not_now`、`lighter`）、`plannedMinutes`、`at` と任意の `reason`（`no_time`、`wrong_place`、`not_feeling`）を送ります。同じ本人の同じ `eventId` は再送しても1件として数え、204を返します。返事は90日で削除します。未完了の同じ行動に `not_feeling` が3件以上あると `decision.breakdownSuggestions` に `taskId` と `actionId` を返します。
+
+### 計画を変える質問
+
+[質問の候補](api/src/day-questions.ts)は、締切までの時間不足、確認待ちの時間帯、タスクの未回答の選択肢、夕方の空きから作ります。候補ごとの DB 読み出しはありません。通常の計画と同じ入力に選択肢を当てはめ、`compareAnswers` で変化が2点以上の最上位の1問だけを `decision.question` に入れます。3点以上なら `contact` が真です。質問がなければ項目ごと省きます。
+
+| 項目 | 内容 |
+|---|---|
+| `id`、`topic` | 同じ用件を識別する ID と、`shortage`、`context`、`task`、`evening` のいずれか |
+| `text`、`options` | 試算に基づく問いと、選択肢ごとの `id`、`label`、`outcome` |
+| `taskId`、`contextId`、`expiresAt` | 該当する場合だけ、対象の ID と有効期限のエポックミリ秒 |
+
+`POST /v1/questions/:id/answer` に、表示した選択肢の `optionId` と、計画を取得するときと同じ形の `day` を送ります。応答は組み直した `plan` と変化を伝える1文の `changed` です。端末の生活の時間帯に加える場合は `structured` も返します。端末は追加後に計画を読み直します。同じ回答の再送には現在の計画を返し、別の回答や無効になった問いには409を返します。夕方の予定はサーバーに保存せず、再送の照合には質問 ID と選択肢のハッシュを使います。
+
+### 声で答える場合と自動着信
+
+- 通話は同じ入力で質問を選び直します。`contact` が真のときは `question_text` と、ラベル・結果の組を JSON 文字列にした `question_options` を渡します。それ以外は聞き役に回り、最後に伝える一歩は `decision.next` だけから作ります。
+- 質問の通話は `POST /v1/calls/:id/finish` で本人の言葉を照合します。タスクや文脈の答えは確認項目にし、`POST /v1/calls/:id/apply` で承認されたときに画面と同じ処理で反映します。端末で使う文脈には `structured` を返します。夕方の予定は、読み上げた範囲を照合できた場合だけ、単発の予定に対応した端末へ確認項目として返します。
+- `GET /v1/me` と `PUT /v1/me` の応答は `profile.ring_for_calls`、更新の入力は `ringForCalls` です。新規・既存とも既定は切で、項目を送らない版の更新では設定を保ちます。朝夜の自動調整と時刻の設定は別に保存します。
+- 朝・夜・予定後・未着手の自動着信には、許可と有効な用件が両方必要です。端末への送信前にも確かめます。本人からの発信と、本人が時刻を指定した試しの着信はこの条件の対象外です。
 
 ## タスクの分解で確かめる選択式の質問
 
@@ -125,7 +148,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 - タスクを返す API は、未回答の質問を `fm_task_questions`（`id`、`question`、`options`、`position`）に含めます。
 - `POST /v1/tasks/:id/questions/:questionId/answer` に `{ "option": 番号 }`、`{ "text": "短い自由文" }`、`{ "dismiss": true }` のどれかを送ります。答えると、確定済みの節を保ったまま答えを入力（`answers`）に渡して分け直します。体調や所要時間に触れる自由文は `422 invalid_answer` で保存しません。
-- 通話では、`POST /v1/calls` と `POST /v1/calls/:id/finish` に `supportsTaskQuestions: true` を付けた版にだけ、今日の案にあるタスクの質問を 1 件、朝の通話と本人からの通話の目標に載せます。本人が答えたら確認項目（`plan`、`detail.questionAnswer`）にし、本人が承認したときに質問を閉じて分け直します。
+- 既に締切の質問が残っている場合は、本人の答えから日時が一つに決まったときだけ `due_at` を更新します。分解時にモデルが新たな締切を補うことはありません。
 
 このタスク自身の質問の生成と回答（`answers`）には、追加の AI 同意判定を設けていません。別のタスクの回答を使う場合は、上記の `context.answers` の同意条件が適用されます。
 

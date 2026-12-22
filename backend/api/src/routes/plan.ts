@@ -1,15 +1,23 @@
-import { planDateFor } from "@felsmata/rhythm";
+import { addDays, planDateFor, planDayStart } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { loadEffortRatios } from "../action-works";
-import { buildDayPlan, type CallPlanContext } from "../day-plan";
+import { loadQuestions, replayTime, saveAnswer } from "../day-answers";
+import { buildDayPlan, type DayPlanInput } from "../day-plan";
+import { prepareDay } from "../day-projection";
 import type { Db } from "../db";
 import type { Env } from "../env";
+import { HttpError } from "../http";
+import { indexAfterSave } from "../memory-background";
+import { schedulerFor } from "../scheduler";
+import { planChange } from "../question-text";
+import { withTimeChange, type LocalTime } from "../time-questions";
 import { placeKind, placeName } from "../memory-context";
 import { axisBand, busyInterval, conditionRow, sleepNight } from "../models";
-import { loadPlacementHabit, recordPlacements, type PlanRecord } from "../placements";
+import { loadPlacementHabit, recordPlacements } from "../placements";
 import { placementPreferences } from "./memories";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
@@ -56,27 +64,54 @@ export const dayInput = z.object({
 });
 export type DayInput = z.infer<typeof dayInput>;
 
-export async function todaysPlan(
+async function loadDay(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
-): Promise<PlanRecord & CallPlanContext> {
+): Promise<DayPlanInput> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit, preferences, ratios] = await Promise.all([
+  const [profile, tasks, rows, habit, preferences, ratios, questions] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
     db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
     loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     placementPreferences(db),
     loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
+    loadQuestions(db, input.now).catch(() => undefined),
   ]);
   const condition = rows.find((row) => row.day === today);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
-  const { currentWindow, taskQuestions, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext, deadlineRisks, assignments, ...plan } = await buildDayPlan({
-    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios,
+  return {
+    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios, questions,
     timePreferences: preferences.time, placePreferences: preferences.place,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
-  });
-  return { plan, tasks, assignments, currentWindow, taskQuestions, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext, deadlineRisks };
+  };
 }
+
+async function assemble(input: DayPlanInput, structured?: LocalTime) {
+  const day = structured ? withTimeChange(input, { structured }, prepareDay(input)) : input;
+  const { selection, slotContext, deadlineRisks, assignments, ...plan } = await buildDayPlan(day);
+  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks };
+}
+
+type PlanEnv = Pick<Env, "TIME_ZONE"> & Partial<Pick<Env, "CALL_SCHEDULER">>;
+
+async function syncContact(env: PlanEnv, userId: string, today: Awaited<ReturnType<typeof assemble>>, checkedAt: number) {
+  const { CALL_SCHEDULER, TIME_ZONE } = env;
+  if (!CALL_SCHEDULER) return;
+  const { plan, profile } = today;
+  const question = plan.decision.question;
+  const active = profile.ring_for_calls && question?.contact && plan.date === planDateFor(new Date(checkedAt).toISOString(), TIME_ZONE);
+  const until = active ? Math.min(question.expiresAt ?? Infinity, Date.parse(plan.windDownAt), planDayStart(addDays(plan.date, 1), TIME_ZONE)) : 0;
+  await schedulerFor({ CALL_SCHEDULER }, userId).setQuestion(until, checkedAt);
+}
+
+export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: DayInput) {
+  const checkedAt = Date.now();
+  const today = await assemble(await loadDay(db, env, userId, input));
+  await syncContact(env, userId, today, checkedAt);
+  return today;
+}
+
+const answer = z.strictObject({ optionId: z.string().min(1).max(120), day: dayInput });
 
 export const plan = new Hono<AppEnv>()
   .post("/plan/today", zValidator("json", dayInput), async (c) => {
@@ -84,4 +119,35 @@ export const plan = new Hono<AppEnv>()
     const today = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
     await recordPlacements(c.var.db, today, input.now);
     return c.json(today.plan);
+  })
+  .post("/questions/:id/answer", zValidator("json", answer), async c => {
+    const { day, optionId } = c.req.valid("json");
+    const { db, user } = c.var;
+    const id = c.req.param("id");
+    const checkedAt = Date.now();
+    const input = await loadDay(db, c.env, user.userId, day);
+    if (!input.questions) throw new HttpError(502, "database_error");
+    const prior = input.questions.answered.get(id);
+    if (prior) {
+      const structured = await replayTime(db, id, optionId, prior);
+      const today = await assemble(input, structured);
+      await syncContact(c.env, user.userId, today, checkedAt);
+      return c.json({ plan: today.plan, changed: "回答は反映済み。", structured });
+    }
+    const before = await assemble(input);
+    const selected = before.selection;
+    const choice = selected?.question.id === id && selected.choices.find(item => item.id === optionId);
+    if (!choice) throw new HttpError(409, "question_changed");
+    const result = await saveAnswer(db, id, choice);
+    const structured = choice.time && "structured" in choice.time ? choice.time.structured : undefined;
+    const appliedAt = Date.now();
+    const after = await assemble(await loadDay(db, c.env, user.userId, day), structured);
+    await syncContact(c.env, user.userId, after, appliedAt);
+    if (result === "applied") {
+      await recordPlacements(db, after, day.now);
+      if (choice.effect.task?.planned_at === null) await syncAgreedStarts(db, c.env, user.userId);
+      if (choice.time && "preference" in choice.time) indexAfterSave(c);
+    }
+    const changed = planChange(before.plan.decision, after.plan.decision, input).outcome;
+    return c.json({ plan: after.plan, changed, structured });
   });

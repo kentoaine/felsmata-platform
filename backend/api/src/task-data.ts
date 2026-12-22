@@ -8,7 +8,7 @@ const order = "fm_task_steps.order=position.asc&fm_task_phases.order=position.as
 const nodeFields = Object.keys(nodeRow.shape).join(",");
 
 const planningRelations = [Object.keys(planningFields.shape).join(","),
-  "fm_task_steps(id,title,position,phase_id,done_at)", "fm_task_phases(id,load)",
+  "fm_task_steps(id,title,position,phase_id,done_at)", "fm_task_phases(id,load)", "fm_task_preparations(node_id)",
   `fm_task_nodes(${Object.keys(planningNode.shape).join(",")})`].join(",");
 const activeTree = "fm_task_nodes.archived_at=is.null&fm_task_nodes.order=position.asc,id.asc";
 const origin = "origin:fm_task_origins(kind,label,excerpt,url)";
@@ -16,7 +16,7 @@ const openQuestions = `fm_task_questions(${Object.keys(taskQuestionRow.shape).jo
 const questionOrder = "fm_task_questions.closed_at=is.null&fm_task_questions.order=position.asc";
 
 export function listTasks(db: Db, filter: string) {
-  return db.select("fm_tasks", `select=${planningRelations}&${order}&${activeTree}&${filter}`
+  return db.select("fm_tasks", `select=${planningRelations},${openQuestions}&${order}&${activeTree}&${questionOrder}&fm_task_questions.asked_call_id=is.null&${filter}`
     + "&order=due_at.asc.nullslast,created_at.asc,id.asc", planningTask);
 }
 

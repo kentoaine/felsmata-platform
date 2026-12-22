@@ -95,7 +95,7 @@ describe("通話用の締切の見通し", () => {
 
   async function variables(tasks: TaskWithSteps[], kind: "morning" | "evening" = "morning") {
     const plan = await buildDayPlan({ ...day, level: "low", tasks });
-    return buildCallVariables({ plan, tasks, deadlineRisks: plan.deadlineRisks, tomorrowStart: plan.tomorrowStart, now, profile, timeZone, kind, style: "reduce",
+    return buildCallVariables({ plan, tasks, deadlineRisks: plan.deadlineRisks, now, profile, timeZone, kind,
       memories: [], localMemories: [], taskWeights: [], categories: [], recentSummaries: [] });
   }
 
@@ -115,11 +115,11 @@ describe("通話用の締切の見通し", () => {
     const result = await variables([{ ...task("確認", due, [25]), planned_at: "2026-12-13T09:00:00+09:00" }], "evening");
     expect(result.deadline_risk).not.toContain("見送り");
     expect(result.open_tasks).toContain("12/13 09:00 から");
-    expect(result.proposed_plan).toContain("開始時刻は合意済み");
+    expect(result.proposed_plan).not.toContain("次は");
     expect(result.call_goal).not.toContain("次の開始候補");
   });
 
-  it("reduce でも今の合意を先頭にし、締切の迫る作業は見通しに残す", async () => {
+  it("今の合意を先頭にし、締切の迫る作業は見通しに残す", async () => {
     const other = { ...task("整理", null, [25]), planned_at: now };
     const result = await variables([other, task("提出", "2026-12-11T09:50:00+09:00", [25])]);
     expect(result.proposed_plan).toContain("次は09:00 整理「整理の一歩1」");
@@ -289,17 +289,23 @@ describe("締切までの配分(future)", () => {
 
   it("翌日も合意した一歩を先に確保し、残りを置かない帯の外の向く時刻に寄せる", async () => {
     const agreed = { ...task("a", null, [25]), planned_at: "2026-12-12T09:00:00+09:00" };
-    const day = { ...base, future: future("2026-12-13"), tasks: [agreed, task("b", null, [25])] };
+    const day = { ...base, doneMinutesToday: 300, future: future("2026-12-13"), tasks: [agreed, task("b", "2026-12-13T18:00:00+09:00", [25])] };
     const avoid = { created_at: now, context: { startMinute: 0, endMinute: 600, weekdays: [7], stance: "avoid" as const, load: "any" as const } };
-    const suits = { created_at: now, context: { ...avoid.context, startMinute: 990, endMinute: 1050, stance: "suits" as const } };
-    expect((await buildDayPlan({ ...day, timePreferences: [avoid] })).tomorrowStart).toBe("2026-12-12T10:00:00+09:00");
-    expect((await buildDayPlan({ ...day, timePreferences: [avoid, suits] })).tomorrowStart).toBe("2026-12-12T16:30:00+09:00");
+    const suits = { created_at: now, context: { ...avoid.context, startMinute: 630, endMinute: 690, stance: "suits" as const } };
+    const placed = (plan: Awaited<ReturnType<typeof buildDayPlan>>) =>
+      plan.assignments?.find(a => a.taskId === "b")?.actions[0]?.start;
+    expect(placed(await buildDayPlan({ ...day, timePreferences: [avoid] }))).toBe(Date.parse("2026-12-12T10:00:00+09:00"));
+    expect(placed(await buildDayPlan({ ...day, timePreferences: [avoid, suits] }))).toBe(Date.parse("2026-12-12T10:30:00+09:00"));
+    const late = { ...suits, context: { ...suits.context, startMinute: 990, endMinute: 1050 } };
+    const morning = await buildDayPlan({ ...day, timePreferences: [avoid, late] });
+    expect(placed(morning)).toBe(Date.parse("2026-12-12T10:00:00+09:00"));
+    expect(morning).not.toHaveProperty("tomorrowStart");
     const early = await buildDayPlan({
       ...day, future: future("2026-12-13", [{ start: "2026-12-12T04:00:00+09:00", end: "2026-12-12T06:30:00+09:00", title: "" }]),
       timePreferences: [{ ...avoid, context: { ...avoid.context, startMinute: 390, endMinute: 480 } }],
     });
-    expect(early.tomorrowStart).toBe("2026-12-12T08:00:00+09:00");
-    expect(early.slotContext.days[1]?.free[0]?.start).toBe(early.tomorrowStart);
+    expect(placed(early)).toBe(Date.parse("2026-12-12T08:00:00+09:00"));
+    expect(early.slotContext.days[1]?.free[0]?.start).toBe("2026-12-12T08:00:00+09:00");
   });
 
   it("歩の重さは属する工程の重さを使い、工程が無ければタスクの重さ", () => {

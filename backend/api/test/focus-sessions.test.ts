@@ -123,12 +123,28 @@ describe("POST /v1/focus-sessions", () => {
     expect(writes).toMatchObject([{ p_step_id: uuid, p_completed: false, p_end_reason: "timer_done" }]);
   });
 
-  it("集中の予定は1〜50分で受け取り、範囲外は書き込まない", async () => {
+  it("旧形式の1〜50分を全て受け取り、予定分数をそのまま保存する", async () => {
     const { post, writes } = endpoint();
-    for (const plannedMinutes of [1, 50]) expect((await post({ ...started, plannedMinutes })).status).toBe(201);
-    expect(writes).toMatchObject([{ p_planned_minutes: 1 }, { p_planned_minutes: 50 }]);
-    for (const plannedMinutes of [0, 51, 25.5]) expect((await post({ ...started, plannedMinutes })).status).toBe(400);
-    expect(writes).toHaveLength(2);
+    for (let plannedMinutes = 1; plannedMinutes <= 50; plannedMinutes++) {
+      expect((await post({ ...started, plannedMinutes })).status).toBe(201);
+      expect(writes.at(-1)).toMatchObject({ p_planned_minutes: plannedMinutes });
+    }
+  });
+
+  it("分割しない51〜180分の行動を同じ長さで開始・終了でき、休止秒は別に渡す", async () => {
+    const { post, writes } = endpoint();
+    for (let plannedMinutes = 51; plannedMinutes <= 180; plannedMinutes++) {
+      vi.setSystemTime(new Date(startedAt));
+      const input = { taskId, nodeId: stepId, startedAt, plannedMinutes };
+      expect((await post(input)).status).toBe(201);
+      const end = new Date(Date.parse(startedAt) + (plannedMinutes + 5) * 60_000);
+      vi.setSystemTime(end);
+      expect((await post({ ...input, endedAt: end.toISOString(), endReason: "action_done", pausedSeconds: 300 })).status).toBe(201);
+      expect(writes.slice(-2)).toMatchObject([
+        { p_planned_minutes: plannedMinutes, p_ended_at: null },
+        { p_planned_minutes: plannedMinutes, p_ended_at: end.toISOString(), p_paused_seconds: 300, p_completed: true },
+      ]);
+    }
   });
 
   it("見えない行動・ゴールには集中の開始を記録しない", async () => {
@@ -175,7 +191,7 @@ describe("POST /v1/focus-sessions", () => {
   });
 
   it.each([
-    { taskId: "invalid" }, { stepId: "invalid" }, { plannedMinutes: 0 }, { plannedMinutes: 51 },
+    { taskId: "invalid" }, { stepId: "invalid" }, { plannedMinutes: 0 }, { plannedMinutes: 181 },
     { plannedMinutes: 1.5 }, { startedAt: "09:00" }, { endedAt: "09:25" },
     { endedAt: "2026-12-06T23:59:59Z" }, { completed: "false" }, { completed: true },
     { startedAt: "2026-12-05T23:59:59Z" }, { startedAt: "2026-12-07T00:05:01Z" },

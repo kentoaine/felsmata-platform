@@ -1,20 +1,19 @@
 import {
-  DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, planDateFor, STEP_MINUTES, taskQuestionsFor,
+  DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES,
   withoutInterval, type Block, type ConditionAxes, type DayDecision, type EngineTask, type FreeWindow, type MealClockMinutes,
-  type PlacementHabit, type PlacementReasonKey, type Rest, type TaskQuestion,
+  type PlacementHabit, type PlacementReasonKey, type Rest,
 } from "@felsmata/rhythm";
 import { loadFor } from "./action-works";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
 import { blocksFor } from "./pomodoro";
-import { MINUTE, projectDays, type FutureAssignment } from "./day-projection";
+import { MINUTE, prepareDay, projectDays, type FutureAssignment } from "./day-projection";
 import { deadlineRisks, type DeadlineRisk } from "./deadline-risk";
-import { futureAvailabilityFor, planningWindow, type PlanWindow } from "./future-days";
+import { chooseQuestion, type Question, type QuestionState, type Selection } from "./day-questions";
+import type { PlanWindow } from "./future-days";
 import type { BusyInterval, ConditionLevel, ProfileRow, SleepNight, PlanningTask } from "./models";
-import { hasCountUnit } from "./task-kind-text";
-import { isTaskKind } from "./task-plan";
-import { commonTimes, intersect, timeBandsFor, toWindow, type Bands, type TimePreference } from "./time-preferences";
+import { commonTimes, intersect, timeBandsFor, type Bands, type TimePreference } from "./time-preferences";
 import {
-  placeOf, placeTimeline, type BlockPlace, type PlacePreference, type PlaceTag,
+  placeOf, type BlockPlace, type PlacePreference, type PlaceTag,
 } from "./place-preferences";
 
 /** 抑える日の集中と休憩。画面はこれを見て案内する。 */
@@ -44,7 +43,7 @@ export type PlacedEvent = BusyInterval & { place?: PlaceTag };
 export interface PlaceStay extends PlaceTag { start: string; end: string }
 
 export interface DayPlan {
-  decision: DayDecision;
+  decision: DayDecision & { question?: Question };
   date: string;
   level: ConditionLevel;
   hasConditionToday?: boolean;
@@ -67,11 +66,6 @@ export interface DayPlan {
 export interface CallPlanContext {
   slotContext: CallSlotContext;
   deadlineRisks: DeadlineRisk[];
-  currentWindow?: FreeWindow;
-  taskQuestions: TaskQuestion[];
-  tomorrowStart?: string;
-  tomorrowMinutes?: number;
-  selectedRemainingMinutes?: number;
 }
 
 export interface DayPlanInput {
@@ -94,6 +88,7 @@ export interface DayPlanInput {
   meals?: MealClockMinutes;
   prepMinutes?: number;
   tasks: PlanningTask[];
+  questions?: QuestionState;
   level?: ConditionLevel | null;
   score?: number | null;
   axes?: ConditionAxes | null;
@@ -145,21 +140,18 @@ function availability(day: PlanWindow, time: Bands, place?: Bands) {
   return avoid.reduce(withoutInterval, day.free);
 }
 
-export type BuiltDayPlan = DayPlan & CallPlanContext & { assignments?: FutureAssignment[] };
+export type BuiltDayPlan = DayPlan & CallPlanContext & { assignments?: FutureAssignment[]; selection?: Selection };
 
 export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
   const { timeZone } = input;
   const now = Date.parse(input.now);
-  const date = planDateFor(input.now, timeZone);
-  const spans = placeTimeline(input.events, input.places);
-  const today = planningWindow(input, date, input.events, spans);
-  const future = futureAvailabilityFor(input, date);
-  const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
-  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
-  const { decision, tomorrow, spread, assignments, tasks, timeBands, place } = projectDays(input, ordered, today, future, spans);
+  const prepared = prepareDay(input);
+  const { today, future, spans, open, tasks, timeBands, place } = prepared;
+  const { date } = today;
+  const { decision, tomorrow, spread, assignments } = projectDays(input, prepared);
+  const selection = input.questions && chooseQuestion(input, prepared, decision, input.questions);
   const { next } = decision;
   const selected = "block" in next ? next.block : undefined;
-  const selectedRemainingMinutes = tasks.find(t => t.id === selected?.taskId)?.actions.reduce((sum, a) => sum + a.minutes, 0);
   const nextAction = selected
     ? { taskId: selected.taskId, nodeId: selected.actionId, title: selected.title, start: selected.start } : null;
   const blocks = blocksFor(decision, today);
@@ -169,8 +161,7 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
     const where = load && placeOf(block, load, spans, place, input.habit?.places);
     if (where) block.where = where;
   }
-  const windows = availability(today, timeBands, place);
-  const free = blocks.reduce<FreeWindow[]>(withoutInterval, windows);
+  const free = blocks.reduce<FreeWindow[]>(withoutInterval, availability(today, timeBands, place));
   const minutes = selected ? (selected.end - selected.start) / MINUTE : STEP_MINUTES;
   const bedtimeAt = localIso(today.bedtime, timeZone);
   const slots = callSlotDay({
@@ -179,45 +170,26 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
   });
   const slotContext: CallSlotContext = { timeZone, days: [slots] };
   const later = future[0];
-  let tomorrowStart: string | undefined;
-  let tomorrowMinutes: number | undefined;
   if (later && tomorrow && input.future) {
     const time = timeBandsFor(later.date, timeZone, input.timePreferences);
     const fixed = { ...tomorrow, blocks: tomorrow.blocks.filter(b => b.agreed) };
     const reserved = blocksFor(fixed, later);
     const booked = fixed.blocks.reduce((sum, b) => sum + (b.end - b.start) / MINUTE, 0);
-    const candidate = tomorrow.blocks.find(b => !b.agreed && (!selected || b.actionId === selected.actionId));
-    tomorrowMinutes = !selected && candidate ? (candidate.end - candidate.start) / MINUTE : minutes;
-    const available = callSlotDay({
+    const candidate = !selected && tomorrow.blocks.find(b => !b.agreed);
+    slotContext.days.push(callSlotDay({
       date: later.date, timeZone, now, bedtimeAt: localIso(later.bedtime, timeZone), events: input.future.busy,
       free: reserved.reduce<FreeWindow[]>(withoutInterval, availability(later, time)), blocks: reserved,
-      remainingMinutes: tomorrow.limitMinutes - booked, minutes: tomorrowMinutes, breakMinutes: BREAK_MINUTES,
-    });
-    slotContext.days.push(available);
-    const action = selected ?? candidate;
-    const task = tasks.find(t => t.id === action?.taskId);
-    const cutoff = Math.min(task?.dueAt ?? Infinity, task?.workUntil ?? Infinity);
-    const length = available.blockMinutes * MINUTE;
-    const choices = available.free.map(toWindow).map(w => ({ start: w.start, end: Math.min(w.end, cutoff) }))
-      .filter(w => w.end - w.start >= length);
-    const preferred = intersect(choices, commonTimes(time, "suits")).find(w => w.end - w.start >= length);
-    const start = candidate && choices.some(w => w.start <= candidate.start && candidate.start + length <= w.end)
-      ? candidate.start : preferred?.start ?? choices[0]?.start;
-    if (start !== undefined && available.remainingFocusBlocks > 0) tomorrowStart = localIso(start, timeZone);
+      remainingMinutes: tomorrow.limitMinutes - booked, minutes: candidate ? (candidate.end - candidate.start) / MINUTE : minutes,
+      breakMinutes: BREAK_MINUTES,
+    }));
   }
-  const counts = new Map(tasks.map(t => [t.id, t.actions.length]));
-  const taskQuestions = taskQuestionsFor({ now: input.now, tasks: open.map(task => ({
-    id: task.id, title: task.title, dueAt: task.due_at ?? undefined, remainingActions: counts.get(task.id) ?? 0,
-    planningGaps: {
-      confirmCount: !task.decompose_failed, breakdown: task.decompose_failed,
-      missingQuantityFor: isTaskKind(task.kind) && hasCountUnit(task.kind) && task.quantity == null ? task.kind : undefined,
-    },
-  })) });
   const proposedRest = proposeRest(input, today, free);
   const hasConditionToday = input.level != null && Number.isFinite(input.score);
   const reasonKey = reasonFor(decision, tasks, blocks, today.free.filter(w => w.end > now), timeBands, place);
   return Promise.resolve({
-    date, decision, blocks, nextAction, actionCount: new Set(decision.blocks.map(b => b.actionId)).size,
+    date, decision: selection ? { ...decision, question: selection.question } : decision,
+    ...(selection ? { selection } : {}),
+    blocks, nextAction, actionCount: new Set(decision.blocks.map(b => b.actionId)).size,
     level: hasConditionToday && input.level ? input.level : "steady", hasConditionToday,
     ...(hasConditionToday && input.axes ? { axes: input.axes } : {}),
     ...(reasonKey ? { reasonKey } : {}),
@@ -228,8 +200,7 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
       breakMinutes: BREAK_MINUTES, longBreakEvery: 2, longBreakMinutes: BREAK_MINUTES,
     },
     ...(input.future ? { spread, assignments } : {}),
-    currentWindow: windows.find(w => w.start <= now && now < w.end),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
-    slotContext, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, taskQuestions,
+    slotContext,
   });
 }

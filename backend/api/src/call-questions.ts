@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { DecisionQuestion } from "./call-context";
 import type { Db } from "./db";
 import { compact } from "./placement-rule";
 import { listTaskTrees } from "./task-data";
@@ -7,7 +6,6 @@ import { decomposeTaskTree } from "./task-decomposition";
 import { closeQuestion, freeAnswer, QUESTION_LIMITS } from "./task-questions";
 import { logUpstreamStatus } from "./upstream-log";
 
-const CANDIDATE_LIMIT = 20;
 const row = z.object({ id: z.uuid(), task_id: z.uuid(), question: z.string(), options: z.string().array() });
 const columns = "select=id,task_id,question,options";
 type AskedQuestion = z.infer<typeof row>;
@@ -18,21 +16,6 @@ export const spokenAnswer = z.object({
   text: z.string().nullable().describe("選択肢に無い答えのとき、本人の言葉を短く。選択肢から選んだなら null"),
   line: z.number().int().describe("本人が答えた発言の行番号。先頭は0"),
 }).nullable().describe("通話の目標で聞いた「決めてほしいこと」に本人が答えたときだけ。ほかは null");
-
-/** 通話で聞ける質問。読めないときは聞かずに通話を始める。 */
-export async function unaskedQuestions(db: Db): Promise<DecisionQuestion[]> {
-  const rows = await db.select("fm_task_questions",
-    `${columns}&closed_at=is.null&asked_call_id=is.null&order=created_at.asc,position.asc&limit=${String(CANDIDATE_LIMIT)}`, row)
-    .catch(() => []);
-  return rows.map(({ task_id, ...question }) => ({ ...question, taskId: task_id }));
-}
-
-/** 同じ質問を別の通話で聞き直さないよう、聞く通話を1つに決める。決められなければ聞かない。 */
-export async function markAsked(db: Db, questionId: string, callId: string) {
-  const marked = await db.update("fm_task_questions", `id=eq.${questionId}&closed_at=is.null&asked_call_id=is.null`,
-    { asked_call_id: callId }, z.object({ id: z.uuid() }), "id").catch(() => []);
-  return marked.length > 0;
-}
 
 export async function askedQuestion(db: Db, callId: string): Promise<AskedQuestion | undefined> {
   const rows = await db.select("fm_task_questions", `${columns}&asked_call_id=eq.${callId}&closed_at=is.null&limit=1`, row).catch(() => []);

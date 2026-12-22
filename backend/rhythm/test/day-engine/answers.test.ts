@@ -101,3 +101,12 @@ it("19時の予定、就寝の変更、2時間の見積もりは回答案だけ�
   expect(after?.outlooks[0]).toMatchObject({ remainingMinutes: 120, outlook: "short" });
   expect(after?.blocks.every(b => b.end <= at(22))).toBe(true);
 });
+
+it("試算で条件を満たせなかった答えを順位や用件の判定に使わない", () => {
+  const result = compareAnswers(evening(), [{ id: "event", answers: [
+    { id: "invalid", input: evening(60), applicable: day => day.blocks.length < 3 },
+    { id: "valid", input: evening(10), applicable: day => day.blocks.length === 3 },
+  ] }]);
+  expect(result.card).toMatchObject({ id: "event", score: 2, answers: [{ id: "valid" }] });
+  expect(result.contact).toBeNull();
+});

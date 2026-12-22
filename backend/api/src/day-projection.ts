@@ -1,12 +1,13 @@
 import {
-  addDays, atLocal, decideDay, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDayStart, type DayDecision, type EngineInput, type EngineTask,
+  addDays, atLocal, decideDay, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
+import { hasAIConsent } from "./ai-consent";
 import { actionWorks } from "./action-works";
 import { agreedBlocks } from "./agreed-blocks";
 import type { DayPlanInput, SpreadItem } from "./day-plan";
-import type { PlanWindow } from "./future-days";
+import { futureAvailabilityFor, planningWindow, type PlanWindow } from "./future-days";
 import type { PlanningTask } from "./models";
-import { placeBandsFor, type PlaceSpan } from "./place-preferences";
+import { placeBandsFor, placeTimeline, type PlaceSpan } from "./place-preferences";
 import { timeBandsFor, type Bands, type Load } from "./time-preferences";
 
 export const MINUTE = 60_000;
@@ -20,9 +21,10 @@ export interface FutureAssignment {
 
 function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInput) {
   const { timeZone, ratios = new Map<string, number>() } = input;
+  const canPrepare = input.questions?.preparationGrant && hasAIConsent(input.profile);
   const bedtimes = new Map(days.map(d => [d.date, d.bedtime]));
   return open.flatMap((task): EngineTask[] => {
-    const actions = actionWorks(task, ratios);
+    const actions = actionWorks(task, ratios, canPrepare);
     if (!actions.length) return [];
     const dueAt = task.due_at ? Date.parse(task.due_at) : null;
     const notBefore = task.planned_at && Date.parse(task.planned_at) > Date.parse(input.now)
@@ -66,14 +68,20 @@ function remaining(tasks: EngineTask[], decision: DayDecision) {
   });
 }
 
-export function projectDays(input: DayPlanInput, open: PlanningTask[], today: PlanWindow, future: PlanWindow[], spans: PlaceSpan[]) {
+export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; future: PlanWindow[]; spans: PlaceSpan[] }) {
   const { timeZone } = input;
+  const date = planDateFor(input.now, timeZone);
+  const spans = reuse?.spans ?? placeTimeline(input.events, input.places);
+  const today = reuse?.today ?? planningWindow(input, date, input.events, spans);
+  const future = reuse?.future ?? futureAvailabilityFor(input, date);
+  const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
+  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
-  const tasks = engineTasks(open, days, input).map(task => ({
+  const tasks = engineTasks(ordered, days, input).map(task => ({
     ...task, horizonComplete: task.dueAt === null || task.dueAt <= through,
   }));
-  const agreed = (work: EngineTask[], date: string) => agreedBlocks(work, open, date, timeZone, Date.parse(input.now));
+  const agreed = (work: EngineTask[], date: string) => agreedBlocks(work, ordered, date, timeZone, Date.parse(input.now));
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
   const place = placeBandsFor(spans, input.placePreferences);
   const timeBands = time(today.date);
@@ -90,6 +98,13 @@ export function projectDays(input: DayPlanInput, open: PlanningTask[], today: Pl
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
   };
+  return { engine, open, today, future, spans, timeBands, place, tasks, agreed, time };
+}
+
+export type PreparedDay = ReturnType<typeof prepareDay>;
+
+export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks, agreed, time }: PreparedDay) {
+  const { timeZone } = input;
   const decision = decideDay(engine);
   const suggestions = input.habit?.breakdownSuggestions.filter(({ taskId, actionId }) =>
     tasks.some(t => t.id === taskId && t.actions.some(a => a.id === actionId)));
@@ -149,5 +164,5 @@ export function projectDays(input: DayPlanInput, open: PlanningTask[], today: Pl
     count(date, later);
     pending = remaining(pending, later);
   }
-  return { decision, tomorrow, tasks, spread: [...spread.values()], assignments, timeBands, place };
+  return { decision, tomorrow, spread: [...spread.values()], assignments };
 }

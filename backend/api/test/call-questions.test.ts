@@ -3,9 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AI_CONSENT_VERSION } from "../src/ai-consent";
 import type { AppEnv } from "../src/auth";
-import { buildCall, type CallContextInput, type DecisionQuestion } from "../src/call-context";
 import { confirmedAnswer } from "../src/call-questions";
-import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { Db } from "../src/db";
 import type { Env } from "../src/env";
 import { HttpError } from "../src/http";
@@ -17,7 +15,6 @@ import { fakeScheduler } from "./fake-scheduler";
 const now = "2026-12-07T09:30:00+09:00";
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const slidesId = "8b0a8e43-5b2f-4f7e-9a51-0d6f0d1c2a11";
-const notesId = "3f0c2f0e-7a44-4d0b-9c1d-5e2b7a6f1c22";
 const questionId = "6a1d7c52-0b3e-4f8a-8d27-9c4e1b5a3f33";
 const env = {
   CALL_SCHEDULER: fakeScheduler().CALL_SCHEDULER,
@@ -44,55 +41,7 @@ function task(id: string, title: string, dueAt: string | null): TaskWithTree {
 }
 
 const slides = () => task(slidesId, "発表のスライド", "2026-12-08T18:00:00+09:00");
-const notes = () => task(notesId, "読書メモ", null);
-const question: DecisionQuestion = { id: questionId, taskId: slidesId, question: "スライドは何枚くらい？", options: ["5枚まで", "10枚前後", "20枚以上"] };
-
-const dayInput = (tasks: TaskWithTree[]): DayPlanInput => ({ now, timeZone: "Asia/Tokyo", profile, level: "steady", events: [], sleep: [], tasks });
-
-async function goalOf(kind: CallKind, tasks: TaskWithTree[], decisionQuestions?: DecisionQuestion[]) {
-  const { taskQuestions, currentWindow, ...plan } = await buildDayPlan(dayInput(tasks));
-  const input: CallContextInput = {
-    kind, now, timeZone: "Asia/Tokyo", profile, plan, currentWindow, taskQuestions, tasks,
-    categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [], decisionQuestions,
-  };
-  const { variables, askedQuestionId } = buildCall(input, () => 0);
-  return { goal: variables.call_goal, askedQuestionId };
-}
-
-describe("通話の目標に載せる「決めてほしいこと」", () => {
-  it.each(["morning", "manual"] as const)("%s は今日の案にあるタスクの質問を1件だけ、選択肢つきで渡す", async kind => {
-    const second = { ...question, id: crypto.randomUUID(), question: "どこから始める？", options: ["構成から", "資料集めから"] };
-    const { goal, askedQuestionId } = await goalOf(kind, [slides()], [question, second]);
-    expect(askedQuestionId).toBe(questionId);
-    expect(goal).toContain("「発表のスライド」について決めてほしいことが一つ。「スライドは何枚くらい？」と一度だけ聞き、「5枚まで」「10枚前後」「20枚以上」から選んでもらう。");
-    expect(goal).toContain("答えがなければ深追いしない");
-    expect(goal).not.toContain("どこから始める");
-    expect(goal).not.toMatch(/ゴール|何ができたら/u);
-    if (kind === "manual") expect(goal).toContain("本人の用件を優先し、計画の相談になったら「発表のスライド」について");
-  });
-
-  it("決めてほしいことがあるときは、同じ通話で不足情報の質問を重ねない", async () => {
-    const plain = await goalOf("morning", [slides()]);
-    expect(plain.askedQuestionId).toBeUndefined();
-    expect(plain.goal).toContain("未確認なら一度だけ");
-    const asked = await goalOf("morning", [slides()], [question]);
-    expect(asked.goal).not.toContain("未確認なら一度だけ");
-    expect(asked.goal.match(/決めてほしいこと/gu)).toHaveLength(1);
-  });
-
-  it("今日の案に無いタスクの質問は聞かない", async () => {
-    const other = { ...question, taskId: notesId };
-    const { goal, askedQuestionId } = await goalOf("morning", [slides(), notes()], [other]);
-    expect(askedQuestionId).toBeUndefined();
-    expect(goal).not.toContain("決めてほしいこと");
-  });
-
-  it.each(["evening", "checkin", "nudge"] as const)("%s では聞かない", async kind => {
-    const { goal, askedQuestionId } = await goalOf(kind, [slides()], [question]);
-    expect(askedQuestionId).toBeUndefined();
-    expect(goal).not.toContain("決めてほしいこと");
-  });
-});
+const question = { id: questionId, taskId: slidesId, question: "スライドは何枚くらい？", options: ["5枚まで", "10枚前後", "20枚以上"] };
 
 describe("通話で聞いた質問の答えの確かめ", () => {
   const asked = { id: questionId, task_id: slidesId, question: question.question, options: question.options };
@@ -250,49 +199,26 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("通話の開始で質問を1件だけ渡す", () => {
-  it.each([true, false])("質問を聞いた記録の保存可否にかかわらず関連記憶を残す（保存 %s）", async saved => {
+describe("計画を変えない未回答の質問", () => {
+  it("関連記憶を残し、最初の質問を自動的に聞いた扱いにしない", async () => {
     const related = "発表は構成を先に固める";
-    const state = setup({ related, fail: (table, method) => !saved && table === "fm_task_questions" && method === "PATCH" });
+    const state = setup({ related });
     const variables = await state.startVariables();
     expect(variables.memory).toContain(related);
-    expect(variables.call_goal.includes(question.question)).toBe(saved);
-    expect(state.questions[0]?.asked_call_id).toBe(saved ? callId : null);
-  });
-
-  it("対応した版には今日の案にあるタスクの質問を渡し、その通話で聞いたと記録する", async () => {
-    const state = setup();
-    expect(await state.start()).toContain("「スライドは何枚くらい？」と一度だけ聞き");
-    expect(state.questions[0]?.asked_call_id).toBe(callId);
-  });
-
-  it("一度通話に渡した質問は、次の通話では聞かない", async () => {
-    const state = setup();
-    await state.start();
-    expect(await state.start()).not.toContain("決めてほしいこと");
-  });
-
-  it("対応していない版には渡さず、記録もしない", async () => {
-    const state = setup();
-    expect(await state.start({})).not.toContain("決めてほしいこと");
+    expect(variables.call_goal).toContain("頭の中を話す");
     expect(state.questions[0]?.asked_call_id).toBeNull();
   });
 
-  it("夜の通話では渡さない", async () => {
-    const state = setup({ kind: "evening" });
-    expect(await state.start()).not.toContain("決めてほしいこと");
-    expect(state.questions[0]?.asked_call_id).toBeNull();
-  });
-
-  it.each(["GET", "PATCH"])("質問の %s が失敗しても、質問なしで通話を始める", async failing => {
-    const state = setup({ fail: (table, method) => table === "fm_task_questions" && method === failing });
-    expect(await state.start()).not.toContain("決めてほしいこと");
+  it.each(["morning", "manual", "evening"] as const)("%s で繰り返し始めても別の用件を作らない", async kind => {
+    const state = setup({ kind });
+    expect(await state.start({})).toContain("本人の話を聞く");
+    expect(await state.start()).toContain("本人の話を聞く");
     expect(state.questions[0]?.asked_call_id).toBeNull();
   });
 
   it("画面で答え終えた質問は渡さない", async () => {
     const state = setup({ questions: [stored({ answer: "5枚まで", closed_at: "2026-12-06T00:00:00Z" })] });
-    expect(await state.start()).not.toContain("決めてほしいこと");
+    expect(await state.start()).toContain("本人の話を聞く");
   });
 });
 
@@ -409,5 +335,32 @@ describe("確認した答えの反映", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ applied: 1 });
     expect(trees(state)).toEqual([]);
+  });
+});
+
+describe("旧版の通話で既に聞いた締切の質問", () => {
+  async function review(speech: string) {
+    const state = setup({ questions: [stored({
+      asked_call_id: callId, question: "締切はいつ？", options: ["明日9時", "明後日17時"],
+    })] });
+    const items = await state.finish(chosen, {
+      transcript: "キャラクター: 明後日17時？\n本人: " + speech, supportsTaskQuestions: true,
+    });
+    return { ...state, items };
+  }
+
+  it("抽出が違う選択肢を指しても本人が言った日時だけを確認に出す", async () => {
+    const { items, asked } = await review("明日の午後3時に決まった");
+    expect(items).toMatchObject([{ item_group: "plan", detail: { dayAnswer: {
+      id: "task-" + questionId, effect: { task: { id: slidesId, due_at: "2026-12-08T06:00:00.000Z" },
+        question: { id: questionId, answer: "2026年12月8日15時" } },
+    } } }]);
+    expect(asked).toEqual([]);
+  });
+
+  it.each(["うん", "まだ決まってない", "明日17時かも", "明日か明後日の17時"])("「%s」では提案された日時を採用しない", async speech => {
+    const { items, asked } = await review(speech);
+    expect(items).toEqual([]);
+    expect(asked).toEqual([]);
   });
 });

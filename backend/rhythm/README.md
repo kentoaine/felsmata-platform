@@ -26,7 +26,7 @@ Worker の `POST /v1/plan/today` と `POST /v1/calls` では、`dayAvailability`
 - `next.kind` が `start` または `wait` なら `next.block` は `blocks` の一片。`part.index` は行動ごとに1から始まり、`part.more` が真なら続きがある。`rest` は `until` まで休み、`wind_down` は寝る準備、`clear` は提案できる作業がない状態。
 - `todayMinutes` はそのタスクに今日置いた合計。`usedMinutes` は今日の完了分と全作業枠の合計。期限超過は `overdue` として見通しに残す。
 
-[`compareAnswers(input, questions)`](src/day-engine/answers.ts) の各回答には、回答を反映した `input` を渡す。`ranked` には変化のある質問と回答別の計画が入る。`card` は2点以上、`contact` は3点以上の最上位の1問。候補がなければどちらも `null` になる。
+[`compareAnswers(input, questions)`](src/day-engine/answers.ts) の各回答には、回答を反映した `input` を渡す。任意の `applicable(decision)` が偽なら、その回答は採点から外す。例えば、別の作業をずらすとその作業の時間が足りなくなる案を除ける。`ranked` には変化のある質問と回答別の計画が入る。`card` は2点以上、`contact` は3点以上の最上位の1問。候補がなければどちらも `null` になる。
 
 ## ルール
 
