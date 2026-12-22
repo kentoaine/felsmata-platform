@@ -81,8 +81,9 @@ function fill(schedule: Schedule, task: EngineTask, quota: number, must: boolean
     while (added < quota && !finished(blocks, action)) {
       const left = remaining(blocks, action);
       const minimum = action.splittable && left >= 20 ? 10 : left;
-      const budget = Math.max(quota - added, task.dueAt === null ? 0 : minimum);
-      const block = place(schedule, { task, action, must: must && budget <= quota - added, budget });
+      const firstTarget = !must && task.dueAt !== null && added === 0;
+      const budget = firstTarget ? Math.max(quota, minimum) : quota - added;
+      const block = place(schedule, { task, action, must, budget });
       if (!block) return added;
       added += duration(block);
     }

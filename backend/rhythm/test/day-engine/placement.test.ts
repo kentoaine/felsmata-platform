@@ -153,3 +153,25 @@ it("睡眠の記録がなければ高を出さず、24時間より先の締切�
   expect(urgent.usedMinutes).toBeGreaterThan(result.limitMinutes);
   expect(urgent.blocks.every(b => b.reasons.some(r => r.kind === "must_today"))).toBe(true);
 });
+
+it("必須の端数で10分未満を次の行動に足さず、目安を超えて詰めない", () => {
+  const actions = Array.from({ length: 6 }, (_, i) => action("a", 25, 3, i));
+  const result = decideDay(input({ tasks: [task("a", at(41), ...actions)], days: [day(), day(1)] }));
+  expect(result.blocks.map(b => (b.end - b.start) / minute)).toEqual([25, 25, 25, 15]);
+  expect(result.outlooks[0]?.todayMinutes).toBe(90);
+});
+
+it("軽いのにと答えた時間内に同じ行動の10分片を並べて戻さない", () => {
+  const plan = input({ now: at(10), tasks: [task("a", at(14), action("a", 60))], ease: { lighterUntil: at(11) } });
+  const result = decideDay(plan);
+  expect(result.blocks.filter(b => b.start < at(11))).toMatchObject([{ start: at(10), end: at(10, 10) }]);
+  expect(result.blocks[1]?.start).toBe(at(11));
+});
+
+it("避けたい時間の直前に残る15分は任意の作業に使える", () => {
+  const result = decideDay(input({
+    days: [day(0, { free: [window(at(9), 90)] })], tasks: [task("a", null, action("a", 25, 1))],
+    times: { 1: { suits: [], avoid: [window(at(9, 15), 75)] } },
+  }));
+  expect(result.blocks).toMatchObject([{ start: at(9), end: at(9, 15), part: { more: true } }]);
+});

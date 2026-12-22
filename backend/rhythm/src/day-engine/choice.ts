@@ -66,9 +66,10 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
     fixed ? input.now - 5 * MINUTE : workFrom(input));
   const until = Math.min(cutoff(task), request.until ?? Infinity);
   if (remaining <= 0 || budget <= 0 || from >= until || (fixed && fixed.start < from)) return;
-  const free = blocks.reduce((windows, block) => withoutInterval(windows, block), day.free);
+  const open = blocks.reduce((windows, block) => withoutInterval(windows, block), day.free);
+  const free = !must && !fixed && times ? times.avoid.reduce(withoutInterval, open) : open;
   const lighterUntil = input.ease.lighterUntil ?? -Infinity;
-  const light = lighterBudget(request);
+  const light = parts.length ? 0 : lighterBudget(request);
   let best: Choice | undefined;
   for (const gap of free) {
     const first = fixed?.start ?? ceilTo(Math.max(from, gap.start), 5);
@@ -92,7 +93,6 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         const end = start + piece.minutes * MINUTE;
         if (end <= segment.start || (fixed && end <= input.now)) continue;
         const avoided = times?.avoid.some(w => w.start < end && start < w.end) ?? false;
-        if (avoided && !must && !fixed) continue;
         const suits = times?.suits.find(w => w.start <= start && end <= w.end);
         const fills = gapMinutes <= 25 && piece.minutes >= gapMinutes / 2;
         const fit = piece.starter || piece.stretch ? 0.4 : need === 1 && band === 3 && harder ? 0.8 : 1;
