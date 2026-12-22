@@ -28,9 +28,8 @@ const base: DayPlanInput = {
 
 async function noteFor(day: DayPlanInput) {
   const plan = await buildDayPlan(day);
-  const { currentWindow, ...stored } = plan;
   const variables = buildCallVariables({
-    kind: "morning", now: day.now, timeZone: day.timeZone, profile, plan: stored, currentWindow,
+    kind: "morning", now: day.now, timeZone: day.timeZone, profile, plan,
     tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
   });
   return { plan, note: variables.condition_note };

@@ -148,7 +148,7 @@ it("場所が変わる予定の前後は15分空け、指定の場所でしか�
       { start: instant("11:00"), end: instant("16:00"), kind: "work" }],
   });
   expect(plan.blocks[0]).toMatchObject({ start: at("11:15"), end: at("11:30"), where: { kind: "work" } });
-  expect(plan.currentWindow?.end).toBe(at("09:45"));
+  expect(plan.slotContext.days[0]?.free[0]?.end).toBe(instant("09:45"));
 });
 
 it("取得できた日より遠い締切があっても、今日の不足は判定する", async () => {
@@ -221,7 +221,7 @@ it("明日の空きが続きの10分にしか合わないとき、今日の50分
     { date: "2026-12-08", minutes: 10, actionCount: 0 },
   ]);
   expect(plan.slotContext.days[1]?.free).toEqual([]);
-  expect(plan.tomorrowStart).toBeUndefined();
+  expect(plan.slotContext.days[1]?.blockMinutes).toBe(50);
 });
 
 it("取りかかりの通話で今すぐ始められる案を、約束を過ぎた作業として扱わない", async () => {

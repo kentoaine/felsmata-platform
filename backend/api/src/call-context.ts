@@ -246,7 +246,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
       : "登録されたタスクはない",
     categories: input.categories.join("、") || "未設定",
     bedtime: at(plan.bedtimeAt),
-    memory: selectCallMemories(input).text,
+    memory: selectCallMemories(input),
     task_kinds: taskKindsForCall(),
     task_weights: taskWeightsText(input.taskWeights, false) || "まだない",
   };

@@ -54,10 +54,10 @@ describe("翌日の作業候補", () => {
     ] };
     const agreed = { ...b, planned_at: clock("10:00") };
     const plan = await buildDayPlan({ ...input, tasks: [a, agreed], now, future });
-    expect(plan.tomorrowStart).toBe(clock("10:25"));
+    expect(plan.slotContext.days[1]?.free[0]?.start).toBe(clock("10:25"));
     expect(plan.blocks.every(block => block.start < Date.parse(clock("00:00")))).toBe(true);
     const full = { through: future.through, busy: [{ start: clock("00:00"), end: "2026-12-09T00:00:00+09:00", title: "", noTaskOnly: true }] };
-    expect((await buildDayPlan({ ...input, tasks: [a], now, future: full })).tomorrowStart).toBeUndefined();
+    expect((await buildDayPlan({ ...input, tasks: [a], now, future: full })).slotContext.days[1]?.free).toEqual([]);
   });
 });
 
@@ -127,7 +127,7 @@ describe("buildDayPlan", () => {
   it("質問がなければ、作業や予定の有無にかかわらず聞き役で始まる", async () => {
     const plan = await buildDayPlan(input);
     const line = (kind: "morning" | "evening" | "checkin" | "manual", tasks: DayPlanInput["tasks"]) => buildCallVariables({
-      kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, currentWindow: plan.currentWindow, tasks,
+      kind, now: input.now, timeZone: input.timeZone, profile, plan: tasks.length > 0 ? plan : { ...plan, blocks: [] }, tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     }, () => 0).opening_line;
     for (const kind of ["morning", "evening", "checkin"] as const) {
@@ -179,7 +179,7 @@ const heavy: TaskWithSteps = { ...task("heavy", "原稿の推敲", null, 0), loa
 async function checkinFor(day: DayPlanInput) {
   const plan = await buildDayPlan(day);
   const variables = buildCallVariables({
-    kind: "checkin", now: day.now, timeZone: day.timeZone, profile: day.profile, plan, currentWindow: plan.currentWindow,
+    kind: "checkin", now: day.now, timeZone: day.timeZone, profile: day.profile, plan,
     tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
   });
   return { plan, variables };
@@ -233,7 +233,7 @@ describe("本人が確認した時間帯の向き不向き", () => {
     const plain = await buildDayPlan(day);
     expect(await buildDayPlan({ ...day, timePreferences: [] })).toEqual(plain);
     const { plan, variables } = await checkinFor({ ...day, timePreferences: [time()] });
-    expect(plan.currentWindow).toBeUndefined();
+    expect(plan.slotContext.days[0]?.free.every(span => Date.parse(span.start) >= at("10:30"))).toBe(true);
     expect(plan.blocks[0]?.start).toBe(at("12:30"));
     expect(plan.events).toEqual(plain.events);
     expect(plan.bedtimeAt).toBe(plain.bedtimeAt);
@@ -385,7 +385,7 @@ describe("端末で承認した作業の除外時間", () => {
     const events = blocked ? [...input.events, before] : input.events;
     const plan = await buildDayPlan({ ...input, events, tasks });
     return buildCallVariables({
-      kind, now: start, timeZone: input.timeZone, profile, plan, currentWindow: plan.currentWindow, tasks,
+      kind, now: start, timeZone: input.timeZone, profile, plan, tasks,
       categories: [], recentSummaries: [], memories: [], taskWeights: [],
       localMemories: blocked ? ["作業を置かない時間 9:30から60分"] : [],
     });

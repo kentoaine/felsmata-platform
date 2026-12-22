@@ -95,7 +95,7 @@ describe("5分に満たない区間と窓", () => {
       task(id, `2026-12-${String(20 + index)}T18:00:00+09:00`, [25]));
     const plan = await buildDayPlan({ ...base, tasks, future });
     expect(focusOf(plan)[0]?.start).toBe(Date.parse("2026-12-11T09:00:00+09:00"));
-    expect(plan.currentWindow).toBeDefined();
+    expect(plan.slotContext.days[0]?.focus[0]?.start).toBe(base.now);
   });
 });
 

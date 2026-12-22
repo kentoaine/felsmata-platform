@@ -28,10 +28,6 @@ export function localInterval(w: FreeWindow, timeZone: string) {
   return { start: localIso(w.start, timeZone), end: localIso(w.end, timeZone) };
 }
 
-export function toWindow({ start, end }: { start: string; end: string }): FreeWindow {
-  return { start: Date.parse(start), end: Date.parse(end) };
-}
-
 export function timeBandsFor(date: string, timeZone: string, preferences: readonly TimePreference[] = []): Bands {
   const bands: Bands = {
     heavy: { avoid: [], suits: [] }, normal: { avoid: [], suits: [] }, light: { avoid: [], suits: [] },

@@ -69,5 +69,5 @@ export function selectCallMemories(input: {
     ...short.map((item) => `最近のこと: ${item.body}`),
     ...local.slice(0, LOCAL_LIMIT).map((item) => `本人の端末の記録: ${item}`),
   ];
-  return { text: lines.join("\n") || "まだ記録はない", hasPlaceOrTime: place.length > 0 || time.length > 0 };
+  return lines.join("\n") || "まだ記録はない";
 }
