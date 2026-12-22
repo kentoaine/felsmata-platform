@@ -1,0 +1,92 @@
+import { atLocal, PLAN_DAY_START_MINUTE } from "@felsmata/rhythm";
+import { z } from "zod";
+import { deadlineFrom, deadlineLabel } from "./answer-deadline";
+import { answerRecord, optionHash, recordFor } from "./answer-record";
+import type { Selection } from "./day-questions";
+import { compact, spokenWindow, unclear } from "./placement-rule";
+
+const option = answerRecord.omit({ id: true }).extend({ key: z.string(), label: z.string() });
+export const storedPrompt = z.strictObject({ id: z.string(), options: option.array().optional() });
+type StoredOption = z.infer<typeof option>;
+type StoredPrompt = z.infer<typeof storedPrompt>;
+
+export async function callPrompt(selection: Selection | undefined): Promise<StoredPrompt | undefined> {
+  if (!selection?.question.contact) return;
+  const { id } = selection.question;
+  const options = await Promise.all(selection.choices.map(async choice => {
+    const { hash, effect } = await recordFor(id, choice);
+    const key = choice.id.replace(/-.*/u, "");
+    return { key, label: choice.label, hash, effect };
+  }));
+  return { id, options };
+}
+
+function said(lines: string[]) {
+  const speech = lines.map(compact).filter(l => l.startsWith("本人:"))
+    .map(l => l.slice(3).replace(/[。!]+$/u, ""))
+    .filter(l => l && !/^(?:もしもし|はい|うん|ありがとう(?:ございます)?|お願い(?:します)?|わかった|了解)$/u.test(l));
+  if (speech.length !== 1 || !speech[0] || unclear.test(speech[0])) return;
+  return speech[0].replace(/^(?:はい|うん)[、,]/u, "").replace(/(?:でお願いします|でお願い|です|よ)$/u, "");
+}
+
+function matches(speech: string, { key, label }: StoredOption) {
+  const target = compact(label);
+  if (key === "due" || key === "ask") return false;
+  if (target === speech) return true;
+  switch (key) {
+    case "count": return speech.replace(/で$/u, "") === target.replace(/で計算$/u, "");
+    case "first": return speech.replace(/から(?:始める)?$/u, "") === target.replace(/から(?:始める)?$/u, "");
+    case "prep": {
+      const title = target.replace(/の下準備.*$/u, "").replace(/[「」]/gu, "");
+      const text = speech.replace(/[「」]/gu, "").replace(/(?:任せて|頼む)$/u, "任せる");
+      return text === title + "の下準備をAIに任せる" || /^(?:下準備を)?AIに任せる$/iu.test(text);
+    }
+    case "move": return speech.replace(/[「」]/gu, "") === target.replace(/[「」]/gu, "").replace("の開始指定を外して", "を");
+    case "accept": return /^(?:空けて|空ける|入れて|そうする)$/u.test(speech);
+    case "decline": return /^(?:入れないで|このまま|変えない|そのままにする)$/u.test(speech);
+    case "busy": return /^(?:予定)?(?:が|は)?ある$/u.test(speech);
+    case "free": return /^(?:予定[がは]?ない|空いてる|ない)$/u.test(speech);
+    default: return false;
+  }
+}
+
+async function decidedDate(id: string, speech: string, date: StoredOption, now: number, zone: string) {
+  const task = date.effect.task;
+  if (!task) return;
+  if (date.key === "ask" && !/締め?切|期限|納期|決まった|変更|確定|決定/u.test(speech)) return;
+  const due_at = deadlineFrom(speech.replace(/^締め?切り?を相談して[、,]?/u, ""), now, zone);
+  if (!due_at || Date.parse(due_at) <= now) return;
+  const at = Date.parse(due_at);
+  const value = deadlineLabel(at, zone);
+  const question = date.effect.question;
+  const effect = { task: { ...task, due_at }, question: question ? { id: question.id, answer: value } : undefined };
+  const record = await recordFor(id, { id: date.key + "-" + String(at), effect });
+  return { record, label: "締切を" + value + "にする", local: undefined };
+}
+
+async function eveningTime(id: string, hash: string, lines: string[], zone: string) {
+  const day = z.iso.date().safeParse(id.slice("evening-".length)).data;
+  if (!day) return;
+  const opening = lines.map(compact).find(line => line.startsWith("キャラクター:") && line.includes("予定"));
+  if (!opening) return;
+  const [from, to, extra] = spokenWindow(opening);
+  if (from === undefined || to === undefined || from < 0 || to < 0 || extra !== undefined) return;
+  const start = atLocal(day, from + (from < PLAN_DAY_START_MINUTE ? 1440 : 0), zone);
+  const end = atLocal(day, to + (from < PLAN_DAY_START_MINUTE || to < from ? 1440 : 0), zone);
+  if (await optionHash(id, "busy-" + String(start) + "-" + String(end)) === hash) return { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+}
+
+export async function spokenChoice(prompt: StoredPrompt, lines: string[], now: number, zone: string) {
+  const { id, options } = prompt;
+  const speech = said(lines);
+  if (!speech || !options) return;
+  const date = options.find(o => o.key === "due" || o.key === "ask");
+  const matching = options.filter(o => matches(speech, o));
+  const choice = matching[0];
+  if (!choice) return date && decidedDate(id, speech, date, now, zone);
+  if (matching.length > 1) return;
+  const { hash, effect, label } = choice;
+  const local = choice.key === "busy" ? await eveningTime(id, hash, lines, zone) : undefined;
+  if (choice.key === "busy" && !local) return;
+  return { record: { id, hash, effect }, label, local };
+}

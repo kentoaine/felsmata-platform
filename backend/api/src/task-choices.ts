@@ -5,19 +5,11 @@ import { compact } from "./placement-rule";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
 import { asksDeadline, deadlineFrom, deadlineLabel } from "./answer-deadline";
+import type { TaskChange } from "./answer-record";
 import type { DayPlanInput } from "./day-plan";
 import type { Candidate, Choice, QuestionInput } from "./day-questions";
 import type { PlanningTask, TaskQuestionRow } from "./models";
 import { subject } from "./question-text";
-
-export interface TaskChange {
-  id: string;
-  updated_at: string;
-  due_at?: string;
-  planned_at?: null;
-  quantity?: number;
-  nodes?: { id: string; minutes?: number; position?: number; prep_requested?: true }[];
-}
 
 export function withTaskChange(input: DayPlanInput, change: TaskChange | undefined): DayPlanInput {
   if (!change) return input;

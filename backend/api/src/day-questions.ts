@@ -1,9 +1,10 @@
 import { compareAnswers, type DayDecision } from "@felsmata/rhythm";
+import type { AnswerEffect } from "./answer-record";
 import type { ContextItem } from "./context-items";
 import type { DayPlanInput } from "./day-plan";
 import { prepareDay, type PreparedDay } from "./day-projection";
 import { contextQuestions, eveningQuestions, withTimeChange, type TimeChange } from "./time-questions";
-import { taskQuestions, withTaskChange, type TaskChange } from "./task-choices";
+import { taskQuestions, withTaskChange } from "./task-choices";
 import { shortageQuestions } from "./shortage-questions";
 import { planChange } from "./question-text";
 
@@ -27,11 +28,7 @@ export interface QuestionState {
 export interface Choice {
   id: string;
   label: string;
-  effect: {
-    context?: { id: string; accept: boolean };
-    task?: TaskChange;
-    question?: { id: string; option?: number; answer?: string };
-  };
+  effect: AnswerEffect;
   time?: TimeChange;
   applicable?: (decision: DayDecision) => boolean;
 }
