@@ -39,6 +39,17 @@ it("夕方の実際の作業を避ける問いだけを出し、空きだけの�
   expect((await buildDayPlan({ ...input, tasks: [] })).decision.question).toBeUndefined();
 });
 
+it("夕方の予定で見通しも変わるとき、問いは元の枠の行動、結果は試算で変わった見通しを伝える", async () => {
+  const input = work("16:59", []);
+  const task = input.tasks[0];
+  if (!task) throw new Error("原稿がない");
+  task.due_at = instant("17:50");
+  const { decision } = await buildDayPlan(input);
+  expect(decision.blocks[0]?.title).toBe("下書き");
+  expect(decision.question?.text).toBe("17時から18時に「下書き」を入れたけど、ほかに予定はある？");
+  expect(decision.question?.options[0]?.outcome).toContain("「原稿」の不足");
+});
+
 it("次の行動は変えず後の枠だけを少し動かす答えはカードにとどめる", async () => {
   const pending: ContextItem = { ...item, kind: "routine", structured: { weekdays: [2], startMinute: 570, endMinute: 580 } };
   const input = work("09:00", [pending]);

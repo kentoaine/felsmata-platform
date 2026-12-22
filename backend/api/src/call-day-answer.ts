@@ -83,7 +83,7 @@ export async function eveningTime(id: string, hash: string, lines: string[], zon
   if (!day) return;
   const opening = lines.map(compact).find(line => line.startsWith("キャラクター:") && line.includes("予定"));
   if (!opening) return;
-  const [from, to, extra] = spokenWindow(opening);
+  const [from, to, extra] = spokenWindow(opening.replace(/「[^」]*」/gu, ""));
   if (from === undefined || to === undefined || from < 0 || to < 0 || extra !== undefined) return;
   const start = atLocal(day, from + (from < PLAN_DAY_START_MINUTE ? 1440 : 0), zone);
   const end = atLocal(day, to + (from < PLAN_DAY_START_MINUTE || to < from ? 1440 : 0), zone);

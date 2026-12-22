@@ -94,6 +94,8 @@ it("夕方の候補時刻は保存せず、聞いた時間と一致するとき�
   expect(JSON.stringify(current)).not.toContain(String(end));
   const hear = (window: string) => spokenChoice(current, ["キャラクター: " + window + "に予定はある？", "本人: 予定があるよ。"], now, zone);
   expect((await hear("17時から18時"))?.local).toEqual({ start: new Date(start).toISOString(), end: new Date(end).toISOString() });
+  expect((await hear("17時から18時に「10時の会議の資料」を入れたけど、ほか"))?.local)
+    .toEqual({ start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   expect(await hear("17時から19時")).toBeUndefined();
   expect(await hear("夕方")).toBeUndefined();
 });
