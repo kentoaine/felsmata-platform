@@ -1,6 +1,6 @@
 import {
   ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, taskKindSpec,
-  type ActionWork, type PhaseWeight, type TaskLoad,
+  type ActionWork, type Demand, type PhaseWeight, type TaskLoad,
 } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { Db } from "./db";
@@ -8,6 +8,8 @@ import type { NodeRow, PlanningTask, TaskRow } from "./models";
 import { stepLoad, taskActions } from "./task-actions";
 import { writtenQuantity } from "./task-kind-text";
 import { inRangeQuantity, isTaskKind } from "./task-plan";
+
+export const loadFor: Record<Demand, TaskLoad> = { 1: "light", 2: "normal", 3: "heavy" };
 
 /** 工程の key ごとの分数と負荷。省いた工程は含まない。 */
 export type PhaseEstimates = ReadonlyMap<string, { minutes: number; load: TaskLoad }>;

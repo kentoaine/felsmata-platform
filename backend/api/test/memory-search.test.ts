@@ -167,7 +167,7 @@ it("上位16件、重複しない最新8件、好み・短期・端末の行を�
 it("着手の約束を先頭に未完了の ID を8つまで選び、DB に題名を送らない", async () => {
   const target = task("着手を約束");
   const rest = Array.from({ length: 10 }, (_, i) => ({ ...task("発表" + String(i)), planned_at: null }));
-  const earlier = { ...task("通院"), planned_at: "2026-12-16T08:50:00+09:00" };
+  const earlier = { ...task("通院"), planned_at: "2026-12-16T08:20:00+09:00" };
   const state = fixture({ tasks: [earlier, { ...task("完了済み"), status: "done", completed_at: now }, ...rest, target] });
   await state.start([], "nudge");
   expect(state.sent("fm_related_task_memories").map(([, init]) => read(init))).toEqual([{

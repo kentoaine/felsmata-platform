@@ -1,13 +1,13 @@
 import {
-  calendarDaysBetween, durationJa, FOCUS_MS, localDate, localMinuteOfDay, STEP_MINUTES, type Block,
+  calendarDaysBetween, durationJa, localDate, localMinuteOfDay, STEP_MINUTES, type Block,
 } from "@felsmata/rhythm";
 import type { CallContextInput } from "./call-context";
 import { suitableMemory } from "./life-context";
 import type { PlanningTask } from "./models";
-import { knownActionCount, minutesForActions, type taskActions, titleKey } from "./task-actions";
+import { knownActionCount, type taskActions, titleKey } from "./task-actions";
 
 type OpenTask = { task: PlanningTask; actions: ReturnType<typeof taskActions> };
-type ReasonInput = Pick<CallContextInput, "now" | "timeZone" | "plan" | "agreements" | "deadlineRisks" | "tomorrowStart">;
+type ReasonInput = Pick<CallContextInput, "now" | "timeZone" | "plan" | "agreements" | "tomorrowStart" | "tomorrowMinutes" | "selectedRemainingMinutes">;
 
 interface Slot { start: number; minutes: number }
 interface Subject {
@@ -30,17 +30,21 @@ export function chooseCallReason(input: ReasonInput, open: OpenTask[], work: Blo
   const date = localDate(now, timeZone);
   const tomorrow = Date.parse(input.tomorrowStart ?? "");
   const tasks = new Map(open.map(item => [item.task.id, item]));
-  const blocks = work.filter(b => b.kind === "focus" && b.start >= now && b.end > b.start && b.taskId && tasks.has(b.taskId));
+  const { next, outlooks } = plan.decision;
+  const firstBlock = "block" in next ? next.block : undefined;
+  const block = work.find(b => b.kind === "focus" && b.stepId === firstBlock?.actionId && b.start === firstBlock?.start);
+  const outlookById = new Map(outlooks.map(o => [o.taskId, o]));
   const subject = (task: PlanningTask) => {
-    const block = blocks.find(b => b.taskId === task.id);
+    const today = block?.taskId === task.id ? { start: block.start, minutes: (block.end - block.start) / 60_000 } : undefined;
+    const minutes = today?.minutes ?? input.tomorrowMinutes ?? STEP_MINUTES;
     const due = task.due_at ? Date.parse(task.due_at) : Infinity;
     const agreed = task.planned_at && Date.parse(task.planned_at) >= now;
     return {
       taskId: task.id, title: task.title,
-      today: block && { start: block.start, minutes: (block.end - block.start) / 60_000 },
-      tomorrow: !agreed && tomorrow > now && tomorrow + FOCUS_MS <= due
+      today,
+      tomorrow: today && !agreed && tomorrow > now && tomorrow + minutes * 60_000 <= due
         && calendarDaysBetween(plan.date, localDate(tomorrow, timeZone)) === 1 && (!block || tomorrow >= block.end)
-        ? { start: tomorrow, minutes: STEP_MINUTES } : undefined,
+        ? { start: tomorrow, minutes } : undefined,
     };
   };
   const past = (input.agreements ?? []).filter(a => a.plannedAt < now)
@@ -52,25 +56,20 @@ export function chooseCallReason(input: ReasonInput, open: OpenTask[], work: Blo
     return { ...target, kind: "result", plannedAt: result.plannedAt, ...result.focus, finished: result.finished };
   }
 
-  const spread = new Map(plan.spread?.map(item => [item.taskId, item]));
   const left = ({ task, actions }: OpenTask): WorkLeft => ({
     daysUntilDue: task.due_at ? calendarDaysBetween(date, localDate(Date.parse(task.due_at), timeZone)) : null,
-    remainingMinutes: knownActionCount(task, actions) ? spread.get(task.id)?.remainingMinutes ?? minutesForActions(actions.length) : null,
+    remainingMinutes: outlookById.get(task.id)?.remainingMinutes ??
+      (knownActionCount(task, actions) && task.id === firstBlock?.taskId ? input.selectedRemainingMinutes ?? null : null),
   });
   const dated = open.flatMap(item => item.task.due_at ? [{ ...item, due: Date.parse(item.task.due_at) }] : [])
     .sort((a, b) => a.due - b.due || a.task.id.localeCompare(b.task.id, "en"));
-  const shortages = new Map(input.deadlineRisks?.map(r => [r.taskId, r.shortageMinutes]));
-  for (const item of dated) {
-    const { task, actions } = item;
-    const row = spread.get(task.id);
-    if (item.due <= now || row?.horizonComplete === false || !knownActionCount(task, actions)) continue;
-    const shortage = row?.unplacedMinutes ?? shortages.get(task.id);
-    if (shortage && shortage > 0) return { ...subject(task), ...left(item), kind: "shortage", shortageMinutes: shortage };
-  }
-  const first = tasks.get(blocks[0]?.taskId ?? "");
-  if (first) {
-    const target = subject(first.task);
-    if (target.today) return { ...target, ...left(first), kind: "today", today: target.today };
+  const first = tasks.get(firstBlock?.taskId ?? "");
+  const item = first ?? dated.find(({ task }) => outlookById.get(task.id)?.outlook === "short");
+  if (item) {
+    const target = subject(item.task);
+    const shortage = outlookById.get(item.task.id)?.shortageMinutes;
+    if (shortage) return { ...target, ...left(item), kind: "shortage", shortageMinutes: shortage };
+    if (target.today) return { ...target, ...left(item), kind: "today", today: target.today };
   }
   const task = (dated[0] ?? open[0])?.task;
   const at = Date.parse(task?.planned_at ?? "");

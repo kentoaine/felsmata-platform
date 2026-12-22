@@ -1,27 +1,15 @@
-import { FOCUS_MS, withoutInterval, type Block, type FreeWindow, type PlacementCapacity } from "@felsmata/rhythm";
+import { firstPieceMinutes, planDateFor, type EngineInput, type EngineTask } from "@felsmata/rhythm";
+import type { PlanningTask } from "./models";
 
-export interface AgreedAction {
-  taskId: string;
-  stepId: string;
-  title: string;
-  at: number;
-  date: string;
-}
-
-/** 合意時刻を変えず、その時刻以降の最初の空きに各タスクの先頭を1個ずつ確保する。 */
-export function agreedBlocks(agreements: AgreedAction[], free: FreeWindow[], now: number, capacity: PlacementCapacity) {
-  let windows = [...free].sort((a, b) => a.start - b.start);
-  const blocks: Block[] = [];
-  const ends = new Map<string, number>();
-  for (const { taskId, stepId, title, at } of [...agreements].sort((a, b) => a.at - b.at)) {
-    if (ends.size >= capacity.maxFocusBlocks) break;
-    const window = windows.find(w => Math.max(w.start, at, now) + FOCUS_MS <= w.end);
-    if (!window) continue;
-    const start = Math.max(window.start, at, now);
-    const end = start + FOCUS_MS;
-    blocks.push({ kind: "focus", start, end, taskId, stepId, title });
-    windows = withoutInterval(windows, { start, end });
-    ends.set(taskId, end);
-  }
-  return { blocks, windows, ends };
+export function agreedBlocks(tasks: EngineTask[], open: PlanningTask[], date: string, timeZone: string, now: number): EngineInput["agreed"] {
+  const starts = new Map(open.map(task => [task.id, task.planned_at]));
+  return tasks.flatMap(task => {
+    const at = starts.get(task.id);
+    const action = task.actions[0];
+    if (!at || !action || planDateFor(at, timeZone) !== date) return [];
+    const start = Date.parse(at);
+    const minutes = firstPieceMinutes(action);
+    if (start + minutes * 60_000 <= now) return [];
+    return [{ actionId: action.id, start, minutes, startOnly: true }];
+  });
 }

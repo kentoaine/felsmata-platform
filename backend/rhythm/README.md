@@ -15,7 +15,7 @@ const plan = await buildPlan(
 );
 ```
 
-Worker の `GET /v1/plan/today` は `TodayResponse`（`{ plan, events }`）を返す。
+Worker の `POST /v1/plan/today` と `POST /v1/calls` では、`dayAvailability` で生活の時間を除いた空きを求め、`decideDay` で作業を配置する。
 
 ## 今日の作業を配置する
 

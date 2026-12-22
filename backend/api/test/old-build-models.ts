@@ -19,17 +19,21 @@ export const oldTask = z.object({
 export const oldDayPlan = z.object({
   date: z.string(), level: z.string(), windDownAt: date, bedtimeAt: date,
   sleepDebtMinutes: z.int(), reasonKey: z.string().nullish(),
+  actionCount: z.int().nonnegative(),
+  nextAction: z.object({ taskId: z.uuid(), nodeId: z.uuid(), title: z.string(), start: z.number() }).nullable(),
+  hasConditionToday: z.boolean(),
   blocks: z.object({
-    kind: z.string(), start: z.number(), end: z.number(), title: z.string(),
+    kind: z.enum(["focus", "break"]), start: z.number(), end: z.number(), title: z.string(),
     taskId: z.uuid().nullish(), stepId: z.uuid().nullish(),
   }).array(),
   events: z.object({ start: date, end: date, title: z.string(), noTaskOnly: z.boolean().nullish() }).array(),
   pacing: z.object({
     eased: z.boolean(), maxFocusBlocks: z.int(), breakMinutes: z.int(),
     longBreakMinutes: z.int(), longBreakEvery: z.int(),
-  }).nullish(),
+  }),
   spread: z.object({
     taskId: z.uuid(), dueAt: date.nullish(), remainingMinutes: z.int(), unplacedMinutes: z.int(),
-    horizonComplete: z.boolean(), days: z.object({ date: z.string(), minutes: z.int() }).array(),
+    remainingActions: z.int(), todayActions: z.int(), unplacedActions: z.int(),
+    horizonComplete: z.boolean(), days: z.object({ date: z.string(), actionCount: z.int(), minutes: z.int() }).array(),
   }).array().nullish(),
 });

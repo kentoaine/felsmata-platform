@@ -31,10 +31,10 @@ function available(windows: FreeWindow[], from: number, until: number) {
   return minutes;
 }
 
-function futureCapacity({ future }: PlanningDays, until: number) {
+function futureCapacity({ future }: PlanningDays, until: number, from = -Infinity) {
   let total = 0, heavy = 0, days = 0;
   for (const day of future) {
-    const minutes = Math.min(day.limit, available(day.free, -Infinity, until) * 65 / 100);
+    const minutes = Math.min(day.limit, available(day.free, from, until) * 65 / 100);
     if (minutes > 0) days++;
     total += minutes;
     heavy += Math.min(minutes, day.heavyLimit);
@@ -50,6 +50,7 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
   const { today } = days;
   const booked = spent(fixed);
   const free = fixed.reduce((windows, block) => withoutInterval(windows, block), today.free);
+  const now = workFrom(input);
   const limit = Math.max(0, today.limit - input.doneMinutesToday - booked.total);
   const heavyLimit = Math.max(0, today.heavyLimit - input.doneHeavyMinutesToday - booked.heavy);
   const ordered = input.tasks.filter(t => t.actions.length)
@@ -61,23 +62,33 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
     if (dueAt === null) continue;
     const until = cutoff(task);
     const later = futureCapacity(days, until);
-    const room = Math.min(limit, available(free, workFrom(input), until));
+    const room = Math.min(limit, available(free, now, until));
     const heavyRoom = Math.min(room, heavyLimit);
-    const usableDays = later.days + Number(room > 0);
+    const from = Math.max(task.notBefore ?? now, now);
+    const afterStart = from > now ? futureCapacity(days, until, from) : later;
+    const afterRoom = from > now ? Math.min(limit, available(free, from, until)) : room;
+    const usableDays = afterStart.days + Number(afterRoom > 0);
     const remainingMinutes = actions.reduce((sum, a) => sum + a.minutes, 0);
     const heavyMinutes = actions.reduce((sum, a) => sum + (needOf(a) === 3 ? a.minutes : 0), 0);
     const reserved = spent(fixed.filter(block => block.taskId === task.id));
     const needed = remainingMinutes * 1.25;
-    total += needed - reserved.total;
-    heavy += heavyMinutes * 1.25 - reserved.heavy;
+    const work = needed - reserved.total;
+    const hard = heavyMinutes * 1.25 - reserved.heavy;
+    total += work;
+    heavy += hard;
 
     mustHeavy = Math.max(mustHeavy, heavy - later.heavy);
     const cumulative = Math.max(must, total - later.total, mustHeavy);
+    const usable = afterRoom + afterStart.total;
+    const usableHeavy = Math.min(afterRoom, heavyLimit) + afterStart.heavy;
+    const lateStart = from > now ? Math.max(work - usable, hard - usableHeavy) : 0;
     const deficit = Math.max(0, cumulative - room, mustHeavy - heavyRoom);
     const required = Math.ceil(cumulative - must);
-    const shortageMinutes = input.horizonComplete ? Math.ceil(Math.max(0, deficit - shortage)) : 0;
+    const known = task.horizonComplete ?? input.horizonComplete;
+    const shortageMinutes = known ? Math.ceil(Math.max(0, deficit - shortage, lateStart)) : 0;
     const target = usableDays ? Math.max(required, Math.ceil(needed / usableDays - reserved.total)) : required;
-    const state = dueAt <= input.now ? "overdue" : !input.horizonComplete ? "unknown" : shortageMinutes > 0 ? "short"
+    const state = dueAt <= input.now ? "overdue" : !known ? "unknown" : shortageMinutes > 0 ? "short"
+      : from > now && outlook(work, usable, hard, usableHeavy) === "tight" ? "tight"
       : outlook(total, room + later.total, heavy, heavyRoom + later.heavy);
     result.push({
       task, must: required, target,

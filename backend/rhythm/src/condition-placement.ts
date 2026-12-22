@@ -1,5 +1,4 @@
 import type { ConditionAxes } from "./condition-axes.js";
-import { isHeavyLoad, type TaskLoad } from "./task-estimates.js";
 import { MINUTE } from "./time.js";
 
 export const STEP_MINUTES = 25;
@@ -57,37 +56,6 @@ export function capacityFor(
 
 export type PlacementCapacity = ReturnType<typeof capacityFor>;
 
-interface PlacementTask {
-  load: TaskLoad;
-  dueAt: number | null;
-}
-
-const priority = { nearDeadline: 0, earlier: 1, unchanged: 2, later: 3 };
-
 export function isNearDeadline(dueAt: number | null, now: number): boolean {
   return dueAt !== null && dueAt >= now && dueAt <= now + NEAR_DEADLINE_MS;
-}
-
-function placementFor(task: PlacementTask, capacity: PlacementCapacity, now: number): keyof typeof priority {
-  if (isNearDeadline(task.dueAt, now) || (task.dueAt !== null && task.dueAt < now)) return "nearDeadline";
-  if ((capacity.level === "low" || capacity.shortSleep) && task.load === "light") return "earlier";
-  return isHeavyLoad(task.load) ? capacity.heavyPlacement : "unchanged";
-}
-
-export function isHeavyDeferred(task: PlacementTask, capacity: PlacementCapacity, now: number): boolean {
-  return placementFor(task, capacity, now) === "later";
-}
-
-export function isHeavyPromoted(task: PlacementTask, capacity: PlacementCapacity, now: number): boolean {
-  return capacity.heavyPlacement === "earlier" && placementFor(task, capacity, now) === "earlier";
-}
-
-export function compareDeadlines(a: PlacementTask, b: PlacementTask): number {
-  return a.dueAt === b.dueAt ? 0 : (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity);
-}
-
-export function orderForCondition<T extends PlacementTask>(tasks: readonly T[], capacity: PlacementCapacity, now: number): T[] {
-  return [...tasks].sort((a, b) =>
-    priority[placementFor(a, capacity, now)] - priority[placementFor(b, capacity, now)]
-    || compareDeadlines(a, b));
 }

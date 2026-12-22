@@ -1,8 +1,9 @@
-import { FOCUS_MS, isNearDeadline, localIso, localMinuteOfDay, PLAN_DAY_START_MINUTE, type PlaceTendency } from "@felsmata/rhythm";
+import { firstPieceMinutes, needOf, atLocal, isNearDeadline, localIso, localMinuteOfDay, PLAN_DAY_START_MINUTE, type PlaceTendency } from "@felsmata/rhythm";
+import { actionWorks, loadFor } from "./action-works";
 import type { PlaceKind } from "./memory-context";
 import type { PlanningTask, ProfileRow } from "./models";
-import { placeBandsFor, placeSampleKey, type PlacePreference, type PlaceTag } from "./place-preferences";
-import { knownActionCount, stepLoad, taskActions } from "./task-actions";
+import { placeBandsFor, type PlacePreference, type PlaceTag } from "./place-preferences";
+import { knownActionCount, taskActions } from "./task-actions";
 
 const MINUTE = 60_000;
 /** 1計画日に出す提案の上限。朝・昼・夕方の移動ごとに1回ずつを想定する。 */
@@ -44,6 +45,7 @@ export interface SuggestionInput {
   nextEventAt?: number;
   profile: Pick<ProfileRow, "wake_minutes" | "bedtime_minutes">;
   tasks: readonly PlanningTask[];
+  ratios?: ReadonlyMap<string, number>;
   placePreferences: readonly PlacePreference[];
   tendencies: readonly PlaceTendency[];
   history: readonly PastPrompt[];
@@ -54,6 +56,7 @@ export interface Suggestion {
   taskId: string;
   nodeId: string | null;
   taskTitle: string;
+  minutes: number;
   title: string;
   reason: SuggestionReason;
   notice: { title: string; body: string };
@@ -62,10 +65,6 @@ export interface Suggestion {
 export type SuggestionResult = { suggestion: Suggestion } | { skip: SkipReason };
 
 const PLACE_TITLES: Record<PlaceKind, string> = { home: "自宅", work: "学校・職場", away: "出先", other: "いまの場所" };
-
-function samePlace(a: PlaceTag, b: PlaceTag) {
-  return placeSampleKey(a) === placeSampleKey(b);
-}
 
 function quietHours({ now, timeZone, profile }: SuggestionInput) {
   const minute = localMinuteOfDay(now, timeZone);
@@ -80,8 +79,7 @@ function skipFor(input: SuggestionInput): SkipReason | undefined {
     startedAt <= now && now - startedAt < plannedMinutes * MINUTE + FOCUS_GRACE_MS)) return "focusing";
   if (history.filter(p => p.planDate === input.planDate).length >= DAILY_LIMIT) return "daily_limit";
   if (history.some(p => p.response === "declined" && now - p.createdAt < DECLINED_QUIET_MS)) return "declined_recently";
-  if (history.some(p => p.trigger === input.trigger && samePlace(p.place, input.place) && now - p.createdAt < REPEAT_MS)) return "repeat";
-  if (input.nextEventAt !== undefined && input.nextEventAt - now < FOCUS_MS) return "too_short";
+  if (history.some(p => p.trigger === input.trigger && p.place.kind === input.place.kind && now - p.createdAt < REPEAT_MS)) return "repeat";
   return undefined;
 }
 
@@ -89,6 +87,7 @@ interface Candidate {
   task: PlanningTask;
   action: ReturnType<typeof taskActions>[number];
   remaining: number;
+  minutes: number;
   reason: SuggestionReason;
   tier: number;
   dueAt: number | null;
@@ -97,10 +96,11 @@ interface Candidate {
 /** 合意した開始、締切の近さ、場所の記憶、場所の実績の順に選ぶ。向かない場所では合意か締切がない限り出さない。 */
 function candidates(input: SuggestionInput): Candidate[] {
   const { now } = input;
-  const until = input.nextEventAt ?? now + FOCUS_MS;
+  const until = atLocal(input.planDate, input.profile.bedtime_minutes, input.timeZone) - BEFORE_BED_MS;
   const span = [{ start: now, end: until, ...input.place }];
   const memory = placeBandsFor(span, input.placePreferences);
-  const withRecord = placeBandsFor(span, input.placePreferences, input.tendencies);
+  const record = input.tendencies.find(t => t.place === input.place.kind);
+  const ratios = input.ratios ?? new Map<string, number>();
   const declinedToday = new Set(input.history.filter(p => p.planDate === input.planDate && p.response === "declined")
     .map(p => p.nodeId ?? p.taskId));
   return input.tasks.flatMap((task): Candidate[] => {
@@ -111,15 +111,20 @@ function candidates(input: SuggestionInput): Candidate[] {
     const plannedAt = task.planned_at ? Date.parse(task.planned_at) : NaN;
     if (Number.isFinite(plannedAt) && plannedAt > now + AGREED_AFTER_MS) return [];
     const dueAt = task.due_at ? Date.parse(task.due_at) : null;
-    const load = stepLoad(task, action);
+    const work = actionWorks(task, ratios)[0];
+    if (!work || (work.place && work.place !== input.place.kind)) return [];
+    const load = loadFor[needOf(work)];
+    const minutes = firstPieceMinutes(work);
+    const start = Number.isFinite(plannedAt) ? Math.max(now, plannedAt) : now;
+    if (start + minutes * MINUTE > Math.min(until, dueAt ?? Infinity)) return [];
     const agreed = Number.isFinite(plannedAt) && plannedAt >= now - AGREED_BEFORE_MS;
     const urgent = isNearDeadline(dueAt, now) || (dueAt !== null && dueAt < now);
-    const avoided = withRecord[load].avoid.length > 0;
+    const avoided = memory[load].avoid.length > 0;
     const reason: SuggestionReason = agreed ? "agreed_start" : urgent ? "deadline"
-      : memory[load].suits.length ? "place_suits_memory" : withRecord[load].suits.length ? "place_suits_record" : "open_task";
+      : memory[load].suits.length ? "place_suits_memory" : record && record.weight > 0 ? "place_suits_record" : "open_task";
     if (avoided && !agreed && !urgent) return [];
     const tier = ["agreed_start", "deadline", "place_suits_memory", "place_suits_record", "open_task"].indexOf(reason);
-    return [{ task, action, remaining: knownActionCount(task, actions) ? actions.length : 0, reason, tier, dueAt }];
+    return [{ task, action, minutes, remaining: knownActionCount(task, actions) ? actions.length : 0, reason, tier, dueAt }];
   }).sort((a, b) => a.tier - b.tier || (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || a.task.id.localeCompare(b.task.id, "en"));
 }
 
@@ -135,7 +140,7 @@ function clock(epoch: number, timeZone: string) {
 function noticeFor(input: SuggestionInput, choice: Candidate): Suggestion["notice"] {
   const { now, timeZone } = input;
   const plannedAt = choice.task.planned_at ? Date.parse(choice.task.planned_at) : NaN;
-  const record = input.tendencies.find(t => t.place === placeSampleKey(input.place));
+  const record = input.tendencies.find(t => t.place === input.place.kind);
   const fact = choice.reason === "agreed_start" ? `${clock(plannedAt, timeZone)}に始めると決めていた`
     : choice.reason === "deadline" && choice.dueAt !== null
       ? choice.dueAt < now ? `締切から${String(hoursBetween(choice.dueAt, now))}時間たっている`
@@ -152,13 +157,19 @@ function noticeFor(input: SuggestionInput, choice: Candidate): Suggestion["notic
 export function suggestHere(input: SuggestionInput): SuggestionResult {
   const skip = skipFor(input);
   if (skip) return { skip };
-  const [choice] = candidates(input);
-  if (!choice) return { skip: "nothing_fits" };
+  const choices = candidates(input);
+  if (!choices.length) return { skip: "nothing_fits" };
+  const until = (input.nextEventAt ?? Infinity) - 5 * MINUTE;
+  const choice = choices.find(({ task, minutes }) => {
+    const start = task.planned_at ? Math.max(input.now, Date.parse(task.planned_at)) : input.now;
+    return start + minutes * MINUTE <= until;
+  });
+  if (!choice) return { skip: "too_short" };
   return {
     suggestion: {
       taskId: choice.task.id,
       nodeId: choice.action.provisional ? null : choice.action.id,
-      taskTitle: choice.task.title,
+      taskTitle: choice.task.title, minutes: choice.minutes,
       title: choice.action.title,
       reason: choice.reason,
       notice: noticeFor(input, choice),

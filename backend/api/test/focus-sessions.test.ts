@@ -63,11 +63,11 @@ describe("POST /v1/focus-sessions", () => {
     },
   );
 
-  it("始めたときの場所を種類と名前だけで記録し、座標は受け付けない", async () => {
+  it("始めたときの場所を種類だけで記録し、座標は受け付けない", async () => {
     const { post, writes } = endpoint();
     const response = await post({ ...started, place: { kind: "other", name: "図書館" } });
     expect(response.status).toBe(201);
-    expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "other", p_place_name: "図書館" } });
+    expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "other", p_place_name: null } });
     await post({ ...started, place: { kind: "home" } });
     expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "home", p_place_name: null } });
     const before = writes.length;
@@ -75,6 +75,12 @@ describe("POST /v1/focus-sessions", () => {
       expect((await post({ ...started, place })).status).toBe(400);
     }
     expect(writes).toHaveLength(before);
+  });
+
+  it("旧形式で長さを省略したときは25分として記録する", async () => {
+    const { post, writes } = endpoint();
+    expect((await post({ taskId, stepId, startedAt, completed: false })).status).toBe(201);
+    expect(writes).toMatchObject([{ p_planned_minutes: 25 }]);
   });
 
   it("始めたときだけ着信の予定に知らせ、終わりの記録では知らせない", async () => {

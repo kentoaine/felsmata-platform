@@ -2,6 +2,7 @@ import { planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { loadEffortRatios } from "../action-works";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
 import { placeKind } from "../memory-context";
@@ -26,11 +27,11 @@ const suggestionInput = z.strictObject({
 
 const promptRow = z.object({
   created_at: instant, plan_date: z.iso.date(), trigger: suggestionInput.shape.trigger,
-  place_kind: placeKind, place_name: z.string().nullable(), task_id: z.uuid(), node_id: z.uuid().nullable(),
+  place_kind: placeKind, task_id: z.uuid(), node_id: z.uuid().nullable(),
   response: z.enum(["accepted", "declined"]).nullable(),
 }).transform((row): PastPrompt => ({
   createdAt: Date.parse(row.created_at), planDate: row.plan_date, trigger: row.trigger,
-  place: { kind: row.place_kind, ...(row.place_name ? { name: row.place_name } : {}) },
+  place: { kind: row.place_kind },
   taskId: row.task_id, nodeId: row.node_id, response: row.response,
 }));
 
@@ -46,25 +47,26 @@ export const placeSuggestions = new Hono<AppEnv>()
     const planDate = planDateFor(input.now, timeZone);
     const since = encodeURIComponent(new Date(now - HISTORY_MS).toISOString());
     const focusSince = encodeURIComponent(new Date(now - FOCUS_LOOKBACK_MS).toISOString());
-    const [profile, tasks, preferences, habit, history, focus] = await Promise.all([
+    const [profile, tasks, preferences, habit, history, focus, ratios] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       listTasks(db, "status=eq.open"),
       placementPreferences(db),
-      loadPlacementHabit(db, planDate, timeZone),
-      db.selectAll("fm_place_prompts", "select=created_at,plan_date,trigger,place_kind,place_name,task_id,node_id,response"
+      loadPlacementHabit(db, now, timeZone),
+      db.selectAll("fm_place_prompts", "select=created_at,plan_date,trigger,place_kind,task_id,node_id,response"
         + `&created_at=gte.${since}&order=created_at.desc`, promptRow),
       db.select("fm_focus_sessions", `select=started_at,planned_minutes&started_at=gte.${focusSince}&ended_at=is.null`, openFocusRow),
+      loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
     ]);
     const result = suggestHere({
       now, planDate, timeZone, trigger: input.trigger, place: input.place,
       ...(input.nextEventAt ? { nextEventAt: Date.parse(input.nextEventAt) } : {}),
-      profile, tasks, placePreferences: preferences.place, tendencies: habit.places, history,
+      profile, tasks, ratios, placePreferences: preferences.place, tendencies: habit.places, history,
       openFocus: focus,
     });
     if ("skip" in result) return c.json({ id: null, suggestion: null, skip: result.skip });
     const { suggestion } = result;
     const [saved] = await db.insert("fm_place_prompts", {
-      plan_date: planDate, trigger: input.trigger, place_kind: input.place.kind, place_name: input.place.name ?? null,
+      plan_date: planDate, trigger: input.trigger, place_kind: input.place.kind,
       task_id: suggestion.taskId, node_id: suggestion.nodeId, reason: suggestion.reason,
     }, z.object({ id: z.uuid() }));
     if (!saved) throw new HttpError(404, "task_not_found");

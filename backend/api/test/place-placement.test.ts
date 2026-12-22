@@ -38,7 +38,7 @@ const events: DayPlanInput["events"] = [
   { start: at("18:00"), end: at("18:30"), title: "駅前の用事", place: { kind: "away", name: "駅前" } },
 ];
 const places: DayPlanInput["places"] = [
-  { start: at("07:30"), end: at("08:40"), kind: "home" },
+  { start: at("07:30"), end: at("09:00"), kind: "home" },
   { start: at("10:30"), end: at("14:00"), kind: "other", name: "図書館" },
   { start: at("16:00"), end: at("17:40"), kind: "work", name: "研究室" },
   { start: at("19:00"), end: "2026-12-22T00:00:00+09:00", kind: "home" },
@@ -54,6 +54,7 @@ const memories = [
 const day: DayPlanInput = {
   now: at("10:30"), timeZone: "Asia/Tokyo", profile, level: "steady", score: 60,
   events: events.map(({ start, end, title }) => ({ start, end, title })), sleep: [], tasks: [slides, mail],
+  future: { through: "2026-12-28", busy: [] }, rest: "usual", dayStart: at("06:30"), meals: { breakfast: 420 },
 };
 const located: DayPlanInput = { ...day, events, places, placePreferences: memories };
 
@@ -120,49 +121,45 @@ describe("場所の記憶を効かせた配置", () => {
   it("場所が届かない古い端末では、場所の記憶があってもいまと同じ案になる", async () => {
     const plain = await buildDayPlan(day);
     expect(await buildDayPlan({ ...day, placePreferences: memories })).toEqual(plain);
-    expect(await buildDayPlan({ ...day, events, places })).toEqual({
-      ...plain,
-      events,
-      blocks: plain.blocks.map(block => {
-        const where = places.find(p => Date.parse(p.start) <= block.start && block.start < Date.parse(p.end));
-        return block.kind === "focus" && where ? { ...block, where: { kind: where.kind, ...(where.name ? { name: where.name } : {}), reason: "location" } } : block;
-      }),
-    });
+    const withLocation = await buildDayPlan({ ...day, events, places });
+    expect(plain.nextAction?.start).toBe(ms("10:40"));
+    expect(withLocation.nextAction?.start).toBe(ms("10:45"));
+    expect(withLocation.blocks[0]?.where).toEqual({ kind: "other", name: "図書館", reason: "location" });
+    expect(new Set(withLocation.decision.blocks.map(b => b.actionId))).toEqual(new Set(plain.decision.blocks.map(b => b.actionId)));
   });
 
   it("架空の1日: 場所なしでは家で重い作業から始め、場所ありでは家で軽い作業、図書館で重い作業にする", async () => {
     const morning = { ...day, now: at("07:30") };
     expect(focus(await buildDayPlan(morning))).toEqual([
-      { at: "07:45", taskId: "slides", title: "見出しを3つ", where: undefined },
-      { at: "08:35", taskId: "slides", title: "図を1枚", where: undefined },
-      { at: "10:30", taskId: "mail", title: "返信を2件", where: undefined },
+      { at: "07:30", taskId: "slides", title: "見出しを3つ", where: undefined },
+      { at: "07:55", taskId: "mail", title: "返信を2件", where: undefined },
     ]);
-    const plan = await buildDayPlan({ ...morning, events, places, placePreferences: memories });
+    const plan = await buildDayPlan({ ...morning, events, places,
+      placePreferences: [...memories, remembered({ place: "other", stance: "avoid", load: "light" })] });
     expect(plan.reasonKey).toBe("place_suits_heavy");
     expect(focus(plan)).toEqual([
-      { at: "07:45", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } },
-      { at: "10:30", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "memory_suits" } },
-      { at: "11:00", taskId: "slides", title: "図を1枚", where: { kind: "other", name: "図書館", reason: "memory_suits" } },
+      { at: "07:30", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } },
+      { at: "10:45", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "memory_suits" } },
     ]);
   });
 
   it("帰宅後は家で重い作業を置かず、軽い作業だけにする", async () => {
     const night = { ...day, now: at("19:00") };
-    expect(focus(await buildDayPlan(night)).map(block => block.taskId)).toEqual(["slides", "slides", "mail"]);
+    expect(focus(await buildDayPlan(night)).map(block => block.taskId)).toEqual(["slides", "mail"]);
     const plan = await buildDayPlan({ ...night, events, places, placePreferences: memories });
     expect(plan.reasonKey).toBe("place_avoid");
-    expect(focus(plan)).toEqual([{ at: "19:00", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } }]);
+    expect(focus(plan)).toEqual([{ at: "21:45", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } }]);
   });
 
   it("向く場所の空きを先に使い、通話では「時刻 場所で 行動」と言える", async () => {
     const plan = await buildDayPlan({ ...located, profile: agreed });
-    expect(focus(plan)[0]).toEqual({ at: "10:30", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "memory_suits" } });
+    expect(focus(plan)[0]).toEqual({ at: "10:45", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "memory_suits" } });
     expect(plan.reasonKey).toBe("place_suits_heavy");
     const variables = buildCallVariables({
       kind: "morning", now: located.now, timeZone: located.timeZone, profile: agreed, plan, tasks: located.tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });
-    expect(variables.proposed_plan).toMatch(/^今日は\d個の案。次は10:30 図書館で 発表資料「見出しを3つ」/u);
+    expect(variables.proposed_plan).toMatch(/^今日は\d個の案。次は10:45 図書館で 発表資料「見出しを3つ」/u);
     expect(variables.schedule).toBe("09:00-10:30 講義（講義棟） / 14:00-16:00 研究室ミーティング（研究室） / 18:00-18:30 駅前の用事（駅前）");
     expect(variables.condition_note).toContain("本人が進めやすいと話していた場所の空きに重い作業を寄せる案にしてある。");
   });
@@ -174,7 +171,7 @@ describe("場所の記憶を効かせた配置", () => {
       kind: "morning", now: located.now, timeZone: located.timeZone, profile, plan, tasks: located.tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });
-    expect(variables.proposed_plan).toContain("10:30 学校・職場で 発表資料「見出しを3つ」");
+    expect(variables.proposed_plan).toContain("10:45 学校・職場で 発表資料「見出しを3つ」");
     expect(JSON.stringify(variables)).not.toMatch(/図書館|講義棟|駅前/u);
     expect(variables.schedule).toBe("09:00-10:30（学校・職場） / 14:00-16:00（学校・職場） / 18:00-18:30（出先）");
   });
@@ -196,8 +193,8 @@ describe("場所ごとの実績を配置に返す", () => {
   const habit = {
     ...DEFAULT_PLACEMENT_HABIT,
     places: [
-      { place: "other:図書館", stance: "suits" as const, done: 7, total: 8 },
-      { place: "home", stance: "avoid" as const, done: 3, total: 8 },
+      { place: "other", weight: 6 / 13, done: 7, total: 8 },
+      { place: "home", weight: -2 / 13, done: 3, total: 8 },
     ],
   };
   const morning = { ...day, now: at("07:30"), events, places, habit };
@@ -206,20 +203,18 @@ describe("場所ごとの実績を配置に返す", () => {
     categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
   });
 
-  it("記憶が無くても、やれた割合の高い場所に寄せ、低い場所では重い作業だけを避ける", async () => {
+  it("記憶が無くても、実際に始めた場所に寄せ、推測だけでほかの空きを禁止しない", async () => {
     const plan = await buildDayPlan(morning);
-    expect(focus(plan)).toEqual([
-      { at: "07:45", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } },
-      { at: "10:30", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "record_suits" } },
-      { at: "11:00", taskId: "slides", title: "図を1枚", where: { kind: "other", name: "図書館", reason: "record_suits" } },
-    ]);
+    expect(focus(plan).find(b => b.taskId === "slides")).toEqual({
+      at: "10:45", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "record_suits" },
+    });
     expect(call(plan).condition_note).toContain("これまでの記録でよく進んでいた場所の空きに重い作業を寄せる案にしてある。");
   });
 
   it("本人の記憶が当たる場所では、実績からの推測より記憶を使う", async () => {
     const atHome = remembered({ place: "home", stance: "suits", load: "heavy" }, "2026-12-19T00:00:00+09:00");
     const plan = await buildDayPlan({ ...morning, placePreferences: [atHome] });
-    expect(focus(plan)[0]).toEqual({ at: "07:45", taskId: "slides", title: "見出しを3つ", where: { kind: "home", reason: "memory_suits" } });
+    expect(focus(plan)[0]).toEqual({ at: "07:30", taskId: "slides", title: "見出しを3つ", where: { kind: "home", reason: "memory_suits" } });
     expect(focus(plan).find(block => block.where?.kind === "other")?.where?.reason).toBe("record_suits");
   });
 

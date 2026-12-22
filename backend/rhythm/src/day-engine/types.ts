@@ -1,4 +1,4 @@
-import type { ActionWork, Demand } from "../action-work.js";
+import type { ActionPlace, ActionWork, Demand } from "../action-work.js";
 import type { FreeWindow } from "../focus-blocks.js";
 
 export type Band = 0 | Demand;
@@ -17,6 +17,8 @@ export interface EngineTask {
   id: string;
   dueAt: number | null;
   workUntil?: number;
+  notBefore?: number;
+  horizonComplete?: boolean;
   actions: ActionWork[];
 }
 
@@ -26,10 +28,15 @@ export interface EngineInput {
   date: string;
   days: DayWindow[];
   tasks: EngineTask[];
-  agreed: { actionId: string; start: number; minutes: number }[];
+  agreed: { actionId: string; start: number; minutes: number; startOnly?: boolean }[];
+  places?: (FreeWindow & { kind: ActionPlace | "other" })[];
   doneMinutesToday: number;
   doneHeavyMinutesToday: number;
-  times: Partial<Record<Demand, { suits: (FreeWindow & { source?: "time" | "place" })[]; avoid: FreeWindow[] }>>;
+  times: Partial<Record<Demand, {
+    suits: (FreeWindow & { source?: "time" | "place" })[];
+    avoid: FreeWindow[];
+    tendencies?: (FreeWindow & { source: "time" | "place"; weight: number })[];
+  }>>;
   declined: { actionId: string; until: number }[];
   ease: { tiredAt?: number; easeToday?: boolean; recoveryLow?: boolean; lighterUntil?: number };
   horizonComplete: boolean;
@@ -77,6 +84,7 @@ export interface DayDecision {
   outlooks: Outlook[];
   held: { taskId: string; actionId: string; why: "needs_breakdown" | "declined" | "waits_previous" | "no_room" }[];
   conflicts: { actionId: string; start: number }[];
+  breakdownSuggestions?: { taskId: string; actionId: string }[];
   limitMinutes: number;
   usedMinutes: number;
 }

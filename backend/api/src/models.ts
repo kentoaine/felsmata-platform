@@ -128,7 +128,7 @@ export type NodeRow = z.infer<typeof nodeRow>;
 export const planningFields = taskRow.pick({
   id: true, title: true, goal: true, due_at: true, planned_at: true, load: true, status: true,
   created_at: true, completed_at: true, decompose_failed: true, kind: true, quantity: true,
-});
+}).extend({ updated_at: timestamp.optional() });
 export const planningNode = nodeRow.pick({
   id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, phase_key: true,
 }).extend(actionSize.shape);

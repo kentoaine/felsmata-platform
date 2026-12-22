@@ -32,7 +32,7 @@ const task: TaskWithTree = {
     id, position, task_id: taskId, title: "原稿を書く", minutes: 25, done_at: null,
   })),
 };
-const noSteps = { ...task, fm_task_nodes: undefined, id: "44444444-4444-4444-8444-444444444444", fm_task_steps: [] };
+const noSteps = { ...task, load: "light" as const, fm_task_nodes: undefined, id: "44444444-4444-4444-8444-444444444444", fm_task_steps: [] };
 const profile = {
   user_id: userId, display_name: "", life_context: "", bedtime_minutes: 1440, wake_minutes: 420,
   morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
@@ -87,7 +87,10 @@ describe("POST /v1/tasks の日時", () => {
   });
 });
 
-function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; dayProfile?: typeof profile } = {}) {
+function planRequests(open: TaskWithSteps[], options: {
+  failingWrite?: string; dayProfile?: typeof profile;
+  actuals?: { task_kind: string; estimated_minutes: number; actual_seconds: number }[];
+} = {}) {
   const reads: { path: string; query: URLSearchParams }[] = [];
   const writes: { path: string; method?: string; query: URLSearchParams; body: unknown }[] = [];
   const db = new Db("https://example.invalid", "", "", (url, init) => {
@@ -99,12 +102,13 @@ function planRequests(open: TaskWithSteps[], options: { failingWrite?: string; d
         : path === "fm_condition_daily" ? [{ day: date, level: "good", score: 80 }] : [];
       return Promise.resolve(Response.json(rows));
     }
+    if (path === "rpc/fm_action_actuals") return Promise.resolve(Response.json(options.actuals ?? []));
     writes.push({ path, method: init.method, query: searchParams, body: requestBody(init) });
     if (path === "fm_calls") return Promise.resolve(Response.json([{
       id: crypto.randomUUID(), kind: "morning", conversation_id: null, started_at: now, ended_at: null, summary: "",
     }]));
     if (path === options.failingWrite) return Promise.resolve(new Response(null, { status: 500 }));
-    return Promise.resolve(path === "rpc/fm_record_placements" ? new Response(null, { status: 204 }) : Response.json([]));
+    return Promise.resolve(path === "rpc/fm_record_day_decision" ? new Response(null, { status: 204 }) : Response.json([]));
   });
   const request = api(db);
   return { reads, writes, request, today: (at = now, fields: object = {}) => request("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
@@ -120,7 +124,7 @@ describe("POST /v1/calls の端末で確かめる空き", () => {
 
   it("計画と同じ空きから集中と休憩を引き、題名・体調・点数を渡さない。明日も合意済みの一歩を除く", async () => {
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
-    const { request, today } = planRequests([{ ...task, planned_at: at("10:00") }, { ...noSteps, planned_at: next("15:30") }]);
+    const { request, today } = planRequests([{ ...task, load: "normal", planned_at: at("10:00") }, { ...noSteps, planned_at: next("15:30") }]);
     const fixed = range(at("09:00"), at("09:45"));
     const blocked = range(at("14:00"), at("15:00"));
     const fields = {
@@ -146,7 +150,7 @@ describe("POST /v1/calls の端末で確かめる空き", () => {
     expect(day.focus.map(({ start, end }) => [Date.parse(start), Date.parse(end)])).toEqual(focuses.map(b => [b.start, b.end]));
     expect(day.focus).toContainEqual(range(at("10:00"), at("10:25")));
     expect(day).toMatchObject({
-      start: at("04:00"), end: next("04:00"), remainingFocusBlocks: 4 - focuses.length,
+      start: at("04:00"), end: next("04:00"), remainingFocusBlocks: Math.floor((plan.decision.limitMinutes - plan.decision.usedMinutes) / 25),
       bedtimeAt: plan.bedtimeAt, blockMinutes: 25, breakMinutes: 10,
       busy: [{ ...fixed, noTaskOnly: false }, { ...blocked, noTaskOnly: true }],
     });
@@ -160,10 +164,10 @@ describe("POST /v1/calls の端末で確かめる空き", () => {
     expect(overlaps(day, at("12:00"), at("12:30"))).toBe(false);
     expect(overlaps(day, blocked.start, blocked.end)).toBe(false);
     expect(later.focus).toEqual([range(next("15:30"), next("15:55"))]);
-    expect(later.remainingFocusBlocks).toBe(9);
+    expect(later.remainingFocusBlocks).toBe(8);
     expect(overlaps(later, next("13:00"), next("14:00"))).toBe(false);
-    expect(overlaps(later, next("15:30"), next("16:00"))).toBe(false);
-    expect(later.free).toContainEqual(range(next("16:00"), next("16:30")));
+    expect(overlaps(later, next("15:30"), next("15:55"))).toBe(false);
+    expect(later.free).toContainEqual(range(next("15:55"), next("16:30")));
     expect(overlaps(later, next("16:30"), next("18:00"))).toBe(false);
     expect(Object.keys(slotContext).sort()).toEqual(["days", "timeZone"]);
     for (const entry of slotContext.days) {
@@ -176,14 +180,14 @@ describe("POST /v1/calls の端末で確かめる空き", () => {
 
   it("明日の入力がなければ今日だけを返し、集中は上限から差し引く", async () => {
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
-    const open = Array.from({ length: 5 }, () => ({ ...noSteps, id: crypto.randomUUID() }));
+    const open = Array.from({ length: 5 }, () => ({ ...noSteps, id: crypto.randomUUID(), due_at: at("18:00") }));
     const { request } = planRequests(open);
     const response = await request("/v1/calls", "POST", { now, kind: "manual", events: [], easeToday: true });
     expect(response.status).toBe(201);
     const { slotContext } = await response.json<{ slotContext: CallSlotContext }>();
     expect(slotContext.days).toHaveLength(1);
-    expect(slotContext.days[0]?.focus).toHaveLength(4);
-    expect(slotContext.days[0]?.remainingFocusBlocks).toBe(0);
+    expect(slotContext.days[0]?.focus).toHaveLength(5);
+    expect(slotContext.days[0]?.remainingFocusBlocks).toBe(2);
   });
 });
 
@@ -198,15 +202,19 @@ describe("POST /v1/plan/today の食事と支度", () => {
     return response.json();
   }
 
-  it("食事と支度を省いた要求では従来の応答を返す", async () => {
+  it("食事と支度を省いた要求でも旧版が読め、予定の前の余白を空ける", async () => {
     const { today } = planRequests([noSteps]);
-    expect(await readPlan(today(morning, { events }))).toEqual({
+    expect(oldDayPlan.parse(await readPlan(today(morning, { events })))).toEqual({
       date, level: "good", hasConditionToday: true, events, actionCount: 1,
-      nextAction: { taskId: noSteps.id, nodeId: noSteps.id, title: noSteps.title, start: Date.parse("2026-12-07T08:35:00+09:00") },
-      blocks: [{ kind: "focus", start: Date.parse("2026-12-07T08:35:00+09:00"), end: Date.parse(event.start),
-        taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title }],
+      nextAction: { taskId: noSteps.id, nodeId: noSteps.id, title: noSteps.title, start: Date.parse("2026-12-07T08:00:00+09:00") },
+      blocks: [
+        { kind: "focus", start: Date.parse("2026-12-07T08:00:00+09:00"), end: Date.parse("2026-12-07T08:15:00+09:00"),
+          taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title },
+        { kind: "focus", start: Date.parse("2026-12-07T08:35:00+09:00"), end: Date.parse("2026-12-07T08:45:00+09:00"),
+          taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title },
+      ],
       windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
-      pacing: { eased: false, maxFocusBlocks: 12, breakMinutes: 5, longBreakMinutes: 15, longBreakEvery: 4 },
+      pacing: { eased: false, maxFocusBlocks: 15, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 },
     });
   });
 
@@ -217,7 +225,8 @@ describe("POST /v1/plan/today の食事と支度", () => {
     const mealStart = Date.parse("2026-12-07T08:35:00+09:00");
     const plan = await readPlan(today(morning, { events, meals: { [kind]: 8 * 60 + 35 } }));
     const focus = plan.blocks.filter((block) => block.kind === "focus");
-    expect(focus).toHaveLength(1);
+    expect(plan.actionCount).toBe(1);
+    expect(focus.reduce((sum, b) => sum + b.end - b.start, 0)).toBe(25 * 60_000);
     expect(focus.every((block) => block.end <= mealStart || block.start >= mealStart + minutes * 60_000)).toBe(true);
   });
 
@@ -225,7 +234,7 @@ describe("POST /v1/plan/today の食事と支度", () => {
     const { today } = planRequests([noSteps]);
     const plan = await readPlan(today(morning, { events, prepMinutes: 60 }));
     expect(plan.blocks.filter((block) => block.kind === "focus").map((block) => block.start))
-      .toEqual([Date.parse(event.end)]);
+      .toEqual([Date.parse(event.end) + 10 * 60_000]);
   });
 
   it("予定のない日は支度を180分指定しても同じ計画を返す", async () => {
@@ -247,7 +256,7 @@ describe("POST /v1/plan/today の食事と支度", () => {
   it("東京の0時は前の計画日の続きとして、その夜の夕食が終わる0:45まで集中を待つ", async () => {
     const { today } = planRequests([noSteps], { dayProfile: { ...profile, wake_minutes: 720, bedtime_minutes: 1680 } });
     const midnight = "2026-12-07T15:00:00Z";
-    const usual = await readPlan(today(midnight));
+    const usual = await readPlan(today(midnight, { meals: { dinner: 19 * 60 } }));
     expect(usual.blocks[0]?.start).toBe(Date.parse("2026-12-08T00:00:00+09:00"));
     const plan = await readPlan(today(midnight, { meals: { dinner: 0 } }));
     expect(plan.date).toBe(date);
@@ -270,7 +279,7 @@ describe("POST /v1/plan/today の配置記録", () => {
     if (!a || !b) throw new Error("行動が不足");
     const goal = { ...a, id: crypto.randomUUID(), is_action: false, title: "構成" };
     const tree = {
-      ...task, estimate_minutes: 123, fm_task_steps: task.fm_task_steps.map(step => ({ ...step, minutes: 3 })),
+      ...task, due_at: "2026-12-07T18:00:00+09:00", estimate_minutes: 123, fm_task_steps: task.fm_task_steps.map(step => ({ ...step, minutes: 3 })),
       fm_task_nodes: [
         { ...a, title: "仕上げる", position: 1 },
         { ...b, title: "見出しを書く", position: 10, parent_id: goal.id },
@@ -289,7 +298,7 @@ describe("POST /v1/plan/today の配置記録", () => {
     expect(query?.get("select")).toContain("fm_task_steps(id,title,position,phase_id,done_at)");
     expect(query?.get("select")).not.toMatch(/estimate|started_at|elapsed|criteria/u);
     expect(query?.get("fm_task_nodes.archived_at")).toBe("is.null");
-    expect(writes.find(w => w.path === "rpc/fm_record_placements")?.body).toMatchObject({
+    expect(writes.find(w => w.path === "rpc/fm_record_day_decision")?.body).toMatchObject({
       p_placements: [{ step_id: b.id }, { step_id: a.id }],
     });
     for (const nodes of [[], [{ ...a, done_at: now }]]) {
@@ -299,24 +308,66 @@ describe("POST /v1/plan/today の配置記録", () => {
     }
   });
 
+  it("実績補正を1回だけ掛けた分数を計画・通話・MCP用の保存で共有し、本人の5分は変えない", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
+    const day = "2026-12-07T09:00:00+09:00";
+    const source = taskRow({ due_at: "2026-12-07T16:00:00+09:00", kind: "report", updated_at: now });
+    const first = fakeNode(source, "本文", { minutes: 32, minutes_source: "llm", ai_assist: "prep" });
+    const last = fakeNode(source, "返信", { minutes: 5, minutes_source: "stated" });
+    project(source);
+    const { request, today, writes } = planRequests([source], {
+      actuals: [{ task_kind: "report", estimated_minutes: 20, actual_seconds: 2400 }],
+    });
+    const fields = {
+      rest: "usual", easeToday: true, dayStart: "2026-12-07T07:30:00+09:00",
+      places: [{ kind: "work", name: "架空の部屋", start: day, end: "2026-12-07T12:00:00+09:00" }],
+      future: { through: "2026-12-08", busy: [] },
+    };
+    const result = await (await today(day, fields)).json<DayPlan>();
+    expect(result.pacing.eased).toBe(false);
+    expect(result.decision.next).toMatchObject({ kind: "start", block: { actionId: first.id, end: Date.parse(day) + 40 * 60_000 } });
+    expect(result.spread?.[0]).toMatchObject({ remainingMinutes: 45, days: [{ date, actionCount: 2, minutes: 45 }] });
+    const call = await request("/v1/calls", "POST", { now: day, kind: "morning", events: [], ...fields });
+    expect(call.status).toBe(201);
+    const spoken = await call.json<{ decision: DayPlan["decision"]; slotContext: CallSlotContext; variables: { proposed_plan: string } }>();
+    expect(spoken.decision).toEqual(result.decision);
+    expect(spoken.slotContext.days[0]?.blockMinutes).toBe(40);
+    expect(spoken.variables.proposed_plan).toContain("本文」（40分）");
+    const plans = writes.filter(w => w.path === "rpc/fm_record_day_decision").map(w => w.body);
+    expect(plans).toHaveLength(2);
+    expect(plans[0]).toEqual(plans[1]);
+    expect(plans[0]).toMatchObject({
+      p_placements: [
+        { step_id: first.id, planned_minutes: 40, place_kind: "work" },
+        { step_id: last.id, planned_minutes: 5, place_kind: "work" },
+      ],
+      p_outlooks: [{ remaining_minutes: 45, today_minutes: 45, estimated: false, remaining_actions: 2 }],
+    });
+    expect(JSON.stringify(plans)).not.toMatch(/架空の部屋|place_name|easeToday|rest|dayStart|tiredAt|lighterUntil|declined|sleep|score/u);
+  });
+
   it("再計画ごとに実在する集中ステップの配置だけを1回にまとめ、確定済みの扱いをDBに委ねる", async () => {
-    const { writes, today } = planRequests([task, noSteps]);
+    const { writes, today } = planRequests([{ ...task, due_at: "2026-12-07T19:00:00+09:00" }, noSteps]);
     for (const at of [now, "2026-12-07T02:00:00Z"]) {
       writes.length = 0;
       const response = await today(at);
       expect(response.status).toBe(200);
       const day: DayPlan = await response.json();
       const starts = day.blocks.filter((block) => block.kind === "focus" && block.taskId === taskId);
-      expect(starts.map((block) => block.stepId)).toEqual(stepIds);
+      expect([...new Set(starts.map((block) => block.stepId))]).toEqual(stepIds);
+      expect(starts.reduce((sum, b) => sum + b.end - b.start, 0)).toBe(50 * 60_000);
       expect(day.blocks.some((block) => block.taskId === noSteps.id)).toBe(true);
-      const batches = writes.filter((call) => call.path === "rpc/fm_record_placements");
+      const batches = writes.filter((call) => call.path === "rpc/fm_record_day_decision");
       expect(batches).toHaveLength(1);
       expect(batches[0]?.method).toBe("POST");
       expect(batches[0]?.body).toEqual({
         p_plan_date: date,
-        p_now: at,
-        p_placements: starts.map((block) => ({
-          task_id: taskId, step_id: block.stepId, load: "heavy",
+        p_now: at, p_assignments: null,
+        p_outlooks: [{ task_id: taskId, task_updated_at: now, remaining_actions: 2, remaining_minutes: 50, today_minutes: 50,
+          shortage_minutes: 0, outlook: "ok", estimated: true }],
+        p_placements: starts.map((block, i) => ({
+          task_id: taskId, step_id: block.stepId, load: "heavy", part_index: starts.slice(0, i + 1).filter(b => b.stepId === block.stepId).length,
+          planned_minutes: (block.end - block.start) / 60_000, agreed: false,
           placed_at: new Date(block.start).toISOString(),
         })),
       });
@@ -326,30 +377,25 @@ describe("POST /v1/plan/today の配置記録", () => {
   it.each([
     { at: "2026-12-07T03:59:59+09:00", planDate: "2026-12-06" },
     { at: "2026-12-07T04:00:00+09:00", planDate: date },
-  ])("$at の空の再計画を記録し、計画日より前の pending だけを missed にする", async ({ at, planDate }) => {
+  ])("$at の空の再計画を記録し、以前の案は missed にしない", async ({ at, planDate }) => {
     const { writes, today } = planRequests([]);
     expect((await today(at)).status).toBe(200);
-    expect(writes).toHaveLength(2);
-    const previous = writes.find((call) => call.path === "fm_placements");
-    expect(previous).toMatchObject({ method: "PATCH", body: { outcome: "missed" } });
-    expect(previous?.query.get("plan_date")).toBe(`lt.${planDate}`);
-    expect(previous?.query.get("outcome")).toBe("eq.pending");
-    expect(writes.find((call) => call.path === "rpc/fm_record_placements")).toMatchObject({
+    expect(writes).toHaveLength(1);
+    expect(writes.some(call => call.method === "PATCH")).toBe(false);
+    expect(writes.find((call) => call.path === "rpc/fm_record_day_decision")).toMatchObject({
       method: "POST", body: { p_plan_date: planDate, p_now: at, p_placements: [] },
     });
   });
 
-  it.each([
-    { path: "fm_placements", event: "placement_missed_update_failed" },
-    { path: "rpc/fm_record_placements", event: "placement_record_failed" },
-  ])("$path の書き込みに失敗したら $event だけを記録して計画を返す", async ({ path, event }) => {
-    const { writes, today } = planRequests([task], { failingWrite: path });
+  it("配置の書き込みに失敗したら placement_record_failed だけを記録して計画を返す", async () => {
+    const path = "rpc/fm_record_day_decision";
+    const { writes, today } = planRequests([{ ...task, due_at: "2026-12-07T18:00:00+09:00" }], { failingWrite: path });
     const response = await today();
     expect(response.status).toBe(200);
     const day: DayPlan = await response.json();
     expect(day.blocks.filter((block) => block.kind === "focus").map((block) => block.stepId)).toEqual(stepIds);
-    expect(writes.map((call) => call.path)).toEqual(expect.arrayContaining(["fm_placements", "rpc/fm_record_placements"]));
-    expect(vi.mocked(logPlacementFailure).mock.calls).toEqual([[event]]);
+    expect(writes.map((call) => call.path)).toEqual([path]);
+    expect(vi.mocked(logPlacementFailure).mock.calls).toEqual([["placement_record_failed"]]);
   });
 });
 
@@ -490,7 +536,7 @@ describe("PATCH /v1/steps/:id の配置記録", () => {
 describe("POST /v1/plan/today の抑える日と先の予定", () => {
   const phaseId = "55555555-5555-4555-8555-555555555555";
   const dated = { ...task, due_at: "2026-12-14T18:00:00+09:00" };
-  it("0.2.0 の14日先までの入力で、移行した5・10・15分の一歩も木の未完了の行動ごとに25分で配る", async () => {
+  it("0.2.0 の14日先までの入力で、旧投影の分数は使わずサイズ未設定の木の行動ごとに25分で配る", async () => {
     const migrated = taskRow({ created_at: now, due_at: "2026-12-09T09:00:00Z", title: "配布物" });
     const goal = fakeNode(migrated, "構成", { is_action: false, phase_key: "outline", done_criteria: "構成が決まる" });
     fakeNode(migrated, "題名を決める", { parent_id: goal.id, done_at: now });
@@ -517,26 +563,25 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     const body: unknown = await response.json();
     const old = oldDayPlan.parse(body);
     expect(old).toEqual({
-      date, level: "good", reasonKey: "good_heavy_morning",
+      date, level: "good", hasConditionToday: true, actionCount: 2,
+      nextAction: { taskId: migrated.id, nodeId: first.id, title: first.title, start: 1796601600000 },
       windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
-      pacing: { eased: true, maxFocusBlocks: 4, breakMinutes: 10, longBreakMinutes: 20, longBreakEvery: 2 },
+      pacing: { eased: true, maxFocusBlocks: 7, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 },
       events: [{ start: "2026-12-07T03:00:00Z", end: "2026-12-07T04:00:00Z", title: "" }],
       blocks: [
-        { kind: "focus", start: 1796601600000, end: 1796603100000, taskId, stepId: stepIds[0], title: "原稿を書く" },
-        { kind: "break", start: 1796603100000, end: 1796603700000, title: "休憩" },
-        { kind: "focus", start: 1796603700000, end: 1796605200000, taskId: migrated.id, stepId: first.id, title: first.title },
-        { kind: "break", start: 1796605200000, end: 1796606400000, title: "休憩" },
+        { kind: "focus", start: 1796601600000, end: 1796603100000, taskId: migrated.id, stepId: first.id, title: first.title },
+        { kind: "focus", start: 1796603100000, end: 1796604600000, taskId, stepId: stepIds[0], title: "原稿を書く" },
+        { kind: "break", start: 1796604600000, end: 1796605200000, title: "休憩" },
       ],
       spread: [
         { taskId: migrated.id, dueAt: migrated.due_at, remainingMinutes: 75, unplacedMinutes: 0, horizonComplete: true,
-          days: [{ date, minutes: 25 }, { date: "2026-12-08", minutes: 25 }, { date: "2026-12-09", minutes: 25 }] },
+          remainingActions: 3, todayActions: 1, unplacedActions: 0,
+          days: [date, "2026-12-08", "2026-12-09"].map(d => ({ date: d, minutes: 25, actionCount: 1 })) },
         { taskId, dueAt: dated.due_at, remainingMinutes: 50, unplacedMinutes: 0, horizonComplete: true,
-          days: [{ date, minutes: 25 }, { date: "2026-12-08", minutes: 25 }] },
+          remainingActions: 2, todayActions: 1, unplacedActions: 0,
+          days: [{ date, minutes: 25, actionCount: 1 }, { date: "2026-12-08", minutes: 15, actionCount: 1 },
+            { date: "2026-12-09", minutes: 10, actionCount: 0 }] },
       ],
-    });
-    expect(body).toMatchObject({
-      actionCount: 2, nextAction: { taskId, nodeId: stepIds[0], title: "原稿を書く" },
-      spread: [{ remainingActions: 3, todayActions: 1 }, { remainingActions: 2, todayActions: 1 }],
     });
   });
 
@@ -545,11 +590,16 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     const { request, writes } = planRequests([dated]);
     const future = { through: "2026-12-14", busy: [] };
     expect((await request("/v1/calls", "POST", { now, kind: "morning", events: [], sleep: [], future })).status).toBe(201);
-    const saved = writes.find((write) => write.path === "rpc/fm_replace_day_assignments")?.body;
+    const saved = writes.find((write) => write.path === "rpc/fm_record_day_decision")?.body;
     expect(saved).toHaveProperty("p_placements.0.task_id", taskId);
     expect(saved).toHaveProperty("p_assignments.0.task_id", taskId);
     expect(saved).toHaveProperty("p_assignments.0.action_count", 1);
-    expect(saved).toHaveProperty("p_assignments.0.minutes", 25);
+    expect(saved).toHaveProperty("p_assignments.0.minutes", 15);
+    expect(saved).toHaveProperty("p_assignments.1.minutes", 10);
+    expect(saved).toHaveProperty("p_assignments.1.action_count", 0);
+    expect(saved).toHaveProperty("p_assignments.0.actions.0.action_id", stepIds[1]);
+    expect(saved).toHaveProperty("p_assignments.1.actions.0.action_id", stepIds[1]);
+    expect(saved).toHaveProperty("p_outlooks.0.remaining_minutes", 50);
   });
 
   const phased: TaskWithSteps = {
@@ -567,10 +617,11 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     return response.json();
   }
 
-  it("easeToday を受けて pacing に返し、集中を4回までにする。印も理由も保存しない", async () => {
+  it("easeToday を pacing に返し、上限を分数で抑える。印も理由も保存しない", async () => {
     const { today, writes } = planRequests([task, noSteps]);
     const body = await planOf(today(now, { easeToday: true }));
-    expect(body.pacing).toEqual({ eased: true, maxFocusBlocks: 4, breakMinutes: 10, longBreakMinutes: 20, longBreakEvery: 2 });
+    expect(body.decision.limitMinutes).toBe(180);
+    expect(body.pacing).toEqual({ eased: true, maxFocusBlocks: 7, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 });
     expect(body).not.toHaveProperty("spread");
     expect(JSON.stringify(writes)).not.toMatch(/easeToday|eased/);
   });
@@ -585,13 +636,20 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     }));
     expect(body.spread).toEqual([expect.objectContaining({ taskId, unplacedActions: 0, remainingActions: 2, todayActions: 1, unplacedMinutes: 0, remainingMinutes: 50, horizonComplete: true })]);
     expect(body.spread?.[0]?.days.reduce((sum, day) => sum + day.minutes, 0)).toBe(50);
+    expect(body).not.toHaveProperty("assignments");
+    expect(body).not.toHaveProperty("selectedRemainingMinutes");
     const days = body.spread?.[0]?.days.filter((day) => day.date > date);
     expect(days?.length).toBeGreaterThan(0);
-    expect(writes.find((write) => write.path === "rpc/fm_replace_day_assignments")?.body).toEqual({
+    expect(writes.find((write) => write.path === "rpc/fm_record_day_decision")?.body).toEqual({
       p_plan_date: date, p_now: now, p_placements: body.blocks.filter((item) => item.kind === "focus").map((item) => ({
         task_id: taskId, step_id: item.stepId, load: "heavy", placed_at: new Date(item.start).toISOString(),
+        planned_minutes: 25, part_index: 1, agreed: false,
       })),
-      p_assignments: days?.map((day) => ({ task_id: taskId, plan_date: day.date, action_count: day.actionCount, minutes: day.actionCount * 25 })),
+      p_outlooks: [{ task_id: taskId, task_updated_at: now, remaining_actions: 2, remaining_minutes: 50, today_minutes: 25,
+        shortage_minutes: 0, outlook: "ok", estimated: true }],
+      p_assignments: days?.map((day) => ({ task_id: taskId, plan_date: day.date, action_count: day.actionCount, minutes: day.minutes,
+        actions: [{ action_id: stepIds[1], starts_at: "2026-12-07T23:35:00.000Z" }],
+      })),
     });
   });
 
@@ -603,9 +661,9 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
   });
 
   it("歩の重さは工程の重さで記録し、タスクの重さは使わない", async () => {
-    const { today, writes } = planRequests([phased, noSteps]);
+    const { today, writes } = planRequests([{ ...phased, due_at: "2026-12-07T18:00:00+09:00" }, noSteps]);
     await today(now);
-    const write = writes.find((item) => item.path === "rpc/fm_record_placements");
+    const write = writes.find((item) => item.path === "rpc/fm_record_day_decision");
     const placements = (write?.body as { p_placements: { task_id: string; load: string }[] }).p_placements;
     expect(placements).toHaveLength(2);
     expect(placements.map((item) => item.load)).toEqual(["light", "light"]);

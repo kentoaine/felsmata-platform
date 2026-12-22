@@ -17,7 +17,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 /** 受理したときに記憶へ写す動きは SQL のテストで確かめ、ここではその結果だけを再現する。 */
 function server() {
-  const task = taskRow({ title: "原稿", load: "heavy" });
+  const task = taskRow({ title: "原稿", load: "heavy", due_at: "2026-12-23T19:00:00+09:00" });
   fakeNode(task, "構成を書く");
   const items = [item("routine", "火・木の夜はバイト", evening), item("preference", "昼すぎに集中しやすい", late)] as const;
   const memories: object[] = [];
@@ -45,11 +45,15 @@ function server() {
     }
   });
   const start = async () => {
-    const plan = await request("POST", "/v1/plan/today", { now, events: [] });
+    const input = { now, events: [], rest: "usual", dayStart: "2026-12-23T05:00:00+09:00" };
+    const plan = await request("POST", "/v1/plan/today", input);
     expect(plan.status).toBe(200);
-    const call = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
+    const call = await request("POST", "/v1/calls", { ...input, kind: "morning" }, fakeScheduler());
     expect(call.status).toBe(201);
-    return { first: (await plan.json<DayPlan>()).blocks.find(block => block.taskId === task.id)?.start, call: await call.text() };
+    const result = await plan.json<DayPlan>();
+    const spoken = await call.json<Pick<DayPlan, "decision">>();
+    expect(spoken.decision).toEqual(result.decision);
+    return { first: result.nextAction?.start, decision: result.decision, call: JSON.stringify(spoken) };
   };
   return { start, preference: items[1] };
 }
@@ -57,11 +61,14 @@ function server() {
 it("AI から受け取った前提は、受理するまで計画にも通話にも出ず、受理すると効く", async () => {
   const { start, preference } = server();
   const before = await start();
-  expect(before.first).toBeLessThan(Date.parse("2026-12-23T14:00:00+09:00"));
+  expect(before.first).toBe(Date.parse(now));
+  expect((await start()).decision).toEqual(before.decision);
   expect(before.call).not.toMatch(/バイト|昼すぎに集中/u);
   expect((await request("POST", `/v1/context/${preference.id}/reply`, { accept: true })).status).toBe(200);
   const after = await start();
   expect(after.first).toBe(Date.parse("2026-12-23T14:00:00+09:00"));
+  expect(after.decision.blocks[0]?.reasons).toContainEqual({ kind: "suits_time" });
   expect(after.call).toContain("昼すぎに集中しやすい");
+  expect(after.call).toContain("次は14:00");
   expect(after.call).not.toContain("バイト");
 });

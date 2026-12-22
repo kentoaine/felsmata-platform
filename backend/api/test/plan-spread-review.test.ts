@@ -68,7 +68,7 @@ describe("同じタスクの歩の順", () => {
   const heavySecond = [["normal", 2], ["heavy", 2], ["light", 2]] as const;
   const order = (plan: Plan) => focusOf(plan).map((block) => block.stepId);
   const inPositionOrder = (plan: Plan, source: TaskWithSteps) => {
-    const placed = order(plan);
+    const placed = order(plan).filter((id, i, ids) => id !== ids[i - 1]);
     expect(placed.length).toBeGreaterThan(1);
     expect(placed).toEqual(source.fm_task_steps.slice(0, placed.length).map((step) => step.id));
   };
@@ -100,7 +100,7 @@ describe("5分に満たない区間と窓", () => {
 });
 
 describe("spread の今日の分", () => {
-  it("締切超過の枠と休憩のあとでも、spread の今日の分は実際に置いた集中の分数と一致し、入らない分は unplaced に出る", async () => {
+  it("締切超過を通知しながら、spread の今日の分は実際に置いた集中の分数と一致し、入らない分は unplaced に出る", async () => {
     const tasks = [
       task("late1", "2026-12-10T18:00:00+09:00", steps(6)),
       task("late2", "2026-12-10T19:00:00+09:00", steps(6)),
@@ -113,7 +113,8 @@ describe("spread の今日の分", () => {
       const total = item.days.reduce((sum, day) => sum + day.minutes, 0) + item.unplacedMinutes;
       expect(total).toBe(item.remainingMinutes);
     }
-    expect(plan.spread?.find((item) => item.taskId === "late1")?.days[0]).toEqual({ date: "2026-12-11", actionCount: 2, minutes: 50 });
+    expect(plan.spread?.find(item => item.taskId === "late1")).toMatchObject({ days: [], unplacedMinutes: 150 });
+    expect(plan.decision.outlooks.slice(0, 2).map(o => o.outlook)).toEqual(["overdue", "overdue"]);
   });
 
   it("今日の空きが少ないとき、置けなかった分を今日の分に数えない", async () => {
@@ -124,7 +125,8 @@ describe("spread の今日の分", () => {
     });
     const item = plan.spread?.[0];
     expect(item?.days[0]).toEqual({ date: "2026-12-11", actionCount: focusOf(plan).length, minutes: taskMinutes(plan, "a") });
-    expect(taskMinutes(plan, "a")).toBeLessThanOrEqual(75);
+    expect(taskMinutes(plan, "a")).toBe(85);
+    expect(focusOf(plan).at(-1)?.end).toBe(Date.parse("2026-12-11T10:35:00+09:00"));
   });
 });
 

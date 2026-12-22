@@ -1,4 +1,4 @@
-import { FOCUS_MS, PLAN_DAY_START_MINUTE, atLocal, delayedTaskProposals, planDateFor } from "@felsmata/rhythm";
+import { STEP_MINUTES, PLAN_DAY_START_MINUTE, atLocal, delayedTaskProposals, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { taskActions } from "./task-actions";
 import type { Db } from "./db";
@@ -7,9 +7,9 @@ import type { PlanningTask } from "./models";
 const timestamp = z.iso.datetime({ offset: true });
 const history = z.object({
   id: z.uuid(),
-  fm_placements: z.array(z.object({ step_id: z.uuid().nullable(), placed_at: timestamp })),
+  fm_placements: z.array(z.object({ step_id: z.uuid().nullable(), placed_at: timestamp, agreed: z.boolean(), planned_minutes: z.int().positive().optional() })),
   fm_focus_sessions: z.array(z.object({
-    step_id: z.uuid().nullable(), started_at: timestamp, ended_at: timestamp.nullable(), completed: z.boolean(),
+    step_id: z.uuid().nullable(), started_at: timestamp, ended_at: timestamp.nullable(), completed: z.boolean(), end_reason: z.string().nullable().optional(),
   })),
 });
 type History = z.infer<typeof history>;
@@ -18,8 +18,8 @@ export async function historyBeforeReplanning(db: Db, now: string, timeZone: str
   const date = planDateFor(now, timeZone);
   const from = new Date(atLocal(date, PLAN_DAY_START_MINUTE, timeZone)).toISOString();
   const until = new Date(now).toISOString();
-  const query = "select=id,fm_placements(step_id,placed_at),fm_focus_sessions(step_id,started_at,ended_at,completed)"
-    + `&status=eq.open&fm_placements.plan_date=eq.${date}&fm_placements.outcome=eq.pending&fm_placements.placed_at=lt.${until}`
+  const query = "select=id,fm_placements(step_id,placed_at,agreed,planned_minutes),fm_focus_sessions(step_id,started_at,ended_at,completed,end_reason)"
+    + `&status=eq.open&fm_placements.plan_date=eq.${date}&fm_placements.agreed=eq.true&fm_placements.outcome=eq.pending&fm_placements.placed_at=lt.${until}`
     + `&fm_focus_sessions.started_at=gte.${from}&fm_focus_sessions.started_at=lte.${until}&order=id.asc`;
   return db.select("fm_tasks", query, history, AbortSignal.timeout(2500)).catch(() => []);
 }
@@ -30,7 +30,7 @@ function unfinished(task: PlanningTask, row: History, now: string) {
   const first = actions[0];
   if (!first) return;
   const steps = new Map(actions.map(step => [step.id, step]));
-  const sessions = row.fm_focus_sessions.filter(s => Date.parse(s.started_at) <= at)
+  const sessions = row.fm_focus_sessions.filter(s => s.end_reason !== "abandoned" && Date.parse(s.started_at) <= at)
     .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at));
   const latest = sessions[0];
   if (latest && (!latest.ended_at || Date.parse(latest.ended_at) > at)) return;
@@ -38,14 +38,14 @@ function unfinished(task: PlanningTask, row: History, now: string) {
   for (const session of sessions) {
     if (session.step_id === null && session !== latest) break;
     if (session.step_id && started.has(session.step_id)) continue;
-    if (session.ended_at && !session.completed && Date.parse(session.ended_at) <= at
+    if (session.ended_at && !session.completed && session.end_reason !== "timer_done" && Date.parse(session.ended_at) <= at
       && Date.parse(session.ended_at) > Date.parse(session.started_at) && (!session.step_id || steps.has(session.step_id))) {
       return { stopped: true, time: Date.parse(session.ended_at), remainingActions: actions.length, nextAction: first.title };
     }
     if (!session.step_id) break;
     started.add(session.step_id);
   }
-  const missed = row.fm_placements.filter(p => p.step_id && steps.has(p.step_id) && Date.parse(p.placed_at) < at
+  const missed = row.fm_placements.filter(p => p.agreed && p.step_id && steps.has(p.step_id) && Date.parse(p.placed_at) < at
     && !sessions.some(s => !s.step_id || s.step_id === p.step_id))
     .sort((a, b) => Date.parse(b.placed_at) - Date.parse(a.placed_at) || String(a.step_id).localeCompare(String(b.step_id), "en"))[0];
   const step = missed?.step_id && steps.get(missed.step_id);
@@ -53,7 +53,7 @@ function unfinished(task: PlanningTask, row: History, now: string) {
   const time = Date.parse(missed.placed_at);
   const [proposal] = delayedTaskProposals([{
     id: task.id, title: task.title, status: "open", remainingActions: actions.length, firstStep: first.title,
-  }], now, [{ taskId: task.id, start: missed.placed_at, end: new Date(time + FOCUS_MS).toISOString() }]);
+  }], now, [{ taskId: task.id, start: missed.placed_at, end: new Date(time + (missed.planned_minutes ?? STEP_MINUTES) * 60_000).toISOString() }]);
   return { stopped: false, time, remainingActions: actions.length, nextAction: proposal?.nextAction ?? first.title, suggestBreakdown: proposal?.suggestBreakdown };
 }
 

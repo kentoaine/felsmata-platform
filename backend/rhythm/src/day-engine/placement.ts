@@ -127,7 +127,7 @@ export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: P
 export type Placement = ReturnType<typeof placeDay>;
 
 function needsBreakdown(plan: Placement, task: EngineTask, action: ActionWork) {
-  if (action.splittable || !plan.input.horizonComplete || (task.dueAt !== null && task.dueAt <= plan.input.now)) return false;
+  if (action.splittable || !(task.horizonComplete ?? plan.input.horizonComplete) || (task.dueAt !== null && task.dueAt <= plan.input.now)) return false;
   const { today, future } = plan.days;
   const request = { task, action, budget: action.minutes, must: true, harder: false };
   return ![today, ...future].some(day => selectBlock(plan.input, day, [], request));

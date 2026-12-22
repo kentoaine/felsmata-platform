@@ -1,10 +1,10 @@
-import { addDays, atLocal, localIso, type FreeWindow, type PendingStep } from "@felsmata/rhythm";
+import { addDays, atLocal, localIso, type FreeWindow, type TaskLoad } from "@felsmata/rhythm";
 import type { z } from "zod";
 import type { memoryContext } from "./memory-context";
 
 type TimeContext = Extract<z.infer<typeof memoryContext>, { contextKind: "time" }>["context"];
 export interface TimePreference { context: TimeContext; created_at: string }
-export type Load = PendingStep["load"];
+export type Load = TaskLoad;
 export type Bands = Record<Load, Record<TimeContext["stance"], FreeWindow[]>>;
 export const loads: Load[] = ["light", "normal", "heavy"];
 const DAY = 1440;

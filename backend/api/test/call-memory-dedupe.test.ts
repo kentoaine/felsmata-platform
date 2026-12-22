@@ -3,7 +3,7 @@ import { buildCallVariables, type CallContextInput } from "../src/call-context";
 import { Db } from "../src/db";
 import { memoryRow, type MemoryRow } from "../src/models";
 import { activeMemories } from "../src/routes/memories";
-import { usualPacing } from "./usual-pacing";
+import { emptyDecision, usualPacing } from "./usual-pacing";
 
 const now = "2026-12-07T09:30:00+09:00";
 const long: MemoryRow = {
@@ -32,7 +32,7 @@ function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMem
     },
     plan: {
       date: "2026-12-07", level: "steady", blocks: [], actionCount: 0, nextAction: null, events: [], sleepDebtMinutes: 0,
-      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", pacing: usualPacing,
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", decision: emptyDecision, pacing: usualPacing,
     },
     tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [], ...input,
   }).memory;

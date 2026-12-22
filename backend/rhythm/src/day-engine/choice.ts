@@ -77,10 +77,13 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
   const allowStarter = !blocks.some(b => b.starter);
   const urgent = dueSoon(task, input.now);
   const declined = input.declined.filter(d => d.actionId === action.id);
-  const from = Math.max(previous.at(-1)?.end ?? -Infinity, ...declined.map(d => d.until), fixed?.start ?? workFrom(input));
+  const from = Math.max(previous.at(-1)?.end ?? -Infinity, task.notBefore ?? -Infinity,
+    ...declined.map(d => d.until), fixed?.start ?? workFrom(input));
   const until = Math.min(cutoff(task), request.until ?? Infinity);
   if (remaining <= 0 || budget <= 0 || from >= until || (fixed && fixed.start < from)) return;
-  const open = blocks.reduce((windows, block) => withoutInterval(windows, block), day.free);
+  const available = action.place && input.places
+    ? input.places.filter(span => span.kind !== action.place).reduce<FreeWindow[]>(withoutInterval, day.free) : day.free;
+  const open = blocks.reduce((windows, block) => withoutInterval(windows, block), available);
   const free = !must && !fixed && times ? times.avoid.reduce(withoutInterval, open) : open;
   const latest = latestStart(request, free, previous, until);
   const lighterUntil = input.ease.lighterUntil ?? -Infinity;
@@ -105,18 +108,21 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (segment.band < band) band = segment.band;
         const room = Math.min(max, (Math.min(segment.end, last) - start) / MINUTE, roomAt(start, band));
         const piece = pieceFor(action, { remaining, room, band, short: day.short, must, allowStarter, lastChance });
-        if (!piece || (fixed && piece.minutes !== fixed.minutes)) continue;
+        if (!piece || (fixed && !fixed.startOnly && piece.minutes !== fixed.minutes)) continue;
         const end = start + piece.minutes * MINUTE;
         if (end <= segment.start || (fixed && end <= input.now)) continue;
         const avoided = times?.avoid.some(w => w.start < end && start < w.end) ?? false;
         const suits = times?.suits.find(w => w.start <= start && end <= w.end);
+        const learned = !suits && !avoided ? times?.tendencies?.filter(w => w.start <= start && end <= w.end) : undefined;
+        const weight = learned?.reduce((sum, w) => sum + w.weight, 0) ?? 0;
+        const preference = suits ? 1 : Math.max(-1, Math.min(1, weight));
         const fills = gapMinutes <= 25 && piece.minutes >= gapMinutes / 2;
         const fit = piece.starter || piece.stretch ? 0.4 : need === 1 && band === 3 && harder ? 0.8 : 1;
-        const points = fit + (fills ? 0.3 : 0) + (suits ? 0.3 : 0) - (avoided ? 0.6 : 0);
+        const points = fit + (fills ? 0.3 : 0) + preference * 0.3 - (avoided ? 0.6 : 0);
         const score = Math.round(points * MINUTES_PER_POINT) - (start - input.now) / MINUTE;
         if (!best || score > best.score || (score === best.score && start === best.start && end > best.end)) {
           best = { start, end, score, starter: piece.starter, avoided, gap: fills ? Math.floor(gapMinutes) : undefined,
-            suits: suits ? suits.source ?? "time" : undefined };
+            suits: suits ? suits.source ?? "time" : weight > 0 ? learned?.find(w => w.weight > 0)?.source : undefined };
         }
       }
     }

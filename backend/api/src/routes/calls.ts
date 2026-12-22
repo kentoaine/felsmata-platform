@@ -469,7 +469,7 @@ export const calls = new Hono<AppEnv>()
       input.kind === "nudge" || input.kind === "manual" ? undefined : previousStarts(db, nowIso).catch(() => null),
       asksQuestions ? unaskedQuestions(db) : [],
     ]);
-    const { slotContext, ...context } = today;
+    const { slotContext, assignments, ...context } = today;
     const { plan, tasks } = context;
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
@@ -484,7 +484,7 @@ export const calls = new Hono<AppEnv>()
       db.insert("fm_calls", { kind: input.kind }, callRow),
       chooseCallStyle(db, c.env, callContext),
       searchCallMemories(c, callContext),
-      recordPlacements(db, plan, tasks, input.now),
+      recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
     const scheduler = input.kind === "nudge" ? undefined : schedulerFor(c.env, c.var.user.userId);
@@ -504,7 +504,7 @@ export const calls = new Hono<AppEnv>()
     return c.json({
       callId: call.id,
       conversationToken: token.token,
-      slotContext,
+      slotContext, decision: plan.decision,
       variables: asking ? built.variables : buildCallVariables(spoken),
     }, 201);
   })

@@ -37,7 +37,7 @@ export interface DelayedTaskProposal {
 /** 未着手の行動はそのまま次の候補にする。分け直すかは本人が決める。 */
 export function delayedTaskProposals(tasks: readonly TaskItem[], now: string, published: RhythmInput["previousWork"] = []): DelayedTaskProposal[] {
   const at = Date.parse(now);
-  const elapsed = published.filter(slot => Date.parse(slot.end) > Date.parse(slot.start) && Date.parse(slot.start) + 10 * MINUTE <= at)
+  const elapsed = published.filter(slot => Date.parse(slot.end) > Date.parse(slot.start) && Math.min(Date.parse(slot.end), Date.parse(slot.start) + 10 * MINUTE) <= at)
     .sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || a.start.localeCompare(b.start));
   const deadline = (proposal: DelayedTaskProposal) => proposal.dueAt ? Date.parse(proposal.dueAt) : Infinity;
   return tasks.flatMap(task => {

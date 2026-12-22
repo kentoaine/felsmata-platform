@@ -50,11 +50,11 @@ async function start(options: {
       agreementReads.push(url.searchParams);
       return Promise.resolve(Response.json([{ fm_call_items: options.agreements ?? [] }]));
     }
-    if (table === "fm_tasks" && url.searchParams.get("select")?.includes("planned_minutes")) {
+    if (table === "fm_tasks" && url.searchParams.get("select")?.includes("planned_minutes") && !url.searchParams.get("select")?.includes("fm_placements(")) {
       agreementReads.push(url.searchParams);
       return Promise.resolve(Response.json(options.results ?? []));
     }
-    if (table === "rpc/fm_replace_day_assignments" || table === "rpc/fm_record_placements") events.push("record");
+    if (table === "rpc/fm_record_day_decision") events.push("record");
     if (table === "fm_tasks" && url.searchParams.get("select")?.includes("fm_placements(")) {
       eveningReads.push(url);
       events.push("history");
@@ -126,12 +126,13 @@ it("前の通話で承認した時刻と同じタスクの終了記録から休�
 
 it("午前1時の夜の通話では前日4時からの実績と未完了の配置を再計画の前に読み、外部の進行選択には載せない", async () => {
   const result = await start({ kind: "evening", at: "2026-12-16T01:00:00+09:00", eveningRows: [{
-    id: task.id, fm_placements: [{ step_id: task.fm_task_steps[0]?.id, placed_at: now }], fm_focus_sessions: [],
+    id: task.id, fm_placements: [{ step_id: task.fm_task_steps[0]?.id, placed_at: now, agreed: true, planned_minutes: 25 }], fm_focus_sessions: [],
   }] });
   expect(result.events).toEqual(["history", "record"]);
   const query = result.eveningReads[0]?.searchParams;
   expect(query?.get("status")).toBe("eq.open");
   expect(query?.get("fm_placements.plan_date")).toBe("eq.2026-12-15");
+  expect(query?.get("fm_placements.agreed")).toBe("eq.true");
   expect(query?.get("fm_placements.outcome")).toBe("eq.pending");
   expect(query?.get("fm_placements.placed_at")).toBe("lt.2026-12-15T16:00:00.000Z");
   expect(query?.getAll("fm_focus_sessions.started_at")).toEqual(["gte.2026-12-14T19:00:00.000Z", "lte.2026-12-15T16:00:00.000Z"]);
@@ -167,7 +168,7 @@ it("合意の30分前から5分後までの実績を区分にし、次の1つだ
   expect(result.call_goal).toContain("「架空の課題」");
   expect(result.call_goal).toContain("今日はこの数でいけそう？");
   expect(result.proposed_plan.split(" / ")).toHaveLength(1);
-  expect(result.deadline_risk).toBe("架空の課題: 締切までの余白が少ない");
+  expect(result.deadline_risk).toBe("締切が迫っているものはない");
   expect(result.sent).toHaveLength(1);
   const [url, init] = result.sent[0] ?? [];
   expect(url).toBe("https://api.typesafe.ai/v1/systemone");
@@ -177,7 +178,7 @@ it("合意の30分前から5分後までの実績を区分にし、次の1つだ
   expect(body).toMatchObject({ model, questions: { style: { type: "choice" } } });
   expect(z.object({ state: z.unknown() }).parse(body).state).toEqual({
     kind: "morning", period: "morning", open_tasks: "1-3", due_48h: "1", focus_blocks: "4-7",
-    agreed_today: "yes", on_time_7d: "sometimes", plan_load: "sparse", deadline_risk: "tight",
+    agreed_today: "yes", on_time_7d: "sometimes", plan_load: "moderate", deadline_risk: "on_track",
   });
   expect(init.body).not.toMatch(/架空|睡眠|体調|condition|recovery|sleep|2026|09:00|67/);
   expect(init.body).not.toContain(taskId);

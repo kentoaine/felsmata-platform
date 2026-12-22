@@ -15,6 +15,13 @@ export interface PieceRequest {
   lastChance: boolean;
 }
 
+export function firstPieceMinutes(action: ActionWork): number {
+  const { minutes } = action;
+  const piece = pieceFor(action, { remaining: minutes, room: minutes, band: 3, short: false,
+    must: false, allowStarter: false, lastChance: false });
+  return piece?.minutes ?? minutes;
+}
+
 export function pieceFor(action: ActionWork, request: PieceRequest) {
   const { remaining, room, band, short, must, allowStarter, lastChance } = request;
   const need = needOf(action);

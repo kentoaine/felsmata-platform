@@ -3,12 +3,13 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { buildDayPlan, type CallPlanContext, type DayPlan } from "../day-plan";
+import { loadEffortRatios } from "../action-works";
+import { buildDayPlan, type CallPlanContext } from "../day-plan";
 import type { Db } from "../db";
 import type { Env } from "../env";
 import { placeKind, placeName } from "../memory-context";
-import { axisBand, busyInterval, conditionRow, sleepNight, type PlanningTask } from "../models";
-import { loadPlacementHabit, recordPlacements } from "../placements";
+import { axisBand, busyInterval, conditionRow, sleepNight } from "../models";
+import { loadPlacementHabit, recordPlacements, type PlanRecord } from "../placements";
 import { placementPreferences } from "./memories";
 import { loadProfile } from "./profile";
 import { listTasks } from "./tasks";
@@ -42,6 +43,11 @@ export const dayInput = z.object({
   prepMinutes: z.number().int().min(0).max(180).optional(),
   /** 端末が「今日は抑える」と判断したときの印。理由は受け取らず、保存もしない。 */
   easeToday: z.boolean().optional(),
+  rest: z.enum(["usual", "short", "very_short", "unknown"]).optional(),
+  dayStart: busyInterval.shape.start.optional(),
+  tiredAt: busyInterval.shape.start.optional(),
+  lighterUntil: busyInterval.shape.end.optional(),
+  declined: z.strictObject({ actionId: z.uuid().toLowerCase(), until: busyInterval.shape.end }).array().optional(),
   /** 明日から `through`（その日を含む）までの予定。題名は要らない。今日から14日より先は切る。 */
   future: z.object({
     through: z.iso.date(),
@@ -52,29 +58,30 @@ export type DayInput = z.infer<typeof dayInput>;
 
 export async function todaysPlan(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
-): Promise<{ plan: DayPlan; tasks: PlanningTask[] } & CallPlanContext> {
+): Promise<PlanRecord & CallPlanContext> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit, preferences] = await Promise.all([
+  const [profile, tasks, rows, habit, preferences, ratios] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
     db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
-    loadPlacementHabit(db, today, env.TIME_ZONE),
+    loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     placementPreferences(db),
+    loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
   ]);
-  const condition = rows.find((row) => row.day === today && row.level != null && row.score != null);
+  const condition = rows.find((row) => row.day === today);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
-  const { currentWindow, taskQuestions, tomorrowStart, slotContext, deadlineRisks, ...plan } = await buildDayPlan({
-    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit,
+  const { currentWindow, taskQuestions, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext, deadlineRisks, assignments, ...plan } = await buildDayPlan({
+    ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios,
     timePreferences: preferences.time, placePreferences: preferences.place,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   });
-  return { plan, tasks, currentWindow, taskQuestions, tomorrowStart, slotContext, deadlineRisks };
+  return { plan, tasks, assignments, currentWindow, taskQuestions, tomorrowStart, tomorrowMinutes, selectedRemainingMinutes, slotContext, deadlineRisks };
 }
 
 export const plan = new Hono<AppEnv>()
   .post("/plan/today", zValidator("json", dayInput), async (c) => {
     const input = c.req.valid("json");
-    const { plan: day, tasks } = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
-    await recordPlacements(c.var.db, day, tasks, input.now);
-    return c.json(day);
+    const today = await todaysPlan(c.var.db, c.env, c.var.user.userId, input);
+    await recordPlacements(c.var.db, today, input.now);
+    return c.json(today.plan);
   });

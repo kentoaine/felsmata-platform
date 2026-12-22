@@ -3,7 +3,7 @@ import type { FreeWindow } from "../focus-blocks.js";
 import { MINUTE } from "../time.js";
 import { HOUR, type Workday } from "./bands.js";
 import { duration } from "./deadlines.js";
-import type { Band, Placed } from "./types.js";
+import type { Band, DayDecision, Placed } from "./types.js";
 
 const BREAK = 10 * MINUTE;
 
@@ -18,8 +18,18 @@ function run(blocks: Placed[]) {
   return minutes;
 }
 
-function exceedsBand(day: Workday, block: Placed) {
+function exceedsBand(day: Pick<Workday, "bands">, block: Placed) {
   return day.bands.some(b => b.start < block.end && block.start < b.end && b.band < block.need);
+}
+
+export function focusBreaks(day: DayDecision, free: FreeWindow[]): FreeWindow[] {
+  const breaks: FreeWindow[] = [];
+  for (const [i, block] of day.blocks.entries()) {
+    if (block.starter || (!exceedsBand(day, block) && run(day.blocks.slice(0, i + 1).reverse()) < 50)) continue;
+    const window = free.find(w => w.start <= block.end && block.end < w.end);
+    if (window) breaks.push({ start: block.end, end: Math.min(window.end, block.end + BREAK) });
+  }
+  return breaks;
 }
 
 function heavyNeighbor(blocks: Placed[]) {

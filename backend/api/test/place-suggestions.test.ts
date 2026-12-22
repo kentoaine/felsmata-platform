@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProfileRow, TaskWithSteps } from "../src/models";
 import { DAILY_LIMIT, suggestHere, type PastPrompt, type SuggestionInput } from "../src/place-suggestion";
+import { fakeNode } from "./fake-task-tree";
+import { taskRow } from "./task-tree-api";
 import { fakeDb, request, userId } from "./group-request";
 
 const at = (clock: string, day = "2026-12-21") => Date.parse(`${day}T${clock}:00+09:00`);
@@ -38,9 +40,31 @@ const prompt = (patch: Partial<PastPrompt> = {}): PastPrompt => ({
 });
 
 describe("いまここでやることを1つ選ぶ", () => {
+  it("短い空きは予定の5分前までに終わる行動に限り、指定の場所と長さを守る", () => {
+    const small = taskRow();
+    fakeNode(small, "返す", { minutes: 5, minutes_source: "stated", place: "home" });
+    const input = { ...base, place: { kind: "home" as const }, tasks: [mail, small], nextEventAt: at("10:40") };
+    expect(suggestHere(input)).toMatchObject({ suggestion: { taskId: small.id, minutes: 5 } });
+    expect(suggestHere({ ...input, nextEventAt: at("10:39") })).toEqual({ skip: "too_short" });
+    expect(suggestHere({ ...input, place: library })).toEqual({ skip: "too_short" });
+    expect(suggestHere({ ...input, tasks: [small], place: library })).toEqual({ skip: "nothing_fits" });
+    expect(suggestHere({ ...base, tasks: [mail], nextEventAt: at("11:00") })).toMatchObject({ suggestion: { minutes: 25 } });
+  });
+
+  it("長い行動は導入の長さを守り、分けられないときは丸ごと入る場合に限る", () => {
+    const long = taskRow();
+    fakeNode(long, "原稿", { minutes: 90, minutes_source: "stated", splittable: true, demand_emotional: 3 });
+    const input = { ...base, tasks: [long], nextEventAt: at("11:00") };
+    expect(suggestHere(input)).toMatchObject({ suggestion: { minutes: 15 } });
+    const whole = taskRow();
+    fakeNode(whole, "発表", { minutes: 40, minutes_source: "stated", splittable: false });
+    expect(suggestHere({ ...input, tasks: [whole] })).toEqual({ skip: "too_short" });
+    expect(suggestHere({ ...base, tasks: [whole] })).toMatchObject({ suggestion: { minutes: 40 } });
+  });
+
   it("向く場所に着いたら、重い作業の次の行動を数字つきの事実と一緒に出す", () => {
     expect(suggestHere(base)).toEqual({ suggestion: {
-      taskId: slides.id, nodeId: slides.fm_task_steps[0]?.id, taskTitle: "発表資料", title: "見出しを3つ", reason: "place_suits_memory",
+      taskId: slides.id, nodeId: slides.fm_task_steps[0]?.id, taskTitle: "発表資料", minutes: 25, title: "見出しを3つ", reason: "place_suits_memory",
       notice: { title: "図書館", body: "次の予定まで210分。発表資料「見出しを3つ」を1つ。" },
     } });
   });
@@ -65,7 +89,7 @@ describe("いまここでやることを1つ選ぶ", () => {
   });
 
   it("本人の記憶が無ければ、場所ごとの実績を事実として示す", () => {
-    const result = suggestHere({ ...base, placePreferences: [], tendencies: [{ place: "other:図書館", stance: "suits", done: 7, total: 8 }] });
+    const result = suggestHere({ ...base, placePreferences: [], tendencies: [{ place: "other", weight: 6 / 13, done: 7, total: 8 }] });
     expect(result).toMatchObject({ suggestion: { taskId: slides.id, reason: "place_suits_record",
       notice: { body: "ここでは直近8回中7回やれた。発表資料「見出しを3つ」を1つ。" } } });
   });
@@ -145,7 +169,7 @@ describe("POST /v1/place-suggestions", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ id: "33333333-3333-4333-8333-333333333333", skip: null,
       suggestion: { taskId: slides.id, reason: "place_suits_memory", notice: { title: "図書館" } } });
-    expect(state.inserted).toEqual([{ plan_date: "2026-12-21", trigger: "arrived", place_kind: "other", place_name: "図書館",
+    expect(state.inserted).toEqual([{ plan_date: "2026-12-21", trigger: "arrived", place_kind: "other",
       task_id: slides.id, node_id: slides.fm_task_steps[0]?.id, reason: "place_suits_memory" }]);
     for (const place of [{ kind: "home", latitude: 35.6, longitude: 139.7 }, { kind: "other", name: "35.6812,139.7671" }]) {
       expect((await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger: "arrived", place })).status).toBe(400);
