@@ -54,7 +54,7 @@ export function minutesFromPhases(nodes: readonly SizedNode[], estimates: PhaseE
 }
 
 /** 終えていない行動を木の順番で返す。大きさの無い行動は、工程表、タスクの負荷、既定の順に補う。 */
-export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, number>): ActionWork[] {
+export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, number>, canPrepare = false): ActionWork[] {
   const nodes = task.fm_task_nodes ?? [];
   const byId = new Map(nodes.map(node => [node.id, node]));
   const estimates = phaseEstimates(task);
@@ -70,16 +70,18 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
   return taskActions(task).map((action, order) => {
     const node = byId.get(action.id);
     const { minutes, minutesSource } = sizeOf(action.id);
+    const prepared = task.fm_task_preparations?.some(p => p.node_id === action.id);
+    const delegated = node?.prep_requested && (canPrepare || prepared);
     const corrected = minutesSource === "stated" || minutesSource === "observed" ? minutes : minutes * ratio;
     const usual = demandForLoad(estimates.get(phases.get(action.id) ?? "")?.load ?? stepLoad(task, action));
     return {
-      id: action.id, taskId: task.id, title: action.title, order, minutes: actionMinutes(corrected), minutesSource,
+      id: action.id, taskId: task.id, title: action.title, order, minutes: delegated ? ACTION_MINUTES.min : actionMinutes(corrected), minutesSource,
       demand: {
         cognitive: node?.demand_cognitive ?? usual.cognitive,
         physical: node?.demand_physical ?? usual.physical,
         emotional: node?.demand_emotional ?? usual.emotional,
       },
-      splittable: node?.splittable ?? true, aiAssist: node?.ai_assist ?? "none", place: node?.place ?? null,
+      splittable: node?.splittable ?? true, aiAssist: prepared || delegated ? "none" : node?.ai_assist ?? "none", place: node?.place ?? null,
     };
   });
 }

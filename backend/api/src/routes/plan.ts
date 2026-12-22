@@ -2,6 +2,7 @@ import { planDateFor } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
+import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { loadEffortRatios } from "../action-works";
 import { loadQuestions, replayTime, saveAnswer } from "../day-answers";
@@ -126,6 +127,7 @@ export const plan = new Hono<AppEnv>()
     const after = await assemble(await loadDay(db, c.env, user.userId, day), structured);
     if (result === "applied") {
       await recordPlacements(db, after, day.now);
+      if (choice.effect.task?.planned_at === null) await syncAgreedStarts(db, c.env, user.userId);
       if (choice.time && "preference" in choice.time) indexAfterSave(c);
     }
     const changed = planChange(before.plan.decision, after.plan.decision, input).outcome;

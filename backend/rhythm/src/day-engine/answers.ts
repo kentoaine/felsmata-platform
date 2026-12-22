@@ -6,7 +6,7 @@ import type { DayDecision, EngineInput, Next } from "./types.js";
 export interface QuestionCandidate {
   id: string;
   dueAt?: number | null;
-  answers: { id: string; input: EngineInput }[];
+  answers: { id: string; input: EngineInput; applicable?: (decision: DayDecision) => boolean }[];
 }
 
 export interface QuestionImpact {
@@ -42,9 +42,10 @@ function change(before: DayDecision, after: DayDecision, answer: EngineInput) {
 export function compareAnswers(input: EngineInput, questions: readonly QuestionCandidate[]): AnswerComparison {
   const before = decideDay(input);
   const ranked = questions.map(question => {
-    const answers = question.answers.map(answer => {
-      const decision = decideDay(answer.input);
-      return { id: answer.id, score: change(before, decision, answer.input), decision };
+    const answers = question.answers.flatMap(answer => {
+      const decision = answer.input === input ? before : decideDay(answer.input);
+      if (answer.applicable && !answer.applicable(decision)) return [];
+      return [{ id: answer.id, score: decision === before ? 0 : change(before, decision, answer.input), decision }];
     });
     const score = Math.max(0, ...answers.map(a => a.score));
     return { id: question.id, dueAt: question.dueAt ?? Infinity, score, answers };

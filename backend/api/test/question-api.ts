@@ -28,12 +28,14 @@ export function server(items: ReturnType<typeof context>[] = []) {
   const tasks = [task];
   const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
   const memories: object[] = [];
+  const grants: object[] = [];
   const answers: { question_id: string; option_hash: string }[] = [];
   const effects: object[] = [];
   const db = fakeDb().mockImplementation((url, init) => {
     switch (url.pathname.replace("/rest/v1/", "")) {
       case "fm_profiles": return Response.json([profile]);
-      case "fm_tasks": return Response.json(tasks);
+      case "fm_tasks": return Response.json(url.searchParams.get("select") === "planned_at" ? tasks.filter(t => t.planned_at) : tasks);
+      case "fm_mcp_grants": return Response.json(grants);
       case "fm_memories": return Response.json(memories);
       case "fm_context_items": return Response.json(items);
       case "fm_day_answers": return Response.json(answers);
@@ -70,7 +72,7 @@ export function server(items: ReturnType<typeof context>[] = []) {
       default: return Response.json([]);
     }
   });
-  return { db, answers, effects, task, tasks, node, profile };
+  return { db, answers, effects, task, tasks, node, profile, grants };
 }
 
 export async function readPlan(input: object = day) {
@@ -87,6 +89,6 @@ export async function question(input: object = day) {
   return q;
 }
 
-export function answer(q: Question, optionId: string, input: object = day) {
-  return request("POST", "/v1/questions/" + q.id + "/answer", { optionId, day: input });
+export function answer(q: Question, optionId: string, input: object = day, bindings?: object) {
+  return request("POST", "/v1/questions/" + q.id + "/answer", { optionId, day: input }, { bindings });
 }

@@ -4,6 +4,7 @@ import type { DayPlanInput } from "./day-plan";
 import { prepareDay, type PreparedDay } from "./day-projection";
 import { contextQuestions, eveningQuestions, withTimeChange, type TimeChange } from "./time-questions";
 import { taskQuestions, withTaskChange, type TaskChange } from "./task-choices";
+import { shortageQuestions } from "./shortage-questions";
 import { planChange } from "./question-text";
 
 export interface Question {
@@ -19,6 +20,7 @@ export interface Question {
 
 export interface QuestionState {
   pending: ContextItem[];
+  preparationGrant?: boolean;
   answered: ReadonlyMap<string, string>;
 }
 
@@ -31,6 +33,7 @@ export interface Choice {
     question?: { id: string; option?: number; answer?: string };
   };
   time?: TimeChange;
+  applicable?: (decision: DayDecision) => boolean;
 }
 
 export type Candidate = Omit<Question, "text" | "options" | "contact"> & {
@@ -42,6 +45,7 @@ export interface Selection { question: Question; choices: Choice[] }
 export interface QuestionInput { input: DayPlanInput; day: PreparedDay; decision: DayDecision; state: QuestionState }
 
 const sources: ((data: QuestionInput) => Candidate[])[] = [
+  shortageQuestions,
   contextQuestions,
   taskQuestions,
   eveningQuestions,
@@ -51,25 +55,24 @@ export function chooseQuestion(input: DayPlanInput, day: PreparedDay, decision: 
   const candidates = sources.flatMap(source => source({ input, day, decision, state }))
     .filter(q => !state.answered.has(q.id) && (q.expiresAt === undefined || q.expiresAt > day.engine.now));
   if (!candidates.length) return;
-  const { ranked, card } = compareAnswers(day.engine, candidates.map(({ id, dueAt, choices }) => ({
+  const { card, contact } = compareAnswers(day.engine, candidates.map(({ id, dueAt, choices }) => ({
     id, dueAt, answers: choices.map(choice => {
       const trial = withTimeChange(withTaskChange(input, choice.effect.task), choice.time, day);
-      return { id: choice.id, input: trial === input ? day.engine : prepareDay(trial, trial.events === input.events ? day : undefined).engine };
+      const engine = trial === input ? day.engine : prepareDay(trial, trial.events === input.events ? day : undefined).engine;
+      return { id: choice.id, input: engine, applicable: choice.applicable };
     }),
   })));
-  if (!card) return;
-  for (const impact of ranked) {
-    const candidate = candidates.find(q => q.id === impact.id);
-    if (!candidate || impact.score < 2) continue;
-    const { choices, ask, id, topic, taskId, contextId, expiresAt } = candidate;
-    const changes = impact.answers.map(answer => ({ ...planChange(decision, answer.decision, input), ...answer }));
-    const strongest = changes.find(a => a.score === impact.score && a.what);
-    if (!strongest) continue;
-    const options = choices.flatMap(({ id, label }) => {
-      const result = changes.find(a => a.id === id);
-      return result ? [{ id, label, outcome: result.outcome }] : [];
-    });
-    const question = { id, topic, taskId, contextId, expiresAt, text: ask(strongest.what), options, contact: impact.score >= 3 };
-    return { question, choices };
-  }
+  const candidate = candidates.find(q => q.id === card?.id);
+  if (!card || !candidate) return;
+  const { ask, id, topic, taskId, contextId, expiresAt } = candidate;
+  const changes = card.answers.map(answer => ({ ...planChange(decision, answer.decision, input), id: answer.id, score: answer.score }));
+  const strongest = changes.find(a => a.score === card.score && a.what);
+  if (!strongest) return;
+  const choices = candidate.choices.filter(choice => changes.some(a => a.id === choice.id));
+  const options = choices.flatMap(({ id, label }) => {
+    const result = changes.find(a => a.id === id);
+    return result ? [{ id, label, outcome: result.outcome }] : [];
+  });
+  const question = { id, topic, taskId, contextId, expiresAt, text: ask(strongest.what), options, contact: contact !== null };
+  return { question, choices };
 }

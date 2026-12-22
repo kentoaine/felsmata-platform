@@ -9,11 +9,13 @@ import type { LocalTime } from "./time-questions";
 const receipt = z.object({ question_id: z.string(), option_hash: z.string() });
 
 export async function loadQuestions(db: Db, now: string): Promise<QuestionState> {
-  const [{ pending }, answers] = await Promise.all([
+  const [{ pending }, answers, grants] = await Promise.all([
     listContext(db, now, "pending"),
     db.selectAll("fm_day_answers", "select=question_id,option_hash&order=question_id.asc", receipt),
+    db.select("fm_mcp_grants", "select=id&scope=eq.schedule%20context&revoked_at=is.null&limit=1", z.object({ id: z.uuid() }))
+      .catch(() => []),
   ]);
-  return { pending, answered: new Map(answers.map(row => [row.question_id, row.option_hash])) };
+  return { pending, preparationGrant: grants.length > 0, answered: new Map(answers.map(row => [row.question_id, row.option_hash])) };
 }
 
 export async function saveAnswer(db: Db, id: string, choice: Choice) {

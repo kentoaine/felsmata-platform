@@ -1,6 +1,7 @@
 import {
   addDays, atLocal, decideDay, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
+import { hasAIConsent } from "./ai-consent";
 import { actionWorks } from "./action-works";
 import { agreedBlocks } from "./agreed-blocks";
 import type { DayPlanInput, SpreadItem } from "./day-plan";
@@ -20,9 +21,10 @@ export interface FutureAssignment {
 
 function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInput) {
   const { timeZone, ratios = new Map<string, number>() } = input;
+  const canPrepare = input.questions?.preparationGrant && hasAIConsent(input.profile);
   const bedtimes = new Map(days.map(d => [d.date, d.bedtime]));
   return open.flatMap((task): EngineTask[] => {
-    const actions = actionWorks(task, ratios);
+    const actions = actionWorks(task, ratios, canPrepare);
     if (!actions.length) return [];
     const dueAt = task.due_at ? Date.parse(task.due_at) : null;
     const notBefore = task.planned_at && Date.parse(task.planned_at) > Date.parse(input.now)
