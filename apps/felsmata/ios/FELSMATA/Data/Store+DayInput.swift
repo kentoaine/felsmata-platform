@@ -21,10 +21,6 @@ extension Store {
         }
     }
 
-    var nextAction: (task: TaskItem, action: TaskNode)? {
-        plan?.nextAction?.resolve(in: tasks)
-    }
-
     var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
 
     var canSharePlace: Bool {
@@ -55,6 +51,20 @@ extension Store {
         return (Self.sleepNeedMinutes - asleep).rounded() >= 60
     }
 
+    /// 計画に渡す休みの区分。「元気」は本人の言葉を優先し、抑える日の印は区分に畳む。
+    func sharedRest(at now: Date) -> RestLevel {
+        if replies.feeling(at: now) == .good { return .usual }
+        return RestLevel.judge(metrics: metrics, day: Timestamp.planDay(now))
+            .easing(lookahead.day == Timestamp.day(now) && lookahead.easeToday)
+    }
+
+    /// 今日の活動の始まり。起きた時刻を30分単位に切り捨てる。
+    static func dayStart(_ metrics: [DailyMetrics], now: Date) -> Date? {
+        let day = Timestamp.planDay(now)
+        guard let end = metrics.last(where: { $0.day == day })?.sleepEnd, end <= now, Timestamp.planDay(end) == day else { return nil }
+        return Date(timeIntervalSince1970: (end.timeIntervalSince1970 / 1800).rounded(.down) * 1800)
+    }
+
     func planRequestBody(now: Date, callTitleWindow: Range<Date>? = nil) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
         var schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now,
                                               readEvents: { [sources] in sources.events($0, $1) })
@@ -63,7 +73,12 @@ extension Store {
         schedule.currentPlace = places?.current
         var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now),
                              routine: lifeRoutine, callTitleWindow: callTitleWindow, planningPlaces: places)
-        if lookahead.day == Timestamp.day(now) { input.easeToday = lookahead.easeToday ? true : nil }
+        input.rest = sharedRest(at: now)
+        input.dayStart = Self.dayStart(metrics, now: now)
+        input.tiredAt = replies.tiredAt(at: now)
+        input.lighterUntil = replies.lighterUntil(at: now)
+        let declined = replies.declinedActions(at: now)
+        input.declined = declined.isEmpty ? nil : declined
         if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
         return (input, schedule)
     }

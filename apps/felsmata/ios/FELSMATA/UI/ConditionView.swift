@@ -20,8 +20,6 @@ struct ConditionView: View {
         let parts = MetricBuilder.metrics(from: store.metrics, condition: store.condition, openTaskCount: store.openTasks.count)
         ScrollView {
             VStack(spacing: 12) {
-                ScreenHeader(title: "コンディション")
-
                 VStack(spacing: 0) {
                     ZStack(alignment: .bottom) {
                         arc(1).stroke(Theme.surface2, style: StrokeStyle(lineWidth: 16, lineCap: .round))
@@ -48,13 +46,6 @@ struct ConditionView: View {
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
                         .padding(.top, 10)
-                    if store.condition?.scheduleOnly == true {
-                        Text("睡眠と回復はまだ比べられないため、予定だけからの目安")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Theme.text3)
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 4)
-                    }
 
                     HStack(alignment: .bottom, spacing: 8) {
                         ForEach(Array(week.enumerated()), id: \.offset) { index, item in
@@ -135,6 +126,7 @@ struct ConditionView: View {
         .scrollIndicators(.hidden)
         .refreshable { await store.refreshDay() }
         .screenBackground()
+        .navigationTitle("コンディション")
         .sheet(item: $detail) { metric in
             MetricDetailView(metric: metric)
         }

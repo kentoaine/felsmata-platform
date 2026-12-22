@@ -42,6 +42,34 @@ struct FocusSessionLogTests {
         #expect(previous.session?.titles == nil)
     }
 
+    @Test(arguments: [(10, 10), (50, 50), (90, 50), (0, 1)])
+    func lengthFollowsThePlanInTheTimerTheRecordingAndTheNextRound(planned: Int, minutes: Int) throws {
+        var log = FocusSessionLog()
+        log.start(target, at: start, minutes: planned, more: true)
+        log = try restored(log)
+        let end = Double(minutes * 60)
+        #expect(log.session?.remaining(at: start) == minutes * 60)
+        #expect(log.session?.deadline == at(end))
+        #expect(log.pending.first?.plannedMinutes == minutes)
+        log.apply(.tick, at: at(end))
+        #expect(log.session?.phase == .focusEnded && log.session?.needsActionSave == false)
+        #expect(log.pending.last?.endReason == .timerDone)
+        log.apply(.takeBreak, at: at(end + 1))
+        log.apply(.continueFocus, at: at(end + 400))
+        #expect(log.session?.minutes == minutes && log.session?.more == true)
+    }
+
+    @Test func aSessionSavedWithoutALengthKeepsTheDefault() throws {
+        let data = try JSONEncoder().encode(opened())
+        var saved = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var session = try #require(saved["session"] as? [String: Any])
+        session["plannedMinutes"] = nil
+        session["more"] = nil
+        saved["session"] = session
+        let log = try JSONDecoder().decode(FocusSessionLog.self, from: JSONSerialization.data(withJSONObject: saved))
+        #expect(log.session?.minutes == 25 && log.session?.deadline == at(1_500))
+    }
+
     @Test(arguments: [FocusSessionLog.Outcome.actionDone, .stopped, .abandoned, .timerDone])
     func openingAndEndingIdentifyTheSameAction(outcome: FocusSessionLog.Outcome) throws {
         var log = opened()

@@ -17,11 +17,6 @@ struct ConditionEstimate: Equatable {
     var headline: String? {
         score == nil ? nil : drivers.headline(level: level)
     }
-
-    /// 睡眠も回復もまだ判断できず、予定だけから出した目安かどうか。
-    var scheduleOnly: Bool {
-        score != nil && sleep.score == nil && recovery.score == nil
-    }
 }
 
 /// 今日の余裕の目安を、軸ごとに本人のふだんの値と比べて出す。診断ではない。
@@ -32,6 +27,7 @@ struct ConditionEstimate: Equatable {
 /// - 回復: HRV の対数と安静時心拍を、本人の過去 4 週間の平均とばらつきで比べる（Plews ら 2013）。
 /// - 予定: 件数・合計時間・21時以降の予定・続けて埋まっている長さ（ブッチングと同じ式）。
 /// 比べる日数が足りない軸と、今日の記録がまだない軸は点数を出さず、残りの軸で重みを配り直す。
+/// 睡眠も回復も出ない日は、予定だけで余裕を決めず、全体の点数と段階を出さない。
 enum ConditionEstimator {
     static let usualScore = 60.0
     static let weights: [ConditionAxis.Kind: Double] = [.sleep: 0.35, .recovery: 0.35, .schedule: 0.30]
@@ -52,7 +48,7 @@ enum ConditionEstimator {
             axis.score.map { (Double($0), weights[axis.kind] ?? 0) }
         }
         let totalWeight = judged.reduce(0) { $0 + $1.1 }
-        guard totalWeight > 0 else {
+        guard axes.sleep.score != nil || axes.recovery.score != nil else {
             return ConditionEstimate(score: nil, level: nil, sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
         }
         let score = clamp(judged.reduce(0) { $0 + $1.0 * $1.1 } / totalWeight)

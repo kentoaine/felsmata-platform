@@ -12,7 +12,7 @@ struct SampleTasks {
     private var unfinished: [UUID: Set<UUID>] = [:]
     private let now: Date
 
-    init(now: Date, categories: [CategoryDTO]) {
+    init(now: Date, categories: [CategoryDTO], scene: SampleScene? = nil) {
         self.now = now
         let day = Timestamp.planCalendar.startOfDay(for: now)
         func task(_ title: String, goal: String, due: Int, category: Int, source: String = "manual", nodes: [TaskNode] = []) -> TaskDTO {
@@ -49,6 +49,7 @@ struct SampleTasks {
             .init(id: UUID(), question: "添えるのは？", options: ["図", "写真"], position: 1),
         ]
         rows[3].origin = .init(kind: "mail", label: "資料の案内", excerpt: "抜粋の表示例", url: "https://example.com/")
+        scene?.arrange(&rows, now: now)
     }
 
     mutating func create(_ input: NewTaskInput) -> TaskDTO {
@@ -191,7 +192,18 @@ struct SampleTasks {
         return rows[index]
     }
 
-    func plan(events: [BusyInterval]) -> DayPlanDTO {
+    func plan(for input: SamplePlanner.Input, planner: SamplePlanner?) -> DayPlanDTO {
+        var plan = plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) })
+        guard let decision = planner?.decide(rows, input: input, windDown: plan.windDownAt) else { return plan }
+        plan.decision = decision
+        plan.blocks = decision.blocks.map {
+            PlanBlock(kind: "focus", start: $0.start, end: $0.end, taskId: $0.taskId, stepId: $0.actionId, title: $0.title)
+        }
+        plan.nextAction = decision.blocks.first.map { PlannedAction(taskId: $0.taskId, nodeId: $0.actionId, title: $0.title, start: $0.start) }
+        return plan
+    }
+
+    private func plan(events: [BusyInterval]) -> DayPlanDTO {
         let today = Timestamp.planDay(now)
         let tomorrow = Timestamp.planDay(now.addingTimeInterval(86_400))
         var blocks: [PlanBlock] = []

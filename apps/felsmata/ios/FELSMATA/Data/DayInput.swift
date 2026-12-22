@@ -39,8 +39,12 @@ struct DayInput: Encodable {
     let offerRest: Bool?
     let meals: Meals?
     let prepMinutes: Int?
-    var easeToday: Bool?
     var future: FutureInput?
+    var rest: RestLevel?
+    var dayStart: Date?
+    var tiredAt: Date?
+    var lighterUntil: Date?
+    var declined: [DayReplies.Declined]?
 
     init(now: Date, events: [BusyInterval], offerRest: Bool = false, routine: LifeRoutine = LifeRoutine(),
          callTitleWindow: Range<Date>? = nil, planningPlaces: PlanningPlaces? = nil) {

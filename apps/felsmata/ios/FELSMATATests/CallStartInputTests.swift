@@ -44,7 +44,7 @@ struct CallStartInputTests {
         #expect(call.localMemories.suffix(6).allSatisfy { $0.hasPrefix("版画実習の教材") })
         #expect(call.localMemories.allSatisfy { $0.utf16.count <= 300 })
         let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(call)) as? [String: Any])
-        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories"])
+        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest"])
         #expect(encoded["localMemories"] as? [String] == call.localMemories)
     }
 
@@ -94,7 +94,7 @@ struct CallStartInputTests {
         let day = DayInput(now: .now, events: [])
         let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(day)) as? [String: Any])
 
-        #expect(body["easeToday"] == nil)
+        for key in ["rest", "dayStart", "tiredAt", "lighterUntil", "declined"] { #expect(body[key] == nil) }
         #expect(body["offerRest"] == nil)
         #expect(body["sleep"] == nil)
         #expect(body["future"] == nil)
@@ -165,7 +165,9 @@ struct CallStartInputTests {
         let input = store.dayInput(now: now)
         #expect(input.offerRest == true)
         let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
-        #expect(Set(encoded.keys) == ["now", "events", "offerRest"])
+        #expect(Set(encoded.keys) == ["now", "events", "offerRest", "rest", "dayStart"])
+        #expect(encoded["rest"] as? String == "unknown")
+        #expect(encoded["dayStart"] as? String == "2026-12-14T22:30:00Z")
         let day = DayInput(now: now, events: [event], offerRest: input.offerRest == true)
         let call = CallStartInput(kind: .morning, day: day, localMemories: [])
         for bytes in try [APIClient.encoder.encode(day), APIClient.encoder.encode(call)] {

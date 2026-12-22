@@ -27,17 +27,29 @@ extension Store {
 
     var watchActionTitle: String? {
         switch focusTracker.session?.phase {
-        case .working, .paused, .focusEnded: focusTitles?.action
+        case .working, .paused, .focusEnded:
+            focusTitles.map { TaskCopy.timed($0.action, minutes: focusTracker.session?.minutes ?? FocusSessionLog.focusMinutes) }
         case .resting: "休憩中"
         case .breakEnded: TaskCopy.breakEnded
-        case .completed, nil: nextAction?.action.title
+        case .completed, nil:
+            nextAction.map { TaskCopy.timed($0.action.title, minutes: focusLength(of: .init(taskID: $0.task.id, nodeID: $0.action.id)).minutes) }
         }
+    }
+
+    /// 集中の長さ。いまの計画の一片、行動の見積もり、既定の順に使う。
+    func focusLength(of target: FocusTarget, offered: Int? = nil) -> (minutes: Int, more: Bool) {
+        let planned = nowCard.piece.flatMap { $0.target == target ? $0 : nil }
+            ?? plan?.decision?.blocks.filter { $0.target == target }.min { $0.start < $1.start }
+        let estimated = task(target.taskID)?.actions.first { $0.id == target.nodeID }?.minutes
+        let minutes = planned?.minutes ?? offered ?? estimated ?? FocusSessionLog.focusMinutes
+        let allowed = FocusSessionLog.allowedMinutes
+        return (min(max(minutes, allowed.lowerBound), allowed.upperBound), planned?.part.more ?? (minutes > allowed.upperBound))
     }
 
     func focusTarget(from notification: FocusReminders.Start) -> FocusTarget? {
         let taskID = notification.taskID
         let planned = plan?.blocks.first { $0.kind == "focus" && $0.taskId == taskID }?.stepId
-        let selected = plan?.nextAction.flatMap { $0.taskId == taskID ? $0.nodeId : nil }
+        let selected = nowCard.piece.flatMap { $0.taskId == taskID ? $0.actionId : nil }
         // 旧通知と翌日以降の約束には行動 ID がない。対象タスクの計画が未作成なら木の順にたどる。
         guard let nodeID = notification.nodeID ?? selected ?? planned ?? task(taskID)?.actions.first(where: { !$0.done })?.id,
               task(taskID)?.pendingAction(nodeID) != nil else { return nil }
@@ -46,13 +58,16 @@ extension Store {
 
     func startFocus(from notification: FocusReminders.Start, now: Date = .now) {
         guard let target = focusTarget(from: notification) else { return }
-        startFocus(on: target.taskID, nodeID: target.nodeID, now: now)
+        startFocus(on: target.taskID, nodeID: target.nodeID, offered: notification.minutes, now: now)
     }
 
-    func startFocus(on taskID: UUID, nodeID: UUID, now: Date = .now) {
+    /// `offered` は通知に書いた分数。計画に同じ行動があれば、いまの計画の分数を使う。
+    func startFocus(on taskID: UUID, nodeID: UUID, offered: Int? = nil, now: Date = .now) {
         guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
-        focusTracker.start(FocusTarget(taskID: taskID, nodeID: nodeID),
-                           titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now))
+        let target = FocusTarget(taskID: taskID, nodeID: nodeID)
+        let length = focusLength(of: target, offered: offered)
+        focusTracker.start(target, titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now),
+                           minutes: length.minutes, more: length.more)
         syncFocusEffects()
     }
 
@@ -74,6 +89,13 @@ extension Store {
         guard focusTracker.apply(event, at: now, nextPlace: nextPlace) else { return nil }
         syncFocusEffects()
         return event == .done ? saveFocusedAction() : nil
+    }
+
+    /// 時間を使い切ったあとに集中を閉じる。行動は完了にせず、使った時間を届けてから計画を組み直す。
+    func leaveFocus(at now: Date = .now) async {
+        handleFocus(.stop, at: now)
+        await focusTracker.flush()?.value
+        await refreshPlan()
     }
 
     func completeFromLockScreen(id: UUID, at now: Date) async {

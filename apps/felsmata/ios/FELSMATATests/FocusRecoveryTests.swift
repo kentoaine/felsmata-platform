@@ -161,7 +161,7 @@ struct FocusRecoveryTests {
         if pendingSave {
             #expect(store.focusTracker.session?.needsActionSave == true)
         } else {
-            #expect(store.watchActionTitle == action.title)
+            #expect(store.watchActionTitle == "\(action.title)・25分")
             store.handleFocus(.pause)
             #expect(store.focusTracker.session?.phase == .paused)
         }

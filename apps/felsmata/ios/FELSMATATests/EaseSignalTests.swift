@@ -2,43 +2,6 @@ import Foundation
 import Testing
 @testable import FELSMATA
 
-private func night(_ day: String, _ minutes: Double?) -> DailyMetrics {
-    DailyMetrics(day: day, sleepMinutes: minutes)
-}
-
-private func days(_ count: Int, endingBefore today: String, minutes: Double) -> [DailyMetrics] {
-    (1...count).map { night(EaseSignal.dayString($0, before: today), minutes) }
-}
-
-struct ShortSleepTests {
-    @Test func belowSixHoursIsShort() {
-        #expect(EaseSignal.isShortSleep(metrics: [night("2026-12-11", 359)], day: "2026-12-11"))
-        #expect(!EaseSignal.isShortSleep(metrics: [night("2026-12-11", 360)], day: "2026-12-11"))
-    }
-
-    @Test func ninetyMinutesBelowTheRecentAverageIsShort() {
-        let history = days(5, endingBefore: "2026-12-11", minutes: 480)
-        #expect(EaseSignal.isShortSleep(metrics: history + [night("2026-12-11", 390)], day: "2026-12-11"))
-        #expect(!EaseSignal.isShortSleep(metrics: history + [night("2026-12-11", 391)], day: "2026-12-11"))
-    }
-
-    @Test func needsThreeRecordedNightsForTheAverage() {
-        let history = days(2, endingBefore: "2026-12-11", minutes: 600)
-        #expect(!EaseSignal.isShortSleep(metrics: history + [night("2026-12-11", 400)], day: "2026-12-11"))
-    }
-
-    @Test func missingTodayRowOrSleepIsNotShort() {
-        let history = days(5, endingBefore: "2026-12-11", minutes: 480)
-        #expect(!EaseSignal.isShortSleep(metrics: history, day: "2026-12-11"))
-        #expect(!EaseSignal.isShortSleep(metrics: history + [night("2026-12-11", nil)], day: "2026-12-11"))
-    }
-
-    @Test func nightsOlderThanFourteenDaysAreIgnored() {
-        let old = (20...25).map { night(EaseSignal.dayString($0, before: "2026-12-11"), 600) }
-        #expect(!EaseSignal.isShortSleep(metrics: old + [night("2026-12-11", 400)], day: "2026-12-11"))
-    }
-}
-
 struct CycleDayTests {
     private let starts = ["2026-10-01", "2026-10-29", "2026-11-26"]
 
@@ -108,16 +71,12 @@ struct TendencyTests {
 }
 
 struct EaseTodayTests {
-    @Test func shortSleepAloneEases() {
-        #expect(EaseSignal.easeToday(shortSleep: true, cycleEnabled: false, tendency: false, cycle: .none))
-    }
-
     @Test func cycleNeedsToggleTendencyAndAnEdgeDay() {
-        #expect(EaseSignal.easeToday(shortSleep: false, cycleEnabled: true, tendency: true, cycle: .eve))
-        #expect(EaseSignal.easeToday(shortSleep: false, cycleEnabled: true, tendency: true, cycle: .start))
-        #expect(!EaseSignal.easeToday(shortSleep: false, cycleEnabled: false, tendency: true, cycle: .start))
-        #expect(!EaseSignal.easeToday(shortSleep: false, cycleEnabled: true, tendency: false, cycle: .start))
-        #expect(!EaseSignal.easeToday(shortSleep: false, cycleEnabled: true, tendency: true, cycle: .none))
+        #expect(EaseSignal.easeToday(cycleEnabled: true, tendency: true, cycle: .eve))
+        #expect(EaseSignal.easeToday(cycleEnabled: true, tendency: true, cycle: .start))
+        #expect(!EaseSignal.easeToday(cycleEnabled: false, tendency: true, cycle: .start))
+        #expect(!EaseSignal.easeToday(cycleEnabled: true, tendency: false, cycle: .start))
+        #expect(!EaseSignal.easeToday(cycleEnabled: true, tendency: true, cycle: .none))
     }
 }
 

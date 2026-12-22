@@ -87,10 +87,8 @@ struct AgreedStartTests {
         var day = plan([(task.id, 30), (task.id, 260)], from: now)
         day.blocks[0].stepId = node.id
         day.blocks[1].stepId = node.id
-        day.nextAction = PlannedAction(taskId: task.id, nodeId: node.id, title: node.title, start: day.blocks[0].start)
         let slots = Timeline.slots(plan: day, tasks: [task], now: now, calendar: calendar).filter { $0.kind == .task }
         #expect(slots.count == 1)
-        #expect(slots.first?.isNext == true)
         #expect(slots.first?.time == "翌0:20")
         #expect(slots.first?.agreedTime == "翌0:20")
         #expect(slots.first?.target?.nodeID == node.id)
@@ -124,7 +122,8 @@ struct AgreedStartTests {
         #expect(reminders.map(\.title) == ["数学の課題", "英語のスライド"])
         #expect(reminders.last?.at == slides.plannedAt)
         #expect(reminders.last?.body == "決めた時間やで。そろそろ始めよか。")
-        #expect(reminders.first?.body == "行動")
+        #expect(reminders.first?.body == "行動・25分")
+        #expect(reminders.first?.start.minutes == 25)
     }
 
     @Test func notificationCarriesTheAgreedActionAndDoesNotReuseTodaysNodeForTomorrow() throws {
@@ -135,7 +134,7 @@ struct AgreedStartTests {
         let node = UUID()
         today.blocks[0].stepId = node
         let reminder = try #require(FocusReminders.reminders(plan: today, tasks: [task], now: start).first)
-        #expect(reminder.start == FocusReminders.Start(taskID: task.id, nodeID: node))
+        #expect(reminder.start == FocusReminders.Start(taskID: task.id, nodeID: node, minutes: 25))
         #expect(FocusReminders.Start(userInfo: reminder.start.userInfo) == reminder.start)
         #expect(FocusReminders.Start(userInfo: ["taskId": task.id.uuidString, "nodeId": "invalid"]) == nil)
         task.plannedAt = start.addingTimeInterval(90_000)
@@ -188,7 +187,7 @@ struct AgreedStartTests {
         let request = FocusReminders.request(for: first, now: received)
         #expect(request.trigger == nil)
         #expect(request.content.categoryIdentifier == FocusReminders.category)
-        #expect(FocusReminders.Start(userInfo: request.content.userInfo) == .init(taskID: task.id, nodeID: nodeID))
+        #expect(FocusReminders.Start(userInfo: request.content.userInfo) == .init(taskID: task.id, nodeID: nodeID, minutes: 25))
         #expect(FocusReminders.reminders(plan: day, tasks: [task], now: received, focusing: true).isEmpty)
         #expect(FocusReminders.reminders(plan: day, tasks: [task], now: received, reminded: [task.id]).isEmpty)
         #expect(FocusReminders.reminders(plan: day, tasks: [task], now: now.addingTimeInterval(1500)).isEmpty)

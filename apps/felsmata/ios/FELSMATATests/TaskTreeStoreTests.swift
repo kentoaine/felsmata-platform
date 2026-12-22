@@ -38,14 +38,14 @@ struct TaskTreeStoreTests {
         let rows = store.timeline.filter { $0.kind == .task }
         #expect(rows.count == 3)
         #expect(rows.map(\.isAgreed) == [true, false, false])
-        #expect(rows.map(\.isNext) == [true, false, false])
         #expect(rows.first?.target?.nodeID == first.action.id)
         #expect(Set(rows.compactMap(\.target?.nodeID)).count == 3)
         #expect(store.plan?.actionCount == 3)
         #expect(first.task.progress == ActionProgress(done: 1, total: 4))
         #expect(store.plan?.spread?.first?.todayActions == 1)
         #expect(store.plan?.spread?.first?.remainingActions == 3)
-        store.plan?.nextAction = nil
+        #expect(store.laterToday(after: store.nowCard).filter { $0.kind == .task }.count == 2)
+        store.plan?.decision = DayDecision(next: .clear)
         #expect(store.nextAction == nil)
         #expect(store.watchActionTitle == nil)
     }
@@ -168,7 +168,7 @@ struct TaskTreeStoreTests {
         #expect(store.task(task.id)?.isDone == true)
         #expect(store.focusTracker.session?.needsActionSave == false)
         #expect(store.saveFocusedAction() == nil)
-        #expect(store.watchActionTitle == store.nextAction?.action.title)
+        #expect(store.watchActionTitle == store.nextAction.map { "\($0.action.title)・25分" })
         #expect(await server.requests.contains("GET /v1/tasks/\(task.id.uuidString.lowercased())"))
         #expect(await server.requests.filter { $0.hasPrefix("PATCH /v1/nodes/") }.count == 1)
         #expect(await server.recordings.map(\.endReason) == [nil, .actionDone])
@@ -211,7 +211,7 @@ struct TaskTreeStoreTests {
         await store.focusTracker.flush()?.value
         let opening = try #require(await server.recordings.first)
         #expect(opening.endReason == nil && opening.nodeId == first.action.id)
-        #expect(store.watchActionTitle == first.action.title)
+        #expect(store.watchActionTitle == "\(first.action.title)・25分")
         store.restoreFocus(now: now.addingTimeInterval(1_520))
         #expect(store.focusTracker.session?.phase == .focusEnded)
         #expect(store.nextAction?.action.id == first.action.id)

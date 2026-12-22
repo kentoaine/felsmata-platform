@@ -36,17 +36,36 @@ struct TaskNode: Codable, Identifiable, Equatable {
     }
     var origin: String?
     var archivedAt: Date?
+    var minutes: Int?
+    var preparation: Preparation?
 
     var completedWithoutDate = false
     var isSkippedPhase = false
     var done: Bool { doneAt != nil || completedWithoutDate }
 
     private enum CodingKeys: String, CodingKey {
-        case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt
+        case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt, minutes, preparation
     }
 
     static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
         lhs.position == rhs.position ? lhs.id.uuidString < rhs.id.uuidString : lhs.position < rhs.position
+    }
+}
+
+/// 先に用意された要約と資料。
+struct Preparation: Codable, Equatable {
+    let summary: String
+    let links: [URL]
+
+    init(summary: String, links: [URL] = []) {
+        self.summary = summary
+        self.links = links
+    }
+
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        summary = try fields.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        links = ((try? fields.decodeIfPresent([String].self, forKey: .links)) ?? []).compactMap(URL.secureWebPage)
     }
 }
 
@@ -166,15 +185,6 @@ struct PlannedAction: Codable, Equatable {
     var start: Double
 
     var target: FocusTarget { FocusTarget(taskID: taskId, nodeID: nodeId) }
-
-    func resolve(in tasks: [TaskItem]) -> (task: TaskItem, action: TaskNode)? {
-        guard let task = tasks.first(where: { $0.id == taskId }), let action = task.pendingAction(nodeId) else { return nil }
-        return (task, action)
-    }
-
-    func matches(_ block: PlanBlock) -> Bool {
-        block.kind == "focus" && block.taskId == taskId && block.stepId == nodeId && block.start == start
-    }
 }
 
 extension DayPlanDTO {

@@ -9,10 +9,10 @@ struct SettingsCopyTests {
 
     private static let taskCopy = [
         TaskCopy.next, TaskCopy.decomposeFailed, TaskCopy.lastAction, TaskCopy.onboarding, TaskCopy.focus, TaskCopy.takeBreak, TaskCopy.finish,
-        TaskCopy.resume, TaskCopy.stop, TaskCopy.breakEnded, TaskCopy.timerEnded, TaskCopy.continueAction, TaskCopy.begin,
-        TaskCopy.noPlan, TaskCopy.remaining(3), TaskCopy.agreed(2), TaskCopy.failedTasks(1),
+        TaskCopy.resume(minutes: 25), TaskCopy.continueLater, TaskCopy.stop, TaskCopy.breakEnded, TaskCopy.timerEnded, TaskCopy.continueAction,
+        TaskCopy.timed("見出しを書く", minutes: 10), TaskCopy.remaining(3), TaskCopy.agreed(2), TaskCopy.failedTasks(1),
         SpreadStrip.unplaced(2, complete: true), SpreadStrip.unplaced(3, complete: false),
-    ] + ["low_heavy_later", "good_heavy_morning", "sleep_heavy_later"].compactMap(ConditionReason.message)
+    ]
 
     @Test func activityCopyDoesNotLinkHealthToPerformance() {
         for text in Self.taskCopy {
@@ -22,8 +22,30 @@ struct SettingsCopyTests {
         }
     }
 
+    private static var homeCopy: [String] {
+        let now = Date.now
+        let cards: [NowCard] = [.rest(until: now), .windDown, .clear(hasOpenTasks: true), .clear(hasOpenTasks: false), .failed, .loading]
+        let reasons = DayDecision.Reason.Kind.allCases.flatMap { kind in
+            [RestLevel.usual, .veryShort].map { sleep in
+                let piece = DayDecision.Piece(actionId: UUID(), taskId: UUID(), title: "", start: 0, end: 600_000,
+                                              reasons: [.init(kind: kind, dueAt: 0, minutes: 20)])
+                return HomeCopy.reason(piece, dueAt: nil, sleep: sleep, now: now)
+            }
+        }
+        let readings = [RestLevel.usual, .short, .veryShort, .unknown].flatMap { sleep in
+            [[1], [2], [3], []].flatMap { bands -> [String] in
+                let decision = DayDecision(bands: bands.map { .init(start: 0, end: .greatestFiniteMagnitude, band: $0) },
+                                           restKnown: sleep != .unknown, limitMinutes: 200)
+                let reading = CapacityReading(sleep: sleep, shared: sleep, feeling: .tired(at: now), decision: decision, now: now)
+                return reading.changes + [reading.word, reading.sleepWord]
+            }
+        }
+        return cards.flatMap { [HomeCopy.line(for: $0), HomeCopy.heading(for: $0, now: now)] } + reasons + readings
+    }
+
     @Test func copyAvoidsAssertiveHealthClaims() {
-        for text in SettingsCopy.all + [AgentPrompts.sharing, AgentPrompts.reconnect, AgentPrompts.shareContext] + Self.requests + Self.taskCopy {
+        let prompts = [AgentPrompts.sharing, AgentPrompts.reconnect, AgentPrompts.shareContext]
+        for text in SettingsCopy.all + prompts + Self.requests + Self.taskCopy + Self.homeCopy {
             for word in Self.banned {
                 #expect(!text.contains(word), "禁止語「\(word)」")
             }
@@ -93,6 +115,10 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.healthUsage.contains("睡眠の時刻や長さ"))
         #expect(SettingsCopy.healthUsage.contains("休息の提案"))
         #expect(SettingsCopy.healthFooter.contains("選んだチームにだけ"))
+        for phrase in ["ふだんより短いかの区分", "30分単位", "「疲れた」と答えた時刻", "保存しません"] {
+            #expect(SettingsCopy.planSharing.contains(phrase))
+            #expect(SettingsCopy.healthFooter.contains(SettingsCopy.planSharing) && SettingsCopy.healthUsage.contains(SettingsCopy.planSharing))
+        }
     }
 
     @Test func placeAndRecordingGuidanceDescribeTheDataThatLeavesThePhone() {
