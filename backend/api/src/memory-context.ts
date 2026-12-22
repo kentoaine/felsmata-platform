@@ -12,6 +12,8 @@ export type PlaceKind = z.infer<typeof placeKind>;
 export const placeName = z.string().trim().min(1).max(20)
   .refine(name => !/[\p{Cc}\p{Cf}]/u.test(name) && !/\d+[.,．]\d+|\d+(?:-\d+){1,}|丁目|番地/u.test(name.normalize("NFKC")));
 
+export const weekdays = z.array(z.int().min(1).max(7)).min(1).max(7).refine(days => new Set(days).size === days.length);
+
 export const memoryContext = z.discriminatedUnion("contextKind", [
   z.strictObject({
     contextKind: z.literal("place"),
@@ -26,8 +28,7 @@ export const memoryContext = z.discriminatedUnion("contextKind", [
     context: z.strictObject({
       startMinute: z.int().min(0).max(1439),
       endMinute: z.int().min(1).max(1440).describe("終了は含まない。開始より小さいときは翌日。同じ値は不可"),
-      weekdays: z.array(z.int().min(1).max(7)).min(1).max(7).refine(days => new Set(days).size === days.length)
-        .nullable().describe("開始日の曜日。日曜1〜土曜7、重複なし。曜日を問わない場合はnull"),
+      weekdays: weekdays.nullable().describe("開始日の曜日。日曜1〜土曜7、重複なし。曜日を問わない場合はnull"),
       ...preference,
     }).refine(({ startMinute, endMinute }) => startMinute !== endMinute),
   }),

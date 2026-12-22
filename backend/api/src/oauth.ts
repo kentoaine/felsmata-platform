@@ -9,8 +9,12 @@ import { logOauthRequest, type OauthRequestEntry } from "./upstream-log";
 
 export const MCP_PATH = "/mcp";
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
-export const SCOPE = "schedule";
-const CONSENT_REQUEST_SCOPES = new Set([SCOPE, "prep", "offline_access"]);
+const SCOPE = "schedule";
+/** 暮らしの候補と下準備の書き込み。クライアントが求め、本人が同意した接続にだけ付ける。 */
+const CONTEXT_SCOPE = "context";
+export const FULL_SCOPE = `${SCOPE} ${CONTEXT_SCOPE}`;
+const GRANTED_SCOPES = new Set([SCOPE, FULL_SCOPE]);
+const CONSENT_REQUEST_SCOPES = new Set([SCOPE, CONTEXT_SCOPE, "prep", "offline_access"]);
 const ACCESS_TTL_SECONDS = 3600;
 const MAX_FORM_BYTES = 16 * 1024;
 const CLIENT_DOCUMENT_BYTES = 10 * 1024;
@@ -62,9 +66,9 @@ function protectedResourceMetadata(origin: string) {
   return {
     resource: resourceUrl(origin),
     authorization_servers: [origin],
-    scopes_supported: [SCOPE],
+    scopes_supported: [SCOPE, CONTEXT_SCOPE],
     bearer_methods_supported: ["header"],
-    resource_name: "FELSMATA の今後の作業予定とタスクの読み取り、Inbox への候補の追加。結果の書き戻しはなく、健康の数値や通話の内容は渡しません。",
+    resource_name: "FELSMATA の今後の作業予定とタスクの読み取り、Inbox への候補の追加。許可した接続だけが、暮らし・進め方の候補と下準備を渡せます。健康の数値や通話の内容は渡しません。",
   };
 }
 
@@ -81,7 +85,7 @@ function authorizationServerMetadata(origin: string) {
     code_challenge_methods_supported: ["S256"],
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
-    scopes_supported: [SCOPE],
+    scopes_supported: [SCOPE, CONTEXT_SCOPE],
     client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
   };
@@ -220,7 +224,9 @@ const approveResult = z.discriminatedUnion("status", [
   z.object({ status: z.literal("locked"), client_name: z.string() }),
   z.object({ status: z.literal("expired") }),
 ]);
-const pendingRequest = z.object({ client_name: z.string(), redirect_uri: z.string(), remaining: z.number().int() }).nullable();
+const pendingRequest = z.object({
+  client_name: z.string(), redirect_uri: z.string(), scope: z.string(), remaining: z.number().int(),
+}).nullable();
 const tokenResult = z.union([z.object({ scope: z.string() }), z.object({ error: z.literal("invalid_grant"), reason: z.string().optional() })]);
 
 async function issueTokens(c: Context<AppEnv>, db: Db, rpc: "fm_oauth_exchange" | "fm_oauth_refresh", args: Record<string, string>): Promise<OauthOutcome> {
@@ -233,7 +239,7 @@ async function issueTokens(c: Context<AppEnv>, db: Db, rpc: "fm_oauth_exchange" 
       : { p_access_hash: await sha256Hex(access), p_new_refresh_hash: await sha256Hex(refresh) }),
   }, tokenResult);
   if ("error" in result) return { ...tokenError(c, "invalid_grant"), invalid_grant_reason: result.reason ?? "unknown" };
-  if (result.scope !== SCOPE) return tokenError(c, "invalid_grant");
+  if (!GRANTED_SCOPES.has(result.scope)) return tokenError(c, "invalid_grant");
   const response = c.json({
     access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL_SECONDS, refresh_token: refresh, scope: result.scope,
   }, 200, { ...CORS, "Cache-Control": "no-store", Pragma: "no-cache" });
@@ -293,11 +299,12 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
   }
   if (query.resource !== undefined && !sameResource(query.resource, origin)) return fail("invalid_target");
   if (!scopes.every((scope) => CONSENT_REQUEST_SCOPES.has(scope))) return fail("invalid_scope");
+  const scope = scopes.includes(CONTEXT_SCOPE) ? FULL_SCOPE : SCOPE;
   const request = await db.rpc("fm_oauth_begin", {
     p_client_id: client.id, p_client_name: client.name, p_redirect_uri: redirectUri,
-    p_challenge: query.code_challenge, p_state: state, p_scope: SCOPE,
+    p_challenge: query.code_challenge, p_state: state, p_scope: scope,
   }, z.uuid());
-  const response = authorizePage({ clientName: client.name, redirect, request });
+  const response = authorizePage({ clientName: client.name, redirect, request, writesContext: scope === FULL_SCOPE });
   return { response, result: "page", ...facts };
 }
 
@@ -317,7 +324,7 @@ async function postAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutco
   if (!pending) return failure(problemPage("expired"), "expired");
   const redirect = formRedirect(pending.redirect_uri);
   if (!redirect) return failure(problemPage("request"), "unknown_client_or_redirect");
-  const page = { clientName: pending.client_name, redirect, request: request.data };
+  const page = { clientName: pending.client_name, redirect, request: request.data, writesContext: pending.scope === FULL_SCOPE };
   if (!await withinLimit(c, "approve")) return failure(authorizePage({ ...page, problem: "busy" }), "busy");
   const hmacKey = c.env.OAUTH_CODE_HMAC_KEY;
   if (!hmacKey || hmacKey.length < 32) {
