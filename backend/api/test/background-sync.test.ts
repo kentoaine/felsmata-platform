@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as pushes from "../src/apns";
+import { callRulesInput } from "../src/scheduler";
 import { fakeDb, request, userId } from "./group-request";
 import { apns, apnsByEnvironment, DAY, env, hostsOf, rules, scheduler, start, token } from "./ring-support";
 
@@ -70,7 +71,7 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
   const wakeMinutesByWeekday = [480, 420, 420, 435, 450, 465, 495];
   const body = { ...daily, wakeMinutesByWeekday, place, aiConsent: true };
   const path = "/v1/calls/schedule";
-  const profile = { morning_call_auto: false, evening_call_auto: false, evening_call_minutes: 1320,
+  const profile = { ring_for_calls: true, morning_call_auto: false, evening_call_auto: false, evening_call_minutes: 1320,
     wake_minutes: 450, ai_consent_version: "ai-v2", ai_consent_at: observedAt };
 
   it("端末が曜日の目安を送れないときも、本人のおまかせ設定と起床時刻で次の朝を返す", async () => {
@@ -91,7 +92,7 @@ describe("PUT /v1/calls/schedule の同期情報", () => {
     expect(await response.json()).toEqual({ calls: await object.scheduled() });
     const previous = await object.scheduled();
     expect((await send("PUT", path, daily)).status).toBe(200);
-    expect(values.get("rules")).toEqual({ ...daily, avoidCalls: [], morningCallAuto: false, eveningCallAuto: false, wakeMinutes: 450 });
+    expect(values.get("rules")).toEqual({ ...callRulesInput.parse(daily), avoidCalls: [], morningCallAuto: false, eveningCallAuto: false, wakeMinutes: 450 });
     expect(await object.scheduled()).toEqual(previous);
   });
 

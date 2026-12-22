@@ -107,7 +107,7 @@ it("PUT /v1/calls/schedule は合意を含む保存後の着信だけを時刻�
   vi.useRealTimers();
   const now = Date.now();
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
-  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]], ["fm_profiles", [{ wake_minutes: 450, evening_call_minutes: null }]]]));
+  fakeDb(new Map<string, unknown>([["fm_tasks", [{ planned_at: at(15) }]], ["fm_profiles", [{ ring_for_calls: true, wake_minutes: 450, evening_call_minutes: null }]]]));
   const { object } = scheduler(await env("SCHEDULE"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const response = await request("PUT", "/v1/calls/schedule", {
@@ -589,12 +589,14 @@ describe("CallScheduler の取りかかりの電話", () => {
     expect(alarmAt()).toBeNull();
   });
 
-  it("規則が届く前は環境のタイムゾーンを使い、届いた後は送信済みの時刻も利用者の現地日付で数え直す", async () => {
+  it("設定が届くまでは鳴らさず、規則の変更後は送信済みの時刻も利用者の現地日付で数え直す", async () => {
     apns(200);
     const state = scheduler({ ...await env("KEYNUDGE08"), TIME_ZONE: "UTC" });
     const { object, alarmAt } = state;
     await object.setDevice(token, "production");
     await object.setAgreed([...today, extra]);
+    expect(await object.scheduled()).toEqual([]);
+    await object.setRules({ ...schedule, timeZone: "UTC" });
     await sendNudges(state, today);
     expect(alarmAt()).toBe(extra + NUDGE_AFTER_MS);
     await object.setRules(schedule);

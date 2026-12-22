@@ -1,5 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { planDateFor } from "@felsmata/rhythm";
 import { AI_CONSENT_VERSION } from "../ai-consent";
@@ -23,6 +23,7 @@ const profilePatch = z.object({
   bedtimeMinutes: z.number().int().min(1200).max(1680).optional(),
   wakeMinutes: z.number().int().min(240).max(720).optional(),
   morningCallMinutes: z.number().int().min(240).max(780).nullable().optional(),
+  ringForCalls: z.boolean().optional(),
   morningCallAuto: z.boolean().optional(),
   eveningCallMinutes: z.number().int().min(1080).max(1560).nullable().optional(),
   eveningCallAuto: z.boolean().optional(),
@@ -61,7 +62,56 @@ export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
   return created;
 }
 
+function settings(row: ProfileRow) {
+  return {
+    displayName: row.display_name, lifeContext: row.life_context, bedtimeMinutes: row.bedtime_minutes, wakeMinutes: row.wake_minutes,
+    morningCallMinutes: row.morning_call_minutes, morningCallAuto: row.morning_call_auto,
+    eveningCallMinutes: row.evening_call_minutes, eveningCallAuto: row.evening_call_auto,
+    ringForCalls: row.ring_for_calls ?? false, metricSources: row.metric_sources, onboarded: row.onboarded_at !== null,
+  };
+}
+
+async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatch>) {
+  const db = c.var.db;
+  await loadProfile(db, c.var.user.userId);
+  const eveningAuto = patch.eveningCallAuto ?? (patch.eveningCallMinutes == null ? undefined : false);
+  const now = new Date().toISOString();
+  if (patch.ringForCalls === false) await schedulerFor(c.env, c.var.user.userId).setRingForCalls(false, Date.parse(now));
+  const [updated] = await db.update("fm_profiles", `user_id=eq.${c.var.user.userId}`, {
+    ...(patch.aiConsent === undefined ? {} : {
+      ai_consent_version: patch.aiConsent.enabled ? patch.aiConsent.version : null,
+      ai_consent_at: patch.aiConsent.enabled ? now : null,
+    }),
+    ...(patch.displayName === undefined ? {} : { display_name: patch.displayName }),
+    ...(patch.lifeContext === undefined ? {} : { life_context: patch.lifeContext }),
+    ...(patch.bedtimeMinutes === undefined ? {} : { bedtime_minutes: patch.bedtimeMinutes }),
+    ...(patch.wakeMinutes === undefined ? {} : { wake_minutes: patch.wakeMinutes }),
+    ...(patch.ringForCalls === undefined ? {} : { ring_for_calls: patch.ringForCalls }),
+    ...(patch.morningCallMinutes === undefined ? {} : { morning_call_minutes: patch.morningCallMinutes }),
+    ...(patch.morningCallAuto === undefined ? {} : { morning_call_auto: patch.morningCallAuto }),
+    ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
+    ...(eveningAuto === undefined ? {} : { evening_call_auto: eveningAuto }),
+    ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
+    ...(patch.onboarded ? { onboarded_at: now } : {}),
+    updated_at: now,
+  }, profileRow);
+  if (!updated) throw new HttpError(502, "database_error");
+  if (patch.ringForCalls === true) await schedulerFor(c.env, c.var.user.userId).setRingForCalls(true, Date.parse(now));
+  if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(Date.parse(now));
+  if (patch.aiConsent?.enabled) indexAfterSave(c);
+  if (patch.categories && patch.categories.length > 0) {
+    await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
+  }
+  const categories = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
+  return { profile: updated, categories };
+}
+
 export const profile = new Hono<AppEnv>()
+  .get("/profile", async (c) => c.json(settings(await loadProfile(c.var.db, c.var.user.userId))))
+  .patch("/profile", zValidator("json", profilePatch), async (c) => {
+    const { profile } = await saveProfile(c, c.req.valid("json"));
+    return c.json(settings(profile));
+  })
   .get("/me", async (c) => {
     const db = c.var.db;
     const [me, categories] = await Promise.all([
@@ -71,35 +121,7 @@ export const profile = new Hono<AppEnv>()
     return c.json({ profile: me, categories });
   })
   .put("/me", zValidator("json", profilePatch), async (c) => {
-    const db = c.var.db;
-    const patch = c.req.valid("json");
-    await loadProfile(db, c.var.user.userId);
-    const eveningAuto = patch.eveningCallAuto ?? (patch.eveningCallMinutes == null ? undefined : false);
-    const now = new Date().toISOString();
-    const [updated] = await db.update("fm_profiles", `user_id=eq.${c.var.user.userId}`, {
-      ...(patch.aiConsent === undefined ? {} : {
-        ai_consent_version: patch.aiConsent.enabled ? patch.aiConsent.version : null,
-        ai_consent_at: patch.aiConsent.enabled ? now : null,
-      }),
-      ...(patch.displayName === undefined ? {} : { display_name: patch.displayName }),
-      ...(patch.lifeContext === undefined ? {} : { life_context: patch.lifeContext }),
-      ...(patch.bedtimeMinutes === undefined ? {} : { bedtime_minutes: patch.bedtimeMinutes }),
-      ...(patch.wakeMinutes === undefined ? {} : { wake_minutes: patch.wakeMinutes }),
-      ...(patch.morningCallMinutes === undefined ? {} : { morning_call_minutes: patch.morningCallMinutes }),
-      ...(patch.morningCallAuto === undefined ? {} : { morning_call_auto: patch.morningCallAuto }),
-      ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
-      ...(eveningAuto === undefined ? {} : { evening_call_auto: eveningAuto }),
-      ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
-      ...(patch.onboarded ? { onboarded_at: now } : {}),
-      updated_at: now,
-    }, profileRow);
-    if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(Date.parse(now));
-    if (patch.aiConsent?.enabled) indexAfterSave(c);
-    if (patch.categories && patch.categories.length > 0) {
-      await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
-    }
-    const categories = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
-    return c.json({ profile: updated, categories });
+    return c.json(await saveProfile(c, c.req.valid("json")));
   })
   .get("/condition", async (c) => {
     const days = await c.var.db.select("fm_condition_daily", "select=*&order=day.desc&limit=370", conditionRow);
