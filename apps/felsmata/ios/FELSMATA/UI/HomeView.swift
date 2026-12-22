@@ -116,11 +116,11 @@ struct HomeView: View {
     }
 
     private func cheer() {
-        withAnimation(.easeOut(duration: 0.2)) { cheering = true }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = true }
         pop()
         Task {
             do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
-            withAnimation(.easeOut(duration: 0.2)) { cheering = false }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = false }
         }
     }
 
@@ -151,7 +151,7 @@ struct BubbleText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 15, weight: .semibold))
+            .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 16)
             .padding(.top, 11)
             .padding(.bottom, 11 + SpeechBubble.tail)
@@ -187,6 +187,7 @@ private struct SpeechBubble: Shape {
 
 private struct TimelineRow: View {
     @Environment(Store.self) private var store
+    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth = 20
     let slot: Slot
     let isFirst: Bool
     let isLast: Bool
@@ -226,7 +227,7 @@ private struct TimelineRow: View {
                     .padding(.vertical, 4)
                     .background(Theme.bg)
             }
-            .frame(width: 20)
+            .frame(width: symbolWidth)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 if let agreed = slot.agreedTime {

@@ -53,7 +53,7 @@ enum HomeCopy {
         case .mustToday: return "今日のうちに進めたい分"
         case .agreed: return "自分で決めた時間"
         // 睡眠が短い日だけ睡眠の話をする。ほかの理由で抑えた日は、理由を言わない。
-        case .shortRest: return sleep == .short || sleep == .veryShort ? "睡眠がふだんより短めなので小さめに" : "今日は控えめに"
+        case .shortRest: return sleep == .short || sleep == .veryShort ? "睡眠が短めなので小さめに" : "今日は控えめに"
         case .unknownRest: return "睡眠の記録がないので控えめに"
         case .suitsTime: return "進めやすい時間帯"
         case .suitsPlace: return "この場所でできる"

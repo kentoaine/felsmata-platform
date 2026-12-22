@@ -77,6 +77,7 @@ struct CapacityReadingTests {
         #expect(reading(.unknown, bands: []).word == "記録なし")
         #expect(reading(.short, feeling: .good).word == "元気")
         #expect(reading(.usual, feeling: .tired(at: now)).word == "疲れた・控えめ")
+        #expect(reading(.usual, bands: [1, 0]).word == "このあとは軽め")
     }
 
     @Test func aDayEasedForAnotherReasonNeverSaysWhy() {

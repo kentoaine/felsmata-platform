@@ -15,7 +15,7 @@ struct NowCardView: View {
                     state
                 }
             }
-            .padding(20)
+            .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
             .dimmedWhenDisabled(store.replies.held != nil)

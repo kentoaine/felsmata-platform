@@ -3,15 +3,16 @@ import SwiftUI
 /// 日付の横に置く、余力の小さい帯。
 struct CapacityStrip: View {
     @Environment(Store.self) private var store
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let capacity = store.capacity
         Button(action: store.showCapacity) {
             HStack(spacing: 8) {
-                if let bands = capacity.decision?.bands, !bands.isEmpty {
+                if !typeSize.isAccessibilitySize, let bands = capacity.decision?.bands, !bands.isEmpty {
                     CapacityBands(bands: bands, now: capacity.now).frame(width: 56, height: 16)
                 }
-                Text(capacity.word).lineLimit(1)
+                Text(capacity.word).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading)
                 Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.text3)
             }
             .font(.footnote.weight(.semibold))
@@ -24,9 +25,7 @@ struct CapacityStrip: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
         .accessibilityLabel("今日の余力、\(capacity.word)")
-        .accessibilityAddTraits(.isButton)
         .accessibilityHint("何を見て計画を変えたかを開く")
     }
 }
@@ -81,12 +80,7 @@ struct CapacitySheet: View {
                         .padding(16)
                         .card()
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("このあとの余力、\(capacity.word)")
-                    }
-                    section("計画をどう変えたか") {
-                        ForEach(capacity.changes, id: \.self) { line in
-                            row(line, symbol: "slider.horizontal.below.rectangle", tint: Theme.action)
-                        }
+                        .accessibilityLabel("余力、\(capacity.word)")
                     }
                     section("何を見たか") {
                         row("睡眠", symbol: "moon.fill", tint: Theme.lavender, value: capacity.sleepWord)
@@ -95,6 +89,11 @@ struct CapacitySheet: View {
                         }
                         if let word = capacity.feelingWord {
                             row("あなたの言葉", symbol: "bubble.left.fill", tint: Theme.lavender, value: word)
+                        }
+                    }
+                    section("計画をどう変えたか") {
+                        ForEach(capacity.changes, id: \.self) { line in
+                            row(line, symbol: "slider.horizontal.3", tint: Theme.action)
                         }
                     }
                     section("いまの調子") { feelings }

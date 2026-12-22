@@ -16,6 +16,11 @@ struct CapacityReading: Equatable {
 
     private var shapesPlan: Bool { decision?.bands.isEmpty == false }
 
+    /// 今から先で一番高い余力の段階。
+    private var highestAhead: Int {
+        decision?.bands.filter { $0.end / 1000 > now.timeIntervalSince1970 }.map(\.band).max() ?? 0
+    }
+
     var word: String {
         switch feeling {
         case .tired: return shapesPlan ? "疲れた・控えめ" : "疲れた"
@@ -27,7 +32,8 @@ struct CapacityReading: Equatable {
         case .unknown: "記録なし"
         case .usual: nil
         }
-        guard shapesPlan, shared != .usual else { return seen ?? "ふだんどおり" }
+        guard shapesPlan else { return seen ?? "ふだんどおり" }
+        if shared == .usual { return seen ?? (highestAhead <= 1 ? "このあとは軽め" : "ふだんどおり") }
         return seen.map { $0 + "・控えめ" } ?? "控えめの日"
     }
 
@@ -59,10 +65,9 @@ struct CapacityReading: Equatable {
             lines.append("\(ClockTime.text(lighterUntil))までは軽いものだけ")
         }
         if !decision.restKnown { lines.append("睡眠の記録がないので、控えめに見積もり") }
-        let highest = decision.bands.filter { $0.end / 1000 > now.timeIntervalSince1970 }.map(\.band).max() ?? 0
-        if highest <= 1 {
+        if highestAhead <= 1 {
             lines.append("このあとは軽い作業が中心")
-        } else if highest == 2 || shared == .short || shared == .veryShort {
+        } else if highestAhead == 2 || shared == .short || shared == .veryShort {
             lines.append("重い作業は1回25分まで")
         }
         if let limit = decision.limitMinutes, limit > 0 { lines.append("今日の作業は合わせて\(ClockTime.duration(minutes: limit))まで") }
