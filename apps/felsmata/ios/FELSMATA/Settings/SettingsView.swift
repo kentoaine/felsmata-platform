@@ -90,7 +90,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-close")
                 }
             }
-            .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリ・生活の時間帯・食事と支度の設定を消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
+            .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリ・生活の時間帯・食事と支度の設定・渡しかけの文章を消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("消す", role: .destructive) {
                     do {
                         try store.eraseLocalRecords()
