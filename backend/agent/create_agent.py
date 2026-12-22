@@ -104,7 +104,7 @@ def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
             "type": "object",
             "properties": {
                 argument: {"type": "string", "description": when + "「2026-12-12 19:00」の形。"},
-                "minutes": {"type": "integer", "description": "25分の集中を1回確かめる。必ず25を指定する。省略時も25。"},
+                "minutes": {"type": "integer", "description": "案にある行動の分数。分割しているときはその一片だけ。省略時は25。"},
             },
             "required": ["start"] if argument == "start" else [],
         },
@@ -113,9 +113,9 @@ def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
 
 TOOLS = {tool["name"]: tool for tool in (
     NOTE_TOOL,
-    slot_tool("check_slot", "指定時刻から25分の集中が1回取れるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
+    slot_tool("check_slot", "指定時刻から指定した分数の集中が1回取れるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
               "start", "確かめたい開始日時。"),
-    slot_tool("find_slots", "指定時刻以降に25分の集中が1回取れる開始候補を時刻順に最大3つ返す。",
+    slot_tool("find_slots", "指定時刻以降に指定した分数の集中が1回取れる開始候補を時刻順に最大3つ返す。",
               "after", "この日時以降で探す。省略時はいまから。"),
 )}
 
