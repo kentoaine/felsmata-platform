@@ -10,6 +10,7 @@ import { HttpError } from "./http";
 import { catchUpMemoryIndex } from "./memory-background";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
+import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
 import { groupMeetings } from "./routes/group-meetings";
 import { consentPath, draftPath, groupMuripo } from "./routes/group-muripo";
@@ -19,6 +20,7 @@ import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
 import { groupTasks } from "./routes/group-tasks";
+import { ingestions } from "./routes/ingestions";
 import { mcp } from "./routes/mcp";
 import { memories } from "./routes/memories";
 import { notion, notionCallback } from "./routes/notion";
@@ -80,6 +82,8 @@ const v1 = new Hono<AppEnv>()
   .route("/", placeSuggestions)
   .route("/", calls)
   .route("/", memories)
+  .route("/", context)
+  .route("/", ingestions)
   .route("/", schedule)
   .route("/", oura)
   .route("/", notion);

@@ -42,7 +42,7 @@ export class FakeMcpDb {
     const token = this.tokens.get(tokenHash);
     const grant = token ? this.grants.get(token.grantId) : undefined;
     if (!token || !grant || token.kind !== "access" || token.expiresAt <= Date.now() || grant.revoked) return null;
-    return grant.scope === "schedule" ? grant : null;
+    return ["schedule", "schedule context"].includes(grant.scope) ? grant : null;
   }
 
   private issue(grantId: string, args: Args, refreshKey: string) {
@@ -74,7 +74,7 @@ export class FakeMcpDb {
       case "fm_oauth_request": {
         const r = this.requests.get(text(args, "p_request").toLowerCase());
         return r && r.expiresAt > Date.now()
-          ? { client_name: r.clientName, redirect_uri: r.redirectUri, remaining: Math.max(0, 5 - r.attempts) } : null;
+          ? { client_name: r.clientName, redirect_uri: r.redirectUri, scope: r.scope, remaining: Math.max(0, 5 - r.attempts) } : null;
       }
       case "fm_oauth_approve": {
         const r = this.requests.get(text(args, "p_request").toLowerCase());

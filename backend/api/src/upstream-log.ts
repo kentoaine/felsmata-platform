@@ -13,7 +13,7 @@ const tables = [
   ...connectorTables,
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_task_questions", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
-  "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",
+  "fm_context_items", "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",
   "fm_group_meetings",
   "fm_placements", "fm_place_prompts", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
@@ -21,6 +21,7 @@ const tables = [
 const rpcs = [
   ...connectorRpcs,
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
+  "fm_mcp_share_context", "fm_mcp_context_gaps", "fm_mcp_attach_preparation", "fm_reply_context", "fm_save_ingestion",
   "fm_mcp_pairing_offer", "fm_replace_day_assignments", "fm_mcp_schedule",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",

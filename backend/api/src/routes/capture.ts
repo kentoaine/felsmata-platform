@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import type { Env } from "../env";
-import { sha256Hex } from "../hash";
+import { derivedIds } from "../hash";
 import { HttpError } from "../http";
 import { indexAfterSave } from "../memory-background";
 import { taskWithSteps } from "../models";
@@ -28,11 +28,6 @@ function extract(env: Env, transcript: string) {
   });
 }
 
-async function taskIdPrefix(userId: string, captureId: string) {
-  const hex = await sha256Hex(`watch-capture:${userId}:${captureId.toLowerCase()}`);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 31)}`;
-}
-
 async function uniqueCandidates(env: Env, transcript: string) {
   const result = await extract(env, transcript);
   const unique = new Map<string, z.infer<typeof candidate>>();
@@ -45,8 +40,7 @@ async function uniqueCandidates(env: Env, transcript: string) {
 }
 
 async function extractToInbox(db: Db, env: Env, userId: string, captureId: string, transcript: string) {
-  const prefix = await taskIdPrefix(userId, captureId);
-  const idFor = (index: number) => prefix + index.toString(16);
+  const idFor = await derivedIds(`watch-capture:${userId}:${captureId.toLowerCase()}`);
   const ids = Array.from({ length: MAX_TASKS }, (_, index) => idFor(index));
   const savedTasks = () => db.select(
     "fm_tasks", `select=*,fm_task_steps(*)&source=eq.watch&id=in.(${ids.join(",")})&order=id.asc&fm_task_steps.order=position.asc`, taskWithSteps,
