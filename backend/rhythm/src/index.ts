@@ -1,5 +1,9 @@
 export * from "./types.js";
-export { cognitiveLoad, personalizedEstimate, type EffortSample } from "./task-estimates.js";
+export { cognitiveLoad, effortRatios, type EffortSample, type TaskLoad } from "./task-estimates.js";
+export {
+  ACTION_MINUTES, ACTION_PLACES, AI_ASSISTS, ESTIMATE_SOURCES, actionMinutes, demandForLoad, fitToPhase,
+  type ActionDemand, type ActionPlace, type ActionWork, type AiAssist, type Demand, type EstimateSource,
+} from "./action-work.js";
 export {
   MAX_TASK_MINUTES, TASK_KINDS, estimateTask, planSteps, splitPhaseMinutes,
   type PhaseWeight, type TaskEstimate, type TaskKind, type TaskKindSpec, type TaskPhaseSpec,
@@ -30,7 +34,7 @@ export { planChanges } from "./plan-changes.js";
 export { delayedTaskProposals, estimateThroughput, type DelayedTaskProposal, type ThroughputEstimate } from "./planning-history.js";
 export { DEFAULT_PROFILE, MIN_SLEEP_NEED_MINUTES, sleepWindow } from "./sleep.js";
 export { nextAction, pendingActions } from "./actions.js";
-export { FOCUS_MS, focusSlots, breakAfter } from "./focus-time.js";
+export { FOCUS_MS, MAX_FOCUS_MINUTES, focusSlots, breakAfter } from "./focus-time.js";
 export { withoutInterval } from "./day.js";
 export { allocateDeadlines } from "./deadlines.js";
 export { NAP_DEBT_MINUTES, napInterval } from "./slots.js";

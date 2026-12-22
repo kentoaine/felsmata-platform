@@ -13,19 +13,19 @@ export function cognitiveLoad(title: string, reported?: number | null) {
   return { rating, source: "estimated" as const };
 }
 
-export interface EffortSample { estimatedMinutes: number; actualMinutes: number }
+export interface EffortSample { kind: string; estimatedMinutes: number; actualMinutes: number }
 
-/** Median of actual/original ratios across at least three completed personal tasks. */
-export function personalizedEstimate(
-  estimatedMinutes: number | null | undefined, history: readonly EffortSample[], override?: number | null,
-): number | undefined {
-  if (typeof override === "number" && Number.isInteger(override) && override >= 1 && override <= 1440) return override;
-  if (typeof estimatedMinutes !== "number" || !Number.isInteger(estimatedMinutes) || estimatedMinutes <= 0) return undefined;
-  const ratios = history.filter(s => Number.isInteger(s.estimatedMinutes) && s.estimatedMinutes > 0
-    && Number.isInteger(s.actualMinutes) && s.actualMinutes > 0)
-    .map(s => s.actualMinutes / s.estimatedMinutes).sort((a, b) => a - b);
-  if (ratios.length < 3) return undefined;
-  const lower = ratios[Math.floor((ratios.length - 1) / 2)], upper = ratios[Math.floor(ratios.length / 2)];
-  if (lower === undefined || upper === undefined) return undefined;
-  return Math.min(1440, Math.max(1, Math.round(estimatedMinutes * (lower + upper) / 2)));
+const PRIOR_SAMPLES = 3;
+const RATIO_LIMITS = { min: 0.5, max: 2 } as const;
+
+/** 種類ごとの実績÷見積もり。見積もりどおりの3件を初めから持つものとして平均し、1件目から少しずつ動かす。 */
+export function effortRatios(samples: readonly EffortSample[]): Map<string, number> {
+  const ratios = new Map<string, number[]>();
+  for (const { kind, estimatedMinutes, actualMinutes } of samples) {
+    if (!(estimatedMinutes > 0) || !(actualMinutes > 0)) continue;
+    const ratio = Math.min(RATIO_LIMITS.max, Math.max(RATIO_LIMITS.min, actualMinutes / estimatedMinutes));
+    ratios.set(kind, [...ratios.get(kind) ?? [], ratio]);
+  }
+  return new Map([...ratios].map(([kind, values]) =>
+    [kind, (PRIOR_SAMPLES + values.reduce((sum, value) => sum + value, 0)) / (PRIOR_SAMPLES + values.length)]));
 }
