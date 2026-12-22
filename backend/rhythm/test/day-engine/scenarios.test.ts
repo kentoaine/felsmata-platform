@@ -3,6 +3,13 @@ import { decideDay, type Rest } from "../../src/index.js";
 import { at, minute } from "./fixtures.js";
 import { student } from "./student.js";
 
+it("朝の目安に端数が出ても、本文前半を25分続けてから別の課題に移る", () => {
+  const result = decideDay(student(at(8), "usual"));
+  expect(result.blocks.filter(b => b.title === "本文前半")).toMatchObject([
+    { start: at(9, 55), end: at(10, 20), part: { index: 1, more: false } },
+  ]);
+});
+
 it("同じ授業の日に通常・寝不足・記録なしで朝の組み方が変わる", () => {
   const plans = (["usual", "very_short", "unknown"] satisfies Rest[]).map(rest => decideDay(student(at(8), rest)));
   const [usual, short, unknown] = plans;

@@ -154,11 +154,19 @@ it("睡眠の記録がなければ高を出さず、24時間より先の締切�
   expect(urgent.blocks.every(b => b.reasons.some(r => r.kind === "must_today"))).toBe(true);
 });
 
-it("必須の端数で10分未満を次の行動に足さず、目安を超えて詰めない", () => {
+it("必須の端数で10分未満を足さず、目安に達する最後の25分を切らない", () => {
   const actions = Array.from({ length: 6 }, (_, i) => action("a", 25, 3, i));
   const result = decideDay(input({ tasks: [task("a", at(41), ...actions)], days: [day(), day(1)] }));
-  expect(result.blocks.map(b => (b.end - b.start) / minute)).toEqual([25, 25, 25, 15]);
-  expect(result.outlooks[0]?.todayMinutes).toBe(90);
+  expect(result.blocks.map(b => (b.end - b.start) / minute)).toEqual([25, 25, 25, 25]);
+  expect(result.outlooks[0]?.todayMinutes).toBe(100);
+});
+
+it("先頭の20分も目安だけでは分割せず、1日の上限が迫るときだけ短くする", () => {
+  const plan = input({ tasks: [task("a", at(41), action("a", 20))], days: [day(), day(1)] });
+  expect(decideDay(plan).blocks).toMatchObject([{ start: at(8), end: at(8, 20), part: { more: false } }]);
+  expect(decideDay({ ...plan, doneMinutesToday: 290 }).blocks).toMatchObject([
+    { start: at(8), end: at(8, 10), part: { more: true } },
+  ]);
 });
 
 it("軽いのにと答えた時間内に同じ行動の10分片を並べて戻さない", () => {
