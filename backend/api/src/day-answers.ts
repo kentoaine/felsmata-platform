@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { optionHash, recordFor } from "./answer-record";
+import { type answerRecord, optionHash, recordFor } from "./answer-record";
 import { contextByIds, listContext } from "./context-items";
 import type { Choice, QuestionState } from "./day-questions";
 import type { Db } from "./db";
@@ -19,7 +19,10 @@ export async function loadQuestions(db: Db, now: string): Promise<QuestionState>
 }
 
 export async function saveAnswer(db: Db, id: string, choice: Choice) {
-  const { hash, effect } = await recordFor(id, choice);
+  return saveRecord(db, await recordFor(id, choice));
+}
+
+export async function saveRecord(db: Db, { id, hash, effect }: z.infer<typeof answerRecord>) {
   const result = await db.rpc("fm_answer_day_question", {
     p_id: id, p_hash: hash, p_effect: effect,
   }, z.enum(["applied", "replayed", "conflict"]));

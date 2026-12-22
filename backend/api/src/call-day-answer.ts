@@ -6,7 +6,7 @@ import type { Selection } from "./day-questions";
 import { compact, spokenWindow, unclear } from "./placement-rule";
 
 const option = answerRecord.omit({ id: true }).extend({ key: z.string(), label: z.string() });
-export const storedPrompt = z.strictObject({ id: z.string(), options: option.array().optional() });
+export const storedPrompt = z.strictObject({ id: z.string(), options: option.array().optional(), localHash: z.hash("sha256").optional() });
 type StoredOption = z.infer<typeof option>;
 type StoredPrompt = z.infer<typeof storedPrompt>;
 
@@ -64,7 +64,7 @@ async function decidedDate(id: string, speech: string, date: StoredOption, now: 
   return { record, label: "締切を" + value + "にする", local: undefined };
 }
 
-async function eveningTime(id: string, hash: string, lines: string[], zone: string) {
+export async function eveningTime(id: string, hash: string, lines: string[], zone: string) {
   const day = z.iso.date().safeParse(id.slice("evening-".length)).data;
   if (!day) return;
   const opening = lines.map(compact).find(line => line.startsWith("キャラクター:") && line.includes("予定"));

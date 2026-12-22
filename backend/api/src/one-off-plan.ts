@@ -67,6 +67,10 @@ function confirmed(candidate: Candidate, lines: string[], started: number, zone:
     && atLocal(day, end + (end < start ? 1440 : 0), zone) === Date.parse(endAt);
 }
 
+export function localOneOff(callId: string, title: string, startAt: string, endAt: string | null, id: string = crypto.randomUUID()): CallItemRow {
+  return { id, call_id: callId, item_group: "plan", title: title.trim(), accepted: null, detail: { startAt, oneOff: { endAt } } };
+}
+
 export function localOneOffs(callId: string, candidates: Candidate[], lines: string[], startedAt: string, zone: string,
   openTitles: string[]): CallItemRow[] {
   const existing = new Set(openTitles.map((title) => compact(title).toLowerCase()));
@@ -75,10 +79,7 @@ export function localOneOffs(callId: string, candidates: Candidate[], lines: str
     const { title, startAt, endAt } = candidate;
     const key = compact(title).toLowerCase();
     if (existing.has(key) || !confirmed(candidate, lines, Date.parse(startedAt), zone)) continue;
-    plans.set(`${key}:${String(Date.parse(startAt))}`, {
-      id: crypto.randomUUID(), call_id: callId, item_group: "plan", title: title.trim(), accepted: null,
-      detail: { startAt, oneOff: { endAt } },
-    });
+    plans.set(`${key}:${String(Date.parse(startAt))}`, localOneOff(callId, title, startAt, endAt));
   }
   return [...plans.values()];
 }

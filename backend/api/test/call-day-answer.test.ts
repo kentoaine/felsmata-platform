@@ -78,7 +78,9 @@ it("下準備の対象が二つあれば『AIに任せる』だけで選ばな�
 it("夕方の候補時刻は保存せず、聞いた時間と一致するときだけ端末に戻す", async () => {
   const current = await prompt("evening", [{ id: "busy-" + range, label: "予定がある", effect: {},
     time: { structured: { start: new Date(start).toISOString(), end: new Date(end).toISOString() } } }]);
-  expect(JSON.stringify(current)).not.toMatch(/17時|18時|T08:00|T09:00|busy-|\d{13}/u);
+  expect(JSON.stringify(current)).not.toMatch(/17時|18時|T08:00|T09:00|busy-/u);
+  expect(JSON.stringify(current)).not.toContain(String(start));
+  expect(JSON.stringify(current)).not.toContain(String(end));
   const hear = (window: string) => spokenChoice(current, ["キャラクター: " + window + "に予定はある？", "本人: 予定があるよ。"], now, zone);
   expect((await hear("17時から18時"))?.local).toEqual({ start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   expect(await hear("17時から19時")).toBeUndefined();
