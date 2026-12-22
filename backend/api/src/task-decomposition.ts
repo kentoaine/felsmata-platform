@@ -1,15 +1,18 @@
 import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
+import { phaseEstimates } from "./action-works";
+import type { CurrentWeight } from "./call-weight";
 import type { Db } from "./db";
 import { contextInstructions, loadDecompositionContext } from "./decomposition-context";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
-import { isTaskKind, requireQuantityInRange } from "./task-plan";
+import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
-const TREE_TIMEOUT_MS = 20_000;
+// iOS はタスクの作成と分解の応答を30秒待つ。
+const TREE_TIMEOUT_MS = 25_000;
 const maxQuantity = Math.max(...TASK_KIND_TABLE.map(spec => spec.maxQuantity));
 const savedTree = z.union([
   z.object({ conflict: z.literal(true) }),
@@ -48,18 +51,20 @@ const instructions = [
   "葉はすべて isAction が true で、doneCriteria は null。今すぐ手を付けられ、終わったかどうかが目に見える一つの具体的な行動にします。",
   "一回の集中で区切りがつかない作業は子ゴールにして、さらに分けます。簡単なタスクは直下の行動だけで構いません。",
   "前提を先に、実行する順に並べます。似た行動や一般的な見直しを各枝に繰り返しません。",
-  "所要時間の見積もり・大きさの段階や倍率を書かず、時間で切った「(1/4)」「その 2」のような連番で同じ作業を分割しません。",
+  "title・goal・doneCriteria には所要時間の見積もり・大きさの段階や倍率を書かず、時間で切った「(1/4)」「その 2」のような連番で同じ作業を分割しません。",
+  "見積もりは葉の work にだけ書き、ゴールの work は null にします。work.minutes はその行動にかかる分数の中央値で、5〜180 の整数です。短い返信や確認は 5〜10 とし、行動ごとに中身に合わせて変えます。",
+  "work の cognitive は頭、physical は体、emotional は気の重さ・始めにくさの負荷で、1 軽い・2 ふつう・3 重い。資料を探す・書式を整えるなどは軽く、考えて書く・解くなどは重くします。",
+  "work.splittable は途中で止めて続きから再開できるなら true、一度に通す必要があるなら false。work.aiAssist は調べもの・下書き・整理のように AI が先に用意できるなら prep、本人にしかできないなら none。",
+  "work.place はその場所でしかできない行動にだけ home（自宅）・work（学校や職場）・away（外出先）を入れます。どこでもできる、または手がかりが弱いときは null です。",
+  "見積もりは作業の中身だけから決め、本人の体調や能力は推測しません。",
   "本人の用件（健康診断の予約など）はそのまま扱い、体調の推測、健康上の助言、診断、処方、原因や効果の断定はしません。",
   `タスクを深さ 0 として深さ ${String(TREE_LIMITS.depth)} まで。行動は 1〜${String(TREE_LIMITS.actions)} 個、節は全部で ${String(TREE_LIMITS.nodes)} 個以内です。`,
 ].join("\n");
 
-async function templates(db: Db, kind: TaskKind | null) {
-  const filter = kind ? `&kind=eq.${kind}` : "";
-  const omitted = await db.select("fm_task_kind_weights", `select=kind,phase_key&source=eq.call&skip=is.true${filter}`,
-    z.object({ kind: z.string(), phase_key: z.string() }));
+function templates(weights: readonly CurrentWeight[], kind: TaskKind | null) {
   const specs = kind ? [taskKindSpec(kind)] : TASK_KIND_TABLE;
   return specs.map(spec => {
-    const skip = new Set(omitted.filter(row => row.kind === spec.kind).map(row => row.phase_key));
+    const skip = new Set(weights.filter(row => row.skip && row.kind === spec.kind).map(row => row.phase_key));
     const skippedNames = new Set<string>();
     const phases = spec.phases.flatMap(({ key, name, todo, steps, skippable }) => {
       if (!skippable || !skip.has(key)) return [{ key, name, todo, steps }];
@@ -73,9 +78,10 @@ async function templates(db: Db, kind: TaskKind | null) {
 async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
   const { kind, quantity } = settings;
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
-  const [choices, context, asked] = await Promise.all([
-    templates(db, kind), loadDecompositionContext(db, task, kind, excerpt), taskQuestionState(db, task.id, signal),
+  const [weights, context, asked] = await Promise.all([
+    loadCallWeights(db), loadDecompositionContext(db, task, kind, excerpt), taskQuestionState(db, task.id, signal),
   ]);
+  const choices = templates(weights, kind);
   const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
@@ -93,9 +99,12 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   if ((kind && kind !== result.kind) || result.nodes.some(node => chosen?.skippedNames.has(siblingKey(node.title)))) {
     throw new HttpError(502, "model_output_invalid");
   }
-  const nodes = prepareTree(result, new Set(chosen?.phases.map(phase => phase.key)), task, retained);
+  const goal = task.goal || result.goal;
+  const phases = phaseEstimates({ title: task.title, goal, kind: inferred, quantity },
+    weights.filter(row => row.kind === inferred).map(phaseWeight));
+  const nodes = prepareTree(result, phases, task, retained);
   const questions = asked.mayAsk ? checkedQuestions(result.questions) : [];
-  return { nodes, goal: task.goal || result.goal, kind: kind ?? inferred, quantity, questions };
+  return { nodes, goal, kind: kind ?? inferred, quantity, questions };
 }
 
 async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolean) {

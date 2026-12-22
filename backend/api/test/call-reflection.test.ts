@@ -233,7 +233,7 @@ const outcome = {
 
 const tree = {
   kind: "report", goal: "資料を提出する",
-  nodes: [{ key: "a", parentKey: null, title: "下書きを書く", doneCriteria: null, isAction: true, phaseKey: null }],
+  nodes: [{ key: "a", parentKey: null, title: "下書きを書く", doneCriteria: null, isAction: true, phaseKey: null, work: null }],
   questions: [],
 };
 const models = {
@@ -532,7 +532,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
   it("種類がないときも一度の問い合わせで木と種類を決め、量を捏造しない", async () => {
     const state = fakeDb();
     const asked = stubModel({ decompose_task_tree: { ...tree, nodes: [
-      { key: "g", parentKey: null, title: "下書き", doneCriteria: "草稿がある", isAction: false, phaseKey: "draft" },
+      { key: "g", parentKey: null, title: "下書き", doneCriteria: "草稿がある", isAction: false, phaseKey: "draft", work: null },
       { ...tree.nodes[0], parentKey: "g" },
     ] } });
     const response = await applyNewTasks(state, ["水理学のレポート"]);
@@ -688,7 +688,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
 
     first.abort(deadline);
     expect(await (await applying).json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
-    expect(timeout.mock.calls).toEqual([[20_000], [3000]]);
+    expect(timeout.mock.calls).toEqual([[25_000], [3000]]);
     expect(fetchModel).toHaveBeenCalledTimes(1);
     expect(saved?.decompose_failed).toBe(true);
   });

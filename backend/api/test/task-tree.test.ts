@@ -71,7 +71,7 @@ describe("タスクの一括分解", () => {
     expect(state.requested.filter(r => r.endsWith("fm_profiles"))).toEqual(["GET fm_profiles"]);
     expect(state.requested.join(" ")).not.toMatch(/memories|condition|actuals|categories|embeddings|task_nodes/u);
     expect(JSON.stringify([schema, state.rpcBodies, body.fm_task_nodes])).not.toMatch(
-      /minutes|estimate|multiplier|duration|size|scale|load|1\/4|その 2|非送信|生活の事情|easeToday|sleep/iu,
+      /multiplier|duration|size|scale|load|1\/4|その 2|非送信|生活の事情|easeToday|sleep/iu,
     );
     expect(state.rpcBodies).toHaveLength(1);
     expect(state.model).toHaveBeenCalledOnce();

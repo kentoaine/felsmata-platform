@@ -1,3 +1,4 @@
+import { ACTION_PLACES, AI_ASSISTS, ESTIMATE_SOURCES } from "@felsmata/rhythm";
 import { z } from "zod";
 import { memoryColumns } from "./memory-context";
 
@@ -92,6 +93,21 @@ export const taskWithSteps = taskRow.extend({
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
 
+const demand = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+
+/** 行動1個の大きさ。ゴールと、大きさを付ける前に作った行動は null。 */
+export const actionSize = z.object({
+  minutes: z.number().int().nullable(),
+  minutes_source: z.enum(ESTIMATE_SOURCES).nullable(),
+  demand_cognitive: demand.nullable(),
+  demand_physical: demand.nullable(),
+  demand_emotional: demand.nullable(),
+  splittable: z.boolean().nullable(),
+  ai_assist: z.enum(AI_ASSISTS).nullable(),
+  place: z.enum(ACTION_PLACES).nullable(),
+});
+export type ActionSize = z.infer<typeof actionSize>;
+
 // 取りかかった時刻や計測情報は個人タスクの応答にも含めない。
 export const nodeRow = z.object({
   id: uuid,
@@ -104,17 +120,18 @@ export const nodeRow = z.object({
   done_at: timestamp.nullable(),
   origin: z.enum(["ai", "user"]),
   phase_key: z.string().nullable(),
+  ...actionSize.shape,
 });
 export type NodeRow = z.infer<typeof nodeRow>;
 
-/** 配置と通話では時間の見積もり・計測値を取得しない。旧工程の負荷は一歩の ID で引く。 */
+/** 配置と通話では、行動の大きさは取得し、タスク全体の見積もりと計測値は取得しない。旧工程の負荷は一歩の ID で引く。 */
 export const planningFields = taskRow.pick({
   id: true, title: true, goal: true, due_at: true, planned_at: true, load: true, status: true,
   created_at: true, completed_at: true, decompose_failed: true, kind: true, quantity: true,
 });
 export const planningNode = nodeRow.pick({
-  id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true,
-});
+  id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, phase_key: true,
+}).extend(actionSize.shape);
 export const planningTask = planningFields.extend({
   fm_task_nodes: planningNode.array().optional(),
   fm_task_steps: stepRow.pick({ id: true, title: true, position: true, phase_id: true, done_at: true }).array(),

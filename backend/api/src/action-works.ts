@@ -1,0 +1,93 @@
+import {
+  ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, taskKindSpec,
+  type ActionWork, type PhaseWeight, type TaskLoad,
+} from "@felsmata/rhythm";
+import { z } from "zod";
+import type { Db } from "./db";
+import type { NodeRow, PlanningTask, TaskRow } from "./models";
+import { stepLoad, taskActions } from "./task-actions";
+import { writtenQuantity } from "./task-kind-text";
+import { inRangeQuantity, isTaskKind } from "./task-plan";
+
+/** 工程の key ごとの分数と負荷。省いた工程は含まない。 */
+export type PhaseEstimates = ReadonlyMap<string, { minutes: number; load: TaskLoad }>;
+type SizedNode = Pick<NodeRow, "id" | "parent_id" | "phase_key" | "is_action" | "minutes">;
+
+/** 量が決まっていなければ題名と完了の基準に書かれた量を、それも無ければ種類の既定の量を使う。 */
+export function phaseEstimates(
+  { kind, quantity, title, goal }: Pick<TaskRow, "kind" | "quantity" | "title" | "goal">, weights: readonly PhaseWeight[] = [],
+): PhaseEstimates {
+  if (!isTaskKind(kind)) return new Map();
+  const spec = taskKindSpec(kind);
+  const amount = inRangeQuantity(spec, quantity ?? null) ?? writtenQuantity(kind, `${title}\n${goal}`);
+  return new Map(estimateTask(spec, amount, weights).phases.filter(phase => !phase.skipped)
+    .map(({ key, minutes, load }) => [key, { minutes, load }]));
+}
+
+/** 行動ごとの、いちばん近い上のゴールが持つ工程。 */
+function actionPhases(nodes: readonly SizedNode[]) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const phases = new Map<string, string>();
+  for (const action of nodes) {
+    if (!action.is_action) continue;
+    let parent = action.parent_id ? byId.get(action.parent_id) : undefined;
+    while (parent && parent.phase_key === null) parent = parent.parent_id ? byId.get(parent.parent_id) : undefined;
+    if (parent?.phase_key) phases.set(action.id, parent.phase_key);
+  }
+  return phases;
+}
+
+/** 工程の分数を、終えた行動も含めた木の全部の行動へ配る。配り直した工程の行動だけを ID で返す。 */
+export function minutesFromPhases(nodes: readonly SizedNode[], estimates: PhaseEstimates): Map<string, number> {
+  const phases = actionPhases(nodes);
+  const shared = new Map<string, number>();
+  for (const [key, { minutes }] of estimates) {
+    const actions = nodes.filter(node => phases.get(node.id) === key);
+    fitToPhase(actions.map(node => node.minutes), minutes)?.forEach((value, index) => {
+      const action = actions[index];
+      if (action) shared.set(action.id, value);
+    });
+  }
+  return shared;
+}
+
+/** 終えていない行動を木の順番で返す。大きさの無い行動は、工程表、タスクの負荷、既定の順に補う。 */
+export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, number>): ActionWork[] {
+  const nodes = task.fm_task_nodes ?? [];
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const estimates = phaseEstimates(task);
+  const phases = actionPhases(nodes);
+  const shared = minutesFromPhases(nodes, estimates);
+  const ratio = (task.kind && ratios.get(task.kind)) || 1;
+  const sizeOf = (id: string): Pick<ActionWork, "minutes" | "minutesSource"> => {
+    const node = byId.get(id);
+    if (node && node.minutes !== null && node.minutes_source !== null) return { minutes: node.minutes, minutesSource: node.minutes_source };
+    const minutes = shared.get(id);
+    return minutes === undefined ? { minutes: ACTION_MINUTES.default, minutesSource: "default" } : { minutes, minutesSource: "table" };
+  };
+  return taskActions(task).map((action, order) => {
+    const node = byId.get(action.id);
+    const { minutes, minutesSource } = sizeOf(action.id);
+    const corrected = minutesSource === "stated" || minutesSource === "observed" ? minutes : minutes * ratio;
+    const usual = demandForLoad(estimates.get(phases.get(action.id) ?? "")?.load ?? stepLoad(task, action));
+    return {
+      id: action.id, taskId: task.id, title: action.title, order, minutes: actionMinutes(corrected), minutesSource,
+      demand: {
+        cognitive: node?.demand_cognitive ?? usual.cognitive,
+        physical: node?.demand_physical ?? usual.physical,
+        emotional: node?.demand_emotional ?? usual.emotional,
+      },
+      splittable: node?.splittable ?? true, aiAssist: node?.ai_assist ?? "none", place: node?.place ?? null,
+    };
+  });
+}
+
+const actionActual = z.object({ task_kind: z.string(), estimated_minutes: z.number(), actual_seconds: z.number() });
+
+/** 種類ごとの、見積もりに対する実績の倍率。 */
+export async function loadEffortRatios(db: Db, signal?: AbortSignal): Promise<Map<string, number>> {
+  const rows = await db.rpc("fm_action_actuals", {}, actionActual.array(), signal);
+  return effortRatios(rows.map(row => ({
+    kind: row.task_kind, estimatedMinutes: row.estimated_minutes, actualMinutes: row.actual_seconds / 60,
+  })));
+}

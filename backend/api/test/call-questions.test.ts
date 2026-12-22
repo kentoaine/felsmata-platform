@@ -242,7 +242,7 @@ const transcript = [
 const chosen = { questionAnswer: { option: 1, text: null, line: 1 } };
 const tree = {
   kind: "slides", goal: "発表のスライドが提出される", questions: [],
-  nodes: [{ key: "a", parentKey: null, title: "10枚ぶんの見出しを並べる", isAction: true, doneCriteria: null, phaseKey: null }],
+  nodes: [{ key: "a", parentKey: null, title: "10枚ぶんの見出しを並べる", isAction: true, doneCriteria: null, phaseKey: null, work: null }],
 };
 
 afterEach(() => {

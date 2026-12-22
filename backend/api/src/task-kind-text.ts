@@ -1,6 +1,6 @@
 import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import type { CurrentWeight } from "./call-weight";
-import { isTaskKind } from "./task-plan";
+import { inRangeQuantity, isTaskKind } from "./task-plan";
 
 /** 発表や会議の長さを作業量に読み替えない。枚数・字数などの量は任意。 */
 export function hasCountUnit(kind: TaskKind): boolean {
@@ -19,21 +19,36 @@ function kanjiNumber(number: number): string {
   return "";
 }
 
+function countUnits(kind: TaskKind): string[] {
+  if (kind === "coordination") return ["人", "名"];
+  if (kind === "exam") return ["回分"];
+  const { unit } = taskKindSpec(kind);
+  return unit === "字" ? ["字", "文字"] : [unit];
+}
+
+const withoutDigitCommas = (text: string) => text.replace(/(\d),(?=\d{3})/gu, "$1");
+
+/** 題名や基準に「8000字」のように書かれた、種類の範囲に収まる量のうち最大のもの。「第3問」「2枚目」は量ではない。 */
+export function writtenQuantity(kind: TaskKind, text: string): number | null {
+  if (!hasCountUnit(kind)) return null;
+  const units = countUnits(kind).join("|");
+  const amounts = [...withoutDigitCommas(text.normalize("NFKC")).matchAll(new RegExp(`(?<!第\\s*|[\\d.])(\\d+)\\s*(?:${units})(?!目)`, "gu"))]
+    .flatMap(([, value]) => inRangeQuantity(taskKindSpec(kind), Number(value)) ?? []);
+  return amounts.length ? Math.max(...amounts) : null;
+}
+
 /** 所要時間と同時に話した個数・量は、本人の言葉に数と単位がそろうものだけ採る。 */
 export function spokenCounts(speech: string) {
-  const text = speech.replace(/(\d),(?=\d{3})/gu, "$1");
+  const text = withoutDigitCommas(speech);
   const counts = [...text.matchAll(/([0-9]+|[一二三四五六七八九十百千万]+)(つ|個|行動|ステップ|枚|文字|字|本|回分|問|ページ|件|人|名)/gu)];
   const mentions = (number: number, units: string[]) => counts.some(([, value, unit]) =>
     unit && units.includes(unit) && (value === String(number) || value === kanjiNumber(number)));
   return ({ actionCount, kind, quantity }: { actionCount: number | null; kind: TaskKind | null; quantity: number | null }) => {
     const word = actionCount && spokenOnes[actionCount - 1];
-    const unit = kind && taskKindSpec(kind).unit;
-    const units = kind === "coordination" ? ["人", "名"] : kind === "exam" ? ["回分"]
-      : unit === "字" ? ["字", "文字"] : unit ? [unit] : [];
     return {
       actionCount: actionCount && ((word && text.includes(word)) || mentions(actionCount, ["つ", "個", "行動", "ステップ"]))
         ? actionCount : null,
-      quantity: quantity && mentions(quantity, units) ? quantity : null,
+      quantity: quantity && mentions(quantity, kind ? countUnits(kind) : []) ? quantity : null,
     };
   };
 }

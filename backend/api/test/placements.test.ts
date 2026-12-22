@@ -10,7 +10,7 @@ import { calls } from "../src/routes/calls";
 import { plan } from "../src/routes/plan";
 import { tasks } from "../src/routes/tasks";
 import { fakeScheduler } from "./fake-scheduler";
-import { fakeNode, project } from "./fake-task-tree";
+import { fakeNode, project, unsized } from "./fake-task-tree";
 import { oldDayPlan } from "./old-build-models";
 import { taskRow } from "./task-tree-api";
 
@@ -24,7 +24,7 @@ const stepIds = ["22222222-2222-4222-8222-222222222222", "33333333-3333-4333-833
 const task: TaskWithTree = {
   updated_at: now, fm_task_questions: [], fm_task_nodes: stepIds.map((id, position) => ({
     id, position, task_id: taskId, title: "原稿を書く", done_at: null, parent_id: null, done_criteria: null,
-    is_action: true, origin: "ai", phase_key: null,
+    is_action: true, origin: "ai", phase_key: null, ...unsized,
   })),
   id: taskId, title: "発表資料", goal: "原稿を共有する", source: "manual", status: "open", load: "heavy",
   due_at: null, category_id: null, created_at: now, completed_at: null, decompose_failed: false,
@@ -286,7 +286,8 @@ describe("POST /v1/plan/today の配置記録", () => {
     expect(day.nextAction).toEqual({ taskId, nodeId: b.id, start: focus[0]?.start, title: "見出しを書く" });
     const query = reads.find(r => r.path === "fm_tasks")?.query;
     expect(query?.get("select")).toContain("fm_task_nodes(");
-    expect(query?.get("select")).not.toMatch(/minutes|estimate|started_at|elapsed|criteria/u);
+    expect(query?.get("select")).toContain("fm_task_steps(id,title,position,phase_id,done_at)");
+    expect(query?.get("select")).not.toMatch(/estimate|started_at|elapsed|criteria/u);
     expect(query?.get("fm_task_nodes.archived_at")).toBe("is.null");
     expect(writes.find(w => w.path === "rpc/fm_record_placements")?.body).toMatchObject({
       p_placements: [{ step_id: b.id }, { step_id: a.id }],
