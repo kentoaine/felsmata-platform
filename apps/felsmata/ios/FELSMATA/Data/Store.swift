@@ -389,11 +389,11 @@ final class Store {
         }
     }
 
-    func update(_ patch: ProfilePatch) async throws {
+    func update(_ patch: ProfilePatch, now: Date = .now) async throws {
         let response: MeResponse = try await api.send("PUT", "/v1/me", patch)
         profile = response.profile
         categoryRows = response.categories
-        rebuild(now: .now)
-        if patch.aiConsent != nil { await calendarChanged() }
+        rebuild(now: now)
+        if patch.aiConsent != nil { await calendarChanged(now: now) }
     }
 }

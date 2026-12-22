@@ -131,7 +131,7 @@ struct CallStartInputTests {
         store.profile?.aiConsentAt = Timestamp.format(now)
         #expect(try events(call()).allSatisfy { $0["title"] == nil })
 
-        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)))
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)), now: now)
         let named = try events(call())
         #expect(named.compactMap { $0["title"] as? String } == ["ゼミ"])
         #expect(named.first?["title"] as? String == "ゼミ")
@@ -144,7 +144,7 @@ struct CallStartInputTests {
         authorized = false
         #expect(try events(call()).allSatisfy { $0["title"] == nil })
         authorized = true
-        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)))
+        try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)), now: now)
         #expect(try events(call()).allSatisfy { $0["title"] == nil })
     }
 
