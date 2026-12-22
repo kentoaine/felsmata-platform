@@ -52,6 +52,8 @@ extension Store {
 
     func refreshBackgroundSchedule(now: Date, suggestion: PlaceSuggestion.Trigger? = nil) async throws -> Bool {
         try await loadProfileIfNeeded()
+        // 健康の値は裏で読み直さない。今日すでに判断した睡眠だけを使い、「わからない」で上書きしない。
+        if metrics.isEmpty { metrics = try database.metrics() }
         async let prompt: Void = suggestHere(suggestion, now: now)
         lifeBlocks = try database.lifeBlocks()
         async let calls = writeCallSchedule(now: now)

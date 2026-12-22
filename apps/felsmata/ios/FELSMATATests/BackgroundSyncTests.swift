@@ -181,6 +181,21 @@ struct BackgroundSyncTests {
                                    "checkinAfter", "wakeMinutesByWeekday", "aiConsent"])
     }
 
+    @Test func coldSyncKeepsTheNightAlreadyJudgedToday() async throws {
+        let now = Calendar.current.startOfDay(for: .now).addingTimeInterval(12 * 3600)
+        let transport = ScheduleTransport()
+        let subject = try store(transport)
+        try subject.database.save((0...7).map { offset in
+            let night = now.addingTimeInterval(TimeInterval(-offset * 86_400))
+            return DailyMetrics(day: Timestamp.planDay(night), sleepMinutes: offset == 0 ? 240 : 450)
+        })
+        #expect(await BackgroundSync.run(now: now) { subject } == .newData)
+        let data = try #require(await transport.plans.first)
+        let plan = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(plan["rest"] as? String == "very_short")
+        #expect(!String(decoding: data, as: UTF8.self).contains("240"))
+    }
+
     @Test func consentChangeReplacesTheScheduleAndRevocationOmitsThePlace() async throws {
         let transport = ScheduleTransport()
         let point = PlaceReading(label: .work, measuredAt: Date.now.addingTimeInterval(-60))

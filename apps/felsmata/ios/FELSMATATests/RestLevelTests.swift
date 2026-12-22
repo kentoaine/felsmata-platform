@@ -37,9 +37,9 @@ struct RestLevelTests {
         for invalid in [-1, 0, Double.nan, .infinity] { #expect(judge(invalid, before: [480, 480, 480]) == .unknown) }
     }
 
-    @Test func easingFoldsIntoAtLeastShort() {
+    @Test func easingFoldsIntoShortOnlyWhenTheNightIsKnown() {
         #expect(RestLevel.usual.easing(true) == .short)
-        #expect(RestLevel.unknown.easing(true) == .short)
+        #expect(RestLevel.unknown.easing(true) == .unknown)
         #expect(RestLevel.short.easing(true) == .short)
         #expect(RestLevel.veryShort.easing(true) == .veryShort)
         #expect(RestLevel.unknown.easing(false) == .unknown)
@@ -91,7 +91,7 @@ struct CapacityReadingTests {
         #expect(reading(.usual).changes == ["ふだんどおりの組み方"])
         #expect(reading(.short, bands: [2, 1]).changes == ["重い作業は1回25分まで"])
         #expect(reading(.unknown, bands: [1, 1], restKnown: false).changes == ["睡眠の記録がないので、控えめに見積もり", "このあとは軽い作業が中心"])
-        #expect(reading(.usual, feeling: .tired(at: now)).changes.first?.hasSuffix("までは軽い作業だけ") == true)
+        #expect(reading(.usual, feeling: .tired(at: now)).changes.first?.hasSuffix("までは軽い作業が中心") == true)
         #expect(reading(.short, bands: []).changes == ["いまの計画には、まだ反映していません"])
     }
 }

@@ -60,9 +60,9 @@ struct CapacityReading: Equatable {
         guard let decision, shapesPlan else { return ["いまの計画には、まだ反映していません"] }
         var lines: [String] = []
         if case .tired(let at) = feeling, at.addingTimeInterval(Self.tiredSpan) > now {
-            lines.append("\(ClockTime.text(at.addingTimeInterval(Self.tiredSpan)))までは軽い作業だけ")
+            lines.append("\(ClockTime.text(at.addingTimeInterval(Self.tiredSpan)))までは軽い作業が中心")
         } else if let lighterUntil {
-            lines.append("\(ClockTime.text(lighterUntil))までは軽いものだけ")
+            lines.append("\(ClockTime.text(lighterUntil))までは軽いものか、10分だけ")
         }
         if !decision.restKnown { lines.append("睡眠の記録がないので、控えめに見積もり") }
         if highestAhead <= 1 {

@@ -24,7 +24,8 @@ enum RestLevel: String, Codable, Equatable {
     }
 
     /// 負荷を抑える日は短めとして扱う。どちらが理由かは残さない。
+    /// 睡眠がわからない日は、もともと短めより控えめに組むのでそのまま渡す。記録が無いのに短めなら、理由が知れてしまう。
     func easing(_ ease: Bool) -> RestLevel {
-        ease && self != .veryShort ? .short : self
+        ease && self == .usual ? .short : self
     }
 }

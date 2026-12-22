@@ -169,6 +169,32 @@ struct DayRepliesTests {
         #expect(store.replies.note != nil)
     }
 
+    @Test func settingAsideReleasesAgreedStartsThatCanWaitButKeepsUrgentOnes() async throws {
+        let (store, _) = try store(.short)
+        await store.load()
+        let now = store.sources.now()
+        let outlook = try #require(store.shortage)
+        let others = store.openTasks.filter { $0.id != outlook.taskId }
+        #expect(others.count >= 2)
+        func agree(_ task: TaskItem, dueAt: Date?) throws -> DayDecision.Piece {
+            let index = try #require(store.tasks.firstIndex { $0.id == task.id })
+            store.tasks[index].dueAt = dueAt
+            var piece = try #require(store.plan?.decision?.blocks.first)
+            piece.taskId = task.id
+            piece.actionId = UUID()
+            piece.agreed = true
+            piece.reasons = [.init(kind: .agreed)]
+            return piece
+        }
+        let later = try agree(others[0], dueAt: nil)
+        let urgent = try agree(others[1], dueAt: now.addingTimeInterval(3600))
+        store.plan?.decision?.blocks += [later, urgent]
+        await store.setAsideOthers(for: outlook)
+        let released = Set(store.replies.declinedActions(at: now).map(\.actionId))
+        #expect(released.contains(later.actionId))
+        #expect(!released.contains(urgent.actionId))
+    }
+
     @Test func answeringShowsWhatChangedAndRemovesTheQuestion() async throws {
         let (store, _) = try store(.norecord)
         await store.load()
