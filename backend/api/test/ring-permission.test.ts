@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { fakeDb, request, userId } from "./group-request";
-import { apns, env, rules, scheduler, start, token } from "./ring-support";
+import { apns, env, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (minutes: number) => new Date(start + minutes * minute).toISOString();
@@ -22,7 +22,7 @@ it("新規と旧版は既定で切。朝夜の時刻・おまかせは新旧ど�
     if (init.method === "PATCH" && typeof init.body === "string") Object.assign(row, JSON.parse(init.body));
     return Response.json([row]);
   });
-  const { object } = scheduler(await env("PERMISSION"));
+  const { object } = await schedulerWithQuestion(await env("PERMISSION"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const send = async (method: string, path: string, body?: object) => {
     const response = await request(method, path, body, { bindings });
@@ -45,7 +45,7 @@ it.each(["morning", "evening", "checkin", "nudge", "retry", "reconsider"] as con
   "設定がない旧予約と切にした後の %s は送らず、次も置かない", async kind => {
     vi.useFakeTimers({ toFake: ["Date"], now: start });
     const fetchMock = apns(200);
-    const { object, values, alarmAt } = scheduler(await env("OFF"));
+    const { object, values, alarmAt } = await schedulerWithQuestion(await env("OFF"));
     await object.setDevice(token, "production");
     await object.setDevice(token, "production", "push");
     const call = { kind: kind === "retry" || kind === "reconsider" ? "morning" : kind, at: start + minute,
@@ -67,7 +67,7 @@ it.each(["morning", "evening", "checkin", "nudge", "retry", "reconsider"] as con
 it("切にすると再試行を外し、遅れて着いた古い設定では戻さず、本人が頼んだ着信だけを残す", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const fetchMock = apns(200);
-  const { object } = scheduler(await env("RETRYOFF"));
+  const { object } = await schedulerWithQuestion(await env("RETRYOFF"));
   await object.setDevice(token, "production");
   await object.setRules({ ...automatic, ringForCalls: true, ringUpdatedAt: start });
   await object.setAgreed([start + 20 * minute]);

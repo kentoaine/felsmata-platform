@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as pushes from "../src/apns";
 import type { RingDecision } from "../src/ring-decision";
-import { DAY, env, ringAnswer, rules, scheduler, start, token } from "./ring-support";
+import { DAY, env, ringAnswer, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const morning = start + minute;
@@ -30,7 +30,7 @@ afterEach(() => {
 
 async function setup(choices: RingDecision[] = [], key = "fixture") {
   const bindings = { ...await env("CHOICE"), TYPESAFE_API_KEY: key };
-  const state = scheduler(bindings);
+  const state = await schedulerWithQuestion(bindings);
   const { object } = state;
   await object.setDevice(token, "production");
   await object.setDevice(normal, "sandbox", "push");
@@ -73,8 +73,7 @@ describe("鳴らす直前の判断", () => {
     expect(new Headers(init?.headers).get("apns-expiration")).toBe("0");
     if (typeof init?.body !== "string") throw new Error("missing_body");
     expect(JSON.parse(init.body)).toEqual({
-      aps: { alert: evening ? { title: "おつかれさん", body: "今日のふりかえり、電話でしよか？" }
-        : { title: "おはよう", body: "今日の計画、電話で決めよか？" }, sound: "default" },
+      aps: { alert: { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" }, sound: "default" },
       callKind: kind,
     });
     expect(jev).toHaveBeenCalledOnce();
@@ -295,4 +294,28 @@ describe("判断に使えない応答と送信中の変更", () => {
     expect(states[1]).toMatchObject({ recent_answer_rate: "unknown", last_missed_reason: "none", missed_streak: "0" });
     expect(states[2]).toMatchObject({ recent_answer_rate: "rarely", last_missed_reason: "commuting", missed_streak: "1" });
   });
+});
+
+it.each(["切", "回答済み"])("着信の判断を待つ間に%sになったら通常通知も再試行も送らない", async why => {
+  const { object, alarm, jev, apple, alarmAt } = await setup();
+  jev.mockImplementationOnce(async () => {
+    if (why === "切") await object.setRingForCalls(false, Date.now());
+    else await object.setQuestion(0, Date.now());
+    return Response.json(ringAnswer("notify"));
+  });
+  await alarm();
+  expect(apple).not.toHaveBeenCalled();
+  expect(alarmAt()).toBeNull();
+});
+
+it.each(["ring", "notify"] as const)("APNs の応答を待つ間に切ったら %s を別環境で再送しない", async decision => {
+  const { alarm, apple, object, values } = await setup([decision]);
+  apple.mockImplementationOnce(async () => {
+    await object.setRingForCalls(false, Date.now());
+    return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+  });
+  await alarm();
+  expect(apple).toHaveBeenCalledOnce();
+  expect(values.has(decision === "ring" ? "voipToken" : "pushToken")).toBe(true);
+  expect(await object.scheduled()).toEqual([]);
 });

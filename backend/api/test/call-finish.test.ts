@@ -10,7 +10,7 @@ import { callItemRow, callRow } from "../src/models";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { calls } from "../src/routes/calls";
 import { fakeScheduler } from "./fake-scheduler";
-import { apns, DAY, env as ringEnv, rules, scheduler as makeScheduler, start, token } from "./ring-support";
+import { apns, DAY, env as ringEnv, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const itemId = "0f519a02-efaf-4c0e-be11-5fd1e894b178";
@@ -1487,7 +1487,7 @@ describe("未応答の着信から本人の確認まで", () => {
       failures: failQuestion ? [{ method: "PATCH", table: "fm_calls", nth: 1 }]
         : failApply ? [{ method: "POST", table: applyRpc, nth: 1 }] : [],
     });
-    const { object, values } = makeScheduler(await ringEnv("FEEDBACK"));
+    const { object, values } = await schedulerWithQuestion(await ringEnv("FEEDBACK"));
     apns(200);
     await object.setDevice(token, "production");
     await object.setRules(night ? evening : auto);
@@ -1570,6 +1570,7 @@ describe("未応答の着信から本人の確認まで", () => {
     const history = JSON.stringify(values.get("history"));
     expect(history.includes("sleeping")).toBe(accept);
     vi.setSystemTime(start + 7 * DAY);
+    await object.setQuestion(Date.now() + DAY, Date.now());
     await object.setRules(auto);
     expect((await object.status()).morning).toBe(new Date(first + 7 * DAY + (accept ? 30 : 0) * minute).toISOString());
   });
@@ -1603,8 +1604,10 @@ describe("未応答の着信から本人の確認まで", () => {
     if (!accept) expect((await apply(ids)).status).toBe(409);
     expect(applyCalls(sent)[0]?.p_memories).toEqual([]);
     expect(values.get("history")).toMatchObject({ morningShifts: {} });
+    await object.setQuestion(nightAt + 2 * DAY, Date.now() + 1);
     expect((await object.status()).evening).toBe(new Date(nightAt + DAY).toISOString());
     vi.setSystemTime(start + 7 * DAY);
+    await object.setQuestion(Date.now() + DAY, Date.now());
     await object.setRules(evening);
     expect((await object.status()).evening).toBe(new Date(nightAt + 7 * DAY - (accept ? 30 : 0) * minute).toISOString());
     expect(JSON.stringify(values.get("history")).includes("busy")).toBe(accept);

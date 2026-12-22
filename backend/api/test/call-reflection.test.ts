@@ -9,7 +9,7 @@ import type { TaskWithTree } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
 import { fakeNode, fakeReplaceTree, project } from "./fake-task-tree";
 import { fakeScheduler } from "./fake-scheduler";
-import { rules, scheduler as makeScheduler } from "./ring-support";
+import { rules, schedulerWithQuestion } from "./ring-support";
 
 const scheduler = fakeScheduler();
 const env = {
@@ -388,7 +388,7 @@ describe("通話で合意した開始時刻", () => {
     ["新規タスクがメモだけにある", [agreement]],
   ] as const)("既存と新規を各1件で承認し、5分後の着信を置く（%s）", async (_, extracted) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(now));
-    const { object, alarmAt } = makeScheduler(env);
+    const { object, alarmAt } = await schedulerWithQuestion(env);
     const bindings = { ...env, CALL_SCHEDULER: { idFromName: () => "user-1", get: () => object } };
     await object.setRules(rules({ morningMinutes: null }));
     const { db, tasks, items, writes } = fakeDb();
