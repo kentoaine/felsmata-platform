@@ -44,6 +44,7 @@ extension Store {
 
     func eraseLocalRecords() throws {
         try database.eraseAll()
+        try eraseIntake()
         clearPlannedPlaces()
         callFeedback = nil
         if database.owner != nil { PlaceReader.shared.reload() }

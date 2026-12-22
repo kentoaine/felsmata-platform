@@ -38,8 +38,6 @@ enum ReviewGroup: String, CaseIterable {
 }
 
 struct ReviewItem: Identifiable, Equatable {
-    private static let defaultPlanDuration: TimeInterval = 2 * 60 * 60
-
     let id: UUID
     let group: ReviewGroup
     let title: String
@@ -89,7 +87,7 @@ struct ReviewItem: Identifiable, Equatable {
                 guard let date = Timestamp.parse(text), date > start else { return nil }
                 end = date
             } else {
-                end = start.addingTimeInterval(Self.defaultPlanDuration)
+                end = start.addingTimeInterval(LifeBlock.oneOffDuration)
             }
             let fixed = readEvents?(start, end) ?? []
             guard !fixed.contains(where: { $0.noTaskOnly != true && $0.start == start }),

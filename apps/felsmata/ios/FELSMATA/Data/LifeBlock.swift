@@ -49,6 +49,9 @@ struct LifeBlock: Codable, Equatable, Identifiable {
         }
     }
 
+    /// 終わりを聞いていない一度きりの予定の長さ。
+    static let oneOffDuration: TimeInterval = 2 * 60 * 60
+
     let id: UUID
     let kind: Kind
     var name: String
@@ -88,6 +91,17 @@ struct LifeBlock: Codable, Equatable, Identifiable {
             return kind == .other && blocksTasks && !blocksCalls && rule.isValid
         case let .once(start, end):
             return start < end
+        }
+    }
+}
+
+extension LifeBlock {
+    /// 同じ時間が、もうカレンダーかほかの時間帯に入っているとき true。
+    func isCovered(by blocks: [LifeBlock], events: [BusyInterval]) -> Bool {
+        if case let .once(start, _) = schedule,
+           events.contains(where: { $0.noTaskOnly != true && $0.start == start }) { return true }
+        return blocks.contains {
+            $0.id != id && $0.schedule == schedule && $0.blocksTasks && ($0.blocksCalls || !blocksCalls)
         }
     }
 }
