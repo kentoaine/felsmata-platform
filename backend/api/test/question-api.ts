@@ -1,0 +1,71 @@
+import { expect } from "vitest";
+import { z } from "zod";
+import type { DayPlan } from "../src/day-plan";
+import type { Question } from "../src/day-questions";
+import { fakeDb, request, userId } from "./group-request";
+import { fakeNode } from "./fake-task-tree";
+import { instant, studentDay } from "./student-day";
+import { taskRow } from "./task-tree-api";
+
+export const day = { now: instant("09:00"), events: [], sleep: [], rest: "usual", dayStart: instant("07:30") };
+export const context = (kind: string, structured: object) => ({
+  id: crypto.randomUUID(), kind, structured, status: "pending", statement: "用事", basis: "inferred", evidence: null,
+  source: "paste", source_label: null, expires_at: null,
+});
+
+const rpc = z.object({ p_id: z.string(), p_hash: z.string(), p_effect: z.record(z.string(), z.unknown()) });
+const reply = z.object({ id: z.string(), accept: z.boolean() });
+
+export function server(items: ReturnType<typeof context>[] = []) {
+  const task = taskRow({ title: "原稿", load: "light", due_at: instant("21:00") });
+  const node = fakeNode(task, "下書き", { minutes: 20, minutes_source: "stated", splittable: false });
+  const tasks = [task];
+  const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
+  const memories: object[] = [];
+  const answers: { question_id: string; option_hash: string }[] = [];
+  const effects: object[] = [];
+  const db = fakeDb().mockImplementation((url, init) => {
+    switch (url.pathname.replace("/rest/v1/", "")) {
+      case "fm_profiles": return Response.json([profile]);
+      case "fm_tasks": return Response.json(tasks);
+      case "fm_memories": return Response.json(memories);
+      case "fm_context_items": return Response.json(items);
+      case "fm_day_answers": return Response.json(answers);
+      case "rpc/fm_answer_day_question": {
+        const { p_id, p_hash, p_effect } = rpc.parse(JSON.parse(z.string().parse(init.body)));
+        effects.push(p_effect);
+        if (p_effect.context) {
+          const { id, accept } = reply.parse(p_effect.context);
+          const item = items.find(i => i.id === id);
+          if (!item) throw new Error("対象の文脈がない");
+          item.status = accept ? "accepted" : "rejected";
+          if (accept && item.kind === "preference" && "context" in item.structured) {
+            memories.push({ context_kind: "time", context: item.structured.context, created_at: day.now });
+          }
+        }
+        answers.push({ question_id: p_id, option_hash: p_hash });
+        return Response.json("applied");
+      }
+      default: return Response.json([]);
+    }
+  });
+  return { db, answers, effects, task, tasks, node, profile };
+}
+
+export async function readPlan(input: object = day) {
+  const res = await request("POST", "/v1/plan/today", input);
+  expect(res.status).toBe(200);
+  const plan: DayPlan = await res.json();
+  expect(plan).not.toHaveProperty("selection");
+  return plan;
+}
+
+export async function question(input: object = day) {
+  const q = (await readPlan(input)).decision.question;
+  if (!q) throw new Error("質問が選ばれなかった");
+  return q;
+}
+
+export function answer(q: Question, optionId: string, input: object = day) {
+  return request("POST", "/v1/questions/" + q.id + "/answer", { optionId, day: input });
+}

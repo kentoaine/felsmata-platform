@@ -457,8 +457,7 @@ export const calls = new Hono<AppEnv>()
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
     const asksQuestions = input.supportsTaskQuestions && (input.kind === "morning" || input.kind === "manual");
-    const [profile, today, categories, recent, memories, taskWeights, token, history, agreements, decisionQuestions] = await Promise.all([
-      loadProfile(db, c.var.user.userId),
+    const [today, categories, recent, memories, taskWeights, token, history, agreements, decisionQuestions] = await Promise.all([
       todaysPlan(db, c.env, c.var.user.userId, input),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
@@ -469,7 +468,7 @@ export const calls = new Hono<AppEnv>()
       input.kind === "nudge" || input.kind === "manual" ? undefined : previousStarts(db, nowIso).catch(() => null),
       asksQuestions ? unaskedQuestions(db) : [],
     ]);
-    const { slotContext, assignments, ...context } = today;
+    const { slotContext, assignments, profile, ...context } = today;
     const { plan, tasks } = context;
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,

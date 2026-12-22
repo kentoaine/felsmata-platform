@@ -75,8 +75,9 @@ function shown({ source_label: sourceLabel, expires_at: expiresAt, ...item }: z.
 /** AI・貼り付け・共有から受け取り、本人の返事を待つ、または受理した暮らしと仕事の前提。 */
 export type ContextItem = ReturnType<typeof shown>;
 
-export async function listContext(db: Db, now: string): Promise<{ pending: ContextItem[]; accepted: ContextItem[] }> {
-  const rows = await db.selectAll("fm_context_items", `${fields}&status=in.(pending,accepted)`
+export async function listContext(db: Db, now: string, only?: "pending"): Promise<{ pending: ContextItem[]; accepted: ContextItem[] }> {
+  const filter = only === "pending" ? "status=eq.pending&kind=in.(routine,commitment,preference)" : "status=in.(pending,accepted)";
+  const rows = await db.selectAll("fm_context_items", `${fields}&${filter}`
     + `&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(`"${now}"`)})&order=created_at.desc,id.asc`, contextRow);
   const items = rows.map(shown);
   return { pending: items.filter(item => item.status === "pending"), accepted: items.filter(item => item.status === "accepted") };

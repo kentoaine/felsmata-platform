@@ -72,14 +72,14 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const spans = reuse?.spans ?? placeTimeline(input.events, input.places);
   const today = reuse?.today ?? planningWindow(input, date, input.events, spans);
   const future = reuse?.future ?? futureAvailabilityFor(input, date);
-  const open = input.tasks.filter(task => task.status === "open" && !task.completed_at)
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+  const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
+  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
-  const tasks = engineTasks(open, days, input).map(task => ({
+  const tasks = engineTasks(ordered, days, input).map(task => ({
     ...task, horizonComplete: task.dueAt === null || task.dueAt <= through,
   }));
-  const agreed = (work: EngineTask[], date: string) => agreedBlocks(work, open, date, timeZone, Date.parse(input.now));
+  const agreed = (work: EngineTask[], date: string) => agreedBlocks(work, ordered, date, timeZone, Date.parse(input.now));
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
   const place = placeBandsFor(spans, input.placePreferences);
   const timeBands = time(today.date);
