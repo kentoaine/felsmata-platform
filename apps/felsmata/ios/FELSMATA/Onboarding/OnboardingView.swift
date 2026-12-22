@@ -16,6 +16,7 @@ struct OnboardingView: View {
     @State private var lifestyle: String?
     @State private var wake = ClockTime.date(minutes: 450)
     @State private var bed = ClockTime.date(minutes: 0)
+    @State private var rings = false
     @State private var morning = CallTimeSetting(.morning)
     @State private var evening = CallTimeSetting(.evening)
     @State private var chosenCategories: Set<String> = []
@@ -119,7 +120,7 @@ struct OnboardingView: View {
         case .welcome: return "はじめまして。やることと暮らしのリズム、一緒に整えよう。"
         case .about: return "なんて呼べばいい？"
         case .sleep: return "\(you)の寝る時刻と起きる時刻は？"
-        case .calls: return "朝と夜、電話していい？"
+        case .calls: return "こっちから電話を鳴らしていい？"
         case .permissions: return "つなぐと、ちょうどいい計画が作れるよ。"
         case .categories: return "どんなことに時間を使ってる？"
         case .tasks: return "いま使っているタスク管理があれば、持ってこよう。"
@@ -173,8 +174,15 @@ struct OnboardingView: View {
             }
         case .calls:
             VStack(spacing: 12) {
-                callRow("sun.max", setting: $morning)
-                callRow("moon", setting: $evening)
+                Toggle("電話で鳴らす", isOn: $rings)
+                    .font(.system(size: 16, weight: .bold))
+                    .tint(Theme.fill)
+                    .padding(14)
+                    .card()
+                if rings {
+                    callRow("sun.max", setting: $morning)
+                    callRow("moon", setting: $evening)
+                }
             }
         case .permissions:
             VStack(spacing: 10) {
@@ -195,7 +203,7 @@ struct OnboardingView: View {
             VStack(spacing: 10) {
                 summary("person", nickname.isEmpty ? "—" : nickname)
                 summary("bed.double", "\(ClockTime.text(bed)) – \(ClockTime.text(wake))")
-                summary("phone", [morning.summary, evening.summary].compactMap { $0 }.joined(separator: "・"))
+                summary("phone", CallTimeSetting.summary(rings: rings, morning, evening))
             }
         }
     }
@@ -305,6 +313,7 @@ struct OnboardingView: View {
             })
         morning.write(to: &patch)
         evening.write(to: &patch)
+        patch.ringForCalls = rings
         do {
             try await store.update(patch)
             await store.refreshDay()

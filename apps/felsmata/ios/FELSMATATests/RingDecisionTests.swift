@@ -184,4 +184,19 @@ struct RingDecisionTests {
         status.last = history[2]
         #expect(status.lastNote(clock: clock) == "8:00 通知・Jev 送信済み")
     }
+
+    @MainActor @Test func ringingStaysOffUntilTheOwnerTurnsItOn() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let before = try #require(store.profile)
+        #expect(!before.ringsForCalls && CallTimeSetting.summary(before) == "鳴らさない")
+
+        try await store.update(ProfilePatch(ringForCalls: true))
+        let on = try #require(store.profile)
+        #expect(on.ringsForCalls)
+        #expect(on.morningCallMinutes == before.morningCallMinutes && on.eveningCallMinutes == before.eveningCallMinutes)
+        #expect(CallTimeSetting.summary(on).hasPrefix("朝 "))
+        let sent = try JSONSerialization.jsonObject(with: APIClient.encoder.encode(ProfilePatch(ringForCalls: false))) as? [String: Bool]
+        #expect(sent == ["ringForCalls": false])
+    }
 }

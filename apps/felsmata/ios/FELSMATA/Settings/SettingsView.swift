@@ -37,7 +37,7 @@ struct SettingsView: View {
                 Section("会話") {
                     link("AI の利用", "hand.raised.fill", Theme.fill,
                          value: store.profile?.allowsAdditionalAI == true ? "追加あり" : nil) { AIConsentSettings() }
-                    link("電話の時刻", "phone.fill", Theme.fill, value: callTimes) { CallTimesSettings() }
+                    link("電話", "phone.fill", Theme.fill, value: store.profile.map(CallTimeSetting.summary) ?? "") { CallTimesSettings() }
                     link("会話のメモリ", "brain.head.profile", Theme.lavender) { MemorySettings() }
                     link("進め方", "slider.horizontal.3", Theme.blue) { WorkStyleSettings() }
                 }
@@ -102,12 +102,6 @@ struct SettingsView: View {
                 Button("キャンセル", role: .cancel) {}
             }
         }
-    }
-
-    private var callTimes: String {
-        guard let profile = store.profile else { return "" }
-        return [CallTimeSetting(.morning, profile: profile).summary, CallTimeSetting(.evening, profile: profile).summary]
-            .compactMap { $0 }.joined(separator: "・")
     }
 
     private var sleepTimes: String {

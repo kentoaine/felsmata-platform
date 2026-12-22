@@ -24,6 +24,7 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
 
     static func times(events: [BusyInterval], calls: [ScheduledCalls.Ring], profile: ProfileDTO,
                       blocks: [LifeBlock], now: Date, calendar: Calendar = .current) -> [Date] {
+        guard profile.ringsForCalls else { return [] }
         let until = now.addingTimeInterval(48 * 3600)
         let quiet = LifeBlockSchedule.occurrences(of: blocks.filter(\.blocksCalls), in: now..<until.addingTimeInterval(delay))
         let called = Set(calls.filter { $0.kind == "checkin" }.map { Int($0.at.timeIntervalSince1970 - callDelay) })

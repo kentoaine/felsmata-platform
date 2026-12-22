@@ -6,7 +6,7 @@ import Testing
 struct CallTimingTests {
     let calendar = Timestamp.planCalendar
     let profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
-                             wakeMinutes: 420, metricSources: MetricSources())
+                             wakeMinutes: 420, ringForCalls: true, metricSources: MetricSources())
 
     func at(_ hour: Int, _ minute: Int = 0, day: Int = 7) -> Date {
         calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? .distantPast

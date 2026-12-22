@@ -84,6 +84,7 @@ actor SampleServer {
                 var morningCallMinutes: Int?; var eveningCallMinutes: Int?
                 var morningCallAuto: Bool?
                 var eveningCallAuto: Bool?
+                var ringForCalls: Bool?
                 var aiConsent: AIConsent?
             }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
@@ -92,6 +93,7 @@ actor SampleServer {
             if let automatic = patch.morningCallAuto { profile.morningCallAuto = automatic }
             if keys?["eveningCallMinutes"] != nil { profile.eveningCallMinutes = patch.eveningCallMinutes }
             if let automatic = patch.eveningCallAuto { profile.eveningCallAuto = automatic }
+            profile.ringForCalls = patch.ringForCalls ?? profile.ringForCalls
             profile.displayName = patch.displayName ?? profile.displayName
             profile.bedtimeMinutes = patch.bedtimeMinutes ?? profile.bedtimeMinutes
             profile.wakeMinutes = patch.wakeMinutes ?? profile.wakeMinutes

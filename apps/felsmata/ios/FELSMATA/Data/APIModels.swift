@@ -12,10 +12,14 @@ struct ProfileDTO: Codable, Equatable {
     var morningCallAuto: Bool?
     var eveningCallMinutes: Int?
     var eveningCallAuto: Bool?
+    /// 朝・夜・予定のあとに、アプリの側から電話を鳴らしてよいか。返さないサーバーでは切。
+    var ringForCalls: Bool?
     var metricSources: MetricSources
     var onboardedAt: String?
     var aiConsentVersion: String?
     var aiConsentAt: String?
+
+    var ringsForCalls: Bool { ringForCalls == true }
 
     var allowsAdditionalAI: Bool {
         aiConsentVersion == AIConsent.currentVersion && aiConsentAt.flatMap(Timestamp.parse) != nil
@@ -136,6 +140,7 @@ struct ProfilePatch: Encodable {
     var morningCallAuto: Bool?
     var eveningCallMinutes: Int??
     var eveningCallAuto: Bool?
+    var ringForCalls: Bool?
     var metricSources: MetricSources?
     var onboarded: Bool?
     var categories: [NewCategory]?
@@ -143,7 +148,7 @@ struct ProfilePatch: Encodable {
 
     enum CodingKeys: String, CodingKey {
         case displayName, lifeContext, bedtimeMinutes, wakeMinutes, morningCallMinutes, morningCallAuto, eveningCallMinutes, eveningCallAuto
-        case metricSources, onboarded, categories, aiConsent
+        case ringForCalls, metricSources, onboarded, categories, aiConsent
     }
 
     func encode(to encoder: Encoder) throws {
@@ -156,6 +161,7 @@ struct ProfilePatch: Encodable {
         try container.encodeIfPresent(morningCallAuto, forKey: .morningCallAuto)
         if let value = eveningCallMinutes { try container.encode(value, forKey: .eveningCallMinutes) }
         try container.encodeIfPresent(eveningCallAuto, forKey: .eveningCallAuto)
+        try container.encodeIfPresent(ringForCalls, forKey: .ringForCalls)
         try container.encodeIfPresent(metricSources, forKey: .metricSources)
         try container.encodeIfPresent(onboarded, forKey: .onboarded)
         try container.encodeIfPresent(categories, forKey: .categories)

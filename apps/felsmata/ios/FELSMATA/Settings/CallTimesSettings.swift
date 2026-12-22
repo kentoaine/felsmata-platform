@@ -26,6 +26,17 @@ struct CallTimeSetting {
         minutes.map { period.rawValue + " " + (automatic ? "おまかせ" : ClockTime.text(minutes: $0)) }
     }
 
+    /// 鳴らすかどうかと、鳴らすときの朝と夜。
+    static func summary(_ profile: ProfileDTO) -> String {
+        summary(rings: profile.ringsForCalls, Self(.morning, profile: profile), Self(.evening, profile: profile))
+    }
+
+    static func summary(rings: Bool, _ settings: Self...) -> String {
+        guard rings else { return "鳴らさない" }
+        let times = settings.compactMap(\.summary)
+        return times.isEmpty ? "オン" : times.joined(separator: "・")
+    }
+
     func write(to patch: inout ProfilePatch, changedFrom profile: ProfileDTO? = nil) {
         if let profile {
             let saved = Self(period, profile: profile)
@@ -84,6 +95,7 @@ private struct CallTimeSection: View {
 struct CallTimesSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(Store.self) private var store
+    @State private var rings = false
     @State private var morning = CallTimeSetting(.morning)
     @State private var evening = CallTimeSetting(.evening)
     @State private var ring: RingStatus?
@@ -93,11 +105,19 @@ struct CallTimesSettings: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        SettingsPage(title: "電話の時刻") {
-            CallTimeSection(setting: $morning)
-            CallTimeSection(setting: $evening)
+        SettingsPage(title: "電話") {
+            Section {
+                Toggle("電話で鳴らす", isOn: $rings).tint(Theme.fill).accessibilityIdentifier("ring-for-calls")
+            } footer: {
+                if !rings { Text("自分からかけたときだけ話します。") }
+            }
+            .listRowBackground(Theme.surface2)
+            if rings {
+                CallTimeSection(setting: $morning)
+                CallTimeSection(setting: $evening)
+            }
             CallPlaceSettings()
-            CallLearningSettings()
+            if rings { CallLearningSettings() }
             Section {
                 Button {
                     Task { await ringSoon() }
@@ -122,6 +142,7 @@ struct CallTimesSettings: View {
         }
         .onAppear {
             guard let profile = store.profile else { return }
+            rings = profile.ringsForCalls
             morning = CallTimeSetting(.morning, profile: profile)
             evening = CallTimeSetting(.evening, profile: profile)
         }
@@ -130,7 +151,8 @@ struct CallTimesSettings: View {
             var patch = ProfilePatch()
             morning.write(to: &patch, changedFrom: profile)
             evening.write(to: &patch, changedFrom: profile)
-            guard patch.morningCallMinutes != nil || patch.eveningCallMinutes != nil else { return }
+            if rings != profile.ringsForCalls { patch.ringForCalls = rings }
+            guard patch.morningCallMinutes != nil || patch.eveningCallMinutes != nil || patch.ringForCalls != nil else { return }
             Task {
                 try? await store.update(patch)
                 await store.refreshDay()
