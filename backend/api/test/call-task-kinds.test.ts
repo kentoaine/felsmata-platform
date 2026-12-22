@@ -2,7 +2,7 @@ import { TASK_KIND_TABLE } from "@felsmata/rhythm";
 import { describe, expect, it } from "vitest";
 import { buildCallVariables, type CallContextInput } from "../src/call-context";
 import type { CurrentWeight } from "../src/call-weight";
-import { taskWeightsText } from "../src/task-kind-text";
+import { hasCountUnit, spokenCounts, taskKindsForExtraction, taskWeightsText } from "../src/task-kind-text";
 import { usualPacing } from "./usual-pacing";
 
 const now = "2026-12-07T09:30:00+09:00";
@@ -25,7 +25,7 @@ function variables(taskWeights: CurrentWeight[]) {
 }
 
 describe("通話の変数: 類型と進め方", () => {
-  it("10類型の質問から所要時間の式と分数を外し、量・ゴールの手がかりは残す", () => {
+  it("15類型の質問から所要時間の式と分数を外し、量・ゴールの手がかりは残す", () => {
     const text = variables([]).task_kinds;
     const lines = text.split("\n");
     expect(lines).toHaveLength(TASK_KIND_TABLE.length);
@@ -34,9 +34,30 @@ describe("通話の変数: 類型と進め方", () => {
       expect(lines[index]).toContain("聞くこと");
       if (spec.unit !== "分") expect(lines[index]).toContain(spec.unit);
     }
-    expect(lines[0]).toContain("スライドは全部で何枚");
+    expect(text).toContain("スライドは全部で何枚");
+    expect(text).toContain("持ち込みできる資料はありますか?");
+    expect(text).toContain("編集する動画は何本ですか? 仕上がりの長さはどのくらいですか?");
     expect(text).toContain("何字");
     expect(text).not.toMatch(/固定|何分|\d+分|合計|所要時間|単位: 分|見積/u);
+  });
+
+  it("通話の抽出には全類型のキーと工程名を渡し、持ち込み資料は省略できる", () => {
+    const lines = taskKindsForExtraction().split("\n");
+    expect(lines).toHaveLength(TASK_KIND_TABLE.length);
+    for (const [index, spec] of TASK_KIND_TABLE.entries()) {
+      expect(lines[index]).toContain(`${spec.kind}=${spec.label}`);
+      for (const phase of spec.phases) expect(lines[index]).toContain(`${phase.key}=${phase.name}`);
+    }
+    expect(taskWeightsText([{ kind: "exam", phase_key: "sheet", multiplier: 1, skip: true }], true)).toBe("exam/sheet=省略");
+  });
+
+  it.each([
+    ["lab_report", "2ページ"], ["seminar", "二枚"], ["progress", "2枚"], ["youtube", "2本"], ["reel", "二本"],
+  ] as const)("%s の量は単位が合うときだけ読み取る", (kind, amount) => {
+    const item = { kind, quantity: 2, actionCount: null };
+    expect(hasCountUnit(kind)).toBe(true);
+    expect(spokenCounts(`2時間で${amount}`)(item).quantity).toBe(2);
+    expect(spokenCounts("2時間")(item).quantity).toBeNull();
   });
 
   it("task_weights は本人の進め方を工程の名前で渡し、無ければ「まだない」", () => {

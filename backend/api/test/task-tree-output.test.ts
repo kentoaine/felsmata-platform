@@ -77,11 +77,12 @@ describe("モデルが生成する題名と完了基準", () => {
     expect(await response.json()).toMatchObject({ decompose_failed: false, goal: title, fm_task_nodes: [{ title }] });
   });
 
-  it.each(TASK_KIND_TABLE)("$kind の工程名と作業内容を使える", ({ label, phases }) => {
+  it.each(TASK_KIND_TABLE)("$kind の工程名・作業内容・行動の手本を使える", ({ label, phases }) => {
     expect(validNodeText(label)).toBe(true);
-    for (const { name, todo } of phases) {
+    for (const { name, todo, steps } of phases) {
       expect(validNodeText(name), name).toBe(true);
       expect(validNodeText(todo), todo).toBe(true);
+      for (const step of steps) expect(validNodeText(step), step).toBe(true);
       for (const sentence of todo.split("。").filter(Boolean)) expect(validCriteria(sentence), sentence).toBe(true);
     }
   });

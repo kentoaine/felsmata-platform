@@ -1,7 +1,8 @@
 import type { TaskLoad } from "./task-estimates.js";
 
 export const TASK_KINDS = [
-  "slides", "report", "literature", "exam", "problemset", "rehearsal", "meeting", "proposal", "admin", "coordination",
+  "report", "lab_report", "problemset", "exam", "literature", "slides", "rehearsal", "seminar", "progress",
+  "meeting", "youtube", "reel", "proposal", "admin", "coordination",
 ] as const;
 export type TaskKind = typeof TASK_KINDS[number];
 
@@ -12,11 +13,12 @@ const ROUND_TO = 5;
 const MAX_TITLE_CHARS = 120;
 
 export interface TaskPhaseSpec {
-  key: string; name: string; todo: string; fixedMinutes: number; minutesPerUnit: number; skippable: boolean; load: TaskLoad;
+  key: string; name: string; todo: string; steps: string[];
+  fixedMinutes: number; minutesPerUnit: number; skippable: boolean; load: TaskLoad;
 }
 
 export interface TaskKindSpec {
-  kind: TaskKind; label: string; unit: string; defaultQuantity: number; maxQuantity: number;
+  kind: TaskKind; label: string; useWhen: string; unit: string; defaultQuantity: number; maxQuantity: number;
   phases: TaskPhaseSpec[]; sources: { title: string; url: string }[]; hearingQuestions: string[];
 }
 

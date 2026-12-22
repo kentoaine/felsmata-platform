@@ -864,7 +864,7 @@ describe("端末だけで確かめる休息", () => {
   }
 
   it.each([
-    { selected: [0, 1, 2], expected: "レポートは12/08 09:00開始。タスクは12/09 18:00締切。" },
+    { selected: [0, 1, 2], expected: "文章レポートは12/08 09:00開始。タスクは12/09 18:00締切。" },
     { selected: [1], expected: "タスクは12/09 18:00締切。" },
     { selected: [2], expected: "" },
     { selected: [], expected: "" },
@@ -1291,7 +1291,7 @@ describe("進め方の変更(weight)", () => {
       memory({ kind: "slides", phaseKey: "material", change: "restore" }, "c"),
     ]);
     expect(items.map((item) => item.title)).toEqual([
-      "『レポート』の『構成を決める』を省略する", "『スライド作成』の『素材を集める』の省略を取り消す",
+      "『文章レポート』の『構成を決める』を省略する", "『スライド作成』の『素材を集める』の省略を取り消す",
     ]);
   });
 
