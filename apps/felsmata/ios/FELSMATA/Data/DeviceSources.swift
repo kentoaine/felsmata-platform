@@ -9,6 +9,7 @@ struct DeviceSources {
     /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
     var calendarAvailable: () -> Bool = { true }
     var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
+    var sharedInbox: SharedInbox?
 
     static let live = DeviceSources(
         healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
@@ -19,5 +20,6 @@ struct DeviceSources {
         currentPlace: { PlaceReader.shared.currentPlace },
         locationAvailable: { PlaceReader.shared.hasPermission },
         calendarAvailable: { CalendarReader.isAuthorized },
-        cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] })
+        cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] },
+        sharedInbox: .standard)
 }

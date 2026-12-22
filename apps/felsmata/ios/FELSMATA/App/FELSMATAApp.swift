@@ -238,6 +238,7 @@ final class AppModel {
         await voip.wait()
         _ = await store?.callScheduleWrite?.value
         if let store {
+            do { try store.eraseIntake() } catch { Store.logger.error("intake_erase_failed") }
             do { try await EventEnd.cancelPending(database: store.database) }
             catch { Store.logger.error("event_cancel_failed") }
         }
@@ -356,6 +357,7 @@ struct RootView: View {
                 .tabItem { Label("通話", systemImage: "phone") }
                 .tag(AppTab.call)
         }
+        .contextIntake()
         .sheet(isPresented: $store.showsSettings) {
             SettingsView()
         }

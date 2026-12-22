@@ -46,6 +46,7 @@ final class Store {
     @ObservationIgnored let sources: DeviceSources
     @ObservationIgnored let lifecycleRefresh = LifecycleRefresh()
     @ObservationIgnored private(set) lazy var agentConnections = AgentConnections(api: api)
+    let intake = ContextIntake()
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
     @ObservationIgnored private var taskRows: [TaskDTO] = [] { didSet { planRequest += 1 } }
@@ -100,6 +101,7 @@ final class Store {
         await refreshDay()
         await refreshCalls()
         await refreshTeamOffers()
+        await refreshContext()
     }
 
     private func loadTaskList() async {
@@ -281,10 +283,6 @@ final class Store {
         }
     }
 
-    private func replace(_ task: TaskDTO) {
-        mergeTasks([task])
-    }
-
     func mergeTasks(_ rows: [TaskDTO]) {
         for task in rows {
             if let index = taskRows.firstIndex(where: { $0.id == task.id }) {
@@ -335,7 +333,7 @@ final class Store {
         let save = Task {
             while let progress = pendingProgress[taskID]?.first {
                 await attempt { [self] in
-                    replace(try await saveProgress(progress, in: taskID))
+                    mergeTasks([try await saveProgress(progress, in: taskID)])
                     if pendingProgress[taskID]?.isEmpty == true { await refreshPlan() }
                 }.value
             }
@@ -367,7 +365,7 @@ final class Store {
     func accept(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open")))
+            mergeTasks([try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open"))])
             await refreshPlan()
         }
     }

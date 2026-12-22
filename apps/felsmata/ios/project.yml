@@ -70,6 +70,8 @@ targets:
         product: LiveKit
       - target: FELSMATALiveActivity
         embed: true
+      - target: FELSMATAShare
+        embed: true
       - target: FELSMATAWatch
         embed: true
     scheme:
@@ -86,6 +88,20 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.liveactivity
         INFOPLIST_FILE: FELSMATALiveActivity/Info.plist
         GENERATE_INFOPLIST_FILE: false
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: true
+  FELSMATAShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - FELSMATAShare
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.share
+        INFOPLIST_FILE: FELSMATAShare/Info.plist
+        GENERATE_INFOPLIST_FILE: false
+        CODE_SIGN_ENTITLEMENTS: FELSMATAShare/FELSMATAShare.entitlements
         TARGETED_DEVICE_FAMILY: "1"
         SKIP_INSTALL: true
   FELSMATAWatch:

@@ -1,6 +1,6 @@
 # FELSMATA for iPhone and Apple Watch
 
-[SwiftUI アプリ](ios/FELSMATA/) で予定、タスク、コンディション、通話を扱います。[Watch アプリ](ios/FELSMATAWatch/) と [共通コード](ios/Shared/) は同じプロジェクトにあります。
+[SwiftUI アプリ](ios/FELSMATA/) で予定、タスク、コンディション、通話を扱います。[Watch アプリ](ios/FELSMATAWatch/)、[共有シートの拡張](ios/FELSMATAShare/)、[共通コード](ios/Shared/) は同じプロジェクトにあります。拡張は受け取った文章を端末の受け箱に置くだけで、通信はアプリが行います。
 
 ## 開発用の準備
 

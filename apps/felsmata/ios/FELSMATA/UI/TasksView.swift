@@ -68,6 +68,13 @@ struct TasksView<CardContent: View>: View {
                     .card()
                 }
 
+                if filter.state == nil, category == nil, let item = store.intake.pending.first {
+                    sectionTitle("確認", count: String(store.intake.pending.count))
+                    ContextCard(item: item)
+                        .id(item.id)
+                        .transition(.opacity)
+                }
+
                 if filter.state == nil, category == nil, !store.inbox.isEmpty {
                     sectionTitle("Inbox", count: String(store.inbox.count))
                     VStack(spacing: 0) {
@@ -137,6 +144,12 @@ struct TasksView<CardContent: View>: View {
         .onChange(of: filter.state) { resetSelection() }
         .onChange(of: category) { resetSelection() }
         .onChange(of: store.tab) { resetSelection() }
+        .onChange(of: store.intake.receipts) {
+            filter.state = nil
+            category = nil
+            scrollPosition.scrollTo(edge: .top)
+        }
+        .animation(listAnimation, value: store.intake.pending)
         .animation(listAnimation, value: displayedCompletion)
         .task(id: displayedCompletion) {
             guard let position = displayedCompletion else { return }

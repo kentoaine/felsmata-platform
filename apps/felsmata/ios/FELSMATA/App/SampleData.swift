@@ -6,6 +6,7 @@ actor SampleServer {
     private var profile: ProfileDTO
     private var categories: [CategoryDTO]
     private var tasks: SampleTasks
+    private var context: SampleContext
     private var connections: [McpConnection]
     private(set) var recordings: [FocusSessionLog.Entry] = []
     private(set) var requests: [String] = []
@@ -41,6 +42,7 @@ actor SampleServer {
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
         tasks = SampleTasks(now: now, categories: groups)
+        context = SampleContext(now: now)
     }
 
     func disconnect() { offline = true }
@@ -96,6 +98,19 @@ actor SampleServer {
                 profile.aiConsentAt = consent.enabled ? Timestamp.format(now) : nil
             }
             return try reply(MeResponse(profile: profile, categories: categories))
+        case ("GET", "context", 2):
+            return try reply(ContextResponse(pending: context.pending))
+        case ("POST", "context", 4) where parts[3] == "reply":
+            let input = try APIClient.decoder.decode(ContextReplyInput.self, from: body)
+            guard let id = UUID(uuidString: parts[2]) else { return try reply(["error": "invalid_input"], status: 400) }
+            let result = context.reply(id, input)
+            guard let row = result.row else {
+                return try reply(["error": result.refusal], status: result.refusal == "context_not_found" ? 404 : 422)
+            }
+            return try reply(row)
+        case ("POST", "ingestions", 2):
+            let input = try APIClient.decoder.decode(IngestionInput.self, from: body)
+            return try reply(context.ingest(input) { tasks.create($0) })
         case ("GET", "task-kinds", 2):
             return try reply(SampleTasks.kinds)
         case ("GET", "task-weights", 2):
@@ -220,7 +235,8 @@ enum SampleData {
         return Store(api: api, database: database, sources: DeviceSources(
             healthMetrics: { days in metrics(days: max(days, 60)) },
             events: { start, end in events.filter { $0.end > start && $0.start < end } },
-            currentPlace: { nil }))
+            currentPlace: { nil },
+            sharedInbox: ProcessInfo.processInfo.arguments.contains("-sampleData") ? .standard : nil))
     }
 }
 #endif
