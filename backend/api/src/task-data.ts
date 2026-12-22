@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
 import { nodeRow, planningFields, planningNode, planningTask, taskQuestionRow, taskWithTree } from "./models";
@@ -19,10 +20,26 @@ export function listTasks(db: Db, filter: string) {
     + "&order=due_at.asc.nullslast,created_at.asc,id.asc", planningTask);
 }
 
-export function listTaskTrees(db: Db, filter: string) {
-  return db.select("fm_tasks",
-    `select=${relations},fm_task_nodes(${nodeFields}),${openQuestions},${origin}&${order}&${activeTree}&${questionOrder}&${filter}`,
-    taskWithTree);
+const preparationRow = z.object({ node_id: z.uuid().nullable(), summary: z.string(), links: z.string().array() });
+const preparations = `fm_task_preparations(${Object.keys(preparationRow.shape).join(",")})`;
+const storedTask = taskWithTree.extend({ fm_task_preparations: preparationRow.array().default([]) });
+
+/** 接続した AI の下準備を行動ごとに添える。組み直しで無くなった行動の分は、タスク全体の下準備として残す。 */
+function withPreparations({ fm_task_preparations: rows, ...task }: z.infer<typeof storedTask>) {
+  const shown = (row?: z.infer<typeof preparationRow>) => row ? { preparation: { summary: row.summary, links: row.links } } : {};
+  const nodeIds = new Set(task.fm_task_nodes.map(node => node.id));
+  return {
+    ...task,
+    ...shown(rows.find(row => row.node_id === null) ?? rows.find(row => row.node_id !== null && !nodeIds.has(row.node_id))),
+    fm_task_nodes: task.fm_task_nodes.map(node => ({ ...node, ...shown(rows.find(row => row.node_id === node.id)) })),
+  };
+}
+
+export async function listTaskTrees(db: Db, filter: string) {
+  const rows = await db.select("fm_tasks",
+    `select=${relations},fm_task_nodes(${nodeFields}),${openQuestions},${origin},${preparations}&${order}&${activeTree}&${questionOrder}&${filter}`,
+    storedTask);
+  return rows.map(withPreparations);
 }
 
 export async function oneTask(db: Db, taskId: string) {
