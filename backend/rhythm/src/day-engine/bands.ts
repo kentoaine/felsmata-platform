@@ -39,6 +39,7 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
   const tired = ease.tiredAt ?? -Infinity;
   const adjusted = baseByRest[rest] - (ease.recoveryLow ? 0.1 : 0);
   const base = Math.max(0.45, adjusted * (ease.easeToday ? 0.8 : 1) * (tired >= start ? 0.8 : 1));
+  const scaledMinutes = (minutes: number) => Math.round(minutes * MINUTE * base) / MINUTE;
   const edges = [dayStart, ...[short ? 2 : 1, 5, 8, 12].map(h => dayStart + h * HOUR),
     windDown - 90 * MINUTE, windDown, tired, tired + 90 * MINUTE, end].sort((a, b) => a - b);
   const bands: Workday["bands"] = [];
@@ -55,7 +56,7 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
     .filter(([s, e]) => e - s >= 5 * MINUTE).map(([s, e]) => ({ start: s, end: e }));
   return {
     rest, short, windDown, bands, free,
-    limit: Math.floor(Math.min(day.freeMinutes * 0.65, 300 * base)), heavyLimit: Math.floor(180 * base),
+    limit: Math.min(day.freeMinutes * 65 / 100, scaledMinutes(300)), heavyLimit: scaledMinutes(180),
   };
 }
 
@@ -71,4 +72,11 @@ export function planningDays(input: EngineInput) {
   const future = days.slice(1).map(day =>
     workday({ ...day, rest: "unknown" }, planDayStart(day.date, timeZone), end(day), {}));
   return { today, future };
+}
+
+export type PlanningDays = ReturnType<typeof planningDays>;
+
+export function workFrom({ now, ease }: EngineInput): number {
+  const tired = ease.tiredAt;
+  return tired !== undefined && tired <= now ? Math.max(now, tired + 15 * MINUTE) : now;
 }
