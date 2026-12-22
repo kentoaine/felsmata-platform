@@ -1,5 +1,29 @@
 import Foundation
 
+struct TaskQuestion: Identifiable, Equatable {
+    enum Answer: Equatable {
+        case option(Int)
+        case dismiss
+    }
+
+    let id: UUID
+    let text: String
+    let options: [String]
+
+    static func pending(_ rows: [TaskDTO.Question]?) -> [Self] {
+        var questions: [Self] = []
+        for row in (rows ?? []).sorted(by: { ($0.position ?? .max) < ($1.position ?? .max) }) {
+            guard let id = row.id, !questions.contains(where: { $0.id == id }),
+                  let text = row.question?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+                  let options = row.options?.map({ $0.trimmingCharacters(in: .whitespacesAndNewlines) }),
+                  (2...4).contains(options.count), !options.contains(""), Set(options).count == options.count else { continue }
+            questions.append(Self(id: id, text: text, options: options))
+            if questions.count == 2 { break }
+        }
+        return questions
+    }
+}
+
 struct TaskNode: Codable, Identifiable, Equatable {
     let id: UUID
     var parentId: UUID?

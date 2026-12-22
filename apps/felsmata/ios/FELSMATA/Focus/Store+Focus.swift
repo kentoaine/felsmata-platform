@@ -1,6 +1,17 @@
 import Foundation
 
 extension Store {
+    var focusPlaceAccess: FocusTracker.PlaceAccess {
+        if profile == nil, !schedulingStopped { return .awaitingProfile }
+        return canSharePlace ? .allowed : .denied
+    }
+
+    func updateFocusPlaceAccess() {
+        guard profile != nil else { return }
+        if !canSharePlace { stopSharingPlaces() }
+        focusTracker.flush()
+    }
+
     var showsFocus: Bool { focus != nil && !needsOnboarding }
 
     var focusedAction: TaskNode? {
@@ -23,19 +34,25 @@ extension Store {
         }
     }
 
-    func startFocus(from notification: FocusReminders.Start, now: Date = .now) {
+    func focusTarget(from notification: FocusReminders.Start) -> FocusTarget? {
         let taskID = notification.taskID
         let planned = plan?.blocks.first { $0.kind == "focus" && $0.taskId == taskID }?.stepId
         let selected = plan?.nextAction.flatMap { $0.taskId == taskID ? $0.nodeId : nil }
         // 旧通知と翌日以降の約束には行動 ID がない。対象タスクの計画が未作成なら木の順にたどる。
-        guard let nodeID = notification.nodeID ?? selected ?? planned ?? task(taskID)?.actions.first(where: { !$0.done })?.id else { return }
-        startFocus(on: taskID, nodeID: nodeID, now: now)
+        guard let nodeID = notification.nodeID ?? selected ?? planned ?? task(taskID)?.actions.first(where: { !$0.done })?.id,
+              task(taskID)?.pendingAction(nodeID) != nil else { return nil }
+        return FocusTarget(taskID: taskID, nodeID: nodeID)
+    }
+
+    func startFocus(from notification: FocusReminders.Start, now: Date = .now) {
+        guard let target = focusTarget(from: notification) else { return }
+        startFocus(on: target.taskID, nodeID: target.nodeID, now: now)
     }
 
     func startFocus(on taskID: UUID, nodeID: UUID, now: Date = .now) {
         guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
         focusTracker.start(FocusTarget(taskID: taskID, nodeID: nodeID),
-                           titles: .init(task: task.title, action: action.title), at: now)
+                           titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now))
         syncFocusEffects()
     }
 
@@ -53,7 +70,8 @@ extension Store {
 
     @discardableResult
     func handleFocus(_ event: FocusSessionLog.Event, at now: Date = .now) -> Task<Void, Never>? {
-        guard focusTracker.apply(event, at: now) else { return nil }
+        let nextPlace = event == .continueFocus ? sharedPlace(at: now) : nil
+        guard focusTracker.apply(event, at: now, nextPlace: nextPlace) else { return nil }
         syncFocusEffects()
         return event == .done ? saveFocusedAction() : nil
     }

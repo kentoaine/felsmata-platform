@@ -1,4 +1,3 @@
-import AVFAudio
 import SwiftUI
 
 /// はじめての起動で、選べば済むことをキャラクターと会話するように決める。話した方が早いことは、最後の電話で聞く。
@@ -21,6 +20,7 @@ struct OnboardingView: View {
     @State private var evening = CallTimeSetting(.evening)
     @State private var chosenCategories: Set<String> = []
     @State private var granted: Set<String> = []
+    @State private var remindersEnabled = true
     @State private var saving = false
     @State private var failed = false
 
@@ -64,7 +64,7 @@ struct OnboardingView: View {
                     .frame(width: 44, height: 44)
             }
             .opacity(step == .welcome ? 0 : 1)
-            .disabled(step == .welcome)
+            .disabled(step == .welcome || saving)
             .accessibilityLabel("戻る")
             HStack(spacing: 4) {
                 ForEach(Step.allCases, id: \.self) { item in
@@ -84,7 +84,18 @@ struct OnboardingView: View {
 
     private var footer: some View {
         Button {
-            if step == .finish { Task { await finish() } } else { move(1) }
+            if step == .finish {
+                Task { await finish() }
+            } else if step == .permissions, remindersEnabled {
+                saving = true
+                Task {
+                    await store.updateReminderAccess(.request)
+                    saving = false
+                    move(1)
+                }
+            } else {
+                move(1)
+            }
         } label: {
             HStack(spacing: 8) {
                 if saving { ProgressView().tint(.white) } else if step == .finish { Image(systemName: "phone.fill") }
@@ -167,10 +178,12 @@ struct OnboardingView: View {
             }
         case .permissions:
             VStack(spacing: 10) {
-                permission("bell", "通知") { await FocusReminders.requestAccess() }
+                OnboardingReminders(enabled: $remindersEnabled).disabled(saving)
                 permission("heart", "ヘルスケア") { (try? await HealthReader().requestAccess()) != nil }
                 permission("calendar", "カレンダー") { await CalendarReader().requestAccess() }
-                permission("mic", "マイク") { await AVAudioApplication.requestRecordPermission() }
+                permission("mic", "通話用のマイク") { await CapturePermissions.requestMicrophonePermission() }
+                permission("waveform", "Watch 録音の文字起こし") { await WatchLink.shared.requestSpeechAccess() }
+                Text(SettingsCopy.watchRecording).font(.footnote).foregroundStyle(Theme.text2)
             }
         case .categories:
             ChipFlow(options: Self.categoryOptions, selected: chosenCategories) { name in
@@ -299,38 +312,6 @@ struct OnboardingView: View {
         } catch {
             failed = true
         }
-    }
-}
-
-enum ClockTime {
-    static func date(minutes: Int, calendar: Calendar = .current) -> Date {
-        calendar.startOfDay(for: .now).addingTimeInterval(TimeInterval((minutes % 1440) * 60))
-    }
-
-    static func minutes(_ date: Date, calendar: Calendar = .current) -> Int {
-        let parts = calendar.dateComponents([.hour, .minute], from: date)
-        return (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-    }
-
-    /// 就寝は 20:00〜翌 4:00 の範囲で、深夜 0 時以降を 24 時間より先の分として表す。
-    static func bedtimeMinutes(_ date: Date) -> Int {
-        let value = minutes(date)
-        return min(1680, max(1200, value < 720 ? value + 1440 : value))
-    }
-
-    /// 夜の電話は 18:00〜翌 2:00。
-    static func eveningMinutes(_ date: Date) -> Int {
-        let value = minutes(date)
-        return min(1560, max(1080, value < 720 ? value + 1440 : value))
-    }
-
-    static func text(_ date: Date) -> String {
-        let value = minutes(date)
-        return String(format: "%d:%02d", value / 60, value % 60)
-    }
-
-    static func text(minutes: Int) -> String {
-        String(format: "%d:%02d", (minutes % 1440) / 60, minutes % 60)
     }
 }
 

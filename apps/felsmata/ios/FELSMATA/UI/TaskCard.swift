@@ -11,12 +11,17 @@ struct TaskCard: View {
     @State private var confirmsDeletion = false
     @State private var editingTitle = false
     @State private var title = ""
-    @State private var showingCalendar = false
+    @State private var calendar: CalendarField?
     @State private var saveError: String?
     @FocusState private var titleFocused: Bool
 
     private var busy: Bool { store.editingTrees.contains(task.id) }
     private var canSwipe: Bool { !editingTitle && !busy }
+
+    private enum CalendarField: String, Identifiable {
+        case deadline, start
+        var id: Self { self }
+    }
 
     private func perform(_ action: TaskSwipe.Action) {
         swipe.close()
@@ -47,18 +52,27 @@ struct TaskCard: View {
         .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
         .card()
         .onChange(of: isOpen) { editingTitle = false }
-        .sheet(isPresented: $showingCalendar) {
-            NavigationStack {
-                TaskDeadlineCalendar(dueAt: task.dueAt, select: saveDeadline)
+        .sheet(item: $calendar) { field in
+            switch field {
+            case .start:
+                TaskStartPicker(plannedAt: task.plannedAt) { date in
+                    save(.start(date), failure: "始める時刻を保存できませんでした")
+                }
+            case .deadline:
+                NavigationStack {
+                    TaskCalendar(date: task.dueAt) { day in
+                        if let date = TaskDeadline.date(on: day, preserving: task.dueAt) { saveDeadline(date) }
+                    }
                     .padding(.horizontal, 16)
                     .navigationTitle("締切")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("閉じる") { showingCalendar = false } }
+                        ToolbarItem(placement: .cancellationAction) { Button("閉じる") { calendar = nil } }
                         ToolbarItem(placement: .confirmationAction) { Button("締切なし") { saveDeadline(nil) } }
                     }
+                }
+                .presentationDetents([.height(480), .large])
             }
-            .presentationDetents([.height(480), .large])
         }
         .contextMenu {
             if canSwipe {
@@ -218,7 +232,7 @@ struct TaskCard: View {
         let deadline = Button {
             swipe.close()
             saveError = nil
-            showingCalendar = true
+            calendar = .deadline
         } label: {
             Label(task.due, systemImage: "flag")
                 .frame(minWidth: 44, minHeight: 44, alignment: .leading)
@@ -228,11 +242,21 @@ struct TaskCard: View {
         .accessibilityHint("カレンダーで締切を変更")
         .disabled(busy)
         return Group {
-            if !task.isDone, let start = task.start {
-                let planned = Label(start, systemImage: "play.fill")
-                    .foregroundStyle(Theme.action)
-                    .accessibilityLabel("\(start)に始める")
-                    .allowsHitTesting(false)
+            if !task.isDone {
+                let planned = Button {
+                    swipe.close()
+                    saveError = nil
+                    calendar = .start
+                } label: {
+                    Label(task.start ?? "始める時刻", systemImage: "clock")
+                        .foregroundStyle(task.start == nil ? Theme.text2 : Theme.action)
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(task.start.map { "\($0)に始める" } ?? "始める時刻を設定")
+                .accessibilityHint("カレンダーで始める時刻を変更")
+                .accessibilityIdentifier("task-start")
+                .disabled(busy)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) {
                         deadline
@@ -240,7 +264,7 @@ struct TaskCard: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         deadline
-                        planned.padding(.bottom, 8)
+                        planned
                     }
                 }
             } else {
@@ -259,7 +283,7 @@ struct TaskCard: View {
     }
 
     private func saveDeadline(_ date: Date?) {
-        showingCalendar = false
+        calendar = nil
         if date != task.dueAt { save(.deadline(date), failure: "締切を保存できませんでした") }
     }
 
@@ -271,8 +295,9 @@ struct TaskCard: View {
     }
 }
 
-private struct TaskDeadlineCalendar: UIViewRepresentable {
-    let dueAt: Date?
+struct TaskCalendar: UIViewRepresentable {
+    let date: Date?
+    var earliest: Date?
     let select: (Date) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -280,12 +305,13 @@ private struct TaskDeadlineCalendar: UIViewRepresentable {
     func makeUIView(context: Context) -> UICalendarView {
         let view = UICalendarView()
         view.calendar = .current
+        if let earliest { view.availableDateRange = DateInterval(start: earliest, end: .distantFuture) }
         view.tintColor = UIColor(Theme.action)
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let selection = UICalendarSelectionSingleDate(delegate: context.coordinator)
         view.selectionBehavior = selection
-        if let dueAt {
-            let day = view.calendar.dateComponents([.era, .year, .month, .day], from: dueAt)
+        if let date {
+            let day = view.calendar.dateComponents([.era, .year, .month, .day], from: date)
             view.visibleDateComponents = day
             selection.selectedDate = day
         }
@@ -297,14 +323,13 @@ private struct TaskDeadlineCalendar: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UICalendarSelectionSingleDateDelegate {
-        var picker: TaskDeadlineCalendar
+        var picker: TaskCalendar
 
-        init(_ picker: TaskDeadlineCalendar) { self.picker = picker }
+        init(_ picker: TaskCalendar) { self.picker = picker }
 
         func dateSelection(_ selection: UICalendarSelectionSingleDate, didSelectDate components: DateComponents?) {
-            guard let components, let day = Calendar.current.date(from: components),
-                  let due = TaskDeadline.date(on: day, preserving: picker.dueAt) else { return }
-            picker.select(due)
+            guard let components, let day = Calendar.current.date(from: components) else { return }
+            picker.select(day)
         }
     }
 }

@@ -9,11 +9,12 @@ struct TaskKindPicker: View {
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip("おまかせ", isOn: selection == .auto) { toggle(.auto) }
+                TaskOptionChip(title: "おまかせ", isOn: selection == .auto) { toggle(.auto) }
                 ForEach(kinds) { spec in
-                    chip(spec.label, isOn: selection == .fixed(spec.kind)) { toggle(.fixed(spec.kind)) }
+                    TaskOptionChip(title: spec.label, isOn: selection == .fixed(spec.kind)) { toggle(.fixed(spec.kind)) }
                 }
             }
+            .font(.system(size: 14, weight: .semibold))
             .padding(.horizontal, 4)
             .padding(.vertical, 4)
         }
@@ -25,14 +26,19 @@ struct TaskKindPicker: View {
         selection = next
         choose(next)
     }
+}
 
-    private func chip(_ name: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+struct TaskOptionChip: View {
+    let title: String
+    var isOn = false
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
-            Text(name)
-                .font(.system(size: 14, weight: .semibold))
+            Text(verbatim: title)
                 .foregroundStyle(isOn ? .white : Theme.text2)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .background(isOn ? Theme.action.opacity(0.2) : .clear, in: Capsule())
                 .overlay(Capsule().stroke(isOn ? Theme.action.opacity(0.9) : Theme.line))
                 .contentShape(Capsule())

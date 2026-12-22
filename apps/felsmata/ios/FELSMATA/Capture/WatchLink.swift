@@ -24,6 +24,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
         } catch {
             WatchCaptureProcessor.log.error("capture_owner_cleanup_failed")
         }
+        resumePending()
         pushState()
     }
 
@@ -32,6 +33,40 @@ final class WatchLink: NSObject, WCSessionDelegate {
     func start() {
         session?.delegate = self
         session?.activate()
+    }
+
+    private func syncSpeechReadiness() {
+        guard let session, session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        do {
+            try session.updateApplicationContext([WatchCaptureMetadata.speechReadyKey: CapturePermissions.isSpeechReady])
+        } catch {
+            WatchCaptureProcessor.log.error("watch_context_update_failed")
+        }
+    }
+
+    @discardableResult
+    func requestSpeechAccess() async -> Bool {
+        let granted = await CapturePermissions.requestSpeechAuthorization() == .authorized
+        resumePending()
+        return granted
+    }
+
+    func resumePending() {
+        syncSpeechReadiness()
+        guard store != nil else { return }
+        let authorized = CapturePermissions.speechStatus == .authorized
+        for id in captures.resumableIDs(speechAuthorized: authorized) {
+            retry(id)
+        }
+    }
+
+    func resumePendingAndWait() async {
+        resumePending()
+        let tasks = processing.values.map(\.task)
+        for task in tasks {
+            if Task.isCancelled { break }
+            await task.value
+        }
     }
 
     private var state: WatchMessage {
@@ -84,30 +119,47 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     func retry(_ id: UUID) {
         do {
-            guard let store, try captures.begin(id) != nil else { return }
+            guard let store, let entry = try captures.begin(id) else { return }
             let background = UIApplication.shared.beginBackgroundTask(withName: "WatchCapture") { [weak self] in
                 guard let self, processing[id] != nil else { return }
-                complete(id, outcome: .apiFailed)
-                endProcessing(id)
+                let recording = WatchCaptureProcessor.logID(id)
+                let stage = captures.entry(id)?.savedTranscript == nil ? "transcribe" : "extract"
+                WatchCaptureProcessor.log.info("capture_deferred_timeout recording=\(recording, privacy: .public) stage=\(stage, privacy: .public)")
+                deferCapture(id)
             }
-            guard background != .invalid else {
-                complete(id, outcome: .apiFailed)
+            if background == .invalid && UIApplication.shared.applicationState != .active {
+                let recording = WatchCaptureProcessor.logID(id)
+                WatchCaptureProcessor.log.info("capture_deferred_no_bg recording=\(recording, privacy: .public)")
+                deferCapture(id)
                 return
             }
-            let task = Task {
+            let savedTranscript = entry.savedTranscript
+            let file = captures.audioURL(id)
+            let task = Task { [weak self] in
                 guard !Task.isCancelled else { return }
-                let outcome = await WatchCaptureProcessor.process(id: id) {
-                    await CaptureSpeech.transcribe(captures.audioURL(id))
-                } register: { transcript in
-                    guard self.store === store else { throw APIClient.Failure.signedOut(response: nil) }
-                    let rows = try await store.api.registerCapture(id, transcript: transcript)
-                    try Task.checkCancellation()
-                    store.mergeTasks(rows)
-                    return rows.map { WatchCandidate(id: $0.id, title: $0.title) }
+                let result = await WatchCaptureProcessor.processDetailed(
+                    id: id,
+                    savedTranscript: savedTranscript,
+                    onTranscribed: { text in
+                        self?.saveTranscript(id, transcript: text)
+                    },
+                    transcribe: { await CaptureSpeech.transcribe(file) },
+                    registerChunk: { chunkID, chunkText in
+                        guard self?.store === store else { throw APIClient.Failure.signedOut(response: nil) }
+                        let rows = try await store.api.registerCapture(chunkID, transcript: chunkText)
+                        try Task.checkCancellation()
+                        guard self?.store === store else { throw APIClient.Failure.signedOut(response: nil) }
+                        store.mergeTasks(rows)
+                        return rows.map { WatchCandidate(id: $0.id, title: $0.title) }
+                    }
+                )
+                guard let self, !Task.isCancelled else { return }
+                if result.deferred {
+                    deferCapture(id, transcript: result.transcript)
+                } else {
+                    complete(id, outcome: result.outcome, detail: result.detail)
+                    endProcessing(id)
                 }
-                guard !Task.isCancelled else { return }
-                complete(id, outcome: outcome)
-                endProcessing(id)
             }
             processing[id] = (task, background)
         } catch {
@@ -115,10 +167,29 @@ final class WatchLink: NSObject, WCSessionDelegate {
         }
     }
 
+    private func saveTranscript(_ id: UUID, transcript: String) {
+        do {
+            try captures.saveTranscript(id, transcript: transcript)
+        } catch {
+            WatchCaptureProcessor.log.error("capture_transcript_save_failed")
+        }
+    }
+
+    private func deferCapture(_ id: UUID, transcript: String? = nil) {
+        endProcessing(id)
+        do {
+            try captures.deferProcessing(id, transcript: transcript)
+        } catch {
+            WatchCaptureProcessor.log.error("capture_defer_failed")
+        }
+    }
+
     private func endProcessing(_ id: UUID) {
         guard let work = processing.removeValue(forKey: id) else { return }
         work.task.cancel()
-        UIApplication.shared.endBackgroundTask(work.background)
+        if work.background != .invalid {
+            UIApplication.shared.endBackgroundTask(work.background)
+        }
     }
 
     func deleteRecording(_ id: UUID) {
@@ -130,9 +201,9 @@ final class WatchLink: NSObject, WCSessionDelegate {
         }
     }
 
-    private func complete(_ id: UUID, outcome: CaptureOutcome) {
+    private func complete(_ id: UUID, outcome: CaptureOutcome, detail: CaptureFailureDetail?) {
         do {
-            try captures.finish(id, outcome: outcome)
+            try captures.finish(id, outcome: outcome, detail: detail)
         } catch {
             WatchCaptureProcessor.log.error("capture_save_failed")
         }
@@ -144,7 +215,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
         for entry in captures.pendingReplies {
             guard let outcome = entry.outcome else { continue }
             let start = ContinuousClock.now
-            let reply = WatchCaptureReply(id: entry.id, attempt: entry.attempt, outcome: outcome)
+            let reply = WatchCaptureReply(id: entry.id, attempt: entry.attempt, outcome: outcome, detail: entry.detail)
             let payload = WatchMessage.captureResult(reply).dictionary
             session.transferUserInfo(payload)
             if session.isReachable { session.sendMessage(payload, replyHandler: nil) }
@@ -164,7 +235,9 @@ final class WatchLink: NSObject, WCSessionDelegate {
         do {
             guard try captures.receive(file: file, metadata: metadata, receivedAt: receivedAt) else { return }
             if store == nil {
-                complete(metadata.id, outcome: .apiFailed)
+                try captures.deferProcessing(metadata.id)
+                let recording = WatchCaptureProcessor.logID(metadata.id)
+                WatchCaptureProcessor.log.info("capture_deferred_before_store recording=\(recording, privacy: .public)")
             } else {
                 retry(metadata.id)
             }
@@ -177,6 +250,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         Task { @MainActor in
+            syncSpeechReadiness()
             flushReplies()
             pushState()
         }
@@ -190,6 +264,7 @@ final class WatchLink: NSObject, WCSessionDelegate {
 
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         Task { @MainActor in
+            syncSpeechReadiness()
             flushReplies()
             pushState()
         }
@@ -218,12 +293,10 @@ final class WatchLink: NSObject, WCSessionDelegate {
             let recording = WatchCaptureProcessor.logID(timed.id)
             WatchCaptureProcessor.log.info("receive recording=\(recording, privacy: .public) transfer_ms=\(transferMs, privacy: .public)")
         } else {
-            // 更新前の Watch から転送中だった録音には、終了時刻と ID が付いていない。
             metadata = WatchCaptureMetadata(id: UUID(), finishedAt: receivedAt)
             WatchCaptureProcessor.log.info("receive missing_recording_time")
         }
         let url = file.fileURL
-        // WCSession は delegate から戻るとファイルを削除する。移動だけは同期して完了させる。
         if Thread.isMainThread {
             MainActor.assumeIsolated { receive(file: url, metadata: metadata, receivedAt: receivedAt) }
         } else {

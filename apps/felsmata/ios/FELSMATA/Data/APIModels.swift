@@ -41,6 +41,20 @@ struct CategoryDTO: Codable, Equatable, Identifiable {
 }
 
 struct TaskDTO: Codable, Equatable, Identifiable {
+    struct Origin: Codable, Equatable {
+        var kind: String?
+        var label: String?
+        var excerpt: String?
+        var url: String?
+    }
+
+    struct Question: Codable, Equatable {
+        var id: UUID?
+        var question: String?
+        var options: [String]?
+        var position: Int?
+    }
+
     struct LegacyPhase: Codable, Equatable {
         let id: UUID?
         let skipped: Bool?
@@ -51,15 +65,17 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var title: String
     var goal: String
     var dueAt: Date?
-    /// 通話で合意した、始める時刻。
+    /// 本人が決めた、始める時刻。
     var plannedAt: Date?
     var load: String
     var status: String
     var source: String
+    var origin: Origin?
     var createdAt: Date
     var completedAt: Date?
     var decomposeFailed: Bool?
     var fmTaskNodes: [TaskNode]?
+    var fmTaskQuestions: [Question]?
     var fmTaskPhases: [LegacyPhase]?
     var kind: String?
     var quantity: Int?
@@ -164,9 +180,11 @@ struct TaskPatch: Codable {
     var title: String?
     var categoryId: UUID?
     var dueAt: Date??
+    var plannedAt: Date??
     var status: String?
 
     static func deadline(_ value: Date?) -> Self { TaskPatch(dueAt: .some(value)) }
+    static func start(_ value: Date?) -> Self { TaskPatch(plannedAt: .some(value)) }
 }
 
 extension TaskPatch {
@@ -175,8 +193,17 @@ extension TaskPatch {
         title = try fields.decodeIfPresent(String.self, forKey: .title)
         categoryId = try fields.decodeIfPresent(UUID.self, forKey: .categoryId)
         if fields.contains(.dueAt) { dueAt = .some(try fields.decodeIfPresent(Date.self, forKey: .dueAt)) }
+        if fields.contains(.plannedAt) { plannedAt = .some(try fields.decodeIfPresent(Date.self, forKey: .plannedAt)) }
         status = try fields.decodeIfPresent(String.self, forKey: .status)
     }
+}
+
+enum PlaceKind: String, Codable {
+    case home, work, away, other
+}
+
+struct PlaceTag: Codable, Equatable {
+    let kind: PlaceKind
 }
 
 struct BusyInterval: Codable, Equatable {
@@ -184,15 +211,28 @@ struct BusyInterval: Codable, Equatable {
     var end: Date
     var title: String
     var noTaskOnly: Bool?
+    var place: CalendarPlace?
+
+    private enum CodingKeys: CodingKey { case start, end, title, noTaskOnly }
 }
 
 struct PlanBlock: Codable, Equatable {
+    struct Location: Codable, Equatable {
+        var kind: String
+        var name: String?
+        var reason: String?
+
+        var label: PlaceLabel? { PlaceLabel.allCases.first { $0.kind.rawValue == kind } }
+        var suits: Bool { reason == "memory_suits" || reason == "record_suits" }
+    }
+
     var kind: String
     var start: Double
     var end: Double
     var taskId: UUID?
     var stepId: UUID?
     var title: String
+    var `where`: Location?
 
     var startDate: Date { Date(timeIntervalSince1970: start / 1000) }
     var endDate: Date { Date(timeIntervalSince1970: end / 1000) }

@@ -23,8 +23,9 @@ enum TaskTreeEdit {
     case edit(UUID, TaskNodePatch)
     case delete(UUID)
     case decompose
+    case answer(UUID, TaskQuestion.Answer)
 
-    func validate(in tree: TaskTree, isDone: Bool, decomposeFailed: Bool = false) throws {
+    func validate(in tree: TaskTree, isDone: Bool, decomposeFailed: Bool = false, questions: [TaskQuestion] = []) throws {
         if case .root(let patch) = self {
             if let title = patch.title, TaskField.title.validated(title) == nil {
                 throw APIClient.Failure.server(status: 400, code: "invalid_input")
@@ -43,6 +44,14 @@ enum TaskTreeEdit {
         if case .delete(let id) = self, tree.actions.contains(where: { $0.id == id }), !tree.hasPendingAction(excluding: id) {
             throw APIClient.Failure.server(status: 409, code: "last_action")
         }
+        if case let .answer(id, answer) = self {
+            guard let question = questions.first(where: { $0.id == id }) else {
+                throw APIClient.Failure.server(status: 409, code: "question_closed")
+            }
+            if case let .option(index) = answer, !question.options.indices.contains(index) {
+                throw APIClient.Failure.server(status: 422, code: "invalid_option")
+            }
+        }
     }
 
     func save(in taskID: UUID, api: APIClient) async throws -> TaskDTO {
@@ -59,6 +68,12 @@ enum TaskTreeEdit {
             return try await api.get(path)
         case .decompose:
             return try await api.send("POST", path + "/decompose", ["force": true])
+        case let .answer(id, answer):
+            let endpoint = path + "/questions/\(id.uuidString)/answer"
+            switch answer {
+            case .option(let index): return try await api.send("POST", endpoint, ["option": index])
+            case .dismiss: return try await api.send("POST", endpoint, ["dismiss": true])
+            }
         }
     }
 
@@ -106,11 +121,13 @@ extension Store {
         defer { editingTrees.remove(taskID) }
         await waitForProgress(in: taskID)
         guard let current = task(taskID) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
-        try edit.validate(in: current.tree, isDone: current.isDone, decomposeFailed: current.decomposeFailed)
+        try edit.validate(in: current.tree, isDone: current.isDone, decomposeFailed: current.decomposeFailed,
+                          questions: current.questions)
         do {
             let response = try await edit.save(in: taskID, api: api)
             mergeTasks([response])
-            await refreshPlan()
+            let changedStart = response.status == "open" && response.plannedAt != current.plannedAt
+            await refreshAfterTaskChange(plannedStart: changedStart ? response.plannedAt : nil)
         } catch {
             await reloadTree(taskID)
             throw error

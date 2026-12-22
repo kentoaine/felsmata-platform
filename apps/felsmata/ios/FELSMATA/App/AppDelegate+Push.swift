@@ -31,8 +31,8 @@ extension AppDelegate {
 }
 
 extension AppModel {
-    func syncSchedule() async -> UIBackgroundFetchResult {
-        await BackgroundSync.run { [weak self] in await self?.readyStore() }
+    func syncSchedule(resumeRecordings: (@MainActor () async -> Void)? = nil) async -> UIBackgroundFetchResult {
+        await BackgroundSync.run(resumeRecordings: resumeRecordings) { [weak self] in await self?.readyStore() }
     }
 
     func requestScheduleRefresh() {
@@ -62,7 +62,7 @@ enum ScheduleRefresh {
                 return
             }
             let work = Task { @MainActor in
-                let result = await model.syncSchedule()
+                let result = await model.syncSchedule { await WatchLink.shared.resumePendingAndWait() }
                 model.requestScheduleRefresh()
                 refresh.setTaskCompleted(success: !Task.isCancelled && result != .failed)
             }

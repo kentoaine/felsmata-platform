@@ -79,6 +79,19 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.healthFooter.contains("選んだチームにだけ"))
     }
 
+    @Test func placeAndRecordingGuidanceDescribeTheDataThatLeavesThePhone() {
+        #expect(SettingsCopy.placeDetails.contains(SettingsCopy.placeSharing))
+        #expect(SettingsCopy.aiPrivacy.contains(SettingsCopy.placeDetails))
+        for phrase in ["出先", "その他", "着信の予約", "集中の記録", "作業の提案"] {
+            #expect(SettingsCopy.placeDetails.contains(phrase))
+        }
+        for phrase in ["このiPhoneの中で文字にして", "音声はサーバーに送らず", "OpenAI"] {
+            #expect(SettingsCopy.watchRecording.contains(phrase))
+        }
+        let speech = Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") as? String
+        #expect(speech?.contains("iPhoneの中で文字にして") == true)
+    }
+
     @Test func usageDescriptionMatchesInfoPlist() {
         guard let plist = Bundle.main.object(forInfoDictionaryKey: "NSHealthShareUsageDescription") as? String else { return }
         #expect(plist == SettingsCopy.healthUsage)

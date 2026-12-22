@@ -51,6 +51,14 @@ enum TaskField {
     }
 }
 
+enum TaskStartTime {
+    static func proposed(_ existing: Date?, now: Date = .now, calendar: Calendar = .current) -> Date {
+        if let existing, existing > now { return existing }
+        let minute = calendar.dateInterval(of: .minute, for: now)?.start ?? now
+        return minute.addingTimeInterval(TimeInterval(15 - calendar.component(.minute, from: now) % 15) * 60)
+    }
+}
+
 enum TaskDeadline {
     static func date(on day: Date?, preserving previous: Date? = nil, calendar: Calendar = .current) -> Date? {
         guard let day else { return nil }
@@ -72,6 +80,7 @@ struct TaskAddDraft: Equatable {
     var category: String?
     var hasDue = false
     var due = Date()
+    var plannedAt: Date?
     var kind = Kind.none
     var quantityText = ""
 
@@ -101,8 +110,9 @@ struct TaskAddDraft: Equatable {
         return (1...spec.maxQuantity).contains(quantity)
     }
 
-    func canSave(spec: TaskKindDTO?) -> Bool {
+    func canSave(spec: TaskKindDTO?, now: Date = .now) -> Bool {
         TaskField.title.validated(title) != nil && (fixedKind == nil || quantityIsValid(in: spec))
+            && (plannedAt.map { $0 > now } ?? true)
     }
 
     func dueAt(calendar: Calendar = .current) -> Date? {
@@ -110,7 +120,7 @@ struct TaskAddDraft: Equatable {
     }
 
     func input(categoryID: UUID?, calendar: Calendar = .current) -> NewTaskInput {
-        var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar))
+        var input = NewTaskInput(title: trimmedTitle, categoryId: categoryID, dueAt: dueAt(calendar: calendar), plannedAt: plannedAt)
         switch kind {
         case .none: break
         case .auto: input.kind = "auto"

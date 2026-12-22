@@ -11,6 +11,7 @@ enum LifeBlockSchedule {
     struct Plan {
         var events: [BusyInterval]
         var localBlocks: [Occurrence]
+        var currentPlace: PlanningPlaces.Current?
     }
 
     private static let maxEvents = 60
