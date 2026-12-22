@@ -83,19 +83,18 @@ begin
     then raise exception '失敗した保存で木が変わった'; end if;
 end $$;
 
--- 集中は1〜50分まで記録できる。
 do $$
 declare
   task uuid;
   outside integer;
 begin
   insert into public.fm_tasks (title) values ('長い集中') returning id into task;
-  perform public.fm_upsert_focus_session(task, null, 50, now(), null, false);
-  perform public.fm_upsert_focus_session(task, null, 1, now() + interval '1 second', null, false);
-  if (select array_agg(planned_minutes order by started_at) from public.fm_focus_sessions where task_id = task)
-      is distinct from array[50, 1]
-    then raise exception '1分と50分の集中を記録できない'; end if;
-  foreach outside in array array[0, 51] loop
+  for duration in 1..180 loop
+    perform public.fm_upsert_focus_session(task, null, duration, now() - make_interval(secs => duration), null, false);
+  end loop;
+  if (select count(distinct planned_minutes) from public.fm_focus_sessions where task_id = task) <> 180
+    then raise exception '1〜180分の集中を元の長さで記録できない'; end if;
+  foreach outside in array array[0, 181] loop
     begin
       perform public.fm_upsert_focus_session(task, null, outside, now() + interval '2 seconds', null, false);
       raise exception '範囲外の % 分を記録できた', outside;
@@ -170,6 +169,30 @@ begin
     then raise exception 'タスクごと完了にした行動を実績に入れた'; end if;
   perform set_config('request.jwt.claim.sub', md5('size-other')::uuid::text, true);
   if exists (select from public.fm_action_actuals()) then raise exception '他人の実績を読めた'; end if;
+end $$;
+
+select set_config('request.jwt.claim.sub', md5('size-owner')::uuid::text, true);
+do $$
+declare
+  task uuid;
+  action uuid;
+  started timestamptz := now() - interval '185 minutes';
+  session_id uuid;
+begin
+  insert into public.fm_tasks(title, kind) values ('長い行動の実績', 'report') returning id into task;
+  perform public.fm_replace_task_tree(task, '[{"key":"a","title":"見直す","is_action":true,"minutes":120,
+    "minutes_source":"table","splittable":false,"demand_cognitive":3}]');
+  select id into strict action from public.fm_task_nodes where task_id = task;
+  select id into strict session_id from public.fm_upsert_focus_session(task, action, 180, started, null, false);
+  for i in 1..2 loop
+    perform public.fm_finish_focus_session(task, action, 180, started, now(), true, 300, 'action_done');
+  end loop;
+  perform public.fm_set_node_done(action, now(), current_date);
+  if not exists (select from public.fm_focus_sessions where id = session_id and planned_minutes = 180 and paused_seconds = 300)
+    or not exists (select from public.fm_action_actuals() where task_kind = 'report' and estimated_minutes = 120 and actual_seconds = 10800)
+    or (select sum(active_seconds) from public.fm_action_history where task_id = task and action_id = action
+          and kind = 'completed' and load = 'heavy') is distinct from 10800
+    then raise exception '長い集中の実績・休止の控除・再送の扱いが違う'; end if;
 end $$;
 
 set local role anon;

@@ -202,6 +202,19 @@ describe("計画に渡す行動の大きさ", () => {
     expect(actionWorks(planning({ kind: "retired_kind" }, build), none)).toMatchObject([{ minutes: 25, minutesSource: "default" }]);
   });
 
+  it("120分と見積もった分割なしの実働180分を補正に使い、次の80分を90分にする", async () => {
+    const db = new Db("https://example.invalid", "", "", url => {
+      expect(new URL(url).pathname).toBe("/rest/v1/rpc/fm_action_actuals");
+      return Promise.resolve(Response.json([{ task_kind: "report", estimated_minutes: 120, actual_seconds: 10800 }]));
+    });
+    const ratios = await loadEffortRatios(db);
+    expect(ratios.get("report")).toBe(1.125);
+    const next = planning({ kind: "report" }, task => {
+      fakeNode(task, "清書", { minutes: 80, minutes_source: "table", splittable: false });
+    });
+    expect(actionWorks(next, ratios)).toMatchObject([{ minutes: 90, splittable: false }]);
+  });
+
   it("種類ごとの補正を1回だけ掛け、本人が指定した分数と種類の無いタスクには掛けない", () => {
     const build = (row: TaskWithTree) => {
       fakeNode(row, "書く", { minutes: 60, minutes_source: "llm" });

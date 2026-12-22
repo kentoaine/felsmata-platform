@@ -168,6 +168,18 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect(state.queries("fm_placements")).toEqual([]);
   });
 
+  it.each([1, 50, 51, 90, 180])("今日終えた%i分は開始の反応と重ねず、正味の長さで案の消費分に足す", async minutes => {
+    const state = setup(0);
+    const action = { task_id: taskId, action_id: crypto.randomUUID(), at: at(today, "05:00"),
+      load: "heavy", reason: null, place_kind: null };
+    state.history.push({ ...action, kind: "started", active_seconds: null },
+      { ...action, kind: "completed", active_seconds: minutes * 60 },
+      { ...action, at: at(today, "03:30"), kind: "completed", active_seconds: 1200 });
+    const { decision } = await state.getPlan();
+    const placed = decision.blocks.reduce((sum, block) => sum + (block.end - block.start) / 60_000, 0);
+    expect(decision.usedMinutes - placed).toBe(minutes);
+  });
+
   it("朝からの集中の正味時間を使い、同じ行動に気が乗らないと3回答えたら分け直しを勧める", async () => {
     const state = setup(0);
     const sample = { task_id: taskId, action_id: stepId, at: at(today, "08:00"), load: "heavy",
