@@ -21,6 +21,19 @@ function remaining(blocks: Placed[], action: ActionWork) {
   return action.minutes - blocks.reduce((sum, b) => sum + (b.actionId === action.id ? duration(b) : 0), 0);
 }
 
+function extendRun(schedule: Schedule, action: ActionWork, block: Placed) {
+  if (block.agreed || block.starter || block.part.index === 1) return false;
+  const { blocks, days, input } = schedule;
+  const index = blocks.findIndex(b => b.actionId === action.id && b.end === block.start);
+  const prior = blocks[index];
+  if (!prior || prior.agreed || prior.starter || prior.start < (input.ease.lighterUntil ?? -Infinity)) return false;
+  if (prior.part.index === 1 && action.demand.emotional === 3) return false;
+  if (days.today.bands.some(b => b.start < block.end && prior.start < b.end && b.band < block.need)) return false;
+  if (prior.reasons.some(r => r.kind === "suits_time" || r.kind === "suits_place")) return false;
+  blocks[index] = { ...prior, end: block.end, part: { ...prior.part, more: block.part.more } };
+  return true;
+}
+
 function place(schedule: Schedule, request: Omit<Request, "harder" | "lighterThan">) {
   const { input, days: { today }, blocks, conflicts, lighterThan } = schedule;
   const { action, task, must } = request;
@@ -35,8 +48,10 @@ function place(schedule: Schedule, request: Omit<Request, "harder" | "lighterTha
   const harder = need === 1 && input.tasks.some(t => t.actions.some(a => needOf(a) > 1 && !finished(blocks, a)));
   const block = selectBlock(input, today, blocks, { ...request, budget, harder, lighterThan });
   if (!block) return;
-  blocks.push(block);
-  blocks.sort((a, b) => a.start - b.start);
+  if (!extendRun(schedule, action, block)) {
+    blocks.push(block);
+    blocks.sort((a, b) => a.start - b.start);
+  }
   return block;
 }
 

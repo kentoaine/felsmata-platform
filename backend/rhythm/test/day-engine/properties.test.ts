@@ -66,7 +66,8 @@ function checkBlocks(plan: EngineInput, result: DayDecision) {
     ok(today.free.some(w => w.start <= b.start && b.end <= w.end));
     ok(b.start >= today.dayStart && b.end <= today.windDown - 30 * minute);
     ok(b.end <= Math.min(task.dueAt ?? Infinity, task.workUntil ?? Infinity));
-    ok(b.start >= plan.now - (b.agreed ? 5 * minute : 0));
+    if (b.agreed) ok(b.end > plan.now);
+    else ok(b.start >= plan.now);
     ok(!plan.declined.some(d => d.actionId === b.actionId && d.until > b.start));
     if (b.agreed) ok(plan.agreed.some(a => a.actionId === b.actionId && a.start === b.start && b.end === b.start + a.minutes * minute));
     const previous = result.blocks[i - 1];

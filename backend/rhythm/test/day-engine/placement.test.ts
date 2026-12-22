@@ -175,3 +175,33 @@ it("避けたい時間の直前に残る15分は任意の作業に使える", ()
   }));
   expect(result.blocks).toMatchObject([{ start: at(9), end: at(9, 15), part: { more: true } }]);
 });
+
+it("開始から5分を過ぎた約束も、終了までは別の作業に明け渡さない", () => {
+  const result = decideDay(input({
+    now: at(10), agreed: [{ actionId: "a0", start: at(9, 50), minutes: 25 }],
+    tasks: [task("a", at(14), action("a")), task("b", at(11), action("b"))],
+  }));
+  expect(result.conflicts).toEqual([]);
+  expect(result.blocks).toMatchObject([
+    { actionId: "a0", agreed: true, start: at(9, 50), end: at(10, 15) },
+    { actionId: "b0", start: at(10, 15) },
+  ]);
+});
+
+it("好みの時間に先頭を置くと同じ締切の後続が入らない場合は、その時間を後続に残す", () => {
+  const result = decideDay(input({
+    now: at(10), tasks: [task("a", at(11), action("a"), action("a", 25, 2, 1))],
+    times: { 2: { suits: [window(at(10, 35), 25)], avoid: [] } },
+  }));
+  expect(result.blocks.map(b => [b.actionId, b.start])).toEqual([["a0", at(10)], ["a1", at(10, 35)]]);
+  expect(result.next).toMatchObject({ kind: "start", block: { actionId: "a0" } });
+});
+
+it("必須35分と目安までの15分が連続し、50分を通してできるなら一片として出す", () => {
+  const result = decideDay(input({
+    now: at(10), days: [day(), day(1, { free: [window(at(33), 100)] })],
+    tasks: [task("a", at(41), action("a", 80))],
+  }));
+  expect(result.blocks).toMatchObject([{ start: at(10), end: at(10, 50), part: { index: 1, more: true } }]);
+  expect(result.usedMinutes).toBe(50);
+});

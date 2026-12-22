@@ -52,6 +52,21 @@ function lighterBudget(request: Request) {
   return need > lighterThan.need ? 0 : Math.min(limit, duration(lighterThan) - 1);
 }
 
+function latestStart(request: Request, free: FreeWindow[], previous: Placed[], until: number) {
+  if (!request.must || request.fixed) return Infinity;
+  const work = request.task.actions.reduce((sum, a) => sum + a.minutes, 0);
+  const booked = previous.reduce((sum, b) => sum + duration(b), 0);
+  let required = Math.min(request.budget, work - booked) * MINUTE;
+  for (let i = free.length - 1; i >= 0; i--) {
+    const gap = free[i];
+    if (!gap || gap.start >= until) continue;
+    const end = Math.min(gap.end, until);
+    if (end - gap.start >= required) return end - required;
+    required -= end - gap.start;
+  }
+  return -Infinity;
+}
+
 export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], request: Request): Placed | undefined {
   const { task, action, fixed, must, budget, harder } = request;
   const need = needOf(action);
@@ -62,12 +77,12 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
   const allowStarter = !blocks.some(b => b.starter);
   const urgent = dueSoon(task, input.now);
   const declined = input.declined.filter(d => d.actionId === action.id);
-  const from = Math.max(previous.at(-1)?.end ?? -Infinity, ...declined.map(d => d.until),
-    fixed ? input.now - 5 * MINUTE : workFrom(input));
+  const from = Math.max(previous.at(-1)?.end ?? -Infinity, ...declined.map(d => d.until), fixed?.start ?? workFrom(input));
   const until = Math.min(cutoff(task), request.until ?? Infinity);
   if (remaining <= 0 || budget <= 0 || from >= until || (fixed && fixed.start < from)) return;
   const open = blocks.reduce((windows, block) => withoutInterval(windows, block), day.free);
   const free = !must && !fixed && times ? times.avoid.reduce(withoutInterval, open) : open;
+  const latest = latestStart(request, free, previous, until);
   const lighterUntil = input.ease.lighterUntil ?? -Infinity;
   const light = parts.length ? 0 : lighterBudget(request);
   let best: Choice | undefined;
@@ -79,6 +94,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
     const roomAt = roomInGap(day, blocks, gap, need);
     for (let start = first; start < last; start += 5 * MINUTE) {
       if (fixed && start !== fixed.start) break;
+      if (best && best.start <= latest && start > latest) break;
       const max = Math.min(budget, remaining, fixed?.minutes ?? Infinity, start < lighterUntil ? light : Infinity);
       if (max <= 0) continue;
       const lastChance = urgent && !previous.length && start >= day.windDown - 90 * MINUTE;
