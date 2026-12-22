@@ -1,7 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { optionHash } from "../src/answer-record";
 import type { CallVariables } from "../src/call-context";
 import type { CallItemRow } from "../src/models";
 import { fakeScheduler } from "./fake-scheduler";
+import { fakeNode } from "./fake-task-tree";
+import { taskRow } from "./task-tree-api";
 import { request } from "./group-request";
 import { answer, context, day, question, readPlan, server } from "./question-api";
 import { instant } from "./student-day";
@@ -105,4 +108,67 @@ it("夕方の予定は端末の確認だけに返し、通話の保存には時�
   expect(saved).not.toMatch(/17時|18時|T08:00|T09:00|busy|本人:|予定がある/u);
   for (const time of ["17:00", "18:00"]) expect(saved).not.toContain(String(Date.parse(instant(time))));
   expect((await readPlan(input)).decision.question).toBeUndefined();
+});
+
+it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカードと同じ結果を伝え、確認後の計画でその変化が起きる", async kind => {
+  const state = server();
+  const { task, node, profile, tasks, grants, effects, answers } = state;
+  let input: object = day;
+  let speech: string;
+  let effect: object;
+  let expected: string;
+  if (kind === "量") {
+    Object.assign(task, { kind: "slides", due_at: null, quantity: 20 });
+    const parent = fakeNode(task, "本文", { is_action: false, phase_key: "build" });
+    Object.assign(node, { parent_id: parent.id, minutes: 95, minutes_source: "table", demand_cognitive: 1, demand_physical: 1 });
+    fakeNode(task, "提出", { minutes: 10, minutes_source: "stated" });
+    task.fm_task_questions.push({ id: crypto.randomUUID(), position: 0, question: "何枚？", options: ["4枚", "20枚"] });
+    input = { ...day, events: [{ title: "", start: instant("09:45"), end: instant("23:59") }] };
+    speech = "4枚でお願いします";
+    effect = { task: { quantity: 4 } };
+    expected = "次は「下書き」になる。";
+  } else if (kind === "工程") {
+    const other = fakeNode(task, "資料を集める", { minutes: 15, minutes_source: "table" });
+    task.fm_task_questions.push({ id: crypto.randomUUID(), position: 0, question: "どこから？", options: ["下書きから", "資料集めから"] });
+    speech = "資料集めから";
+    effect = { task: { nodes: [{ id: other.id, position: 0 }, { id: node.id, position: 1 }] } };
+    expected = "次は「資料を集める」になる。";
+  } else {
+    task.due_at = instant("09:50");
+    input = { ...day, future: { through: "2026-12-10", busy: [] } };
+    Object.assign(node, { minutes: 55, minutes_source: "table", splittable: true, ai_assist: "prep" });
+    if (kind === "下準備") {
+      profile.ai_consent_version = "ai-v2";
+      profile.ai_consent_at = day.now;
+      grants.push({ id: crypto.randomUUID() });
+      speech = "下準備をAIに任せて";
+      effect = { task: { nodes: [{ id: node.id, prep_requested: true }] } };
+    } else {
+      node.minutes = 40;
+      const later = taskRow({ title: "棚の整理", load: "light", planned_at: day.now });
+      fakeNode(later, "棚を拭く", { minutes: 20, minutes_source: "table" });
+      tasks.push(later);
+      speech = "棚の整理を後に回す";
+      effect = { task: { id: later.id, planned_at: null } };
+    }
+    const before = (await readPlan(input)).decision.outlooks.find(row => row.taskId === task.id);
+    expect(before?.shortageMinutes).toBeGreaterThan(0);
+    expected = "「原稿」の不足が" + String(before?.shortageMinutes) + "分から0分に変わる。";
+  }
+  const q = await question(input);
+  const { variables, finish, apply } = await begin(input);
+  expect(variables.opening_line).toBe(q.text);
+  expect(JSON.parse(variables.question_options)).toEqual(q.options.map(({ label, outcome }) => ({ label, outcome })));
+  const items = await finish(speech);
+  expect(effects).toEqual([]);
+  expect(items).toHaveLength(1);
+  expect(await apply(items)).toHaveProperty("answered", 1);
+  expect(effects).toMatchObject([effect]);
+  const choices = await Promise.all(q.options.map(async o => ({ ...o, hash: await optionHash(q.id, o.id) })));
+  expect(choices.find(o => o.hash === answers[0]?.option_hash)?.outcome).toBe(expected);
+  const after = await readPlan(input);
+  if (kind === "量" || kind === "工程") {
+    expect(expected).toBe("次は「" + String(after.nextAction?.title) + "」になる。");
+  } else expect(after.decision.outlooks.find(o => o.taskId === task.id)?.shortageMinutes).toBe(0);
+  expect(after.decision.question?.id).not.toBe(q.id);
 });

@@ -1,6 +1,5 @@
 import { fitToPhase, taskKindSpec } from "@felsmata/rhythm";
 import { minutesFromPhases, phaseEstimates } from "./action-works";
-import { contextText } from "./context-items";
 import { compact } from "./placement-rule";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
@@ -9,7 +8,7 @@ import type { TaskChange } from "./answer-record";
 import type { DayPlanInput } from "./day-plan";
 import type { Candidate, Choice, QuestionInput } from "./day-questions";
 import type { PlanningTask, TaskQuestionRow } from "./models";
-import { subject } from "./question-text";
+import { canQuoteTask, subject } from "./question-text";
 
 export function withTaskChange(input: DayPlanInput, change: TaskChange | undefined): DayPlanInput {
   if (!change) return input;
@@ -102,7 +101,7 @@ function taskCandidate(task: PlanningTask, prompt: TaskQuestionRow, { now, timeZ
     ask = what => `${name}は${what}の順が変わるけど、どこから始める？`;
     const active = activeTree(task.fm_task_nodes ?? []);
     for (const [option, label] of prompt.options.entries()) {
-      if (!contextText(label) || /[。！？!?]/u.test(label)) continue;
+      if (!canQuoteTask(label) || /[。！？!?]/u.test(label)) continue;
       const nodes = moveFirst(active, label);
       if (nodes) add(option, "first-" + String(option), label, { nodes });
     }
@@ -111,7 +110,7 @@ function taskCandidate(task: PlanningTask, prompt: TaskQuestionRow, { now, timeZ
     ask = what => `${what}の予定が変わるけど、${what === name ? "" : name + "は"}何${unit}で計画する？`;
     for (const [option, label] of prompt.options.entries()) {
       const quantity = writtenQuantity(task.kind, label);
-      if (!quantity || !contextText(label) || compact(label).replace(/,/gu, "").match(/\d+/gu)?.length !== 1) continue;
+      if (!quantity || !canQuoteTask(label) || compact(label).replace(/,/gu, "").match(/\d+/gu)?.length !== 1) continue;
       add(option, "count-" + String(quantity), String(quantity) + unit + "で計算", { quantity, nodes: resized(task, quantity) });
     }
   } else return [];

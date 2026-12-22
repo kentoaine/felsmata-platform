@@ -3,8 +3,7 @@ import { hasAIConsent } from "./ai-consent";
 import { deadlineRisks } from "./deadline-risk";
 import { selectCallMemories } from "./call-memories";
 import { contextText } from "./context-items";
-import { suitableMemory } from "./life-context";
-import { subject } from "./question-text";
+import { canQuoteTask, subject } from "./question-text";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
 import type { PlaceTag } from "./place-preferences";
@@ -167,7 +166,7 @@ export function callMemorySources(input: CallContextInput) {
 }
 
 function safeTaskTitle(title: string) {
-  return contextText(title) && suitableMemory(title) && !/余裕|点数/u.test(title) ? title : "タスク";
+  return canQuoteTask(title) ? title : "タスク";
 }
 
 function listeningLine(profile: ProfileRow, value: number) {

@@ -7,9 +7,16 @@ export function clockTime(minute: number) {
   return String(Math.floor(minute / 60) % 24) + "時" + (minute % 60 ? String(minute % 60) + "分" : "");
 }
 
+export function canQuoteTask(title: string) {
+  const text = title.normalize("NFKC").replace(/[\s\p{Cf}]/gu, "");
+  return contextText(title) && suitableMemory(title)
+    && !/怠け|なまけ|怠惰|[サさ][ボぼ][るっらり]|だらしな|お前|おまえ|のせい|やる気がな|反省しろ|余裕|点数/u.test(text)
+    && !/(?:休み|休憩|趣味|寝る時間).*(?:削|減ら|諦め|我慢)|\{\{|\}\}/u.test(text);
+}
+
 export function subject(title: string) {
   const clean = title.replace(/[「」『』。！？!?\p{Cc}\p{Cf}]/gu, "").trim();
-  return clean && contextText(title) && suitableMemory(title) ? "「" + Array.from(clean).slice(0, 24).join("") + "」" : "作業";
+  return clean && canQuoteTask(title) ? "「" + Array.from(clean).slice(0, 24).join("") + "」" : "作業";
 }
 
 const outlookText = { short: "時間が足りない", tight: "余白が少ない", ok: "時間内に収まる", overdue: "期限を過ぎている", unknown: "まだ見通せない" };
