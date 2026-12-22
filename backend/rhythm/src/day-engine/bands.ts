@@ -38,7 +38,7 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
   const short = rest === "short" || rest === "very_short";
   const tired = ease.tiredAt ?? -Infinity;
   const adjusted = baseByRest[rest] - (ease.recoveryLow ? 0.1 : 0);
-  const base = Math.max(0.45, adjusted * (ease.easeToday ? 0.8 : 1) * (tired >= start ? 0.8 : 1));
+  const base = Math.max(0.45, adjusted * (ease.easeToday || tired >= start ? 0.8 : 1));
   const scaledMinutes = (minutes: number) => Math.round(minutes * MINUTE * base) / MINUTE;
   const edges = [dayStart, ...[short ? 2 : 1, 5, 8, 12].map(h => dayStart + h * HOUR),
     windDown - 90 * MINUTE, windDown, tired, tired + 90 * MINUTE, end].sort((a, b) => a - b);

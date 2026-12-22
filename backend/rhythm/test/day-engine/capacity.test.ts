@@ -27,6 +27,22 @@ it("疲れた直後の90分を低以下にし、今日の調整を明日の見�
   expect(future[0]?.bands.some(s => s.band === 3)).toBe(false);
 });
 
+it("抑える日に疲れたと答えても0.8倍は1回。90分後は帯の制限だけを外す", () => {
+  const { today } = planningDays(input({ now: at(9), ease: { easeToday: true, tiredAt: at(9) } }));
+  expect(today.limit).toBe(240);
+  expect(today.bands.find(s => s.start === at(9))).toMatchObject({ band: 1, end: at(10, 30) });
+  expect(today.bands.find(s => s.start === at(10, 30))?.band).toBe(2);
+});
+
+it("短い日が続いていても端末が短めと判定した日には高を出さず、補正の下限は0.45", () => {
+  const short = planningDays(input({ days: [day(0, { rest: "short" })] })).today;
+  expect(short.bands.every(s => s.band <= 2)).toBe(true);
+  const low = planningDays(input({
+    days: [day(0, { rest: "very_short" })], ease: { recoveryLow: true, easeToday: true },
+  })).today;
+  expect(low.limit).toBe(135);
+});
+
 const request: PieceRequest = {
   remaining: 60, room: 60, band: 3, short: false, must: true, allowStarter: true, lastChance: false,
 };

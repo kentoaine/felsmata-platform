@@ -81,3 +81,23 @@ it("合いそうな時間で1片だけ30分動くなら得点を残し、質問�
   expect(result.card).toBeNull();
   expect(result.contact).toBeNull();
 });
+
+it("19時の予定、就寝の変更、2時間の見積もりは回答案だけに反映し、回答後と同じ計画を返す", () => {
+  const plan = input({
+    now: at(18, 55), days: [day(0, { free: [window(at(19), 240)] })],
+    tasks: [task("a", at(23, 30), action("a"))],
+  });
+  const before = decideDay(plan);
+  const confirmed = {
+    ...plan, days: [day(0, { windDown: at(22, 30), free: [window(at(20, 10), 140)] })],
+    tasks: [task("a", at(23, 30), action("a", 120))],
+  };
+  const result = compareAnswers(plan, [{ id: "event", answers: [{ id: "accept", input: confirmed }] }]);
+  expect(decideDay(plan)).toEqual(before);
+  expect(before.next).toMatchObject({ kind: "start", block: { start: at(19) } });
+  const after = result.contact?.answers[0]?.decision;
+  expect(after).toEqual(decideDay(confirmed));
+  expect(after?.next).toMatchObject({ kind: "wait", block: { start: at(20, 10) } });
+  expect(after?.outlooks[0]).toMatchObject({ remainingMinutes: 120, outlook: "short" });
+  expect(after?.blocks.every(b => b.end <= at(22))).toBe(true);
+});
