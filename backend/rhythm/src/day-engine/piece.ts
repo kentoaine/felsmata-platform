@@ -1,6 +1,8 @@
 import type { ActionWork, Demand } from "../action-work.js";
 import type { Band } from "./types.js";
 
+export const SMALLEST_PIECE = 10;
+
 export function needOf({ demand: { cognitive, physical } }: ActionWork): Demand {
   return cognitive > physical ? cognitive : physical;
 }
@@ -33,8 +35,8 @@ export function pieceFor(action: ActionWork, request: PieceRequest) {
   let minutes = Math.floor(Math.min(remaining, room, cap, first ? 15 : Infinity));
   if (minutes < remaining) {
     if (!action.splittable) return;
-    minutes = Math.min(minutes, remaining - 10);
-    if (minutes < 10) return;
+    minutes = Math.min(minutes, remaining - SMALLEST_PIECE);
+    if (minutes < SMALLEST_PIECE) return;
   }
   return { minutes, starter, stretch };
 }

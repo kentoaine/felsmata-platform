@@ -82,13 +82,13 @@ it("断った行動を後続の提出や約束が復活させない", () => {
   expect(result.conflicts).toEqual([{ actionId: "a0", start: at(8) }]);
 });
 
-it("締切なしは入力の古い順で軽い物を合計25分までとし、締切超過を先頭の見通しに残す", () => {
+it("締切なしは入力の古い順で合計25分までとし、締切超過を先頭の見通しに残す", () => {
   const result = decideDay(input({ tasks: [
     task("z", null, action("z", 20, 1)), task("a", null, action("a", 10, 1)),
     task("past", at(7, 59), action("past")), task("b", null, action("b", 5, 2)), task("c", null, action("c", 5, 1)),
   ] }));
   expect(result.outlooks[0]).toMatchObject({ taskId: "past", outlook: "overdue" });
-  expect(result.blocks.map(b => b.actionId)).toEqual(["z0", "c0"]);
+  expect(result.blocks.map(b => b.actionId)).toEqual(["z0", "b0"]);
   expect(result.usedMinutes).toBe(25);
   expect(decideDay(input()).next).toEqual({ kind: "clear" });
 });
@@ -121,7 +121,7 @@ it.each([2, 3] as const)("21時半に帯0でも翌日締切の負荷%dの先頭�
   }));
   expect(result.next).toMatchObject({ kind: "start", block: { actionId: "a0", starter: true, end: at(21, 40) } });
   expect(result.blocks).toHaveLength(1);
-  expect(result.outlooks[0]).toMatchObject({ estimated: true, shortageMinutes: 80, outlook: "short" });
+  expect(result.outlooks[0]).toMatchObject({ estimated: true, shortageMinutes: 100, outlook: "short" });
 });
 
 it.each([false, true])("寝不足の朝の55分に重い作業を連続で入れない。別行動への切り替え=%s", separate => {

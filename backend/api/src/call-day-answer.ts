@@ -21,12 +21,25 @@ export async function callPrompt(selection: Selection | undefined): Promise<Stor
   return { id, options };
 }
 
-function said(lines: string[]) {
-  const speech = lines.map(compact).filter(l => l.startsWith("本人:"))
-    .map(l => l.slice(3).replace(/[。!]+$/u, ""))
-    .filter(l => l && !/^(?:もしもし|はい|うん|ありがとう(?:ございます)?|お願い(?:します)?|わかった|了解)$/u.test(l));
-  if (speech.length !== 1 || !speech[0] || unclear.test(speech[0])) return;
-  return speech[0].replace(/^(?:はい|うん)[、,]/u, "").replace(/(?:でお願いします|でお願い|です|よ)$/u, "");
+const filler = /^(?:もしもし|はい|うん|ええ|どうも|ありがとう(?:ございます)?|お?願い(?:します)?|よろしく|わかった|了解|大丈夫|じゃあ?|ね|また(?:ね|明日)?|おやすみ(?:なさい)?|バイバイ)+$/u;
+const correction = /^(?:いや|違う|ちがう|待って|やっぱ)|やめ|キャンセル|[0-9]時/u;
+
+function replies(lines: string[]) {
+  return lines.map(compact).filter(l => l.startsWith("本人:")).map(l => l.slice(3).replace(/[。!]+$/u, ""))
+    .filter(l => l && !filler.test(l.replace(/[、,。!]/gu, "")));
+}
+
+/** 最初にはっきり言った答え。後で言い直したり迷ったりしていれば、どちらとも決めない。 */
+function settled<T>(lines: string[], read: (speech: string) => T | undefined, same: (a: T, b: T) => boolean) {
+  let answer: T | undefined;
+  for (const line of replies(lines)) {
+    const hesitant = unclear.test(line);
+    const speech = line.replace(/^(?:はい|うん)[、,]/u, "").replace(/(?:でお願いします|でお願い|です|よ)$/u, "");
+    const next = hesitant ? undefined : read(speech);
+    if (answer === undefined) answer = next;
+    else if (hesitant || (next === undefined ? correction.test(speech) : !same(answer, next))) return;
+  }
+  return answer;
 }
 
 function matches(speech: string, { key, label }: StoredOption) {
@@ -50,8 +63,9 @@ function matches(speech: string, { key, label }: StoredOption) {
       return request === target || request === target.split("を")[1];
     }
     case "decline": return /^(?:入れないで|このまま|変えない|そのままにする)$/u.test(speech);
-    case "busy": return /^(?:予定)?(?:が|は)?ある$/u.test(speech);
-    case "free": return /^(?:予定[がは]?ない|空いてる|ない)$/u.test(speech);
+    case "busy": return /^(?:予定)?(?:が|は)?ある$/u.test(speech)
+      || (/^.{1,12}が(?:ある|入って(?:い)?る)$/u.test(speech) && !/[0-9]|時|余裕|暇|空き|質問|こと|用件/u.test(speech));
+    case "free": return /^(?:(?:予定[がは]?)?(?:特に|何も)?ない|空いて(?:い)?る)$/u.test(speech);
     default: return false;
   }
 }
@@ -63,11 +77,12 @@ interface Deadline {
 }
 
 export async function spokenDeadline({ id, task, questionId }: Deadline, lines: string[], now: number, zone: string) {
-  const speech = said(lines);
-  if (!speech) return;
-  if (!questionId && !/締め?切|期限|納期|決まった|変更|確定|決定/u.test(speech)) return;
-  const due_at = deadlineFrom(speech.replace(/^締め?切り?を相談して[、,]?/u, ""), now, zone);
-  if (!due_at || Date.parse(due_at) <= now) return;
+  const due_at = settled(lines, speech => {
+    if (!questionId && !/締め?切|期限|納期|決まった|変更|確定|決定/u.test(speech)) return;
+    const due = deadlineFrom(speech.replace(/^締め?切り?を相談して[、,]?/u, ""), now, zone);
+    return due && Date.parse(due) > now ? due : undefined;
+  }, (a, b) => a === b);
+  if (!due_at) return;
   const at = Date.parse(due_at);
   const value = deadlineLabel(at, zone);
   const effect = {
@@ -92,16 +107,18 @@ export async function eveningTime(id: string, hash: string, lines: string[], zon
 
 export async function spokenChoice(prompt: StoredPrompt, lines: string[], now: number, zone: string) {
   const { id, options } = prompt;
-  const speech = said(lines);
-  if (!speech || !options) return;
+  if (!options) return;
   const date = options.find(o => o.key === "due" || o.key === "ask");
-  const matching = options.filter(o => matches(speech, o));
-  const choice = matching[0];
+  const heard = settled(lines, speech => {
+    const matching = options.filter(o => matches(speech, o));
+    return matching.length ? matching : undefined;
+  }, (a, b) => a.length === 1 && b.length === 1 && a[0] === b[0]);
+  const choice = heard?.[0];
   if (!choice) {
     if (!date?.effect.task) return;
     return spokenDeadline({ id, task: date.effect.task, questionId: date.effect.question?.id }, lines, now, zone);
   }
-  if (matching.length > 1) return;
+  if (heard.length > 1) return;
   const { hash, effect, label } = choice;
   const local = choice.key === "busy" ? await eveningTime(id, hash, lines, zone) : undefined;
   if (choice.key === "busy" && !local) return;

@@ -48,6 +48,6 @@ it("21時半に翌日締切が6件残っていても寝る準備を動かさず�
   expect(result.next).toMatchObject({
     kind: "start", block: { title: "設問を確かめる", start: at(21, 30), end: at(21, 40), starter: true },
   });
-  expect(result.outlooks[0]).toMatchObject({ taskId: "A", todayMinutes: 10, shortageMinutes: 23, outlook: "short" });
+  expect(result.outlooks[0]).toMatchObject({ taskId: "A", todayMinutes: 10, shortageMinutes: 43, outlook: "short" });
   expect(result.blocks).toHaveLength(1);
 });

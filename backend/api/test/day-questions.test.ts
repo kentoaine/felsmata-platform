@@ -39,6 +39,21 @@ it("夕方の実際の作業を避ける問いだけを出し、空きだけの�
   expect((await buildDayPlan({ ...input, tasks: [] })).decision.question).toBeUndefined();
 });
 
+it("夕方の問いは実際に置いた時刻を指し、予定があると答えればその枠に別の作業を残さない", async () => {
+  const input = work("16:59", []);
+  input.events = [{ title: "研究室", start: instant("16:59"), end: instant("18:10") }];
+  const other = taskRow({ title: "返信", due_at: instant("21:00"), load: "light" });
+  fakeNode(other, "返信を書く", { minutes: 10, minutes_source: "stated", splittable: false });
+  input.tasks.push(other);
+  const { decision } = await buildDayPlan(input);
+  expect(decision.blocks[0]?.start).toBe(Date.parse(instant("18:20")));
+  expect(decision.question?.text).toContain("18時20分から19時");
+  const busy = { title: "", noTaskOnly: true, start: instant("18:20"), end: instant("19:20") };
+  const after = await buildDayPlan({ ...input, events: [...input.events, busy] });
+  expect(decision.question?.options[0]?.outcome).toContain("19時20分");
+  expect(after.decision.blocks.every(b => b.start >= Date.parse(busy.end))).toBe(true);
+});
+
 it("夕方の予定で見通しも変わるとき、問いは元の枠の行動、結果は試算で変わった見通しを伝える", async () => {
   const input = work("16:59", []);
   const task = input.tasks[0];

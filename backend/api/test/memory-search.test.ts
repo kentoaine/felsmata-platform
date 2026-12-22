@@ -169,9 +169,13 @@ it("着手の約束を先頭に未完了の ID を8つまで選び、DB に題�
   const earlier = { ...task("通院"), planned_at: "2026-12-16T08:20:00+09:00" };
   const state = fixture({ tasks: [earlier, { ...task("完了済み"), status: "done", completed_at: now }, ...rest, target] });
   await state.start([], "nudge");
-  expect(state.sent("fm_related_task_memories").map(([, init]) => read(init))).toEqual([{
-    p_task_ids: [target.id, ...rest.slice(0, 7).map(row => row.id)], p_query_hashes: [], p_model: model, p_limit: 16,
-  }]);
+  const [search, ...others] = state.sent("fm_related_task_memories").map(([, init]) => read(init));
+  expect(others).toEqual([]);
+  const { p_task_ids: ids, ...query } = z.looseObject({ p_task_ids: z.string().array() }).parse(search);
+  expect(query).toEqual({ p_query_hashes: [], p_model: model, p_limit: 16 });
+  expect(ids[0]).toBe(target.id);
+  expect(new Set(ids).size).toBe(8);
+  expect(ids.slice(1).every(id => rest.some(row => row.id === id))).toBe(true);
 });
 
 it("今日の予定名のハッシュだけで検索し、未取得分は空き枠の範囲で並列に保存する", async () => {

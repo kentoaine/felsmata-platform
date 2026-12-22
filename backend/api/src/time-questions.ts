@@ -89,7 +89,7 @@ export function eveningQuestions({ day, decision }: QuestionInput): Candidate[] 
   const { now, date, timeZone } = day.engine;
   const from = atLocal(date, 17 * 60, timeZone);
   for (const window of day.today.free) {
-    const start = Math.ceil(Math.max(window.start, from, now + 1) / (30 * MINUTE)) * 30 * MINUTE;
+    const start = Math.ceil(Math.max(window.start, from, now + 1) / (5 * MINUTE)) * 5 * MINUTE;
     const block = decision.blocks.find(b => b.start < window.end && b.end > start);
     if (!block) continue;
     const at = Math.max(start, Math.floor(block.start / (30 * MINUTE)) * 30 * MINUTE);

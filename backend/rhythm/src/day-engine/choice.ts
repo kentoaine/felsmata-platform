@@ -16,6 +16,7 @@ export interface Request {
   must: boolean;
   budget: number;
   harder: boolean;
+  comfortable?: boolean;
   until?: number;
   fixed?: EngineInput["agreed"][number];
   lighterThan?: Placed;
@@ -47,7 +48,8 @@ function reasons(choice: Choice, day: Workday, request: Request, now: number): R
 function lighterBudget(request: Request) {
   const { action, lighterThan } = request;
   const need = needOf(action);
-  const limit = need === 1 ? Infinity : action.splittable ? 10 : 0;
+  if (need === 1) return Infinity;
+  const limit = action.splittable ? 10 : 0;
   if (!lighterThan || need < lighterThan.need) return limit;
   return need > lighterThan.need ? 0 : Math.min(limit, duration(lighterThan) - 1);
 }
@@ -108,7 +110,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (segment.band < band) band = segment.band;
         const room = Math.min(max, (Math.min(segment.end, last) - start) / MINUTE, roomAt(start, band));
         const piece = pieceFor(action, { remaining, room, band, short: day.short, must, allowStarter, lastChance });
-        if (!piece || (fixed && !fixed.startOnly && piece.minutes !== fixed.minutes)) continue;
+        if (!piece || (request.comfortable && piece.stretch) || (fixed && !fixed.startOnly && piece.minutes !== fixed.minutes)) continue;
         const end = start + piece.minutes * MINUTE;
         if (end <= segment.start || (fixed && end <= input.now)) continue;
         const avoided = times?.avoid.some(w => w.start < end && start < w.end) ?? false;

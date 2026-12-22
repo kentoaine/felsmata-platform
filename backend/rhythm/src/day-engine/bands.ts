@@ -69,9 +69,10 @@ export function planningDays(input: EngineInput) {
   const ease = { ...input.ease };
   if (ease.tiredAt !== undefined && ease.tiredAt > now) delete ease.tiredAt;
   const today = workday(first, start, end(first), ease);
-  const future = days.slice(1).map(day =>
-    workday({ ...day, rest: "unknown" }, planDayStart(day.date, timeZone), end(day), {}));
-  return { today, future };
+  const ahead = (rest: Rest) => days.slice(1).map(day =>
+    workday({ ...day, rest }, planDayStart(day.date, timeZone), end(day), {}));
+  // 量は控えめに見積もる。置けるかどうかは、記録のある人ならふだんの夜を過ごせた日で確かめる。
+  return { today, future: ahead("unknown"), hopeful: ahead(first.rest === "unknown" ? "unknown" : "usual") };
 }
 
 export type PlanningDays = ReturnType<typeof planningDays>;

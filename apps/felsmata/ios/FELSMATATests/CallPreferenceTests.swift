@@ -23,7 +23,7 @@ private actor PreferenceRecorder {
             applyCount += 1
             struct Selection: Decodable { let acceptedIds: [UUID] }
             accepted = try JSONDecoder().decode(Selection.self, from: request.httpBody ?? Data()).acceptedIds
-            supportsMemoryChanges = request.url?.query == "supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true"
+            supportsMemoryChanges = request.url?.query == "supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true"
         }
         if request.httpMethod == "PUT", path == "/v1/calls/schedule" { schedule = request.httpBody }
         if path == "/v1/plan/today" { plan = request.httpBody }

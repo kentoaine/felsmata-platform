@@ -11,7 +11,7 @@ import { instant } from "./student-day";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-async function begin(input: object = day) {
+async function begin(input: object = day, support = "?supportsDayAnswers=true") {
   const { bindings, CALL_SCHEDULER } = fakeScheduler();
   const set = vi.spyOn(CALL_SCHEDULER.get(), "setQuestion");
   const res = await request("POST", "/v1/calls", { ...input, kind: "manual", supportsTaskQuestions: true }, { bindings });
@@ -19,7 +19,7 @@ async function begin(input: object = day) {
   const { callId, variables }: { callId: string; variables: CallVariables } = await res.json();
   const route = "/v1/calls/" + callId;
   async function finish(words: string, notes: object[] = []) {
-    const response = await request("POST", route + "/finish", {
+    const response = await request("POST", route + "/finish" + support, {
       supportsOneOffPlans: true, supportsTaskQuestions: true, supportsPlacementRules: true,
       transcript: "キャラクター: " + variables.opening_line + "\n本人: " + words, noted: notes,
     }, { bindings });
@@ -30,7 +30,7 @@ async function begin(input: object = day) {
     return body.items;
   }
   const apply = async (rows: CallItemRow[]) => {
-    const response = await request("POST", route + "/apply", { acceptedIds: rows.map(r => r.id) }, { bindings });
+    const response = await request("POST", route + "/apply" + support, { acceptedIds: rows.map(r => r.id) }, { bindings });
     expect(response.status).toBe(200);
     return response.json<unknown>();
   };
@@ -92,6 +92,15 @@ it("文脈は通話の承認後にだけ確定し、端末に入れる時間帯�
   expect(pending.status).toBe("pending");
   expect(await apply(items)).toMatchObject({ applied: 1, contextId: pending.id, structured });
   expect(pending.status).toBe("accepted");
+});
+
+it("空けた時間を端末に置けない旧版には承認させず、質問を残す", async () => {
+  const pending = context("commitment", { start: new Date(instant("09:05")).toISOString(), end: new Date(instant("10:00")).toISOString() });
+  server([pending]);
+  const { finish } = await begin(day, "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true");
+  expect(await finish("空けて")).toEqual([]);
+  expect(pending.status).toBe("pending");
+  expect((await question()).topic).toBe("context");
 });
 
 it("夕方の予定は端末の確認だけに返し、通話の保存には時刻も本文も残さない", async () => {

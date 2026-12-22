@@ -121,7 +121,8 @@ function incompatibleReview(req: HonoRequest, item: CallItemRow): boolean {
   const missed = missedRule.safeParse(item.detail.callRule);
   return (!!item.detail.memoryChange && req.query("supportsMemoryChanges") !== "true")
     || (missed.success && req.query("supportsMissedCalls") !== "true")
-    || (missed.data?.adjustsTime === true && req.query("supportsEveningShifts") !== "true");
+    || (missed.data?.adjustsTime === true && req.query("supportsEveningShifts") !== "true")
+    || (!!answerRecord.safeParse(item.detail.dayAnswer).data?.effect.context && req.query("supportsDayAnswers") !== "true");
 }
 
 const dateOnly = z.iso.date();
@@ -567,7 +568,7 @@ export const calls = new Hono<AppEnv>()
           await saveRecord(db, dayAnswer);
           await schedulerFor(c.env, c.var.user.userId).setQuestion(0, Date.now());
           if (local) keep = { id: dayAnswer.id, localHash: dayAnswer.hash };
-        } else {
+        } else if (!dayAnswer.effect.context || c.req.query("supportsDayAnswers") === "true") {
           const taskId = dayAnswer.effect.task?.id;
           const task = open.find(t => t.id === taskId);
           if (taskId && !task) throw new HttpError(409, "question_changed");

@@ -99,3 +99,37 @@ it("夕方の候補時刻は保存せず、聞いた時間と一致するとき�
   expect(await hear("17時から19時")).toBeUndefined();
   expect(await hear("夕方")).toBeUndefined();
 });
+
+it.each([
+  [["うん、大丈夫。", "空けて", "ありがとう、おやすみ"], "accept"],
+  [["今日はいい天気だね", "空けておいて", "じゃあまたね"], "accept"],
+  [["うーん、どうかな", "入れないで", "よろしくお願いします"], "decline"],
+])("前後に雑談や挨拶があっても、はっきり言った答え %j を取り出す", async (speech, key) => {
+  const current = await prompt("context", [
+    { id: "accept", label: "この時間を空ける", effect: { context: { id: contextId, accept: true } } },
+    { id: "decline", label: "入れない", effect: { context: { id: contextId, accept: false } } },
+  ]);
+  const answer = await spokenChoice(current, speech.map(line => "本人: " + line), now, zone);
+  expect(answer?.record.hash).toBe(await sha256Hex(current.id + "/" + key));
+});
+
+it.each([["空けて", "入れないで"], ["空けて", "やっぱりやめる"], ["空けて", "いや、違う"], ["空けて", "待って"], ["空けて", "19時からにして"]])(
+  "「%s」の後に「%s」と言えば、答えを決めつけない", async (...speech) => {
+    const current = await prompt("context", [
+      { id: "accept", label: "この時間を空ける", effect: { context: { id: contextId, accept: true } } },
+      { id: "decline", label: "入れない", effect: { context: { id: contextId, accept: false } } },
+    ]);
+    expect(await spokenChoice(current, speech.map(line => "本人: " + line), now, zone)).toBeUndefined();
+  },
+);
+
+it.each([
+  ["うん、バイトがある", "busy"], ["友だちとご飯が入ってる", "busy"], ["予定は特にないよ", "free"],
+  ["時間はある", undefined], ["余裕がある", undefined], ["19時からバイトがある", undefined], ["ある？", undefined],
+])("夕方の答え「%s」を %s と読む", async (speech, key) => {
+  const current = await prompt("evening", [
+    { id: "busy-" + range, label: "予定がある", effect: {} }, { id: "free-" + range, label: "空いている", effect: {} },
+  ]);
+  const answer = await spokenChoice(current, ["キャラクター: 17時から18時に予定はある？", "本人: " + speech], now, zone);
+  expect(answer?.record.hash).toBe(key && await sha256Hex(current.id + "/" + key + "-" + range));
+});

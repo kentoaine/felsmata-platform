@@ -43,15 +43,15 @@ it.each(scenes)("%s %s の画面・通話の予定と締切が同じ結論にな
   if (clock === "21:30") {
     expect(plan.windDownAt).toBe(instant("22:30"));
     expect(next).toMatchObject({ kind: "wait", block: { actionId: "A0", starter: true, start: at("21:45"), end: at("21:55") } });
-    expect(decision.outlooks[0]).toMatchObject({ taskId: "A", outlook: "short", shortageMinutes: 38, estimated: true });
+    expect(decision.outlooks[0]).toMatchObject({ taskId: "A", outlook: "short", shortageMinutes: 43, estimated: true });
     const withDinner = await buildDayPlan({ ...input, meals: { dinner: 19 * 60 } });
     expect(withDinner.decision.next).toMatchObject({ kind: "start", block: { actionId: "A0", start: at(clock), end: at("21:40") } });
-    expect(withDinner.decision.outlooks[0]?.shortageMinutes).toBe(23);
+    expect(withDinner.decision.outlooks[0]?.shortageMinutes).toBe(43);
     const phone = { ...input, sleep: [], axes: undefined, level: undefined, score: undefined };
     const withoutSleepTimes = await buildDayPlan(phone);
     const empty = await buildDayPlan({ ...phone, tasks: [] });
     expect(withoutSleepTimes.decision.next).toEqual(next);
-    expect(withoutSleepTimes.decision.outlooks[0]?.shortageMinutes).toBe(38);
+    expect(withoutSleepTimes.decision.outlooks[0]?.shortageMinutes).toBe(43);
     expect(withoutSleepTimes.windDownAt).toBe(empty.windDownAt);
   }
 });

@@ -5,6 +5,9 @@ import { deadlines, dueSoon, duration, spent } from "./deadlines.js";
 import { needOf } from "./piece.js";
 import type { DayDecision, EngineInput, EngineTask, Placed } from "./types.js";
 
+/** 締切のない作業は、1日に合わせてこの長さまで。1つ目が分けられないときだけ50分まで許す。 */
+const OPTIONAL_MINUTES = 25;
+
 interface Schedule {
   input: EngineInput;
   days: PlanningDays;
@@ -92,16 +95,16 @@ function fill(schedule: Schedule, task: EngineTask, quota: number, must: boolean
   let added = 0;
   for (const action of task.actions) {
     if (finished(blocks, action)) continue;
-    if (task.dueAt === null && needOf(action) !== 1) break;
     while (added < quota && !finished(blocks, action)) {
       const left = remaining(blocks, action);
       const minimum = action.splittable && left >= 20 ? 10 : left;
       let budget = quota - added;
+      if (task.dueAt === null && quota === OPTIONAL_MINUTES && added === 0) budget = Math.max(budget, Math.min(minimum, 50));
       if (!must && task.dueAt !== null) {
         if (added === 0) budget = Math.max(budget, minimum);
         if (action.minutes <= 25 && budget >= minimum) budget = left;
       }
-      const block = place(schedule, { task, action, must, budget });
+      const block = place(schedule, { task, action, must, budget, comfortable: task.dueAt === null });
       if (!block) return added;
       added += duration(block);
     }
@@ -117,7 +120,7 @@ export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: P
   const due = deadlines(input, days, fixed);
   const placed = due.map(d => fill(schedule, d.task, d.must, true));
   for (const [i, d] of due.entries()) fill(schedule, d.task, d.target - (placed[i] ?? 0), false);
-  let optional = 25;
+  let optional = OPTIONAL_MINUTES;
   for (const task of input.tasks) {
     if (task.dueAt === null && optional > 0) optional -= fill(schedule, task, optional, false);
   }
@@ -128,9 +131,9 @@ export type Placement = ReturnType<typeof placeDay>;
 
 function needsBreakdown(plan: Placement, task: EngineTask, action: ActionWork) {
   if (action.splittable || !(task.horizonComplete ?? plan.input.horizonComplete) || (task.dueAt !== null && task.dueAt <= plan.input.now)) return false;
-  const { today, future } = plan.days;
+  const { today, hopeful } = plan.days;
   const request = { task, action, budget: action.minutes, must: true, harder: false };
-  return ![today, ...future].some(day => selectBlock(plan.input, day, [], request));
+  return ![today, ...hopeful].some(day => selectBlock(plan.input, day, [], request));
 }
 
 export function heldActions(plan: Placement) {
