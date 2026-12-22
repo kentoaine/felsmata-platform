@@ -30,7 +30,7 @@ const memories = [
 
 const base: SuggestionInput = {
   now: at("10:30"), planDate: "2026-12-21", timeZone: "Asia/Tokyo", trigger: "arrived", place: library,
-  nextEventAt: at("14:00"), profile, tasks: [mail, slides], placePreferences: memories, tendencies: [], history: [], focusStartedAt: [],
+  nextEventAt: at("14:00"), profile, tasks: [mail, slides], placePreferences: memories, tendencies: [], history: [], openFocus: [],
 };
 const prompt = (patch: Partial<PastPrompt> = {}): PastPrompt => ({
   createdAt: at("09:00"), planDate: "2026-12-21", trigger: "arrived", place: { kind: "home" }, taskId: mail.id, nodeId: null,
@@ -72,8 +72,11 @@ describe("いまここでやることを1つ選ぶ", () => {
 
   it("しつこくしない: 時間が足りない・集中中・寝る前・1日の上限・断られた直後・同じ場所の繰り返しでは出さない", () => {
     expect(suggestHere({ ...base, nextEventAt: at("10:50") })).toEqual({ skip: "too_short" });
-    expect(suggestHere({ ...base, focusStartedAt: [at("10:20")] })).toEqual({ skip: "focusing" });
-    expect(suggestHere({ ...base, focusStartedAt: [at("09:50")] })).toHaveProperty("suggestion");
+    const focusing = (clock: string, plannedMinutes: number) => suggestHere({ ...base, openFocus: [{ startedAt: at(clock), plannedMinutes }] });
+    expect(focusing("10:01", 25)).toEqual({ skip: "focusing" });
+    expect(focusing("10:00", 25)).toHaveProperty("suggestion");
+    expect(focusing("09:36", 50)).toEqual({ skip: "focusing" });
+    expect(focusing("09:35", 50)).toHaveProperty("suggestion");
     expect(suggestHere({ ...base, now: at("23:05"), nextEventAt: undefined })).toEqual({ skip: "quiet_hours" });
     expect(suggestHere({ ...base, now: at("07:00"), nextEventAt: undefined })).toEqual({ skip: "quiet_hours" });
     const today = Array.from({ length: DAILY_LIMIT }, (_, i) => prompt({ createdAt: at("06:00") + i, place: { kind: "away" } }));
@@ -106,7 +109,7 @@ describe("いまここでやることを1つ選ぶ", () => {
 describe("POST /v1/place-suggestions", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  function setup(prompts: object[] = []) {
+  function setup(prompts: object[] = [], focus: object[] = []) {
     const inserted: unknown[] = [];
     const patched: { query: string; body: unknown }[] = [];
     const db = fakeDb();
@@ -118,6 +121,7 @@ describe("POST /v1/place-suggestions", () => {
         if (resource === "fm_tasks") return Response.json([slides, mail]);
         if (resource === "fm_memories") return Response.json(memories.map(m => ({ context_kind: "place", ...m })));
         if (resource === "fm_place_prompts") return Response.json(prompts);
+        if (resource === "fm_focus_sessions" && url.searchParams.get("ended_at") === "is.null") return Response.json(focus);
         return Response.json([]);
       }
       if (resource === "fm_place_prompts" && init.method === "POST" && typeof init.body === "string") {
@@ -154,6 +158,13 @@ describe("POST /v1/place-suggestions", () => {
     const response = await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger: "arrived", place: library });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ id: null, suggestion: null, skip: "declined_recently" });
+    expect(state.inserted).toEqual([]);
+  });
+
+  it("50分の予定で始めた集中の途中には提案しない", async () => {
+    const state = setup([], [{ started_at: iso("09:45"), planned_minutes: 50 }]);
+    const response = await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger: "arrived", place: library });
+    expect(await response.json()).toEqual({ id: null, suggestion: null, skip: "focusing" });
     expect(state.inserted).toEqual([]);
   });
 

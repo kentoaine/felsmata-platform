@@ -6,7 +6,7 @@ import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
 import { placeKind } from "../memory-context";
 import { loadPlacementHabit } from "../placements";
-import { suggestHere, type PastPrompt } from "../place-suggestion";
+import { suggestHere, type OpenFocus, type PastPrompt } from "../place-suggestion";
 import { placementPreferences } from "./memories";
 import { placeTag } from "./plan";
 import { loadProfile } from "./profile";
@@ -34,6 +34,9 @@ const promptRow = z.object({
   taskId: row.task_id, nodeId: row.node_id, response: row.response,
 }));
 
+const openFocusRow = z.object({ started_at: instant, planned_minutes: z.int().positive() })
+  .transform((row): OpenFocus => ({ startedAt: Date.parse(row.started_at), plannedMinutes: row.planned_minutes }));
+
 export const placeSuggestions = new Hono<AppEnv>()
   .post("/place-suggestions", zValidator("json", suggestionInput), async (c) => {
     const input = c.req.valid("json");
@@ -50,13 +53,13 @@ export const placeSuggestions = new Hono<AppEnv>()
       loadPlacementHabit(db, planDate, timeZone),
       db.selectAll("fm_place_prompts", "select=created_at,plan_date,trigger,place_kind,place_name,task_id,node_id,response"
         + `&created_at=gte.${since}&order=created_at.desc`, promptRow),
-      db.select("fm_focus_sessions", `select=started_at&started_at=gte.${focusSince}&ended_at=is.null`, z.object({ started_at: instant })),
+      db.select("fm_focus_sessions", `select=started_at,planned_minutes&started_at=gte.${focusSince}&ended_at=is.null`, openFocusRow),
     ]);
     const result = suggestHere({
       now, planDate, timeZone, trigger: input.trigger, place: input.place,
       ...(input.nextEventAt ? { nextEventAt: Date.parse(input.nextEventAt) } : {}),
       profile, tasks, placePreferences: preferences.place, tendencies: habit.places, history,
-      focusStartedAt: focus.map(row => Date.parse(row.started_at)),
+      openFocus: focus,
     });
     if ("skip" in result) return c.json({ id: null, suggestion: null, skip: result.skip });
     const { suggestion } = result;

@@ -11,8 +11,8 @@ export const DAILY_LIMIT = 3;
 const DECLINED_QUIET_MS = 120 * MINUTE;
 /** 同じ場所で同じきっかけが続いたとき（境界の出入りの揺れ）に重ねない時間。 */
 const REPEAT_MS = 30 * MINUTE;
-/** 集中を始めてからこの時間は、記録が閉じていなくても集中中とみなす。 */
-const FOCUSING_MS = 30 * MINUTE;
+/** 記録が閉じていなくても、予定の分数とこの時間を過ぎたら集中中とはみなさない。 */
+const FOCUS_GRACE_MS = 5 * MINUTE;
 /** 就寝のこの時間前からは提案しない。 */
 const BEFORE_BED_MS = 60 * MINUTE;
 /** 合意した開始時刻の1時間前から10分後までなら、その行動を最優先にする。 */
@@ -33,6 +33,8 @@ export interface PastPrompt {
   response: "accepted" | "declined" | null;
 }
 
+export interface OpenFocus { startedAt: number; plannedMinutes: number }
+
 export interface SuggestionInput {
   now: number;
   planDate: string;
@@ -45,7 +47,7 @@ export interface SuggestionInput {
   placePreferences: readonly PlacePreference[];
   tendencies: readonly PlaceTendency[];
   history: readonly PastPrompt[];
-  focusStartedAt: readonly number[];
+  openFocus: readonly OpenFocus[];
 }
 
 export interface Suggestion {
@@ -74,7 +76,8 @@ function quietHours({ now, timeZone, profile }: SuggestionInput) {
 function skipFor(input: SuggestionInput): SkipReason | undefined {
   const { now, history } = input;
   if (quietHours(input)) return "quiet_hours";
-  if (input.focusStartedAt.some(at => at <= now && now - at < FOCUSING_MS)) return "focusing";
+  if (input.openFocus.some(({ startedAt, plannedMinutes }) =>
+    startedAt <= now && now - startedAt < plannedMinutes * MINUTE + FOCUS_GRACE_MS)) return "focusing";
   if (history.filter(p => p.planDate === input.planDate).length >= DAILY_LIMIT) return "daily_limit";
   if (history.some(p => p.response === "declined" && now - p.createdAt < DECLINED_QUIET_MS)) return "declined_recently";
   if (history.some(p => p.trigger === input.trigger && samePlace(p.place, input.place) && now - p.createdAt < REPEAT_MS)) return "repeat";

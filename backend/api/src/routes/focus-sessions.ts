@@ -1,4 +1,4 @@
-import { STEP_MINUTES } from "@felsmata/rhythm";
+import { MAX_FOCUS_MINUTES, STEP_MINUTES } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -27,7 +27,7 @@ const focusSession = z.object({
   stepId: z.uuid().toLowerCase().optional(),
   nodeId: z.uuid().toLowerCase().optional(),
   endReason: z.enum(["timer_done", "action_done", "stopped", "abandoned"]).optional(),
-  plannedMinutes: z.number().int().min(1).max(STEP_MINUTES).optional(),
+  plannedMinutes: z.number().int().min(1).max(MAX_FOCUS_MINUTES).optional(),
   startedAt: timestamp.refine((value) => {
     const ageMs = Date.now() - Date.parse(value);
     return ageMs >= -focusTimeLimits.maxStartLeadMs && ageMs <= focusTimeLimits.maxStartAgeMs;
