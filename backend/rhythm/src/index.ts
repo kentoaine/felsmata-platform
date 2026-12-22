@@ -4,6 +4,7 @@ export {
   ACTION_MINUTES, ACTION_PLACES, AI_ASSISTS, ESTIMATE_SOURCES, actionMinutes, demandForLoad, fitToPhase,
   type ActionDemand, type ActionPlace, type ActionWork, type AiAssist, type Demand, type EstimateSource,
 } from "./action-work.js";
+export * from "./day-engine/index.js";
 export {
   MAX_TASK_MINUTES, TASK_KINDS, estimateTask, planSteps, splitPhaseMinutes,
   type PhaseWeight, type TaskEstimate, type TaskKind, type TaskKindSpec, type TaskPhaseSpec,
