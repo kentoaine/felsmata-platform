@@ -203,7 +203,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     });
 
   it.each(["サインアウト", "避ける帯", "停止", "時刻変更", "予定"])("Jev 待ちに%sが入ったら古い予定では送らない", async (change) => {
-    const { object, alarm, kinds, jev, values, alarmAt } = await setup();
+    const { object, alarm, kinds, jev, values, alarmAt, syncAt } = await setup();
     jev.mockImplementationOnce(async () => {
       if (change === "サインアウト") await object.clear();
       if (change === "避ける帯") await object.setRules(rules({ avoidCalls: [{ start: at(-1), end: at(60) }] }));
@@ -216,7 +216,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     expect(kinds()).toEqual([]);
     if (change === "サインアウト") {
       expect(values.size).toBe(0);
-      expect(alarmAt()).toBeNull();
+      expect(alarmAt()).toBe(syncAt());
     }
     if (change === "予定" || change === "避ける帯") expect((await object.status()).morning).toBe(at(70));
     if (change === "時刻変更") expect((await object.status()).morning).toBe(at(49));
@@ -297,7 +297,7 @@ describe("判断に使えない応答と送信中の変更", () => {
 });
 
 it.each(["切", "回答済み"])("着信の判断を待つ間に%sになったら通常通知も再試行も送らない", async why => {
-  const { object, alarm, jev, apple, alarmAt } = await setup();
+  const { object, alarm, jev, apple, alarmAt, syncAt } = await setup();
   jev.mockImplementationOnce(async () => {
     if (why === "切") await object.setRingForCalls(false, Date.now());
     else await object.setQuestion(0, Date.now());
@@ -305,7 +305,7 @@ it.each(["切", "回答済み"])("着信の判断を待つ間に%sになった�
   });
   await alarm();
   expect(apple).not.toHaveBeenCalled();
-  expect(alarmAt()).toBeNull();
+  expect(alarmAt()).toBe(syncAt());
 });
 
 it.each(["ring", "notify"] as const)("APNs の応答を待つ間に切ったら %s を別環境で再送しない", async decision => {

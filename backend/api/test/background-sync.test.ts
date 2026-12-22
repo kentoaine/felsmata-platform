@@ -211,6 +211,23 @@ describe("着信前の同期", () => {
     expect(alarmAt()).toBe(morning + DAY - lead);
   });
 
+  it.each([["電話で鳴らすが切", false, true], ["聞くことがまだ無い", true, false]])(
+    "%sでも、朝の25分前に無音の合図だけを送る", async (_, ringForCalls, asks) => {
+      const sent = apns(200);
+      const { object, alarmAt } = await setup();
+      await object.setRules({ ...daily, ringForCalls });
+      if (!asks) await object.setQuestion(0, start);
+      expect(await object.scheduled()).toEqual([]);
+      expect(alarmAt()).toBe(morning - lead);
+      vi.setSystemTime(morning - lead);
+      await object.alarm();
+      expect(sent.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"))).toEqual(["background"]);
+      vi.setSystemTime(morning);
+      await object.alarm();
+      expect(sent).toHaveBeenCalledTimes(1);
+      expect((await object.status()).last).toBeNull();
+    });
+
   it("予定で移動した朝の25分前に送る。送信中の時刻変更と試しの着信を残す", async () => {
     const { object, alarmAt } = await setup();
     const busy = [{ start: new Date(morning).toISOString(), end: new Date(morning + 20 * minute).toISOString() }];

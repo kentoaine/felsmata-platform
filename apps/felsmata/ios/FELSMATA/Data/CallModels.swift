@@ -134,6 +134,9 @@ struct CallFinishResponse: Codable {
 struct CallApplyResponse: Decodable {
     let applied: Int
     let decomposeFailed: [String]?
+    /// 通話で受け入れた前提と、端末に置く時間帯。
+    var contextId: UUID?
+    var structured: ContextItemDTO.Structured?
 }
 
 extension APIClient {

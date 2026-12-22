@@ -197,6 +197,24 @@ struct CallFinishTests {
         #expect(await server.applyBodies.count == 1)
     }
 
+    @Test func timeAcceptedInTheCallIsKeptOnTheDeviceOnce() async throws {
+        let context = UUID()
+        let reply = #"{"applied":1,"contextId":"\#(context.uuidString.lowercased())","# +
+            #""structured":{"weekdays":[3,5],"startMinute":1080,"endMinute":1260}}"#
+        let server = FinishServer(callID: callID, finishReplies: [
+            (200, finished([(id: itemID, group: "plan", title: "この時間を空ける")])),
+        ], applyReplies: [(200, reply)])
+        let store = try store(server)
+        let session = resumed(store)
+        await session.finish()
+
+        #expect(await session.apply())
+        let placed = store.lifeBlocks.filter { $0.id == context }
+        #expect(placed.map(\.schedule) == [.weekly(weekdays: [3, 5], startMinute: 1080, endMinute: 1260)])
+        let repeated = await session.apply()
+        #expect(!repeated && store.lifeBlocks.count { $0.id == context } == 1)
+    }
+
     @Test func changedItemsReloadTheReviewFromTheServer() async throws {
         let otherID = "5d0c3c8e-6f0a-4b47-9d0e-2b1f4c6a7e10"
         let server = FinishServer(callID: callID, finishReplies: [

@@ -90,7 +90,7 @@ it("文脈は通話の承認後にだけ確定し、端末に入れる時間帯�
   const items = await finish("はい、そこは空けといて。");
   expect(items[0]?.title).toBe("この時間を空ける");
   expect(pending.status).toBe("pending");
-  expect(await apply(items)).toMatchObject({ applied: 1, structured });
+  expect(await apply(items)).toMatchObject({ applied: 1, contextId: pending.id, structured });
   expect(pending.status).toBe("accepted");
 });
 

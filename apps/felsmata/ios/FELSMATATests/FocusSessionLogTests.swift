@@ -59,7 +59,7 @@ struct FocusSessionLogTests {
         #expect(log.session?.minutes == minutes && log.session?.more == true)
     }
 
-    @Test func aLongFocusIsRecordedToItsEndWithinTheLengthTheServerAccepts() throws {
+    @Test func aLongFocusIsRecordedToItsEndAtItsWholeLength() throws {
         var log = FocusSessionLog()
         log.start(target, at: start, minutes: 90)
         log.apply(.tick, at: at(3_600))
@@ -67,7 +67,7 @@ struct FocusSessionLogTests {
         log.apply(.tick, at: at(5_400))
         #expect(log.pending.map(\.endReason) == [nil, .timerDone])
         for entry in log.pending {
-            #expect(try body(entry)["plannedMinutes"] as? Int == 50)
+            #expect(try body(entry)["plannedMinutes"] as? Int == 90)
         }
         #expect(log.pending.last?.endedAt.flatMap(Timestamp.parse) == at(5_400))
     }

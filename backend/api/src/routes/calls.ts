@@ -808,7 +808,8 @@ export const calls = new Hono<AppEnv>()
     }, z.number().int().nullable());
     if (applied === null) throw new HttpError(409, "call_items_changed");
     if (voice && voiceItem?.accepted === null) await schedulerFor(c.env, c.var.user.userId).setQuestion(0, Date.now());
-    const structured = voice?.effect.context?.accept ? await replayTime(db, voice.id, "accept", voice.hash) : undefined;
+    const accepted = voice?.effect.context?.accept ? voice.effect.context.id : undefined;
+    const structured = voice && accepted ? await replayTime(db, voice.id, "accept", voice.hash) : undefined;
     if (applied === ids.length) {
       for (const rule of feedback) await schedulerFor(c.env, c.var.user.userId).applyMissed(rule, profile && {
         wakeMinutes: profile.wake_minutes, eveningMinutes: profile.evening_call_minutes,
@@ -827,7 +828,8 @@ export const calls = new Hono<AppEnv>()
       await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);
     }
     const total = answered + (voice ? 1 : 0);
-    return c.json({ applied, decomposed, decomposeFailed: failed, ...(total ? { answered: total } : {}), structured });
+    return c.json({ applied, decomposed, decomposeFailed: failed, ...(total ? { answered: total } : {}),
+      ...(structured ? { contextId: accepted, structured } : {}) });
   })
   .get("/calls", async (c) => {
     const recent = await c.var.db.select("fm_calls", "select=*&order=started_at.desc&limit=20", callRow);

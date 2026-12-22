@@ -42,7 +42,9 @@ export function scheduler(bindings: Env) {
   };
   const transaction = (run: (txn: typeof storage) => Promise<void>) => run(storage);
   const object = new CallScheduler({ storage: { ...storage, transaction } } as unknown as DurableObjectState, bindings);
-  return { object, values, alarmAt: () => alarmAt };
+  /** 無音の同期の予約。着信が1つも無い日も、朝と夜の前の1件だけが残る。 */
+  const syncAt = () => (values.get("sync") as { at: number } | undefined)?.at ?? null;
+  return { object, values, alarmAt: () => alarmAt, syncAt };
 }
 
 export async function schedulerWithQuestion(bindings: Env) {

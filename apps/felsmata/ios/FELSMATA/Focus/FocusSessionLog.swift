@@ -8,8 +8,6 @@ struct FocusSessionLog: Codable, Equatable {
     static let allowedMinutes = 1...180
     /// 分けられる行動を、続けて取り組む上限。
     static let partMinutes = 50
-    /// サーバーの記録が受け取る分数の上限。これより長い集中も、始まりと終わりは実際の時刻で届ける。
-    static let recordedMinutes = 50
     static let breakSeconds: TimeInterval = 5 * 60
     static let maximumSession: TimeInterval = 4 * 3600
     static let deliveryWindow: TimeInterval = 24 * 3600
@@ -31,7 +29,7 @@ struct FocusSessionLog: Codable, Equatable {
     struct Entry: Codable, Equatable {
         let taskId: UUID
         let nodeId: UUID
-        var plannedMinutes: Int
+        let plannedMinutes: Int
         let startedAt: String
         var place: PlaceTag?
         var endedAt: String?
@@ -50,7 +48,6 @@ struct FocusSessionLog: Codable, Equatable {
         init(entry: Entry, sharePlace: Bool = false) {
             var body = entry
             if !sharePlace { body.place = nil }
-            body.plannedMinutes = min(body.plannedMinutes, recordedMinutes)
             self.entry = body
         }
 

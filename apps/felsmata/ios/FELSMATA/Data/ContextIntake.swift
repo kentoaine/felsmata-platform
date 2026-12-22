@@ -195,11 +195,16 @@ extension Store {
 
     /// 計画についての質問の答えに付いた時間帯を置く。同じ質問には同じ ID を使うので、答え直しても1つにしかならない。
     func place(_ structured: ContextItemDTO.Structured?, answering question: DayDecision.Question) throws -> Task<Void, Never>? {
-        let asked = intake.pending.first { $0.id == question.contextId }
+        try place(structured, as: question.contextId ?? UUID(derivedFrom: question.id), topic: question.topic)
+    }
+
+    /// 画面か通話で受け入れた時間帯を置く。確認待ちに同じ候補があれば、その文を名前にして候補から外す。
+    func place(_ structured: ContextItemDTO.Structured?, as id: UUID, topic: DayDecision.Question.Topic?) throws -> Task<Void, Never>? {
+        let asked = intake.pending.first { $0.id == id }
         let kind: ContextItem.Kind = structured?.weekdays == nil ? .commitment : .routine
         let replanning = try structured?.schedule(for: kind).flatMap { schedule -> Task<Void, Never>? in
-            let block = LifeBlock(id: question.contextId ?? UUID(derivedFrom: question.id), kind: .other,
-                                  name: asked?.statement ?? HomeCopy.answeredName(question.topic),
+            let block = LifeBlock(id: id, kind: .other,
+                                  name: asked?.statement ?? HomeCopy.answeredName(topic),
                                   blocksCalls: structured?.blocksCalls ?? (kind == .commitment), schedule: schedule)
             return block.isValid ? try place(block) : nil
         }

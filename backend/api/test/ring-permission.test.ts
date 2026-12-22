@@ -55,7 +55,7 @@ it.each(["morning", "evening", "checkin", "nudge", "retry", "reconsider"] as con
   "設定がない旧予約と切にした後の %s は送らず、次も置かない", async kind => {
     vi.useFakeTimers({ toFake: ["Date"], now: start });
     const fetchMock = apns(200);
-    const { object, values, alarmAt } = await schedulerWithQuestion(await env("OFF"));
+    const { object, values, alarmAt, syncAt } = await schedulerWithQuestion(await env("OFF"));
     await object.setDevice(token, "production");
     await object.setDevice(token, "production", "push");
     const call = { kind: kind === "retry" || kind === "reconsider" ? "morning" : kind, at: start + minute,
@@ -69,7 +69,7 @@ it.each(["morning", "evening", "checkin", "nudge", "retry", "reconsider"] as con
       vi.setSystemTime(start + minute);
       await object.alarm();
       expect((await object.status()).next).toBeNull();
-      expect(alarmAt()).toBeNull();
+      expect(alarmAt()).toBe(syncAt());
       expect(fetchMock).not.toHaveBeenCalled();
     }
   });

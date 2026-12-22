@@ -361,7 +361,7 @@ export class CallScheduler extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     const now = Date.now();
-    const sync = await this.automaticUntil() > now && await this.takeSync(now);
+    const sync = await this.takeSync(now);
     const calls = upcoming(await this.stored(), now);
     const rules = await this.rules();
     const sentNudges = await this.sentNudges(now);
@@ -407,7 +407,7 @@ export class CallScheduler extends DurableObject<Env> {
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     if (extra) kept.push(extra);
     await this.replan(kept, now);
-    if (sync && await this.automaticUntil()) await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
+    if (sync) await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push", true);
   }
 
   private async dispatch(call: Stored, decision: Decision | undefined, sentNudges: number[]): Promise<Stored | undefined> {
@@ -547,11 +547,14 @@ export class CallScheduler extends DurableObject<Env> {
     const now = Date.now();
     const next = calls[0]?.at;
     let sync: Sync | undefined;
-    if (next !== undefined && await this.ctx.storage.get<string>(devices.push.token)) {
+    const rules = await this.rules();
+    if (rules && await this.ctx.storage.get<string>(devices.push.token)) {
       const done = (await this.ctx.storage.get<Done>("syncDone")) ?? {};
       const pending = await this.ctx.storage.get<Sync>("sync");
-      for (const { at, kind, date, retry, reconsiderFrom } of calls) {
-        if (retry || reconsiderFrom !== undefined || !isAnchor(kind) || !date || date <= (done[kind] ?? "") || at <= now) continue;
+      // 音の鳴らない同期は、着信の許可や用件が無くても、朝と夜の前に計画を読み直すために送る。
+      const rung = (await this.ctx.storage.get<Done>("done")) ?? {};
+      for (const { at, kind, date } of planCalls(rules, now, rung)) {
+        if (!isAnchor(kind) || !date || date <= (done[kind] ?? "") || at <= now) continue;
         const syncAt = at - SYNC_LEAD_MS;
         // 別の着信の送信中に時刻を過ぎた同期も、元の予約が続いていれば残す。
         const scheduled = pending?.kind === kind && pending.date === date && pending.at === syncAt;

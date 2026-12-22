@@ -14,25 +14,25 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 it("許可があっても用件が無ければ全自動着信を止め、本人が指定した着信は残す", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const pushes = apns(200);
-  const { object, alarmAt } = scheduler(await env("NOQUESTION"));
+  const { object, alarmAt, syncAt } = scheduler(await env("NOQUESTION"));
   await object.setDevice(token, "production");
   await object.setDevice(token, "production", "push");
   await object.setRules(automatic);
   await object.setAgreed([start + 20 * minute]);
   expect(await object.scheduled()).toEqual([]);
-  expect(alarmAt()).toBeNull();
+  expect(alarmAt()).toBe(syncAt());
   await object.ringTest(60);
   vi.setSystemTime(start + minute);
   await object.alarm();
   expect(pushes).toHaveBeenCalledTimes(1);
   expect((await object.status()).last?.test).toBe(true);
-  expect(alarmAt()).toBeNull();
+  expect(alarmAt()).toBe(syncAt());
 });
 
 it("期限以降に予約せず、古い計画で用件を復活させず、遅れたアラームも送らない", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const pushes = apns(200);
-  const { object, alarmAt } = scheduler(await env("EXPIRED"));
+  const { object, alarmAt, syncAt } = scheduler(await env("EXPIRED"));
   await object.setDevice(token, "production");
   await object.setRules(automatic);
   await object.setQuestion(start + 2 * minute, start);
@@ -44,13 +44,13 @@ it("期限以降に予約せず、古い計画で用件を復活させず、遅�
   vi.setSystemTime(start + 2 * minute);
   await object.alarm();
   expect(pushes).not.toHaveBeenCalled();
-  expect(alarmAt()).toBeNull();
+  expect(alarmAt()).toBe(syncAt());
 });
 
 it("計画に出た1問だけで予約し、回答で残りと再試行を取り消す", async () => {
   const now = Date.parse(day.now);
   vi.useFakeTimers({ toFake: ["Date"], now });
-  const { object, values, alarmAt } = scheduler(await env("PLAN"));
+  const { object, values, alarmAt, syncAt } = scheduler(await env("PLAN"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const { profile } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);
   profile.ring_for_calls = true;
@@ -63,7 +63,7 @@ it("計画に出た1問だけで予約し、回答で残りと再試行を取り
   vi.setSystemTime(now + 1);
   expect((await answer(q, "decline", day, bindings)).status).toBe(200);
   expect(await object.scheduled()).toEqual([]);
-  expect(alarmAt()).toBeNull();
+  expect(alarmAt()).toBe(syncAt());
 });
 
 it("カードだけの2点では着信しない", async () => {

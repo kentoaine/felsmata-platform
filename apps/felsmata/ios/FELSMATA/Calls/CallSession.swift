@@ -338,6 +338,7 @@ final class CallSession: Identifiable {
             return false
         }
         do {
+            if let context = response.contextId { _ = try store.place(response.structured, as: context, topic: .context) }
             try await store.applyCallPreferences(selection.rules, localBlocks: selection.localBlocks)
         } catch {
             applyFailure = "時間の設定を保存できませんでした。もう一度お試しください"
