@@ -33,8 +33,9 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 | `20261220000400` → `20261220000401` → `20261220000402` → `20261220000403` | pgvector への移行、埋め込みと共通の送信枠、採点、関連記憶と処理状況の読み出し |
 | `20261220000404` → `20261220000405` | 保存済みベクトルを使う題名の照合、MCP の提案 |
 | `20261220000501` → `20261220000502` | 場所ごとの実績、提案と応答の記録 |
+| `20261223000200` → `20261223000201` → `20261223000202` → `20261223000203` | 接続の範囲 `context`、確認待ちの前提、タスクの下準備、文章の取り込み |
 
-本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
+本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加、貼り付け・共有した文章の整理が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
 
 ## FELSMATA の記憶検索
 
@@ -114,6 +115,28 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - 題名の数字が異なる組は区別します。ベクトルがそろえば類似度0.90以上、そろわなければ文字の重なり（Dice 係数）0.80以上を重複とします。保存後の索引更新の対象は新規作成分です。
 
 外部接続を差し替えた検査は `api` で `npm test -- mcp-proposals memory-search`、DB の権限・競合の検査は上の `sh supabase/tests/run.sh` で実行できます。
+
+## AI から受け取る暮らしと仕事の前提
+
+接続した AI・貼り付け・共有シートから届いた前提は `fm_context_items` に確認待ちで入ります。本人が受理するまで、計画も通話もこの表を読みません。
+
+- 種類は `routine`（毎週の予定）、`commitment`（一度きりの予定）、`preference`（向く時間帯・場所）、`work_style`（進め方）、`project`（進行中の仕事と前提。他の人の担当もここ）です。`basis` で本人の発言と推測を分けます。
+- `routine` と `commitment` は、時刻が分からなければ `structured` が null のまま届きます。受理には時刻が要るので、アプリが聞いて `structured` に添えます。添えないと 422 `structured_required` を返します。
+- 受理すると `preference` / `work_style` / `project` は `fm_memories` へ1度だけ写ります。`routine` / `commitment` は受理の印だけを付け、端末が生活の時間帯に入れます。取り消すと写した記憶も消え、本人が記憶を消すと前提も取り消しになります。
+- 健康状態・気分の話と命令文は保存しません。就寝・起床の時刻と作業の所要時間は通します。却下した前提は、同じ参照でも同じ文でも戻りません。
+
+| 入口 | 内容 |
+|---|---|
+| `GET /v1/context` | `{ pending, accepted }`。終わった一度きりの予定は返しません |
+| `POST /v1/context/:id/reply` | `{ accept, structured? }`。返事のあとの項目を返します。送り直しは1回分です |
+| `POST /v1/ingestions` | `{ text, source: "paste" \| "share", now }` を1回の構造化出力でタスク・予定・前提に分け、`{ tasks, context }` を返します。タスクは Inbox に入ります。同じ計画日に同じ文章を送り直しても増えません。`ai-v2` の同意が無ければ 403 `ai_consent_required` です |
+| MCP `get_context_request` | 計画に効くのに分からないことを最大5件、質問と見本で返します |
+| MCP `share_context` | 1〜20件を確認待ちに入れます。直近24時間で20件までです |
+| MCP `attach_preparation` | 未完了のタスクか行動に、要約（300字以内）と HTTPS のリンク（5件以内）を付けます。`/v1/tasks` のタスクと節に `preparation` として返ります |
+
+`share_context` と `attach_preparation` には、OAuth の範囲 `context` が要ります。クライアントが求め、本人が同意画面で許可した接続にだけ付きます。以前の接続は読み取りと候補の追加だけを続けられ、書き込むと 403 とつなぎ直しに要る範囲を返します。
+
+検査は `api` で `npm test -- context ingestion task-preparations mcp-oauth`、DB は `sh supabase/tests/run.sh` です。
 
 ## Notion の取り込み
 
