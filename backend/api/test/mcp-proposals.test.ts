@@ -271,5 +271,7 @@ it("Inbox の出どころと未回答の質問を本人に返し、AI 同意が�
   expect(select).toContain("origin:fm_task_origins(kind,label,excerpt,url)");
   expect(state.model).toHaveBeenCalledOnce();
   expect(state.modelInput().input).toMatchObject({ context: { memories: [{ kind: "way", body }] } });
-  expect(JSON.stringify(state.modelInput().input)).not.toMatch(/ゼミ|担当分|lab\.example|origin/u);
+  const { templates, ...aboutTask } = z.looseObject({ templates: z.array(z.unknown()) }).parse(state.modelInput().input);
+  expect(templates).not.toHaveLength(0);
+  expect(JSON.stringify(aboutTask)).not.toMatch(/ゼミ|担当分|lab\.example|origin/u);
 });
