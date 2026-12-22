@@ -33,8 +33,7 @@ export interface Choice {
   applicable?: (decision: DayDecision) => boolean;
 }
 
-export type Candidate = Omit<Question, "text" | "options" | "contact"> & {
-  ask: (change: string) => string;
+export type Candidate = Omit<Question, "options" | "contact"> & {
   dueAt?: number | null;
   choices: Choice[];
 };
@@ -61,15 +60,14 @@ export function chooseQuestion(input: DayPlanInput, day: PreparedDay, decision: 
   })));
   const candidate = candidates.find(q => q.id === card?.id);
   if (!card || !candidate) return;
-  const { ask, id, topic, taskId, contextId, expiresAt } = candidate;
+  const { text, id, topic, taskId, contextId, expiresAt } = candidate;
   const changes = card.answers.map(answer => ({ ...planChange(decision, answer.decision, input), id: answer.id, score: answer.score }));
-  const strongest = changes.find(a => a.score === card.score && a.what);
-  if (!strongest) return;
+  if (!changes.some(a => a.score === card.score && a.what)) return;
   const choices = candidate.choices.filter(choice => changes.some(a => a.id === choice.id));
   const options = choices.flatMap(({ id, label }) => {
     const result = changes.find(a => a.id === id);
     return result ? [{ id, label, outcome: result.outcome }] : [];
   });
-  const question = { id, topic, taskId, contextId, expiresAt, text: ask(strongest.what), options, contact: contact !== null };
+  const question = { id, topic, taskId, contextId, expiresAt, text, options, contact: contact !== null };
   return { question, choices };
 }

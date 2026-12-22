@@ -83,13 +83,13 @@ function taskCandidate(task: PlanningTask, prompt: TaskQuestionRow, { now, timeZ
   const name = subject(task.title);
   const choices: Choice[] = [];
   let expiresAt = dueAt && dueAt > now ? dueAt : undefined;
-  let ask: Candidate["ask"];
+  let text: string;
   const add = (option: number, id: string, label: string, changes: Omit<TaskChange, "id" | "updated_at">) => {
     if (choices.some(c => c.id === id)) return;
     choices.push({ id, label, effect: { task: { ...base, ...changes }, question: { id: prompt.id, option } } });
   };
   if (asksDeadline.test(prompt.question)) {
-    ask = what => `${what}の見通しが変わるけど、${what === name ? "" : name + "の"}締切はいつに決まった？`;
+    text = `${name}の締切はいつに決まった？`;
     for (const [option, label] of prompt.options.entries()) {
       const due_at = deadlineFrom(label, now, timeZone);
       if (!due_at || Date.parse(due_at) <= now) continue;
@@ -98,7 +98,7 @@ function taskCandidate(task: PlanningTask, prompt: TaskQuestionRow, { now, timeZ
       add(option, "due-" + String(at), deadlineLabel(at, timeZone), { due_at });
     }
   } else if (/どこから|先に|最初|始め|順番|工程/u.test(prompt.question)) {
-    ask = what => `${name}は${what}の順が変わるけど、どこから始める？`;
+    text = `${name}はどこから始める？`;
     const active = activeTree(task.fm_task_nodes ?? []);
     for (const [option, label] of prompt.options.entries()) {
       if (!canQuoteTask(label) || /[。！？!?]/u.test(label)) continue;
@@ -107,7 +107,7 @@ function taskCandidate(task: PlanningTask, prompt: TaskQuestionRow, { now, timeZ
     }
   } else if (isTaskKind(task.kind)) {
     const { unit } = taskKindSpec(task.kind);
-    ask = what => `${what}の予定が変わるけど、${what === name ? "" : name + "は"}何${unit}で計画する？`;
+    text = `${name}は何${unit}で計画する？`;
     for (const [option, label] of prompt.options.entries()) {
       const quantity = writtenQuantity(task.kind, label);
       if (!quantity || !canQuoteTask(label) || compact(label).replace(/,/gu, "").match(/\d+/gu)?.length !== 1) continue;
@@ -116,7 +116,7 @@ function taskCandidate(task: PlanningTask, prompt: TaskQuestionRow, { now, timeZ
   } else return [];
   if (!choices.length) return [];
   choices.push({ id: "decline", label: "このままにする", effect: { task: base, question: { id: prompt.id } } });
-  return [{ id: "task-" + prompt.id, topic: "task", taskId: task.id, dueAt, choices, expiresAt, ask }];
+  return [{ id: "task-" + prompt.id, topic: "task", taskId: task.id, dueAt, choices, expiresAt, text }];
 }
 
 export function taskQuestions({ day }: QuestionInput): Candidate[] {

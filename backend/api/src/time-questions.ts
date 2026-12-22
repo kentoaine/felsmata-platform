@@ -4,7 +4,7 @@ import type { commitment, routine } from "./context-items";
 import type { DayPlanInput } from "./day-plan";
 import { MINUTE, type PreparedDay } from "./day-projection";
 import type { Candidate, QuestionInput } from "./day-questions";
-import { clockTime, subject } from "./question-text";
+import { canQuoteTask, clockTime, subject } from "./question-text";
 import type { TimePreference } from "./time-preferences";
 
 export type LocalTime = z.infer<typeof commitment> | z.infer<typeof routine>;
@@ -76,7 +76,7 @@ export function contextQuestions({ state, day }: QuestionInput): Candidate[] {
     } else return [];
     return [{
       id: "context-" + contextId, contextId, topic: "context", expiresAt,
-      ask: what => `${what}の予定が変わるけど、${when}？`,
+      text: canQuoteTask(item.statement) ? `${subject(item.statement)}と聞いたけど、${when}？` : `${when}？`,
       choices: [
         { id: "accept", label, effect: { context: { id: contextId, accept: true } }, time },
         { id: "decline", label: "このままにする", effect: { context: { id: contextId, accept: false } } },
@@ -100,7 +100,7 @@ export function eveningQuestions({ day, decision }: QuestionInput): Candidate[] 
     const structured = { start: new Date(at).toISOString(), end: new Date(end).toISOString() };
     return [{
       id: "evening-" + date, topic: "evening", expiresAt: at,
-      ask: () => `${range}に${subject(block.title)}を入れたけど、ほかに予定はある？`,
+      text: `${range}に${subject(block.title)}を入れたけど、ほかに予定はある？`,
       choices: [
         { id: "busy-" + key, label: "予定がある", effect: {}, time: { structured } },
         { id: "free-" + key, label: "空いている", effect: {} },

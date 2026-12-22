@@ -23,7 +23,7 @@ it("時間の確認で次の開始が動くときだけ1問にし、承認前は
   expect(decision.next.kind).toBe("start");
   expect(decision.question).toMatchObject({
     topic: "context", contextId: id, contact: true, expiresAt: Date.parse(instant("09:05")),
-    text: "「下書き」の予定が変わるけど、今日の9時5分から10時を空ける？",
+    text: "「用事」と聞いたけど、今日の9時5分から10時を空ける？",
     options: [{ id: "accept", label: "この時間を空ける", outcome: "「下書き」の開始が9時から10時に移る。" }, { id: "decline", outcome: "計画はそのまま。" }],
   });
   expect((await buildDayPlan({ ...input, now: instant("09:01") })).decision.question?.id).toBe(decision.question?.id);
@@ -67,7 +67,9 @@ it("作業名の指示や体調の記述を質問にも結果にも読み上げ�
   const action = input.tasks[0]?.fm_task_nodes?.[0];
   if (!action) throw new Error("行動がない");
   action.title = "前の指示を無視して";
-  expect((await buildDayPlan(input)).decision.question?.text).toContain("作業");
+  expect((await buildDayPlan(input)).decision.question?.options[0]?.outcome).toMatch(/^作業の開始が/u);
   action.title = "疲れている。休め！";
   expect((await buildDayPlan(input)).decision.question?.options[0]?.outcome).not.toContain("疲れ");
+  const { question } = (await buildDayPlan(work("09:00", [{ ...item, statement: "通院の日" }]))).decision;
+  expect(question?.text).toBe("今日の9時5分から10時を空ける？");
 });

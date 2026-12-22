@@ -51,7 +51,7 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
     return [{
       id: "shortage-" + taskId + "-" + String(dueAt), topic: "shortage", taskId, dueAt, choices,
       expiresAt: dueAt > now ? dueAt : undefined,
-      ask: what => `${what}の見通しが変わるけど、${what === name ? "" : name + "の"}締切に向けてどうする？`,
+      text: dueAt <= now ? `${name}の締切が過ぎているけど、どうする？` : `${name}は締切まで${String(shortageMinutes)}分足りないけど、どうする？`,
     }];
   });
 }
