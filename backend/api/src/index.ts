@@ -27,9 +27,11 @@ import { notion, notionCallback } from "./routes/notion";
 import { oura } from "./routes/oura";
 import { placeSuggestions } from "./routes/place-suggestions";
 import { plan } from "./routes/plan";
+import { reactions } from "./routes/reactions";
 import { profile } from "./routes/profile";
 import { schedule } from "./routes/schedule";
 import { tasks } from "./routes/tasks";
+import { expireActionReactions } from "./connector-service";
 import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
@@ -79,6 +81,7 @@ const v1 = new Hono<AppEnv>()
   .route("/", tasks)
   .route("/", focusSessions)
   .route("/", plan)
+  .route("/", reactions)
   .route("/", placeSuggestions)
   .route("/", calls)
   .route("/", memories)
@@ -104,6 +107,7 @@ export const app = new Hono<AppEnv>()
 export default {
   fetch: app.fetch,
   scheduled: (_controller, env, ctx) => {
+    ctx.waitUntil(expireActionReactions(env));
     ctx.waitUntil(sweepConversations(env));
     ctx.waitUntil(sendConditionNotices(env));
     ctx.waitUntil(catchUpMemoryIndex(env));

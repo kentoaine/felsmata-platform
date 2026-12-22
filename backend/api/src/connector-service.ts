@@ -25,6 +25,7 @@ function serviceDb(env: Env) {
     db.rpc("fm_group_connector_disable", { p_group_id: groupId, p_provider: name, p_revision: revision },
       z.unknown(), AbortSignal.timeout(5000));
   return {
+    expireReactions: () => db.rpc("fm_expire_action_reactions", {}, z.unknown(), AbortSignal.timeout(5000)),
     memory: {
       claimEmbedding: (scope: MemoryScope, signal: AbortSignal) =>
         db.rpc("fm_claim_embedding", memoryArgs(scope), embeddingJob.nullable(), signal),
@@ -81,6 +82,10 @@ export function connectorService(env: Env, name: Provider) {
   const service = serviceDb(env);
   if (!service) throw new HttpError(503, `${name}_not_configured`);
   return service.connector(name);
+}
+
+export async function expireActionReactions(env: Env) {
+  await serviceDb(env)?.expireReactions();
 }
 
 export function noticeService(env: Env) {

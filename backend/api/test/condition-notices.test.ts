@@ -53,6 +53,7 @@ function job() {
       case "fm_group_notice_begin": return begin(z.uuid().parse(body.p_user_id));
       case "fm_group_notice_send_begin": return prepare(z.enum(["slack", "discord", "line"]).parse(body.p_provider));
       case "fm_group_notice_finish": return finish();
+      case "fm_expire_action_reactions":
       case "fm_group_connector_disable": return new Response(null, { status: 204 });
       default: return new Response(null, { status: 403 });
     }
@@ -237,7 +238,8 @@ it("定期実行の入口から通知と通話記録の削除を独立に始め�
 it.each(["SUPABASE_SERVICE_ROLE_KEY","TYPESAFE_API_KEY"])("%s なしでも定期の通話記録の削除は動く", async missing => {
   const { db, jev, post, cleanup } = job();
   await schedule({ ...runtime, [missing]: undefined });
-  expect(db).not.toHaveBeenCalled();
+  expect(db.mock.calls.map(([url]) => url.pathname.split("/").at(-1)))
+    .toEqual(missing === "SUPABASE_SERVICE_ROLE_KEY" ? [] : ["fm_expire_action_reactions"]);
   expect(jev).not.toHaveBeenCalled();
   expect(post).not.toHaveBeenCalled();
   expect(cleanup).toHaveBeenCalledOnce();

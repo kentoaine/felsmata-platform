@@ -10,24 +10,25 @@ const filesWith = (word: string) => sources.filter(file => file.code.includes(wo
 const service = sources.find(file => file.path === "connector-service.ts")?.code ?? "";
 const serviceWindow = /\nfunction serviceDb\([^]*?\n\}\n/u.exec(service)?.[0] ?? "";
 
-it("service role の鍵と窓口をコネクタ、定期通知、記憶のバックグラウンド処理に限る", () => {
+it("service role の鍵と窓口をコネクタ、定期通知、記憶のバックグラウンド処理、期限切れの反応の削除に限る", () => {
   expect(filesWith("SUPABASE_SERVICE_ROLE_KEY")).toEqual(["connector-service.ts", "env.ts"]);
   expect(filesWith("serviceDb")).toEqual(["connector-service.ts"]);
   expect(filesWith("connectorService")).toEqual(["connector-service.ts", join("routes", "group-connectors.ts")]);
   expect(filesWith("noticeService")).toEqual(["condition-notices.ts", "connector-service.ts"]);
+  expect(filesWith("expireActionReactions")).toEqual(["connector-service.ts", "index.ts"]);
   expect(filesWith("memoryService")).toEqual(["connector-service.ts", "memory-background.ts"]);
 });
 
-it("窓口は接続5つ、記憶5つ、定期通知4つの RPC だけを呼び、Db を渡さない", () => {
+it("窓口は接続5つ、記憶5つ、定期通知4つ、期限切れの削除1つの RPC だけを呼び、Db を渡さない", () => {
   expect(serviceWindow).toContain("SUPABASE_SERVICE_ROLE_KEY");
   const calls = [...serviceWindow.matchAll(/\bdb\.(\w+)\(\s*"(\w+)"/gu)].map(([, method = "", name = ""]) => `${method} ${name}`);
-  expect(calls).toEqual(["rpc fm_group_connector_disable",
+  expect(calls).toEqual(["rpc fm_group_connector_disable", "rpc fm_expire_action_reactions",
     "rpc fm_claim_embedding", "rpc fm_finish_embedding", "rpc fm_reserve_query_embeddings",
     "rpc fm_claim_memory_rank", "rpc fm_finish_memory_rank",
     "rpc fm_group_connector_target", "rpc fm_group_connector_complete",
     "rpc fm_group_connector_set_channel", "rpc fm_group_connector_line_leave", "rpc fm_group_notice_candidates",
     "rpc fm_group_notice_begin", "rpc fm_group_notice_send_begin", "rpc fm_group_notice_finish"]);
-  expect([...serviceWindow.matchAll(/\bdb\b/gu)]).toHaveLength(15);
+  expect([...serviceWindow.matchAll(/\bdb\b/gu)]).toHaveLength(16);
   expect([...service.matchAll(/SUPABASE_SERVICE_ROLE_KEY/gu)]).toHaveLength(1);
   expect([...service.matchAll(/new Db\(/gu)]).toHaveLength(1);
 });

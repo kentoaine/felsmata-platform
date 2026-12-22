@@ -15,7 +15,7 @@ const tables = [
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_context_items", "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",
   "fm_group_meetings",
-  "fm_placements", "fm_place_prompts", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
+  "fm_action_history", "fm_placements", "fm_place_prompts", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
 ] as const;
 const rpcs = [
@@ -28,7 +28,7 @@ const rpcs = [
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_record_placements", "fm_apply_call_items",
   "fm_replace_task_steps", "fm_replace_task_plan", "fm_apply_call_review",
   "fm_create_open_task", "fm_replace_task_tree", "fm_save_task_tree", "fm_edit_task_node", "fm_set_node_done",
-  "fm_task_time_actuals", "fm_action_actuals", "fm_finish_focus_session", "fm_set_focus_place",
+  "fm_task_time_actuals", "fm_action_actuals", "fm_record_action_reaction", "fm_expire_action_reactions", "fm_finish_focus_session", "fm_set_focus_place",
   "fm_claim_embedding", "fm_finish_embedding", "fm_reserve_query_embeddings", "fm_claim_memory_rank",
   "fm_finish_memory_rank", "fm_related_task_memories", "fm_memory_search_status",
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
