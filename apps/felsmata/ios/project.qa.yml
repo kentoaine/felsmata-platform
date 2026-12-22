@@ -1,0 +1,18 @@
+include:
+  - project.yml
+targets:
+  FELSMATA:
+    scheme:
+      testTargets:
+        - FELSMATAUITests
+  FELSMATAUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FELSMATAUITests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app.uitests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: FELSMATA
+    dependencies:
+      - target: FELSMATA

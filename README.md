@@ -10,6 +10,8 @@ FELSMATA で個人の予定とタスクを組み立て、ブッチングでチ�
 
 ## 開発時の確認
 
+iOS のビルド・単体テスト・画面操作は [Grok Build のマージ前 QA](scripts/grok-qa/README.md) に任せます。T3 では `node scripts/grok-qa/inbox.mjs` で未解決 Issue と PR を一覧し、末尾に PR 番号を付けてコメントと現在のコミットの報告を確認します。
+
 [開発ルール](AGENTS.md) を読み、対象のディレクトリでテストします。リポジトリ直下では以下を実行できます。
 
 ```sh

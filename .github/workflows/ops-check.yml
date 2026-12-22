@@ -20,4 +20,4 @@ jobs:
       - run: node ops/cli.mjs catalog check
       - run: node ops/cli.mjs secrets scan
       - run: node ops/cli.mjs migrations check
-      - run: node --test ops/test/*.test.mjs
+      - run: node --test ops/test/*.test.mjs scripts/grok-qa.test.mjs
