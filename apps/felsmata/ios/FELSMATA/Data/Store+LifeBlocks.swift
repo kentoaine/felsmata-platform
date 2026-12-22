@@ -50,6 +50,7 @@ extension Store {
         lifeBlocks = []
         lifeRoutine = LifeRoutine()
         lookahead = Lookahead()
+        replies.clear()
         rebuild(now: .now, replaceEmptyTimeline: true)
     }
 

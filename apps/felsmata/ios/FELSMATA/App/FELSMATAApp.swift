@@ -110,7 +110,8 @@ final class AppModel {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-sampleData") {
-            store = SampleData.store(offline: arguments.contains("-sampleOffline"))
+            store = SampleScene.requested(arguments).flatMap { SampleData.store(scene: $0) }
+                ?? SampleData.store(offline: arguments.contains("-sampleOffline"))
             if !arguments.contains("-sampleLoading") { await refresh(.load) }
             if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
                 store.activeCall = CallSession.sample(arguments[flag + 1], store: store)
@@ -346,9 +347,6 @@ struct RootView: View {
             HomeView()
                 .tabItem { Label("ホーム", systemImage: "house") }
                 .tag(AppTab.home)
-            ConditionView()
-                .tabItem { Label("コンディション", systemImage: "waveform.path.ecg") }
-                .tag(AppTab.condition)
             TasksView()
                 .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(AppTab.tasks)
@@ -358,6 +356,9 @@ struct RootView: View {
         }
         .sheet(isPresented: $store.showsSettings) {
             SettingsView()
+        }
+        .sheet(isPresented: $store.showsCapacity) {
+            CapacitySheet()
         }
         .sheet(isPresented: $store.showsAIIntroduction, onDismiss: {
             if startAfterIntroduction {

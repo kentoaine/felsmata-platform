@@ -8,14 +8,14 @@ enum TaskCopy {
     static let focus = "「できた」で行動を完了します"
     static let takeBreak = "5分休憩"
     static let finish = "ここまでにする"
-    static let resume = "25分続ける"
+    static let continueLater = "続きは後で"
     static let stop = "ここでやめる"
     static let breakEnded = "休憩が終わりました"
     static let timerEnded = "集中の時間が終わりました"
     static let continueAction = "次の行動へ"
-    static let begin = "まずは1つ、始めよう。"
-    static let noPlan = "今日は何をしよう？"
 
+    static func resume(minutes: Int) -> String { "\(minutes)分続ける" }
+    static func timed(_ title: String, minutes: Int) -> String { "\(title)・\(minutes)分" }
     static func remaining(_ count: Int) -> String { "残り\(count)個" }
     static func agreed(_ count: Int) -> String { "行動\(count)個" }
     static func failedTasks(_ count: Int) -> String {

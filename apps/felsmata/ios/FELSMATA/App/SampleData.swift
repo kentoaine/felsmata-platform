@@ -11,6 +11,7 @@ actor SampleServer {
     private(set) var requests: [String] = []
     let now: Date
     private var offline: Bool
+    private var planner: SamplePlanner?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -22,7 +23,9 @@ actor SampleServer {
         return encoder
     }()
 
-    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false) {
+    /// 場面を渡さないときは、`decision` を返さないサーバーとして答える。
+    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false, scene: SampleScene? = nil) {
+        planner = scene.map { SamplePlanner(scene: $0) }
         self.now = now
         self.offline = offline
         connections = [
@@ -40,7 +43,7 @@ actor SampleServer {
         let names = ["FELSMATA", "Lab", "Home work", "読書"]
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
-        tasks = SampleTasks(now: now, categories: groups)
+        tasks = SampleTasks(now: now, categories: groups, scene: scene)
     }
 
     func disconnect() { offline = true }
@@ -160,9 +163,14 @@ actor SampleServer {
             recordings.append(try APIClient.decoder.decode(FocusSessionLog.Entry.self, from: body))
             return try reply(["id": UUID()], status: 201)
         case ("POST", "plan", 3):
-            struct Input: Decodable { var events: [FutureBusyInterval] }
+            return try reply(tasks.plan(for: try APIClient.decoder.decode(SamplePlanner.Input.self, from: body), planner: planner))
+        case ("POST", "questions", 4) where parts[2] == SamplePlanner.question:
+            struct Input: Decodable { let optionId: String; let day: SamplePlanner.Input }
+            struct Answered: Encodable { let plan: DayPlanDTO; let changed: String }
             let input = try APIClient.decoder.decode(Input.self, from: body)
-            return try reply(tasks.plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
+            planner?.answered = true
+            return try reply(Answered(plan: tasks.plan(for: input.day, planner: planner),
+                                      changed: input.optionId == "weekly" ? "来週から、この時間に作業を置かない" : "来週はこの時間も使う"))
         case ("PUT", "calls", 3):
             return try reply(["calls": [String]()])
         case ("POST", "calls", 4) where parts.last == "apply":
@@ -211,16 +219,27 @@ enum SampleData {
     }
 
     @MainActor
-    static func store(server: SampleServer) -> Store? {
+    static func store(scene: SampleScene) -> Store? {
+        let now = scene.now()
+        let store = store(server: SampleServer(now: now, scene: scene), scene: scene)
+        if scene == .tired { store?.replies.feel(.tired(at: now), now: now) }
+        return store
+    }
+
+    @MainActor
+    static func store(server: SampleServer, scene: SampleScene? = nil) -> Store? {
         guard let database = try? LocalDatabase(path: nil), let url = URL(string: "https://sample.invalid") else { return nil }
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: {
             try await server.respond(to: $0)
         })
-        let events = calendarEvents(now: server.now)
+        let events = scene?.events(now: server.now) ?? calendarEvents(now: server.now)
+        let offset = server.now.timeIntervalSinceNow
         return Store(api: api, database: database, sources: DeviceSources(
-            healthMetrics: { days in metrics(days: max(days, 60)) },
+            healthMetrics: { days in
+                scene?.metrics(now: server.now, days: max(days, 60)) ?? metrics(now: server.now, days: max(days, 60))
+            },
             events: { start, end in events.filter { $0.end > start && $0.start < end } },
-            currentPlace: { nil }))
+            currentPlace: { nil }, now: { Date.now.addingTimeInterval(offset) }))
     }
 }
 #endif

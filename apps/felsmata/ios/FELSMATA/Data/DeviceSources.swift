@@ -8,6 +8,7 @@ struct DeviceSources {
     var locationAvailable: @MainActor () -> Bool = { false }
     /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
     var calendarAvailable: () -> Bool = { true }
+    var now: () -> Date = { .now }
     var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
 
     static let live = DeviceSources(

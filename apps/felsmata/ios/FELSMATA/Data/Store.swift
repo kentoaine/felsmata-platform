@@ -12,10 +12,12 @@ final class Store {
     var tab: AppTab = .home
     let reminderAccess = ReminderAccess()
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
+    @ObservationIgnored private(set) lazy var replies = DayReplies(owner: database.owner)
     let focusTracker: FocusTracker
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
     var showsSettings = false
+    var showsCapacity = false
     var showsAIIntroduction = false
     var cheerCount = 0
     var tasks: [TaskItem] = []
@@ -30,6 +32,7 @@ final class Store {
         didSet { updateFocusPlaceAccess() }
     }
     var plan: DayPlanDTO?
+    var planFailed = false
     var condition: ConditionEstimate?
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
@@ -48,7 +51,7 @@ final class Store {
     @ObservationIgnored private(set) lazy var agentConnections = AgentConnections(api: api)
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
-    @ObservationIgnored private var taskRows: [TaskDTO] = [] { didSet { planRequest += 1 } }
+    @ObservationIgnored private(set) var taskRows: [TaskDTO] = [] { didSet { planRequest += 1 } }
     @ObservationIgnored var taskListUpdate: Task<Void, Never>?
     @ObservationIgnored private var pendingProgress: [UUID: [TaskProgress]] = [:]
     @ObservationIgnored private var progressSaves: [UUID: Task<Void, Never>] = [:]
@@ -57,8 +60,8 @@ final class Store {
     }
     @ObservationIgnored var lookahead = Lookahead()
     var editingTrees: Set<UUID> = []
-    @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
-    @ObservationIgnored private var planRequest = 0
+    @ObservationIgnored var sentSchedule: LifeBlockSchedule.Plan?
+    @ObservationIgnored var planRequest = 0
     @ObservationIgnored var callScheduleWrite: Task<Bool, Never>?
     @ObservationIgnored var schedulingStopped = false {
         didSet { if schedulingStopped { placeSuggestions.clear() } }
@@ -94,6 +97,7 @@ final class Store {
     // MARK: - 読み込み
 
     func load() async {
+        releaseReaction()
         if reminderAccess.status == nil { await updateReminderAccess() }
         await updateTaskList { [self] in await loadTaskList() }
         guard isLoaded, !failed, !Task.isCancelled else { return }
@@ -111,7 +115,7 @@ final class Store {
             async let list: TasksResponse = api.get("/v1/tasks")
             let (meResponse, taskResponse) = try await (me, list)
             profile = meResponse.profile
-            apply(taskResponse)
+            apply(taskResponse, now: sources.now())
             failed = false
             isLoaded = true
             restoreFocus()
@@ -137,8 +141,9 @@ final class Store {
     }
 
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
-    func refreshDay(now: Date = .now) async {
+    func refreshDay(now: Date? = nil) async {
         guard let profile else { return }
+        let now = now ?? sources.now()
         let calendar = Calendar.current
         let startOfDay = calendar.startOfDay(for: now)
         let awakeFrom = startOfDay.addingTimeInterval(TimeInterval(profile.wakeMinutes * 60))
@@ -209,36 +214,6 @@ final class Store {
         await scheduleCalls(now: now)
     }
 
-    @discardableResult
-    func refreshPlan(now: Date = .now, reloadingTasks: Bool = false) async -> Bool {
-        guard !Task.isCancelled, !schedulingStopped else { return false }
-        planRequest += 1
-        let request = planRequest
-        let body = planRequestBody(now: now)
-        async let result: DayPlanDTO? = try? api.send("POST", "/v1/plan/today", body.input)
-        let list: TasksResponse? = reloadingTasks ? try? await api.get("/v1/tasks") : nil
-        let response = await result
-        guard !Task.isCancelled, !schedulingStopped, request == planRequest, !reloadingTasks || list != nil else { return false }
-        guard var day = response else {
-            if let owner = database.owner, isLoaded || list != nil {
-                await FocusReminders.schedule(plan: nil, tasks: list?.tasks ?? taskRows, owner: owner, focusing: focus != nil)
-            }
-            return false
-        }
-        for i in day.events.indices where body.schedule.events.indices.contains(i) {
-            let local = body.schedule.events[i]
-            if Timestamp.format(local.start) == Timestamp.format(day.events[i].start),
-               Timestamp.format(local.end) == Timestamp.format(day.events[i].end) { day.events[i].title = local.title }
-        }
-        plan = day
-        sentSchedule = body.schedule
-        if let list { apply(list, now: now) } else { rebuild(now: now) }
-        if let owner = database.owner {
-            await FocusReminders.schedule(plan: day, tasks: taskRows, owner: owner, focusing: focus != nil)
-        }
-        return !Task.isCancelled && !schedulingStopped
-    }
-
     func clearPlannedPlaces() {
         stopSharingPlaces()
         planRequest += 1
@@ -255,7 +230,7 @@ final class Store {
         for i in timeline.indices { timeline[i].place = nil }
     }
 
-    private func apply(_ response: TasksResponse, now: Date = .now) {
+    func apply(_ response: TasksResponse, now: Date) {
         categoryRows = response.categories
         taskRows = response.tasks
         completedPageIsFull = response.completedPageIsFull
@@ -293,12 +268,12 @@ final class Store {
                 taskRows.append(task)
             }
         }
-        rebuild(now: .now)
+        rebuild(now: sources.now())
     }
 
     func removeTask(_ id: UUID) {
         taskRows.removeAll { $0.id == id }
-        rebuild(now: .now)
+        rebuild(now: sources.now())
     }
 
     @discardableResult
@@ -309,7 +284,7 @@ final class Store {
                 failed = false
             } catch {
                 failed = true
-                rebuild(now: .now)
+                rebuild(now: sources.now())
                 await load()
             }
         }
@@ -360,7 +335,7 @@ final class Store {
         let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
         if let existing = categories.first(where: { $0.serverID == created.id }) { return existing }
         categoryRows.append(created)
-        rebuild(now: .now)
+        rebuild(now: sources.now())
         return created.category
     }
 

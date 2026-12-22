@@ -30,4 +30,9 @@ enum ClockTime {
     static func text(minutes: Int) -> String {
         String(format: "%d:%02d", (minutes % 1440) / 60, minutes % 60)
     }
+
+    static func duration(minutes: Int) -> String {
+        guard minutes >= 60 else { return "\(minutes)分" }
+        return minutes % 60 == 0 ? "\(minutes / 60)時間" : "\(minutes / 60)時間\(minutes % 60)分"
+    }
 }

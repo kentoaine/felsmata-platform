@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, condition, tasks, call
+    case home, tasks, call
 }
 
 struct TaskItem: Identifiable, Equatable {
@@ -95,10 +95,13 @@ struct InboxOrigin: Equatable {
         self.label = label
         let text = origin.excerpt?.trimmingCharacters(in: .whitespacesAndNewlines)
         excerpt = text?.isEmpty == false ? text : nil
-        link = origin.url.flatMap(Self.sourceLink)
+        link = origin.url.flatMap(URL.secureWebPage)
     }
+}
 
-    private static func sourceLink(_ value: String) -> URL? {
+extension URL {
+    /// 開いてよい外部のページだけを通す。
+    static func secureWebPage(_ value: String) -> URL? {
         guard let url = URL(string: value, encodingInvalidCharacters: false),
               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
               url.user == nil, url.password == nil, let decoded = value.removingPercentEncoding,
@@ -123,7 +126,6 @@ struct Slot: Identifiable, Equatable {
     var state: SlotState = .upcoming
     var agreedTime: String?
     var target: FocusTarget?
-    var isNext = false
     var place: PlanBlock.Location?
 
     var isAgreed: Bool { agreedTime != nil }
@@ -144,7 +146,7 @@ struct Slot: Identifiable, Equatable {
 
     static func == (lhs: Slot, rhs: Slot) -> Bool {
         lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name
-            && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target && lhs.isNext == rhs.isNext
+            && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target
             && lhs.place == rhs.place
     }
 }
@@ -298,7 +300,6 @@ enum Timeline {
             }
             return Slot(time: (nextDay ? "翌" : "") + time(entry.start), kind: entry.kind, name: entry.name, state: state,
                         agreedTime: entry.agreedAt.map { ($0 >= day.upperBound ? "翌" : "") + time($0) }, target: target,
-                        isNext: target != nil && entry.block.map { plan.nextAction?.matches($0) == true } == true,
                         place: place)
         }
     }

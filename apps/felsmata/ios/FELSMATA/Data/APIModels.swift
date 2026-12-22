@@ -236,6 +236,7 @@ struct PlanBlock: Codable, Equatable {
 
     var startDate: Date { Date(timeIntervalSince1970: start / 1000) }
     var endDate: Date { Date(timeIntervalSince1970: end / 1000) }
+    var minutes: Int { Int(((end - start) / 60_000).rounded()) }
 }
 
 struct DayPlanDTO: Codable, Equatable {
@@ -246,10 +247,10 @@ struct DayPlanDTO: Codable, Equatable {
     var windDownAt: Date
     var bedtimeAt: Date
     var sleepDebtMinutes: Int
-    var reasonKey: String?
     var spread: [SpreadDTO]?
     var actionCount: Int?
     var nextAction: PlannedAction?
+    var decision: DayDecision?
 }
 
 struct SpreadDayDTO: Codable, Equatable {

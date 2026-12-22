@@ -7,6 +7,7 @@ struct FocusView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var now = Date.now
     @State private var previewOffset: TimeInterval = 0
+    @State private var showsPreparation = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var clockNow: Date { Date.now.addingTimeInterval(previewOffset) }
@@ -23,6 +24,11 @@ struct FocusView: View {
                             .frame(width: 120, height: 120)
                             .accessibilityHidden(true)
                         titles(session)
+                        if session.phase != .completed, store.focusedAction?.preparation != nil {
+                            Button(HomeCopy.prepared, systemImage: "doc.text") { showsPreparation = true }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 44)
+                        }
                         if session.phase != .completed { dial(session) }
                         Spacer(minLength: 8)
                         if store.focusTracker.recordingLost {
@@ -41,6 +47,9 @@ struct FocusView: View {
             }
         }
         .screenBackground()
+        .sheet(isPresented: $showsPreparation) {
+            if let preparation = store.focusedAction?.preparation { PreparationSheet(preparation: preparation) }
+        }
         .onReceive(tick) { _ in
             now = clockNow
             store.handleFocus(.tick, at: now)
@@ -107,7 +116,7 @@ struct FocusView: View {
     private func dial(_ session: FocusSessionLog.Session) -> some View {
         let left = session.remaining(at: now)
         let rest = session.phase == .resting || session.phase == .breakEnded
-        let total = rest ? FocusSessionLog.breakSeconds : FocusSessionLog.focusSeconds
+        let total = rest ? FocusSessionLog.breakSeconds : session.seconds
         return ZStack {
             Circle().stroke(Theme.surface2, lineWidth: 10)
             Circle()
@@ -137,46 +146,44 @@ struct FocusView: View {
                 RoundButton(symbol: "checkmark", label: "できた", foreground: Theme.action) { send(.done) }
             }
         case .focusEnded:
-            primary(TaskCopy.takeBreak, symbol: "cup.and.saucer") { send(.takeBreak) }
-            finish(TaskCopy.finish)
+            PrimaryButton(TaskCopy.takeBreak, symbol: "cup.and.saucer") { send(.takeBreak) }
+            HStack(spacing: 8) {
+                Button { send(.done) } label: { ReplyLabel("できた", symbol: "checkmark") }
+                Button { Task { await store.leaveFocus(at: clockNow) } } label: {
+                    ReplyLabel(session.more == true ? TaskCopy.continueLater : TaskCopy.finish)
+                }
+            }
+            .buttonStyle(.plain)
         case .resting:
             if store.database.owner != nil { BreakNotificationAccess() }
             finish(TaskCopy.stop)
         case .breakEnded:
-            primary(TaskCopy.resume, symbol: "play.fill") { send(.continueFocus) }
+            PrimaryButton(TaskCopy.resume(minutes: session.minutes), symbol: "play.fill") { send(.continueFocus) }
             finish(TaskCopy.stop)
         case .completed:
             if store.savingFocusAction {
                 ProgressView()
             } else if session.needsActionSave {
                 Text("完了を保存できませんでした").foregroundStyle(Theme.text2)
-                primary("もう一度保存", symbol: "arrow.clockwise") { store.saveFocusedAction() }
+                PrimaryButton("もう一度保存", symbol: "arrow.clockwise") { store.saveFocusedAction() }
                 finish("保存せずに閉じる")
             } else {
-                if let next = store.nextAction {
-                    Text(next.action.title).multilineTextAlignment(.center)
-                    primary(TaskCopy.continueAction, symbol: "arrow.right") {
-                        store.startFocus(on: next.task.id, nodeID: next.action.id, now: clockNow)
+                if case .start(let next) = store.nowCard {
+                    Text(TaskCopy.timed(next.title, minutes: next.minutes)).multilineTextAlignment(.center)
+                    PrimaryButton(TaskCopy.continueAction, symbol: "arrow.right") {
+                        store.startNow(next, at: clockNow)
                         now = clockNow
                     }
+                } else if case .wait(let next) = store.nowCard {
+                    Text("次は\(ClockTime.text(next.startDate))").monospacedDigit().foregroundStyle(Theme.text2)
                 } else if store.isLoaded && !store.openTasks.isEmpty {
-                    primary("行動を選ぶ", symbol: "checklist") {
+                    PrimaryButton("行動を選ぶ", symbol: "checklist") {
                         send(.stop)
                         store.tab = .tasks
                     }
                 }
                 finish(TaskCopy.finish)
             }
-        }
-    }
-
-    private func primary(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: symbol)
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
         }
     }
 
@@ -211,5 +218,38 @@ private struct BreakNotificationAccess: View {
             }
         }
         .font(.subheadline.weight(.semibold))
+    }
+}
+
+/// 先に用意された要約と資料。
+private struct PreparationSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let preparation: Preparation
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(preparation.summary).textSelection(.enabled)
+                    ForEach(preparation.links, id: \.self) { link in
+                        Link(destination: link) {
+                            Label(link.host() ?? link.absoluteString, systemImage: "arrow.up.right.square")
+                                .frame(minHeight: 44)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(20)
+            }
+            .screenBackground()
+            .navigationTitle("資料")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }.accessibilityLabel("閉じる")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

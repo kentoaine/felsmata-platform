@@ -118,7 +118,7 @@ enum FocusReminders {
     @MainActor private static var writing: Task<Void, Never>?
 
     static var categories: Set<UNNotificationCategory> {
-        let start = UNNotificationAction(identifier: startAction, title: "25分 取り組む", options: [.foreground])
+        let start = UNNotificationAction(identifier: startAction, title: "取り組む", options: [.foreground])
         return [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: []),
                 EventEnd.category, PlaceSuggestion.category]
     }
@@ -128,10 +128,12 @@ enum FocusReminders {
     struct Start: Equatable {
         let taskID: UUID
         let nodeID: UUID?
+        let minutes: Int?
 
-        init(taskID: UUID, nodeID: UUID? = nil) {
+        init(taskID: UUID, nodeID: UUID? = nil, minutes: Int? = nil) {
             self.taskID = taskID
             self.nodeID = nodeID
+            self.minutes = minutes
         }
 
         init?(userInfo: [AnyHashable: Any]) {
@@ -143,11 +145,13 @@ enum FocusReminders {
             } else {
                 nodeID = nil
             }
+            minutes = (userInfo["minutes"] as? String).flatMap { Int($0) }
         }
 
         var userInfo: [String: String] {
             var info = ["taskId": taskID.uuidString]
             info["nodeId"] = nodeID?.uuidString
+            info["minutes"] = minutes.map(String.init)
             return info
         }
     }
@@ -168,10 +172,11 @@ enum FocusReminders {
         let open = tasks.filter { $0.status == "open" }
         let agreed = open.compactMap { task -> Reminder? in
             guard let at = task.plannedAt, at > now else { return nil }
-            let nodeID = Timestamp.planDay(at) == plan?.date ? blocks.first {
+            let block = Timestamp.planDay(at) == plan?.date ? blocks.first {
                 $0.kind == "focus" && $0.taskId == task.id
-            }?.stepId : nil
-            return Reminder(start: Start(taskID: task.id, nodeID: nodeID), at: at, title: task.title, body: agreedBody, agreed: true)
+            } : nil
+            return Reminder(start: Start(taskID: task.id, nodeID: block?.stepId, minutes: block?.minutes), at: at, title: task.title,
+                            body: agreedBody, agreed: true)
         }.sorted { $0.at < $1.at }
         let titles = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0.title) })
         var seen = reminded.union(agreed.map(\.taskID))
@@ -180,8 +185,9 @@ enum FocusReminders {
                   let taskID = block.taskId, let title = titles[taskID],
                   !(focusing && block.startDate <= now),
                   seen.insert(taskID).inserted else { return nil }
-            let body = block.startDate <= now ? "今から始められます。\(block.title)" : block.title
-            return Reminder(start: Start(taskID: taskID, nodeID: block.stepId), at: max(now, block.startDate), title: title, body: body)
+            let action = TaskCopy.timed(block.title, minutes: block.minutes)
+            let body = block.startDate <= now ? "今から始められます。\(action)" : action
+            return Reminder(start: Start(taskID: taskID, nodeID: block.stepId, minutes: block.minutes), at: max(now, block.startDate), title: title, body: body)
         }
         return (agreed + planned).prefix(limit).sorted { $0.at < $1.at }
     }

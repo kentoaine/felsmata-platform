@@ -9,7 +9,7 @@ struct Lookahead {
 }
 
 extension Store {
-    /// 寝不足・月経の傾向・数日先の予定を読み直す。周期の日付はこの関数の中だけで使い、どこにも残さない。
+    /// 月経の傾向と数日先の予定を読み直す。周期の日付はこの関数の中だけで使い、どこにも残さない。
     func refreshLookahead(now: Date) async {
         let calendar = Calendar.current
         let day = Timestamp.day(now, calendar: calendar)
@@ -20,10 +20,8 @@ extension Store {
             CycleSettings.tendency = EaseSignal.hasTendency(starts: starts, scores: scores, today: day)
             cycle = EaseSignal.cycleDay(starts: starts, today: day)
         }
-        let ease = EaseSignal.easeToday(shortSleep: EaseSignal.isShortSleep(metrics: metrics, day: day),
-                                        cycleEnabled: CycleSettings.isEnabled, tendency: CycleSettings.tendency, cycle: cycle)
         lookahead.day = day
-        lookahead.easeToday = ease
+        lookahead.easeToday = EaseSignal.easeToday(cycleEnabled: CycleSettings.isEnabled, tendency: CycleSettings.tendency, cycle: cycle)
         refreshFutureBusy(now: now)
     }
 

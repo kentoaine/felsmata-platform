@@ -97,24 +97,6 @@ struct ConditionPlacementTests {
         #expect(ConditionUpload.pending(at: now, metricsTimeZone: losAngeles, estimate: scheduleOnly, lastSent: nil) == nil)
     }
 
-    @Test(arguments: [
-        ("low_heavy_later", "重い作業は後半に"),
-        ("good_heavy_morning", "重い作業は前半に"),
-        ("future_key", nil),
-        (nil, nil),
-    ] as [(String?, String?)])
-    func reasonFromPlanResponse(key: String?, message: String?) throws {
-        var response: [String: Any] = [
-            "date": "2026-12-07", "level": "steady", "blocks": [], "events": [],
-            "windDownAt": "2026-12-07T12:00:00Z", "bedtimeAt": "2026-12-07T13:00:00Z", "sleepDebtMinutes": 0,
-        ]
-        response["reasonKey"] = key
-        let data = try JSONSerialization.data(withJSONObject: response)
-        let plan = try APIClient.decoder.decode(DayPlanDTO.self, from: data)
-        #expect(plan.reasonKey == key)
-        #expect(ConditionReason.message(for: plan.reasonKey) == message)
-    }
-
     @Test(arguments: [(0, 7), (3, 4), (6, 1)])
     func countdownUsesPastDaysWithMeasurements(count: Int, remaining: Int) {
         let history = (0..<count).map { DailyMetrics(day: String($0), hrv: 50) } + [DailyMetrics(day: "sleep only", sleepMinutes: 440)]

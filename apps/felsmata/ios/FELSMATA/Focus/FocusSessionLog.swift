@@ -2,8 +2,10 @@ import Foundation
 
 struct FocusSessionLog: Codable, Equatable {
     private static let timestamp = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+    /// 計画に分数が無いときの長さ。
     static let focusMinutes = 25
     static let focusSeconds = TimeInterval(focusMinutes * 60)
+    static let allowedMinutes = 1...50
     static let breakSeconds: TimeInterval = 5 * 60
     static let maximumSession: TimeInterval = 4 * 3600
     static let deliveryWindow: TimeInterval = 24 * 3600
@@ -68,13 +70,18 @@ struct FocusSessionLog: Codable, Equatable {
         let titles: Titles?
         let startedAt: Date
         var place: PlaceTag?
+        /// この集中で決めた長さと、行動に続きがあるか。分数を持たない古い記録は既定の長さで読む。
+        var plannedMinutes: Int?
+        var more: Bool?
         var phase = Phase.working
         var pausedAt: Date?
         var pausedDuration: TimeInterval = 0
         var restUntil: Date?
         var needsActionSave = false
 
-        var focusUntil: Date { startedAt.addingTimeInterval(focusSeconds + pausedDuration) }
+        var minutes: Int { plannedMinutes ?? focusMinutes }
+        var seconds: TimeInterval { TimeInterval(minutes * 60) }
+        var focusUntil: Date { startedAt.addingTimeInterval(seconds + pausedDuration) }
         var limit: Date { startedAt.addingTimeInterval(maximumSession) }
         var deadline: Date? {
             switch phase {
@@ -88,7 +95,7 @@ struct FocusSessionLog: Codable, Equatable {
             let value: TimeInterval
             switch phase {
             case .working, .paused:
-                value = min(focusSeconds, min(focusUntil, limit).timeIntervalSince(pausedAt ?? now))
+                value = min(seconds, min(focusUntil, limit).timeIntervalSince(pausedAt ?? now))
             case .resting:
                 value = min(breakSeconds, restUntil?.timeIntervalSince(now) ?? 0)
             default: return 0
@@ -97,7 +104,7 @@ struct FocusSessionLog: Codable, Equatable {
         }
 
         var opening: Entry {
-            Entry(taskId: target.taskID, nodeId: target.nodeID, plannedMinutes: focusMinutes,
+            Entry(taskId: target.taskID, nodeId: target.nodeID, plannedMinutes: minutes,
                   startedAt: startedAt.formatted(FocusSessionLog.timestamp), place: place)
         }
 
@@ -118,7 +125,8 @@ struct FocusSessionLog: Codable, Equatable {
 
     var canStart: Bool { session == nil || (session?.phase == .completed && session?.needsActionSave == false) }
 
-    mutating func start(_ target: FocusTarget, titles: Titles? = nil, at now: Date, place: PlaceTag? = nil) {
+    mutating func start(_ target: FocusTarget, titles: Titles? = nil, at now: Date, place: PlaceTag? = nil,
+                        minutes: Int = focusMinutes, more: Bool = false) {
         guard canStart else { return }
         // 同一ユーザーの開始時刻が記録のキー。連続して開始したときも別の記録にする。
         let start: Date
@@ -127,7 +135,9 @@ struct FocusSessionLog: Codable, Equatable {
         } else {
             start = now
         }
-        let active = Session(id: UUID(), target: target, titles: titles, startedAt: start, place: place)
+        let length = min(max(minutes, Self.allowedMinutes.lowerBound), Self.allowedMinutes.upperBound)
+        let active = Session(id: UUID(), target: target, titles: titles, startedAt: start, place: place,
+                             plannedMinutes: length, more: more)
         session = active
         lastStart = start
         pending.append(active.opening)
@@ -154,7 +164,7 @@ struct FocusSessionLog: Codable, Equatable {
         case .continueFocus:
             guard active.phase == .breakEnded else { return }
             session = nil
-            start(active.target, titles: active.titles, at: now, place: nextPlace)
+            start(active.target, titles: active.titles, at: now, place: nextPlace, minutes: active.minutes, more: active.more == true)
             return
         case .done:
             guard active.phase == .working || active.phase == .paused || active.phase == .focusEnded else { return }

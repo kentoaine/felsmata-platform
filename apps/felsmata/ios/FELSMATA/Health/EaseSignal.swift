@@ -5,37 +5,17 @@ enum CycleDay: Equatable {
     case none, eve, start
 }
 
-/// 「今日は負荷を抑える」印を端末の中で決める。寝不足と、月経の前日・当日の傾向を1つの真偽にまとめ、
-/// どちらが理由かは外に出さない。周期の日付は引数として受けるだけで、保存も送信もしない。
+/// 月経の前日・当日の傾向から「今日は負荷を抑える」印を端末の中で決める。印は `RestLevel` に畳み、
+/// 理由は外に出さない。周期の日付は引数として受けるだけで、保存も送信もしない。
 enum EaseSignal {
-    static let shortSleepFloorMinutes = 360.0
-    static let shortSleepGapMinutes = 90.0
-    static let recentNights = 14
-    static let minimumNights = 3
     static let edgeDropPoints = 8.0
     static let minimumCycles = 3
     static let recentCycles = 6
     static let plausibleCycleLength = 15...60
     static let minimumOtherDays = 5
 
-    static func easeToday(shortSleep: Bool, cycleEnabled: Bool, tendency: Bool, cycle: CycleDay) -> Bool {
-        shortSleep || (cycleEnabled && tendency && cycle != .none)
-    }
-
-    // MARK: - 寝不足
-
-    /// 今日の行の睡眠が360分未満、または直前14日の平均より90分以上短い。
-    /// 今日の行が無い、睡眠の長さが無い(朝の同期前)ときは寝不足としない。
-    static func isShortSleep(metrics: [DailyMetrics], day: String) -> Bool {
-        guard let today = dayIndex(day),
-              let slept = metrics.first(where: { $0.day == day })?.sleepMinutes else { return false }
-        if slept < shortSleepFloorMinutes { return true }
-        let before = metrics.compactMap { row -> Double? in
-            guard let index = dayIndex(row.day), index < today, index >= today - recentNights, let minutes = row.sleepMinutes else { return nil }
-            return minutes
-        }
-        guard before.count >= minimumNights else { return false }
-        return before.reduce(0, +) / Double(before.count) - slept >= shortSleepGapMinutes
+    static func easeToday(cycleEnabled: Bool, tendency: Bool, cycle: CycleDay) -> Bool {
+        cycleEnabled && tendency && cycle != .none
     }
 
     // MARK: - 月経の周期
@@ -82,7 +62,7 @@ enum EaseSignal {
         return Int(middle.rounded(.up))
     }
 
-    private static func median(_ values: [Double]) -> Double? {
+    static func median(_ values: [Double]) -> Double? {
         guard !values.isEmpty else { return nil }
         let sorted = values.sorted()
         let middle = sorted.count / 2
