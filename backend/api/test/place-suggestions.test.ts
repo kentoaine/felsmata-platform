@@ -133,7 +133,7 @@ describe("いまここでやることを1つ選ぶ", () => {
 describe("POST /v1/place-suggestions", () => {
   afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  function setup(prompts: object[] = [], focus: object[] = []) {
+  function setup(prompts: object[] = [], focus: object[] = [], tasks: object[] = [slides, mail]) {
     const inserted: unknown[] = [];
     const patched: { query: string; body: unknown }[] = [];
     const db = fakeDb();
@@ -142,7 +142,7 @@ describe("POST /v1/place-suggestions", () => {
       if (init.method === "GET") {
         if (resource === "fm_profiles") return Response.json([{ user_id: userId, display_name: "", life_context: "", bedtime_minutes: 1440,
           wake_minutes: 450, morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null }]);
-        if (resource === "fm_tasks") return Response.json([slides, mail]);
+        if (resource === "fm_tasks") return Response.json(tasks);
         if (resource === "fm_memories") return Response.json(memories.map(m => ({ context_kind: "place", ...m })));
         if (resource === "fm_place_prompts") return Response.json(prompts);
         if (resource === "fm_focus_sessions" && url.searchParams.get("ended_at") === "is.null") return Response.json(focus);
@@ -174,6 +174,28 @@ describe("POST /v1/place-suggestions", () => {
     for (const place of [{ kind: "home", latitude: 35.6, longitude: 139.7 }, { kind: "other", name: "35.6812,139.7671" }]) {
       expect((await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger: "arrived", place })).status).toBe(400);
     }
+  });
+
+  it.each([
+    ["着いて締切が近い", "arrived", iso("14:00"), true, true],
+    ["着いても急がない", "arrived", null, true, false],
+    ["予定が終わった", "event_ended", iso("14:00"), true, false],
+    ["端末が電話を頼んでいない", "arrived", iso("14:00"), undefined, false],
+  ])("%s場合の電話を決める", async (_, trigger, due_at, canRing, rings) => {
+    setup([], [], [{ ...slides, due_at }]);
+    const ringOnArrival = vi.fn(() => Promise.resolve(iso("10:35")));
+    const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => ({ ringOnArrival, cancelArrival: vi.fn() }) } };
+    const response = await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger, place: library, canRing }, { bindings });
+    expect(await response.json()).toMatchObject({ ringAt: rings ? iso("10:35") : null });
+    expect(ringOnArrival).toHaveBeenCalledTimes(rings ? 1 : 0);
+  });
+
+  it("離れたら、提案の有無にかかわらず着いたときの電話を取り消す", async () => {
+    setup([], [{ started_at: iso("10:20"), planned_minutes: 25 }]);
+    const cancelArrival = vi.fn(() => Promise.resolve());
+    const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => ({ cancelArrival }) } };
+    await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger: "left", place: { kind: "away" }, canRing: true }, { bindings });
+    expect(cancelArrival).toHaveBeenCalledTimes(1);
   });
 
   it("出さないときは記録せず、理由の種類だけを返す", async () => {

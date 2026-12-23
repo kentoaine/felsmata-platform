@@ -54,7 +54,7 @@ extension Store {
         try await loadProfileIfNeeded()
         // 健康の値は裏で読み直さない。今日すでに判断した睡眠だけを使い、「わからない」で上書きしない。
         if metrics.isEmpty { metrics = try database.metrics() }
-        async let prompt: Void = suggestHere(suggestion, now: now)
+        async let prompt: Void = suggestHere(suggestion, now: now, canRing: UIApplication.shared.applicationState != .active)
         lifeBlocks = try database.lifeBlocks()
         async let calls = writeCallSchedule(now: now)
         lifeRoutine = try database.lifeRoutine()

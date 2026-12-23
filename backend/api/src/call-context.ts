@@ -1,4 +1,5 @@
 import { addDays, conditionDrivers, localDate, planDayStart, type AxisKind, type ConditionAxes } from "@felsmata/rhythm";
+import { startQuestion } from "./start-question";
 import { hasAIConsent } from "./ai-consent";
 import { deadlineRisks } from "./deadline-risk";
 import { selectCallMemories } from "./call-memories";
@@ -193,7 +194,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     if (!task.due_at || !risk || (risk.level !== "tight" && risk.level !== "behind")) return [];
     return [{ task, actions, risk, due: Date.parse(task.due_at) }];
   }).sort((a, b) => a.due - b.due || a.task.id.localeCompare(b.task.id, "en"));
-  const question = callQuestion(plan, now);
+  const question = callQuestion(plan, now) ?? (input.kind === "nudge" ? startQuestion(plan.decision, now, timeZone) : undefined);
   const { next } = plan.decision;
   let nextAction = "なし";
   let proposed = "いまの空き時間に置ける作業はない";
