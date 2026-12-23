@@ -113,9 +113,6 @@ struct CopyButton: View {
         }
         .buttonStyle(.borderless)
         .dimmedWhenDisabled(text == nil)
-        .task(id: copied) {
-            guard copied, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
-            copied = false
-        }
+        .onChange(of: text) { _, _ in copied = false }
     }
 }
