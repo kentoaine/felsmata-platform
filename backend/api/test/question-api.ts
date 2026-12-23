@@ -12,7 +12,7 @@ import { taskRow } from "./task-tree-api";
 export const day = { now: instant("09:00"), events: [], sleep: [], rest: "usual", dayStart: instant("07:30") };
 export const context = (kind: string, structured: object) => ({
   id: crypto.randomUUID(), kind, structured, status: "pending", statement: "用事", basis: "inferred", evidence: null,
-  source: "paste", source_label: null, expires_at: null,
+  source: "paste", source_label: null, expires_at: null, created_at: day.now,
 });
 
 const rpc = z.object({ p_id: z.string(), p_hash: z.string(), p_effect: z.record(z.string(), z.unknown()) });

@@ -10,7 +10,7 @@ const evening = { weekdays: [3, 5], startMinute: 1080, endMinute: 1320 };
 const late = { contextKind: "time", context: { startMinute: 840, endMinute: 900, weekdays: null, stance: "suits", load: "heavy" } } as const;
 const item = (kind: string, statement: string, structured: object) => ({
   id: crypto.randomUUID(), kind, statement, basis: "user_said", evidence: null, source: "mcp", source_label: "普段の AI",
-  structured, status: "pending", expires_at: null,
+  structured, status: "pending", expires_at: null, created_at: now,
 });
 
 afterEach(() => { vi.unstubAllGlobals(); });

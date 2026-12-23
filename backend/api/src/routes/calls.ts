@@ -3,6 +3,7 @@ import { zValidator } from "@hono/zod-validator";
 import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
 import { syncAgreedStarts } from "../agreed-starts";
+import { hasAIConsent } from "../ai-consent";
 import type { AppEnv } from "../auth";
 import { asksDeadline } from "../answer-deadline";
 import { answerRecord } from "../answer-record";
@@ -14,6 +15,7 @@ import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
 import {
   WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
 } from "../call-weight";
+import { interviewItems } from "../context-items";
 import { replayTime, saveRecord } from "../day-answers";
 import type { Db } from "../db";
 import type { Env } from "../env";
@@ -56,6 +58,8 @@ const id = z.object({ id: z.uuid() });
 const startCall = dayInput.extend({
   kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
   localMemories: z.array(z.string().max(300)).max(LOCAL_LIMIT).default([]),
+  /** 通話中の confirm_context に答えられる版だけが真にする。 */
+  supportsInterview: z.boolean().default(false),
   supportsTaskQuestions: z.boolean().default(false),
 });
 
@@ -482,16 +486,18 @@ export const calls = new Hono<AppEnv>()
     ]);
     const { slotContext, assignments, profile, selection, ...context } = today;
     const { plan, tasks } = context;
+    const firstCall = input.kind === "manual" && recent.length === 0;
+    const interview = input.supportsInterview && firstCall && hasAIConsent(profile) ? await interviewItems(db, nowIso) : [];
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
       categories: categories.map((category) => category.name),
       recentSummaries: recent.map((item) => item.summary),
       memories: [...memories.long, ...memories.short],
       localMemories: input.localMemories,
-      taskWeights,
+      taskWeights, interview,
     };
     const [[call], relatedMemories] = await Promise.all([
-      db.insert("fm_calls", { kind: input.kind, day_question: await callPrompt(selection) }, callRow),
+      db.insert("fm_calls", { kind: input.kind, day_question: await callPrompt(interview.length ? undefined : selection) }, callRow),
       searchCallMemories(c, callContext),
       recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
@@ -512,6 +518,7 @@ export const calls = new Hono<AppEnv>()
       conversationToken: token.token,
       slotContext, decision: plan.decision,
       variables: buildCallVariables({ ...callContext, relatedMemories }),
+      interview,
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {

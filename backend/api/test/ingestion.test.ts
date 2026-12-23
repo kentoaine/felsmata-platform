@@ -60,7 +60,7 @@ function server(answer: object = sorted, consent: object = consented) {
         ...task, status: "inbox", source: "import", origin: { kind: "other", label: "貼り付けた文章", excerpt: evidence },
       })));
       items.push(...save.p_items.map(item => ({
-        ...item, source: save.p_source, source_label: null, status: "pending", expires_at: null,
+        ...item, source: save.p_source, source_label: null, status: "pending", expires_at: null, created_at: now,
       })));
       return Promise.resolve(Response.json(true));
     }

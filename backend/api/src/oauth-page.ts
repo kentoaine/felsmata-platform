@@ -69,14 +69,14 @@ export function authorizePage(input: {
     ? `<p class="problem" role="alert">${problems[input.problem]}${input.remaining === undefined ? "" : `（あと${String(input.remaining)}回）`}</p>`
     : "";
   const context = input.writesContext
-    ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）と、タスクの下準備の要約・リンク</li>" : "";
+    ? "<li>暮らし・進め方・進行中の仕事（あなたが言ったことはすぐ計画と通話に使い、AI の推測は確認してから使います）と、タスクの下準備の要約・リンク</li>" : "";
   return page("FELSMATA を AI につなぐ", `<h1>「${name}」に今後の作業予定とタスクを共有しますか</h1>
 <p class="note">戻り先: ${escapeHtml(input.redirect.host)}</p>
 <div class="card"><strong>読み取れるもの</strong><ul>
 <li>作業の日付・時刻・分数と、変更や完了</li><li>タスクの題名・ゴール・締切・一歩</li></ul>
-<strong>追加できるもの</strong><ul><li>Inbox へのタスク候補と出どころ（定期的な提案も、あなたが確認するまで計画には入りません）</li>${context}</ul>
+<strong>追加できるもの</strong><ul><li>あなたが引き受けたタスクと出どころ（定期的な提案も、すぐ計画に入ります）</li>${context}</ul>
 <p class="note">タスクの完了・締切・予定は書き換えられません。心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
-<p class="note">接続はアプリの「設定 → AI エージェント」からいつでも取り消せます。</p></div>
+<p class="note">すぐ使うのをやめる、届いた物を外す、接続を取り消すのは、アプリの「設定 → AI エージェント」からいつでもできます。</p></div>
 <form method="post" action="/oauth/authorize" class="card">${problem}
 <label for="code">FELSMATA アプリに出ている確認コード</label>
 <input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="${String(PAIRING_INPUT_LIMIT)}" placeholder="XXXXX-XXXXX" required autofocus>

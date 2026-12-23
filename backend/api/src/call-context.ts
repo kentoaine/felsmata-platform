@@ -2,7 +2,7 @@ import { addDays, conditionDrivers, localDate, planDayStart, type AxisKind, type
 import { hasAIConsent } from "./ai-consent";
 import { deadlineRisks } from "./deadline-risk";
 import { selectCallMemories } from "./call-memories";
-import { contextText } from "./context-items";
+import { contextText, type ContextItem } from "./context-items";
 import { canQuoteTask, subject } from "./question-text";
 import type { CurrentWeight } from "./call-weight";
 import type { CallPlanContext, DayPlan } from "./day-plan";
@@ -27,6 +27,8 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
+  /** はじめての通話で、合っているかを声で確かめる候補。 */
+  interview?: ContextItem[];
 }
 
 /** ElevenLabs のエージェントに通話ごとに渡す値。プロンプトの {{名前}} と対応する。 */
@@ -36,6 +38,7 @@ export interface CallVariables {
   opening_line: string;
   question_text: string;
   question_options: string;
+  interview: string;
   next_action: string;
   user_name: string;
   now_local: string;
@@ -169,15 +172,22 @@ function safeTaskTitle(title: string) {
   return canQuoteTask(title) ? title : "タスク";
 }
 
+function calledName({ display_name: name }: ProfileRow) {
+  return name && contextText(name) && !/[？。！!?]/u.test(name) ? name + "さん、" : "";
+}
+
 function listeningLine(profile: ProfileRow, value: number) {
   const line = MANUAL_OPENINGS[Math.floor(value * MANUAL_OPENINGS.length)] ?? MANUAL_OPENINGS[0];
-  const name = profile.display_name;
-  return line.replace("{name}", () => name && contextText(name) && !/[？。！!?]/u.test(name) ? name + "さん、" : "");
+  return line.replace("{name}", () => calledName(profile));
 }
 
 export function callQuestion(plan: DayPlan, now: number) {
   const q = plan.decision.question;
   return q?.contact && (q.expiresAt === undefined || q.expiresAt > now) ? q : undefined;
+}
+
+function interviewOpening(profile: ProfileRow, [first]: ContextItem[]) {
+  return first && `もしもし、${calledName(profile)}聞いてることが合ってるか、少しだけ確かめさせてな。まず「${first.statement}」、これで合ってる？`;
 }
 
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
@@ -193,7 +203,8 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     if (!task.due_at || !risk || (risk.level !== "tight" && risk.level !== "behind")) return [];
     return [{ task, actions, risk, due: Date.parse(task.due_at) }];
   }).sort((a, b) => a.due - b.due || a.task.id.localeCompare(b.task.id, "en"));
-  const question = callQuestion(plan, now);
+  const interview = input.interview ?? [];
+  const question = interview.length ? undefined : callQuestion(plan, now);
   const { next } = plan.decision;
   let nextAction = "なし";
   let proposed = "いまの空き時間に置ける作業はない";
@@ -212,10 +223,12 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
   return {
     call_kind: input.kind,
-    call_goal: question ? "1つだけ確かめる。選んだ答えの結果を伝える。" : "頭の中を話す。本人の話を聞く。",
-    opening_line: question?.text ?? listeningLine(input.profile, input.kind === "manual" ? random() : 0),
+    call_goal: interview.length ? "はじめての通話。聞いていることが合っているかを確かめてから、本人の話を聞く。"
+      : question ? "1つだけ確かめる。選んだ答えの結果を伝える。" : "頭の中を話す。本人の話を聞く。",
+    opening_line: interviewOpening(input.profile, interview) ?? question?.text ?? listeningLine(input.profile, input.kind === "manual" ? random() : 0),
     question_text: question?.text ?? "なし",
     question_options: JSON.stringify(question?.options.map(({ label, outcome }) => ({ label, outcome })) ?? []),
+    interview: interview.map((item, index) => `${String(index + 1)}. ${item.statement}`).join(" / ") || "なし",
     next_action: nextAction,
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),

@@ -18,7 +18,7 @@ async function write<S extends z.ZodType>(db: Db, fn: DbRpc, args: object, resul
 const proposal = z.strictObject({
   kind: contextKind.describe("routine=毎週決まった予定、commitment=一度きりの予定、preference=時間帯・場所の向き不向き、work_style=進め方、project=進行中の仕事と前提（他の人の担当もここ）"),
   statement: externalField(200).refine(contextText).describe("本人の言葉に沿った短い1文。日付は「来週」ではなく実際の日付で書き、命令文にしない"),
-  basis: contextBasis.describe("本人が言ったことなら user_said、会話からの推測なら inferred"),
+  basis: contextBasis.describe("本人がはっきり言ったことだけ user_said、会話からの推測や迷うものは inferred"),
   structured: z.union([routine, commitment, preference]).optional()
     .describe("preference では必須。routine と commitment は時刻が分かるときだけ付ける。work_style と project には付けない"),
   evidence: externalField(200).optional().describe("本人の発言の最小限の抜粋"),
