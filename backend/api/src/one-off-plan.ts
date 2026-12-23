@@ -9,7 +9,7 @@ export const oneOffProposal = z.strictObject({
   endAt: z.string().nullable().describe("終了時刻も本人が言ったときだけオフセット付き日時。それ以外はnull"),
 });
 type Candidate = z.infer<typeof oneOffProposal> & { title: string; startAt: string };
-const dateWord = /今日|きょう|本日|今夜|明後日|あさって|明日|あした|あす|(?:\d{4}年)?\d{1,2}月\d{1,2}日|(?:今週|来週)?[日月火水木金土]曜/gu;
+export const dateWord = /今日|きょう|本日|今夜|明後日|あさって|明日|あした|あす|(?:\d{4}年)?\d{1,2}月\d{1,2}日|(?:今週|来週)?[日月火水木金土]曜/gu;
 const recurring = /毎週|毎日|毎月|隔週|いつも/u;
 const cancel = /取り消|撤回|なしに|今の(?:は)?なし|やめ|中止|キャンセル|行かない|行けない|なくな|やらない|しない|見送|延期|変更|断った/u;
 const instant = z.iso.datetime({ offset: true });
@@ -26,7 +26,7 @@ export function mentionsOneOffTime(text: string) {
   return !weekdayOnly || !/得意|苦手|向(?:く|かない)|集中|はかど|捗|進(?:む|まない|みやすい)|しやすい|しにくい/u.test(line);
 }
 
-function spokenDate(line: string, today: string): string | undefined {
+export function spokenDate(line: string, today: string): string | undefined {
   const dates = line.match(dateWord);
   if (dates?.length !== 1 || !dates[0]) return;
   const word = dates[0];
@@ -67,6 +67,10 @@ function confirmed(candidate: Candidate, lines: string[], started: number, zone:
     && atLocal(day, end + (end < start ? 1440 : 0), zone) === Date.parse(endAt);
 }
 
+export function localOneOff(callId: string, title: string, startAt: string, endAt: string | null, id: string = crypto.randomUUID()): CallItemRow {
+  return { id, call_id: callId, item_group: "plan", title: title.trim(), accepted: null, detail: { startAt, oneOff: { endAt } } };
+}
+
 export function localOneOffs(callId: string, candidates: Candidate[], lines: string[], startedAt: string, zone: string,
   openTitles: string[]): CallItemRow[] {
   const existing = new Set(openTitles.map((title) => compact(title).toLowerCase()));
@@ -75,10 +79,7 @@ export function localOneOffs(callId: string, candidates: Candidate[], lines: str
     const { title, startAt, endAt } = candidate;
     const key = compact(title).toLowerCase();
     if (existing.has(key) || !confirmed(candidate, lines, Date.parse(startedAt), zone)) continue;
-    plans.set(`${key}:${String(Date.parse(startAt))}`, {
-      id: crypto.randomUUID(), call_id: callId, item_group: "plan", title: title.trim(), accepted: null,
-      detail: { startAt, oneOff: { endAt } },
-    });
+    plans.set(`${key}:${String(Date.parse(startAt))}`, localOneOff(callId, title, startAt, endAt));
   }
   return [...plans.values()];
 }

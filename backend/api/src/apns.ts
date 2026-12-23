@@ -78,6 +78,7 @@ export function sendBackgroundPush(env: Env, deviceToken: string, environment: A
 
 export interface PushDevice {
   token: string;
+  canSend?: () => Promise<boolean>;
   environment: ApnsEnvironment;
 }
 
@@ -93,10 +94,14 @@ export interface Delivery {
  * 両方が BadDeviceToken なら最初の失敗を返す。もう一方が別の理由で失敗したときは、その結果をそのまま返す。
  */
 async function deliver(device: PushDevice, send: (environment: ApnsEnvironment) => Promise<PushResult>): Promise<Delivery> {
-  const first = await send(device.environment);
+  const attempt = async (environment: ApnsEnvironment): Promise<PushResult> => {
+    if (device.canSend && !await device.canSend()) return { ok: false, status: 0, reason: "Cancelled", unregistered: false };
+    return send(environment);
+  };
+  const first = await attempt(device.environment);
   if (first.ok || first.status !== 400 || first.reason !== "BadDeviceToken") return { result: first, environment: device.environment };
   const other = device.environment === "production" ? "sandbox" : "production";
-  const second = await send(other);
+  const second = await attempt(other);
   if (second.ok) return { result: second, environment: other };
   const bothRejected = second.status === 400 && second.reason === "BadDeviceToken";
   return { result: bothRejected ? first : second, environment: device.environment };
@@ -111,9 +116,7 @@ export function deliverBackgroundPush(env: Env, device: PushDevice): Promise<Del
 }
 
 export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind): Promise<Delivery> {
-  const alert = kind === "morning"
-    ? { title: "おはよう", body: "今日の計画、電話で決めよか？" }
-    : { title: "おつかれさん", body: "今日のふりかえり、電話でしよか？" };
+  const alert = { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" };
   const notification = new Notification(device.token, {
     type: PushType.alert, topic: env.APNS_TOPIC, priority: Priority.immediate, expiration: 0,
     alert, sound: "default", data: { callKind: kind },

@@ -1,7 +1,9 @@
+import { ACTION_MINUTES } from "./action-work.js";
 import { capacityFor, STEP_MINUTES, type PlacementCapacity } from "./condition-placement.js";
 import { MINUTE } from "./time.js";
 
 export const FOCUS_MS = STEP_MINUTES * MINUTE;
+export const MAX_FOCUS_MINUTES = ACTION_MINUTES.max;
 export const STANDARD_CAPACITY = capacityFor(null, null);
 
 export function breakAfter(count: number, capacity: PlacementCapacity): number {

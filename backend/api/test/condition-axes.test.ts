@@ -16,7 +16,7 @@ const profile: ProfileRow = {
 
 function task(id: string, load: TaskWithSteps["load"]): TaskWithSteps {
   return {
-    id, category_id: null, title: id, goal: "", due_at: null, load, status: "open", source: "manual",
+    id, category_id: null, title: id, goal: "", due_at: "2026-12-09T16:00:00+09:00", load, status: "open", source: "manual",
     created_at: "2026-12-01T00:00:00+09:00", completed_at: null, decompose_failed: false, fm_task_phases: [], fm_task_steps: [],
   };
 }
@@ -28,37 +28,37 @@ const base: DayPlanInput = {
 
 async function noteFor(day: DayPlanInput) {
   const plan = await buildDayPlan(day);
-  const { currentWindow, ...stored } = plan;
   const variables = buildCallVariables({
-    kind: "morning", now: day.now, timeZone: day.timeZone, profile, plan: stored, currentWindow,
+    kind: "morning", now: day.now, timeZone: day.timeZone, profile, plan,
     tasks: day.tasks, categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
   });
   return { plan, note: variables.condition_note };
 }
 
 describe("軸ごとの段階を計画に効かせる", () => {
-  it("今日の目安がないときは軸を計画にも応答にも載せない", async () => {
+  it("今日の総合点がなくても睡眠の段階だけで帯を作り、応答の軸は載せない", async () => {
     const { plan } = await noteFor({ ...base, level: null, score: null, axes: { sleep: "low" } });
     expect(plan.hasConditionToday).toBe(false);
+    expect(plan.decision.restKnown).toBe(true);
     expect(plan).not.toHaveProperty("axes");
     expect(plan.reasonKey).toBeUndefined();
   });
 
-  it("睡眠が短めの日は、いつもどおりの段階でも重い作業を正午以降に置く", async () => {
+  it("睡眠が短めの日は総合の段階にかかわらず帯と上限を下げる", async () => {
     const { plan } = await noteFor({ ...base, level: "steady", score: 60, axes: { sleep: "low", recovery: "mid", schedule: "high" } });
-    const heavy = plan.blocks.find((block) => block.kind === "focus" && block.taskId === "heavy");
-    expect(heavy?.start).toBeGreaterThanOrEqual(Date.parse("2026-12-07T12:00:00+09:00"));
-    expect(plan.reasonKey).toBe("sleep_heavy_later");
+    expect(plan.decision.limitMinutes).toBe(240);
+    expect(plan.decision.bands.every(b => b.band < 3)).toBe(true);
+    expect(plan.reasonKey).toBeUndefined();
     expect(plan.axes).toEqual({ sleep: "low", recovery: "mid", schedule: "high" });
   });
 
-  it("予定のゆとりがほぼない日は、集中の数を6回までにする", async () => {
-    const many = Array.from({ length: 12 }, (_, index) => task(`task-${String(index).padStart(2, "0")}`, "normal"));
-    const usual = await noteFor({ ...base, tasks: many, level: "good", score: 80, axes: { schedule: "mid" } });
-    const packed = await noteFor({ ...base, tasks: many, level: "good", score: 80, axes: { schedule: "low" } });
-    const count = (blocks: { kind: string }[]) => blocks.filter((block) => block.kind === "focus").length;
-    expect(count(usual.plan.blocks)).toBeGreaterThan(6);
-    expect(count(packed.plan.blocks)).toBe(6);
+  it("予定の段階を重ねて差し引かず、実際に予定が埋まった分だけ余裕を減らす", async () => {
+    const day = { ...base, level: "good" as const, score: 80, axes: { schedule: "low" as const } };
+    const usual = await buildDayPlan({ ...day, axes: { schedule: "mid" } });
+    const packed = await buildDayPlan(day);
+    const busy = await buildDayPlan({ ...day, events: [{ title: "", start: day.now, end: "2026-12-07T21:00:00+09:00" }] });
+    expect(packed.decision).toEqual(usual.decision);
+    expect(busy.decision.limitMinutes).toBeLessThan(packed.decision.limitMinutes);
   });
 });
 
@@ -67,12 +67,12 @@ describe("通話に渡す余裕の目安のメモ", () => {
     {
       label: "睡眠が短めの日",
       day: { level: "steady", score: 60, axes: { sleep: "low", recovery: "mid", schedule: "high" } },
-      note: "今日の余裕の目安はいつもどおり。目安を下げているのは、睡眠がふだんより短めなこと。休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      note: "今日の余裕の目安はいつもどおり。目安を下げているのは、睡眠がふだんより短めなこと。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
     },
     {
       label: "回復と予定が下げている日",
       day: { level: "low", score: 30, axes: { sleep: "mid", recovery: "low", schedule: "low" } },
-      note: "今日の余裕の目安は低め。目安を下げているのは、心拍の記録からみた回復の傾向がふだんより低めなことと、予定がほぼ埋まっていること。休憩を長めに取り、重い作業は後半に置く案にしてある（締切が48時間以内のものは動かしていない）。予定が詰まっているので、集中の回数を少なめにしてある。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      note: "今日の余裕の目安は低め。目安を下げているのは、心拍の記録からみた回復の傾向がふだんより低めなことと、予定がほぼ埋まっていること。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
     },
     {
       label: "睡眠が長めの日",
@@ -87,7 +87,7 @@ describe("通話に渡す余裕の目安のメモ", () => {
   ] satisfies { label: string; day: Pick<DayPlanInput, "level" | "score" | "axes">; note: string }[])("$label", async ({ day, note }) => {
     const result = await noteFor({ ...base, ...day });
     expect(result.note).toBe(note);
-    expect(result.note.replace("締切が48時間以内", "")).not.toMatch(/[0-9０-９]/u);
+    expect(result.note).not.toMatch(/[0-9０-９]/u);
     expect(result.note).not.toContain("ストレス");
   });
 });

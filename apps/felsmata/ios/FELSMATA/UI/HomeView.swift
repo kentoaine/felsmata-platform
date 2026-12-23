@@ -3,70 +3,48 @@ import SwiftUI
 struct HomeView: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var popped = false
     @State private var cheering = false
-
-    private var line: String {
-        if store.failed { return "つながらない。あとでもう一度。" }
-        if cheering { return "いいね、その調子。" }
-        guard store.nextAction != nil else { return TaskCopy.noPlan }
-        return TaskCopy.begin
-    }
-
-    private var character: String {
-        if cheering { return "full_cheer" }
-        if store.failed { return "full_worry" }
-        if let plan = store.plan, Date.now >= plan.windDownAt { return "full_sleep" }
-        return store.nextAction == nil ? "full_think" : "full_neutral"
-    }
+    @State private var showsWholeDay = false
 
     private var today: String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
         f.dateFormat = "M/d E"
-        return f.string(from: .now)
+        return f.string(from: store.sources.now())
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ScreenHeader(title: today, isDate: true)
-
-                BubbleText(text: line)
-                    .id(line)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
-                    .padding(.top, 8)
-
-                Image(character)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 204, height: 204)
-                    .scaleEffect(popped ? 1.05 : 1)
-                    .offset(y: popped ? -10 : 0)
-                    .background(Theme.glow.frame(width: 340, height: 340))
-                    .onTapGesture(perform: talk)
-                    .accessibilityLabel("通話を始める")
-                    .accessibilityAddTraits(.isButton)
-
+        // 待つ・休むの残りは時計だけで進むので、1分ごとに読み直す。
+        TimelineView(.everyMinute) { _ in
+            let card = store.nowCard
+            let question = store.question
+            // 通知から開いた質問は、探さずに答えられるよう一番上に置く。
+            let opened = question.map { $0.id == store.openedQuestion } ?? false
+            ScrollView {
                 VStack(spacing: 0) {
-                    if let count = store.plan?.remainingToday(in: store.tasks) {
-                        PacingStrip(count: count)
+                    header
+                    character(for: card)
+                    VStack(spacing: 12) {
+                        if opened, let question { QuestionCard(question: question) }
+                        NowCardView(card: card)
+                        if let outlook = store.shortage { ShortageCard(outlook: outlook) }
+                        if !opened, let question { QuestionCard(question: question) }
+                        if let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
+                           prompt.start.taskID != card.piece?.taskId || prompt.start.nodeID != card.piece?.actionId {
+                            PlaceSuggestionCard(prompt: prompt)
+                        }
                     }
-                    if let message = ConditionReason.message(for: store.plan?.reasonKey) {
-                        Text(message)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.text2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 8)
-                    }
-                    ForEach(Array(store.timeline.enumerated()), id: \.element.id) { index, slot in
-                        TimelineRow(slot: slot, isFirst: index == 0, isLast: index == store.timeline.count - 1)
-                    }
+                    laterToday(after: card)
+                        .padding(.top, 24)
                 }
-                .padding(.top, 20)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 24)
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 24)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: card)
+            .task(id: card.changesAt) { await waitForChange(at: card.changesAt) }
+            .id(store.openedQuestion)
         }
         .scrollIndicators(.hidden)
         .screenBackground()
@@ -74,27 +52,101 @@ struct HomeView: View {
         .onChange(of: store.cheerCount) { cheer() }
     }
 
-    private func talk() {
-        pop { store.startCall() }
-    }
-
-    private func cheer() {
-        withAnimation(.easeOut(duration: 0.2)) { cheering = true }
-        pop {
-            withAnimation(.easeOut(duration: 0.2).delay(1.6)) { cheering = false }
+    private var header: some View {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
+        return HStack(alignment: .top) {
+            layout {
+                Text(today)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.text2)
+                    .monospacedDigit()
+                CapacityStrip()
+            }
+            .frame(minHeight: 44)
+            Spacer(minLength: 0)
+            SettingsButton()
         }
     }
 
-    private func pop(then: @escaping () -> Void) {
-        guard !reduceMotion else { then(); return }
+    private func character(for card: NowCard) -> some View {
+        let line = cheering ? "いいね、その調子。" : HomeCopy.line(for: card)
+        return VStack(spacing: 0) {
+            BubbleText(text: line)
+                .id(line)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
+            Image(cheering ? "full_cheer" : card.character)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 112, height: 112)
+                .scaleEffect(popped ? 1.05 : 1)
+                .offset(y: popped ? -8 : 0)
+                .background(Theme.glow.frame(width: 340, height: 340).allowsHitTesting(false))
+                .onTapGesture(perform: pop)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder private func laterToday(after card: NowCard) -> some View {
+        let slots = store.laterToday(after: card)
+        if !slots.isEmpty {
+            let visible = showsWholeDay ? slots : Array(slots.prefix(2))
+            VStack(spacing: 0) {
+                Button { showsWholeDay.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Text(HomeCopy.later).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if slots.count > 2 {
+                            Image(systemName: showsWholeDay ? "chevron.up" : "chevron.down").font(.footnote.weight(.semibold))
+                        }
+                    }
+                    .foregroundStyle(Theme.text2)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .allowsHitTesting(slots.count > 2)
+                .accessibilityValue(slots.count > 2 ? (showsWholeDay ? "全部を表示中" : "次の2つを表示中") : "")
+                ForEach(Array(visible.enumerated()), id: \.element.id) { index, slot in
+                    TimelineRow(slot: slot, isFirst: index == 0, isLast: index == visible.count - 1)
+                }
+            }
+        }
+    }
+
+    private func waitForChange(at date: Date?) async {
+        guard let date else { return }
+        do { try await Task.sleep(for: .seconds(max(1, date.timeIntervalSince(store.sources.now())))) } catch { return }
+        await store.refreshPlan()
+    }
+
+    private func cheer() {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = true }
+        pop()
+        Task {
+            do { try await Task.sleep(for: .seconds(1.6)) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { cheering = false }
+        }
+    }
+
+    private func pop() {
+        guard !reduceMotion else { return }
         withAnimation(.spring(duration: 0.32)) {
             popped = true
         } completion: {
-            withAnimation(.easeOut(duration: 0.2)) {
-                popped = false
-            } completion: {
-                then()
-            }
+            withAnimation(.easeOut(duration: 0.2)) { popped = false }
+        }
+    }
+}
+
+private extension NowCard {
+    var character: String {
+        switch self {
+        case .start: "full_neutral"
+        case .wait, .loading: "full_think"
+        case .rest, .windDown: "full_sleep"
+        case .clear(let hasOpenTasks): hasOpenTasks ? "full_cheer" : "full_think"
+        case .failed: "full_worry"
         }
     }
 }
@@ -104,7 +156,7 @@ struct BubbleText: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 15, weight: .semibold))
+            .font(.subheadline.weight(.semibold))
             .padding(.horizontal, 16)
             .padding(.top, 11)
             .padding(.bottom, 11 + SpeechBubble.tail)
@@ -140,24 +192,24 @@ private struct SpeechBubble: Shape {
 
 private struct TimelineRow: View {
     @Environment(Store.self) private var store
+    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth = 20
     let slot: Slot
     let isFirst: Bool
     let isLast: Bool
 
     private var accent: Color {
-        if slot.isNext { return Theme.action }
-        return slot.kind == .task || slot.state == .current ? Theme.text2 : Theme.text3
+        slot.kind == .task || slot.state == .current ? Theme.text2 : Theme.text3
     }
 
     var body: some View {
-        if let target = slot.target, store.task(target.taskID)?.pendingAction(target.nodeID) != nil {
+        if let target = slot.target {
             Button { store.startFocus(on: target.taskID, nodeID: target.nodeID) } label: {
                 row
             }
             .buttonStyle(.plain)
             .accessibilityHint("取り組む")
             .dimmedWhenDisabled(store.editingTrees.contains(target.taskID))
-        } else if slot.target == nil {
+        } else {
             row
         }
     }
@@ -178,9 +230,9 @@ private struct TimelineRow: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(accent)
                     .padding(.vertical, 4)
-                    .background(slot.isNext ? Theme.surface : Theme.bg)
+                    .background(Theme.bg)
             }
-            .frame(width: 20)
+            .frame(width: symbolWidth)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 if let agreed = slot.agreedTime {
@@ -189,26 +241,26 @@ private struct TimelineRow: View {
                         .foregroundStyle(Theme.action)
                 }
                 Text(slot.name)
-                    .font(slot.isNext ? .headline : .subheadline.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.leading)
                     .foregroundStyle(slot.kind == .task ? Color.primary : Theme.text2)
+                if let place = slot.place, let label = place.label, store.canSharePlace {
+                    HStack(spacing: 4) {
+                        Label(place.name ?? label.rawValue, systemImage: label.symbol)
+                        if place.suits {
+                            Image(systemName: "checkmark.circle").accessibilityLabel("取り組みやすい場所")
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Theme.text2)
+                }
             }
             .padding(.vertical, 8)
             Spacer(minLength: 0)
-            if slot.isNext {
-                Image(systemName: "play.fill")
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.fill, in: Circle())
-                    .accessibilityLabel(TaskCopy.next)
-            }
         }
         .padding(.horizontal, 8)
-        .frame(minHeight: slot.isNext ? 72 : 48)
-        .background(slot.isNext ? Theme.surface : .clear, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.buttonRadius).stroke(slot.isNext ? Theme.action : .clear))
+        .frame(minHeight: 48)
         .contentShape(Rectangle())
-        .opacity(slot.state == .past && slot.kind != .task ? 0.38 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityValue(slot.agreementValue)
     }

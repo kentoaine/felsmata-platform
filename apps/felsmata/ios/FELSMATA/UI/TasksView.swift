@@ -68,6 +68,13 @@ struct TasksView<CardContent: View>: View {
                     .card()
                 }
 
+                if filter.state == nil, category == nil, let item = store.intake.pending.first {
+                    sectionTitle("確認", count: String(store.intake.pending.count))
+                    ContextCard(item: item)
+                        .id(item.id)
+                        .transition(.opacity)
+                }
+
                 if filter.state == nil, category == nil, !store.inbox.isEmpty {
                     sectionTitle("Inbox", count: String(store.inbox.count))
                     VStack(spacing: 0) {
@@ -137,6 +144,12 @@ struct TasksView<CardContent: View>: View {
         .onChange(of: filter.state) { resetSelection() }
         .onChange(of: category) { resetSelection() }
         .onChange(of: store.tab) { resetSelection() }
+        .onChange(of: store.intake.receipts) {
+            filter.state = nil
+            category = nil
+            scrollPosition.scrollTo(edge: .top)
+        }
+        .animation(listAnimation, value: store.intake.pending)
         .animation(listAnimation, value: displayedCompletion)
         .task(id: displayedCompletion) {
             guard let position = displayedCompletion else { return }
@@ -163,7 +176,27 @@ struct TasksView<CardContent: View>: View {
             .monospacedDigit()
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
-            if notice.canRetry {
+            if notice.detail == .speechNotDetermined {
+                Button {
+                    Task { await WatchLink.shared.requestSpeechAccess() }
+                } label: {
+                    Text("許可する")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("音声認識を許可して再試行")
+            } else if notice.detail == .speechDenied {
+                Button {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                } label: {
+                    Text("設定を開く")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("音声認識の設定を開く")
+            } else if notice.canRetry {
                 Button { WatchLink.shared.retry(notice.id) } label: {
                     Text("再試行")
                         .font(.subheadline.weight(.semibold))

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { ESLint } from "eslint";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 const eslint = new ESLint({ cwd: dirname(import.meta.dirname) });
 const loggerPath = "src/upstream-log.ts";
@@ -24,6 +24,11 @@ async function lint(code: string, filePath: string) {
   const [result] = await eslint.lintText(code, { filePath });
   return result?.messages;
 }
+
+// 最初の検査は ESLint の設定と型情報の読み込みを含むため、各テストの制限時間に入れず準備として済ませる。
+beforeAll(async () => {
+  await lint(logger, loggerPath);
+}, 60_000);
 
 describe("上流の HTTP 失敗を記録する console.error の例外", () => {
   it("専用ファイルの logUpstreamStatus で列挙値とステータスを記録できる", async () => {

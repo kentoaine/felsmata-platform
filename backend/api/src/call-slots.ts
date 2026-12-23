@@ -1,4 +1,4 @@
-import { addDays, FOCUS_MS, STEP_MINUTES, planDayStart, type Block, type FreeWindow, type PlacementCapacity } from "@felsmata/rhythm";
+import { addDays, STEP_MINUTES, planDayStart, type Block, type FreeWindow } from "@felsmata/rhythm";
 import type { BusyInterval } from "./models";
 import { localInterval } from "./time-preferences";
 
@@ -10,11 +10,13 @@ interface SlotDayInput {
   free: FreeWindow[];
   blocks: Block[];
   events: BusyInterval[];
-  capacity: Pick<PlacementCapacity, "maxFocusBlocks" | "breakMinutes">;
+  minutes?: number;
+  remainingMinutes: number;
+  breakMinutes: number;
 }
 
 export function callSlotDay(input: SlotDayInput) {
-  const { date, timeZone, bedtimeAt, free, blocks, events, capacity } = input;
+  const { date, timeZone, bedtimeAt, free, blocks, events, minutes = STEP_MINUTES } = input;
   const from = planDayStart(date, timeZone);
   const until = planDayStart(addDays(date, 1), timeZone);
   const interval = (window: FreeWindow) => localInterval(window, timeZone);
@@ -29,12 +31,12 @@ export function callSlotDay(input: SlotDayInput) {
     free: free.flatMap(window => {
       const start = Math.max(from, input.now, window.start);
       const end = Math.min(until, window.end, Date.parse(bedtimeAt));
-      return end - start >= FOCUS_MS ? [interval({ start, end })] : [];
+      return end - start >= minutes * 60_000 ? [interval({ start, end })] : [];
     }),
     focus, busy,
-    remainingFocusBlocks: Math.max(0, capacity.maxFocusBlocks - focus.length),
-    blockMinutes: STEP_MINUTES,
-    breakMinutes: capacity.breakMinutes,
+    remainingFocusBlocks: Math.max(0, Math.floor(input.remainingMinutes / minutes)),
+    blockMinutes: minutes,
+    breakMinutes: input.breakMinutes,
   };
 }
 

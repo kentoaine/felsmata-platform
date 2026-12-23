@@ -7,8 +7,10 @@ import { sendConditionNotices } from "./condition-notices";
 import type { Env } from "./env";
 import { butchinguWebOrigin, noStore } from "./group-http";
 import { HttpError } from "./http";
+import { catchUpMemoryIndex } from "./memory-background";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
+import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
 import { groupMeetings } from "./routes/group-meetings";
 import { consentPath, draftPath, groupMuripo } from "./routes/group-muripo";
@@ -18,14 +20,18 @@ import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
 import { groupTasks } from "./routes/group-tasks";
+import { ingestions } from "./routes/ingestions";
 import { mcp } from "./routes/mcp";
 import { memories } from "./routes/memories";
 import { notion, notionCallback } from "./routes/notion";
 import { oura } from "./routes/oura";
+import { placeSuggestions } from "./routes/place-suggestions";
 import { plan } from "./routes/plan";
+import { reactions } from "./routes/reactions";
 import { profile } from "./routes/profile";
 import { schedule } from "./routes/schedule";
 import { tasks } from "./routes/tasks";
+import { expireActionReactions } from "./connector-service";
 import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
@@ -75,8 +81,12 @@ const v1 = new Hono<AppEnv>()
   .route("/", tasks)
   .route("/", focusSessions)
   .route("/", plan)
+  .route("/", reactions)
+  .route("/", placeSuggestions)
   .route("/", calls)
   .route("/", memories)
+  .route("/", context)
+  .route("/", ingestions)
   .route("/", schedule)
   .route("/", oura)
   .route("/", notion);
@@ -97,7 +107,9 @@ export const app = new Hono<AppEnv>()
 export default {
   fetch: app.fetch,
   scheduled: (_controller, env, ctx) => {
+    ctx.waitUntil(expireActionReactions(env));
     ctx.waitUntil(sweepConversations(env));
     ctx.waitUntil(sendConditionNotices(env));
+    ctx.waitUntil(catchUpMemoryIndex(env));
   },
 } satisfies ExportedHandler<Env>;

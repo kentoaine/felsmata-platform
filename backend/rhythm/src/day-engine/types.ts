@@ -1,0 +1,90 @@
+import type { ActionPlace, ActionWork, Demand } from "../action-work.js";
+import type { FreeWindow } from "../focus-blocks.js";
+
+export type Band = 0 | Demand;
+export type Rest = "usual" | "short" | "very_short" | "unknown";
+
+export interface DayWindow {
+  date: string;
+  free: FreeWindow[];
+  freeMinutes: number;
+  windDown: number;
+  dayStart: number;
+  rest: Rest;
+}
+
+export interface EngineTask {
+  id: string;
+  dueAt: number | null;
+  workUntil?: number;
+  notBefore?: number;
+  horizonComplete?: boolean;
+  actions: ActionWork[];
+}
+
+export interface EngineInput {
+  now: number;
+  timeZone: string;
+  date: string;
+  days: DayWindow[];
+  tasks: EngineTask[];
+  agreed: { actionId: string; start: number; minutes: number; startOnly?: boolean }[];
+  places?: (FreeWindow & { kind: ActionPlace | "other" })[];
+  doneMinutesToday: number;
+  doneHeavyMinutesToday: number;
+  times: Partial<Record<Demand, {
+    suits: (FreeWindow & { source?: "time" | "place" })[];
+    avoid: FreeWindow[];
+    tendencies?: (FreeWindow & { source: "time" | "place"; weight: number })[];
+  }>>;
+  declined: { actionId: string; until: number }[];
+  ease: { tiredAt?: number; easeToday?: boolean; recoveryLow?: boolean; lighterUntil?: number };
+  horizonComplete: boolean;
+}
+
+export type Reason =
+  | { kind: "due_soon"; dueAt: number }
+  | { kind: "fits_gap"; minutes: number }
+  | { kind: "must_today" | "agreed" | "short_rest" | "unknown_rest" | "suits_time" | "suits_place" | "over_avoid" | "starter" };
+
+export interface Placed extends FreeWindow {
+  actionId: string;
+  taskId: string;
+  title: string;
+  part: { index: number; more: boolean };
+  need: Demand;
+  reasons: Reason[];
+  agreed: boolean;
+  starter: boolean;
+}
+
+export type Next =
+  | { kind: "start" | "wait"; block: Placed }
+  | { kind: "rest"; until: number }
+  | { kind: "wind_down" | "clear" };
+
+export type Remedy = "prep" | "move" | "split" | "ask";
+
+export interface Outlook {
+  taskId: string;
+  dueAt: number;
+  outlook: "ok" | "tight" | "short" | "overdue" | "unknown";
+  remainingMinutes: number;
+  todayMinutes: number;
+  shortageMinutes: number;
+  estimated: boolean;
+  remedies: Remedy[];
+}
+
+export interface DayDecision {
+  blocks: Placed[];
+  next: Next;
+  bands: (FreeWindow & { band: Band })[];
+  restKnown: boolean;
+  outlooks: Outlook[];
+  held: { taskId: string; actionId: string; why: "needs_breakdown" | "declined" | "waits_previous" | "no_room" }[];
+  conflicts: { actionId: string; start: number }[];
+  breakdownSuggestions?: { taskId: string; actionId: string }[];
+  limitMinutes: number;
+  usedMinutes: number;
+}

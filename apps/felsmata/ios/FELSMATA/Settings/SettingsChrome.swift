@@ -2,6 +2,7 @@ import SwiftUI
 
 /// 設定の一行。色つきのアイコン・項目名・今の状態。
 struct SettingsLabel: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let symbol: String
     let tint: Color
@@ -24,13 +25,19 @@ struct SettingsLabel: View {
                 .frame(width: 30, height: 30)
                 .background(tint, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityHidden(true)
-            Text(title)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(isDestructive ? Theme.caution : .white)
-            Spacer(minLength: 8)
-            if let value {
-                Text(value).font(.subheadline).monospacedDigit().foregroundStyle(Theme.text3).lineLimit(1)
+            // 大きな文字では状態が途中で切れるので、項目名の下に置く。
+            let stacked = typeSize.isAccessibilitySize
+            let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(isDestructive ? Theme.caution : .white)
+                if !stacked { Spacer(minLength: 0) }
+                if let value {
+                    Text(value).font(.subheadline).monospacedDigit().foregroundStyle(Theme.text3).lineLimit(stacked ? nil : 1)
+                }
             }
+            if stacked { Spacer(minLength: 0) }
         }
         .frame(minHeight: 30)
     }

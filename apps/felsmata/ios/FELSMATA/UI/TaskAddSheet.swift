@@ -7,6 +7,8 @@ struct TaskAddSheet: View {
     @State private var kinds: [TaskKindDTO] = []
     @State private var isSaving = false
     @State private var saveFailed = false
+    @State private var editingStart = false
+    @State private var now = Date.now
     @FocusState private var titleFocused: Bool
     let onAdded: (String?) -> Void
 
@@ -34,6 +36,7 @@ struct TaskAddSheet: View {
                         sectionTitle("区分")
                         CategoryBar(selection: draft.category) { draft.category = $0?.name }
                     }
+                    startSection
                     dueSection
                     if !kinds.isEmpty { kindSection }
                     if saveFailed {
@@ -52,14 +55,46 @@ struct TaskAddSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("閉じる") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("追加") { Task { await save() } }
-                        .disabled(!draft.canSave(spec: spec) || isSaving)
+                        .disabled(!draft.canSave(spec: spec, now: now) || isSaving)
                 }
             }
         }
         .presentationDetents([.large])
+        .sheet(isPresented: $editingStart) {
+            TaskStartPicker(plannedAt: draft.plannedAt) { date in
+                now = .now
+                draft.plannedAt = date
+            }
+        }
         .task {
             titleFocused = true
             kinds = await store.taskKinds() ?? []
+        }
+    }
+
+    private var startSection: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                titleFocused = false
+                editingStart = true
+            } label: {
+                HStack {
+                    Label("始める時刻", systemImage: "clock")
+                    Spacer()
+                    Text(TaskMapping.startText(draft.plannedAt, now: now) ?? "未設定")
+                        .foregroundStyle(draft.plannedAt == nil ? Theme.text2 : Theme.action)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right").font(.footnote).foregroundStyle(Theme.text3)
+                }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("task-add-start")
+            if let date = draft.plannedAt, date <= now {
+                Text("これからの時刻を選んでください").font(.footnote).foregroundStyle(Theme.text2)
+            }
         }
     }
 
@@ -123,7 +158,8 @@ struct TaskAddSheet: View {
     }
 
     private func save() async {
-        guard !isSaving, draft.canSave(spec: spec) else { return }
+        now = .now
+        guard !isSaving, draft.canSave(spec: spec, now: now) else { return }
         isSaving = true
         saveFailed = false
         defer { isSaving = false }

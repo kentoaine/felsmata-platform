@@ -1,6 +1,19 @@
 import Foundation
 
 extension Store {
+    func removePlaces() throws {
+        try database.removePlaces()
+        clearPlannedPlaces()
+        callFeedback?.outcome.place = nil
+        for index in lifeBlocks.indices { lifeBlocks[index].place = nil }
+    }
+
+    func refreshPlaces() {
+        let now = Date.now
+        readPlanCalendar(now: now)
+        Task { await refreshPlan(now: now) }
+    }
+
     @discardableResult
     func saveLifeBlock(_ block: LifeBlock) throws -> Task<Void, Never> {
         try database.save(block)
@@ -31,11 +44,15 @@ extension Store {
 
     func eraseLocalRecords() throws {
         try database.eraseAll()
+        try eraseIntake()
+        clearPlannedPlaces()
         callFeedback = nil
         if database.owner != nil { PlaceReader.shared.reload() }
         lifeBlocks = []
         lifeRoutine = LifeRoutine()
         lookahead = Lookahead()
+        replies.clear()
+        Task { await questionNotices.erase() }
         rebuild(now: .now, replaceEmptyTimeline: true)
     }
 
@@ -45,9 +62,9 @@ extension Store {
         rebuild(now: now, replaceEmptyTimeline: true)
         return Task {
             await ensureLookahead(now: now)
-            async let plan: Void = refreshPlan(now: now)
+            async let plan = refreshPlan(now: now)
             if rescheduleCalls { await scheduleCalls(now: now) }
-            await plan
+            _ = await plan
         }
     }
 }

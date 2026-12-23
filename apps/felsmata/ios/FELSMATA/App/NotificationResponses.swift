@@ -1,0 +1,50 @@
+import Foundation
+import UserNotifications
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let request = response.notification.request
+        let action = response.actionIdentifier
+        if request.trigger is UNPushNotificationTrigger,
+           let kind = CallAlert.kind(userInfo: request.content.userInfo, action: action) {
+            await model.readyStore()?.startCall(kind)
+            return
+        }
+        if let prompt = PlaceSuggestion(request: request) {
+            await model.handleSuggestion(prompt, action: action)
+            return
+        }
+        if request.content.categoryIdentifier == EventEnd.prefix,
+           let value = request.content.userInfo["owner"] as? String, let owner = UUID(uuidString: value) {
+            await model.respondToEvent(id: request.identifier, owner: owner,
+                                       reply: EventEnd.Reply(rawValue: action) ?? .ignored,
+                                       text: (response as? UNTextInputNotificationResponse)?.userText,
+                                       opened: action == UNNotificationDefaultActionIdentifier)
+            return
+        }
+        if request.content.categoryIdentifier == QuestionNotices.category {
+            await model.readyStore()?.openQuestion(from: request)
+            return
+        }
+        guard let start = FocusReminders.start(from: response) else { return }
+        model.startFocus(from: start)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+}
+
+extension AppModel {
+    func handleSuggestion(_ prompt: PlaceSuggestion, action: String) async {
+        let reaction = PlaceSuggestion.Reaction(rawValue: action)
+        guard reaction != nil || action == UNNotificationDefaultActionIdentifier,
+              let opened = await readyStore(), opened.database.owner == prompt.owner else { return }
+        if reaction == .accepted, !opened.isLoaded { await refresh(.load) }
+        do { try await opened.loadProfileIfNeeded() } catch { return }
+        guard store === opened, prompt.owner == opened.suggestionOwner else { return }
+        if reaction != .declined { opened.tab = .home }
+        opened.placeSuggestions.show(prompt)
+        if let reaction { await opened.respond(to: prompt, with: reaction) }
+    }
+}

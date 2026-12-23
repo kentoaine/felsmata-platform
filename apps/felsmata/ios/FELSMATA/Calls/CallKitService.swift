@@ -154,18 +154,30 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
         onVoipToken?(nil)
     }
 
+    static func incomingUpdate(for kind: CallKind?) -> CXCallUpdate {
+        let name = switch kind {
+        case .morning: "朝の確認"
+        case .evening: "夜のふり返り"
+        case .checkin: "予定のあとの声かけ"
+        case .nudge: "取りかかりの確認"
+        case .manual, nil: "FELSMATA"
+        }
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: name)
+        update.localizedCallerName = name
+        update.hasVideo = false
+        return update
+    }
+
     func pushRegistry(_ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload,
                       for type: PKPushType, completion: @escaping () -> Void) {
-        let kind = (payload.dictionaryPayload["kind"] as? String).flatMap(CallKind.init(rawValue:)) ?? .checkin
-        let incoming = IncomingCall(kind: kind)
+        let kind = (payload.dictionaryPayload["kind"] as? String).flatMap(CallKind.init(rawValue:))
+        let incoming = IncomingCall(kind: kind ?? .checkin)
         let callID = (payload.dictionaryPayload["callId"] as? String).flatMap(UUID.init(uuidString:)) ?? UUID()
         let isDuplicate = reportsInFlight.contains(callID) || ringing[callID] != nil || active.contains(callID)
         let id = isDuplicate ? UUID() : callID
         let expiresAt = payload.dictionaryPayload["expiresAt"] as? String
-        let update = CXCallUpdate()
-        update.remoteHandle = CXHandle(type: .generic, value: "FELSMATA")
-        update.localizedCallerName = "FELSMATA"
-        update.hasVideo = false
+        let update = Self.incomingUpdate(for: kind)
         provider.reportNewIncomingCall(with: id, update: update) { [weak self] error in
             Task { @MainActor in
                 defer { completion() }

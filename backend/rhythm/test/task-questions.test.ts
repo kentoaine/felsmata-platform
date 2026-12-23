@@ -32,6 +32,13 @@ describe("今日の案を変える確認", () => {
     for (const candidate of found) expect(candidate.question).toMatch(/^[^？]+。[^？]+？$/u);
   });
 
+  it.each([
+    ["lab_report", "8ページ"], ["seminar", "15枚"], ["progress", "8枚"], ["youtube", "1本"], ["reel", "1本"],
+  ] as const)("%s の量が未入力なら単位を添えて既定の量を確認する", async (kind, amount) => {
+    const found = await questions([{ ...task, dueAt: due(1), planningGaps: { ...gaps, missingQuantityFor: kind } }]);
+    expect(found[0]?.question).toContain(`全体で${amount}`);
+  });
+
   const countCheck: TaskQuestion = { topic: "task", taskId: "a", gap: "count", question: "", dueAt: due(48) };
   it("影響・不確かさ・今日との関連の積を負担で割り、今日と関係のない候補を外す", () => {
     expect(taskQuestionScore(countCheck, at, false)).toBe(3 * 3 * 2 / 1);

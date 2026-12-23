@@ -1,11 +1,22 @@
-import { TASK_KINDS } from "@felsmata/rhythm";
+import { ACTION_PLACES, actionMinutes, AI_ASSISTS, TASK_KINDS, type Demand } from "@felsmata/rhythm";
 import { z } from "zod";
+import { minutesFromPhases, type PhaseEstimates } from "./action-works";
 import { titleKey } from "./call-context";
 import { HttpError } from "./http";
-import type { NodeRow, TaskWithTree } from "./models";
+import type { ActionSize, NodeRow, TaskWithTree } from "./models";
 
 // fm_replace_task_tree の件数と sync_task_tree の深さ。タスク自体は深さ 0。
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60 } as const;
+
+const generatedWork = z.strictObject({
+  minutes: z.number(),
+  cognitive: z.number(),
+  physical: z.number(),
+  emotional: z.number(),
+  splittable: z.boolean(),
+  aiAssist: z.enum(AI_ASSISTS),
+  place: z.enum(ACTION_PLACES).nullable(),
+});
 
 const generatedNode = z.strictObject({
   key: z.string(),
@@ -14,13 +25,17 @@ const generatedNode = z.strictObject({
   isAction: z.boolean(),
   doneCriteria: z.string().nullable(),
   phaseKey: z.string().nullable(),
+  work: generatedWork.nullable(),
 });
 type GeneratedNode = z.infer<typeof generatedNode>;
+
+export const generatedQuestion = z.strictObject({ text: z.string(), options: z.string().array() });
 
 export const treeOutput = z.strictObject({
   kind: z.enum(TASK_KINDS).nullable(),
   goal: z.string(),
   nodes: generatedNode.array(),
+  questions: generatedQuestion.array(),
 });
 
 const nodeKey = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/);
@@ -52,7 +67,7 @@ function hasEstimate(text: string) {
   return false;
 }
 
-function healthAdvice(text: string, normalized: string) {
+export function healthAdvice(text: string, normalized: string) {
   const diagnosis = /と診断(?:する|した|できる)|(?:病気|疾患|症候群|うつ病|風邪|糖尿病|高血圧|睡眠障害)(?:です|だ(?:[。!]|$|と)|に違いない|を診断)/u;
   const treatment = /(?:薬|錠剤)を?(?:処方|服用|飲む|飲んで|飲みましょう)|(?:治療|処方)(?:する|が必要|を行う)/u;
   const effect = /(?:治る|治す|治せる|予防できる|に効く|治療効果がある|(?:体調|症状|病気|痛み)が(?:必ず)?改善する)(?!か)/u;
@@ -85,14 +100,14 @@ function invalid(): never {
 
 type FixedNode = Pick<GeneratedNode, "key" | "parentKey" | "title" | "isAction"> & { done: boolean };
 
-function validate(nodes: GeneratedNode[], phaseKeys: ReadonlySet<string>, fixed: FixedNode[]) {
+function validate(nodes: GeneratedNode[], phases: PhaseEstimates, fixed: FixedNode[]) {
   const all = [...nodes, ...fixed];
   const byKey = new Map(all.map(node => [node.key, node]));
   if (byKey.size !== all.length || nodes.filter(node => node.isAction).length > TREE_LIMITS.actions) invalid();
   for (const node of nodes) {
     if (node.isAction !== (node.doneCriteria === null)) invalid();
     if (!validNodeText(node.title) || (node.doneCriteria !== null && !validCriteria(node.doneCriteria))) invalid();
-    if (node.phaseKey !== null && (node.isAction || !phaseKeys.has(node.phaseKey))) invalid();
+    if (node.phaseKey !== null && (node.isAction || !phases.has(node.phaseKey))) invalid();
     let current: GeneratedNode | FixedNode = node;
     const path = new Set<string>();
     while (current.parentKey !== null) {
@@ -132,12 +147,36 @@ export function retainedNodes(existing: NodeRow[]) {
 }
 
 type Parent = { parent_key: string | null; parent_id: string | null };
-interface NewNode extends Parent {
+interface NewNode extends Parent, Partial<ActionSize> {
   key: string;
   title: string;
   is_action: boolean;
   done_criteria: string | null;
   phase_key: string | null;
+}
+
+const demandLevel = (value: number): Demand => value < 1.5 ? 1 : value < 2.5 ? 2 : 3;
+
+/** モデルの見積もりを保存できる範囲に収める。0以下の分数は無いものとして扱う。 */
+function sizeOf(work: z.infer<typeof generatedWork>): ActionSize {
+  const minutes = work.minutes > 0 ? actionMinutes(work.minutes) : null;
+  return {
+    minutes, minutes_source: minutes === null ? null : "llm",
+    demand_cognitive: demandLevel(work.cognitive), demand_physical: demandLevel(work.physical), demand_emotional: demandLevel(work.emotional),
+    splittable: work.splittable, ai_assist: work.aiAssist, place: work.place,
+  };
+}
+
+/** 工程の合計が工程表から大きく外れたら、新しい行動の分数だけを工程表に合わせる。残す行動の分数は変えない。 */
+function fitToPhases(add: NewNode[], kept: NodeRow[], phases: PhaseEstimates): NewNode[] {
+  const added = add.map(node => ({
+    ...node, id: node.key, parent_id: node.parent_key ?? node.parent_id, minutes: node.minutes ?? null,
+  }));
+  const shared = minutesFromPhases([...kept, ...added], phases);
+  return add.map(node => {
+    const minutes = shared.get(node.key);
+    return minutes === undefined ? node : { ...node, minutes, minutes_source: "table" };
+  });
 }
 
 /** 新しい子の指定がない確定済みゴールの配下は、元の ID のまま残す。 */
@@ -152,10 +191,10 @@ export function keptAfterReplacement(existing: NodeRow[], retained: NodeRow[], a
 }
 
 export function prepareTree(
-  result: z.infer<typeof treeOutput>, phaseKeys: ReadonlySet<string>, task: TaskWithTree, retained: ReturnType<typeof retainedNodes>,
+  result: z.infer<typeof treeOutput>, phases: PhaseEstimates, task: TaskWithTree, retained: ReturnType<typeof retainedNodes>,
 ) {
   if (!validCriteria(result.goal)) invalid();
-  validate(result.nodes, phaseKeys, retained.fixed);
+  validate(result.nodes, phases, retained.fixed);
   const parents = new Set(result.nodes.map(node => node.parentKey));
   const add: NewNode[] = [];
   function append(parentKeys: Set<string | null>, parent: Parent) {
@@ -190,6 +229,7 @@ export function prepareTree(
       add.push({
         ...parent, key: node.key, title: node.title, is_action: node.isAction,
         done_criteria: node.doneCriteria, phase_key: node.phaseKey,
+        ...(node.isAction && node.work ? sizeOf(node.work) : {}),
       });
       if (!node.isAction) append(new Set(group.map(n => n.key)), { parent_key: node.key, parent_id: null });
     }
@@ -204,5 +244,5 @@ export function prepareTree(
   const count = [...kept, ...add];
   if (count.length > TREE_LIMITS.nodes || count.filter(n => n.is_action).length > TREE_LIMITS.actions) invalid();
   if (!add.some(n => n.is_action)) invalid();
-  return add;
+  return fitToPhases(add, kept, phases);
 }

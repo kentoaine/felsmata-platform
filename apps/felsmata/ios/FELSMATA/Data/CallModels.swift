@@ -134,10 +134,13 @@ struct CallFinishResponse: Codable {
 struct CallApplyResponse: Decodable {
     let applied: Int
     let decomposeFailed: [String]?
+    /// 通話で受け入れた前提と、端末に置く時間帯。
+    var contextId: UUID?
+    var structured: ContextItemDTO.Structured?
 }
 
 extension APIClient {
-    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true"
+    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true"
 
     func finishCall(_ callID: UUID, input: CallFinishInput, timeout: TimeInterval) async throws -> CallFinishResponse {
         try await send("POST", "/v1/calls/\(callID.uuidString)/finish\(Self.reviewQuery)", input, timeout: timeout)

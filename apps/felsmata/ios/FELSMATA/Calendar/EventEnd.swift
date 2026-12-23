@@ -24,6 +24,7 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
 
     static func times(events: [BusyInterval], calls: [ScheduledCalls.Ring], profile: ProfileDTO,
                       blocks: [LifeBlock], now: Date, calendar: Calendar = .current) -> [Date] {
+        guard profile.ringsForCalls else { return [] }
         let until = now.addingTimeInterval(48 * 3600)
         let quiet = LifeBlockSchedule.occurrences(of: blocks.filter(\.blocksCalls), in: now..<until.addingTimeInterval(delay))
         let called = Set(calls.filter { $0.kind == "checkin" }.map { Int($0.at.timeIntervalSince1970 - callDelay) })
@@ -64,7 +65,7 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
     static func schedule(_ dates: [Date], database: LocalDatabase) async throws {
         guard let owner = database.owner else { return }
         let center = UNUserNotificationCenter.current()
-        let allowed = await center.notificationSettings().authorizationStatus == .authorized
+        let allowed = await ReminderAccess.canDeliver()
         let kept = try await cancelPending(keeping: allowed ? dates : [], database: database)
         guard allowed else { return }
         let content = UNMutableNotificationContent()
@@ -90,6 +91,10 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
     func outcome(now: Date) -> Reply? {
         guard !excludedFromLearning else { return nil }
         return reply ?? (now.timeIntervalSince(at) >= 1800 ? .ignored : nil)
+    }
+
+    static func requestsSuggestion(reply: Reply, opened: Bool) -> Bool {
+        reply == .add || reply == .call || (reply == .ignored && opened)
     }
 
     static func history(in database: LocalDatabase, now: Date) throws -> [EventEnd] {
@@ -122,17 +127,32 @@ struct EventEnd: Codable, FetchableRecord, PersistableRecord {
 }
 
 extension AppModel {
-    func respondToEvent(id: String, owner: UUID, reply: EventEnd.Reply, text: String?) async {
+    func respondToEvent(id: String, owner: UUID, reply: EventEnd.Reply, text: String?, opened: Bool = false) async {
         do {
-            let opened = store?.database.owner == owner ? store : nil
-            let db = try opened?.database ?? LocalDatabase.onDevice(owner: owner)
+            let active = store?.database.owner == owner ? store : nil
+            let db = try active?.database ?? LocalDatabase.onDevice(owner: owner)
             guard try EventEnd.respond(id: id, reply: reply, text: text, database: db) else { return }
             guard let store = await readyStore(), store.database.owner == owner else { return }
             if reply == .call { store.startCall() }
+            async let suggestion: Void = store.suggestAfterReply(id: id, reply: reply, opened: opened)
             if reply == .add { await store.sendEventTasks() }
             await store.scheduleCalls(now: .now)
+            await suggestion
         } catch {
             Store.logger.error("event_reply_failed")
         }
+    }
+}
+
+extension Store {
+    func suggestAfterReply(id: String, reply: EventEnd.Reply, opened: Bool) async {
+        guard let at = try? await database.queue.read({ db in try EventEnd.fetchOne(db, key: id)?.at }) else { return }
+        let end = at.addingTimeInterval(-EventEnd.delay)
+        guard EventEnd.requestsSuggestion(reply: reply, opened: opened) else {
+            _ = placeSuggestions.claimEvent(end)
+            return
+        }
+        do { try await loadProfileIfNeeded() } catch { return }
+        await suggestHere(.eventEnded, now: .now, eventEnd: end)
     }
 }

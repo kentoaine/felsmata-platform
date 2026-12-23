@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { confirmMissed, missedRule, settleAnswer, slotFor, type MissedRule, type RingHistory } from "../src/ring-history";
-import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
+import { apns, DAY, env, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const first = start + minute;
@@ -101,7 +101,7 @@ it("実績は種類・曜日ごとに直近8回。実績だけでは動かさず
 
 async function dial() {
   const fetchMock = apns(200);
-  const { object, values } = scheduler(await env("RESPONSE"));
+  const { object, values } = await schedulerWithQuestion(await env("RESPONSE"));
   await object.setDevice(token, "production");
   await object.setRules(rules());
   vi.setSystemTime(first);
@@ -173,7 +173,7 @@ it("開始失敗で質問を戻すときも新しい未応答を上書きせず�
 });
 
 it("確認した曜日の差は予定の同期をまたいで残り、指定と停止が優先される", async () => {
-  const { object } = scheduler(await env("CONFIRMED"));
+  const { object } = await schedulerWithQuestion(await env("CONFIRMED"));
   await object.setRules(auto);
   const morning = async () => (await object.status()).morning;
   expect(await morning()).toBe(new Date(start + 20 * minute).toISOString());
@@ -187,7 +187,7 @@ it("確認した曜日の差は予定の同期をまたいで残り、指定と�
 });
 
 it("夜の承認の再送では、後から同期した指定や停止を古い設定で上書きしない", async () => {
-  const { object } = scheduler(await env("EVENING"));
+  const { object } = await schedulerWithQuestion(await env("EVENING"));
   await object.setRules(night);
   await object.applyMissed(nightRule, night);
   expect((await object.status()).evening).toBe(new Date(start + 810 * minute).toISOString());

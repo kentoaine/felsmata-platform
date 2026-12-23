@@ -334,7 +334,7 @@ it("個人タスクの一覧は team を返し、作成時の source=team は拒
   expect(db).not.toHaveBeenCalled();
   const row = {
     id: fmTaskId, title: "準備", status: "inbox", source: "team", category_id: null, goal: "", due_at: null,
-    updated_at: "2026-12-10T00:00:00Z", fm_task_nodes: [],
+    updated_at: "2026-12-10T00:00:00Z", fm_task_nodes: [], fm_task_questions: [],
     load: "normal", decompose_failed: false, created_at: "2026-12-10T00:00:00Z", completed_at: null, fm_task_phases: [], fm_task_steps: [],
   };
   db.mockImplementation(url => Response.json(url.searchParams.get("status") === "neq.done" ? [row] : []));

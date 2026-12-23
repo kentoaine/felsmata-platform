@@ -7,16 +7,27 @@ import { buildLifeDefense } from "./defense.js";
 import { deferHeavyToday, increasesShortage } from "./protection.js";
 import { hasPreferences, usesPlacement } from "./placement.js";
 import { delayedTaskProposals } from "./planning-history.js";
-import { buildSlots, reconcileTaskAllocations, workingIntervals } from "./slots.js";
+import { buildSlots, freeIntervals, reconcileTaskAllocations, workingIntervals } from "./slots.js";
 import { automaticAllocationInput, canonicalAdjustments, isPlanBlock, pinnedSlots, resolveAdjustedDay, type ResolvedDay } from "./adjustments.js";
 import { sleepFreshness, weatherFreshness } from "./freshness.js";
 import { datedWakeMinute, sleepNeed, type SleepWindow } from "./sleep.js";
-import { MINUTE, addDays, atLocal, durationJa, hm, iso, localDate, localMinuteOfDay, parse } from "./time.js";
+import { MINUTE, addDays, atLocal, durationJa, hm, iso, localDate, localMinuteOfDay, parse, planDayStart } from "./time.js";
 import type { ActionKind, Anchor, FreeSlot, NowAction, PlanningQuestion, RhythmInput, RhythmPlan, SlotChooser, TaskItem, TaskQuestion } from "./types.js";
 
 function selectedWork(slots: FreeSlot[]) {
   return slots.flatMap(({ chosen }) => chosen?.choice === "task" && chosen.taskId
     ? [{ taskId: chosen.taskId, start: chosen.start, end: chosen.end }] : []);
+}
+
+export function dayAvailability(input: RhythmInput, dayStart: number) {
+  const { date, timeZone } = input;
+  const { window, meals, morningPrep, preparation, allocationEnd } = resolveAdjustedDay(input);
+  const from = Math.max(dayStart, window.wakeToday, planDayStart(date, timeZone));
+  const until = Math.min(allocationEnd, window.windDown - 30 * MINUTE, planDayStart(addDays(date, 1), timeZone));
+  const reserved = [morningPrep, preparation].filter((w): w is Interval => !!w);
+  const free = freeIntervals(input, from, until, meals, reserved, 5).map(([start, end]) => ({ start, end }));
+  const freeMinutes = free.reduce((sum, w) => sum + (w.end - w.start) / MINUTE, 0);
+  return { date, free, freeMinutes, dayStart, windDown: window.windDown, bedtime: window.latestBedtime, debt: window.debt };
 }
 
 /** Caller supplies the calendar and accepted adjustments belonging to this future plan day. */
@@ -241,8 +252,8 @@ export function chooseTaskQuestion(questions: readonly TaskQuestion[], now: numb
       || a.q.gap.localeCompare(b.q.gap, "en"))[0]?.q;
 }
 
-function followUpQuestions(input: RhythmInput, window: SleepWindow, meals: MealTimes, preparation: Interval | null, cancelled: Set<ActionKind>): PlanningQuestion[] {
-  const questions: PlanningQuestion[] = [];
+export function taskQuestionsFor(input: Pick<RhythmInput, "now" | "tasks">): TaskQuestion[] {
+  const questions: TaskQuestion[] = [];
   const now = parse(input.now);
   for (const { id, dueAt, planningGaps, remainingActions } of input.tasks) {
     if (!planningGaps || remainingActions <= 0) continue;
@@ -260,6 +271,11 @@ function followUpQuestions(input: RhythmInput, window: SleepWindow, meals: MealT
     }
     if (planningGaps.breakdown) add("breakdown");
   }
+  return questions;
+}
+
+function followUpQuestions(input: RhythmInput, window: SleepWindow, meals: MealTimes, preparation: Interval | null, cancelled: Set<ActionKind>): PlanningQuestion[] {
+  const questions: PlanningQuestion[] = taskQuestionsFor(input);
   for (const conflict of window.wakeConflicts) {
     const clock = `${Math.floor(conflict.wakeMinute / 60)}:${String(conflict.wakeMinute % 60).padStart(2, "0")}`;
     questions.push({ topic: "sleep", question: conflict.nonexistentTime

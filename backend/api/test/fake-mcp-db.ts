@@ -42,7 +42,7 @@ export class FakeMcpDb {
     const token = this.tokens.get(tokenHash);
     const grant = token ? this.grants.get(token.grantId) : undefined;
     if (!token || !grant || token.kind !== "access" || token.expiresAt <= Date.now() || grant.revoked) return null;
-    return grant.scope === "schedule" ? grant : null;
+    return ["schedule", "schedule context"].includes(grant.scope) ? grant : null;
   }
 
   private issue(grantId: string, args: Args, refreshKey: string) {
@@ -74,7 +74,7 @@ export class FakeMcpDb {
       case "fm_oauth_request": {
         const r = this.requests.get(text(args, "p_request").toLowerCase());
         return r && r.expiresAt > Date.now()
-          ? { client_name: r.clientName, redirect_uri: r.redirectUri, remaining: Math.max(0, 5 - r.attempts) } : null;
+          ? { client_name: r.clientName, redirect_uri: r.redirectUri, scope: r.scope, remaining: Math.max(0, 5 - r.attempts) } : null;
       }
       case "fm_oauth_approve": {
         const r = this.requests.get(text(args, "p_request").toLowerCase());
@@ -188,7 +188,11 @@ export class FakeMcpDb {
           ...item, task_id: id, due_at: due, eased: false, axes: {}, reason_key: "internal", category: "sample",
           external_id: id, kind: "other", phase: "作図", ready_by: planned,
         };
-        const base = { server_time: serverTime, plan_date: "2026-12-15", computed_at: item.updated_at, level: "steady", memories: [], wake_minutes: 480 };
+        const preparations = grant.scope === "schedule context" ? [{
+          task_id: id, action_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", title: item.title,
+          step: "校正", start: planned, requested: true, axes: {}, load: "heavy",
+        }] : [];
+        const base = { preparations, server_time: serverTime, plan_date: "2026-12-15", computed_at: item.updated_at, level: "steady", memories: [], wake_minutes: 480 };
         if (args.p_updated_since === serverTime) return {
           ...base, timed: [], by_day: [], deadlines: [],
           removed: [{ id: id + ":2026-12-17", task_id: id, reason: "rescheduled", updated_at: "2026-12-15T08:00:00+09:00", title: item.title }],
@@ -196,8 +200,9 @@ export class FakeMcpDb {
         };
         return {
           ...base, timed: [{ ...work, id: "planned:" + id, start: planned, end: null, step: "校正" }],
-          by_day: [{ ...work, id: id + ":2026-12-17", date: "2026-12-17", action_count: 1, minutes: 25, next_step: "校正" }],
-          deadlines: [{ ...work, id: "deadline:" + id, remaining_actions: 2, remaining_minutes: 50, next_step: "校正" }],
+          by_day: [{ ...work, id: id + ":2026-12-17", date: "2026-12-17", action_count: 0, minutes: 15, next_step: "校正" }],
+          deadlines: [{ ...work, id: "deadline:" + id, remaining_actions: 2, remaining_minutes: 55, next_step: "校正",
+            outlook: "short", today_minutes: 40, shortage_minutes: 10, estimated: false }],
           removed: [],
         };
       }

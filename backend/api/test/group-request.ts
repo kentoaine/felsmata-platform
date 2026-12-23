@@ -1,3 +1,4 @@
+import type { ExecutionContext } from "hono";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { expect, vi } from "vitest";
 import { app } from "../src/index";
@@ -28,10 +29,18 @@ export function fakeDb(data: unknown = [], status = 200) {
   return db;
 }
 
+export function background() {
+  const waits: Promise<unknown>[] = [];
+  const ctx: ExecutionContext = {
+    waitUntil: promise => { waits.push(promise); }, passThroughOnException: () => undefined, props: {},
+  };
+  return { ctx, waits, finish: () => Promise.all(waits) };
+}
+
 export function request(method: string, path: string, body?: object | string,
-    options: { bindings?: object; origin?: string } = {}) {
+    options: { bindings?: object; origin?: string; ctx?: ExecutionContext } = {}) {
   return app.request(path, {
     method, headers: { ...(options.origin ? { Origin: options.origin } : {}), Authorization: `Bearer ${jwt}`, "Content-Type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
-  }, { ...env, ...options.bindings });
+  }, { ...env, ...options.bindings }, options.ctx);
 }

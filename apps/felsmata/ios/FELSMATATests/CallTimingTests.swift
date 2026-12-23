@@ -6,7 +6,7 @@ import Testing
 struct CallTimingTests {
     let calendar = Timestamp.planCalendar
     let profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
-                             wakeMinutes: 420, metricSources: MetricSources())
+                             wakeMinutes: 420, ringForCalls: true, metricSources: MetricSources())
 
     func at(_ hour: Int, _ minute: Int = 0, day: Int = 7) -> Date {
         calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute)) ?? .distantPast
@@ -22,6 +22,44 @@ struct CallTimingTests {
         let timing = CallTiming(outcomes: history, notifications: notifications, now: at(7), calendar: calendar)
         return CallPlanner.rules(profile: profile, events: events, now: at(7), timing: timing,
                                  currentPlace: place, calendar: calendar, lifeBlocks: blocks)
+    }
+
+    @Test(arguments: [(CallKind.morning, 8), (.evening, 21), (.nudge, 12)])
+    func decliningAnotherCallDoesNotRuleOutTomorrowInTheSameBand(kind: CallKind, hour: Int) {
+        let declined = CallOutcome(at: at(hour, day: 6), kind: kind.rawValue, response: .declined)
+        let timing = CallTiming(outcomes: [declined], now: at(7), calendar: calendar)
+        let baseline = CallTiming(now: at(7), calendar: calendar)
+        #expect(timing.responses == [.declined: 1])
+        #expect(timing.counts.isEmpty)
+        #expect(timing.score(at: at(hour, 10), place: nil) == baseline.score(at: at(hour, 10), place: nil))
+        #expect(rules([event(hour)], [declined]).checkinAfter == [at(hour)])
+
+        var checkin = declined
+        checkin.kind = CallKind.checkin.rawValue
+        #expect(rules([event(hour)], [checkin]).checkinAfter.isEmpty)
+    }
+
+    @Test(arguments: [CallOutcome.Response.declined, .badTime])
+    func recentRefusalStillLowersTheScoreForTwoHours(_ response: CallOutcome.Response) {
+        let row = CallOutcome(at: at(7), kind: "morning", response: response)
+        let older = CallOutcome(at: at(21, day: 6), kind: "evening", response: .declined)
+        let timing = CallTiming(outcomes: [row, older], now: at(7), calendar: calendar)
+        #expect(timing.score(at: at(8, 59), place: nil) < CallTiming.threshold)
+        #expect(timing.score(at: at(9), place: nil) >= CallTiming.threshold)
+        #expect(rules([event(8)], [row, older]).checkinAfter.isEmpty)
+        #expect(rules([event(8, 50)], [row, older]).checkinAfter == [at(8, 50)])
+    }
+
+    @Test func missedAndAnsweredRoutineCallsDoNotTrainEventPreferences() {
+        let missed = (1...3).map { CallOutcome(at: at(8, day: $0), kind: "morning", response: .timedOut, place: .work) }
+        let answered = CallOutcome(at: at(21, day: 6), kind: "evening", response: .answered)
+        let history = missed + [answered]
+        let timing = CallTiming(outcomes: history, now: at(7), calendar: calendar)
+        #expect(timing.responses == [.timedOut: 3, .answered: 1])
+        #expect(timing.lastCheckin == .distantPast)
+        #expect(timing.answeredBands.isEmpty)
+        #expect(timing.weight(.work) == 0)
+        #expect(rules([event(8), event(21)], history).checkinAfter == [at(8)])
     }
 
     @Test(arguments: [CallOutcome.Response.declined, .badTime])

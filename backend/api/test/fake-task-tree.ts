@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { NodeRow, TaskWithTree } from "../src/models";
+import { actionSize } from "../src/models";
 import { keptAfterReplacement, retainedNodes } from "../src/task-tree";
 
 const args = z.strictObject({
@@ -12,14 +13,20 @@ const args = z.strictObject({
   p_nodes: z.strictObject({
     key: z.string(), parent_key: z.string().nullable(), parent_id: z.uuid().nullable(),
     title: z.string(), is_action: z.boolean(), done_criteria: z.string().nullable(), phase_key: z.string().nullable(),
-  }).array(),
+  }).extend(actionSize.partial().shape).array(),
 });
+
+export const unsized = {
+  minutes: null, minutes_source: null, demand_cognitive: null, demand_physical: null, demand_emotional: null,
+  splittable: null, ai_assist: null, place: null,
+};
 
 export function fakeNode(task: TaskWithTree, title: string, properties: Partial<NodeRow> = {}) {
   const siblings = task.fm_task_nodes.filter(n => n.parent_id === (properties.parent_id ?? null));
   const node: NodeRow = {
     id: crypto.randomUUID(), task_id: task.id, title, position: Math.max(-1, ...siblings.map(n => n.position)) + 1,
-    is_action: true, parent_id: null, done_criteria: null, done_at: null, phase_key: null, origin: "ai", ...properties,
+    is_action: true, parent_id: null, done_criteria: null, done_at: null, phase_key: null, origin: "ai",
+    ...unsized, ...properties,
   };
   task.fm_task_nodes.push(node);
   return node;
@@ -53,11 +60,9 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
   task.fm_task_nodes = task.fm_task_nodes.filter(n => keep.has(n));
   const ids = new Map(change.p_nodes.map(n => [n.key, crypto.randomUUID()]));
   for (const n of change.p_nodes) {
-    const parent = n.parent_key ? ids.get(n.parent_key) ?? null : n.parent_id;
-    fakeNode(task, n.title, {
-      id: ids.get(n.key), parent_id: parent,
-      is_action: n.is_action, phase_key: n.phase_key, done_criteria: n.done_criteria,
-    });
+    const { key, parent_key, title, ...properties } = n;
+    const parent = parent_key ? ids.get(parent_key) ?? null : n.parent_id;
+    fakeNode(task, title, { ...properties, id: ids.get(key), parent_id: parent });
   }
   task.kind = change.p_kind;
   task.quantity = change.p_quantity;

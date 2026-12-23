@@ -10,7 +10,7 @@ import { callItemRow, callRow } from "../src/models";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { calls } from "../src/routes/calls";
 import { fakeScheduler } from "./fake-scheduler";
-import { apns, DAY, env as ringEnv, rules, scheduler as makeScheduler, start, token } from "./ring-support";
+import { apns, DAY, env as ringEnv, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const callId = "c5568d62-4833-419e-a707-620ea8b937d6";
 const itemId = "0f519a02-efaf-4c0e-be11-5fd1e894b178";
@@ -864,7 +864,7 @@ describe("端末だけで確かめる休息", () => {
   }
 
   it.each([
-    { selected: [0, 1, 2], expected: "レポートは12/08 09:00開始。タスクは12/09 18:00締切。" },
+    { selected: [0, 1, 2], expected: "文章レポートは12/08 09:00開始。タスクは12/09 18:00締切。" },
     { selected: [1], expected: "タスクは12/09 18:00締切。" },
     { selected: [2], expected: "" },
     { selected: [], expected: "" },
@@ -1291,7 +1291,7 @@ describe("進め方の変更(weight)", () => {
       memory({ kind: "slides", phaseKey: "material", change: "restore" }, "c"),
     ]);
     expect(items.map((item) => item.title)).toEqual([
-      "『レポート』の『構成を決める』を省略する", "『スライド作成』の『素材を集める』の省略を取り消す",
+      "『文章レポート』の『構成を決める』を省略する", "『スライド作成』の『素材を集める』の省略を取り消す",
     ]);
   });
 
@@ -1487,7 +1487,7 @@ describe("未応答の着信から本人の確認まで", () => {
       failures: failQuestion ? [{ method: "PATCH", table: "fm_calls", nth: 1 }]
         : failApply ? [{ method: "POST", table: applyRpc, nth: 1 }] : [],
     });
-    const { object, values } = makeScheduler(await ringEnv("FEEDBACK"));
+    const { object, values } = await schedulerWithQuestion(await ringEnv("FEEDBACK"));
     apns(200);
     await object.setDevice(token, "production");
     await object.setRules(night ? evening : auto);
@@ -1530,10 +1530,10 @@ describe("未応答の着信から本人の確認まで", () => {
     return { object, values, sent, begin, open, review, apply, request };
   }
 
-  it("nudge では使わず、次の手動通話の目標にだけ曜日と朝夜を付ける", async () => {
+  it("着信に出られなかった理由はどの通話でも聞かない", async () => {
     const { open } = await setup();
     expect(await open("nudge")).not.toContain("出られなかった");
-    expect(await open()).toContain("火曜の朝の電話に出られなかったので、責めずに理由を1回だけ軽く聞き");
+    expect(await open()).not.toContain("出られなかった");
     expect(await open("checkin")).not.toContain("出られなかった");
   });
 
@@ -1546,10 +1546,10 @@ describe("未応答の着信から本人の確認まで", () => {
     expect(items).toEqual([]);
   });
 
-  it("通話開始の保存が失敗したら、渡していない質問を次に成功した通話で一度だけ聞く", async () => {
+  it("通話開始の保存が失敗しても次の通話で不在の理由を聞かない", async () => {
     const { begin, open } = await setup({ failQuestion: true });
     expect((await begin("manual")).status).toBe(502);
-    expect(await open("checkin")).toContain("火曜の朝の電話に出られなかった");
+    expect(await open("checkin")).not.toContain("火曜の朝の電話に出られなかった");
     expect(await open()).not.toContain("火曜の朝の電話に出られなかった");
   });
 
@@ -1570,6 +1570,7 @@ describe("未応答の着信から本人の確認まで", () => {
     const history = JSON.stringify(values.get("history"));
     expect(history.includes("sleeping")).toBe(accept);
     vi.setSystemTime(start + 7 * DAY);
+    await object.setQuestion(Date.now() + DAY, Date.now());
     await object.setRules(auto);
     expect((await object.status()).morning).toBe(new Date(first + 7 * DAY + (accept ? 30 : 0) * minute).toISOString());
   });
@@ -1589,8 +1590,7 @@ describe("未応答の着信から本人の確認まで", () => {
   it.each([true, false])("出なかった夜の希望を選んだときだけ次の同じ曜日に反映する（選択 %s）", async accept => {
     const { object, open, review, values, apply, sent } = await setup({ night: true });
     const goal = await open("morning");
-    expect(goal).toContain("火曜の夜の電話に出られなかったので、責めずに理由を1回だけ");
-    expect(goal).toContain("火曜の夜は何時ごろなら出やすい？");
+    expect(goal).not.toMatch(/出られなかった|何時ごろ|理由/u);
     const repeated = { ...extracted.items[0], group: "memory", title: "夜の時刻", callRule: { kind: "evening", minutes: 1290 } };
     const { call, items } = await review(nightAnswer, nightText, true, [repeated], [{ group: "memory", title: "火曜の夜の電話は21時半" }]);
     expect(call.summary).toBe("");
@@ -1603,8 +1603,10 @@ describe("未応答の着信から本人の確認まで", () => {
     if (!accept) expect((await apply(ids)).status).toBe(409);
     expect(applyCalls(sent)[0]?.p_memories).toEqual([]);
     expect(values.get("history")).toMatchObject({ morningShifts: {} });
+    await object.setQuestion(nightAt + 2 * DAY, Date.now() + 1);
     expect((await object.status()).evening).toBe(new Date(nightAt + DAY).toISOString());
     vi.setSystemTime(start + 7 * DAY);
+    await object.setQuestion(Date.now() + DAY, Date.now());
     await object.setRules(evening);
     expect((await object.status()).evening).toBe(new Date(nightAt + 7 * DAY - (accept ? 30 : 0) * minute).toISOString());
     expect(JSON.stringify(values.get("history")).includes("busy")).toBe(accept);

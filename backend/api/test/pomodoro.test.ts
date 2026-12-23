@@ -1,68 +1,38 @@
-import { capacityFor } from "@felsmata/rhythm";
-import { describe, expect, it } from "vitest";
-import { placeBlocks, type PendingStep } from "../src/pomodoro";
+import { expect, it } from "vitest";
+import { buildDayPlan } from "../src/day-plan";
+import { fakeNode } from "./fake-task-tree";
+import { instant, studentDay } from "./student-day";
+import { taskRow } from "./task-tree-api";
 
-const MINUTE = 60_000;
-const now = Date.parse("2026-12-07T09:00:00+09:00");
-const noon = Date.parse("2026-12-07T12:00:00+09:00");
-
-function step(overrides: Partial<PendingStep> = {}): PendingStep {
-  return {
-    taskId: "t1", stepId: "s1", taskTitle: "レポート", stepTitle: "資料に目を通す",
-    load: "normal", dueAt: null, todayActions: 4, ...overrides,
-  };
+async function focus(minutes: number[], heavy = false, end = "12:00") {
+  const task = taskRow({ load: heavy ? "heavy" : "normal", due_at: instant(end) });
+  for (const [index, value] of minutes.entries()) {
+    fakeNode(task, String(index), { position: index, minutes: value, minutes_source: "stated", splittable: true });
+  }
+  const plan = await buildDayPlan({ ...studentDay("09:00", heavy ? "short" : "usual"), tasks: [task], dayStart: instant("07:00"), events: [] });
+  return plan.blocks.map(b => [b.kind, (b.start - Date.parse(instant("09:00"))) / 60_000, (b.end - b.start) / 60_000]);
 }
 
-describe("placeBlocks", () => {
-  const window = { start: now, end: now + 120 * MINUTE };
+it("25分の行動を2つ続けたら50分で10分休む", async () => {
+  expect(await focus([25, 25, 5])).toEqual([["focus", 0, 25], ["focus", 25, 25], ["break", 50, 10], ["focus", 60, 5]]);
+});
 
-  it("ふだんの日は 25分の集中と 5分の休憩を並べる", () => {
-    const { blocks } = placeBlocks({
-      now, noon, capacity: capacityFor("steady", 60), windows: [window],
-      steps: [step(), step({ stepId: "s2", stepTitle: "構成を書く" })],
-    });
-    expect(blocks.map((block) => [block.kind, (block.end - block.start) / MINUTE])).toEqual([
-      ["focus", 25], ["break", 5], ["focus", 25], ["break", 5],
-    ]);
-    expect(blocks[2]?.start).toBe(now + 30 * MINUTE);
-  });
+it("5分と45分でも同じ50分で休む", async () => {
+  expect(await focus([5, 45])).toEqual([["focus", 0, 5], ["focus", 5, 45], ["break", 50, 10]]);
+});
 
-  it("余裕が少ない日は休憩を長くし、軽い作業を先にして、重い作業を後半に置く", () => {
-    const { blocks } = placeBlocks({
-      now, noon, capacity: capacityFor("low", 35), windows: [window],
-      steps: [
-        step({ taskId: "heavy", stepId: "h", stepTitle: "考察を書く", load: "heavy" }),
-        step({ taskId: "normal", stepId: "n", stepTitle: "図を作る" }),
-        step({ taskId: "light", stepId: "l", stepTitle: "提出する", load: "light" }),
-      ],
-    });
-    const focus = blocks.filter((block) => block.kind === "focus");
-    expect(focus.map((block) => block.stepId)).toEqual(["l", "n", "h"]);
-    expect((blocks[1]?.end ?? 0) - (blocks[1]?.start ?? 0)).toBe(10 * MINUTE);
-  });
+it("帯より一段重い作業の直後は10分休み、重い作業を続けない", async () => {
+  const [first, pause, second] = await focus([25, 25], true);
+  expect(first).toEqual(["focus", 0, 25]);
+  expect(pause).toEqual(["break", 25, 10]);
+  expect(second?.[1]).toBeGreaterThanOrEqual(85);
+});
 
-  it("締切が 48 時間以内なら、余裕が少ない日でも重い作業を外さない", () => {
-    const { blocks } = placeBlocks({
-      now, noon, capacity: capacityFor("low", 35), windows: [window],
-      steps: [step({ stepId: "h", load: "heavy", dueAt: now + 20 * 60 * MINUTE })],
-    });
-    expect(blocks[0]?.stepId).toBe("h");
-  });
+it("途中の休憩を含めても、長い行動を実際の分数分だけ置く", async () => {
+  expect(await focus([80])).toEqual([["focus", 0, 50], ["break", 50, 10], ["focus", 60, 30]]);
+});
 
-  it("今日の持ち分を超えて同じタスクを置かない", () => {
-    const { blocks } = placeBlocks({
-      now, noon, capacity: capacityFor("good", 85), windows: [window],
-      steps: [1, 2, 3].map((n) => step({ stepId: `s${String(n)}`, todayActions: 2 })),
-    });
-    expect(blocks.filter((block) => block.kind === "focus")).toHaveLength(2);
-  });
-
-  it("過ぎた時刻には置かず、窓に収まらない一歩は置かない", () => {
-    const { blocks } = placeBlocks({
-      now, noon, capacity: capacityFor("steady", 60),
-      windows: [{ start: now - 60 * MINUTE, end: now + 20 * MINUTE }, { start: now + 60 * MINUTE, end: now + 90 * MINUTE }],
-      steps: [step()],
-    });
-    expect(blocks[0]?.start).toBe(now + 60 * MINUTE);
-  });
+it("分割できないほど短いすき間と過ぎた締切の後には入れない", async () => {
+  expect(await focus([25], false, "09:09")).toEqual([]);
+  expect(await focus([25], false, "08:59")).toEqual([]);
 });

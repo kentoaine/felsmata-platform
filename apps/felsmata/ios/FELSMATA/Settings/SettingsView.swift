@@ -37,11 +37,13 @@ struct SettingsView: View {
                 Section("会話") {
                     link("AI の利用", "hand.raised.fill", Theme.fill,
                          value: store.profile?.allowsAdditionalAI == true ? "追加あり" : nil) { AIConsentSettings() }
-                    link("電話の時刻", "phone.fill", Theme.fill, value: callTimes) { CallTimesSettings() }
+                    link("電話", "phone.fill", Theme.fill, value: store.profile.map(CallTimeSetting.summary) ?? "") { CallTimesSettings() }
                     link("会話のメモリ", "brain.head.profile", Theme.lavender) { MemorySettings() }
                     link("進め方", "slider.horizontal.3", Theme.blue) { WorkStyleSettings() }
                 }
                 Section("生活") {
+                    ReminderSettingsRow()
+                        .listRowBackground(Theme.surface2)
                     link("起床・就寝", "bed.double.fill", Theme.lavender, value: sleepTimes) { SleepSettings() }
                     link("生活の時間帯", "clock.fill", Theme.fill) { LifeBlockSettings() }
                     link("集中", "timer", Theme.blue, value: FocusShield.isOn ? "制限あり" : nil) { FocusSettings() }
@@ -54,6 +56,7 @@ struct SettingsView: View {
                             .background(Theme.surface)
                             .navigationTitle("タスクの取り込み")
                     }
+                    link("Watch の録音", "applewatch", Theme.lavender, value: CapturePermissions.summary) { WatchCaptureSettings() }
                     link("AI エージェント", "sparkles", Theme.lavender) { AgentSettings() }
                     link("チームへの共有", "person.2.fill", Theme.fill) { ShareSettings() }
                 }
@@ -87,7 +90,7 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-close")
                 }
             }
-            .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリ・生活の時間帯・食事と支度の設定を消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
+            .confirmationDialog("健康の数値・通話の文字起こし・会話のメモリ・生活の時間帯・食事と支度の設定・渡しかけの文章を消しますか？", isPresented: $confirmErase, titleVisibility: .visible) {
                 Button("消す", role: .destructive) {
                     do {
                         try store.eraseLocalRecords()
@@ -99,12 +102,6 @@ struct SettingsView: View {
                 Button("キャンセル", role: .cancel) {}
             }
         }
-    }
-
-    private var callTimes: String {
-        guard let profile = store.profile else { return "" }
-        return [CallTimeSetting(.morning, profile: profile).summary, CallTimeSetting(.evening, profile: profile).summary]
-            .compactMap { $0 }.joined(separator: "・")
     }
 
     private var sleepTimes: String {

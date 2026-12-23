@@ -13,13 +13,7 @@ struct TaskAddBar: View {
         VStack(alignment: .leading, spacing: 4) {
             if let suggestion = draft.suggestion {
                 chip(suggestion).disabled(saving)
-                if suggestion.starts {
-                    let reminder = suggestion.date.addingTimeInterval(5 * 60)
-                    Label("始めていなければ\(TaskMapping.dueText(reminder, now: .now, includingTime: true))ごろに電話が来ることがあります",
-                          systemImage: "phone")
-                        .font(.caption)
-                        .foregroundStyle(Theme.text2)
-                }
+                if suggestion.starts { TaskStartHint(start: suggestion.date) }
             }
             TaskFieldLimit(field: .title, text: draft.title)
             if failed {
@@ -75,13 +69,17 @@ struct TaskAddBar: View {
 
     private var entry: some View {
         HStack(spacing: 4) {
-            Button(action: openSheet) {
+            Menu {
+                Button("まとめて貼る", systemImage: "doc.on.clipboard") { store.intake.presented = .paste }
+                Button("詳しく追加", systemImage: "square.and.pencil", action: openSheet)
+            } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.text2)
                     .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .accessibilityLabel("詳しく追加")
+            .accessibilityLabel("追加の方法")
             TextField("タスクを追加", text: Binding(get: { draft.text }, set: {
                 draft.edit($0)
                 failed = false

@@ -42,14 +42,22 @@ export function scheduler(bindings: Env) {
   };
   const transaction = (run: (txn: typeof storage) => Promise<void>) => run(storage);
   const object = new CallScheduler({ storage: { ...storage, transaction } } as unknown as DurableObjectState, bindings);
-  return { object, values, alarmAt: () => alarmAt };
+  /** 無音の同期の予約。着信が1つも無い日も、朝と夜の前の1件だけが残る。 */
+  const syncAt = () => (values.get("sync") as { at: number } | undefined)?.at ?? null;
+  return { object, values, alarmAt: () => alarmAt, syncAt };
+}
+
+export async function schedulerWithQuestion(bindings: Env) {
+  const state = scheduler(bindings);
+  await state.object.setQuestion(Number.MAX_SAFE_INTEGER, 0);
+  return state;
 }
 
 /** 朝 8:01、夜なし、予定なし。テストの開始時刻（12/8 8:00）の 1 分後に朝が来る。 */
 export function rules(change: Partial<CallRulesInput> = {}) {
-  return callRulesInput.parse({
+  return { ringForCalls: true, ...callRulesInput.parse({
     timeZone: "Asia/Tokyo", morningMinutes: 481, eveningMinutes: null, bedtimeMinutes: 1440, busy: [], checkinAfter: [], ...change,
-  });
+  }) };
 }
 
 export const DAY = 86_400_000;

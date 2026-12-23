@@ -31,13 +31,15 @@ export const schedule = new Hono<AppEnv>()
     const scheduler = schedulerFor(c.env, c.var.user.userId);
     const input = c.req.valid("json");
     const [profile] = await c.var.db.select("fm_profiles",
-      "select=morning_call_auto,evening_call_auto,evening_call_minutes,wake_minutes,ai_consent_version,ai_consent_at",
-      profileRow.pick({ morning_call_auto: true, evening_call_auto: true, evening_call_minutes: true,
-        wake_minutes: true, ai_consent_version: true, ai_consent_at: true }));
+      "select=ring_for_calls,updated_at,morning_call_auto,evening_call_auto,evening_call_minutes,wake_minutes,ai_consent_version,ai_consent_at",
+      profileRow.pick({ ring_for_calls: true, morning_call_auto: true, evening_call_auto: true, evening_call_minutes: true,
+        wake_minutes: true, ai_consent_version: true, ai_consent_at: true }).extend({ updated_at: z.iso.datetime({ offset: true }).optional() }));
     if (input.aiConsent) input.aiConsent = !!profile && hasAIConsent(profile);
     if (!input.aiConsent) delete input.place;
     await scheduler.setRules({
       ...input,
+      ringForCalls: profile?.ring_for_calls ?? true,
+      ringUpdatedAt: profile?.updated_at ? Date.parse(profile.updated_at) : 0,
       morningCallAuto: profile?.morning_call_auto ?? true,
       eveningCallAuto: profile?.evening_call_auto ?? false,
       eveningMinutes: profile && input.eveningMinutes !== null ? profile.evening_call_minutes : input.eveningMinutes,

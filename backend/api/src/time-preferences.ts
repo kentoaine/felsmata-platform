@@ -1,12 +1,12 @@
-import { addDays, atLocal, localIso, type FreeWindow, type PendingStep } from "@felsmata/rhythm";
+import { addDays, atLocal, localIso, type FreeWindow, type TaskLoad } from "@felsmata/rhythm";
 import type { z } from "zod";
 import type { memoryContext } from "./memory-context";
 
 type TimeContext = Extract<z.infer<typeof memoryContext>, { contextKind: "time" }>["context"];
 export interface TimePreference { context: TimeContext; created_at: string }
-type Load = PendingStep["load"];
-type Bands = Record<Load, Record<TimeContext["stance"], FreeWindow[]>>;
-const loads: Load[] = ["light", "normal", "heavy"];
+export type Load = TaskLoad;
+export type Bands = Record<Load, Record<TimeContext["stance"], FreeWindow[]>>;
+export const loads: Load[] = ["light", "normal", "heavy"];
 const DAY = 1440;
 
 function append(windows: FreeWindow[], start: number, end: number) {
@@ -26,10 +26,6 @@ export function commonTimes(bands: Bands, stance: TimeContext["stance"], target:
 
 export function localInterval(w: FreeWindow, timeZone: string) {
   return { start: localIso(w.start, timeZone), end: localIso(w.end, timeZone) };
-}
-
-export function toWindow({ start, end }: { start: string; end: string }): FreeWindow {
-  return { start: Date.parse(start), end: Date.parse(end) };
 }
 
 export function timeBandsFor(date: string, timeZone: string, preferences: readonly TimePreference[] = []): Bands {

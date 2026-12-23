@@ -1,3 +1,4 @@
+import { ACTION_PLACES, AI_ASSISTS, ESTIMATE_SOURCES } from "@felsmata/rhythm";
 import { z } from "zod";
 import { memoryColumns } from "./memory-context";
 
@@ -13,6 +14,7 @@ export const profileRow = z.object({
   bedtime_minutes: z.number().int(),
   wake_minutes: z.number().int(),
   morning_call_minutes: z.number().int().nullable(),
+  ring_for_calls: z.boolean().optional(),
   morning_call_auto: z.boolean().optional(),
   evening_call_minutes: z.number().int().nullable(),
   evening_call_auto: z.boolean().optional(),
@@ -42,6 +44,13 @@ export const stepRow = z.object({
 });
 export type StepRow = z.infer<typeof stepRow>;
 
+export const taskOrigin = z.object({
+  kind: z.enum(["mail", "chat", "calendar", "document", "other"]),
+  label: z.string(),
+  excerpt: z.string().nullish(),
+  url: z.string().nullish(),
+});
+
 export const taskRow = z.object({
   id: uuid,
   category_id: uuid.nullable(),
@@ -54,6 +63,7 @@ export const taskRow = z.object({
   decompose_failed: z.boolean(),
   status: z.enum(["inbox", "open", "done"]),
   source: z.enum(["manual", "call", "watch", "import", "mcp", "team"]),
+  origin: taskOrigin.nullish(),
   created_at: z.string(),
   completed_at: z.string().nullable(),
   kind: z.string().nullish(),
@@ -84,6 +94,21 @@ export const taskWithSteps = taskRow.extend({
 });
 export type TaskWithSteps = z.infer<typeof taskWithSteps>;
 
+const demand = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+
+/** 行動1個の大きさ。ゴールと、大きさを付ける前に作った行動は null。 */
+export const actionSize = z.object({
+  minutes: z.number().int().nullable(),
+  minutes_source: z.enum(ESTIMATE_SOURCES).nullable(),
+  demand_cognitive: demand.nullable(),
+  demand_physical: demand.nullable(),
+  demand_emotional: demand.nullable(),
+  splittable: z.boolean().nullable(),
+  ai_assist: z.enum(AI_ASSISTS).nullable(),
+  place: z.enum(ACTION_PLACES).nullable(),
+});
+export type ActionSize = z.infer<typeof actionSize>;
+
 // 取りかかった時刻や計測情報は個人タスクの応答にも含めない。
 export const nodeRow = z.object({
   id: uuid,
@@ -96,19 +121,31 @@ export const nodeRow = z.object({
   done_at: timestamp.nullable(),
   origin: z.enum(["ai", "user"]),
   phase_key: z.string().nullable(),
+  ...actionSize.shape,
 });
 export type NodeRow = z.infer<typeof nodeRow>;
 
-/** 配置と通話では時間の見積もり・計測値を取得しない。旧工程の負荷は一歩の ID で引く。 */
+/** 配置と通話では、行動の大きさは取得し、タスク全体の見積もりと計測値は取得しない。旧工程の負荷は一歩の ID で引く。 */
 export const planningFields = taskRow.pick({
   id: true, title: true, goal: true, due_at: true, planned_at: true, load: true, status: true,
   created_at: true, completed_at: true, decompose_failed: true, kind: true, quantity: true,
-});
+}).extend({ updated_at: timestamp.optional() });
 export const planningNode = nodeRow.pick({
-  id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true,
+  id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, phase_key: true,
+}).extend(actionSize.shape).extend({ prep_requested: z.boolean().optional() });
+/** 分解のときに AI が作った選択式の質問のうち、本人がまだ答えていないもの。 */
+export const taskQuestionRow = z.object({
+  id: uuid,
+  question: z.string(),
+  options: z.string().array(),
+  position: z.number().int(),
 });
+export type TaskQuestionRow = z.infer<typeof taskQuestionRow>;
+
 export const planningTask = planningFields.extend({
   fm_task_nodes: planningNode.array().optional(),
+  fm_task_preparations: z.object({ node_id: uuid.nullable() }).array().optional(),
+  fm_task_questions: taskQuestionRow.array().optional(),
   fm_task_steps: stepRow.pick({ id: true, title: true, position: true, phase_id: true, done_at: true }).array(),
   fm_task_phases: phaseRow.pick({ id: true, load: true }).array().default([]),
 });
@@ -117,6 +154,7 @@ export type PlanningTask = z.infer<typeof planningTask>;
 export const taskWithTree = taskWithSteps.extend({
   updated_at: timestamp,
   fm_task_nodes: nodeRow.array(),
+  fm_task_questions: taskQuestionRow.array().default([]),
 });
 export type TaskWithTree = z.infer<typeof taskWithTree>;
 

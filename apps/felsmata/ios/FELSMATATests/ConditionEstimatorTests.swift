@@ -118,11 +118,13 @@ struct ConditionEstimatorVectorTests {
         #expect(estimate.headline == "睡眠が短め、予定のゆとりがほぼない")
     }
 
-    @Test func scheduleOnlyEstimateSaysSo() {
-        let estimate = ConditionEstimator.estimate(today: schedule(count: 2, busyMinutes: 90, late: 0, blockMinutes: 60),
+    @Test func anEmptyCalendarAloneNeverGivesALevel() {
+        let estimate = ConditionEstimator.estimate(today: schedule(count: 0, busyMinutes: 0, late: 0, blockMinutes: 0),
                                                    history: nights(420), sleepNeedMinutes: 420)
-        #expect(estimate.scheduleOnly)
+        #expect(estimate.score == nil && estimate.level == nil && estimate.headline == nil)
+        #expect(estimate.schedule.score == 100)
         #expect(estimate.sleep.status == .waiting)
+        #expect(ConditionInput(estimate) == nil)
     }
 
     @Test(arguments: [

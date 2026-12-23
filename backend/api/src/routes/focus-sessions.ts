@@ -1,9 +1,10 @@
-import { STEP_MINUTES } from "@felsmata/rhythm";
+import { MAX_FOCUS_MINUTES, STEP_MINUTES } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { HttpError } from "../http";
+import { placeTag } from "./plan";
 import { schedulerFor } from "../scheduler";
 import { markLinkedTeamTasksDoing } from "../team-progress";
 
@@ -26,7 +27,7 @@ const focusSession = z.object({
   stepId: z.uuid().toLowerCase().optional(),
   nodeId: z.uuid().toLowerCase().optional(),
   endReason: z.enum(["timer_done", "action_done", "stopped", "abandoned"]).optional(),
-  plannedMinutes: z.number().int().min(1).max(STEP_MINUTES).optional(),
+  plannedMinutes: z.number().int().min(1).max(MAX_FOCUS_MINUTES).optional(),
   startedAt: timestamp.refine((value) => {
     const ageMs = Date.now() - Date.parse(value);
     return ageMs >= -focusTimeLimits.maxStartLeadMs && ageMs <= focusTimeLimits.maxStartAgeMs;
@@ -34,6 +35,8 @@ const focusSession = z.object({
   endedAt: timestamp.optional(),
   pausedSeconds: z.int32().nonnegative().optional(),
   completed: z.boolean().optional(),
+  /** 始めたときの場所。最初に届いた値だけを残す。 */
+  place: placeTag.optional(),
 }).refine((input) => !input.completed || input.endedAt !== undefined, {
   path: ["endedAt"], error: "endedAt is required for a completed session",
 }).superRefine((input, ctx) => {
@@ -43,8 +46,8 @@ const focusSession = z.object({
   if (input.endReason && !input.nodeId && !input.stepId) {
     ctx.addIssue({ code: "custom", path: ["nodeId"], message: "終了理由を記録する行動を指定してください" });
   }
-  if (!input.nodeId && !input.endReason && (input.plannedMinutes === undefined || input.completed === undefined)) {
-    ctx.addIssue({ code: "custom", path: ["nodeId"], message: "旧形式では plannedMinutes と completed が必要です" });
+  if (!input.nodeId && !input.endReason && input.completed === undefined) {
+    ctx.addIssue({ code: "custom", path: ["nodeId"], message: "旧形式では completed が必要です" });
   }
   if ((input.endReason && !input.endedAt) || (input.nodeId && input.endedAt && !input.endReason)) {
     ctx.addIssue({ code: "custom", path: ["endReason"], message: "終了時刻と終了理由は一緒に指定してください" });
@@ -74,6 +77,11 @@ export const focusSessions = new Hono<AppEnv>()
       ...(input.endReason ? { p_end_reason: input.endReason } : {}),
     }, idRow.array());
     if (!session) throw new HttpError(404, "task_not_found");
+    if (input.place) {
+      await c.var.db.rpc("fm_set_focus_place", {
+        p_session_id: session.id, p_place_kind: input.place.kind, p_place_name: null,
+      }, z.unknown());
+    }
     if (input.endedAt === undefined) {
       await Promise.all([
         schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt)),

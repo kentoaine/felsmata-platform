@@ -98,6 +98,10 @@ final class LocalDatabase: Sendable {
     init(path: String?, owner: UUID? = nil) throws {
         self.owner = owner
         queue = try path.map { try DatabaseQueue(path: $0) } ?? DatabaseQueue()
+        try Self.migrator.migrate(queue)
+    }
+
+    static var migrator: DatabaseMigrator {
         var migrator = DatabaseMigrator()
         migrator.registerMigration("v1") { db in
             try db.create(table: DailyMetrics.databaseTableName) { table in
@@ -186,7 +190,13 @@ final class LocalDatabase: Sendable {
                 table.add(column: "excludedFromLearning", .boolean).notNull().defaults(to: false)
             }
         }
-        try migrator.migrate(queue)
+        migrator.registerMigration("planningPlaces") { db in try Self.migratePlanningPlaces(db) }
+        return migrator
+    }
+
+    static func migratePlanningPlaces(_ db: Database) throws {
+        try db.alter(table: SavedPlace.databaseTableName) { $0.add(column: "name", .text) }
+        try db.alter(table: LifeBlock.databaseTableName) { $0.add(column: "place", .text) }
     }
 
     static func onDevice(owner: UUID) throws -> LocalDatabase {

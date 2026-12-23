@@ -7,6 +7,20 @@ export class HttpError extends Error {
   }
 }
 
+export async function withinDeadline<T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+  const signal = AbortSignal.timeout(ms);
+  try {
+    signal.throwIfAborted();
+    const expired = new Promise<undefined>(resolve => {
+      signal.addEventListener("abort", () => { resolve(undefined); }, { once: true });
+    });
+    const result = await Promise.race([work(signal), expired]);
+    return signal.aborted ? undefined : result;
+  } catch {
+    return;
+  }
+}
+
 const MAX_BYTES = 64 * 1024;
 
 export async function readLimitedJson(response: Response, maxBytes = MAX_BYTES): Promise<unknown> {

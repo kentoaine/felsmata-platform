@@ -29,24 +29,25 @@ struct SkeletonBlock: View {
     }
 }
 
-/// ホームと同じ並び（日付・ひとこと・キャラクター・いまやる・今日の流れ）の骨組み。
+/// ホームと同じ並び（日付と余力・ひとこと・キャラクター・今やること・返事・このあと）の骨組み。
 struct HomeSkeleton: View {
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                SkeletonBlock(width: 72, height: 16)
+            HStack(spacing: 12) {
+                SkeletonBlock(width: 56, height: 16)
+                SkeletonBlock(width: 136, height: 32, radius: 16)
                 Spacer()
                 SkeletonBlock(width: 28, height: 28, radius: 14)
             }
             .frame(height: 44)
 
             SkeletonBlock(width: 190, height: 40, radius: 16)
-                .padding(.top, 6)
+                .padding(.top, 8)
 
             Image("full_neutral")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 204, height: 204)
+                .frame(width: 112, height: 112)
                 .opacity(0.35)
                 .background(Theme.glow.frame(width: 340, height: 340))
 
@@ -56,12 +57,17 @@ struct HomeSkeleton: View {
                 SkeletonBlock(width: 150, height: 14)
                 SkeletonBlock(height: 52, radius: Theme.buttonRadius)
             }
-            .padding(18)
+            .padding(20)
             .card()
-            .padding(.top, 4)
+            .padding(.top, 8)
 
-            SkeletonRows(count: 3)
-                .padding(.top, 20)
+            HStack(spacing: 8) {
+                ForEach(0..<3, id: \.self) { _ in SkeletonBlock(height: 48, radius: Theme.buttonRadius) }
+            }
+            .padding(.top, 12)
+
+            SkeletonRows(count: 2)
+                .padding(.top, 24)
 
             Spacer(minLength: 0)
         }

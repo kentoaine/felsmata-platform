@@ -4,7 +4,10 @@ import { sha256Hex } from "../src/hash";
 import type { BusyInterval, CallKind } from "../src/models";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeScheduler } from "./fake-scheduler";
-import { fakeDb, request, userId } from "./group-request";
+import { app } from "../src/index";
+import { Db } from "../src/db";
+import { relatedTaskMemories } from "../src/memory-search";
+import { background, fakeDb, request, userId } from "./group-request";
 
 const now = "2026-12-16T09:00:00+09:00";
 const model = "sarashina3-embedding";
@@ -22,8 +25,10 @@ const facts = Array.from({ length: 60 }, (_, i) => ({
 const matches = [...facts.slice(40, 41), ...facts.slice(20, 34).reverse(), ...facts.slice(2, 3)];
 const preferences = [
   { ...memory("場所の好み", 100), context_kind: "place", context: { place: "home", stance: "avoid", load: "heavy" } },
-  { ...memory("時間の好み", 200), context_kind: "time",
-    context: { startMinute: 700, endMinute: 900, weekdays: null, stance: "suits", load: "light" } },
+  {
+    ...memory("時間の好み", 200), context_kind: "time",
+    context: { startMinute: 700, endMinute: 900, weekdays: null, stance: "suits", load: "light" }
+  },
   ...Array.from({ length: 42 }, (_, i) => ({ ...memory("進め方" + String(i), i + 300), context_kind: "way", context: null })),
 ];
 const short = { ...memory("今週のこと"), kind: "short", expires_at: "2026-12-18T09:00:00+09:00" };
@@ -31,13 +36,13 @@ const vector = [3, 4, ...Array<number>(1534).fill(0)];
 const embedded = new TextEncoder().encode(JSON.stringify({ data: [{ embedding: vector }] }));
 const factLines = (rows: { body: string }[]) => rows.map(item => "覚えていること: " + item.body);
 const queryBody = z.strictObject({ model: z.literal(model), task_type: z.literal("RETRIEVAL_QUERY"), input: z.string() });
-const savedQuery = z.strictObject({ model: z.literal(model), text_hash: z.string(), used_at: z.iso.datetime(), embedding: z.number().array() });
+const savedQuery = z.strictObject({ model: z.literal(model), text_hash: z.string(), used_at: z.iso.datetime(), embedding: z.string() });
 const read = (init: RequestInit): unknown => JSON.parse(typeof init.body === "string" ? init.body : "null");
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function fixture(options: {
   consent?: string | null; consentAt?: string | null; key?: string; count?: number; tasks?: object[];
-  reply?: (init: RequestInit) => Response; search?: () => Response; cacheStatus?: number; style?: () => Response;
+  reply?: (init: RequestInit) => Response; search?: () => Response; cacheStatus?: number; slots?: number;
 } = {}) {
   const profile = {
     user_id: userId, display_name: "", life_context: "", bedtime_minutes: 1440, wake_minutes: 420,
@@ -45,12 +50,12 @@ function fixture(options: {
     ai_consent_version: options.consent === undefined ? AI_CONSENT_VERSION : options.consent,
     ai_consent_at: options.consentAt === undefined ? now : options.consentAt,
   };
+  const work = background();
   const cache = new Map<string, string>();
   let active = 0;
   let maxActive = 0;
   const db = fakeDb().mockImplementation((url, init) => {
     if (url.hostname === "api.elevenlabs.io") return Response.json({ token: "" });
-    if (url.hostname === "api.typesafe.ai" && options.style) return options.style();
     if (url.hostname === "api.sarashina.ai") {
       if (options.reply) return options.reply(init);
       active++;
@@ -88,18 +93,19 @@ function fixture(options: {
           return { id, text_hash };
         }));
       }
-      case "rpc/fm_search_call_memories": return options.search?.() ?? Response.json(matches);
+      case "rpc/fm_reserve_query_embeddings": return Response.json(options.slots ?? z.object({ p_count: z.int() }).parse(read(init)).p_count);
+      case "rpc/fm_related_task_memories": return options.search?.() ?? Response.json(matches);
       default: return Response.json([]);
     }
   });
   const sent = (path: string) => db.mock.calls.filter(([url]) => url.pathname.endsWith("/" + path));
   return {
-    sent, cache, maxActive: () => maxActive,
+    sent, cache, work, maxActive: () => maxActive,
     inputs: () => sent("embeddings").map(([, init]) => queryBody.parse(read(init)).input),
     async start(events: BusyInterval[] = [event("ゼミ")], kind: CallKind = "morning") {
       const response = await request("POST", "/v1/calls", {
         now, kind, events, localMemories: ["端末の控え", short.body],
-      }, { bindings: { ...fakeScheduler().bindings, SARASHINA_API_KEY: options.key ?? "fixture", TYPESAFE_API_KEY: options.style ? "fixture" : "" } });
+      }, { ctx: work.ctx, bindings: { ...fakeScheduler().bindings, SUPABASE_SERVICE_ROLE_KEY: "service-fixture", SARASHINA_API_KEY: options.key ?? "fixture" } });
       expect(response.status).toBe(201);
       const { variables } = z.object({ variables: z.object({ memory: z.string() }) }).parse(await response.json());
       const lines = variables.memory.split("\n");
@@ -108,150 +114,177 @@ function fixture(options: {
   };
 }
 
-it.each([
-  { consent: null }, { consent: "ai-v1" }, { consentAt: null }, { key: " " }, { count: 40 }, { count: 2 },
-])("未同意・設定なし・事実40件以下なら好みが多くても検索しない %#", async options => {
-  const state = fixture(options);
-  const { selected } = await state.start();
-  expect(selected).toEqual(factLines(facts.slice(0, options.count ?? 40)));
+it.each([{ consent: null }, { consent: "ai-v1" }, { consentAt: null }])("同意なしでは検索・外部送信しない %#", async options => {
+  const state = fixture({ ...options, tasks: [task("教材を読む")] });
+  expect((await state.start()).selected).toEqual(factLines(facts.slice(0, 40)));
+  expect(state.work.waits).toHaveLength(0);
   expect(state.inputs()).toEqual([]);
-  expect(state.sent("fm_query_embeddings")).toHaveLength(0);
-  expect(state.sent("fm_search_call_memories")).toHaveLength(0);
+  expect(state.sent("fm_related_task_memories")).toHaveLength(0);
 });
 
-it("問いがなければキャッシュも読まず、通話に渡す事実だけを40件に絞る", async () => {
-  const state = fixture({ tasks: [task("通院")] });
+it("対象外の文はタスク・予定ともに検索に使わず、新着は40件だけ読む", async () => {
+  const state = fixture({ tasks: [task("通院"), { ...task("資料"), goal: "血圧" }] });
   const result = await state.start([event("血圧"), event(" "), { ...event("除外"), noTaskOnly: true }]);
   expect(result.selected).toEqual(factLines(facts.slice(0, 40)));
-  expect(state.inputs()).toEqual([]);
+  expect(state.sent("fm_related_task_memories")).toHaveLength(0);
   expect(state.sent("fm_query_embeddings")).toHaveLength(0);
-  const memories = await request("GET", "/v1/memories");
-  const rows = z.object({ memories: z.array(z.object({ body: z.string() })) }).parse(await memories.json());
+  const response = await request("GET", "/v1/memories");
+  const rows = z.object({ memories: z.array(z.object({ body: z.string() })) }).parse(await response.json());
   expect(rows.memories).toHaveLength(40 + preferences.length + 1);
   expect(state.sent("fm_memories").filter(([url]) => url.searchParams.has("or")).map(([url]) => url.searchParams.get("limit")))
-    .toEqual(["41", "40"]);
+    .toEqual(["40", "40"]);
 });
 
-it("事実41件から検索順位の16件と重複しない最新8件を渡し、好み・短期・端末の行は従来どおり残す", async () => {
-  const state = fixture({ count: 41, tasks: [task("研究の課題")] });
-  const timeout = vi.spyOn(AbortSignal, "timeout");
-  const { selected, lines } = await state.start();
+it.each([0, 2, 40, 41])("事実が %i 件でも保存結果を読み、進め方と事実をそれぞれ先頭に移す", async count => {
+  const active = task("研究の課題");
+  const state = fixture({
+    count, tasks: [active], key: "", search: () =>
+      Response.json([preferences.at(-1), ...facts.slice(0, count).slice(-1)])
+  });
+  const { selected, lines } = await state.start([]);
+  expect(state.sent("fm_related_task_memories").map(([, init]) => read(init)))
+    .toEqual([{ p_task_ids: [active.id], p_query_hashes: [], p_model: model, p_limit: 16 }]);
+  expect(state.work.waits).toHaveLength(0);
+  expect(state.inputs()).toEqual([]);
+  if (count) expect(selected[0]).toBe("覚えていること: 教材" + String(count - 1));
+  expect(lines[lines.indexOf("【進め方】") + 1]).toBe("・進め方41");
+  expect(lines.filter(line => line === "・進め方41")).toHaveLength(1);
+});
+
+it("上位16件、重複しない最新8件、好み・短期・端末の行を残す。通話中の読み出しは RPC 1回", async () => {
+  const active = task("研究の課題");
+  const state = fixture({ tasks: [active] });
+  const { selected, lines } = await state.start([]);
   expect(selected).toEqual(factLines([...matches, ...facts.slice(0, 2), ...facts.slice(3, 9)]));
   expect(lines.filter(line => line.startsWith("・"))).toEqual(preferences.map(row => "・" + row.body));
   expect(lines.slice(-2)).toEqual(["最近のこと: 今週のこと", "本人の端末の記録: 端末の控え"]);
-  const search = state.sent("fm_search_call_memories");
-  expect(search).toHaveLength(1);
-  expect(search.map(([, init]) => read(init))).toEqual([{ p_model: model, p_limit: 16, p_query_ids: [...state.cache.values()] }]);
-  const requests = [...state.sent("embeddings"), ...state.sent("fm_query_embeddings"), ...search];
-  const signals = new Set(requests.map(([, init]) => init.signal));
-  expect(timeout.mock.calls.filter(([ms]) => ms === 1000)).toHaveLength(1);
-  expect(signals.size).toBe(1);
-  expect(signals.has(undefined)).toBe(false);
+  expect(state.sent("fm_related_task_memories")).toHaveLength(1);
+  expect(state.sent("completions")).toHaveLength(0);
+  expect(state.inputs()).toEqual([]);
 });
 
-it("対象の予定・未完了タスクの名前だけを並列に送り、同じ問いの本文は保存も再送もしない", async () => {
-  const state = fixture({ tasks: [
-    task("ゼミの資料"), task("体調の記録"), task("電話 03 0000 0000"), { ...task("完了済み"), status: "done", completed_at: now },
-  ] });
+it("着手の約束を先頭に未完了の ID を8つまで選び、DB に題名を送らない", async () => {
+  const target = task("着手を約束");
+  const rest = Array.from({ length: 10 }, (_, i) => ({ ...task("発表" + String(i)), planned_at: null }));
+  const earlier = { ...task("通院"), planned_at: "2026-12-16T08:20:00+09:00" };
+  const state = fixture({ tasks: [earlier, { ...task("完了済み"), status: "done", completed_at: now }, ...rest, target] });
+  await state.start([], "nudge");
+  const [search, ...others] = state.sent("fm_related_task_memories").map(([, init]) => read(init));
+  expect(others).toEqual([]);
+  const { p_task_ids: ids, ...query } = z.looseObject({ p_task_ids: z.string().array() }).parse(search);
+  expect(query).toEqual({ p_query_hashes: [], p_model: model, p_limit: 16 });
+  expect(ids[0]).toBe(target.id);
+  expect(new Set(ids).size).toBe(8);
+  expect(ids.slice(1).every(id => rest.some(row => row.id === id))).toBe(true);
+});
+
+it("今日の予定名のハッシュだけで検索し、未取得分は空き枠の範囲で並列に保存する", async () => {
+  const state = fixture({ slots: 2 });
   const events = [
     event("ゼミ"), event(" ゼミ　"), event("メール a@example.invalid"), event("病院"),
     { ...event("作業を置かない"), noTaskOnly: true },
     { title: "前日", start: "2026-12-16T02:00:00+09:00", end: "2026-12-16T04:00:00+09:00" },
     { title: "翌日", start: "2026-12-17T04:00:00+09:00", end: "2026-12-17T05:00:00+09:00" },
     { title: "日付をまたぐ予定", start: "2026-12-17T00:00:00+09:00", end: "2026-12-17T01:00:00+09:00" },
+    event("次の発表"),
   ];
   await state.start(events);
-  const first = state.inputs();
-  expect([...first].sort()).toEqual(["ゼミの資料", "ゼミ", "日付をまたぐ予定"].sort());
-  expect(state.maxActive()).toBe(3);
+  await state.work.finish();
+  expect(state.sent("fm_reserve_query_embeddings").map(([, init]) => read(init)))
+    .toEqual([{ p_user_id: userId, p_count: 3 }]);
+  expect(state.inputs()).toHaveLength(2);
+  expect(state.maxActive()).toBe(2);
   expect([...state.cache.keys()]).toEqual(await Promise.all(state.inputs().map(sha256Hex)));
-  const saved = state.sent("fm_query_embeddings").filter(([, init]) => init.method === "POST");
-  expect(saved.flatMap(([, init]) => savedQuery.array().parse(read(init))).map(row => row.embedding.slice(0, 2)))
-    .toEqual([[0.6, 0.8], [0.6, 0.8], [0.6, 0.8]]);
-  const { selected } = await state.start([...events, event("追加の予定")]);
-  expect(selected).toHaveLength(24);
-  expect(state.inputs()).toEqual([...first, "追加の予定"]);
-  await state.start(events);
-  expect(state.inputs()).toHaveLength(4);
-  expect(state.sent("fm_search_call_memories")).toHaveLength(3);
+  const hashes = await Promise.all(["ゼミ", "日付をまたぐ予定", "次の発表"].map(sha256Hex));
+  const search = z.object({ p_query_hashes: z.string().array() }).parse(read(state.sent("fm_related_task_memories")[0]?.[1] ?? {}));
+  expect(search.p_query_hashes.sort()).toEqual(hashes.sort());
   for (const [url, init] of state.sent("fm_query_embeddings")) {
-    expect(url.searchParams.get("select")).toBe("id,text_hash");
-    if (init.method === "PATCH") {
-      expect(url.searchParams.get("model")).toBe("eq." + model);
-      expect(z.strictObject({ used_at: z.iso.datetime() }).safeParse(read(init)).success).toBe(true);
-    } else {
+    expect(url.searchParams.get("select")).toBe("text_hash");
+    if (init.method === "POST") {
       expect(url.searchParams.get("on_conflict")).toBe("user_id,text_hash,model");
+      const saved = savedQuery.array().parse(read(init));
+      expect(saved.map(item => z.number().array().parse(JSON.parse(item.embedding)).slice(0, 2))).toEqual([[0.6, 0.8], [0.6, 0.8]]);
     }
-    expect(url.href + JSON.stringify(read(init))).not.toMatch(/ゼミ|予定|資料/u);
+    expect(url.href + JSON.stringify(read(init))).not.toMatch(/ゼミ|予定|発表/u);
   }
+  await state.start(state.inputs().map(event));
+  await state.work.finish();
+  expect(state.inputs()).toHaveLength(2);
+  expect(state.sent("fm_reserve_query_embeddings")).toHaveLength(1);
 });
 
-it("着手を約束したタスクを先頭に、重複や対象外の文を数えず8件まで送る", async () => {
-  const state = fixture({ tasks: [{ ...task("別の課題"), planned_at: null }, task("約束した課題")] });
-  const events = Array.from({ length: 10 }, (_, i) => event("発表" + String(i)));
-  await state.start([event("通院"), event("約束した課題"), ...events], "nudge");
-  expect(state.inputs()).toEqual(["約束した課題", ...events.slice(0, 7).map(item => item.title)]);
-  expect(state.maxActive()).toBe(8);
+it("予約枠がなければ予定名を送らず、検索結果は使う", async () => {
+  const state = fixture({ slots: 0 });
+  expect((await state.start()).selected).toHaveLength(24);
+  await state.work.finish();
+  expect(state.inputs()).toEqual([]);
 });
 
-it("通話の進め方を選んでいる間に検索し、該当が少ないときも直近の8件を補う", async () => {
+it("予定名の埋め込みを待たず通話を開始する", async () => {
   let release: (() => void) | undefined;
-  let parallel = false;
   const state = fixture({
-    style: () => new Response(new ReadableStream({
+    reply: () => new Response(new ReadableStream({
       start(controller) {
-        release = () => {
-          const answer = { type: "choice", choice: "one_only", probabilities: { confirm_all: 0.05, one_only: 0.9, reduce: 0.05 }, confidence: 0.85 };
-          controller.enqueue(new TextEncoder().encode(JSON.stringify({ model: "jev-1.13.0", answers: { style: answer } })));
-          controller.close();
-        };
+        release = () => { controller.enqueue(embedded); controller.close(); };
       },
-    })),
-    search: () => {
-      parallel = !!release;
-      release?.();
-      return Response.json(matches.slice(0, 1));
-    },
+    }))
   });
   const { selected } = await state.start();
-  expect(parallel).toBe(true);
+  expect(selected).toHaveLength(24);
+  expect(state.work.waits).toHaveLength(1);
+  expect(state.cache.size).toBe(0);
+  release?.();
+  await state.work.finish();
+  expect(state.cache.size).toBe(1);
+});
+
+it("検索の該当が少ないときは直近の8件を補う", async () => {
+  const state = fixture({ search: () => Response.json(matches.slice(0, 1)) });
+  const { selected } = await state.start();
+  await state.work.finish();
   expect(selected).toEqual(factLines([...matches.slice(0, 1), ...facts.slice(0, 8)]));
 });
 
 it.each([
-  { reply: () => new Response(null, { status: 429 }) }, { reply: () => new Response(null, { status: 403 }) },
-  { reply: () => Response.json({}) }, { cacheStatus: 500 }, { search: () => Response.json([]) },
-  { search: () => Response.json({}, { status: 503 }) }, { search: () => Response.json([short]) },
-])("外部または DB の失敗・検索結果なしでは201のまま直近40件を渡す %#", async options => {
+  { search: () => Response.json([]) }, { search: () => Response.json({}, { status: 503 }) }, { search: () => Response.json([short]) },
+  { search: () => Response.json([memory("体調の話"), memory("架空町1-2-3")]) },
+])("DB の失敗・結果なし・不適切な記憶では直近40件に戻る %#", async options => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const state = fixture(options);
-  expect((await state.start()).selected).toEqual(factLines(facts.slice(0, 40)));
-  if (options.reply) {
-    expect(state.inputs()).toEqual(["ゼミ"]);
-    expect(state.sent("fm_search_call_memories")).toHaveLength(0);
-  }
+  const state = fixture({ ...options, tasks: [task("ゼミ")] });
+  expect((await state.start([])).selected).toEqual(factLines(facts.slice(0, 40)));
 });
 
-it("応答が完了しなくても共有の1秒で打ち切り、検索をせず通話を始める", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const state = fixture({ reply: init => new Response(new ReadableStream({
-    start(controller) {
-      init.signal?.addEventListener("abort", () => { controller.error(new Error("timeout")); });
-    },
-  })) });
-  const { selected } = await state.start();
-  expect(selected).toEqual(factLines(facts.slice(0, 40)));
-  expect(state.sent("embeddings")[0]?.[1].signal?.aborted).toBe(true);
-  expect(state.sent("fm_search_call_memories")).toHaveLength(0);
-});
-
-it("検索 RPC が期限後に返した結果も通話には使わない", async () => {
+it("検索が期限を過ぎた場合も201を返す", async () => {
   const deadline = new AbortController();
-  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 1000 ? deadline.signal : new AbortController().signal);
-  const state = fixture({ search: () => {
-    deadline.abort();
-    return Response.json(matches);
-  } });
-  expect((await state.start()).selected).toEqual(factLines(facts.slice(0, 40)));
-  expect(state.sent("fm_search_call_memories")[0]?.[1].signal).toBe(deadline.signal);
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 500 ? deadline.signal : new AbortController().signal);
+  const state = fixture({ tasks: [task("発表")], search: () => { deadline.abort(); return Response.json(matches); } });
+  expect((await state.start([])).selected).toEqual(factLines(facts.slice(0, 40)));
+  expect(state.sent("fm_related_task_memories")[0]?.[1].signal).toBe(deadline.signal);
+});
+
+it("共通入口はタスクの重複と件数を制限し、本文を送信しない", async () => {
+  const calls: unknown[] = [];
+  const db = new Db("https://db.example.invalid", "fixture", "fixture", (_, init) => {
+    calls.push(read(init));
+    return Promise.resolve(Response.json(matches.slice(0, 3)));
+  });
+  const id = crypto.randomUUID();
+  expect(await relatedTaskMemories(db, [])).toEqual([]);
+  expect(await relatedTaskMemories(db, [id, id], { limit: 3 })).toEqual(matches.slice(0, 3));
+  expect(calls).toEqual([{ p_task_ids: [id], p_query_hashes: [], p_model: model, p_limit: 3 }]);
+});
+
+it("件数 API は本人の JWT で1回だけ読み、追加の文章や利用者の指定を透過しない", async () => {
+  const item = { taskId: crypto.randomUUID(), linkCount: 0, lastCalculatedAt: null };
+  const counts = { memoryCount: 4, embeddedMemoryCount: 3, taskCount: 1, embeddedTaskCount: 0, lastCalculatedAt: null, lastEmbeddedAt: now };
+  const db = fakeDb({ ...counts, body: "非公開", tasks: [{ ...item, title: "題名", goal: "目的" }] });
+  const route = "/v1/memories/search-status";
+  expect((await app.request(route)).status).toBe(401);
+  const response = await request("GET", route + "?user_id=" + crypto.randomUUID());
+  expect(response.status).toBe(200);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toEqual({ ...counts, tasks: [item] });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, read(init)])).toEqual([
+    ["/rest/v1/rpc/fm_memory_search_status", { p_model: model }],
+  ]);
 });

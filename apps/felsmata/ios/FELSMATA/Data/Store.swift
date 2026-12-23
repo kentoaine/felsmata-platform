@@ -1,23 +1,6 @@
 import os
 import SwiftUI
 
-/// 端末から読むもの。テストとプレビューでは固定の値に差し替える。
-struct DeviceSources {
-    var healthMetrics: (_ days: Int) async -> [DailyMetrics]
-    var events: (_ from: Date, _ to: Date) -> [BusyInterval]
-    var currentPlace: @MainActor () -> PlaceReading?
-    /// カレンダーを読めないとき、予定の軸は「ゆとりあり」ではなく「未連携」にする。
-    var calendarAvailable: () -> Bool = { true }
-    var cycleStarts: (_ now: Date) async -> [String] = { _ in [] }
-
-    static let live = DeviceSources(
-        healthMetrics: { days in (try? await HealthReader().metrics(days: days)) ?? [] },
-        events: CalendarReader().events,
-        currentPlace: { PlaceReader.shared.currentPlace },
-        calendarAvailable: { CalendarReader.isAuthorized },
-        cycleStarts: { now in (try? await CycleReader().cycleStarts(now: now)) ?? [] })
-}
-
 @MainActor
 @Observable
 final class Store {
@@ -27,10 +10,17 @@ final class Store {
 
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
+    let reminderAccess = ReminderAccess()
+    @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
+    @ObservationIgnored private(set) lazy var replies = DayReplies(owner: database.owner)
+    @ObservationIgnored private(set) lazy var questionNotices = QuestionNotices(owner: database.owner)
+    /// 通知から開いた質問。ホームの一番上に置く。
+    var openedQuestion: String?
     let focusTracker: FocusTracker
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
     var showsSettings = false
+    var showsCapacity = false
     var showsAIIntroduction = false
     var cheerCount = 0
     var tasks: [TaskItem] = []
@@ -41,8 +31,11 @@ final class Store {
     var lifeBlocks: [LifeBlock] = []
     var lifeRoutine = LifeRoutine()
 
-    var profile: ProfileDTO?
+    var profile: ProfileDTO? {
+        didSet { updateFocusPlaceAccess() }
+    }
     var plan: DayPlanDTO?
+    var planFailed = false
     var condition: ConditionEstimate?
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
@@ -59,19 +52,28 @@ final class Store {
     @ObservationIgnored let sources: DeviceSources
     @ObservationIgnored let lifecycleRefresh = LifecycleRefresh()
     @ObservationIgnored private(set) lazy var agentConnections = AgentConnections(api: api)
+    let intake = ContextIntake()
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []
-    @ObservationIgnored private var taskRows: [TaskDTO] = []
+    @ObservationIgnored private(set) var taskRows: [TaskDTO] = [] { didSet { planRequest += 1 } }
     @ObservationIgnored var taskListUpdate: Task<Void, Never>?
     @ObservationIgnored private var pendingProgress: [UUID: [TaskProgress]] = [:]
     @ObservationIgnored private var progressSaves: [UUID: Task<Void, Never>] = [:]
-    @ObservationIgnored private(set) var events: [BusyInterval] = []
+    @ObservationIgnored private(set) var events: [BusyInterval] = [] {
+        didSet { if database.owner != nil { PlaceReader.shared.calendarChanged(in: self) } }
+    }
     @ObservationIgnored var lookahead = Lookahead()
     var editingTrees: Set<UUID> = []
-    @ObservationIgnored private var sentSchedule: LifeBlockSchedule.Plan?
-    @ObservationIgnored private var planRequest = 0
+    @ObservationIgnored var sentSchedule: LifeBlockSchedule.Plan?
+    @ObservationIgnored var planRequest = 0
     @ObservationIgnored var callScheduleWrite: Task<Bool, Never>?
-    @ObservationIgnored var schedulingStopped = false
+    @ObservationIgnored var schedulingStopped = false {
+        didSet {
+            guard schedulingStopped else { return }
+            placeSuggestions.clear()
+            Task { await questionNotices.update(nil, task: nil, hours: nil, now: sources.now()) }
+        }
+    }
     @ObservationIgnored var sendingEventTasks = false
     @ObservationIgnored private var ouraNights: [OuraNight] = []
     @ObservationIgnored private var lastConditionUpload: ConditionUpload?
@@ -82,24 +84,13 @@ final class Store {
         focusTracker = FocusTracker(api: api, owner: database.owner)
         self.database = database
         self.sources = sources
+        focusTracker.placeAccess = { [weak self] in self?.focusPlaceAccess ?? .denied }
     }
 
     // MARK: - 画面から読む値
 
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
 
-    var openTasks: [TaskItem] {
-        let order = plan?.blocks.compactMap(\.taskId) ?? []
-        return tasks.filter { !$0.isDone }.sorted { left, right in
-            (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
-        }
-    }
-
-    var nextAction: (task: TaskItem, action: TaskNode)? {
-        plan?.nextAction?.resolve(in: tasks)
-    }
-
-    var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
     var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
     var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
 
@@ -114,11 +105,14 @@ final class Store {
     // MARK: - 読み込み
 
     func load() async {
+        releaseReaction()
+        if reminderAccess.status == nil { await updateReminderAccess() }
         await updateTaskList { [self] in await loadTaskList() }
         guard isLoaded, !failed, !Task.isCancelled else { return }
         await refreshDay()
         await refreshCalls()
         await refreshTeamOffers()
+        await refreshContext()
     }
 
     private func loadTaskList() async {
@@ -130,7 +124,7 @@ final class Store {
             async let list: TasksResponse = api.get("/v1/tasks")
             let (meResponse, taskResponse) = try await (me, list)
             profile = meResponse.profile
-            apply(taskResponse)
+            apply(taskResponse, now: sources.now())
             failed = false
             isLoaded = true
             restoreFocus()
@@ -141,18 +135,24 @@ final class Store {
     }
 
     func calendarChanged(now: Date = .now) async {
-        guard let profile else { return }
-        let start = Calendar.current.startOfDay(for: now)
-        events = sources.events(start, start.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60 + 12 * 3600)))
+        guard profile != nil else { return }
         async let calls = scheduleCalls(now: now)
-        refreshFutureBusy(now: now)
+        readPlanCalendar(now: now)
         await refreshPlan(now: now)
         _ = await calls
     }
 
-    /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
-    func refreshDay(now: Date = .now) async {
+    func readPlanCalendar(now: Date) {
         guard let profile else { return }
+        let start = Calendar.current.startOfDay(for: now)
+        events = sources.events(start, start.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60 + 12 * 3600)))
+        refreshFutureBusy(now: now)
+    }
+
+    /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
+    func refreshDay(now: Date? = nil) async {
+        guard let profile else { return }
+        let now = now ?? sources.now()
         let calendar = Calendar.current
         let startOfDay = calendar.startOfDay(for: now)
         let awakeFrom = startOfDay.addingTimeInterval(TimeInterval(profile.wakeMinutes * 60))
@@ -223,27 +223,27 @@ final class Store {
         await scheduleCalls(now: now)
     }
 
-    func refreshPlan(now: Date = .now) async {
+    func clearPlannedPlaces() {
+        stopSharingPlaces()
         planRequest += 1
-        let request = planRequest
-        let body = planRequestBody(now: now)
-        guard var day: DayPlanDTO = try? await api.send("POST", "/v1/plan/today", body.input), request == planRequest else { return }
-        for i in day.events.indices where body.schedule.events.indices.contains(i) {
-            let local = body.schedule.events[i]
-            if Timestamp.format(local.start) == Timestamp.format(day.events[i].start),
-               Timestamp.format(local.end) == Timestamp.format(day.events[i].end) { day.events[i].title = local.title }
+        sentSchedule?.currentPlace = nil
+        events = events.map { source in
+            var event = source
+            event.place = nil
+            return event
         }
-        plan = day
-        sentSchedule = body.schedule
-        rebuild(now: now)
-        if database.owner != nil && !schedulingStopped { await FocusReminders.schedule(plan: day, tasks: taskRows, now: now) }
+        if var day = plan {
+            for i in day.blocks.indices { day.blocks[i].where = nil }
+            plan = day
+        }
+        for i in timeline.indices { timeline[i].place = nil }
     }
 
-    private func apply(_ response: TasksResponse) {
+    func apply(_ response: TasksResponse, now: Date) {
         categoryRows = response.categories
         taskRows = response.tasks
         completedPageIsFull = response.completedPageIsFull
-        rebuild(now: .now)
+        rebuild(now: now)
     }
 
     func rebuild(now: Date, replaceEmptyTimeline: Bool = false) {
@@ -257,17 +257,12 @@ final class Store {
                 }
                 return task
             }
-        inbox = taskRows.filter { $0.status == "inbox" }
-            .map { InboxItem(id: $0.id, title: $0.title, symbol: TaskMapping.inboxSymbol(source: $0.source)) }
+        inbox = taskRows.compactMap(TaskMapping.inboxItem)
         guard let plan else { return }
         let slots = Timeline.slots(plan: plan, tasks: taskRows, now: now, sentSchedule: sentSchedule, lifeBlocks: lifeBlocks)
         if replaceEmptyTimeline || Timeline.shouldReplaceTimeline(with: slots, planDate: plan.date, now: now) {
             timeline = slots
         }
-    }
-
-    private func replace(_ task: TaskDTO) {
-        mergeTasks([task])
     }
 
     func mergeTasks(_ rows: [TaskDTO]) {
@@ -278,12 +273,12 @@ final class Store {
                 taskRows.append(task)
             }
         }
-        rebuild(now: .now)
+        rebuild(now: sources.now())
     }
 
     func removeTask(_ id: UUID) {
         taskRows.removeAll { $0.id == id }
-        rebuild(now: .now)
+        rebuild(now: sources.now())
     }
 
     @discardableResult
@@ -294,7 +289,7 @@ final class Store {
                 failed = false
             } catch {
                 failed = true
-                rebuild(now: .now)
+                rebuild(now: sources.now())
                 await load()
             }
         }
@@ -320,7 +315,7 @@ final class Store {
         let save = Task {
             while let progress = pendingProgress[taskID]?.first {
                 await attempt { [self] in
-                    replace(try await saveProgress(progress, in: taskID))
+                    mergeTasks([try await saveProgress(progress, in: taskID)])
                     if pendingProgress[taskID]?.isEmpty == true { await refreshPlan() }
                 }.value
             }
@@ -345,14 +340,14 @@ final class Store {
         let created: CategoryDTO = try await api.send("POST", "/v1/categories", ["name": name, "color": color])
         if let existing = categories.first(where: { $0.serverID == created.id }) { return existing }
         categoryRows.append(created)
-        rebuild(now: .now)
+        rebuild(now: sources.now())
         return created.category
     }
 
     func accept(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
         attempt { [self] in
-            replace(try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open")))
+            mergeTasks([try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open"))])
             await refreshPlan()
         }
     }
@@ -374,11 +369,11 @@ final class Store {
         }
     }
 
-    func update(_ patch: ProfilePatch) async throws {
+    func update(_ patch: ProfilePatch, now: Date = .now) async throws {
         let response: MeResponse = try await api.send("PUT", "/v1/me", patch)
         profile = response.profile
         categoryRows = response.categories
-        rebuild(now: .now)
-        if patch.aiConsent != nil { await scheduleCalls(now: .now) }
+        rebuild(now: now)
+        if patch.aiConsent != nil { await calendarChanged(now: now) }
     }
 }

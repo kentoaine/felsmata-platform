@@ -89,7 +89,8 @@ struct PlaceRegionTests {
         await receive(entry, authorized: true, places: [place])
         #expect(sources.currentPlace() == nil)
         #expect(await transport.sent == [[], [end]])
-        #expect(await server.requests == ["GET /v1/me", "PUT /v1/calls/schedule", "PUT /v1/calls/schedule"])
+        let refresh = ["GET /v1/tasks", "POST /v1/plan/today", "PUT /v1/calls/schedule"]
+        #expect(await server.requests.sorted() == (["GET /v1/me"] + refresh + refresh).sorted())
 
         visits.clear()
         store.profile = nil

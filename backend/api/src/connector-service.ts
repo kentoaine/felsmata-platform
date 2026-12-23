@@ -5,12 +5,17 @@ import { discordConnector } from "./discord";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { lineConnector } from "./line";
+import { embeddingJob, rankingJob } from "./memory-ranking";
 import { noticeDecision, type NoticeKey, type NoticeResult } from "./notice";
+import { EMBEDDING_MODEL } from "./sarashina";
 import { slackConnector } from "./slack";
 
 type Channel = { revision: number; id: string; name: string };
 const noticeTarget = z.strictObject({ ...target.shape, display_name: z.string() });
 const noticeArgs = ({ group_id, user_id, day }: NoticeKey) => ({ p_group_id: group_id, p_user_id: user_id, p_day: day });
+type MemoryScope = { userId?: string; taskId?: string };
+type QueryScope = { userId: string } | { tokenHash: string };
+const memoryArgs = (scope: MemoryScope) => ({ p_user_id: scope.userId ?? null, p_task_id: scope.taskId ?? null });
 
 function serviceDb(env: Env) {
   const key = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
@@ -20,6 +25,23 @@ function serviceDb(env: Env) {
     db.rpc("fm_group_connector_disable", { p_group_id: groupId, p_provider: name, p_revision: revision },
       z.unknown(), AbortSignal.timeout(5000));
   return {
+    expireReactions: () => db.rpc("fm_expire_action_reactions", {}, z.unknown(), AbortSignal.timeout(5000)),
+    memory: {
+      claimEmbedding: (scope: MemoryScope, signal: AbortSignal) =>
+        db.rpc("fm_claim_embedding", memoryArgs(scope), embeddingJob.nullable(), signal),
+      finishEmbedding: (ticket: string, embedding: number[] | null, signal: AbortSignal) =>
+        db.rpc("fm_finish_embedding", { p_ticket: ticket, p_model: EMBEDDING_MODEL,
+          p_embedding: embedding && JSON.stringify(embedding) }, z.boolean(), signal),
+      reserveQueries: (scope: QueryScope, count: number, signal: AbortSignal) =>
+        db.rpc("fm_reserve_query_embeddings", {
+          p_count: count, p_user_id: "userId" in scope ? scope.userId : null,
+          p_token_hash: "tokenHash" in scope ? scope.tokenHash : undefined,
+        }, z.int().min(0).max(count), signal),
+      claimRank: (scope: MemoryScope, signal: AbortSignal) =>
+        db.rpc("fm_claim_memory_rank", memoryArgs(scope), rankingJob.nullable(), signal),
+      finishRank: (ticket: string, scores: number[], signal: AbortSignal) =>
+        db.rpc("fm_finish_memory_rank", { p_ticket: ticket, p_scores: scores }, z.boolean(), signal),
+    },
     connector: (name: Provider) => ({
       target: async (groupId: string) => {
         const [row] = await db.rpc("fm_group_connector_target", { p_group_id: groupId, p_provider: name }, target.array());
@@ -62,8 +84,16 @@ export function connectorService(env: Env, name: Provider) {
   return service.connector(name);
 }
 
+export async function expireActionReactions(env: Env) {
+  await serviceDb(env)?.expireReactions();
+}
+
 export function noticeService(env: Env) {
   return serviceDb(env)?.notices;
+}
+
+export function memoryService(env: Env) {
+  return serviceDb(env)?.memory;
 }
 
 export async function configure(env: Env, name: Provider): Promise<Connector> {

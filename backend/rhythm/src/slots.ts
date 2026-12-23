@@ -29,7 +29,8 @@ export function remainingActions(task: TaskItem): number {
 }
 
 /** 起床から寝る準備までの、予定と食事に埋まっていない時間。 */
-export function freeIntervals(input: RhythmInput, wakeToday: number, windDown: number, meals: MealTimes, preparation: Interval[] = []): Interval[] {
+export function freeIntervals(input: RhythmInput, wakeToday: number, windDown: number, meals: MealTimes,
+  preparation: Interval[] = [], minMinutes = MIN_SLOT_MINUTES): Interval[] {
   const busy: Interval[] = [
     ...busyBetween(input.events, wakeToday, windDown),
     [meals.breakfast, meals.breakfast + (meals.breakfastQuick ? 10 : 20) * MINUTE],
@@ -38,7 +39,7 @@ export function freeIntervals(input: RhythmInput, wakeToday: number, windDown: n
   ];
   const { rest, travel } = calendarHolds(input, wakeToday, windDown, busy);
   const noTasks = intervalsBetween(input.noTaskIntervals ?? [], wakeToday, windDown);
-  return gaps([...busy, ...noTasks, ...rest, ...travel, ...preparation], wakeToday, windDown, MIN_SLOT_MINUTES);
+  return gaps([...busy, ...noTasks, ...rest, ...travel, ...preparation], wakeToday, windDown, minMinutes);
 }
 
 export function workingIntervals(input: RhythmInput, resolved: ResolvedDay, pins: FreeSlot[]) {

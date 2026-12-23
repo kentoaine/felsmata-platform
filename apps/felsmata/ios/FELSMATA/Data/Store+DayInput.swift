@@ -14,6 +14,32 @@ extension CallKind {
 
 /// 計画と通話の開始に送る「今日の入力」を端末の状態から組み立てる。
 extension Store {
+    var openTasks: [TaskItem] {
+        let order = plan?.blocks.compactMap(\.taskId) ?? []
+        return tasks.filter { !$0.isDone }.sorted { left, right in
+            (order.firstIndex(of: left.id) ?? .max) < (order.firstIndex(of: right.id) ?? .max)
+        }
+    }
+
+    var nextEvent: BusyInterval? { Timeline.nextEvent(in: events, now: .now) }
+
+    var canSharePlace: Bool {
+        !schedulingStopped && profile?.allowsAdditionalAI == true && sources.locationAvailable()
+    }
+
+    func sharedPlace(at now: Date) -> PlaceTag? {
+        guard canSharePlace, let label = sources.currentPlace()?.current(at: now) else { return nil }
+        return PlaceTag(kind: label.kind)
+    }
+
+    var plannedPlaceIDs: Set<UUID> {
+        guard sources.calendarAvailable(), let window = LifeBlockSchedule.planWindow(now: .now) else { return [] }
+        return Set(events.compactMap { event in
+            guard event.start < window.upperBound, event.end > window.lowerBound else { return nil }
+            return event.place?.savedID
+        })
+    }
+
     static func offerRest(_ metrics: [DailyMetrics], now: Date) -> Bool {
         let day = Timestamp.planDay(now)
         guard let row = metrics.last(where: { $0.day == day }), let start = row.sleepStart, let end = row.sleepEnd,
@@ -25,11 +51,34 @@ extension Store {
         return (Self.sleepNeedMinutes - asleep).rounded() >= 60
     }
 
+    /// 計画に渡す休みの区分。「元気」は本人の言葉を優先し、抑える日の印は区分に畳む。
+    func sharedRest(at now: Date) -> RestLevel {
+        if replies.feeling(at: now) == .good { return .usual }
+        return RestLevel.judge(metrics: metrics, day: Timestamp.planDay(now))
+            .easing(lookahead.day == Timestamp.day(now) && lookahead.easeToday)
+    }
+
+    /// 今日の活動の始まり。起きた時刻を30分単位に切り捨てる。
+    static func dayStart(_ metrics: [DailyMetrics], now: Date) -> Date? {
+        let day = Timestamp.planDay(now)
+        guard let end = metrics.last(where: { $0.day == day })?.sleepEnd, end <= now, Timestamp.planDay(end) == day else { return nil }
+        return Date(timeIntervalSince1970: (end.timeIntervalSince1970 / 1800).rounded(.down) * 1800)
+    }
+
     func planRequestBody(now: Date, callTitleWindow: Range<Date>? = nil) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        let schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now, readEvents: sources.events)
+        var schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now,
+                                              readEvents: { [sources] in sources.events($0, $1) })
+        let places = canSharePlace ? PlanningPlaces(now: now, reading: sources.currentPlace(), events: events,
+                                                   blocks: lifeBlocks, calendarAvailable: sources.calendarAvailable()) : nil
+        schedule.currentPlace = places?.current
         var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now),
-                             routine: lifeRoutine, callTitleWindow: callTitleWindow)
-        if lookahead.day == Timestamp.day(now) { input.easeToday = lookahead.easeToday ? true : nil }
+                             routine: lifeRoutine, callTitleWindow: callTitleWindow, planningPlaces: places)
+        input.rest = sharedRest(at: now)
+        input.dayStart = Self.dayStart(metrics, now: now)
+        input.tiredAt = replies.tiredAt(at: now)
+        input.lighterUntil = replies.lighterUntil(at: now)
+        let declined = replies.declinedActions(at: now)
+        input.declined = declined.isEmpty ? nil : declined
         if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
         return (input, schedule)
     }

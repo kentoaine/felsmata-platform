@@ -89,15 +89,22 @@ struct ScheduleContextTests {
 private actor ScheduleTransport {
     let server = SampleServer()
     private(set) var bodies: [Data] = []
+    private(set) var plans: [Data] = []
     private(set) var devices: [URLRequest] = []
     private let waitForProfile: @Sendable () async -> Void
+    private let beforePlan: @Sendable () async throws -> Void
 
-    init(waitForProfile: @escaping @Sendable () async -> Void = {}) {
+    init(waitForProfile: @escaping @Sendable () async -> Void = {}, beforePlan: @escaping @Sendable () async throws -> Void = {}) {
         self.waitForProfile = waitForProfile
+        self.beforePlan = beforePlan
     }
 
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         if request.httpMethod == "GET", request.url?.path == "/v1/me" { await waitForProfile() }
+        if request.httpMethod == "POST", request.url?.path == "/v1/plan/today" {
+            plans.append(try #require(request.httpBody))
+            try await beforePlan()
+        }
         if request.httpMethod == "PUT", request.url?.path == "/v1/calls/schedule" {
             bodies.append(try #require(request.httpBody))
         }
@@ -122,16 +129,16 @@ struct BackgroundSyncTests {
         return Store(api: api, database: try LocalDatabase(path: nil), sources: sources)
     }
 
-    @Test func coldAndWarmSyncUseOnlyTheProfileCalendarAndLocalDatabase() async throws {
+    @Test func coldAndWarmSyncRefreshTasksAndPlanWithoutReadingHealthOrSendingTitles() async throws {
         let calendar = Calendar.current
         let day = calendar.startOfDay(for: Date.now)
         let now = day.addingTimeInterval(12 * 3600)
         let transport = ScheduleTransport()
         var events = [BusyInterval(start: now, end: now.addingTimeInterval(3600), title: "端末の予定")]
+        var ranges: [Range<Date>] = []
         let subject = try store(transport, events: { from, to in
-            #expect(from == now.addingTimeInterval(-EventEnd.callDelay))
-            #expect(to == now.addingTimeInterval(7 * 86_400))
-            return events
+            ranges.append(from..<to)
+            return events.filter { $0.end > from && $0.start < to }
         })
         let block = LifeBlock(kind: .other, name: "端末の時間帯", schedule: .once(start: now, end: now.addingTimeInterval(600)))
         try subject.database.save(block)
@@ -141,10 +148,22 @@ struct BackgroundSyncTests {
         }
         try subject.database.save(rows)
         #expect(await BackgroundSync.run(now: now) { subject } == .newData)
+        #expect(!subject.openTasks.isEmpty && subject.plan != nil)
+        #expect(subject.plan?.events.first?.title == events.first?.title)
+        let callRange = now.addingTimeInterval(-EventEnd.callDelay)..<now.addingTimeInterval(7 * 86_400)
+        #expect(ranges.contains(callRange))
+        #expect(ranges.contains(FutureBusy.window(now: now)))
+        let data = try #require(await transport.plans.first)
+        let plan = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let busy = try #require(plan["events"] as? [[String: Any]])
+        #expect(!busy.isEmpty && busy.allSatisfy { $0["title"] == nil })
+        #expect(plan["sleep"] == nil && plan["place"] == nil)
+        #expect(!String(decoding: data, as: UTF8.self).contains(block.name))
         events = []
         #expect(await BackgroundSync.run(now: now) { subject } == .newData)
         #expect(!subject.isLoaded)
-        #expect(await transport.server.requests == ["GET /v1/me", "PUT /v1/calls/schedule", "PUT /v1/calls/schedule"])
+        let refresh = ["GET /v1/tasks", "POST /v1/plan/today", "PUT /v1/calls/schedule"]
+        #expect(await transport.server.requests.sorted() == (["GET /v1/me"] + refresh + refresh).sorted())
         let sent = await transport.bodies
         let firstBody = try #require(sent.first)
         let lastBody = try #require(sent.last)
@@ -160,6 +179,21 @@ struct BackgroundSyncTests {
         #expect(last["busy"] as? [[String: String]] == [])
         #expect(Set(first.keys) == ["timeZone", "morningMinutes", "eveningMinutes", "bedtimeMinutes", "busy", "avoidCalls",
                                    "checkinAfter", "wakeMinutesByWeekday", "aiConsent"])
+    }
+
+    @Test func coldSyncKeepsTheNightAlreadyJudgedToday() async throws {
+        let now = Calendar.current.startOfDay(for: .now).addingTimeInterval(12 * 3600)
+        let transport = ScheduleTransport()
+        let subject = try store(transport)
+        try subject.database.save((0...7).map { offset in
+            let night = now.addingTimeInterval(TimeInterval(-offset * 86_400))
+            return DailyMetrics(day: Timestamp.planDay(night), sleepMinutes: offset == 0 ? 240 : 450)
+        })
+        #expect(await BackgroundSync.run(now: now) { subject } == .newData)
+        let data = try #require(await transport.plans.first)
+        let plan = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(plan["rest"] as? String == "very_short")
+        #expect(!String(decoding: data, as: UTF8.self).contains("240"))
     }
 
     @Test func consentChangeReplacesTheScheduleAndRevocationOmitsThePlace() async throws {
@@ -209,6 +243,29 @@ struct BackgroundSyncTests {
         #expect(await transport.server.requests.isEmpty)
     }
 
+    @Test(.timeLimit(.minutes(1))) func expirationStopsWaitingForWatchAfterScheduling() async throws {
+        let subject = try store(ScheduleTransport())
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        defer { release.continuation.finish() }
+        var resumed = 0
+        let work = Task {
+            await BackgroundSync.run(resumeRecordings: {
+                resumed += 1
+                started.continuation.finish()
+                for await _ in release.stream {}
+            }) { subject }
+        }
+        for await _ in started.stream {}
+        #expect(subject.plan != nil)
+        work.cancel()
+        #expect(await work.value == .failed)
+        subject.schedulingStopped = true
+        let stopped = await BackgroundSync.run(resumeRecordings: { resumed += 1 }) { subject }
+        #expect(stopped == .noData)
+        #expect(resumed == 1)
+    }
+
     @Test func offlineProfileDoesNotReplaceRules() async throws {
         let transport = ScheduleTransport()
         await transport.server.disconnect()
@@ -221,10 +278,10 @@ struct BackgroundSyncTests {
         let loading = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
         let queued = AsyncStream<Void>.makeStream()
-        let transport = ScheduleTransport {
+        let transport = ScheduleTransport(waitForProfile: {
             loading.continuation.finish()
             for await _ in release.stream {}
-        }
+        })
         let now = Date.now
         var reading = PlaceReading(label: .work, measuredAt: now)
         let subject = try store(transport, place: { reading })
@@ -253,10 +310,10 @@ struct BackgroundSyncTests {
     @Test(.timeLimit(.minutes(1))) func cancellationDuringProfileFetchDoesNotSendLateRules() async throws {
         let loading = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
-        let transport = ScheduleTransport {
+        let transport = ScheduleTransport(waitForProfile: {
             loading.continuation.finish()
             for await _ in release.stream {}
-        }
+        })
         let subject = try store(transport)
         let work = Task { await BackgroundSync.run { subject } }
         for await _ in loading.stream {}
@@ -266,6 +323,53 @@ struct BackgroundSyncTests {
         _ = await subject.callScheduleWrite?.value
         #expect(await transport.bodies.isEmpty)
         #expect(subject.profile == nil)
+    }
+
+    @Test func planFailureLeavesExistingPlanAndStillWritesCalls() async throws {
+        let transport = ScheduleTransport(beforePlan: { throw APIClient.Failure.offline })
+        let subject = try store(transport)
+        let original = DayPlanDTO(date: "2026-12-20", level: "steady", blocks: [], events: [],
+                                  windDownAt: .now, bedtimeAt: .now, sleepDebtMinutes: 0)
+        subject.plan = original
+        #expect(await BackgroundSync.run { subject } == .failed)
+        #expect(subject.plan == original)
+        #expect(await transport.bodies.count == 1)
+        #expect(!subject.isLoaded)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func expiredPlanDoesNotReplaceTaskListAfterTheDeadline() async throws {
+        let loading = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let transport = ScheduleTransport(beforePlan: {
+            loading.continuation.finish()
+            for await _ in release.stream {}
+        })
+        let subject = try store(transport)
+        let work = Task { await BackgroundSync.run { subject } }
+        for await _ in loading.stream {}
+        work.cancel()
+        #expect(await work.value == .failed)
+        release.continuation.finish()
+        _ = await subject.callScheduleWrite?.value
+        #expect(subject.plan == nil && subject.tasks.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func foregroundEditWinsOverOlderBackgroundTasks() async throws {
+        let loading = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let transport = ScheduleTransport(beforePlan: {
+            loading.continuation.finish()
+            for await _ in release.stream {}
+        })
+        let subject = try store(transport)
+        let work = Task { await BackgroundSync.run { subject } }
+        for await _ in loading.stream {}
+        let local = TaskDTO(id: UUID(), title: "整理", goal: "", load: "normal", status: "open", source: "manual", createdAt: .now)
+        subject.mergeTasks([local])
+        release.continuation.finish()
+        #expect(await work.value == .failed)
+        #expect(subject.tasks.map(\.id) == [local.id])
+        #expect(subject.plan == nil)
     }
 
     @Test func ordinaryAndVoipRegistrationAreIndependentAndUseTheBuildEnvironment() async throws {

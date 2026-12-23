@@ -6,7 +6,7 @@ import Testing
 struct EventEndTests {
     let now = Timestamp.date(day: "2026-12-07", calendar: Timestamp.planCalendar) ?? .distantPast
     var profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1380, wakeMinutes: 420,
-                             metricSources: MetricSources())
+                             ringForCalls: true, metricSources: MetricSources())
 
     func at(_ minute: Int) -> Date { now.addingTimeInterval(Double(minute * 60)) }
     func event(_ minute: Int, duration: Int = 30) -> BusyInterval {
@@ -21,6 +21,14 @@ struct EventEndTests {
                                    calls: [.init(at: at(610), kind: "checkin"), .init(at: at(730), kind: "evening")],
                                    profile: profile, blocks: blocks, now: at(600), calendar: Timestamp.planCalendar)
         #expect(dates == [at(723), at(2043)])
+    }
+
+    @Test(arguments: [nil, false])
+    func nothingIsAskedAfterAnEventUnlessTheOwnerLetsTheAppRing(setting: Bool?) {
+        var quiet = profile
+        quiet.ringForCalls = setting
+        #expect(EventEnd.times(events: [event(660)], calls: [], profile: quiet, blocks: [], now: at(600),
+                               calendar: Timestamp.planCalendar).isEmpty)
     }
 
     @Test func earliestTwentyFourAndOvernightBedtime() {

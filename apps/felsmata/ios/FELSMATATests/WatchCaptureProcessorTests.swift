@@ -20,12 +20,97 @@ struct WatchCaptureProcessorTests {
     @Test func failedRecognitionNeverCallsExtraction() async {
         #expect(CaptureTranscript.recognized(" \n ") == .failed(.empty))
         #expect(CaptureTranscript.recognized(nil) == .failed(.empty))
-        for reason in [CaptureTranscript.Failure.denied, .unsupported, .empty, .recognition] {
-            let outcome = await WatchCaptureProcessor.process(id: UUID(), transcribe: { .failed(reason) }) { _ in
+        let failures: [(CaptureTranscript.Failure, CaptureFailureDetail)] = [
+            (.notDetermined, .speechNotDetermined),
+            (.denied, .speechDenied),
+            (.onDeviceUnavailable, .speechOnDeviceUnavailable),
+            (.unavailable, .speechUnavailable),
+            (.empty, .speechEmpty),
+            (.recognition(domain: "kAFAssistantErrorDomain", code: 203), .speechFailed),
+        ]
+        for (reason, expectedDetail) in failures {
+            let result = await WatchCaptureProcessor.processDetailed(id: UUID(), transcribe: { .failed(reason) }) { _, _ in
                 Issue.record("文字起こしに失敗した録音は送信しない")
                 return []
             }
-            #expect(outcome == .transcriptionFailed)
+            #expect(result.outcome == .transcriptionFailed)
+            #expect(result.detail == expectedDetail)
+            #expect(!result.deferred)
+        }
+    }
+
+    @Test func savedTranscriptSkipsSpeechAndChunksLongTextDeterministically() async {
+        let baseID = UUID()
+        let firstSentence = String(repeating: "あ", count: 15_000) + "。"
+        let secondSentence = String(repeating: "い", count: 10_000) + "。"
+        let longText = firstSentence + secondSentence
+        let sharedID = UUID()
+        let secondID = UUID()
+        var sent: [(UUID, Int)] = []
+
+        let result = await WatchCaptureProcessor.processDetailed(
+            id: baseID,
+            savedTranscript: longText,
+            transcribe: {
+                Issue.record("保存済みの文字起こしがあるのに再認識した")
+                return .failed(.empty)
+            },
+            registerChunk: { chunkID, text in
+                sent.append((chunkID, text.count))
+                return sent.count == 1
+                    ? [WatchCandidate(id: sharedID, title: "課題1")]
+                    : [WatchCandidate(id: sharedID, title: "課題1"), WatchCandidate(id: secondID, title: "課題2")]
+            }
+        )
+
+        #expect(sent.count == 2)
+        #expect(sent[0].0 == baseID)
+        #expect(sent[1].0 == CaptureChunking.chunkID(base: baseID, index: 1))
+        #expect(sent[0].1 <= CaptureChunking.maxCharacters)
+        #expect(sent[1].1 <= CaptureChunking.maxCharacters)
+        #expect(result.outcome == .success([
+            WatchCandidate(id: sharedID, title: "課題1"),
+            WatchCandidate(id: secondID, title: "課題2"),
+        ]))
+        #expect(result.detail == nil)
+        #expect(!result.deferred)
+    }
+
+    @Test func cancellationDuringExtractionDefersWithTranscriptPreserved() async {
+        var saved = ""
+        let work = Task {
+            await WatchCaptureProcessor.processDetailed(
+                id: UUID(),
+                onTranscribed: { saved = $0 },
+                transcribe: { .text("講義のメモ") },
+                registerChunk: { _, _ in
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    throw CancellationError()
+                }
+            )
+        }
+        let result = await work.value
+        #expect(saved == "講義のメモ")
+        #expect(result.deferred)
+        #expect(result.transcript == "講義のメモ")
+    }
+
+    @Test func apiErrorsMapToDistinctFailureDetails() async {
+        let cases: [(Error, CaptureFailureDetail)] = [
+            (APIClient.Failure.offline, .networkOffline),
+            (APIClient.Failure.signedOut(response: .invalidToken), .authRequired),
+            (APIClient.Failure.server(status: 400, code: "invalid_input"), .apiClientError),
+            (APIClient.Failure.server(status: 502, code: "model_error"), .apiServerError),
+            (DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "bad")), .apiDecodingError),
+        ]
+        for (error, expected) in cases {
+            let result = await WatchCaptureProcessor.processDetailed(id: UUID(), transcribe: { .text("メモ") }) { _, _ in
+                throw error
+            }
+            #expect(result.outcome == .apiFailed)
+            #expect(result.detail == expected)
+            #expect(result.transcript == "メモ")
+            #expect(!result.deferred)
         }
     }
 

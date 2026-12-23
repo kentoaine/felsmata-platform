@@ -1,4 +1,5 @@
 import io
+import json
 import re
 import sys
 import unittest
@@ -80,7 +81,7 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
         self.assertEqual(self.api.tools["new-note_item"], create_agent.NOTE_TOOL)
         self.assertFalse(self.api.tools["new-note_item"]["expects_response"])
-        for name, argument, required in [("check_slot", "start", ["start"]), ("find_slots", "after", [])]:
+        for name, argument, required in [("check_slot", "start", ["start", "minutes"]), ("find_slots", "after", ["minutes"])]:
             tool = self.api.tools["new-" + name]
             self.assertEqual(tool["type"], "client")
             self.assertTrue(tool["expects_response"])
@@ -90,23 +91,22 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(properties[argument]["type"], "string")
             self.assertEqual(properties["minutes"]["type"], "integer")
             self.assertEqual(set(properties), {argument, "minutes"})
-            self.assertIn("必ず25", properties["minutes"]["description"])
-            self.assertIn("25分の集中が1回", tool["description"])
+            self.assertIn("行動の分数", properties["minutes"]["description"])
+            self.assertNotIn("25", properties["minutes"]["description"])
+            self.assertIn("指定した分数", tool["description"])
 
-    def test_count_agreement_and_health_boundaries(self):
+    def test_uses_only_the_answer_outcome_and_supplied_action_minutes(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
-        for phrase in ("今日は何個、どの行動を、何時から", "仮置き", "minutes は必ず 25",
-                       "時間から個数を逆算しない", "時間が来ても完了と決めつけない",
-                       "省略を取り消す", "最初の開始時刻を上書きしない", "5 分たっても",
-                       "体調を決めつけず", "診断・原因の断定・治療や効果の約束をしない",
-                       "要約、記憶に残さない"):
+        self.assertLessEqual(len(prompt), 6396 // 2)
+        self.assertLessEqual(len(prompt.encode()), 17206 // 2)
+        for phrase in ("{{question_text}}", "{{question_options}}", "outcome", "聞き直さない",
+                       "{{next_action}}", "行動の分数", "check_slot", "find_slots"):
             self.assertIn(phrase, prompt)
-        self.assertNotRegex(prompt, "25分で終わる|基準の式|短くする・長くする|25分やる")
+        self.assertNotRegex(prompt, "今日は何個|25分|25 分|何分空ける|電話に出られなかった")
         examples = create_agent.PLACEHOLDERS
-        self.assertIn("今日は1個", examples["proposed_plan"])
-        self.assertIn("残り3個、次は", examples["open_tasks"])
-        for key in ("proposed_plan", "task_kinds", "task_weights", "open_tasks", "deadline_risk"):
-            self.assertNotRegex(examples[key], r"\d+分|倍率|計算式|所要時間")
+        self.assertEqual(json.loads(examples["question_options"]), [])
+        self.assertIn("20分", examples["proposed_plan"])
+        self.assertNotIn("聞くこと", examples["task_kinds"])
 
     def test_call_variables_match_prompt_on_create_and_update(self):
         for args in ([], WITH_PROMPT):
@@ -118,22 +118,17 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(placeholders["deadline_risk"], "締切が迫っているものはない")
             self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
 
-    def test_deferral_respects_choice_sleep_and_health(self):
+    def test_listening_does_not_pressure_or_diagnose(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
-        self.assertNotRegex(prompt, "ゴール未設定|何ができたら終わり|増やす案は出さない")
-        for phrase in ("何をどれだけやるか（中身と量）", "寝る時刻を越えて作業を勧めない",
-                       "締切が迫っているタスクの次の 1 個", "段階やその理由は話さない"):
+        for phrase in ("関西弁", "2 文まで", "迎合", "遮らず", "途中", "引き止めない", "睡眠", "趣味",
+                       "診断", "原因", "治療", "測定値", "記憶に残さない", "完了と決めつけない",
+                       "時間帯", "その日だけ", "同意", "note_item"):
             self.assertIn(phrase, prompt)
-        response = prompt.split("# 弱音・見送りへの応え方")[1].split("# 拾う")[0]
-        for phrase in ("気持ちを 1 文", "さらに小さく", "今日の別の時刻", "相談できる相手", "2 手まで",
-                       "翌日の開始時刻と個数", "合意した時刻だけを plan の start", "そこで引く",
-                       "体調不良を明言したら、作業は勧めない", "連絡や相談", "通話中に 1 回だけ", "個数を推測しない"):
-            self.assertIn(phrase, response)
-        self.assertNotRegex(response, "治す|治る|処方する|予防できる|診断する|必ず|！")
+        self.assertNotRegex(prompt, "必ずできる|正しいで|なんででき|ふりかえり|個数の相談|ゴール未設定")
 
     def test_existing_task_deadline_uses_plan_even_without_a_start(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
-        self.assertRegex(prompt, r"plan: .*既存タスク.*締切.*due")
+        self.assertRegex(prompt, r"plan .*既存タスク.*締切.*due")
         self.assertIn("締切", create_agent.NOTE_TOOL["parameters"]["properties"]["group"]["description"])
 
     def test_update_changes_model_without_replacing_prompt(self):

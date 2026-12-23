@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, condition, tasks, call
+    case home, tasks, call
 }
 
 struct TaskItem: Identifiable, Equatable {
@@ -15,6 +15,8 @@ struct TaskItem: Identifiable, Equatable {
     var statusIsDone: Bool
     var decomposeFailed = false
     var tree = TaskTree([])
+    var questions: [TaskQuestion] = []
+    var preparation: Preparation?
 
     var nodes: [TaskNode] {
         get { tree.nodes }
@@ -34,6 +36,11 @@ struct TaskItem: Identifiable, Equatable {
     func pendingAction(_ id: UUID) -> TaskNode? {
         guard !statusIsDone else { return nil }
         return actions.first { $0.id == id && !$0.done }
+    }
+
+    /// 行動に付いた下準備。無ければタスクに付いた物。
+    func preparation(for action: UUID) -> Preparation? {
+        actions.first { $0.id == action }?.preparation ?? preparation
     }
 
     mutating func setAction(_ id: UUID, done: Bool, now: Date = .now) {
@@ -71,6 +78,42 @@ struct InboxItem: Identifiable, Equatable {
     let id: UUID
     var title: String
     var symbol: String
+    var origin: InboxOrigin?
+}
+
+struct InboxOrigin: Equatable {
+    let symbol: String
+    let kindName: String
+    let label: String
+    let excerpt: String?
+    let link: URL?
+
+    init?(_ origin: TaskDTO.Origin?) {
+        guard let origin, let kind = origin.kind,
+              let label = origin.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty else { return nil }
+        (symbol, kindName) = switch kind {
+        case "mail": ("envelope", "メール")
+        case "chat": ("bubble.left", "チャット")
+        case "calendar": ("calendar", "予定")
+        case "document": ("doc.text", "文書")
+        default: ("link", "その他")
+        }
+        self.label = label
+        let text = origin.excerpt?.trimmingCharacters(in: .whitespacesAndNewlines)
+        excerpt = text?.isEmpty == false ? text : nil
+        link = origin.url.flatMap(URL.secureWebPage)
+    }
+}
+
+extension URL {
+    /// 開いてよい外部のページだけを通す。
+    static func secureWebPage(_ value: String) -> URL? {
+        guard let url = URL(string: value, encodingInvalidCharacters: false),
+              url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil, let decoded = value.removingPercentEncoding,
+              decoded.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+        return url
+    }
 }
 
 enum SlotKind {
@@ -89,7 +132,7 @@ struct Slot: Identifiable, Equatable {
     var state: SlotState = .upcoming
     var agreedTime: String?
     var target: FocusTarget?
-    var isNext = false
+    var place: PlanBlock.Location?
 
     var isAgreed: Bool { agreedTime != nil }
 
@@ -109,7 +152,8 @@ struct Slot: Identifiable, Equatable {
 
     static func == (lhs: Slot, rhs: Slot) -> Bool {
         lhs.time == rhs.time && lhs.kind == rhs.kind && lhs.name == rhs.name
-            && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target && lhs.isNext == rhs.isNext
+            && lhs.state == rhs.state && lhs.agreedTime == rhs.agreedTime && lhs.target == rhs.target
+            && lhs.place == rhs.place
     }
 }
 
@@ -156,7 +200,15 @@ enum TaskMapping {
             category: categories.first { $0.id == task.categoryId }?.name ?? "",
             statusIsDone: statusIsDone,
             decomposeFailed: task.decomposeFailed ?? false,
-            tree: TaskTree(nodes))
+            tree: TaskTree(nodes),
+            questions: TaskQuestion.pending(task.fmTaskQuestions),
+            preparation: task.preparation)
+    }
+
+    static func inboxItem(_ task: TaskDTO) -> InboxItem? {
+        guard task.status == "inbox" else { return nil }
+        return InboxItem(id: task.id, title: task.title, symbol: inboxSymbol(source: task.source),
+                         origin: InboxOrigin(task.origin))
     }
 
     static func inboxSymbol(source: String) -> String {
@@ -249,9 +301,13 @@ enum Timeline {
                 target = FocusTarget(taskID: taskID, nodeID: nodeID)
             }
             let nextDay = entry.kind == .task && entry.start >= day.upperBound
+            var place = entry.block?.where
+            if let block = entry.block, let current = sentSchedule?.currentPlace, current.matches(block) {
+                place?.name = current.name
+            }
             return Slot(time: (nextDay ? "翌" : "") + time(entry.start), kind: entry.kind, name: entry.name, state: state,
                         agreedTime: entry.agreedAt.map { ($0 >= day.upperBound ? "翌" : "") + time($0) }, target: target,
-                        isNext: target != nil && entry.block.map { plan.nextAction?.matches($0) == true } == true)
+                        place: place)
         }
     }
 

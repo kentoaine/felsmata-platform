@@ -12,7 +12,7 @@ struct SampleTasks {
     private var unfinished: [UUID: Set<UUID>] = [:]
     private let now: Date
 
-    init(now: Date, categories: [CategoryDTO]) {
+    init(now: Date, categories: [CategoryDTO], scene: SampleScene? = nil) {
         self.now = now
         let day = Timestamp.planCalendar.startOfDay(for: now)
         func task(_ title: String, goal: String, due: Int, category: Int, source: String = "manual", nodes: [TaskNode] = []) -> TaskDTO {
@@ -39,11 +39,17 @@ struct SampleTasks {
                  }),
             task("メールの返信", goal: "返信を送信した。", due: 0, category: 2,
                  nodes: [TaskNode(id: UUID(), title: "返信を送る", isAction: true, position: 0)]),
-            task("研究室の資料を確認する", goal: "", due: 0, category: 1, source: "call"),
+            task("研究室の資料を確認する", goal: "", due: 0, category: 1, source: "mcp"),
             task("ミーティングの日程を返信する", goal: "", due: 0, category: 2, source: "watch"),
         ]
         rows[0].plannedAt = now
         rows[0].fmTaskPhases = [.init(id: skipped, skipped: true)]
+        rows[1].fmTaskQuestions = [
+            .init(id: UUID(), question: "照合するのは？", options: ["実験ノート", "測定表", "両方"], position: 0),
+            .init(id: UUID(), question: "添えるのは？", options: ["図", "写真"], position: 1),
+        ]
+        rows[3].origin = .init(kind: "mail", label: "資料の案内", excerpt: "抜粋の表示例", url: "https://example.com/")
+        scene?.arrange(&rows, now: now)
     }
 
     mutating func create(_ input: NewTaskInput) -> TaskDTO {
@@ -68,6 +74,7 @@ struct SampleTasks {
         task.title = patch.title ?? task.title
         task.categoryId = patch.categoryId ?? task.categoryId
         if let dueAt = patch.dueAt { task.dueAt = dueAt }
+        if let plannedAt = patch.plannedAt { task.plannedAt = plannedAt }
         if let status = patch.status, status != task.status {
             if task.status == "inbox", status == "open" { Self.decompose(&task) }
             var nodes = task.fmTaskNodes ?? []
@@ -90,6 +97,27 @@ struct SampleTasks {
     }
 
     mutating func decompose(at index: Int) { Self.decompose(&rows[index]) }
+
+    mutating func answer(_ id: UUID, at index: Int, option: Int?, dismiss: Bool?) throws {
+        var task = rows[index]
+        guard let question = task.fmTaskQuestions?.first(where: { $0.id == id }) else {
+            throw APIClient.Failure.server(status: 404, code: "question_not_found")
+        }
+        if let option, dismiss == nil {
+            guard task.status == "open" else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+            guard let options = question.options, options.indices.contains(option) else {
+                throw APIClient.Failure.server(status: 422, code: "invalid_option")
+            }
+            let title = options[option] + (question.position == 0 ? "と照合する" : "を添える")
+            var nodes = task.fmTaskNodes ?? []
+            nodes.append(TaskNode(id: UUID(), title: title, isAction: true, position: nodes.count, origin: "ai"))
+            task.fmTaskNodes = nodes
+        } else if option != nil || dismiss != true {
+            throw APIClient.Failure.server(status: 400, code: "invalid_input")
+        }
+        task.fmTaskQuestions?.removeAll { $0.id == id }
+        rows[index] = task
+    }
 
     private static func siblingKey(_ title: String) -> String {
         title.precomposedStringWithCompatibilityMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
@@ -164,7 +192,18 @@ struct SampleTasks {
         return rows[index]
     }
 
-    func plan(events: [BusyInterval]) -> DayPlanDTO {
+    func plan(for input: SamplePlanner.Input, planner: SamplePlanner?) -> DayPlanDTO {
+        var plan = plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) })
+        guard let decision = planner?.decide(rows, input: input, windDown: plan.windDownAt) else { return plan }
+        plan.decision = decision
+        plan.blocks = decision.blocks.map {
+            PlanBlock(kind: "focus", start: $0.start, end: $0.end, taskId: $0.taskId, stepId: $0.actionId, title: $0.title)
+        }
+        plan.nextAction = decision.blocks.first.map { PlannedAction(taskId: $0.taskId, nodeId: $0.actionId, title: $0.title, start: $0.start) }
+        return plan
+    }
+
+    private func plan(events: [BusyInterval]) -> DayPlanDTO {
         let today = Timestamp.planDay(now)
         let tomorrow = Timestamp.planDay(now.addingTimeInterval(86_400))
         var blocks: [PlanBlock] = []

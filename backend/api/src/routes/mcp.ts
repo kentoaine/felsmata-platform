@@ -4,14 +4,16 @@ import { z } from "zod";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import { sha256Hex } from "../hash";
+import { indexAfterSave, reserveMcpQueries } from "../memory-background";
+import { InsufficientScope } from "../mcp-context";
 import { isToolName, SERVER_INSTRUCTIONS, toolList, TOOLS } from "../mcp-tools";
-import { MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl, SCOPE } from "../oauth";
+import { FULL_SCOPE, MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl } from "../oauth";
 
 /** 2026-07-28 からは要求ごとに版を名乗る（modern）。それより前は initialize で決める（legacy）。両方を受ける。 */
 const MODERN_VERSIONS = ["2026-07-28"];
 const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
-const SERVER_INFO = { name: "felsmata", title: "FELSMATA の作業予定とタスク", version: "2.0.0" };
+const SERVER_INFO = { name: "felsmata", title: "FELSMATA の作業予定とタスク", version: "2.1.0" };
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const LIST_TTL_MS = 3_600_000;
 
@@ -36,9 +38,13 @@ function rpcError(c: Context<AppEnv>, id: RpcId | null, code: number, text: stri
   return c.json({ jsonrpc: "2.0", id, error: { code, message: text, ...(data === undefined ? {} : { data }) } }, status);
 }
 
+function challenge(c: Context<AppEnv>, origin: string, error?: "invalid_token" | "insufficient_scope") {
+  c.header("WWW-Authenticate",
+    `Bearer resource_metadata="${resourceMetadataUrl(origin)}", scope="${FULL_SCOPE}"${error ? `, error="${error}"` : ""}`);
+}
+
 function unauthorized(c: Context<AppEnv>, origin: string, presented: boolean) {
-  const error = presented ? ', error="invalid_token"' : "";
-  c.header("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadataUrl(origin)}", scope="${SCOPE}"${error}`);
+  challenge(c, origin, presented ? "invalid_token" : undefined);
   return c.json({ error: presented ? "invalid_token" : "unauthorized" }, 401);
 }
 
@@ -54,11 +60,15 @@ async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, arg
   if (!isToolName(name)) return null;
   const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
   try {
-    const data = await TOOLS[name].run({ db, tokenHash }, args);
+    const data = await TOOLS[name].run({
+      db, tokenHash, env: c.env, reserveQueries: reserveMcpQueries(c.env, tokenHash),
+      onCreated: taskId => { indexAfterSave(c, taskId); },
+    }, args);
     return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
   } catch (error) {
+    if (error instanceof InsufficientScope) return error;
     const text = error instanceof z.ZodError
-      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.message}`).join("; ")}`
+      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`
       : "temporarily_unavailable";
     return { content: [{ type: "text", text }], isError: true };
   }
@@ -131,6 +141,10 @@ export const mcp = new Hono<AppEnv>()
         const call = toolCall.safeParse(params);
         if (!call.success) return rpcError(c, id, INVALID_PARAMS, "Invalid params");
         const result = await callTool(c, tokenHash, call.data.name, call.data.arguments);
+        if (result instanceof InsufficientScope) {
+          challenge(c, origin, "insufficient_scope");
+          return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この接続には書き込みの許可がありません。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
+        }
         return result ? reply(result) : rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
       }
       default:
@@ -140,7 +154,7 @@ export const mcp = new Hono<AppEnv>()
   .get("/v1/mcp/connections", requireUser, async (c) => {
     const grants = await c.var.db.select(
       "fm_mcp_grants",
-      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at&scope=eq.${SCOPE}&revoked_at=is.null&order=created_at.desc`,
+      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at&scope=like.schedule*&revoked_at=is.null&order=created_at.desc`,
       z.object({
         id: z.uuid(), client_name: z.string(), redirect_host: z.string(), created_at: z.string(), last_used_at: z.string().nullable(),
         last_schedule_read_at: z.string().nullable(),

@@ -94,16 +94,15 @@ struct TaskTreeTests {
         let a = node("読む")
         let b = node("書く", position: 1)
         var item = TaskItem(id: UUID(), title: "資料", isPlannedToday: true, category: "", statusIsDone: false, tree: TaskTree([a, b]))
-        var next = PlannedAction(taskId: item.id, nodeId: b.id, title: b.title, start: 10_000)
-        #expect(next.resolve(in: [item])?.action.id == b.id)
-        next.taskId = UUID()
-        #expect(next.resolve(in: [item]) == nil)
-        next.taskId = item.id
-        next.nodeId = UUID()
-        #expect(next.resolve(in: [item]) == nil)
-        next.nodeId = b.id
+        func offered(_ taskID: UUID, _ actionID: UUID) -> UUID? {
+            let piece = DayDecision.Piece(actionId: actionID, taskId: taskID, title: b.title, start: 0, end: 1_500_000)
+            return NowCard.resolve(DayDecision(next: .start(piece)), tasks: [item], declined: [], now: .now).piece?.actionId
+        }
+        #expect(offered(item.id, b.id) == b.id)
+        #expect(offered(UUID(), b.id) == nil)
+        #expect(offered(item.id, UUID()) == nil)
         item.setAction(b.id, done: true)
-        #expect(next.resolve(in: [item]) == nil)
+        #expect(offered(item.id, b.id) == nil)
         #expect(item.pendingAction(a.id) == a)
     }
 
@@ -144,7 +143,8 @@ struct TaskTreeTests {
         """#
         let plan = try APIClient.decoder.decode(DayPlanDTO.self, from: Data(json.utf8))
         let next = try #require(plan.nextAction)
-        #expect(plan.blocks.map(next.matches) == [false, true])
+        guard case .start(let piece) = DayDecision(legacy: plan).next else { Issue.record("次の行動が無い"); return }
+        #expect(piece.target == next.target && piece.start == plan.blocks[1].start)
         let nodes = try plan.blocks.enumerated().map { index, block in
             TaskNode(id: try #require(block.stepId), title: block.title, isAction: true, position: index)
         }
@@ -152,7 +152,6 @@ struct TaskTreeTests {
         #expect(plan.remainingToday(in: [task]) == 2)
         task.setAction(next.nodeId, done: true)
         #expect(plan.remainingToday(in: [task]) == 1)
-        #expect(plan.nextAction?.resolve(in: [task]) == nil)
         let spread = try #require(plan.spread?.first)
         #expect(SpreadStrip.summary(spread) == "残り7個、今日2個、2026-12-11は2個、未配置 3個")
         #expect(SpreadStrip.unplaced(2, complete: true) == "入りきらない行動 2個")

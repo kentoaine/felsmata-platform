@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UserNotifications
 @testable import FELSMATA
 
 struct AgreedStartTests {
@@ -86,10 +87,8 @@ struct AgreedStartTests {
         var day = plan([(task.id, 30), (task.id, 260)], from: now)
         day.blocks[0].stepId = node.id
         day.blocks[1].stepId = node.id
-        day.nextAction = PlannedAction(taskId: task.id, nodeId: node.id, title: node.title, start: day.blocks[0].start)
         let slots = Timeline.slots(plan: day, tasks: [task], now: now, calendar: calendar).filter { $0.kind == .task }
         #expect(slots.count == 1)
-        #expect(slots.first?.isNext == true)
         #expect(slots.first?.time == "翌0:20")
         #expect(slots.first?.agreedTime == "翌0:20")
         #expect(slots.first?.target?.nodeID == node.id)
@@ -123,7 +122,8 @@ struct AgreedStartTests {
         #expect(reminders.map(\.title) == ["数学の課題", "英語のスライド"])
         #expect(reminders.last?.at == slides.plannedAt)
         #expect(reminders.last?.body == "決めた時間やで。そろそろ始めよか。")
-        #expect(reminders.first?.body == "行動")
+        #expect(reminders.first?.body == "行動・25分")
+        #expect(reminders.first?.start.minutes == 25)
     }
 
     @Test func notificationCarriesTheAgreedActionAndDoesNotReuseTodaysNodeForTomorrow() throws {
@@ -134,7 +134,7 @@ struct AgreedStartTests {
         let node = UUID()
         today.blocks[0].stepId = node
         let reminder = try #require(FocusReminders.reminders(plan: today, tasks: [task], now: start).first)
-        #expect(reminder.start == FocusReminders.Start(taskID: task.id, nodeID: node))
+        #expect(reminder.start == FocusReminders.Start(taskID: task.id, nodeID: node, minutes: 25))
         #expect(FocusReminders.Start(userInfo: reminder.start.userInfo) == reminder.start)
         #expect(FocusReminders.Start(userInfo: ["taskId": task.id.uuidString, "nodeId": "invalid"]) == nil)
         task.plannedAt = start.addingTimeInterval(90_000)
@@ -163,10 +163,79 @@ struct AgreedStartTests {
         await store.focusTracker.flush()?.value
     }
 
-    @Test func passedOrImminentStartsAreSkipped() {
+    @Test func futureStartsInsideAMinuteKeepTheirExactTimeAndPastAppointmentsDoNotRepeat() throws {
         let soon = row("すぐ", plannedIn: 0.5)
         let past = row("過ぎた", plannedIn: -10)
-        #expect(FocusReminders.reminders(plan: plan([]), tasks: [soon, past], now: now).isEmpty)
+        let scheduled = FocusReminders.reminders(plan: plan([]), tasks: [soon, past], now: now)
+        #expect(scheduled.map(\.taskID) == [soon.id])
+        let message = try #require(scheduled.first)
+        let request = FocusReminders.request(for: message, now: now.addingTimeInterval(10))
+        #expect((request.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval == 20)
+        #expect(FocusReminders.request(for: message, now: now.addingTimeInterval(30)).trigger == nil)
+    }
+
+    @Test func firstActionIsReadyNowEvenAfterThePlanResponseTakesTime() throws {
+        let task = row("資料")
+        let nodeID = UUID()
+        var day = plan([(task.id, 0)])
+        day.blocks[0].stepId = nodeID
+        let received = now.addingTimeInterval(3)
+        let pending = FocusReminders.reminders(plan: day, tasks: [task], now: received)
+        let first = try #require(pending.first)
+        #expect(pending.count == 1 && first.at == received)
+        #expect(first.body.contains("今から始められます"))
+        let request = FocusReminders.request(for: first, now: received)
+        #expect(request.trigger == nil)
+        #expect(request.content.categoryIdentifier == FocusReminders.category)
+        #expect(FocusReminders.Start(userInfo: request.content.userInfo) == .init(taskID: task.id, nodeID: nodeID, minutes: 25))
+        #expect(FocusReminders.reminders(plan: day, tasks: [task], now: received, focusing: true).isEmpty)
+        #expect(FocusReminders.reminders(plan: day, tasks: [task], now: received, reminded: [task.id]).isEmpty)
+        #expect(FocusReminders.reminders(plan: day, tasks: [task], now: now.addingTimeInterval(1500)).isEmpty)
+    }
+
+    @Test func recomputingThePlanKeepsOnlyTheFirstValidBlockAndPrioritizesExplicitTimes() throws {
+        let first = row("一つ目")
+        let other = row("二つ目")
+        let booked = row("時刻指定", plannedIn: 120)
+        let done = row("完了", status: "done")
+        var day = plan([(first.id, 40), (first.id, -30), (first.id, 0), (other.id, 0.5), (booked.id, 0), (done.id, 0), (UUID(), 0)])
+        let tasks = [first, other, booked, done]
+        let all = FocusReminders.reminders(plan: day, tasks: tasks, now: now)
+        #expect(all.map(\.taskID) == [first.id, other.id, booked.id])
+        #expect(all.map(\.at) == [now, now.addingTimeInterval(30), now.addingTimeInterval(7200)])
+        let one = FocusReminders.reminders(plan: day, tasks: tasks, now: now, limit: 1, reminded: [booked.id])
+        #expect(one.map(\.taskID) == [booked.id])
+        day.blocks[2].kind = "break"
+        #expect(FocusReminders.reminders(plan: day, tasks: tasks, now: now).first?.taskID == other.id)
+    }
+
+    @Test func theReminderHistoryUsesThePlanningDayAndDoesNotCountUnsentReservations() throws {
+        let morning = try #require(Timestamp.parse("2026-12-14T03:59:30+09:00"))
+        let past = morning.addingTimeInterval(-60)
+        let reservations = ["sent": past, "pending": morning.addingTimeInterval(15), "old": morning.addingTimeInterval(-86400)]
+        #expect(FocusReminders.elapsed(reservations, now: morning) == ["sent": past])
+        #expect(FocusReminders.elapsed(reservations, now: morning.addingTimeInterval(30)).isEmpty)
+    }
+
+    @Test func missingPlanRetainsOtherSuggestionsButReplacesOrCancelsExplicitStarts() throws {
+        let untouched = row("整理")
+        var cleared = row("図", plannedIn: 30)
+        var changed = row("資料", plannedIn: 90)
+        var finished = row("確認")
+        var tasks = [untouched, cleared, changed, finished]
+        let previous = plan([(untouched.id, 20), (finished.id, 60)])
+        let pending = FocusReminders.reminders(plan: previous, tasks: tasks, now: now).map {
+            FocusReminders.request(for: $0, now: now)
+        }
+        cleared.plannedAt = nil
+        changed.plannedAt = now.addingTimeInterval(3600)
+        finished.status = "done"
+        tasks = [untouched, cleared, changed, finished]
+        #expect(FocusReminders.retainedSuggestions(pending, tasks: tasks) == [untouched.id])
+        let fresh = FocusReminders.reminders(plan: nil, tasks: tasks, now: now)
+        #expect(fresh.map(\.taskID) == [changed.id])
+        let item = try #require(fresh.first)
+        #expect(item.at == changed.plannedAt && item.start.nodeID == nil)
     }
 
     @Test func startLabelShowsTimeTodayAndDateLater() {

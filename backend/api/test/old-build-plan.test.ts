@@ -1,105 +1,41 @@
-import { describe, expect, it } from "vitest";
-import { buildDayPlan } from "../src/day-plan";
-import type { ProfileRow, TaskWithSteps } from "../src/models";
+import { expect, it } from "vitest";
+import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
+import { fakeNode } from "./fake-task-tree";
+import { oldDayPlan } from "./old-build-models";
+import { instant, studentDay } from "./student-day";
+import { taskRow } from "./task-tree-api";
 
-/**
- * 旧ビルド(future も easeToday も送らない)の応答。旧一歩の15分を含め、全行動を25分枠に置いた応答の型と時刻を固定する。
- * 区間は [kind, start, end, taskId, stepId]。
- */
-const profile: ProfileRow = {
-  user_id: "00000000-0000-4000-8000-000000000001", display_name: "", life_context: "",
-  bedtime_minutes: 1440, wake_minutes: 420, morning_call_minutes: null, evening_call_minutes: null,
-  metric_sources: {}, onboarded_at: null,
-};
-
-function task(id: string, dueAt: string | null, minutes: readonly number[], load: TaskWithSteps["load"] = "normal"): TaskWithSteps {
-  return {
-    id, category_id: null, title: id, goal: "", due_at: dueAt, load, status: "open", source: "manual",
-    created_at: "2026-12-01T00:00:00+09:00", completed_at: null, decompose_failed: false, fm_task_phases: [],
-    fm_task_steps: minutes.map((value, position) => ({
-      id: `${id}-s${String(position)}`, task_id: id, title: `${id}の${String(position + 1)}`, minutes: value, position, done_at: null,
-    })),
-  };
+function input(): DayPlanInput {
+  const task = taskRow({ due_at: instant("16:00") });
+  fakeNode(task, "骨子", { minutes: 5, minutes_source: "stated", position: 0 });
+  fakeNode(task, "本文", { minutes: 45, minutes_source: "stated", position: 1 });
+  const { profile, now, timeZone, events } = studentDay("09:00", "unknown");
+  return { profile, now, timeZone, events, sleep: [], tasks: [task] };
 }
 
-const tasks = [
-  task("a", "2026-12-14T18:00:00+09:00", [25, 25, 25, 25, 25, 25], "heavy"),
-  task("b", null, [25, 25, 15]),
-  task("c", "2026-12-12T10:00:00+09:00", [25, 25, 25], "light"),
-  task("d", "2026-12-10T10:00:00+09:00", [25, 25, 25]),
-];
-
-const expected = {
-  low: {
-    reasonKey: null,
-    blocks: [
-      ["focus", 1796947200000, 1796948700000, "d", "d-s0"],
-      ["break", 1796948700000, 1796949300000, null, null],
-      ["focus", 1796949300000, 1796950800000, "d", "d-s1"],
-      ["break", 1796950800000, 1796952000000, null, null],
-      ["focus", 1796952000000, 1796953500000, "c", "c-s0"],
-      ["break", 1796953500000, 1796954100000, null, null],
-      ["focus", 1796954100000, 1796955600000, "c", "c-s1"],
-      ["break", 1796955600000, 1796956200000, null, null],
-      ["focus", 1796958000000, 1796959500000, "b", "b-s0"],
-      ["break", 1796959500000, 1796960100000, null, null],
-      ["focus", 1796960100000, 1796961600000, "b", "b-s1"],
-    ],
-  },
-  steady: {
-    reasonKey: null,
-    blocks: [
-      ["focus", 1796947200000, 1796948700000, "d", "d-s0"],
-      ["break", 1796948700000, 1796949000000, null, null],
-      ["focus", 1796949000000, 1796950500000, "d", "d-s1"],
-      ["break", 1796950500000, 1796950800000, null, null],
-      ["focus", 1796950800000, 1796952300000, "c", "c-s0"],
-      ["break", 1796952300000, 1796952600000, null, null],
-      ["focus", 1796952600000, 1796954100000, "c", "c-s1"],
-      ["break", 1796954100000, 1796955000000, null, null],
-      ["focus", 1796958000000, 1796959500000, "a", "a-s0"],
-      ["break", 1796959500000, 1796959800000, null, null],
-      ["focus", 1796959800000, 1796961300000, "a", "a-s1"],
-      ["break", 1796961300000, 1796961600000, null, null],
-      ["focus", 1796968800000, 1796970300000, "b", "b-s0"],
-      ["break", 1796970300000, 1796970600000, null, null],
-      ["focus", 1796970600000, 1796972100000, "b", "b-s1"],
-      ["break", 1796972100000, 1796973000000, null, null],
-    ],
-  },
-  good: {
-    reasonKey: null,
-    blocks: [
-      ["focus", 1796947200000, 1796948700000, "d", "d-s0"],
-      ["break", 1796948700000, 1796949000000, null, null],
-      ["focus", 1796949000000, 1796950500000, "d", "d-s1"],
-      ["break", 1796950500000, 1796950800000, null, null],
-      ["focus", 1796950800000, 1796952300000, "c", "c-s0"],
-      ["break", 1796952300000, 1796952600000, null, null],
-      ["focus", 1796952600000, 1796954100000, "c", "c-s1"],
-      ["break", 1796954100000, 1796955000000, null, null],
-      ["focus", 1796958000000, 1796959500000, "a", "a-s0"],
-      ["break", 1796959500000, 1796959800000, null, null],
-      ["focus", 1796959800000, 1796961300000, "a", "a-s1"],
-      ["break", 1796961300000, 1796961600000, null, null],
-      ["focus", 1796968800000, 1796970300000, "b", "b-s0"],
-      ["break", 1796970300000, 1796970600000, null, null],
-      ["focus", 1796970600000, 1796972100000, "b", "b-s1"],
-      ["break", 1796972100000, 1796973000000, null, null],
-    ],
-  },
-} as const;
-
-describe("旧ビルドの今日の計画", () => {
-  it.each([["low", 20], ["steady", 60], ["good", 90]] as const)("段階が %s の日は、future と easeToday なしで旧形式の集中と休憩を返す", async (level, score) => {
-    const plan = await buildDayPlan({
-      now: "2026-12-11T09:00:00+09:00", timeZone: "Asia/Tokyo", profile, level, score, sleep: [], tasks,
-      events: [{ start: "2026-12-11T13:00:00+09:00", end: "2026-12-11T15:00:00+09:00", title: "ゼミ" }],
-    });
-    expect({
-      reasonKey: plan.reasonKey ?? null,
-      blocks: plan.blocks.map((block) => [block.kind, block.start, block.end, block.taskId ?? null, block.stepId ?? null]),
-    }).toEqual(expected[level]);
-    expect(plan).not.toHaveProperty("spread");
+it.each([["low", 20], ["steady", 60], ["good", 90]] as const)(
+  "旧入力の段階が%sで、future と easeToday なしでも0.2.0の集中・休憩・次の行動を読める", async (level, score) => {
+    const plan = await buildDayPlan({ ...input(), level, score });
+    const legacy = oldDayPlan.parse(JSON.parse(JSON.stringify(plan)));
+    expect(legacy.level).toBe(level);
+    expect(legacy).not.toHaveProperty("spread");
+    expect(legacy.actionCount).toBe(2);
+    expect(legacy.pacing.eased).toBe(false);
+    expect(legacy.nextAction).toEqual(plan.nextAction);
+    expect(legacy.blocks.map(b => [b.title, (b.end - b.start) / 60_000])).toEqual([["骨子", 5], ["本文", 45], ["休憩", 10]]);
+    expect(legacy.nextAction).toMatchObject({ title: "骨子", start: legacy.blocks[0]?.start, nodeId: legacy.blocks[0]?.stepId });
+    expect(legacy.events).toEqual(plan.events);
   });
+
+it("0.2.0向けの個数と理由を残し、5分の行動を分数にも反映する", async () => {
+  const task = taskRow({ due_at: instant("16:00") });
+  fakeNode(task, "返信", { minutes: 5, minutes_source: "stated" });
+  const plan = await buildDayPlan({ ...input(), tasks: [task], future: { through: "2026-12-08", busy: [] },
+    timePreferences: [{ created_at: instant("07:00"), context: { load: "any", stance: "suits", weekdays: null, startMinute: 540, endMinute: 600 } }] });
+  const legacy = oldDayPlan.parse(JSON.parse(JSON.stringify(plan)));
+  expect(legacy.reasonKey).toBe("time_suits");
+  expect(legacy.spread).toEqual([{
+    taskId: task.id, dueAt: task.due_at, remainingMinutes: 5, unplacedMinutes: 0, horizonComplete: true,
+    remainingActions: 1, todayActions: 1, unplacedActions: 0, days: [{ date: plan.date, actionCount: 1, minutes: 5 }],
+  }]);
 });

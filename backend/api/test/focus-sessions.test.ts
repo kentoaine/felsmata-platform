@@ -20,6 +20,10 @@ function endpoint(visibleTask = true) {
     expect(init.method).toBe("POST");
     if (typeof init.body !== "string") throw new Error("expected JSON body");
     const body: unknown = JSON.parse(init.body);
+    if (new URL(url).pathname === "/rest/v1/rpc/fm_set_focus_place") {
+      writes.push({ place: body });
+      return Promise.resolve(Response.json(null));
+    }
     const withReason = typeof body === "object" && body !== null && "p_end_reason" in body;
     expect(new URL(url).pathname).toBe(withReason ? "/rest/v1/rpc/fm_finish_focus_session" : "/rest/v1/rpc/fm_upsert_focus_session");
     writes.push(body);
@@ -59,6 +63,26 @@ describe("POST /v1/focus-sessions", () => {
     },
   );
 
+  it("始めたときの場所を種類だけで記録し、座標は受け付けない", async () => {
+    const { post, writes } = endpoint();
+    const response = await post({ ...started, place: { kind: "other", name: "図書館" } });
+    expect(response.status).toBe(201);
+    expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "other", p_place_name: null } });
+    await post({ ...started, place: { kind: "home" } });
+    expect(writes.at(-1)).toEqual({ place: { p_session_id: sessionId, p_place_kind: "home", p_place_name: null } });
+    const before = writes.length;
+    for (const place of [{ kind: "home", latitude: 35.6, longitude: 139.7 }, { kind: "other", name: "35.68,139.76" }, { kind: "cafe" }]) {
+      expect((await post({ ...started, place })).status).toBe(400);
+    }
+    expect(writes).toHaveLength(before);
+  });
+
+  it("旧形式で長さを省略したときは25分として記録する", async () => {
+    const { post, writes } = endpoint();
+    expect((await post({ taskId, stepId, startedAt, completed: false })).status).toBe(201);
+    expect(writes).toMatchObject([{ p_planned_minutes: 25 }]);
+  });
+
   it("始めたときだけ着信の予定に知らせ、終わりの記録では知らせない", async () => {
     const { post, scheduler } = endpoint();
     await post(started);
@@ -97,6 +121,30 @@ describe("POST /v1/focus-sessions", () => {
     const result = await post({ ...started, stepId: uuid, nodeId: uuid.toUpperCase(), completed: true, endedAt, endReason: "timer_done" });
     expect(result.status).toBe(201);
     expect(writes).toMatchObject([{ p_step_id: uuid, p_completed: false, p_end_reason: "timer_done" }]);
+  });
+
+  it("旧形式の1〜50分を全て受け取り、予定分数をそのまま保存する", async () => {
+    const { post, writes } = endpoint();
+    for (let plannedMinutes = 1; plannedMinutes <= 50; plannedMinutes++) {
+      expect((await post({ ...started, plannedMinutes })).status).toBe(201);
+      expect(writes.at(-1)).toMatchObject({ p_planned_minutes: plannedMinutes });
+    }
+  });
+
+  it("分割しない51〜180分の行動を同じ長さで開始・終了でき、休止秒は別に渡す", async () => {
+    const { post, writes } = endpoint();
+    for (let plannedMinutes = 51; plannedMinutes <= 180; plannedMinutes++) {
+      vi.setSystemTime(new Date(startedAt));
+      const input = { taskId, nodeId: stepId, startedAt, plannedMinutes };
+      expect((await post(input)).status).toBe(201);
+      const end = new Date(Date.parse(startedAt) + (plannedMinutes + 5) * 60_000);
+      vi.setSystemTime(end);
+      expect((await post({ ...input, endedAt: end.toISOString(), endReason: "action_done", pausedSeconds: 300 })).status).toBe(201);
+      expect(writes.slice(-2)).toMatchObject([
+        { p_planned_minutes: plannedMinutes, p_ended_at: null },
+        { p_planned_minutes: plannedMinutes, p_ended_at: end.toISOString(), p_paused_seconds: 300, p_completed: true },
+      ]);
+    }
   });
 
   it("見えない行動・ゴールには集中の開始を記録しない", async () => {
@@ -143,7 +191,7 @@ describe("POST /v1/focus-sessions", () => {
   });
 
   it.each([
-    { taskId: "invalid" }, { stepId: "invalid" }, { plannedMinutes: 0 }, { plannedMinutes: 26 },
+    { taskId: "invalid" }, { stepId: "invalid" }, { plannedMinutes: 0 }, { plannedMinutes: 181 },
     { plannedMinutes: 1.5 }, { startedAt: "09:00" }, { endedAt: "09:25" },
     { endedAt: "2026-12-06T23:59:59Z" }, { completed: "false" }, { completed: true },
     { startedAt: "2026-12-05T23:59:59Z" }, { startedAt: "2026-12-07T00:05:01Z" },

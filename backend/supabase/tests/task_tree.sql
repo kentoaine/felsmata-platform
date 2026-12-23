@@ -105,8 +105,9 @@ begin
   if exists (select from public.fm_day_assignments where action_count is not null)
     then raise exception '旧割当の個数を推測した'; end if;
   update public.fm_day_assignments set action_count = 2;
+  update public.fm_day_assignments set action_count = 0;
   begin
-    update public.fm_day_assignments set action_count = 0;
+    update public.fm_day_assignments set action_count = -1;
     raise exception '無効な個数を保存できた';
   exception when check_violation then null; end;
 

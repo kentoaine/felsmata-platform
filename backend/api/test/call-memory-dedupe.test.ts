@@ -3,7 +3,7 @@ import { buildCallVariables, type CallContextInput } from "../src/call-context";
 import { Db } from "../src/db";
 import { memoryRow, type MemoryRow } from "../src/models";
 import { activeMemories } from "../src/routes/memories";
-import { usualPacing } from "./usual-pacing";
+import { emptyDecision, usualPacing } from "./usual-pacing";
 
 const now = "2026-12-07T09:30:00+09:00";
 const long: MemoryRow = {
@@ -22,7 +22,7 @@ const facts = Array.from({ length: 45 }, (_, i) => memoryRow.parse({
   context: null, created_at: new Date(Date.parse(now) + (i + 1) * 60000).toISOString(),
 }));
 
-function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries" | "relatedFacts">>) {
+function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMemories" | "recentSummaries" | "relatedMemories">>) {
   return buildCallVariables({
     kind: "morning", now, timeZone: "Asia/Tokyo",
     profile: {
@@ -32,7 +32,7 @@ function callMemory(input: Partial<Pick<CallContextInput, "memories" | "localMem
     },
     plan: {
       date: "2026-12-07", level: "steady", blocks: [], actionCount: 0, nextAction: null, events: [], sleepDebtMinutes: 0,
-      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", pacing: usualPacing,
+      windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", decision: emptyDecision, pacing: usualPacing,
     },
     tasks: [], categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [], ...input,
   }).memory;
@@ -43,7 +43,7 @@ describe("通話に渡す記憶", () => {
     const result = callMemory({
       recentSummaries: ["今日の余裕の目安は低め。2個にする", "資料を先に出す"],
       memories: [{ ...long, body: "回復の傾向が低いので少なめ" }, { ...short, body: "easeToday=true" }],
-      relatedFacts: [{ ...long, body: "sleep_band=low" }],
+      relatedMemories: [{ ...long, body: "sleep_band=low" }],
       localMemories: ["作業は2時間くらいかかる", "休息は体調のため", "移動は30分かかる"],
     });
     expect(result.split("\n")).toEqual(["前回までの通話: 資料を先に出す", "本人の端末の記録: 移動は30分かかる"]);

@@ -38,8 +38,6 @@ enum ReviewGroup: String, CaseIterable {
 }
 
 struct ReviewItem: Identifiable, Equatable {
-    private static let defaultPlanDuration: TimeInterval = 2 * 60 * 60
-
     let id: UUID
     let group: ReviewGroup
     let title: String
@@ -49,6 +47,7 @@ struct ReviewItem: Identifiable, Equatable {
     let callRule: CallPreference?
     let localBlock: LifeBlock?
     let isRest: Bool
+    private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
     private(set) var canApply = true
     var on = true
@@ -88,7 +87,7 @@ struct ReviewItem: Identifiable, Equatable {
                 guard let date = Timestamp.parse(text), date > start else { return nil }
                 end = date
             } else {
-                end = start.addingTimeInterval(Self.defaultPlanDuration)
+                end = start.addingTimeInterval(LifeBlock.oneOffDuration)
             }
             let fixed = readEvents?(start, end) ?? []
             guard !fixed.contains(where: { $0.noTaskOnly != true && $0.start == start }),
@@ -163,6 +162,9 @@ struct ReviewItem: Identifiable, Equatable {
         }
         callRule = nil
         title = item.title
+        if group == .task || (group == .plan && (item.detail.taskId != nil || item.detail.taskTitle != nil)) {
+            plannedStart = item.detail.startAt.flatMap(Timestamp.parse)
+        }
         let stamp = { (text: String?) in
             text.flatMap(Timestamp.parse).map { date in
                 let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
@@ -191,6 +193,7 @@ struct ReviewItem: Identifiable, Equatable {
 
 struct ReviewSelection {
     let ids: [UUID]
+    let latestPlannedStart: Date?
     let rules: [CallPreference]
     let localBlocks: [LifeBlock]
     let memories: [String]
@@ -198,6 +201,7 @@ struct ReviewSelection {
 
     init(_ items: [ReviewItem]) {
         let selected = items.filter { $0.canApply && $0.on }
+        latestPlannedStart = selected.compactMap(\.plannedStart).max()
         ids = selected.filter { $0.localBlock == nil }.map(\.id)
         rules = selected.compactMap(\.callRule)
         localBlocks = selected.compactMap(\.localBlock)

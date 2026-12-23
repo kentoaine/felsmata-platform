@@ -1,0 +1,222 @@
+import Foundation
+
+/// 文章で渡す入口と、まだ確かめていない候補。文章はサーバーが受け取るまで手放さない。
+@MainActor
+@Observable
+final class ContextIntake {
+    enum Source: String, Identifiable {
+        case paste, share
+        var id: Self { self }
+    }
+
+    struct Draft: Equatable {
+        enum Phase { case editing, sending, failed, nothingFound }
+        static let limit = 8000
+
+        var text = "" {
+            didSet { if text != oldValue { phase = .editing } }
+        }
+        fileprivate(set) var phase = Phase.editing
+        /// 共有の受け箱から読んだ文章なら、その1件。
+        fileprivate var entryID: UUID?
+
+        var body: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var length: Int { body.utf16.count }
+        var canSend: Bool { phase != .sending && (1...Self.limit).contains(length) }
+    }
+
+    var presented: Source?
+    var paste = Draft()
+    var share = Draft()
+    fileprivate(set) var shared: [SharedInbox.Entry] = []
+    fileprivate(set) var pending: [ContextItem] = []
+    fileprivate(set) var replying: UUID?
+    fileprivate(set) var failedReply: UUID?
+    /// 文章から何かを受け取った回数。タスク画面はこれを見て、届いた物が見える位置に戻る。
+    fileprivate(set) var receipts = 0
+    @ObservationIgnored fileprivate var revision = 0
+
+    subscript(source: Source) -> Draft {
+        get { source == .paste ? paste : share }
+        set { if source == .paste { paste = newValue } else { share = newValue } }
+    }
+
+    fileprivate func add(_ items: [ContextItem]) {
+        let known = Set(pending.map(\.id))
+        pending += items.filter { !known.contains($0.id) }
+        revision += 1
+    }
+
+    fileprivate func remove(_ id: UUID) {
+        pending.removeAll { $0.id == id }
+        revision += 1
+    }
+
+    /// 受け箱の次の1件を下書きに移す。直しかけの同じ1件はそのまま使う。
+    fileprivate func loadNextShared() -> Bool {
+        guard let entry = shared.first else { return false }
+        if share.entryID != entry.id { share = Draft(text: entry.text, entryID: entry.id) }
+        return true
+    }
+}
+
+// MARK: - 文章を渡す
+
+extension Store {
+    /// 下書きを送り、Inbox と確認待ちに分けて受け取る。共有は受け箱が空になるまで1件ずつ送る。
+    func submitIntake(_ source: ContextIntake.Source, now: Date = .now) async {
+        var found = 0
+        repeat {
+            guard let count = await ingest(source, now: now) else { return }
+            found += count
+            if let id = intake[source].entryID { removeShared(id) }
+        } while source == .share && intake.loadNextShared()
+
+        guard found > 0 else {
+            intake[source].phase = .nothingFound
+            return
+        }
+        intake[source] = ContextIntake.Draft()
+        intake.receipts += 1
+        if intake.presented == source {
+            intake.presented = nil
+            tab = .tasks
+        }
+        await refreshPlan()
+    }
+
+    func submitShared(now: Date = .now) async {
+        guard intake.loadNextShared() else { return }
+        intake.presented = .share
+        await submitIntake(.share, now: now)
+    }
+
+    /// 受け取った件数。送れなかったときは文章を残して nil。
+    private func ingest(_ source: ContextIntake.Source, now: Date) async -> Int? {
+        let draft = intake[source]
+        guard profile?.allowsAdditionalAI == true, draft.canSend else { return nil }
+        intake[source].phase = .sending
+        do {
+            let input = IngestionInput(text: draft.body, source: source.rawValue, now: now)
+            let response: IngestionResponse = try await api.send("POST", "/v1/ingestions", input, timeout: 60)
+            let items = response.context.compactMap(ContextItem.init)
+            mergeTasks(response.tasks)
+            intake.add(items)
+            return response.tasks.count + items.count
+        } catch {
+            if case APIClient.Failure.server(403, _) = error, let me: MeResponse = try? await api.get("/v1/me") {
+                profile = me.profile
+            }
+            intake[source].phase = .failed
+            return nil
+        }
+    }
+
+    func readSharedInbox() {
+        intake.shared = sources.sharedInbox?.entries() ?? []
+    }
+
+    func discardShared() {
+        for entry in intake.shared { removeShared(entry.id) }
+        intake.share = ContextIntake.Draft()
+    }
+
+    /// 端末の記録を消すときとログアウトのときに、渡しかけの文章も残さない。
+    func eraseIntake() throws {
+        intake.paste = ContextIntake.Draft()
+        intake.share = ContextIntake.Draft()
+        intake.shared = []
+        try sources.sharedInbox?.removeAll()
+    }
+
+    private func removeShared(_ id: UUID) {
+        intake.shared.removeAll { $0.id == id }
+        do {
+            try sources.sharedInbox?.remove(id)
+        } catch {
+            Self.logger.error("shared_remove_failed")
+        }
+    }
+}
+
+// MARK: - 確かめる
+
+extension Store {
+    /// 確認待ちを読み直す。端末に置き終えてサーバーへの返事だけ届いていない物は、聞き直さずに返事を送り直す。
+    func refreshContext() async {
+        let revision = intake.revision
+        guard let response: ContextResponse = try? await api.get("/v1/context"), revision == intake.revision else { return }
+        let items = response.pending.compactMap(ContextItem.init)
+        let placed = Set(lifeBlocks.map(\.id))
+        intake.pending = items.filter { !placed.contains($0.id) }
+        for item in items where placed.contains(item.id) {
+            do {
+                try await sendReply(to: item, accept: true, time: nil)
+            } catch {
+                Self.logger.error("context_reply_pending")
+            }
+        }
+    }
+
+    /// 端末の時間帯を先に直し、それからサーバーに返す。どちらかで止まっても候補は残り、同じ操作でやり直せる。
+    /// `time` は、時刻の届いていない予定に本人が入れた時間帯。
+    func reply(to item: ContextItem, accept: Bool, time: LifeBlock? = nil) async {
+        guard intake.replying == nil else { return }
+        intake.replying = item.id
+        intake.failedReply = nil
+        let replanning: Task<Void, Never>?
+        do {
+            replanning = try place(item, accept: accept, time: time)
+            try await sendReply(to: item, accept: accept, time: time)
+        } catch {
+            intake.replying = nil
+            intake.failedReply = item.id
+            return
+        }
+        intake.remove(item.id)
+        intake.replying = nil
+        if let replanning { await replanning.value } else if accept { await refreshPlan() }
+    }
+
+    /// 候補と時間帯は同じ ID なので、何度行っても1つにしかならない。
+    private func place(_ item: ContextItem, accept: Bool, time: LifeBlock?) throws -> Task<Void, Never>? {
+        let placed = placedBlock(for: item)
+        guard accept else { return placed == nil ? nil : try removeLifeBlock(id: item.id) }
+        return try (time ?? (placed == nil ? item.block : nil)).flatMap(place)
+    }
+
+    private func place(_ block: LifeBlock) throws -> Task<Void, Never>? {
+        let placed = lifeBlocks.first { $0.id == block.id }
+        guard block != placed else { return nil }
+        var events: [BusyInterval] = []
+        if case let .once(start, end) = block.schedule { events = sources.events(start, end) }
+        return placed == nil && block.isCovered(by: lifeBlocks, events: events) ? nil : try saveLifeBlock(block)
+    }
+
+    /// 計画についての質問の答えに付いた時間帯を置く。同じ質問には同じ ID を使うので、答え直しても1つにしかならない。
+    func place(_ structured: ContextItemDTO.Structured?, answering question: DayDecision.Question) throws -> Task<Void, Never>? {
+        try place(structured, as: question.contextId ?? UUID(derivedFrom: question.id), topic: question.topic)
+    }
+
+    /// 画面か通話で受け入れた時間帯を置く。確認待ちに同じ候補があれば、その文を名前にして候補から外す。
+    func place(_ structured: ContextItemDTO.Structured?, as id: UUID, topic: DayDecision.Question.Topic?) throws -> Task<Void, Never>? {
+        let asked = intake.pending.first { $0.id == id }
+        let kind: ContextItem.Kind = structured?.weekdays == nil ? .commitment : .routine
+        let replanning = try structured?.schedule(for: kind).flatMap { schedule -> Task<Void, Never>? in
+            let block = LifeBlock(id: id, kind: .other,
+                                  name: asked?.statement ?? HomeCopy.answeredName(topic),
+                                  blocksCalls: structured?.blocksCalls ?? (kind == .commitment), schedule: schedule)
+            return block.isValid ? try place(block) : nil
+        }
+        if let asked { intake.remove(asked.id) }
+        return replanning
+    }
+
+    func placedBlock(for item: ContextItem) -> LifeBlock? { lifeBlocks.first { $0.id == item.id } }
+
+    private func sendReply(to item: ContextItem, accept: Bool, time: LifeBlock?) async throws {
+        let answered = accept && item.needsTime ? time ?? placedBlock(for: item) : nil
+        try await api.send("POST", "/v1/context/\(item.id.uuidString)/reply",
+                           ContextReplyInput(accept: accept, structured: answered.map(ContextItemDTO.Structured.init)))
+    }
+}

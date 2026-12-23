@@ -10,7 +10,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function tree() {
   const row = taskRow();
   const parent = fakeNode(row, "構成", { is_action: false, done_criteria: "順番が決まる" });
-  const child = fakeNode(row, "題を書く", { parent_id: parent.id });
+  const child = fakeNode(row, "星図の題を書く", { parent_id: parent.id });
   const last = fakeNode(row, "資料を送る");
   project(row);
   return { row, parent, child, last };

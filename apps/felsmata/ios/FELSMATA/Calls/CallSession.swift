@@ -253,7 +253,9 @@ final class CallSession: Identifiable {
             let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
                                         transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit))
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
-            items = finished.items.compactMap { ReviewItem($0, blocks: store.lifeBlocks, readEvents: store.sources.events) }
+            items = finished.items.compactMap { item in
+                ReviewItem(item, blocks: store.lifeBlocks, readEvents: { [store] in store.sources.events($0, $1) })
+            }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
@@ -336,6 +338,7 @@ final class CallSession: Identifiable {
             return false
         }
         do {
+            if let context = response.contextId { _ = try store.place(response.structured, as: context, topic: .context) }
             try await store.applyCallPreferences(selection.rules, localBlocks: selection.localBlocks)
         } catch {
             applyFailure = "時間の設定を保存できませんでした。もう一度お試しください"
@@ -344,6 +347,9 @@ final class CallSession: Identifiable {
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
+        if !fromWatch, let start = selection.latestPlannedStart, start > .now {
+            await store.updateReminderAccess(.plannedTask)
+        }
         hasApplied = true
         decomposeFailedCount = response.decomposeFailed?.count ?? 0
         return true

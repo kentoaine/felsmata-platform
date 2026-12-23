@@ -6,11 +6,13 @@ actor SampleServer {
     private var profile: ProfileDTO
     private var categories: [CategoryDTO]
     private var tasks: SampleTasks
+    private var context: SampleContext
     private var connections: [McpConnection]
     private(set) var recordings: [FocusSessionLog.Entry] = []
     private(set) var requests: [String] = []
     let now: Date
     private var offline: Bool
+    private var planner: SamplePlanner?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -22,7 +24,9 @@ actor SampleServer {
         return encoder
     }()
 
-    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false) {
+    /// 場面を渡さないときは、`decision` を返さないサーバーとして答える。
+    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false, scene: SampleScene? = nil) {
+        planner = scene.map { SamplePlanner(scene: $0) }
         self.now = now
         self.offline = offline
         connections = [
@@ -40,7 +44,8 @@ actor SampleServer {
         let names = ["FELSMATA", "Lab", "Home work", "読書"]
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
-        tasks = SampleTasks(now: now, categories: groups)
+        tasks = SampleTasks(now: now, categories: groups, scene: scene)
+        context = SampleContext(now: now)
     }
 
     func disconnect() { offline = true }
@@ -79,6 +84,7 @@ actor SampleServer {
                 var morningCallMinutes: Int?; var eveningCallMinutes: Int?
                 var morningCallAuto: Bool?
                 var eveningCallAuto: Bool?
+                var ringForCalls: Bool?
                 var aiConsent: AIConsent?
             }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
@@ -87,6 +93,7 @@ actor SampleServer {
             if let automatic = patch.morningCallAuto { profile.morningCallAuto = automatic }
             if keys?["eveningCallMinutes"] != nil { profile.eveningCallMinutes = patch.eveningCallMinutes }
             if let automatic = patch.eveningCallAuto { profile.eveningCallAuto = automatic }
+            profile.ringForCalls = patch.ringForCalls ?? profile.ringForCalls
             profile.displayName = patch.displayName ?? profile.displayName
             profile.bedtimeMinutes = patch.bedtimeMinutes ?? profile.bedtimeMinutes
             profile.wakeMinutes = patch.wakeMinutes ?? profile.wakeMinutes
@@ -96,6 +103,19 @@ actor SampleServer {
                 profile.aiConsentAt = consent.enabled ? Timestamp.format(now) : nil
             }
             return try reply(MeResponse(profile: profile, categories: categories))
+        case ("GET", "context", 2):
+            return try reply(ContextResponse(pending: context.pending))
+        case ("POST", "context", 4) where parts[3] == "reply":
+            let input = try APIClient.decoder.decode(ContextReplyInput.self, from: body)
+            guard let id = UUID(uuidString: parts[2]) else { return try reply(["error": "invalid_input"], status: 400) }
+            let result = context.reply(id, input)
+            guard let row = result.row else {
+                return try reply(["error": result.refusal], status: result.refusal == "context_not_found" ? 404 : 422)
+            }
+            return try reply(row)
+        case ("POST", "ingestions", 2):
+            let input = try APIClient.decoder.decode(IngestionInput.self, from: body)
+            return try reply(context.ingest(input) { tasks.create($0) })
         case ("GET", "task-kinds", 2):
             return try reply(SampleTasks.kinds)
         case ("GET", "task-weights", 2):
@@ -112,6 +132,18 @@ actor SampleServer {
         case ("POST", "tasks", 2):
             let input = try APIClient.decoder.decode(NewTaskInput.self, from: body)
             return try reply(tasks.create(input), status: 201)
+        case ("POST", "tasks", 6) where parts[3] == "questions" && parts[5] == "answer":
+            guard let found = index(of: parts[2]), let id = UUID(uuidString: parts[4]) else {
+                return try reply(["error": "task_not_found"], status: 404)
+            }
+            struct Input: Decodable { let option: Int?; let dismiss: Bool? }
+            let input = try APIClient.decoder.decode(Input.self, from: body)
+            do {
+                try tasks.answer(id, at: found, option: input.option, dismiss: input.dismiss)
+                return try reply(tasks.rows[found])
+            } catch APIClient.Failure.server(let status, let code) {
+                return try reply(["error": code], status: status)
+            }
         case ("GET", "tasks", 3), ("PATCH", "tasks", 3), ("DELETE", "tasks", 3), ("POST", "tasks", 4):
             guard let found = index(of: parts[2]) else { return try reply(["error": "task_not_found"], status: 404) }
             if method == "DELETE" {
@@ -148,9 +180,17 @@ actor SampleServer {
             recordings.append(try APIClient.decoder.decode(FocusSessionLog.Entry.self, from: body))
             return try reply(["id": UUID()], status: 201)
         case ("POST", "plan", 3):
-            struct Input: Decodable { var events: [FutureBusyInterval] }
+            return try reply(tasks.plan(for: try APIClient.decoder.decode(SamplePlanner.Input.self, from: body), planner: planner))
+        case ("POST", "questions", 4) where parts[2] == SamplePlanner.question:
+            struct Input: Decodable { let optionId: String; let day: SamplePlanner.Input }
+            struct Answered: Encodable { let plan: DayPlanDTO; let changed: String; let structured: ContextItemDTO.Structured? }
             let input = try APIClient.decoder.decode(Input.self, from: body)
-            return try reply(tasks.plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) }))
+            planner?.answered = true
+            let weekly = input.optionId == "weekly"
+            let day = Timestamp.planCalendar.component(.weekday, from: now)
+            return try reply(Answered(plan: tasks.plan(for: input.day, planner: planner),
+                                      changed: weekly ? "来週から、この時間に作業を置かない" : "来週はこの時間も使う",
+                                      structured: weekly ? .init(weekdays: [day], startMinute: 645, endMinute: 735) : nil))
         case ("PUT", "calls", 3):
             return try reply(["calls": [String]()])
         case ("POST", "calls", 4) where parts.last == "apply":
@@ -199,16 +239,29 @@ enum SampleData {
     }
 
     @MainActor
-    static func store(server: SampleServer) -> Store? {
+    static func store(scene: SampleScene) -> Store? {
+        let now = scene.now()
+        let store = store(server: SampleServer(now: now, scene: scene), scene: scene)
+        if scene == .tired { store?.replies.feel(.tired(at: now), now: now) }
+        return store
+    }
+
+    @MainActor
+    static func store(server: SampleServer, scene: SampleScene? = nil) -> Store? {
         guard let database = try? LocalDatabase(path: nil), let url = URL(string: "https://sample.invalid") else { return nil }
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: {
             try await server.respond(to: $0)
         })
-        let events = calendarEvents(now: server.now)
+        let events = scene?.events(now: server.now) ?? calendarEvents(now: server.now)
+        let offset = server.now.timeIntervalSinceNow
         return Store(api: api, database: database, sources: DeviceSources(
-            healthMetrics: { days in metrics(days: max(days, 60)) },
+            healthMetrics: { days in
+                scene?.metrics(now: server.now, days: max(days, 60)) ?? metrics(now: server.now, days: max(days, 60))
+            },
             events: { start, end in events.filter { $0.end > start && $0.start < end } },
-            currentPlace: { nil }))
+            currentPlace: { nil },
+            now: { Date.now.addingTimeInterval(offset) },
+            sharedInbox: ProcessInfo.processInfo.arguments.contains("-sampleData") ? .standard : nil))
     }
 }
 #endif
