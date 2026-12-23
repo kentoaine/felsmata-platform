@@ -11,7 +11,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("新規と旧版は既定で切。朝夜の時刻・おまかせは新旧どちらからでも独立して保存できる", async () => {
+it("既定は入。朝夜の時刻・おまかせは新旧どちらからでも独立して保存できる", async () => {
   const row = {
     user_id: userId, display_name: "", life_context: "", bedtime_minutes: 1440, wake_minutes: 450,
     morning_call_minutes: 480, morning_call_auto: true, evening_call_minutes: 1320, evening_call_auto: false,
@@ -29,7 +29,7 @@ it("新規と旧版は既定で切。朝夜の時刻・おまかせは新旧ど�
     expect(response.status).toBe(200);
     return response.json();
   };
-  expect(await send("GET", "/v1/me")).toEqual({ profile: { ...row, ring_for_calls: false }, categories: [] });
+  expect(await send("GET", "/v1/me")).toEqual({ profile: { ...row, ring_for_calls: true }, categories: [] });
   expect(await send("PUT", "/v1/me", { ringForCalls: true })).toMatchObject({
     profile: { ring_for_calls: true, morning_call_minutes: 480, morning_call_auto: true, evening_call_auto: false },
   });

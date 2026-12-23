@@ -38,7 +38,7 @@ export const schedule = new Hono<AppEnv>()
     if (!input.aiConsent) delete input.place;
     await scheduler.setRules({
       ...input,
-      ringForCalls: profile?.ring_for_calls ?? false,
+      ringForCalls: profile?.ring_for_calls ?? true,
       ringUpdatedAt: profile?.updated_at ? Date.parse(profile.updated_at) : 0,
       morningCallAuto: profile?.morning_call_auto ?? true,
       eveningCallAuto: profile?.evening_call_auto ?? false,

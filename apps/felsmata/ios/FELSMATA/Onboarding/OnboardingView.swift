@@ -16,7 +16,7 @@ struct OnboardingView: View {
     @State private var lifestyle: String?
     @State private var wake = ClockTime.date(minutes: 450)
     @State private var bed = ClockTime.date(minutes: 0)
-    @State private var rings = false
+    @State private var rings = true
     @State private var morning = CallTimeSetting(.morning)
     @State private var evening = CallTimeSetting(.evening)
     @State private var chosenCategories: Set<String> = []

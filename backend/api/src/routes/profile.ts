@@ -63,7 +63,7 @@ export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
 }
 
 function settings(row: ProfileRow) {
-  return { ...row, ring_for_calls: row.ring_for_calls ?? false };
+  return { ...row, ring_for_calls: row.ring_for_calls ?? true };
 }
 
 async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatch>) {
