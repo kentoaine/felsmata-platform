@@ -29,7 +29,7 @@ actor SampleServer {
         planner = scene.map { SamplePlanner(scene: $0) }
         self.now = now
         self.offline = offline
-        connections = [
+        connections = !onboarded ? [] : [
             McpConnection(id: UUID(), clientName: "資料を探す AI", redirectHost: "research.example",
                           createdAt: now.addingTimeInterval(-300), lastUsedAt: now, lastScheduleReadAt: nil),
             McpConnection(id: UUID(), clientName: "仕事の AI", redirectHost: "work.example",

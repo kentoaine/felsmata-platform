@@ -16,7 +16,7 @@ struct AgentInputSettings: View {
                 .accessibilityIdentifier("uses-agent-input")
             if failed { Text("保存できませんでした。もう一度試してください").font(.footnote).foregroundStyle(Theme.text2) }
         } footer: {
-            Text(uses ? "AI の推測だけ、先に確認します。" : "1件ずつ確認してから使います。")
+            Text(uses ? "AI の推測と時刻の分からない予定は、先に確認します。" : "1件ずつ確認してから使います。")
         }
         .listRowBackground(Theme.surface2)
         if !store.intake.inUse.isEmpty {
