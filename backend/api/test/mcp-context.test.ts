@@ -146,6 +146,6 @@ it("新しい道具は一覧の後ろに足し、書く道具と読む道具を�
   expect(added.map(tool => [tool.name, tool.annotations.readOnlyHint])).toEqual([
     ["get_context_request", true], ["share_context", false], ["attach_preparation", false],
   ]);
-  expect(added[1]?.description).toContain("確認するまで");
+  expect(added[1]?.description).toContain("本人が切っていなければ確認なしで使われ");
   expect(added[1]?.inputSchema).toMatchObject({ properties: { items: { minItems: 1, maxItems: 20 } } });
 });

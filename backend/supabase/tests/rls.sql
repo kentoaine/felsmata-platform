@@ -9,6 +9,11 @@ do $$
 begin
   if not exists (select from public.fm_profiles where ring_for_calls)
     then raise exception '自動着信の既定は入'; end if;
+  if not exists (select from public.fm_profiles where agent_input_since = now())
+    then raise exception '届いた物をすぐ使う既定は、登録した時刻から'; end if;
+  update public.fm_profiles set agent_input_since = null;
+  if exists (select from public.fm_profiles where agent_input_since is not null)
+    then raise exception 'すぐ使うのをやめられない'; end if;
   update public.fm_profiles set ring_for_calls = false;
   update public.fm_profiles set ring_for_calls = true;
   if not exists (select from public.fm_profiles where ring_for_calls and morning_call_auto and evening_call_auto)

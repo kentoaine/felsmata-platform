@@ -25,11 +25,29 @@ extension CallSession {
         switch name {
         case "note_item":
             return recordNote(parameters)
+        case "confirm_context":
+            return confirm(parameters)
         case "check_slot", "find_slots":
             return slotTools.reply(name: name, parameters: parameters, now: now)
         default:
             return CallToolReply(text: "対応していない道具", isError: true)
         }
+    }
+
+    /// 続けて届いた返事は、1件ずつ順に送る。送れなかった物は確認待ちに残る。
+    private func confirm(_ parameters: Data) -> CallToolReply {
+        struct Answer: Decodable {
+            var number: Int
+            var correct: Bool
+        }
+        guard let answer = try? JSONDecoder().decode(Answer.self, from: parameters),
+              interview.indices.contains(answer.number - 1) else { return CallToolReply(text: "番号か答えが正しくない", isError: true) }
+        let item = interview[answer.number - 1]
+        confirming = Task { [store, confirming] in
+            await confirming?.value
+            await store.reply(to: item, accept: answer.correct)
+        }
+        return CallToolReply(text: "受け取った")
     }
 
     private func recordNote(_ parameters: Data) -> CallToolReply {

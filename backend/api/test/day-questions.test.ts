@@ -8,7 +8,7 @@ import { taskRow } from "./task-tree-api";
 const id = crypto.randomUUID();
 const item: ContextItem = {
   id, kind: "commitment", status: "pending", statement: "用事", evidence: null, basis: "inferred", source: "paste",
-  sourceLabel: null, expiresAt: null, structured: { start: instant("09:05"), end: instant("10:00") },
+  sourceLabel: null, expiresAt: null, createdAt: instant("08:00"), structured: { start: instant("09:05"), end: instant("10:00") },
 };
 
 function work(now = "09:00", pending: ContextItem[] = [item]): DayPlanInput {

@@ -68,7 +68,7 @@ function protectedResourceMetadata(origin: string) {
     authorization_servers: [origin],
     scopes_supported: [SCOPE, CONTEXT_SCOPE],
     bearer_methods_supported: ["header"],
-    resource_name: "FELSMATA の今後の作業予定とタスクの読み取り、Inbox への候補の追加。許可した接続だけが、暮らし・進め方の候補と下準備を渡せます。健康の数値や通話の内容は渡しません。",
+    resource_name: "FELSMATA の今後の作業予定とタスクの読み取り、タスクの候補の追加。許可した接続だけが、暮らし・進め方と下準備を渡せます。健康の数値や通話の内容は渡しません。",
   };
 }
 

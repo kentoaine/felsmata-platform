@@ -60,6 +60,7 @@ const columns = {
   id: z.uuid(), statement: z.string(), basis: contextBasis, evidence: z.string().nullable(),
   source: z.enum(["mcp", "paste", "share"]), source_label: z.string().nullable(),
   status: z.enum(["pending", "accepted", "rejected"]), expires_at: z.string().nullable(),
+  created_at: z.string(),
 };
 const contextRow = z.discriminatedUnion("kind", [
   z.object({ ...columns, kind: z.literal("routine"), structured: structuredFor.routine }),
@@ -69,8 +70,8 @@ const contextRow = z.discriminatedUnion("kind", [
 ]);
 const fields = `select=${[...Object.keys(columns), "kind", "structured"].join(",")}`;
 
-function shown({ source_label: sourceLabel, expires_at: expiresAt, ...item }: z.infer<typeof contextRow>) {
-  return { ...item, sourceLabel, expiresAt };
+function shown({ source_label: sourceLabel, expires_at: expiresAt, created_at: createdAt, ...item }: z.infer<typeof contextRow>) {
+  return { ...item, sourceLabel, expiresAt, createdAt };
 }
 /** AI・貼り付け・共有から受け取り、本人の返事を待つ、または受理した暮らしと仕事の前提。 */
 export type ContextItem = ReturnType<typeof shown>;
@@ -81,6 +82,18 @@ export async function listContext(db: Db, now: string, only?: "pending"): Promis
     + `&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(`"${now}"`)})&order=created_at.desc,id.asc`, contextRow);
   const items = rows.map(shown);
   return { pending: items.filter(item => item.status === "pending"), accepted: items.filter(item => item.status === "accepted") };
+}
+
+const INTERVIEW_LIMIT = 5;
+/** 計画への影響が大きい順。 */
+const interviewOrder: ContextItem["kind"][] = ["routine", "commitment", "preference", "project", "work_style"];
+
+/** 声の「はい」だけで受理できる候補。時刻の無い予定は画面で選んでもらい、`since` 以降に本人が言ったことは端末が受理する。 */
+export async function interviewItems(db: Db, now: string, since?: string | null): Promise<ContextItem[]> {
+  const { pending } = await listContext(db, now);
+  return pending.filter(item => item.structured !== null || item.kind === "work_style" || item.kind === "project")
+    .filter(item => !since || item.basis !== "user_said" || Date.parse(item.createdAt) < Date.parse(since))
+    .sort((a, b) => interviewOrder.indexOf(a.kind) - interviewOrder.indexOf(b.kind)).slice(0, INTERVIEW_LIMIT);
 }
 
 export async function contextByIds(db: Db, ids: string[]): Promise<ContextItem[]> {

@@ -73,11 +73,11 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertIn(("GET", "agents/sample", None), self.api.calls)
         return create_agent.agent_prompt(self.api.saved)
 
-    def test_create_pins_model_and_connects_three_client_tools(self):
+    def test_create_pins_model_and_connects_client_tools(self):
         prompt = self.invoke([])
         self.assertEqual(prompt["llm"], "gpt-6.1-terra")
         self.assertEqual(prompt["backup_llm_config"], EXPECTED_BACKUP)
-        self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "new-find_slots"])
+        self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-confirm_context", "new-check_slot", "new-find_slots"])
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
         self.assertEqual(self.api.tools["new-note_item"], create_agent.NOTE_TOOL)
         self.assertFalse(self.api.tools["new-note_item"]["expects_response"])
@@ -118,6 +118,13 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(placeholders["deadline_risk"], "締切が迫っているものはない")
             self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
 
+    def test_first_call_confirms_by_number_and_never_guesses_an_unclear_answer(self):
+        prompt = self.invoke(WITH_PROMPT)["prompt"]
+        for phrase in ("{{interview}}", "confirm_context", "はっきりしない返事は渡さず"):
+            self.assertIn(phrase, prompt)
+        self.assertEqual(self.api.tools["new-confirm_context"]["parameters"]["required"], ["number", "correct"])
+        self.assertEqual(create_agent.PLACEHOLDERS["interview"], "なし")
+
     def test_listening_does_not_pressure_or_diagnose(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
         for phrase in ("関西弁", "2 文まで", "迎合", "遮らず", "途中", "引き止めない", "睡眠", "趣味",
@@ -147,7 +154,7 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual(prompt["llm"], "gpt-6.1-terra")
         self.assertEqual(prompt["backup_llm_config"], EXPECTED_BACKUP)
         self.assertEqual(prompt["prompt"], (create_agent.HERE / "system-prompt.md").read_text())
-        self.assertEqual(prompt["tool_ids"], ["other", "note", "new-check_slot", "new-find_slots"])
+        self.assertEqual(prompt["tool_ids"], ["other", "note", "new-confirm_context", "new-check_slot", "new-find_slots"])
         self.assertEqual(self.api.tools["note"], create_agent.NOTE_TOOL)
         self.assertEqual(self.api.tools["other"], other)
         self.api.calls.clear()
@@ -164,7 +171,7 @@ class AgentSettingsTests(unittest.TestCase):
                 self.api.tools = {"prefix": {"type": "client", "name": "find_slots_extra"},
                                   "existing": {"type": "client", "name": "find_slots"}}
                 prompt = self.invoke(args)
-                self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "existing"])
+                self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-confirm_context", "new-check_slot", "existing"])
                 self.assertTrue(self.api.tools["existing"]["expects_response"])
 
     def test_duplicate_name_stops_before_writing_any_tools(self):
@@ -186,8 +193,8 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(parse_qs(urlsplit(send.call_args.args[1]).query)["cursor"], ["next+"])
 
     def test_readback_checks_the_tool_names_even_when_all_ids_are_present(self):
-        self.api.ids = ["note", "check", "find"]
-        self.api.tools = {"note": create_agent.NOTE_TOOL, "check": create_agent.TOOLS["check_slot"],
+        self.api.ids = ["note", "confirm", "check", "find"]
+        self.api.tools = {"note": create_agent.NOTE_TOOL, "confirm": create_agent.CONFIRM_TOOL, "check": create_agent.TOOLS["check_slot"],
                           "find": {"type": "client", "name": "other"}}
         with patch.object(create_agent, "send", side_effect=self.api.send):
             agent = self.api.send("GET", "agents/sample", None, "fixture")
@@ -196,7 +203,7 @@ class AgentSettingsTests(unittest.TestCase):
 
     def test_missing_tool_on_readback_fails(self):
         for args in [[], WITH_PROMPT]:
-            for name in ["note_item", "check_slot", "find_slots"]:
+            for name in ["note_item", "confirm_context", "check_slot", "find_slots"]:
                 with self.subTest(args=args, name=name):
                     self.api = ToolAPI()
                     self.api.omit = "new-" + name

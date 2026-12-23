@@ -9,15 +9,17 @@ struct CallStartInput: Encodable {
     var kind: CallKind
     var day: DayInput
     var localMemories: [String]
+    let supportsInterview = true
 
     private enum CodingKeys: String, CodingKey {
-        case kind, localMemories
+        case kind, localMemories, supportsInterview
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
         try container.encode(localMemories, forKey: .localMemories)
+        try container.encode(supportsInterview, forKey: .supportsInterview)
         try day.encode(to: encoder)
     }
 }
@@ -27,6 +29,8 @@ struct CallStartResponse: Codable {
     var conversationToken: String
     var variables: [String: String]
     var slotContext: CallSlotContext?
+    /// はじめての通話で、番号順に確かめる候補。
+    var interview: [ContextItemDTO]?
 }
 
 struct NotedItem: Codable, Equatable {

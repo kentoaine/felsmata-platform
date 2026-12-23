@@ -32,6 +32,7 @@ it("確認待ちと受理したものを分けて返し、終わった予定と�
   expect(response.status).toBe(200);
   const shown = {
     basis: "user_said", evidence: "火曜と木曜はバイト", source: "mcp", sourceLabel: "普段の AI", expiresAt: null,
+    createdAt: "2026-12-23T09:00:00+09:00",
   };
   expect(await response.json()).toEqual({
     pending: [{ ...shown, id: pending.id, kind: "routine", statement: "火・木の夜はバイト", structured: evening, status: "pending" }],

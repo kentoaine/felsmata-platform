@@ -19,6 +19,7 @@ struct ContextItemDTO: Codable, Equatable {
     var sourceLabel: String?
     var structured: Structured?
     var status: String
+    var createdAt: Date?
 }
 
 extension ContextItemDTO.Structured {
@@ -68,6 +69,7 @@ extension ContextItemDTO.Structured {
 
 struct ContextResponse: Codable {
     var pending: [ContextItemDTO]
+    var accepted: [ContextItemDTO]?
 }
 
 /// `structured` は、本人が時刻を入れたときだけ添える。
@@ -102,6 +104,7 @@ struct ContextItem: Identifiable, Equatable {
     let sourceLabel: String?
     /// 決まった予定と一度きりの予定だけが持つ、この端末に置く時間帯。時刻が届いていなければ nil。
     let block: LifeBlock?
+    private let receivedAt: Date?
 
     var needsTime: Bool { block == nil && (kind == .routine || kind == .commitment) }
 
@@ -122,6 +125,21 @@ struct ContextItem: Identifiable, Equatable {
         isInferred = row.basis != "user_said"
         evidence = trimmed(row.evidence)
         sourceLabel = trimmed(row.sourceLabel)
+        receivedAt = row.createdAt
+    }
+
+    /// すでに使っている1件。
+    static func inUse(_ row: ContextItemDTO) -> ContextItem? {
+        guard row.status == "accepted" else { return nil }
+        var row = row
+        row.status = "pending"
+        return ContextItem(row)
+    }
+
+    /// 本人が言ったことで、聞かずに使えるだけの中身がそろっているか。
+    func isReady(since: Date) -> Bool {
+        guard let receivedAt else { return false }
+        return !isInferred && !needsTime && receivedAt >= since
     }
 }
 

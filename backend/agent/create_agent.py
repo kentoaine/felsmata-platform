@@ -48,6 +48,7 @@ PLACEHOLDERS = {
     "call_goal": "頭の中を話す。本人の話を聞く。",
     "question_text": "なし",
     "question_options": "[]",
+    "interview": "なし",
     "next_action": "見出しを決める（20分）",
     "opening_line": "聞いてるで。まとまってなくてもええよ。",
     "user_name": "テスト",
@@ -94,6 +95,25 @@ NOTE_TOOL = {
 }
 
 
+CONFIRM_TOOL = {
+    "type": "client",
+    "name": "confirm_context",
+    "description": "「確かめること」の1つに本人がはっきり答えたときに呼ぶ。答えるたびに1回。",
+    "expects_response": True,
+    "response_timeout_secs": 6,
+    "pre_tool_speech": "off",
+    "tool_error_handling_mode": "passthrough",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "number": {"type": "integer", "description": "確かめたことの番号。"},
+            "correct": {"type": "boolean", "description": "本人が合っていると答えたら true、違うと答えたら false。"},
+        },
+        "required": ["number", "correct"],
+    },
+}
+
+
 def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
     return {
         "type": "client",
@@ -116,6 +136,7 @@ def slot_tool(name: str, description: str, argument: str, when: str) -> dict:
 
 TOOLS = {tool["name"]: tool for tool in (
     NOTE_TOOL,
+    CONFIRM_TOOL,
     slot_tool("check_slot", "指定時刻から指定した分数の集中が1回取れるかを確かめる。置けないときは理由と近い候補を最大3つ返す。",
               "start", "確かめたい開始日時。"),
     slot_tool("find_slots", "指定時刻以降に指定した分数の集中が1回取れる開始候補を時刻順に最大3つ返す。",
