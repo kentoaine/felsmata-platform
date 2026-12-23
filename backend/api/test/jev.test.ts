@@ -74,7 +74,7 @@ async function start(options: {
   return { sent, history, events, ...variables };
 }
 
-it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は履歴や外部の進行選択を使わず、計画に質問がなければ聞き役になる", async kind => {
+it.each(["morning", "evening", "manual", "checkin"] as const)("%s は履歴や外部の進行選択を使わず、計画に質問がなければ聞き役になる", async kind => {
   const result = await start({ kind });
   expect(result.sent).toEqual([]);
   expect(result.history).toEqual([]);

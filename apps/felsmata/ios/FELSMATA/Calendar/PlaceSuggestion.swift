@@ -11,6 +11,8 @@ struct PlaceSuggestionResponse: Decodable {
     let id: UUID?
     let skip: String?
     let suggestion: Suggestion?
+    /// 通知の代わりに電話で知らせる時刻。
+    let ringAt: Date?
 
     func prompt(owner: UUID) -> PlaceSuggestion? {
         guard skip == nil, let id, let suggestion else { return nil }
@@ -29,6 +31,7 @@ struct PlaceSuggestion: Identifiable, Equatable {
         let trigger: Trigger
         let place: PlaceTag
         let nextEventAt: Date?
+        var canRing: Bool?
     }
 
     enum Reaction: String, Encodable { case accepted, declined }

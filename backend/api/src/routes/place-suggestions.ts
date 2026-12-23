@@ -8,6 +8,7 @@ import { HttpError } from "../http";
 import { placeKind } from "../memory-context";
 import { loadPlacementHabit } from "../placements";
 import { suggestHere, type OpenFocus, type PastPrompt } from "../place-suggestion";
+import { schedulerFor } from "../scheduler";
 import { placementPreferences } from "./memories";
 import { placeTag } from "./plan";
 import { loadProfile } from "./profile";
@@ -23,6 +24,8 @@ const suggestionInput = z.strictObject({
   /** いまいる場所。離れたときは、離れた先として端末が分かる場所（分からなければ away）。 */
   place: placeTag,
   nextEventAt: instant.optional(),
+  /** 裏で動いていて、通知の代わりに電話を受けられる。 */
+  canRing: z.boolean().optional(),
 });
 
 const promptRow = z.object({
@@ -44,6 +47,8 @@ export const placeSuggestions = new Hono<AppEnv>()
     const { db } = c.var;
     const timeZone = c.env.TIME_ZONE;
     const now = Date.parse(input.now);
+    const scheduler = input.canRing ? schedulerFor(c.env, c.var.user.userId) : undefined;
+    if (input.trigger === "left") await scheduler?.cancelArrival();
     const planDate = planDateFor(input.now, timeZone);
     const since = encodeURIComponent(new Date(now - HISTORY_MS).toISOString());
     const focusSince = encodeURIComponent(new Date(now - FOCUS_LOOKBACK_MS).toISOString());
@@ -70,7 +75,9 @@ export const placeSuggestions = new Hono<AppEnv>()
       task_id: suggestion.taskId, node_id: suggestion.nodeId, reason: suggestion.reason,
     }, z.object({ id: z.uuid() }));
     if (!saved) throw new HttpError(404, "task_not_found");
-    return c.json({ id: saved.id, suggestion, skip: null }, 201);
+    const worthCalling = input.trigger === "arrived" && (suggestion.reason === "agreed_start" || suggestion.reason === "deadline");
+    const ringAt = worthCalling && scheduler ? await scheduler.ringOnArrival() : null;
+    return c.json({ id: saved.id, suggestion, skip: null, ringAt }, 201);
   })
   .patch("/place-suggestions/:id", zValidator("param", z.object({ id: z.uuid() })),
     zValidator("json", z.strictObject({ response: z.enum(["accepted", "declined"]) })), async (c) => {

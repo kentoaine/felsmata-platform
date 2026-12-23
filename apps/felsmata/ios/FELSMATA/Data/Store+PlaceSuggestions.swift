@@ -106,7 +106,7 @@ extension Store {
         if let end = recent.map(\.end).max() { await suggestHere(.eventEnded, now: now, eventEnd: end) }
     }
 
-    func suggestHere(_ trigger: PlaceSuggestion.Trigger?, now: Date, eventEnd: Date? = nil) async {
+    func suggestHere(_ trigger: PlaceSuggestion.Trigger?, now: Date, eventEnd: Date? = nil, canRing: Bool = false) async {
         guard let trigger, !Task.isCancelled, let owner = suggestionOwner else { return }
         let state = placeSuggestions
         let revision = state.revision
@@ -119,7 +119,7 @@ extension Store {
         let until = now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 86400))
         let upcoming = sources.calendarAvailable() ? sources.events(now, until) : []
         let next = upcoming.lazy.filter { $0.start > now && $0.end > $0.start && $0.noTaskOnly != true }.map(\.start).min()
-        let input = PlaceSuggestion.Input(now: now, trigger: trigger, place: place, nextEventAt: next)
+        let input = PlaceSuggestion.Input(now: now, trigger: trigger, place: place, nextEventAt: next, canRing: canRing ? true : nil)
         let response: PlaceSuggestionResponse? = await BackgroundSync.within(.seconds(5), fallback: nil) { [self] in
             guard owner == suggestionOwner, revision == state.revision else { return nil }
             return try? await api.send("POST", "/v1/place-suggestions", input, timeout: 5)
@@ -127,6 +127,7 @@ extension Store {
         guard !Task.isCancelled, revision == state.revision, owner == suggestionOwner,
               let prompt = response?.prompt(owner: owner) else { return }
         state.show(prompt)
+        guard response?.ringAt == nil else { return }
         do {
             try await state.notifications.deliver(prompt)
             if revision != state.revision || owner != suggestionOwner { state.notifications.remove(owner) }

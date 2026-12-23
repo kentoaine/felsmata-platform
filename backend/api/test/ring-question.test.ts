@@ -11,7 +11,7 @@ const minute = 60_000;
 const automatic = rules({ eveningMinutes: 1320, checkinAfter: [new Date(start + 90 * minute).toISOString()] });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("許可があっても用件が無ければ全自動着信を止め、本人が指定した着信は残す", async () => {
+it("許可があっても用件が無ければ朝夜と予定後を止め、合意した開始と本人が指定した着信は残す", async () => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const pushes = apns(200);
   const { object, alarmAt, syncAt } = scheduler(await env("NOQUESTION"));
@@ -19,6 +19,8 @@ it("許可があっても用件が無ければ全自動着信を止め、本人�
   await object.setDevice(token, "production", "push");
   await object.setRules(automatic);
   await object.setAgreed([start + 20 * minute]);
+  expect((await object.scheduled()).map(c => c.kind)).toEqual(["nudge"]);
+  await object.setAgreed([]);
   expect(await object.scheduled()).toEqual([]);
   expect(alarmAt()).toBe(syncAt());
   await object.ringTest(60);

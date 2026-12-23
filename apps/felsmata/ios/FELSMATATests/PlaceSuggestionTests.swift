@@ -5,7 +5,7 @@ import UserNotifications
 @testable import FELSMATA
 
 private actor SuggestionEndpoint {
-    enum Mode { case offer, skip, missing, answered, offlineReply, provisional }
+    enum Mode { case offer, ring, skip, missing, answered, offlineReply, provisional }
 
     let sample: SampleServer
     let mode: Mode
@@ -42,7 +42,8 @@ private actor SuggestionEndpoint {
                 "reason": "open_task", "notice": ["title": prompt.notice.title, "body": prompt.notice.body],
             ]
             if mode != .provisional { suggestion["nodeId"] = prompt.start.nodeID?.uuidString }
-            return try reply(201, ["id": prompt.id.uuidString, "suggestion": suggestion, "skip": NSNull()])
+            let ringAt: Any = mode == .ring ? Timestamp.format(.now.addingTimeInterval(300)) : NSNull()
+            return try reply(201, ["id": prompt.id.uuidString, "suggestion": suggestion, "skip": NSNull(), "ringAt": ringAt])
         }
         #expect(request.httpMethod == "PATCH")
         #expect(UUID(uuidString: url.lastPathComponent) == prompt.id)
@@ -142,6 +143,14 @@ struct PlaceSuggestionTests {
         #expect(PlaceSuggestion(request: request) == prompt)
         #expect(PlaceSuggestion.category.actions.map(\.title) == ["始める", "今はしない"])
         #expect(Set(request.content.userInfo.keys.compactMap { $0 as? String }) == ["id", "owner", "taskId", "nodeId"])
+    }
+
+    @Test func aCallReplacesTheNoticeAndOnlyBackgroundArrivalsAskForOne() async throws {
+        let fixture = try SuggestionFixture(mode: .ring)
+        await fixture.store.suggestHere(.arrived, now: fixture.now, canRing: true)
+        #expect(try await fixture.post()["canRing"] as? Bool == true)
+        #expect(fixture.delivered.isEmpty)
+        #expect(fixture.store.placeSuggestions.current != nil)
     }
 
     @Test func exitUsesKnownDestinationOrAwayAndOmitsUnpermittedCalendar() async throws {
