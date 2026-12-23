@@ -88,10 +88,11 @@ const INTERVIEW_LIMIT = 5;
 /** 計画への影響が大きい順。 */
 const interviewOrder: ContextItem["kind"][] = ["routine", "commitment", "preference", "project", "work_style"];
 
-/** 声の「はい」だけで受理できる候補。時刻の無い予定は画面で時刻を選んでもらう。 */
-export async function interviewItems(db: Db, now: string): Promise<ContextItem[]> {
+/** 声の「はい」だけで受理できる候補。時刻の無い予定は画面で選んでもらい、`since` 以降に本人が言ったことは端末が受理する。 */
+export async function interviewItems(db: Db, now: string, since?: string | null): Promise<ContextItem[]> {
   const { pending } = await listContext(db, now);
   return pending.filter(item => item.structured !== null || item.kind === "work_style" || item.kind === "project")
+    .filter(item => !since || item.basis !== "user_said" || Date.parse(item.createdAt) < Date.parse(since))
     .sort((a, b) => interviewOrder.indexOf(a.kind) - interviewOrder.indexOf(b.kind)).slice(0, INTERVIEW_LIMIT);
 }
 

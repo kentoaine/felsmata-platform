@@ -60,6 +60,7 @@ extension Store {
         lifeRoutine = try database.lifeRoutine()
         readPlanCalendar(now: now)
         let planned = await refreshPlan(now: now, reloadingTasks: true)
+        if planned, profile?.agentInputSince != nil { await refreshContext() }
         await prompt
         let sent = try await calls
         return sent && planned

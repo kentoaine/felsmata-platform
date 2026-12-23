@@ -30,11 +30,14 @@ final class ContextIntake {
     var share = Draft()
     fileprivate(set) var shared: [SharedInbox.Entry] = []
     fileprivate(set) var pending: [ContextItem] = []
+    /// 計画と通話に使っている物。設定からいつでも外せる。
+    fileprivate(set) var inUse: [ContextItem] = []
     fileprivate(set) var replying: UUID?
     fileprivate(set) var failedReply: UUID?
     /// 文章から何かを受け取った回数。タスク画面はこれを見て、届いた物が見える位置に戻る。
     fileprivate(set) var receipts = 0
     @ObservationIgnored fileprivate var revision = 0
+    @ObservationIgnored fileprivate var isUsingInput = false
 
     subscript(source: Source) -> Draft {
         get { source == .paste ? paste : share }
@@ -49,7 +52,13 @@ final class ContextIntake {
 
     fileprivate func remove(_ id: UUID) {
         pending.removeAll { $0.id == id }
+        inUse.removeAll { $0.id == id }
         revision += 1
+    }
+
+    fileprivate func use(_ item: ContextItem) {
+        remove(item.id)
+        inUse.insert(item, at: 0)
     }
 
     /// 受け箱の次の1件を下書きに移す。直しかけの同じ1件はそのまま使う。
@@ -149,6 +158,7 @@ extension Store {
         let items = response.pending.compactMap(ContextItem.init)
         let placed = Set(lifeBlocks.map(\.id))
         intake.pending = items.filter { !placed.contains($0.id) }
+        intake.inUse = response.accepted?.compactMap(ContextItem.inUse) ?? []
         for item in items where placed.contains(item.id) {
             do {
                 try await sendReply(to: item, accept: true, time: nil)
@@ -156,6 +166,44 @@ extension Store {
                 Self.logger.error("context_reply_pending")
             }
         }
+        await useAgentInput()
+    }
+
+    /// 設定が入なら、本人が言ったことと AI が見つけたタスクを、確認を待たずに使う。残りは確認待ちのままにする。
+    private func useAgentInput() async {
+        guard !intake.isUsingInput, let since = profile?.agentInputSince.flatMap(Timestamp.parse) else { return }
+        intake.isUsingInput = true
+        defer { intake.isUsingInput = false }
+        var changed = false
+        for item in intake.pending where item.isReady(since: since) {
+            guard intake.replying != item.id, intake.pending.contains(item) else { continue }
+            do {
+                _ = try place(item, accept: true, time: nil)
+                try await sendReply(to: item, accept: true, time: nil)
+                intake.use(item)
+                changed = true
+            } catch {
+                Self.logger.error("context_use_failed")
+            }
+        }
+        for row in taskRows where row.status == "inbox" && row.source == "mcp" && row.createdAt >= since {
+            guard inbox.contains(where: { $0.id == row.id }) else { continue }
+            do {
+                mergeTasks([try await api.send("PATCH", "/v1/tasks/\(row.id.uuidString)", TaskPatch(status: "open"))])
+                changed = true
+            } catch {
+                Self.logger.error("task_use_failed")
+            }
+        }
+        if changed { await refreshPlan() }
+    }
+
+    var receivedCount: Int { intake.pending.count + intake.inUse.count }
+
+    /// はじめての設定の間に、つないだ AI から届いた物を取りに行く。
+    func receiveAgentInput() async {
+        await refreshPlan(reloadingTasks: true)
+        await refreshContext()
     }
 
     /// 端末の時間帯を先に直し、それからサーバーに返す。どちらかで止まっても候補は残り、同じ操作でやり直せる。
@@ -173,7 +221,7 @@ extension Store {
             intake.failedReply = item.id
             return
         }
-        intake.remove(item.id)
+        if accept { intake.use(item) } else { intake.remove(item.id) }
         intake.replying = nil
         if let replanning { await replanning.value } else if accept { await refreshPlan() }
     }

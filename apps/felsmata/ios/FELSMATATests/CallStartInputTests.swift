@@ -44,7 +44,7 @@ struct CallStartInputTests {
         #expect(call.localMemories.suffix(6).allSatisfy { $0.hasPrefix("版画実習の教材") })
         #expect(call.localMemories.allSatisfy { $0.utf16.count <= 300 })
         let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(call)) as? [String: Any])
-        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest"])
+        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest", "supportsInterview"])
         #expect(encoded["localMemories"] as? [String] == call.localMemories)
     }
 
@@ -58,7 +58,7 @@ struct CallStartInputTests {
 
         #expect(Set(planBody.keys).isSubset(of: Set(callBody.keys)))
         #expect(planBody.keys.contains("meals") && planBody.keys.contains("prepMinutes"))
-        #expect(Set(callBody.keys).subtracting(planBody.keys) == ["kind", "localMemories"])
+        #expect(Set(callBody.keys).subtracting(planBody.keys) == ["kind", "localMemories", "supportsInterview"])
         #expect(callBody["kind"] as? String == "manual")
         #expect(callBody["prepMinutes"] as? Int == 30)
     }
@@ -173,7 +173,7 @@ struct CallStartInputTests {
         for bytes in try [APIClient.encoder.encode(day), APIClient.encoder.encode(call)] {
             let object = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             #expect(object["offerRest"] as? Bool == true)
-            #expect(Set(object.keys).isSubset(of: ["now", "kind", "events", "offerRest", "localMemories"]))
+            #expect(Set(object.keys).isSubset(of: ["now", "kind", "events", "offerRest", "localMemories", "supportsInterview"]))
             let events = try #require(object["events"] as? [[String: String]])
             #expect(events.count == 1 && Set(events[0].keys) == ["start", "end"])
         }

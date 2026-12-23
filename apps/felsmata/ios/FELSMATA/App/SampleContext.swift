@@ -12,20 +12,21 @@ struct SampleContext {
         rows = [
             ContextItemDTO(id: UUID(), kind: "routine", statement: "火曜と木曜の夜はバイト", basis: "user_said",
                            evidence: "火木は18時から22時までバイトが入ってる", sourceLabel: "仕事の AI",
-                           structured: .init(weekdays: [3, 5], startMinute: 1080, endMinute: 1320), status: "pending"),
+                           structured: .init(weekdays: [3, 5], startMinute: 1080, endMinute: 1320), status: "pending", createdAt: now),
             ContextItemDTO(id: UUID(), kind: "work_style", statement: "資料は見出しを決めてから書く", basis: "inferred",
-                           evidence: "先に見出しだけ並べてほしいと3回頼んでいる", sourceLabel: "仕事の AI", status: "pending"),
+                           evidence: "先に見出しだけ並べてほしいと3回頼んでいる", sourceLabel: "仕事の AI", status: "pending", createdAt: now),
             ContextItemDTO(id: UUID(), kind: "commitment", statement: "歯医者", basis: "user_said",
-                           structured: .init(start: evening), status: "pending"),
+                           structured: .init(start: evening), status: "pending", createdAt: now),
         ]
     }
 
     var pending: [ContextItemDTO] { rows.filter { $0.status == "pending" } }
+    var accepted: [ContextItemDTO] { rows.filter { $0.status == "accepted" } }
 
     /// 予定は、時刻が添うまで受理しない。
     mutating func reply(_ id: UUID, _ input: ContextReplyInput) -> (row: ContextItemDTO?, refusal: String?) {
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return (nil, "context_not_found") }
-        guard rows[index].status == "pending" else { return (rows[index], nil) }
+        guard rows[index].status != (input.accept ? "accepted" : "rejected") else { return (rows[index], nil) }
         if input.accept {
             rows[index].structured = input.structured ?? rows[index].structured
             if ["routine", "commitment"].contains(rows[index].kind), rows[index].structured == nil { return (nil, "structured_required") }

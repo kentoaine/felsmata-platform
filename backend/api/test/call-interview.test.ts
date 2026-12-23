@@ -15,9 +15,9 @@ const project = item("project", "卒業研究を進めている");
 const evening = item("routine", "火曜の夜はバイト", { weekdays: [3], startMinute: 1080, endMinute: 1320 });
 const untimed = item("commitment", "歯医者に行く");
 
-async function start(items: ReturnType<typeof item>[], { consent = true, kind = "manual", supportsInterview = true } = {}) {
+async function start(items: ReturnType<typeof item>[], { consent = true, kind = "manual", supportsInterview = true, since = null as string | null } = {}) {
   const { profile, calls } = server(items);
-  Object.assign(profile, consent ? { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: day.now } : { ai_consent_version: null, ai_consent_at: null });
+  Object.assign(profile, { agent_input_since: since }, consent ? { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: day.now } : { ai_consent_version: null, ai_consent_at: null });
   const response = await request("POST", "/v1/calls", { kind, ...day, supportsInterview }, { bindings: fakeScheduler().bindings });
   expect(response.status).toBe(201);
   const call: { variables: CallVariables; interview: { id: string }[] } = await response.json();
@@ -31,6 +31,13 @@ it("はじめての通話では、声で答えられる候補を計画への影�
   expect(variables.opening_line).toContain("「火曜の夜はバイト」、これで合ってる？");
   expect(variables.question_text).toBe("なし");
   expect(saved?.day_question).toBeUndefined();
+});
+
+it("端末がすぐ使う物は聞かず、設定より前に届いた物と推測だけを聞く", async () => {
+  const said = { ...way, id: crypto.randomUUID(), basis: "user_said" };
+  const old = { ...said, id: crypto.randomUUID(), created_at: instant("06:00") };
+  expect((await start([said, old, project], { since: instant("08:00") })).interview.map(i => i.id)).toEqual([project.id, old.id]);
+  expect((await start([said], {})).interview).toHaveLength(1);
 });
 
 it("確かめるのは5つまで", async () => {

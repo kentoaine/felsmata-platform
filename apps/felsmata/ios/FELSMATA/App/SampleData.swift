@@ -85,6 +85,7 @@ actor SampleServer {
                 var morningCallAuto: Bool?
                 var eveningCallAuto: Bool?
                 var ringForCalls: Bool?
+                var usesAgentInput: Bool?
                 var aiConsent: AIConsent?
             }
             let patch = try JSONDecoder().decode(Patch.self, from: body)
@@ -94,6 +95,7 @@ actor SampleServer {
             if keys?["eveningCallMinutes"] != nil { profile.eveningCallMinutes = patch.eveningCallMinutes }
             if let automatic = patch.eveningCallAuto { profile.eveningCallAuto = automatic }
             profile.ringForCalls = patch.ringForCalls ?? profile.ringForCalls
+            if let uses = patch.usesAgentInput { profile.agentInputSince = uses ? Timestamp.format(now) : nil }
             profile.displayName = patch.displayName ?? profile.displayName
             profile.bedtimeMinutes = patch.bedtimeMinutes ?? profile.bedtimeMinutes
             profile.wakeMinutes = patch.wakeMinutes ?? profile.wakeMinutes
@@ -104,7 +106,7 @@ actor SampleServer {
             }
             return try reply(MeResponse(profile: profile, categories: categories))
         case ("GET", "context", 2):
-            return try reply(ContextResponse(pending: context.pending))
+            return try reply(ContextResponse(pending: context.pending, accepted: context.accepted))
         case ("POST", "context", 4) where parts[3] == "reply":
             let input = try APIClient.decoder.decode(ContextReplyInput.self, from: body)
             guard let id = UUID(uuidString: parts[2]) else { return try reply(["error": "invalid_input"], status: 400) }

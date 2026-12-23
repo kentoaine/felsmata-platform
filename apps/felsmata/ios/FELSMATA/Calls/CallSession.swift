@@ -46,7 +46,7 @@ final class CallSession: Identifiable {
     private(set) var noted: [NotedItem] = []
     private(set) var callID: UUID?
 
-    @ObservationIgnored private let store: Store
+    @ObservationIgnored let store: Store
     @ObservationIgnored private var callKitID: UUID?
     @ObservationIgnored private var conversation: Conversation?
     @ObservationIgnored private var disconnectedDuringStart = false
@@ -54,6 +54,8 @@ final class CallSession: Identifiable {
     @ObservationIgnored private var unfinished: TranscriptRecord?
     @ObservationIgnored var answeredTools = Set<String>()
     @ObservationIgnored var slotTools = CallSlotTools()
+    @ObservationIgnored var interview: [ContextItem] = []
+    @ObservationIgnored var confirming: Task<Void, Never>?
 
     init(kind: CallKind, store: Store, callKitID: UUID? = nil) {
         self.kind = kind
@@ -103,6 +105,7 @@ final class CallSession: Identifiable {
             guard phase == .connecting else { return }
             callID = response.callId
             slotTools = CallSlotTools(context: response.slotContext)
+            interview = response.interview?.compactMap(ContextItem.init) ?? []
             stage = .voice
             ElevenLabs.configure(.init(logLevel: .error, debugMode: false))
             LiveKitSDK.disableLogging()

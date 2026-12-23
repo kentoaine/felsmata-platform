@@ -487,7 +487,7 @@ export const calls = new Hono<AppEnv>()
     const { slotContext, assignments, profile, selection, ...context } = today;
     const { plan, tasks } = context;
     const firstCall = input.kind === "manual" && recent.length === 0;
-    const interview = input.supportsInterview && firstCall && hasAIConsent(profile) ? await interviewItems(db, nowIso) : [];
+    const interview = input.supportsInterview && firstCall && hasAIConsent(profile) ? await interviewItems(db, nowIso, profile.agent_input_since) : [];
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
       categories: categories.map((category) => category.name),

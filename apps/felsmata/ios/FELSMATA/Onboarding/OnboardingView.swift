@@ -5,7 +5,7 @@ struct OnboardingView: View {
     @Environment(Store.self) private var store
 
     enum Step: Int, CaseIterable {
-        case welcome, about, sleep, calls, permissions, categories, tasks, finish
+        case welcome, about, agent, sleep, calls, permissions, categories, tasks, finish
     }
 
     static let lifestyles = ["学生", "大学院生", "会社員", "フリーランス", "その他"]
@@ -119,6 +119,7 @@ struct OnboardingView: View {
         switch step {
         case .welcome: return "はじめまして。やることと暮らしのリズム、一緒に整えよう。"
         case .about: return "なんて呼べばいい？"
+        case .agent: return "普段使ってる AI はある？ \(you)のこと、教えてもらおう。"
         case .sleep: return "\(you)の寝る時刻と起きる時刻は？"
         case .calls: return "こっちから電話を鳴らしていい？"
         case .permissions: return "つなぐと、ちょうどいい計画が作れるよ。"
@@ -157,6 +158,8 @@ struct OnboardingView: View {
                     .accessibilityIdentifier("onboarding-nickname")
                 ChipFlow(options: Self.lifestyles, selected: lifestyle.map { [$0] } ?? []) { lifestyle = $0 }
             }
+        case .agent:
+            OnboardingAgent()
         case .sleep:
             VStack(spacing: 12) {
                 HStack(spacing: 12) {
@@ -204,6 +207,7 @@ struct OnboardingView: View {
                 summary("person", nickname.isEmpty ? "—" : nickname)
                 summary("bed.double", "\(ClockTime.text(bed)) – \(ClockTime.text(wake))")
                 summary("phone", CallTimeSetting.summary(rings: rings, morning, evening))
+                if store.receivedCount > 0 { summary("sparkles", "AI から \(store.receivedCount)件") }
             }
         }
     }
@@ -296,7 +300,9 @@ struct OnboardingView: View {
     }
 
     private func move(_ delta: Int) {
-        if let next = Step(rawValue: step.rawValue + delta) { step = next }
+        guard let next = Step(rawValue: step.rawValue + delta) else { return }
+        step = next
+        if next.rawValue > Step.agent.rawValue, !store.agentConnections.connections.isEmpty { Task { await store.receiveAgentInput() } }
     }
 
     private func finish() async {
