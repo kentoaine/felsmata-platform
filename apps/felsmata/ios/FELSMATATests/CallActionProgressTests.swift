@@ -35,6 +35,21 @@ struct CallActionProgressTests {
         let row = try APIClient.decoder.decode(CallItemDTO.self, from: Data(body.utf8))
         let review = try #require(ReviewItem(row))
         #expect(review.note == "あと少し（75%）")
+        #expect(row.detail.actionProgress?.pauseOn == nil)
+        #expect(review.pause == nil)
         #expect(ReviewSelection([review]).ids == [row.id])
+    }
+
+    @Test func pauseDateAloneDoesNotSelectAnUnverifiedTask() throws {
+        let body = #"""
+        {"id":"\#(UUID())","call_id":"\#(callID)","item_group":"plan","title":"発表",
+        "detail":{"taskId":"\#(UUID())","actionProgress":{"actionId":"\#(UUID())",
+        "actionTitle":"原稿を書く","previous":0,"percent":50,"pauseOn":"2026-12-08"}}}
+        """#
+        let row = try APIClient.decoder.decode(CallItemDTO.self, from: Data(body.utf8))
+        #expect(row.detail.actionProgress?.pauseOn == "2026-12-08")
+        let selection = ReviewSelection([try #require(ReviewItem(row))])
+        #expect(selection.ids == [row.id])
+        #expect(selection.pause == nil)
     }
 }

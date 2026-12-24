@@ -23,7 +23,7 @@ open FELSMATA.xcodeproj
 - 睡眠・HRV・安静時心拍は取得元を端末で記録します。取得元が不明な旧記録を別の取得元の比較に使わないことを `MetricSourceTests` で確認します。
 - Watchで録音を始める前に、サインインしたiPhoneから録音の所有者を同期します。旧形式の自動送信設定は引き継ぎません。録音開始後の許可、許可の撤回、アカウント切替、日付をまたぐ再送は `WatchCaptureBoundaryTests` と `WatchCaptureRecoveryTests` で確認します。
 - タスク詳細で一歩の「AIに下準備を頼む」を開きます。対応する接続に `schedule` と `context` の両方を許可すると、時刻を決めずに依頼できます。接続先が次に読み出す方式で、依頼による自動起動はありません。未着の間は、接続を解除した後も取り消せます。依頼文のコピーは別操作です。`PreparationRequestTests`、`AgentConnectionsTests`、`AgentSettingsTests` で確認します。
-- 通話で「発表の原稿は半分書いた」と伝えた場合、明言した一歩の進捗を確認してから反映します。終話時の確認と送信内容は `CallActionProgressTests`、見送った固定時刻の通知は `DeclinedReminderTests` で確認します。
+- 通話で「発表の原稿は半分書いた。今日はここまで」と伝えた場合、進捗とそのタスクの当日休止をiPhoneで別々に確認します。終話時の確認と送信内容は `CallActionProgressTests`、見送った固定時刻の通知は `DeclinedReminderTests` で確認します。
 
 ## 本人向けの内部配信
 

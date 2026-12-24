@@ -569,7 +569,8 @@ export const calls = new Hono<AppEnv>()
       throw new HttpError(422, "call_empty");
     }
     const caller = prompt?.options || previous ? undefined : callSpeech(lines);
-    const progress = c.req.query("supportsActionProgress") === "true" ? spokenProgress(open, lines) : undefined;
+    const progress = c.req.query("supportsActionProgress") === "true"
+      ? spokenProgress(open, lines, { startedAt: started.started_at, timeZone: c.env.TIME_ZONE }) : undefined;
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
     const noted = input.noted.filter(item => !confirmedKeys.has(itemKey(item.group, item.title)) && !progress?.repeats(item));
     const checkpoint = progress && {

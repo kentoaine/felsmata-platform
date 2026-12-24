@@ -31,6 +31,7 @@ begin
   if (select progress_percent from public.fm_task_nodes where id = action) <> 0 then
     raise exception '見送った途中の記録が適用された'; end if;
 
+  payload := jsonb_set(payload, '{actionProgress,pauseOn}', '"2026-12-08"');
   insert into public.fm_calls(kind) values ('manual') returning id into session_id;
   insert into public.fm_call_items(call_id, item_group, title, detail)
     values (session_id, 'plan', '発表の原稿', payload) returning id into candidate;

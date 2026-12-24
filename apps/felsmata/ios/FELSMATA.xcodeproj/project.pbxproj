@@ -73,6 +73,7 @@
 		3A6D5953796F01483107691D /* MetricChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = E701E195E12A4E5DBE8A27AA /* MetricChart.swift */; };
 		3B11CB45A8D7F2031328F8BB /* HomeCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = F93296872E2C37F2F95BEB6D /* HomeCopy.swift */; };
 		3B3E06BC15711FDDFF08D323 /* CapacityReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6ADDE45E773AB8E02CDA1ACD /* CapacityReading.swift */; };
+		3C7EA219B8B8148DC4065CF0 /* CallProgressPauseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 684ACCC67F38673874DB28B4 /* CallProgressPauseTests.swift */; };
 		3E4F8E1334CC1C0A98600E76 /* LifeBlockEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F8CB9A550F4F5B4BBABB4EA /* LifeBlockEditor.swift */; };
 		408F358B0173C1F109F2EDC0 /* TaskKinds.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB7FA7D9E70B1C90DE4BC0C9 /* TaskKinds.swift */; };
 		41737DF6F0AE375E2D4CEA6F /* EaseSignalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B90544A33ACEEFB67F4EDEB /* EaseSignalTests.swift */; };
@@ -429,6 +430,7 @@
 		6702523351D73F2B9D0CEF22 /* TaskHorizon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskHorizon.swift; sourceTree = "<group>"; };
 		6741138E724C8850BBEF7750 /* MetricChartTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricChartTests.swift; sourceTree = "<group>"; };
 		67D6D4B0E5D26FD933C50387 /* CapacitySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitySheet.swift; sourceTree = "<group>"; };
+		684ACCC67F38673874DB28B4 /* CallProgressPauseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallProgressPauseTests.swift; sourceTree = "<group>"; };
 		69FC1640D83C16A078C0B720 /* ConditionPlacementTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConditionPlacementTests.swift; sourceTree = "<group>"; };
 		6ADDE45E773AB8E02CDA1ACD /* CapacityReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacityReading.swift; sourceTree = "<group>"; };
 		6AFB86D6E623159D594D3675 /* WatchWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchWire.swift; sourceTree = "<group>"; };
@@ -641,6 +643,7 @@
 				F86FF5BF0F602AC0302DBF0B /* CallOneOffTests.swift */,
 				15A4DA0162F652D45E83CEE8 /* CallPlacementTests.swift */,
 				7A4E6EBA2B05804376E8EA91 /* CallPreferenceTests.swift */,
+				684ACCC67F38673874DB28B4 /* CallProgressPauseTests.swift */,
 				3BCC085F164865E73B669C51 /* CallSlotToolsTests.swift */,
 				9E71D32D05C853F4A43AB42E /* CallStartInputTests.swift */,
 				9DE0F1408FA7DA0198D29E3B /* CallTimingTests.swift */,
@@ -1422,6 +1425,7 @@
 				C0B9647D9996693E689A7B51 /* CallOneOffTests.swift in Sources */,
 				758E37CB73A0390432C82307 /* CallPlacementTests.swift in Sources */,
 				2CAA10C1F07CF1D8DEA990D6 /* CallPreferenceTests.swift in Sources */,
+				3C7EA219B8B8148DC4065CF0 /* CallProgressPauseTests.swift in Sources */,
 				5AA90FFFDBA5382802404447 /* CallSlotToolsTests.swift in Sources */,
 				69E56179E5E5068E96F13EC9 /* CallStartInputTests.swift in Sources */,
 				99B99CEC319495F4EEE663F3 /* CallTimingTests.swift in Sources */,

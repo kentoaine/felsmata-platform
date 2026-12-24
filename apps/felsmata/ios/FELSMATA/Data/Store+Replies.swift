@@ -44,11 +44,16 @@ extension Store {
         }
     }
 
+    func canChangePause(for task: TaskItem, at now: Date) -> Bool {
+        task.canPauseForToday(at: now) && replies.held == nil && focus?.taskID != task.id
+            && !editingTrees.contains(task.id) && !schedulingStopped
+    }
+
     @discardableResult
-    func pauseForToday(_ taskID: UUID, paused: Bool) async -> String? {
+    func pauseForToday(_ taskID: UUID, paused: Bool, on day: String? = nil) async -> String? {
         let now = sources.now()
-        guard let task = task(taskID), task.canPauseForToday(at: now),
-              replies.held == nil, focus?.taskID != taskID, !schedulingStopped else { return nil }
+        guard day == nil || day == Timestamp.planDay(now),
+              let task = task(taskID), canChangePause(for: task, at: now) else { return nil }
         let before = currentPlan(at: now)
         let card = nowCard
         replies.setPaused(paused, taskID: taskID, at: now)

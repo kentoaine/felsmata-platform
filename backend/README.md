@@ -122,6 +122,7 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 - `future.through` は最長42日先です。今後の予定を読めた日までを使い、範囲外の締切は `horizonComplete: false` として扱います。翌日以降の配分は予測で、カレンダーに書き込みません。MCP に返す `get_schedule` の範囲は今日を含め最大14日です。
 - `PATCH /v1/nodes/:id` で未完了の行動に `{ "progressPercent": 50 }` のように単独で送ります。値は 0、25、50、75 です。見積もり全体から毎回計算し直すので、同じ値を再送しても残りは減りません。時間経過で完了は付けません。
 - 通話終了時に `supportsActionProgress=true` を指定すると、対象と進捗が一意な発言を `detail.actionProgress` で確認に出します。承認時に行動の題名と更新前の進捗を照合します。取消や言い直しで対象が曖昧になった場合は更新しません。
+- 同じ進捗の直後に本人が「今日はここまで」と明言した場合、`actionProgress.pauseOn` に通話開始時の計画日を返します。午前4時が境目です。開始指定がこれからの作業と計画日内に締切を迎える作業は除きます。休止は端末で別に選び、進捗の承認だけでは予定を動かしません。
 - 日付だけの締切は原則として前日の就寝までに準備します。「今日はここまで」でその目標まで使えないときは、実際の締切までの残り時間で配置し直します。期限のない作業で使った時間は同日分に含めます。タイマーなしの完了でも同日の候補を補充せず、実働時間は推定しません。
 - `PATCH /v1/nodes/:id` の `{ "prepRequested": true }` は単独で送り、到着前の取消には `false` を送ります。新規依頼には本人の同意と `schedule`・`context` の有効な接続が必要です。取り消しは接続解除後も本人が行えます。
 - 接続したAIが `list_tasks(requested_only: true)` で未着の依頼とその親を読み出します。先の依頼も対象で、時刻指定やAIの自動起動はありません。保存直前に `list_tasks(action_id: …)` で対象を確認し、依頼した一歩への `attach_preparation` に `action_id` と `expected_updated_at` を含めます。取り消しや変更を検知したら上書きしません。

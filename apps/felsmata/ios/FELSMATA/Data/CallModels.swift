@@ -96,6 +96,7 @@ struct CallActionProgressDTO: Codable, Equatable {
     let actionTitle: String
     let previous: Int
     let percent: Int
+    var pauseOn: String?
 }
 
 struct MemoryChangeDTO: Codable, Equatable {

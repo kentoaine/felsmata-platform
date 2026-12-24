@@ -95,7 +95,7 @@ function openTask(title: string, dueAt: string | null = null, plannedAt: string 
 }
 
 function fakePostgrest(
-  call: { ended_at: string | null; summary: string; kind?: string } | null,
+  call: { ended_at: string | null; summary: string; kind?: string; started_at?: string } | null,
   storedItems: StoredItem[] = [],
   { failures = [], openTasks = [], weights = [], long = [], consent, eveningMinutes = null }: FakeOptions = {},
 ) {
@@ -228,6 +228,68 @@ function progressTask() {
 }
 
 describe("通話で伝えた途中の進み具合", () => {
+  it.each([
+    ["。今日はここまで", "2026-12-08T00:19:15Z", "2026-12-08"],
+    ["、今日はここまでにする", "2026-12-08T18:59:59Z", "2026-12-08"],
+    ["\n本人: 今日はもう切り上げたい", "2026-12-08T19:00:00Z", "2026-12-09"],
+    ["今日はここでおしまい", "2026-12-08T20:00:00Z", "2026-12-09"],
+  ])("進捗に続く本人の休止は通話開始時の計画日にだけ提示する %#", async (suffix, started_at, pauseOn) => {
+    const task = progressTask();
+    const { db, sent } = fakePostgrest({ started_at, ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const upstreams = stubUpstreams();
+    const result = await postCall(db, "finish", { transcript: "本人: 発表の原稿は半分書いた" + suffix }, undefined, true);
+    expect(await result.json()).toMatchObject({ items: [{ item_group: "plan", detail: {
+      taskId: task.id, actionProgress: { percent: 50, pauseOn },
+    } }] });
+    expect(applyCalls(sent)).toEqual([]);
+    expect(upstreams).toEqual([]);
+  });
+
+  it("再取得時にも元の休止日を返し、承認しても時刻と記憶を追加しない", async () => {
+    const task = progressTask();
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const upstreams = stubUpstreams();
+    const response = await postCall(db, "finish", { transcript: "本人: 発表の原稿は半分書いた。今日はここまで" }, undefined, true);
+    const { items } = z.object({ items: callItemRow.array() }).parse(await response.json());
+    expect(items).toMatchObject([{ detail: { actionProgress: { percent: 50, pauseOn: "2026-12-08" } } }]);
+    const again = await postCall(db, "finish", { transcript: "" }, undefined, true);
+    expect(await again.json()).toMatchObject({ items });
+    const applied = await postCall(db, "apply", { acceptedIds: items.map(item => item.id) }, undefined, true);
+    expect(applied.status).toBe(200);
+    expect(applyCalls(sent)).toMatchObject([{
+      p_item_ids: items.map(item => item.id), p_tasks: [], p_plans: [], p_memories: [], p_weights: [], p_steps: [],
+    }]);
+    expect(upstreams).toEqual([]);
+  });
+
+  it.each([
+    "", "。今日はここまで？", "。今日はここまでと言われた", "。図版は今日はここまで",
+    "。今日はここまで。やっぱり続ける", "。今日はここまで。あとで続ける",
+    "\nキャラクター: 今日はここまで", "\nキャラクター: 図版の話に移ろう\n本人: 今日はここまで",
+    "。会場を予約する。今日はここまで",
+  ])("明言した進捗だけを残し、別の話や疑問、撤回を休止にしない %#", async suffix => {
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items: [] }) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [progressTask()] });
+    const result = await postCall(db, "finish", { transcript: "本人: 発表の原稿は半分書いた" + suffix }, undefined, true);
+    const body = await result.json();
+    expect(body).toMatchObject({ items: [{ detail: { actionProgress: { percent: 50 } } }] });
+    expect(body).not.toHaveProperty("items.0.detail.actionProgress.pauseOn");
+  });
+
+  it.each([
+    ["2026-12-08T14:59:00Z", null], ["2026-12-08T19:00:00Z", null],
+    [null, "2026-12-08T00:19:15Z"], [null, "2026-12-10T02:00:00Z"],
+  ])("当日までの締切や指定済みの開始があれば休止候補を出さない %#", async (due_at, planned_at) => {
+    const task = { ...progressTask(), planned_at, due_at };
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const upstreams = stubUpstreams();
+    const result = await postCall(db, "finish", { transcript: "本人: 発表の原稿は半分書いた。今日はここまで" }, undefined, true);
+    const body = await result.json();
+    expect(body).toMatchObject({ items: [{ detail: { actionProgress: { percent: 50 } } }] });
+    expect(body).not.toHaveProperty("items.0.detail.actionProgress.pauseOn");
+    expect(upstreams).toEqual([]);
+  });
+
   it.each([
     ["発表の原稿は半分書いたよ。", 50], ["来週の発表が５割進みました", 50],
     ["発表の原稿を２５％まで書いた", 25], ["発表の原稿は４分の３できた", 75],
