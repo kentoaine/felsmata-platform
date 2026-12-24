@@ -75,6 +75,11 @@ final class DayReplies {
         return today.declined.filter { $0.until > now }
     }
 
+    func declinedWithin(_ nodes: [TaskNode], at date: Date) -> Bool {
+        let declined = declinedActions(at: date)
+        return declined.contains { item in nodes.contains { $0.id == item.actionId && !$0.done } }
+    }
+
     func pausedTaskIDs(at now: Date) -> Set<UUID> {
         today.day == Timestamp.planDay(now) ? today.pausedTasks ?? [] : []
     }

@@ -58,7 +58,8 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var completedWithoutDate = false
     var isSkippedPhase = false
     var done: Bool { doneAt != nil || completedWithoutDate }
-    var awaitingPreparation: Bool { isAction && !done && prepRequested == true && preparation == nil }
+    var canReceivePreparation: Bool { isAction && !done && archivedAt == nil && preparation == nil }
+    var awaitingPreparation: Bool { canReceivePreparation && prepRequested == true }
     var checkpoint: ActionCheckpoint? {
         guard isAction, !done, let progressPercent else { return nil }
         return ActionCheckpoint(rawValue: progressPercent)

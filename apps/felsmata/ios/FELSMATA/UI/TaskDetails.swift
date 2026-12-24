@@ -221,7 +221,7 @@ struct TaskDetails: View {
                     }
                 }
             }
-            if node.isAction && !node.done && node.preparation == nil {
+            if node.canReceivePreparation {
                 Button("AIに下準備を頼む", systemImage: "doc.text.magnifyingglass") { preparing = node }
             }
             Button("編集", systemImage: "pencil") { editor = .editing(node) }

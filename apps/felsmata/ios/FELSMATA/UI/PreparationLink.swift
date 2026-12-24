@@ -7,10 +7,11 @@ struct PreparationLink: View {
 
     var body: some View {
         if node.awaitingPreparation {
-            Label("この一歩の下準備はまだ届いていません", systemImage: "clock")
+            Label("下準備を依頼済み・資料は未着", systemImage: "clock")
                 .font(.footnote)
                 .foregroundStyle(Theme.text2)
-                .accessibilityHint("届くまでは自分で進める分を計画に残します")
+                .accessibilityLabel("この一歩の下準備を依頼済みです。資料はまだ届いていません")
+                .accessibilityHint("資料が届くまで予定は減りません")
         }
         if let preparation = node.preparation ?? general {
             Button { showing = true } label: {

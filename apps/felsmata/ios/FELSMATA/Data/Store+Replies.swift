@@ -15,9 +15,14 @@ extension Store {
     func declineNow(_ piece: DayDecision.Piece) async {
         let now = sources.now()
         let card = nowCard
-        replies.decline(piece.actionId, now: now)
+        decline(piece, at: now)
         send(Reaction(.notNow, to: piece, at: now))
         await replan(holding: card, now: now)
+    }
+
+    private func decline(_ piece: DayDecision.Piece, at now: Date) {
+        replies.decline(piece.actionId, now: now)
+        if database.owner != nil { FocusReminders.withdraw(piece.taskId) }
     }
 
     /// 送る前の「今は無理」に理由を添える。選ばなくてもよい。
@@ -31,7 +36,7 @@ extension Store {
         let card = nowCard
         replies.lighten(now: now)
         // すでに軽いなら、同じ物をもう一度出さない。
-        if piece.isLight { replies.decline(piece.actionId, now: now) }
+        if piece.isLight { decline(piece, at: now) }
         send(Reaction(.lighter, to: piece, at: now))
         let replanned = await replan(holding: card, now: now)
         if !replanned || resolvedCard.piece.map({ $0.actionId == piece.actionId && $0.minutes >= piece.minutes }) == true {

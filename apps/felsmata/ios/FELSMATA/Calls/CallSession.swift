@@ -325,8 +325,14 @@ final class CallSession: Identifiable {
                 }
                 acceptedReview = (selection, response)
             } catch {
-                applyFailure = APIClient.Failure.note(for: error)
-                if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
+                if (error as? APIClient.Failure) == .server(status: 409, code: "conflict"),
+                   items.contains(where: { $0.on && $0.isProgress }) {
+                    for index in items.indices where items[index].isProgress { items[index].on = false }
+                    applyFailure = "作業の状態が変わったため、進み具合の選択を外しました。ほかの項目を確認してください。"
+                } else {
+                    applyFailure = APIClient.Failure.note(for: error)
+                    if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
+                }
                 return false
             }
         }

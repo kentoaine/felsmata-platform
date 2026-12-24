@@ -182,7 +182,8 @@ extension Store {
     /// 今日の計画に付いた、まだ答えられる質問。
     var question: DayDecision.Question? {
         let now = sources.now()
-        guard let plan, plan.date == Timestamp.planDay(now), let question = plan.decision?.question, question.isOpen(at: now) else { return nil }
+        guard let question = currentPlan(at: now)?.decision?.question, question.isOpen(at: now),
+              question.taskId.map({ !mutedTasks(at: now).contains($0) }) ?? true else { return nil }
         return question
     }
 

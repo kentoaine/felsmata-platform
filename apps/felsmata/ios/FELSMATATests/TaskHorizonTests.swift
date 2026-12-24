@@ -70,6 +70,21 @@ struct TaskHorizonTests {
         #expect(TaskHorizon(tasks: [task], plan: updated, now: now).goals.isEmpty)
     }
 
+    @Test func homeKeepsTomorrowVisibleAlongsideOverdueAndTodayWork() {
+        let overdue = goal("昨日の精算", dueAt: now.addingTimeInterval(-86_400))
+        let today = goal("今日の提出", dueAt: now.addingTimeInterval(3_600))
+        let next = goal("発表", dueAt: due)
+        let tasks = [overdue, today, next]
+        var plan = plan(for: next, days: [.init(date: "2026-12-15", actionCount: 2)])
+        let ordinary = TaskHorizon(tasks: tasks, plan: plan, now: now)
+        #expect(ordinary.featured?.id == next.id)
+        #expect(ordinary.featured?.summary == "来週 2つ")
+        #expect(ordinary.goals.contains { $0.id == overdue.id && $0.state == .overdue })
+        plan.decision?.outlooks = [.init(taskId: today.id, dueAt: now.addingTimeInterval(3_600).timeIntervalSince1970 * 1000, outlook: .short)]
+        #expect(TaskHorizon(tasks: tasks, plan: plan, now: now).featured?.id == today.id)
+        #expect(TaskHorizon(tasks: [today, overdue], plan: plan, now: now).featured?.id == today.id)
+    }
+
     @Test func timeShortageAndAnIncompleteHorizonAreDifferent() {
         let other = goal("先に締切", dueAt: due.addingTimeInterval(-86_400))
         let task = goal("発表", dueAt: due)

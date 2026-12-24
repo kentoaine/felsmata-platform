@@ -50,6 +50,7 @@ struct ReviewItem: Identifiable, Equatable {
     private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
     private(set) var canApply = true
+    private(set) var isProgress = false
     var on = true
 
     var isWorkStyle: Bool { group == .memory && weight != nil }
@@ -75,6 +76,22 @@ struct ReviewItem: Identifiable, Equatable {
         weight = group == .memory ? item.detail.weight : nil
         memoryChange = item.detail.memoryChange
         isRest = item.detail.restMinutes != nil
+        if let progress = item.detail.actionProgress {
+            let action = progress.actionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard group == .plan, !action.isEmpty, item.detail.taskId != nil,
+                  ActionCheckpoint(rawValue: progress.previous) != nil, progress.previous < progress.percent,
+                  let checkpoint = ActionCheckpoint(rawValue: progress.percent),
+                  count == nil, item.detail.dueAt == nil, item.detail.invalidDue != true, item.detail.startAt == nil,
+                  item.detail.oneOff == nil, !isRest, item.detail.placementRule == nil,
+                  item.detail.callRule == nil, memoryChange == nil, item.detail.weight == nil else { return nil }
+            callRule = nil
+            localBlock = nil
+            isProgress = true
+            title = item.title
+            let label = "\(checkpoint.title)（\(progress.percent)%）"
+            note = action == title ? label : "\(action)・\(label)"
+            return
+        }
         if let plan = item.detail.oneOff {
             let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard group == .plan, !name.isEmpty, !isRest, memoryChange == nil, item.detail.placementRule == nil,

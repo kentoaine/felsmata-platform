@@ -93,6 +93,16 @@ struct TaskHorizon: Equatable {
 
     init(tasks: [TaskItem], plan: DayPlanDTO?, now: Date, failed: Bool = false, declined: Set<UUID> = []) {
         let today = Timestamp.planDay(now)
+        let tomorrow = LifeBlockSchedule.planWindow(now: now)?.upperBound ?? now
+        func order(_ goal: Goal) -> Int {
+            switch goal.state {
+            case .short: return 0
+            case .tight: return 1
+            case .overdue: return 4
+            case .unscheduled: return 5
+            default: return (goal.dueAt ?? now) >= tomorrow ? 2 : 3
+            }
+        }
         let current = !failed && plan?.date == today ? plan : nil
         let spreads = Dictionary((current?.spread ?? []).map { ($0.taskId, $0) }, uniquingKeysWith: { first, _ in first })
         let risks = Dictionary((current?.decision?.outlooks ?? []).map { ($0.taskId, $0) }, uniquingKeysWith: { first, _ in first })
@@ -126,7 +136,7 @@ struct TaskHorizon: Equatable {
             return Goal(id: task.id, title: task.title, dueAt: task.dueAt, deadline: deadline,
                         remaining: pending.count, next: action?.title, state: state, weeks: weeks)
         }.sorted { left, right in
-            if left.state.needsAttention != right.state.needsAttention { return left.state.needsAttention }
+            if order(left) != order(right) { return order(left) < order(right) }
             if left.dueAt != right.dueAt { return (left.dueAt ?? .distantFuture) < (right.dueAt ?? .distantFuture) }
             if left.id == next || right.id == next { return left.id == next && right.id != next }
             return left.id.uuidString < right.id.uuidString

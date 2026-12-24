@@ -57,7 +57,7 @@ struct CallPlacementTests {
         let url = try #require(URL(string: "https://sample.invalid"))
         let client = APIClient(baseURL: url, accessToken: { "sample" }) { request in
             #expect(request.url?.path == "/v1/calls/\(placement.callId.uuidString.lowercased())/apply")
-            #expect(request.url?.query == "supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true")
+            #expect(request.url?.query == "supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true&supportsActionProgress=true")
             let sent = try JSONDecoder().decode([String: [String]].self, from: request.httpBody ?? Data())
             #expect(sent == ["acceptedIds": expected])
             let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))

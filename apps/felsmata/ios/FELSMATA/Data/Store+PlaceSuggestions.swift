@@ -80,7 +80,8 @@ extension Store {
 
     func maySuggest(_ start: FocusReminders.Start, at now: Date) -> Bool {
         guard !mutedTasks(at: now).contains(start.taskID), replies.restUntil(at: now) == nil else { return false }
-        return !replies.declinedActions(at: now).contains { $0.actionId == start.nodeID }
+        if let node = start.nodeID { return !replies.declinedActions(at: now).contains { $0.actionId == node } }
+        return !replies.declinedWithin(task(start.taskID)?.actions ?? [], at: now)
     }
 
     var suggestionOwner: UUID? {

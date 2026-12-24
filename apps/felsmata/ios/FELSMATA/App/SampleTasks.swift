@@ -185,6 +185,7 @@ struct SampleTasks {
                 for (rank, j) in siblings.enumerated() { nodes[j].position = rank }
             }
             if nodes[i] != original { nodes[i].origin = "user" }
+            if let requested = patch.prepRequested { nodes[i].prepRequested = requested }
             if let done = patch.done {
                 nodes[i].doneAt = done ? nodes[i].doneAt ?? now : nil
                 let allDone = nodes.filter(\.isAction).allSatisfy(\.done)

@@ -374,6 +374,7 @@ struct McpConnection: Codable, Equatable, Identifiable {
     var lastUsedAt: Date?
     var lastScheduleReadAt: Date?
     var canPrepare: Bool?
+    var canQueuePreparation: Bool?
 }
 
 struct McpConnectionsResponse: Codable {

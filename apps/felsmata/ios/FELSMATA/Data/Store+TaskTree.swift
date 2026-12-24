@@ -16,6 +16,7 @@ struct TaskNodePatch: Codable, Equatable {
     var position: Int?
     var done: Bool?
     var progressPercent: Int?
+    var prepRequested: Bool?
 }
 
 enum TaskTreeEdit {
@@ -48,6 +49,13 @@ enum TaskTreeEdit {
         if case let .edit(id, patch) = self, let percent = patch.progressPercent {
             guard patch == TaskNodePatch(progressPercent: percent), ActionCheckpoint(rawValue: percent) != nil,
                   tree.actions.contains(where: { $0.id == id && $0.checkpoint != nil }) else {
+                throw APIClient.Failure.server(status: 422, code: "invalid_node_change")
+            }
+        }
+        if case let .edit(id, patch) = self, let requested = patch.prepRequested {
+            guard patch == TaskNodePatch(prepRequested: requested),
+                  let node = tree.actions.first(where: { $0.id == id }),
+                  node.canReceivePreparation, node.awaitingPreparation != requested else {
                 throw APIClient.Failure.server(status: 422, code: "invalid_node_change")
             }
         }
@@ -97,6 +105,17 @@ enum TaskTreeEdit {
 }
 
 extension Store {
+    var preparationConnections: [McpConnection] {
+        let agents = agentConnections
+        guard !agents.loadFailed, !agents.busy,
+              AgentServer(agents.serverURL, apiBaseURL: api.baseURL) != nil else { return [] }
+        return agents.connections.filter { $0.canPrepare == true }
+    }
+
+    var canQueuePreparation: Bool {
+        preparationConnections.contains { $0.canQueuePreparation == true }
+    }
+
     func updateTaskList(_ operation: @escaping @MainActor () async -> Void) async {
         let previous = taskListUpdate
         let update = Task {
@@ -142,8 +161,18 @@ extension Store {
         guard let current = task(taskID) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
         try edit.validate(in: current.tree, isDone: current.isDone, decomposeFailed: current.decomposeFailed,
                           questions: current.questions)
+        if case let .edit(_, patch) = edit, patch.prepRequested == true, !canQueuePreparation {
+            throw APIClient.Failure.server(status: 403, code: "preparation_not_allowed")
+        }
         do {
             let response = try await edit.save(in: taskID, api: api)
+            if case let .edit(id, patch) = edit, let requested = patch.prepRequested {
+                guard response.id == taskID, response.status == "open",
+                      let node = response.fmTaskNodes?.first(where: { $0.id == id }),
+                      node.canReceivePreparation, node.prepRequested == requested else {
+                    throw APIClient.Failure.server(status: 409, code: "task_changed")
+                }
+            }
             mergeTasks([response])
             if let session, let active = focusTracker.session, active.id == session.id, active.phase != .completed {
                 await leaveFocus(at: session.at)

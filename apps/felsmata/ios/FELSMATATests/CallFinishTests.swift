@@ -44,6 +44,24 @@ struct CallFinishTests {
                      sources: DeviceSources(healthMetrics: { _ in [] }, events: { _, _ in [] }, currentPlace: { nil }))
     }
 
+    @Test func progressConflictLeavesOtherSelectionsIntact() async throws {
+        let progress = CallItemDTO(id: UUID(), callId: callID, itemGroup: "plan", title: "発表",
+            detail: CallItemDetail(taskId: UUID(), actionProgress: CallActionProgressDTO(
+                actionId: UUID(), actionTitle: "原稿を書く", previous: 0, percent: 50)))
+        let other = CallItemDTO(id: UUID(), callId: callID, itemGroup: "task", title: "会議室を予約", detail: CallItemDetail())
+        let response = CallFinishResponse(call: .init(id: callID, kind: "manual", startedAt: .now, summary: ""),
+                                          items: [progress, other])
+        let body = String(decoding: try APIClient.encoder.encode(response), as: UTF8.self)
+        let server = FinishServer(callID: callID, finishReplies: [(200, body)], applyReplies: [(409, #"{"error":"conflict"}"#)])
+        let state = try store(server)
+        let session = resumed(state)
+        await session.finish()
+        #expect(ReviewSelection(session.items).ids == [progress.id, other.id])
+        #expect(!(await session.apply()))
+        #expect(ReviewSelection(session.items).ids == [other.id])
+        #expect(session.applyFailure?.contains("進み具合") == true)
+    }
+
     @Test func failedFinishKeepsTheReasonAndTheCallForRetry() async throws {
         let server = FinishServer(callID: callID, finishReplies: [(502, #"{"error":"model_error"}"#), (200, found)])
         let store = try store(server)
