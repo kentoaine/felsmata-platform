@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { MeetingsPage } from "../src/MeetingsPage";
 import { TeamShell } from "../src/TeamShell";
 import { ApiRequestError } from "../src/api";
@@ -26,6 +26,7 @@ const meeting: Meeting = {
   groupId: "g", id: "first", createdBy: "author", title: "企画の確認", participantIds: ["member", "author"],
   startAt: "2026-12-19T01:00:00Z", endAt: "2026-12-19T01:45:00Z", meetingUrl: "https://meet.example.invalid/room",
 };
+const invited: Meeting = { ...meeting, attendance: new Map([["member", null], ["author", "async"]]) };
 const later = { ...meeting, id: "later", title: "振り返り", startAt: "2026-12-19T15:30:00Z", endAt: "2026-12-19T16:30:00Z" };
 const ended = { ...meeting, id: "ended", title: "朝会", startAt: "2026-12-18T23:30:00Z", endAt: "2026-12-19T00:00:00Z",
   participantIds: [], meetingUrl: null };
@@ -36,6 +37,7 @@ function open(meetings: Meeting[] = [meeting], userId = "member", readOnly = fal
     googleImports: vi.fn<MeetingRepository["googleImports"]>().mockResolvedValue(new Set()),
     create: vi.fn<MeetingRepository["create"]>().mockResolvedValue(undefined),
     update: vi.fn<MeetingRepository["update"]>().mockResolvedValue(undefined),
+    setAttendance: vi.fn<MeetingRepository["setAttendance"]>().mockResolvedValue(undefined),
     remove: vi.fn<MeetingRepository["remove"]>().mockResolvedValue(undefined),
   };
   render(<MemoryRouter><MeetingsPage groupId="g" userId={userId} repository={repo} readOnly={readOnly} /></MemoryRouter>);
@@ -60,11 +62,122 @@ it("日本時間で今日と明日以降に分け、時刻・参加者・リン�
   const link = next.getByRole("link", { name: "会議リンクあり" });
   expect(link.getAttribute("href")).toBe(meeting.meetingUrl);
   expect(link.getAttribute("rel")).toContain("noreferrer");
-  expect(next.getByRole("button", { name: "無理ぽ" })).toBeTruthy();
+  expect(next.getByRole("button", { name: "無理ぽ", description: "辞退・日程変更・非同期参加の連絡を作る" })).toBeTruthy();
+  expect(next.queryByText("出欠を回答")).toBeNull();
+  expect(next.queryByText(/未回答/)).toBeNull();
   const tomorrow = within(screen.getByRole("region", { name: "12月20日(日)" }));
   expect(tomorrow.getByText("00:30〜01:30")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "編集" })).toBeNull();
   expect(button("会議を登録")).toBeTruthy();
+});
+
+it("出欠だけをチームに共有し、欠席後も訂正・取り消しができる", async () => {
+  const repo = open([invited]);
+  const card = await screen.findByRole("article");
+  expect(card.textContent).toContain("メンバーB（あなた）・未回答");
+  expect(card.textContent).toContain("メンバーC・非同期");
+  fireEvent.click(screen.getByText("出欠を回答"));
+  const choices = screen.getByRole("group", { name: "自分の出欠" });
+  expect(choices.getAttribute("aria-describedby")).toBe(screen.getByText(/チーム全員に出欠だけを共有/).id);
+  expect(screen.getByText(/通知は送らず、外部カレンダーや担当も変わりません/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "未回答に戻す" })).toBeNull();
+  expect(repo.setAttendance).not.toHaveBeenCalled();
+  for (const label of ["欠席", "非同期", "出席", "未回答に戻す"]) {
+    fireEvent.click(button(label));
+    const answer = label === "未回答に戻す" ? "未回答" : label;
+    await waitFor(() => expect(card.textContent).toContain("メンバーB（あなた）・" + answer));
+    expect(card.textContent).toContain("メンバーC・非同期");
+    if (answer !== "未回答") {
+      expect(button(answer).getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByText("出欠を変更")).toBeTruthy();
+    }
+  }
+  const answers = ["declined", "async", "attending", null];
+  expect(repo.setAttendance.mock.calls).toEqual(answers.map((answer, index) => ["g", "first", "member", answer, answers[index - 1] ?? null]));
+  expect(repo.update).not.toHaveBeenCalled();
+  expect(repo.create).not.toHaveBeenCalled();
+  expect(repo.remove).not.toHaveBeenCalled();
+  expect(button("無理ぽ")).toBeTruthy();
+});
+
+it("保存を待つ間は連打できず、失敗しても確定した回答を保ってやり直せる", async () => {
+  const repo = open([{ ...invited, attendance: new Map([["member", "declined"]]) }]);
+  fireEvent.click(await screen.findByText("出欠を変更"));
+  let rejectSave: (() => void) | undefined;
+  repo.setAttendance.mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = () => reject(new Error()); }));
+  fireEvent.click(button("出席"));
+  expect(button("非同期").matches(":disabled")).toBe(true);
+  expect(button("未回答に戻す").matches(":disabled")).toBe(true);
+  expect(button("欠席").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("非同期"));
+  expect(repo.setAttendance).toHaveBeenCalledOnce();
+  assert(rejectSave);
+  rejectSave();
+  expect((await screen.findByRole("alert")).textContent).toContain("出欠を保存できませんでした");
+  expect(button("欠席").getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(button("出席"));
+  await waitFor(() => expect(button("出席").getAttribute("aria-pressed")).toBe("true"));
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("再読込後も自分の欠席を訂正でき、他の人の最新の出欠が見える", async () => {
+  const repo = open([invited]);
+  fireEvent.click(await screen.findByText("出欠を回答"));
+  fireEvent.click(button("欠席"));
+  await screen.findByText("出欠を変更");
+  repo.load.mockResolvedValueOnce(data([{ ...invited, attendance: new Map([["member", "declined"], ["author", "attending"]]) }]));
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(screen.getByRole("article").textContent).toContain("メンバーC・出席"));
+  fireEvent.click(screen.getByText("出欠を変更"));
+  expect(button("欠席").getAttribute("aria-pressed")).toBe("true");
+  expect(button("未回答に戻す")).toBeTruthy();
+  expect(repo.setAttendance).toHaveBeenCalledOnce();
+});
+
+it("保存中に一覧が更新されても、確定後の回答を表示する", async () => {
+  const repo = open([invited]);
+  let finish: () => void;
+  const saving = new Promise<void>(resolve => { finish = resolve; });
+  repo.setAttendance.mockReturnValueOnce(saving);
+  fireEvent.click(await screen.findByText("出欠を回答"));
+  fireEvent.click(button("欠席"));
+  repo.load.mockResolvedValueOnce(data([{ ...invited }]));
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText("出欠を回答");
+  await waitFor(() => expect(repo.load.mock.calls.length).toBeGreaterThan(1));
+  await screen.findByText("出欠を保存中");
+  if (!screen.queryByRole("group", { name: "自分の出欠" })) fireEvent.click(screen.getByText("出欠を回答"));
+  expect(screen.getByRole("group", { name: "自分の出欠" }).hasAttribute("disabled")).toBe(true);
+  fireEvent.click(button("非同期"));
+  expect(repo.setAttendance).toHaveBeenCalledOnce();
+  repo.load.mockResolvedValueOnce(data([{ ...invited, attendance: new Map([["member", "declined"], ["author", "attending"]]) }]));
+  await act(async () => { finish(); await saving; });
+  await waitFor(() => expect(screen.getByRole("article").textContent).toContain("メンバーB（あなた）・欠席"));
+});
+
+it("参加者から外れた場合は保存失敗を知らせ、現在の参加者と回答を読み直す", async () => {
+  const repo = open([invited]);
+  repo.setAttendance.mockRejectedValueOnce(new ApiRequestError("PUT", 404));
+  repo.load.mockResolvedValueOnce(data([{ ...invited, participantIds: ["author"], attendance: new Map([["author", "attending"]]) }]));
+  fireEvent.click(await screen.findByText("出欠を回答"));
+  fireEvent.click(button("欠席"));
+  expect((await screen.findByRole("alert")).textContent).toContain("出欠を保存できませんでした");
+  expect((await screen.findByRole("article")).textContent).toContain("メンバーC・出席");
+  expect(screen.queryByText(/出欠を(回答|変更)/)).toBeNull();
+  expect(button("無理ぽ")).toBeTruthy();
+});
+
+it("未登録の管理者・参加者なし・終了済み・停止中は出欠操作を出さない", async () => {
+  const repo = open([invited, { ...ended, participantIds: ["owner"], attendance: new Map([["owner", "declined"]]) },
+    { ...later, participantIds: [] }], "owner");
+  await screen.findByText("参加者なし");
+  expect(screen.getByRole("article", { name: invited.title }).textContent).toContain("メンバーC・非同期");
+  expect(screen.queryByText(/出欠を(回答|変更)/)).toBeNull();
+  expect(repo.setAttendance).not.toHaveBeenCalled();
+  cleanup();
+  open([invited], "member", true);
+  expect((await screen.findByRole("article")).textContent).toContain("メンバーC・非同期");
+  expect(screen.queryByText(/出欠を(回答|変更)/)).toBeNull();
 });
 
 it("前日から続く会議と翌日までの会議を今日に並べ、0時ちょうどに終わった会議を除く", async () => {
@@ -179,6 +292,7 @@ it("無理ぽで選んだ会議だけを開き、会議の一覧へ戻れる", a
   const get = vi.spyOn(meetingRepository, "get").mockResolvedValue(meeting);
   openTeam("/t/g/meetings");
   fireEvent.click(await screen.findByRole("button", { name: "無理ぽ" }));
+  fireEvent.click(await screen.findByText("AI で下書き（任意）"));
   await screen.findByRole("button", { name: "文面を作る" });
   expect(get.mock.calls).toEqual([["g", "first"]]);
   expect(screen.getByRole("heading", { name: meeting.title })).toBeTruthy();

@@ -47,8 +47,16 @@
 
 .member-list { display: grid; margin: 0; padding: 0; list-style: none; }
 .member-list li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.task-requests { padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); }
+.task-requests .member-list { max-height: min(24rem, 42dvh); overflow-y: auto; padding-inline: 4px; }
+.task-requests li:last-child { padding-bottom: 0; border-bottom: 0; }
+.task-requests li > span { display: grid; gap: 4px; flex: 1 1 180px; overflow-wrap: anywhere; }
+.task-requests .task-actions button, .task-page > header .task-actions button { min-width: 44px; min-height: 44px; }
+.task-requests time { font-variant-numeric: tabular-nums; }
 .task-distribution[open] { display: flex; flex-direction: column; gap: 16px; }
 .task-distribution h2 { margin: 0; }
+.task-distribution .task-actions button { min-height: 44px; }
+.task-distribution .task-actions .primary { min-height: 48px; }
 .distribution-list { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
 .distribution-list li > span { display: grid; flex: 1 1 160px; overflow-wrap: anywhere; }
 .distribution-list select { max-width: 100%; min-height: 44px; }

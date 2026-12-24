@@ -29,6 +29,7 @@ function openTasks() {
       return Promise.resolve("new");
     }),
     update: vi.fn(), assign: vi.fn(), share: vi.fn(), unshare: vi.fn(), plan: vi.fn(), suggestDistribution: vi.fn(),
+    requestTask: vi.fn(), resolveRequest: vi.fn(),
   } satisfies TaskRepository;
   render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={() => Promise.resolve([])} />);
   return repository;

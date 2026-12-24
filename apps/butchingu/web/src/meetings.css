@@ -7,6 +7,13 @@
 .meeting-card time { font-size: 22px; font-weight: 700; line-height: 1.4; }
 .meeting-card h3 { font-size: var(--team-name); }
 .meeting-people span { display: inline-block; max-width: 100%; }
+.meeting-attendance { border-top: 1px solid var(--line); }
+.meeting-attendance summary { cursor: pointer; padding-block: 10px; min-height: 44px; font-weight: 600; }
+.meeting-attendance small { display: block; }
+.meeting-attendance fieldset { min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
+.meeting-attendance .task-choices button { min-height: 44px; padding-inline: 12px; }
+.meeting-attendance button[aria-pressed=true] { font-weight: 700; background: var(--action-soft); }
+.meeting-attendance :is([role=status], [role=alert]):not(:empty) { margin-top: 8px; }
 .meeting-link {
   display: inline-flex; align-items: center; gap: 4px; padding: 3px 9px; font-size: var(--meta);
   color: var(--text-2); background: var(--neutral-soft); border-radius: var(--radius-small);
@@ -39,8 +46,14 @@ a.meeting-link:hover { text-decoration: underline; }
 .muripo-meeting time, .muripo-meeting [role=status] { color: var(--text-2); font-size: var(--body); font-weight: 400; }
 .muripo-meeting h2 { font-size: 20px; }
 .muripo-editor { gap: 16px; padding: 20px; overflow-wrap: anywhere; }
+.muripo-assist { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.muripo-assist summary { cursor: pointer; min-height: 44px; padding-block: 8px; color: var(--text-2); }
+.muripo-assist[open] > * + * { margin-block: 8px; }
+.muripo-tasks a { display: inline-flex; align-items: center; gap: 6px; color: var(--action); min-height: 44px; }
+.muripo-tasks svg { width: 18px; }
 .muripo-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
 .muripo-controls .task-actions { margin-inline-start: auto; }
+.muripo-controls [role=status] strong { color: var(--action); margin-inline-end: 8px; }
 .muripo-controls fieldset { min-width: 0; border: 0; padding: 0; margin: 0; }
 .muripo-controls legend { color: var(--text-2); font-size: var(--caption); padding: 0 0 6px; }
 .muripo-controls label, .muripo-editor .share-consent label {
@@ -61,7 +74,8 @@ a.meeting-link:hover { text-decoration: underline; }
 }
 .muripo-editor .task-actions .primary { min-height: 48px; min-width: 128px; }
 .muripo-result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; scroll-margin-top: 16px; }
-.muripo-writing { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.muripo-writing { display: grid; gap: 8px; }
+.muripo-writing .task-spread { min-height: 44px; }
 .muripo-writing label { font-weight: 600; }
 .muripo-writing textarea {
   width: 100%; min-width: 0; resize: vertical; min-height: 120px; padding: 12px 16px; font: inherit; font-size: var(--team-name);

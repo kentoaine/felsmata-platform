@@ -68,11 +68,56 @@ it("配分の読み取りは担当の候補と候補なしを区別する", asyn
   expect(request.mock.calls).toEqual([["/v1/groups/g%2F1/tasks/distribution"]]);
 });
 
-it("配分の反映は既存の担当追加に担当なしの条件を付ける", async () => {
+it("従来の担当追加は担当なしの条件を引き続き指定できる", async () => {
   request.mockResolvedValueOnce(new Response(null, { status: 204 }));
   await repo.assign("g", "t", "m", true, { ifUnassigned: true });
   expect(request.mock.calls).toEqual([["/v1/groups/g/tasks/t/assignments",
     expect.objectContaining({ method: "POST", body: '{"user_id":"m","if_unassigned":true}' })]]);
+});
+
+const pending = { id: "r", group_id: "g", task_id: "t", requested_by: "a", user_id: "b", status: "pending" };
+const taskRequest = { id: "r", taskId: "t", requestedBy: "a", userId: "b" };
+const unassigned = { id: "t", group_id: "g", scope: "team", title: "準備", type_id: "k", status: "todo",
+  start_at: null, due_at: null, created_by: "a", assignments: [], linked_fm_task_id: null };
+
+it("返答待ちを実際の担当に含めず、依頼の取得不可と0件を区別する", async () => {
+  for (const requests of [[pending], [], undefined, null, [pending, pending],
+    [{ ...pending, group_id: "other" }], [{ ...pending, status: "declined" }], [{ ...pending, level: "low" }]]) {
+    request.mockResolvedValueOnce(Response.json({ tasks: [unassigned], requests }))
+      .mockResolvedValueOnce(Response.json({ types: [] }))
+      .mockResolvedValueOnce(Response.json({ members: [] }));
+    const result = await repo.load("g");
+    expect(result.tasks[0]?.assigneeIds).toEqual([]);
+    if (requests?.length === 1 && requests[0] === pending) expect(result.requests?.get("t")).toEqual(taskRequest);
+    else if (requests?.length === 0) expect(result.requests?.size).toBe(0);
+    else expect(result.requests).toBeUndefined();
+  }
+});
+
+it("依頼と返答を本人のセッションに限り、理由や依頼元 ID を本文に入れない", async () => {
+  const target = { ...taskRequest, id: "r/1", taskId: "t/1" };
+  const path = "/v1/groups/g%2F1/tasks/t%2F1/requests";
+  request.mockResolvedValueOnce(Response.json({ id: target.id, status: "pending" }));
+  await repo.requestTask("g/1", target);
+  for (const status of ["accepted", "declined", "withdrawn"] as const) {
+    request.mockResolvedValueOnce(Response.json({ id: target.id, status }));
+    await repo.resolveRequest("g/1", target, status);
+  }
+  expect(request.mock.calls.map(([url, init, actor]) => [url, init?.method, init?.body, actor])).toEqual([
+    [path, "POST", '{"id":"r/1","user_id":"b"}', "a"],
+    [path + "/r%2F1", "PATCH", '{"status":"accepted"}', "b"],
+    [path + "/r%2F1", "PATCH", '{"status":"declined"}', "b"],
+    [path + "/r%2F1", "PATCH", '{"status":"withdrawn"}', "a"],
+  ]);
+});
+
+it("異なる依頼の応答、空の成功応答、希望と異なる返答は保存成功にしない", async () => {
+  request.mockResolvedValueOnce(Response.json({ id: "another", status: "pending" }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ id: taskRequest.id, status: "declined" }));
+  await expect(repo.requestTask("g", taskRequest)).rejects.toThrow();
+  await expect(repo.requestTask("g", taskRequest)).rejects.toThrow();
+  await expect(repo.resolveRequest("g", taskRequest, "accepted")).rejects.toThrow();
 });
 
 it("配分に想定外の理由や段階などが含まれる応答を拒む", async () => {

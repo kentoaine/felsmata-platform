@@ -34,6 +34,39 @@ it("会議ID・グループの不一致とHTTPS以外のリンクを拒む", asy
   }
 });
 
+it("会議の一覧と個別取得で未回答・欠席を読み分け、旧サーバーの参加者に未回答を補わない", async () => {
+  const meeting = { ...row, participants: [{ user_id: "member", attendance: null }, { user_id: "peer", attendance: "declined" }] };
+  request.mockResolvedValueOnce(Response.json({ meetings: [meeting], has_more: false }))
+    .mockResolvedValueOnce(Response.json({ members: [] }))
+    .mockResolvedValueOnce(Response.json(meeting))
+    .mockResolvedValueOnce(Response.json(row));
+  const answers = new Map([["member", null], ["peer", "declined"]]);
+  expect((await repo.load("g")).meetings[0]?.attendance).toEqual(answers);
+  expect((await repo.get("g", "m")).attendance).toEqual(answers);
+  expect((await repo.get("g", "m")).attendance).toBeUndefined();
+});
+
+it.each(["attending", "declined", "async", null] as const)("出欠 %s だけをログイン中の本人として保存する", async attendance => {
+  request.mockResolvedValueOnce(Response.json({ attendance }));
+  await repo.setAttendance("g", "m", "member", attendance);
+  expect(request.mock.calls).toEqual([[base + "/m/attendance", {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ attendance }),
+  }, "member"]]);
+});
+
+it("保存した回答を確認できなければ成功にしない", async () => {
+  for (const response of [{}, { attendance: "wrong" }, { attendance: "attending" }]) {
+    request.mockResolvedValueOnce(Response.json(response));
+    await expect(repo.setAttendance("g", "m", "member", "declined")).rejects.toThrow();
+  }
+});
+
+it("未回答からの変更も直前の回答を送って古い保存の上書きを防ぐ", async () => {
+  request.mockResolvedValueOnce(Response.json({ attendance: "async" }));
+  await repo.setAttendance("g", "m", "member", "async", null);
+  expect(request.mock.calls[0]?.[1]?.body).toBe(JSON.stringify({ attendance: "async", previous: null }));
+});
+
 it("新規・変更・削除はグループ内の会議だけに送り、解除と省略を区別する", async () => {
   request.mockResolvedValue(Response.json({ id: "m" }));
   await repo.create("g", draft);

@@ -1,23 +1,28 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, SquareCheck } from "lucide-react";
+import { CalendarRange, Check, Circle, CircleDot, Columns3, Plus, RefreshCw, SquareCheck } from "lucide-react";
 import { ApiRequestError } from "./api";
+import { useDayRefresh } from "./dayRefresh";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
-import { assignees, canDistribute, memberInitial, statusLabels, taskRepository, typeColor, type Member, type Task, type TaskData, type TaskRepository, type TaskType } from "./tasks";
+import { assignees, canDistribute, memberInitial, statusLabels, taskRepository, typeColor,
+  type Member, type RequestReply, type Task, type TaskData, type TaskRepository, type TaskRequest, type TaskType } from "./tasks";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { TaskDistribution } from "./TaskDistribution";
 import { TaskEditor } from "./TaskEditor";
+import { TaskRequests } from "./TaskRequests";
 import { Timeline } from "./Timeline";
 import "./tasks.css";
 
 const states = ["todo", "doing", "done"] as const;
 const stateIcons = { todo: Circle, doing: CircleDot, done: Check };
+const replyLabels = { accepted: "引き受けました。", declined: "今回は見送りました。", withdrawn: "依頼を撤回しました。" };
+type RequestNotice = { role: "status" | "alert"; text: string };
 
 function Choices({ label, children }: { label: string; children: ReactNode }) {
   return <div className="task-choices" role="group" aria-label={label}>{children}</div>;
 }
 
-function TaskCard({ task, type, members, showStatus, onOpen }: {
-  task: Task; type?: TaskType; members: Member[]; showStatus: boolean; onOpen: (task: Task) => void;
+function TaskCard({ task, type, members, showStatus, waiting, onOpen }: {
+  task: Task; type?: TaskType; members: Member[]; showStatus: boolean; waiting: boolean; onOpen: (task: Task) => void;
 }) {
   const people = members.filter(member => assignees(task).includes(member.id));
   return <button className="task-card" onClick={() => onOpen(task)}>
@@ -26,7 +31,7 @@ function TaskCard({ task, type, members, showStatus, onOpen }: {
     <strong>{task.title}</strong>{showStatus && <small>{statusLabels[task.status]}</small>}
     <span className="task-people">{people.length ? people.map(member =>
       <span className="task-initial" role="img" title={member.name} aria-label={member.name} key={member.id}>{memberInitial(member.name)}</span>)
-      : <><span className="task-initial unassigned" />担当なし</>}</span>
+      : <><span className="task-initial unassigned" />{waiting ? "担当なし・返答待ち" : "担当なし"}</>}</span>
   </button>;
 }
 
@@ -96,7 +101,7 @@ type Props = {
 };
 export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks, taskAdd = {} }: Props) {
   const [data, setData] = useState<TaskData | null>();
-  const loads = useRef({ started: 0, applied: 0 });
+  const loads = useRef({ started: 0, applied: 0, scope: 0 });
   const [kind, setKind] = useState<Task["kind"]>("team");
   const [timeline, setTimeline] = useState(false);
   const [typeId, setTypeId] = useState("");
@@ -104,6 +109,9 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const [state, setState] = useState<Task["status"]>();
   const [editing, setEditing] = useState<Task | "new" | null>(null);
   const [distribution, setDistribution] = useState<Pick<TaskData, "tasks" | "members">>();
+  const [replying, setReplying] = useState(false);
+  const [notice, setNotice] = useState<RequestNotice>();
+  const tick = useDayRefresh(kind === "team" && !editing && !distribution && !replying);
   const refresh = useCallback(async () => {
     const request = ++loads.current.started;
     try {
@@ -122,9 +130,18 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     void refresh().catch(() => setData(null));
   }, [refresh]);
   useEffect(() => {
+    setReplying(false);
+    setDistribution(undefined);
+    setNotice(undefined);
     reload();
-    return () => { loads.current.applied = loads.current.started; };
+    return () => {
+      loads.current.applied = loads.current.started;
+      loads.current.scope++;
+    };
   }, [reload]);
+  useEffect(() => {
+    if (tick > 0) void refresh().catch(() => setData(null));
+  }, [tick, refresh]);
   const toggleShare: ShareTask = async (fmTaskId, groupTaskId) => {
     if (groupTaskId) await repository.unshare(groupId, groupTaskId);
     else await repository.share(groupId, fmTaskId);
@@ -133,15 +150,45 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       throw new Error("グループの一覧に共有操作が反映されていません");
     }
   };
+  async function reply(request: TaskRequest, status: RequestReply) {
+    if (readOnly || replying || data?.requests?.get(request.taskId)?.id !== request.id) return;
+    const scope = loads.current.scope;
+    let result: RequestNotice;
+    setReplying(true);
+    setNotice(undefined);
+    try {
+      await repository.resolveRequest(groupId, request, status);
+      result = { role: "status", text: replyLabels[status] };
+    } catch (error) {
+      const code = error instanceof ApiRequestError ? error.status : undefined;
+      const text = code === 409 ? "依頼かタスクが変わったため、更新できませんでした。"
+        : code === 401 || code === 403 ? "依頼を更新できません。ログイン状態とチームの参加権限を確認してください。"
+          : "依頼の更新を確認できませんでした。一覧で状況を確認してください。";
+      result = { role: "alert", text };
+    }
+    if (loads.current.scope !== scope) return;
+    await refresh().catch(() => setData(null));
+    if (loads.current.scope !== scope) return;
+    setNotice(result);
+    setReplying(false);
+  }
 
-  const offerDistribution = kind === "team" && !readOnly && data?.tasks.some(task => canDistribute(task, groupId));
+  const unassigned = kind === "team" && !readOnly ? data?.tasks.filter(task => canDistribute(task, groupId)) ?? [] : [];
+  const available = unassigned.filter(task => !data?.requests?.has(task.id));
   const members = data?.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member) ?? [];
   const header = <header className="task-spread"><h1><SquareCheck aria-hidden="true" />タスク</h1>
     {data && !readOnly && <div className="task-actions">
-      {offerDistribution && <button aria-haspopup="dialog" onClick={() => setDistribution({ tasks: data.tasks, members })}>配分を提案</button>}
-      <button className="primary" onClick={() => setEditing("new")}><Plus />タスクを追加</button>
+      {kind === "team" && <button title="依頼を更新" aria-label="依頼を更新" disabled={replying}
+        onClick={() => { setNotice(undefined); reload(); }}><RefreshCw aria-hidden="true" /></button>}
+      {unassigned.length > 0 && <>
+        <small id="unassigned-count">チーム全体の未割当 {unassigned.length}件</small>
+        {available.length > 0 && <button aria-haspopup="dialog" aria-describedby="unassigned-count" disabled={replying}
+          onClick={() => { setNotice(undefined); setDistribution({ tasks: available, members }); }}>配分を提案</button>}
+      </>}
+      <button className={distribution || editing ? undefined : "primary"} onClick={() => setEditing("new")}><Plus />タスクを追加</button>
     </div>}</header>;
-  if (!data) return <main className="content task-page">{header}{data === null
+  const feedback = kind === "team" && notice && <small role={notice.role}>{notice.text}</small>;
+  if (!data) return <main className="content task-page">{header}{feedback}{data === null
     ? <div role="alert">タスクを読み込めませんでした。<button onClick={reload}>再試行</button></div>
     : <p role="status">タスクを読み込み中</p>}</main>;
 
@@ -157,6 +204,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const rows = kind === "team" ? members : members.filter(member => member.id === userId || others.some(task => task.createdBy === member.id))
     .sort((a, b) => Number(b.id === userId) - Number(a.id === userId));
   const card = (task: Task) => <TaskCard key={task.id} task={task} type={types.find(type => type.id === task.typeId)} members={members}
+    waiting={canDistribute(task, groupId) && Boolean(data.requests?.has(task.id))}
     showStatus={task.kind === "personal" && task.createdBy !== userId} onOpen={setEditing} />;
 
   return <main className="content task-page">{header}
@@ -168,6 +216,12 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
         <button aria-pressed={timeline} onClick={() => setTimeline(true)}><CalendarRange />タイムライン</button>
       </Choices>
     </div>
+    {feedback}
+    {unassigned.length > 0 && (data.requests
+      ? <TaskRequests tasks={unassigned} requests={data.requests} userId={userId} members={members} types={types} busy={replying}
+        onReply={(request, status) => void reply(request, status)} />
+      : <div className="task-spread task-actions"><small>今は依頼の状況を確認できません。</small>
+        <button onClick={reload}>依頼を読み直す</button></div>)}
     <div className="task-filters">
       <Choices label="種類"><button aria-pressed={!typeId} onClick={() => setTypeId("")}>すべて</button>
         {types.map(type => <button key={type.id} aria-pressed={typeId === type.id} onClick={() => setTypeId(type.id)}>
@@ -192,9 +246,16 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       {others.length > 0 && <section className="other-tasks"><h2>ほかのメンバーの個人タスク</h2>{others.map(card)}</section>}
     </>}
     {kind === "personal" && <MyFelsmataTasks load={myTasks} taskLinks={data.taskLinks} onShare={readOnly ? undefined : toggleShare} add={readOnly ? undefined : taskAdd} />}
-    {distribution && offerDistribution && <TaskDistribution groupId={groupId} userId={userId} {...distribution}
-      repository={repository} onClose={refresh => { setDistribution(undefined); if (refresh) reload(); }} />}
+    {distribution && available.length > 0 && <TaskDistribution groupId={groupId} userId={userId} {...distribution}
+      repository={repository} canRequest={Boolean(data.requests)} onClose={({ refresh, requested, unconfirmed }) => {
+        setDistribution(undefined);
+        const sent = requested ? `${requested}件を依頼しました。` : "";
+        if (unconfirmed) setNotice({ role: "alert", text: `${sent}${unconfirmed}件の依頼は確認できませんでした。` });
+        else if (requested) setNotice({ role: "status", text: `${sent}引き受けるまでは担当なしです。` });
+        if (refresh) reload();
+      }} />}
     {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
+      pendingRequest={editing !== "new" && data.requests?.has(editing.id)}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}
   </main>;

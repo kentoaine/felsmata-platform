@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CalendarDays, ChartNoAxesColumn, Check, ChevronDown, SquareCheck, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
-import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
 import { ConnectorsPage } from "./ConnectorsPage";
 import { TasksPage } from "./TasksPage";
+import { useDayRefresh } from "./dayRefresh";
 import { MeetingsPage } from "./MeetingsPage";
 import { MuripoPage } from "./MuripoPage";
 import { MuripoDestination } from "./MuripoDestination";
@@ -110,10 +111,11 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
-  const navigate = useNavigate();
+  const [created, setCreated] = useState<{ from: string; path: string }>();
   const detail = useMatch("/t/:teamId/members/:memberId");
   const muripo = useMatch("/t/:teamId/meetings/:meetingId/muripo");
   const shallow = useMatch("/t/:teamId/:page?");
+  const tick = useDayRefresh(Boolean(shallow || muripo || detail));
   const params = muripo ? { teamId: muripo.params.teamId, page: "meetings" }
     : detail ? { teamId: detail.params.teamId, page: "members" } : shallow?.params;
   useEffect(() => {
@@ -129,7 +131,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
     }
     void load();
     return () => { active = false; };
-  }, [attempt, listTeams]);
+  }, [attempt, listTeams, tick, userId]);
   if (result?.loader !== listTeams || result.attempt !== attempt) {
     return <main className="content"><p role="status">チームを読み込み中</p></main>;
   }
@@ -143,6 +145,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   if (location.pathname === "/join") return <JoinPage teams={teams} listTeams={listTeams} onJoined={updated =>
     setResult({ loader: listTeams, attempt, teams: updated })} />;
   const creating = location.pathname === createPath;
+  if (creating && created?.from === location.key) return <Navigate replace to={created.path} />;
   const selectedId = creating ? new URLSearchParams(location.search).get("team") : params?.teamId;
   const team = teams.find(item => item.id === selectedId) ?? teams[0];
   if (team && team.id === params?.teamId && params.page === "muripo") return <Navigate replace to={teamPath(team, "meetings")} />;
@@ -200,15 +203,15 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
         </Menu>
       </aside>
       {settings ? <SettingsPage team={team} teams={teams} email={email} hash={settingsSections.has(location.hash) ? location.hash : ""} title={settingsTitle} onSignOut={onSignOut} />
-        : creating ? <CreateTeamPage onCreated={created => {
-        setAttempt(value => value + 1);
-        void navigate(teamPath(created, "tasks"), { replace: true });
-      }} />
+        : creating ? <CreateTeamPage onCreated={team => {
+          setCreated({ from: location.key, path: teamPath(team, "tasks") });
+          setAttempt(value => value + 1);
+        }} />
         : team && section === "tasks"
         ? <TasksPage key={team.id} groupId={team.id} userId={userId} readOnly={team.status === "stopped"} />
         : team && section === "meetings" && muripo
         ? <MuripoPage key={`${team.id}:${muripo.params.meetingId}`} groupId={team.id} meetingId={muripo.params.meetingId ?? ""}
-          readOnly={team.status === "stopped"} Destination={MuripoDestination} />
+          userId={userId} readOnly={team.status === "stopped"} Destination={MuripoDestination} />
         : team && section === "meetings"
         ? <MeetingsPage key={team.id} groupId={team.id} teamName={team.name} userId={userId}
           googleLogin={googleLogin} readOnly={team.status === "stopped"} />

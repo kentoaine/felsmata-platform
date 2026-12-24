@@ -11,7 +11,12 @@ export interface Task {
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
 export interface TaskSuggestion { taskId: string; userId: string | null }
-export interface TaskData { tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, string> }
+export interface TaskRequest { id: string; taskId: string; requestedBy: string; userId: string }
+export type RequestReply = "accepted" | "declined" | "withdrawn";
+export interface TaskData {
+  tasks: Task[]; types: TaskType[]; members: Member[]; taskLinks: ReadonlyMap<string, string>;
+  requests?: ReadonlyMap<string, TaskRequest>;
+}
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
 export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
 export interface TaskRepository {
@@ -22,6 +27,8 @@ export interface TaskRepository {
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
   plan(groupId: string, taskId: string): Promise<string>;
   suggestDistribution(groupId: string): Promise<TaskSuggestion[]>;
+  requestTask(groupId: string, request: TaskRequest): Promise<void>;
+  resolveRequest(groupId: string, request: TaskRequest, status: RequestReply): Promise<void>;
   assign(groupId: string, taskId: string, userId: string, selected: boolean, options?: { ifUnassigned: boolean }): Promise<void>;
 }
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
@@ -41,11 +48,23 @@ const distribution = z.strictObject({ suggestions: z.array(z.discriminatedUnion(
   z.strictObject({ task_id: id, user_id: id, reason: z.literal("fewest_tasks") }),
   z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate") }),
 ])) });
-const taskRows = z.object({ tasks: z.array(z.object({
+const taskRows = z.object({ requests: z.optional(z.unknown()), tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
   start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
   linked_fm_task_id: z.nullable(id), linked_direction: z.optional(z.nullable(z.enum(["to_group", "to_felsmata"]))),
 })) });
+function pendingRequests(groupId: string, rows: unknown) {
+  const result = z.array(z.strictObject({
+    id, group_id: z.literal(groupId), task_id: id, requested_by: id, user_id: id, status: z.literal("pending"),
+  })).safeParse(rows);
+  if (!result.success) return;
+  const requests = new Map<string, TaskRequest>();
+  for (const row of result.data) {
+    if (requests.has(row.task_id)) return;
+    requests.set(row.task_id, { id: row.id, taskId: row.task_id, requestedBy: row.requested_by, userId: row.user_id });
+  }
+  return requests;
+}
 const memberRows = z.object({ members: z.array(z.object({ user_id: id, role: z.enum(["owner", "member"]), status: z.enum(["active", "pending"]) })) });
 export type GroupMember = z.infer<typeof memberRows>["members"][number];
 const typeRows = z.object({ types: z.array(z.object({ id, name: z.string(), color_token: z.string() })) });
@@ -58,7 +77,7 @@ export { groupPath };
 export const taskRepository: TaskRepository = {
   async load(groupId) {
     const group = groupPath(groupId);
-    const [{ tasks: rows }, { types }, { members }] = await Promise.all([
+    const [{ tasks: rows, requests }, { types }, { members }] = await Promise.all([
       readJson(apiRequest(`${group}/tasks`), taskRows),
       readJson(apiRequest(`${group}/task-types`), typeRows),
       listGroupMembers(groupId),
@@ -74,7 +93,7 @@ export const taskRepository: TaskRepository = {
       if (task.linkDirection === "to_group" && task.linkedFmTaskId) taskLinks.set(task.linkedFmTaskId, task.id);
     }
     return {
-      taskLinks, tasks,
+      taskLinks, tasks, requests: pendingRequests(groupId, requests),
       types: types.map(row => ({ id: row.id, name: row.name, color: row.color_token })),
       members: members.filter(row => row.status === "active").map(row => ({
         id: row.user_id, name: memberName(row.user_id), role: row.role,
@@ -101,6 +120,17 @@ export const taskRepository: TaskRepository = {
   async suggestDistribution(groupId) {
     const { suggestions } = await readJson(apiRequest(`${groupPath(groupId)}/tasks/distribution`), distribution);
     return suggestions.map(row => ({ taskId: row.task_id, userId: row.user_id }));
+  },
+  async requestTask(groupId, { id, taskId, userId, requestedBy }) {
+    const body = json("POST", { id, user_id: userId });
+    await readJson(apiRequest(`${taskPath(groupId, taskId)}/requests`, body, requestedBy),
+      z.strictObject({ id: z.literal(id), status: z.literal("pending") }));
+  },
+  async resolveRequest(groupId, { id, taskId, requestedBy, userId }, status) {
+    const actor = status === "withdrawn" ? requestedBy : userId;
+    const path = `${taskPath(groupId, taskId)}/requests/${encodeURIComponent(id)}` as const;
+    await readJson(apiRequest(path, json("PATCH", { status }), actor),
+      z.strictObject({ id: z.literal(id), status: z.literal(status) }));
   },
   async assign(groupId, taskId, userId, selected, options) {
     const path = `${taskPath(groupId, taskId)}/assignments` as const;

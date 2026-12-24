@@ -34,7 +34,7 @@ export function ConsentPrompt({ purpose, onAccept, onTemplate, onCancel }: {
       {providers[purpose]} への送信に同意します</label>
     <div className="task-actions">
       <button disabled={!checked} onClick={onAccept}>{purpose === "judge" ? "同意して判定する" : "同意して作る"}</button>
-      {purpose === "generate" && <button onClick={onTemplate}>AI を使わず、ひな形で作る</button>}
+      {purpose === "generate" && <button onClick={onTemplate}>Jev で再判定してひな形を使う</button>}
       <button onClick={onCancel}>やめる</button>
     </div>
   </section>;
@@ -85,6 +85,6 @@ export function MuripoConsentSettings({ api, showTitle }: {
       </section>)}
     {result && <p role="status">{result}</p>}
     <ConsentScope />
-    <small>同意は会議の「無理ぽ」で、文面を作るときに確認します。</small>
+    <small>同意は会議の「無理ぽ」で AI の下書きを使うときに確認します。手入力と例文には不要です。</small>
   </section>;
 }

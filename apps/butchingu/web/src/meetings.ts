@@ -2,11 +2,16 @@ import * as z from "zod/mini";
 import { apiRequest, json, readJson } from "./api";
 import { groupPath, listGroupMembers, memberName, type Member } from "./tasks";
 
+export const attendanceOptions = ["attending", "declined", "async"] as const;
+const attendance = z.nullable(z.enum(attendanceOptions));
+export type Attendance = z.infer<typeof attendance>;
+
 export interface MeetingDraft {
   title: string; startAt: string; endAt: string; meetingUrl: string | null; participantIds: string[];
 }
 export interface Meeting extends MeetingDraft {
   id: string; groupId: string; createdBy: string;
+  attendance?: ReadonlyMap<string, Attendance>;
 }
 export interface MeetingData { meetings: Meeting[]; members: Member[]; hasMore: boolean }
 export interface MeetingRepository {
@@ -15,6 +20,7 @@ export interface MeetingRepository {
   googleImports(groupId: string): Promise<Set<string>>;
   create(groupId: string, draft: MeetingDraft, source?: { googleEventKey: string; userId: string }): Promise<void>;
   update(groupId: string, id: string, patch: Partial<MeetingDraft>): Promise<void>;
+  setAttendance(groupId: string, id: string, userId: string, answer: Attendance, previous?: Attendance): Promise<void>;
   remove(groupId: string, id: string): Promise<void>;
 }
 
@@ -25,15 +31,20 @@ export const meetingUrl = z.string().check(z.maxLength(2048),
   z.refine(value => URL.canParse(value) && new URL(value).port !== "0"));
 const meetingRow = z.object({
   id, group_id: id, title: z.string(), start_at: meetingTimestamp, end_at: meetingTimestamp, meeting_url: z.nullable(meetingUrl),
-  created_by: id, participants: z.array(z.object({ user_id: id })),
+  created_by: id, participants: z.array(z.object({ user_id: id, attendance: z.optional(attendance) })),
 });
 const rows = z.object({ meetings: z.array(meetingRow), has_more: z.boolean() });
 export const meetingPath = (group: string, id: string) => `${groupPath(group)}/meetings/${encodeURIComponent(id)}` as const;
 
 function toMeeting(row: z.infer<typeof meetingRow>): Meeting {
+  const answers = new Map<string, Attendance>();
+  for (const person of row.participants) {
+    if (person.attendance !== undefined) answers.set(person.user_id, person.attendance);
+  }
   return {
     id: row.id, groupId: row.group_id, createdBy: row.created_by, title: row.title, startAt: row.start_at, endAt: row.end_at,
     meetingUrl: row.meeting_url, participantIds: row.participants.map(person => person.user_id),
+    attendance: answers.size ? answers : undefined,
   };
 }
 
@@ -71,6 +82,11 @@ export const meetingRepository: MeetingRepository = {
   },
   async update(groupId, id, patch) {
     await apiRequest(meetingPath(groupId, id), json("PATCH", body(patch)));
+  },
+  async setAttendance(groupId, id, userId, answer, previous) {
+    const request = apiRequest(`${meetingPath(groupId, id)}/attendance`, json("PUT", { attendance: answer, previous }), userId);
+    const saved = await readJson(request, z.object({ attendance }));
+    if (saved.attendance !== answer) throw new Error("出欠を確認できませんでした。");
   },
   async remove(groupId, id) {
     await apiRequest(meetingPath(groupId, id), { method: "DELETE" });

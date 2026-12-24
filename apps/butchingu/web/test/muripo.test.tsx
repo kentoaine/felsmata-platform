@@ -30,7 +30,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-async function open() {
+async function open(withAssistant = true) {
   const get = vi.spyOn(meetingRepository, "get").mockResolvedValue(meeting);
   const draft = vi.spyOn(muripoApi, "draft").mockResolvedValue(ai);
   const save = vi.spyOn(muripoApi, "setConsent").mockResolvedValue({ judge: true, generate: true });
@@ -38,14 +38,27 @@ async function open() {
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const view = render(<MemoryRouter><MuripoPage groupId="g" meetingId="one" /></MemoryRouter>);
   await screen.findByRole("textbox");
+  if (withAssistant) fireEvent.click(screen.getByText("AI で下書き（任意）"));
   return { get, draft, save, writeText, view };
 }
 
+it("本人の非同期回答に合わせて用件を選び、例文の操作まで本文を書かない", async () => {
+  vi.spyOn(meetingRepository, "get").mockResolvedValue({ ...meeting,
+    attendance: new Map([["peer", "declined"], ["me", "async"]]) });
+  render(<MemoryRouter><MuripoPage groupId="g" meetingId="one" userId="me" /></MemoryRouter>);
+  await screen.findByRole("textbox");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "非同期での参加" }).checked).toBe(true);
+  expect(field().value).toBe("");
+  click("例文を使う");
+  expect(field().value).not.toContain("欠席");
+  expect(field().value.length).toBeGreaterThan(0);
+});
+
 it("判定前から本人が書ける。本文はコピー操作のときにだけ渡す", async () => {
-  const { draft, save, writeText } = await open();
-  expect(screen.getByText("無理ぽは、あなたの申告です。押すことも送ることも、コンディションの段階とは関係なくできます。")).toBeTruthy();
+  const { draft, save, writeText } = await open(false);
+  expect(screen.getByText(/手入力と例文に AI の同意は不要/)).toBeTruthy();
+  expect(screen.getByText("AI で下書き（任意）").closest("details")?.open).toBe(false);
   expect(screen.getByRole<HTMLInputElement>("radio", { name: "辞退" }).checked).toBe(true);
-  expect(screen.getByRole<HTMLInputElement>("radio", { name: "丁寧" }).checked).toBe(true);
   expect(screen.queryByRole("button", { name: /送る/ })).toBeNull();
   expect(button("コピー").disabled).toBe(true);
   type("  ");
@@ -61,8 +74,27 @@ it("判定前から本人が書ける。本文はコピー操作のときにだ�
   expect(screen.queryByText("コピーしました")).toBeNull();
 });
 
+it("選んだ例文だけを入れ、本人が直したあとは用件を替えても上書きしない", async () => {
+  const { draft, save, writeText } = await open(false);
+  expect(field().value).toBe("");
+  click("例文を使う");
+  expect(field().value).toBe("今回の会議は欠席します。");
+  fireEvent.click(screen.getByRole("radio", { name: "日程の変更" }));
+  expect(field().value).toBe("会議を別の日時に変更できますか。");
+  fireEvent.click(screen.getByRole("radio", { name: "非同期での参加" }));
+  expect(field().value).toBe("会議にはメッセージで参加してもよろしいでしょうか。");
+  type("確認事項はメッセージでお送りします。");
+  fireEvent.click(screen.getByRole("radio", { name: "辞退" }));
+  expect(field().value).toBe("確認事項はメッセージでお送りします。");
+  expect(screen.queryByRole("button", { name: "例文を使う" })).toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+  expect(draft).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("チェックを分けて同意を保存し、毎回入口から作り直す。本人が直した文だけをコピーする", async () => {
   const { draft, save, writeText } = await open();
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "丁寧" }).checked).toBe(true);
   draft.mockResolvedValueOnce(judge).mockResolvedValueOnce(generate);
   click("文面を作る");
   await screen.findByText("今は生成しません");
@@ -79,6 +111,7 @@ it("チェックを分けて同意を保存し、毎回入口から作り直す�
   expect(save.mock.calls).toEqual([["judge", true], ["generate", true]]);
   expect(draft.mock.calls.map(args => args.slice(0, 5))).toEqual(Array(3).fill(["g", "one", "decline", "polite", false]));
   expect(field().value).toBe(ai.draft);
+  expect(document.activeElement).toBe(field());
   expect(document.querySelectorAll("button.primary")).toHaveLength(1);
   expect(document.body.textContent).not.toMatch(/体調|診断|休むべき|[0-9]点|実測値|！|\p{Extended_Pictographic}/u);
   type("文を直しました。");
@@ -92,7 +125,7 @@ it("種類と調子を選び、生成に同意せずひな形を選んでも再�
   draft.mockResolvedValueOnce(generate).mockResolvedValueOnce({ ...template, draft: "日程を変更できますか。" });
   for (const name of ["日程の変更", "簡潔"]) fireEvent.click(screen.getByRole("radio", { name }));
   click("文面を作る");
-  fireEvent.click(await screen.findByRole("button", { name: "AI を使わず、ひな形で作る" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Jev で再判定してひな形を使う" }));
   await screen.findByText("ひな形");
   expect(screen.getByText(/文面に AI は使っていません/)).toBeTruthy();
   expect(field().value).toBe("日程を変更できますか。");
@@ -131,11 +164,26 @@ it.each([judge, generate])("同意をやめても手書きを残す $reason", as
   expect(draft).toHaveBeenCalledOnce();
 });
 
+it("同意画面を閉じても手入力の用件を変えられ、例文のコピーに同意や再判定は要らない", async () => {
+  const { draft, save, writeText } = await open();
+  draft.mockResolvedValueOnce(judge);
+  click("文面を作る");
+  await screen.findByRole("checkbox", { name: /Jev/ });
+  fireEvent.click(screen.getByText("AI で下書き（任意）"));
+  fireEvent.click(screen.getByRole("radio", { name: "日程の変更" }));
+  click("例文を使う");
+  click("コピー");
+  await screen.findByText("コピーしました");
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("会議を別の日時に変更できますか。");
+  expect(save).not.toHaveBeenCalled();
+  expect(draft).toHaveBeenCalledOnce();
+});
+
 it("ひな形を選んだあとに Jev の同意が切れても、再同意で生成に切り替えない", async () => {
   const { draft, save } = await open();
   draft.mockResolvedValueOnce(generate).mockResolvedValueOnce(judge).mockResolvedValueOnce(template);
   click("文面を作る");
-  fireEvent.click(await screen.findByRole("button", { name: "AI を使わず、ひな形で作る" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Jev で再判定してひな形を使う" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: /Jev/ }));
   click("同意して判定する");
   await screen.findByText("ひな形");

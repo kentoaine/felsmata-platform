@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Send } from "lucide-react";
 import { Link } from "react-router-dom";
+import { ApiRequestError } from "./api";
 import { channelLabel, connectionStates, connectorProblem, connectors, labels, providers,
   type Connection, type MessageTarget, type Provider, type SendResult } from "./connectors";
 import type { MuripoDestinationProps } from "./MuripoEditor";
@@ -33,7 +34,8 @@ function useWaitSeconds(until = 0) {
 
 export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDestinationProps) {
   const { groupId } = meeting;
-  const [list, setList] = useState<List | null>();
+  const [listing, setList] = useState<List | "forbidden" | "failed">();
+  const list = typeof listing === "object" ? listing : undefined;
   const [reload, setReload] = useState(0);
   const [attempts, setAttempts] = useState<Partial<Record<Provider, Attempt>>>({});
   const [confirmed, setConfirmed] = useState<string>();
@@ -57,8 +59,10 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
     void connectors.list(groupId, "message_limits").then(({ connectors: rows, message_limits: limits }) => {
       if (!active) return;
       const ready = rows.filter(available);
-      setList(limits ? { rows, limits, selected: ready.length === 1 ? ready[0]?.provider : undefined } : null);
-    }, () => { if (active) setList(null); });
+      setList(limits ? { rows, limits, selected: ready.length === 1 ? ready[0]?.provider : undefined } : "failed");
+    }, error => {
+      if (active) setList(error instanceof ApiRequestError && [401, 403].includes(error.status) ? "forbidden" : "failed");
+    });
     return () => { active = false; };
   }, [groupId, reload]);
 
@@ -73,7 +77,7 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
     try {
       const reply = await connectors.send(groupId, target, text, sendId);
       if (reply.status === "changed") {
-        setList(data => data && { ...data, rows: data.rows.map(row => row.provider === provider ? reply.current : row) });
+        setList(data => typeof data === "object" ? { ...data, rows: data.rows.map(row => row.provider === provider ? reply.current : row) } : data);
       }
       setAttempts(sent => ({ ...sent, [provider]: { sendId, revision, text, result: reply } }));
     } finally {
@@ -86,17 +90,19 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
   const feedback = target && (busy ? <p role="status">{channel} に送信中</p>
     : seconds > 0 ? <p role="timer">あと {seconds} 秒お待ちください。</p>
     : result?.status === "sent" ? <div className="muripo-controls">
-      <p role="status">{!same && "前の文面を "}{labels[target.provider]} の {channel} に送りました。</p>
+      <p role="status">{repeat && <strong>連絡済み</strong>}
+        <span>{!same && "前の文面を "}{labels[target.provider]} の {channel} に送りました。</span></p>
       {!disabled && repeat && <label><input type="checkbox" checked={confirmed === previous.sendId}
         onChange={event => setConfirmed(event.target.checked ? previous.sendId : undefined)} />同じ文面をもう一度送る</label>}
     </div>
     : result?.status === "unknown" ? <p role="alert">{connectorProblem(target.provider, target.provider + "_delivery_unknown")}
-      {result.final && "必要なら「コピー」で送れます。"}</p>
+      {result.final && "必要に応じて文面をコピーできます。"}</p>
     : same && (result?.status === "failed" || result?.status === "retry") && <p role="alert">{result.message}</p>);
   if (disabled) return <>{feedback}{actions()}</>;
   const retry = <button onClick={() => { setList(undefined); setReload(value => value + 1); }}>接続を再確認</button>;
   if (!list) return <>
-    {list === null ? <div role="alert">送り先を読み込めませんでした。{retry}</div> : <small role="status">送り先を読み込み中</small>}
+    {listing ? <div role="alert">{listing === "forbidden" ? "ログイン状態とチームの参加権限を確認してください。" : "送り先を読み込めませんでした。"}
+      文面はコピーできます。{retry}</div> : <small role="status">送り先を読み込み中</small>}
     {actions()}
   </>;
 
@@ -117,12 +123,12 @@ export function MuripoDestination({ meeting, text, disabled, actions }: MuripoDe
     </div>
     {result?.status === "changed" && (selected?.status === "active" || selected?.status === "disconnected") &&
       <p role="alert">送り先が変わりました。{target && `${labels[target.provider]} の ${channel} を確認してください。`}</p>}
-    {selected && !target && <div className="task-choices" role="status">
-      <small>{guidance(selected)}今は「コピー」で送れます。</small>
+    {!target && (selected || !list.rows.some(available)) && <div className="task-choices" role="status">
+      <small>{selected ? guidance(selected) : "このチームに使える送り先がありません。"}文面をコピーして、ご自身で送信してください。</small>
       <Link to={`/t/${encodeURIComponent(groupId)}/connectors`} target="_blank" rel="noreferrer">コネクタを開く</Link>{retry}
     </div>}
     {target && (length > limit ? <p role="alert">{labels[target.provider]} の本文は {limit} 文字までです。{length - limit} 文字減らしてください。</p>
-      : <small>Bot が文頭にあなたの表示名を付けます。</small>)}
+      : <small>文面と送り先を確認してください。Bot が文頭にあなたの表示名を付けます。</small>)}
     {feedback}
     {actions(target && <button className="primary" disabled={blocked} onClick={() => void send()}>
       <Send aria-hidden="true" />{channel} に送る</button>)}
