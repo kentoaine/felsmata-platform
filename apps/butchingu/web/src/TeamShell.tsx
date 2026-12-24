@@ -184,11 +184,10 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
         </Menu>
         <nav aria-label="チーム" className="team-nav">
           {navigation.map(({ path, label, title, Icon }) => {
-            const className = path === "meetings" ? "nav-link meetings" : "nav-link";
             const content = <><Icon aria-hidden="true" />{label}</>;
             return team
-              ? <NavLink key={path} to={teamPath(team, path)} title={title} className={className}>{content}</NavLink>
-              : <span key={path} aria-disabled="true" title={title} className={className}>{content}</span>;
+              ? <NavLink key={path} to={teamPath(team, path)} title={title} className="nav-link">{content}</NavLink>
+              : <span key={path} aria-disabled="true" title={title} className="nav-link">{content}</span>;
           })}
         </nav>
         <Menu className="account" label="自分のメニュー" description={email ?? "あなた"} trigger={<>

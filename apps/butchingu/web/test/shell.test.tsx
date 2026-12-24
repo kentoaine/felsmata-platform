@@ -25,6 +25,7 @@ it("所属チームの枠と5つのナビを表示し、各画面へ移動でき
     fireEvent.click(link);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(titles[index]);
     expect(link.getAttribute("aria-current")).toBe("page");
+    expect(screen.getAllByRole("link", { current: "page" })).toEqual([link]);
     if (titles[index] === "タスク") expect(screen.getByRole("status").textContent).toContain("読み込み");
     else if (titles[index] === "コネクタ") expect(screen.getByRole("region", { name: "Slack" })).toBeTruthy();
     else expect(screen.queryByText("準備中")).toBeNull();

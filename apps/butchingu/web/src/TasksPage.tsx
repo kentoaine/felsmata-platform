@@ -175,13 +175,15 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
 
   const unassigned = kind === "team" && !readOnly ? data?.tasks.filter(task => canDistribute(task, groupId)) ?? [] : [];
   const available = unassigned.filter(task => !data?.requests?.has(task.id));
+  const waiting = unassigned.length - available.length;
   const members = data?.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member) ?? [];
   const header = <header className="task-spread"><h1><SquareCheck aria-hidden="true" />タスク</h1>
     {data && !readOnly && <div className="task-actions">
       {kind === "team" && <button title="依頼を更新" aria-label="依頼を更新" disabled={replying}
         onClick={() => { setNotice(undefined); reload(); }}><RefreshCw aria-hidden="true" /></button>}
       {unassigned.length > 0 && <>
-        <small id="unassigned-count">チーム全体の未割当 {unassigned.length}件</small>
+        <small id="unassigned-count">{waiting === 0 ? `チーム全体の未割当 ${available.length}件`
+          : `${available.length ? `未依頼 ${available.length}件・` : ""}返答待ち ${waiting}件`}</small>
         {available.length > 0 && <button aria-haspopup="dialog" aria-describedby="unassigned-count" disabled={replying}
           onClick={() => { setNotice(undefined); setDistribution({ tasks: available, members }); }}>配分を提案</button>}
       </>}

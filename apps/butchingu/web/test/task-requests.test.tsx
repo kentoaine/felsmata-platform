@@ -47,6 +47,7 @@ it.each([
   expect(section.queryByRole("textbox")).toBeNull();
   expect(section.queryByRole("button", { name: "依頼を撤回" })).toBeNull();
   expect(screen.queryByRole("button", { name: "配分を提案" })).toBeNull();
+  expect(screen.getByText("返答待ち 1件")).toBeTruthy();
   expect(screen.getByText("担当なし・返答待ち")).toBeTruthy();
   expect(repo.resolveRequest).not.toHaveBeenCalled();
   repo.load.mockResolvedValueOnce({ ...data, tasks: [{ ...task, assigneeIds: assigned }], requests: new Map() });
@@ -58,6 +59,12 @@ it.each([
   expect(screen.queryByRole("region", requests)).toBeNull();
   if (assigned.length) expect(await screen.findByRole("img", { name: "メンバーB（あなた）" })).toBeTruthy();
   else expect(await screen.findByRole("button", { name: "配分を提案" })).toBeTruthy();
+});
+
+it("未割当の内訳を、これから依頼する件と返答待ちの件に分ける", async () => {
+  show("b", { ...data, tasks: [task, { ...task, id: "two", title: "図を描く" }] });
+  await screen.findByRole("button", { name: "配分を提案", description: "未依頼 1件・返答待ち 1件" });
+  expect(screen.queryByText("チーム全体の未割当 2件")).toBeNull();
 });
 
 it("依頼元は撤回だけを選べる。返答待ちはタイムラインでも本人の担当に数えない", async () => {
