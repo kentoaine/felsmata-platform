@@ -9,7 +9,7 @@ import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
-import { includesPhase, needsPerson, outsideScope, taskScope, type Selection } from "./task-scope";
+import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
 import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 // iOS はタスクの作成と分解の応答を30秒待つ。
@@ -82,6 +82,19 @@ function templates(weights: readonly CurrentWeight[], kind: TaskKind | null, tex
   });
 }
 
+function commonSteps(task: TaskWithTree, branch: ScopeQuestion, retained: ReturnType<typeof retainedNodes>) {
+  const common = branch.actions.map((title, i) => ({
+    key: "step" + String(i), parentKey: null, title, isAction: true, phaseKey: null, doneCriteria: null, work: null,
+  }));
+  const tree = { nodes: common, goal: branch.goal, kind: null, questions: [] };
+  const nodes = prepareTree(tree, new Map(), task, retained).map((node, i) => ({
+    ...node, minutes: i === 0 ? 5 : 25, minutes_source: "table" as const,
+  }));
+  return { nodes, goal: branch.goal, kind: null, quantity: null, questions: checkedQuestions([
+    { text: branch.question, options: Object.keys(branch.choices) },
+  ]) };
+}
+
 async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
   const [weights, asked] = await Promise.all([
@@ -91,12 +104,13 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   if (scope.awaitingChoice && !task.decompose_failed) return null;
   const quantity = settings.kind && scope.kind !== settings.kind ? null : settings.quantity;
   const kind = scope.kind && quantity !== null && quantity > taskKindSpec(scope.kind).maxQuantity ? null : scope.kind;
-  const context = await loadDecompositionContext(db, task, kind, excerpt);
-  const choices = templates(weights, kind, scope.text);
   const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
+  if (branch?.confirmFirst) return commonSteps(task, branch, retained);
+  const context = await loadDecompositionContext(db, task, kind, excerpt);
+  const choices = templates(weights, kind, scope.text);
   const guide = branch ? { commonSteps: branch.actions, options: Object.keys(branch.choices) }
     : kind ? { phases: choices[0]?.phases } : {
     templates: choices.map(({ kind, label, useWhen, phases }) => ({ kind, label, useWhen, phases })),
@@ -110,16 +124,7 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   });
   const result = checkedTree.parse(output);
   if (branch && (result.kind || result.nodes.some(n => needsPerson(n.title) || n.phaseKey))) {
-    const common = branch.actions.map((title, i) => ({
-      key: "step" + String(i), parentKey: null, title, isAction: true, phaseKey: null, doneCriteria: null, work: null,
-    }));
-    const tree = { nodes: common, goal: branch.goal, kind: null, questions: [] };
-    const nodes = prepareTree(tree, new Map(), task, retained).map((node, i) => ({
-      ...node, minutes: i === 0 ? 5 : 25, minutes_source: "table" as const,
-    }));
-    return { nodes, goal: branch.goal, kind: null, quantity, questions: checkedQuestions([
-      { text: branch.question, options: Object.keys(branch.choices) },
-    ]) };
+    return commonSteps(task, branch, retained);
   }
   if (!settings.kind && result.kind === null && kind && result.nodes.every(node => node.phaseKey === null)) result.kind = kind;
   const inferred = result.kind && quantity !== null && quantity > taskKindSpec(result.kind).maxQuantity ? null : result.kind;

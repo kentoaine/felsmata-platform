@@ -1,21 +1,33 @@
 import type { TaskKind } from "@felsmata/rhythm";
 import { compact } from "./placement-rule";
 
-type Question = { question: string; choices: Record<string, TaskKind>; goal: string; actions: string[] };
+export type ScopeQuestion = {
+  question: string;
+  choices: Record<string, TaskKind>;
+  goal: string;
+  actions: string[];
+  confirmFirst?: boolean;
+};
 
-const report: Question = {
+const report: ScopeQuestion = {
   question: "どんなレポート？",
   choices: { 設問を解く: "problemset", 実験と考察: "lab_report", 文章で論じる: "report" },
   goal: "課題の条件を満たし、指定の形式で出せる状態になる",
   actions: ["課題文で必要な回答と提出方法を確認する", "回答に使う授業資料をそろえる", "指定された項目ごとに回答をまとめる", "課題文と照らして抜けを直す"],
 };
-const presentation: Question = {
+const presentation: ScopeQuestion = {
   question: "ゼミで発表する内容は？",
   choices: { 論文紹介: "seminar", 進捗報告: "progress", そのほかの発表: "slides" },
   goal: "伝えたいことを資料に沿って説明できる",
   actions: ["発表の条件と伝えたい点を書き出す", "説明に使う図表を選ぶ", "話す順に見出しと図表を並べる", "資料を通して説明し、詰まった箇所を直す"],
 };
-const video: Question = {
+const presentationCheck: ScopeQuestion = {
+  ...presentation,
+  confirmFirst: true,
+  goal: "ゼミの発表に必要なものが揃っている",
+  actions: ["ゼミの案内で発表に必要なものを確かめる"],
+};
+const video: ScopeQuestion = {
   question: "どんな動画を編集する？",
   choices: { YouTubeの横動画: "youtube", 縦型ショート: "reel" },
   goal: "指定された形式に合わせて動画の編集が済んでいる",
@@ -30,7 +42,17 @@ export function scopeAnswer(question: string, speech: string) {
     if (/^(?:縦型|縦動画|縦型動画|縦型ショート|リール|ショート動画)$/u.test(reply)) return "縦型ショート";
     if (/^(?:横型|横動画|横型動画|YouTubeの横動画)$/iu.test(reply)) return "YouTubeの横動画";
   }
-  if (question === presentation.question || question === report.question) return reply;
+  if (question === presentation.question) {
+    if (/^(?:研究の?)?進捗(?:の?報告)?$/u.test(reply)) return "進捗報告";
+    if (/^論文の?紹介$/u.test(reply)) return "論文紹介";
+    return reply;
+  }
+  if (question === report.question) {
+    if (/^(?:演習問題|計算問題|設問)(?:を解く)?$/u.test(reply)) return "設問を解く";
+    if (reply === "実験レポート") return "実験と考察";
+    if (reply === "文章レポート") return "文章で論じる";
+    return reply;
+  }
   return speech;
 }
 
@@ -65,9 +87,11 @@ export function titleKind(title: string, goal = ""): TaskKind | null {
   return null;
 }
 
-function needsChoice(title: string): Question | undefined {
-  const text = compact(title);
+function needsChoice(title: string): ScopeQuestion | undefined {
+  const text = compact(title).replace(/。$/u, "");
   if (/レポート(?:を)?(?:書く|作成|作る|仕上げる|まとめる|[0-9月日までに]+仕上げる)?$/u.test(text)) return report;
+  if (/^(?:研究室の?)?ゼミの?発表試料$/u.test(text)) return presentationCheck;
+  if (/^(?:研究室の?)?(?:ゼミ|輪講)の?発表(?:の?準備)?$/u.test(text)) return presentation;
   if (/(?:ゼミ|輪講)(?:の)?(?:発表)?(?:用|の)?(?:資料|スライド)(?:を)?(?:作成|作製|作る|用意|準備)?$/u.test(text)) return presentation;
   if (/^動画(?:を|の)?(?:制作|製作|作成|作製|作る|編集)$/u.test(text)) return video;
 }

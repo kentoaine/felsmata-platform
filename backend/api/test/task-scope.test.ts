@@ -1,6 +1,7 @@
 import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { confirmedAnswer } from "../src/call-questions";
 import { buildDayPlan } from "../src/day-plan";
 import type { TaskWithTree } from "../src/models";
 import { spokenCounts, taskFromSpeech, writtenQuantity } from "../src/task-kind-text";
@@ -44,11 +45,15 @@ describe("題名だけで始める作業", () => {
     await add("授業課題", "lab_report", { goal: "実験データをもとに考察を書き終える" });
   });
 
-  it.each(["YouTubeで講義を見る", "SNSの運用について相談", "動画編集ソフトを買う", "ゼミの発表用試料を運ぶ", "試験会場への行き方を調べる"])(
+  it.each([
+    "YouTubeで講義を見る", "SNSの運用について相談", "動画編集ソフトを買う", "試験会場への行き方を調べる",
+    "ゼミの発表用試料を運ぶ", "ゼミの発表試料を測定する", "実験用の試料", "ゼミの発表用試料を準備", "見学するゼミ発表",
+  ])(
     "%s から作業の種類を決めない", async title => {
       const state = setup();
       await state.post("/tasks", { title });
       expect(state.modelInput().input).toMatchObject({ kind: null, templates: expect.any(Array) as unknown });
+      expect(state.modelInput().input).not.toHaveProperty("commonSteps");
       expect(state.questions).toHaveLength(0);
     },
   );
@@ -138,12 +143,37 @@ describe("題名だけで始める作業", () => {
 
 describe("本人だけが決める分岐", () => {
   it.each([
+    ["ゼミの発表試料", "研究の進捗です", "進捗報告"],
+    ["ゼミ発表", "進捗の方で", "進捗報告"],
+    ["ゼミ発表の準備。", "論文の紹介でお願いします", "論文紹介"],
+    ["力学のレポート", "演習問題です", "設問を解く"],
+    ["実習のレポート", "実験レポートで", "実験と考察"],
+    ["授業のレポート", "文章レポートです", "文章で論じる"],
+  ])("「%s」への短い返事「%s」は質問と回答候補が合う時だけ認める", async (title, reply, answer) => {
+    const state = setup();
+    const task = await (await state.post("/tasks", { title })).json<TaskWithTree>();
+    const [question] = task.fm_task_questions;
+    if (!question) throw new Error("missing question");
+    const asked = { ...question, task_id: task.id };
+    const option = asked.options.indexOf(answer);
+    const voice = { option, text: null, line: 0 };
+    const lines = ["本人: " + reply];
+    expect(confirmedAnswer(asked, voice, lines)).toBe(answer);
+    expect(confirmedAnswer(asked, { ...voice, option: (option + 1) % 3 }, lines)).toBeUndefined();
+    expect(confirmedAnswer(asked, voice, [...lines, "本人: やっぱり保留"])).toBeUndefined();
+    expect(confirmedAnswer(asked, voice, ["本人: " + reply + "かも"])).toBeUndefined();
+  });
+
+  it.each([
     ["力学のレポート", "設問を解く", "problemset", "solve"],
     ["力学のレポート", "実験と考察", "lab_report", "figures"],
     ["力学のレポート", "文章で論じる", "report", "outline"],
     ["ゼミの発表資料", "論文紹介", "seminar", "read"],
     ["ゼミの発表資料", "進捗報告", "progress", "diff"],
     ["ゼミ発表のスライド", "論文紹介", "seminar", "read"],
+    ["ゼミの発表試料", "論文紹介", "seminar", "read"],
+    ["研究室のゼミ発表の準備", "進捗報告", "progress", "diff"],
+    ["ゼミ発表", "進捗報告", "progress", "diff"],
     ["動画制作", "縦型ショート", "reel", "telop"],
   ] as const)("%s は共通の準備から始まり、「%s」の回答で固有の工程に変わる", async (title, answer, kind, phase) => {
     const state = setup();
@@ -165,6 +195,18 @@ describe("本人だけが決める分岐", () => {
     expect(after.fm_task_nodes[0]?.phase_key).toBe(phase);
     expect(state.modelInput().input).toMatchObject({ kind, answers: [{ question: question.question, answer }] });
     expect(state.questions).toHaveLength(1);
+  });
+
+  it("発表試料という題名のまま、通話やモデルの推測で資料の種類と枚数を決めない", async () => {
+    const title = "ゼミの発表試料";
+    const item = { title, goal: null, kind: "slides" as const, quantity: 20, actionCount: null };
+    expect(taskFromSpeech(item, title, false, spokenCounts(title))).toMatchObject({ kind: null, quantity: null });
+    const state = setup({ answer: { ...simple, kind: "slides" } });
+    const task = await (await state.post("/tasks", { title })).json<TaskWithTree>();
+    expect(task).toMatchObject({ title, kind: null, due_at: null });
+    expect(task.fm_task_nodes.map(n => n.title)).toEqual(["ゼミの案内で発表に必要なものを確かめる"]);
+    expect(state.model).not.toHaveBeenCalled();
+    expect(task.fm_task_questions).toHaveLength(1);
   });
 
   it("未回答で分け直しても横動画に決めず、進んだ作業を残して本人が選んだ縦動画にする", async () => {
