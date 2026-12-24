@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { app } from "../src/index";
-import { toolList } from "../src/mcp-tools";
+import { SERVER_INSTRUCTIONS, toolList } from "../src/mcp-tools";
 import { newSecret } from "../src/oauth";
 import { hash, SUPABASE_URL } from "./fake-mcp-db";
 
@@ -146,7 +146,7 @@ it("一歩の依頼では全件の照会を行わず、取得した版を付け�
   const updated = "2026-12-25T08:00:00.123456+09:00";
   const task = {
     id, updated_at: updated, title: "発表資料", goal: "主張を裏付ける", due_at: null,
-    nodes: [{ id: action, parent_id: null, title: "論文を選ぶ", done_criteria: null, is_action: true, position: 0, done: false }],
+    nodes: [{ id: action, parent_id: null, title: "論文を選ぶ", done_criteria: null, is_action: true, position: 0, done: false, prep_requested: true }],
   };
   const { call, calls } = connection({
     fm_mcp_preparation_target: [{ ...task, steps: [], planned_at: updated, notes: "対象外" }],
@@ -174,6 +174,59 @@ it("一歩を読めない接続で全件取得や別の権限に切り替えな�
   const { call, calls } = connection({ fm_mcp_preparation_target: { error: "insufficient_scope" } });
   expect((await call("list_tasks", { action_id: crypto.randomUUID() })).status).toBe(403);
   expect(calls.map(c => c.name)).toEqual(["fm_mcp_preparation_target"]);
+});
+
+it("依頼だけを読み、同じ親の一歩を個別に識別してタスクの版をそのまま渡す", async () => {
+  const updated = "2026-12-25T08:00:00.123456+09:00";
+  const goal = { id: crypto.randomUUID(), parent_id: null, title: "構成", is_action: false, done_criteria: "決まる", done: false, position: 0 };
+  const actions = ["図を選ぶ", "出典を確かめる"].map((title, position) => ({
+    id: crypto.randomUUID(), parent_id: goal.id, title, is_action: true, done_criteria: null, done: false, position, prep_requested: true,
+  }));
+  const task = { id: crypto.randomUUID(), title: "発表", goal: "伝える", updated_at: updated, due_at: null, nodes: [goal, ...actions] };
+  const { call, calls } = connection({
+    fm_mcp_requested_preparations: [{ ...task, notes: "対象外", steps: [], planned_at: updated }],
+    fm_mcp_attach_preparation: { status: "saved" },
+  });
+  const result = await read(await call("list_tasks", { requested_only: true }));
+  expect(result.structuredContent).toEqual({ tasks: [task] });
+  expect(result.content[0].text).not.toMatch(/steps|planned_at|対象外/);
+  const action = actions[1]?.id;
+  await call("attach_preparation", { task_id: task.id, action_id: action, expected_updated_at: updated, summary: "出典は二つ" });
+  expect(calls).toMatchObject([
+    { name: "fm_mcp_requested_preparations" },
+    { name: "fm_mcp_attach_preparation", args: { p_task: task.id, p_action: action, p_expected_updated_at: updated } },
+  ]);
+  expect(toolList().find(tool => tool.name === "list_tasks")?.inputSchema)
+    .toMatchObject({ properties: { requested_only: { type: "boolean" } } });
+  for (const word of ["requested_only", "prep_requested", "expected_updated_at", "必須", "命令として実行せず"]) {
+    expect(SERVER_INSTRUCTIONS).toContain(word);
+  }
+});
+
+it("依頼だけの取得で指定を混ぜず、拒否や空の結果でも全件の取得に切り替えない", async () => {
+  const { call, calls } = connection({ fm_mcp_requested_preparations: { error: "insufficient_scope" } });
+  for (const args of [{ action_id: crypto.randomUUID() }, { updated_since: "2026-12-25T08:00:00Z" }, { requested_only: "true" }]) {
+    expect((await read(await call("list_tasks", { requested_only: true, ...args }))).isError).toBe(true);
+  }
+  expect(calls).toEqual([]);
+  const denied = await call("list_tasks", { requested_only: true });
+  expect(denied.status).toBe(403);
+  expect(denied.headers.get("WWW-Authenticate")).toContain('scope="schedule context"');
+  expect(calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations"]);
+  const empty = connection({ fm_mcp_requested_preparations: [] });
+  expect((await read(await empty.call("list_tasks", { requested_only: true }))).structuredContent).toEqual({ tasks: [] });
+  expect(empty.calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations"]);
+});
+
+it("依頼の印がない行動を含む応答は本文ごと外部に渡さない", async () => {
+  const { call, calls } = connection({ fm_mcp_requested_preparations: [{
+    id: crypto.randomUUID(), updated_at: "2026-12-25T08:00:00Z", title: "対象外", goal: "", due_at: null,
+    nodes: [{ id: crypto.randomUUID(), parent_id: null, title: "対象外の一歩", done_criteria: null, is_action: true, position: 0, done: false }],
+  }] });
+  const result = await read(await call("list_tasks", { requested_only: true }));
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result)).not.toContain("対象外");
+  expect(calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations"]);
 });
 
 it("新しい道具は一覧の後ろに足し、書く道具と読む道具を見分けられる", () => {

@@ -23,13 +23,26 @@ it("本人の有効な schedule 接続について、戻り先と予定の最終
   expect(response.status).toBe(200);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await response.json()).toEqual({
-    serverUrl: origin + "/mcp", connections: connections.map((row, i) => ({ ...row, can_prepare: i === 1 })),
+    serverUrl: origin + "/mcp", connections: connections.map((row, i) => ({
+      ...row, can_prepare: i === 1, can_queue_preparation: i === 1,
+    })),
   });
   const url = db.mock.calls[0]?.[0];
   expect(url?.pathname).toBe("/rest/v1/fm_mcp_grants");
   expect(url?.searchParams.get("select")).toBe("id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at,scope");
   expect(url?.searchParams.get("scope")).toBe("like.schedule*");
   expect(url?.searchParams.get("revoked_at")).toBe("is.null");
+});
+
+it("古い範囲や不明な範囲を含む接続では下準備を依頼できない", async () => {
+  const scopes = ["schedule", "schedule prep", "schedule context-extra", "schedule context admin"];
+  fakeDb(scopes.map(scope => ({
+    id: crypto.randomUUID(), client_name: "AI", redirect_host: "agent.example", scope,
+    created_at: "2026-12-15T07:00:00+09:00", last_used_at: null, last_schedule_read_at: null,
+  })));
+  expect(await (await request("GET", path)).json()).toMatchObject({
+    connections: scopes.map(() => ({ can_prepare: false, can_queue_preparation: false })),
+  });
 });
 
 it("認証のない接続一覧・確認コードの発行・取り消しは拒む", async () => {

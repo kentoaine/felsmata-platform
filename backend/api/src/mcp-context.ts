@@ -88,7 +88,7 @@ export const preparationInput = z.strictObject({
   task_id: z.uuid().describe("get_schedule の preparations の task_id または list_tasks のタスクの id"),
   action_id: z.uuid().optional().describe("preparations の action_id または nodes のうち is_action が true で未完了の id。省くとタスク全体に付く"),
   expected_updated_at: z.iso.datetime({ offset: true }).optional()
-    .describe("一歩を選んだ依頼では list_tasks の updated_at をそのまま指定。変更済み・資料ありは stale で保存しない"),
+    .describe("一歩を選んだ依頼や requested_only の結果では必須。list_tasks のタスクの updated_at をそのまま指定。変更済み・資料ありは stale で保存しない"),
   summary: externalField(300).refine(quotable).describe("調べて分かったことの要点"),
   links: materialUrl.array().max(5).default([]).describe("根拠や資料への https リンク"),
 });

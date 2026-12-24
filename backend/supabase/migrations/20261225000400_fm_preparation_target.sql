@@ -2,6 +2,18 @@ begin;
 set local lock_timeout = '2s';
 set local statement_timeout = '10s';
 
+create function fm_private.preparation_access(p_user uuid, p_grant uuid) returns text
+language plpgsql security invoker set search_path = '' as $$
+begin
+  perform from public.fm_mcp_grants g where g.user_id = p_user and (p_grant is null or g.id = p_grant)
+    and g.revoked_at is null and fm_private.mcp_writes_context(g) order by g.id limit 1 for share;
+  if not found then return 'preparation_connection_required'; end if;
+  perform from public.fm_profiles where user_id = p_user and ai_consent_version = 'ai-v2' and ai_consent_at is not null for share;
+  if not found then return 'ai_consent_required'; end if;
+  return 'allowed';
+end $$;
+revoke all on function fm_private.preparation_access(uuid,uuid) from public, anon, authenticated;
+
 -- 一歩を選んだ依頼。本人の同じタスクの中でも、兄弟の行動や別の枝は返さない。
 create function public.fm_mcp_preparation_target(p_token_hash text, p_action uuid, p_updated_since timestamptz)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -11,7 +23,7 @@ begin
   if fm_private.mcp_writes_context(g) is not true then return '{"error":"insufficient_scope"}'; end if;
   return (
     with recursive selected as (
-      select t.id, t.title, t.goal, t.due_at, t.updated_at
+      select t.id, t.title, t.goal, t.due_at, t.updated_at, n.prep_requested
       from public.fm_tasks t join public.fm_task_nodes n on n.task_id = t.id and n.user_id = t.user_id
       where t.user_id = g.user_id and t.status = 'open' and t.completed_at is null
         and (p_updated_since is null or t.updated_at > p_updated_since)
@@ -24,8 +36,10 @@ begin
       union all
       select n.* from branch b join visible n on n.id = b.parent_id
     )
-    select coalesce(jsonb_agg(to_jsonb(t) || jsonb_build_object(
-      'nodes', (select jsonb_agg(to_jsonb(b) - 'ordinal' order by b.ordinal) from branch b)
+    select coalesce(jsonb_agg((to_jsonb(t) - 'prep_requested') || jsonb_build_object(
+      'nodes', (select jsonb_agg((to_jsonb(b) - 'ordinal') ||
+        case when b.id = p_action and t.prep_requested and fm_private.preparation_access(g.user_id,g.id) = 'allowed'
+          then '{"prep_requested":true}'::jsonb else '{}'::jsonb end order by b.ordinal) from branch b)
     )), '[]') from selected t where exists (select from branch)
   );
 end

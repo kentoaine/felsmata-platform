@@ -143,7 +143,7 @@ export const mcp = new Hono<AppEnv>()
         const result = await callTool(c, tokenHash, call.data.name, call.data.arguments);
         if (result instanceof InsufficientScope) {
           challenge(c, origin, "insufficient_scope");
-          return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この接続には書き込みの許可がありません。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
+          return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この操作には schedule と context の許可が必要です。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
         }
         return result ? reply(result) : rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
       }
@@ -161,7 +161,10 @@ export const mcp = new Hono<AppEnv>()
       }),
     );
     c.header("Cache-Control", "no-store");
-    const connections = grants.map(({ scope, ...grant }) => ({ ...grant, can_prepare: scope === FULL_SCOPE }));
+    const connections = grants.map(({ scope, ...grant }) => {
+      const canPrepare = scope === FULL_SCOPE;
+      return { ...grant, can_prepare: canPrepare, can_queue_preparation: canPrepare };
+    });
     return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections });
   })
   .post("/v1/mcp/pairing", requireUser, async (c) => {

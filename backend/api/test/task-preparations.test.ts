@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { fakeNode } from "./fake-task-tree";
+import { fakeNode, project } from "./fake-task-tree";
 import { fakeDb, request } from "./group-request";
 import { oldTask } from "./old-build-models";
-import { taskRow } from "./task-tree-api";
+import { now, setup, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -59,4 +59,78 @@ it("分解し直して行動が無くなっても、下準備はタスクに残�
 
 it("下準備が無いタスクには項目を足さない", async () => {
   expect((await read(() => [])).task).not.toHaveProperty("preparation");
+});
+
+it.each([true, false])("本人の一歩だけに下準備の依頼を記録し、旧版でも読めるタスクを返す %s", async prepRequested => {
+  const row = taskRow({ planned_at: now });
+  const action = fakeNode(row, "資料を整理する", {
+    origin: "user", minutes: 80, minutes_source: "stated", progress_percent: 25, prep_requested: !prepRequested,
+    ai_assist: prepRequested ? null : "prep",
+  });
+  project(row);
+  const saved = { ...row, fm_task_nodes: [{ ...action, prep_requested: prepRequested, ai_assist: prepRequested ? "prep" : null }] };
+  const db = fakeDb()
+    .mockReturnValueOnce(Response.json([action]))
+    .mockReturnValueOnce(Response.json([row]))
+    .mockReturnValueOnce(Response.json("saved"))
+    .mockReturnValueOnce(Response.json([saved]));
+  const response = await request("PATCH", "/v1/nodes/" + action.id, { prepRequested });
+  expect(response.status).toBe(200);
+  const result: unknown = await response.json();
+  expect(result).toEqual(saved);
+  expect(oldTask.parse(result)).toEqual(oldTask.parse(row));
+  expect(db.mock.calls.map(([url]) => url.pathname)).toEqual([
+    "/rest/v1/fm_task_nodes", "/rest/v1/fm_tasks", "/rest/v1/rpc/fm_set_preparation_request", "/rest/v1/fm_tasks",
+  ]);
+  expect(JSON.parse(z.string().parse(db.mock.calls[2]?.[1].body))).toEqual({
+    p_task_id: row.id, p_node_id: action.id, p_expected_updated_at: row.updated_at, p_requested: prepRequested,
+  });
+});
+
+it("下準備は単独の真偽値だけを受け付け、ゴールや完了済みの一歩には依頼しない", async () => {
+  const row = taskRow();
+  const goal = fakeNode(row, "資料", { is_action: false, done_criteria: "揃った" });
+  const done = fakeNode(row, "選ぶ", { done_at: now });
+  const state = setup({ rows: [row] });
+  for (const other of [{ title: "変更" }, { done: false }, { progressPercent: 50 }, { position: 2 }, { ai_assist: "prep" }]) {
+    expect((await state.patch("/nodes/" + done.id, { prepRequested: false, ...other })).status).toBe(400);
+  }
+  for (const prepRequested of ["true", 1, null]) {
+    expect((await state.patch("/nodes/" + done.id, { prepRequested })).status).toBe(400);
+  }
+  expect(state.requested).toEqual([]);
+  for (const node of [goal, done]) {
+    expect((await state.patch("/nodes/" + node.id, { prepRequested: true })).status).toBe(422);
+  }
+  row.status = "inbox";
+  expect((await state.patch("/nodes/" + done.id, { prepRequested: true })).status).toBe(409);
+  expect(state.model).not.toHaveBeenCalled();
+});
+
+it("一歩に資料が届いた後は、再依頼や取り消しで受領済みの扱いを変えない", async () => {
+  const row = taskRow();
+  const node = fakeNode(row, "整理する", { prep_requested: true, ai_assist: "prep" });
+  for (const prepRequested of [true, false]) {
+    const db = fakeDb(new Map<string, unknown>([
+      ["fm_task_nodes", [node]], ["fm_tasks", [{ ...row, fm_task_preparations: [{ node_id: node.id, summary: "資料", links }] }]],
+    ]));
+    const response = await request("PATCH", "/v1/nodes/" + node.id, { prepRequested });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "task_changed" });
+    expect(db.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "GET"]);
+  }
+});
+
+it.each([
+  ["ai_consent_required", 403], ["preparation_connection_required", 403], ["task_changed", 409], ["node_not_found", 404],
+] as const)("下準備の保存を拒否されたら成功にしない %s", async (error, status) => {
+  const row = taskRow();
+  const node = fakeNode(row, "資料を選ぶ");
+  const db = fakeDb(new Map<string, unknown>([
+    ["fm_task_nodes", [node]], ["fm_tasks", [row]], ["rpc/fm_set_preparation_request", error],
+  ]));
+  const response = await request("PATCH", "/v1/nodes/" + node.id, { prepRequested: true });
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({ error });
+  expect(db).toHaveBeenCalledTimes(3);
 });
