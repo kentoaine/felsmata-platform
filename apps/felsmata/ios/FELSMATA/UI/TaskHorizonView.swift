@@ -21,6 +21,7 @@ struct TaskHorizonView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(goal.previewWeeks.map(\.spokenDetail).joined(separator: "。"))
                 .accessibilityHint("今週とその先の配分を開きます")
                 .accessibilityIdentifier("home-task-horizon")
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: goal)
@@ -48,15 +49,66 @@ private struct GoalSummary: View {
             Text(verbatim: goal.title)
                 .font(.headline)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            Text(goal.summary)
+            allocation
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(goal.state.needsAttention ? Theme.action : Theme.text2)
+                .foregroundStyle(Theme.text2)
                 .contentTransition(reduceMotion ? .identity : .numericText())
         }
         .monospacedDigit()
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var allocation: some View {
+        let weeks = goal.previewWeeks
+        let summary = Text(goal.summary)
+            .foregroundStyle(goal.state.needsAttention ? Theme.action : Theme.text2)
+        if typeSize.isAccessibilitySize || weeks.isEmpty {
+            summary
+        } else {
+            let peak = goal.peakMinutes
+            ViewThatFits(in: .horizontal) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if goal.state.needsAttention { summary }
+                    HStack(alignment: .top, spacing: 16) {
+                        if goal.isTentative { Text("仮案") }
+                        ForEach(weeks) { week in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(week.summary)
+                                WeekMarks(week: week, peakMinutes: peak)
+                            }
+                        }
+                        if goal.weeks.count > weeks.count { Text("…") }
+                    }
+                }
+                .fixedSize()
+                summary
+            }
+        }
+    }
+}
+
+private struct WeekMarks: View {
+    let week: TaskHorizon.Week
+    let peakMinutes: Double?
+
+    var body: some View {
+        let marks = week.marks(relativeTo: peakMinutes)
+        HStack(alignment: .bottom, spacing: 4) {
+            ForEach(marks.indices, id: \.self) { index in
+                switch marks[index] {
+                case .empty:
+                    Capsule().fill(Theme.text3).frame(width: 6, height: 2)
+                case .work:
+                    Circle().strokeBorder(Theme.action, lineWidth: 1.5).frame(width: 6, height: 6)
+                case .load(let fraction):
+                    Capsule().fill(Theme.action).frame(width: 6, height: 6 + 10 * CGFloat(fraction))
+                }
+            }
+        }
+        .frame(height: peakMinutes == nil ? 6 : 16, alignment: .bottom)
+        .accessibilityHidden(true)
     }
 }
 
@@ -94,8 +146,9 @@ private struct HorizonSheet: View {
                                 Text(goal.deadline + (goal.remaining > 0 ? " ・ " + TaskCopy.remaining(goal.remaining) : ""))
                                     .font(.subheadline.weight(.medium))
                                     .foregroundStyle(Theme.text2)
+                                let peak = goal.peakMinutes
                                 ForEach(goal.weeks) { week in
-                                    HorizonWeek(week: week)
+                                    HorizonWeek(week: week, peakMinutes: peak)
                                 }
                                 if goal.state != .placed {
                                     Text(goal.state.message)
@@ -158,17 +211,24 @@ private struct HorizonSheet: View {
 private struct HorizonWeek: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let week: TaskHorizon.Week
+    let peakMinutes: Double?
 
     var body: some View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
         layout {
-            Text(week.label)
-                .foregroundStyle(Theme.action)
-                .font(.footnote.weight(.semibold))
-            Text(week.days.map { "\($0.label) に\($0.text)" }.joined(separator: "、"))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(week.label)
+                    .foregroundStyle(Theme.action)
+                    .font(.footnote.weight(.semibold))
+                if !typeSize.isAccessibilitySize && week.days.count > 1 {
+                    WeekMarks(week: week, peakMinutes: peakMinutes)
+                }
+            }
+            Text(week.detail)
                 .font(.footnote)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel(week.spokenDetail)
         }
         .accessibilityElement(children: .combine)
     }

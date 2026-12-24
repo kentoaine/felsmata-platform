@@ -40,6 +40,95 @@ struct TaskHorizonTests {
         #expect(weeks.map(\.summary) == ["今週 1つ", "来週に続き", "12/28の週 1つ"])
     }
 
+    @Test func previewKeepsSundayAndMondaysContinuationOnOneScale() throws {
+        let task = goal("発表", dueAt: due)
+        let plan = plan(for: task, days: [
+            .init(date: "2026-12-14", actionCount: 0, minutes: 15),
+            .init(date: "2026-12-13", actionCount: 1, minutes: 30),
+            .init(date: "2026-12-16", actionCount: 1, minutes: 10)
+        ])
+        let featured = try #require(TaskHorizon(tasks: [task], plan: plan, now: now).featured)
+        let weeks = featured.previewWeeks
+        #expect(weeks.map(\.summary) == ["今週 1つ", "来週 1つ"])
+        #expect(weeks.map { $0.marks(relativeTo: featured.peakMinutes) } == [
+            [.empty, .empty, .empty, .empty, .empty, .empty, .load(1)],
+            [.load(0.5), .empty, .load(1.0 / 3), .empty, .empty, .empty, .empty]
+        ])
+        #expect(weeks.last?.spokenDetail == "12/14 に続き、12/16 に1つ。12/14に多めに配分")
+    }
+
+    @Test func previewLabelsSeparatedWeeksAcrossNewYearAndLeavesLaterWeeksInDetails() throws {
+        let nextYear: Date = try #require(Timestamp.parse("2027-01-12T15:00:00+09:00"))
+        let task = goal("原稿", dueAt: nextYear)
+        let plan = plan(for: task, days: [
+            .init(date: "2026-12-13", actionCount: 1, minutes: 25),
+            .init(date: "2027-01-01", actionCount: 0, minutes: 25),
+            .init(date: "2027-01-04", actionCount: 1, minutes: 25)
+        ])
+        let featured = try #require(TaskHorizon(tasks: [task], plan: plan, now: now).featured)
+        #expect(featured.previewWeeks.map(\.summary) == ["今週 1つ", "12/28の週に続き"])
+        #expect(featured.summary == "今週 1つ　12/28の週に続き　…")
+        #expect(featured.previewWeeks.last?.marks(relativeTo: featured.peakMinutes) ==
+                [.empty, .empty, .empty, .empty, .load(1), .empty, .empty])
+        #expect(featured.weeks.last?.days.first?.label == "1/4")
+    }
+
+    @Test func missingAmountsShowPresenceOnlyAndEmptyDaysDoNotCreateAPreview() throws {
+        let task = goal("発表", dueAt: due)
+        var plan = plan(for: task, days: [
+            .init(date: "2026-12-14", actionCount: 2),
+            .init(date: "2026-12-15"),
+            .init(date: "2026-12-16", actionCount: 0, minutes: 0)
+        ])
+        let single = try #require(TaskHorizon(tasks: [task], plan: plan, now: now).featured)
+        #expect(single.previewWeeks.isEmpty)
+        #expect(single.summary == "来週 2つ")
+        plan.spread?[0].days.append(.init(date: "2026-12-17", minutes: 20))
+        plan.spread?[0].horizonComplete = false
+        let partial = try #require(TaskHorizon(tasks: [task], plan: plan, now: now).featured)
+        #expect(partial.previewWeeks.first?.marks(relativeTo: partial.peakMinutes) ==
+                [.work, .empty, .empty, .load(1), .empty, .empty, .empty])
+        #expect(partial.previewWeeks.first?.spokenDetail == "12/14 に2つ、12/17 に作業あり")
+        #expect(partial.summary == "仮案　来週 2つ")
+    }
+
+    @Test func previewsKeepUnplacedWorkTentativeAndPreserveDeadlineWarnings() throws {
+        let task = goal("原稿", dueAt: due)
+        var plan = plan(for: task, days: [
+            .init(date: "2026-12-13", actionCount: 1, minutes: 20),
+            .init(date: "2026-12-14", actionCount: 0, minutes: 5)
+        ])
+        plan.spread?[0].unplacedActions = 1
+        let pending = try #require(TaskHorizon(tasks: [task], plan: plan, now: now).featured)
+        #expect(pending.state == .pending)
+        #expect(pending.summary == "仮案　今週 1つ　来週に続き")
+        plan.decision?.outlooks = [.init(taskId: task.id, dueAt: due.timeIntervalSince1970 * 1000, outlook: .tight)]
+        let tight = try #require(TaskHorizon(tasks: [task], plan: plan, now: now).featured)
+        #expect(tight.summary == "締切までの余白が少なめです")
+        #expect(tight.previewWeeks.map(\.summary) == ["今週 1つ", "来週に続き"])
+    }
+
+    @Test func pausedWorkFollowsTheNewAllocationWithoutLeavingAMarkToday() throws {
+        let task = goal("原稿", dueAt: due)
+        let before = plan(for: task, days: [
+            .init(date: "2026-12-13", actionCount: 1),
+            .init(date: "2026-12-14", actionCount: 1)
+        ])
+        let after = plan(for: task, days: [
+            .init(date: "2026-12-14", actionCount: 1),
+            .init(date: "2026-12-16", actionCount: 1)
+        ])
+        let original = TaskHorizon(tasks: [task], plan: before, now: now)
+        #expect(original.featured?.previewWeeks.map(\.label) == ["今週", "来週"])
+        let paused = TaskHorizon(tasks: [task], plan: after, now: now, declined: Set(task.actions.map(\.id)))
+        let featured = try #require(paused.featured)
+        #expect(featured.previewWeeks.map(\.label) == ["来週"])
+        #expect(featured.peakMinutes == nil)
+        #expect(featured.previewWeeks.first?.marks(relativeTo: featured.peakMinutes) ==
+                [.work, .empty, .work, .empty, .empty, .empty, .empty])
+        #expect(featured.next == nil)
+    }
+
     @Test func staleDatesAndFailedRefreshNeverShowAnOldAllocation() {
         let task = goal("発表", dueAt: due)
         let plan = plan(for: task, days: [.init(date: "2026-12-13", actionCount: 2)])

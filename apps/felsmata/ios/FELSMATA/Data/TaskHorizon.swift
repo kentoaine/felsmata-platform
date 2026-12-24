@@ -50,6 +50,8 @@ struct TaskHorizon: Equatable {
     struct Day: Identifiable, Equatable {
         let id: String
         let label: String
+        let weekdayIndex: Int
+        let minutes: Double?
         let starts: Int
         let continues: Bool
 
@@ -60,13 +62,37 @@ struct TaskHorizon: Equatable {
     }
 
     struct Week: Identifiable, Equatable {
+        enum Mark: Equatable {
+            case empty, work, load(Double)
+        }
+
         let id: String
         let label: String
         var days: [Day]
         var starts: Int { days.reduce(0) { $0 + $1.starts } }
+        var detail: String { days.map { "\($0.label) に\($0.text)" }.joined(separator: "、") }
+        var spokenDetail: String {
+            let amounts = days.compactMap(\.minutes)
+            guard let peak = amounts.max(), amounts.min() != peak else { return detail }
+            let dates = days.filter { $0.minutes == peak }.map(\.label).joined(separator: "と")
+            return "\(detail)。\(dates)に多めに配分"
+        }
+
         var summary: String {
             if starts == 0 { return label + (days.allSatisfy(\.continues) ? "に続き" : "に作業") }
             return "\(label) \(starts)つ"
+        }
+
+        func marks(relativeTo peakMinutes: Double?) -> [Mark] {
+            var marks = Array(repeating: Mark.empty, count: 7)
+            for day in days {
+                if let minutes = day.minutes, let peakMinutes {
+                    marks[day.weekdayIndex] = .load(minutes / peakMinutes)
+                } else {
+                    marks[day.weekdayIndex] = .work
+                }
+            }
+            return marks
         }
     }
 
@@ -80,11 +106,20 @@ struct TaskHorizon: Equatable {
         let state: State
         let weeks: [Week]
 
+        private var summaryWeeks: ArraySlice<Week> { weeks.prefix(2) }
+        var isTentative: Bool { state == .partial || state == .pending }
+        var peakMinutes: Double? { weeks.flatMap(\.days).compactMap(\.minutes).max() }
+        var previewWeeks: ArraySlice<Week> {
+            guard dueAt != nil, state != .overdue,
+                  summaryWeeks.first?.days.first?.id != summaryWeeks.last?.days.last?.id else { return [] }
+            return summaryWeeks
+        }
+
         var summary: String {
             if state.needsAttention || weeks.isEmpty { return state.message }
-            let parts = weeks.prefix(2).map(\.summary)
-            let prefix = state == .partial || state == .pending ? "仮案　" : ""
-            return prefix + parts.joined(separator: "　") + (weeks.count > 2 ? "　…" : "")
+            let parts = summaryWeeks.map(\.summary)
+            let prefix = isTentative ? "仮案　" : ""
+            return prefix + parts.joined(separator: "　") + (weeks.count > parts.count ? "　…" : "")
         }
     }
 
@@ -150,13 +185,15 @@ struct TaskHorizon: Equatable {
         guard let monday = calendar.date(byAdding: .day, value: -elapsed, to: anchor) else { return [] }
         var result: [Week] = []
         for item in placements.sorted(by: { $0.date < $1.date }) {
-            guard item.date >= today, (item.actionCount ?? 0) > 0 || (item.minutes ?? 0) > 0,
+            let minutes = item.minutes.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+            guard item.date >= today, (item.actionCount ?? 0) > 0 || minutes != nil,
                   let date = Timestamp.date(day: item.date, calendar: calendar),
                   Timestamp.day(date, calendar: calendar) == item.date,
                   let offset = calendar.dateComponents([.day], from: monday, to: date).day,
                   let start = calendar.date(byAdding: .day, value: offset / 7 * 7, to: monday) else { continue }
             let id = Timestamp.day(start, calendar: calendar)
             let day = Day(id: item.date, label: Self.shortDate(date, calendar: calendar),
+                          weekdayIndex: offset % 7, minutes: minutes,
                           starts: max(0, item.actionCount ?? 0), continues: item.actionCount == 0)
             if result.last?.id == id { result[result.count - 1].days.append(day) }
             else {
