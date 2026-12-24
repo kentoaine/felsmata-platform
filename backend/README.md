@@ -38,6 +38,8 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 | `20261223000300` → `20261223000301` → `20261223000302` | 行動への返事、配置と見通しの一括記録、MCP が読む時間割と下準備の候補 |
 | `20261223000400` → `20261223000401` → `20261223000402` | 自動着信の許可、計画を変える質問の回答、通話後の承認 |
 | `20261223000403` → `20261223000404` | 本人が依頼した下準備、180分までの集中記録 |
+| `20261225000100` → `20261225000200` | ブッチングの本人による出欠と未割当タスクの依頼・返答 |
+| `20261225000300` → `20261225000301` → `20261225000400` | 行動の途中進捗、予定の残り分数、一歩に絞った下準備 |
 
 本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加、貼り付け・共有した文章の整理が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
 
@@ -114,6 +116,12 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 ## 今日の計画と通話
 
+未適用のマイグレーションを順に適用し、API、各クライアントの順で反映します。計画用の読み取りは `progress_percent`、出欠の読み取りは `attendance`、分担候補の選出は `fm_group_request_options` を使います。DBが古いままのAPI更新では一覧の読み取りが失敗します。
+
+- `future.through` は最長42日先です。今後の予定を読めた日までを使い、範囲外の締切は `horizonComplete: false` として扱います。翌日以降の配分は予測で、カレンダーに書き込みません。MCP に返す `get_schedule` の範囲は今日を含め最大14日です。
+- `PATCH /v1/nodes/:id` で未完了の行動に `{ "progressPercent": 50 }` のように単独で送ります。値は 0、25、50、75 です。見積もり全体から毎回計算し直すので、同じ値を再送しても残りは減りません。時間経過で完了は付けません。
+- 締切の相談で下準備を依頼しても、届くまでは元の所要量を維持します。対象の一歩に成果物が付いた後だけ、軽・中・重について補正後の量の1/4・1/3・1/2を確認量の目安にします。最小は5分です。本人指定、観測済みの見積もり、先頭の開始指定と本人の進捗は優先します。
+
 `POST /v1/plan/today` と `POST /v1/calls` は、[同じ計画](api/src/day-plan.ts)の `decision` を返します。時刻はエポックミリ秒です。`decision.next` が `start` または `wait` のとき、計画の `nextAction` はその一片です。ほかのときは `null` です。
 
 - `rest` は `usual`、`short`、`very_short`、`unknown` のいずれかです。省略時は保存済みの `sleep_band` を使います。`easeToday` は `rest` がないときだけ効きます。
@@ -186,11 +194,14 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 | `POST /v1/ingestions` | `{ text, source: "paste" \| "share", now }` を1回の構造化出力でタスク・予定・前提に分け、`{ tasks, context }` を返します。タスクは Inbox に入ります。同じ計画日に同じ文章を送り直しても増えません。`ai-v2` の同意が無ければ 403 `ai_consent_required` です |
 | MCP `get_context_request` | 計画に効くのに分からないことを最大5件、質問と見本で返します |
 | MCP `share_context` | 1〜20件を確認待ちに入れます。直近24時間で20件までです |
+| MCP `list_tasks` の `action_id` | `context` も許可した接続で、未完了かつ資料のない一歩について、親の目標とタスク自体の題名・ゴール・期日・更新日時だけを取得します。無関係な枝や他のタスクを含めません |
 | MCP `attach_preparation` | 未完了のタスクか行動に、要約（300字以内）と HTTPS のリンク（5件以内）を付けます。`/v1/tasks` のタスクと節に `preparation` として返ります |
 
 `share_context` と `attach_preparation` には、OAuth の範囲 `context` が要ります。クライアントが求め、本人が同意画面で許可した接続にだけ付きます。以前の接続は読み取りと候補の追加だけを続けられ、書き込むと 403 とつなぎ直しに要る範囲を返します。
 
-検査は `api` で `npm test -- context ingestion task-preparations mcp-oauth`、DB は `sh supabase/tests/run.sh` です。
+一歩を指定した依頼では、取得した `updated_at` を `attach_preparation` の `expected_updated_at` に渡します。タスクが更新されたか、先に資料が届いた場合は `stale` を返して保存しません。従来の版指定なしの呼び出しは同じ対象の資料を置き換えます。接続一覧の `can_prepare` が真の接続だけを下準備に使えます。
+
+検査は `api` で `npm test -- context ingestion task-preparations mcp-oauth mcp-connections`、DB は `sh supabase/tests/run.sh` です。
 
 ## Notion の取り込み
 
@@ -207,6 +218,12 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 到着・出発・予定終了時は `POST /v1/place-suggestions` に `now`、`trigger`（`arrived` / `left` / `event_ended`）、`place`、任意の `nextEventAt` を送ります。合意した開始時刻、締切の近さ、場所の記憶、場所の実績の順に行動を1つ選び、通知の文面を返します。通知を出すのは端末です。本人の応答は `PATCH /v1/place-suggestions/:id` の `response`（`accepted` / `declined`）で1回だけ記録します。
 
 提案は1計画日3回までです。起床前・就寝の1時間前以降、未終了の集中の予定の分数に5分を足した時刻まで、断った提案の作成から2時間未満、同じ場所・同じきっかけで30分未満、次の予定の5分前までに行動の一片が終わらないときや、候補がないときは `skip` で理由を返します。
+
+## ブッチングの出欠と分担
+
+会議の出欠は `PUT /v1/groups/:groupId/meetings/:meetingId/attendance` に `attendance` と現在表示している `previous` を送って更新します。どちらも `attending`、`declined`、`async`、未回答の `null` のいずれかです。登録された本人だけが会議終了まで変更でき、別の画面で回答済みなら再取得します。出欠の保存は外部送信を行いません。
+
+未割当の分担依頼は `fm_group_request_task`、承諾・見送り・撤回は `fm_group_resolve_task_request` を使います。同じタスクを見送った人を後の提案から外します。候補者がいない場合は未割当のままです。DBの権限と競合は `group_meeting_attendance.sql` と `group_task_requests.sql` を含む標準検査で確認します。
 
 ## ブッチングの無理ぽ
 

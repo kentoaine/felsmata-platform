@@ -17,7 +17,10 @@ const due = { ...task, id: crypto.randomUUID(), due_at: "2026-12-21" };
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 function prepare(members: unknown[], tasks: unknown[] = [task]) {
-  return fakeDb(new Map<string, unknown>([["rpc/fm_group_condition_shares", members], ["fm_group_tasks", tasks]]));
+  return fakeDb(new Map<string, unknown>([
+    ["rpc/fm_group_condition_shares", members], ["fm_group_tasks", tasks], ["fm_group_task_requests", []],
+    ["rpc/fm_group_request_options", []],
+  ]));
 }
 
 it("同じグループの共有と未完了のチームタスクだけを読み、期限順の候補と理由だけを返す", async () => {
@@ -40,6 +43,11 @@ it("同じグループの共有と未完了のチームタスクだけを読み�
       select: "id,due_at,assignments:fm_group_task_assignments(user_id)", group_id: `eq.${groupId}`,
       scope: "eq.team", status: "in.(todo,doing)", order: "id.asc", limit: "500", offset: "0",
     }, "GET", undefined],
+    ["/rest/v1/fm_group_task_requests", {
+      select: "id,group_id,task_id,requested_by,user_id,status", group_id: `eq.${groupId}`,
+      status: "eq.pending", order: "task_id.asc", limit: "500", offset: "0",
+    }, "GET", undefined],
+    ["/rest/v1/rpc/fm_group_request_options", {}, "POST", JSON.stringify({ p_group_id: groupId })],
   ]);
 });
 
@@ -93,15 +101,41 @@ it("上限に達した不完全なメンバー一覧では配分しない", asyn
 });
 
 it("次のページにある担当中のタスクも数えてから候補を決める", async () => {
-  const db = fakeDb([{ ...task, id: crypto.randomUUID(), assignments: [{ user_id: first }] }]);
+  const db = fakeDb([]);
   const page = Array.from({ length: 499 }, () => ({
     id: crypto.randomUUID(), due_at: null, assignments: [{ user_id: first }, { user_id: second }],
   }));
   db.mockReturnValueOnce(Response.json([hidden, { ...hidden, user_id: second }]))
-    .mockReturnValueOnce(Response.json([task, ...page]));
+    .mockReturnValueOnce(Response.json([task, ...page]))
+    .mockReturnValueOnce(Response.json([{ ...task, id: crypto.randomUUID(), assignments: [{ user_id: first }] }]));
   const res = await request("GET", path);
   expect(await res.json()).toEqual({ suggestions: [{ task_id: task.id, user_id: second, reason: "fewest_tasks" }] });
-  expect(db.mock.calls.map(([url]) => url.searchParams.get("offset"))).toEqual([null, "0", "500"]);
+  expect(db.mock.calls.map(([url]) => url.searchParams.get("offset"))).toEqual([null, "0", "500", "0", null]);
+});
+
+it("返答待ちのタスクには重ねて提案せず、依頼が集中しないよう候補を選ぶ", async () => {
+  fakeDb(new Map<string, unknown>([
+    ["rpc/fm_group_condition_shares", [hidden, { ...hidden, user_id: second }]],
+    ["fm_group_tasks", [task, due]],
+    ["rpc/fm_group_request_options", []],
+    ["fm_group_task_requests", [{ id: crypto.randomUUID(), group_id: groupId, task_id: task.id,
+      user_id: first, requested_by: second, status: "pending" }]],
+  ]));
+  expect(await (await request("GET", path)).json()).toEqual({
+    suggestions: [{ task_id: due.id, user_id: second, reason: "fewest_tasks" }],
+  });
+});
+
+it("見送った人を同じ仕事にもう一度提案せず、履歴も候補者一覧も返さない", async () => {
+  fakeDb(new Map<string, unknown>([
+    ["rpc/fm_group_condition_shares", [hidden, { ...hidden, user_id: second }, shared]],
+    ["fm_group_tasks", [task, due]], ["fm_group_task_requests", []],
+    ["rpc/fm_group_request_options", [{ task_id: due.id, user_ids: [second] }, { task_id: task.id, user_ids: [userId] }]],
+  ]));
+  expect(await (await request("GET", path)).json()).toEqual({ suggestions: [
+    { task_id: due.id, user_id: second, reason: "fewest_tasks" },
+    { task_id: task.id, user_id: null, reason: "no_candidate" },
+  ] });
 });
 
 it("配分の確定は既存の担当追加に条件を渡し、先に担当が付いたら 409 を返す", async () => {

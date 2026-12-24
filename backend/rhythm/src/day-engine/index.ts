@@ -1,4 +1,4 @@
-export { decideDay } from "./decide.js";
+export { decideDay, projectSchedule } from "./decide.js";
 export { focusBreaks } from "./pacing.js";
 export { firstPieceMinutes, needOf } from "./piece.js";
 export { compareAnswers, type AnswerComparison, type QuestionCandidate, type QuestionImpact } from "./answers.js";

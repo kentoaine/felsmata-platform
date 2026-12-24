@@ -1,4 +1,5 @@
-import { ACTION_MINUTES, addDays, atLocal, localDate, localMinuteOfDay, type DayDecision } from "@felsmata/rhythm";
+import { addDays, atLocal, decideDay, localDate, localMinuteOfDay, type DayDecision } from "@felsmata/rhythm";
+import { reviewAfterPreparation } from "./action-works";
 import { hasAIConsent } from "./ai-consent";
 import { deadlineLabel } from "./answer-deadline";
 import { MINUTE } from "./day-projection";
@@ -16,15 +17,20 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
       after.outlooks.some(row => row.taskId === taskId && row.shortageMinutes < shortageMinutes);
     const choices: Choice[] = [];
     if (remedies.includes("prep") && state.preparationGrant && hasAIConsent(input.profile)) {
-      const work = day.tasks.find(t => t.id === taskId);
+      const work = day.engine.tasks.find(t => t.id === taskId);
       for (const action of work?.actions ?? []) {
-        if (action.aiAssist !== "prep" || action.minutes <= ACTION_MINUTES.min || day.engine.agreed.some(b => b.actionId === action.id)
-          || action.minutesSource === "stated" || action.minutesSource === "observed") continue;
+        if (action.aiAssist !== "prep" || day.engine.agreed.some(b => b.actionId === action.id)) continue;
+        const review = reviewAfterPreparation(task, action);
+        if (review.minutes >= action.minutes) continue;
         choices.push({
           id: "prep-" + action.id,
-          label: `${subject(action.title)}の下準備をAIに任せ、確認に${String(ACTION_MINUTES.min)}分残す`,
+          label: `${subject(action.title)}の下準備をAIに頼む。届いたら自分で確認する`,
           effect: { task: { ...target, nodes: [{ id: action.id, prep_requested: true }] } },
-          applicable: after => improves(after) && after.blocks.some(b => b.actionId === action.id),
+          applicable: after => {
+            if (!after.blocks.some(b => b.actionId === action.id)) return false;
+            const tasks = day.engine.tasks.map(t => t === work ? { ...t, actions: t.actions.map(a => a === action ? review : a) } : t);
+            return improves(decideDay({ ...day.engine, tasks }));
+          },
         });
       }
     }

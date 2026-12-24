@@ -154,14 +154,15 @@ export const mcp = new Hono<AppEnv>()
   .get("/v1/mcp/connections", requireUser, async (c) => {
     const grants = await c.var.db.select(
       "fm_mcp_grants",
-      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at&scope=like.schedule*&revoked_at=is.null&order=created_at.desc`,
+      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at,scope&scope=like.schedule*&revoked_at=is.null&order=created_at.desc`,
       z.object({
         id: z.uuid(), client_name: z.string(), redirect_host: z.string(), created_at: z.string(), last_used_at: z.string().nullable(),
-        last_schedule_read_at: z.string().nullable(),
+        last_schedule_read_at: z.string().nullable(), scope: z.string(),
       }),
     );
     c.header("Cache-Control", "no-store");
-    return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections: grants });
+    const connections = grants.map(({ scope, ...grant }) => ({ ...grant, can_prepare: scope === FULL_SCOPE }));
+    return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections });
   })
   .post("/v1/mcp/pairing", requireUser, async (c) => {
     const code = newPairingCode();

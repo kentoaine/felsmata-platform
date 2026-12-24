@@ -63,7 +63,23 @@ it("通話で決めた締切は承認を待ち、同じ画面回答の再送で�
   expect(effects).toHaveLength(1);
 });
 
-it.each(["まだ決まってない", "明日午後かな", "やっぱり切るね", ""])("途中終了・未確定「%s」のときは相手のメモからも締切を作らない", async words => {
+it("締切の問いには日だけでも答えられ、時刻を聞き足さずに承認を待つ", async () => {
+  const { task, effects, db } = undecided();
+  const { finish, apply } = await begin();
+  const items = await finish("明日まで");
+  expect(items).toMatchObject([{ item_group: "plan", accepted: null, detail: {
+    dayAnswer: { effect: { task: { id: task.id, due_at: "2026-12-08T14:59:00.000Z" } } },
+  } }]);
+  expect(items[0]?.title).toContain("12月8日");
+  expect(items[0]?.title).not.toMatch(/23時|23:59/u);
+  expect(task.due_at).toBeNull();
+  expect(effects).toEqual([]);
+  expect(db.mock.calls.every(([url]) => !url.host.includes("openai"))).toBe(true);
+  await apply(items);
+  expect(task.due_at).toBe("2026-12-08T14:59:00.000Z");
+});
+
+it.each(["まだ決まってない", "明日午後かな", "明日までかも", "明日までに相談する", "明日まで\n本人: その日は無理", "やっぱり切るね", ""])("途中終了・未確定「%s」のときは相手のメモからも締切を作らない", async words => {
   const { task, effects } = undecided();
   const { finish } = await begin();
   expect(await finish(words, [{ group: "plan", title: task.title, dueAt: instant("09:10") }])).toEqual([]);
@@ -82,17 +98,31 @@ it("不足への相談で選択肢以外の締切が決まった場合も、承�
   expect(task.due_at).toBe("2026-12-08T08:00:00.000Z");
 });
 
-it("文脈は通話の承認後にだけ確定し、端末に入れる時間帯を返す", async () => {
+it.each(["はい、そこは空けといて。", "会議が30分延びたから、そこは空けといて"])("文脈は通話の承認後にだけ確定し、端末に入れる時間帯を返す %#", async words => {
   const structured = { start: new Date(instant("09:05")).toISOString(), end: new Date(instant("10:00")).toISOString() };
   const pending = context("commitment", structured);
   server([pending]);
   const { finish, apply } = await begin();
-  const items = await finish("はい、そこは空けといて。");
+  const items = await finish(words);
   expect(items[0]?.title).toBe("この時間を空ける");
   expect(pending.status).toBe("pending");
   expect(await apply(items)).toMatchObject({ applied: 1, contextId: pending.id, structured });
   expect(pending.status).toBe("accepted");
 });
+
+it.each(["そうする", "空けて\n本人: 今は話せない", "空けて\n本人: いや、やっぱり", ""])(
+  "1問だけの通話で保留したらメモからも承認項目を作らず、次の作業を勧めない %#", async words => {
+    const pending = context("commitment", { start: instant("09:05"), end: instant("10:00") });
+    const { effects, reviews, answers } = server([pending]);
+    const { variables, finish, set } = await begin();
+    set.mockClear();
+    expect(variables.next_action).toBe("なし");
+    expect(await finish(words, [{ group: "plan", title: "片付け", startAt: instant("09:05") }])).toEqual([]);
+    expect(pending.status).toBe("pending");
+    expect({ effects, reviews, answers }).toEqual({ effects: [], reviews: [], answers: [] });
+    expect(set).not.toHaveBeenCalled();
+  },
+);
 
 it("空けた時間を端末に置けない旧版には承認させず、質問を残す", async () => {
   const pending = context("commitment", { start: new Date(instant("09:05")).toISOString(), end: new Date(instant("10:00")).toISOString() });
@@ -120,6 +150,26 @@ it("夕方の予定は端末の確認だけに返し、通話の保存には時�
   expect((await readPlan(input)).decision.question).toBeUndefined();
 });
 
+it("夕方の枠を空けてほしい依頼は、読み上げた時間帯だけを端末の確認に出す", async () => {
+  const { reviews, calls, answers } = server();
+  const { finish } = await begin({ ...day, now: instant("16:59") });
+  const items = await finish("片付けが長引くから、そこは空けといてほしい");
+  expect(items).toMatchObject([{ item_group: "plan", accepted: null, detail: {
+    startAt: new Date(instant("17:00")).toISOString(), oneOff: { endAt: new Date(instant("18:00")).toISOString() },
+  } }]);
+  expect(reviews).toEqual([]);
+  expect(JSON.stringify({ calls, answers })).not.toMatch(/片付け|17時|18時/u);
+});
+
+it("別の日の予定を今日の夕方に当てはめず、質問も消さない", async () => {
+  const { reviews, answers, effects } = server();
+  const input = { ...day, now: instant("16:59") };
+  const { finish } = await begin(input);
+  expect(await finish("明日は予定がある")).toEqual([]);
+  expect({ reviews, answers, effects }).toEqual({ reviews: [], answers: [], effects: [] });
+  expect((await readPlan(input)).decision.question?.topic).toBe("evening");
+});
+
 it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカードと同じ結果を伝え、確認後の計画でその変化が起きる", async kind => {
   const state = server();
   const { task, node, profile, tasks, grants, effects, answers } = state;
@@ -127,6 +177,7 @@ it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカー�
   let speech: string;
   let effect: object;
   let expected: string;
+  let originalShortage: number | undefined;
   if (kind === "量") {
     Object.assign(task, { kind: "slides", due_at: null, quantity: 20 });
     const parent = fakeNode(task, "本文", { is_action: false, phase_key: "build" });
@@ -163,7 +214,8 @@ it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカー�
     }
     const before = (await readPlan(input)).decision.outlooks.find(row => row.taskId === task.id);
     expect(before?.shortageMinutes).toBeGreaterThan(0);
-    expected = "「原稿」の不足が" + String(before?.shortageMinutes) + "分から0分に変わる。";
+    originalShortage = before?.shortageMinutes;
+    expected = kind === "下準備" ? "計画はそのまま。" : "「原稿」の不足が" + String(originalShortage) + "分から0分に変わる。";
   }
   const q = await question(input);
   const { variables, finish, apply } = await begin(input);
@@ -179,6 +231,10 @@ it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカー�
   const after = await readPlan(input);
   if (kind === "量" || kind === "工程") {
     expect(expected).toBe("次は「" + String(after.nextAction?.title) + "」になる。");
+  } else if (kind === "下準備") {
+    expect(after.decision.outlooks.find(o => o.taskId === task.id)).toMatchObject({
+      remainingMinutes: 55, shortageMinutes: originalShortage,
+    });
   } else expect(after.decision.outlooks.find(o => o.taskId === task.id)?.shortageMinutes).toBe(0);
   expect(after.decision.question?.id).not.toBe(q.id);
 });

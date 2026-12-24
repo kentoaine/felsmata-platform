@@ -10,12 +10,14 @@ afterEach(() => { vi.unstubAllGlobals(); });
 const links = ["https://lab.example.invalid/a"];
 const shown = z.object({
   preparation: z.unknown().optional(),
-  fm_task_nodes: z.object({ title: z.string(), done_at: z.string().nullable(), preparation: z.unknown().optional() }).array(),
+  fm_task_nodes: z.object({
+    title: z.string(), done_at: z.string().nullable(), prep_requested: z.boolean().optional(), preparation: z.unknown().optional(),
+  }).array(),
 });
 
-async function read(preparations: (ids: Record<"outline" | "body", string>) => object[]) {
+async function read(preparations: (ids: Record<"outline" | "body", string>) => object[], requested = false) {
   const task = taskRow();
-  const outline = fakeNode(task, "構成を決める");
+  const outline = fakeNode(task, "構成を決める", requested ? { prep_requested: true, ai_assist: "prep" } : {});
   const body = fakeNode(task, "本文を書く");
   const db = fakeDb([{ ...task, fm_task_preparations: preparations({ outline: outline.id, body: body.id }) }]);
   const response = await request("GET", `/v1/tasks/${task.id}`);
@@ -25,6 +27,15 @@ async function read(preparations: (ids: Record<"outline" | "body", string>) => o
   expect(JSON.stringify(json)).not.toContain("fm_task_preparations");
   return { task: shown.parse(json), select: db.mock.calls[0]?.[0].searchParams.get("select") };
 }
+
+it("本人が頼んだ行動にだけ依頼の印を返し、資料が届いても本人の完了にはしない", async () => {
+  const waiting = await read(() => [{ node_id: null, summary: "全体", links: [] }], true);
+  expect(waiting.select).toContain("prep_requested");
+  expect(waiting.task.fm_task_nodes[0]).toEqual({ title: "構成を決める", done_at: null, prep_requested: true });
+  expect(waiting.task.fm_task_nodes[1]?.prep_requested).not.toBe(true);
+  const arrived = await read(({ outline }) => [{ node_id: outline, summary: "案", links }], true);
+  expect(arrived.task.fm_task_nodes[0]).toMatchObject({ prep_requested: true, preparation: { summary: "案", links }, done_at: null });
+});
 
 it("下準備を、付けた行動とタスク全体に分けて返し、完了は変えない", async () => {
   const { task, select } = await read(({ outline }) => [

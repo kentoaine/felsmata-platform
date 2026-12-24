@@ -169,6 +169,28 @@ it("先頭の20分も目安だけでは分割せず、1日の上限が迫ると�
   ]);
 });
 
+it("25分の一歩は最初の15分の空きで分けず、同じ日のまとまった空きで終える", () => {
+  const first = day(0, { rest: "unknown", free: [window(at(8, 30), 15), window(at(9), 100)] });
+  const days = [first, ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
+  const plan = input({ days, tasks: [task("a", at(18, 0, 7), action("a", 25, 3))] });
+  expect(decideDay(plan).blocks).toMatchObject([{ start: at(9), end: at(9, 25), part: { more: false } }]);
+  const agreed = [{ actionId: "a0", start: at(8, 30), minutes: 15 }];
+  expect(decideDay({ ...plan, agreed }).blocks).toMatchObject([
+    { start: at(8, 30), end: at(8, 45), agreed: true, part: { more: true } },
+  ]);
+  const soon = decideDay({ ...plan, tasks: [task("a", at(9, 10), action("a", 25, 3))] });
+  expect(soon.blocks[0]).toMatchObject({ start: at(8, 30), end: at(8, 45), part: { more: true } });
+});
+
+it("軽めの日に25分で済む一歩を先送りせず、分けずに終えられる帯に置く", () => {
+  const days = [day(0, { rest: "unknown" }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
+  const result = decideDay(input({
+    now: at(9), days, tasks: [task("a", at(18, 0, 7), action("a", 25, 3))], ease: { easeToday: true },
+  }));
+  expect(result.blocks).toMatchObject([{ start: at(9), end: at(9, 25), part: { more: false } }]);
+  expect(result.restKnown).toBe(false);
+});
+
 it("軽いのにと答えた時間内に同じ行動の10分片を並べて戻さない", () => {
   const plan = input({ now: at(10), tasks: [task("a", at(14), action("a", 60))], ease: { lighterUntil: at(11) } });
   const result = decideDay(plan);
@@ -203,6 +225,18 @@ it("好みの時間に先頭を置くと同じ締切の後続が入らない場�
   }));
   expect(result.blocks.map(b => [b.actionId, b.start])).toEqual([["a0", at(10)], ["a1", at(10, 35)]]);
   expect(result.next).toMatchObject({ kind: "start", block: { actionId: "a0" } });
+});
+
+it("締切までの85分に25分を3件置くとき、好みの時刻より途中の10分休憩を優先する", () => {
+  const actions = Array.from({ length: 3 }, (_, i) => ({ ...action("a", 25, 2, i), splittable: false }));
+  const result = decideDay(input({
+    now: at(9), tasks: [task("a", at(10, 25), ...actions)],
+    times: { 2: { suits: [window(at(9, 10), 25)], avoid: [] } },
+  }));
+  expect(result.blocks.map(b => [b.actionId, b.start, b.end])).toEqual([
+    ["a0", at(9), at(9, 25)], ["a1", at(9, 25), at(9, 50)], ["a2", at(10), at(10, 25)],
+  ]);
+  expect(result.outlooks[0]?.todayMinutes).toBe(75);
 });
 
 it("必須35分と目安までの15分が連続し、50分を通してできるなら一片として出す", () => {

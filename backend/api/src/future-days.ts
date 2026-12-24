@@ -6,7 +6,7 @@ import type { DayPlanInput, PlacedEvent } from "./day-plan";
 import { placeSampleKey, type PlaceSpan } from "./place-preferences";
 
 const MINUTE = 60_000;
-const FUTURE_MAX_DAYS = 14;
+const FUTURE_MAX_DAYS = 6 * 7;
 export type PlanWindow = DayWindow & { bedtime: number; debt: number };
 
 function restLevel(input: DayPlanInput): Rest {
@@ -58,9 +58,10 @@ export function futureAvailabilityFor(input: DayPlanInput, date: string): PlanWi
   if (!future) return [];
   const furthest = addDays(date, FUTURE_MAX_DAYS);
   const days: PlanWindow[] = [];
+  const events = future.busy.map(event => ({ event, start: Date.parse(event.start), end: Date.parse(event.end) }));
   for (let day = addDays(date, 1); day <= future.through && day <= furthest; day = addDays(day, 1)) {
     const from = atLocal(addDays(day, -1), 0, timeZone), to = atLocal(addDays(day, 2), 0, timeZone);
-    const busy = future.busy.filter(event => Date.parse(event.start) < to && Date.parse(event.end) > from);
+    const busy = events.filter(event => event.start < to && event.end > from).map(({ event }) => event);
     days.push(planningWindow(input, day, busy, []));
   }
   return days;

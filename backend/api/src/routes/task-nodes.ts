@@ -20,7 +20,8 @@ const newNode = z.strictObject({
 }).refine(node => node.isAction === (node.doneCriteria == null));
 const patch = z.strictObject({
   title: title.optional(), doneCriteria: criteria.optional(), position, done: z.boolean().optional(),
-}).refine(value => Object.keys(value).length > 0);
+  progressPercent: nodeRow.shape.progress_percent,
+}).refine(value => Object.keys(value).length > 0 && (value.progressPercent === undefined || Object.keys(value).length === 1));
 
 async function findNode(db: Db, nodeId: string) {
   const [visible] = await db.select("fm_task_nodes", `select=task_id&id=eq.${nodeId}&archived_at=is.null`, nodeRow.pick({ task_id: true }));
@@ -81,13 +82,15 @@ export const nodes = new Hono<AppEnv>()
     const input = c.req.valid("json");
     const undo = task.status === "done" && node.is_action && input.done === false && Object.keys(input).length === 1;
     if (task.status !== "open" && !undo) throw new HttpError(409, "task_changed");
-    if ((node.is_action && input.doneCriteria !== undefined) || (!node.is_action && input.done !== undefined)) {
+    if ((node.is_action && input.doneCriteria !== undefined) || (!node.is_action && input.done !== undefined)
+        || (input.progressPercent !== undefined && (!node.is_action || node.done_at !== null))) {
       throw new HttpError(422, "invalid_node_change");
     }
     if (input.title) checkTitle(task.fm_task_nodes, input.title, node.parent_id, node.id);
     const now = new Date().toISOString();
     await edit(c.var.db, task, node.id, {
       title: input.title, done_criteria: input.doneCriteria, position: input.position,
+      progress_percent: input.progressPercent,
       ...(input.done === undefined ? {} : { done_at: input.done ? now : null, plan_date: planDateFor(now, c.env.TIME_ZONE) }),
     });
     const result = await oneTask(c.var.db, task.id);

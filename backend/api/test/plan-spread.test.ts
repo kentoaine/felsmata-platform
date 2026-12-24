@@ -4,6 +4,8 @@ import { stepLoad } from "../src/task-actions";
 import { buildDayPlan, type DayPlanInput } from "../src/day-plan";
 import { futureAvailabilityFor } from "../src/future-days";
 import type { ProfileRow, TaskWithSteps } from "../src/models";
+import { fakeNode, project } from "./fake-task-tree";
+import { taskRow } from "./task-tree-api";
 
 const timeZone = "Asia/Tokyo";
 const now = "2026-12-11T09:00:00+09:00";
@@ -79,6 +81,23 @@ describe("通話用の締切の見通し", () => {
     const late = { ...task("資料", "2026-12-13T14:59:00Z", [25]), planned_at: "2026-12-13T09:00:00+09:00" };
     const plan = await buildDayPlan({ ...day, tasks: [late] });
     expect(plan.spread?.[0]).toMatchObject({ days: [], unplacedMinutes: 25 });
+  });
+
+  it("日付だけで今日が締切の作業も、前日が過ぎていれば今日の空きに入る", async () => {
+    const item = task("今日提出", "2026-12-11T23:59:00+09:00", steps(1));
+    const plan = await buildDayPlan({ ...day, tasks: [item] });
+    expect(plan.decision.next.kind).toBe("start");
+    expect(plan.spread?.[0]).toMatchObject({
+      days: [{ date: plan.date, actionCount: 1, minutes: 25 }], unplacedMinutes: 0,
+    });
+    expect(plan.decision.outlooks[0]).toMatchObject({ shortageMinutes: 0, outlook: "ok" });
+    expect(focusOf(plan).every(block => block.end <= Date.parse(plan.windDownAt))).toBe(true);
+    const night = await buildDayPlan({ ...day, tasks: [item], now: "2026-12-11T23:30:00+09:00" });
+    expect(focusOf(night)).toEqual([]);
+    expect(night.spread?.[0]).toMatchObject({ days: [], unplacedMinutes: 25 });
+    const expired = await buildDayPlan({ ...day, tasks: [item], now: "2026-12-12T09:00:00+09:00" });
+    expect(expired.decision.outlooks[0]?.outlook).toBe("overdue");
+    expect(focusOf(expired)).toEqual([]);
   });
 
   it("既定の分数でも見通しを出し、空の木・締切なし・取得範囲外を区別する", async () => {
@@ -224,15 +243,90 @@ describe("締切までの配分(future)", () => {
     });
   });
 
-  it("先の日は午後の空きを残し、取得期間は今日から14日までにする", () => {
+  it("開始直後に今日はここまでとした作業は、開始枠の終了を待たずに明日以降へ回す", async () => {
+    const fixed = { ...task("fixed", "2026-12-14T18:00:00+09:00", [25]), planned_at: "2026-12-11T08:55:00+09:00" };
+    const input = { ...base, tasks: [fixed], future: future("2026-12-16") };
+    const declined = [{ actionId: "fixed-s0", until: "2026-12-12T04:00:00+09:00" }];
+    const plan = await buildDayPlan({ ...input, declined });
+    expect(plan.decision.conflicts).toEqual([]);
+    expect(plan.decision.blocks).toEqual([]);
+    expect(first(plan.spread)).toMatchObject({
+      todayActions: 0, remainingActions: 1, unplacedMinutes: 0, days: [{ date: "2026-12-12", minutes: 25 }],
+    });
+    const after = await buildDayPlan({ ...input, declined, now: "2026-12-11T09:20:00+09:00" });
+    expect(after.spread).toEqual(plan.spread);
+  });
+
+  it("途中の申告で週をまたぐ分量を組み直し、実働だけで行動の完了を推測しない", async () => {
+    const report = taskRow({ due_at: "2027-01-20T17:00:00+09:00" });
+    const action = fakeNode(report, "原稿を書く", { minutes: 120, minutes_source: "stated" });
+    fakeNode(report, "原稿を読む", { minutes: 25, minutes_source: "stated" });
+    project(report);
+    const replan = async (when: string) => first((await buildDayPlan({
+      ...base, tasks: [report], now: when, doneMinutesToday: 10, future: future("2027-01-22"),
+    })).spread);
+    expect(await replan(now)).toMatchObject({ remainingActions: 2, remainingMinutes: 145 });
+    action.progress_percent = 50;
+    for (const when of [now, "2026-12-21T09:00:00+09:00"]) {
+      const allocation = await replan(when);
+      expect(allocation).toMatchObject({ remainingActions: 2, remainingMinutes: 85, unplacedMinutes: 0 });
+      expect(allocation.days.reduce((sum, day) => sum + day.minutes, 0)).toBe(85);
+      expect(allocation.days.every(day => day.date >= when.slice(0, 10) && day.date <= "2027-01-20")).toBe(true);
+    }
+    action.done_at = "2026-12-21T11:00:00+09:00";
+    expect(await replan("2026-12-21T11:00:00+09:00")).toMatchObject({ remainingActions: 1, remainingMinutes: 25 });
+  });
+
+  it.each(["unknown", "very_short"] as const)("睡眠が%sでも、連続作業の未配置と物理的な不足は分けて再計算する", async rest => {
+    const report = taskRow({ due_at: "2027-01-01T18:00:00+09:00" });
+    fakeNode(report, "通しの練習", { minutes: 60, minutes_source: "stated", demand_cognitive: 3, splittable: false });
+    project(report);
+    const input = { ...base, tasks: [report], future: future("2027-01-01") };
+    const pending = await buildDayPlan({ ...input, rest });
+    expect(first(pending.spread)).toMatchObject({ days: [], unplacedMinutes: 60, horizonComplete: true });
+    expect(pending.decision.outlooks).toMatchObject([{ shortageMinutes: 0, remedies: [] }]);
+    const ready = await buildDayPlan({ ...input, now: "2026-12-12T09:00:00+09:00", rest: "usual" });
+    expect(first(ready.spread)).toMatchObject({ days: [{ date: "2026-12-12", minutes: 60 }], unplacedMinutes: 0 });
+    const blocked = await buildDayPlan({ ...input, rest, future: future("2027-01-01", [
+      { start: "2026-12-12T00:00:00+09:00", end: "2027-01-01T23:59:00+09:00", title: "", noTaskOnly: true },
+    ]) });
+    expect(blocked.decision.outlooks).toMatchObject([{ outlook: "short", shortageMinutes: 60 }]);
+  });
+
+  it("先の日は午後の空きを残し、取得期間は今日から6週間までにする", () => {
     const available = futureAvailabilityFor({ ...base, future: future("2027-03-01") }, "2026-12-11");
-    expect(available).toHaveLength(14);
-    expect(available.at(-1)?.date).toBe("2026-12-25");
+    expect(available).toHaveLength(42);
+    expect(available.at(-1)?.date).toBe("2027-01-22");
     for (const day of available) {
       expect(day.freeMinutes).toBeGreaterThan(250);
       expect(day.rest).toBe("unknown");
       expect(day.free.some(w => w.end > Date.parse(day.date + "T15:00:00+09:00"))).toBe(true);
     }
+  });
+
+  it("年末の休みをまたいで1月の締切までに配り、終えた一歩を次の計画から除く", async () => {
+    const report = task("初稿", "2027-01-20T16:00:00+09:00", steps(5));
+    const closed = {
+      start: "2026-12-11T04:00:00+09:00", end: "2027-01-04T04:00:00+09:00", title: "", noTaskOnly: true,
+    };
+    const candidate = (through: string, end = closed.end) => buildDayPlan({
+      ...base, tasks: [report], events: [closed], future: future(through, [{ ...closed, end }]),
+    });
+    const partial = first((await candidate("2026-12-25")).spread);
+    expect(partial).toMatchObject({ horizonComplete: false, days: [], unplacedActions: 5 });
+    const initial = await candidate("2027-01-22");
+    const before = first(initial.spread);
+    expect(before).toMatchObject({ horizonComplete: true, remainingActions: 5, unplacedActions: 0, unplacedMinutes: 0 });
+    expect(before.days.every(day => day.date >= "2027-01-04" && day.date <= "2027-01-20")).toBe(true);
+    expect(before.days.reduce((sum, day) => sum + day.minutes, 0)).toBe(125);
+    first(report.fm_task_steps).done_at = now;
+    const revised = await candidate("2027-01-22", "2027-01-07T04:00:00+09:00");
+    const after = first(revised.spread);
+    expect(after.days.every(day => day.date >= "2027-01-07" && day.date <= "2027-01-20")).toBe(true);
+    expect(after).toMatchObject({ remainingActions: 4, remainingMinutes: 100, unplacedActions: 0, unplacedMinutes: 0 });
+    const ids = revised.assignments?.flatMap(entry => entry.actions.map(action => action.actionId));
+    expect(ids).toEqual(report.fm_task_steps.slice(1).map(step => step.id));
+    expect(revised.slotContext.days).toHaveLength(2);
   });
 
   it("noTaskOnly の先の日の区間は生活の時間として保護し、食事と起床の推定を変えない", () => {

@@ -9,7 +9,7 @@ import type { DbRpc } from "./upstream-log";
 export class InsufficientScope extends Error {}
 const denied = z.object({ error: z.literal("insufficient_scope") });
 
-async function write<S extends z.ZodType>(db: Db, fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
+export async function withContextScope<S extends z.ZodType>(db: Db, fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
   const answer = await db.rpc(fn, args, z.unknown());
   if (denied.safeParse(answer).success) throw new InsufficientScope();
   return result.parse(answer);
@@ -43,7 +43,7 @@ async function cleanProposal(value: unknown) {
 export async function shareContext({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
   const items = await Promise.all(batch.parse(args).items.map(cleanProposal));
   if (items.every(item => item === null)) return { results: items.map(() => ({ status: "invalid" })) };
-  const results = await write(db, "fm_mcp_share_context", { p_token_hash: tokenHash, p_items: items }, outcome.array().length(items.length));
+  const results = await withContextScope(db, "fm_mcp_share_context", { p_token_hash: tokenHash, p_items: items }, outcome.array().length(items.length));
   return { results };
 }
 
@@ -87,13 +87,16 @@ export async function contextRequest({ db, tokenHash }: ToolContext) {
 export const preparationInput = z.strictObject({
   task_id: z.uuid().describe("get_schedule の preparations の task_id または list_tasks のタスクの id"),
   action_id: z.uuid().optional().describe("preparations の action_id または nodes のうち is_action が true で未完了の id。省くとタスク全体に付く"),
+  expected_updated_at: z.iso.datetime({ offset: true }).optional()
+    .describe("一歩を選んだ依頼では list_tasks の updated_at をそのまま指定。変更済み・資料ありは stale で保存しない"),
   summary: externalField(300).refine(quotable).describe("調べて分かったことの要点"),
   links: materialUrl.array().max(5).default([]).describe("根拠や資料への https リンク"),
 });
 
 export async function attachPreparation({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
   const input = preparationInput.parse(args);
-  return write(db, "fm_mcp_attach_preparation", {
+  return withContextScope(db, "fm_mcp_attach_preparation", {
     p_token_hash: tokenHash, p_task: input.task_id, p_action: input.action_id ?? null, p_summary: input.summary, p_links: input.links,
-  }, z.object({ status: z.enum(["saved", "not_found", "limit", "invalid"]) }));
+    ...(input.expected_updated_at ? { p_expected_updated_at: input.expected_updated_at } : {}),
+  }, z.object({ status: z.enum(["saved", "not_found", "limit", "invalid", "stale"]) }));
 }

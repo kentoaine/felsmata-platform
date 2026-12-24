@@ -25,7 +25,7 @@ const transcript = [
   "キャラクター: テストさん、おつかれさん。今日の分、一緒に決めよか。",
   "本人: 英語プレゼンのスライド、木曜の18時に出すことになった。今日は夜に25分だけやりたい",
   "キャラクター: ほな今日は19時からスライドの見出しを25分やろか。これでええ？",
-  "本人: うん。あと水理学のレポートが新しく出た。来週月曜締切で、2時間くらいかかりそう",
+  "本人: 今日19時から始める。あと水理学のレポートが新しく出た。来週月曜締切で、2時間くらいかかりそう",
   "キャラクター: 2時間なら25分を5つやな。ゴールはどうする？",
   "本人: 演習問題3問を解いて、考察を2000字、1枚にまとめて提出",
   "本人: ちなみにゼミは毎週水曜の3限で、研究テーマは河川の土砂輸送。いまは実験データの整理をしてる",
@@ -379,7 +379,7 @@ describe("通話で合意した開始時刻", () => {
   const noted = [{ group: "task", title: added.title, dueAt: added.dueAt },
     { group: "plan", title: added.title, startAt: "2026-12-10 10:00" }];
   const input = { noted, supportsOneOffPlans: true,
-    transcript: "本人: 今日15時から英語プレゼンのスライド作成。\n本人: 新しく図版を作る。明日10時からやる。" };
+    transcript: "本人: 今日15時から英語プレゼンのスライド作成。\n本人: 新しく図版を作る。締切は12月11日。明日10時からやる。" };
 
   it.each([
     ["タスクに開始を含む", [{ ...added, startAt: tomorrow }]],
@@ -623,7 +623,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     const duplicate = { ...blank, group: "task", title: "英語プレゼンのスライド", dueAt: "2026-12-11T09:00:00+09:00", taskId: slidesId };
     stubModel({ call_outcome: { summary: "s", items: [duplicate] } });
     const { db } = fakeDb();
-    const response = await post(db, `/calls/${callId}/finish`, { transcript });
+    const response = await post(db, `/calls/${callId}/finish`, { transcript: "本人: 英語プレゼンのスライドの締切は12月11日9時" });
     expect(await response.json()).toMatchObject({
       items: [{ item_group: "plan", detail: { taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-11T09:00:00+09:00" } }],
     });

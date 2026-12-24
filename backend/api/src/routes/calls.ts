@@ -1,4 +1,4 @@
-import { STEP_MINUTES, TASK_KINDS, addDays, atLocal, localIso, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
+import { STEP_MINUTES, TASK_KINDS, addDays, atLocal, localDate, localIso, planDateFor, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
@@ -11,6 +11,8 @@ import { buildCallVariables, titleKey } from "../call-context";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
+import { callSpeech } from "../call-speech";
+import { confirmedTime, taskSpeech } from "../call-task-speech";
 import {
   WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
 } from "../call-weight";
@@ -104,7 +106,7 @@ const extraction = z.object({
     reasonLine: z.number().int().nullable().describe("夜の置き直しの理由を本人が話した行番号。先頭は0。ほかはnull"),
     restMinutes: restMinutes.nullable().describe("本人が受け入れた休息の plan の分数。長さを指定しなければ20。ほかは null"),
     dueAt: z.string().nullable().describe(`締切。必ず ${DATE_TIME_EXAMPLE} の形（日付・時刻・+09:00）。時刻を言わなかった締切はその日の 23:59:00。話に出ていなければ null`),
-    startAt: z.string().nullable().describe(`本人と合意した最初の開始時刻。新規は task 自身、既存は plan に入れる。休息の合意、本人が明言した単発の予定の開始もここ。${DATE_TIME_EXAMPLE} の形。ほかは null`),
+    startAt: z.string().nullable().describe(`本人が指定した最初の開始日時。新規は task 自身、既存は plan に入れる。休息の合意、本人が明言した単発の予定の開始もここ。${DATE_TIME_EXAMPLE} の形。ほかは null`),
     category: z.string().nullable().describe("task の区分、または memory で新しく出てきた区分の名前"),
     goal: z.string().nullable().describe("task が終わったと言える状態"),
     taskId: z.string().nullable().describe("既存タスクの plan は一覧から対象を1件特定し id をそのまま写す。新しい task、休息、単発の予定、対象が不明なら null"),
@@ -245,9 +247,11 @@ function extractionPrompt(input: {
   });
   return [
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
-    "通話の中で合意したこと、本人が口にしたやること・締切・事情だけを取り出す。話に出ていないことを作らない。",
-    "既存タスクは締切だけの変更でも plan 1件にまとめる。対象が1件に決まれば一覧の id を taskId に、題名を title にそのまま写す。変更後の締切は dueAt、合意した開始だけを startAt に入れる。同じ作業を task にも出さない。対象が不明なら推測で選ばず taskId を null にする。",
-    "新しいやることは task 1件にまとめる。締切は dueAt、ゴールは goal。本人が最初の作業を始める時刻に合意したら、その task 自身の startAt に入れる。taskId と oneOff は null。別の plan を作らない。",
+    "本人の依頼と明言した事実だけを取り出す。相槌・沈黙・断り・撤回・言いかけや相手の案を合意にしない。既知の内容や変更のない項目は出さない。",
+    "既存タスクは締切だけの変更でも plan 1件にまとめる。対象が1件に決まれば一覧の id を taskId に、題名を title にそのまま写す。変更後の締切は dueAt。既存の作業を task にも出さない。対象が不明なら推測で選ばず taskId を null にする。",
+    "新しいやることは日時がなくても task 1件にまとめる。ゴールは goal、本人が指定した開始日時だけをその task 自身の startAt に入れる。taskId と oneOff は null。別の plan を作らない。",
+    "task と plan の dueAt は本人が決めた締切だけ。開始の指定とは別に扱う。「明日やる」「午後にやりたい」は両方 null。「明日まで」は締切だけ。予定やメモから空き枠や締切を推測しない。割り当ての変更や連絡を実行したと書かない。",
+    "同じ文で開始と締切を指定したら、同じ作業の startAt と dueAt に分ける。別の作業や予定の終了は使わない。訂正は最後に明言した内容だけ。時刻を断ったらその欄だけ null、作業を撤回したらメモに残っていても項目ごと除く。",
     "通話中のメモが新規の task とその締切・開始の plan に分かれていても同じ task にまとめ、notedIndex は task の番号にする。例「図版を作る。明日10時からやる」なら task「図版を作る」に明日10時の startAt。提案だけ、辞退、撤回、日付だけなら開始は null。",
     "その日だけの約束・外出・実験・やりたいことは、本人が日と開始を明言した場合だけplanにして、startAtとoneOffに根拠の行番号と終了日時（言っていなければnull）を入れる。午後だけなら12時開始。題名は本人の発言から日時を除いた短い連続する語を使う。",
     "既存タスク、繰り返し、提案、仮定、辞退、撤回、体調の話を単発の予定にしない。単発の予定はtaskId・actionCount・区分・ゴール・締切をnull、lastingをfalseにし、summaryや他の項目、記憶には一切書かない。",
@@ -266,7 +270,7 @@ function extractionPrompt(input: {
     "授業・研究・生活のように1週間より長く変わらない事情は lasting=true、今日・今週だけの事情は lasting=false にする。すでに覚えていることと同じ内容は出さない。",
     ...(input.evening ? [
       "夜の置き直しで、今日の作業に取りかかれなかった・途中で区切った理由を本人が明言したら、次の計画に役立つ事情だけ短く言い換え、memoryを1件まで。reasonLineに本人の行番号、lasting=false。体調・病気・薬の話や推測は拾わず、理由をsummaryや他の項目に重ねない。",
-      `起きたあとの日付は${addDays(planDateFor(input.startedAt, input.timeZone), 1)}。既存タスクの開始時刻を本人と合意したらそのplanに入れる。小さく分ける案だけで新しいタスクを作らない。`,
+      `起きたあとの日付は${addDays(planDateFor(input.startedAt, input.timeZone), 1)}。既存タスクで本人が指定した開始日時はそのplanに入れる。小さく分ける案だけで新しいタスクを作らない。`,
     ] : []),
     "本人が明言した工程の省略か解除だけを memory の weight に入れる。kind は類型の一覧の kind、phaseKey は省略できる工程の key。すでに覚えていても、今回の通話で話に出たなら weight として出す。",
     "体調・病気・薬、余裕の目安やその理由、休息や数を減らした理由を summary、memory、タスクやゴールに入れない。診断、原因や効果の断定はしない。",
@@ -283,7 +287,7 @@ function extractionPrompt(input: {
     `類型の一覧（kind=ラベル 工程: key=名前）:\n${taskKindsForExtraction()}`,
     `いまの進め方（kind/工程の key=変更）: ${taskWeightsText(input.weights, true) || "まだない"}`,
     `すでに本人が確認した項目（同じ内容をもう一度出さない）: ${input.confirmed.map((item) => `${item.item_group}:${item.title}`).join(" / ") || "なし"}`,
-    `通話中に拾ったメモ（番号:種類:内容[締切・始める時刻]。同じ内容の項目には notedIndex にその番号を入れる。同じ作業のメモは統合し、締切と合意した開始を dueAt と startAt に写す）: ${
+    `通話中に拾ったメモ（番号:種類:内容[締切・始める時刻]。同じ内容の項目には notedIndex にその番号を入れる。同じ作業のメモは統合し、本人の発言を優先する）: ${
       input.noted.map((item, index) => `${String(index)}:${item.group}:${item.title}${notedTimes(item)}`).join(" / ") || "なし"}`,
   ].join("\n");
 }
@@ -554,11 +558,12 @@ export const calls = new Hono<AppEnv>()
       if (local) items.push(local);
       return c.json({ call: started, items, transcript: "" });
     }
-    if (!input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
+    if (!prompt?.options && !previous && !input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
       await forgetVoice;
       throw new HttpError(422, "call_empty");
     }
-    if (prompt?.options || previous) {
+    const caller = prompt?.options || previous ? undefined : callSpeech(lines);
+    if (prompt?.options || previous || caller?.hasContent === false) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [];
       let keep: z.infer<typeof storedPrompt> | null = null;
@@ -702,15 +707,36 @@ export const calls = new Hono<AppEnv>()
         linked.push({ call_id: callId, item_group: "plan", title: note.title, detail: itemDetail.parse(times) });
       }
     }
-    const rows = linked.flatMap(row => {
-      if (confirmedKeys.has(itemKey(row.item_group, row.title))) return [];
-      if (!unlinkedPlan(row)) return [row];
-      const { dueAt, invalidDue } = row.detail;
-      if (row.item_group !== "plan" || !(dueAt || invalidDue)) return [];
-      const title = existing.has(titleKey(row.title)) ? row.title : "締切の変更";
-      return [{ ...row, title, detail: itemDetail.parse({ dueAt, invalidDue }) }];
-    });
-    const summaryFromApproval = !!question || !!counts || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
+    const titles = linked.filter(row => row.item_group !== "memory").map(row => row.title);
+    const decision = caller && taskSpeech(caller.replies, titles, localDate(at, c.env.TIME_ZONE), c.env.TIME_ZONE);
+    let revised = caller?.revised ?? false;
+    const rows: typeof linked = [];
+    for (const row of linked) {
+      if (confirmedKeys.has(itemKey(row.item_group, row.title))) continue;
+      const spoken = linkedByTitle.get(titleKey(row.title)) && decision?.(row.title);
+      if (row.item_group !== "memory" && spoken?.cancelled) {
+        revised = true;
+        continue;
+      }
+      if (decision && (row.item_group === "task" || row.detail.taskId)) {
+        const { startAt, dueAt } = row.detail;
+        const task = row.detail.taskId ? open.find(task => task.id === row.detail.taskId) : undefined;
+        row.detail.startAt = confirmedTime(startAt, spoken?.startAt, c.env.TIME_ZONE, "startAt", task?.planned_at);
+        row.detail.dueAt = confirmedTime(dueAt, spoken?.dueAt, c.env.TIME_ZONE, "dueAt", task?.due_at);
+        if (startAt !== row.detail.startAt || dueAt !== row.detail.dueAt) {
+          revised = true;
+          if (row.item_group === "plan" && !row.detail.startAt && !row.detail.dueAt && !row.detail.invalidDue && !row.detail.actionCount) continue;
+        }
+      }
+      if (unlinkedPlan(row)) {
+        const { dueAt, invalidDue } = row.detail;
+        if (row.item_group !== "plan" || !(dueAt || invalidDue)) continue;
+        if (!existing.has(titleKey(row.title))) row.title = "締切の変更";
+        row.detail = itemDetail.parse({ dueAt, invalidDue });
+      }
+      rows.push(row);
+    }
+    const summaryFromApproval = revised || !!question || !!counts || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
       || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
       || ("summary" in result && !suitableMemory(result.summary))
       || noted.some((item) => item.group === "memory" && mentionsPlacement(item.title))

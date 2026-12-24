@@ -16,20 +16,26 @@ function byDeadline(a: OpenTeamTask, b: OpenTeamTask) {
   return a.due_at < b.due_at ? -1 : 1;
 }
 
-export function suggestDistribution(tasks: readonly OpenTeamTask[], members: readonly ActiveMember[]) {
+export function suggestDistribution(tasks: readonly OpenTeamTask[], members: readonly ActiveMember[],
+  requests: readonly { task_id: string; user_id: string }[] = [],
+  options: ReadonlyMap<string, ReadonlySet<string>> = new Map()) {
   const counts = new Map<string, number>();
+  const waiting = new Map(requests.map(request => [request.task_id, request.user_id]));
   for (const task of tasks) {
     for (const { user_id } of task.assignments) counts.set(user_id, (counts.get(user_id) ?? 0) + 1);
+    const recipient = waiting.get(task.id);
+    if (!task.assignments.length && recipient) counts.set(recipient, (counts.get(recipient) ?? 0) + 1);
   }
 
-  const available = members.filter(member => member.level !== "low");
-  const candidates = (available.length ? available : members).map(({ user_id }) => ({
+  const candidates = members.filter(member => member.level !== "low").map(({ user_id }) => ({
     id: user_id, count: counts.get(user_id) ?? 0,
   }));
-  const unassigned = tasks.filter(task => !task.assignments.length).sort(byDeadline);
+  const unassigned = tasks.filter(task => !task.assignments.length && !waiting.has(task.id)).sort(byDeadline);
   return unassigned.map(({ id }) => {
-    if (!candidates.length) return { task_id: id, user_id: null, reason: "no_candidate" } as const;
-    const chosen = candidates.reduce((a, b) => a.count < b.count || (a.count === b.count && a.id < b.id) ? a : b);
+    const available = options.get(id);
+    const eligible = available ? candidates.filter(candidate => available.has(candidate.id)) : candidates;
+    if (!eligible.length) return { task_id: id, user_id: null, reason: "no_candidate" } as const;
+    const chosen = eligible.reduce((a, b) => a.count < b.count || (a.count === b.count && a.id < b.id) ? a : b);
     chosen.count++;
     return { task_id: id, user_id: chosen.id, reason: "fewest_tasks" } as const;
   });

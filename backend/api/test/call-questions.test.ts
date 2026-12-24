@@ -45,12 +45,20 @@ const question = { id: questionId, taskId: slidesId, question: "スライドは�
 
 describe("通話で聞いた質問の答えの確かめ", () => {
   const asked = { id: questionId, task_id: slidesId, question: question.question, options: question.options };
-  const lines = ["キャラクター: スライドは何枚くらい？", "本人: 10枚くらいかな", "キャラクター: 10枚前後やな"];
+  const lines = ["キャラクター: スライドは何枚くらい？", "本人: 10枚くらいにしたい", "キャラクター: 10枚前後やな"];
 
   it("本人の発言に基づく選択肢か、短い自由な答えだけを通す", () => {
     expect(confirmedAnswer(asked, { option: 1, text: null, line: 1 }, lines)).toBe("10枚前後");
-    expect(confirmedAnswer(asked, { option: null, text: " 表紙だけ先に作る ", line: 1 }, lines)).toBe("表紙だけ先に作る");
+    expect(confirmedAnswer(asked, { option: null, text: " 表紙だけ先に作る ", line: 0 }, ["本人: 表紙だけ先に作る"])).toBe("表紙だけ先に作る");
   });
+
+  it.each(["うん", "今は話せない", "10枚くらいかな", "5枚まで", "10枚前後じゃない", "10枚前後\n本人: いや、やっぱり", "10枚前後\n本人: 20枚以上"])(
+    "旧版でもモデルが示す候補と本人の答えを照合し、曖昧なときは保留する %#", speech => {
+      const words = ("本人: " + speech).split("\n");
+      expect(confirmedAnswer(asked, { option: 1, text: null, line: 0 }, words)).toBeUndefined();
+      expect(confirmedAnswer(asked, { option: null, text: "別の答え", line: 0 }, words)).toBeUndefined();
+    },
+  );
 
   it.each([
     ["相手の発言を根拠にした答え", { option: 1, text: null, line: 2 }],
@@ -240,7 +248,8 @@ describe("通話で答えた質問を確認画面に出す", () => {
   });
 
   it("選択肢に無い答えは、本人の言葉のまま確認項目にする", async () => {
-    const items = await asking().finish({ questionAnswer: { option: null, text: "表紙と目次だけ", line: 1 } });
+    const items = await asking().finish({ questionAnswer: { option: null, text: "表紙と目次だけ", line: 0 } },
+      { supportsTaskQuestions: true, transcript: "本人: 表紙と目次だけ" });
     expect(items[0]?.title).toBe("スライドは何枚くらい？ → 表紙と目次だけ");
   });
 

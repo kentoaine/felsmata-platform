@@ -9,6 +9,8 @@ export interface Deadline {
   task: EngineTask;
   must: number;
   target: number;
+  pace: "near" | "flexible";
+  share: number;
   summary: Omit<Outlook, "todayMinutes" | "remedies">;
 }
 
@@ -46,7 +48,8 @@ function outlook(needed: number, available: number, heavy: number, heavyAvailabl
   return needed >= available * 0.85 || (heavy > 0 && heavy >= heavyAvailable * 0.85) ? "tight" : "ok";
 }
 
-export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[]): Deadline[] {
+export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[],
+  lastWindow?: (task: EngineTask) => number): Deadline[] {
   const { today } = days;
   const booked = spent(fixed);
   const free = fixed.reduce((windows, block) => withoutInterval(windows, block), today.free);
@@ -74,29 +77,41 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
     const needed = remainingMinutes * 1.25;
     const work = needed - reserved.total;
     const hard = heavyMinutes * 1.25 - reserved.heavy;
-    total += work;
-    heavy += hard;
+    const dueWork = total + work;
+    const dueHeavy = heavy + hard;
 
-    mustHeavy = Math.max(mustHeavy, heavy - later.heavy);
-    const cumulative = Math.max(must, total - later.total, mustHeavy);
+    const known = task.horizonComplete ?? input.horizonComplete;
+    const prefix = known && dueAt > now && afterStart.days > 0 ? lastWindow?.(task) ?? 0 : 0;
+    const requiredHeavy = Math.max(mustHeavy, dueHeavy - later.heavy);
+    const cumulative = Math.max(must + prefix, dueWork - later.total, requiredHeavy);
     const usable = afterRoom + afterStart.total;
     const usableHeavy = Math.min(afterRoom, heavyLimit) + afterStart.heavy;
     const lateStart = from > now ? Math.max(work - usable, hard - usableHeavy) : 0;
-    const deficit = Math.max(0, cumulative - room, mustHeavy - heavyRoom);
+    const deficit = Math.max(0, cumulative - room, requiredHeavy - heavyRoom);
     const required = Math.ceil(cumulative - must);
-    const known = task.horizonComplete ?? input.horizonComplete;
     const shortageMinutes = known ? Math.ceil(Math.max(0, deficit - shortage, lateStart)) : 0;
-    const target = usableDays ? Math.max(required, Math.ceil(needed / usableDays - reserved.total)) : required;
+    const pace = afterStart.days > 2 ? "flexible" : "near";
+    const even = usableDays ? needed / usableDays : 0;
+    const todayCapacity = Math.min(today.limit, available(today.free, from, until));
+    const portion = pace === "flexible" ? Math.min(even * today.paceFactor, needed * todayCapacity / (todayCapacity + afterStart.total))
+      : usableDays > 1 ? needed / 2 : remainingMinutes;
+    const share = (todayCapacity > 0 ? portion : 0) - reserved.total;
+    const target = Math.max(required, Math.ceil(even - reserved.total));
     const state = dueAt <= input.now ? "overdue" : !known ? "unknown" : shortageMinutes > 0 ? "short"
       : from > now && outlook(work, usable, hard, usableHeavy) === "tight" ? "tight"
-      : outlook(total, room + later.total, heavy, heavyRoom + later.heavy);
+      : outlook(dueWork, room + later.total, dueHeavy, heavyRoom + later.heavy);
     result.push({
-      task, must: required, target,
+      task, must: required, target, pace, share,
       summary: { taskId: task.id, dueAt, remainingMinutes, shortageMinutes, outlook: state,
         estimated: actions.some(a => a.minutesSource === "default") },
     });
-    must = cumulative;
-    shortage = deficit;
+    if (until > input.now) {
+      total = dueWork;
+      heavy = dueHeavy;
+      must = cumulative;
+      mustHeavy = requiredHeavy;
+      shortage = deficit;
+    }
   }
   return result;
 }

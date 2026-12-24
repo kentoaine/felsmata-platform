@@ -17,6 +17,34 @@ function tree() {
 }
 
 describe("本人のタスクの節", () => {
+  it("途中の記録は本人の未完了行動だけに上書きし、完了や分解で消さない", async () => {
+    const { row, parent, child } = tree();
+    const state = setup({ rows: [row], answer: slides });
+    const path = (id: string) => "/nodes/" + id;
+    for (const progressPercent of [10, 100, -25, 50.5, null, "50"]) {
+      expect((await state.patch(path(child.id), { progressPercent })).status).toBe(400);
+    }
+    expect((await state.patch(path(child.id), { progressPercent: 25, done: true })).status).toBe(400);
+    expect((await state.patch(path(parent.id), { progressPercent: 50 })).status).toBe(422);
+    for (const progressPercent of [25, 50, 50, 0, 75]) {
+      const response = await state.patch(path(child.id), { progressPercent });
+      expect(response.status).toBe(200);
+      const saved = await response.json<TaskWithTree>();
+      expect(saved.status).toBe("open");
+      expect(saved.fm_task_nodes.find(node => node.id === child.id)).toMatchObject({
+        origin: "user", done_at: null, progress_percent: progressPercent,
+      });
+    }
+    expect((await state.patch(path(child.id), { done: true })).status).toBe(200);
+    expect((await state.patch(path(child.id), { progressPercent: 0 })).status).toBe(422);
+    expect((await state.patch(path(child.id), { done: false })).status).toBe(200);
+    expect(child.progress_percent).toBe(75);
+    const next = await state.post("/tasks/" + row.id + "/decompose", { force: true });
+    expect(next.status).toBe(200);
+    expect((await next.json<TaskWithTree>()).fm_task_nodes.find(node => node.id === child.id))
+      .toMatchObject({ origin: "user", progress_percent: 75 });
+  });
+
   it("認証されていない追加・編集・削除は DB に届かない", async () => {
     const db = fakeDb();
     const id = crypto.randomUUID();

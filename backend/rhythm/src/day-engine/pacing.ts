@@ -3,9 +3,10 @@ import type { FreeWindow } from "../focus-blocks.js";
 import { MINUTE } from "../time.js";
 import { HOUR, type Workday } from "./bands.js";
 import { duration } from "./deadlines.js";
+import { RUN_MINUTES } from "./piece.js";
 import type { Band, DayDecision, Placed } from "./types.js";
 
-const BREAK = 10 * MINUTE;
+export const BREAK = 10 * MINUTE;
 
 function run(blocks: Placed[]) {
   let minutes = 0;
@@ -25,7 +26,7 @@ function exceedsBand(day: Pick<Workday, "bands">, block: Placed) {
 export function focusBreaks(day: DayDecision, free: FreeWindow[]): FreeWindow[] {
   const breaks: FreeWindow[] = [];
   for (const [i, block] of day.blocks.entries()) {
-    if (block.starter || (!exceedsBand(day, block) && run(day.blocks.slice(0, i + 1).reverse()) < 50)) continue;
+    if (block.starter || (!exceedsBand(day, block) && run(day.blocks.slice(0, i + 1).reverse()) < RUN_MINUTES)) continue;
     const window = free.find(w => w.start <= block.end && block.end < w.end);
     if (window) breaks.push({ start: block.end, end: Math.min(window.end, block.end + BREAK) });
   }
@@ -48,12 +49,12 @@ export function roomInGap(day: Workday, blocks: Placed[], gap: FreeWindow, need:
 
   return (start: number, band: Band) => {
     const continuing = previous && start < previous.end + BREAK;
-    if (continuing && (pause || beforeMinutes >= 50)) return 0;
-    let room = continuing ? 50 - beforeMinutes : Infinity;
+    if (continuing && (pause || beforeMinutes >= RUN_MINUTES)) return 0;
+    let room = continuing ? RUN_MINUTES - beforeMinutes : Infinity;
     if (next) {
       const withBreak = (next.start - start - BREAK) / MINUTE;
       const stretch = band > 0 && need === band + 1;
-      const withoutBreak = 50 - (continuing ? beforeMinutes : 0) - afterMinutes;
+      const withoutBreak = RUN_MINUTES - (continuing ? beforeMinutes : 0) - afterMinutes;
       room = Math.min(room, stretch ? withBreak : Math.max(withBreak, withoutBreak));
     }
     if (need === 3) {

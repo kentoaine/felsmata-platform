@@ -185,6 +185,17 @@ describe("POST /v1/place-suggestions", () => {
     expect(state.inserted).toEqual([]);
   });
 
+  it("今日はここまでとした作業は候補から除き、場所の提案履歴にも残さない", async () => {
+    const state = setup();
+    const input = { now: iso("10:30"), trigger: "arrived", place: library };
+    const quiet = await request("POST", "/v1/place-suggestions", { ...input, pausedTaskIds: [slides.id, mail.id] });
+    expect(await quiet.json()).toMatchObject({ id: null, suggestion: null });
+    expect(state.inserted).toEqual([]);
+    const next = await request("POST", "/v1/place-suggestions", { ...input, pausedTaskIds: [slides.id] });
+    expect(await next.json()).toMatchObject({ suggestion: { taskId: mail.id } });
+    expect(state.inserted).toMatchObject([{ task_id: mail.id }]);
+  });
+
   it("50分の予定で始めた集中の途中には提案しない", async () => {
     const state = setup([], [{ started_at: iso("09:45"), planned_minutes: 50 }]);
     const response = await request("POST", "/v1/place-suggestions", { now: iso("10:30"), trigger: "arrived", place: library });

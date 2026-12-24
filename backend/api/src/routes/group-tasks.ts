@@ -4,7 +4,7 @@ import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { loadGroupConditions } from "../group-conditions";
 import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
-import { HttpError } from "../http";
+import { HttpError, withinDeadline } from "../http";
 import { indexAfterSave } from "../memory-background";
 import { suggestDistribution } from "../task-distribution";
 
@@ -30,6 +30,9 @@ const taskRow = z.object({
 });
 const assignee = z.strictObject({ user_id: uuid });
 const assignment = assignee.extend({ if_unassigned: z.boolean().optional() });
+const requestTask = assignee.extend({ id: uuid.toLowerCase() });
+const requestReply = z.strictObject({ status: z.enum(["accepted", "declined", "withdrawn"]) });
+const noQuery = validate("query", z.strictObject({}));
 const openTask = z.strictObject({ id: uuid, due_at: date, assignments: z.array(assignee) });
 const distribution = z.strictObject({
   suggestions: z.array(z.discriminatedUnion("reason", [
@@ -58,6 +61,17 @@ async function updateTask(db: Db, params: z.infer<typeof itemParam>, patch: z.in
   return one(await db.update("fm_group_tasks", itemFilter(params), patch, taskRow));
 }
 
+async function pendingRequests(db: Db, groupId: string, tasks: z.infer<typeof openTask>[]) {
+  const available = new Set(tasks.filter(task => !task.assignments.length).map(task => task.id));
+  if (!available.size) return;
+  const row = z.strictObject({
+    id: uuid, group_id: z.literal(groupId.toLowerCase()), task_id: uuid, requested_by: uuid, user_id: uuid, status: z.literal("pending"),
+  });
+  const query = `select=id,group_id,task_id,requested_by,user_id,status&${groupFilter(groupId)}&status=eq.pending&order=task_id.asc`;
+  const rows = await withinDeadline(3000, signal => db.selectAll("fm_group_task_requests", query, row, signal));
+  return rows?.filter(item => available.has(item.task_id)) ?? null;
+}
+
 export const groupTasks = new Hono<AppEnv>()
   .get("/:groupId/task-types", validate("param", groupParam), async (c) => {
     const filter = groupFilter(c.req.valid("param").groupId);
@@ -75,9 +89,10 @@ export const groupTasks = new Hono<AppEnv>()
     await c.var.db.remove("fm_group_task_types", itemFilter(c.req.valid("param")), "id");
     return c.body(null, 204);
   })
-  .get("/:groupId/tasks", validate("param", groupParam), validate("query", taskQuery), async (c) => {
+  .get("/:groupId/tasks", noStore, validate("param", groupParam), validate("query", taskQuery), async (c) => {
+    const { groupId } = c.req.valid("param");
     const { assignee: user, ...fields } = c.req.valid("query");
-    const filters = [groupFilter(c.req.valid("param").groupId), `links.user_id=eq.${c.var.user.userId}`];
+    const filters = [groupFilter(groupId), `links.user_id=eq.${c.var.user.userId}`];
     for (const [column, value] of Object.entries(fields)) filters.push(`${column}=eq.${value}`);
     let select = "*,assignments:fm_group_task_assignments(user_id),links:fm_group_task_links(fm_task_id,direction)";
     if (user === "none") filters.push("assignments=is.null");
@@ -88,7 +103,8 @@ export const groupTasks = new Hono<AppEnv>()
     }
     const query = `select=${select}&${filters.join("&")}&order=created_at.asc,id.asc`;
     const rows = await c.var.db.select("fm_group_tasks", query, taskListRow);
-    return c.json({ tasks: rows.map(({ links: [link], ...task }) => ({
+    const requests = await pendingRequests(c.var.db, groupId, rows.filter(t => t.scope === "team" && t.status !== "done"));
+    return c.json({ requests, tasks: rows.map(({ links: [link], ...task }) => ({
       ...task, linked_fm_task_id: link?.fm_task_id ?? null, linked_direction: link?.direction ?? null,
     })) });
   })
@@ -100,11 +116,33 @@ export const groupTasks = new Hono<AppEnv>()
     const query = "select=id,due_at,assignments:fm_group_task_assignments(user_id)"
       + `&${groupFilter(groupId)}&scope=eq.team&status=in.(todo,doing)&order=id.asc`;
     const tasks = await c.var.db.selectAll("fm_group_tasks", query, openTask);
+    const [requests, options] = await Promise.all([
+      pendingRequests(c.var.db, groupId, tasks),
+      c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, z.array(z.strictObject({ task_id: uuid, user_ids: z.array(uuid) }))),
+    ]);
+    if (requests === null) throw new HttpError(503, "requests_unavailable");
     const suggestions = suggestDistribution(tasks, members.map(member => ({
       user_id: member.user_id, level: member.state === "shared" ? member.level : null,
-    })));
+    })), requests ?? [], new Map(options.map(option => [option.task_id, new Set(option.user_ids)])));
     return c.json(distribution.parse({ suggestions }));
   })
+  .post("/:groupId/tasks/:id/requests", noStore, noQuery, validate("param", itemParam), validate("json", requestTask), async c => {
+    const { groupId, id } = c.req.valid("param");
+    const { user_id, id: requestId } = c.req.valid("json");
+    await c.var.db.rpc("fm_group_request_task", {
+      p_group_id: groupId, p_task_id: id, p_user_id: user_id, p_request_id: requestId,
+    }, z.literal(requestId));
+    return c.json({ id: requestId, status: "pending" }, 201);
+  })
+  .patch("/:groupId/tasks/:id/requests/:requestId", noStore, noQuery, validate("param", itemParam.extend({ requestId: uuid })),
+    validate("json", requestReply), async c => {
+      const { groupId, id, requestId } = c.req.valid("param");
+      const { status } = c.req.valid("json");
+      await c.var.db.rpc("fm_group_resolve_task_request", {
+        p_group_id: groupId, p_task_id: id, p_request_id: requestId, p_status: status,
+      }, z.literal(status));
+      return c.json({ id: requestId, status });
+    })
   .post("/:groupId/task-links", validate("param", groupParam), validate("json", shareTask), async (c) => {
     const { groupId } = c.req.valid("param");
     const id = await c.var.db.rpc("fm_group_share_task", {

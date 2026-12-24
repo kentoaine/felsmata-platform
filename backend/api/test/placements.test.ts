@@ -202,19 +202,17 @@ describe("POST /v1/plan/today の食事と支度", () => {
     return response.json();
   }
 
-  it("食事と支度を省いた要求でも旧版が読め、予定の前の余白を空ける", async () => {
+  it("食事と支度を省いた旧版でも、予定前の余白を守って一歩を予定後にまとめる", async () => {
     const { today } = planRequests([noSteps]);
     expect(oldDayPlan.parse(await readPlan(today(morning, { events })))).toEqual({
       date, level: "good", hasConditionToday: true, events, actionCount: 1,
-      nextAction: { taskId: noSteps.id, nodeId: noSteps.id, title: noSteps.title, start: Date.parse("2026-12-07T08:00:00+09:00") },
+      nextAction: { taskId: noSteps.id, nodeId: noSteps.id, title: noSteps.title, start: Date.parse("2026-12-07T10:10:00+09:00") },
       blocks: [
-        { kind: "focus", start: Date.parse("2026-12-07T08:00:00+09:00"), end: Date.parse("2026-12-07T08:15:00+09:00"),
-          taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title },
-        { kind: "focus", start: Date.parse("2026-12-07T08:35:00+09:00"), end: Date.parse("2026-12-07T08:45:00+09:00"),
+        { kind: "focus", start: Date.parse("2026-12-07T10:10:00+09:00"), end: Date.parse("2026-12-07T10:35:00+09:00"),
           taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title },
       ],
       windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
-      pacing: { eased: false, maxFocusBlocks: 15, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 },
+      pacing: { eased: false, maxFocusBlocks: 9, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 },
     });
   });
 
@@ -579,8 +577,7 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
           days: [date, "2026-12-08", "2026-12-09"].map(d => ({ date: d, minutes: 25, actionCount: 1 })) },
         { taskId, dueAt: dated.due_at, remainingMinutes: 50, unplacedMinutes: 0, horizonComplete: true,
           remainingActions: 2, todayActions: 1, unplacedActions: 0,
-          days: [{ date, minutes: 25, actionCount: 1 }, { date: "2026-12-08", minutes: 15, actionCount: 1 },
-            { date: "2026-12-09", minutes: 10, actionCount: 0 }] },
+          days: [{ date, minutes: 25, actionCount: 1 }, { date: "2026-12-08", minutes: 25, actionCount: 1 }] },
       ],
     });
   });
@@ -594,11 +591,11 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     expect(saved).toHaveProperty("p_placements.0.task_id", taskId);
     expect(saved).toHaveProperty("p_assignments.0.task_id", taskId);
     expect(saved).toHaveProperty("p_assignments.0.action_count", 1);
-    expect(saved).toHaveProperty("p_assignments.0.minutes", 15);
-    expect(saved).toHaveProperty("p_assignments.1.minutes", 10);
-    expect(saved).toHaveProperty("p_assignments.1.action_count", 0);
+    expect(saved).toHaveProperty("p_assignments.length", 1);
+    expect(saved).toHaveProperty("p_assignments.0.plan_date", "2026-12-08");
+    expect(saved).toHaveProperty("p_assignments.0.minutes", 25);
+    expect(saved).toHaveProperty("p_assignments.0.actions.length", 1);
     expect(saved).toHaveProperty("p_assignments.0.actions.0.action_id", stepIds[1]);
-    expect(saved).toHaveProperty("p_assignments.1.actions.0.action_id", stepIds[1]);
     expect(saved).toHaveProperty("p_outlooks.0.remaining_minutes", 50);
   });
 

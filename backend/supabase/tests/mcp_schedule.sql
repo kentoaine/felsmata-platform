@@ -292,6 +292,14 @@ begin
     or (r#>>'{timed,0,due_at}')::timestamptz is distinct from now()
     then raise exception '差分に未完了の先頭の一歩・締切の追加が反映されない'; end if;
   since := (r->>'server_time')::timestamptz;
+  update public.fm_task_nodes set progress_percent = 50 where task_id = task and title = '資料を読む';
+  r := public.fm_mcp_schedule(token, 7, since);
+  perform pg_temp.check_schedule_keys(r, today);
+  if r#>>'{deadlines,0,remaining_actions}' is distinct from '2'
+    or r#>>'{deadlines,0,remaining_minutes}' is distinct from '38'
+    or r::text like '%progress_percent%'
+    then raise exception '行動の途中でも残り分数だけを減らし共有範囲を維持する'; end if;
+  since := (r->>'server_time')::timestamptz;
   update public.fm_task_steps set done_at = now() where task_id = task and position = 1;
   r := public.fm_mcp_schedule(token, 7, since);
   if r#>>'{deadlines,0,remaining_actions}' is distinct from '1'

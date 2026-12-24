@@ -212,11 +212,11 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
   return {
     call_kind: input.kind,
-    call_goal: question ? "1つだけ確かめる。選んだ答えの結果を伝える。" : "頭の中を話す。本人の話を聞く。",
+    call_goal: question ? "1つだけ確かめる。答えが一つに決まったときだけその結果を伝えて終える。" : "頭の中を話す。本人の話を聞く。時刻を決めさせない。",
     opening_line: question?.text ?? listeningLine(input.profile, input.kind === "manual" ? random() : 0),
     question_text: question?.text ?? "なし",
     question_options: JSON.stringify(question?.options.map(({ label, outcome }) => ({ label, outcome })) ?? []),
-    next_action: nextAction,
+    next_action: question ? "なし" : nextAction,
     user_name: input.profile.display_name,
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),

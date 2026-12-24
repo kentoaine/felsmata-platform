@@ -182,9 +182,10 @@ describe("OAuth の入口", () => {
     const initBody: { result: { protocolVersion: string; instructions: string } } = await init.json();
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
     expect(initBody.result).toMatchObject({ serverInfo: { title: "FELSMATA の作業予定とタスク", version: "2.1.0" } });
-    expect(initBody.result.instructions).not.toMatch(/muse/i);
+    expect(initBody.result.instructions).not.toMatch(/muse|felstuning/i);
     for (const word of [
       "AI エージェント", "get_schedule", "list_tasks", "updated_since", "removed", "plan_date", "全件を照合",
+      "定期実行と通知は本人がそれぞれ希望したときだけ", "時刻の指定がなくても", "本人が選んだ要点と資料のリンクだけ",
       "timed は開始前にリマインド", "開始時刻までに事前リサーチや資料の探索", "本人に直接届け",
       "computed_at", "timed が空", "by_day と deadlines を基準", "同じ作業を重ねて知らせず", "変化がなければ連絡しない",
       "action_count", "remaining_actions", "nodes", "done_criteria", "minutes はその日の作業分数", "preparations", "action_id をそのまま",

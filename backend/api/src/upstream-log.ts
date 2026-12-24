@@ -14,15 +14,16 @@ const tables = [
   "fm_captures", "fm_tasks", "fm_task_steps", "fm_task_nodes", "fm_task_questions", "fm_categories", "fm_profiles", "fm_condition_daily",
   "fm_oura_tokens", "fm_calls", "fm_call_items", "fm_memories", "fm_mcp_grants",
   "fm_day_answers", "fm_context_items", "fm_memory_embeddings", "fm_query_embeddings", "fm_task_embeddings", "fm_task_memory_links",
-  "fm_group_meetings",
+  "fm_group_meetings", "fm_group_meeting_participants",
   "fm_action_history", "fm_placements", "fm_place_prompts", "fm_focus_sessions", "fm_day_assignments", "fm_notion_tokens", "fm_task_phases", "fm_task_kind_weights",
   "fm_group_groups", "fm_group_memberships", "fm_group_invites", "fm_group_tasks", "fm_group_task_types", "fm_group_task_assignments", "fm_group_task_links",
+  "fm_group_task_requests",
 ] as const;
 const rpcs = [
   ...connectorRpcs,
   "fm_save_capture", "fm_mcp_auth", "fm_mcp_tasks", "fm_mcp_add_task", "fm_mcp_proposal_context", "fm_mcp_propose_tasks",
   "fm_mcp_share_context", "fm_mcp_context_gaps", "fm_mcp_attach_preparation", "fm_answer_day_question", "fm_reply_context", "fm_save_ingestion",
-  "fm_mcp_pairing_offer", "fm_record_day_decision", "fm_mcp_schedule",
+  "fm_mcp_pairing_offer", "fm_record_day_decision", "fm_mcp_schedule", "fm_mcp_preparation_target",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_apply_call_items",
@@ -34,6 +35,7 @@ const rpcs = [
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",
   "fm_group_share_task", "fm_group_unshare_task", "fm_group_plan_task",
+  "fm_group_request_options", "fm_group_request_task", "fm_group_resolve_task_request",
   "fm_group_save_meeting", "fm_group_muripo_context",
   "fm_group_condition_shares", "fm_group_set_share", "fm_group_hide_all_shares", "fm_group_my_shares",
 ] as const;

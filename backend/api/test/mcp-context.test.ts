@@ -141,6 +141,41 @@ it("下準備は要約と https のリンクだけを、選んだ行動に付け
   expect(calls).toHaveLength(2);
 });
 
+it("一歩の依頼では全件の照会を行わず、取得した版を付けて保存する", async () => {
+  const id = crypto.randomUUID(), action = crypto.randomUUID();
+  const updated = "2026-12-25T08:00:00.123456+09:00";
+  const task = {
+    id, updated_at: updated, title: "発表資料", goal: "主張を裏付ける", due_at: null,
+    nodes: [{ id: action, parent_id: null, title: "論文を選ぶ", done_criteria: null, is_action: true, position: 0, done: false }],
+  };
+  const { call, calls } = connection({
+    fm_mcp_preparation_target: [{ ...task, steps: [], planned_at: updated, notes: "対象外" }],
+    fm_mcp_attach_preparation: { status: "stale" },
+  });
+  const target = await read(await call("list_tasks", { action_id: action }));
+  expect(target.structuredContent).toEqual({ tasks: [task] });
+  expect(target.content[0].text).not.toMatch(/steps|planned_at|対象外/);
+  const stale = await read(await call("attach_preparation", {
+    task_id: id, action_id: action, expected_updated_at: updated, summary: "先行研究を二つ確認した",
+  }));
+  expect(stale.structuredContent).toEqual({ status: "stale" });
+  expect(calls).toMatchObject([
+    { name: "fm_mcp_preparation_target", args: { p_action: action, p_updated_since: null } },
+    { name: "fm_mcp_attach_preparation", args: { p_action: action, p_task: id, p_expected_updated_at: updated } },
+  ]);
+  expect((await read(await call("list_tasks", { action_id: "不明" }))).isError).toBe(true);
+  expect((await read(await call("attach_preparation", {
+    task_id: id, action_id: action, expected_updated_at: "今日", summary: "要点",
+  }))).isError).toBe(true);
+  expect(calls).toHaveLength(2);
+});
+
+it("一歩を読めない接続で全件取得や別の権限に切り替えない", async () => {
+  const { call, calls } = connection({ fm_mcp_preparation_target: { error: "insufficient_scope" } });
+  expect((await call("list_tasks", { action_id: crypto.randomUUID() })).status).toBe(403);
+  expect(calls.map(c => c.name)).toEqual(["fm_mcp_preparation_target"]);
+});
+
 it("新しい道具は一覧の後ろに足し、書く道具と読む道具を見分けられる", () => {
   const added = toolList().slice(4);
   expect(added.map(tool => [tool.name, tool.annotations.readOnlyHint])).toEqual([

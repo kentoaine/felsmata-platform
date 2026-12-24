@@ -121,6 +121,8 @@ export const nodeRow = z.object({
   done_at: timestamp.nullable(),
   origin: z.enum(["ai", "user"]),
   phase_key: z.string().nullable(),
+  prep_requested: z.boolean().optional(),
+  progress_percent: z.literal([0, 25, 50, 75]).optional(),
   ...actionSize.shape,
 });
 export type NodeRow = z.infer<typeof nodeRow>;
@@ -132,7 +134,8 @@ export const planningFields = taskRow.pick({
 }).extend({ updated_at: timestamp.optional() });
 export const planningNode = nodeRow.pick({
   id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, phase_key: true,
-}).extend(actionSize.shape).extend({ prep_requested: z.boolean().optional() });
+  prep_requested: true, progress_percent: true,
+}).extend(actionSize.shape);
 /** 分解のときに AI が作った選択式の質問のうち、本人がまだ答えていないもの。 */
 export const taskQuestionRow = z.object({
   id: uuid,

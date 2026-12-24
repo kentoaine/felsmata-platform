@@ -143,12 +143,13 @@ describe("場所の記憶を効かせた配置", () => {
     ]);
   });
 
-  it("帰宅後は家で重い作業を置かず、軽い作業だけにする", async () => {
+  it("帰宅後は家で重い作業を置かず、軽い作業を夜遅くに分けずに終える", async () => {
     const night = { ...day, now: at("19:00") };
     expect(focus(await buildDayPlan(night)).map(block => block.taskId)).toEqual(["slides", "mail"]);
     const plan = await buildDayPlan({ ...night, events, places, placePreferences: memories });
     expect(plan.reasonKey).toBe("place_avoid");
-    expect(focus(plan)).toEqual([{ at: "21:45", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } }]);
+    expect(focus(plan)).toEqual([{ at: "19:00", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } }]);
+    expect(plan.blocks.find(block => block.taskId === "mail")?.end).toBe(ms("19:25"));
   });
 
   it("向く場所の空きを先に使い、通話では「時刻 場所で 行動」と言える", async () => {

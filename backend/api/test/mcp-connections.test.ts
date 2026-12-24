@@ -18,14 +18,16 @@ it("本人の有効な schedule 接続について、戻り先と予定の最終
   const connections = [grant, {
     ...grant, id: crypto.randomUUID(), redirect_host: "other.example", last_schedule_read_at: "2026-12-16T06:35:00+09:00",
   }];
-  const db = fakeDb(connections.map((row) => ({ ...row, client_id: "internal" })));
+  const db = fakeDb(connections.map((row, i) => ({ ...row, client_id: "internal", scope: i ? "schedule context" : "schedule" })));
   const response = await request("GET", origin + path);
   expect(response.status).toBe(200);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
-  expect(await response.json()).toEqual({ serverUrl: origin + "/mcp", connections });
+  expect(await response.json()).toEqual({
+    serverUrl: origin + "/mcp", connections: connections.map((row, i) => ({ ...row, can_prepare: i === 1 })),
+  });
   const url = db.mock.calls[0]?.[0];
   expect(url?.pathname).toBe("/rest/v1/fm_mcp_grants");
-  expect(url?.searchParams.get("select")).toBe("id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at");
+  expect(url?.searchParams.get("select")).toBe("id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at,scope");
   expect(url?.searchParams.get("scope")).toBe("like.schedule*");
   expect(url?.searchParams.get("revoked_at")).toBe("is.null");
 });

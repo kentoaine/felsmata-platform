@@ -56,7 +56,7 @@ export const dayInput = z.object({
   tiredAt: busyInterval.shape.start.optional(),
   lighterUntil: busyInterval.shape.end.optional(),
   declined: z.strictObject({ actionId: z.uuid().toLowerCase(), until: busyInterval.shape.end }).array().optional(),
-  /** 明日から `through`（その日を含む）までの予定。題名は要らない。今日から14日より先は切る。 */
+  /** 明日から `through`（その日を含む）までの時間帯。最長6週間。 */
   future: z.object({
     through: z.iso.date(),
     busy: busyInterval.array().max(500),
