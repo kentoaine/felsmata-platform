@@ -285,14 +285,14 @@ private struct TaskQuestionRow: View {
                     ProgressView().frame(minWidth: 44, minHeight: 44).accessibilityLabel("送信中")
                 } else {
                     Button { submit(.dismiss) } label: {
-                        Text("聞かないで")
+                        Text("このまま進める")
                             .font(.footnote)
                             .foregroundStyle(Theme.text2)
                             .fixedSize()
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityHint(question.text)
+                    .accessibilityHint("回答せずにこの質問を閉じます")
                 }
             }
             ViewThatFits(in: .horizontal) {

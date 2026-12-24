@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct TaskAddSheet: View {
+    private enum Field: Hashable { case title, quantity }
+
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -10,7 +12,7 @@ struct TaskAddSheet: View {
     @State private var saveFailed = false
     @State private var calendar: TaskDateField?
     @State private var now = Date.now
-    @FocusState private var titleFocused: Bool
+    @FocusState private var focused: Field?
     let onAdded: (String?) -> Void
 
     init(category: String?, onAdded: @escaping (String?) -> Void) {
@@ -20,15 +22,16 @@ struct TaskAddSheet: View {
         _draft = State(initialValue: draft)
     }
 
-    private var spec: TaskKindDTO? { kinds.first { $0.kind == draft.fixedKind } }
+    private var spec: TaskKindDTO? { draft.kind.spec(in: kinds) }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     TextField("タスクの名前", text: $draft.title)
-                        .font(.system(size: 17, weight: .semibold))
-                        .focused($titleFocused)
+                        .font(.body.weight(.semibold))
+                        .focused($focused, equals: .title)
+                        .accessibilityHint("題名だけで追加できます")
                         .padding(.horizontal, 16)
                         .frame(minHeight: 50)
                         .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
@@ -76,7 +79,7 @@ struct TaskAddSheet: View {
             }
         }
         .task {
-            titleFocused = true
+            focused = .title
             kinds = await store.taskKinds() ?? []
         }
     }
@@ -86,7 +89,7 @@ struct TaskAddSheet: View {
         let due = draft.hasDue ? TaskMapping.dueText(draft.due, now: now) : "なし"
         return VStack(alignment: .leading, spacing: 4) {
             Button {
-                titleFocused = false
+                focused = nil
                 calendar = .deadline
             } label: {
                 timingRow("締切", symbol: "flag", value: due, indicator: "chevron.right")
@@ -102,7 +105,7 @@ struct TaskAddSheet: View {
                     draft.plannedAt = nil
                 }
                 Button(start == .automatic ? "開始時刻を固定" : "開始時刻を変更", systemImage: "pin") {
-                    titleFocused = false
+                    focused = nil
                     calendar = .start
                 }
             } label: {
@@ -141,43 +144,52 @@ struct TaskAddSheet: View {
 
     private var kindSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionTitle("作業の種類")
-            TaskKindPicker(kinds: kinds, selection: $draft.kind) { _ in draft.quantityText = "" }
-            if let spec, spec.allowsQuantity { quantityRow(spec) }
+            sectionTitle("作業の種類（任意）")
+            TaskKindPicker(kinds: kinds, selection: draft.kind) { kind in
+                focused = nil
+                draft.selectKind(kind)
+            }
+            if let spec, spec.allowsQuantity {
+                quantityRow(spec)
+                if !draft.quantityIsValid(in: spec) {
+                    Text("量は1〜\(spec.maxQuantity)の範囲で入力してください")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.text2)
+                }
+            }
         }
     }
 
     private func quantityRow(_ spec: TaskKindDTO) -> some View {
-        HStack(spacing: 8) {
-            Text("×").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text2).accessibilityHidden(true)
-            TextField("任意", text: $draft.quantityText)
-                .accessibilityLabel("量、単位は\(spec.unit)、1から\(spec.maxQuantity)まで")
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return layout {
+            TextField("量（任意）", text: $draft.quantityText)
+                .focused($focused, equals: .quantity)
+                .accessibilityLabel("量、任意、単位は\(spec.unit)、1から\(spec.maxQuantity)まで")
                 .keyboardType(.numberPad)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .monospacedDigit()
-                .multilineTextAlignment(.trailing)
-                .frame(width: 96)
                 .padding(.horizontal, 12)
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 44)
                 .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                 .onChange(of: draft.quantityText) { _, text in
                     let digits = TaskAddDraft.asciiDigits(text)
                     if digits != text { draft.quantityText = digits }
                 }
-            Text(spec.unit)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text2)
-            Spacer(minLength: 0)
-            Text("1〜\(spec.maxQuantity)")
-                .font(.system(size: 13, weight: .semibold))
+            Text("\(spec.unit)（1〜\(spec.maxQuantity)）")
+                .font(.subheadline)
                 .monospacedDigit()
-                .foregroundStyle(draft.quantityIsValid(in: spec) ? Theme.text3 : Theme.text2)
+                .foregroundStyle(Theme.text2)
+                .accessibilityHidden(true)
+                .layoutPriority(1)
         }
     }
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 13, weight: .bold))
+            .font(.footnote.bold())
             .foregroundStyle(Theme.text3)
             .accessibilityAddTraits(.isHeader)
     }

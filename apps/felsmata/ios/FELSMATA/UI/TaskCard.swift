@@ -17,6 +17,7 @@ struct TaskCard: View {
 
     private var busy: Bool { store.editingTrees.contains(task.id) }
     private var canSwipe: Bool { !editingTitle && !busy }
+    private var openQuestion: String? { !isOpen && !task.isDone ? task.questions.first?.text : nil }
 
     private func perform(_ action: TaskSwipe.Action) {
         swipe.close()
@@ -100,6 +101,15 @@ struct TaskCard: View {
                         .accessibilityHidden(true)
                 }
                 timing
+                if let openQuestion {
+                    Label(openQuestion, systemImage: "bubble.left")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Theme.text2)
+                        .lineLimit(2)
+                        .padding(.bottom, 8)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }),
                    spread.remainingActions != nil {
                     SpreadStrip(spread: spread).padding(.bottom, 8).allowsHitTesting(false)
@@ -145,7 +155,7 @@ struct TaskCard: View {
         .accessibilityLabel(isOpen ? "詳細を閉じる" : task.title)
         .accessibilityValue([task.category, task.progress.total == 0 ? "行動なし" : task.progress.spoken]
             .filter { !$0.isEmpty }.joined(separator: "、"))
-        .accessibilityHint(isOpen ? "" : "詳細を開く")
+        .accessibilityHint(isOpen ? "" : openQuestion.map { "詳細で回答できます。\($0)" } ?? "詳細を開く")
         .accessibilityActions {
             if canSwipe {
                 Button(task.isDone ? "未完了に戻す" : "完了にする") { perform(.completion) }

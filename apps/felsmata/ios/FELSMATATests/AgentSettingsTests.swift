@@ -61,6 +61,12 @@ struct AgentSettingsTests {
     @Test func preparationPromptIdentifiesOneActionWithoutCopyingItsTitleOrReadingEverything() throws {
         var action = TaskNode(id: UUID(), title: "この見出しをコピーしない", isAction: true, position: 1)
         let text = try #require(AgentRequest.preparation(for: action))
+        for prompt in [text, AgentRequest.preparation.prompt, AgentPrompts.schedule] {
+            for scope in ["この一歩", "修正箇所", "投稿文の案", "提出条件", "解き直す順", "主張と根拠の図",
+                          "前回との差", "投稿・予約・提出・納品は私がするので実行しない"] {
+                #expect(prompt.contains(scope))
+            }
+        }
         for expected in [action.id.uuidString, "list_tasks", "action_id", "schedule と context", "expected_updated_at",
                          "指定できない", "私が選ぶまで保存しない", "再試行せず", "stale", "秘密", "外部への送信・変更・購入は禁止"] {
             #expect(text.contains(expected))

@@ -23,6 +23,58 @@ struct TaskKindDTO: Codable, Equatable, Identifiable {
 
     var id: String { kind }
     var allowsQuantity: Bool { unit != "分" }
+
+    var phasePreview: String? {
+        let core = phases.filter { !$0.skippable }
+        let names = (core.isEmpty ? phases : core)
+            .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let last = names.last else { return nil }
+        var examples = Array(names.prefix(2))
+        if names.count > 2 { examples.append(last) }
+        return examples.joined(separator: "、")
+    }
+}
+
+extension TaskKindDTO {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try fields.decode(String.self, forKey: .kind)
+        label = try fields.decode(String.self, forKey: .label)
+        unit = try fields.decode(String.self, forKey: .unit)
+        defaultQuantity = try fields.decode(Int.self, forKey: .defaultQuantity)
+        maxQuantity = try fields.decode(Int.self, forKey: .maxQuantity)
+        phases = try fields.decodeIfPresent([Phase].self, forKey: .phases) ?? []
+    }
+}
+
+struct TaskKindSection: Identifiable {
+    private enum Group: String, CaseIterable {
+        case study = "学業・試験"
+        case research = "研究・発表"
+        case media = "動画・SNS"
+        case other = "その他"
+
+        init(_ kind: String) {
+            switch kind {
+            case "report", "lab_report", "problemset", "coursework", "exam": self = .study
+            case "literature", "slides", "rehearsal", "seminar", "progress", "meeting": self = .research
+            case "youtube", "reel", "social_post": self = .media
+            default: self = .other
+            }
+        }
+    }
+
+    let title: String
+    let kinds: [TaskKindDTO]
+    var id: String { title }
+
+    static func grouped(_ kinds: [TaskKindDTO]) -> [Self] {
+        let byGroup = Dictionary(grouping: kinds) { Group($0.kind) }
+        return Group.allCases.compactMap { group in
+            byGroup[group].map { Self(title: group.rawValue, kinds: $0) }
+        }
+    }
 }
 
 extension String {
@@ -74,6 +126,10 @@ struct TaskAddDraft: Equatable {
         case none
         case auto
         case fixed(String)
+
+        func spec(in kinds: [TaskKindDTO]) -> TaskKindDTO? {
+            kinds.first { self == .fixed($0.kind) }
+        }
     }
 
     var title = ""
@@ -89,6 +145,12 @@ struct TaskAddDraft: Equatable {
     var fixedKind: String? {
         if case .fixed(let kind) = kind { return kind }
         return nil
+    }
+
+    mutating func selectKind(_ selection: Kind) {
+        guard kind != selection else { return }
+        kind = selection
+        quantityText = ""
     }
 
     /// 全角の数字は半角に直し、0〜9 以外は落とす。貼り付けや外付けキーボードで混ざる全角・漢数字を保存できない状態で残さない。

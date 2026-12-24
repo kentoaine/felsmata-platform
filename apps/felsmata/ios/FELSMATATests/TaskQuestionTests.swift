@@ -166,6 +166,21 @@ private actor FailFirstAnswer {
 
 @MainActor
 extension TaskListingTests {
+    @Test func aCollapsedTaskOffersOneOptionalQuestion() async throws {
+        let store = try #require(SampleData.store(server: SampleServer()))
+        await store.load()
+        let task = try #require(store.tasks.first { !$0.questions.isEmpty && !$0.isDone })
+        let first = try #require(task.questions.first)
+        let card = TaskCard(task: task, isOpen: false, undo: nil, swipe: .constant(.closed), toggle: {}, retain: {})
+            .environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(card, height: 480)
+        defer { window.isHidden = true }
+        let elements = accessibilityElements(in: host.view)
+        let button = try #require(elements.first { $0.accessibilityLabel == task.title })
+        #expect(button.accessibilityHint == "詳細で回答できます。\(first.text)")
+        #expect(!elements.contains { $0.accessibilityLabel == first.text })
+    }
+
     @Test(arguments: [false, true])
     func aFailedQuestionShowsAnErrorAndAcceptsAnotherTap(dismiss: Bool) async throws {
         let server = SampleServer()
@@ -185,7 +200,7 @@ extension TaskListingTests {
             host.view.layoutIfNeeded()
             return accessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
         }
-        let label = dismiss ? "聞かないで" : question.options[0]
+        let label = dismiss ? "このまま進める" : question.options[0]
         try #require(element(label)?.accessibilityActivate() == true)
         let message = "送信を確認できません。もう一度押してください"
         let error = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in element(message) != nil }, object: nil)

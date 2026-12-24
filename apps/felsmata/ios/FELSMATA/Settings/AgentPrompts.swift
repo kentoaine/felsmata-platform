@@ -65,6 +65,7 @@ enum AgentRequest: String, CaseIterable {
         case .context:
             request = """
             get_context_request で不足を確認し、私との会話から進行中の仕事の背景・目的、依存関係（先に必要な作業や返事待ち）、期日を整理して。\
+            私の担当範囲、済んだ工程、成果物の条件を残して。動画編集と投稿、論文紹介と進捗報告を混ぜないで。\
             私が話した事実（basis は user_said）と推測（inferred）を分け、分からないことや不明な日時は補わないで。\
             share_context の items に kind は project、statement は短い1文で、最大20件の候補を渡して。\
             created の候補だけを新規として知らせて。私が FELSMATA で選ぶまで計画や通話に使わないで。
@@ -84,6 +85,7 @@ enum AgentRequest: String, CaseIterable {
         return once("""
         list_tasks に action_id \(action.id.uuidString) を指定して、この一歩だけの下準備をして。\
         指定できない、対象がない、完了済み、資料がある場合は止めて。全件や別の予定を読まないで。
+        \(AgentPrompts.preparationScope)
         この作業で既に読める資料から事実と推測を分け、要点と根拠のある HTTPS リンクを私に見せて。\
         私が選ぶまで保存しないで。選んだ要点とリンクだけ attach_preparation で付けて。\
         保存前に同じ action_id で再取得し、対象と updated_at が変わっていないことを確認して。\
@@ -105,10 +107,16 @@ enum AgentRequest: String, CaseIterable {
 }
 
 enum AgentPrompts {
+    fileprivate static let preparationScope = """
+    この一歩で必要な資料と、私が次に決める点を分けて。動画編集なら不足素材と修正箇所、SNSなら投稿文の案、課題なら提出条件と資料の該当箇所、\
+    試験なら解き直す順、論文紹介なら主張と根拠の図、進捗報告なら前回との差と相談点に絞って。投稿・予約・提出・納品は私がするので実行しないで。
+    """
+
     fileprivate static let pendingPreparations = """
     list_tasks の requested_only と action_id、attach_preparation の expected_updated_at に対応していなければ、全件取得で代用せず、下準備の取得と保存を止めて私に知らせて。\
     get_schedule の preparations に載らない、期限が遠いものや期限のないものも含め、list_tasks(requested_only:true) で私が指定した未着の依頼を確認して。\
     対象は各タスクの未完で資料がない行動のうち、ノードが prep_requested:true のものだけ。\
+    \(preparationScope)
     私が選んだ資料だけ、行動ごとに list_tasks(action_id:その行動のid) で保存直前の状態を照合して。\
     同じタスク・行動で再取得したノードも prep_requested:true で、未完・未着かつ updated_at が変わっていない場合だけ、タスクの id を task_id、行動の id を action_id、\
     最新の updated_at を expected_updated_at にそのまま指定して attach_preparation でタスクに付けて。\
