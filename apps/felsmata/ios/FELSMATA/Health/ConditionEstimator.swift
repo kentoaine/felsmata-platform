@@ -52,17 +52,20 @@ enum ConditionEstimator {
             return ConditionEstimate(score: nil, level: nil, sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
         }
         let score = clamp(judged.reduce(0) { $0 + $1.0 * $1.1 } / totalWeight)
-        return ConditionEstimate(score: score, level: level(score: score, pastScores: history.suffix(levelBaselineDays).compactMap(\.score)),
+        let comparable = history.suffix(levelBaselineDays).filter { today.hasSameSources(as: $0) }
+        return ConditionEstimate(score: score, level: level(score: score, pastScores: comparable.compactMap(\.score)),
                                  sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
     }
 
     // MARK: - 睡眠
 
     static func sleepAxis(today: DailyMetrics, history: [DailyMetrics], needMinutes: Double) -> ConditionAxis {
-        guard let slept = today.sleepMinutes else {
-            return ConditionAxis(kind: .sleep, status: history.contains { $0.sleepMinutes != nil } ? .waiting : .none)
+        guard let slept = today.validSleepMinutes else {
+            let seen = history.contains { $0.sleepSource == today.sleepSource && $0.validSleepMinutes != nil }
+            return ConditionAxis(kind: .sleep, status: seen ? .waiting : .none)
         }
-        let prior = history.suffix(sleepBaselineNights).compactMap(\.sleepMinutes)
+        let nights = history.suffix(sleepBaselineNights).filter { $0.sleepSource == today.sleepSource }
+        let prior = nights.compactMap(\.validSleepMinutes)
         guard prior.count >= minimumSleepNights else {
             return ConditionAxis(kind: .sleep, status: .learning(remainingDays: minimumSleepNights - prior.count))
         }
@@ -70,7 +73,7 @@ enum ConditionEstimator {
         let reference = max(sleepFloorMinutes, usual)
         let shortfall = needMinutes > 0 ? mean(prior.map { max(0, needMinutes - $0) }) : 0
         let debtPenalty = min(10, shortfall / 6)
-        let midpoints = (history.suffix(sleepBaselineNights - 1) + [today]).compactMap(midpointMinutes)
+        let midpoints = (nights.suffix(sleepBaselineNights - 1) + [today]).compactMap(midpointMinutes)
         let spread = midpoints.count < 4 ? nil : deviation(midpoints)
         let regularityPenalty = spread.map { 10 * scale($0, from: 30, to: 120) } ?? 0
         let score = clamp(usualScore + (slept - reference) / 60 * 20 - debtPenalty - regularityPenalty)
@@ -86,21 +89,22 @@ enum ConditionEstimator {
 
     static func recoveryAxis(today: DailyMetrics, history: [DailyMetrics]) -> ConditionAxis {
         let past = history.suffix(recoveryBaselineDays)
-        let hrvPast = past.compactMap(\.hrv).filter { $0 > 0 }.map(log)
-        let heartPast = past.compactMap(\.restingHeartRate)
-        let hrvToday = today.hrv.flatMap { $0 > 0 ? log($0) : nil }
-        guard hrvToday != nil || today.restingHeartRate != nil else {
+        let hrvPast = past.filter { $0.hrvSource == today.hrvSource }.compactMap(\.validHRV).map(log)
+        let heartPast = past.filter { $0.restingHeartRateSource == today.restingHeartRateSource }.compactMap(\.validHeartRate)
+        let hrvToday = today.validHRV.map(log)
+        let heartToday = today.validHeartRate
+        guard hrvToday != nil || heartToday != nil else {
             return ConditionAxis(kind: .recovery, status: hrvPast.isEmpty && heartPast.isEmpty ? .none : .waiting)
         }
         let hrv = hrvToday.flatMap { value in zScore(value, hrvPast, floor: 0.05).map { (z: $0, change: exp(value - mean(hrvPast)) - 1) } }
-        let heart = today.restingHeartRate.flatMap { value in zScore(value, heartPast, floor: 1).map { (z: $0, change: value - mean(heartPast)) } }
+        let heart = heartToday.flatMap { value in zScore(value, heartPast, floor: 1).map { (z: $0, change: value - mean(heartPast)) } }
         let combined: Double
         switch (hrv, heart) {
         case let (hrv?, heart?): combined = 0.6 * hrv.z - 0.4 * heart.z
         case let (hrv?, nil): combined = hrv.z
         case let (nil, heart?): combined = -heart.z
         case (nil, nil):
-            let comparable = switch (hrvToday, today.restingHeartRate) {
+            let comparable = switch (hrvToday, heartToday) {
             case (.some, nil): hrvPast.count
             case (nil, .some): heartPast.count
             default: max(hrvPast.count, heartPast.count)

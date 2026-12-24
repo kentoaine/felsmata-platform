@@ -24,6 +24,19 @@ struct TaskQuestion: Identifiable, Equatable {
     }
 }
 
+enum ActionCheckpoint: Int, CaseIterable {
+    case none = 0, started = 25, halfway = 50, finishing = 75
+
+    var title: String {
+        switch self {
+        case .none: "未着手に戻す"
+        case .started: "少し進んだ"
+        case .halfway: "半分できた"
+        case .finishing: "あと少し"
+        }
+    }
+}
+
 struct TaskNode: Codable, Identifiable, Equatable {
     let id: UUID
     var parentId: UUID?
@@ -39,13 +52,25 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var minutes: Int?
     var splittable: Bool?
     var preparation: Preparation?
+    var prepRequested: Bool?
+    var progressPercent: Int?
 
     var completedWithoutDate = false
     var isSkippedPhase = false
     var done: Bool { doneAt != nil || completedWithoutDate }
+    var awaitingPreparation: Bool { isAction && !done && prepRequested == true && preparation == nil }
+    var checkpoint: ActionCheckpoint? {
+        guard isAction, !done, let progressPercent else { return nil }
+        return ActionCheckpoint(rawValue: progressPercent)
+    }
+    var progressText: String? {
+        guard let checkpoint, checkpoint != .none else { return nil }
+        return checkpoint.title
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt, minutes, splittable, preparation
+        case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt, minutes, splittable
+        case preparation, prepRequested, progressPercent
     }
 
     static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {

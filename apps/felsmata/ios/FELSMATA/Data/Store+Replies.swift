@@ -39,6 +39,33 @@ extension Store {
         }
     }
 
+    @discardableResult
+    func pauseForToday(_ taskID: UUID, paused: Bool) async -> String? {
+        let now = sources.now()
+        guard let task = task(taskID), task.canPauseForToday(at: now),
+              replies.held == nil, focus?.taskID != taskID, !schedulingStopped else { return nil }
+        let before = currentPlan(at: now)
+        let card = nowCard
+        replies.setPaused(paused, taskID: taskID, at: now)
+        if paused {
+            if let current = placeSuggestions.current, current.start.taskID == taskID { placeSuggestions.dismiss(current) }
+            if database.owner != nil { FocusReminders.withdraw(taskID) }
+        }
+        replies.note = nil
+        let accepted = await replan(holding: card, now: now)
+        guard Timestamp.planDay(sources.now()) == Timestamp.planDay(now) else { return nil }
+        if accepted, let plan = currentPlan(at: now) {
+            if let before {
+                replies.note = PlanChange.line(from: before, to: plan, now: now, taskID: taskID)
+            } else {
+                replies.note = "新しい配分に更新しました"
+            }
+        } else {
+            replies.note = "新しい配分はまだ届いていません"
+        }
+        return replies.note
+    }
+
     /// 端末の中だけに置く。通信に失敗したときも、疲れた直後は休みを出す。
     func feel(_ feeling: DayReplies.Feeling) async {
         let now = sources.now()

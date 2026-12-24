@@ -189,6 +189,7 @@ enum MetricMerge {
             }
             if sources.hrv == "oura" { row.hrv = night?.hrv }
             if sources.restingHeartRate == "oura" { row.restingHeartRate = night?.restingHeartRate }
+            row.recordSources(sources)
             byDay[day] = row
         }
         return byDay.values.sorted { $0.day < $1.day }

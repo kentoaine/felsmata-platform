@@ -168,6 +168,7 @@ final class Store {
         let merged = MetricMerge.merge(apple: await sources.healthMetrics(30), oura: ouraNights, sources: sourcesInUse)
         let day = Timestamp.day(now, calendar: calendar)
         var todayRow = merged.first { $0.day == day } ?? DailyMetrics(day: day)
+        todayRow.recordSources(sourcesInUse)
         if sources.calendarAvailable() {
             let load = ScheduleLoad.measure(events: events, awakeFrom: awakeFrom, awakeTo: awakeTo,
                                             lateFrom: startOfDay.addingTimeInterval(21 * 3600))
@@ -190,10 +191,12 @@ final class Store {
             updated.eventCount = old?.eventCount
             updated.lateEventCount = old?.lateEventCount
             updated.longestBusyMinutes = old?.longestBusyMinutes
-            updated.score = old?.score
-            updated.sleepScore = old?.sleepScore
-            updated.recoveryScore = old?.recoveryScore
-            updated.scheduleScore = old?.scheduleScore
+            if let old, row.hasSameSources(as: old) {
+                updated.score = old.score
+                updated.sleepScore = old.sleepScore
+                updated.recoveryScore = old.recoveryScore
+                updated.scheduleScore = old.scheduleScore
+            }
             byDay[row.day] = updated
         }
         var history: [DailyMetrics] = []

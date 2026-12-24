@@ -95,17 +95,17 @@ struct SamplePlanner {
                 let size = Self.sizes[action.title] ?? (25, 1)
                 let level = bands.last { $0.start <= cursor.timeIntervalSince1970 * 1000 }?.band ?? 1
                 let longest = light || size.need > level + 1 ? 10 : size.need == level + 1 ? 25 : 50
-                let whole = action.splittable == false ? action.minutes : nil
-                let minutes = whole ?? min(size.minutes, longest)
+                let remaining = action.sampleRemaining(minutes: action.minutes ?? size.minutes)
+                let minutes = action.splittable == false ? remaining : min(remaining, longest)
                 let start = fit(cursor, minutes: minutes, events: input.events)
                 guard start.addingTimeInterval(Double(minutes) * 60) <= windDown else { break }
                 let first = decision.blocks.isEmpty
                 decision.blocks.append(.init(
                     actionId: action.id, taskId: task.id, title: action.title, start: start.timeIntervalSince1970 * 1000,
-                    end: start.timeIntervalSince1970 * 1000 + Double(minutes) * 60_000, part: .init(more: whole == nil && minutes < size.minutes),
-                    need: size.need, reasons: first ? reasons(task, minutes: minutes, input: input) : [], starter: minutes == 10 && size.minutes > 10))
+                    end: start.timeIntervalSince1970 * 1000 + Double(minutes) * 60_000, part: .init(more: minutes < remaining),
+                    need: size.need, reasons: first ? reasons(task, minutes: minutes, input: input) : [], starter: minutes == 10 && remaining > 10))
                 cursor = start.addingTimeInterval(Double(minutes + (size.need > level ? 10 : 5)) * 60)
-                if minutes < size.minutes { break }
+                if minutes < remaining { break }
             }
         }
         if let first = decision.blocks.first {

@@ -120,12 +120,24 @@ enum HomeCopy {
 
 /// 計画を組み直した前後の違いを1行にする。
 enum PlanChange {
-    static func line(from before: DayPlanDTO, to after: DayPlanDTO, now: Date) -> String {
-        guard let old = before.decision?.blocks, let new = after.decision?.blocks else { return "計画はそのまま" }
+    static func line(from before: DayPlanDTO, to after: DayPlanDTO, now: Date, taskID: UUID? = nil) -> String {
+        guard let previousBlocks = before.decision?.blocks, let blocks = after.decision?.blocks else { return "計画の変更は確認できません" }
+        let old = previousBlocks.filter { taskID == nil || $0.taskId == taskID }
+        let new = blocks.filter { taskID == nil || $0.taskId == taskID }
         let previous = first(old), current = first(new)
         let removed = previous.filter { current[$0.key] == nil }.values.sorted { $0.start < $1.start }
         if let piece = removed.first {
+            if !new.contains(where: { $0.taskId == piece.taskId }),
+               let day = after.spread?.first(where: { $0.taskId == piece.taskId })?.days.first(where: {
+                   $0.date > after.date && (($0.actionCount ?? 0) > 0 || ($0.minutes ?? 0) > 0)
+               }), let date = Timestamp.date(day: day.date, calendar: Timestamp.planCalendar) {
+                let when = TaskMapping.dueText(date, now: now, calendar: Timestamp.planCalendar)
+                return "「\(piece.title)」のタスクは\(when)に再開予定"
+            }
             return "「\(piece.title)」\(removed.count > 1 ? "ほか\(removed.count - 1)つ" : "")は今日から外した"
+        }
+        if let added = current.values.filter({ previous[$0.actionId] == nil }).min(by: { $0.start < $1.start }) {
+            return "「\(added.title)」を今日の計画に追加"
         }
         let kept = previous.values.sorted { $0.start < $1.start }.compactMap { piece in current[piece.actionId].map { (piece, $0) } }
         if let (_, moved) = kept.first(where: { abs($1.start - $0.start) >= 30 * 60_000 }) {

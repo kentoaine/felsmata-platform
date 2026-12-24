@@ -77,7 +77,7 @@ extension Store {
         input.dayStart = Self.dayStart(metrics, now: now)
         input.tiredAt = replies.tiredAt(at: now)
         input.lighterUntil = replies.lighterUntil(at: now)
-        let declined = replies.declinedActions(at: now)
+        let declined = replies.exclusions(for: tasks, at: now)
         input.declined = declined.isEmpty ? nil : declined
         if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
         return (input, schedule)

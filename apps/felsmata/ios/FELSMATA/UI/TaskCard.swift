@@ -11,17 +11,12 @@ struct TaskCard: View {
     @State private var confirmsDeletion = false
     @State private var editingTitle = false
     @State private var title = ""
-    @State private var calendar: CalendarField?
+    @State private var calendar: TaskDateField?
     @State private var saveError: String?
     @FocusState private var titleFocused: Bool
 
     private var busy: Bool { store.editingTrees.contains(task.id) }
     private var canSwipe: Bool { !editingTitle && !busy }
-
-    private enum CalendarField: String, Identifiable {
-        case deadline, start
-        var id: Self { self }
-    }
 
     private func perform(_ action: TaskSwipe.Action) {
         swipe.close()
@@ -59,19 +54,9 @@ struct TaskCard: View {
                     save(.start(date), failure: "始める時刻を保存できませんでした")
                 }
             case .deadline:
-                NavigationStack {
-                    TaskCalendar(date: task.dueAt) { day in
-                        if let date = TaskDeadline.date(on: day, preserving: task.dueAt) { saveDeadline(date) }
-                    }
-                    .padding(.horizontal, 16)
-                    .navigationTitle("締切")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { Button("閉じる") { calendar = nil } }
-                        ToolbarItem(placement: .confirmationAction) { Button("締切なし") { saveDeadline(nil) } }
-                    }
+                TaskDeadlinePicker(dueAt: task.dueAt) { date in
+                    save(.deadline(date), failure: "締切を保存できませんでした")
                 }
-                .presentationDetents([.height(480), .large])
             }
         }
         .contextMenu {
@@ -234,7 +219,7 @@ struct TaskCard: View {
             saveError = nil
             calendar = .deadline
         } label: {
-            Label(task.due, systemImage: "flag")
+            Label(task.dueAt == nil ? "締切なし" : "\(task.due)まで", systemImage: "flag")
                 .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -243,18 +228,20 @@ struct TaskCard: View {
         .disabled(busy)
         return Group {
             if !task.isDone {
+                let start = TaskStartStatus(task.plannedAt, now: .now)
                 let planned = Button {
                     swipe.close()
                     saveError = nil
                     calendar = .start
                 } label: {
-                    Label(task.start ?? "始める時刻", systemImage: "clock")
-                        .foregroundStyle(task.start == nil ? Theme.text2 : Theme.action)
+                    Label(start.text, systemImage: start == .automatic ? "calendar.badge.clock" : "pin")
+                        .foregroundStyle(start.isUpcoming ? Theme.action : Theme.text2)
                         .frame(minWidth: 44, minHeight: 44, alignment: .leading)
                         .contentShape(Rectangle())
                 }
-                .accessibilityLabel(task.start.map { "\($0)に始める" } ?? "始める時刻を設定")
-                .accessibilityHint("カレンダーで始める時刻を変更")
+                .accessibilityLabel(start.accessibilityLabel)
+                .accessibilityValue(start.isUpcoming ? "固定" : start.text)
+                .accessibilityHint(start == .automatic ? "必要なときだけ開始時刻を固定できます" : "開始時刻の変更や固定の解除ができます")
                 .accessibilityIdentifier("task-start")
                 .disabled(busy)
                 ViewThatFits(in: .horizontal) {
@@ -280,11 +267,6 @@ struct TaskCard: View {
         guard editingTitle, !busy, let value = TaskField.title.validated(title) else { return }
         editingTitle = false
         if value != task.title { save(TaskPatch(title: value), failure: "題名を保存できませんでした") }
-    }
-
-    private func saveDeadline(_ date: Date?) {
-        calendar = nil
-        if date != task.dueAt { save(.deadline(date), failure: "締切を保存できませんでした") }
     }
 
     private func save(_ patch: TaskPatch, failure: String) {

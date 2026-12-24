@@ -89,6 +89,16 @@ struct DayDecisionTests {
         #expect(node.preparation?.links.map(\.absoluteString) == ["https://example.com/a"])
         let bare = try APIClient.decoder.decode(TaskNode.self, from: Data(#"{"id":"\#(first)","title":"見出し","is_action":true,"position":0,"minutes":null,"preparation":null}"#.utf8))
         #expect(bare.minutes == nil && bare.preparation == nil)
+        #expect(!bare.awaitingPreparation)
+        var waiting = try APIClient.decoder.decode(TaskNode.self, from: Data(#"""
+        {"id":"\#(first)","title":"見出し","is_action":true,"position":0,"prep_requested":true}
+        """#.utf8))
+        #expect(waiting.awaitingPreparation)
+        waiting.preparation = node.preparation
+        #expect(!waiting.awaitingPreparation && !waiting.done)
+        waiting.preparation = nil
+        waiting.doneAt = Date(timeIntervalSince1970: 1_797_000_000)
+        #expect(!waiting.awaitingPreparation)
         let task = UUID(), own = UUID(), other = UUID()
         let row = try APIClient.decoder.decode(TaskDTO.self, from: Data(#"""
         {"id":"\#(task)","title":"資料","goal":"","load":"normal","status":"open","source":"manual","created_at":"2026-12-12T00:00:00Z",

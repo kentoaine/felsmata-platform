@@ -73,8 +73,6 @@ extension LifeBlock.Kind {
 }
 
 extension LifeBlock.Schedule {
-    static let weekdayNames = ["日", "月", "火", "水", "木", "金", "土"]
-
     static func weekdayText(_ weekdays: Set<Int>) -> String {
         (1...7).filter { weekdays.contains($0) }.map { weekdayNames[$0 - 1] }.joined(separator: "・")
     }

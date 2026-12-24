@@ -54,6 +54,7 @@ extension Store {
     }
 
     func focusTarget(from notification: FocusReminders.Start) -> FocusTarget? {
+        guard maySuggest(notification, at: sources.now()) else { return nil }
         let taskID = notification.taskID
         let planned = plan?.blocks.first { $0.kind == "focus" && $0.taskId == taskID }?.stepId
         let selected = nowCard.piece.flatMap { $0.taskId == taskID ? $0.actionId : nil }

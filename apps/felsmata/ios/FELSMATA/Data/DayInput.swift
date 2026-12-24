@@ -57,7 +57,7 @@ struct DayInput: Encodable {
     }
 }
 
-/// 数日先の空き。題名は入れない。
+/// 確認できた最終日と、それまでの予定の時間帯。題名は入れない。
 struct FutureInput: Encodable, Equatable {
     var through: String
     var busy: [FutureBusyInterval]

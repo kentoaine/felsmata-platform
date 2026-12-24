@@ -1,6 +1,6 @@
 import Foundation
 
-/// 今日の入力に足す「負荷を抑える印」と「数日先の空き」。計画日ごとに端末で組み立て、サーバーには送るだけで保存しない。
+/// 今日の負荷を抑える印と、6週間分の予定の時間帯。計画日ごとに端末で組み立てる。
 struct Lookahead {
     var day = ""
     var easeToday = false
@@ -9,7 +9,7 @@ struct Lookahead {
 }
 
 extension Store {
-    /// 月経の傾向と数日先の予定を読み直す。周期の日付はこの関数の中だけで使い、どこにも残さない。
+    /// 月経の傾向と先の予定を読み直す。周期の日付はこの関数の中だけで使い、どこにも残さない。
     func refreshLookahead(now: Date) async {
         let calendar = Calendar.current
         let day = Timestamp.day(now, calendar: calendar)

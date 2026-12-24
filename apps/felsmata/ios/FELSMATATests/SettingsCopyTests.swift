@@ -127,7 +127,8 @@ struct SettingsCopyTests {
         for phrase in ["出先", "その他", "着信の予約", "集中の記録", "作業の提案"] {
             #expect(SettingsCopy.placeDetails.contains(phrase))
         }
-        for phrase in ["このiPhoneの中で文字にして", "音声はサーバーに送らず", "OpenAI"] {
+        for phrase in ["このiPhoneの中で文字にして", "音声はサーバーに送らず", "録音日（日本時間）", "OpenAI",
+                       "オンにした後", "1件ずつ確認", "受信から24時間"] {
             #expect(SettingsCopy.watchRecording.contains(phrase))
         }
         let speech = Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") as? String
@@ -170,6 +171,8 @@ struct SettingsCopyTests {
         }
         let calendar = Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String
         #expect(calendar?.contains(SettingsCopy.calendarSharing) == true)
+        #expect(calendar?.contains(SettingsCopy.calendarWindows) == true)
+        #expect(SettingsCopy.calendarWindows.contains("最長6週間") && FutureBusy.days == 42)
         for key in ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"] {
             let usage = Bundle.main.object(forInfoDictionaryKey: key) as? String
             #expect(usage?.contains(SettingsCopy.placeSharing) == true)

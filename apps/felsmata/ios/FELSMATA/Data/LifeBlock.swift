@@ -40,6 +40,8 @@ struct LifeBlock: Codable, Equatable, Identifiable {
     }
 
     enum Schedule: Codable, Equatable {
+        static let weekdayNames = ["日", "月", "火", "水", "木", "金", "土"]
+
         /// 曜日は Calendar の weekday（日曜が 1）、時刻は東京の 0 時からの分。
         case weekly(weekdays: Set<Int>, startMinute: Int, endMinute: Int)
         case once(start: Date, end: Date)

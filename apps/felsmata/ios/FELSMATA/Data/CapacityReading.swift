@@ -10,6 +10,7 @@ struct CapacityReading: Equatable {
     var lighterUntil: Date?
     var decision: DayDecision?
     var now: Date
+    var hasSleepRecord = false
 
     /// 疲れたと答えてから、軽い作業だけにする長さ。
     static let tiredSpan: TimeInterval = 90 * 60
@@ -29,7 +30,7 @@ struct CapacityReading: Equatable {
         }
         let seen: String? = switch sleep {
         case .short, .veryShort: "睡眠短め"
-        case .unknown: "記録なし"
+        case .unknown: sleepWord
         case .usual: nil
         }
         guard shapesPlan else { return seen ?? "ふだんどおり" }
@@ -42,7 +43,7 @@ struct CapacityReading: Equatable {
         case .usual: "ふだんどおり"
         case .short: "ふだんより短め"
         case .veryShort: "ふだんよりかなり短め"
-        case .unknown: "記録なし"
+        case .unknown: hasSleepRecord ? "比較の準備中" : "記録なし"
         }
     }
 
@@ -64,13 +65,20 @@ struct CapacityReading: Equatable {
         } else if let lighterUntil {
             lines.append("\(ClockTime.text(lighterUntil))までは軽いものか、10分だけ")
         }
-        if !decision.restKnown { lines.append("睡眠の記録がないので、控えめに見積もり") }
+        if !decision.restKnown {
+            lines.append(hasSleepRecord ? "睡眠を比較できるまで、控えめに見積もり" : "睡眠の記録がないので、控えめに見積もり")
+        }
         if highestAhead <= 1 {
             lines.append("このあとは軽い作業が中心")
         } else if highestAhead == 2 || shared == .short || shared == .veryShort {
             lines.append("重い作業は1回25分まで")
         }
-        if let limit = decision.limitMinutes, limit > 0 { lines.append("今日の作業は合わせて\(ClockTime.duration(minutes: limit))まで") }
+        if let limit = decision.limitMinutes, limit > 0 {
+            lines.append("今日の作業量の目安は\(ClockTime.duration(minutes: limit))")
+            if let used = decision.usedMinutes, used >= 0 {
+                lines.append("実績とこのあとの予定で\(ClockTime.duration(minutes: used))")
+            }
+        }
         return lines.isEmpty ? ["ふだんどおりの組み方"] : lines
     }
 }
@@ -78,9 +86,11 @@ struct CapacityReading: Equatable {
 extension Store {
     var capacity: CapacityReading {
         let now = sources.now()
-        return CapacityReading(sleep: RestLevel.judge(metrics: metrics, day: Timestamp.planDay(now)), shared: sharedRest(at: now),
+        let day = Timestamp.planDay(now)
+        return CapacityReading(sleep: RestLevel.judge(metrics: metrics, day: day), shared: sharedRest(at: now),
                                feeling: replies.feeling(at: now), lighterUntil: replies.lighterUntil(at: now),
-                               decision: plan?.decision, now: now)
+                               decision: currentPlan(at: now)?.decision, now: now,
+                               hasSleepRecord: metrics.last(where: { $0.day == day })?.validSleepMinutes != nil)
     }
 
     /// 余力を見に行く入口。どこから来てもホームのシートで開く。

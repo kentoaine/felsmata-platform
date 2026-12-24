@@ -6,6 +6,10 @@ struct OnboardingView: View {
 
     enum Step: Int, CaseIterable {
         case welcome, about, sleep, calls, permissions, categories, tasks, finish
+
+        func canContinue(lifestyle: String?) -> Bool {
+            self != .about || lifestyle != nil
+        }
     }
 
     static let lifestyles = ["学生", "大学院生", "会社員", "フリーランス", "その他"]
@@ -108,7 +112,7 @@ struct OnboardingView: View {
             .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
         }
         .disabled(saving)
-        .dimmedWhenDisabled(step == .about && lifestyle == nil)
+        .dimmedWhenDisabled(!step.canContinue(lifestyle: lifestyle))
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
         .accessibilityIdentifier("onboarding-next")
@@ -123,7 +127,7 @@ struct OnboardingView: View {
         case .calls: return "こっちから電話を鳴らしていい？"
         case .permissions: return "つなぐと、ちょうどいい計画が作れるよ。"
         case .categories: return "どんなことに時間を使ってる？"
-        case .tasks: return "いま使っているタスク管理があれば、持ってこよう。"
+        case .tasks: return "いまの仕事を持ってこよう。「つぎへ」でスキップできるよ。"
         case .finish: return "あとは電話で。いま抱えていることを聞かせて。"
         }
     }
@@ -191,13 +195,17 @@ struct OnboardingView: View {
                 permission("calendar", "カレンダー") { await CalendarReader().requestAccess() }
                 permission("mic", "通話用のマイク") { await CapturePermissions.requestMicrophonePermission() }
                 permission("waveform", "Watch 録音の文字起こし") { await WatchLink.shared.requestSpeechAccess() }
-                Text(SettingsCopy.watchRecording).font(.footnote).foregroundStyle(Theme.text2)
+                if granted.contains("Watch 録音の文字起こし") || CapturePermissions.isSpeechReady {
+                    WatchExtractionToggle().font(.subheadline)
+                    Text(SettingsCopy.watchRecording).font(.footnote).foregroundStyle(Theme.text2)
+                }
             }
         case .categories:
             ChipFlow(options: Self.categoryOptions, selected: chosenCategories) { name in
                 if chosenCategories.contains(name) { chosenCategories.remove(name) } else if chosenCategories.count < 6 { chosenCategories.insert(name) }
             }
         case .tasks:
+            OnboardingAgentStart()
             TaskImportView()
         case .finish:
             VStack(spacing: 10) {

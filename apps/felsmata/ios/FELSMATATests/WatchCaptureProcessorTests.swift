@@ -76,6 +76,25 @@ struct WatchCaptureProcessorTests {
         #expect(!result.deferred)
     }
 
+    @Test(arguments: [0, 1])
+    func localRecognitionDoesNotSendBeforeConsentOrAfterWithdrawal(allowedChunks: Int) async {
+        var attempts = 0
+        var saved: String?
+        let memo = String(repeating: "あ", count: CaptureChunking.maxCharacters + 20)
+        let result = await WatchCaptureProcessor.processDetailed(
+            id: UUID(),
+            onTranscribed: { saved = $0 },
+            mayRegister: { attempts < allowedChunks },
+            transcribe: { .text(memo) },
+            registerChunk: { _, _ in
+                attempts += 1
+                return []
+            }
+        )
+        #expect(attempts == allowedChunks)
+        #expect(saved == memo && result.transcript == memo && result.deferred)
+    }
+
     @Test func cancellationDuringExtractionDefersWithTranscriptPreserved() async {
         var saved = ""
         let work = Task {

@@ -1,0 +1,163 @@
+import Foundation
+
+extension TaskItem {
+    func nextStep(in decision: DayDecision?, excluding declined: Set<UUID>) -> TaskNode? {
+        guard !isDone else { return nil }
+        func pending(_ piece: DayDecision.Piece) -> TaskNode? {
+            guard piece.taskId == id, !declined.contains(piece.actionId) else { return nil }
+            return pendingAction(piece.actionId)
+        }
+        switch decision?.next {
+        case .start(let piece), .wait(let piece):
+            if let action = pending(piece) { return action }
+        default: break
+        }
+        if let first = decision?.blocks.filter({ pending($0) != nil }).min(by: { $0.start < $1.start }) {
+            return pendingAction(first.actionId)
+        }
+        return actions.first { !$0.done && !declined.contains($0.id) }
+    }
+
+    func canPauseForToday(at now: Date) -> Bool {
+        guard !isDone, let end = LifeBlockSchedule.planWindow(now: now)?.upperBound,
+              actions.contains(where: { !$0.done }) else { return false }
+        if let dueAt, dueAt <= end { return false }
+        if let plannedAt, plannedAt >= now { return false }
+        return true
+    }
+}
+
+struct TaskHorizon: Equatable {
+    enum State: Equatable {
+        case overdue, short, tight, placed, partial, pending, unscheduled, refreshing
+
+        var message: String {
+            switch self {
+            case .overdue: "締切を過ぎています"
+            case .short: "入りきらない作業があります"
+            case .tight: "締切までの余白が少なめです"
+            case .partial: "読み込めた範囲までの仮案です"
+            case .pending: "まだ置けていない作業があります。次の見直しで調整します"
+            case .unscheduled: "開始時刻は指定しなくて大丈夫です"
+            case .refreshing: "新しい配分をまだ確認できません"
+            case .placed: "進み具合に合わせて組み直します"
+            }
+        }
+
+        var needsAttention: Bool { self == .overdue || self == .short || self == .tight }
+    }
+
+    struct Day: Identifiable, Equatable {
+        let id: String
+        let label: String
+        let starts: Int
+        let continues: Bool
+
+        var text: String {
+            if continues { return "続き" }
+            return starts > 0 ? "\(starts)つ" : "作業あり"
+        }
+    }
+
+    struct Week: Identifiable, Equatable {
+        let id: String
+        let label: String
+        var days: [Day]
+        var starts: Int { days.reduce(0) { $0 + $1.starts } }
+        var summary: String {
+            if starts == 0 { return label + (days.allSatisfy(\.continues) ? "に続き" : "に作業") }
+            return "\(label) \(starts)つ"
+        }
+    }
+
+    struct Goal: Identifiable, Equatable {
+        let id: UUID
+        let title: String
+        let dueAt: Date?
+        let deadline: String
+        let remaining: Int
+        let next: String?
+        let state: State
+        let weeks: [Week]
+
+        var summary: String {
+            if state.needsAttention || weeks.isEmpty { return state.message }
+            let parts = weeks.prefix(2).map(\.summary)
+            let prefix = state == .partial || state == .pending ? "仮案　" : ""
+            return prefix + parts.joined(separator: "　") + (weeks.count > 2 ? "　…" : "")
+        }
+    }
+
+    let goals: [Goal]
+    var featured: Goal? { goals.first }
+
+    init(tasks: [TaskItem], plan: DayPlanDTO?, now: Date, failed: Bool = false, declined: Set<UUID> = []) {
+        let today = Timestamp.planDay(now)
+        let current = !failed && plan?.date == today ? plan : nil
+        let spreads = Dictionary((current?.spread ?? []).map { ($0.taskId, $0) }, uniquingKeysWith: { first, _ in first })
+        let risks = Dictionary((current?.decision?.outlooks ?? []).map { ($0.taskId, $0) }, uniquingKeysWith: { first, _ in first })
+        let next = current?.decision?.blocks.first?.taskId
+        goals = tasks.compactMap { task -> Goal? in
+            guard !task.isDone else { return nil }
+            let pending = task.actions.filter { !$0.done }
+            let spread = spreads[task.id].flatMap { item -> SpreadDTO? in
+                guard item.dueAt == task.dueAt, item.remainingActions == nil || item.remainingActions == pending.count else { return nil }
+                return item
+            }
+            let weeks = Self.weeks(spread?.days ?? [], today: today)
+            let risk = risks[task.id].flatMap { risk in
+                risk.dueDate == task.dueAt && (spreads[task.id] == nil || spread != nil) ? risk.outlook : nil
+            }
+            let state: State
+            if let due = task.dueAt, due <= now || risk == .overdue { state = .overdue }
+            else if task.dueAt == nil { state = .unscheduled }
+            else if risk == .short { state = .short }
+            else if risk == .tight { state = .tight }
+            else if let spread {
+                if !spread.horizonComplete || risk == .unknown { state = .partial }
+                else if (spread.unplacedActions ?? 0) > 0 || (spread.unplacedMinutes ?? 0) > 0 { state = .pending }
+                else { state = weeks.isEmpty ? .refreshing : .placed }
+            } else { state = .refreshing }
+            let deadline = task.dueAt.map { due in
+                let timed = ClockTime.minutes(due) != 23 * 60 + 59
+                return TaskMapping.dueText(due, now: now, includingTime: timed) + "まで"
+            } ?? "締切なし"
+            let action = task.nextStep(in: current?.decision, excluding: declined)
+            return Goal(id: task.id, title: task.title, dueAt: task.dueAt, deadline: deadline,
+                        remaining: pending.count, next: action?.title, state: state, weeks: weeks)
+        }.sorted { left, right in
+            if left.state.needsAttention != right.state.needsAttention { return left.state.needsAttention }
+            if left.dueAt != right.dueAt { return (left.dueAt ?? .distantFuture) < (right.dueAt ?? .distantFuture) }
+            if left.id == next || right.id == next { return left.id == next && right.id != next }
+            return left.id.uuidString < right.id.uuidString
+        }
+    }
+
+    static func weeks(_ placements: [SpreadDayDTO], today: String) -> [Week] {
+        let calendar = Timestamp.planCalendar
+        guard let anchor = Timestamp.date(day: today, calendar: calendar) else { return [] }
+        let elapsed = (calendar.component(.weekday, from: anchor) + 5) % 7
+        guard let monday = calendar.date(byAdding: .day, value: -elapsed, to: anchor) else { return [] }
+        var result: [Week] = []
+        for item in placements.sorted(by: { $0.date < $1.date }) {
+            guard item.date >= today, (item.actionCount ?? 0) > 0 || (item.minutes ?? 0) > 0,
+                  let date = Timestamp.date(day: item.date, calendar: calendar),
+                  Timestamp.day(date, calendar: calendar) == item.date,
+                  let offset = calendar.dateComponents([.day], from: monday, to: date).day,
+                  let start = calendar.date(byAdding: .day, value: offset / 7 * 7, to: monday) else { continue }
+            let id = Timestamp.day(start, calendar: calendar)
+            let day = Day(id: item.date, label: Self.shortDate(date, calendar: calendar),
+                          starts: max(0, item.actionCount ?? 0), continues: item.actionCount == 0)
+            if result.last?.id == id { result[result.count - 1].days.append(day) }
+            else {
+                let label = offset < 7 ? "今週" : offset < 14 ? "来週" : Self.shortDate(start, calendar: calendar) + "の週"
+                result.append(Week(id: id, label: label, days: [day]))
+            }
+        }
+        return result
+    }
+
+    private static func shortDate(_ date: Date, calendar: Calendar) -> String {
+        "\(calendar.component(.month, from: date))/\(calendar.component(.day, from: date))"
+    }
+}

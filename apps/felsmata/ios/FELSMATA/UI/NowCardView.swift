@@ -46,7 +46,9 @@ struct NowCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Label("\(piece.minutes)分", systemImage: "timer").monospacedDigit()
-                if piece.part.more { Text(HomeCopy.more).foregroundStyle(Theme.text2) }
+                if let progress = node?.progressText {
+                    Text(progress).foregroundStyle(Theme.text2)
+                } else if piece.part.more { Text(HomeCopy.more).foregroundStyle(Theme.text2) }
             }
             .font(.subheadline.weight(.semibold))
             .padding(.top, 4)
@@ -56,10 +58,9 @@ struct NowCardView: View {
             .font(.subheadline)
             .foregroundStyle(Theme.text2)
             .fixedSize(horizontal: false, vertical: true)
-        if task?.preparation(for: piece.actionId) != nil {
-            Label(HomeCopy.prepared, systemImage: "doc.text")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.lavender)
+        if let node, node.awaitingPreparation || node.preparation != nil || task?.preparation != nil {
+            PreparationLink(node: node, general: task?.preparation)
+                .id(node.id)
         }
         if starting {
             PrimaryButton(HomeCopy.start, symbol: "play.fill") { store.startNow(piece) }

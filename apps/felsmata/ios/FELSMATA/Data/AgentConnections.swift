@@ -38,15 +38,15 @@ final class AgentConnections {
         return [now] + dates.filter { $0 > now }.sorted()
     }
 
-    func reload() async {
+    func reload(offerPairingIfEmpty: Bool = true) async {
         expirePairing(at: .now)
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        await fetchConnections()
+        await fetchConnections(offerPairingIfEmpty: offerPairingIfEmpty)
     }
 
-    private func fetchConnections() async {
+    private func fetchConnections(offerPairingIfEmpty: Bool = true) async {
         do {
             let response: McpConnectionsResponse = try await api.get("/v1/mcp/connections")
             serverURL = response.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,7 +56,7 @@ final class AgentConnections {
             }
             connections = response.connections
             loadFailed = serverURL.isEmpty
-            if connections.isEmpty, pairing == .idle, !loadFailed { await issuePairing() }
+            if offerPairingIfEmpty, connections.isEmpty, pairing == .idle, !loadFailed { await issuePairing() }
         } catch {
             loadFailed = true
         }

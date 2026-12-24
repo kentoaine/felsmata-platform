@@ -123,6 +123,24 @@ private final class SuggestionFixture {
 
 @MainActor
 struct PlaceSuggestionTests {
+    @Test func aPausedTaskCannotReturnFromAnOldPlaceOfferEvenAfterRelaunch() async throws {
+        let fixture = try SuggestionFixture()
+        let store = fixture.store
+        await store.suggestHere(.arrived, now: fixture.now)
+        let old = try #require(store.placeSuggestions.current)
+        store.replies.setPaused(true, taskID: fixture.task, at: fixture.now)
+        #expect(store.focusTarget(from: old.start) == nil)
+        await store.respond(to: old, with: .accepted)
+        #expect(store.focus == nil)
+        #expect(store.placeSuggestions.current == nil)
+        store.tasks = []
+        await store.suggestHere(.arrived, now: fixture.now)
+        let body = try await fixture.post(1)
+        #expect((body["pausedTaskIds"] as? [String]) == [fixture.task.uuidString.lowercased()])
+        #expect(store.placeSuggestions.current == nil)
+        #expect(fixture.delivered == [old])
+    }
+
     @Test func arrivalPostsKindAndNextStartAndUsesTheReturnedNotice() async throws {
         let fixture = try SuggestionFixture()
         fixture.events = [fixture.event(-60, 60), fixture.event(7200, 8000), fixture.event(3600, 5400)]

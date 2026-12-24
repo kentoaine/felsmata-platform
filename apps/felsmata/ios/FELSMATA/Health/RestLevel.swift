@@ -11,12 +11,12 @@ enum RestLevel: String, Codable, Equatable {
 
     /// 基準は6時間と、昨夜より前の7夜の中央値の長いほう。昨夜か基準が無ければ「わからない」。
     static func judge(metrics: [DailyMetrics], day: String) -> RestLevel {
-        func recorded(_ minutes: Double?) -> Double? { minutes.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
-        guard let today = EaseSignal.dayIndex(day),
-              let slept = recorded(metrics.first { $0.day == day }?.sleepMinutes) else { return .unknown }
+        guard let today = EaseSignal.dayIndex(day), let night = metrics.first(where: { $0.day == day }),
+              let slept = night.validSleepMinutes else { return .unknown }
         let before = metrics.compactMap { row -> Double? in
-            guard let index = EaseSignal.dayIndex(row.day), (today - baselineNights..<today).contains(index) else { return nil }
-            return recorded(row.sleepMinutes)
+            guard row.sleepSource == night.sleepSource, let index = EaseSignal.dayIndex(row.day),
+                  (today - baselineNights..<today).contains(index) else { return nil }
+            return row.validSleepMinutes
         }
         guard before.count >= minimumNights, let usual = EaseSignal.median(before) else { return .unknown }
         let shortage = max(floorMinutes, usual) - slept

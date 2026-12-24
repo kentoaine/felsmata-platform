@@ -95,16 +95,37 @@ struct FutureBusyTests {
         #expect(input.busy.last?.noTaskOnly == true)
     }
 
-    @Test func limitsToFiveHundredAndSpansFourteenDays() {
+    @Test func aSixWeekWindowOnlyAdvertisesDaysWithCompleteData() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let window = FutureBusy.window(now: now)
-        let events = (0..<600).map { index in
-            BusyInterval(start: window.lowerBound.addingTimeInterval(Double(index) * 60), end: window.lowerBound.addingTimeInterval(Double(index) * 60 + 30), title: "")
+        let start = window.lowerBound
+        #expect(window.upperBound.timeIntervalSince(start) == 42 * 86_400)
+        let events = (0..<500).map { index in
+            let time = start.addingTimeInterval(Double(index) * 60)
+            return BusyInterval(start: time, end: time.addingTimeInterval(30), title: "")
         }
-        let input = FutureBusy.input(calendarEvents: events, blocks: [], now: now)
-
+        let boundary = start.addingTimeInterval(86_400)
+        let later = BusyInterval(start: boundary, end: boundary.addingTimeInterval(900), title: "")
+        let input = FutureBusy.input(calendarEvents: [later] + events.reversed(), blocks: [], now: now)
         #expect(input.busy.count == 500)
-        #expect(window.upperBound.timeIntervalSince(window.lowerBound) == 14 * 86_400)
+        #expect(input.busy.allSatisfy { $0.end <= boundary })
+        #expect(input.through == Timestamp.planDay(start))
+
+        let block = LifeBlock(kind: .experiment, schedule: .once(start: start, end: start.addingTimeInterval(60)))
+        let missing = FutureBusy.input(calendarEvents: events, blocks: [block], now: now)
+        #expect(missing.busy.isEmpty)
+        #expect(missing.through == Timestamp.planDay(now))
+    }
+
+    @Test func acceptsExactlyFiveHundredAndClipsTheOuterEdges() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let window = FutureBusy.window(now: now)
+        let event = BusyInterval(start: window.lowerBound.addingTimeInterval(-1),
+                                 end: window.upperBound.addingTimeInterval(1), title: "")
+        let input = FutureBusy.input(calendarEvents: Array(repeating: event, count: 500), blocks: [], now: now)
+        #expect(input.busy.count == 500)
+        #expect(input.through == Timestamp.planDay(window.upperBound.addingTimeInterval(-1)))
+        #expect(input.busy.allSatisfy { $0.start == window.lowerBound && $0.end == window.upperBound })
     }
 
     @Test func eventsOutsideTheWindowAreDropped() {

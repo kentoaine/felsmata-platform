@@ -1,6 +1,23 @@
 import Foundation
 
 extension Store {
+    func currentPlan(at now: Date) -> DayPlanDTO? {
+        guard !planFailed, !failed, plan?.date == Timestamp.planDay(now) else { return nil }
+        return plan
+    }
+
+    var taskHorizon: TaskHorizon {
+        let now = sources.now()
+        let declined = Set(replies.exclusions(for: tasks, at: now).map(\.actionId))
+        return TaskHorizon(tasks: tasks, plan: currentPlan(at: now), now: now, declined: declined)
+    }
+
+    func nextStep(for task: TaskItem) -> TaskNode? {
+        let now = sources.now()
+        let declined = Set(replies.exclusions(for: [task], at: now).map(\.actionId))
+        return task.nextStep(in: currentPlan(at: now)?.decision, excluding: declined)
+    }
+
     /// ホームの1枚。計画が古い日のものなら使わない。
     var nowCard: NowCard {
         replies.held ?? resolvedCard
@@ -9,7 +26,7 @@ extension Store {
     var resolvedCard: NowCard {
         let now = sources.now()
         guard let plan, let decision = plan.decision, plan.date == Timestamp.planDay(now) else { return planFailed || failed ? .failed : .loading }
-        return NowCard.resolve(decision, tasks: tasks, declined: Set(replies.declinedActions(at: now).map(\.actionId)), now: now)
+        return NowCard.resolve(decision, tasks: tasks, declined: Set(replies.exclusions(for: tasks, at: now).map(\.actionId)), now: now)
     }
 
     /// 今やること、または次に始まる行動。
@@ -24,37 +41,77 @@ extension Store {
         let now = now ?? sources.now()
         planRequest += 1
         let request = planRequest
+        let paused = replies.pausedTaskIDs(at: now)
+        let needsListFirst = !paused.isEmpty && (reloadingTasks || !paused.isSubset(of: tasks.map(\.id)))
+        var list: TasksResponse?
+        if needsListFirst {
+            list = try? await api.get("/v1/tasks")
+            guard !Task.isCancelled, !schedulingStopped, request == planRequest else { return false }
+            guard let list else {
+                await planUnavailable(at: now, rows: taskRows)
+                return false
+            }
+            apply(list, now: now)
+        }
+        let activeRequest = planRequest
         let body = planRequestBody(now: now)
         async let result: DayPlanDTO? = try? api.send("POST", "/v1/plan/today", body.input)
-        let list: TasksResponse? = reloadingTasks ? try? await api.get("/v1/tasks") : nil
+        if reloadingTasks && !needsListFirst { list = try? await api.get("/v1/tasks") }
         let response = await result
-        guard !Task.isCancelled, !schedulingStopped, request == planRequest, !reloadingTasks || list != nil else { return false }
-        guard let day = response else {
-            planFailed = true
-            if let owner = database.owner, isLoaded || list != nil {
-                await FocusReminders.schedule(plan: nil, tasks: list?.tasks ?? taskRows, owner: owner, focusing: focus != nil)
-            }
-            await updateQuestionNotice()
+        guard !Task.isCancelled, !schedulingStopped, activeRequest == planRequest else { return false }
+        guard let day = response, !reloadingTasks || list != nil else {
+            await planUnavailable(at: now, rows: list?.tasks ?? taskRows)
             return false
         }
-        adopt(day, from: body.schedule, now: now, tasks: list)
+        adopt(day, from: body.schedule, now: now, tasks: needsListFirst ? nil : list)
         if let owner = database.owner {
-            await FocusReminders.schedule(plan: plan, tasks: taskRows, owner: owner, focusing: focus != nil)
+            await FocusReminders.schedule(plan: plan, tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
         }
         await updateQuestionNotice()
         return !Task.isCancelled && !schedulingStopped
     }
 
+    func reminderRows(_ rows: [TaskDTO], at now: Date) -> [TaskDTO] {
+        let paused = mutedTasks(at: now)
+        return rows.filter { !paused.contains($0.id) || ($0.plannedAt ?? .distantPast) >= now }
+    }
+
+    private func planUnavailable(at now: Date, rows: [TaskDTO]) async {
+        planFailed = true
+        if let owner = database.owner, isLoaded || !rows.isEmpty {
+            await FocusReminders.schedule(plan: nil, tasks: reminderRows(rows, at: now), owner: owner, focusing: focus != nil)
+        }
+        await updateQuestionNotice()
+    }
+
+    private var shortages: [DayDecision.Outlook] {
+        let plan = currentPlan(at: sources.now())
+        return (plan?.decision?.outlooks ?? []).filter { outlook in
+            guard let task = task(outlook.taskId), !task.isDone, task.dueAt == outlook.dueDate else { return false }
+            if let count = plan?.spread?.first(where: { $0.taskId == task.id })?.remainingActions,
+               count != task.progress.total - task.doneCount { return false }
+            return outlook.shortageMinutes > 0 || outlook.outlook == .overdue
+        }
+    }
+
+    func shortage(for taskID: UUID) -> DayDecision.Outlook? {
+        shortages.first { $0.taskId == taskID }
+    }
+
     /// 足りない締切を1つだけ。足りない分が無ければ、過ぎた締切を出す。
     var shortage: DayDecision.Outlook? {
-        let open = (plan?.decision?.outlooks ?? []).filter { task($0.taskId)?.isDone == false }
+        let open = shortages
         return open.first { $0.shortageMinutes > 0 } ?? open.first { $0.outlook == .overdue }
     }
 
     /// 今やることの1枚に出した分を除いた、このあとの並び。
     func laterToday(after card: NowCard) -> [Slot] {
+        let now = sources.now()
         var slots = timeline.filter { slot in
-            slot.state != .past && slot.target.map { task($0.taskID)?.pendingAction($0.nodeID) != nil } != false
+            guard slot.state != .past else { return false }
+            guard let target = slot.target else { return true }
+            guard let task = task(target.taskID), task.pendingAction(target.nodeID) != nil else { return false }
+            return !replies.isPaused(task, at: now)
         }
         if let target = card.piece?.target, let shown = slots.firstIndex(where: { $0.target == target }) { slots.remove(at: shown) }
         return slots

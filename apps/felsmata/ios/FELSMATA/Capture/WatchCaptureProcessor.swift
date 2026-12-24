@@ -82,6 +82,7 @@ enum WatchCaptureProcessor {
         id: UUID,
         savedTranscript: String? = nil,
         onTranscribed: ((String) -> Void)? = nil,
+        mayRegister: () -> Bool = { true },
         transcribe: () async -> CaptureTranscript,
         registerChunk: (UUID, String) async throws -> [WatchCandidate]
     ) async -> CaptureProcessResult {
@@ -118,7 +119,7 @@ enum WatchCaptureProcessor {
         var seen: Set<UUID> = []
         do {
             for chunk in chunks {
-                guard !Task.isCancelled else {
+                guard !Task.isCancelled, mayRegister() else {
                     return CaptureProcessResult(outcome: .apiFailed, detail: nil, deferred: true, transcript: text)
                 }
                 let tasks = try await registerChunk(chunk.captureID, chunk.text)

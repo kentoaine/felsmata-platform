@@ -199,6 +199,13 @@ enum FocusReminders {
 
     private static func historyKey(_ owner: UUID) -> String { "focus.reminders.\(owner.uuidString)" }
 
+    static func withdraw(_ taskID: UUID) {
+        let ids = [prefix + taskID.uuidString]
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
     @MainActor static func cancelPending(owner: UUID?) async {
         writing?.cancel()
         await writing?.value

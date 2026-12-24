@@ -31,9 +31,9 @@ actor SampleServer {
         self.offline = offline
         connections = [
             McpConnection(id: UUID(), clientName: "資料を探す AI", redirectHost: "research.example",
-                          createdAt: now.addingTimeInterval(-300), lastUsedAt: now, lastScheduleReadAt: nil),
+                          createdAt: now.addingTimeInterval(-300), lastUsedAt: now, lastScheduleReadAt: nil, canPrepare: true),
             McpConnection(id: UUID(), clientName: "仕事の AI", redirectHost: "work.example",
-                          createdAt: now.addingTimeInterval(-172_800), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-600)),
+                          createdAt: now.addingTimeInterval(-172_800), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-600), canPrepare: false),
             McpConnection(id: UUID(), clientName: "読書の AI", redirectHost: "reading.example",
                           createdAt: now.addingTimeInterval(-259_200), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-172_800)),
         ]

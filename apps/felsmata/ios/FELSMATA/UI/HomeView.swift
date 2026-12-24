@@ -29,9 +29,10 @@ struct HomeView: View {
                     VStack(spacing: 12) {
                         if opened, let question { QuestionCard(question: question) }
                         NowCardView(card: card)
-                        if let outlook = store.shortage { ShortageCard(outlook: outlook) }
+                        TaskHorizonView()
                         if !opened, let question { QuestionCard(question: question) }
-                        if let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
+                        if question == nil, let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
+                           store.maySuggest(prompt.start, at: store.sources.now()),
                            prompt.start.taskID != card.piece?.taskId || prompt.start.nodeID != card.piece?.actionId {
                             PlaceSuggestionCard(prompt: prompt)
                         }

@@ -17,6 +17,7 @@ final class DayReplies {
     struct Today: Codable, Equatable {
         var day = ""
         var declined: [Declined] = []
+        var pausedTasks: Set<UUID>?
         var lighterUntil: Date?
         var feeling: Feeling?
     }
@@ -72,6 +73,30 @@ final class DayReplies {
     func declinedActions(at now: Date) -> [Declined] {
         guard today.day == Timestamp.planDay(now) else { return [] }
         return today.declined.filter { $0.until > now }
+    }
+
+    func pausedTaskIDs(at now: Date) -> Set<UUID> {
+        today.day == Timestamp.planDay(now) ? today.pausedTasks ?? [] : []
+    }
+
+    func isPaused(_ task: TaskItem, at now: Date) -> Bool {
+        pausedTaskIDs(at: now).contains(task.id) && task.canPauseForToday(at: now)
+    }
+
+    func setPaused(_ paused: Bool, taskID: UUID, at now: Date) {
+        enter(now)
+        var ids = today.pausedTasks ?? []
+        if paused { ids.insert(taskID) } else { ids.remove(taskID) }
+        today.pausedTasks = ids.isEmpty ? nil : ids
+        save()
+    }
+
+    func exclusions(for tasks: [TaskItem], at now: Date) -> [Declined] {
+        let prior = declinedActions(at: now)
+        guard today.pausedTasks != nil, let end = LifeBlockSchedule.planWindow(now: now)?.upperBound else { return prior }
+        let paused = tasks.filter { isPaused($0, at: now) }.flatMap { $0.actions.filter { !$0.done }.map(\.id) }
+        let ids = Set(paused)
+        return prior.filter { !ids.contains($0.actionId) } + paused.map { Declined(actionId: $0, until: end) }
     }
 
     func lighterUntil(at now: Date) -> Date? {

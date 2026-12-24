@@ -28,7 +28,7 @@ struct QuickTaskDraft {
     }
 
     func input(categoryID: UUID?, now: Date = .now, calendar: Calendar = .current) -> NewTaskInput? {
-        let draft = TaskAddDraft(title: title, hasDue: dismissed == nil && suggestion?.starts != true,
+        let draft = TaskAddDraft(title: title, hasDue: suggestion?.starts == false,
                                  due: suggestion?.date ?? now, plannedAt: suggestion?.starts == true ? suggestion?.date : nil)
         guard draft.canSave(spec: nil, now: now) else { return nil }
         var input = draft.input(categoryID: categoryID, calendar: calendar)
@@ -42,7 +42,7 @@ struct QuickTaskDraft {
             (?: ^ | \h+ )
             (?:
                 (?<relative>明後日|明日|今日)
-                | (?<weekday>[日月火水木金土])曜日?
+                | (?:(?<week>再来週|来週)の?)? (?<weekday>[日月火水木金土])曜日?
                 | (?<month>[0-9０-９]{1,2})月(?<day>[0-9０-９]{1,2})日
             )?
             (?: \h* (?<hour>[0-9０-９]{1,2})時 (?<minute>半|[0-9０-９]{1,2}分)? )?
@@ -72,7 +72,15 @@ struct QuickTaskDraft {
             guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { return nil }
             parts = calendar.dateComponents([.year, .month, .day], from: day)
         } else if let weekday = match.weekday, let index = LifeBlock.Schedule.weekdayNames.firstIndex(of: String(weekday)) {
-            parts.weekday = index + 1
+            if let week = match.week {
+                guard let start = calendar.dateInterval(of: .weekOfYear, for: today)?.start else { return nil }
+                let weekdayOffset = (index + 1 - calendar.firstWeekday + 7) % 7
+                let days = (week == "来週" ? 7 : 14) + weekdayOffset
+                guard let day = calendar.date(byAdding: .day, value: days, to: start) else { return nil }
+                parts = calendar.dateComponents([.year, .month, .day], from: day)
+            } else {
+                parts.weekday = index + 1
+            }
         } else if let month = match.month, let day = match.day {
             guard let m = number(month), let d = number(day), (1...12).contains(m), (1...31).contains(d) else { return nil }
             parts.month = m

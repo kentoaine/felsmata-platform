@@ -87,6 +87,16 @@ struct CapacityReadingTests {
         for line in eased.changes { #expect(!line.contains("睡眠") && !line.contains("周期")) }
     }
 
+    @Test func separatesLearningFromMissingRecordsAndEstimatesFromWork() {
+        var state = reading(.unknown, restKnown: false)
+        state.hasSleepRecord = true
+        state.decision?.limitMinutes = 90
+        state.decision?.usedMinutes = 50
+        #expect(state.word == "比較の準備中・控えめ")
+        #expect(state.sleepWord == "比較の準備中")
+        #expect(state.changes == ["睡眠を比較できるまで、控えめに見積もり", "今日の作業量の目安は1時間30分", "実績とこのあとの予定で50分"])
+    }
+
     @Test func changesFollowTheDecisionOnly() {
         #expect(reading(.usual).changes == ["ふだんどおりの組み方"])
         #expect(reading(.short, bands: [2, 1]).changes == ["重い作業は1回25分まで"])

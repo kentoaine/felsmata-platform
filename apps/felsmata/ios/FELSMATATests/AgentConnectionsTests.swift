@@ -33,6 +33,7 @@ struct AgentConnectionsTests {
         await agents.reload()
         #expect(AgentPrompts.connect(agents.serverURL) != nil)
         #expect(agents.connections.map(\.redirectHost) == ["research.example", "work.example", "reading.example"])
+        #expect(agents.connections.map(\.canPrepare) == [true, false, nil])
         #expect(agents.connections.map { $0.scheduleStatus(at: now) } == [.waiting, .active, .possiblyStopped])
         #expect(agents.updateDates(from: now) == [now] + agents.connections.prefix(2).map(\.statusDeadline).sorted())
         #expect(await server.requests == ["GET /v1/mcp/connections"])
@@ -63,6 +64,9 @@ struct AgentConnectionsTests {
             try await store.api.delete("/v1/mcp/connections/\(connection.id.uuidString)")
         }
         let agents = store.agentConnections
+        await agents.reload(offerPairingIfEmpty: false)
+        #expect(agents.pairing == .idle)
+        #expect(await !server.requests.contains("POST /v1/mcp/pairing"))
         await agents.reload()
         #expect(agents.connections.isEmpty)
         guard case .available(let offer) = agents.pairing else {

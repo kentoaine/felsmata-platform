@@ -50,6 +50,13 @@ struct SampleTasks {
         ]
         rows[3].origin = .init(kind: "mail", label: "資料の案内", excerpt: "抜粋の表示例", url: "https://example.com/")
         scene?.arrange(&rows, now: now)
+        for index in rows.indices {
+            rows[index].fmTaskNodes = rows[index].fmTaskNodes?.map {
+                var node = $0
+                node.progressPercent = 0
+                return node
+            }
+        }
     }
 
     mutating func create(_ input: NewTaskInput) -> TaskDTO {
@@ -65,7 +72,7 @@ struct SampleTasks {
         task.decomposeFailed = false
         if task.goal.isEmpty { task.goal = task.title }
         if TaskTree(task.fmTaskNodes ?? []).actions.isEmpty {
-            task.fmTaskNodes = [TaskNode(id: UUID(), title: task.title, isAction: true, position: 0, origin: "ai")]
+            task.fmTaskNodes = [TaskNode(id: UUID(), title: task.title, isAction: true, position: 0, origin: "ai", progressPercent: 0)]
         }
     }
 
@@ -110,7 +117,7 @@ struct SampleTasks {
             }
             let title = options[option] + (question.position == 0 ? "と照合する" : "を添える")
             var nodes = task.fmTaskNodes ?? []
-            nodes.append(TaskNode(id: UUID(), title: title, isAction: true, position: nodes.count, origin: "ai"))
+            nodes.append(TaskNode(id: UUID(), title: title, isAction: true, position: nodes.count, origin: "ai", progressPercent: 0))
             task.fmTaskNodes = nodes
         } else if option != nil || dismiss != true {
             throw APIClient.Failure.server(status: 400, code: "invalid_input")
@@ -150,7 +157,8 @@ struct SampleTasks {
         }
         let name = try Self.checkedTitle(input.title, in: nodes, parent: input.parentId)
         let last = nodes.filter { $0.parentId == input.parentId }.map(\.position).max() ?? -1
-        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: name, isAction: true, position: last + 1, origin: "user"))
+        nodes.append(TaskNode(id: UUID(), parentId: input.parentId, title: name, isAction: true, position: last + 1,
+                              origin: "user", progressPercent: 0))
         rows[index].fmTaskNodes = nodes
     }
 
@@ -165,6 +173,7 @@ struct SampleTasks {
                 throw APIClient.Failure.server(status: 422, code: "invalid_node_change")
             }
             let original = nodes[i]
+            if let progress = patch.progressPercent { nodes[i].progressPercent = progress }
             if let title = patch.title {
                 nodes[i].title = try Self.checkedTitle(title, in: nodes, parent: original.parentId, except: id)
             }
@@ -194,47 +203,58 @@ struct SampleTasks {
 
     func plan(for input: SamplePlanner.Input, planner: SamplePlanner?) -> DayPlanDTO {
         var plan = plan(events: input.events.map { BusyInterval(start: $0.start, end: $0.end, title: "", noTaskOnly: $0.noTaskOnly) })
-        guard let decision = planner?.decide(rows, input: input, windDown: plan.windDownAt) else { return plan }
-        plan.decision = decision
-        plan.blocks = decision.blocks.map {
-            PlanBlock(kind: "focus", start: $0.start, end: $0.end, taskId: $0.taskId, stepId: $0.actionId, title: $0.title)
+        if let decision = planner?.decide(rows, input: input, windDown: plan.windDownAt) {
+            plan.decision = decision
+            plan.blocks = decision.blocks.map {
+                PlanBlock(kind: "focus", start: $0.start, end: $0.end, taskId: $0.taskId, stepId: $0.actionId, title: $0.title)
+            }
+            plan.nextAction = decision.blocks.first.map { PlannedAction(taskId: $0.taskId, nodeId: $0.actionId, title: $0.title, start: $0.start) }
         }
-        plan.nextAction = decision.blocks.first.map { PlannedAction(taskId: $0.taskId, nodeId: $0.actionId, title: $0.title, start: $0.start) }
+        let counts = Set(plan.blocks.compactMap(\.stepId))
+        plan.actionCount = counts.count
+        plan.spread = rows.filter { $0.status == "open" }.compactMap { spread(for: $0, placed: counts) }
         return plan
+    }
+
+    private func spread(for task: TaskDTO, placed ids: Set<UUID>) -> SpreadDTO? {
+        let remaining = TaskTree(task.fmTaskNodes ?? []).actions.filter { !$0.done }
+        guard !remaining.isEmpty else { return nil }
+        let today = Timestamp.planDay(now)
+        let placed = remaining.filter { ids.contains($0.id) }.count
+        let later = task.dueAt.map { Timestamp.planDay($0) > today } == true ? remaining.count - placed : 0
+        var days: [SpreadDayDTO] = []
+        if placed > 0 { days.append(.init(date: today, actionCount: placed)) }
+        if later > 0 { days.append(.init(date: Timestamp.planDay(now.addingTimeInterval(86_400)), actionCount: later)) }
+        return SpreadDTO(taskId: task.id, dueAt: task.dueAt, remainingActions: remaining.count, todayActions: placed,
+                         days: days, unplacedActions: remaining.count - placed - later, horizonComplete: true)
     }
 
     private func plan(events: [BusyInterval]) -> DayPlanDTO {
         let today = Timestamp.planDay(now)
-        let tomorrow = Timestamp.planDay(now.addingTimeInterval(86_400))
         var blocks: [PlanBlock] = []
-        var spread: [SpreadDTO] = []
         var next: PlannedAction?
         var times = [0, 150, 180].makeIterator()
-        var count = 0
         for task in rows where task.status == "open" {
             let remaining = TaskTree(task.fmTaskNodes ?? []).actions.filter { !$0.done }
             guard !remaining.isEmpty else { continue }
-            var placed = 0
             for action in remaining.prefix(task.plannedAt == nil ? 2 : 1) {
                 guard let offset = times.next() else { break }
                 let start = now.addingTimeInterval(TimeInterval(offset * 60)).timeIntervalSince1970 * 1000
-                let end = start + FocusSessionLog.focusSeconds * 1000
+                let end = start + Double(action.sampleRemaining(minutes: FocusSessionLog.focusMinutes)) * 60_000
                 if next == nil { next = PlannedAction(taskId: task.id, nodeId: action.id, title: action.title, start: start) }
                 blocks.append(PlanBlock(kind: "focus", start: start, end: end, taskId: task.id, stepId: action.id, title: action.title))
                 blocks.append(PlanBlock(kind: "break", start: end, end: end + FocusSessionLog.breakSeconds * 1000, title: ""))
-                placed += 1
             }
-            count += placed
-            let later = task.dueAt.map { Timestamp.planDay($0) > today } == true ? remaining.count - placed : 0
-            var days: [SpreadDayDTO] = []
-            if placed > 0 { days.append(SpreadDayDTO(date: today, actionCount: placed)) }
-            if later > 0 { days.append(SpreadDayDTO(date: tomorrow, actionCount: later)) }
-            spread.append(SpreadDTO(taskId: task.id, dueAt: task.dueAt, remainingActions: remaining.count, todayActions: placed,
-                                    days: days, unplacedActions: remaining.count - placed - later, horizonComplete: true))
         }
         let bedtime = Timestamp.planCalendar.startOfDay(for: now).addingTimeInterval(86_400)
         return DayPlanDTO(date: today, level: "steady", blocks: blocks, events: events, windDownAt: bedtime.addingTimeInterval(-3600),
-                          bedtimeAt: bedtime, sleepDebtMinutes: 40, spread: spread, actionCount: count, nextAction: next)
+                          bedtimeAt: bedtime, sleepDebtMinutes: 40, nextAction: next)
+    }
+}
+
+extension TaskNode {
+    func sampleRemaining(minutes: Int) -> Int {
+        max(5, (minutes * (100 - (progressPercent ?? 0)) + 99) / 100)
     }
 }
 #endif
