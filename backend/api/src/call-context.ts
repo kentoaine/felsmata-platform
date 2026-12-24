@@ -5,7 +5,7 @@ import { selectCallMemories } from "./call-memories";
 import { contextText } from "./context-items";
 import { canQuoteTask, subject } from "./question-text";
 import type { CurrentWeight } from "./call-weight";
-import type { CallPlanContext, DayPlan } from "./day-plan";
+import type { CallPlanContext, DayPlan, DayPlanInput, SpreadItem } from "./day-plan";
 import type { PlaceTag } from "./place-preferences";
 import type { CallKind, MemoryRow, ProfileRow, PlanningTask } from "./models";
 import { knownActionCount, taskActions } from "./task-actions";
@@ -19,6 +19,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   timeZone: string;
   profile: ProfileRow;
   plan: DayPlan;
+  declined?: DayPlanInput["declined"];
   tasks: PlanningTask[];
   categories: string[];
   recentSummaries: string[];
@@ -180,24 +181,50 @@ export function callQuestion(plan: DayPlan, now: number) {
   return q?.contact && (q.expiresAt === undefined || q.expiresAt > now) ? q : undefined;
 }
 
+function futureNote(item: SpreadItem | undefined, day: string, format: (date: string) => string) {
+  if (!item) return "";
+  const later = item.days.filter(d => d.date > day && d.minutes > 0);
+  const first = later[0], last = later.at(-1);
+  const next = first ? "、次の仮置き " + format(first.date) : "";
+  if (!item.horizonComplete) return next + "、締切までの予定は未取得";
+  if (item.unplacedMinutes > 0) return next + "、未配置の分あり";
+  return first && last && first !== last ? next + "、最後の仮置き " + format(last.date) : next;
+}
+
+function actionNote(task: PlanningTask, actionId: string | undefined, aiConsent: boolean) {
+  const node = task.fm_task_nodes?.find(n => n.id === actionId);
+  if (!node) return "";
+  const progress = node.progress_percent ? `・本人の記録${String(node.progress_percent)}%` : "";
+  if (!aiConsent || !node.prep_requested) return progress;
+  const received = task.fm_task_preparations?.some(p => p.node_id === actionId);
+  return progress + (received ? "・下準備が到着・作業は未完了" : "・下準備は依頼済み・未着");
+}
+
 export function buildCallVariables(input: CallContextInput, random = Math.random): CallVariables {
   const { plan, timeZone } = input;
   const now = Date.parse(input.now);
   const at = (iso: string | number) => clock(new Date(iso).toISOString(), timeZone);
-  const open = input.tasks.filter(t => t.status === "open" && !t.completed_at)
-    .map(task => ({ task, actions: taskActions(task) })).filter(t => t.actions.length);
+  const declined = new Set(input.declined?.filter(item => Date.parse(item.until) > now).map(item => item.actionId));
+  const open = input.tasks.filter(t => t.status === "open" && !t.completed_at).flatMap(task => {
+    const actions = taskActions(task);
+    const chosen = plan.decision.blocks.find(b => b.taskId === task.id)?.actionId;
+    const action = actions.find(a => a.id === chosen) ?? actions[0];
+    if (!action) return [];
+    const pause = input.pausedTasks?.has(task.id) ? "今日はここまで" : declined.has(action.id) ? "今は見送り" : null;
+    return [{ task, actions, action, pause }];
+  });
   const risks = new Map((input.deadlineRisks ?? deadlineRisks(input.tasks, plan.decision, plan.spread ?? [], plan.date, now, timeZone))
     .map(r => [r.taskId, r]));
-  const urgent = open.flatMap(({ task, actions }) => {
+  const urgent = open.flatMap(({ task, actions, pause }) => {
     const risk = risks.get(task.id);
-    if (!task.due_at || !risk || (risk.level !== "tight" && risk.level !== "behind")) return [];
+    if (pause || !task.due_at || !risk || (risk.level !== "tight" && risk.level !== "behind")) return [];
     return [{ task, actions, risk, due: Date.parse(task.due_at) }];
   }).sort((a, b) => a.due - b.due || a.task.id.localeCompare(b.task.id, "en"));
   const question = callQuestion(plan, now);
   const { next } = plan.decision;
   let nextAction = "なし";
   let proposed = "いまの空き時間に置ける作業はない";
-  if ("block" in next) {
+  if ("block" in next && !declined.has(next.block.actionId)) {
     const block = next.block;
     const minutes = String((block.end - block.start) / 60_000) + "分";
     const title = subject(block.title);
@@ -210,6 +237,8 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   else if (next.kind === "wind_down") nextAction = "寝る準備";
   const today = localDate(now, timeZone);
   const monthDay = new Intl.DateTimeFormat("ja-JP", { timeZone, month: "numeric", day: "numeric" });
+  const spread = new Map(plan.spread?.map(item => [item.taskId, item]));
+  const formatDate = (date: string) => monthDay.format(planDayStart(date, timeZone));
   return {
     call_kind: input.kind,
     call_goal: question ? "1つだけ確かめる。答えが一つに決まったときだけその結果を伝えて終える。" : "頭の中を話す。本人の話を聞く。時刻を決めさせない。",
@@ -222,7 +251,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     today_local: localDay(input.now, timeZone),
     condition_note: conditionNote(plan) + timePreferenceNote(plan),
     schedule: fixedSchedule(input),
-    proposed_plan: proposed,
+    proposed_plan: question ? "なし" : proposed,
     deadline_risk: urgent.slice(0, MAX_DEADLINE_NOTES).map(({ task, actions, due, risk }) => {
       const title = safeTaskTitle(task.title);
       const outlook = plan.decision.outlooks.find(o => o.taskId === task.id);
@@ -233,15 +262,18 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
       const condition = todayActions > 0 ? `今日の${String(todayActions)}個を見送り、明日から案どおり進めると` : "今の配分では";
       return `${title}: 締切 ${monthDay.format(due)}、残り${String(actions.length)}個。`
         + `${condition}、締切前日に${String(remainingOnEve)}個残る見込み。`;
-    }).join(" / ") || "締切が迫っているものはない",
+    }).join(" / ") || (open.some(item => item.pause) ? "今は追加で促すものはない" : "締切が迫っているものはない"),
     open_tasks: open.length > 0
-      ? open.map(({ task, actions }) => {
+      ? open.map(({ task, actions, action, pause }) => {
         const due = task.due_at ? `締切 ${monthDay.format(new Date(task.due_at))}` : "締切なし";
+        const forecast = futureNote(spread.get(task.id), plan.date, formatDate);
+        if (pause) return `${task.title}（${due}、${pause}${forecast}）`;
         const start = task.planned_at ? Date.parse(task.planned_at) : NaN;
         const agreed = Number.isFinite(start) && localDate(start, timeZone) >= today
           ? `${monthDay.format(start)} ${at(start)} から、` : "";
         const count = knownActionCount(task, actions) ? `残り${String(actions.length)}個` : "量は未確認";
-        return `${task.title}（${agreed}${due}、${count}、次は「${actions[0]?.title ?? task.title}」${task.goal ? `、ゴール: ${task.goal}` : ""}）`;
+        const note = actionNote(task, action.id, hasAIConsent(input.profile));
+        return `${task.title}（${agreed}${due}、${count}、次は「${action.title}」${note}${forecast}${task.goal ? `、ゴール: ${task.goal}` : ""}）`;
       }).join(" / ")
       : "登録されたタスクはない",
     categories: input.categories.join("、") || "未設定",

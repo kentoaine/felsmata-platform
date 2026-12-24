@@ -66,6 +66,7 @@ export interface DayPlan {
 export interface CallPlanContext {
   slotContext: CallSlotContext;
   deadlineRisks: DeadlineRisk[];
+  pausedTasks?: ReadonlySet<string>;
 }
 
 export interface DayPlanInput {
@@ -201,6 +202,7 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
     },
     ...(input.future ? { spread, assignments } : {}),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
+    ...(prepared.paused.size ? { pausedTasks: prepared.paused } : {}),
     slotContext,
   });
 }

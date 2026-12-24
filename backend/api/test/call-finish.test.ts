@@ -164,7 +164,7 @@ function postCall(db: Db, action: "finish" | "apply", body: object, key?: string
     })
     .route("/", calls)
     .onError((error, c) => (error instanceof HttpError ? c.json({ error: error.code }, error.status) : c.json({ error: "internal_error" }, 500)));
-  return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true" : ""}`, {
+  return app.request(`/calls/${callId}/${action}${supported ? "?supportsMemoryChanges=true&supportsActionProgress=true" : ""}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   }, { ...env, ANTHROPIC_API_KEY: key });
 }
@@ -215,6 +215,96 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+function progressTask() {
+  const task = openTask("来週の発表");
+  const node = {
+    id: crypto.randomUUID(), title: "発表の原稿を書く", parent_id: null, is_action: true, position: 0, done_at: null,
+    progress_percent: 0, phase_key: null, minutes: 60, minutes_source: null, demand_cognitive: null, demand_physical: null,
+    demand_emotional: null, splittable: true, ai_assist: null, place: null,
+  };
+  return { ...task, updated_at: "2026-12-07T00:00:00Z", fm_task_nodes: [node] as const };
+}
+
+describe("通話で伝えた途中の進み具合", () => {
+  it.each([
+    ["発表の原稿は半分書いたよ。", 50], ["来週の発表が５割進みました", 50],
+    ["発表の原稿を２５％まで書いた", 25], ["発表の原稿は４分の３できた", 75],
+    ["発表の原稿は50パーセントまで書きました。", 50],
+    ["発表の原稿は半分書いた、いや、75%できた。", 75],
+    ["発表の原稿は半分まで書いた。いや、75%まで書いた。", 75],
+    ["発表の原稿は半分書いた\n本人: あ、違う。四分の一まで書いた", 25],
+  ])("本人の明言を一度だけ提示し、承認前は進捗を変えない %#", async (speech, percent) => {
+    const task = progressTask();
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const requests = stubUpstreams();
+    const result = await postCall(db, "finish", { transcript: "本人: " + speech }, undefined, true);
+    expect(await result.json()).toMatchObject({ items: [{ item_group: "plan", title: task.title, detail: {
+      taskId: task.id, actionProgress: { actionId: task.fm_task_nodes[0].id, actionTitle: "発表の原稿を書く", previous: 0, percent },
+    } }], call: { summary: "" } });
+    expect(requests).toEqual([]);
+    expect(applyCalls(sent)).toEqual([]);
+  });
+
+  it.each([
+    "キャラクター: 発表の原稿は半分書いた？\n本人: まあね",
+    "本人: 発表の原稿は半分書きたい", "本人: 発表の原稿は半分書けたらいいな",
+    "本人: 発表の原稿は半分書いた？", "本人: 発表の原稿は半分書いたと思う",
+    "本人: 発表の原稿は半分も書いていない", "本人: 友達が発表の原稿を半分書いた", "本人: 発表の原稿は半分書いたけど違った",
+    "本人: 発表の原稿を半分書いた\n本人: いや、取り消して", "本人: 発表の原稿は半分書いた\n本人: やっぱり3割",
+    "本人: 発表の原稿は半分書いた。今のは忘れて", "本人: 発表の原稿は半分書いた。冗談だよ",
+    "本人: 発表の原稿は半分書いた。あれは別のタスクの話", "本人: 発表の原稿は半分書いた。まだ書いてない",
+    "本人: 発表の原稿は半分書いた。あ、違う。", "本人: 発表の原稿は半分書いた。言い間違いです",
+    "本人: 発表の原稿は半分書いた。やっぱり未着手", "本人: 発表の原稿は半分書いた。違う、図版が半分できた",
+    "本人: 半分書いた", "本人: 発表の原稿は50分書いた", "本人: 発表の原稿は全部書いた",
+  ])("対象、実績、最終意思の根拠が揃わなければ反映候補にしない %#", async transcript => {
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items: [] }) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [progressTask()] });
+    const result = await postCall(db, "finish", { transcript }, undefined, true);
+    expect(await result.json()).toMatchObject({ items: [] });
+  });
+
+  it.each(["旧版", "同名", "前進なし", "完了済み", "複数の一歩"] as const)("誤って別の作業を更新しない %s", async variant => {
+    const task = progressTask();
+    const first = task.fm_task_nodes[0];
+    const actions = variant === "複数の一歩" ? [first, { ...first, id: crypto.randomUUID(), title: "図を描く" }]
+      : [{ ...first, progress_percent: variant === "前進なし" ? 50 : 0, done_at: variant === "完了済み" ? task.updated_at : null }];
+    const tasks = [{ ...task, fm_task_nodes: actions }];
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items: [] }) } }] }) });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: variant === "同名" ? [...tasks, progressTask()] : tasks });
+    const result = await postCall(db, "finish", { transcript: "本人: 来週の発表は半分できた" }, undefined, variant !== "旧版");
+    expect(await result.json()).toMatchObject({ items: [] });
+  });
+
+  it("通話中の同じメモは新規作業にせず、追加の抽出にも送らない", async () => {
+    const task = progressTask();
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const upstreams = stubUpstreams();
+    const result = await postCall(db, "finish", {
+      transcript: "本人: 発表の原稿は半分書いた",
+      noted: [{ group: "task", title: "発表の原稿を書く" }, { group: "memory", title: "発表の原稿は半分書いた" }],
+    }, undefined, true);
+    expect(await result.json()).toMatchObject({ items: [
+      { item_group: "plan", detail: { actionProgress: { percent: 50 } } },
+    ] });
+    expect(upstreams).toEqual([]);
+  });
+
+  it("別の依頼があっても途中の記録を新規タスクや確定した記憶として残さない", async () => {
+    const task = progressTask();
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const model = { ...extracted, items: [
+      { ...extracted.items[0], title: "会場を予約", startAt: null, dueAt: null },
+      { ...extracted.items[0], title: "発表の原稿を書く" },
+      { ...extracted.items[0], title: "発表の原稿は半分書いた", group: "memory" },
+    ] };
+    stubUpstreams({ model: Response.json({ choices: [{ message: { content: JSON.stringify(model) } }] }) });
+    const result = await postCall(db, "finish", { transcript: "本人: 発表の原稿は半分書いた。あと、会場を予約しなきゃ" }, undefined, true);
+    expect(await result.json()).toMatchObject({ call: { summary: "" }, items: [
+      { item_group: "task", title: "会場を予約" }, { item_group: "plan", detail: { actionProgress: { percent: 50 } } },
+    ] });
+  });
 });
 
 describe("通話の終了処理", () => {
