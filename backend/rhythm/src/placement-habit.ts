@@ -14,6 +14,7 @@ export interface PlacementSample {
   reason?: "no_time" | "wrong_place" | "not_feeling";
   place?: string;
   activeSeconds?: number;
+  undated?: boolean;
 }
 
 export interface PlacementHabitInput {
@@ -35,6 +36,7 @@ export interface PlacementHabit {
   breakdownSuggestions: { taskId: string; actionId: string }[];
   doneMinutesToday: number;
   doneHeavyMinutesToday: number;
+  undatedToday?: { minutes: number; completedWithoutTimer: boolean };
 }
 
 export const DEFAULT_PLACEMENT_HABIT: PlacementHabit = {
@@ -64,13 +66,20 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
   const key = (s: PlacementSample) => s.actionId + "/" + String(s.at);
   const focused = new Set(valid.filter(s => s.activeSeconds !== undefined).map(key));
   const startedAt = new Map(valid.filter(s => s.kind === "started" && s.place).map(s => [key(s), s.place]));
-  let seconds = 0, heavySeconds = 0;
+  const timedToday = new Set(valid.filter(s => s.at >= start && s.activeSeconds !== undefined).map(s => s.actionId));
+  let seconds = 0, heavySeconds = 0, undatedSeconds = 0;
+  let completedWithoutTimer = false;
   for (const sample of valid) {
     const { taskId, actionId, at, load, kind, reason, activeSeconds = 0 } = sample;
+    if (sample.undated && kind === "completed" && sample.activeSeconds === undefined) {
+      if (at >= start && !timedToday.has(actionId)) completedWithoutTimer = true;
+      continue;
+    }
     if (kind === "started" && sample.activeSeconds === undefined && focused.has(key(sample))) continue;
     const place = sample.place ?? (sample.activeSeconds === undefined ? undefined : startedAt.get(key(sample)));
     if (at >= start) {
       seconds += activeSeconds;
+      if (sample.undated) undatedSeconds += activeSeconds;
       if (load === "heavy") heavySeconds += activeSeconds;
     }
     const positive = kind === "started" || kind === "completed";
@@ -95,5 +104,7 @@ export function placementHabit({ now, timeZone, samples }: PlacementHabitInput):
       .map(([actionId, { taskId }]) => ({ actionId, taskId })).sort((a, b) => a.actionId.localeCompare(b.actionId)),
     doneMinutesToday: Math.floor(seconds / 60),
     doneHeavyMinutesToday: Math.floor(heavySeconds / 60),
+    ...(undatedSeconds || completedWithoutTimer
+      ? { undatedToday: { minutes: Math.floor(undatedSeconds / 60), completedWithoutTimer } } : {}),
   };
 }

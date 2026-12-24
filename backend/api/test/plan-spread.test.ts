@@ -243,6 +243,26 @@ describe("締切までの配分(future)", () => {
     });
   });
 
+  it.each(["23:58", "23:59"])("明日%s締切の仕事を止めると、前夜の目標を越えても明日へ回す", async clock => {
+    const due = "2026-12-12T" + clock + ":00+09:00";
+    const work = { ...task("発表", due, [25]), updated_at: "2026-12-10T09:00:00+09:00" };
+    const input = { ...base, tasks: [work], future: future("2026-12-15"),
+      questions: { pending: [], answered: new Map<string, string>() },
+      declined: [{ actionId: "発表-s0", until: "2026-12-12T04:00:00+09:00" }] };
+    const plan = await buildDayPlan(input);
+    expect(plan.decision.next.kind).toBe("clear");
+    expect(first(plan.spread)).toMatchObject({
+      dueAt: due, days: [{ date: "2026-12-12", minutes: 25 }], unplacedMinutes: 0,
+    });
+    expect(plan.decision.outlooks[0]?.shortageMinutes).toBe(0);
+    expect(plan.decision.question).toBeUndefined();
+    const blocked = [{ title: "", start: "2026-12-12T04:00:00+09:00", end: due, noTaskOnly: true as const }];
+    const full = await buildDayPlan({ ...input, future: future("2026-12-15", blocked) });
+    expect(first(full.spread)).toMatchObject({ days: [], unplacedMinutes: 25 });
+    expect(full.decision.question).toBeUndefined();
+    expect(full.selection).toBeUndefined();
+  });
+
   it("開始直後に今日はここまでとした作業は、開始枠の終了を待たずに明日以降へ回す", async () => {
     const fixed = { ...task("fixed", "2026-12-14T18:00:00+09:00", [25]), planned_at: "2026-12-11T08:55:00+09:00" };
     const input = { ...base, tasks: [fixed], future: future("2026-12-16") };

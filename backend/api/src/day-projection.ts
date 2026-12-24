@@ -78,11 +78,17 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
-  const tasks = engineTasks(ordered, days, input).map(task => ({
-    ...task, horizonComplete: task.dueAt === null || task.dueAt <= through,
-  }));
   const dayEnd = planDayStart(addDays(today.date, 1), timeZone);
   const setAside = new Set((input.declined ?? []).filter(d => Date.parse(d.until) >= dayEnd).map(d => d.actionId));
+  const paused = new Set<string>();
+  const tasks = engineTasks(ordered, days, input).map(task => {
+    const stopped = task.actions.every(action => setAside.has(action.id));
+    if (stopped) paused.add(task.id);
+    return {
+      ...task, workUntil: stopped && (task.workUntil ?? Infinity) <= dayEnd ? undefined : task.workUntil,
+      horizonComplete: task.dueAt === null || task.dueAt <= through,
+    };
+  });
   const agreed = (work: EngineTask[], date: string) => {
     const starts = agreedBlocks(work, ordered, date, timeZone, Date.parse(input.now));
     return date === today.date ? starts.filter(start => !setAside.has(start.actionId)) : starts;
@@ -94,6 +100,7 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
     date: today.date, now: Date.parse(input.now), timeZone, days, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
     agreed: agreed(tasks, today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
     doneMinutesToday: input.doneMinutesToday ?? input.habit?.doneMinutesToday ?? 0,
+    undatedToday: input.habit?.undatedToday,
     doneHeavyMinutesToday: input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0,
     times: timesFor(input, today.date, timeBands, place, spans),
     declined: (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) })),
@@ -103,7 +110,7 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
   };
-  return { engine, open, today, future, spans, timeBands, place, tasks, agreed, time };
+  return { engine, open, today, future, spans, timeBands, place, tasks, agreed, time, paused };
 }
 
 export type PreparedDay = ReturnType<typeof prepareDay>;

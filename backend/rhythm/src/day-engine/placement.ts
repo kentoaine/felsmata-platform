@@ -224,7 +224,8 @@ export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: P
   agreements(schedule);
   const fixed = [...schedule.blocks];
   const due = deadlines(input, days, fixed, task => lastWindowMinutes(schedule, task));
-  const shares = { near: 0, flexible: -input.doneMinutesToday };
+  const undated = input.undatedToday?.minutes ?? 0;
+  const shares = { near: 0, flexible: -Math.max(0, input.doneMinutesToday - undated) };
   const placed = placeRequired(schedule, fixed, due);
   for (const [i, d] of due.entries()) shares[d.pace] += d.share - (placed[i]?.added ?? 0);
   for (const [i, d] of due.entries()) {
@@ -240,9 +241,12 @@ export function placeDay(input: EngineInput, days: PlanningDays, lighterThan?: P
     const reduced = d.pace === "flexible" && d.must <= done && days.today.paceFactor < 1;
     shares[d.pace] -= fill(schedule, d.task, quota, { must: false, reduced });
   }
-  let optional = OPTIONAL_MINUTES;
+  const optionalIDs = new Set(input.tasks.filter(t => t.dueAt === null).map(t => t.id));
+  const booked = spent(fixed.filter(b => optionalIDs.has(b.taskId))).total;
+  let optional = input.undatedToday?.completedWithoutTimer ? 0 : OPTIONAL_MINUTES - undated - booked;
   for (const task of input.tasks) {
-    if (task.dueAt === null && optional > 0) optional -= fill(schedule, task, optional, { must: false });
+    if (optional <= 0) break;
+    if (task.dueAt === null) optional -= fill(schedule, task, optional, { must: false });
   }
   return { ...schedule, fixed, due };
 }

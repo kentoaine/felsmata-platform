@@ -43,6 +43,30 @@ it("6週先の同じ作業量を30タスクに分けても、今日の目安を�
   expect(separate.outlooks.every(o => o.outlook === "ok")).toBe(true);
 });
 
+it("期限なしの作業を終えても次を自動で足さず、先の締切に向けた配分を保つ", () => {
+  const optional = task("任意", null, action("任意", 25));
+  const tasks = [...backlog(30), optional];
+  const request = input({ days: weeks, tasks, now: at(12), doneMinutesToday: 25 });
+  const day = decideDay({ ...request, undatedToday: { minutes: 25, completedWithoutTimer: false } });
+  expect(day.blocks.map(b => b.taskId)).toEqual(["t00"]);
+  expect(day.usedMinutes).toBe(50);
+  const later = decideDay({ ...request, tasks: [optional], undatedToday: { minutes: 25, completedWithoutTimer: false } });
+  expect(later.blocks).toEqual([]);
+  const untimed = decideDay({ ...request, tasks: [optional], doneMinutesToday: 0,
+    undatedToday: { minutes: 0, completedWithoutTimer: true } });
+  expect(untimed.blocks).toEqual([]);
+  expect(untimed.usedMinutes).toBe(0);
+});
+
+it("期限なしの合意済みの一歩と実績を合わせて控えの量を計算する", () => {
+  const tasks = [task("任意", null, action("任意", 25), action("任意", 25, 2, 1))];
+  const agreed = decideDay(input({ days: weeks, tasks, agreed: [{ actionId: "任意0", start: at(10), minutes: 25 }] }));
+  expect(agreed.blocks).toMatchObject([{ taskId: "任意", agreed: true }]);
+  const partly = decideDay({ ...input({ days: weeks, tasks }), doneMinutesToday: 10,
+    undatedToday: { minutes: 10, completedWithoutTimer: false } });
+  expect(partly.usedMinutes).toBe(25);
+});
+
 it("本人が選んだ枠と今日の実績を配分に含め、急ぎの作業は残す", () => {
   const tasks = backlog(30);
   const reserved = decideDay(input({

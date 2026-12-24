@@ -35,6 +35,20 @@ it("同じ行動で気が乗らないが3件になったときだけ分け直し
   expect(habit(no, no, no, no).breakdownSuggestions).toEqual([{ actionId: "a", taskId: "t" }]);
 });
 
+it("期限のない行動の今日の実績だけを分け、未計測の完了は実働にも好みの時間帯にも変換しない", () => {
+  const manual: PlacementSample = { ...sample, kind: "completed", undated: true };
+  const timed = { ...manual, activeSeconds: 1500 };
+  const other = { ...timed, actionId: "b", undated: false };
+  expect(habit(manual)).toMatchObject({
+    undatedToday: { minutes: 0, completedWithoutTimer: true }, doneMinutesToday: 0, times: [], places: [],
+  });
+  expect(habit({ ...manual, at: Date.parse("2026-12-07T03:59:00+09:00") }).undatedToday).toBeUndefined();
+  expect(habit(manual, timed, other)).toMatchObject({
+    undatedToday: { minutes: 25, completedWithoutTimer: false }, doneMinutesToday: 50,
+  });
+  expect(habit(timed, manual)).toEqual(habit(timed));
+});
+
 it("朝4時で計画日を分け、休憩を除いた実績を1度だけ上限から引く", () => {
   const focus: PlacementSample = { ...sample, kind: "completed", load: "heavy", activeSeconds: 900 };
   const early = Date.parse("2026-12-07T03:59:00+09:00");
