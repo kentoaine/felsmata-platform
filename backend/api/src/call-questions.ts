@@ -5,6 +5,7 @@ import { compact } from "./placement-rule";
 import { listTaskTrees } from "./task-data";
 import { decomposeTaskTree } from "./task-decomposition";
 import { closeQuestion, freeAnswer, QUESTION_LIMITS } from "./task-questions";
+import { scopeAnswer } from "./task-scope";
 import { logUpstreamStatus } from "./upstream-log";
 
 const row = z.object({ id: z.uuid(), task_id: z.uuid(), question: z.string(), options: z.string().array() });
@@ -42,9 +43,10 @@ export function confirmedAnswer(asked: AskedQuestion, answer: unknown, lines: st
   if (!reply || !expected) return;
   const key = (value: string) => compact(value).replace(/にしたい$/u, "").replace(/(\d+\D{1,3})(?:くらい|ぐらい)$/u, "$1前後");
   const read = (speech: string) => {
-    const choices = asked.options.filter(option => key(option) === key(speech));
+    const reply = scopeAnswer(asked.question, key(speech));
+    const choices = asked.options.filter(option => key(option) === reply);
     if (choices.length > 1) return null;
-    return choices[0] ?? (text && compact(text) === speech ? text : undefined);
+    return text && compact(text) === speech ? text : choices[0];
   };
   if (read(reply) === expected && settledReply(lines, read) === expected) return expected;
 }
@@ -59,7 +61,7 @@ export async function applyAnswers(db: Db, env: Parameters<typeof decomposeTaskT
   if (!taskIds.size) return 0;
   try {
     const tasks = await listTaskTrees(db, `id=in.(${[...taskIds].join(",")})&status=eq.open`);
-    await Promise.allSettled(tasks.map(task => decomposeTaskTree(db, env, task)));
+    await Promise.allSettled(tasks.map(task => decomposeTaskTree(db, env, task, { answered: true })));
   } catch {
     logUpstreamStatus("PostgREST", "decompose_context", 0);
   }

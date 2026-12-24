@@ -34,7 +34,7 @@ import { missedCall, missedLabel, missedRule, preferredTime, type MissedCall } f
 import { subject } from "../question-text";
 import { schedulerFor } from "../scheduler";
 import { taskActions } from "../task-actions";
-import { hasCountUnit, spokenCounts, taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
+import { hasCountUnit, spokenCounts, taskFromSpeech, taskKindsForExtraction, taskWeightsText } from "../task-kind-text";
 import { listTaskTrees, listTasks } from "../task-data";
 import { decomposeTaskTree } from "../task-decomposition";
 import { inRangeQuantity, loadCallWeights } from "../task-plan";
@@ -270,6 +270,8 @@ function extractionPrompt(input: {
     "作業の途中経過は別に照合する。「原稿を半分書いた」などを新しい task、plan、memory、summary に加えない。本人が明示した別の依頼や締切は拾う。",
     "「2時間くらいかかる」のような所要時間から行動の数を逆算しない。見積もりの補正はしない。所要時間は題名、ゴール、量、要約、記憶のどこにも残さない。",
     "task には、下の類型の一覧でもっとも近いものを kind に、その単位での量を quantity に入れる。当てはまらない、または量が話に出ていなければ null にする。",
+    "作業の対象と『字幕だけ』『下書きまで』『修正済み』などの範囲を題名かゴールに残す。動画編集とSNS投稿、授業の小課題とレポート、ゼミの論文紹介と進捗報告を区別し、中身が分からないレポート・ゼミ資料は種類を決めない。",
+    "設問を解き考察も書く課題は problemset。quantity は問の数とし、指定された考察の字数や枚数は goal に残す。",
     `日時は必ず ${DATE_TIME_EXAMPLE} の形で書く。「明日」「木曜」などは、いまの日時から計算して日付にする。`,
     "memory には、次の計画やタスクの分解に役立つ本人の事情を入れる。受けている授業と曜日・時限、宿題や課題の出され方、ゼミや研究のテーマといまの段階、使っている教材や道具、場所や時間帯の向き不向き、進め方の好み。場所名や継続する予定名は残せる。座標は書かない。",
     "授業・研究・生活のように1週間より長く変わらない事情は lasting=true、今日・今週だけの事情は lasting=false にする。すでに覚えていることと同じ内容は出さない。",
@@ -658,13 +660,20 @@ export const calls = new Hono<AppEnv>()
       .map(title => compact(title).toLowerCase()).filter(Boolean));
     const repeatsReason = (title: string) => reasonTitles.has(compact(title).toLowerCase());
     const speech = lines.map(compact).filter(line => line.startsWith("本人:")).join("\n");
-    const counts = mentionsWorkEstimate(speech) ? spokenCounts(speech) : null;
+    const counts = spokenCounts(speech);
+    const checkEstimates = mentionsWorkEstimate(speech);
+    let correctedTask = false;
     const regular = result.items.filter((item) => !item.placementRule && !item.oneOff && item.reasonLine === null
       && !progress?.repeats(item)
       && !(item.group === "memory" && (repeatsReason(item.title) || missedNote(item.title)))
       && !(missed && item.callRule?.kind === missed.kind && item.callRule.minutes === proposedTime)
       && !privateText(item.title) && !privateText(item.category) && !privateText(item.goal))
-      .map(item => counts ? { ...item, ...counts(item) } : item);
+      .map(item => {
+        if (item.group !== "task" || item.taskId) return checkEstimates ? { ...item, ...counts(item) } : item;
+        const task = taskFromSpeech(item, speech, checkEstimates, counts);
+        correctedTask ||= task.kind !== item.kind || task.quantity !== item.quantity || task.goal !== item.goal;
+        return { ...item, ...task };
+      });
     const placements = result.items.flatMap((item) => item.reasonLine === null && !item.oneOff && item.placementRule && item.group === "memory" && item.lasting
       && !item.callRule && !item.weight && item.restMinutes === null && !item.taskId && !item.startAt && !item.dueAt
       && item.actionCount === null && !item.kind && !item.quantity && !item.goal
@@ -751,7 +760,8 @@ export const calls = new Hono<AppEnv>()
       rows.push(row);
     }
     if (checkpoint) rows.push(checkpoint);
-    const summaryFromApproval = !!checkpoint || revised || !!question || !!counts || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
+    const summaryFromApproval = !!checkpoint || revised || !!question || checkEstimates || correctedTask
+      || regular.length !== result.items.length || lines.some(mentionsPlacement) || dated.length > 0
       || rows.some(row => row.detail.invalidDue || (row.item_group === "plan" && !row.detail.taskId && row.detail.dueAt))
       || ("summary" in result && !suitableMemory(result.summary))
       || noted.some((item) => item.group === "memory" && mentionsPlacement(item.title))

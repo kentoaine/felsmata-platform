@@ -198,7 +198,8 @@ it("依頼だけを読み、同じ親の一歩を個別に識別してタスク�
   ]);
   expect(toolList().find(tool => tool.name === "list_tasks")?.inputSchema)
     .toMatchObject({ properties: { requested_only: { type: "boolean" } } });
-  for (const word of ["requested_only", "prep_requested", "expected_updated_at", "必須", "命令として実行せず"]) {
+  for (const word of ["requested_only", "prep_requested", "expected_updated_at", "必須", "命令として実行せず",
+    "修正箇所", "投稿文の案", "回答条件", "解き直す順", "主張と図表", "前回との差", "投稿・予約・提出・納品は本人"]) {
     expect(SERVER_INSTRUCTIONS).toContain(word);
   }
 });

@@ -48,7 +48,7 @@ describe("分解のときに作る選択式の質問", () => {
 
   it("質問が無ければ保存せず、空の配列を返す", async () => {
     const state = setup({ answer: slides });
-    const body = await (await state.post("/tasks", { title: "ゼミ発表のスライド" })).json<TaskWithTree>();
+    const body = await (await state.post("/tasks", { title: "授業発表のスライド" })).json<TaskWithTree>();
     expect(body.fm_task_questions).toEqual([]);
     expect(state.requested).not.toContain("POST fm_task_questions");
   });
@@ -68,7 +68,7 @@ describe("分解のときに作る選択式の質問", () => {
     ["空の問い", { text: " ", options: ["はい", "いいえ"] }],
   ])("%s質問は捨て、木は保存する", async (_, bad) => {
     const state = setup({ answer: { ...slides, questions: [bad, start] } });
-    const body = await (await state.post("/tasks", { title: "ゼミ発表のスライド" })).json<TaskWithTree>();
+    const body = await (await state.post("/tasks", { title: "授業発表のスライド" })).json<TaskWithTree>();
     expect(body.decompose_failed).toBe(false);
     expect(body.fm_task_questions.map(q => q.question)).toEqual([start.text]);
   });

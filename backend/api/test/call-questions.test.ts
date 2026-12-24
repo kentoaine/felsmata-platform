@@ -291,6 +291,31 @@ describe("確認した答えの反映", () => {
   }
   const trees = (state: ReturnType<typeof setup>) => state.asked.filter(call => call.name === "decompose_task_tree");
 
+  it.each(["縦型ショート", "縦型で", "リールでお願いします"])("前の横動画の推定が残っていても、通話で選んだ「%s」を承認したら縦型にする", async reply => {
+    const video = task(slidesId, "動画編集", "2026-12-08T18:00:00+09:00");
+    video.kind = "youtube";
+    video.quantity = 4;
+    const state = setup({ tasks: [video], questions: [stored({ asked_call_id: callId, question: "どんな動画を編集する？",
+      options: ["YouTubeの横動画", "縦型ショート"] })] });
+    const [item] = await state.finish(chosen, { supportsTaskQuestions: true,
+      transcript: "キャラクター: どんな動画を編集する？\n本人: " + reply });
+    expect(item?.detail.questionAnswer).toMatchObject({ answer: "縦型ショート" });
+    expect(video.kind).toBe("youtube");
+    state.answers.decompose_task_tree = { ...tree, kind: "reel", goal: "縦画面で字幕を確認した",
+      nodes: [{ ...tree.nodes[0], title: "縦画面で字幕を確認する" }] };
+    expect((await state.apply([item?.id ?? ""])).status).toBe(200);
+    const [sent] = trees(state);
+    expect(JSON.parse(sent?.user ?? "{}")).toMatchObject({ kind: "reel", quantity: null });
+    expect(video).toMatchObject({ kind: "reel", quantity: null, decompose_failed: false });
+  });
+
+  it.each(["縦型かも", "縦型は違う", "横か縦で", "リールじゃない", "リールで\n本人: やっぱり横で", "うん"])(
+    "「%s」では編集の種類を決めない", reply => {
+      const asked = { id: questionId, task_id: slidesId, question: "どんな動画を編集する？", options: ["YouTubeの横動画", "縦型ショート"] };
+      expect(confirmedAnswer(asked, { option: 1, text: null, line: 0 }, ("本人: " + reply).split("\n"))).toBeUndefined();
+    },
+  );
+
   it("承認すると質問を閉じ、答えを入力に渡してタスクを分け直す", async () => {
     const state = await reviewed();
     const response = await state.apply([state.itemId]);

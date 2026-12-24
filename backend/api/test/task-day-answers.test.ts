@@ -87,6 +87,23 @@ it("枚数を変えると当日の空きに入るときだけ、工程表で見�
   expect((await readPlan(input)).decision.question).toBeUndefined();
 });
 
+it("下書きだけの投稿数を変更しても、確認依頼や公開作業を見積もりに戻さない", async () => {
+  const { task, node } = server();
+  task.title = "SNS投稿は下書きだけ";
+  task.kind = "social_post";
+  task.due_at = null;
+  task.quantity = 10;
+  Object.assign(node, { minutes: 100, minutes_source: "table", demand_cognitive: 1, demand_physical: 1 });
+  task.fm_task_questions.push({ id: crypto.randomUUID(), position: 0, question: "何件？", options: ["1件", "10件"] });
+  const input = { ...day, events: [{ title: "", start: instant("09:45"), end: instant("23:59") }] };
+  const q = await question(input);
+  const choice = q.options.find(c => c.label.includes("1件"));
+  if (!choice) throw new Error("量を選べない");
+  expect((await answer(q, choice.id, input)).status).toBe(200);
+  expect(task.quantity).toBe(1);
+  expect(node.minutes).toBe(10);
+});
+
 it("どこから始めるかは、残った工程の順だけを変え、同じ答えで再度並べ直さない", async () => {
   const { task, node, effects } = server();
   node.title = "構成を決める";
