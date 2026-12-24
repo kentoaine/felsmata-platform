@@ -4,13 +4,12 @@ import type { TaskKind, TaskKindSpec } from "./task-kinds.js";
  * 類型ごとの基準時間。工程の分数は「固定 + 1単位あたり × 量」。
  * 出典のある数字は調査・指針の値、それ以外は実務の目安で、本人の重みと実績で補正する前提。
  * sources が空の類型は、調査データが無いため実務の目安か本人の目安による。
- * 該当するのは lab_report・slides・rehearsal・seminar・progress・youtube・reel・proposal・coordination。
  * slides は本人の目安「20枚で約3時間」に合わせ、発表練習は rehearsal に分けている。
  */
 export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
   {
     kind: "report", label: "文章レポート", unit: "字", defaultQuantity: 2000, maxQuantity: 20000,
-    useWhen: "文献や資料をもとに文章で論じるレポート。実験や設問を解くものは除く。",
+    useWhen: "字数指定のある課題など、文献や資料をもとに文章で論じるレポート。実験や設問の解答は除く。",
     phases: [
       { key: "theme", name: "課題とテーマを確認する", todo: "設問・字数・締切・書式を確かめ、問いを1文にする。",
         steps: ["設問・字数・書式・締切・評価の基準を確かめる", "答える問いを一文で書く", "いまの時点の自分の答えを一文で書く"],
@@ -101,6 +100,27 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       "全部で何問ありますか?",
       "1問は何分くらいかかりそうですか? 計算や証明のような重い問題ですか、短答ですか?",
       "提出は清書やアップロードが必要ですか?",
+    ],
+  },
+  {
+    kind: "coursework", label: "授業課題", unit: "件", defaultQuantity: 1, maxQuantity: 30,
+    useWhen: "授業の小課題、ワークシート、LMSへの短い回答。字数指定のレポート、演習問題・計算・証明、実験、試験勉強は除く。",
+    phases: [
+      { key: "requirements", name: "課題の指示と回答欄を確かめる", todo: "課題文を読み、何をどこに書くかを確かめる。分かっていれば省く。",
+        steps: ["課題文で答える項目と使う資料を確かめる", "ワークシートかLMSで回答欄と提出方法を確かめる"],
+        fixedMinutes: 0, minutesPerUnit: 5, skippable: true, load: "light" },
+      { key: "answer", name: "課題の回答を書く", todo: "授業資料をもとに、指定された欄に自分の言葉で回答を書く。短い回答ならその場で読み直す。",
+        steps: ["感想なら授業で印象に残った点とその理由を回答欄に書く", "ワークシートの指定された欄を埋め、回答の抜けを直す"],
+        fixedMinutes: 0, minutesPerUnit: 10, skippable: false, load: "normal" },
+      { key: "submit", name: "課題を送り、提出済みの表示を確かめる", todo: "提出が必要なら、回答や添付ファイルを見直して自分で送り、提出済みの表示を確かめる。",
+        steps: ["LMSで回答を送信し、提出済みの表示を確かめる", "ファイル提出なら記入済みのワークシートを提出し、正しいファイルが開くか確かめる"],
+        fixedMinutes: 0, minutesPerUnit: 5, skippable: true, load: "light" },
+    ],
+    sources: [],
+    hearingQuestions: [
+      "どの授業の課題が何件ありますか?",
+      "ワークシートに書きますか、LMSに入力しますか?",
+      "回答の記入までですか、提出も必要ですか?",
     ],
   },
   {
@@ -308,13 +328,13 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
   },
   {
     kind: "youtube", label: "YouTube動画の編集", unit: "本", defaultQuantity: 1, maxQuantity: 5,
-    useWhen: "YouTube 向けの横型の動画の編集。",
+    useWhen: "支給素材を使ったYouTube向けの横型動画の編集、修正、納品。",
     phases: [
-      { key: "brief", name: "素材と指示を確認する", todo: "台本・指示・納期を確かめ、素材を取り込んで整理する。",
-        steps: ["台本・構成・編集の指示・納期を確かめる", "素材（映像・音声・画像）を受け取り、欠けがないか確かめる", "過去の動画でテロップ・色・音の決まりを確かめる", "指定の解像度とフレームレートでプロジェクトを作り、素材を取り込んで整理する"],
+      { key: "brief", name: "支給素材と編集指示を照らし合わせる", todo: "映像や音声に不足がないか確かめ、指定の形式で編集できるように素材を取り込む。",
+        steps: ["支給された映像と音声を編集指示と照らし、不足がないか確かめる", "見本があればテロップ・色・音の決まりを確かめる", "指定の解像度とフレームレートでプロジェクトを作り、素材を取り込む"],
         fixedMinutes: 0, minutesPerUnit: 30, skippable: false, load: "light" },
-      { key: "cut", name: "カット編集をする", todo: "台本に沿って並べ、不要な部分を切って尺を合わせ、声を整える。",
-        steps: ["台本に沿って使う部分を並べる", "章やシーンごとに、言い直し・間・不要な部分を切る", "全体の尺を目標に合わせる", "声の音量をそろえ、雑音を抑える"],
+      { key: "cut", name: "カット編集をする", todo: "編集指示に沿って映像を並べ、不要な部分を切って尺を合わせ、声を整える。",
+        steps: ["編集指示に沿って使う場面を並べる", "章やシーンごとに、言い直し・間・不要な部分を切る", "全体の尺を目標に合わせる", "声の音量をそろえ、雑音を抑える"],
         fixedMinutes: 0, minutesPerUnit: 140, skippable: false, load: "heavy" },
       { key: "telop", name: "テロップと画面要素を入れる", todo: "字幕、強調、図や画像、区切りを入れる。",
         steps: ["章やシーンごとに字幕・テロップを入れ、誤字と改行を直す", "強調するテロップ・図・画像を差し込む", "オープニング・エンディング・章の区切りを入れる"],
@@ -328,23 +348,24 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       { key: "review", name: "通しで確認して初稿を出す", todo: "通して見て直し、書き出して確認に回す。",
         steps: ["編集画面で通して見て、誤字・音のずれ・映像の乱れを直す", "書き出した動画を再生して乱れがないか確かめる", "確認用に共有する"],
         fixedMinutes: 0, minutesPerUnit: 30, skippable: false, load: "light" },
-      { key: "revise", name: "修正して納品する", todo: "戻ってきた指示を反映し、指定の形式で納品する。",
-        steps: ["戻ってきた修正の指示を一覧にする", "修正を反映する", "指定の形式で書き出して納品する"],
+      { key: "revise", name: "修正して納品する", todo: "修正の依頼なら、指摘された場面から直す。指定の形式で書き出し、納品先で動画が再生できるか確かめる。",
+        steps: ["指摘された場面を直し、前後の映像と音声を再生して確かめる", "修正版を指定の形式で納品し、納品先のファイルを再生して確かめる"],
         fixedMinutes: 0, minutesPerUnit: 45, skippable: true, load: "normal" },
     ],
     sources: [],
     hearingQuestions: [
       "編集する動画は何本ですか? 仕上がりの長さはどのくらいですか?",
-      "素材と台本はもう手元にありますか?",
-      "初稿を見てもらう相手と納期は決まっていますか?",
+      "支給素材と編集指示はそろっていますか?",
+      "今回は初稿の編集ですか、修正だけですか?",
+      "納品先とファイル形式は決まっていますか?",
     ],
   },
   {
     kind: "reel", label: "リール動画の編集", unit: "本", defaultQuantity: 1, maxQuantity: 20,
-    useWhen: "インスタグラムのリールなど、縦型の短い動画の編集。",
+    useWhen: "支給素材を使ったリールなど、縦型の短い動画の編集、修正、納品。",
     phases: [
-      { key: "brief", name: "素材と指示を確認する", todo: "ねらい・構成・納期を確かめ、素材が縦型で使えるか見る。",
-        steps: ["ねらい・構成・納期・長さの指定を確かめる", "素材を受け取り、縦型で使えるか確かめる", "アカウントの過去の投稿でテロップと雰囲気を確かめる"],
+      { key: "brief", name: "支給素材を縦画面で確かめる", todo: "編集指示にある場面を縦画面で表示し、被写体が収まるか確かめる。",
+        steps: ["支給された映像を縦画面に合わせ、使う場面で被写体が切れないか確かめる", "編集指示で仕上がりの長さとテロップの位置を確かめる"],
         fixedMinutes: 0, minutesPerUnit: 10, skippable: false, load: "light" },
       { key: "cut", name: "縦型でカットを組む", todo: "冒頭の引きを決め、テンポよく切って長さに収める。",
         steps: ["縦型のプロジェクトを作り、素材を配置する", "使う音源が決まっていれば先に置き、拍の目安にする", "冒頭で目を引くカットを決める", "テンポよく切り、指定の長さに収める"],
@@ -358,15 +379,41 @@ export const TASK_KIND_TABLE: readonly TaskKindSpec[] = [
       { key: "review", name: "確認して初稿を出す", todo: "書き出してスマホで見て直し、確認に回す。",
         steps: ["書き出してスマホの画面で通して見る", "文字の読みやすさ・画面の表示との重なり・誤字を直す", "確認用に共有する"],
         fixedMinutes: 0, minutesPerUnit: 15, skippable: false, load: "light" },
-      { key: "revise", name: "修正して納品する", todo: "戻ってきた指示を反映し、指定の形式で納品する。",
-        steps: ["戻ってきた修正の指示を一覧にして反映する", "指定の形式で書き出して納品する"],
+      { key: "revise", name: "修正して納品する", todo: "修正の依頼なら、指摘された箇所から直す。スマホで見直し、指定の形式で納品する。",
+        steps: ["指摘された箇所を直し、スマホで修正した場面を再生する", "縦型の動画を指定の形式で納品し、納品先のファイルを確かめる"],
         fixedMinutes: 0, minutesPerUnit: 10, skippable: true, load: "normal" },
     ],
     sources: [],
     hearingQuestions: [
       "編集するリールは何本ですか?",
-      "素材はもう手元にありますか?",
+      "支給素材と編集指示はそろっていますか?",
+      "今回は初稿の編集ですか、修正だけですか?",
       "音源やテロップの決まりはありますか?",
+    ],
+  },
+  {
+    kind: "social_post", label: "SNS投稿", unit: "件", defaultQuantity: 1, maxQuantity: 30,
+    useWhen: "SNSの投稿文の作成、下書きの確認、本人による投稿や予約。動画そのものの編集は除く。",
+    phases: [
+      { key: "draft", name: "投稿文と素材を確認して下書きを整える", todo: "投稿文を用意し、支給素材があれば内容と照らし合わせる。作成や下書きだけなら保存して終える。",
+        steps: ["投稿文がなければ、投稿先と依頼内容を確かめて要点を一文で書く", "支給された画像や動画があれば投稿文と照らし合わせ、下書きを保存する"],
+        fixedMinutes: 0, minutesPerUnit: 10, skippable: false, load: "normal" },
+      { key: "preview", name: "プレビューで投稿の表示を確かめる", todo: "投稿先のプレビューで本文や素材の見え方を確かめ、崩れている箇所を直す。",
+        steps: ["プレビューで改行や画像の見切れを確かめて直す", "リンクがあれば開き、意図したページが表示されるか確かめる"],
+        fixedMinutes: 0, minutesPerUnit: 5, skippable: true, load: "light" },
+      { key: "review", name: "下書きの確認を頼む", todo: "相手の確認が必要な場合だけ、自分で下書きを送って確認を頼む。指摘があれば反映する。",
+        steps: ["宛先と下書きを確かめ、自分で確認を依頼する", "返事が届いたら指摘された箇所を直し、了承を得る"],
+        fixedMinutes: 0, minutesPerUnit: 5, skippable: true, load: "light" },
+      { key: "publish", name: "自分で投稿または予約し、結果を確かめる", todo: "作成や下書きだけなら省く。投稿や予約まで担当するときだけ、投稿先と公開範囲を確かめ、自分で送るか決める。",
+        steps: ["自分で投稿したら、投稿先で本文と添付が正しく表示されるか確かめる", "予約なら自分で設定し、予約一覧に投稿が載ったことを確かめる"],
+        fixedMinutes: 0, minutesPerUnit: 5, skippable: true, load: "light" },
+    ],
+    sources: [],
+    hearingQuestions: [
+      "どのSNSの投稿を何件作りますか?",
+      "投稿文や使う画像・動画は手元にありますか?",
+      "下書きの確認を頼む相手はいますか?",
+      "下書きまでですか、自分で投稿や予約もしますか?",
     ],
   },
   {

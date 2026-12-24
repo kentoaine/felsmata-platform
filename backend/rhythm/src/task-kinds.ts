@@ -1,8 +1,8 @@
 import type { TaskLoad } from "./task-estimates.js";
 
 export const TASK_KINDS = [
-  "report", "lab_report", "problemset", "exam", "literature", "slides", "rehearsal", "seminar", "progress",
-  "meeting", "youtube", "reel", "proposal", "admin", "coordination",
+  "report", "lab_report", "problemset", "coursework", "exam", "literature", "slides", "rehearsal", "seminar", "progress",
+  "meeting", "youtube", "reel", "social_post", "proposal", "admin", "coordination",
 ] as const;
 export type TaskKind = typeof TASK_KINDS[number];
 
