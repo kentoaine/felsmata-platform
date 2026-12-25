@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConditionPage } from "../src/ConditionPage";
-import type { ConditionRepository, MemberCondition } from "../src/conditions";
+import { ApiRequestError } from "../src/api";
+import type { ConditionRepository, MemberCondition, WeeklyLoadData, WeeklyLoadRepository } from "../src/conditions";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -20,9 +21,18 @@ const members: MemberCondition[] = [
   { id: "steady", name: "メンバーE", state: "shared", level: "steady", axes: { sleep: "low", schedule: null }, updatedAt: at },
   { id: "low", name: "メンバーF", state: "shared", level: "low", axes: { sleep: "mid", schedule: "mid" }, updatedAt: at },
 ];
-function open(load: ConditionRepository["load"] = () => Promise.resolve(members)) {
+const workload: WeeklyLoadData = {
+  week: { start: "2026-12-07", end: "2026-12-13" },
+  members: [
+    { userId: "hidden", share: "hidden", meetingMinutes: 600, dueTasks: 1, openTasks: 4, load: "heavy" },
+    { userId: "good", share: "shared", level: "good", meetingMinutes: 240, dueTasks: 1, openTasks: 3, load: "normal" },
+    { userId: "waiting", share: "waiting", meetingMinutes: 0, dueTasks: 0, openTasks: 0, load: "light" },
+  ],
+};
+function open(load: ConditionRepository["load"] = () => Promise.resolve(members),
+  loadWeek: WeeklyLoadRepository["load"] = () => Promise.resolve(workload)) {
   const repository = { load: vi.fn(load) };
-  render(<ConditionPage groupId="g" userId="good" repository={repository} />);
+  render(<ConditionPage groupId="g" userId="good" repository={repository} loadRepository={{ load: loadWeek }} />);
   return repository;
 }
 const rows = () => screen.getAllByRole("row").slice(1);
@@ -105,9 +115,59 @@ it("閉じたら 4 時の読み直しを止める", async () => {
   expect(repository.load).toHaveBeenCalledTimes(1);
 });
 
+it("週の範囲とメンバーごとの負荷を示し、会議時間と期限の件数を未完了の総数から区別する", async () => {
+  const load = vi.fn<WeeklyLoadRepository["load"]>().mockResolvedValue(workload);
+  open(undefined, load);
+  const section = within(await screen.findByRole("region", { name: "今週の負荷" }));
+  await section.findByText("詰まり気味");
+  expect(load.mock.calls).toEqual([["g"]]);
+  expect(section.getAllByRole("time").map(time => time.getAttribute("datetime"))).toEqual(["2026-12-07", "2026-12-13"]);
+  const rows = section.getAllByRole("listitem").map(item => item.textContent);
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.stringMatching(/メンバー hidden.*詰まり気味.*会議 600分.*未完了 4件.*今週が期限 1件/),
+    expect.stringMatching(/メンバー good（あなた）.*ふつう.*会議 240分.*未完了 3件.*今週が期限 1件/),
+    expect.stringMatching(/メンバー waiting.*余裕あり.*会議 0分.*未完了 0件.*今週が期限 0件/),
+  ]));
+});
+
+it("負荷の API が 404 でもコンディションを読み、前面に戻ったら再取得する", async () => {
+  const load = vi.fn<WeeklyLoadRepository["load"]>().mockRejectedValueOnce(new ApiRequestError("GET", 404)).mockResolvedValue(workload);
+  open(undefined, load);
+  await screen.findByText("今週の負荷は現在表示できません。");
+  expect(screen.getByRole("table")).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await screen.findByText("詰まり気味");
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("負荷の再試行ではコンディションを読み直さない", async () => {
+  const load = vi.fn<WeeklyLoadRepository["load"]>().mockRejectedValueOnce(new Error()).mockResolvedValue(workload);
+  const conditions = open(undefined, load);
+  fireEvent.click(await screen.findByRole("button", { name: "負荷を再読み込み" }));
+  await screen.findByText("詰まり気味");
+  expect(conditions.load).toHaveBeenCalledTimes(1);
+});
+
+it("日曜から月曜に変わる日本時間の0時に今週の負荷を更新する", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-13T14:59:59Z"));
+  const next = { week: { start: "2026-12-14", end: "2026-12-20" }, members: [] };
+  const load = vi.fn<WeeklyLoadRepository["load"]>().mockResolvedValueOnce(workload).mockResolvedValue(next);
+  open(undefined, load);
+  await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+  expect(screen.getByText("詰まり気味")).toBeTruthy();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("詰まり気味")).toBeNull();
+  expect(screen.getByText("表示するメンバーはいません。")).toBeTruthy();
+});
+
 it("停止中のチームでは読み込まない", () => {
   const repository = { load: vi.fn<ConditionRepository["load"]>() };
-  render(<ConditionPage groupId="g" userId="a" stopped repository={repository} />);
+  const loadRepository = { load: vi.fn<WeeklyLoadRepository["load"]>() };
+  render(<ConditionPage groupId="g" userId="a" stopped repository={repository} loadRepository={loadRepository} />);
   expect(screen.getByRole("status").textContent).toBe("停止中のチームでは状態を表示しません。");
   expect(repository.load).not.toHaveBeenCalled();
+  expect(loadRepository.load).not.toHaveBeenCalled();
 });

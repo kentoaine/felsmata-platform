@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { ChartNoAxesColumn, Lock } from "lucide-react";
 import {
   axisLabels, conditionRepository, levelLabels, sortConditions, stateLabels, timeLabel, todayLabel,
-  type Axes, type Band, type ConditionRepository, type Level, type MemberCondition,
+  type Axes, type Band, type ConditionRepository, type Level, type MemberCondition, type WeeklyLoadRepository,
 } from "./conditions";
 import { useDayRefresh } from "./dayRefresh";
 import { memberInitial } from "./tasks";
+import { WeeklyLoad } from "./WeeklyLoad";
 import "./condition.css";
 
 const bandCount: Record<Band, number> = { low: 1, mid: 2, high: 3 };
@@ -56,8 +57,8 @@ function Summary({ members }: { members: MemberCondition[] }) {
 }
 
 type Loaded = { members: MemberCondition[]; loadedAt: Date; tick: number };
-type Props = { groupId: string; userId: string; stopped?: boolean; repository?: ConditionRepository };
-export function ConditionPage({ groupId, userId, stopped, repository = conditionRepository }: Props) {
+type Props = { groupId: string; userId: string; stopped?: boolean; repository?: ConditionRepository; loadRepository?: WeeklyLoadRepository };
+export function ConditionPage({ groupId, userId, stopped, repository = conditionRepository, loadRepository }: Props) {
   const [loaded, setData] = useState<Loaded | { tick: number; failed: true }>();
   const [revision, setRevision] = useState(0);
   function reload() {
@@ -82,15 +83,17 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
     {data && <p>{todayLabel(data.loadedAt)}{latest && `・最終更新 ${timeLabel(latest)}`}</p>}
   </header>;
   if (stopped) return <main className="content condition-page">{header}<p role="status">停止中のチームでは状態を表示しません。</p></main>;
-  if (!data) return <main className="content condition-page">{header}{data === null
+  const load = <WeeklyLoad key={groupId} groupId={groupId} userId={userId} repository={loadRepository} />;
+  if (!data) return <main className="content condition-page">{header}{load}{data === null
     ? <div role="alert">状態を読み込めませんでした。<button onClick={reload}>再試行</button></div>
     : <p role="status">状態を読み込み中</p>}</main>;
 
   return <main className="content condition-page">{header}
+    {load}
     <Summary members={data.members} />
     <section className="condition-card" aria-labelledby="condition-members">
       <header className="condition-spread"><h2 id="condition-members">メンバー</h2><small>余裕が少ない順</small></header>
-      <div className="condition-scroll"><table>
+      <div className="condition-scroll" tabIndex={0} role="region" aria-label="メンバーの状態"><table>
         <thead><tr><th scope="col">メンバー</th><th scope="col">状態</th>
           <th scope="col">{axisLabels.sleep.name}</th><th scope="col">{axisLabels.schedule.name}</th><th scope="col">更新</th></tr></thead>
         <tbody>{data.members.map(member => {
