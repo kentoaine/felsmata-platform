@@ -805,6 +805,15 @@ export class CallScheduler extends DurableObject<Env> {
         && !kept.some(item => subjectKey(item) === subjectKey(call));
     });
     const pending = [...kept, ...held];
+    if (rules?.ladder && !this.handling) {
+      for (const [index, call] of pending.entries()) {
+        if (call.at > now || !requiredNotice(call.subject, plan)) continue;
+        const choice = await this.policy(call, rules, now);
+        if (typeof choice === "string") continue;
+        const [later] = deferLadder(rules, [call], choice.notifyAt, now, true);
+        if (later) pending[index] = later;
+      }
+    }
     const remaining = pending.flatMap((call) => {
       if (call.test) return [call];
       if (call.subject?.type === "action" || call.subject?.type === "before_event") return [];
@@ -865,7 +874,7 @@ export class CallScheduler extends DurableObject<Env> {
     return upcoming(calls, now).filter((call) => {
       if (call.test || call.retry) return true;
       if (!handled && this.handling && call.at <= now) return true;
-      if (call.subject?.type === "action" && (call.notifyOnly || call.focusDeferredFrom !== undefined)) return true;
+      if (call.subject?.type === "action" && (call.subject.mustToday || call.notifyOnly || call.focusDeferredFrom !== undefined)) return true;
       if (call.subject?.type === "on_track" || call.subject?.type === "at_risk") return call.generation !== handled?.generation;
       if (call.reconsiderFrom === undefined) return false;
       // 判断の途中で同期が入ると、同じ見直しでも予約時刻は変わりうる。

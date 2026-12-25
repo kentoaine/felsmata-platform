@@ -771,6 +771,32 @@ describe("通知の頻度", () => {
     expect(sent).toEqual([20, 65, 110, 160, 205, 250, 295].map(time => [time, "alert"]));
   });
 
+  it.each([95, 96, 97, 98])("9:35の判定前に8:00から%i分後の再同期が先に届いても、有効な必須行動を9:55へ送る", async time => {
+    const must = { ...action(90), mustToday: true };
+    const plan = planFor([action(60), must]);
+    const { advance, sent, sync } = await arrange(plan, quiet);
+    await advance(94);
+    vi.setSystemTime(at(time));
+    await sync(plan);
+    await sync(plan);
+    await advance(140);
+    expect(sent).toEqual(time <= 97 ? [[70, "alert"], [115, "alert"]] : [[70, "alert"]]);
+  });
+
+  it.each(["取り消し", "開始", "見送り"])("9:35の必須行動の再同期と同時に%sなら、9:55に通知を残さない", async change => {
+    const must = { ...action(90), mustToday: true };
+    const plan = planFor([action(60), must]);
+    const { advance, sent, sync, object } = await arrange(plan, quiet);
+    await advance(94);
+    vi.setSystemTime(at(95));
+    await sync(plan);
+    if (change === "取り消し") await sync(planFor([]));
+    if (change === "開始") await object.focusStarted(Date.now(), must.actionId, 25);
+    if (change === "見送り") await object.notStarted({ actionId: must.actionId });
+    await advance(140);
+    expect(sent).toEqual([[70, "alert"]]);
+  });
+
   it.each(["未着手", "着信禁止", "開始", "完了", "見送り", "取り消し", "締切"])(
     "9:10の通知で9:35の必須行動を消さず、9:55に置き直す。%s", async state => {
       const must = { ...action(90), mustToday: true };
