@@ -128,3 +128,48 @@ describe("集中と見送り", () => {
     expect(sent).toEqual([[5, "voip"]]);
   });
 });
+
+describe("日付をまたぐ声かけ", () => {
+  const evening = { morningMinutes: null, eveningMinutes: 1470, bedtimeMinutes: 1620 };
+  const empty = { date, blocks: [], outlooks: [] };
+
+  it.each([
+    ["前夜に端末", 840, date], ["午前0時に端末", 960, "2026-12-09"],
+    ["前夜に通話", 840, undefined], ["午前0時に通話", 960, undefined],
+  ] as const)("%sで静かにしたら0:30の夜の電話は通知だけ", async (_, offset, quietDate) => {
+    const { object, sent, advance } = await arrange(empty, evening);
+    await object.setQuestion(start + DAY, start);
+    await advance(offset);
+    if (quietDate) await object.setRules(rules({ ...evening, ladder: { quietDate } }));
+    else await object.quietFromCall(Date.now());
+    await advance(1000);
+    expect(sent).toEqual([[990, "alert"]]);
+  });
+
+  it("0:30 に端末で指定した暦日の朝も静かにする", async () => {
+    const { object, sent, advance } = await arrange(empty);
+    await advance(990);
+    await object.setQuestion(start + DAY * 2, Date.now());
+    await object.setRules(rules({ morningMinutes: 505, ladder: { quietDate: "2026-12-09" } }));
+    await advance(1440 + 25);
+    expect(sent).toEqual([[1465, "alert"]]);
+  });
+
+  it.each(["出ない", "応答して上限"] as const)("控えめで22:40に一度鳴ったら、0時を過ぎても通知だけ。%s", async response => {
+    const blocks = [870, 920, 980, 1040].map(action);
+    const { object, sent, advance } = await arrange({ date, blocks, outlooks: blocks.map(row => outlook(row)) },
+      { bedtimeMinutes: 1620, ladder: { intensity: "gentle" } });
+    await advance(880);
+    if (response === "応答して上限") await object.answered("nudge");
+    await advance(1050);
+    expect(sent).toEqual([[880, "voip"], [930, "alert"], [990, "alert"], [1050, "alert"]]);
+  });
+
+  it("通常の強さでも22:40の不在を翌0:30まで引き継ぐ", async () => {
+    const blocks = [870, 980].map(action);
+    const { sent, advance } = await arrange({ date, blocks, outlooks: blocks.map(row => outlook(row)) },
+      { bedtimeMinutes: 1620 });
+    await advance(990);
+    expect(sent).toEqual([[880, "voip"], [990, "alert"]]);
+  });
+});

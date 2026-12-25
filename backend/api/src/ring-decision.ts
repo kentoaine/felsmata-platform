@@ -191,12 +191,13 @@ export function decideRing(
   const { subject, kind } = call;
   const { ringSpan, eventBuffer, learning } = ringPolicy;
   if (!allowsCall(rules, now)) return "skip";
-  const quiet = quietPlanDate === planDateFor(new Date(now).toISOString(), timeZone);
+  const date = localDate(now, timeZone);
+  const planDate = planDateFor(new Date(now).toISOString(), timeZone);
+  const quiet = [quietPlanDate, ladder?.quietDate].some(day => day === planDate || day === date);
   if (!ladder) {
     if (subject) return "skip";
     return quiet && (kind === "morning" || kind === "evening") ? "notify" : "ring";
   }
-  const date = localDate(now, timeZone);
   const awake = [date, addDays(date, -1)].some(day => {
     const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
     return atLocal(day, wake, timeZone) <= now && now + ringSpan <= atLocal(day, rules.bedtimeMinutes, timeZone) - ringPolicy.windDown;
@@ -207,18 +208,15 @@ export function decideRing(
   const focused = afterFocus(now, focusPeriods(starts)) > now;
   if (focused && (subject?.type === "action" || subject?.type === "at_risk")) return "skip";
   if (subject?.type === "at_risk" && declinedRisk(rules, starts, now, subject.date, subject.taskId)) return "notify";
-  if (quiet || ladder.quietDate === date || subject?.type === "on_track") return "notify";
+  if (quiet || subject?.type === "on_track") return "notify";
   if (subject?.type === "before_event" && (focused || subject.covered || !supportsShortCalls(ladder, voipDeviceId))) return "notify";
-  if (contacts.some(item => item.mode === "ring" && (item.state === "uncertain" || item.state === "sending")
-    && localDate(item.at, timeZone) === date)) return "notify";
-  const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted");
-  if (calls.some(item => now - item.at < ringPolicy.spacing)) return "notify";
-  const today = calls.filter(item => localDate(item.at, timeZone) === date);
-  if (today.some(item => missed(item, now))) return "notify";
+  const today = contacts.filter(item => item.mode === "ring" && item.state !== "failed"
+    && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);
+  if (today.some(item => item.state !== "accepted" || now - item.at < ringPolicy.spacing || missed(item, now))) return "notify";
   const limit = ringPolicy.intensity[ladder.intensity ?? "normal"].limit;
   if (kind !== "morning" && kind !== "evening"
     && today.filter(item => item.kind !== "morning" && item.kind !== "evening").length >= limit) return "notify";
-  const counts = responseCounts(calls, starts, now, timeZone);
+  const counts = responseCounts(contacts, starts, now, timeZone);
   const total = counts.answered + counts.missed;
   return total >= learning.minCalls && counts.answered / total <= learning.lowAnswerRate ? "notify" : "ring";
 }
