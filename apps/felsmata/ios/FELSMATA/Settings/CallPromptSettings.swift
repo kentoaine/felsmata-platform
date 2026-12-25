@@ -2,9 +2,13 @@ import SwiftUI
 
 extension Store {
     func syncCallPrompts() {
+        syncCallPrompts(at: sources.now())
+    }
+
+    func syncCallPrompts(at now: Date) {
+        callPrompts.retry.cancel()
         Task {
-            let sent = await scheduleCalls(now: sources.now())
-            if !schedulingStopped { callPrompts.didSync(sent) }
+            await scheduleCalls(now: now, promptChange: true)
         }
     }
 

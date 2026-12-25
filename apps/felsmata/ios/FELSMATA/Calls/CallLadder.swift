@@ -33,6 +33,7 @@ final class CallPrompts {
         }
     }
     private(set) var syncFailed = false
+    let retry = FocusRetry()
 
     init(owner: UUID?, defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -66,7 +67,10 @@ final class CallPrompts {
         preferences.quietDate = quiet ? Timestamp.day(now) : nil
     }
 
-    func didSync(_ success: Bool) { syncFailed = !success }
+    func didSync(_ success: Bool) {
+        syncFailed = !success
+        if success { retry.reset() }
+    }
 }
 
 struct CallLadder: Encodable, Equatable {
@@ -149,14 +153,12 @@ extension Store {
 
     func addCallPrompts(to rules: inout CallRules, now: Date) {
         let quiet = callPrompts.isQuiet(at: now)
+        if profile?.ringsForCalls == true, let end = focusTracker.session?.avoidCallsUntil {
+            rules.avoid(from: now, until: end)
+        }
         guard sharesCallPlan, let intensity = callPrompts.intensity else {
             if quiet, let end = Calendar.current.dateInterval(of: .day, for: now)?.end {
-                if rules.avoidCalls.count >= 400 || rules.avoidCalls.first.map({ $0.start <= end }) == true {
-                    rules.avoidCalls[0].start = min(rules.avoidCalls[0].start, now)
-                    rules.avoidCalls[0].end = max(rules.avoidCalls[0].end, end)
-                } else {
-                    rules.avoidCalls.insert(.init(start: now, end: end), at: 0)
-                }
+                rules.avoid(from: now, until: end)
             }
             return
         }
@@ -173,5 +175,18 @@ extension Store {
             }.max()
             rules.busy[index].prepareAt = lead.map { start.addingTimeInterval(-Double($0 * 60)) }
         }
+    }
+}
+
+private extension CallRules {
+    mutating func avoid(from now: Date, until end: Date) {
+        guard end > now else { return }
+        var span = Span(start: now, end: end)
+        while let first = avoidCalls.first, first.start <= span.end || avoidCalls.count >= LifeBlockSchedule.maxBusy {
+            span.start = min(span.start, first.start)
+            span.end = max(span.end, first.end)
+            avoidCalls.removeFirst()
+        }
+        avoidCalls.insert(span, at: 0)
     }
 }

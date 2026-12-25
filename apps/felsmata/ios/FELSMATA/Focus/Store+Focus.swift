@@ -66,12 +66,17 @@ extension Store {
 
     func startFocus(from notification: FocusReminders.Start, now: Date = .now) {
         guard let target = focusTarget(from: notification) else { return }
+        if !focusTracker.canStart, focus != target {
+            focusStartNotice = "今の集中を終えてから始められます。"
+            return
+        }
         startFocus(on: target.taskID, nodeID: target.nodeID, offered: notification.minutes, now: now)
     }
 
     /// `offered` は通知に書いた分数。計画に同じ行動があれば、いまの計画の分数を使う。
     func startFocus(on taskID: UUID, nodeID: UUID, offered: Int? = nil, chosenMinutes: Int? = nil, now: Date = .now) {
-        guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
+        guard focusTracker.canStart, !editingTrees.contains(taskID), let task = task(taskID),
+              let action = task.pendingAction(nodeID) else { return }
         let target = FocusTarget(taskID: taskID, nodeID: nodeID)
         var length = focusLength(of: target, offered: offered)
         if let chosenMinutes, chosenMinutes > 0 {
@@ -80,11 +85,10 @@ extension Store {
         }
         focusTracker.start(target, titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now),
                            minutes: length.minutes, more: length.more)
-        if focus == target {
-            replies.startPrompt = nil
-            if database.owner != nil { FocusReminders.withdraw(taskID, actions: [nodeID]) }
-        }
-        syncFocusEffects()
+        replies.startPrompt = nil
+        if database.owner != nil { FocusReminders.withdraw(taskID, actions: [nodeID]) }
+        focusStartNotice = nil
+        syncFocusEffects(at: now)
     }
 
     @discardableResult
@@ -95,7 +99,7 @@ extension Store {
         if isLoaded, active.phase != .completed, focusedAction?.done != false {
             focusTracker.apply(.abandon, at: now)
         }
-        syncFocusEffects()
+        syncFocusEffects(at: now)
         return saveFocusedAction()
     }
 
@@ -103,7 +107,8 @@ extension Store {
     func handleFocus(_ event: FocusSessionLog.Event, at now: Date = .now) -> Task<Void, Never>? {
         let nextPlace = event == .continueFocus ? sharedPlace(at: now) : nil
         guard focusTracker.apply(event, at: now, nextPlace: nextPlace) else { return nil }
-        syncFocusEffects()
+        focusStartNotice = nil
+        syncFocusEffects(at: now)
         return event == .done ? saveFocusedAction() : nil
     }
 
@@ -146,6 +151,7 @@ extension Store {
                 guard await reloadTree(target.taskID), focusTracker.session?.id == active.id,
                       task(target.taskID)?.pendingAction(target.nodeID) == nil else { return }
                 focusTracker.confirmCompletion(active.id)
+                await syncPlanReminders(at: sources.now(), syncCalls: false)
                 return
             } catch {
                 return
@@ -160,8 +166,9 @@ extension Store {
         focusTracker.detach()
     }
 
-    private func syncFocusEffects() {
-        Task { await updateQuestionNotice() }
+    private func syncFocusEffects(at now: Date) {
+        Task { await syncPlanReminders(at: now, syncCalls: false) }
+        if profile?.ringsForCalls == true { syncCallPrompts(at: now) }
         guard database.owner != nil else { return }
         let session = showsFocus ? focusTracker.session : nil
         if session?.phase == .working { FocusShield.start() } else { FocusShield.stop() }

@@ -2,6 +2,32 @@ import Foundation
 import Observation
 
 @MainActor
+final class FocusRetry {
+    private var timer: Task<Void, Never>?
+    private var delay: Duration = .seconds(3)
+
+    func cancel() {
+        timer?.cancel()
+        timer = nil
+    }
+
+    func reset() {
+        cancel()
+        delay = .seconds(3)
+    }
+
+    func schedule(_ send: @escaping @MainActor () -> Void) {
+        cancel()
+        let deadline = ContinuousClock.now + delay
+        delay = min(.seconds(120), delay * 2)
+        timer = Task {
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            send()
+        }
+    }
+}
+
+@MainActor
 @Observable
 final class FocusTracker {
     enum PlaceAccess { case awaitingProfile, allowed, denied }
@@ -11,8 +37,7 @@ final class FocusTracker {
     private let defaults: UserDefaults
     private var log: FocusSessionLog
     @ObservationIgnored private var sending: Task<Void, Never>?
-    @ObservationIgnored private var retry: Task<Void, Never>?
-    @ObservationIgnored private var retryDelay: Duration = .seconds(3)
+    private let retry = FocusRetry()
     @ObservationIgnored var placeAccess: @MainActor () -> PlaceAccess = { .denied }
     private(set) var deliveryFailed = false
     private(set) var recordingLost = false
@@ -34,7 +59,7 @@ final class FocusTracker {
         let previousID = log.session?.id
         log.start(target, titles: titles, at: now, place: place, minutes: minutes, more: more)
         guard previousID != log.session?.id else { return }
-        retryDelay = .seconds(3)
+        retry.reset()
         recordingLost = false
         persist()
         flush()
@@ -76,8 +101,7 @@ final class FocusTracker {
     func flush() -> Task<Void, Never>? {
         if let sending { return sending }
         guard !log.pending.isEmpty else { return nil }
-        retry?.cancel()
-        retry = nil
+        retry.cancel()
         let task = Task { [self] in
             var attempted: Set<String> = []
             while !Task.isCancelled, let entry = log.pending.first(where: { !attempted.contains($0.startedAt) }) {
@@ -106,22 +130,17 @@ final class FocusTracker {
             sending = nil
             deliveryFailed = !log.pending.isEmpty
             guard deliveryFailed, !Task.isCancelled else {
-                retryDelay = .seconds(3)
+                retry.reset()
                 return
             }
-            let deadline = ContinuousClock.now + retryDelay
-            retryDelay = min(.seconds(120), retryDelay * 2)
-            retry = Task { [weak self] in
-                do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
-                self?.flush()
-            }
+            retry.schedule { [weak self] in self?.flush() }
         }
         sending = task
         return task
     }
 
     func detach() {
-        retry?.cancel()
+        retry.cancel()
         sending?.cancel()
     }
 }

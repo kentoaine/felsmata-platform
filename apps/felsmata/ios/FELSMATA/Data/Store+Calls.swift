@@ -4,17 +4,25 @@ import GRDB
 /// 通話まわりの操作。通話を始める・まとめをやり直す・確かめていない項目を出す・反映した記憶を見て消す。
 extension Store {
     @discardableResult
-    func scheduleCalls(now: Date, background: Bool = false, suggestion: PlaceSuggestion.Trigger? = nil) async -> Bool {
+    func scheduleCalls(now: Date, background: Bool = false, suggestion: PlaceSuggestion.Trigger? = nil,
+                       promptChange: Bool = false) async -> Bool {
         guard !schedulingStopped, !Task.isCancelled else { return false }
         let previous = callScheduleWrite
-        let write = Task<Bool, Never> {
+        let write = Task<Bool, Never> { [self] in
             _ = await previous?.value
             guard !Task.isCancelled, !schedulingStopped else { return false }
             do {
                 if background { return try await refreshBackgroundSchedule(now: now, suggestion: suggestion) }
                 return try await writeCallSchedule(now: now)
             } catch {
-                if !Task.isCancelled { Self.logger.error("schedule_update_failed") }
+                guard !Task.isCancelled, !schedulingStopped else { return false }
+                Self.logger.error("schedule_update_failed")
+                if promptChange {
+                    callPrompts.didSync(false)
+                    if case APIClient.Failure.offline = error {
+                        callPrompts.retry.schedule { [weak self] in self?.syncCallPrompts() }
+                    }
+                }
                 return false
             }
         }
@@ -42,6 +50,7 @@ extension Store {
         let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
         try Task.checkCancellation()
         guard !schedulingStopped else { return false }
+        callPrompts.didSync(true)
         let dates = EventEnd.times(events: upcoming, calls: placed.calls, profile: profile, blocks: lifeBlocks, now: now)
         try await EventEnd.schedule(dates, database: database)
         return true

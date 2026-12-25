@@ -25,6 +25,13 @@ struct SampleCallsTests {
         #expect(store.task(prompt.target.taskID).flatMap(ConfirmationQueue.BriefPrompt.init) != nil)
     }
 
+    @Test func startingAnotherReminderKeepsTheSampleTimerAndExplainsWhy() async throws {
+        let store = try await sample("duringFocus")
+        #expect(store.focus == store.nowCard.piece?.target)
+        #expect(store.focusStartNotice == "今の集中を終えてから始められます。")
+        store.handleFocus(.stop)
+    }
+
     @Test func aSamplePhoneCanStayPrivateUntilTheChoiceIsMade() async throws {
         let store = try await sample("prompts")
         #expect(store.callPrompts.needsNotice(store.profile))

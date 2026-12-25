@@ -77,8 +77,10 @@ extension Store {
     }
 
     func syncPlanReminders(at now: Date, syncCalls: Bool = true) async {
+        guard !schedulingStopped else { return }
         if let owner = database.owner {
-            await FocusReminders.schedule(plan: reminderPlan(at: now), tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
+            await FocusReminders.schedule(plan: reminderPlan(at: now), tasks: reminderRows(taskRows, at: now),
+                                          owner: owner, focusing: !focusTracker.canStart)
         }
         await updateQuestionNotice()
         if syncCalls && sharesCallPlan { await scheduleCalls(now: now) }
@@ -106,7 +108,7 @@ extension Store {
     private func planUnavailable(at now: Date, rows: [TaskDTO]) async {
         planFailed = true
         if let owner = database.owner, isLoaded || !rows.isEmpty {
-            await FocusReminders.schedule(plan: nil, tasks: reminderRows(rows, at: now), owner: owner, focusing: focus != nil)
+            await FocusReminders.schedule(plan: nil, tasks: reminderRows(rows, at: now), owner: owner, focusing: !focusTracker.canStart)
         }
         await updateQuestionNotice()
     }

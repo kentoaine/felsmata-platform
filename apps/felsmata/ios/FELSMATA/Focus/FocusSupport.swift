@@ -178,7 +178,7 @@ enum FocusReminders {
 
     static func reminders(plan: DayPlanDTO?, tasks: [TaskDTO], now: Date = .now, limit: Int = 12,
                           reminded: Set<UUID> = [], focusing: Bool = false) -> [Reminder] {
-        guard limit > 0 else { return [] }
+        guard !focusing, limit > 0 else { return [] }
         let open = tasks.filter { $0.status == "open" }
         let pending = pendingActions(in: open)
         let blocks = (plan?.blocks ?? []).filter { block in
@@ -200,7 +200,6 @@ enum FocusReminders {
             guard block.endDate > now,
                   let taskID = block.taskId, let title = titles[taskID],
                   !unlinked.contains(taskID), !reminded.contains(taskID),
-                  !(focusing && block.startDate <= now),
                   seen.insert(block.stepId ?? taskID).inserted else { return nil }
             let action = TaskCopy.timed(block.title, minutes: block.minutes)
             let body = block.startDate <= now ? "今から始められます。\(action)" : action
@@ -271,7 +270,7 @@ enum FocusReminders {
         var reservations = elapsed(previous, now: now)
         let reminded = Set(reservations.keys.compactMap(UUID.init(uuidString:)))
         let next = allowed ? reminders(plan: plan, tasks: tasks, now: now, reminded: reminded, focusing: focusing) : []
-        let retained = allowed && plan == nil ? Set(retainedSuggestions(pending, tasks: tasks)) : []
+        let retained = allowed && !focusing && plan == nil ? Set(retainedSuggestions(pending, tasks: tasks)) : []
         for request in pending {
             guard let start = Start(userInfo: request.content.userInfo), retained.contains(start.key),
                   belongs(request, to: owner) else { continue }

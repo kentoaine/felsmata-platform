@@ -16,7 +16,13 @@ extension TaskListingTests {
         #expect(store.focus == first.target)
         let (window, host) = try mounted(FocusView().environment(store).environment(\.accessibilityEnabled, true))
         defer { window.isHidden = true }
-        #expect(accessibilityElements(in: host.view).contains { $0.accessibilityLabel == "今の集中を終えてから始められます。" })
+        func labels(in view: UIView) -> [String] {
+            accessibilityElements(in: view).compactMap(\.accessibilityLabel) + view.subviews.flatMap { labels(in: $0) }
+        }
+        let text = labels(in: host.view)
+        #expect(text.contains("今の集中を終えてから始められます。"))
+        store.handleFocus(.pause)
+        #expect(store.focusStartNotice == nil)
     }
 
     @Test func permissionsLeaveTheFirstHomeChoiceOpen() async throws {

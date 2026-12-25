@@ -3,12 +3,13 @@ import SwiftUI
 import UserNotifications
 
 enum SampleCalls: Equatable {
-    case reminder, prompts, short(ShortCall), evening
+    case reminder, prompts, duringFocus, short(ShortCall), evening
 
     init?(_ name: String) {
         switch name {
         case "reminder": self = .reminder
         case "prompts": self = .prompts
+        case "duringFocus": self = .duringFocus
         case "evening": self = .evening
         default:
             guard let subject = ShortCall(rawValue: name) else { return nil }
@@ -20,6 +21,11 @@ enum SampleCalls: Equatable {
     func present(in store: Store) {
         switch self {
         case .prompts: break
+        case .duringFocus:
+            guard let first = store.nowCard.piece,
+                  let other = store.plan?.decision?.blocks.first(where: { $0.actionId != first.actionId }) else { return }
+            store.startNow(first)
+            store.startFocus(from: .init(taskID: other.taskId, nodeID: other.actionId))
         case .reminder:
             let now = store.sources.now()
             let next = store.nowCard.piece

@@ -17,6 +17,7 @@ final class Store {
     @ObservationIgnored private(set) lazy var questionNotices = QuestionNotices(owner: database.owner)
     var showsConfirmations = false
     let focusTracker: FocusTracker
+    var focusStartNotice: String?
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
     var showsSettings = false
@@ -80,6 +81,7 @@ final class Store {
     @ObservationIgnored var schedulingStopped = false {
         didSet {
             guard schedulingStopped else { return }
+            callPrompts.retry.cancel()
             placeSuggestions.clear()
             Task { await questionNotices.update(nil, task: nil, hours: nil, now: sources.now()) }
         }
