@@ -23,7 +23,7 @@ export function joining(person: z.infer<typeof meetingTime>["participants"][numb
   return person.attendance === null || person.attendance === "attending";
 }
 
-export async function openTeamTasks(db: Db, groupId: string) {
+async function openTeamTasks(db: Db, groupId: string) {
   const query = "select=id,due_at,assignments:fm_group_task_assignments(user_id)"
     + `&${groupFilter(groupId)}&scope=eq.team&status=in.(todo,doing)&order=id.asc`;
   return db.selectAll("fm_group_tasks", query, openTask);
@@ -39,17 +39,26 @@ export function heavyReason({ meetingMinutes, dueTasks, level }: Counts) {
   if (meetingMinutes >= thresholds.heavy.meetingMinutes) return "week_heavy";
 }
 
-function classify(counts: Counts) {
+function classify(counts: Counts): "light" | "normal" | "heavy" {
   if (heavyReason(counts)) return "heavy";
   const { level, meetingMinutes, dueTasks } = counts;
   if (level !== "low" && meetingMinutes < thresholds.light.underMinutes && dueTasks === thresholds.light.dueTasks) return "light";
   return "normal";
 }
 
+export function weekStart(day: string) {
+  return addDays(day, 1 - (new Date(day).getUTCDay() || 7));
+}
+
 export async function weeklyLoad(db: Db, groupId: string, day: string, zone: string) {
+  const { week, members } = await weeklyLoadWithTasks(db, groupId, day, zone);
+  return { week, members };
+}
+
+export async function weeklyLoadWithTasks(db: Db, groupId: string, day: string, zone: string) {
   const members = await loadGroupConditions(db, groupId);
   checkListLimit(members);
-  const start = addDays(day, 1 - (new Date(day).getUTCDay() || 7));
+  const start = weekStart(day);
   const end = addDays(start, 6);
   const from = atLocal(start, 0, zone);
   const until = atLocal(addDays(start, 7), 0, zone);
@@ -77,5 +86,5 @@ export async function weeklyLoad(db: Db, groupId: string, day: string, zone: str
       if (due_at && due_at >= start && due_at <= end) totals.dueTasks++;
     }
   }
-  return { week: { start, end }, members: Array.from(counts.values(), totals => ({ ...totals, load: classify(totals) })) };
+  return { tasks, week: { start, end }, members: Array.from(counts.values(), totals => ({ ...totals, load: classify(totals) })) };
 }

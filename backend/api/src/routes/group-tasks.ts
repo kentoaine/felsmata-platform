@@ -1,10 +1,10 @@
+import { localDate } from "@felsmata/rhythm";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import type { Db } from "../db";
-import { loadGroupConditions } from "../group-conditions";
-import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
-import { assignee, openTask, openTeamTasks } from "../group-load";
+import { groupFilter, groupParam, noStore, one, validate } from "../group-http";
+import { assignee, openTask, weeklyLoadWithTasks } from "../group-load";
 import { notifyTaskRequest } from "../group-task-notices";
 import { HttpError, withinDeadline } from "../http";
 import { indexAfterSave } from "../memory-background";
@@ -110,18 +110,14 @@ export const groupTasks = new Hono<AppEnv>()
   })
   .get("/:groupId/tasks/distribution", noStore, validate("param", groupParam), async (c) => {
     const { groupId } = c.req.valid("param");
-    // 共有関数は担当の追加と同じ fm_group_role(group_id, true) を確かめ、在籍中の全員を返す。
-    const members = await loadGroupConditions(c.var.db, groupId);
-    checkListLimit(members);
-    const tasks = await openTeamTasks(c.var.db, groupId);
+    const zone = c.env.TIME_ZONE;
+    const load = await weeklyLoadWithTasks(c.var.db, groupId, localDate(Date.now(), zone), zone);
     const [requests, options] = await Promise.all([
-      pendingRequests(c.var.db, groupId, tasks),
+      pendingRequests(c.var.db, groupId, load.tasks),
       c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, z.array(z.strictObject({ task_id: uuid, user_ids: z.array(uuid) }))),
     ]);
     if (requests === null) throw new HttpError(503, "requests_unavailable");
-    const suggestions = suggestDistribution(tasks, members.map(member => ({
-      user_id: member.user_id, level: member.state === "shared" ? member.level : null,
-    })), requests ?? [], new Map(options.map(option => [option.task_id, new Set(option.user_ids)])));
+    const suggestions = suggestDistribution(load, requests ?? [], new Map(options.map(option => [option.task_id, new Set(option.user_ids)])));
     return c.json(distribution.parse({ suggestions }));
   })
   .post("/:groupId/tasks/:id/requests", noStore, noQuery, validate("param", itemParam), validate("json", requestTask), async c => {

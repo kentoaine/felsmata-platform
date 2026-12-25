@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { app } from "../src/index";
 import * as distribution from "../src/task-distribution";
 import { env, fakeDb, request, userId } from "./group-request";
@@ -13,20 +13,25 @@ const shared = { user_id: userId, state: "shared", level: "low", sleep_band: "hi
   updated_at: "2026-12-19T03:00:00Z" };
 const task = { id: crypto.randomUUID(), due_at: null, assignments: [] };
 const due = { ...task, id: crypto.randomUUID(), due_at: "2026-12-21" };
+const meeting = {
+  start_at: "2026-12-21T00:00:00+09:00", end_at: "2026-12-21T10:00:00+09:00",
+  participants: [{ user_id: first, attendance: "attending" }],
+};
 
+beforeEach(() => { vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T00:30:00+09:00")); });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-function prepare(members: unknown[], tasks: unknown[] = [task]) {
+function prepare(members: unknown[], tasks: unknown[] = [task], meetings: unknown[] = []) {
   return fakeDb(new Map<string, unknown>([
-    ["rpc/fm_group_condition_shares", members], ["fm_group_tasks", tasks], ["fm_group_task_requests", []],
+    ["rpc/fm_group_condition_shares", members], ["fm_group_meetings", meetings],
+    ["fm_group_tasks", tasks], ["fm_group_task_requests", []],
     ["rpc/fm_group_request_options", []],
   ]));
 }
 
-it("同じグループの共有と未完了のチームタスクだけを読み、期限順の候補と理由だけを返す", async () => {
+it("同じグループの週負荷と配分に同じタスク一覧を使い、従来の応答には候補と理由だけを返す", async () => {
   const db = prepare([shared, hidden, { ...hidden, user_id: second, state: "waiting" }],
     [task, { ...task, id: crypto.randomUUID(), assignments: [{ user_id: first }] }, due]);
-  const suggest = vi.spyOn(distribution, "suggestDistribution");
   const res = await request("GET", path);
   expect(res.status).toBe(200);
   expect(res.headers.get("Cache-Control")).toBe("no-store");
@@ -34,11 +39,13 @@ it("同じグループの共有と未完了のチームタスクだけを読み�
     { task_id: due.id, user_id: second, reason: "fewest_tasks" },
     { task_id: task.id, user_id: first, reason: "fewest_tasks" },
   ] });
-  expect(suggest.mock.calls[0]?.[1]).toEqual([
-    { user_id: userId, level: "low" }, { user_id: first, level: null }, { user_id: second, level: null },
-  ]);
   expect(db.mock.calls.map(([url, init]) => [url.pathname, Object.fromEntries(url.searchParams), init.method, init.body])).toEqual([
     ["/rest/v1/rpc/fm_group_condition_shares", {}, "POST", JSON.stringify({ p_group_id: groupId })],
+    ["/rest/v1/fm_group_meetings", {
+      select: "start_at,end_at,participants:fm_group_meeting_participants(user_id,attendance)", group_id: `eq.${groupId}`,
+      end_at: "gt.2026-12-20T15:00:00.000Z", start_at: "lt.2026-12-27T15:00:00.000Z",
+      order: "start_at.asc,id.asc", limit: "500", offset: "0",
+    }, "GET", undefined],
     ["/rest/v1/fm_group_tasks", {
       select: "id,due_at,assignments:fm_group_task_assignments(user_id)", group_id: `eq.${groupId}`,
       scope: "eq.team", status: "in.(todo,doing)", order: "id.asc", limit: "500", offset: "0",
@@ -49,6 +56,23 @@ it("同じグループの共有と未完了のチームタスクだけを読み�
     }, "GET", undefined],
     ["/rest/v1/rpc/fm_group_request_options", {}, "POST", JSON.stringify({ p_group_id: groupId })],
   ]);
+});
+
+it("会議が多い人と低めを共有した人を外し、唯一余裕がある人には担当中の仕事があっても提案する", async () => {
+  const assigned = { ...task, id: crypto.randomUUID(), assignments: [{ user_id: second }] };
+  prepare([hidden, shared, { ...hidden, user_id: second, state: "waiting" }], [assigned, due], [meeting]);
+  expect(await (await request("GET", path)).json()).toEqual({
+    suggestions: [{ task_id: due.id, user_id: second, reason: "fewest_tasks" }],
+  });
+});
+
+it("今週の会議が少ない人を、未完了の件数が少ないふつうの人より先に提案する", async () => {
+  const assigned = { ...task, id: crypto.randomUUID(), assignments: [{ user_id: second }] };
+  prepare([hidden, { ...shared, user_id: second, level: "steady" }], [assigned, task],
+    [{ ...meeting, end_at: "2026-12-21T03:00:00+09:00" }]);
+  expect(await (await request("GET", path)).json()).toEqual({
+    suggestions: [{ task_id: task.id, user_id: second, reason: "fewest_tasks" }],
+  });
 });
 
 it("読めない更新時刻は既存の共有画面と同様に記録待ちとして扱う", async () => {
@@ -106,16 +130,19 @@ it("次のページにある担当中のタスクも数えてから候補を決�
     id: crypto.randomUUID(), due_at: null, assignments: [{ user_id: first }, { user_id: second }],
   }));
   db.mockReturnValueOnce(Response.json([hidden, { ...hidden, user_id: second }]))
+    .mockReturnValueOnce(Response.json([]))
     .mockReturnValueOnce(Response.json([task, ...page]))
     .mockReturnValueOnce(Response.json([{ ...task, id: crypto.randomUUID(), assignments: [{ user_id: first }] }]));
   const res = await request("GET", path);
   expect(await res.json()).toEqual({ suggestions: [{ task_id: task.id, user_id: second, reason: "fewest_tasks" }] });
-  expect(db.mock.calls.map(([url]) => url.searchParams.get("offset"))).toEqual([null, "0", "500", "0", null]);
+  expect(db.mock.calls.filter(([url]) => url.pathname.endsWith("/fm_group_tasks"))
+    .map(([url]) => url.searchParams.get("offset"))).toEqual(["0", "500"]);
 });
 
 it("返答待ちのタスクには重ねて提案せず、依頼が集中しないよう候補を選ぶ", async () => {
   fakeDb(new Map<string, unknown>([
     ["rpc/fm_group_condition_shares", [hidden, { ...hidden, user_id: second }]],
+    ["fm_group_meetings", []],
     ["fm_group_tasks", [task, due]],
     ["rpc/fm_group_request_options", []],
     ["fm_group_task_requests", [{ id: crypto.randomUUID(), group_id: groupId, task_id: task.id,
@@ -129,6 +156,7 @@ it("返答待ちのタスクには重ねて提案せず、依頼が集中しな�
 it("見送った人を同じ仕事にもう一度提案せず、履歴も候補者一覧も返さない", async () => {
   fakeDb(new Map<string, unknown>([
     ["rpc/fm_group_condition_shares", [hidden, { ...hidden, user_id: second }, shared]],
+    ["fm_group_meetings", []],
     ["fm_group_tasks", [task, due]], ["fm_group_task_requests", []],
     ["rpc/fm_group_request_options", [{ task_id: due.id, user_ids: [second] }, { task_id: task.id, user_ids: [userId] }]],
   ]));
