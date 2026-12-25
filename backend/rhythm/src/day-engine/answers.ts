@@ -40,12 +40,13 @@ function change(before: DayDecision, after: DayDecision, answer: EngineInput) {
 }
 
 export function compareAnswers(input: EngineInput, questions: readonly QuestionCandidate[]): AnswerComparison {
-  const before = projectWork(input).decision;
+  const before = projectWork(input);
   const ranked = questions.map(question => {
     const answers = question.answers.flatMap(answer => {
-      const decision = answer.input === input ? before : projectWork(answer.input).decision;
-      if (answer.applicable && !answer.applicable(decision)) return [];
-      return [{ id: answer.id, score: decision === before ? 0 : change(before, decision, answer.input), decision }];
+      const after = answer.input === input ? before : projectWork(answer.input);
+      if (answer.applicable && !answer.applicable(after.decision)) return [];
+      const score = after === before ? 0 : change(before.expectedDecision, after.expectedDecision, answer.input);
+      return [{ id: answer.id, score, decision: after.decision }];
     });
     const score = Math.max(0, ...answers.map(a => a.score));
     return { id: question.id, dueAt: question.dueAt ?? Infinity, score, answers };

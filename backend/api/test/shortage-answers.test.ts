@@ -25,6 +25,23 @@ const checked = {
   ] },
 };
 
+it("同じ余力なら腕時計がなくても、端末に届く不足・対策・延長の質問は同じ", async () => {
+  shortage();
+  const usual = {
+    version: 1, sleep: { nights: 28, lastNight: 60, debt: 60, regularity: 60 },
+    recovery: { days: 28, hrv: 60, restingHeartRate: 60 }, subjective: { level: "good", at: instant("08:00") },
+  };
+  const withWatch = await readPlan({ ...checked, capacity: usual });
+  const noWatch = await readPlan(checked);
+  expect(withWatch.capacity?.uncertain).toBe(false);
+  expect(noWatch.capacity?.uncertain).toBe(true);
+  expect(noWatch.decision.outlooks[0]?.remedies).toEqual(["ask"]);
+  expect(noWatch.decision.question?.topic).toBe("shortage");
+  for (const key of ["outlooks", "alternatives", "question"] as const) {
+    expect(noWatch.decision[key]).toEqual(withWatch.decision[key]);
+  }
+});
+
 it("新しい計画では翌日に空きがなければ、試算で不足が消えた最初の期限を相談してから保存する", async () => {
   const { task, effects } = shortage();
   const { decision } = await readPlan(checked);

@@ -54,18 +54,18 @@ const usesWidth = (row: Deadline) => row.advance > row.must || row.pace === "fle
 export function forwardPlan(input: EngineInput, days: PlanningDays) {
   const preferred = allocation(input, days);
   if (days.today.capacity.source === "legacy" || !days.future.length
-    || (!preferred.advanced && !preferred.due.some(usesWidth))) return preferred;
+    || (!preferred.advanced && !preferred.due.some(usesWidth))) return { ...preferred, expectedDecision: preferred.decision };
   const expected = allocation(input, { ...days, future: days.future.map(d => ({ ...d, conservative: d.limits })) });
   const noShortage = [expected, preferred].every(plan => plan.decision.outlooks.every(o => o.outlook !== "short"));
-  return noShortage ? preferred : expected;
+  return { ...(noShortage ? preferred : expected), expectedDecision: expected.decision };
 }
 
 export function projectWork(input: EngineInput) {
-  const { days, due, decision, futureDecisions, forecast } = forwardPlan(input, planningDays(input));
+  const { days, due, decision, expectedDecision, futureDecisions, forecast } = forwardPlan(input, planningDays(input));
   decision.milestones = milestonesFor(input, days, { decision, futureDecisions });
   const canAdvance = new Set(due.filter(d => !d.summary.shortageMinutes).map(d => d.task.id));
   const free = days.today.free.reduce((sum, w) => sum + Math.max(0, w.end - Math.max(workFrom(input), w.start)), 0);
-  return { decision, futureDecisions, forecast, today: days.today, canAdvance, freeToday: Math.floor(free / MINUTE) };
+  return { decision, expectedDecision, futureDecisions, forecast, today: days.today, canAdvance, freeToday: Math.floor(free / MINUTE) };
 }
 
 export function project(input: EngineInput, days: PlanningDays, decision: DayDecision) {
