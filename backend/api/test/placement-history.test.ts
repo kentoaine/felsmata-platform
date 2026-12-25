@@ -50,6 +50,7 @@ function setup(count = 8, tasks: readonly object[] = [task]) {
     }
     if (resource === "rpc/fm_action_actuals") return Response.json([]);
     writes.push(resource);
+    if (resource === "rpc/fm_use_memories") return new Response(null, { status: 204 });
     if (resource === "rpc/fm_record_day_decision" && typeof init.body === "string") {
       records.push(JSON.parse(init.body));
       return new Response(null, { status: 204 });
@@ -126,6 +127,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect(query?.get("select")?.split(",")).toEqual(expect.arrayContaining(["id", "context_kind", "context", "created_at", "source"]));
     expect(query?.get("select")).not.toContain("body");
     expect(query?.get("superseded_at")).toBe("is.null");
+    expect(state.writes).toContain("rpc/fm_use_memories");
     expect(query?.get("kind")).toBe("eq.long");
     expect(query?.get("context_kind")).toBe("in.(time,place)");
     expect(query?.get("order")).toBe("created_at.desc,id.asc");
@@ -173,6 +175,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     state.memories.push(...Array.from({ length: 500 }, () => preference), { ...preference, context: null });
     expect((await state.getPlan()).blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
     expect(state.queries("fm_memories").map(q => q.get("offset"))).toEqual(["0", "500"]);
+    expect(state.writes).not.toContain("rpc/fm_use_memories");
   });
 
   it("案を未達に変えず、最初の返事から少しずつ効かせ、明示した好みを優先する", async () => {

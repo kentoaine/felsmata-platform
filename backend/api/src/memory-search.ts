@@ -31,7 +31,7 @@ export async function relatedTaskMemories(
 }
 
 const LONG_QUERY = "kind=eq.long&superseded_at=is.null&superseded_by=is.null&order=created_at.desc,id.asc";
-const placementMemory = memoryColumns.and(z.object({ id: z.uuid(), created_at: z.iso.datetime({ offset: true }) }));
+const placementMemory = memoryColumns.and(z.object({ id: z.uuid().optional(), created_at: z.iso.datetime({ offset: true }) }));
 const callProfile = profileRow.pick({ ai_consent_at: true, ai_consent_version: true, wake_minutes: true, bedtime_minutes: true });
 
 export async function activeMemories(db: Db, now: string) {
