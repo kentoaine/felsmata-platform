@@ -1,29 +1,7 @@
+import { model } from "./model.js";
 import type { Calibration, Capacity, CapacityHistory, CapacitySignals, LegacyCapacityInput } from "./types.js";
 
 export type { Calibration, Capacity, CapacityHistory, CapacitySignals, LegacyCapacityInput } from "./types.js";
-
-// 文献が示すのは関連の向き。作業量への換算と幅は製品上の初期値。
-const model = {
-  usual: 60, floor: 0.45, ceiling: 1, sensitivity: { min: 0.5, max: 1.5 },
-  short: { points: 20, cognitive: 0.12, physical: 0.04, basis: 1, carry: [0, 0.5, 0.25] },
-  debt: { points: 5, cognitive: 0.03, physical: 0.01, max: 8, basis: 3, carry: [0, 0.75, 0.5, 0.25], keep: 0.5 },
-  irregular: { points: 10, cognitive: 0.03, max: 3, basis: 1 },
-  timeShare: 0.5, nights: 7,
-  recovery: {
-    points: 15, minimumDays: 14, fullDays: 28, margin: 0.5, max: 2, hrvOnly: 0.75,
-    time: 0.03, cognitive: 0.04, physical: 0.1,
-  },
-  subjective: {
-    tired: { time: 0.8, cognitive: 0.8, physical: 0.85 },
-    exhausted: { time: 0.6, cognitive: 0.6, physical: 0.65 },
-  },
-  ease: 0.8,
-  uncertainty: {
-    base: 0.06, sleep: 0.07, recovery: 0.05, subjective: 0.07, nights: 0.04, days: 0.03,
-    penalty: 0.2, perDay: 0.05, min: 0.05, max: 0.35, observedMargin: 0.001,
-  },
-  legacy: { usual: 1, short: 0.8, very_short: 0.63, unknown: 0.75, recovery: 0.1 },
-} as const;
 
 const bounded = (n: number) => Math.max(model.floor, Math.min(model.ceiling, n));
 const sensitivity = (personal?: Calibration) =>
@@ -69,7 +47,7 @@ export function estimateCapacity(signals: CapacitySignals | undefined, personal?
   const mult = level === "tired" || level === "exhausted" ? model.subjective[level] : undefined;
   const ease = signals?.ease ? model.ease : 1;
   const k = sensitivity(personal);
-  const short = good ? 0 : sleep?.short ?? 0;
+  const short = Math.max(0, (sleep?.short ?? 0) - (good ? model.short.goodCredit : 0));
   const debt = (sleep?.debt ?? 0) * (good ? model.debt.keep : 1);
   const irregular = good ? 0 : sleep?.irregular ?? 0;
   const excess = good ? 0 : recovery?.excess ?? 0;
