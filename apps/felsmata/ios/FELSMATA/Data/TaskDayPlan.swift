@@ -2,6 +2,7 @@ import Foundation
 
 struct TaskDayPlan: Equatable {
     struct Row: Equatable {
+        let date: String
         let day: String
         let text: String
     }
@@ -13,19 +14,19 @@ struct TaskDayPlan: Equatable {
 
     init?(task: TaskItem, plan: DayPlanDTO?, now: Date, paused: Bool = false) {
         let calendar = Timestamp.planCalendar
-        guard !task.isDone, let due = task.dueAt, due > now,
+        guard !task.isDone, task.dueAt.map({ $0 > now }) ?? true,
               let plan, plan.date == Timestamp.planDay(now),
               let today = Timestamp.date(day: plan.date, calendar: calendar),
               let spread = plan.spread?.first(where: { $0.taskId == task.id }),
               spread.matches(task), let remaining = spread.remainingActions, remaining > 0 else { return nil }
 
-        let deadline = Timestamp.planDay(due)
+        let deadline = task.dueAt.map { Timestamp.planDay($0) }
         var rows: [Row] = []
         var future: Row?
         var assigned: Set<UUID> = []
         var previousDay: String?
         for day in spread.days.sorted(by: { $0.date < $1.date }) {
-            guard day.date >= plan.date, day.date <= deadline, day.date != previousDay,
+            guard day.date >= plan.date, deadline.map({ day.date <= $0 }) ?? true, day.date != previousDay,
                   !paused || day.date != plan.date,
                   let date = Timestamp.date(day: day.date, calendar: calendar),
                   Timestamp.day(date, calendar: calendar) == day.date,
@@ -41,7 +42,7 @@ struct TaskDayPlan: Equatable {
                       let action = task.pendingAction(step.actionId),
                       !action.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
                 assigned.insert(action.id)
-                let row = Row(day: label, text: step.continued ? action.title + "（続き）" : action.title)
+                let row = Row(date: day.date, day: label, text: step.continued ? action.title + "（続き）" : action.title)
                 if future == nil && day.date > plan.date { future = row }
                 rows.append(row)
             }

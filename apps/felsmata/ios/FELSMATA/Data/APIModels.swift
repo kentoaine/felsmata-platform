@@ -259,6 +259,7 @@ struct DayPlanDTO: Codable, Equatable {
     var actionCount: Int?
     var nextAction: PlannedAction?
     var decision: DayDecision?
+    var capacity: PlanCapacity?
 }
 
 struct SpreadStepDTO: Codable, Equatable {

@@ -6,12 +6,13 @@ private let taskID = "00000000-0000-4000-8000-000000000001"
 private let first = "00000000-0000-4000-8000-000000000002"
 private let second = "00000000-0000-4000-8000-000000000003"
 
-private func plan(decision: String?) throws -> DayPlanDTO {
+private func plan(decision: String?, capacity: String? = nil) throws -> DayPlanDTO {
     let extra = decision.map { #","decision":"# + $0 } ?? ""
+    let summary = capacity.map { #","capacity":"# + $0 } ?? ""
     let json = """
     {"date":"2026-12-11","level":"steady","events":[],"windDownAt":"2026-12-11T14:00:00Z","bedtimeAt":"2026-12-11T15:00:00Z",
      "sleepDebtMinutes":0,"blocks":[{"kind":"focus","start":1797000000000,"end":1797001500000,"taskId":"\(taskID)","stepId":"\(first)","title":"見出し"}],
-     "nextAction":{"taskId":"\(taskID)","nodeId":"\(first)","title":"見出し","start":1797000000000}\(extra)}
+     "nextAction":{"taskId":"\(taskID)","nodeId":"\(first)","title":"見出し","start":1797000000000}\(extra)\(summary)}
     """
     return try APIClient.decoder.decode(DayPlanDTO.self, from: Data(json.utf8))
 }
@@ -24,6 +25,35 @@ private func piece(_ action: String, reasons: String = "[]") -> String {
 }
 
 struct DayDecisionTests {
+    @Test func optionalSummaryAndMilestonesKeepTheRestOfThePlanReadable() throws {
+        let legacy = try plan(decision: "{}")
+        #expect(legacy.capacity == nil)
+        #expect(legacy.decision?.milestones == [])
+        let updated = try plan(decision: """
+        {"milestones":[{"goalId":"other"},{"taskId":"\(taskID)","goalId":"\(second)","plannedDay":null,
+            "latestDay":"2026-12-12","slackDays":-1}]}
+        """, capacity: """
+        {"level":"low","basis":["sleep_debt","future","self_tired"],"missing":["new","recovery"],"uncertain":true}
+        """)
+        #expect(updated.decision?.milestones.count == 1)
+        #expect(updated.decision?.milestones.first?.latestDay == "2026-12-12")
+        #expect(updated.capacity?.reasons == ["この1週間の睡眠が短め", "「疲れた」と回答"])
+        #expect(updated.capacity?.missingInputs == ["回復"])
+        let reading = CapacityReading(sleep: .usual, shared: .usual, now: .now, summary: updated.capacity)
+        #expect(reading.word == "控えめ（仮）")
+        #expect(reading.changes.contains("未確認　回復"))
+    }
+
+    @Test(arguments: [("steady", "ふだんどおり"), ("good", "余裕あり"), ("future", "睡眠短め")])
+    func usesCurrentLevelsAndFallsBackForUnknownLevels(level: String, word: String) throws {
+        let received = try plan(decision: nil, capacity: """
+        {"level":"\(level)","basis":["unknown"],"missing":[],"uncertain":false}
+        """)
+        let reading = CapacityReading(sleep: .short, shared: .short, now: .now, summary: received.capacity)
+        #expect(reading.word == word)
+        #expect(received.blocks.count == 1)
+    }
+
     @Test func readsThePieceReasonsOutlooksAndQuestion() throws {
         let block = piece(first, reasons: #"[{"kind":"due_soon","dueAt":1797080400000},{"kind":"fits_gap","minutes":20}]"#)
         let decision = try #require(plan(decision: """

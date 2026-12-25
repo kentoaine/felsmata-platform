@@ -1,6 +1,47 @@
 import Foundation
 
-/// 余力の帯とシートに出す言葉。何を見たかは端末の区分から、計画の変化は返ってきた結論から作る。
+struct PlanCapacity: Codable, Equatable {
+    let level: String
+    let basis: [String]
+    let missing: [String]
+    let uncertain: Bool
+
+    var word: String? {
+        switch level {
+        case "good": "余裕あり"
+        case "steady": "ふだんどおり"
+        case "low": "控えめ"
+        default: nil
+        }
+    }
+
+    var reasons: [String] {
+        basis.compactMap {
+            switch $0 {
+            case "sleep_short": "昨夜の睡眠が短め"
+            case "sleep_debt": "この1週間の睡眠が短め"
+            case "sleep_irregular": "睡眠の時間帯にばらつき"
+            case "recovery_low": "回復の目安が低め"
+            case "self_tired": "「疲れた」と回答"
+            case "self_good": "「元気」と回答"
+            case "ease": "控えめに調整"
+            default: nil
+            }
+        }
+    }
+
+    var missingInputs: [String] {
+        missing.compactMap {
+            switch $0 {
+            case "sleep": "睡眠"
+            case "recovery": "回復"
+            case "subjective": "いまの調子"
+            default: nil
+            }
+        }
+    }
+}
+
 struct CapacityReading: Equatable {
     /// 昨夜の睡眠そのものの段階。
     var sleep: RestLevel
@@ -11,6 +52,7 @@ struct CapacityReading: Equatable {
     var decision: DayDecision?
     var now: Date
     var hasSleepRecord = false
+    var summary: PlanCapacity?
 
     /// 疲れたと答えてから、軽い作業だけにする長さ。
     static let tiredSpan: TimeInterval = 90 * 60
@@ -23,6 +65,9 @@ struct CapacityReading: Equatable {
     }
 
     var word: String {
+        if let summary, let word = summary.word {
+            return summary.uncertain ? word + "（仮）" : word
+        }
         switch feeling {
         case .tired: return shapesPlan ? "疲れた・控えめ" : "疲れた"
         case .good: return "元気"
@@ -58,6 +103,12 @@ struct CapacityReading: Equatable {
 
     /// 計画をどう変えたか。結論に余力の帯が無ければ、変えたとは言わない。
     var changes: [String] {
+        if let summary, summary.word != nil {
+            var lines = summary.reasons
+            if summary.uncertain { lines.append("まだ幅のある見込みです") }
+            if !summary.missingInputs.isEmpty { lines.append("未確認　" + summary.missingInputs.joined(separator: "・")) }
+            return lines
+        }
         guard let decision, shapesPlan else { return ["いまの計画には、まだ反映していません"] }
         var lines: [String] = []
         if case .tired(let at) = feeling, at.addingTimeInterval(Self.tiredSpan) > now {
@@ -87,10 +138,12 @@ extension Store {
     var capacity: CapacityReading {
         let now = sources.now()
         let day = Timestamp.planDay(now)
+        let plan = currentPlan(at: now)
         return CapacityReading(sleep: RestLevel.judge(metrics: metrics, day: day), shared: sharedRest(at: now),
                                feeling: replies.feeling(at: now), lighterUntil: replies.lighterUntil(at: now),
-                               decision: currentPlan(at: now)?.decision, now: now,
-                               hasSleepRecord: metrics.last(where: { $0.day == day })?.validSleepMinutes != nil)
+                               decision: plan?.decision, now: now,
+                               hasSleepRecord: metrics.last(where: { $0.day == day })?.validSleepMinutes != nil,
+                               summary: plan?.capacity)
     }
 
     func showCapacity() {
