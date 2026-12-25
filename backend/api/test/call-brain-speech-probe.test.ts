@@ -21,14 +21,17 @@ const accepted = [
 ];
 const closed = [
   "誰かに頼めそう？", "何か困っとることある？", "やり方は決まっとる？",
-  "手伝えることある？", "図はもう選んだ？", "提出のまえに見直したい？",
-  "ゼミの発表のこと？", "先生にはもう相談した？", "材料はそろっとる？",
+  "手伝えることある？", "提出のまえに見直したい？",
+  "ゼミの発表のこと？", "材料はそろっとる？",
   "それは大事なこと？",
 ];
 it.each(accepted)("追補の通す表・開いた質問、定型、本人の言葉 %s", text => {
   expect(checkSentence(text, utterances)).toEqual({ text });
 });
-it.each(closed)("定型以外の二択や助言の形を差し替える %s", text => {
+it.each(["図はもう選んだ？", "先生にはもう相談した？"])("本人の発話にある行動の進み具合を聞ける %s", text => {
+  expect(checkSentence(text, utterances)).toEqual({ text });
+});
+it.each(closed)("根拠や中立な述語のない二択や助言の形を差し替える %s", text => {
   expect(checkSentence(text, utterances).code).toBe("unchecked");
 });
 it.each(["終わったらどうしたい？", "発表が終わったらどうする？", "準備が終わったらどうなりそう？"])(
