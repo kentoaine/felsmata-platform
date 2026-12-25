@@ -149,6 +149,16 @@ it("申告は計画日が切り替わる4時ちょうどから使う", async () 
   expect(day.capacity).toEqual({ level: "good", basis: ["self_good"], missing: [], uncertain: false });
 });
 
+it.each(["/v1/plan/today", "/v1/calls"])("不明な入力値を応答に含めず DB にも送らない（%s）", async path => {
+  const { reads, writes } = setup();
+  const invalid = { ...usual, sleep: { nights: 7, raw: "invalid-sample-23941" } };
+  const response = await request("POST", path, { ...base, kind: "morning", capacity: invalid }, fakeScheduler());
+  expect(response.status).toBe(400);
+  expect(await response.text()).not.toContain("invalid-sample-23941");
+  expect(reads).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
 it("点数・日数と申告時刻を検証し、余分な健康の項目は全階層で拒む", () => {
   for (const capacity of [
     { version: 2 }, { ...usual, raw: 1 }, { ...usual, sleep: { nights: 3, raw: 1 } },
@@ -179,17 +189,33 @@ it("今日と先の全配置を同じ検査器で照合し、昨夜の不足と�
   expect(response.decision).not.toHaveProperty("capacity");
 });
 
-it.each([true, false])("体の重い作業を終えても頭の上限は残す（作業中のタスク %s）", async open => {
-  const { task, plan, history, reads, archived } = setup();
-  const previous = open ? task : taskRow({ status: "done" });
-  const done = fakeNode(previous, "運搬", { done_at: instant("08:45"), demand_cognitive: 1, demand_physical: 3 });
-  if (!open) archived.push(done);
-  history.push({
-    task_id: previous.id, action_id: done.id, at: instant("06:45"), load: "heavy", kind: "completed",
-    reason: null, place_kind: null, active_seconds: 120 * 60,
-  });
+it.each([[true, 1], [false, 1], [true, null], [false, null]] as const)(
+  "体の重い作業を終えても頭の上限は残す（作業中のタスク %s、頭の負荷 %s）", async (open, cognitive) => {
+    const { task, plan, history, reads, archived } = setup();
+    const previous = open ? task : taskRow({ status: "done" });
+    const done = fakeNode(previous, "運搬", { done_at: instant("08:45"), demand_cognitive: cognitive, demand_physical: 3 });
+    if (!open) archived.push(done);
+    history.push({
+      task_id: previous.id, action_id: done.id, at: instant("06:45"), load: "heavy", kind: "completed",
+      reason: null, place_kind: null, active_seconds: 120 * 60,
+    });
+    const result = await plan({ capacity: usual });
+    expect(result.decision.usedMinutes).toBe(240);
+    expect(result.decision.outlooks[0]).toMatchObject({ todayMinutes: 120, shortageMinutes: 0 });
+    expect(reads.includes("fm_task_nodes")).toBe(!open);
+  },
+);
+
+it("完了タスクの照会に失敗しても既知の負荷を保ち、未確認の実績だけ両上限から引く", async () => {
+  const { task, plan, history, archived } = setup();
+  const known = fakeNode(task, "運搬", { done_at: instant("07:30"), demand_cognitive: 1, demand_physical: 3 });
+  const work = { load: "heavy", kind: "completed", reason: null, place_kind: null };
+  history.push(
+    { ...work, task_id: task.id, action_id: known.id, at: instant("06:30"), active_seconds: 60 * 60 },
+    { ...work, task_id: crypto.randomUUID(), action_id: crypto.randomUUID(), at: instant("07:30"), active_seconds: 80 * 60 },
+  );
+  archived.push({ id: "invalid" });
   const result = await plan({ capacity: usual });
   expect(result.decision.usedMinutes).toBe(240);
-  expect(result.decision.outlooks[0]).toMatchObject({ todayMinutes: 120, shortageMinutes: 0 });
-  expect(reads.includes("fm_task_nodes")).toBe(!open);
+  expect(result.decision.outlooks[0]).toMatchObject({ todayMinutes: 100 });
 });

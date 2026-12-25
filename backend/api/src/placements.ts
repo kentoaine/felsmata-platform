@@ -46,20 +46,30 @@ export async function completedHeavyMinutes(db: Db, tasks: PlanningTask[], habit
     for (const node of task.fm_task_nodes ?? []) if (seconds.has(node.id)) demand.set(node.id, node);
   }
   const missing = [...seconds.keys()].filter(id => !demand.has(id));
-  const signal = AbortSignal.timeout(2500);
+  const signal = missing.length ? AbortSignal.timeout(2500) : undefined;
+  let unavailable: Set<string> | undefined;
   for (let i = 0; i < missing.length; i += 100) {
     const ids = missing.slice(i, i + 100);
     const nodes = await db.select("fm_task_nodes", `select=id,demand_cognitive,demand_physical&id=in.(${ids.join(",")})`,
       demandRow, signal).catch(() => undefined);
-    if (!nodes) return { cognitive: total, physical: total };
+    if (!nodes) {
+      unavailable = new Set(missing.slice(i));
+      break;
+    }
     for (const node of nodes) demand.set(node.id, node);
   }
   const fallback = demandForLoad("heavy");
   let cognitive = 0, physical = 0;
   for (const [id, value] of seconds) {
+    if (unavailable?.has(id)) {
+      cognitive += value;
+      physical += value;
+      continue;
+    }
     const node = demand.get(id);
-    if ((node?.demand_cognitive ?? fallback.cognitive) === 3) cognitive += value;
-    if ((node?.demand_physical ?? fallback.physical) === 3) physical += value;
+    const known = node && (node.demand_cognitive !== null || node.demand_physical !== null);
+    if ((known ? node.demand_cognitive : fallback.cognitive) === 3) cognitive += value;
+    if ((known ? node.demand_physical : fallback.physical) === 3) physical += value;
   }
   return { cognitive: Math.floor(cognitive / 60), physical: Math.floor(physical / 60) };
 }
