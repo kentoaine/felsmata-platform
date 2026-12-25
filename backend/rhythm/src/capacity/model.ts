@@ -1,6 +1,6 @@
 // 文献が示すのは関連の向き。作業量への換算と幅は製品上の初期値。
 export const model = {
-  usual: 60, floor: 0.45, ceiling: 1, sensitivity: { min: 0.5, max: 1.5 },
+  usual: 60, floor: 0.45, ceiling: 1, calibration: { sensitivity: 1 },
   short: { points: 20, goodCredit: 1, cognitive: 0.12, physical: 0.04, basis: 1, carry: [0, 0.5, 0.25] },
   debt: { points: 5, cognitive: 0.03, physical: 0.01, max: 8, basis: 3, carry: [0, 0.75, 0.5, 0.25], keep: 0.5 },
   irregular: { points: 10, cognitive: 0.03, max: 3, basis: 1 },

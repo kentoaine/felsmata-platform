@@ -17,7 +17,7 @@ export interface Capacity {
   source: "signals" | "legacy" | "prior";
 }
 
-export interface Calibration { sensitivity: number }
+export interface Calibration { sensitivity: 1 }
 
 export interface CapacityHistory {
   usual?: Pick<Capacity, "time" | "cognitive" | "physical">;

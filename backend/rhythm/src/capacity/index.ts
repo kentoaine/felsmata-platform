@@ -4,14 +4,14 @@ import type { Calibration, Capacity, CapacityHistory, CapacitySignals, LegacyCap
 export type { Calibration, Capacity, CapacityHistory, CapacitySignals, LegacyCapacityInput } from "./types.js";
 
 const bounded = (n: number) => Math.max(model.floor, Math.min(model.ceiling, n));
-const sensitivity = (personal?: Calibration) =>
-  Math.max(model.sensitivity.min, Math.min(model.sensitivity.max, personal?.sensitivity ?? 1));
 
 function sleepLoss(sleep: CapacitySignals["sleep"]) {
   if (!sleep || (sleep.lastNight ?? sleep.debt ?? sleep.regularity) === undefined) return;
   const below = (score?: number) => Math.max(0, model.usual - (score ?? model.usual));
-  const short = below(sleep.lastNight) / model.short.points;
-  const debt = Math.min(model.debt.max, Math.max(0, below(sleep.debt) / model.debt.points - short));
+  const shortPoints = below(sleep.lastNight);
+  const weekPoints = below(sleep.debt) * (model.short.points / model.debt.points);
+  const short = shortPoints / model.short.points;
+  const debt = Math.min(model.debt.max, Math.max(0, weekPoints - shortPoints) / model.short.points);
   const irregular = Math.min(model.irregular.max, below(sleep.regularity) / model.irregular.points);
   return { short, debt, irregular, nights: sleep.nights };
 }
@@ -39,14 +39,14 @@ function width(nights: number | undefined, days: number | undefined, subjective:
   return Math.max(u.min, Math.min(u.max, u.base + sleepWidth + recoveryWidth + (subjective ? 0 : u.subjective)));
 }
 
-export function estimateCapacity(signals: CapacitySignals | undefined, personal?: Calibration): Capacity {
+export function estimateCapacity(signals: CapacitySignals | undefined, personal: Calibration = model.calibration): Capacity {
   const sleep = sleepLoss(signals?.sleep);
   const recovery = recoveryLoss(signals?.recovery);
   const level = signals?.subjective?.level;
   const good = level === "good";
   const mult = level === "tired" || level === "exhausted" ? model.subjective[level] : undefined;
   const ease = signals?.ease ? model.ease : 1;
-  const k = sensitivity(personal);
+  const k = personal.sensitivity;
   const short = Math.max(0, (sleep?.short ?? 0) - (good ? model.short.goodCredit : 0));
   const debt = (sleep?.debt ?? 0) * (good ? model.debt.keep : 1);
   const irregular = good ? 0 : sleep?.irregular ?? 0;
@@ -84,9 +84,9 @@ export function summarizeCapacity({ time, cognitive, physical, uncertainty, basi
 export function projectCapacity(today: Capacity, daysAhead: number, history?: CapacityHistory): Capacity {
   if (daysAhead <= 0) return today;
   if (today.source === "legacy") return legacyCapacity({ rest: "unknown" });
-  const { usual, sleep, personal } = history ?? {};
+  const { usual, sleep, personal = model.calibration } = history ?? {};
   const loss = sleepLoss(sleep);
-  const k = sensitivity(personal);
+  const k = personal.sensitivity;
   const hasDebt = today.basis.includes("sleep_debt");
   const reduced = (1 - today.cognitive) / k;
   const short = loss?.short ?? (today.basis.includes("sleep_short") && !hasDebt ? reduced / model.short.cognitive : 0);

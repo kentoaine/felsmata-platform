@@ -59,29 +59,39 @@ function noIncrease(previous: Capacity, current: Capacity) {
   ok(current.uncertainty >= 0 && current.uncertainty <= 0.35);
 }
 
-it("全ての点数と申告で、悪い方向へ動かしてもどの軸の余力も増えず、補正には上下限がある", () => {
-  for (const sensitivity of [0.1, 0.5, 1, 1.5, 3]) {
-    for (const key of ["lastNight", "debt", "regularity", "hrv", "restingHeartRate"] as const) {
-      for (const ease of [true, false]) {
-        let prior = estimateCapacity(undefined);
-        for (let score = 100; score >= 0; score--) {
-          const measures = key === "hrv" || key === "restingHeartRate"
-            ? { recovery: { ...usual.recovery, [key]: score } } : { sleep: { ...usual.sleep, [key]: score } };
-          let previous = estimateCapacity(undefined);
-          for (const level of ["good", "usual", "tired", "exhausted"] as const) {
-            const signals = { ...usual, ...measures, ease, subjective: reported(level) };
-            const capacity = estimateCapacity(signals, { sensitivity });
-            noIncrease(previous, capacity);
-            previous = capacity;
-            if (level === "usual") {
-              noIncrease(prior, capacity);
-              prior = capacity;
-            }
-            if (sensitivity < 0.5 || sensitivity > 1.5) {
-              deepStrictEqual(estimateCapacity(signals, { sensitivity: sensitivity < 0.5 ? 0.5 : 1.5 }), capacity);
-            }
-          }
+it("点数と申告を悪い方向へ動かしても、どの軸の余力も増えない", () => {
+  for (const key of ["lastNight", "debt", "regularity", "hrv", "restingHeartRate"] as const) {
+    for (const ease of [true, false]) {
+      const prior = new Map<string, Capacity>();
+      for (let score = 100; score >= 0; score--) {
+        const measures = key === "hrv" || key === "restingHeartRate"
+          ? { recovery: { ...usual.recovery, [key]: score } } : { sleep: { ...usual.sleep, [key]: score } };
+        let previous = estimateCapacity(undefined);
+        for (const level of ["good", "usual", "tired", "exhausted"] as const) {
+          const signals = { ...usual, ...measures, ease, subjective: reported(level) };
+          const capacity = estimateCapacity(signals);
+          deepStrictEqual(estimateCapacity(signals, { sensitivity: 1 }), capacity);
+          noIncrease(previous, capacity);
+          noIncrease(prior.get(level) ?? estimateCapacity(undefined), capacity);
+          previous = capacity;
+          prior.set(level, capacity);
         }
+      }
+    }
+  }
+});
+
+it("以前の6夜の負債が同じなら昨夜の不足が大きいほど余力は増えない", () => {
+  for (const priorDebt of [0, 1, 3, 6, 8]) {
+    for (const level of ["good", "usual", "tired", "exhausted"] as const) {
+      let prior = estimateCapacity(undefined);
+      for (let lastNight = 60; lastNight >= 0; lastNight -= 4) {
+        const debt = 60 - priorDebt * 5 - (60 - lastNight) / 4;
+        const sleep = { lastNight, debt, nights: 7, regularity: 60 };
+        const current = estimateCapacity({ ...usual, subjective: reported(level), sleep });
+        deepStrictEqual(current.basis.includes("sleep_debt"), priorDebt >= 3);
+        noIncrease(prior, current);
+        prior = current;
       }
     }
   }
