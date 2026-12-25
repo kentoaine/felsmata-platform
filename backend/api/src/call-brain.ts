@@ -6,6 +6,7 @@ import { confirmedProposals, heardHistory, type GeneratedTurn } from "./call-bra
 import type { CheckedEffect } from "./call-brain-plan";
 import { providerConfig, type ChatLine } from "./call-brain-provider";
 import { turnContext, type CallSession, type PreparedCall, type TurnContext } from "./call-brain-session";
+import { shortRemaining } from "./call-brain-short";
 import type { CallToolState } from "./call-brain-tools";
 import { randomConnectorCode } from "./connector";
 import type { Env } from "./env";
@@ -90,7 +91,7 @@ export class CallBrain extends DurableObject<Env> {
   async use(name: string, args: unknown, text: string): Promise<ToolResponse> {
     const session = await this.ctx.storage.transaction(txn => this.#active(txn));
     const call = session?.context;
-    if (!session || !call || (call.short && (name === "recall" || Date.now() - call.startedAt >= 30_000))) {
+    if (!session || !call || (call.short && (name === "recall" || !shortRemaining(call)))) {
       return { result: { kind: "blocked", code: "forbidden" } };
     }
     const plan = call.plan && this.#engine ? { ...call.plan, engine: this.#engine } : call.plan;

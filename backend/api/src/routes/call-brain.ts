@@ -4,9 +4,10 @@ import { timingSafeEqual } from "hono/utils/buffer";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
 import { brainFor, callBrainToken, sharedSecret } from "../call-brain";
-import type { ClientTool, TurnInput } from "../call-brain-answer";
+import type { TurnInput } from "../call-brain-answer";
 import type { GeneratedTurn, TurnRequest } from "../call-brain-history";
 import type { ChatLine, SystemTool } from "../call-brain-provider";
+import { shortRemaining } from "../call-brain-short";
 import { answerTurn } from "../call-brain-turn";
 import { withinDeadline } from "../http";
 
@@ -51,18 +52,15 @@ function stream(input: StreamInput) {
         }) + "\n\n"));
         first = false;
       };
-      const tool = ({ name, args, id }: ClientTool) => {
-        chunk({ tool_calls: [{ index: 0, id: id ?? "call_" + crypto.randomUUID(), type: "function",
-          function: { name, arguments: JSON.stringify(args) } }] });
-      };
       try {
         const answer = await answerTurn({ ...input, signal, send: content => { chunk({ content }); } });
         signal.throwIfAborted();
         const saved = await withinDeadline(1200, () => input.remember(answer.record));
-        const clientTool = answer.clientTool;
-        const sendTool = clientTool && (clientTool.name !== "note_item" || saved);
-        if (sendTool) tool(clientTool);
-        chunk({}, sendTool ? "tool_calls" : "stop");
+        const tools = answer.clientTools.filter(t => t.name !== "note_item" || saved && shortRemaining(input.call) > 0);
+        if (tools.length) chunk({ tool_calls: tools.map(({ name, args, id }, index) => ({
+          index, id: id ?? "call_" + crypto.randomUUID(), type: "function", function: { name, arguments: JSON.stringify(args) },
+        })) });
+        chunk({}, tools.length ? "tool_calls" : "stop");
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
       } catch {

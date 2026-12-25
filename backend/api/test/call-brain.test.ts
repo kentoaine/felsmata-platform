@@ -211,6 +211,43 @@ it("短い通話は開く・尋ねる・閉じるの順で、30秒を過ぎた�
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it("短い通話の同意は30秒より前だけ記録し、別れのあとに記録と終了をこの順で返す", async () => {
+  const { turn, records } = await liveCall(true);
+  const ask = await turn(human("15分後"));
+  const candidate = records()[0]?.proposal;
+  assert(candidate?.effect);
+  const closed = await turn(character(ask.text), human("はい。"));
+  expect(closed.content.at(-1)).toBe(GOODBYE);
+  expect(closed.tools.map(t => t.function.name)).toEqual(["note_item", "end_call"]);
+  expect(records()[1]).toMatchObject({ stage: "close", confirmed: candidate.id });
+});
+
+it("短い電話で試算中に30秒を過ぎたら結果を読まず、終了だけを返す", async () => {
+  const { turn, session, brain, records } = await liveCall(true);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(session.startedAt + 29_900);
+  const use = brain.use.bind(brain);
+  vi.spyOn(brain, "use").mockImplementation(async (...args) => {
+    const result = await use(...args);
+    clock.mockReturnValue(session.startedAt + 30_001);
+    return result;
+  });
+  const closed = await turn(human("15分後"));
+  expect(closed.content).toEqual([CHECKING, GOODBYE]);
+  expect(closed.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(records()[0]?.stage).toBe("close");
+  expect(records()[0]?.proposal).toBeUndefined();
+});
+
+it("今日の作業をやめる相談には代案を、電話自体を断る返事には別れだけを返す", async () => {
+  const { turn, records } = await liveCall(true);
+  const answer = await turn(human("今日はやめる"));
+  expect(answer.text).toMatch(/締切.*\d+分足りない.*9時.*20分/u);
+  const closed = await turn(human("いいえ"));
+  expect(closed.content).toEqual([GOODBYE]);
+  expect(closed.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(records()[1]?.metrics.tools).toEqual([]);
+});
+
 it("上流が無言でも先に相づちを受け取れる。先読みが破棄されたら上流を止め、記録を残さない", async () => {
   const { post, records } = await liveCall();
   const cancel = vi.fn();

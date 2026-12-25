@@ -29,11 +29,14 @@ export interface GeneratedTurn {
 }
 
 export function explicitYes(text: string) {
-  return /^(?:はい|うん|ええ|いいよ|そうして|それで|それでいいよ?|それにする|お願い(?:します)?|了解|了承します|賛成)(?:[、,。!]?(?:それで|その案で)?お願い(?:します)?)?[。!]*$/u.test(compact(text));
+  const value = compact(text).replace(/[。!]+$/u, "");
+  if (/^はい(?:[、,。!]?お願い(?:します)?)?$/u.test(value)) return true;
+  return /^(?:(?:はい|うん)[、,。!]?)?(?:そうして|それにする|了承します|賛成|(?:それ|その案)で(?:いい(?:よ|です)?|お願い(?:します)?))$/u.test(value);
 }
 
 export function revoked(text: string) {
-  return /取り消|取消|撤回|やっぱり?(?:やめ|なし|無し|変更|違)|今の(?:は)?なし|キャンセル|やめて|待って/u.test(compact(text));
+  const value = compact(text).replace(/[、,。!]/gu, "");
+  return /取り消|取消|撤回|キャンセル|やめて|待って|^(?:いいえ|ううん|違う|ちがう|保留)|(?:やっぱり?|今の|それ|さっきの|その案)(?:は)?(?:やめ|なし|無し|変更|違|無理|保留|やだ|やらな|しない)/u.test(value);
 }
 
 export function heardHistory(call: Pick<PreparedCall, "opening">, records: GeneratedTurn[], messages: ChatLine[]) {
@@ -47,7 +50,6 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
   }
   const lines: ChatLine[] = [];
   const delivered: GeneratedTurn[] = [];
-  const accepted = new Set<string>();
   let pending: CallCandidate | undefined;
   let approved: CallCandidate | undefined;
   let opened = false;
@@ -58,11 +60,7 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
     const value = compact(line.content);
     if (line.role === "user") {
       latest = line.content;
-      if (revoked(value)) accepted.clear();
-      if (pending && explicitYes(value)) {
-        approved = pending;
-        accepted.add(pending.id);
-      }
+      if (pending && explicitYes(value)) approved = pending;
       pending = undefined;
       lines.push(line);
       continue;
@@ -83,7 +81,7 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
     pending = record.proposal;
     lines.push({ role: "assistant", content: record.text });
   }
-  return { lines, latest, delivered, approved, accepted, opened, unknown };
+  return { lines, latest, delivered, approved, opened, unknown };
 }
 
 export type HeardHistory = ReturnType<typeof heardHistory>;
@@ -92,7 +90,7 @@ export function confirmedProposals(records: GeneratedTurn[], ids: readonly strin
   const confirmed = new Set(records.flatMap(r => r.confirmed ?? []));
   const lines = transcript.split("\n").map(compact).filter(Boolean);
   const lastWithdrawal = lines.map(line => line.startsWith("本人:") && revoked(line.slice(3))).lastIndexOf(true);
-  const candidates = new Map<string, CallCandidate>();
+  const candidates = new Map<string, { order: number; candidate: CallCandidate }>();
   for (const record of records) {
     const candidate = record.proposal;
     if (!candidate?.effect || !confirmed.has(candidate.id) || !ids.includes(candidate.id)) continue;
@@ -100,7 +98,9 @@ export function confirmedProposals(records: GeneratedTurn[], ids: readonly strin
     if (lastOffer <= lastWithdrawal) continue;
     const reply = lines[lastOffer + 1];
     if (!reply?.startsWith("本人:") || !explicitYes(reply.slice(3))) continue;
-    candidates.set(candidate.effect.taskId, candidate);
+    if (lastOffer > (candidates.get(candidate.effect.taskId)?.order ?? -1)) {
+      candidates.set(candidate.effect.taskId, { order: lastOffer, candidate });
+    }
   }
-  return [...candidates.values()];
+  return [...candidates.values()].map(({ candidate }) => candidate);
 }

@@ -69,9 +69,25 @@ it("配信・提案ID・同意・端末の記録の揃った合意だけが通�
   expect(confirmedProposals([turn], [candidate.id], transcript)).toEqual([]);
   expect(confirmedProposals(records, [], transcript)).toEqual([]);
   expect(confirmedProposals(records, [candidate.id], "本人: はい")).toEqual([]);
-  expect(confirmedProposals(records, [candidate.id], transcript + "\n本人: やっぱりなし")).toEqual([]);
+  for (const refusal of ["やっぱりなし", "やっぱり、やめます", "その案は保留", "さっきのはやめて", "いいえ"]) {
+    expect(confirmedProposals(records, [candidate.id], transcript + "\n本人: " + refusal)).toEqual([]);
+  }
   expect(confirmedProposals(records, [candidate.id], transcript)).toEqual([candidate]);
-  for (const line of ["はい？", "うん、違う", "そうかも", "それはやめる", "お願いしません"]) {
+  for (const line of ["はい？", "うん、違う", "そうかも", "それはやめる", "お願いしません", "うん", "そうする", "お願い", "了解", "ええ", "それで"]) {
     expect(explicitYes(line)).toBe(false);
   }
+  for (const line of ["はい", "はい、お願いします", "うん、その案でお願い", "それでいいです。"]) {
+    expect(explicitYes(line)).toBe(true);
+  }
+});
+
+it("同じタスクを調整し直したら、生成順にかかわらず後から話して確認した案を返す", async () => {
+  const call = await exampleSession();
+  const first = call.plan?.candidates[0];
+  assert(first?.effect);
+  const last = { ...first, id: crypto.randomUUID(), effect: { taskId: first.effect.taskId, startAt: instant("09:15") } };
+  const records = [{ text: "後の案。", proposal: last, metrics }, { text: "前の案。", proposal: first, metrics },
+    { text: "確認。", confirmed: first.id, metrics }, { text: "確認。", confirmed: last.id, metrics }];
+  const transcript = "キャラクター: 前の案。\n本人: はい\nキャラクター: 後の案。\n本人: はい";
+  expect(confirmedProposals(records, [first.id, last.id], transcript)).toEqual([last]);
 });

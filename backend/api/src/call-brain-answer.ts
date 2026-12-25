@@ -3,6 +3,7 @@ import type { GeneratedTurn, HeardHistory, TurnRequest } from "./call-brain-hist
 import type { CallCandidate } from "./call-brain-plan";
 import type { SystemTool } from "./call-brain-provider";
 import type { TurnContext } from "./call-brain-session";
+import { closeShort, shortRemaining } from "./call-brain-short";
 import { ACKNOWLEDGE, CHECKING, checkSentence, GOODBYE, LATER } from "./call-brain-speech";
 import type { CallToolState } from "./call-brain-tools";
 import type { Env } from "./env";
@@ -39,7 +40,7 @@ export class Answer {
   readonly record: GeneratedTurn = {
     text: "", metrics: { cachedTokens: 0, tools: [], checkMs: 0, replaced: 0, codes: [] },
   };
-  clientTool?: ClientTool;
+  readonly clientTools: ClientTool[] = [];
 
   constructor(readonly input: TurnInput) {
     if (input.history.unknown) this.record.metrics.codes.push("unverified_history");
@@ -71,7 +72,7 @@ export class Answer {
 
   system(name: SystemTool, reason: string, id?: string) {
     if (name === "end_call") this.say(GOODBYE);
-    if (this.input.request.systems.includes(name)) this.clientTool = { name, args: { reason }, id };
+    if (this.input.request.systems.includes(name)) this.clientTools.push({ name, args: { reason }, id });
   }
 
   note(candidate: CallCandidate) {
@@ -84,10 +85,10 @@ export class Answer {
       return;
     }
     this.say("うん、通話のあとで確認できるように残すね。");
-    this.clientTool = { name: "note_item", args: {
+    this.clientTools.push({ name: "note_item", args: {
       group: "plan", title: Array.from(task.title).slice(0, 40).join(""), candidateId: candidate.id,
       ...("startAt" in change ? { start: dateTime(change.startAt, zone) } : { due: dateTime(change.dueAt, zone) }),
-    } };
+    } });
     this.record.confirmed = candidate.id;
   }
 
@@ -99,18 +100,26 @@ export class Answer {
   }
 
   async use(name: string, args: unknown, text = this.input.history.latest) {
-    const { signal, use } = this.input;
+    const { signal, use, call } = this.input;
     const { metrics } = this.record;
     const label = name === "recall" || name === "try_plan" || name === "propose" ? name : "unknown";
     const trying = label === "try_plan";
+    const budget = Math.min(trying ? 1500 : 400, shortRemaining(call));
+    if (!budget) {
+      closeShort(this);
+      return;
+    }
     if (trying && !this.record.text.includes(CHECKING)) this.say(CHECKING);
-    const budget = trying ? 1500 : 400;
     const started = Date.now();
     const brain = await withinDeadline(budget, () => use(name, args, text));
     const result = brain?.result;
     signal.throwIfAborted();
     const ms = Date.now() - started;
     metrics.tools.push({ name: label, ms });
+    if (!shortRemaining(call)) {
+      closeShort(this);
+      return;
+    }
     if (!result || ms >= budget || result.kind === "blocked" || result.kind === "fatal") {
       metrics.codes.push(!result || ms >= budget ? "timeout" : "tool_error");
       this.say(trying ? LATER : "そこは今、確かめられんかったよ。");
