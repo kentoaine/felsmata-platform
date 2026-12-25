@@ -138,7 +138,8 @@ extension TaskListingTests {
         store.acceptBrief(brief)
         await store.answerStartPrompt(asked, reason: .unclear)
         let prompt = try #require(store.startPrompt)
-        let (window, host) = try mounted(StartPromptCard(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true))
+        let card = StartPromptCard(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(card, height: 480)
         defer { window.isHidden = true }
         let button = try #require(callScreenElements(in: host.view).first { $0.accessibilityLabel == "合ってる" })
         try #require(button.accessibilityActivate())
@@ -175,7 +176,7 @@ extension TaskListingTests {
         let state = try #require(SampleData.store())
         let session = CallSession(reviewing: PendingReview(call: call, items: [plan]), store: state)
         let view = CallReviewChoices(session: session).environment(state).environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(view)
+        let (window, host) = try mounted(view, height: 480)
         defer { window.isHidden = true }
         let labels = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
         #expect(labels.contains("確かめたい項目"))
@@ -211,7 +212,8 @@ extension TaskListingTests {
             session.prepareCall(.init(callId: call.id, conversationToken: "sample", variables: [:]))
             await session.hangUp()
         }
-        let (window, host) = try mounted(CallSessionView(session: session).environment(state).environment(\.accessibilityEnabled, true))
+        let review = CallSessionView(session: session).environment(state).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(review, height: 800)
         defer { window.isHidden = true }
         let text = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
         #expect(text.contains("合意した1件を確認できませんでした"))
@@ -237,7 +239,7 @@ extension TaskListingTests {
         defer { store.handleFocus(.stop) }
         await store.respondToReminder(.start(.init(taskID: other.taskId, nodeID: other.actionId)))
         #expect(store.focus == first.target)
-        let (window, host) = try mounted(FocusView().environment(store).environment(\.accessibilityEnabled, true))
+        let (window, host) = try mounted(FocusView().environment(store).environment(\.accessibilityEnabled, true), height: 800)
         defer { window.isHidden = true }
         let text = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
         #expect(text.contains("今の集中を終えてから始められます。"))
@@ -250,7 +252,7 @@ extension TaskListingTests {
         await store.load()
         let permissions = OnboardingPermissions(choices: .constant(.init()))
             .environment(store).environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(permissions)
+        let (window, host) = try mounted(permissions, height: 600)
         defer { window.isHidden = true }
         let labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
         #expect(labels.contains { $0.contains("ヘルスケア") })
@@ -282,7 +284,7 @@ extension TaskListingTests {
         let store = try #require(SampleData.store(scene: .usual, demo: .prompts))
         await store.load()
         let notice = CallPromptNotice(canRead: true).environment(store).environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(notice)
+        let (window, host) = try mounted(notice, height: 600)
         defer { window.isHidden = true }
         let labels = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
         let copy = try #require(labels.first { $0.contains("行動とタスクのID") })
@@ -299,7 +301,7 @@ extension TaskListingTests {
         let store = try #require(SampleData.store(scene: .usual, demo: .prompts))
         await store.load()
         let notice = CallPromptNotice(canRead: true).environment(store).environment(\.accessibilityEnabled, true)
-        let (window, host) = try mounted(notice)
+        let (window, host) = try mounted(notice, height: 600)
         defer { window.isHidden = true }
         let option = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel == button })
         try #require(option.accessibilityActivate())
