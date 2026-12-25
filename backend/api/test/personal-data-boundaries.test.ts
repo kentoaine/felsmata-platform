@@ -5,7 +5,7 @@ import { taskContent } from "../src/mcp-content";
 import { containsPersonalData, mentionsPersonalCondition } from "../src/personal-data";
 import { canQuoteTask } from "../src/question-text";
 import { canSendToSarashina } from "../src/sarashina";
-import { documents, values } from "./personal-data-cases";
+import { documents, namedPerson, values } from "./personal-data-cases";
 
 const titles = [
   "Google Docs でレポートを書く", "Apple Watch の充電を確認する", "Visual Studio Code の拡張を整理する",
@@ -41,7 +41,7 @@ it.each(documents)("書類名や用意するものを検査で止めない %#", 
   expect(permitted(text)).toEqual([true, true, true]);
 });
 
-it.each(values)("番号・認証の値・連絡先・実測値・敬称つきの人名を外に渡さない %#", text => {
+it.each([...values, namedPerson])("番号・認証の値・連絡先・実測値・敬称つきの人名を外に渡さない %#", text => {
   expect(containsPersonalData(text)).toBe(true);
   expect(permitted(text)).toEqual([false, false, false]);
 });

@@ -236,21 +236,24 @@ describe("通話で答えた質問を確認画面に出す", () => {
 
   it.each([
     { question: "学籍番号は確認済み？" }, { options: ["マイナンバーカード", "学生証"] },
-  ])("通話後の抽出にはゴールと次の行動を渡し、質問と選択肢は別に検査する %#", async fields => {
+    { question: "架空さんに渡す書類は？" }, { options: ["架空さん", "職員室"] },
+  ])("通話後の抽出にゴールと次の行動、通話で聞いた質問と選択肢を渡す %#", async fields => {
     const row = slides();
     row.goal = "会員番号の確認が済んでいる";
     const first = row.fm_task_nodes[0];
     if (!first) throw new Error("missing action");
     first.title = "個人番号を確かめる";
     project(row);
-    const state = setup({ tasks: [row], questions: [stored({ ...fields, asked_call_id: callId })] });
+    const asked = stored({ ...fields, asked_call_id: callId });
+    const state = setup({ tasks: [row], questions: [asked] });
     await state.finish({ questionAnswer: null });
     const request = state.asked.find(call => call.name === "call_outcome");
     expect(request?.system).toContain("発表のスライド");
     expect(request?.system).toContain(JSON.stringify(row.goal));
     expect(request?.system).toContain(JSON.stringify(first.title));
-    expect(request?.system).not.toMatch(/学籍番号|マイナンバー/u);
-    expect(request?.fields).not.toContain("questionAnswer");
+    expect(request?.system).toContain(asked.question);
+    for (const option of asked.options) expect(request?.system).toContain(option);
+    expect(request?.fields).toContain("questionAnswer");
   });
 
   it("本人が選んだ答えを、タスクと質問を指す確認項目にする", async () => {

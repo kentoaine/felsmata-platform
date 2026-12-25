@@ -4,7 +4,7 @@ import type { TaskWithTree } from "../src/models";
 import { containsPersonalData } from "../src/personal-data";
 import { checkedQuestions, validAssumption } from "../src/task-questions";
 import { fakeNode, project } from "./fake-task-tree";
-import { documents, values } from "./personal-data-cases";
+import { documents, namedPerson, values } from "./personal-data-cases";
 import { action, goal, modelResult, now, setup, simple, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -59,6 +59,19 @@ describe("本人に見せる計画と外部に渡す文", () => {
     expect(containsPersonalData(value)).toBe(true);
   });
 
+  it.each([namedPerson, "Dr. Ficta"])("題名にある人名は生成した計画と質問に残せる %#", async name => {
+    const title = name + "に資料を送る";
+    const brief = { statement: title, deliverable: name + "宛の資料", assumptions: [name + "に渡す"] };
+    const nodes = [{ ...goal("g", "書類をそろえる"), doneCriteria: title }, action("a", title, "g", { needs: [name] })];
+    const questions = [{ text: name + "への渡し方は？", options: [name + "に手渡し", "郵送"] }];
+    const state = setup({ answer: { ...simple, goal: title, brief, nodes, questions } });
+    const result = await state.post("/tasks", { title });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, brief, goal: title,
+      fm_task_nodes: [{ done_criteria: title }, { title, needs: [name] }],
+      fm_task_questions: [{ question: questions[0]?.text, options: questions[0]?.options }] });
+    expect(state.model).toHaveBeenCalledOnce();
+  });
+
   it("生成した質問と本人の訂正では書類名を許し、値を除く", () => {
     const question = "学籍番号の確認に何を使う？";
     const options = ["学生証", "マイナンバーカード"];
@@ -70,21 +83,21 @@ describe("本人に見せる計画と外部に渡す文", () => {
     expect(validAssumption("暗証番号は誕生日と同じ")).toBe(false);
   });
 
-  it("再分解で名称を含む確定済みの節・ゴール・回答は外に出さず、元の木に残す", async () => {
-    const row = taskRow({ goal: "マイナンバーカードを受け取った" });
-    const fixed = fakeNode(row, "学籍番号を確かめる", { origin: "user" });
+  it("再分解の要求では本人の題名・目的・残す節・答えを伏せずに使う", async () => {
+    const row = taskRow({ title: "架空さんの書類を預かる", goal: "架空さんがマイナンバーカードを受け取った" });
+    const fixed = fakeNode(row, "架空さんに学籍番号を確かめる", { origin: "user" });
     const questions = [
-      { question: "どの書類？", answer: "会員番号の分かる書類" },
-      { question: "個人番号を確認した？", answer: "未確認" },
+      { question: "どの書類？", answer: "架空さんの会員番号の分かる書類" },
+      { question: "架空さんの個人番号を確認した？", answer: "未確認" },
       { question: "どう提出する？", answer: "郵送" },
     ].map((q, position) => ({ ...q, id: crypto.randomUUID(), task_id: row.id, position, options: [], closed_at: now }));
     const state = setup({ rows: [row], questions });
     const result = await state.post("/tasks/" + row.id + "/decompose", {});
     const input = state.modelInput().input;
-    expect(JSON.stringify(input)).not.toMatch(/マイナンバー|学籍番号を確かめる|会員番号|個人番号/u);
-    expect(input).toMatchObject({ goal: "", fixed: [{ key: "fixed_1", title: "非公開" }], answers: [{ question: "どう提出する？", answer: "郵送" }] });
-    expect(await result.json()).toMatchObject({ decompose_failed: false, goal: "マイナンバーカードを受け取った",
-      fm_task_nodes: [{ id: fixed.id, title: "学籍番号を確かめる" }, { title: "資料を送る" }] });
+    expect(input).toMatchObject({ title: row.title, goal: row.goal, fixed: [{ key: "fixed_1", title: fixed.title }],
+      answers: questions.map(({ question, answer }) => ({ question, answer })) });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, goal: row.goal,
+      fm_task_nodes: [{ id: fixed.id, title: fixed.title }, { title: "資料を送る" }] });
   });
 });
 
