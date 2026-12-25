@@ -51,6 +51,7 @@ function connection() {
     }));
     if (name === "fm_reserve_mcp_embeddings") return Promise.resolve(Response.json({ count: body.p_count, display_name: "" }));
     if (name === "embeddings") return Promise.resolve(Response.json(vector));
+    if (name === "fm_mcp_intake_memories") return Promise.resolve(Response.json({ memories: [], schedules: [] }));
     if (name === "fm_mcp_context_gaps") return Promise.resolve(Response.json({
       undated: [person, ordinary[0]], unsized: [mail],
       known: { evening: true, time: true, place: true, way: true, project: true },
@@ -136,7 +137,7 @@ it("混在時も安全な項目だけを照合し、通常の時刻と作業時�
     p_candidates: [null, ...candidates.map((item, n) => ({ ...item, reference_hash: hash("task-research-" + String(n)) }))],
     p_queries: { hashes: titles.map(hash) },
   });
-  expect(requests.find(r => r.name === "fm_mcp_share_context")?.body.p_items).toMatchObject([...items, null]);
+  expect(requests.find(r => r.name === "fm_mcp_share_context")?.body.p_items).toMatchObject(items.slice(0, 8));
   expect(JSON.stringify(requests)).not.toMatch(/処理対象外|架空|ｆｉｘ/u);
   expect(ordinary.every(canSendToSarashina)).toBe(true);
 });

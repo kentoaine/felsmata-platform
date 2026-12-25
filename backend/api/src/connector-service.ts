@@ -5,6 +5,7 @@ import { discordConnector } from "./discord";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import { lineConnector } from "./line";
+import { intakeMemories } from "./memory-matching";
 import { embeddingJob, rankingJob } from "./memory-ranking";
 import { noticeDecision, type NoticeKey, type NoticeResult } from "./notice";
 import { EMBEDDING_MODEL } from "./sarashina";
@@ -35,6 +36,8 @@ function serviceDb(env: Env) {
       finishEmbedding: (ticket: string, embedding: number[] | null, signal: AbortSignal) =>
         db.rpc("fm_finish_embedding", { p_ticket: ticket, p_model: EMBEDDING_MODEL,
           p_embedding: embedding && JSON.stringify(embedding) }, z.boolean(), signal),
+      readIntake: (tokenHash: string, signal: AbortSignal) =>
+        db.rpc("fm_mcp_intake_memories", { p_token_hash: tokenHash }, intakeMemories.nullable(), signal),
       reserveQueries: (tokenHash: string, count: number, signal: AbortSignal) =>
         db.rpc("fm_reserve_mcp_embeddings", { p_count: count, p_token_hash: tokenHash },
           z.object({ count: z.int().min(1).max(count), display_name: z.string() }).nullable(), signal),

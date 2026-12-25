@@ -3,6 +3,7 @@ import { hasAIConsent } from "./ai-consent";
 import type { AppEnv } from "./auth";
 import { memoryService } from "./connector-service";
 import type { Env } from "./env";
+import { withinDeadline } from "./http";
 import { scoreMemories, taskEmbeddingText } from "./memory-ranking";
 import type { ReserveQueries } from "./query-embeddings";
 import { embeddingInput, embed } from "./sarashina";
@@ -62,4 +63,9 @@ export async function catchUpMemoryIndex(env: Env) {
 
 export function reserveMcpQueries(env: Env, tokenHash: string): ReserveQueries {
   return (count, signal) => memoryService(env)?.reserveQueries(tokenHash, count, signal) ?? Promise.resolve(null);
+}
+
+export async function mcpIntakeMemories(env: Env, tokenHash: string) {
+  const service = memoryService(env);
+  if (service) return withinDeadline(1000, signal => service.readIntake(tokenHash, signal));
 }

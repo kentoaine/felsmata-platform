@@ -4,6 +4,8 @@ import type { Db } from "./db";
 import { sha256Hex } from "./hash";
 import { externalField, materialUrl, taskContent } from "./mcp-content";
 import type { ToolContext } from "./mcp-tools";
+import { mcpIntakeMemories } from "./memory-background";
+import { intake, MAX_INTAKE } from "./memory-intake";
 import type { DbRpc } from "./upstream-log";
 
 export class InsufficientScope extends Error {}
@@ -25,7 +27,10 @@ const proposal = z.strictObject({
   evidence: externalField(200).optional().describe("本人の発言の最小限の抜粋"),
   reference: externalField(200).optional().describe("同じ前提に使い続ける不透明な参照。内容や日時が変わったら別の参照にする。本文や個人情報を含めない"),
 });
-export const shareInput = z.strictObject({ items: proposal.array().min(1).max(20) });
+export const shareInput = z.strictObject({
+  items: proposal.array().min(1).max(20).describe("1回に取り込めるのは先頭8件まで"),
+  observedAt: z.iso.datetime({ offset: true }).optional().describe("元の会話の日時が分かれば、オフセット付きで指定する"),
+});
 const batch = shareInput.extend({ items: z.unknown().array().min(1).max(20) });
 const outcome = z.object({ status: z.enum(["created", "duplicate", "limit", "invalid"]) });
 
@@ -41,11 +46,33 @@ async function cleanProposal(value: unknown) {
   };
 }
 
-export async function shareContext({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
-  const items = await Promise.all(batch.parse(args).items.map(cleanProposal));
-  if (items.every(item => item === null)) return { results: items.map(() => ({ status: "invalid" })) };
-  const results = await withContextScope(db, "fm_mcp_share_context", { p_token_hash: tokenHash, p_items: items }, outcome.array().length(items.length));
-  return { results };
+export async function shareContext({ db, tokenHash, env }: ToolContext, args: Record<string, unknown>) {
+  const input = batch.parse(args);
+  const candidates = await Promise.all(input.items.slice(0, MAX_INTAKE).map(cleanProposal));
+  const extra = input.items.slice(MAX_INTAKE).map(item => ({ status: proposal.safeParse(item).success ? "limit" : "invalid" }));
+  if (!candidates.some(Boolean)) return { results: [...candidates.map(() => ({ status: "invalid" })), ...extra] };
+  const known = await mcpIntakeMemories(env, tokenHash);
+  const outcomes = await intake(env, {
+    candidates, consent: !!known, known: known ?? { memories: [], schedules: [] }, observedAt: input.observedAt ?? new Date().toISOString(),
+  });
+  const items = outcomes.map(row => row.status === "pending" ? row.item : null);
+  const saved = await withContextScope(db, "fm_mcp_share_context", {
+    p_token_hash: tokenHash, p_items: items,
+  }, outcome.array().length(items.length));
+  const tasks = outcomes.flatMap((row, index) => row.status === "task" && taskContent(row.task.title) ? [{
+    index, candidate: {
+      title: row.task.title, reference_hash: candidates[index]?.reference_hash,
+      origin: { kind: "other", label: "共有した前提", excerpt: row.task.evidence ?? undefined },
+    },
+  }] : []);
+  if (tasks.length) {
+    const proposed = await db.rpc("fm_mcp_propose_tasks", {
+      p_token_hash: tokenHash, p_candidates: tasks.map(row => row.candidate), p_queries: null,
+    }, outcome.array().length(tasks.length));
+    tasks.forEach(({ index }, offset) => { saved[index] = proposed[offset] ?? { status: "invalid" }; });
+  }
+  const results = saved.map((row, index) => outcomes[index]?.status === "same" ? { status: "duplicate" } : row);
+  return { results: [...results, ...extra] };
 }
 
 const questionTitles = z.string().array().transform(titles => titles.filter(taskContent));

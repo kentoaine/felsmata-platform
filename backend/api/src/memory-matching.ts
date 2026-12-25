@@ -10,7 +10,8 @@ const schedule = z.discriminatedUnion("kind", [
   z.object({ id: z.uuid(), statement: z.string(), kind: z.literal("commitment"), structured: commitment }),
 ]);
 export type Schedule = z.infer<typeof schedule>;
-export type Known = { memories: MemoryRow[]; schedules: Schedule[] };
+export const intakeMemories = z.object({ memories: memoryRow.array().max(500), schedules: schedule.array().max(200) });
+export type Known = z.infer<typeof intakeMemories>;
 export type Match = "same" | "discard" | Replacement | undefined;
 type Preference = z.infer<typeof preference>;
 type Weekly = Pick<z.infer<typeof routine>, "startMinute" | "endMinute"> & { weekdays: number[] | null };
@@ -25,7 +26,8 @@ export async function knownAtIntake(db: Db): Promise<Known> {
       "select=*&kind=eq.long&confirmed_at=not.is.null&superseded_by=is.null&superseded_at=is.null&order=confirmed_at.desc,id.asc&limit=500",
       memoryRow, signal)),
     withinDeadline(1000, signal => db.select("fm_context_items",
-      "select=id,statement,kind,structured&status=eq.accepted&kind=in.(routine,commitment)&superseded_at=is.null&order=created_at.desc&limit=200",
+      "select=id,statement,kind,structured&status=eq.accepted&kind=in.(routine,commitment)&superseded_at=is.null"
+        + "&structured=not.is.null&or=(expires_at.is.null,expires_at.gt.now)&order=created_at.desc,id.asc&limit=200",
       schedule, signal)),
   ]);
   return { memories: (memories ?? []).filter(activeMemory), schedules: schedules ?? [] };

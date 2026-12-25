@@ -41,7 +41,7 @@ export const SERVER_INSTRUCTIONS = [
 export interface ToolContext {
   db: Db;
   tokenHash: string;
-  env: Pick<Env, "SARASHINA_API_KEY">;
+  env: Env;
   reserveQueries: ReserveQueries;
   onCreated: (taskId: string) => void;
 }
