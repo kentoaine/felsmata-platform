@@ -137,7 +137,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
       proposed_plan: "次は10:00 原稿「構成」（25分）",
-      condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
+      condition_note: "今日の余裕の目安はいつもどおり。余裕の目安や理由も話さず、体調やその原因は断定しない。本人が進めやすいと話していた時間帯に重い作業を寄せる案にしてある。",
     } });
     expect(state.records).toHaveLength(2);
     expect(state.records[0]).toEqual(state.records[1]);
@@ -162,7 +162,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ variables: {
-      proposed_plan: "次は10:00 原稿「構成」（25分）", condition_note: "今日の余裕の目安はいつもどおり。点数や測った値は口にせず、余裕の目安や理由も話さず、体調やその原因は断定しない。",
+      proposed_plan: "次は10:00 原稿「構成」（25分）", condition_note: "今日の余裕の目安はいつもどおり。余裕の目安や理由も話さず、体調やその原因は断定しない。",
     } });
     expect(log.mock.calls).toEqual([["PostgREST", "fm_memories", 503]]);
   });

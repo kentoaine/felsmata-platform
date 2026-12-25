@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, assert, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { fakeScheduler } from "./fake-scheduler";
 import { request } from "./group-request";
@@ -32,4 +32,24 @@ it("従来の入力は余裕を未取得とする文も冒頭も変えない", a
   const old = await start();
   expect(old.condition_note).toBe("今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。");
   expect(old.opening_line).toBe("聞いとるよ。");
+});
+
+it("従来の低い段階の理由は音声変数に送らず、端末には同じ計画とこれまでの項目を返す", async () => {
+  const { db } = server();
+  const handle = db.getMockImplementation();
+  assert(handle);
+  db.mockImplementation((url, init) => url.pathname.endsWith("/fm_condition_daily")
+    ? Response.json([{ day: "2026-12-07", level: "low", score: 26, sleep_band: "low", recovery_band: "low", schedule_band: "low" }])
+    : handle(url, init));
+  const today = await request("POST", "/v1/plan/today", day, fakeScheduler());
+  const out = await request("POST", "/v1/calls", { ...day, kind: "morning" }, fakeScheduler());
+  expect([today.status, out.status]).toEqual([200, 201]);
+  const plan = z.object({ decision: z.looseObject({}) }).parse(await today.json());
+  const response = z.strictObject({
+    callId: z.uuid(), conversationToken: z.string(), decision: z.looseObject({}),
+    slotContext: z.looseObject({}), variables: z.record(z.string(), z.string()),
+  }).parse(await out.json());
+  expect(response.decision).toEqual(plan.decision);
+  expect(response.variables.condition_note).toBe("今日の余裕の目安は低め。余裕の目安や理由も話さず、体調やその原因は断定しない。");
+  expect(response.variables.condition_note).not.toMatch(/睡眠|心拍|回復|予定が/u);
 });

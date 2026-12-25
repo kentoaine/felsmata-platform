@@ -1,4 +1,4 @@
-import { conditionDrivers, localDate, localMinuteOfDay, planDayStart, taskKindSpec, type AxisKind, type ConditionAxes } from "@felsmata/rhythm";
+import { localDate, localMinuteOfDay, planDayStart, taskKindSpec } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { MAX_DEADLINE_NOTES, type RestForecast } from "./call-rest-forecast";
 import { selectCallMemories, type KnownForCall } from "./call-memories";
@@ -75,20 +75,6 @@ const LEVEL_NOTE = { low: "今日の余裕の目安は低め。", steady: "今�
 const EASED_NOTE = "今日の集中の上限を抑えてある。理由は説明しない。";
 const CAUTION_NOTE = "余裕の目安や理由も話さず、体調やその原因は断定しない。";
 
-/** 本人のふだんと比べた言い方だけにする。原因（ストレスなど）は名指ししない。 */
-const AXIS_PHRASES: Record<AxisKind, Record<"down" | "up", string>> = {
-  sleep: { down: "睡眠がふだんより短めなこと", up: "睡眠がふだんより長めなこと" },
-  recovery: { down: "心拍の記録からみた回復の傾向がふだんより低めなこと", up: "心拍の記録からみた回復の傾向がふだんより高めなこと" },
-  schedule: { down: "予定がほぼ埋まっていること", up: "予定にゆとりがあること" },
-};
-
-function axesNote(axes: ConditionAxes): string {
-  const { direction, axes: kinds } = conditionDrivers(axes);
-  if (direction === "level") return "";
-  const phrases = kinds.map((kind) => AXIS_PHRASES[kind][direction]);
-  return `目安を${direction === "down" ? "下げて" : "上げて"}いるのは、${phrases.join("と、")}。`;
-}
-
 function placeSource(plan: DayPlan): string {
   const reason = plan.blocks.find(b => b.where?.reason === "memory_suits" || b.where?.reason === "record_suits")?.where?.reason;
   return reason === "record_suits" ? "これまでの記録でよく進んでいた" : "本人が進めやすいと話していた";
@@ -114,9 +100,8 @@ function conditionNote(plan: DayPlan): string {
   if (!plan.hasConditionToday) {
     return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" + (plan.pacing.eased ? EASED_NOTE : "");
   }
-  const note = LEVEL_NOTE[plan.level] + (plan.axes ? axesNote(plan.axes) : "") + (plan.pacing.eased ? EASED_NOTE : "");
-  if (plan.axes) return `${note}点数や測った値は口にせず、${CAUTION_NOTE}`;
-  return plan.level === "low" ? note + CAUTION_NOTE : note;
+  const note = LEVEL_NOTE[plan.level] + (plan.pacing.eased ? EASED_NOTE : "");
+  return plan.axes || plan.level === "low" ? note + CAUTION_NOTE : note;
 }
 
 function localDay(iso: string, timeZone: string): string {
