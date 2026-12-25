@@ -420,17 +420,23 @@ describe("利用者ごとの予約と配信", () => {
 describe("本人の操作", () => {
   const empty = { ...active, ladder: { ...active.ladder, plan: { ...plan, blocks: [] } } };
 
-  it("今はしないの後に行動が計画から消えても同じ日の理由を追記し keep を返す", async () => {
+  it.each([
+    ["too_big", "split"], ["wrong_place", "suggest_place"], ["unclear", "rephrase"],
+    ["low_capacity", "redistribute"], ["interrupted", "keep"],
+  ])("今はしないの後に行動が計画から消えても同じ日の理由 %s を追記し %s を返す", async (reason, next) => {
     const { object, post, values } = await setup();
     vi.setSystemTime(at(30));
     const db = fakeDb();
-    expect((await post("not-started", { actionId })).status).toBe(200);
+    const declined = await post("not-started", { actionId });
+    expect(declined.status).toBe(200);
+    expect(await declined.json()).toEqual({ next: "keep" });
     await object.setRules(rules(empty));
-    for (const reason of ["too_big", "low_capacity"]) {
-      const response = await post("not-started", { actionId, reason });
+    const other = reason === "too_big" ? "low_capacity" : "too_big";
+    for (const answer of [reason, reason, other]) {
+      const response = await post("not-started", { actionId, reason: answer });
       expect(response.status).toBe(200);
-      expect(await response.json()).toEqual({ next: "keep" });
-      expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true, reason: "too_big" }]);
+      expect(await response.json()).toEqual({ next });
+      expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true, reason }]);
     }
     expect((await post("not-started", { actionId })).status).toBe(404);
     expect((await post("not-started", { actionId: crypto.randomUUID(), reason: "too_big" })).status).toBe(404);
