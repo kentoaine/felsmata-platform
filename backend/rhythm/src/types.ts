@@ -184,7 +184,8 @@ export type EvidenceKey =
   | "haghayegh2019" | "stutz2019" | "craven2022"
   | "brooksLack2006" | "drake2013" | "chang2015" | "youngstedt2019" | "wehrens2017" | "smarrSchirmer2018"
   | "gu2020" | "duan2021" | "plews2013" | "saw2016" | "banks2010" | "lowe2017" | "vanDongen2004"
-  | "buchheit2014" | "altini2021" | "cohen2010";
+  | "buchheit2014" | "altini2021" | "cohen2010" | "limDinges2010" | "hirshkowitz2015"
+  | "hilditchMcHill2019" | "monk2005" | "albulescu2022";
 
 export type SlotChoice = "nap" | "task" | "walk";
 

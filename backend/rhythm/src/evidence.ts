@@ -22,6 +22,11 @@ export const EVIDENCE: Record<EvidenceKey, { citation: string; url: string; clai
     url: "https://pubmed.ncbi.nlm.nih.gov/28757454/",
     claim: "睡眠制限の実験をまとめた分析で、持続注意や実行機能など課題ごとに成績の変化量が異なった。",
   },
+  limDinges2010: {
+    citation: "Lim & Dinges 2010",
+    url: "https://pubmed.ncbi.nlm.nih.gov/20438143/",
+    claim: "短期の断眠実験をまとめた分析で、単純な注意課題の見落としは増え、推論の正確さには有意差がなかった。部分的な睡眠不足を作業量に換算する倍率は製品の初期値。",
+  },
   vanDongen2004: {
     citation: "Van Dongen et al. 2004",
     url: "https://pubmed.ncbi.nlm.nih.gov/15164894/",
@@ -42,10 +47,30 @@ export const EVIDENCE: Record<EvidenceKey, { citation: string; url: string; clai
     url: "https://pubmed.ncbi.nlm.nih.gov/20371466/",
     claim: "長時間の覚醒を繰り返す実験で、睡眠不足が続くと夜間の課題成績の低下が大きかった。",
   },
+  hilditchMcHill2019: {
+    citation: "Hilditch & McHill 2019",
+    url: "https://pubmed.ncbi.nlm.nih.gov/31692489/",
+    claim: "起床直後の認知課題の成績低下は、前の睡眠不足や起床時刻によって大きくなることがあるとした総説。作業量を抑える時間帯と倍率は製品の初期値。",
+  },
+  monk2005: {
+    citation: "Monk 2005",
+    url: "https://pubmed.ncbi.nlm.nih.gov/15892914/",
+    claim: "昼食をとらなくても午後に課題の成績が下がることがあるとした総説。人や指標によって異なり、作業量を抑える時間帯と倍率は製品の初期値。",
+  },
+  albulescu2022: {
+    citation: "Albulescu et al. 2022",
+    url: "https://pubmed.ncbi.nlm.nih.gov/36044424/",
+    claim: "小休憩の研究をまとめた分析で、活力と疲労には小さな改善がみられたが、作業成績全体には有意差がなかった。負荷の高い作業後の休憩を10分とするのは製品の初期値。",
+  },
   watson2015: {
     citation: "Watson et al. 2015（AASM・SRS 合同声明）",
     url: "https://pubmed.ncbi.nlm.nih.gov/26039963/",
     claim: "成人の睡眠時間の一般的な目安は、定期的に1晩7時間以上。",
+  },
+  hirshkowitz2015: {
+    citation: "Hirshkowitz et al. 2015",
+    url: "https://pubmed.ncbi.nlm.nih.gov/29073412/",
+    claim: "専門家委員会が示した睡眠時間の目安は若年成人と成人で7〜9時間、高齢者で7〜8時間。必要量には個人差があり、記録が少ないときの7.5時間は製品の初期値。",
   },
   vanDongen2003: {
     citation: "Van Dongen et al. 2003",
