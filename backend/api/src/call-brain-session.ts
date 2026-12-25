@@ -1,5 +1,5 @@
 import type { DayDecision, EngineInput, Placed } from "@felsmata/rhythm";
-import { callPrivacyFilter, type CallContextInput } from "./call-context";
+import { callPrivacyFilter, type CallContextInput, type CallVariables } from "./call-context";
 import { type EarlierPlacement, type ShortCallKind, summarizeCall } from "./call-brain-context";
 import { checkedPlan, type CheckedPlan } from "./call-brain-plan";
 import type { CallProjection } from "./day-plan";
@@ -76,7 +76,7 @@ export function prepareCall(input: CallContextInput, args: {
   const summary = summarizeCall({ kind, shortCallKind: short, events: input.plan.events, projection, history, plan });
   const opening = short ? summary : kind === "evening" ? summary + "この先、調整したいところはある？"
     : custom && kind !== "manual" ? summary + "ここから何か変えたい？" : args.opening;
-  const memories = custom && !short && known ? [...known.way, ...known.time, ...known.place, ...known.fact] : [];
+  const memories = custom && !short && known ? [...known.way, ...known.fact] : [];
   const approved = memories.filter(row => row.confirmed_at && activeMemory(row) && safe(row.body) && row.body.length <= 400).map(row => row.body);
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   return {
@@ -86,6 +86,16 @@ export function prepareCall(input: CallContextInput, args: {
       return { id, title: task ? title(task.title) : "作業", updated: task?.updated_at };
     }) ?? [],
   };
+}
+
+export function voiceVariables(variables: CallVariables, prepared: PreparedCall, custom: boolean) {
+  const { opening, summary, short, kind } = prepared;
+  const extra = { opening_line: opening, short_call_kind: short ?? "", verified_plan_summary: summary };
+  if (custom) return extra;
+  const goal = short ? "短い電話。最初の用件と次の一歩だけで、30〜45秒で別れの一言を伝えて終える。"
+    : kind === "evening" ? "最初に伝えた予定と完了、残り、明日以降の順番について、調整したい点だけを確かめる。" : "";
+  return { ...variables, ...extra, call_goal: (goal || variables.call_goal)
+    + "既知のことを聞き直さない。新しい時刻や分数を作らない。締切を割る見通しなら伝え、新しい案は通話後に確認する。体調の原因や対処を断定しない。" };
 }
 
 export function preparedContext(call: Pick<PreparedCall, "kind" | "summary" | "known" | "tasks"> & Pick<TurnContext, "plan">) {

@@ -2,13 +2,16 @@ import { STEP_MINUTES, TASK_KINDS, addDays, atLocal, localDate, localIso, planDa
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type HonoRequest } from "hono";
 import { z } from "zod";
-import { hasStoredAIConsent } from "../ai-consent";
+import { hasAIConsent, hasStoredAIConsent } from "../ai-consent";
 import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { asksDeadline } from "../answer-deadline";
 import { answerRecord } from "../answer-record";
 import { callPrompt, eveningTime, spokenChoice, spokenDeadline, storedPrompt } from "../call-day-answer";
 import { buildCallVariables, titleKey } from "../call-context";
+import { callAgent, startBrain } from "../call-brain";
+import { earlierPlacements, shortCallKind, shortKind } from "../call-brain-context";
+import { prepareCall, voiceVariables } from "../call-brain-session";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { actionProgress, spokenProgress } from "../call-progress";
 import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
@@ -66,6 +69,8 @@ const startCall = dayInput.extend({
   kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
   localMemories: z.array(z.string().max(300)).max(LOCAL_LIMIT).default([]),
   supportsTaskQuestions: z.boolean().default(false),
+  supportsCallBrain: z.boolean().default(false),
+  shortCallKind: shortCallKind.optional(),
 });
 
 const notedItem = z.object({
@@ -495,16 +500,25 @@ export const calls = new Hono<AppEnv>()
     const db = c.var.db;
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
-    const [today, categories, recent, memories, taskWeights, token] = await Promise.all([
+    const supported = input.supportsCallBrain;
+    const short = supported ? shortKind(input.kind, input.shortCallKind) : undefined;
+    const credential = (agent: string) => elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(agent)}`, z.object({ token: z.string() }));
+    const [today, categories, recent, memories, taskWeights, legacy] = await Promise.all([
       todaysPlan(db, c.env, c.var.user.userId, input, "call"),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
       activeMemories(db, nowIso),
       loadCallWeights(db),
-      elevenLabs(c.env, `conversation/token?agent_id=${encodeURIComponent(c.env.ELEVENLABS_AGENT_ID)}`, z.object({ token: z.string() })),
+      supported ? undefined : credential(c.env.ELEVENLABS_AGENT_ID),
     ]);
-    const { slotContext, assignments, profile, selection, ...context } = today;
+    const { slotContext, assignments, profile, selection, callProjection, ...context } = today;
     const { plan, tasks } = context;
+    const voice = callAgent(c.env, supported, !!short, hasAIConsent(profile));
+    const ownOpening = supported && (voice.custom || !!short || input.kind === "evening");
+    const [token, history] = await Promise.all([
+      legacy ?? credential(voice.agent),
+      supported && input.kind === "evening" ? earlierPlacements(db, plan.date) : undefined,
+    ]);
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
       declined: input.declined, calendarUnconfirmed: !input.future?.calendarChecked,
@@ -515,7 +529,7 @@ export const calls = new Hono<AppEnv>()
       taskWeights,
     };
     const [[call], known] = await Promise.all([
-      db.insert("fm_calls", { kind: input.kind, day_question: await callPrompt(selection) }, callRow),
+      db.insert("fm_calls", { kind: input.kind, day_question: ownOpening ? undefined : await callPrompt(selection) }, callRow),
       searchCallMemories(db, callContext),
       recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
@@ -531,11 +545,22 @@ export const calls = new Hono<AppEnv>()
         throw error;
       }
     }
+    const contextWithKnown = { ...callContext, known, plan: ownOpening
+      ? { ...plan, decision: { ...plan.decision, question: undefined } } : plan };
+    const variables = buildCallVariables(contextWithKnown);
+    const prepared = supported ? prepareCall(contextWithKnown, {
+      opening: variables.opening_line, source: callProjection, short, history, custom: voice.custom,
+    }) : undefined;
+    const callBrainToken = prepared && voice.custom ? await startBrain(c.env, c.var.user.userId, call.id, prepared) : undefined;
+    const conversation = voice.custom && !callBrainToken
+      ? await credential(callAgent(c.env, true, !!short, false).agent) : token;
     return c.json({
       callId: call.id,
-      conversationToken: token.token,
+      conversationToken: conversation.token,
       slotContext, decision: plan.decision,
-      variables: buildCallVariables({ ...callContext, known }),
+      variables: prepared ? voiceVariables(variables, prepared, !!callBrainToken) : variables,
+      ...(prepared ? { shortCallKind: short ?? null } : {}),
+      ...(callBrainToken ? { callBrainToken } : {}),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {
