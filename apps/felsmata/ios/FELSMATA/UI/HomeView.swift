@@ -25,8 +25,7 @@ struct HomeView: View {
                     ScreenHeader(title: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil),
                                  date: today, character: cheering ? "full_cheer" : card.character)
                     CapacityStrip()
-                    NowCardView(card: card)
-                    TodayConfirmations(card: card, showsIntroduction: $showsIntroduction)
+                    TodayDecision(card: card, showsIntroduction: $showsIntroduction)
                     laterToday(after: card)
                     UpcomingView()
                 }
@@ -91,22 +90,28 @@ struct HomeView: View {
     }
 }
 
-struct TodayConfirmations: View {
+struct TodayDecision: View {
     @Environment(Store.self) private var store
     let card: NowCard
     @Binding var showsIntroduction: Bool
 
     var body: some View {
         let count = store.confirmations.count
-        if count > 0 {
-            confirmationLink(count)
+        if case .clear(false) = card, count > 0 {
+            PrimaryButton("確認　\(count)件", symbol: "tray.full", action: store.openConfirmations)
+                .accessibilityLabel("確認、\(count)件")
+                .accessibilityIdentifier("today-confirmations")
         } else if case .clear(false) = card, store.tasks.isEmpty {
-            Button { showsIntroduction = true } label: {
-                Label("いつものAIから始める", systemImage: "laptopcomputer")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
+            PrimaryButton("いつものAIから始める", symbol: "laptopcomputer") { showsIntroduction = true }
+                .accessibilityIdentifier("home-agent-introduction")
+            Button("自分で追加する", systemImage: "plus") { store.tab = .tasks }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        } else {
+            NowCardView(card: card)
+            if count > 0 {
+                confirmationLink(count)
             }
-            .accessibilityIdentifier("home-agent-introduction")
         }
     }
 
