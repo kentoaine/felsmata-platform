@@ -278,8 +278,10 @@ it("旧形式のコードや利用者を指定する本文・クエリでは連�
     expect((await request("POST", link, body)).status).toBe(400);
   }
   for (const method of ["GET", "POST", "DELETE"]) {
-    expect((await app.request(link, { method }, env)).status).toBe(401);
-    expect((await request(method, link + "?code=" + code)).status).toBe(400);
+    const unauthorized = await app.request(link, { method }, env);
+    expect([unauthorized.status, unauthorized.headers.get("cache-control")]).toEqual([401, "no-store"]);
+    const invalid = await request(method, link + "?code=" + code);
+    expect([invalid.status, invalid.headers.get("cache-control")]).toEqual([400, "no-store"]);
   }
   expect(db).not.toHaveBeenCalled();
 });
@@ -292,12 +294,16 @@ it("Web の本人だけが連携状態を読み、本文なしでコードを発
   expect([status.status, await status.json()]).toEqual([200, { linked: false }]);
   const issue = await request("POST", link);
   expect([issue.status, await issue.json()]).toEqual([200, issued]);
+  db.mockReturnValueOnce(Response.json(true));
+  const linked = await request("GET", link);
+  expect([linked.status, await linked.json()]).toEqual([200, { linked: true }]);
   db.mockReturnValueOnce(new Response(null, { status: 204 }));
   const remove = await request("DELETE", link);
   expect([remove.status, await remove.text()]).toEqual([204, ""]);
-  for (const res of [status, issue, remove]) expect(res.headers.get("cache-control")).toBe("no-store");
+  for (const res of [status, issue, linked, remove]) expect(res.headers.get("cache-control")).toBe("no-store");
   expect(db.mock.calls.map(([url, init]) => [url.pathname, jsonBody(init)])).toEqual(
-    ["slack_linked", "slack_link", "slack_unlink"].map(name => ["/rest/v1/rpc/fm_group_connector_" + name, { p_group_id: groupId }]));
+    ["slack_linked", "slack_link", "slack_linked", "slack_unlink"].map(name =>
+      ["/rest/v1/rpc/fm_group_connector_" + name, { p_group_id: groupId }]));
 });
 
 it.each(["slack_already_linked", "slack_not_connected"])("本人連携を開始できない場合は 409 %s を返す", async error => {
