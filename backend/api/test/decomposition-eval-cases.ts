@@ -21,6 +21,10 @@ export const memories = {
   surveyCourse: memory("社会調査法の課題は学習管理システムに PDF で出す", "fact", 10),
   circle: memory("サークルの連絡は Discord の連絡チャンネルで行う", "fact", 11),
   readingGroup: memory("読書会は5人で、月に1回集まる", "fact", 12),
+  moving: memory("引っ越しでは段ボールに部屋ごとの色シールを貼る", "way", 14),
+  tax: memory("申告用の領収書は月別のフォルダに保存している", "fact", 15),
+  research: memory("研究計画では先に比較対象と評価方法を図にする", "way", 16),
+  river: memory("河川演習のレポートは観察記録の図と考察を一緒にまとめる", "fact", 17),
   statistics: memory("統計学の試験は持ち込み不可で、計算問題が中心", "fact", 13),
 };
 
@@ -79,6 +83,7 @@ export interface EvalCase {
   slug: string;
   task: { title: string; kind?: string; quantity?: number; goal?: string };
   category: string;
+  expected: string[];
   /** Sarashina が題名に近いと返す想定の記憶。実際の順位は本番の埋め込みで確かめる。 */
   related: Memory[];
   /** 同じ種類の別のタスクで、本人が選択式の質問に答えた想定の内容。 */
@@ -88,18 +93,34 @@ export interface EvalCase {
 const m = memories;
 export const cases: EvalCase[] = [
   { slug: "report", task: { title: "社会調査法の期末レポート", kind: "report", quantity: 4000 }, category: "授業",
+    expected: ["課題の条件", "根拠や文献", "構成と執筆", "推敲と提出形式"],
     related: [m.referencesFirst, m.surveyCourse, m.draftThenFix],
     answers: [{ question: "どこから始める？", answer: "参考文献集めから" }] },
   { slug: "slides", task: { title: "ゼミ発表のスライド", kind: "slides", quantity: 12 }, category: "ゼミ",
+    expected: ["発表の要点", "構成", "図や本文の作成", "通しでの確認"],
     related: [m.paperFirst, m.seminar, m.figuresFirst, m.seminarTemplate],
     answers: [{ question: "発表は誰に向ける？", answer: "研究室の中" }, { question: "原稿は用意する？", answer: "用意しない" }] },
-  { slug: "video", task: { title: "サークル紹介動画の編集" }, category: "サークル", related: [m.audioFirst, m.circle] },
+  { slug: "video", task: { title: "サークル紹介動画の編集" }, category: "サークル", expected: ["素材の確認", "映像と音の編集", "書き出しと再生確認"],
+    related: [m.audioFirst, m.circle] },
   { slug: "coordination", task: { title: "読書会の日程調整", kind: "coordination", quantity: 5 }, category: "サークル",
+    expected: ["候補の準備", "出欠の確認", "確定と周知"],
     related: [m.readingGroup, m.circle] },
-  { slug: "bot", task: { title: "出欠確認 Bot の開発" }, category: "サークル", related: [m.smallCommits, m.circle] },
+  { slug: "bot", task: { title: "出欠確認 Bot の開発" }, category: "サークル", expected: ["必要な入力と出力", "最小の動作の実装", "出欠の記録と確認", "試運転"],
+    related: [m.smallCommits, m.circle] },
   { slug: "literature", task: { title: "輪講で読む論文の要約", kind: "literature" }, category: "ゼミ",
+    expected: ["問いと結論", "根拠の読み取り", "要約の執筆と照合"],
     related: [m.seminar, m.draftThenFix] },
-  { slug: "exam", task: { title: "統計学の期末試験の勉強", kind: "exam" }, category: "授業", related: [m.pastExams, m.statistics],
+  { slug: "exam", task: { title: "統計学の期末試験の勉強", kind: "exam" }, category: "授業", expected: ["範囲の把握", "演習", "誤答の復習"],
+    related: [m.pastExams, m.statistics],
     answers: [{ question: "範囲は全部やる？", answer: "過去問に出た所だけ" }] },
-  { slug: "admin", task: { title: "奨学金の継続手続き", kind: "admin" }, category: "手続き", related: [] },
+  { slug: "admin", task: { title: "奨学金の継続手続き", kind: "admin" }, category: "手続き", expected: ["必要書類と手順の確認", "書類の用意と記入", "本人による提出と受付確認"],
+    related: [] },
+  { slug: "moving", task: { title: "引っ越し" }, category: "生活",
+    expected: ["運搬の手配", "荷造り", "移転に伴う手続き", "搬出入と確認"], related: [m.moving] },
+  { slug: "tax", task: { title: "確定申告" }, category: "手続き",
+    expected: ["必要な資料の確認", "証憑の整理", "申告内容の作成と照合", "本人による提出と控えの保存"], related: [m.tax] },
+  { slug: "research-plan", task: { title: "研究計画書" }, category: "ゼミ",
+    expected: ["問いの設定", "先行研究", "研究方法と評価方法", "草稿と見直し"], related: [m.research, m.draftThenFix] },
+  { slug: "vague-report", task: { title: "レポート" }, category: "授業",
+    expected: ["課題条件の確認", "根拠となる資料の準備", "本文の作成", "条件との照合"], related: [m.river] },
 ];
