@@ -99,7 +99,9 @@ begin
     or public.fm_mcp_get_introduction(token) is distinct from inactive
     then raise exception '受信件数、再送、上書き、受信後の公開範囲が違う'; end if;
   r := public.fm_read_introduction(session_id);
-  if r - 'expires_at' is distinct from jsonb_build_object('id', session_id, 'phase','ready','items','[
+  if r#>>'{items,1,intake,kind}' is distinct from 'preference' or r#>>'{items,1,intake,structured,contextKind}' is distinct from 'time'
+    or r#>>'{items,2,intake,kind}' is distinct from 'project' or r#>>'{items,2,intake,observed_at}' is null
+    or r - 'expires_at' #- '{items,1,intake}' #- '{items,2,intake}' is distinct from jsonb_build_object('id', session_id, 'phase','ready','items','[
     {"topic":"report","kind":"task","text":"レポートを書く","basis":"user_said","due_on":"2028-02-29","answer":"pending"},
     {"topic":"morning","kind":"memory","text":"朝の6時から12時に集中しやすい","basis":"inferred","due_on":null,"answer":"pending"},
     {"topic":"research","kind":"memory","text":"研究に取り組んでいる","basis":"user_said","due_on":null,"answer":"pending"}
@@ -140,14 +142,14 @@ begin
         and t.status = 'open' and t.kind is null and t.due_at = '2028-02-29 23:59:00+09'::timestamptz
         and t.planned_at is null and n.is_action and n.done_at is null)
     then raise exception '承認・再送時の作成結果か東京の締切が違う'; end if;
-  r := public.fm_decide_introduction(session_id,'morning',true);
+  r := public.fm_decide_introduction(session_id,'morning',true,'{"confidence":86,"kind":"preference"}');
   if r->>'phase' is distinct from 'done' or r#>>'{items,1,answer}' is distinct from 'accepted' or r ? 'created_task'
     or public.fm_read_introduction(session_id) is distinct from r
     or public.fm_mcp_get_introduction(token) is distinct from inactive
     or public.fm_mcp_share_introduction(token,session_id,payload) is distinct from '{"received":3}'::jsonb
     or not exists (select from public.fm_context_items c join public.fm_memories m on c.memory_id = m.id
-      where c.user_id = owner_id and c.status = 'accepted' and c.kind = 'preference' and c.basis = 'inferred' and c.source = 'mcp'
-        and m.kind = 'long' and m.context_kind = 'time' and m.body = '朝の6時から12時に集中しやすい'
+      where c.user_id = owner_id and c.status = 'accepted' and c.kind = 'preference' and c.basis = 'inferred' and c.source = 'introduction' and m.source = 'introduction'
+        and m.kind = 'long' and m.basis = 'inferred' and m.confidence = 86 and m.context_kind = 'time' and m.body = '朝の6時から12時に集中しやすい'
         and m.context = '{"startMinute":360,"endMinute":720,"weekdays":null,"stance":"suits","load":"heavy"}')
     then raise exception '時間帯の承認か承認後の公開範囲が違う'; end if;
 end $$;
@@ -221,7 +223,7 @@ begin
         and kind is not distinct from topic_row.kind and status = 'open' and source = 'mcp' and due_at is null and planned_at is null)
         then raise exception '期限なしのタスクを正しく登録できない %',topic_row.topic; end if;
     elsif r ? 'created_task' or not exists (select from public.fm_context_items c join public.fm_memories m on m.id = c.memory_id
-      where c.kind = topic_row.kind and c.status = 'accepted' and c.source = 'mcp' and m.body = topic_row.label
+      where c.kind = topic_row.kind and c.status = 'accepted' and c.source = 'introduction' and m.source = 'introduction' and m.body = topic_row.label
         and m.kind = 'long' and m.context_kind = topic_row.memory_kind and m.context is not distinct from
           case when topic_row.memory_kind = 'time' then
             '{"startMinute":1080,"endMinute":1320,"weekdays":null,"stance":"suits","load":"heavy"}'::jsonb end)
@@ -234,6 +236,43 @@ begin
     or exists (select from public.fm_group_tasks where created_by = md5('intro-other')::uuid)
     or exists (select from public.fm_group_task_links where user_id = md5('intro-other')::uuid)
     then raise exception '本人の承認後の索引か共有の範囲が違う'; end if;
+end $$;
+
+do $$
+declare
+  token text := md5('intro-c');
+  session_id uuid;
+  prior uuid;
+  pending uuid;
+  before_text text := '午前は重い作業を避ける';
+  review jsonb;
+  r jsonb;
+begin
+  perform set_config('request.jwt.claim.sub',md5('intro-other')::uuid::text,true);
+  set local role authenticated;
+  insert into public.fm_memories(kind,body,context_kind,context)
+    values ('long',before_text,'time','{"startMinute":480,"endMinute":600,"weekdays":null,"stance":"avoid","load":"heavy"}')
+    returning id into prior;
+  session_id := (public.fm_begin_introduction(token::uuid)->>'id')::uuid;
+  perform public.fm_mcp_get_introduction(token);
+  perform public.fm_mcp_share_introduction(token,session_id,'[{"topic":"morning","basis":"user_said"}]');
+  review := jsonb_build_object('kind','preference','confidence',92,'replacement',jsonb_build_object(
+    'id',prior,'before',before_text,'relation','contradicts','target','memory'));
+  if public.fm_decide_introduction(session_id,'morning',true,review || '{"statement":"未提示の話"}') is distinct from '{"error":"invalid"}'::jsonb
+    then raise exception '初回の候補を自由文に差し替えられた'; end if;
+  r := public.fm_decide_introduction(session_id,'morning',true,review);
+  pending := r#>>'{items,0,pending_context_id}';
+  if pending is null or r#>>'{items,0,kind}' is distinct from 'memory'
+    or r#>>'{items,0,replacement,id}' is distinct from prior::text
+    or public.fm_decide_introduction(session_id,'morning',true,review) is distinct from r
+    or not exists (select from public.fm_context_items where id = pending and status = 'pending' and memory_id is null)
+    or not exists (select from public.fm_memories where id = prior)
+    then raise exception '初回候補への同意だけで以前の好みが変わった'; end if;
+  perform public.fm_reply_context(pending,true);
+  if exists (select from public.fm_memories where id = prior) or not exists (
+    select from public.fm_memories where source = 'introduction' and basis = 'said' and confidence = 92 and context_kind = 'time')
+    then raise exception '初回の好みを確認後に置き換えられなかった'; end if;
+  reset role;
 end $$;
 
 do $$

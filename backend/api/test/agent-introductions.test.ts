@@ -161,3 +161,44 @@ it("会話に届いた候補だけを、日付や受け取った文字列を送�
   expect(body).toContain("ゼミの発表資料");
   for (const secret of ["文字列は読まない", "2027-01-07", id, connectionId]) expect(body).not.toContain(secret);
 });
+
+it("初回の好みと確認済みの好みが食い違えば、3件以内の形を保ち、別の確認先を示す", async () => {
+  const earlier = { id: crypto.randomUUID(), kind: "long", body: "午前中は重い作業を避けたい", created_at: date,
+    confirmed_at: date, expires_at: null, context_kind: "time",
+    context: { startMinute: 480, endMinute: 600, weekdays: null, stance: "avoid", load: "heavy" } };
+  const memory = { topic: "morning", text: "朝の6時から12時に集中しやすい", basis: "user_said", kind: "memory", due_on: null };
+  const active = { ...memory, answer: "pending", intake: { kind: "preference", observed_at: date,
+    structured: { contextKind: "time", context: { ...earlier.context, startMinute: 360, endMinute: 720, stance: "suits" } } } };
+  const replacement = { target: "memory", id: earlier.id, before: earlier.body, relation: "contradicts" };
+  const approved = { ...memory, answer: "accepted", pending_context_id: crypto.randomUUID(), replacement };
+  const done = { ...ready, phase: "done", items: [approved] };
+  const db = fakeDb();
+  let decided = false;
+  let review: unknown;
+  db.mockImplementation((target, init) => {
+    if (target.pathname.endsWith("/fm_read_introduction")) return Response.json(decided ? done : { ...ready, items: [active] });
+    if (target.pathname.endsWith("/fm_profiles")) return Response.json(consent);
+    if (target.pathname.endsWith("/fm_memories")) return Response.json([earlier]);
+    if (target.pathname.endsWith("/fm_decide_introduction")) {
+      review = JSON.parse(typeof init.body === "string" ? init.body : "{}");
+      decided = true;
+      return Response.json(done);
+    }
+    return Response.json([]);
+  });
+  const displayed = await request("GET", url);
+  expect(await displayed.json()).toEqual({ ...ready, items: [{ ...memory, answer: "pending", observed_at: date }], speech_enabled: false });
+  const saved = await request("PATCH", url, { topic: "morning", accept: true });
+  expect(review).toEqual({ p_id: id, p_topic: "morning", p_accept: true, p_review: { kind: "preference", confidence: 0, replacement } });
+  expect(await saved.json()).toEqual({ ...done, items: [{ ...approved,
+    question: "前は「午前中は重い作業を避けたい」と聞きました。今は「朝の6時から12時に集中しやすい」ですか？" }], speech_enabled: false });
+});
+
+it("初回確認の種類を増やさず、4件目や未知の種類を含む候補を端末に返さない", async () => {
+  for (const items of [[item, item, item, item], [{ ...item, kind: "preference" }]]) {
+    fakeDb({ ...ready, items });
+    const result = await request("GET", url);
+    expect(result.status).toBe(502);
+    expect(await result.text()).not.toContain(item.text);
+  }
+});

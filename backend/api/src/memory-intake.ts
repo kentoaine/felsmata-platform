@@ -109,9 +109,11 @@ export function localStatements(text: string): Seed[] {
     }));
 }
 
-type Intake = { candidates: readonly (Seed | null)[]; known: Known; observedAt: string; consent: boolean };
+type Intake = {
+  candidates: readonly (Seed | null)[]; known: Known; observedAt: string; consent: boolean; confirmedKind?: boolean;
+};
 
-export async function intake(env: Jev, { candidates, known, observedAt, consent }: Intake): Promise<Outcome[]> {
+export async function intake(env: Jev, { candidates, known, observedAt, consent, confirmedKind }: Intake): Promise<Outcome[]> {
   const seen = new Set(known.memories.filter(activeMemory).map(row => memoryKey(row.body)));
   return Promise.all(candidates.map(async (seed, index): Promise<Outcome> => {
     if (index >= MAX_INTAKE) return { status: "limit" };
@@ -120,7 +122,8 @@ export async function intake(env: Jev, { candidates, known, observedAt, consent 
     const key = memoryKey(seed.statement) + (seed.kind === "routine" || seed.kind === "commitment" ? JSON.stringify(seed.structured) : "");
     if (seen.has(key) || seed.match === "same") return { status: "same" };
     seen.add(key);
-    const { kind, confidence } = await shapeOf(env, seed, consent);
+    const choice = await shapeOf(env, seed, consent);
+    const { kind, confidence } = confirmedKind && choice.kind !== kindOf(seed) ? { kind: kindOf(seed), confidence: 0 } : choice;
     const { statement, evidence, basis, reference_hash } = seed;
     if (kind === "discard") return { status: "discard" };
     if (kind === "task") {

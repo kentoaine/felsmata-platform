@@ -3,10 +3,14 @@ import { z } from "zod";
 import { topic } from "../agent-introduction";
 import { hasStoredAIConsent } from "../ai-consent";
 import type { AppEnv } from "../auth";
+import { preference } from "../context-items";
 import { noStore, validate } from "../group-http";
 import { HttpError } from "../http";
 import { introductionSpeech } from "../introduction-speech";
 import { indexAfterSave } from "../memory-background";
+import { replacement, replacementQuestion } from "../memory-context";
+import { intake } from "../memory-intake";
+import { knownAtIntake } from "../memory-matching";
 import { oneTask } from "../task-data";
 import { decomposeTaskTree } from "../task-decomposition";
 
@@ -16,10 +20,15 @@ const request = z.strictObject({ connectionId: z.uuid() });
 const reply = z.strictObject({ topic, accept: z.boolean() });
 const speech = z.strictObject({ topic: topic.optional() });
 const failure = z.object({ error: z.enum(["inactive", "conflict", "invalid", "insufficient_scope"]) });
+const memoryCandidate = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("preference"), structured: preference, observed_at: z.iso.datetime({ offset: true }) }),
+  z.object({ kind: z.enum(["work_style", "project"]), structured: z.null(), observed_at: z.iso.datetime({ offset: true }) }),
+]);
 const session = z.object({
   id: z.uuid(), phase: z.enum(["waiting", "opened", "ready", "done"]), expires_at: z.iso.datetime({ offset: true }),
   items: z.array(z.object({
     topic, text: z.string().min(1).max(200), basis: z.enum(["user_said", "inferred"]), kind: z.enum(["task", "memory"]),
+    intake: memoryCandidate.optional(), pending_context_id: z.uuid().optional(), replacement: replacement.optional(),
     due_on: z.iso.date().nullable(), answer: z.enum(["pending", "accepted", "declined", "exists"]),
   })).max(3),
   created_task: z.uuid().nullish(),
@@ -48,6 +57,21 @@ async function read(c: Context<AppEnv>, id: string) {
   return active;
 }
 
+async function reviewMemory(c: Context<AppEnv>, id: string, key: string) {
+  const active = await read(c, id);
+  const item = active.items.find(entry => entry.topic === key && entry.kind === "memory" && entry.answer === "pending");
+  if (!item?.intake) return;
+  const { kind, structured, observed_at } = item.intake;
+  const [known, allowed] = await Promise.all([knownAtIntake(c.var.db), consent(c)]);
+  const [outcome] = await intake(c.env, {
+    candidates: [{ kind, structured, statement: item.text, basis: item.basis }],
+    observedAt: observed_at, consent: allowed, known, confirmedKind: true,
+  });
+  if (outcome?.status === "same") return { same: true };
+  if (outcome?.status !== "pending") throw new HttpError(409, "introduction_changed");
+  return { kind: outcome.item.kind, confidence: outcome.item.confidence, replacement: outcome.item.replacement };
+}
+
 async function present(c: Context<AppEnv>, data: Session, approved?: Session["items"][number]) {
   const speaks = Boolean(c.env.ELEVENLABS_API_KEY && c.env.ELEVENLABS_API_KEY.trim());
   let allowed = (approved !== undefined || speaks) && await consent(c);
@@ -71,7 +95,11 @@ async function present(c: Context<AppEnv>, data: Session, approved?: Session["it
     }
     allowed = allowed && speaks && await consent(c);
   }
-  const view = { id: data.id, phase: data.phase, expires_at: data.expires_at, items: data.items };
+  const items = data.items.map(({ intake: internal, ...item }) => ({
+    ...item, ...(item.replacement ? { question: replacementQuestion(item.replacement, item.text) } : {}),
+    ...(internal ? { observed_at: internal.observed_at } : {}),
+  }));
+  const view = { id: data.id, phase: data.phase, expires_at: data.expires_at, items };
   return c.json({ ...view, speech_enabled: allowed && speaks });
 }
 
@@ -88,8 +116,10 @@ export const agentIntroductions = new Hono<AppEnv>()
   })
   .patch(path + "/:id", validate("param", param), validate("json", reply), async c => {
     const input = c.req.valid("json");
+    const id = c.req.valid("param").id;
+    const review = input.accept ? await reviewMemory(c, id, input.topic) : undefined;
     const data = check(await c.var.db.rpc("fm_decide_introduction", {
-      p_id: c.req.valid("param").id, p_topic: input.topic, p_accept: input.accept,
+      p_id: id, p_topic: input.topic, p_accept: input.accept, ...(review ? { p_review: review } : {}),
     }, result));
     const changed = data.items.find(item => item.topic === input.topic);
     if (!changed || changed.answer === "pending" || (changed.answer === "declined") === input.accept) {
