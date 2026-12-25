@@ -137,16 +137,18 @@ it("Inbox 保存からも別々のタスクを題名とゴールで引き、送�
     jobs: [
       task("ゼミの図案", "資料を提出する"), task("貸出本の返却", ""), task("教材の確認", "睡眠時間"),
       task("電話 03 0000 0000", "確認"), job("服薬"), job("架空町1-2-3"), job("場所は図書館"),
+      { ...job("自宅で進む"), context_kind: "place" }, { ...job("夕方に進む"), context_kind: "time" },
+      { ...job("空想は図を先に描く"), display_name: "空想", context_kind: "way" },
     ]
   });
   const response = await request("POST", "/v1/tasks", { status: "inbox", title: "候補", goal: "提出" },
     { bindings: state.bindings, ctx: state.work.ctx });
   expect(response.status).toBe(201);
   await state.work.finish();
-  expect(state.inputs()).toEqual(["ゼミの図案\n資料を提出する", "貸出本の返却", "場所は図書館"]);
+  expect(state.inputs()).toEqual(["ゼミの図案\n資料を提出する", "貸出本の返却", "電話 [伏字]\n確認", "場所は図書館", "[伏字]は図を先に描く"]);
   expect(state.sent("embeddings").map(call => sentText.parse(call.body).task_type))
-    .toEqual(["RETRIEVAL_QUERY", "RETRIEVAL_QUERY", "RETRIEVAL_DOCUMENT"]);
-  expect(state.sent("fm_finish_embedding").filter(call => saved.parse(call.body).p_embedding === null)).toHaveLength(4);
+    .toEqual(["RETRIEVAL_QUERY", "RETRIEVAL_QUERY", "RETRIEVAL_QUERY", "RETRIEVAL_DOCUMENT", "RETRIEVAL_DOCUMENT"]);
+  expect(state.sent("fm_finish_embedding").filter(call => saved.parse(call.body).p_embedding === null)).toHaveLength(5);
 });
 
 it.each([{ key: "" }, { role: "" }, { jobs: [{ ...job("未同意"), ai_consent_version: "ai-v1" }] },

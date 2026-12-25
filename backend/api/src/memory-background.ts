@@ -6,7 +6,7 @@ import type { Db } from "./db";
 import type { Env } from "./env";
 import { scoreMemories, taskEmbeddingText } from "./memory-ranking";
 import { cacheRow, embedMissingQueries, type Query, type ReserveQueries } from "./query-embeddings";
-import { canSendToSarashina, embed, EMBEDDING_MODEL } from "./sarashina";
+import { embeddingInput, embed, EMBEDDING_MODEL } from "./sarashina";
 
 type Service = NonNullable<ReturnType<typeof memoryService>>;
 type Scope = Parameters<Service["claimEmbedding"]>[0];
@@ -16,8 +16,9 @@ async function indexRows(env: Env, service: Service, scope: Scope, signal: Abort
     const attempt = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
     const job = await service.claimEmbedding(scope, attempt);
     if (!job || !hasAIConsent(job)) return;
-    const text = job.kind === "memory" ? job.body : taskEmbeddingText(job);
-    if (!text || !canSendToSarashina(text)) {
+    const text = job.kind === "task" ? taskEmbeddingText(job)
+      : job.context_kind === "place" || job.context_kind === "time" ? undefined : embeddingInput(job.body, job.display_name);
+    if (!text) {
       await service.finishEmbedding(job.ticket, null, attempt);
       continue;
     }

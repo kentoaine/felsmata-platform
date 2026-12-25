@@ -111,3 +111,37 @@ export function containsPersonalData(value: string): boolean {
     }
   });
 }
+
+const masked = "[伏字]";
+const addressParts = [
+  /(?:自宅)?(?:住所|住まい|居住地|居所|住居|address)["']?\s*(?:[:=はが]|\s)\s*[^。\n、,;!?]+/giu,
+  /\b\d+ (?:[\w.-]+ ){1,5}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr)\b(?:,? *(?:apt|suite|unit|#) *[\w.-]+)?/giu,
+  /(?:東京都|北海道|大阪府|京都府|\p{Script=Han}{2,3}県)[^、,。\n;!?]{0,30}?[市区町村][^、,。\n;!?]*/gu,
+  /[\p{Script=Han}\p{Script=Katakana}]{1,24}[市区郡町村]\s*[\p{Script=Han}\p{Script=Katakana}\s]{0,24}(?:\d+\s*[-ー]\s*\d+|[一二三四五六七八九十〇\d]+(?:丁目|番地|番))[^、,。\n;!?]*/gu,
+  /〒?\s*(?<!\d)\d{3}[\sー-]?\d{4}(?!\d)/gu,
+  /[一二三四五六七八九十〇\d]+(?:丁目|番地|番[一二三四五六七八九十〇\d]+号|号室)[^、,。\n;!?]*/gu,
+];
+
+export function redactForEmbedding(input: string, displayName: string) {
+  const normalized = input.normalize("NFKC").replace(/[‐‑‒–—―−]/gu, "-").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+  if (encodedByte.test(normalized) || (/https?:/iu.test(normalized) && containsPersonalData(normalized))) return;
+  const compact = normalized.replace(/\s+/gu, "");
+  if ([...identifiers, ...credentials, ...measurements, ...coordinates, ...labels].some(pattern =>
+    pattern.test(compact) || pattern.test(normalized))) return;
+
+  const name = displayName.normalize("NFKC").replace(/[‐‑‒–—―−]/gu, "-").replace(/[\s\p{Default_Ignorable_Code_Point}]/gu, "");
+  let text = normalized
+    .replace(/[\w.!#$%&'*+/=?^_{|}~-]+\s*@\s*[\w.-]+/gu, masked)
+    .replace(/\+?\d+(?:[\s().・/ー-]+\d+)*/gu, run => containsPhoneOrCard(run) ? masked : run);
+  for (const pattern of addressParts) text = text.replace(pattern, masked);
+  text = text.replace(/\d+\s*[-ー]\s*\d+\s*[-ー]\s*\d+/gu, value =>
+    /^\d{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])$/u.test(value) ? value : masked);
+  if (name) {
+    const literal = Array.from(name, letter => letter.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s*");
+    text = text.replace(new RegExp(literal, "giu"), masked)
+      .replace(/(?:氏名|本名|お?名前|担当者?)\s*[:=はが]\s*\[伏字\]/gu, masked);
+  }
+  if (!text.includes(masked)) return input;
+  const remaining = text.replaceAll(masked, "").replace(/連絡先|宛先|電話|番号|メール|カード/gu, "");
+  if (/[\p{L}]/u.test(remaining)) return text;
+}
