@@ -1,6 +1,6 @@
 import { addDays, planDayStart, verifyDecision, type Placed } from "@felsmata/rhythm";
 import { z } from "zod";
-import { when, type CallTarget, type CheckedPlan } from "./call-brain-plan";
+import { beforeSleep, when, type CallTarget, type CheckedPlan } from "./call-brain-plan";
 import { spokenTitle } from "./call-brain-speech";
 import type { Subject } from "./call-rules";
 import type { CallProjection } from "./day-plan";
@@ -76,8 +76,9 @@ function evening({ engine, decision, futureDecisions }: CallProjection, history?
   const outstanding = engine.tasks.flatMap(t => t.actions);
   const remaining = outstanding.length ? `残りは全部で${String(outstanding.length)}件` : "残りの作業はないよ";
   const next = sequence(futureDecisions.flatMap(d => d.blocks));
-  const order = next ? `明日以降は${next}の順で進める案やよ。`
-    : outstanding.length ? "明日以降の順番はまだ決まってないよ。" : "";
+  const after = beforeSleep(engine) ? "起きてから" : "明日以降";
+  const order = next ? `${after}は${next}の順で進める案やよ。`
+    : outstanding.length ? after + "の順番はまだ決まってないよ。" : "";
   const today = sequence(decision.blocks);
   return `${previous}。${remaining}${today ? "、今日の案は" + today : ""}。${order}`;
 }

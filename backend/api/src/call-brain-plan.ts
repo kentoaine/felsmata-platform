@@ -35,14 +35,23 @@ export type TrialResult =
   | { outcome: "fits"; candidate: CallCandidate }
   | { outcome: "short"; reason: string; candidate?: CallCandidate };
 
-export function when(at: number, { now, timeZone }: EngineInput, kind: "start" | "deadline" = "start") {
+export function beforeSleep({ now, date, timeZone }: EngineInput) {
+  const next = addDays(date, 1);
+  return localDate(now, timeZone) === next && now < planDayStart(next, timeZone);
+}
+
+export function when(at: number, engine: EngineInput, kind: "start" | "deadline" = "start") {
+  const { now, timeZone } = engine;
   const day = localDate(at, timeZone);
-  const today = localDate(now, timeZone);
-  const date = day === today ? "今日" : day === addDays(today, 1) ? "明日"
+  const overnight = beforeSleep(engine);
+  const today = overnight ? engine.date : localDate(now, timeZone);
+  const next = addDays(today, 1);
+  const date = day === today || (overnight && day === next && at < planDayStart(next, timeZone)) ? "今日"
+    : day === next ? (overnight ? "起きてから" : "明日")
     : String(Number(day.slice(5, 7))) + "月" + String(Number(day.slice(8))) + "日";
   const minute = localMinuteOfDay(at, timeZone);
   if (kind === "deadline" && minute === 23 * 60 + 59) return date;
-  return date + (kind === "deadline" ? "の" : "") + clockTime(minute);
+  return date + (kind === "deadline" || date === "起きてから" ? "の" : "") + clockTime(minute);
 }
 
 function slots({ decision, futureDecisions }: Projection) {
@@ -179,9 +188,10 @@ function deferredUntil(text: string, engine: EngineInput) {
   const { timeZone, now } = engine;
   const value = compact(text).replace(/(今週|来週)の/gu, "$1").replace(/十五分/gu, "15分");
   if (/毎週|毎日|隔週|じゃなく|ではなく|やっぱりなし|取り消|回さない|しないで|までに|ごろ|頃|時前|時過ぎ/u.test(value)) return;
-  const today = localDate(now, timeZone);
+  const calendar = localDate(now, timeZone);
+  const today = beforeSleep(engine) ? engine.date : calendar;
   const dates = value.match(dateWord);
-  const date = dates ? spokenDate(value, today) : today;
+  const date = dates ? spokenDate(value, today) : calendar;
   if (!date || !z.iso.date().safeParse(date).success) return;
   const delay = /(?<!\d)(\d{1,3})(分|時間)後/u.exec(value);
   if (delay) return !dates && value.match(/\d+/gu)?.length === 1
@@ -189,8 +199,15 @@ function deferredUntil(text: string, engine: EngineInput) {
   const times = value.match(/(?<!\d)(?:午[前後]|朝|夜|深夜)?\d{1,2}(?:時(?!間)(?:半|\d{1,2}分)?|:\d{2})/gu);
   const extra = value.replace(dateWord, "").replace(times?.[0] ?? "", "");
   if (/\d|時|分|午前|午後|朝|夜|昼|夕|来週末|正午|半|[月火水木金土日]よう/u.test(extra) || value.includes("今夜")) return;
-  if (times) return times.length === 1 ? clockOn(date, times[0], timeZone) : undefined;
-  if (date > today) return atLocal(date, 0, timeZone);
+  if (times) {
+    if (times.length !== 1) return;
+    if (today !== calendar && date === today) {
+      const at = clockOn(calendar, times[0], timeZone);
+      return at && at < planDayStart(calendar, timeZone) ? at : undefined;
+    }
+    return clockOn(date, times[0], timeZone);
+  }
+  if (dates && date > today) return date === calendar ? planDayStart(date, timeZone) : atLocal(date, 0, timeZone);
   if (/今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|先送|後回し/u.test(value)) return planDayStart(addDays(engine.date, 1), timeZone);
 }
 

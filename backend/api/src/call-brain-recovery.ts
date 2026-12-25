@@ -1,4 +1,4 @@
-import { localDate } from "@felsmata/rhythm";
+import { localDate, planDateFor } from "@felsmata/rhythm";
 import { CONFIRM_OFFER, heardOffers } from "./call-brain-history";
 import { spokenTitle } from "./call-brain-speech";
 import { taskSpeech } from "./call-task-speech";
@@ -7,9 +7,9 @@ import type { PlanningTask } from "./models";
 import { compact } from "./placement-rule";
 import { taskActions } from "./task-actions";
 
-const scheduled = /(?:^|[。?.])((?:今日|明日|\d+月\d+日)\d+時(?:\d+分)?)から(「[^」]+」)を\d+分。(?:この順なら締切に間に合う見込みやよ。)?$/u;
-const moved = /(?:^|[。?.])(「[^」]+」)を((?:今日|明日|\d+月\d+日)\d+時(?:\d+分)?)に回すと、「[^」]+」が締切に間に合う見込みやよ。$/u;
-const extended = /(?:^|[。?.])(「[^」]+」)の締切を\d+日延ばして((?:今日|明日|(?:\d+年)?\d+月\d+日)(?:の?\d+時(?:\d+分)?)?)にできれば、収まる見込みやよ。$/u;
+const scheduled = /(?:^|[。?.])((?:今日|明日|起きてからの|\d+月\d+日)\d+時(?:\d+分)?)から(「[^」]+」)を\d+分。(?:この順なら締切に間に合う見込みやよ。)?$/u;
+const moved = /(?:^|[。?.])(「[^」]+」)を((?:今日|明日|起きてからの|\d+月\d+日)\d+時(?:\d+分)?)に回すと、「[^」]+」が締切に間に合う見込みやよ。$/u;
+const extended = /(?:^|[。?.])(「[^」]+」)の締切を\d+日延ばして((?:今日|明日|起きてから|(?:\d+年)?\d+月\d+日)(?:の?\d+時(?:\d+分)?)?)にできれば、収まる見込みやよ。$/u;
 
 function spokenChange(text: string) {
   const start = scheduled.exec(text);
@@ -31,8 +31,11 @@ export function recoverOffers(transcript: string, tasks: PlanningTask[], started
     const matches = first.filter(item => item.title === change.title);
     const task = matches.length === 1 ? matches[0]?.task : undefined;
     if (!task) continue;
-    const reply = change.field === "startAt" ? change.at + "から" : "締切は" + change.at;
-    const read = taskSpeech([reply], [task.title], localDate(started, zone), zone);
+    const wake = change.at.startsWith("起きてから");
+    const day = wake ? planDateFor(new Date(started).toISOString(), zone) : localDate(started, zone);
+    const time = change.at.replace(/^起きてからの?/u, "明日");
+    const reply = change.field === "startAt" ? time + "から" : "締切は" + time;
+    const read = taskSpeech([reply], [task.title], day, zone);
     const at = read(task.title)?.[change.field];
     if (!at || at < Math.floor(started / MINUTE) * MINUTE) continue;
     recovered.set(task.id, { taskId: task.id, [change.field]: new Date(at).toISOString() });

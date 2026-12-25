@@ -2,6 +2,7 @@ import { afterEach, assert, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AI_CONSENT_VERSION } from "../src/ai-consent";
 import type { StoredCall } from "../src/call-brain";
+import { recoverOffers } from "../src/call-brain-recovery";
 import { callItemRow } from "../src/models";
 import { modelTool } from "./call-brain-sse";
 import { brainEnv, character, human, readAnswer, requestBrain } from "./call-brain-worker";
@@ -289,6 +290,13 @@ it.each(["2026年12月8日12時", "明日の12時"])("照合先を失っても�
   expect(items[0]).toMatchObject({ item_group: "plan", accepted: null, detail: { taskId: task.id, needsConfirmation: true,
     startAt: null, dueAt: "2026-12-08T03:00:00.000Z" } });
   expect(task.due_at).toBe(instant("09:55"));
+});
+
+it("就寝前の起きてからの案も日を取り違えず照合なしの確認待ちにできる", () => {
+  const { task } = server();
+  const transcript = "キャラクター: 起きてからの8時30分から「下書き」を20分。この案でいい？\n本人: お願い";
+  const start = Date.parse("2026-12-08T00:30:00+09:00");
+  expect(recoverOffers(transcript, [task], start, "Asia/Tokyo")).toEqual([{ taskId: task.id, startAt: "2026-12-07T23:30:00.000Z" }]);
 });
 
 it("会話の整理が別の開始・締切を出しても、端末の候補を本文から作り直さない", async () => {

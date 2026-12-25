@@ -1,10 +1,11 @@
 import { projectSchedule, verifyDecision } from "@felsmata/rhythm";
 import { assert, expect, it } from "vitest";
 import { summarizeCall, type EarlierPlacement } from "../src/call-brain-context";
-import { checkedPlan, trialPlan } from "../src/call-brain-plan";
+import { checkedPlan, trialPlan, when } from "../src/call-brain-plan";
 import { checkSentence, splitSentences } from "../src/call-brain-speech";
+import { buildDayPlan } from "../src/day-plan";
 import { exampleCallDay } from "./call-brain-fixture";
-import { instant } from "./student-day";
+import { instant, studentDay } from "./student-day";
 
 it("そのままの案で間に合うときも、先送りで生じる不足と元の開始を検査して返す", async () => {
   const { projection } = await exampleCallDay();
@@ -33,6 +34,31 @@ it("曖昧な日時や複数の時刻を推測せず、先送りが収まると�
   assert(trial.outcome === "fits");
   expect(trial.candidate.speech).toMatch(/9時15分.*20分/u);
   expect(trialPlan(plan, "t1", "postpone", "1時間後").outcome).toBe("short");
+});
+
+it("0時半でも寝るまでは計画日を今日とし、明日と見送りは起きてからの同じ枠を指す", async () => {
+  const { task } = await exampleCallDay();
+  const context = studentDay("09:00", "usual");
+  const { callProjection } = await buildDayPlan({
+    ...context, now: "2026-12-08T00:30:00+09:00",
+    events: [{ title: "", start: "2026-12-08T00:30:00+09:00", end: "2026-12-08T03:00:00+09:00" }],
+    profile: { ...context.profile, bedtime_minutes: 27 * 60 },
+    tasks: [{ ...task, due_at: "2026-12-09T18:00:00+09:00" }],
+    future: { through: "2026-12-09", calendarChecked: true, busy: [] },
+  }, "call");
+  assert(callProjection);
+  const plan = checkedPlan(callProjection);
+  expect(plan.engine.date).toBe("2026-12-07");
+  expect(when(Date.parse("2026-12-08T01:00:00+09:00"), plan.engine)).toBe("今日1時");
+  const replies = ["今日はやめる", "明日に回したい", "明日8時30分から始めたい"].map(text => {
+    const trial = trialPlan(plan, "t1", "postpone", text);
+    assert(trial.outcome === "fits");
+    return trial.candidate;
+  });
+  expect(replies.map(c => c.speech.split("「")[0])).toEqual(Array<string>(3).fill("起きてからの8時30分から"));
+  for (const candidate of replies) expect(candidate.effect).toMatchObject({ startAt: "2026-12-07T23:30:00.000Z" });
+  expect(when(Date.parse("2026-12-08T08:30:00+09:00"), plan.engine)).toBe("起きてからの8時30分");
+  expect(summarizeCall({ kind: "evening", projection: callProjection, events: [] })).toContain("起きてから");
 });
 
 it("不足がある予定は断言せず、全期間で不足がなくなる締切変更だけを仮定の形で示す", async () => {
