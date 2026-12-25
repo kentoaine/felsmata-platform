@@ -122,3 +122,17 @@ it("通常の通話で自然な相づちを確かめ、助言や気持ちの決�
     lines.push(character(reply.text));
   }
 });
+
+it.each([
+  "それはしんどいね。何がいちばん重い？", "今日はもう休む？", "少し休んでからにする？",
+  "授業中なんやね。いつならできそう？", "そっか、授業中やね。いつ終わる？", "授業のあとにする？",
+  "無理せんと休んだほうがええよ。寝不足が原因やね。いつやる？",
+])("体調や授業の返事では上流の決めつけや次の質問に回さない %s", async output => {
+  const { turn } = await liveCall(true);
+  const model = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelText(output));
+  const inClass = output.includes("授業");
+  const reply = await turn(human(inClass ? "授業中" : "疲れた"));
+  expect(reply.text).toBe(inClass ? "分かった、またあとで。" : "分かった。無理に今やらんでいいよ。予定はアプリで見直そう。");
+  expect(reply.tools.map(tool => tool.function.name)).toEqual(["end_call"]);
+  expect(model).not.toHaveBeenCalled();
+});

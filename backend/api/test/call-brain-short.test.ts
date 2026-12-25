@@ -5,6 +5,7 @@ import { GOODBYE } from "../src/call-brain-speech";
 import { exampleCallDay, exampleSession } from "./call-brain-fixture";
 import { modelText, modelTool } from "./call-brain-sse";
 import { character, human, liveCall } from "./call-brain-worker";
+import { rules, schedulerWithQuestion, start } from "./ring-support";
 import { instant } from "./student-day";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -252,6 +253,25 @@ it("行動の声かけでの断りだけを、その行動の「今はしない�
   await brain.finish(session.userId, session.callId);
   await brain.finish(session.userId, session.callId);
   expect(notStarted).toHaveBeenCalledExactlyOnceWith({ actionId: target.actionId });
+});
+
+it("「運転中」で終えた通話は、対象の行動と断った時刻を次の声かけに引き継ぐ", async () => {
+  vi.spyOn(Date, "now").mockReturnValue(start);
+  const { turn, session, bindings, brain } = await brief("action");
+  const target = session.plan?.target;
+  assert(target && "actionId" in target);
+  const { actionId } = target;
+  const taskId = crypto.randomUUID();
+  const { object, values } = await schedulerWithQuestion(bindings);
+  await object.setRules(rules({ ladder: { plan: {
+    date: "2026-12-08", blocks: [{ actionId, taskId, start, mustToday: true }],
+    outlooks: [{ taskId, todayMinutes: 25, dueAt: start + 180 * 60_000, outlook: "tight" }],
+  } } }));
+  Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => object } });
+  const reply = await turn(character(session.opening), human("運転中"));
+  expect(reply.text).toBe(declined);
+  await brain.finish(session.userId, session.callId);
+  expect(values.get("starts")).toMatchObject([{ actionId, taskId, declined: true, declinedAt: start }]);
 });
 
 it.each(["夜にやる", "帰ってからやる", "ご飯のあとで"])("通常の電話でも「%s」だけで時刻を推測しない", async text => {

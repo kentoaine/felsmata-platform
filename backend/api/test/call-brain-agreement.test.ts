@@ -23,7 +23,7 @@ const clear = [
   "そうしよう", "分かった", "うん、分かった", "いいです",
   "それでええわ", "いいよ〜", "おけ", "りょうかい",
   "オーケー", "うんうん", "それでいこう", "了解",
-  "いいよ、お願い", "うん、その時間でお願い", "了解しました", "はい、その時刻でいいです",
+  "いいよ、お願い", "うん、それでいい", "お願いします！", "うん、その時間でお願い", "了解しました", "はい、その時刻でいいです",
 ];
 const confirm = ["はいはい", "大丈夫", "いいね", "そうかも"];
 const repeat = ["うーん", "うん？", "はい？", "ええ", "えっ、何時って？", "えっ、もう一回？",
@@ -81,6 +81,7 @@ it("確認だけが聞こえたときや、別の話を挟んだときの肯定�
 });
 
 it.each(["待って、もう一つある", "先生との約束はキャンセルした", "部活はやめてレポートに集中する",
+  "やめてほしくない", "先生にキャンセルかなって聞いた", "やっぱり無しではない",
   "やめないで", "やっぱりやめない", "取り消したくない", "キャンセルしたわけじゃない"])(
   "別の用件や否定の「%s」で確認項目を消さない", async line => {
     const { review, turn, offer, first, candidate } = await proposal(false);
@@ -97,7 +98,8 @@ it.each(["やっぱりやめる", "さっきのは無しで", "その案はキ�
     expect(await review("はい\n本人: " + line)).toEqual([]);
   });
 
-it.each(["その案はやめようかな", "さっきのはちょっと", "待って", "やっぱり迷う", "今のは取り消そうか迷ってる"])(
+it.each(["その案はやめようかな", "さっきのはちょっと", "待って", "やっぱり迷う", "今のは取り消そうか迷ってる",
+  "さっきの案は無しで？", "やっぱりキャンセルかな", "やめようかな"])(
   "取り消すか迷っている「%s」は確認が必要なままにする", async line => {
     const { review, turn, offer, first, candidate } = await proposal(false);
     await turn(first, character(offer.text), human("はい"));
@@ -157,4 +159,20 @@ it("別の質問への否定で確定済みの提案を取り消さない", asyn
   const { review, turn, offer, first, candidate } = await proposal(false);
   await turn(first, character(offer.text), human("はい"));
   expect(await review("はい\nキャラクター: ほかにもある？\n本人: いいえ")).toMatchObject([{ candidateId: candidate.id }]);
+});
+
+it("提案が途中で切れたり、別の発話を挟んだりした「うん」を記録しない", async () => {
+  const { turn, first, offer, records } = await proposal(false);
+  const spoken = character(offer.text);
+  const yes = human("うん");
+  for (const history of [
+    [character(offer.text.slice(0, -5)), yes],
+    [spoken, human("ちょっと待って"), character("どこが気になる？"), yes],
+    [spoken, human("えっと"), yes],
+    [spoken, yes, human("やっぱりやめる")],
+    [yes], [character(offer.text + "ほかにある？"), yes],
+  ]) {
+    expect((await turn(first, ...history)).tools).toEqual([]);
+    expect(records().some(record => record.confirmed)).toBe(false);
+  }
 });
