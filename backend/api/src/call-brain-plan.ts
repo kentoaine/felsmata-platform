@@ -1,5 +1,5 @@
 import {
-  addDays, atLocal, localDate, localMinuteOfDay, planDayStart, tryChange, verifyDecision,
+  addDays, atLocal, localDate, localMinuteOfDay, planDayStart, projectSchedule, tryChange, verifyDecision,
   type Alternative, type EngineInput, type Placed, type Projection, type Trial,
 } from "@felsmata/rhythm";
 import { z } from "zod";
@@ -17,6 +17,7 @@ export interface CallCandidate {
   taskId: string;
   kind: "start" | "postpone" | Alternative["kind"];
   speech: string;
+  slot?: Pick<Placed, "start" | "title" | "actionId">;
   effect?: CheckedEffect;
 }
 export interface CheckedPlan {
@@ -54,7 +55,7 @@ function scheduleCandidate(engine: EngineInput, block: Placed, kind: CallCandida
   const speech = `${lead}${when(start, engine)}から${spokenTitle(title)}を${minutes}分。`
     + (task?.dueAt ? "この順なら締切に間に合う見込みやよ。" : "");
   return {
-    id: crypto.randomUUID(), kind, taskId, speech,
+    id: crypto.randomUUID(), kind, taskId, speech, slot: { start, title, actionId: block.actionId },
     ...(first && kind !== "place" && kind !== "earlier" ? { effect: { taskId, startAt: new Date(start).toISOString() } } : {}),
   };
 }
@@ -97,7 +98,8 @@ function alternative(engine: EngineInput, option: Alternative, trial: Trial): Ca
       const pieces = blocks.filter(b => b.actionId === trial.actionId);
       const step = pieces[0];
       if (!step) return;
-      return { ...base, speech: `${spokenTitle(step.title)}を${String(pieces.length)}回に分けて、${when(step.start, engine)}から${String((step.end - step.start) / MINUTE)}分進めると間に合う見込みやよ。` };
+      return { ...base, slot: { start: step.start, title: step.title, actionId: step.actionId },
+        speech: `${spokenTitle(step.title)}を${String(pieces.length)}回に分けて、${when(step.start, engine)}から${String((step.end - step.start) / MINUTE)}分進めると間に合う見込みやよ。` };
     }
     case "scope":
       return { ...base, speech: `省ける工程を${String(option.dropIds.length)}件減らせれば、締切に間に合う見込みやよ。` };
@@ -150,6 +152,14 @@ export function checkedPlan(projection: CallProjection, requested?: CallTarget):
     if (candidate) candidates.push(candidate);
   }
   return { engine, candidates, verified: true, focus, target };
+}
+
+export function refreshCandidate(plan: CheckedPlan, candidate: CallCandidate) {
+  const { engine, target } = plan;
+  if (!candidate.slot || candidate.slot.start >= engine.now) return candidate;
+  const current = checkedPlan({ engine, ...projectSchedule(engine) }, target);
+  return current.candidates.find(c => c.taskId === candidate.taskId && c.kind === candidate.kind
+    && c.slot?.actionId === candidate.slot?.actionId) ?? candidate;
 }
 
 export function asksToPostpone(text: string, tasks: readonly { title: string }[]) {
@@ -206,5 +216,6 @@ export function trialPlan(plan: CheckedPlan, taskRef: string, kind: z.infer<type
   if (!row || row.outlook === "unknown" || !trial.shortageAfter) return { outcome: "unknown" };
   const reason = `その案だと、締切までに${String(trial.shortageAfter)}分足りない見込みやよ。`;
   const safe = candidates.find(c => c.taskId === taskId && c.kind !== "deadline" && c.kind !== "team");
-  return { outcome: "short", reason, candidate: safe ?? candidates.find(c => c.taskId === taskId) };
+  const candidate = safe ?? candidates.find(c => c.taskId === taskId);
+  return { outcome: "short", reason, candidate: candidate && refreshCandidate(plan, candidate) };
 }

@@ -2,9 +2,9 @@ import { localDate, localMinuteOfDay } from "@felsmata/rhythm";
 import { CONFIRM_OFFER, type GeneratedTurn, type HeardHistory, type TurnRequest } from "./call-brain-history";
 import type { CallCandidate } from "./call-brain-plan";
 import type { SystemTool } from "./call-brain-provider";
-import { contextSources, type TurnContext } from "./call-brain-session";
+import { contextSources, currentPlanTime, type TurnContext } from "./call-brain-session";
 import { closeShort, shortRemaining } from "./call-brain-short";
-import { ACKNOWLEDGE, CHECKING, checkSentence, GOODBYE, LATER, replacements } from "./call-brain-speech";
+import { ACKNOWLEDGE, CHECKING, checkSentence, GOODBYE, LATER, replacements, spokenTitle } from "./call-brain-speech";
 import type { CallToolState } from "./call-brain-tools";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
@@ -98,6 +98,10 @@ export class Answer {
   note(candidate: CallCandidate, forReview = false) {
     const { call, request } = this.input;
     const change = candidate.effect;
+    if (change && "startAt" in change && Date.parse(change.startAt) < currentPlanTime(call)) {
+      this.say("その開始時刻はもう過ぎたよ。" + LATER);
+      return;
+    }
     const task = call.tasks.find(t => t.id === change?.taskId);
     const zone = call.timeZone;
     if (!request.canNote || !change || !task || !zone) {
@@ -115,6 +119,10 @@ export class Answer {
 
   offer(candidate: CallCandidate) {
     this.speakReplacement();
+    if (candidate.slot && candidate.slot.start < currentPlanTime(this.input.call)) {
+      this.say(`今から${spokenTitle(candidate.slot.title)}を始めるのはどう？`);
+      return;
+    }
     this.acknowledge();
     this.say(candidate.speech);
     this.say(candidate.effect && this.input.request.canNote ? CONFIRM_OFFER : "この方向はどう？");

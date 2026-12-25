@@ -5,7 +5,7 @@ import type { ToolResponse } from "./call-brain-answer";
 import { confirmedProposals, heardHistory, type GeneratedTurn } from "./call-brain-history";
 import type { CheckedEffect } from "./call-brain-plan";
 import { providerConfig, type ChatLine } from "./call-brain-provider";
-import { turnContext, type CallSession, type PreparedCall, type TurnContext } from "./call-brain-session";
+import { currentPlanTime, turnContext, type CallSession, type PreparedCall, type TurnContext } from "./call-brain-session";
 import { shortRemaining } from "./call-brain-short";
 import type { CallToolState } from "./call-brain-tools";
 import { randomConnectorCode } from "./connector";
@@ -102,7 +102,8 @@ export class CallBrain extends DurableObject<Env> {
     if (!session || !call || (call.short && (name === "recall" || !shortRemaining(call)))) {
       return { result: { kind: "blocked", code: "forbidden" } };
     }
-    const plan = call.plan && this.#engine ? { ...call.plan, engine: this.#engine } : call.plan;
+    const engine = this.#engine && { ...this.#engine, now: Math.max(this.#engine.now, currentPlanTime(call)) };
+    const plan = call.plan && engine ? { ...call.plan, engine } : call.plan;
     const brain: CallToolState = { text, known: call.known, plan };
     const result = await runTool(name, args, {
       surface: "call", userId: session.userId, env: this.env, maxEffect: "propose", brain,

@@ -3,6 +3,7 @@ import { callPrivacyFilter, type CallContextInput, type CallVariables } from "./
 import { beforeEvent, type EarlierPlacement, type ShortCallKind, summarizeCall } from "./call-brain-context";
 import { checkedPlan, type CallTarget, type CheckedPlan } from "./call-brain-plan";
 import type { CallProjection } from "./day-plan";
+import { MINUTE } from "./day-projection";
 import { activeMemory } from "./memory-matching";
 import type { CallKind } from "./models";
 import { canQuoteTask } from "./question-text";
@@ -26,6 +27,7 @@ export interface CallSession extends PreparedCall {
 }
 export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
   firstReplyAt?: number;
+  planNow?: number;
   plan?: Omit<CheckedPlan, "engine">;
   timeZone?: string;
 };
@@ -33,9 +35,14 @@ export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
 export function turnContext(call: CallSession): TurnContext {
   const { kind, short, topic, summary, opening, known, plan, tasks, startedAt, expiresAt } = call;
   return {
-    kind, short, topic, summary, opening, known, tasks, startedAt, expiresAt, timeZone: plan?.engine.timeZone,
+    kind, short, topic, summary, opening, known, tasks, startedAt, expiresAt, timeZone: plan?.engine.timeZone, planNow: plan?.engine.now,
     plan: plan && { candidates: plan.candidates, focus: plan.focus, verified: plan.verified, target: plan.target },
   };
+}
+
+export function currentPlanTime(call: TurnContext) {
+  const elapsed = Math.max(0, Date.now() - call.startedAt);
+  return Math.floor(((call.planNow ?? call.startedAt) + elapsed) / MINUTE) * MINUTE;
 }
 
 function safeProjection(source: CallProjection, title: (text: string) => string): CallProjection {

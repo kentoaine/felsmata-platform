@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import type { CallContext, ToolOutput } from "./agent-tools";
-import { type CallCandidate, type CheckedPlan, trialPlan, type trialKind, type TrialResult } from "./call-brain-plan";
+import { type CallCandidate, type CheckedPlan, refreshCandidate, trialPlan, type trialKind, type TrialResult } from "./call-brain-plan";
 import { titleSimilarity } from "./decomposition-context";
 import { HttpError } from "./http";
 import { memoryKey } from "./memory-matching";
@@ -44,11 +44,13 @@ export function tryPlan(ctx: CallContext, { task, kind }: { task: string; kind: 
 
 export function propose(ctx: CallContext, id: string): ToolOutput {
   const turn = state(ctx);
-  const candidate = turn.plan?.candidates.find(item => item.id === id);
-  if (!candidate) return {
+  const plan = turn.plan;
+  const selected = plan?.candidates.find(item => item.id === id);
+  if (!plan || !selected) return {
     forModel: { code: "unknown_candidate", fix: "この通話の候補一覧にある candidateId を指定してください。" },
     structured: {},
   };
+  const candidate = "engine" in plan ? refreshCandidate(plan, selected) : selected;
   turn.selection = candidate;
   return { forModel: { candidateId: candidate.id }, structured: { candidate } };
 }
