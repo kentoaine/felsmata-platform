@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { withContextScope } from "./mcp-context";
-import type { ToolContext } from "./mcp-tools";
+import type { McpContext } from "./agent-tools";
 
 const work = z.enum(["coursework", "report", "seminar", "video_edit", "captions", "social_draft"]);
 const background = z.enum(["student", "research", "creator", "outline_first", "supplied_media", "small_steps", "morning", "evening"]);
@@ -47,8 +47,7 @@ const inactive = z.object({ error: z.enum(["inactive", "conflict", "invalid"]) }
 const offer = z.union([inactive, z.object({ id: z.uuid(), expires_at: z.iso.datetime({ offset: true }) })]);
 const receipt = z.union([inactive, z.object({ received: z.int().min(1).max(3) })]);
 
-export async function getIntroduction({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
-  getIntroductionInput.parse(args);
+export async function getIntroduction({ db, tokenHash }: McpContext) {
   const reply = await withContextScope(db, "fm_mcp_get_introduction", { p_token_hash: tokenHash }, offer);
   if ("error" in reply) return reply;
   return {
@@ -58,8 +57,7 @@ export async function getIntroduction({ db, tokenHash }: ToolContext, args: Reco
   };
 }
 
-export async function shareIntroduction({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
-  const { id, items } = shareIntroductionInput.parse(args);
+export async function shareIntroduction({ db, tokenHash }: McpContext, { id, items }: z.infer<typeof shareIntroductionInput>) {
   return withContextScope(db, "fm_mcp_share_introduction", {
     p_token_hash: tokenHash, p_id: id, p_items: items,
   }, receipt);

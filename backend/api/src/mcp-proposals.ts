@@ -3,7 +3,7 @@ import { hasAIConsent, MCP_PROPOSAL_EMBEDDING_VERSIONS } from "./ai-consent";
 import { sha256Hex } from "./hash";
 import { withinDeadline } from "./http";
 import { externalField, materialUrl, taskContent } from "./mcp-content";
-import type { ToolContext } from "./mcp-tools";
+import type { McpContext } from "./agent-tools";
 import { profileRow, taskOrigin } from "./models";
 import { cacheRow, embedMissingQueries, hashQueries } from "./query-embeddings";
 import { EMBEDDING_MODEL } from "./sarashina";
@@ -24,7 +24,7 @@ const candidate = z.strictObject({
 export const proposalInput = z.strictObject({
   candidates: candidate.array().min(1).max(10),
 });
-const batch = proposalInput.extend({ candidates: z.unknown().array().min(1).max(10) });
+export const proposalBatch = proposalInput.extend({ candidates: z.unknown().array().min(1).max(10) });
 const outcome = z.discriminatedUnion("status", [
   z.object({ status: z.literal("created"), id: z.uuid() }),
   z.object({ status: z.literal("duplicate"), id: z.uuid() }),
@@ -47,7 +47,7 @@ const contextRow = profileRow.pick({ ai_consent_version: true, ai_consent_at: tr
   titles: z.string().array(), cached: cacheRow.array(),
 });
 
-async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolContext, inputs: string[]) {
+async function proposalQueries({ db, tokenHash, env, reserveQueries }: McpContext, inputs: string[]) {
   if (!env.SARASHINA_API_KEY?.trim()) return;
   const titles = new Set(inputs.map(titleKey).filter(taskContent));
   if (!titles.size) return;
@@ -67,8 +67,7 @@ async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolConte
   });
 }
 
-export async function proposeTasks(context: ToolContext, args: Record<string, unknown>) {
-  const { candidates } = batch.parse(args);
+export async function proposeTasks(context: McpContext, { candidates }: z.infer<typeof proposalBatch>) {
   const cleaned = await Promise.all(candidates.map(cleanCandidate));
   const titles = cleaned.flatMap(item => item ? [item.title] : []);
   if (!titles.length) return { results: cleaned.map(() => ({ status: "invalid" })) };

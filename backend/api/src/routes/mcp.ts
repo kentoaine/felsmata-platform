@@ -6,8 +6,8 @@ import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import { sha256Hex } from "../hash";
 import { indexAfterSave, reserveMcpQueries } from "../memory-background";
-import { InsufficientScope } from "../mcp-context";
-import { isToolName, SERVER_INSTRUCTIONS, toolList, TOOLS } from "../mcp-tools";
+import { SERVER_INSTRUCTIONS, toolList, toolReply } from "../mcp-tools";
+import { runTool } from "../tool-run";
 import { FULL_SCOPE, MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl } from "../oauth";
 
 /** 2026-07-28 からは要求ごとに版を名乗る（modern）。それより前は initialize で決める（legacy）。両方を受ける。 */
@@ -56,24 +56,6 @@ function headerValue(value: string | undefined): string | undefined {
   if (!wrapped) return value;
   const bytes = Uint8Array.from(atob(wrapped[1] ?? ""), (char) => char.charCodeAt(0));
   return new TextDecoder().decode(bytes);
-}
-
-async function callTool(c: Context<AppEnv>, tokenHash: string, name: string, args: Record<string, unknown>) {
-  if (!isToolName(name)) return null;
-  const db = new Db(c.env.SUPABASE_URL, c.env.SUPABASE_PUBLISHABLE_KEY);
-  try {
-    const data = await TOOLS[name].run({
-      db, tokenHash, env: c.env, reserveQueries: reserveMcpQueries(c.env, tokenHash),
-      onCreated: taskId => { indexAfterSave(c, taskId); },
-    }, args);
-    return { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data, isError: false };
-  } catch (error) {
-    if (error instanceof InsufficientScope) return error;
-    const text = error instanceof z.ZodError
-      ? `invalid_arguments: ${error.issues.map((issue) => `${issue.path.join(".")} ${issue.code}`).join("; ")}`
-      : "temporarily_unavailable";
-    return { content: [{ type: "text", text }], isError: true };
-  }
 }
 
 export const mcp = new Hono<AppEnv>()
@@ -153,12 +135,18 @@ export const mcp = new Hono<AppEnv>()
       case "tools/call": {
         const call = toolCall.safeParse(params);
         if (!call.success) return rpcError(c, id, INVALID_PARAMS, "Invalid params");
-        const result = await callTool(c, tokenHash, call.data.name, call.data.arguments);
-        if (result instanceof InsufficientScope) {
+        const result = await runTool(call.data.name, call.data.arguments, {
+          surface: "mcp", maxEffect: "write", db, tokenHash, env: c.env, reserveQueries: reserveMcpQueries(c.env, tokenHash),
+          onCreated: taskId => { indexAfterSave(c, taskId); },
+        });
+        if (result.kind === "respond_to_model" && result.code === "unknown_tool") {
+          return rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
+        }
+        if (result.kind === "blocked" && result.code === "insufficient_scope") {
           challenge(c, origin, "insufficient_scope");
           return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この操作には schedule と context の許可が必要です。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
         }
-        return result ? reply(result) : rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
+        return reply(toolReply(result));
       }
       default:
         return notFound();

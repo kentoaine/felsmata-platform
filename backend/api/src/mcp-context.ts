@@ -3,7 +3,7 @@ import { commitment, contextBasis, contextKind, contextText, preference, quotabl
 import type { Db } from "./db";
 import { sha256Hex } from "./hash";
 import { externalField, materialUrl, taskContent } from "./mcp-content";
-import type { ToolContext } from "./mcp-tools";
+import type { McpContext } from "./agent-tools";
 import { mcpIntakeMemories } from "./memory-background";
 import { intake, MAX_INTAKE } from "./memory-intake";
 import type { DbRpc } from "./upstream-log";
@@ -31,7 +31,7 @@ export const shareInput = z.strictObject({
   items: proposal.array().min(1).max(20).describe("1回に取り込めるのは先頭8件まで"),
   observedAt: z.iso.datetime({ offset: true }).optional().describe("元の会話の日時が分かれば、オフセット付きで指定する"),
 });
-const batch = shareInput.extend({ items: z.unknown().array().min(1).max(20) });
+export const shareBatch = shareInput.extend({ items: z.unknown().array().min(1).max(20) });
 const outcome = z.object({ status: z.enum(["created", "duplicate", "limit", "invalid"]) });
 
 async function cleanProposal(value: unknown) {
@@ -46,8 +46,7 @@ async function cleanProposal(value: unknown) {
   };
 }
 
-export async function shareContext({ db, tokenHash, env }: ToolContext, args: Record<string, unknown>) {
-  const input = batch.parse(args);
+export async function shareContext({ db, tokenHash, env }: McpContext, input: z.infer<typeof shareBatch>) {
   const candidates = await Promise.all(input.items.slice(0, MAX_INTAKE).map(cleanProposal));
   const extra = input.items.slice(MAX_INTAKE).map(item => ({ status: proposal.safeParse(item).success ? "limit" : "invalid" }));
   if (!candidates.some(Boolean)) return { results: [...candidates.map(() => ({ status: "invalid" })), ...extra] };
@@ -109,7 +108,7 @@ function contextQuestions({ undated, unsized, known }: z.infer<typeof gaps>) {
 
 export const contextRequestInput = z.strictObject({});
 
-export async function contextRequest({ db, tokenHash }: ToolContext) {
+export async function contextRequest({ db, tokenHash }: McpContext) {
   return { questions: contextQuestions(await db.rpc("fm_mcp_context_gaps", { p_token_hash: tokenHash }, gaps)) };
 }
 
@@ -122,8 +121,7 @@ export const preparationInput = z.strictObject({
   links: materialUrl.array().max(5).default([]).describe("根拠や資料への https リンク"),
 });
 
-export async function attachPreparation({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
-  const input = preparationInput.parse(args);
+export async function attachPreparation({ db, tokenHash }: McpContext, input: z.infer<typeof preparationInput>) {
   return withContextScope(db, "fm_mcp_attach_preparation", {
     p_token_hash: tokenHash, p_task: input.task_id, p_action: input.action_id ?? null, p_summary: input.summary, p_links: input.links,
     ...(input.expected_updated_at ? { p_expected_updated_at: input.expected_updated_at } : {}),
