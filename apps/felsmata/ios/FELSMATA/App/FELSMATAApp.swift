@@ -76,7 +76,7 @@ final class AppModel {
     private let push = DeviceRegistration(.push)
     var voipRegistration: PushRegistration { voip.state }
     @ObservationIgnored private var isSigningOut = false
-    @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
+    @ObservationIgnored private var waitingAnswer: (id: UUID, invitation: CallInvitation)?
     @ObservationIgnored private var storeWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var restoringStore = true
 
@@ -93,11 +93,17 @@ final class AppModel {
         PlaceReader.shared.storeWhenReady = { [weak self] in await self?.readyStore() }
         let callKit = CallKitService.shared
         callKit.onVoipToken = { [weak self] token in self?.updateVoipToken(token) }
-        callKit.onAnswer = { [weak self] id, kind in
+        callKit.onAnswer = { [weak self] id, invitation in
             guard let self else { return }
-            if let store = self.store { store.startCall(kind, callKitID: id) } else { self.waitingAnswer = (id, kind) }
+            if let store = self.store { store.answerCall(invitation, id: id) } else { self.waitingAnswer = (id, invitation) }
         }
-        callKit.onEnd = { [weak self] id in self?.store?.callEndedBySystem(id) }
+        callKit.onEnd = { [weak self] id in
+            if self?.waitingAnswer?.id == id { self?.waitingAnswer = nil }
+            self?.store?.callEndedBySystem(id)
+        }
+        callKit.onRingResponse = { [weak self] reply in
+            Task { await self?.readyStore()?.sendRingResponse(reply) }
+        }
         callKit.onUnanswered = { [weak self] kind, response in
             let at = Date.now
             Task { await self?.readyStore()?.recordCallOutcome(kind: kind, response: response, at: at) }
@@ -146,7 +152,7 @@ final class AppModel {
         WatchLink.shared.attach(store: opened, owner: user.id)
         if let answer = waitingAnswer {
             waitingAnswer = nil
-            opened.startCall(answer.kind, callKitID: answer.id)
+            opened.answerCall(answer.invitation, id: answer.id)
         }
         UIApplication.shared.registerForRemoteNotifications()
         if UIApplication.shared.applicationState == .background {

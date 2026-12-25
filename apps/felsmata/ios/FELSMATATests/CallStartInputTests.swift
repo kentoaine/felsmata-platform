@@ -44,7 +44,8 @@ struct CallStartInputTests {
         #expect(call.localMemories.suffix(6).allSatisfy { $0.hasPrefix("版画実習の教材") })
         #expect(call.localMemories.allSatisfy { $0.utf16.count <= 300 })
         let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(call)) as? [String: Any])
-        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest"])
+        #expect(Set(encoded.keys) == ["now", "kind", "events", "localMemories", "rest", "supportsCallBrain"])
+        #expect(encoded["supportsCallBrain"] as? Bool == true)
         #expect(encoded["localMemories"] as? [String] == call.localMemories)
     }
 
@@ -58,7 +59,7 @@ struct CallStartInputTests {
 
         #expect(Set(planBody.keys).isSubset(of: Set(callBody.keys)))
         #expect(planBody.keys.contains("meals") && planBody.keys.contains("prepMinutes"))
-        #expect(Set(callBody.keys).subtracting(planBody.keys) == ["kind", "localMemories"])
+        #expect(Set(callBody.keys).subtracting(planBody.keys) == ["kind", "localMemories", "supportsCallBrain"])
         #expect(callBody["kind"] as? String == "manual")
         #expect(callBody["prepMinutes"] as? Int == 30)
     }
@@ -209,7 +210,7 @@ struct CallStartInputTests {
         #expect(encoded["omitCondition"] as? Bool == true)
         let request = store.callStartInput(kind: .manual, now: now)
         let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(request)) as? [String: Any])
-        #expect(Set(body.keys) == allowed.union(["kind", "localMemories"]))
+        #expect(Set(body.keys) == allowed.union(["kind", "localMemories", "supportsCallBrain"]))
         #expect(body["omitCondition"] as? Bool == true)
         #expect((body["localMemories"] as? [String])?.isEmpty == true)
         #expect(encoded["rest"] as? String == "unknown")
@@ -219,7 +220,7 @@ struct CallStartInputTests {
         for bytes in try [APIClient.encoder.encode(day), APIClient.encoder.encode(call)] {
             let object = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             #expect(object["offerRest"] as? Bool == true)
-            #expect(Set(object.keys).isSubset(of: ["now", "kind", "events", "offerRest", "localMemories"]))
+            #expect(Set(object.keys).isSubset(of: ["now", "kind", "events", "offerRest", "localMemories", "supportsCallBrain"]))
             let events = try #require(object["events"] as? [[String: String]])
             #expect(events.count == 1 && Set(events[0].keys) == ["start", "end"])
         }

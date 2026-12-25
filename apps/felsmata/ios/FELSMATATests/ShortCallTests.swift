@@ -1,0 +1,130 @@
+import Foundation
+import Testing
+@testable import FELSMATA
+
+@MainActor
+struct ShortCallTests {
+    private func loaded(_ scene: SampleScene = .firstPlan) async throws -> Store {
+        let store = try #require(SampleData.store(scene: scene))
+        await store.load()
+        store.profile?.ringForCalls = true
+        store.callPrompts.choose(.normal)
+        return store
+    }
+
+    private func ringing(_ store: Store, subject: String, action: UUID? = nil, task: UUID? = nil) -> CallSession {
+        var payload = ["shortCallKind": subject, "kind": "checkin"]
+        payload["actionId"] = action?.uuidString
+        payload["taskId"] = task?.uuidString
+        let session = CallSession(sampleLines: [], notes: [], store: store, invitation: CallInvitation(payload))
+        store.activeCall = session
+        return session
+    }
+
+    @Test func theConversationHasFortyFiveSecondsAndTheWholeCallHasSixty() {
+        let start = ContinuousClock.now
+        #expect(CallSession.shortDeadline(started: start, connected: nil) == start + .seconds(60))
+        #expect(CallSession.shortDeadline(started: start, connected: start) == start + .seconds(45))
+        #expect(CallSession.shortDeadline(started: start, connected: start + .seconds(20)) == start + .seconds(60))
+    }
+
+    @Test func theLimitHangsUpOffScreenAndAsksOnceWhenTheActionWasNotStarted() async throws {
+        let store = try await loaded()
+        let action = try #require(store.nowCard.piece)
+        let session = ringing(store, subject: "action", action: action.actionId)
+        session.scheduleShortEnd(started: .now - .seconds(61), connected: .now - .seconds(5))
+        let timeout = try #require(session.shortTimeout)
+        await timeout.value
+        #expect(store.activeCall == nil && session.shortTimeout == nil)
+        #expect(store.startPrompt?.target == action.target)
+        store.replies.startPrompt = nil
+        await session.hangUp()
+        #expect(store.startPrompt == nil)
+    }
+
+    @Test func noClockForANormalConversationAndManualHangupCancelsTheLimit() async throws {
+        let store = try await loaded()
+        let ordinary = CallSession(kind: .checkin, store: store)
+        ordinary.scheduleShortEnd(started: .now)
+        #expect(ordinary.shortTimeout == nil)
+        let session = ringing(store, subject: "before_event")
+        session.scheduleShortEnd(started: .now, connected: .now)
+        let timeout = try #require(session.shortTimeout)
+        await session.hangUp()
+        #expect(timeout.isCancelled)
+        #expect(store.startPrompt == nil)
+    }
+
+    @Test func theEarlierEventAndOnlyTheActionThatFitsAreVisible() async throws {
+        let store = try await loaded()
+        let content = store.shortCallContent(.beforeEvent, invitation: nil)
+        #expect(content.title.contains("講義") && !content.title.contains("チームMTG"))
+        let action = try #require(store.nextAction)
+        #expect(content.detail?.contains(action.action.title) == true)
+        #expect(content.target == nil)
+        let long = try await loaded(.long)
+        let later = long.shortCallContent(.beforeEvent, invitation: nil)
+        #expect(later.title.contains("チームMTG"))
+        #expect(later.detail?.contains("講義") == false)
+    }
+
+    @Test func aNudgeStartsExactlyTheChosenActionAndDoesNotAskForAReason() async throws {
+        let store = try await loaded()
+        let next = try #require(store.nowCard.piece)
+        let other = try #require(store.plan?.decision?.blocks.first { $0.actionId != next.actionId })
+        let session = ringing(store, subject: "action", action: other.actionId)
+        #expect(session.shortContent?.target == other.target)
+        session.beginFromCall(next.target)
+        #expect(store.focus == nil)
+        session.beginFromCall(other.target)
+        await store.focusTracker.flush()?.value
+        #expect(store.focus == other.target)
+        #expect(store.activeCall == nil)
+        #expect(store.startPrompt == nil)
+        store.handleFocus(.stop)
+        await store.focusTracker.flush()?.value
+    }
+
+    @Test func aCompletedOrDeletedSubjectDoesNotRedirectToAnotherActionOrDeadline() async throws {
+        let store = try await loaded()
+        let piece = try #require(store.nowCard.piece)
+        let index = try #require(store.tasks.firstIndex { $0.id == piece.taskId })
+        let session = ringing(store, subject: "action", action: piece.actionId)
+        store.tasks[index].setAction(piece.actionId, done: true)
+        #expect(session.shortContent?.target == nil)
+        await session.hangUp()
+        #expect(store.startPrompt == nil)
+        let deadlines = try await loaded(.short)
+        let other = try #require(deadlines.shortage)
+        let risk = ringing(deadlines, subject: "at_risk", task: UUID())
+        #expect(risk.shortContent?.target == nil)
+        await risk.hangUp()
+        let call = ringing(deadlines, subject: "at_risk", task: other.taskId)
+        let task = try #require(deadlines.task(other.taskId))
+        let step = try #require(deadlines.nextStep(for: task))
+        #expect(call.shortContent?.target?.nodeID == step.id)
+        await call.hangUp()
+    }
+
+    @Test func oldAndNewRepliesCanOmitTheVoiceConfiguration() throws {
+        let store = try #require(SampleData.store())
+        let original = #"{"callId":"\#(UUID())","conversationToken":"sample","variables":{}}"#
+        let old = try APIClient.decoder.decode(CallStartResponse.self, from: Data(original.utf8))
+        let invitation = CallInvitation(["kind": "before_event"])
+        let session = CallSession(kind: invitation.kind, store: store, invitation: invitation)
+        session.prepareCall(old)
+        #expect(session.shortCall == .beforeEvent)
+        #expect(session.configuration(response: old, started: .now).customLlmExtraBody == nil)
+        var current = old
+        current.shortCallKind = "at_risk"
+        let checkin = CallSession(kind: .checkin, store: store)
+        checkin.prepareCall(current)
+        #expect(checkin.shortCall == .atRisk && checkin.eveningSummary == nil)
+        current.shortCallKind = nil
+        current.variables["verified_plan_summary"] = "今日の予定は3件。残りは1件。明日は表から。"
+        let evening = CallSession(kind: .evening, store: store)
+        evening.prepareCall(current)
+        #expect(evening.eveningSummary == current.variables["verified_plan_summary"])
+        #expect(evening.shortCall == nil)
+    }
+}

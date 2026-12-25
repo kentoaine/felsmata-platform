@@ -110,7 +110,7 @@ extension Store {
         return titles + Timeline.events(calendar, in: window).map(\.title)
     }
 
-    func callStartInput(kind: CallKind, now: Date = .now) -> CallStartInput {
+    func callStartInput(kind: CallKind, invitation: CallInvitation? = nil, now: Date = .now) -> CallStartInput {
         let (day, schedule) = planRequestBody(now: now, for: .call)
         let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
         let memories = (try? memory.search(kind.memoryQuery, topics: topics, now: now)) ?? []
@@ -129,7 +129,7 @@ extension Store {
             "作業を置かない時間 " + spans.dropFirst(offset).prefix(10).joined(separator: "、")
         }
         let local = (rules + memories).prefix(12).map { $0.clipped(toUTF16: 300) }
-        return CallStartInput(kind: kind, day: day, localMemories: local)
+        return CallStartInput(kind: kind, day: day, localMemories: local, invitation: invitation)
     }
 
     func dayInput(now: Date = .now) -> DayInput {

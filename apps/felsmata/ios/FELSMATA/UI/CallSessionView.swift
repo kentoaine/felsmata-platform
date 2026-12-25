@@ -10,7 +10,12 @@ struct CallSessionView: View {
     var body: some View {
         Group {
             switch session.phase {
-            case .connecting, .talking: talking
+            case .connecting, .talking:
+                if let subject = session.shortCall, let content = session.shortContent {
+                    shortConversation(subject, content: content)
+                } else {
+                    talking
+                }
             case .wrappingUp: waiting
             case .review:
                 if session.decomposeFailedCount > 0 {
@@ -26,11 +31,51 @@ struct CallSessionView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
         .screenBackground()
+        .onReceive(tick) { _ in
+            if session.phase == .talking { session.seconds += 1 }
+        }
     }
 
     private var status: (text: String, symbol: String) {
         if session.phase == .connecting { return ("つないでいます", "antenna.radiowaves.left.and.right") }
         return session.aiTalking ? ("話しています", "waveform") : ("聞いています", "ear")
+    }
+
+    private func shortConversation(_ subject: ShortCall, content: ShortCallContent) -> some View {
+        VStack(spacing: 16) {
+            HStack {
+                Text(subject.heading).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(clock(session.seconds)).monospacedDigit()
+            }
+            .font(.headline)
+            .foregroundStyle(Theme.text2)
+            .padding(.top, 20)
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(session.aiTalking ? "face_smile" : "face_neutral")
+                        .resizable().scaledToFit()
+                        .frame(width: 154, height: 154)
+                        .accessibilityHidden(true)
+                    Label(status.text, systemImage: status.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.text2)
+                    Text(content.title).font(.title.bold()).monospacedDigit()
+                    if let detail = content.detail { Text(detail).font(.title3) }
+                }
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 20)
+                .frame(maxWidth: .infinity)
+            }
+            if let target = content.target {
+                PrimaryButton("始める", symbol: "play.fill") { session.beginFromCall(target) }
+                    .dimmedWhenDisabled(session.phase != .talking || store.focus != nil)
+                    .accessibilityIdentifier("start-in-call")
+            }
+            callControls
+        }
+        .accessibilityIdentifier("short-call")
     }
 
     private var talking: some View {
@@ -81,21 +126,22 @@ struct CallSessionView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("拾った項目 \(session.caught.count)件")
 
-            HStack(spacing: 30) {
-                RoundButton(symbol: session.micOn ? "mic.fill" : "mic.slash.fill", label: "マイク",
-                            foreground: session.micOn ? Theme.text2 : Theme.text3) { session.toggleMic() }
-                RoundButton(symbol: "phone.down.fill", label: "通話を終える", size: 76,
-                            background: Theme.caution, foreground: .white) {
-                    Task { await session.hangUp() }
-                }
-                RoundButton(symbol: session.speakerOn ? "speaker.wave.2.fill" : "speaker.fill", label: "スピーカー",
-                            foreground: session.speakerOn ? Theme.text2 : Theme.text3) { session.toggleSpeaker() }
+            callControls
+        }
+    }
+
+    private var callControls: some View {
+        HStack(spacing: 30) {
+            RoundButton(symbol: session.micOn ? "mic.fill" : "mic.slash.fill", label: "マイク",
+                        foreground: session.micOn ? Theme.text2 : Theme.text3) { session.toggleMic() }
+            RoundButton(symbol: "phone.down.fill", label: "通話を終える", size: 76,
+                        background: Theme.caution, foreground: .white) {
+                Task { await session.hangUp() }
             }
-            .frame(height: 88)
+            RoundButton(symbol: session.speakerOn ? "speaker.wave.2.fill" : "speaker.fill", label: "スピーカー",
+                        foreground: session.speakerOn ? Theme.text2 : Theme.text3) { session.toggleSpeaker() }
         }
-        .onReceive(tick) { _ in
-            if session.phase == .talking { session.seconds += 1 }
-        }
+        .frame(height: 88)
     }
 
     private var waiting: some View {
@@ -155,6 +201,15 @@ struct CallSessionView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let summary = session.eveningSummary, !summary.isEmpty {
+                        Text(verbatim: summary)
+                            .font(.body.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .card()
+                            .accessibilityIdentifier("evening-summary")
+                    }
                     if let feedback = store.callFeedback, feedback.sessionID == session.id {
                         let marked = feedback.outcome.response == .badTime
                         Button {

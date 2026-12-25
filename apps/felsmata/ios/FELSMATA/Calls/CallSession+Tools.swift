@@ -2,6 +2,12 @@ import Foundation
 import os
 
 extension CallSession {
+    /// backend の calls.ts（MAX_NOTED_ITEMS・題名・transcript の max）と同じ。
+    static let notedLimit = 30
+    static let notedTitleLimit = 200
+    static let notedTimeLimit = 40
+    static let transcriptLimit = 40_000
+
     @discardableResult
     func receiveTool(id: String, name: String, parameters: Data, expectsResponse: Bool, now: Date = .now,
                      send: @escaping (CallToolReply) async throws -> Void, complete: @escaping () -> Void) -> Task<Void, Never>? {

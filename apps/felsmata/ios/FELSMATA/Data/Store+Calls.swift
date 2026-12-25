@@ -90,15 +90,23 @@ extension Store {
         return current + items.filter { $0.localBlock != nil }
     }
 
-    func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
-        guard activeCall == nil else { return }
-        if callKitID == nil, kind == .manual, profile?.needsAIIntroduction == true {
+    func answerCall(_ invitation: CallInvitation, id: UUID) {
+        guard activeCall == nil, !schedulingStopped else { return CallKitService.shared.end(id) }
+        beginCall(CallSession(kind: invitation.kind, store: self, callKitID: id, invitation: invitation), incoming: true)
+    }
+
+    func startCall(_ kind: CallKind = .manual) {
+        guard activeCall == nil, !schedulingStopped else { return }
+        if kind == .manual, profile?.needsAIIntroduction == true {
             showsAIIntroduction = true
             return
         }
+        beginCall(CallSession(kind: kind, store: self), incoming: false)
+    }
+
+    private func beginCall(_ session: CallSession, incoming: Bool) {
         showsAIIntroduction = false
-        let session = CallSession(kind: kind, store: self, callKitID: callKitID)
-        let outcome = recordCallOutcome(kind: kind, response: .answered, at: .now, save: callKitID != nil)
+        let outcome = recordCallOutcome(kind: session.kind, response: .answered, at: .now, save: incoming)
         callFeedback = (session.id, outcome)
         activeCall = session
         Task { await updateQuestionNotice() }

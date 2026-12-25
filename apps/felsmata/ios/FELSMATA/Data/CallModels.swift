@@ -9,24 +9,31 @@ struct CallStartInput: Encodable {
     var kind: CallKind
     var day: DayInput
     var localMemories: [String]
+    var invitation: CallInvitation?
 
     private enum CodingKeys: String, CodingKey {
-        case kind, localMemories
+        case kind, localMemories, supportsCallBrain, shortCallKind, actionId, taskId
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
+        try container.encode(true, forKey: .supportsCallBrain)
+        try container.encodeIfPresent(invitation?.shortCall, forKey: .shortCallKind)
+        try container.encodeIfPresent(invitation?.actionID, forKey: .actionId)
+        try container.encodeIfPresent(invitation?.taskID, forKey: .taskId)
         try container.encode(localMemories, forKey: .localMemories)
         try day.encode(to: encoder)
     }
 }
 
-struct CallStartResponse: Codable {
+struct CallStartResponse: Decodable {
     var callId: UUID
     var conversationToken: String
     var variables: [String: String]
     var slotContext: CallSlotContext?
+    var shortCallKind: String?
+    var callBrainToken: String?
 }
 
 struct NotedItem: Codable, Equatable {
@@ -41,6 +48,7 @@ struct CallFinishInput: Encodable {
     var conversationId: String?
     var noted: [NotedItem]
     var transcript: String
+    var callBrainToken: String?
     let supportsLocalPlans = true
     let supportsPlacementRules = true
     let supportsOneOffPlans = true
