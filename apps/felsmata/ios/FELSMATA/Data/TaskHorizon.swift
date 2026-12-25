@@ -1,5 +1,12 @@
 import Foundation
 
+extension SpreadDTO {
+    func matches(_ task: TaskItem) -> Bool {
+        taskId == task.id && dueAt == task.dueAt &&
+            (remainingActions == nil || remainingActions == task.progress.total - task.doneCount)
+    }
+}
+
 extension TaskItem {
     func nextStep(in decision: DayDecision?, excluding declined: Set<UUID>) -> TaskNode? {
         guard !isDone else { return nil }
@@ -144,11 +151,7 @@ struct TaskHorizon: Equatable {
         let next = current?.decision?.blocks.first?.taskId
         goals = tasks.compactMap { task -> Goal? in
             guard !task.isDone else { return nil }
-            let pending = task.actions.filter { !$0.done }
-            let spread = spreads[task.id].flatMap { item -> SpreadDTO? in
-                guard item.dueAt == task.dueAt, item.remainingActions == nil || item.remainingActions == pending.count else { return nil }
-                return item
-            }
+            let spread = spreads[task.id].flatMap { $0.matches(task) ? $0 : nil }
             let weeks = Self.weeks(spread?.days ?? [], today: today)
             let risk = risks[task.id].flatMap { risk in
                 risk.dueDate == task.dueAt && (spreads[task.id] == nil || spread != nil) ? risk.outlook : nil
@@ -163,13 +166,10 @@ struct TaskHorizon: Equatable {
                 else if (spread.unplacedActions ?? 0) > 0 || (spread.unplacedMinutes ?? 0) > 0 { state = .pending }
                 else { state = weeks.isEmpty ? .refreshing : .placed }
             } else { state = .refreshing }
-            let deadline = task.dueAt.map { due in
-                let timed = ClockTime.minutes(due) != 23 * 60 + 59
-                return TaskMapping.dueText(due, now: now, includingTime: timed) + "まで"
-            } ?? "締切なし"
+            let deadline = task.dueAt.map { HomeCopy.deadline($0, now: now) + "まで" } ?? "締切なし"
             let action = task.nextStep(in: current?.decision, excluding: declined)
             return Goal(id: task.id, title: task.title, dueAt: task.dueAt, deadline: deadline,
-                        remaining: pending.count, next: action?.title, state: state, weeks: weeks)
+                        remaining: task.progress.total - task.doneCount, next: action?.title, state: state, weeks: weeks)
         }.sorted { left, right in
             if order(left) != order(right) { return order(left) < order(right) }
             if left.dueAt != right.dueAt { return (left.dueAt ?? .distantFuture) < (right.dueAt ?? .distantFuture) }

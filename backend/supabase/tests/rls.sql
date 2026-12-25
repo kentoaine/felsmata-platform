@@ -7,9 +7,8 @@ begin;
 insert into public.fm_profiles (user_id) values (auth.uid());
 do $$
 begin
-  if not exists (select from public.fm_profiles where ring_for_calls)
-    then raise exception '自動着信の既定は入'; end if;
-  update public.fm_profiles set ring_for_calls = false;
+  if not exists (select from public.fm_profiles where ring_for_calls is false)
+    then raise exception '自動着信の既定は切'; end if;
   update public.fm_profiles set ring_for_calls = true;
   if not exists (select from public.fm_profiles where ring_for_calls and morning_call_auto and evening_call_auto)
     then raise exception '自動着信と朝夜のおまかせは独立している'; end if;

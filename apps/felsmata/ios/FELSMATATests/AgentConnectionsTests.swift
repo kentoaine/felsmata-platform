@@ -114,6 +114,23 @@ struct AgentConnectionsTests {
         #expect(await server.requests == ["POST /v1/mcp/pairing"])
     }
 
+    @Test func anUntrustedOriginCannotIssueAPairingCodeEvenWithNoConnections() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        var api = store.api
+        let reply = try APIClient.encoder.encode(McpConnectionsResponse(serverUrl: "https://other.invalid/mcp", connections: []))
+        api.transport = { request in
+            let (data, response) = try await server.respond(to: request)
+            return (request.url?.path == "/v1/mcp/connections" ? reply : data, response)
+        }
+        let agents = AgentConnections(api: api)
+        await agents.reload()
+        await agents.startPairing()
+        #expect(agents.server == nil)
+        #expect(agents.pairing == .idle)
+        #expect(await server.requests == ["GET /v1/mcp/connections"])
+    }
+
     @Test func failedLoadDoesNotIssueACodeAndFailedRevocationKeepsTheConnection() async throws {
         let server = SampleServer()
         let store = try #require(SampleData.store(server: server))

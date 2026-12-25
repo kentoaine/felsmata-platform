@@ -67,12 +67,12 @@ it("未割当の内訳を、これから依頼する件と返答待ちの件に�
   expect(screen.queryByText("チーム全体の未割当 2件")).toBeNull();
 });
 
-it("依頼元は撤回だけを選べる。返答待ちはタイムラインでも本人の担当に数えない", async () => {
+it("依頼元は撤回だけを選べる。返答待ちはガントチャートでも本人の担当に数えない", async () => {
   const repo = show("a");
   await screen.findByRole("region", requests);
   expect(screen.queryByRole("button", { name: "引き受ける" })).toBeNull();
   expect(screen.queryByRole("button", { name: "今回は見送る" })).toBeNull();
-  fireEvent.click(button("タイムライン"));
+  fireEvent.click(button("ガントチャート"));
   expect(screen.getByText(/メンバーBの返答待ち/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("担当"), { target: { value: "b" } });
   expect(screen.queryByRole("button", { name: task.title })).toBeNull();
@@ -102,6 +102,32 @@ it("自分が受けた依頼は個人画面には出さず、チームの絞り�
   expect(screen.getByRole("region", requests)).toBeTruthy();
 });
 
+it("自分が返す依頼と自分が送った依頼を絞り込んでも、依頼欄と実際の担当は変わらない", async () => {
+  const outgoing = { ...task, id: "sent", title: "図を描く" };
+  const unrelated = { ...task, id: "other", title: "案をまとめる" };
+  const repo = show("b", { ...data, tasks: [task, outgoing, unrelated], requests: new Map([
+    [task.id, pending],
+    [outgoing.id, { ...pending, id: "r2", taskId: outgoing.id, requestedBy: "b", userId: "c" }],
+    [unrelated.id, { ...pending, id: "r3", taskId: unrelated.id, userId: "c" }],
+  ]) });
+  await screen.findByRole("region", requests);
+  fireEvent.click(button("自分の返答待ち 1"));
+  fireEvent.click(button("リスト"));
+  const list = within(screen.getByRole("list", { name: "タスク一覧" }));
+  expect(list.getByRole("button", { name: /順番を決める.*担当なし・返答待ち/ })).toBeTruthy();
+  expect(list.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(button("相手の返答待ち 1"));
+  expect(list.getByRole("button", { name: /図を描く/ })).toBeTruthy();
+  expect(list.getAllByRole("button")).toHaveLength(1);
+  expect(button("引き受ける")).toBeTruthy();
+  expect(button("依頼を撤回")).toBeTruthy();
+  fireEvent.click(button("相手の返答待ち 1"));
+  expect(list.getAllByRole("button")).toHaveLength(3);
+  expect(repo.assign).not.toHaveBeenCalled();
+  expect(repo.resolveRequest).not.toHaveBeenCalled();
+  expect(repo.requestTask).not.toHaveBeenCalled();
+});
+
 it.each([
   { label: "停止", initial: data, readOnly: true },
   { label: "退会", initial: { ...data, members: data.members.filter(person => person.id !== "a") } },
@@ -112,6 +138,7 @@ it.each([
   show("b", initial, readOnly);
   await screen.findByRole("button", { name: "チーム" });
   expect(screen.queryByRole("region", requests)).toBeNull();
+  expect(screen.queryByRole("button", { name: /自分の返答待ち/ })).toBeNull();
 });
 
 it.each([

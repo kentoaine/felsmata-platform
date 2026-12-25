@@ -56,6 +56,7 @@ extension Store {
               let task = task(taskID), canChangePause(for: task, at: now) else { return nil }
         let before = currentPlan(at: now)
         let card = nowCard
+        releaseReaction()
         replies.setPaused(paused, taskID: taskID, at: now)
         if paused {
             if let current = placeSuggestions.current, current.start.taskID == taskID { placeSuggestions.dismiss(current) }
@@ -65,7 +66,10 @@ extension Store {
         let accepted = await replan(holding: card, now: now)
         guard Timestamp.planDay(sources.now()) == Timestamp.planDay(now) else { return nil }
         if accepted, let plan = currentPlan(at: now) {
-            if let before {
+            if let risk = shortage(for: taskID) {
+                let warning = HomeCopy.shortage(risk, title: task.title, now: now)
+                replies.note = "\(warning.title)、\(warning.detail)"
+            } else if let before {
                 replies.note = PlanChange.line(from: before, to: plan, now: now, taskID: taskID)
             } else {
                 replies.note = "新しい配分に更新しました"
@@ -73,6 +77,7 @@ extension Store {
         } else {
             replies.note = "新しい配分はまだ届いていません"
         }
+        if paused && replies.isPaused(task, at: now) { replies.lastPause = taskID }
         return replies.note
     }
 

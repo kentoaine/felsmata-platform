@@ -2,7 +2,7 @@ import { z } from "zod";
 import { commitment, contextBasis, contextKind, contextText, preference, quotable, routine, structuredFor } from "./context-items";
 import type { Db } from "./db";
 import { sha256Hex } from "./hash";
-import { externalField, materialUrl } from "./mcp-content";
+import { externalField, materialUrl, taskContent } from "./mcp-content";
 import type { ToolContext } from "./mcp-tools";
 import type { DbRpc } from "./upstream-log";
 
@@ -19,7 +19,8 @@ const proposal = z.strictObject({
   kind: contextKind.describe("routine=毎週決まった予定、commitment=一度きりの予定、preference=時間帯・場所の向き不向き、work_style=進め方、project=進行中の仕事と前提（他の人の担当もここ）"),
   statement: externalField(200).refine(contextText).describe("本人の言葉に沿った短い1文。日付は「来週」ではなく実際の日付で書き、命令文にしない"),
   basis: contextBasis.describe("本人が言ったことなら user_said、会話からの推測なら inferred"),
-  structured: z.union([routine, commitment, preference]).optional()
+  structured: z.union([routine, commitment, preference.refine(value =>
+    value.contextKind !== "place" || !value.context.name || quotable(value.context.name))]).optional()
     .describe("preference では必須。routine と commitment は時刻が分かるときだけ付ける。work_style と project には付けない"),
   evidence: externalField(200).optional().describe("本人の発言の最小限の抜粋"),
   reference: externalField(200).optional().describe("同じ前提に使い続ける不透明な参照。内容や日時が変わったら別の参照にする。本文や個人情報を含めない"),
@@ -47,8 +48,9 @@ export async function shareContext({ db, tokenHash }: ToolContext, args: Record<
   return { results };
 }
 
+const questionTitles = z.string().array().transform(titles => titles.filter(taskContent));
 const gaps = z.object({
-  undated: z.string().array(), unsized: z.string().array(),
+  undated: questionTitles, unsized: questionTitles,
   known: z.object({ evening: z.boolean(), time: z.boolean(), place: z.boolean(), way: z.boolean(), project: z.boolean() }),
 });
 type Example = z.input<typeof proposal>;

@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from "react";
 import { memberInitial, typeColor, type Member, type Task, type TaskType } from "./tasks";
 import { layoutTimeline, type Scale } from "./timelineLayout";
+import { TaskDateGroup } from "./TaskViews";
 import "./timeline.css";
 
 interface Props {
@@ -16,12 +17,12 @@ const weekday = new Intl.DateTimeFormat("ja-JP", { weekday: "short", timeZone: "
 export function Timeline({ tasks, types, members, kind = "team", onOpen }: Props) {
   const [scale, setScale] = useState<Scale>("day");
   const names = kind === "team" ? [...members, { id: "", name: "担当なし" }] : members;
-  const { days, todayIndex, ticks, rows, undated, outOfRangeCount } = layoutTimeline(tasks, names, scale, new Date());
+  const { days, todayIndex, ticks, rows, undated, outOfRange } = layoutTimeline(tasks, names, scale, new Date());
   const geometry = { "--days": days, "--ticks": ticks.length, "--today": `${(todayIndex + 0.5) / days * 100}%` };
-  return <section className="timeline" aria-label="タスクのタイムライン">
+  return <section className="timeline" aria-label="タスクのガントチャート">
     <header className="timeline-tools">
       {types.map(type => <span key={type.id}><i style={{ color: typeColor(type) }} aria-hidden="true">●</i> {type.name}</span>)}
-      <span>◇ 開始日なし（期限の日）</span>
+      <span>◆ 期限のみ</span>
       <div role="group" aria-label="目盛り">{(["day", "week"] as const).map(value =>
         <button key={value} aria-pressed={scale === value} onClick={() => setScale(value)}>{value === "day" ? "日" : "週"}</button>)}</div>
     </header>
@@ -44,7 +45,7 @@ export function Timeline({ tasks, types, members, kind = "team", onOpen }: Props
         </div>)}
       </div>
     </div>
-    {undated.length > 0 && <p>期限のないタスク {undated.length} 件（{undated.map(task => task.title).join("、")}）はボードで見られます。</p>}
-    {outOfRangeCount > 0 && <p>表示期間外のタスク {outOfRangeCount} 件はボードで見られます。</p>}
+    <TaskDateGroup label="期限未設定" tasks={undated} onOpen={onOpen} />
+    <TaskDateGroup label="表示期間外のタスク" tasks={outOfRange} onOpen={onOpen} />
   </section>;
 }

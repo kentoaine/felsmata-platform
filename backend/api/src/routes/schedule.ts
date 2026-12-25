@@ -5,7 +5,7 @@ import { syncAgreedStarts } from "../agreed-starts";
 import type { AppEnv } from "../auth";
 import { profileRow } from "../models";
 import { callRulesInput, schedulerFor } from "../scheduler";
-import { hasAIConsent } from "./profile";
+import { allowsAutomaticCalls, hasAIConsent } from "./profile";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const device = zValidator("json", z.object({ token }));
@@ -30,16 +30,18 @@ export const schedule = new Hono<AppEnv>()
   .put("/calls/schedule", zValidator("json", callRulesInput), async (c) => {
     const scheduler = schedulerFor(c.env, c.var.user.userId);
     const input = c.req.valid("json");
+    const checkedAt = Date.now();
     const [profile] = await c.var.db.select("fm_profiles",
-      "select=ring_for_calls,updated_at,morning_call_auto,evening_call_auto,evening_call_minutes,wake_minutes,ai_consent_version,ai_consent_at",
-      profileRow.pick({ ring_for_calls: true, morning_call_auto: true, evening_call_auto: true, evening_call_minutes: true,
+      "select=onboarded_at,ring_for_calls,updated_at,morning_call_auto,evening_call_auto,evening_call_minutes,wake_minutes,ai_consent_version,ai_consent_at",
+      profileRow.pick({ onboarded_at: true, ring_for_calls: true, morning_call_auto: true, evening_call_auto: true, evening_call_minutes: true,
         wake_minutes: true, ai_consent_version: true, ai_consent_at: true }).extend({ updated_at: z.iso.datetime({ offset: true }).optional() }));
     if (input.aiConsent) input.aiConsent = !!profile && hasAIConsent(profile);
     if (!input.aiConsent) delete input.place;
+    const ringForCalls = allowsAutomaticCalls(profile);
+    const ringUpdatedAt = profile?.updated_at ? Date.parse(profile.updated_at) : (ringForCalls ? 0 : checkedAt);
     await scheduler.setRules({
       ...input,
-      ringForCalls: profile?.ring_for_calls ?? true,
-      ringUpdatedAt: profile?.updated_at ? Date.parse(profile.updated_at) : 0,
+      ringForCalls, ringUpdatedAt,
       morningCallAuto: profile?.morning_call_auto ?? true,
       eveningCallAuto: profile?.evening_call_auto ?? false,
       eveningMinutes: profile && input.eveningMinutes !== null ? profile.evening_call_minutes : input.eveningMinutes,

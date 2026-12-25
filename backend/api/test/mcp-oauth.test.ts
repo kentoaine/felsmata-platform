@@ -181,7 +181,8 @@ describe("OAuth の入口", () => {
     });
     const initBody: { result: { protocolVersion: string; instructions: string } } = await init.json();
     expect(initBody.result.protocolVersion).toBe("2025-06-18");
-    expect(initBody.result).toMatchObject({ serverInfo: { title: "FELSMATA の作業予定とタスク", version: "2.1.0" } });
+    expect(initBody.result).toMatchObject({ serverInfo: { title: "FELSMATA の作業予定とタスク", version: "2.2.0" },
+      capabilities: { tools: {}, prompts: {} } });
     expect(initBody.result.instructions).not.toMatch(/muse|felstuning/i);
     for (const word of [
       "AI エージェント", "get_schedule", "list_tasks", "updated_since", "removed", "plan_date", "全件を照合",
@@ -202,6 +203,7 @@ describe("OAuth の入口", () => {
     const listBody: { result: { tools: { name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
       "get_schedule", "list_tasks", "add_task", "propose_tasks", "get_context_request", "share_context", "attach_preparation",
+      "get_introduction", "share_introduction",
     ]);
     const text = JSON.stringify(listBody.result.tools);
     expect(text).not.toMatch(/hrv|heart|sleep_score|score"|余裕|段階|下ごしらえ/i);

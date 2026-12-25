@@ -97,34 +97,38 @@ struct ConditionPlacementTests {
         #expect(ConditionUpload.pending(at: now, metricsTimeZone: losAngeles, estimate: scheduleOnly, lastSent: nil) == nil)
     }
 
+    private let day = "2026-12-07"
+
     @Test(arguments: [(0, 7), (3, 4), (6, 1)])
     func countdownUsesPastDaysWithMeasurements(count: Int, remaining: Int) {
-        let history = (0..<count).map { DailyMetrics(day: String($0), hrv: 50) } + [DailyMetrics(day: "sleep only", sleepMinutes: 440)]
-        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today", hrv: 50), history: history)
+        let history = (0..<count).map { DailyMetrics(day: EaseSignal.dayString($0 + 2, before: day), hrv: 50) }
+            + [DailyMetrics(day: EaseSignal.dayString(1, before: day), sleepMinutes: 440)]
+        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: day, hrv: 50), history: history)
         #expect(axis.pendingMessage == "データがたまるまであと\(remaining)日")
     }
 
     @Test func countdownUsesTheSameMeasurementAsToday() {
-        let history = (1...6).map { DailyMetrics(day: String($0), hrv: 50) } + [DailyMetrics(day: "7", restingHeartRate: 60)]
-        let heartOnly = DailyMetrics(day: "today", restingHeartRate: 60)
-        let both = DailyMetrics(day: "today", hrv: 50, restingHeartRate: 60)
+        let history = (2...7).map { DailyMetrics(day: EaseSignal.dayString($0, before: day), hrv: 50) }
+            + [DailyMetrics(day: EaseSignal.dayString(1, before: day), restingHeartRate: 60)]
+        let heartOnly = DailyMetrics(day: day, restingHeartRate: 60)
+        let both = DailyMetrics(day: day, hrv: 50, restingHeartRate: 60)
         #expect(ConditionEstimator.recoveryAxis(today: heartOnly, history: history).status == .learning(remainingDays: 6))
         #expect(ConditionEstimator.recoveryAxis(today: both, history: history).status == .learning(remainingDays: 1))
     }
 
     @Test func missingTodayWaitsInsteadOfReusingYesterday() {
-        let history = (1...7).map { DailyMetrics(day: String($0), restingHeartRate: 60) }
-        let waiting = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today"), history: history)
+        let history = (1...7).map { DailyMetrics(day: EaseSignal.dayString($0, before: day), restingHeartRate: 60) }
+        let waiting = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: day), history: history)
         #expect(waiting.status == .waiting)
         #expect(waiting.pendingMessage == "今日の記録を待っています")
-        #expect(ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today"), history: []).status == .none)
-        #expect(ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today", restingHeartRate: 58), history: history).score != nil)
+        #expect(ConditionEstimator.recoveryAxis(today: DailyMetrics(day: day), history: []).status == .none)
+        #expect(ConditionEstimator.recoveryAxis(today: DailyMetrics(day: day, restingHeartRate: 58), history: history).score != nil)
     }
 
     @Test func countdownUsesTheEstimatorsRecentHistoryWindow() {
-        let old = (1...7).map { DailyMetrics(day: String($0), hrv: 50) }
-        let recent = (1...28).map { DailyMetrics(day: String($0 + 7), respiratoryRate: 16) }
-        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "today", hrv: 50), history: old + recent)
+        let old = (29...35).reversed().map { DailyMetrics(day: EaseSignal.dayString($0, before: day), hrv: 50) }
+        let recent = (1...28).reversed().map { DailyMetrics(day: EaseSignal.dayString($0, before: day), respiratoryRate: 16) }
+        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: day, hrv: 50), history: old + recent)
         #expect(axis.status == .learning(remainingDays: 7))
     }
 

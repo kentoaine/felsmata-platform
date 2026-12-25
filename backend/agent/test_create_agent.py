@@ -115,16 +115,40 @@ class AgentSettingsTests(unittest.TestCase):
             placeholders = agent["dynamic_variables"]["dynamic_variable_placeholders"]
             names = set(re.findall(r"{{(\w+)}}", prompt))
             self.assertEqual(set(placeholders), names | {"opening_line"})
-            self.assertEqual(placeholders["deadline_risk"], "締切が迫っているものはない")
+            self.assertEqual(placeholders["user_name"], "")
+            self.assertNotIn("{{user_name}} さん", prompt)
+            self.assertIn("呼びかけ・復唱・記憶に使わない", prompt)
+            self.assertEqual(placeholders["deadline_risk"], "締切までの見通しは未確認")
             self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
 
     def test_listening_does_not_pressure_or_diagnose(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
-        for phrase in ("関西弁", "2 文まで", "迎合", "遮らず", "途中", "引き止めない", "睡眠", "趣味",
+        for phrase in ("讃岐弁", "2 文まで", "迎合", "遮らず", "途中", "引き止めない", "睡眠", "趣味",
                        "診断", "原因", "治療", "測定値", "記憶に残さない", "完了と決めつけない",
                        "時間帯", "その日だけ", "同意", "note_item"):
             self.assertIn(phrase, prompt)
         self.assertNotRegex(prompt, "必ずできる|正しいで|なんででき|ふりかえり|個数の相談|ゴール未設定")
+
+    def test_sanuki_and_limits_apply_when_creating_or_updating(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            self.assertNotRegex(prompt, "関西弁|ワイ|ほなまたな|足りへん")
+            for phrase in ("やけん", "聞いとる", "もう無理", "不足", "今日はここまで", "作業を勧めない", "未着", "本名"):
+                self.assertIn(phrase, prompt)
+            config = self.api.saved["conversation_config"]
+            self.assertEqual(config["tts"]["model_id"], "eleven_v4_turbo")
+            self.assertEqual(config["tts"]["voice_id"], create_agent.VOICE_ID)
+            self.assertEqual(config["tts"]["speed"], 0.96)
+            self.assertEqual(config["agent"]["first_message"], "{{opening_line}}")
+            self.assertEqual(config["agent"]["language"], "ja")
+            self.assertEqual(config["turn"]["turn_eagerness"], "patient")
+
+    def test_spoken_style_change_never_replaces_attached_tools(self):
+        config = create_agent.speech_config()
+        self.assertNotIn("tool_ids", config["agent"]["prompt"])
+        self.assertNotIn("tools", config["agent"]["prompt"])
+        self.assertNotIn("conversation", config)
+        self.assertEqual(config["agent"]["prompt"]["llm"], "gpt-6.1-terra")
 
     def test_existing_task_deadline_uses_plan_even_without_a_start(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]

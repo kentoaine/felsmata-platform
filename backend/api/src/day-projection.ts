@@ -105,7 +105,8 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
     times: timesFor(input, today.date, timeBands, place, spans),
     declined: (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) })),
     ease: {
-      easeToday: !input.rest && input.easeToday, recoveryLow: input.axes?.recovery === "low",
+      easeToday: !input.rest && input.easeToday,
+      recoveryLow: input.easeForNow === true || input.axes?.recovery === "low",
       tiredAt: input.tiredAt ? Date.parse(input.tiredAt) : undefined,
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
@@ -135,11 +136,12 @@ export function projectDays(input: DayPlanInput, { engine, open, today, future, 
   const counted = new Set<string>();
   function count(date: string, day: DayDecision) {
     const actions = new Map<string, FutureAssignment["actions"]>();
+    const portions = new Map<string, { actionId: string; minutes: number; continued: boolean }>();
     for (const b of day.blocks) {
       const item = spread.get(b.taskId);
       if (!item) continue;
       const prior = item.days.at(-1);
-      const row = prior?.date === date ? prior : { date, actionCount: 0, minutes: 0 };
+      const row: SpreadItem["days"][number] = prior?.date === date ? prior : { date, actionCount: 0, minutes: 0 };
       if (row !== prior) {
         item.days.push(row);
         if (date !== today.date) {
@@ -150,6 +152,14 @@ export function projectDays(input: DayPlanInput, { engine, open, today, future, 
       }
       if (b.part.index === 1) actions.get(b.taskId)?.push({ actionId: b.actionId, start: b.start });
       const minutes = (b.end - b.start) / MINUTE;
+      const portion = portions.get(b.actionId);
+      if (portion) {
+        portion.minutes += minutes;
+      } else {
+        const step = { actionId: b.actionId, minutes, continued: counted.has(b.actionId) };
+        (row.steps ??= []).push(step);
+        portions.set(b.actionId, step);
+      }
       row.minutes += minutes;
       item.unplacedMinutes -= minutes;
       if (!counted.has(b.actionId)) {

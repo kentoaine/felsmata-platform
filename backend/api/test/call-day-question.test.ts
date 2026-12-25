@@ -25,8 +25,9 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"])("%s の用件と�
   const q = await question();
   const { decision, variables } = await start(kind);
   expect(decision.question).toEqual(q);
-  expect(variables.opening_line).toBe(q.text);
-  expect(variables.question_text).toBe(q.text);
+  expect(variables.opening_line).toBe("今日の9時5分から10時は空けとく？");
+  expect(variables.question_text).toBe(variables.opening_line);
+  expect(JSON.stringify(variables)).not.toContain(item.statement);
   expect(variables.proposed_plan).toBe("なし");
   expect(variables.call_goal).toContain("1つだけ確かめる");
   expect(JSON.parse(variables.question_options)).toEqual(q.options.map(({ label, outcome }) => ({ label, outcome })));

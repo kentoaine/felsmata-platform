@@ -7,6 +7,7 @@ import { contextInstructions, loadDecompositionContext } from "./decomposition-c
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
+import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
@@ -21,8 +22,11 @@ const savedTree = z.union([
 ]).nullable();
 
 /** excerpt はタスクの出どころの抜粋。取り込み元が持っているときだけ渡す。 */
-type Request = { kind?: TaskKind | "auto"; quantity?: number; excerpt?: string; answered?: boolean };
-type DecompositionEnv = Parameters<typeof askStructured>[0];
+type Request = {
+  kind?: TaskKind | "auto"; quantity?: number; excerpt?: string; answered?: boolean;
+  allowGeneration?: () => Promise<boolean>;
+};
+type DecompositionEnv = Parameters<typeof askStructured>[0] & { TIME_ZONE?: string };
 
 export function taskSettings(request: Request, task?: TaskWithTree) {
   const selected = request.kind ?? task?.kind;
@@ -95,7 +99,7 @@ function commonSteps(task: TaskWithTree, branch: ScopeQuestion, retained: Return
   ]) };
 }
 
-async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
+async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, request: Request) {
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
   const [weights, asked] = await Promise.all([
     loadCallWeights(db), taskQuestionState(db, task.id, signal),
@@ -109,12 +113,16 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
   if (branch?.confirmFirst) return commonSteps(task, branch, retained);
-  const context = await loadDecompositionContext(db, task, kind, excerpt);
   const choices = templates(weights, kind, scope.text);
+  const context = await loadDecompositionContext(db, task, kind, request.excerpt, {
+    timeZone: env.TIME_ZONE, quantity: quantity ?? (kind && writtenQuantity(kind, scope.text)),
+    allowed: new Set(choices[0]?.phases.map(phase => phase.key)),
+  });
   const guide = branch ? { commonSteps: branch.actions, options: Object.keys(branch.choices) }
     : kind ? { phases: choices[0]?.phases } : {
     templates: choices.map(({ kind, label, useWhen, phases }) => ({ kind, label, useWhen, phases })),
   };
+  if (request.allowGeneration && !(await request.allowGeneration())) throw new HttpError(403, "consent_required");
   const output = await askStructured(env, {
     name: "decompose_task_tree", schema: treeOutput, signal,
     system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),
@@ -164,7 +172,7 @@ export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: Tas
   if (actions.length && done.length === actions.length) return true;
 
   try {
-    const tree = await generate(db, env, task, settings, request.excerpt);
+    const tree = await generate(db, env, task, settings, request);
     if (!tree) return true;
     if (tree.nodes.length === 0) {
       await setDecompositionFailed(db, task, false);

@@ -32,7 +32,10 @@ final class Store {
     var lifeRoutine = LifeRoutine()
 
     var profile: ProfileDTO? {
-        didSet { updateFocusPlaceAccess() }
+        didSet {
+            updateFocusPlaceAccess()
+            if profile?.allowsAdditionalAI == false { IntroductionReceipts(owner: database.owner)?.clear() }
+        }
     }
     var plan: DayPlanDTO?
     var planFailed = false
@@ -76,7 +79,9 @@ final class Store {
     }
     @ObservationIgnored var sendingEventTasks = false
     @ObservationIgnored private var ouraNights: [OuraNight] = []
-    @ObservationIgnored private var lastConditionUpload: ConditionUpload?
+    @ObservationIgnored var recoverySync = RecoverySync()
+    var planningReads = 0
+    private(set) var dayReads = 0
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "store")
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
@@ -86,8 +91,6 @@ final class Store {
         self.sources = sources
         focusTracker.placeAccess = { [weak self] in self?.focusPlaceAccess ?? .denied }
     }
-
-    // MARK: - 画面から読む値
 
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
 
@@ -152,6 +155,8 @@ final class Store {
     /// 健康の値と予定を読み直し、余裕の目安・今日の計画・着信の予定を更新する。
     func refreshDay(now: Date? = nil) async {
         guard let profile else { return }
+        dayReads += 1
+        defer { dayReads -= 1 }
         let now = now ?? sources.now()
         let calendar = Calendar.current
         let startOfDay = calendar.startOfDay(for: now)
@@ -166,6 +171,8 @@ final class Store {
             ouraNights = response?.nights ?? ouraNights
         }
         let merged = MetricMerge.merge(apple: await sources.healthMetrics(30), oura: ouraNights, sources: sourcesInUse)
+        guard !Task.isCancelled, !schedulingStopped, self.profile?.userId == profile.userId,
+              self.profile?.metricSources == sourcesInUse else { return }
         let day = Timestamp.day(now, calendar: calendar)
         var todayRow = merged.first { $0.day == day } ?? DailyMetrics(day: day)
         todayRow.recordSources(sourcesInUse)
@@ -191,12 +198,6 @@ final class Store {
             updated.eventCount = old?.eventCount
             updated.lateEventCount = old?.lateEventCount
             updated.longestBusyMinutes = old?.longestBusyMinutes
-            if let old, row.hasSameSources(as: old) {
-                updated.score = old.score
-                updated.sleepScore = old.sleepScore
-                updated.recoveryScore = old.recoveryScore
-                updated.scheduleScore = old.scheduleScore
-            }
             byDay[row.day] = updated
         }
         var history: [DailyMetrics] = []
@@ -207,8 +208,8 @@ final class Store {
             }
             history.append(row)
         }
-        let estimate = ConditionEstimator.estimate(today: todayRow, history: history, sleepNeedMinutes: Self.sleepNeedMinutes)
-        todayRow.record(estimate)
+        let estimates = RecoveryEstimates(row: todayRow, history: history, at: now)
+        todayRow.record(estimates.daily)
         byDay[day] = todayRow
         metrics = byDay.values.sorted { $0.day < $1.day }
         do {
@@ -217,10 +218,8 @@ final class Store {
             Self.logger.error("metrics_save_failed")
         }
 
-        if let upload = ConditionUpload.pending(at: now, metricsTimeZone: calendar.timeZone, estimate: estimate, lastSent: lastConditionUpload) {
-            try? await upload.send(using: api) { lastConditionUpload = $0 }
-        }
-        condition = estimate
+        await updateCondition(estimates.daily, at: now, displaying: estimates.current)
+        guard !Task.isCancelled, !schedulingStopped else { return }
         await refreshLookahead(now: now)
         await refreshPlan(now: now)
         await scheduleCalls(now: now)

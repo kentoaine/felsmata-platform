@@ -5,18 +5,15 @@ struct DayInput: Encodable {
         let start: Date
         let end: Date
         let noTaskOnly: Bool?
-        let title: String?
         let place: PlaceTag?
 
-        init(_ event: BusyInterval, callTitleWindow: Range<Date>?, placeWindow: Range<Date>? = nil) {
+        init(_ event: BusyInterval, placeWindow: Range<Date>?) {
             start = event.start
             end = event.end
             noTaskOnly = event.noTaskOnly
-            func inWindow(_ window: Range<Date>?) -> Bool {
-                event.noTaskOnly != true && event.start < event.end && window?.overlaps(event.start..<event.end) == true
-            }
-            title = inWindow(callTitleWindow) ? event.title.clipped(toUTF16: 80) : nil
-            place = inWindow(placeWindow) ? event.place.map { PlaceTag(kind: $0.label.kind) } : nil
+            let sharePlace = event.noTaskOnly != true && event.start < event.end
+                && placeWindow?.overlaps(event.start..<event.end) == true
+            place = sharePlace ? event.place.map { PlaceTag(kind: $0.label.kind) } : nil
         }
     }
 
@@ -41,15 +38,17 @@ struct DayInput: Encodable {
     let prepMinutes: Int?
     var future: FutureInput?
     var rest: RestLevel?
+    var omitCondition: Bool?
+    var easeForNow: Bool?
     var dayStart: Date?
     var tiredAt: Date?
     var lighterUntil: Date?
     var declined: [DayReplies.Declined]?
 
     init(now: Date, events: [BusyInterval], offerRest: Bool = false, routine: LifeRoutine = LifeRoutine(),
-         callTitleWindow: Range<Date>? = nil, planningPlaces: PlanningPlaces? = nil) {
+         planningPlaces: PlanningPlaces? = nil) {
         self.now = now
-        self.events = events.map { Event($0, callTitleWindow: callTitleWindow, placeWindow: planningPlaces?.calendarWindow) }
+        self.events = events.map { Event($0, placeWindow: planningPlaces?.calendarWindow) }
         places = planningPlaces.flatMap { $0.stays.isEmpty ? nil : $0.stays }
         self.offerRest = offerRest ? true : nil
         meals = Meals(routine)

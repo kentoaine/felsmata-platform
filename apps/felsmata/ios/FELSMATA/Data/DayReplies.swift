@@ -33,7 +33,8 @@ final class DayReplies {
     private(set) var awaitingReason: Reaction?
     /// 計画を作り直しているあいだ、押した時のカードを動かさない。
     var held: NowCard?
-    var note: String?
+    var note: String? { didSet { lastPause = nil } }
+    var lastPause: UUID?
     var answering: String?
     var answerFailed = false
     @ObservationIgnored var sending: Task<Void, Never>?

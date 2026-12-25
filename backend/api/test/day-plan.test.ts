@@ -131,10 +131,10 @@ describe("buildDayPlan", () => {
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     }, () => 0).opening_line;
     for (const kind of ["morning", "evening", "checkin"] as const) {
-      expect(line(kind, input.tasks)).toBe("テストさん、聞いてるで。");
-      expect(line(kind, [])).toBe("テストさん、聞いてるで。");
+      expect(line(kind, input.tasks)).toBe("聞いとるよ。");
+      expect(line(kind, [])).toBe("聞いとるよ。");
     }
-    expect(line("manual", input.tasks)).toBe("テストさん、聞いてるで。");
+    expect(line("manual", input.tasks)).toBe("聞いとるよ。");
   });
 
   it("本人からかけた通話の第一声には、重複しない短い挨拶が6つある", () => {
@@ -144,11 +144,11 @@ describe("buildDayPlan", () => {
       expect(candidate).toMatch(/^[^。！？!?]+。$/u);
       expect(candidate).not.toMatch(/[\p{Extended_Pictographic}\p{Emoji_Presentation}\u20e3]/u);
       expect(candidate).not.toMatch(/です|ます|でしょう/);
-      expect(candidate.match(/\{name\}/g)).toHaveLength(1);
+      expect(candidate).not.toContain("{name}");
     }
   });
 
-  it("本人からかけた通話は乱数で第一声を選び、候補に合わせて名前を入れる", async () => {
+  it("本人からかけた通話は乱数で第一声を選び、表示名にかかわらず同じ候補を使う", async () => {
     const plan = await buildDayPlan(input);
     const line = (value: number, displayName: string) => buildCallVariables({
       kind: "manual", now: input.now, timeZone: input.timeZone, profile: { ...profile, display_name: displayName },
@@ -156,19 +156,14 @@ describe("buildDayPlan", () => {
     }, () => value).opening_line;
 
     for (const value of [0, 1, NaN, -0.1]) {
-      expect(line(value, "")).toBe("聞いてるで。");
+      expect(line(value, "")).toBe("聞いとるよ。");
     }
-    expect(line(1 - Number.EPSILON, "")).toBe(MANUAL_OPENINGS.at(-1)?.replace("{name}", ""));
+    expect(line(1 - Number.EPSILON, "")).toBe(MANUAL_OPENINGS.at(-1));
     for (const [index, candidate] of MANUAL_OPENINGS.entries()) {
       const value = (index + 0.5) / MANUAL_OPENINGS.length;
-      const withName = line(value, "テスト");
-      const withoutName = line(value, "");
-      expect(withName).toBe(candidate.replace("{name}", "テストさん、"));
-      expect(withoutName).toBe(candidate.replace("{name}", ""));
-      const greeting = withoutName.match(/^(?:もしもし|はいはーい|おっ)、/)?.[0] ?? "";
-      expect(withName).toContain(`${greeting}テストさん、`);
-      expect(withName).not.toMatch(/^、|、、/);
-      expect(withoutName).not.toMatch(/^、|、、/);
+      expect(line(value, "テスト")).toBe(candidate);
+      expect(line(value, "")).toBe(candidate);
+      expect(candidate).not.toMatch(/^、|、、/u);
     }
   });
 });
@@ -190,20 +185,17 @@ describe("通話に渡す固定の予定", () => {
   const seminar = { start: "2026-12-07T13:00:00+09:00", end: "2026-12-07T14:30:00+09:00", title: "天体観測ゼミ" };
 
   it.each([
-    ["ゼミ", "13:00-14:30 ゼミ"],
-    ["", "13:00-14:30"],
-    [" \t\r\n　", "13:00-14:30"],
-    [" ゼ\r\n\u0000\u0085\u2028\u2029\u202eミ ", "13:00-14:30 ゼミ"],
-  ])("名前の改行と制御文字を取り除き、空なら時刻だけにする (%#)", async (title, expected) => {
+    "ゼミ", "", " \t\r\n　", " ゼ\r\n\u0000\u0085\u2028\u2029\u202eミ ",
+  ])("現在の同意があっても予定名を含めず時刻だけにする (%#)", async title => {
     const { variables } = await checkinFor({ ...input, profile: agreed, events: [{ ...seminar, title }] });
-    expect(variables.schedule).toBe(expected);
+    expect(variables.schedule).toBe("13:00-14:30");
   });
 
   it("作業を置かない時間を除き、翌日の先読みには名前を付けない", async () => {
     const excluded = { ...seminar, title: "作業を置かない時間", noTaskOnly: true };
     const tomorrow = { start: "2026-12-08T04:00:00+09:00", end: "2026-12-08T05:00:00+09:00", title: "翌日の予定" };
     const { variables } = await checkinFor({ ...input, profile: agreed, events: [seminar, excluded, tomorrow] });
-    expect(variables.schedule).toBe("13:00-14:30 天体観測ゼミ / 04:00-05:00");
+    expect(variables.schedule).toBe("13:00-14:30 / 04:00-05:00");
     const only = await checkinFor({ ...input, profile: agreed, events: [excluded] });
     expect(only.variables.schedule).toBe("今日の固定の予定はない");
   });
@@ -507,7 +499,10 @@ describe("通話で決めた開始時刻", () => {
     const focus = focusOf(plan, english);
     expect(focus.map((block) => block.stepId)).toEqual(source.fm_task_steps.map((step) => step.id));
     expect(focus[0]?.start).toBe(Date.parse(source.planned_at));
-    expect(plan.spread?.[0]?.days[0]).toEqual({ date: plan.date, actionCount: 7, minutes: 175 });
+    expect(plan.spread?.[0]?.days[0]).toEqual({
+      date: plan.date, actionCount: 7, minutes: 175,
+      steps: source.fm_task_steps.map(({ id }) => ({ actionId: id, minutes: 25, continued: false })),
+    });
   });
 
   it("合意した時刻から先に一歩が入らない日は、前の空きへ戻さない", async () => {

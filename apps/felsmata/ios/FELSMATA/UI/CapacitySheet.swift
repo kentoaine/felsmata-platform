@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 日付の横に置く、余力の小さい帯。
 struct CapacityStrip: View {
     @Environment(Store.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -97,12 +96,6 @@ struct CapacitySheet: View {
                         }
                     }
                     section("いまの調子") { feelings }
-                    NavigationLink {
-                        ConditionView()
-                    } label: {
-                        ReplyLabel("くわしい記録", symbol: "waveform.path.ecg")
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding(20)
             }

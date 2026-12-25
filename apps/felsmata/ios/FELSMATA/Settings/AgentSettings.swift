@@ -5,101 +5,56 @@ struct AgentSettings: View {
     @Environment(Store.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var client = AgentClient.claudeCode
+    @State private var showsIntroduction = false
     @State private var request = AgentRequest.context
-    @State private var copied: CopyTarget?
-
-    private enum CopyTarget: Equatable { case text(String), code }
+    @State private var copied: String?
 
     private var agents: AgentConnections { store.agentConnections }
-    private var server: AgentServer? {
-        agents.loadFailed ? nil : AgentServer(agents.serverURL, apiBaseURL: store.api.baseURL)
-    }
+    private var server: AgentServer? { agents.server }
 
     var body: some View {
-        TimelineView(.explicit(agents.updateDates(from: .now))) { context in
-            SettingsPage(title: "AI エージェント") {
-                if let server {
-                    if agents.connections.isEmpty || agents.pairing != .idle {
-                        setup(server)
-                    }
-                    requests
-                } else if agents.loadFailed || !agents.serverURL.isEmpty {
-                    Section {
-                        Text(agents.loadFailed ? "接続を読み込めませんでした" : "接続先を確認できませんでした")
-                            .foregroundStyle(Theme.text2)
-                        Button("もう一度読み込む") { Task { await reload() } }
-                            .dimmedWhenDisabled(agents.busy)
-                    }
-                    .listRowBackground(Theme.surface2)
-                } else {
-                    ProgressView("接続先を読み込んでいます")
-                        .listRowBackground(Theme.surface2)
+        SettingsPage(title: "AI エージェント") {
+            Section {
+                Button { showsIntroduction = true } label: {
+                    Label("AIと始める", systemImage: "bubble.left.and.bubble.right")
+                        .frame(minHeight: 44)
                 }
-                if !agents.connections.isEmpty { connectionList }
-                if let server { recurringRequests(server) }
+                .accessibilityIdentifier("settings-agent-introduction")
+            } footer: {
+                Text("タスクや進め方を1件ずつ確認します。途中の確認もここで再開できます。")
             }
-            .onChange(of: context.date, initial: true) { _, date in
-                agents.expirePairing(at: date)
+            .listRowBackground(Theme.surface2)
+            if let server {
+                if agents.connections.isEmpty || agents.pairing != .idle {
+                    AgentConnectionSetup(server: server)
+                }
+                requests
+            } else if agents.loadFailed || !agents.serverURL.isEmpty {
+                Section {
+                    Text(agents.loadFailed ? "接続を読み込めませんでした" : "接続先を確認できませんでした")
+                        .foregroundStyle(Theme.text2)
+                    Button("もう一度読み込む") { Task { await reload() } }
+                        .dimmedWhenDisabled(agents.busy)
+                }
+                .listRowBackground(Theme.surface2)
+            } else {
+                ProgressView("接続先を読み込んでいます")
+                    .listRowBackground(Theme.surface2)
             }
+            if !agents.connections.isEmpty { connectionList }
+            if let server { recurringRequests(server) }
         }
+        .sheet(isPresented: $showsIntroduction) { AgentIntroductionSheet() }
         .task { await reload() }
         .refreshable { await reload() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await reload() } }
-        }
-        .onChange(of: agents.pairing) { _, _ in
-            if copied == .code { copied = nil }
+            if phase == .active, !showsIntroduction { Task { await reload() } }
         }
     }
 
     private func reload() async {
-        await agents.reload()
+        await agents.reload(offerPairingIfEmpty: false)
         if server != nil, !agents.connections.isEmpty { await store.refreshContext() }
-    }
-
-    @ViewBuilder private func setup(_ server: AgentServer) -> some View {
-        Section {
-            Picker("いつものAI", selection: $client) {
-                ForEach(AgentClient.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }
-            .accessibilityIdentifier("agent-client")
-            VStack(alignment: .leading, spacing: 8) {
-                Text(client.instruction).font(.subheadline).foregroundStyle(Theme.text2)
-                let registration = client.registration(for: server)
-                command(registration, title: registration == server.url ? "URL をコピー" : "追加コマンドをコピー")
-                if let login = client.loginCommand {
-                    Text("認可画面が開かない場合や、context の許可を追加する場合に実行します。")
-                        .font(.subheadline).foregroundStyle(Theme.text2)
-                    command(login, title: "ログインコマンドをコピー")
-                }
-            }
-        } header: {
-            step(1, "接続先を追加")
-        }
-        .listRowBackground(Theme.surface2)
-        Section {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("AI と戻り先を確認します。「追加できるもの」に下準備があれば context も含まれます。コードは FELSMATA の認可画面だけに入力し、会話には貼らないでください。")
-                    .font(.subheadline).foregroundStyle(Theme.text2)
-                pairingRow
-            }
-        } header: {
-            step(2, "許可する範囲を確認")
-        } footer: {
-            Text(AgentPrompts.sharing)
-        }
-        .listRowBackground(Theme.surface2)
-    }
-
-    private func command(_ value: String, title: String) -> some View {
-        Group {
-            Text(verbatim: value)
-                .font(.footnote.monospaced())
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-            copyButton(title, text: value)
-        }
     }
 
     private var requests: some View {
@@ -147,67 +102,12 @@ struct AgentSettings: View {
         .listRowBackground(Theme.surface2)
     }
 
-    private func step(_ number: Int, _ title: String) -> some View {
-        Label {
-            Text(title).font(.headline)
-        } icon: {
-            Image(systemName: "\(number).circle.fill").foregroundStyle(Theme.lavender)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("手順\(number)、\(title)")
-    }
-
-    @ViewBuilder private var pairingRow: some View {
-        switch agents.pairing {
-        case .available(let offer):
-            Button {
-                agents.expirePairing(at: .now)
-                guard case .available(let valid) = agents.pairing else { return }
-                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: valid.code]],
-                                              options: [.localOnly: true, .expirationDate: valid.expiresAt])
-                copied = .code
-            } label: {
-                HStack(spacing: 12) {
-                    Text(verbatim: offer.code)
-                        .font(.title.bold().monospaced())
-                        .lineLimit(1).minimumScaleFactor(0.5)
-                    Image(systemName: copied == .code ? "checkmark" : "doc.on.doc")
-                }
-                .frame(minHeight: 44)
-            }
-            .buttonStyle(.borderless)
-            .accessibilityLabel(copied == .code ? "確認コードをコピーしました" : "確認コードをコピー")
-            .accessibilityValue(offer.code.map(String.init).joined(separator: " "))
-            Text("\(offer.expiresAt.formatted(date: .omitted, time: .shortened)) まで・1回限り")
-                .monospacedDigit().font(.footnote).foregroundStyle(Theme.text2)
-        case .idle, .issuing:
-            if !agents.loadFailed { ProgressView("読み込んでいます") }
-        case .expired, .failed:
-            Text(agents.pairing == .expired ? "期限が切れました" : "確認コードを出せませんでした")
-                .font(.footnote).foregroundStyle(Theme.text2)
-            pairingButton("確認コードを出し直す")
-        }
-    }
-
-    private func pairingButton(_ title: String) -> some View {
-        Button {
-            Task { await agents.startPairing() }
-        } label: {
-            Label(title, systemImage: "key").frame(minHeight: 44)
-        }
-        .buttonStyle(.borderless)
-        .dimmedWhenDisabled(agents.busy)
-    }
-
     private var connectionList: some View {
         Section {
             ForEach(agents.connections) { connection in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: connection.clientName).font(.headline)
-                    if let canPrepare = connection.canPrepare {
-                        Text(canPrepare ? "背景の候補・下準備も許可" : "背景の候補・下準備は未許可")
-                            .foregroundStyle(Theme.text2)
-                    }
+                    Text(connection.permissionSummary).foregroundStyle(Theme.text2)
                     Label {
                         Text(verbatim: connection.redirectHost)
                     } icon: {
@@ -235,7 +135,7 @@ struct AgentSettings: View {
                 DisclosureGroup("許可したAIにできること") {
                     Text(AgentPrompts.sharing).font(.footnote).foregroundStyle(Theme.text2)
                 }
-                if server != nil { pairingButton("新しくつなぐ") }
+                if server != nil { PairingButton(title: "新しくつなぐ") }
             }
         } header: {
             Text(agents.loadFailed ? "前回確認した接続" : "つながっている AI")
@@ -246,8 +146,148 @@ struct AgentSettings: View {
     }
 
     private func copyButton(_ title: String, text: String) -> some View {
-        let target = CopyTarget.text(text)
-        return AgentCopyButton(title: title, text: text, copied: copied == target) { copied = target }
+        AgentCopyButton(title: title, text: text, copied: copied == text) { copied = text }
+    }
+}
+
+struct AgentConnectionSetup: View {
+    @Environment(Store.self) private var store
+    @State private var client = AgentClient.claudeCode
+    @State private var copied: String?
+    @State private var copiedCode = false
+    @State private var waiting = false
+    let server: AgentServer
+
+    private var agents: AgentConnections { store.agentConnections }
+
+    var body: some View {
+        Section {
+            Picker("いつものAI", selection: $client) {
+                ForEach(AgentClient.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .accessibilityIdentifier("agent-client")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(client.instruction).font(.subheadline).foregroundStyle(Theme.text2)
+                let registration = client.registration(for: server)
+                command(registration, title: registration == server.url ? "URL をコピー" : "追加コマンドをコピー")
+                if let login = client.loginCommand {
+                    DisclosureGroup("認可画面が開かない・許可を追加したいとき") {
+                        command(login, title: "ログインコマンドをコピー")
+                    }
+                    .font(.subheadline).frame(minHeight: 44)
+                }
+            }
+        } header: {
+            step(1, "接続先を追加")
+        }
+        .listRowBackground(Theme.surface2)
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("PCでAIと戻り先を確認します。「追加できるもの」に下準備があれば schedule と context が含まれます。コードはFELSMATAの認可画面だけに入力し、AIには渡さないでください。")
+                    .font(.subheadline).foregroundStyle(Theme.text2)
+                TimelineView(.explicit(agents.updateDates(from: .now))) { context in
+                    VStack(alignment: .leading, spacing: 8) { pairingRow }
+                        .onChange(of: context.date, initial: true) { _, date in agents.expirePairing(at: date) }
+                }
+                .onChange(of: agents.pairing) {
+                    copiedCode = false
+                    waiting = false
+                }
+            }
+            Button {
+                Task {
+                    let original = agents.connections.map(\.id)
+                    await agents.reload(offerPairingIfEmpty: false)
+                    waiting = !agents.loadFailed && original == agents.connections.map(\.id)
+                }
+            } label: {
+                Label("接続を確認", systemImage: "arrow.clockwise").frame(minHeight: 44)
+            }
+            .dimmedWhenDisabled(agents.busy)
+            .accessibilityIdentifier("agent-check-connection")
+            if waiting {
+                Text("新しい接続はまだありません。PCの認可画面で許可したら、もう一度確認してください。")
+                    .font(.subheadline).foregroundStyle(Theme.text2)
+            }
+            DisclosureGroup("MCPで許可すること") {
+                Text(AgentPrompts.sharing).font(.subheadline).foregroundStyle(Theme.text2)
+            }
+            .frame(minHeight: 44)
+        } header: {
+            step(2, "許可する範囲を確認")
+        }
+        .listRowBackground(Theme.surface2)
+    }
+
+    private func command(_ value: String, title: String) -> some View {
+        Group {
+            Text(verbatim: value)
+                .font(.footnote.monospaced())
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            AgentCopyButton(title: title, text: value, copied: copied == value) { copied = value }
+        }
+    }
+
+    private func step(_ number: Int, _ title: String) -> some View {
+        Label {
+            Text(title).font(.headline)
+        } icon: {
+            Image(systemName: "\(number).circle.fill").foregroundStyle(Theme.lavender)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("手順\(number)、\(title)")
+    }
+
+    @ViewBuilder private var pairingRow: some View {
+        switch agents.pairing {
+        case .available(let offer):
+            Button {
+                agents.expirePairing(at: .now)
+                guard case .available(let valid) = agents.pairing else { return }
+                UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: valid.code]],
+                                              options: [.localOnly: true, .expirationDate: valid.expiresAt])
+                copiedCode = true
+            } label: {
+                HStack(spacing: 12) {
+                    Text(verbatim: offer.code)
+                        .font(.title.bold().monospaced())
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                    Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
+                }
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .privacySensitive()
+            .accessibilityLabel(copiedCode ? "確認コードをコピーしました" : "確認コードをコピー")
+            .accessibilityValue(offer.code.map(String.init).joined(separator: " "))
+            Text("\(offer.expiresAt.formatted(date: .omitted, time: .shortened)) まで・1回限り")
+                .monospacedDigit().font(.footnote).foregroundStyle(Theme.text2)
+        case .idle:
+            PairingButton(title: "確認コードを出す")
+        case .issuing:
+            ProgressView("確認コードを発行中")
+        case .expired, .failed:
+            Text(agents.pairing == .expired ? "期限が切れました" : "確認コードを出せませんでした")
+                .font(.footnote).foregroundStyle(Theme.text2)
+            PairingButton(title: "確認コードを出し直す")
+        }
+    }
+}
+
+private struct PairingButton: View {
+    @Environment(Store.self) private var store
+    let title: String
+
+    var body: some View {
+        let agents = store.agentConnections
+        Button {
+            Task { await agents.startPairing() }
+        } label: {
+            Label(title, systemImage: "key").frame(minHeight: 44)
+        }
+        .buttonStyle(.borderless)
+        .dimmedWhenDisabled(agents.busy)
     }
 }
 

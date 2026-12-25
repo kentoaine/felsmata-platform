@@ -24,7 +24,7 @@ it("本人の有効な schedule 接続について、戻り先と予定の最終
   expect(response.headers.get("Cache-Control")).toBe("no-store");
   expect(await response.json()).toEqual({
     serverUrl: origin + "/mcp", connections: connections.map((row, i) => ({
-      ...row, can_prepare: i === 1, can_queue_preparation: i === 1,
+      ...row, can_prepare: i === 1, can_queue_preparation: i === 1, can_introduce: i === 1,
     })),
   });
   const url = db.mock.calls[0]?.[0];
@@ -41,7 +41,7 @@ it("古い範囲や不明な範囲を含む接続では下準備を依頼でき�
     created_at: "2026-12-15T07:00:00+09:00", last_used_at: null, last_schedule_read_at: null,
   })));
   expect(await (await request("GET", path)).json()).toMatchObject({
-    connections: scopes.map(() => ({ can_prepare: false, can_queue_preparation: false })),
+    connections: scopes.map(() => ({ can_prepare: false, can_queue_preparation: false, can_introduce: false })),
   });
 });
 

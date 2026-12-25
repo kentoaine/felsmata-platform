@@ -47,6 +47,19 @@ it("期限以降に予約せず、古い計画で用件を復活させず、遅�
   expect(alarmAt()).toBe(syncAt());
 });
 
+it("初回設定中の計画に用件があっても、旧既定の入で着信させない", async () => {
+  const now = Date.parse(day.now);
+  vi.useFakeTimers({ toFake: ["Date"], now });
+  const { object } = scheduler(await env("ONBOARDING"));
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  const { profile } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);
+  profile.ring_for_calls = true;
+  await object.setRules(rules({ morningMinutes: 541 }));
+  const plan: DayPlan = await (await request("POST", "/v1/plan/today", day, { bindings })).json();
+  expect(plan.decision.question?.contact).toBe(true);
+  expect(await object.scheduled()).toEqual([]);
+});
+
 it("計画に出た1問だけで予約し、回答で残りと再試行を取り消す", async () => {
   const now = Date.parse(day.now);
   vi.useFakeTimers({ toFake: ["Date"], now });
@@ -54,6 +67,7 @@ it("計画に出た1問だけで予約し、回答で残りと再試行を取り
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const { profile } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);
   profile.ring_for_calls = true;
+  profile.onboarded_at = instant("08:00");
   await object.setRules(rules({ morningMinutes: 541 }));
   const plan: DayPlan = await (await request("POST", "/v1/plan/today", day, { bindings })).json();
   expect(alarmAt()).toBe(now + minute);
@@ -73,6 +87,7 @@ it("カードだけの2点では着信しない", async () => {
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const { tasks, profile } = server([context("routine", { weekdays: [2], startMinute: 570, endMinute: 580 })]);
   profile.ring_for_calls = true;
+  profile.onboarded_at = instant("08:00");
   const other = taskRow({ due_at: instant("22:00"), load: "light" });
   fakeNode(other, "確認", { minutes: 20, minutes_source: "stated", splittable: false });
   tasks.push(other);

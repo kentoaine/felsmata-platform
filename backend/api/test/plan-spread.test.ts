@@ -123,8 +123,8 @@ describe("通話用の締切の見通し", () => {
     expect(result.deadline_risk).toContain("12分");
     expect(result.deadline_risk).not.toMatch(/余裕|体調|点数|睡眠|心拍|low/u);
     const unknown = await variables([task("調査", "2026-12-16T15:00:00+09:00", steps(80)), task("原稿", due, [])]);
-    expect(unknown.deadline_risk).toBe("締切が迫っているものはない");
-    expect(unknown.open_tasks).toContain("原稿（締切 12/13、量は未確認");
+    expect(unknown.deadline_risk).toBe("締切までの見通しは未確認");
+    expect(unknown.open_tasks).toContain("原稿（締切 12/13 18:00、量は未確認");
     const privateTitle = await variables([task("体調の記録", due, steps(22)), task("余裕の点数", due, steps(22))]);
     expect(privateTitle.deadline_risk).toContain("タスク");
     expect(privateTitle.deadline_risk).not.toMatch(/体調|余裕|点数/u);
@@ -192,7 +192,9 @@ describe("締切までの配分(future)", () => {
   it("残り8個で締切が10日先のとき、今日1歩を置く", async () => {
     const tasks = [task("a", "2026-12-21T18:00:00+09:00", steps(8))];
     const plan = await buildDayPlan({ ...base, tasks, future: future("2026-12-25") });
-    expect(plan.spread?.[0]?.days[0]).toEqual({ date: "2026-12-11", actionCount: 1, minutes: 25 });
+    expect(plan.spread?.[0]?.days[0]).toEqual({
+      date: "2026-12-11", actionCount: 1, minutes: 25, steps: [{ actionId: "a-s0", minutes: 25, continued: false }],
+    });
   });
 
   it("期限超過は見通しと相談に残し、締切の後に置かない", async () => {
@@ -376,7 +378,9 @@ describe("締切までの配分(future)", () => {
     expect(plan.slotContext.days[1]?.focus).toEqual([{ start: planned_at, end: "2026-12-12T15:55:00+09:00" }]);
     expect(plan.spread).toEqual([{
       taskId: "a", dueAt: held.due_at, todayActions: 0, remainingActions: 1, remainingMinutes: 25,
-      days: [{ date: "2026-12-12", actionCount: 1, minutes: 25 }], unplacedActions: 0, unplacedMinutes: 0, horizonComplete: true,
+      days: [{ date: "2026-12-12", actionCount: 1, minutes: 25,
+        steps: [{ actionId: "a-s0", minutes: 25, continued: false }] }],
+      unplacedActions: 0, unplacedMinutes: 0, horizonComplete: true,
     }]);
   });
 

@@ -11,7 +11,7 @@ struct TaskHorizonView: View {
             if let goal = horizon.featured {
                 Button { showingPlan = true } label: {
                     HStack(spacing: 12) {
-                        GoalSummary(goal: goal)
+                        GoalSummary(goal: goal, line: store.horizonLine(goal))
                         Image(systemName: "chevron.right")
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(Theme.text2)
@@ -35,6 +35,7 @@ private struct GoalSummary: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let goal: TaskHorizon.Goal
+    let line: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -49,9 +50,10 @@ private struct GoalSummary: View {
             Text(verbatim: goal.title)
                 .font(.headline)
                 .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-            allocation
+            Text(verbatim: line)
                 .font(.subheadline.weight(.medium))
-                .foregroundStyle(Theme.text2)
+                .foregroundStyle(goal.state.needsAttention ? Theme.action : Theme.text2)
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 .contentTransition(reduceMotion ? .identity : .numericText())
         }
         .monospacedDigit()
@@ -60,33 +62,6 @@ private struct GoalSummary: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder private var allocation: some View {
-        let weeks = goal.previewWeeks
-        let summary = Text(goal.summary)
-            .foregroundStyle(goal.state.needsAttention ? Theme.action : Theme.text2)
-        if typeSize.isAccessibilitySize || weeks.isEmpty {
-            summary
-        } else {
-            let peak = goal.peakMinutes
-            ViewThatFits(in: .horizontal) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if goal.state.needsAttention { summary }
-                    HStack(alignment: .top, spacing: 16) {
-                        if goal.isTentative { Text("仮案") }
-                        ForEach(weeks) { week in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(week.summary)
-                                WeekMarks(week: week, peakMinutes: peak)
-                            }
-                        }
-                        if goal.weeks.count > weeks.count { Text("…") }
-                    }
-                }
-                .fixedSize()
-                summary
-            }
-        }
-    }
 }
 
 private struct WeekMarks: View {
@@ -246,7 +221,15 @@ private struct GoalSteps: View {
                 let now = store.sources.now()
                 let paused = store.replies.isPaused(task, at: now)
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(verbatim: task.title).font(.title2.bold())
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(verbatim: task.title).font(.title2.bold())
+                        if !task.isDone, let due = task.dueAt {
+                            Label("締切　\(HomeCopy.deadline(due, now: now))", systemImage: "flag")
+                                .font(.subheadline.weight(.medium))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.text2)
+                        }
+                    }
                     if let outlook = store.shortage(for: taskID) {
                         ShortageCard(outlook: outlook)
                     }

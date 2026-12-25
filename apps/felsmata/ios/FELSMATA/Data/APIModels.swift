@@ -261,10 +261,17 @@ struct DayPlanDTO: Codable, Equatable {
     var decision: DayDecision?
 }
 
+struct SpreadStepDTO: Codable, Equatable {
+    var actionId: UUID
+    var minutes: Double
+    var continued: Bool
+}
+
 struct SpreadDayDTO: Codable, Equatable {
     var date: String
     var actionCount: Int?
     var minutes: Double?
+    var steps: [SpreadStepDTO]?
 }
 
 struct SpreadDTO: Codable, Equatable {
@@ -375,6 +382,7 @@ struct McpConnection: Codable, Equatable, Identifiable {
     var lastScheduleReadAt: Date?
     var canPrepare: Bool?
     var canQueuePreparation: Bool?
+    var canIntroduce: Bool? = nil
 }
 
 struct McpConnectionsResponse: Codable {

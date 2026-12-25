@@ -123,6 +123,7 @@ extension Store {
 
     /// 端末の記録を消すときとログアウトのときに、渡しかけの文章も残さない。
     func eraseIntake() throws {
+        IntroductionReceipts(owner: database.owner)?.clear()
         intake.paste = ContextIntake.Draft()
         intake.share = ContextIntake.Draft()
         intake.shared = []

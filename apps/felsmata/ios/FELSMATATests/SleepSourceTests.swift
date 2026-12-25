@@ -81,4 +81,22 @@ struct SleepSourceTests {
         let records = [segment("a", 0, -3, 6), segment("b", 0, -4, -1)]
         #expect(nights(records).map(\.asleepMinutes) == [540])
     }
+
+    @Test func unfinishedSleepCannotExtendACompletedNight() {
+        let records = [segment("a", 0, 15, 20), segment("a", 0, 20, 22)]
+        #expect(nights(records).map(\.asleepMinutes) == [300])
+        #expect(nights([segment("a", 0, 19, 23)]).isEmpty)
+    }
+
+    @Test func aFallbackDeviceDoesNotBorrowTheOtherDevicesBaseline() throws {
+        let history = (1...7).map { segment("watch", $0, 0, 8) }
+        func rest(_ source: String) throws -> RestLevel {
+            let apple = nights(history + [segment(source, 0, 0, 5)]).map(\.metrics)
+            let rows = MetricMerge.merge(apple: apple, oura: [], sources: MetricSources())
+            let current = try #require(rows.last)
+            return RestLevel.judge(metrics: rows, day: current.day)
+        }
+        #expect(try rest("watch") == .veryShort)
+        #expect(try rest("other") == .unknown)
+    }
 }

@@ -6,7 +6,7 @@ enum SettingsCopy {
     static let wakeSharing = "電話の時刻を決めるため、曜日ごとのふだんの起床の目安（15分単位）をサーバーに送ります。"
 
     /// 計画を作るあいだだけ使い、サーバーに残さないもの。
-    static let planSharing = "計画を作るときは、昨夜の睡眠がふだんより短いかの区分、活動を始めた時刻（30分単位）、「疲れた」と答えた時刻、休息の提案の印も送り、保存しません。"
+    static let planSharing = "計画を作るときは、昨夜の睡眠がふだんより短いかの区分、活動を始めた時刻（30分単位）、「疲れた」と答えた時刻、休息の提案や一時的に負荷を軽くする印も送り、保存しません。直近の心拍変動による調整はチームに伝えません。"
 
     static let healthFooter = """
     睡眠・心拍・心拍変動・呼吸数を読みます。睡眠の時刻や長さ、心拍などの実測値はこのiPhoneから送りません。\
@@ -31,7 +31,7 @@ enum SettingsCopy {
     サーバーには、目安の点数と段階を送ります。\(planSharing)\(wakeSharing)
     """
 
-    static let elevenLabs = "通話の音声、呼び名、タスクの題名、予定の時間帯、余裕の段階、通話の要約や承認済みの記憶を使って話します。同意があるときだけ、今日の予定の名前も使います。"
+    static let elevenLabs = "通話の音声、タスクの題名や目的、予定の時間帯、余裕の段階、過去の通話の要約や承認済みの記憶を使って話します。"
     static let openAI = "通話の文字起こし、タスクの題名・目的・種類・量、承認済みの記憶や省略する工程を使って、話を整理し、タスクを行動に分けます。再試行時は、残す見出しと行動の題名・完了状況も送ります。貼り付けと共有の文章は、「取り込む」を押したときに送り、タスクと予定と進め方の候補を取り出します。"
     static let anthropic = "通話の文字起こしと承認済みの長期の記憶から、覚えておくことの変更を提案します。"
     static let typeSafe = """
@@ -40,11 +40,17 @@ enum SettingsCopy {
     あなたが確認した出られなかった理由の区分から、電話・通知・見送りを選びます。時刻や場所の名前は送りません。
     """
     static let sarashina = """
-    今日の予定やタスクに近い記憶を選ぶため、国内の SB Intuitions が提供する Sarashina に、通話や確認で承認した記憶の本文と予定・タスクの名前を送ります。\
-    住所・電話番号・メールアドレス・カード番号・体調の話を含む文は送りません。
+    「AI の利用」に同意したときだけ、国内の SB Intuitions が提供する Sarashina に、承認した記憶の本文と、検索に必要なタスクの題名や目的を送ります。\
+    住所・電話番号・メールアドレス・カード番号・体調の話を検出した文は除きます。
     """
-    static let calendarWindows = "作業を分けて計画するため、今日から最長6週間先まで予定が入っている時間帯をサーバーに送ります。先の日の予定の名前は送りません。"
-    static let calendarSharing = "同意すると、計画と通話のために、通話を始めるときだけ今日の予定の名前をサーバーと ElevenLabs に送り、記憶の検索には Sarashina にも送ります。"
+    static let introduction = """
+    接続を許可したPCのAIが、仕事や進め方の14種類の候補から最大3件を選びます。\
+    サーバーには、候補を示すキーと、あなたの発言かAIの推測かの区別を送ります。あなたが明示した締切日があれば、その日付も送ります。\
+    iPhoneで承認したものだけをタスクや記憶として保存します。
+    「音声で聞く」を選んだときだけ、外部サービスの ElevenLabs に読み上げを依頼します。送るのは質問や候補の定型文だけです。
+    """
+    static let calendarWindows = "作業を分けて計画するため、今日から最長6週間先まで予定が入っている時間帯をサーバーに送ります。"
+    static let calendarSharing = "\(calendarWindows)カレンダーから読み取った予定の名前は、このiPhoneの中だけで使います。「AI の利用」に同意しても、サーバーや外部のAIには送りません。"
     static let placeSharing = "「AI の利用」に同意し、位置情報を許可したときだけ、計画と通話のために場所の区分（自宅・学校や職場・外のどれか）と確認時刻をサーバーに送ります。この同期では位置の座標や場所の名前は送りません。"
     static let placeDetails = """
     \(placeSharing)着信の予約では「出先」と「その他」を「外」にまとめます。計画と通話の開始、集中の記録、作業の提案では、この2つを分けて扱います。
@@ -55,13 +61,15 @@ enum SettingsCopy {
     「明日」は録音日が基準です。確認待ちのメモは受信から24時間で期限切れになります。
     """
     static let aiPrivacy = """
-    \(calendarWindows)「AI の利用」で\(calendarSharing)\(placeDetails)
-    AI の利用がオフでも、\(wakeSharing)心拍などの健康の実測値は送りません。
-    話した内容は音声や文字起こしに含まれます。通話で話した場所の名前や予定のタイトルも、承認した記憶に含まれる場合は次の通話やタスクの整理に使います。
+    \(calendarSharing)
+    \(placeDetails)
+    AI の利用がオフでも、\(wakeSharing)Appleヘルスケアから読み取った健康の実測値は送りません。
+    通話で話した予定の名前や場所、氏名などの個人情報は、音声や文字起こしに含まれます。承認した記憶の内容は、次の通話やタスクの整理にも使います。
     """
-    static let aiChoice = "オフでも、カレンダーから予定の名前を送らずに通話できます。同意は設定でいつでも取り消せます。"
+    static let aiChoice = "追加送信がオフでも通話できます。同意は設定でいつでも取り消せます。"
 
     static var all: [String] {
-        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, sarashina, aiPrivacy, aiChoice, watchRecording]
+        [healthFooter, cycleFooter, dataFooter, healthUsage, elevenLabs, openAI, anthropic, typeSafe, sarashina,
+         introduction, aiPrivacy, aiChoice, watchRecording]
     }
 }

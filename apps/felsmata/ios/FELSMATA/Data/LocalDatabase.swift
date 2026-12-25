@@ -27,6 +27,16 @@ struct DailyMetrics: Codable, Equatable, FetchableRecord, PersistableRecord {
     var sleepSource: String?
     var hrvSource: String?
     var restingHeartRateSource: String?
+    var recentHRV: [HRVSample] = []
+    var comparableHRV: [Double] = []
+    var sleepingHRV: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case day, sleepMinutes, deepMinutes, remMinutes, sleepStart, sleepEnd
+        case hrv, restingHeartRate, respiratoryRate, freeMinutes, fixedMinutes, longestFreeMinutes
+        case eventCount, lateEventCount, longestBusyMinutes, score, sleepScore, recoveryScore, scheduleScore
+        case sleepSource, hrvSource, restingHeartRateSource
+    }
 }
 
 extension DailyMetrics {
@@ -39,8 +49,13 @@ extension DailyMetrics {
     }
 
     mutating func recordSources(_ sources: MetricSources) {
-        sleepSource = sources.sleep
-        hrvSource = sources.hrv
+        if sources.sleep != "apple" || sleepSource?.hasPrefix("apple/") != true { sleepSource = sources.sleep }
+        if sources.hrv != "apple" || hrvSource?.hasPrefix("apple/") != true { hrvSource = sources.hrv }
+        if sources.hrv != "apple" {
+            recentHRV = []
+            comparableHRV = []
+            sleepingHRV = nil
+        }
         restingHeartRateSource = sources.restingHeartRate
     }
 

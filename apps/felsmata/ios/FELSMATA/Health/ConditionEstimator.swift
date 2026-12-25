@@ -37,12 +37,13 @@ enum ConditionEstimator {
     static let sleepFloorMinutes = 360.0
     static let recoveryBaselineDays = 28
     static let minimumRecoveryDays = 7
+    private static let logHRVFloor = 0.05
     static let levelBaselineDays = 28
     static let minimumLevelDays = 7
 
-    static func estimate(today: DailyMetrics, history: [DailyMetrics], sleepNeedMinutes: Double) -> ConditionEstimate {
+    static func estimate(today: DailyMetrics, history: [DailyMetrics], sleepNeedMinutes: Double, now: Date? = nil) -> ConditionEstimate {
         let axes = (sleep: sleepAxis(today: today, history: history, needMinutes: sleepNeedMinutes),
-                    recovery: recoveryAxis(today: today, history: history),
+                    recovery: recoveryAxis(today: today, history: history, now: now),
                     schedule: scheduleAxis(today))
         let judged = [axes.sleep, axes.recovery, axes.schedule].compactMap { axis in
             axis.score.map { (Double($0), weights[axis.kind] ?? 0) }
@@ -52,7 +53,7 @@ enum ConditionEstimator {
             return ConditionEstimate(score: nil, level: nil, sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
         }
         let score = clamp(judged.reduce(0) { $0 + $1.0 * $1.1 } / totalWeight)
-        let comparable = history.suffix(levelBaselineDays).filter { today.hasSameSources(as: $0) }
+        let comparable = baseline(history, before: today.day, days: levelBaselineDays).filter { today.hasSameSources(as: $0) }
         return ConditionEstimate(score: score, level: level(score: score, pastScores: comparable.compactMap(\.score)),
                                  sleep: axes.sleep, recovery: axes.recovery, schedule: axes.schedule)
     }
@@ -60,12 +61,11 @@ enum ConditionEstimator {
     // MARK: - 睡眠
 
     static func sleepAxis(today: DailyMetrics, history: [DailyMetrics], needMinutes: Double) -> ConditionAxis {
-        guard let slept = today.validSleepMinutes else {
-            let seen = history.contains { $0.sleepSource == today.sleepSource && $0.validSleepMinutes != nil }
-            return ConditionAxis(kind: .sleep, status: seen ? .waiting : .none)
-        }
-        let nights = history.suffix(sleepBaselineNights).filter { $0.sleepSource == today.sleepSource }
+        let nights = baseline(history, before: today.day, days: sleepBaselineNights).filter { $0.sleepSource == today.sleepSource }
         let prior = nights.compactMap(\.validSleepMinutes)
+        guard let slept = today.validSleepMinutes else {
+            return ConditionAxis(kind: .sleep, status: prior.isEmpty ? .none : .waiting)
+        }
         guard prior.count >= minimumSleepNights else {
             return ConditionAxis(kind: .sleep, status: .learning(remainingDays: minimumSleepNights - prior.count))
         }
@@ -87,16 +87,18 @@ enum ConditionEstimator {
 
     // MARK: - 回復
 
-    static func recoveryAxis(today: DailyMetrics, history: [DailyMetrics]) -> ConditionAxis {
-        let past = history.suffix(recoveryBaselineDays)
-        let hrvPast = past.filter { $0.hrvSource == today.hrvSource }.compactMap(\.validHRV).map(log)
+    static func recoveryAxis(today: DailyMetrics, history: [DailyMetrics], now: Date? = nil) -> ConditionAxis {
+        let past = baseline(history, before: today.day, days: recoveryBaselineDays)
+        let (hrvToday, hrvPast, hrvLabel) = comparisonHRV(today, past: past, now: now)
         let heartPast = past.filter { $0.restingHeartRateSource == today.restingHeartRateSource }.compactMap(\.validHeartRate)
-        let hrvToday = today.validHRV.map(log)
         let heartToday = today.validHeartRate
         guard hrvToday != nil || heartToday != nil else {
+            if today.validHRV != nil || past.contains(where: { $0.hrvSource == today.hrvSource && $0.validHRV != nil }) {
+                return ConditionAxis(kind: .recovery, status: .waiting, basis: "比較できる直近のHRVの記録を待っています")
+            }
             return ConditionAxis(kind: .recovery, status: hrvPast.isEmpty && heartPast.isEmpty ? .none : .waiting)
         }
-        let hrv = hrvToday.flatMap { value in zScore(value, hrvPast, floor: 0.05).map { (z: $0, change: exp(value - mean(hrvPast)) - 1) } }
+        let hrv = hrvToday.flatMap { value in zScore(value, hrvPast, floor: logHRVFloor).map { (z: $0, change: exp(value - mean(hrvPast)) - 1) } }
         let heart = heartToday.flatMap { value in zScore(value, heartPast, floor: 1).map { (z: $0, change: value - mean(heartPast)) } }
         let combined: Double
         switch (hrv, heart) {
@@ -111,10 +113,37 @@ enum ConditionEstimator {
             }
             return ConditionAxis(kind: .recovery, status: .learning(remainingDays: minimumRecoveryDays - comparable))
         }
-        let basis = [hrv.map { comparison(100 * $0.change, against: "HRVはふだん", unit: "%", threshold: 5, more: "高い", less: "低い") },
+        let basis = [hrv.map { comparison(100 * $0.change, against: hrvLabel, unit: "%", threshold: 5, more: "高い", less: "低い") },
                      heart.map { comparison($0.change, against: "安静時心拍はふだん", unit: "拍", threshold: 2, more: "多い", less: "少ない") }]
             .compactMap { $0 }
-        return .judged(.recovery, score: clamp(usualScore + 15 * combined), basis: basis.joined(separator: "、"))
+        return .judged(.recovery, score: recoveryScore(combined), basis: basis.joined(separator: "、"))
+    }
+
+    private static func recoveryScore(_ deviation: Double) -> Int {
+        clamp(usualScore + 15 * deviation)
+    }
+
+    private static func comparisonHRV(_ row: DailyMetrics, past: [DailyMetrics], now: Date?) -> (Double?, [Double], String) {
+        let sameSource = past.filter { $0.hrvSource == row.hrvSource }
+        guard row.hrvSource?.hasPrefix("apple/") == true else {
+            return (row.validHRV.map(log), sameSource.compactMap(\.validHRV).map(log), "HRVはふだん")
+        }
+        if let now {
+            let values = HRVSample.recentValues(in: row, now: now).map(log)
+            let reference = row.comparableHRV.filter { $0.isFinite && $0 > 0 }.map(log)
+            if reference.count >= minimumRecoveryDays {
+                let byBand = Dictionary(grouping: values) { value in
+                    zScore(value, reference, floor: logHRVFloor).map { ConditionAxis.band(.recovery, score: recoveryScore($0)) }
+                }
+                if let median = byBand.values.first(where: { $0.count >= 2 }).flatMap(EaseSignal.median) {
+                    return (median, reference, "直近のHRVは同じ時間帯のふだん")
+                }
+            } else if row.sleepingHRV == nil, let first = values.first,
+                      values.count >= 2 || sameSource.count < minimumRecoveryDays {
+                return (first, reference, "直近のHRVは同じ時間帯のふだん")
+            }
+        }
+        return (row.sleepingHRV.map(log), sameSource.compactMap(\.sleepingHRV).map(log), "睡眠中のHRVはふだん")
     }
 
     // MARK: - 予定
@@ -148,6 +177,11 @@ enum ConditionEstimator {
     }
 
     // MARK: - 計算の部品
+
+    private static func baseline(_ history: [DailyMetrics], before day: String, days: Int) -> [DailyMetrics] {
+        let first = EaseSignal.dayString(days, before: day)
+        return history.filter { first <= $0.day && $0.day < day }
+    }
 
     private static func comparison(_ difference: Double, against label: String, unit: String, threshold: Double,
                                    more: String, less: String) -> String {

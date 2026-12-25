@@ -21,6 +21,11 @@ struct TaskDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let schedule = store.dayPlan(for: task) {
+                TaskDayPlanView(plan: schedule)
+                    .padding(.vertical, 8)
+                Divider().overlay(Theme.line)
+            }
             CategoryBar(selection: task.category) { category in
                 if let category, category.name != task.category {
                     apply(.root(TaskPatch(categoryId: category.serverID)))

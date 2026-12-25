@@ -5,11 +5,11 @@ import Testing
 /// ブッチングの余裕スコア v5 の共通ベクトル（worker/test/fixtures/team-score.json）に相当するもの。
 /// 睡眠の不足の積み重ねが効かないよう、目安の睡眠時間はふだんと同じにしてある。
 private func nights(_ minutes: Double, count: Int = 7) -> [DailyMetrics] {
-    (1...count).map { DailyMetrics(day: "2026-11-\(10 + $0)", sleepMinutes: minutes) }
+    (1...count).reversed().map { DailyMetrics(day: EaseSignal.dayString($0, before: "2026-12-07"), sleepMinutes: minutes) }
 }
 
 private func recoveryDays(hrv: Double? = nil, heart: Double? = nil, count: Int = 28) -> [DailyMetrics] {
-    (1...count).map { DailyMetrics(day: "2026-11-\($0)", hrv: hrv, restingHeartRate: heart) }
+    (1...count).map { DailyMetrics(day: EaseSignal.dayString(29 - $0, before: "2026-12-07"), hrv: hrv, restingHeartRate: heart) }
 }
 
 private func schedule(count: Int, busyMinutes: Double, late: Int, blockMinutes: Double) -> DailyMetrics {
@@ -74,19 +74,47 @@ struct ConditionEstimatorVectorTests {
         #expect(axis.status == .waiting)
     }
 
+    @Test func gapsDoNotExtendTheBaselineOrCountTodayAndFutureDays() {
+        let today = DailyMetrics(day: "2026-12-07", sleepMinutes: 330, hrv: 25, restingHeartRate: 75)
+        let old = (29...35).map { DailyMetrics(day: EaseSignal.dayString($0, before: today.day),
+                                             sleepMinutes: 450, hrv: 55, restingHeartRate: 55) }
+        let rows = old + [today, DailyMetrics(day: "2026-12-08", sleepMinutes: 450, hrv: 55, restingHeartRate: 55)]
+        let estimate = ConditionEstimator.estimate(today: today, history: rows, sleepNeedMinutes: 450)
+        #expect(estimate.sleep.status == .learning(remainingDays: 3))
+        #expect(estimate.recovery.status == .learning(remainingDays: 7))
+        #expect(estimate.score == nil)
+    }
+
+    @Test func theFirstDayOfEachWindowStillCounts() {
+        let today = DailyMetrics(day: "2026-12-07", sleepMinutes: 420, hrv: 50)
+        let history = [28, 24, 18, 10, 7, 4, 1].map { offset in
+            DailyMetrics(day: EaseSignal.dayString(offset, before: today.day), sleepMinutes: 420, hrv: 50)
+        }
+        let estimate = ConditionEstimator.estimate(today: today, history: history, sleepNeedMinutes: 420)
+        #expect(estimate.sleep.score == 60 && estimate.recovery.score == 60)
+    }
+
+    @Test func oldHighScoresCannotLowerTodaysUsualLevel() {
+        let today = DailyMetrics(day: "2026-12-07", sleepMinutes: 420)
+        let old = (29...35).map { DailyMetrics(day: EaseSignal.dayString($0, before: today.day), score: 90) }
+        let estimate = ConditionEstimator.estimate(today: today, history: old + nights(420), sleepNeedMinutes: 420)
+        #expect(estimate.score == 60 && estimate.level == "steady")
+    }
+
     @Test func unchangedLowHRVIsNeutral() {
-        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "t", hrv: 20), history: recoveryDays(hrv: 20))
+        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "2026-12-07", hrv: 20), history: recoveryDays(hrv: 20))
         #expect(axis.score == 60)
         #expect(axis.band == .mid)
         #expect(axis.basis == "HRVはふだん並み")
     }
 
     @Test func lowerHRVAndHigherHeartRateLowerRecovery() {
-        let history = (1...28).map { DailyMetrics(day: "2026-11-\($0)", hrv: $0 % 2 == 0 ? 45 : 55, restingHeartRate: $0 % 2 == 0 ? 58 : 62) }
-        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "t", hrv: 40, restingHeartRate: 65), history: history)
+        let history = (1...28).map { DailyMetrics(day: EaseSignal.dayString($0, before: "2026-12-07"),
+                                                hrv: $0 % 2 == 0 ? 45 : 55, restingHeartRate: $0 % 2 == 0 ? 58 : 62) }
+        let axis = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "2026-12-07", hrv: 40, restingHeartRate: 65), history: history)
         #expect(axis.band == .low)
         #expect(axis.basis == "HRVはふだんより20%低い、安静時心拍はふだんより5拍多い")
-        let usual = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "t", hrv: 50, restingHeartRate: 60), history: history)
+        let usual = ConditionEstimator.recoveryAxis(today: DailyMetrics(day: "2026-12-07", hrv: 50, restingHeartRate: 60), history: history)
         #expect(usual.band == .mid)
     }
 

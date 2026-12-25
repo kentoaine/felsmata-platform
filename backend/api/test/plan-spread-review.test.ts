@@ -124,7 +124,10 @@ describe("spread の今日の分", () => {
       events: [{ start: "2026-12-11T10:40:00+09:00", end: "2026-12-11T23:59:00+09:00", title: "" }],
     });
     const item = plan.spread?.[0];
-    expect(item?.days[0]).toEqual({ date: "2026-12-11", actionCount: focusOf(plan).length, minutes: taskMinutes(plan, "a") });
+    expect(item?.days[0]).toEqual({
+      date: "2026-12-11", actionCount: focusOf(plan).length, minutes: taskMinutes(plan, "a"),
+      steps: focusOf(plan).map(block => ({ actionId: block.stepId, minutes: (block.end - block.start) / 60_000, continued: false })),
+    });
     expect(taskMinutes(plan, "a")).toBe(85);
     expect(focusOf(plan).at(-1)?.end).toBe(Date.parse("2026-12-11T10:35:00+09:00"));
   });

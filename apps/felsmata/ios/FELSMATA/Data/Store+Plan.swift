@@ -6,6 +6,30 @@ extension Store {
         return plan
     }
 
+    func visibleSpread(for task: TaskItem) -> SpreadDTO? {
+        let now = sources.now()
+        guard !task.isDone,
+              let spread = currentPlan(at: now)?.spread?.first(where: { $0.matches(task) }),
+              let remaining = spread.remainingActions, remaining > 0,
+              !replies.isPaused(task, at: now) || !spread.days.contains(where: { $0.date == Timestamp.planDay(now) })
+        else { return nil }
+        return spread
+    }
+
+    func dayPlan(for task: TaskItem) -> TaskDayPlan? {
+        let now = sources.now()
+        return TaskDayPlan(task: task, plan: currentPlan(at: now), now: now, paused: replies.isPaused(task, at: now))
+    }
+
+    func horizonLine(_ goal: TaskHorizon.Goal) -> String {
+        if let risk = shortage(for: goal.id) {
+            return HomeCopy.shortage(risk, title: goal.title, now: sources.now()).detail
+        }
+        guard !goal.state.needsAttention, let task = task(goal.id),
+              let row = dayPlan(for: task)?.firstFuture else { return goal.summary }
+        return (goal.isTentative ? "仮案　" : "") + row.day + "　" + row.text
+    }
+
     var taskHorizon: TaskHorizon {
         let now = sources.now()
         let declined = Set(replies.exclusions(for: tasks, at: now).map(\.actionId))
@@ -36,10 +60,16 @@ extension Store {
     }
 
     @discardableResult
-    func refreshPlan(now: Date? = nil, reloadingTasks: Bool = false) async -> Bool {
+    func refreshPlan(now: Date? = nil, reloadingTasks: Bool = false, recoveryOnly: Bool = false) async -> Bool {
         guard !Task.isCancelled, !schedulingStopped else { return false }
         let now = now ?? sources.now()
-        planRequest += 1
+        if recoveryOnly {
+            guard planningReads == 0, hrvObserverOwner != nil else { return false }
+        } else {
+            planningReads += 1
+            planRequest += 1
+        }
+        defer { if !recoveryOnly { planningReads -= 1 } }
         let request = planRequest
         let paused = replies.pausedTaskIDs(at: now)
         let needsListFirst = !paused.isEmpty && (reloadingTasks || !paused.isSubset(of: tasks.map(\.id)))
@@ -54,16 +84,19 @@ extension Store {
             apply(list, now: now)
         }
         let activeRequest = planRequest
+        let adjustment = recoveryAdjustment(at: now)
         let body = planRequestBody(now: now)
         async let result: DayPlanDTO? = try? api.send("POST", "/v1/plan/today", body.input)
         if reloadingTasks && !needsListFirst { list = try? await api.get("/v1/tasks") }
         let response = await result
         guard !Task.isCancelled, !schedulingStopped, activeRequest == planRequest else { return false }
+        if recoveryOnly, adjustment != recoveryAdjustment(at: sources.now()) || hrvObserverOwner == nil { return false }
         guard let day = response, !reloadingTasks || list != nil else {
-            await planUnavailable(at: now, rows: list?.tasks ?? taskRows)
+            if !recoveryOnly { await planUnavailable(at: now, rows: list?.tasks ?? taskRows) }
             return false
         }
         adopt(day, from: body.schedule, now: now, tasks: needsListFirst ? nil : list)
+        recoverySync.applied = adjustment
         if let owner = database.owner {
             await FocusReminders.schedule(plan: plan, tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
         }

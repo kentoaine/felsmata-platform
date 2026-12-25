@@ -46,6 +46,13 @@ struct Metric: Identifiable {
 }
 
 enum MetricBuilder {
+    static func forDisplay(_ rows: [DailyMetrics], condition: ConditionEstimate?, now: Date) -> [DailyMetrics] {
+        guard let condition, let i = rows.lastIndex(where: { $0.day == Timestamp.day(now) }) else { return rows }
+        var result = rows
+        result[i].record(condition)
+        return result
+    }
+
     static func metrics(from rows: [DailyMetrics], condition: ConditionEstimate?, openTaskCount: Int,
                         now: Date = .now, calendar: Calendar = .current) -> [Metric] {
         let day = Timestamp.day(now, calendar: calendar)
@@ -90,7 +97,7 @@ enum MetricBuilder {
             id: "回復", symbol: "waveform.path.ecg", axis: condition?.recovery, color: Theme.action,
             series: [series("スコア", unit: "", about: "HRV と安静時心拍を、ふだんの4週間と比べた目安。ふだん並みが60。",
                             matching: [\.hrvSource, \.restingHeartRateSource]) { $0.recoveryScore.map(Double.init) },
-                     series("HRV", unit: "ms", decimals: 1, about: "心拍の間隔のゆらぎ。同じ取得元の記録で、自分のふだんと比べる。",
+                     series("HRV", unit: "ms", decimals: 1, about: "グラフは1日の平均。Appleヘルスケアの回復の目安には睡眠中の記録を使い、直近の変化は同じ時間帯と比べます。",
                             matching: [\.hrvSource]) { $0.validHRV },
                      series("安静時心拍", unit: "bpm", about: "落ち着いているときの心拍。", matching: [\.restingHeartRateSource]) { $0.validHeartRate },
                      series("呼吸", unit: "回/分", decimals: 1, about: "1分あたりの呼吸の回数。") { $0.respiratoryRate }].compactMap { $0 },

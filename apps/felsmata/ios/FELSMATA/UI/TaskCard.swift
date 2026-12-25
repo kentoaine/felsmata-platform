@@ -110,8 +110,7 @@ struct TaskCard: View {
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
-                if !task.isDone, let spread = store.plan?.spread?.first(where: { $0.taskId == task.id }),
-                   spread.remainingActions != nil {
+                if let spread = store.visibleSpread(for: task) {
                     SpreadStrip(spread: spread).padding(.bottom, 8).allowsHitTesting(false)
                 }
             }

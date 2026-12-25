@@ -165,6 +165,8 @@ describe("本人だけが決める分岐", () => {
   });
 
   it.each([
+    ["レポートを書く", "実験と考察", "lab_report", "figures"],
+    ["ゼミの発表資料を作る", "進捗報告", "progress", "diff"],
     ["力学のレポート", "設問を解く", "problemset", "solve"],
     ["力学のレポート", "実験と考察", "lab_report", "figures"],
     ["力学のレポート", "文章で論じる", "report", "outline"],

@@ -88,7 +88,7 @@ describe("POST /v1/tasks の日時", () => {
 });
 
 function planRequests(open: TaskWithSteps[], options: {
-  failingWrite?: string; dayProfile?: typeof profile;
+  failingWrite?: string; dayProfile?: typeof profile; lowRecovery?: boolean;
   actuals?: { task_kind: string; estimated_minutes: number; actual_seconds: number }[];
 } = {}) {
   const reads: { path: string; query: URLSearchParams }[] = [];
@@ -99,7 +99,8 @@ function planRequests(open: TaskWithSteps[], options: {
     if (init.method === "GET") {
       reads.push({ path, query: searchParams });
       const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [options.dayProfile ?? profile]
-        : path === "fm_condition_daily" ? [{ day: date, level: "good", score: 80 }] : [];
+        : path === "fm_condition_daily" ? [{ day: date, level: "good", score: 80,
+          ...(options.lowRecovery ? { recovery_band: "low" } : {}) }] : [];
       return Promise.resolve(Response.json(rows));
     }
     if (path === "rpc/fm_action_actuals") return Promise.resolve(Response.json(options.actuals ?? []));
@@ -113,6 +114,37 @@ function planRequests(open: TaskWithSteps[], options: {
   const request = api(db);
   return { reads, writes, request, today: (at = now, fields: object = {}) => request("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
 }
+
+it("一時的な配慮は今回の計画だけに使い、日次の段階と重ねて抑えない", async () => {
+  const loads = async (daily: boolean, temporary: boolean, missing = false) => {
+    const q = planRequests([task], { lowRecovery: daily });
+    const response = await q.today(now, { rest: "usual", easeForNow: temporary, omitCondition: missing });
+    expect(response.status).toBe(200);
+    const result = await response.json<DayPlan>();
+    expect(q.writes.some(row => row.path === "fm_condition_daily")).toBe(false);
+    expect(JSON.stringify([q.writes, result])).not.toContain("easeForNow");
+    expect(result.hasConditionToday).toBe(!missing);
+    return result.decision.limitMinutes;
+  };
+  const regular = await loads(false, false);
+  const one = await loads(false, true);
+  expect(one).toBeLessThan(regular);
+  expect(await loads(true, true)).toBe(one);
+  expect(await loads(true, false)).toBe(one);
+  expect(await loads(false, true, true)).toBe(one);
+  expect(await loads(false, false)).toBe(regular);
+  expect((await planRequests([task]).today(now, { easeForNow: 45 })).status).toBe(400);
+});
+
+it("当日が欠測に変わった端末の計画では古い余力を使わず、ほかの端末の記録を消さない", async () => {
+  const missing = planRequests([task]);
+  const day = await (await missing.today(now, { omitCondition: true })).json<DayPlan>();
+  expect(day.hasConditionToday).toBe(false);
+  expect(missing.reads.concat(missing.writes).some(row => row.path === "fm_condition_daily")).toBe(false);
+  const original = await (await planRequests([task]).today()).json<DayPlan>();
+  expect(original.hasConditionToday).toBe(true);
+  expect(original.level).toBe("good");
+});
 
 describe("POST /v1/calls の端末で確かめる空き", () => {
   const at = (time: string, day = date) => `${day}T${time}:00+09:00`;

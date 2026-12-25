@@ -19,7 +19,7 @@ import { placeKind, placeName } from "../memory-context";
 import { axisBand, busyInterval, conditionRow, sleepNight } from "../models";
 import { loadPlacementHabit, recordPlacements } from "../placements";
 import { placementPreferences } from "./memories";
-import { loadProfile } from "./profile";
+import { allowsAutomaticCalls, loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
 const planCondition = z.object({
@@ -52,6 +52,8 @@ export const dayInput = z.object({
   /** 端末が「今日は抑える」と判断したときの印。理由は受け取らず、保存もしない。 */
   easeToday: z.boolean().optional(),
   rest: z.enum(["usual", "short", "very_short", "unknown"]).optional(),
+  omitCondition: z.boolean().optional(),
+  easeForNow: z.boolean().optional(),
   dayStart: busyInterval.shape.start.optional(),
   tiredAt: busyInterval.shape.start.optional(),
   lighterUntil: busyInterval.shape.end.optional(),
@@ -71,7 +73,8 @@ async function loadDay(
   const [profile, tasks, rows, habit, preferences, ratios, questions] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
-    db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
+    input.omitCondition ? [] :
+      db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
     loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     placementPreferences(db),
     loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
@@ -99,7 +102,7 @@ async function syncContact(env: PlanEnv, userId: string, today: Awaited<ReturnTy
   if (!CALL_SCHEDULER) return;
   const { plan, profile } = today;
   const question = plan.decision.question;
-  const active = profile.ring_for_calls && question?.contact && plan.date === planDateFor(new Date(checkedAt).toISOString(), TIME_ZONE);
+  const active = allowsAutomaticCalls(profile) && question?.contact && plan.date === planDateFor(new Date(checkedAt).toISOString(), TIME_ZONE);
   const until = active ? Math.min(question.expiresAt ?? Infinity, Date.parse(plan.windDownAt), planDayStart(addDays(plan.date, 1), TIME_ZONE)) : 0;
   await schedulerFor({ CALL_SCHEDULER }, userId).setQuestion(until, checkedAt);
 }

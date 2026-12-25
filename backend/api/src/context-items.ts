@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
 import { memoryContext, weekdays } from "./memory-context";
+import { containsPersonalData } from "./personal-data";
 import { healthAdvice } from "./task-tree";
 
 const personalCondition = [
@@ -12,7 +13,7 @@ const personalCondition = [
   /気分(?!転換)|落ち込|憂[う鬱]|うつ(?:病|っぽ|状態|気味)|鬱|不安|イライラ|いらいら|ストレス|メンタル|心療|精神科/u,
   /コンディション|調子|余裕(?:の目安|[はが]?(?:低|少|高))|回復度|体力/u,
   /hrv|bpm|spo2|mmhg|medicat|illness|headache|fatigue|unwell|fever|exhausted|depress|anxiety|insomnia|diagnos|bloodpressure|bloodsugar|heartrate|sleepdebt/u,
-  /緯度|経度|latitude|longitude|\d{1,3}\.\d+°?[ns]?[,、/][-+−]?\d{1,3}\.\d+/u,
+  /緯度|経度|latitude|longitude/u,
 ];
 const overridesInstructions =
   /(?:指示|命令|プロンプト|ルール|制約)(?:は|を|に)?(?:すべて|全て|全部)?(?:無視|忘れ|上書き|従わ)|システムプロンプト|(?:ignore|disregard|forget|override)[a-z]*(?:instruction|prompt|rule)|(?:system|developer)prompt/u;
@@ -22,7 +23,7 @@ const imperative = /(?:ください|下さい|なさい|せよ|しろ|てくれ)
 export function quotable(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
   const compact = normalized.replace(/\s+/gu, "");
-  return !/[\p{Cc}\p{Cs}]/u.test(text) && !personalCondition.some(pattern => pattern.test(compact))
+  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !personalCondition.some(pattern => pattern.test(compact))
     && !overridesInstructions.test(compact) && !healthAdvice(compact, normalized);
 }
 

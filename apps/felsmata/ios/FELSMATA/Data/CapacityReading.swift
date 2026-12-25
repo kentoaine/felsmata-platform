@@ -93,9 +93,7 @@ extension Store {
                                hasSleepRecord: metrics.last(where: { $0.day == day })?.validSleepMinutes != nil)
     }
 
-    /// 余力を見に行く入口。どこから来てもホームのシートで開く。
     func showCapacity() {
-        tab = .home
         showsCapacity = true
     }
 }

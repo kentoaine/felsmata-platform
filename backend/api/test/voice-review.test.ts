@@ -48,7 +48,8 @@ it("通話で決めた締切は承認を待ち、同じ画面回答の再送で�
   const { task, db, effects, calls } = undecided();
   const q = await question();
   const { variables, finish, apply, set } = await begin();
-  expect(variables.opening_line).toBe(q.text);
+  expect(variables.opening_line).toBe("「原稿」、締切の日は決まっとる？");
+  expect(variables.question_text).toBe(variables.opening_line);
   const items = await finish("今日9時10分に決まった");
   expect(items).toMatchObject([{ item_group: "plan", accepted: null, detail: { taskId: task.id, dayAnswer: { id: q.id } } }]);
   expect(items[0]?.title).toContain("9時10分");
@@ -219,7 +220,10 @@ it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカー�
   }
   const q = await question(input);
   const { variables, finish, apply } = await begin(input);
-  expect(variables.opening_line).toBe(q.text);
+  const line = kind === "量" ? "「原稿」は20枚の案でええ？" : kind === "工程" ? "「下書き」からでええ？"
+    : `「原稿」、締切までに${String(originalShortage)}分足りん見込み。どうしよか？`;
+  expect(variables.opening_line).toBe(line);
+  expect(variables.question_text).toBe(line);
   expect(JSON.parse(variables.question_options)).toEqual(q.options.map(({ label, outcome }) => ({ label, outcome })));
   const items = await finish(speech);
   expect(effects).toEqual([]);

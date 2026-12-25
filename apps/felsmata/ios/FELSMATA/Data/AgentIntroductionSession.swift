@@ -1,0 +1,245 @@
+import Foundation
+import Observation
+
+@MainActor @Observable
+final class AgentIntroductionSession {
+    enum Problem: Equatable {
+        case signedOut, permission, expired, changed, interrupted, invalidResponse
+    }
+
+    struct Link: Equatable {
+        let connectionID: UUID
+        let introductionID: UUID
+        var path: String { "/v1/mcp/introductions/\(introductionID.uuidString)" }
+    }
+
+    enum Screen: Equatable {
+        case choosing
+        case conversation(McpConnection, AgentIntroduction)
+        case paused(Link)
+        case problem(Problem, Link?)
+        case ended
+    }
+
+    enum Operation { case connecting, checking, answering, ending }
+
+    private struct Decision: Encodable {
+        let topic: String
+        let accept: Bool
+    }
+
+    private let store: Store
+    private let owner: UUID?
+    private let receipts: IntroductionReceipts?
+    private(set) var screen = Screen.choosing
+    private(set) var operation: Operation?
+    private(set) var refreshFailed = false
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var reflected: Set<String> = []
+
+    init(store: Store, defaults: UserDefaults? = nil) {
+        self.store = store
+        owner = store.profile?.userId
+        receipts = IntroductionReceipts(owner: owner, defaults: defaults ?? (store.database.owner == nil ? nil : .standard))
+    }
+
+    var isOwner: Bool {
+        guard let owner, store.profile?.userId == owner, !store.schedulingStopped else { return false }
+        return store.database.owner == nil || store.database.owner == owner
+    }
+
+    var allowed: Bool { isOwner && store.profile?.allowsAdditionalAI == true }
+
+    var choices: [McpConnection] {
+        guard allowed else { return [] }
+        return store.preparationConnections.filter { $0.canIntroduce == true }
+    }
+
+    var busy: Bool { operation != nil }
+
+    func chooseAgain() async {
+        guard !busy else { return }
+        screen = .choosing
+        reflected = []
+        refreshFailed = false
+        if allowed { await store.agentConnections.reload(offerPairingIfEmpty: false) }
+    }
+
+    func start(_ id: UUID) async {
+        guard screen == .choosing, !busy, !Task.isCancelled, choices.contains(where: { $0.id == id }) else { return }
+        if let pending = receipts?.awaitingReply(for: id) {
+            await read(Link(connectionID: id, introductionID: pending))
+            return
+        }
+        await request(.connecting, connectionID: id) {
+            try await self.store.api.send("POST", "/v1/mcp/introductions", ["connectionId": id])
+        }
+    }
+
+    func check() async {
+        switch screen {
+        case .conversation(let connection, let introduction):
+            await read(Link(connectionID: connection.id, introductionID: introduction.id))
+        case .problem(_, .some(let current)):
+            screen = .paused(current)
+            await resume()
+        default:
+            return
+        }
+    }
+
+    private func read(_ link: Link) async {
+        await request(.checking, connectionID: link.connectionID, link: link) {
+            try await self.store.api.get(link.path)
+        }
+    }
+
+    func answer(_ item: AgentIntroduction.Item, accept: Bool) async {
+        guard case .conversation(let connection, let introduction) = screen,
+              introduction.current == item, !busy else { return }
+        guard introduction.expiresAt > .now else {
+            screen = .problem(.expired, nil)
+            return
+        }
+        let link = Link(connectionID: connection.id, introductionID: introduction.id)
+        let decision = Decision(topic: item.topic, accept: accept)
+        await request(.answering, connectionID: connection.id, link: link) {
+            self.receipts?.remember(introduction.id, connection: connection.id, expiresAt: introduction.expiresAt)
+            let updated: AgentIntroduction = try await self.store.api.send("PATCH", link.path, decision)
+            guard let result = updated.items.first(where: { $0.topic == item.topic }),
+                  result.answer != .pending, (result.answer == .declined) != accept else {
+                throw APIClient.Failure.server(status: 409, code: "introduction_changed")
+            }
+            return updated
+        }
+    }
+
+    func end() async {
+        guard case .conversation(let connection, let introduction) = screen, !busy else { return }
+        let link = Link(connectionID: connection.id, introductionID: introduction.id)
+        await request(.ending, connectionID: connection.id, link: link) {
+            try await self.store.api.delete(link.path)
+            return nil
+        }
+    }
+
+    func pause() {
+        generation += 1
+        operation = nil
+        if case .conversation(let connection, let introduction) = screen {
+            screen = .paused(Link(connectionID: connection.id, introductionID: introduction.id))
+        }
+    }
+
+    func resume() async {
+        guard allowed else {
+            screen = isOwner ? .choosing : .problem(.signedOut, nil)
+            return
+        }
+        switch screen {
+        case .choosing:
+            await chooseAgain()
+        case .paused(let link):
+            let current = generation
+            await store.agentConnections.reload(offerPairingIfEmpty: false)
+            guard current == generation, !Task.isCancelled, screen == .paused(link) else { return }
+            if store.agentConnections.loadFailed {
+                screen = .problem(.interrupted, link)
+            } else {
+                await read(link)
+            }
+        default:
+            break
+        }
+    }
+
+    func validateAccess() {
+        guard case .conversation(let connection, _) = screen, !store.agentConnections.busy else { return }
+        _ = verifiedConnection(connection.id)
+    }
+
+    private func verifiedConnection(_ id: UUID) -> McpConnection? {
+        guard let connection = choices.first(where: { $0.id == id }) else {
+            pause()
+            screen = .problem(isOwner ? .permission : .signedOut, nil)
+            return nil
+        }
+        return connection
+    }
+
+    private func request(_ action: Operation, connectionID: UUID, link: Link? = nil,
+                         perform: () async throws -> AgentIntroduction?) async {
+        guard !busy, !Task.isCancelled, verifiedConnection(connectionID) != nil else { return }
+        operation = action
+        let current = generation
+        defer { if generation == current { operation = nil } }
+        do {
+            let reply = try await perform()
+            guard generation == current, !Task.isCancelled, verifiedConnection(connectionID) != nil else { return }
+            guard let reply else {
+                if let link { receipts?.confirmed(link.introductionID, connection: connectionID) }
+                screen = .ended
+                return
+            }
+            guard link == nil || reply.id == link?.introductionID else {
+                screen = .problem(.invalidResponse, nil)
+                return
+            }
+            guard reply.expiresAt > .now else {
+                receipts?.confirmed(reply.id, connection: connectionID)
+                screen = .problem(.expired, nil)
+                return
+            }
+            await reflect(reply, generation: current)
+            guard generation == current, !Task.isCancelled, let connection = verifiedConnection(connectionID) else { return }
+            if !refreshFailed { receipts?.confirmed(reply.id, connection: connectionID) }
+            screen = .conversation(connection, reply)
+        } catch {
+            guard generation == current, !Task.isCancelled else { return }
+            switch error {
+            case APIClient.Failure.signedOut:
+                screen = .problem(.signedOut, nil)
+            case APIClient.Failure.server(403, _):
+                if let link { receipts?.confirmed(link.introductionID, connection: connectionID) }
+                screen = .problem(.permission, nil)
+                await refreshConsent(generation: current)
+            case APIClient.Failure.server(404, _), APIClient.Failure.server(410, _):
+                if let link { receipts?.confirmed(link.introductionID, connection: connectionID) }
+                screen = .problem(.expired, nil)
+                await refreshConsent(generation: current)
+            case APIClient.Failure.server(409, _):
+                screen = .problem(.changed, link)
+            case is DecodingError:
+                screen = .problem(.invalidResponse, link)
+            default:
+                screen = .problem(.interrupted, link)
+            }
+        }
+    }
+
+    private func refreshConsent(generation current: Int) async {
+        let requestedAt = store.profile?.aiConsentAt
+        guard allowed, let me: MeResponse = try? await store.api.get("/v1/me"),
+              current == generation, !Task.isCancelled, isOwner, var profile = store.profile else { return }
+        guard me.profile.userId == owner else {
+            screen = .problem(.signedOut, nil)
+            return
+        }
+        if !me.profile.allowsAdditionalAI, profile.aiConsentAt == requestedAt {
+            profile.aiConsentVersion = me.profile.aiConsentVersion
+            profile.aiConsentAt = me.profile.aiConsentAt
+            store.profile = profile
+        }
+    }
+
+    private func reflect(_ reply: AgentIntroduction, generation current: Int) async {
+        let changed = reply.items.filter { ($0.answer == .accepted || $0.answer == .exists) && !reflected.contains($0.topic) }
+        guard !changed.isEmpty else { return }
+        if changed.contains(where: { $0.kind == .memory }) { await store.refreshContext() }
+        guard generation == current, allowed, !Task.isCancelled else { return }
+        let updated = await store.refreshPlan(reloadingTasks: changed.contains { $0.kind == .task })
+        guard generation == current, allowed, !Task.isCancelled else { return }
+        refreshFailed = !updated
+        if updated { reflected.formUnion(changed.map(\.topic)) }
+    }
+}

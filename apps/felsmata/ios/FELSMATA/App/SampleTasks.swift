@@ -268,13 +268,20 @@ struct SampleTasks {
         let remaining = TaskTree(task.fmTaskNodes ?? []).actions.filter { !$0.done }
         guard !remaining.isEmpty else { return nil }
         let today = Timestamp.planDay(now)
-        let placed = remaining.filter { ids.contains($0.id) }.count
-        let later = task.dueAt.map { Timestamp.planDay($0) > today } == true ? remaining.count - placed : 0
+        func day(_ date: String, actions: [TaskNode]) -> SpreadDayDTO {
+            let steps = actions.map { node in
+                let minutes = node.sampleRemaining(minutes: node.minutes ?? FocusSessionLog.focusMinutes)
+                return SpreadStepDTO(actionId: node.id, minutes: Double(minutes), continued: false)
+            }
+            return SpreadDayDTO(date: date, actionCount: steps.count, minutes: steps.reduce(0) { $0 + $1.minutes }, steps: steps)
+        }
+        let placed = remaining.filter { ids.contains($0.id) }
+        let later = task.dueAt.map { Timestamp.planDay($0) > today } == true ? remaining.filter { !ids.contains($0.id) } : []
         var days: [SpreadDayDTO] = []
-        if placed > 0 { days.append(.init(date: today, actionCount: placed)) }
-        if later > 0 { days.append(.init(date: Timestamp.planDay(now.addingTimeInterval(86_400)), actionCount: later)) }
-        return SpreadDTO(taskId: task.id, dueAt: task.dueAt, remainingActions: remaining.count, todayActions: placed,
-                         days: days, unplacedActions: remaining.count - placed - later, horizonComplete: true)
+        if !placed.isEmpty { days.append(day(today, actions: placed)) }
+        if !later.isEmpty { days.append(day(Timestamp.planDay(now.addingTimeInterval(86_400)), actions: later)) }
+        return SpreadDTO(taskId: task.id, dueAt: task.dueAt, remainingActions: remaining.count, todayActions: placed.count,
+                         days: days, unplacedActions: remaining.count - placed.count - later.count, horizonComplete: true)
     }
 
     private func plan(events: [BusyInterval]) -> DayPlanDTO {

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
-    case home, tasks, call
+    case home, tasks, condition, call
 }
 
 struct TaskItem: Identifiable, Equatable {

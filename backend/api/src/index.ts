@@ -21,6 +21,7 @@ import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
 import { groupTasks } from "./routes/group-tasks";
 import { ingestions } from "./routes/ingestions";
+import { agentIntroductions } from "./routes/agent-introductions";
 import { mcp } from "./routes/mcp";
 import { memories } from "./routes/memories";
 import { notion, notionCallback } from "./routes/notion";
@@ -86,6 +87,7 @@ const v1 = new Hono<AppEnv>()
   .route("/", calls)
   .route("/", memories)
   .route("/", context)
+  .route("/", agentIntroductions)
   .route("/", ingestions)
   .route("/", schedule)
   .route("/", oura)

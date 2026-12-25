@@ -123,7 +123,7 @@ enum FocusReminders {
                 EventEnd.category, PlaceSuggestion.category]
     }
 
-    static let agreedBody = "決めた時間やで。そろそろ始めよか。"
+    static let agreedBody = "決めとった時間やね。そろそろ始めよか。"
 
     struct Start: Equatable {
         let taskID: UUID

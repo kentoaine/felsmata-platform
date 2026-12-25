@@ -32,7 +32,8 @@ export interface SpreadItem {
   todayActions: number;
   unplacedActions: number;
   remainingMinutes: number;
-  days: { date: string; actionCount: number; minutes: number }[];
+  days: { date: string; actionCount: number; minutes: number;
+    steps?: { actionId: string; minutes: number; continued: boolean }[] }[];
   unplacedMinutes: number;
   horizonComplete: boolean;
 }
@@ -93,6 +94,7 @@ export interface DayPlanInput {
   level?: ConditionLevel | null;
   score?: number | null;
   axes?: ConditionAxes | null;
+  easeForNow?: boolean;
   habit?: PlacementHabit;
   timePreferences?: readonly TimePreference[];
   placePreferences?: readonly PlacePreference[];

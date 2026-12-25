@@ -5,8 +5,7 @@ enum HomeCopy {
     static let start = "始める"
     static let startEarly = "今から始める"
     static let notNow = "今は無理"
-    static let lighter = "軽いのに"
-    static let tired = "疲れた"
+    static let lighter = "軽くする"
     static let endRest = "休みを終える"
     static let addTask = "追加する"
     static let seeTasks = "タスクを見る"
@@ -19,12 +18,13 @@ enum HomeCopy {
     static let openCall = "頭の中を話す"
     static let questionBody = "\(questionCall)・30秒"
 
-    static func line(for card: NowCard) -> String {
+    static func line(for card: NowCard, deadlineAtRisk: Bool = false) -> String {
         switch card {
         case .start: "まずは1つ、始めよう。"
         case .wait: "次まで、ひと息。"
         case .rest: "少し休もう。"
         case .windDown: "そろそろ、寝る準備。"
+        case .clear(true) where deadlineAtRisk: "締切の見通しを確認しよか。"
         case .clear(let hasOpenTasks): hasOpenTasks ? "今日の分は、ここまで。" : "今日は何をしよう？"
         case .failed: "つながらない。あとでもう一度。"
         case .loading: "今日を組んでいるところ。"

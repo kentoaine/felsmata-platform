@@ -1,6 +1,6 @@
 import {
   ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, needOf, taskKindSpec,
-  type ActionWork, type Demand, type PhaseWeight, type TaskLoad,
+  type ActionWork, type Demand, type EffortSample, type PhaseWeight, type TaskLoad,
 } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { Db } from "./db";
@@ -11,6 +11,9 @@ import { inRangeQuantity, isTaskKind } from "./task-plan";
 
 export const loadFor: Record<Demand, TaskLoad> = { 1: "light", 2: "normal", 3: "heavy" };
 const REVIEW_SHARE: Record<Demand, number> = { 1: 1 / 4, 2: 1 / 3, 3: 1 / 2 };
+const RECENT_ACTIONS = 6;
+const MIN_COMPARABLE = 3;
+const MAX_SIZE_RATIO = 1.5;
 
 /** 工程の key ごとの分数と負荷。省いた工程は含まない。 */
 export type PhaseEstimates = ReadonlyMap<string, { minutes: number; load: TaskLoad }>;
@@ -28,7 +31,7 @@ export function phaseEstimates(
 }
 
 /** 行動ごとの、いちばん近い上のゴールが持つ工程。 */
-function actionPhases(nodes: readonly SizedNode[]) {
+export function actionPhases(nodes: readonly Omit<SizedNode, "minutes">[]) {
   const byId = new Map(nodes.map(node => [node.id, node]));
   const phases = new Map<string, string>();
   for (const action of nodes) {
@@ -58,6 +61,28 @@ function personalEstimate(source: ActionWork["minutesSource"]) {
   return source === "stated" || source === "observed";
 }
 
+class RecentEffort extends Map<string, number> {
+  readonly #recent: ReadonlyMap<string, EffortSample[]>;
+
+  constructor(recent: ReadonlyMap<string, EffortSample[]>) {
+    super(effortRatios([...recent.values()].flat()));
+    this.#recent = recent;
+  }
+
+  comparable(kind: string, minutes: number) {
+    const samples = this.#recent.get(kind)?.filter(({ estimatedMinutes }) =>
+      estimatedMinutes <= minutes * MAX_SIZE_RATIO && minutes <= estimatedMinutes * MAX_SIZE_RATIO);
+    if (!samples || samples.length < MIN_COMPARABLE) return;
+    return effortRatios(samples).get(kind);
+  }
+}
+
+function effortRatio(ratios: ReadonlyMap<string, number>, kind: PlanningTask["kind"], minutes: number, source: ActionWork["minutesSource"]) {
+  if (!kind || personalEstimate(source)) return 1;
+  const nearby = ratios instanceof RecentEffort && source !== "default" ? ratios.comparable(kind, minutes) : undefined;
+  return nearby ?? ratios.get(kind) ?? 1;
+}
+
 export function reviewAfterPreparation(task: PlanningTask, action: ActionWork): ActionWork {
   const fixedStart = action.order === 0 && !!task.planned_at;
   const keepMinutes = fixedStart || action.aiAssist !== "prep" || personalEstimate(action.minutesSource);
@@ -72,7 +97,6 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
   const estimates = phaseEstimates(task);
   const phases = actionPhases(nodes);
   const shared = minutesFromPhases(nodes, estimates);
-  const ratio = (task.kind && ratios.get(task.kind)) || 1;
   const sizeOf = (id: string): Pick<ActionWork, "minutes" | "minutesSource"> => {
     const node = byId.get(id);
     if (node && node.minutes !== null && node.minutes_source !== null) return { minutes: node.minutes, minutesSource: node.minutes_source };
@@ -82,10 +106,10 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
   return taskActions(task).map((action, order) => {
     const node = byId.get(action.id);
     const { minutes, minutesSource } = sizeOf(action.id);
-    const corrected = personalEstimate(minutesSource) ? minutes : minutes * ratio;
+    const ratio = effortRatio(ratios, task.kind, minutes, minutesSource);
     const usual = demandForLoad(estimates.get(phases.get(action.id) ?? "")?.load ?? stepLoad(task, action));
     const work: ActionWork = {
-      id: action.id, taskId: task.id, title: action.title, order, minutes: actionMinutes(corrected), minutesSource,
+      id: action.id, taskId: task.id, title: action.title, order, minutes: actionMinutes(minutes * ratio), minutesSource,
       demand: {
         cognitive: node?.demand_cognitive ?? usual.cognitive,
         physical: node?.demand_physical ?? usual.physical,
@@ -109,8 +133,14 @@ const actionActual = z.object({ task_kind: z.string(), estimated_minutes: z.numb
 
 /** 種類ごとの、見積もりに対する実績の倍率。 */
 export async function loadEffortRatios(db: Db, signal?: AbortSignal): Promise<Map<string, number>> {
-  const rows = await db.rpc("fm_action_actuals", {}, actionActual.array(), signal);
-  return effortRatios(rows.map(row => ({
-    kind: row.task_kind, estimatedMinutes: row.estimated_minutes, actualMinutes: row.actual_seconds / 60,
-  })));
+  const newestFirst = await db.rpc("fm_action_actuals", {}, actionActual.array(), signal);
+  const groups = new Map<string, EffortSample[]>();
+  for (const { task_kind: kind, estimated_minutes: estimatedMinutes, actual_seconds } of newestFirst) {
+    if (estimatedMinutes <= 0 || actual_seconds < 60) continue;
+    const recent = groups.get(kind) ?? [];
+    if (recent.length >= RECENT_ACTIONS) continue;
+    recent.push({ kind, estimatedMinutes, actualMinutes: actual_seconds / 60 });
+    groups.set(kind, recent);
+  }
+  return new RecentEffort(groups);
 }
