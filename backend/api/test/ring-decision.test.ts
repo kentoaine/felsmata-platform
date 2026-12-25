@@ -274,6 +274,22 @@ describe("判断に使えない応答と送信中の変更", () => {
     expect(kinds()).toEqual(["alert"]);
   });
 
+  it.each([true, false])("朝の判定中に再同期しても同時刻の予定前の通知を再確認する。予定が残る %s", async remains => {
+    const { object, alarm, kinds, jev } = await setup();
+    const deviceId = crypto.randomUUID();
+    const settings = rules({
+      morningMinutes: 505, aiConsent: true, ladder: { beforeEventDeviceId: deviceId }, busy: [{ start: at(54), end: at(69) }],
+    });
+    await object.setDevice(token, "production", "voip", deviceId);
+    await object.setRules(settings);
+    jev.mockImplementationOnce(async () => {
+      await object.setRules(remains ? settings : { ...settings, busy: [] });
+      return Response.json(ringAnswer("ring"));
+    });
+    await alarm(24);
+    expect(kinds()).toEqual(remains ? ["voip", "alert"] : ["voip"]);
+  });
+
   it.each(["鍵なし", "同意なし", "時間切れ", "通信失敗", "5xx", "確信度不足", "確率の欠落", "質問違い", "本文違い"])(
     "%s は既定で1回鳴らし、アラームを失敗させない", async (failure) => {
       const { object, alarm, kinds, jev } = await setup([], failure === "鍵なし" ? "" : "fixture");

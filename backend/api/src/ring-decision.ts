@@ -101,10 +101,14 @@ export function focusPeriods(starts: StartRecord[]) {
     ? [{ start: row.startedAt, end: row.focusUntil }] : []).sort((a, b) => a.start - b.start);
 }
 
+function actionKey(actionId: string, date?: string) {
+  return date ? `action:${date}:${actionId}` : `action:${actionId}`;
+}
+
 export function subjectKey({ kind, subject, at, date }: Placed, planDate = date): string {
   if (!subject) return `${kind}:${date ?? String(at)}`;
   switch (subject.type) {
-    case "action": return planDate ? `action:${planDate}:${subject.actionId}` : `action:${subject.actionId}`;
+    case "action": return actionKey(subject.actionId, planDate);
     case "before_event": return `event:${String(subject.start)}`;
     default: return `${subject.type}:${subject.date}`;
   }
@@ -117,7 +121,7 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
     && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)) return true;
   const key = subjectKey(call, date);
   return contacts.some(item => item.state !== "failed" && (item.key === key
-    || (subject?.type === "action" && item.key === `action:${subject.actionId}`
+    || (subject?.type === "action" && item.key === actionKey(subject.actionId)
       && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)));
 }
 
@@ -183,6 +187,20 @@ function declinedRisk(rules: CallRules, starts: StartRecord[], now: number, date
   });
 }
 
+function reserveForToday(rules: CallRules, date: string, today: ContactRecord[], starts: StartRecord[], now: number) {
+  const plan = rules.ladder?.plan;
+  if (!plan || plan.date !== date) return false;
+  const required = plan.blocks.filter(block => block.mustToday);
+  const prompted = new Set(today.map(row => row.key));
+  if (required.some(({ actionId }) => prompted.has(actionKey(actionId, date)) || prompted.has(actionKey(actionId)))) return false;
+  return required.some(block => {
+    const record = startFor(starts, block.actionId, date, rules.timeZone);
+    if (record?.started || record?.declined) return false;
+    const row = plan.outlooks.find(item => item.taskId === block.taskId);
+    return row && row.todayMinutes > 0 && row.dueAt > now;
+  });
+}
+
 function notification(
   subject: Placed["subject"], plan: LadderPlan | undefined, today: ContactRecord[], starts: StartRecord[], now: number,
   focus: FocusStart[],
@@ -191,9 +209,8 @@ function notification(
   const notices = today.filter(item => item.mode === "notify" &&
     (item.key.startsWith("action:") || item.key.startsWith("event:") || item.key.startsWith("at_risk:")));
   if (notices.some(item => now - item.at < ringPolicy.spacing)) return "skip";
-  if (subject.type === "at_risk" || (subject.type === "action" && plan?.blocks.some(row => row.actionId === subject.actionId && row.mustToday))) {
-    return "notify";
-  }
+  if (subject.type === "at_risk") return "notify";
+  if (subject.type === "action" && (subject.mustToday ?? plan?.blocks.some(row => row.actionId === subject.actionId && row.mustToday))) return "notify";
   const since = notices.filter(item => item.state === "accepted").at(-ringPolicy.unansweredNoticeLimit)?.at;
   if (since === undefined) return "notify";
   const reacted = (at?: number) => at !== undefined && since <= at && at <= now;
@@ -240,8 +257,11 @@ export function decideRing(
   const calls = today.filter(item => item.mode === "ring");
   if (calls.some(item => item.state !== "accepted" || now - item.at < ringPolicy.spacing || missed(item, now))) return notify();
   const limit = ringPolicy.intensity[ladder.intensity ?? "normal"].limit;
-  if (kind !== "morning" && kind !== "evening"
-    && calls.filter(item => item.kind !== "morning" && item.kind !== "evening").length >= limit) return notify();
+  if (kind !== "morning" && kind !== "evening") {
+    const remaining = limit - calls.filter(item => item.kind !== "morning" && item.kind !== "evening").length;
+    if (remaining <= 0) return notify();
+    if (remaining === 1 && subject?.type === "before_event" && reserveForToday(rules, planDate, today, starts, now)) return notify();
+  }
   const counts = responseCounts(contacts, starts, now, timeZone);
   const total = counts.answered + counts.missed;
   return total >= learning.minCalls && counts.answered / total <= learning.lowAnswerRate ? notify() : "ring";

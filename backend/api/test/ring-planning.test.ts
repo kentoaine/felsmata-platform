@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import type { LadderPlan } from "../src/call-rules";
 import type { CallRulesInput } from "../src/scheduler";
 import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
@@ -19,9 +20,14 @@ async function arrange(plan: LadderPlan, options: Partial<CallRulesInput> = {}) 
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const { object, alarmAt, values } = scheduler(await env("PLANNING"));
   const sent: [number, string][] = [];
+  const ringing: string[] = [];
   apns(200).mockImplementation((_, init) => {
     const type = new Headers(init.headers).get("apns-push-type");
     if (type && type !== "background") sent.push([(Date.now() - start) / minute, type]);
+    if (type === "voip" && typeof init.body === "string") {
+      const push = z.object({ kind: z.string(), shortCallKind: z.string().optional() }).parse(JSON.parse(init.body));
+      ringing.push(push.shortCallKind ?? push.kind);
+    }
     return Promise.resolve(new Response(null, { status: 200 }));
   });
   await object.setDevice(token, "production", "voip", deviceId);
@@ -40,7 +46,7 @@ async function arrange(plan: LadderPlan, options: Partial<CallRulesInput> = {}) 
     }
     vi.setSystemTime(at(offset));
   };
-  return { object, alarmAt, values, sent, sync, advance };
+  return { object, alarmAt, values, sent, ringing, sync, advance };
 }
 
 afterEach(() => {
@@ -174,9 +180,10 @@ describe("日付をまたぐ声かけ", () => {
   });
 });
 
+const planFor = (blocks: LadderPlan["blocks"]) => ({ date, blocks, outlooks: blocks.map(row => outlook(row)) });
+
 describe("通知の頻度", () => {
   const quiet = { ladder: { quietDate: date } };
-  const planFor = (blocks: LadderPlan["blocks"]) => ({ date, blocks, outlooks: blocks.map(row => outlook(row)) });
 
   it("8件の行動と6件の予定に反応しない日は最初の電話と、45分以上離した通知3件にとどめる", async () => {
     const busy = [30, 120, 180, 270, 360, 450].map(time => event(time + 30, time + 35));
@@ -244,5 +251,57 @@ describe("通知の頻度", () => {
       await advance(offset + 1);
     }
     expect(sent).toEqual([[2 + 1 / 60, "alert"]]);
+  });
+});
+
+describe("重なった用件と電話の残り回数", () => {
+  const classes = [60, 150, 240].map(time => event(time, time + 45));
+  const must = { ...action(330), mustToday: true };
+
+  it("授業が3つあっても、最後の電話を13:35の必須行動に残す", async () => {
+    const { object, sent, advance, ringing } = await arrange({ date, blocks: [must], outlooks: [{ ...outlook(must), dueAt: at(500) }] },
+      { busy: classes });
+    for (const time of [30, 120, 210]) {
+      await advance(time);
+      await object.answered("checkin");
+    }
+    await advance(340);
+    expect(sent).toEqual([[30, "voip"], [120, "voip"], [210, "alert"], [335, "voip"]]);
+    expect(ringing).toEqual(["before_event", "before_event", "action"]);
+  });
+
+  it.each(["なし", "開始済み", "見送り"])("必須の促しが不要なら予定前の最後の電話を残す。%s", async why => {
+    const { object, sent, advance } = await arrange(planFor(why === "なし" ? [] : [must]), { busy: classes });
+    if (why === "開始済み") await object.focusStarted(start, must.actionId);
+    if (why === "見送り") await object.notStarted({ actionId: must.actionId });
+    for (const time of [30, 120, 210]) {
+      await advance(time);
+      await object.answered("checkin");
+    }
+    await advance(340);
+    expect(sent).toEqual([[30, "voip"], [120, "voip"], [210, "voip"]]);
+  });
+
+  const urgent = { ...a, mustToday: true };
+  const busy = [event(65, 80)];
+  it.each([
+    { pair: "必須と予定前", winner: "action", blocks: [urgent], busy },
+    { pair: "必須と悪化", winner: "action", blocks: [urgent], risk: true },
+    { pair: "悪化と朝", winner: "at_risk", morningMinutes: 515, risk: true },
+    { pair: "朝と予定前", winner: "morning", morningMinutes: 515, busy },
+    { pair: "予定前と通常", winner: "before_event", blocks: [action(25)], busy },
+  ])("8:35 に $pair が重なったら $winner を鳴らし、もう一件も一度だけ通知", async ({ winner, blocks = [], risk, ...options }) => {
+    const plan = planFor(blocks);
+    if (risk) plan.outlooks.push(outlook(b));
+    const { object, sent, ringing, sync, advance } = await arrange(plan, options);
+    await object.setQuestion(start + DAY, start);
+    await advance(25);
+    if (risk) {
+      await sync({ ...plan, outlooks: plan.outlooks.map(row => row.taskId === b.taskId ? outlook(b, "short") : row) });
+    }
+    await advance(45);
+    await object.alarm();
+    expect(ringing).toEqual([winner]);
+    expect(sent).toEqual([[35, "voip"], [35, "alert"]]);
   });
 });

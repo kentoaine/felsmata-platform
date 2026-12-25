@@ -64,6 +64,7 @@ interface Stored extends Placed {
   /** 本人が「試しに鳴らす」で入れた着信。アプリが規則を送り直しても残す。 */
   test?: true;
   retry?: true | "notify";
+  notifyOnly?: true;
   reconsiderFrom?: number;
 }
 
@@ -96,14 +97,25 @@ type RingSetting = { enabled: boolean; updatedAt: number };
 type Done = Partial<Record<AnchorKind, string>>;
 type Sync = { at: number; kind: AnchorKind; date: string };
 
-/** 過ぎた予定を捨て、時刻順に並べ、同じ時刻の重複を除く。 */
+const priority = ["test", "mustToday", "at_risk", "anchor", "before_event", "action", "checkin", "on_track"] as const;
+
+function order({ subject, test, kind }: Stored) {
+  if (test) return priority.indexOf("test");
+  if (subject?.type === "action" && subject.mustToday) return priority.indexOf("mustToday");
+  if (isAnchor(kind)) return priority.indexOf("anchor");
+  return priority.indexOf(subject?.type ?? "checkin");
+}
+
 export function upcoming(calls: Stored[], now: number): Stored[] {
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   return calls
     .filter(call => call.subject?.type !== "action" || now < call.subject.dueAt)
     .filter(call => call.subject || call.kind === "nudge" ? now - call.at <= ringPolicy.expiry : call.at > now - LATE_LIMIT_MS)
-    .sort((a, b) => a.at - b.at)
-    .filter((call) => !seen.has(call.at) && seen.add(call.at));
+    .filter(call => {
+      const key = `${String(call.at)}:${call.subject ? subjectKey(call) : ""}`;
+      return !seen.has(key) && seen.add(key);
+    })
+    .sort((a, b) => a.at - b.at || order(a) - order(b));
 }
 
 type Decision = Required<Pick<RingRecord, "decision" | "decisionSource">>;
@@ -468,7 +480,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (call.retry === true || (held && now < held && call.retry !== "notify")) return "skip";
     const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
     const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), {
-      quietPlanDate, focus, notifyOnly: call.retry === "notify" || !registration.has(devices.voip.token),
+      quietPlanDate, focus, notifyOnly: call.notifyOnly || call.retry === "notify" || !registration.has(devices.voip.token),
     });
     return choice === "notify" && !registration.has(devices.push.token) ? "skip" : choice;
   }
@@ -481,7 +493,9 @@ export class CallScheduler extends DurableObject<Env> {
     const sentNudges = await this.sentNudges(now);
     const due = calls.filter((call) => call.at <= now
       && (call.kind !== "nudge" || call.test || call.subject || canNudge(this.nudgeRules(rules), now, sentNudges)));
-    let call = due.at(-1);
+    const latestAt = due.at(-1)?.at;
+    const simultaneous = due.filter(item => item.at === latestAt);
+    let call = simultaneous.shift();
     const policy = call ? await this.policy(call, rules, now) : "skip";
     const history = await this.history();
     if (history.pending || history.missed) {
@@ -517,11 +531,22 @@ export class CallScheduler extends DurableObject<Env> {
         decisionSource: action ? "jev" : "default",
       };
     }
-    const extra = call && policy !== "skip" ? await this.dispatch(call, decision, sentNudges, ladder) : undefined;
+    const extras: Stored[] = [];
+    if (call && policy !== "skip") {
+      const extra = await this.dispatch(call, decision, sentNudges, ladder);
+      if (extra) extras.push(extra);
+    }
+    for (const other of simultaneous) {
+      const latest = await this.rules();
+      if (!latest?.ladder) break;
+      const notice = { ...other, notifyOnly: true } as const;
+      if (await this.policy(notice, latest, Date.now()) !== "notify") continue;
+      const extra = await this.dispatch(notice, { decision: "notify", decisionSource: "default" }, sentNudges, latest.ladder);
+      if (extra) extras.push(extra);
+    }
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
-    if (extra) kept.push(extra);
-    await this.replan(kept, now);
+    await this.replan([...kept, ...extras], now);
     if (sync && (!rules?.ladder || (await this.ctx.storage.get<number>("apnsUntil") ?? 0) <= Date.now())) {
       const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
       if (!await this.ctx.storage.get("rules")) return;
@@ -697,8 +722,10 @@ export class CallScheduler extends DurableObject<Env> {
     const periods = focusPeriods(starts);
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
+    const pendingAt = kept.filter(call => call.subject?.type === "action" || call.subject?.type === "before_event").at(-1)?.at;
     const remaining = kept.flatMap((call) => {
       if (call.test) return [call];
+      if (call.subject?.type === "action" || call.subject?.type === "before_event") return [];
       if (call.subject?.type === "on_track") return plan?.date === call.subject.date && plan.outlooks.length
         && plan.outlooks.every(row => row.outlook === "ok") ? [call] : [];
       if (call.subject?.type === "at_risk") {
@@ -723,10 +750,11 @@ export class CallScheduler extends DurableObject<Env> {
       }
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
-    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts.map(focusTime), now, await this.sentNudges(now), periods);
+    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts.map(focusTime), now,
+      await this.sentNudges(now), periods, pendingAt);
     const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
-    const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges];
-    await this.save(calls.filter(call => call.test || !rules?.ladder || (isAnchor(call.kind) && call.at <= now)
+    const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done, pendingAt) : []), ...nudges];
+    await this.save(calls.filter(call => call.test || !rules?.ladder || call.at === pendingAt || (isAnchor(call.kind) && call.at <= now)
       || !handled(rules, call, contacts, starts)));
   }
 
@@ -743,7 +771,7 @@ export class CallScheduler extends DurableObject<Env> {
   private async kept(now: number, handled?: Stored): Promise<Stored[]> {
     return upcoming(await this.stored(), now).filter((call) => {
       if (call.test || call.retry) return true;
-      if (!handled && this.handling && isAnchor(call.kind) && call.at <= now) return true;
+      if (!handled && this.handling && (isAnchor(call.kind) || call.subject) && call.at <= now) return true;
       if (call.subject?.type === "on_track" || call.subject?.type === "at_risk") return call.generation !== handled?.generation;
       if (call.reconsiderFrom === undefined) return false;
       // 判断の途中で同期が入ると、同じ見直しでも予約時刻は変わりうる。
