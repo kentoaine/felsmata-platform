@@ -18,6 +18,51 @@ extension TaskListingTests {
         return store
     }
 
+    @Test(arguments: [1, 3])
+    func upcomingShowsAtMostThreeDaysAndFiveEntriesUntilExpanded(perDay: Int) async throws {
+        let store = try #require(SampleData.store(scene: .firstPlan))
+        let now = store.sources.now()
+        let total = 4 * perDay
+        store.tasks = (0..<total).map { index in
+            let due = now.addingTimeInterval(Double((index / perDay + 1) * 86_400 + index * 60))
+            return TaskItem(id: UUID(), title: "項目\(index + 1)", dueAt: due, isPlannedToday: false, category: "", statusIsDone: false)
+        }
+        let limit = perDay == 1 ? 3 : 5
+        let view = NavigationStack { ScrollView { UpcomingView() } }
+            .environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 1800)
+        defer { window.isHidden = true }
+        func visible() -> [String] {
+            callScreenElements(in: host.view).compactMap(\.accessibilityLabel).filter { $0.contains("項目") }
+        }
+        try await waitUntil { !visible().isEmpty }
+        #expect(visible().count == limit)
+        #expect(visible().last?.hasSuffix("項目\(limit)") == true)
+        let more = try #require(callScreenElements(in: host.view).first { $0.accessibilityLabel == "あと\(total - limit)件を見る" })
+        try #require(more.accessibilityActivate())
+        try await waitUntil { visible().count == total }
+        let less = try #require(callScreenElements(in: host.view).first { $0.accessibilityLabel == "折りたたむ" })
+        try #require(less.accessibilityActivate())
+        try await waitUntil { visible().count == limit }
+    }
+
+    @Test func theReasonCardHidesTheReplyRowUntilClosed() async throws {
+        let store = try await promptedStore()
+        let prompt = try #require(store.startPrompt)
+        let view = NowCardView(card: store.nowCard).environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view)
+        defer { window.isHidden = true }
+        func labels() -> [String] { callScreenElements(in: host.view).compactMap(\.accessibilityLabel) }
+        #expect(!labels().contains(HomeCopy.notNow))
+        #expect(!labels().contains(HomeCopy.lighter))
+        #expect(!labels().contains("今日はここまで・休憩"))
+        await store.answerStartPrompt(prompt, reason: .tooBig)
+        host.view.layoutIfNeeded()
+        #expect(!labels().contains(HomeCopy.start))
+        store.replies.startPrompt = nil
+        try await waitUntil { labels().contains(HomeCopy.notNow) && labels().contains(HomeCopy.lighter) }
+    }
+
     @Test(arguments: [false, true])
     func tooBigAlwaysOpensTheStepEditor(withBrief: Bool) async throws {
         let store = try await promptedStore()

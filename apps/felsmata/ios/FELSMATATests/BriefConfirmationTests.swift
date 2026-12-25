@@ -23,6 +23,7 @@ struct BriefConfirmationTests {
         #expect(store.confirmations.count == 0)
         let brief = ["statement": "結果をまとめる", "deliverable": "発表資料", "assumptions": ["スライドは5枚", "図を入れる"]] as [String: Any]
         var task = try read(brief)
+        task.plannedAt = store.sources.now()
         store.tasks.append(task)
         #expect(store.confirmations.count == 1)
         let prompt = try #require(store.confirmations.briefs.first)
@@ -36,6 +37,33 @@ struct BriefConfirmationTests {
         task.statusIsDone = true
         store.tasks = [task]
         #expect(store.confirmations.count == 0)
+    }
+
+    @Test func onlyWorkPlacedTodayOrTomorrowNeedsItsBriefChecked() throws {
+        let now = try #require(Timestamp.parse("2026-12-31T02:00:00+09:00"))
+        let store = try #require(SampleData.store(server: SampleServer(now: now)))
+        let tasks = try (0..<6).map { _ in try read(["assumptions": ["図を入れる"]]) }
+        store.tasks = tasks
+        store.tasks[3].dueAt = now.addingTimeInterval(1800)
+        store.tasks[4].plannedAt = now.addingTimeInterval(86_400)
+        store.tasks[5].plannedAt = now.addingTimeInterval(2 * 86_400)
+        let start = now.timeIntervalSince1970 * 1000
+        let block = PlanBlock(kind: "focus", start: start, end: start + 600_000, taskId: tasks[0].id,
+                              stepId: tasks[0].actions.first?.id, title: "構成を作る")
+        let spread = [
+            SpreadDTO(taskId: tasks[1].id, days: [.init(date: "2026-12-31", actionCount: 1)], horizonComplete: true),
+            SpreadDTO(taskId: tasks[2].id, days: [.init(date: "2027-01-01", actionCount: 1)], horizonComplete: true)
+        ]
+        store.plan = DayPlanDTO(date: "2026-12-30", level: "usual", blocks: [block], events: [], windDownAt: now,
+                                bedtimeAt: now, sleepDebtMinutes: 0, spread: spread)
+        #expect(store.confirmations.briefs.map(\.taskID) == [tasks[0].id, tasks[1].id, tasks[4].id])
+        store.plan?.blocks = []
+        let action = try #require(tasks[0].actions.first)
+        store.plan?.decision = DayDecision(blocks: [.init(actionId: action.id, taskId: tasks[0].id, title: "構成",
+                                                         start: start, end: start + 600_000)])
+        #expect(store.confirmations.briefs.map(\.taskID) == [tasks[0].id, tasks[1].id, tasks[4].id])
+        store.planFailed = true
+        #expect(store.confirmations.briefs.map(\.taskID) == [tasks[4].id])
     }
 
     @Test func acceptanceSurvivesRelaunchOnlyForThatOwnerAndDoesNotStoreTheWords() throws {
