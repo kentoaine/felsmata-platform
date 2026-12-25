@@ -525,6 +525,18 @@ describe("通話の終了処理", () => {
     ] });
   });
 
+  it("英単語が並ぶ題名も通話後の抽出に渡し、進捗を既存タスクに結び付けられるようにする", async () => {
+    const task = openTask("Google Docs でレポートを書く");
+    task.goal = "Google Drive で共有する";
+    const asked = stubUpstreams();
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { openTasks: [task] });
+    const response = await finish(db, { transcript: "本人: 下書きが進んだ。" });
+    expect(response.status).toBe(200);
+    expect(asked[0]?.system).toContain(JSON.stringify({
+      id: task.id, title: task.title, dueAt: null, goal: task.goal, remainingActions: 1, nextAction: task.title,
+    }));
+  });
+
   it.each(["morning", "manual", "nudge", "checkin", "evening"])("%s の個数の合意に余裕の値・理由を混ぜない", async kind => {
     const sensitive = "余裕の目安は低め、回復の傾向を見て今日は1個にした";
     const task = openTask("見出しを決める");
