@@ -438,9 +438,21 @@ describe("本人の操作", () => {
       expect(await response.json()).toEqual({ next });
       expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true, reason }]);
     }
-    expect((await post("not-started", { actionId })).status).toBe(404);
+    expect(await (await post("not-started", { actionId })).json()).toEqual({ next: "keep" });
     expect((await post("not-started", { actionId: crypto.randomUUID(), reason: "too_big" })).status).toBe(404);
     expect(db).not.toHaveBeenCalled();
+  });
+
+  it("今はしないの再送は、行動が計画から消えた後も keep を返し、記録を変えない", async () => {
+    const { object, post, values } = await setup();
+    vi.setSystemTime(at(30));
+    fakeDb();
+    expect((await post("not-started", { actionId })).status).toBe(200);
+    await object.setRules(rules(empty));
+    const retried = await post("not-started", { actionId });
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toEqual({ next: "keep" });
+    expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true }]);
   });
 
   it("計画に残る行動でも最初の理由と次の手を保つ", async () => {

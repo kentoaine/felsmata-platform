@@ -280,7 +280,7 @@ export class CallScheduler extends DurableObject<Env> {
         entry = { actionId, at: block.start, started: false };
         starts.push(entry);
       }
-      if (!entry || (!block && (!entry.declined || !reason))) return;
+      if (!entry || (!block && !entry.declined)) return;
       const first = !entry.declined;
       if (first || (reason && !entry.reason)) {
         entry.declined = true;
