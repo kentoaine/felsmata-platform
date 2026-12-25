@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "./db";
 import { suitableMemory } from "./life-context";
+import { containsPersonalData } from "./personal-data";
 import { compact } from "./placement-rule";
 import { generatedQuestion, siblingKey, validNodeText } from "./task-tree";
 
@@ -10,6 +11,12 @@ const storedQuestion = z.object({ question: z.string(), answer: z.string().nulla
 const asksGoalOrTime = /何ができたら|どうなったら|終わりにする|完了の基準|ゴールは|いつまで|締切|期限|何分|何時間|所要時間|(?:どのくらい|どれくらい)(?:の?時間|かか)/u;
 const openEnded = /^(?:その他|ほか|わからない|分からない|未定|なし|特になし)$/u;
 const asksSchedule = /何時|いつ(?!も)|何曜|どの曜日|作業枠|時間帯|(?:開始|着手|作業)(?:の)?(?:時刻|時間|日[時程]?)|(?:\d{1,2}|[一二三四五六七八九十]+)時(?!間)|\d{1,2}:\d{2}|^(?:朝|昼|夕方|夜|午前中?|午後|今日|明日|明後日)(?:から|[にで])?$/u;
+
+export function validAssumption(value: string) {
+  const text = compact(value);
+  return validNodeText(value) && suitableMemory(value) && !containsPersonalData(value)
+    && !asksSchedule.test(text) && !/(?:\d{1,2}月\d{1,2}日|\d{4}[-/]\d{1,2}[-/]\d{1,2}|[月火水木金土日]曜|空き時間)/u.test(text);
+}
 
 const asking = [
   `questions は、答えによって木が大きく変わる点があるときだけ、最大${String(QUESTION_LIMITS.questions)}つ作ります。無ければ空の配列にします。`,

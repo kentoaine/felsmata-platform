@@ -1,0 +1,187 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { TaskWithTree } from "../src/models";
+import { fakeNode, project } from "./fake-task-tree";
+import { action, goal, modelResult, now, setup, simple, taskRow } from "./task-tree-api";
+
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+const report = {
+  ...simple,
+  goal: "課題文と照らして本文の抜けがない",
+  brief: { statement: "河川演習の観察記録を図入りのレポートにまとめる", deliverable: "図を添えたレポート", assumptions: ["図は一枚"] },
+  nodes: [
+    action("read", "配布資料の設問と提出条件を抜き出す", null, { after: [], needs: ["配布資料"] }),
+    action("plot", "観察記録から水位の図を起こす", null, { after: ["read"], needs: ["観察記録"], minutes: 30 }),
+    action("write", "水位の図から読み取れる変化を書く", null, { after: ["plot"], aiAssist: "prep", minutes: 45 }),
+    action("colors", "図の配色をそろえる", null, { after: ["plot"], skippable: true }),
+    action("check", "設問と本文を照らして抜けを直す"),
+  ],
+};
+
+const requestBody = z.object({ messages: z.array(z.object({ role: z.string(), content: z.string() })) });
+function messages(init: RequestInit | undefined) {
+  if (typeof init?.body !== "string") throw new Error("missing request");
+  return requestBody.parse(JSON.parse(init.body)).messages;
+}
+
+describe("一度の分解で得た理解と行動", () => {
+  it("金曜締切の「レポート」を確認済みの記憶で具体化し、保存した依存・省略可否・条件を詳細で読める", async () => {
+    const row = taskRow({
+      title: "レポート", due_at: "2026-12-11T14:59:00.000Z", planned_at: "2026-12-10T03:00:00.000Z",
+      source: "import", origin: { kind: "document", label: "課題", excerpt: "河川演習のレポートを1600字で。抜粋だけの合言葉" },
+    });
+    const fact = { id: crypto.randomUUID(), kind: "long", body: "河川演習では観察記録から水位を図にする", expires_at: null,
+      context_kind: "fact", context: null, created_at: now };
+    const state = setup({ rows: [row], answer: report, context: { related: [fact] },
+      env: { ANTHROPIC_API_KEY: "fixture", ANTHROPIC_MODEL: "fixture" } });
+    const path = "/tasks/" + row.id;
+    const result = await (await state.post(path + "/decompose", {})).json<TaskWithTree>();
+    expect(result).toMatchObject({ decompose_failed: false, brief: report.brief, title: "レポート" });
+    expect(result.fm_task_questions.map(q => q.question)).toEqual(["どんなレポート？"]);
+    expect(state.model).toHaveBeenCalledOnce();
+    expect(state.model.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/chat/completions");
+    expect(state.modelInput().input).toMatchObject({ title: "レポート", goal: "", context: { memories: [{ body: fact.body }] } });
+    expect(state.model.mock.calls[0]?.[1].body).not.toMatch(/1600字|合言葉|2026-12|due_at|planned_at|actual_seconds|multiplier/u);
+    expect(state.requested.join(" ")).not.toContain("fm_action_actuals");
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: { brief: report.brief, nodes: [
+      { after: [], needs: ["配布資料"] }, { after: ["read"] }, { after: ["plot"] }, { skippable: true }, { key: "check" },
+    ] } }]);
+    const [read, plot, write, optional, last] = result.fm_task_nodes;
+    expect(read).toMatchObject({ after: [], needs: ["配布資料"], skippable: false });
+    expect(plot).toMatchObject({ after: [read?.id], minutes: 30, needs: ["観察記録"] });
+    expect(write).toMatchObject({ after: [plot?.id], ai_assist: "prep", minutes: 45 });
+    expect(optional).toMatchObject({ after: [plot?.id], skippable: true, needs: [] });
+    expect(last).not.toHaveProperty("after");
+    expect(row.fm_task_nodes[2]?.after_ids).toEqual([plot?.id]);
+    expect(await (await state.send(path, "GET")).json()).toEqual(result);
+  });
+
+  it("本人が訂正した前提で作成直後でも分け直せる。分類待ちでも止めず、訂正はモデルの推測より優先する", async () => {
+    const row = taskRow({ title: "レポート", brief: report.brief, created_at: new Date().toISOString() });
+    fakeNode(row, "配布資料を開く");
+    const questions = [{ id: crypto.randomUUID(), task_id: row.id, question: "どんなレポート？", position: 0,
+      options: ["設問を解く", "実験と考察", "文章で論じる"], answer: null, closed_at: null }];
+    const answer = { ...report, kind: "report" };
+    const state = setup({ rows: [row], questions, answer });
+    const assumptions = ["文章で論じる", "図は二枚"];
+    const path = "/tasks/" + row.id + "/decompose";
+    const result = await (await state.post(path, { assumptions })).json<TaskWithTree>();
+    expect(state.modelInput().input).toMatchObject({ title: "レポート", goal: "", assumptions, kind: "report" });
+    expect(state.model.mock.calls[0]?.[1].body).not.toContain("図は一枚");
+    expect(result.brief?.assumptions).toEqual(assumptions);
+    expect(result.fm_task_questions).toHaveLength(1);
+    expect(row.brief?.assumptions).toEqual(assumptions);
+    expect(state.rpcBodies).toHaveLength(1);
+    const cleared = await (await state.post(path, { assumptions: [] })).json<TaskWithTree>();
+    expect(cleared.brief?.assumptions).toEqual([]);
+    expect(state.rpcBodies).toHaveLength(2);
+  });
+
+  it("前回の前提を自動の再生成には渡さない", async () => {
+    const row = taskRow({ brief: report.brief });
+    const state = setup({ rows: [row] });
+    await state.post("/tasks/" + row.id + "/decompose", {});
+    expect(state.modelInput().input).not.toHaveProperty("assumptions");
+    expect(state.model.mock.calls[0]?.[1].body).not.toContain("図は一枚");
+  });
+
+  it.each([[" "], ["あ".repeat(201)], ["一", "二", "三", "四"], ["作業時間は20分"], ["金曜日に作業"], ["2026-12-11"]])(
+    "訂正が上限や送信範囲を外れるときは送らない %#", async (...assumptions) => {
+      const row = taskRow();
+      const state = setup({ rows: [row] });
+      expect((await state.post("/tasks/" + row.id + "/decompose", { assumptions })).status).toBe(400);
+      expect(state.model).not.toHaveBeenCalled();
+      expect(state.rpcBodies).toEqual([]);
+    },
+  );
+
+  it("訂正後に2回とも検査に落ちたら、元の木と本人の訂正を残す", async () => {
+    const row = taskRow({ brief: report.brief });
+    const first = fakeNode(row, "手元の資料を開く");
+    const state = setup({ rows: [row], answer: { ...report, nodes: [action("a", "調べる")] } });
+    const assumptions = ["図は二枚"];
+    const result = await (await state.post("/tasks/" + row.id + "/decompose", { assumptions })).json<TaskWithTree>();
+    expect(result).toMatchObject({ decompose_failed: true, fm_task_nodes: [{ id: first.id }], brief: { ...report.brief, assumptions } });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(state.rpcBodies).toEqual([]);
+  });
+
+  it("確定済みの行動だけで足りるときも木に触れず理解を保存する", async () => {
+    const row = taskRow();
+    const fixed = fakeNode(row, "本文を書く", { origin: "user" });
+    const state = setup({ rows: [row], answer: { ...simple, nodes: [] } });
+    const result = await (await state.post("/tasks/" + row.id + "/decompose", { assumptions: ["本文だけ"] })).json<TaskWithTree>();
+    expect(state.rpcBodies).toEqual([]);
+    expect(result).toMatchObject({ brief: { assumptions: ["本文だけ"] }, fm_task_nodes: [{ id: fixed.id }], decompose_failed: false });
+  });
+});
+
+describe("分解の検査と一度だけの直し", () => {
+  it("木の順を暗黙に使う行動との循環を理由付きで返し、直った木だけを保存する", async () => {
+    const bad = { ...simple, nodes: [
+      action("a", "設問を開く", null, { after: ["b"] }), action("b", "設問を抜き出す"),
+    ] };
+    const state = setup({ answer: simple });
+    state.model.mockResolvedValueOnce(modelResult(bad));
+    const result = await (await state.post("/tasks", { title: "資料" })).json<TaskWithTree>();
+    expect(result.decompose_failed).toBe(false);
+    expect(state.model).toHaveBeenCalledTimes(2);
+    const first = messages(state.model.mock.calls[0]?.[1]);
+    const repaired = messages(state.model.mock.calls[1]?.[1]);
+    expect(repaired.slice(0, 2)).toEqual(first);
+    const repair = z.object({
+      previousOutput: z.unknown(), violations: z.array(z.object({ code: z.string(), path: z.string(), fix: z.string() })),
+    }).parse(JSON.parse(repaired[2]?.content ?? "null"));
+    expect(repair).toMatchObject({ previousOutput: bad, violations: [{ code: "dependency_cycle", path: "nodes" }] });
+    expect(repair.violations[0]?.fix).toContain("循環");
+    expect(state.rpcBodies).toHaveLength(1);
+    expect(result.fm_task_nodes.map(n => n.title)).toEqual(["資料を送る"]);
+  });
+
+  it.each([
+    [action("a", "設問を開く", null, { after: ["other"] })],
+    [action("a", "設問を開く", null, { after: [crypto.randomUUID()] })],
+    [action("a", "設問を開く", null, { after: ["a"] })],
+    [goal("g", "構成"), action("a", "設問を開く", "g", { after: ["g"] })],
+    [action("a", "設問を開く", null, { after: ["b", "b"] }), action("b", "要件を書く", null, { after: [] })],
+    [action("a", "設問を開く", null, { after: ["b"] }), action("b", "要件を書く", null, { after: ["a"] })],
+    [action("a", "設問を開く", null, { needs: ["一", "二", "三", "四"] })],
+    [action("a", "設問を開く", null, { needs: [""] })],
+    [action("a", "設問を開く", null, null)],
+    [action("a", "調べる。")], [action("a", "進める")], [action("a", "作業する")],
+    Array.from({ length: 14 }, (_, i) => action("a" + String(i), "設問" + String(i) + "の回答を書く", null, { minutes: 180 })),
+  ])("依存・必要条件・見積もり・具体性の違反を保存しない %#", async (...nodes) => {
+    const state = setup({ answer: { ...simple, nodes } });
+    const result = await (await state.post("/tasks", { title: "資料" })).json<TaskWithTree>();
+    expect(result).toMatchObject({ decompose_failed: true, fm_task_nodes: [{ title: "資料" }] });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(state.rpcBodies).toEqual([]);
+  });
+
+  it("確定した行動と、統合した重複の行動を参照でき、修正依頼に内部 ID を出さない", async () => {
+    const row = taskRow();
+    const fixed = fakeNode(row, "原稿を確認する", { origin: "user" });
+    project(row);
+    const state = setup({ rows: [row], answer: { ...simple, nodes: [
+      action("a", "見出しを並べる", null, { after: ["fixed_1"] }),
+      action("alias", " 見出しを並べる ", null, { after: ["fixed_1"] }),
+      action("b", "本文を書き出す", null, { after: ["alias"] }),
+    ] } });
+    state.model.mockResolvedValueOnce(modelResult({ ...simple, nodes: [action("a", "調べる")] }));
+    const result = await (await state.post("/tasks/" + row.id + "/decompose", {})).json<TaskWithTree>();
+    expect(result.fm_task_nodes).toMatchObject([
+      { id: fixed.id }, { after: [fixed.id] }, { after: [result.fm_task_nodes[1]?.id] },
+    ]);
+    for (const [, init] of state.model.mock.calls) expect(init.body).not.toContain(fixed.id);
+  });
+
+  it("独立する行動を後ろに書いた場合は前方から参照できる", async () => {
+    const state = setup({ answer: { ...simple, nodes: [
+      action("a", "資料を提出する", null, { after: ["b"], skippable: true, aiAssist: "prep" }),
+      action("b", "資料をそろえる", null, { after: [] }),
+    ] } });
+    const result = await (await state.post("/tasks", { title: "資料" })).json<TaskWithTree>();
+    expect(result.fm_task_nodes[0]).toMatchObject({ after: [result.fm_task_nodes[1]?.id], ai_assist: "none", skippable: false });
+  });
+});
