@@ -36,6 +36,19 @@ export function decideDay(input: EngineInput): DayDecision {
 export function projectSchedule(input: EngineInput) {
   const days = planningDays(input);
   const result = project(input, days);
+  if (days.today.capacity.source !== "legacy") {
+    const placed = new Map<string, number>();
+    for (const { blocks } of [result.decision, ...result.futureDecisions]) {
+      for (const b of blocks) placed.set(b.taskId, (placed.get(b.taskId) ?? 0) + duration(b));
+    }
+    for (const row of result.decision.outlooks) {
+      if (row.outlook === "unknown") continue;
+      const left = row.remainingMinutes - (placed.get(row.taskId) ?? 0);
+      if (left <= row.shortageMinutes) continue;
+      row.shortageMinutes = left;
+      if (row.outlook !== "overdue") row.outlook = "short";
+    }
+  }
   result.decision.milestones = milestonesFor(input, days, result);
   return result;
 }
@@ -76,7 +89,7 @@ function decide(input: EngineInput, days: PlanningDays): DayDecision {
   const { blocks, conflicts } = plan;
   const held = heldActions(plan);
   return {
-    blocks, next: nextFor(plan), bands: days.today.bands, capacity: days.today.capacity, milestones: [],
+    blocks, next: nextFor(plan), bands: days.today.bands, capacity: days.today.capacity, milestones: [], alternatives: [],
     restKnown: !days.today.capacity.missing.includes("sleep"),
     outlooks: outlooksFor(plan, held), held, conflicts, limitMinutes: Math.floor(days.today.limits.total),
     usedMinutes: input.doneMinutesToday + spent(blocks),

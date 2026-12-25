@@ -245,6 +245,12 @@ export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: 
   const undated = input.undatedToday?.minutes ?? 0;
   const shares = { near: 0, flexible: -Math.max(0, input.doneMinutesToday - undated) };
   const placed = placeRequired(schedule, fixed, due);
+  const target = input.targetToday;
+  if (target) {
+    const row = placed.find(d => d.task.id === target.taskId);
+    const booked = spent(schedule.blocks.filter(b => b.taskId === target.taskId));
+    if (row && target.minutes > booked) row.added += fill(schedule, row.task, target.minutes - booked, { must: false });
+  }
   for (const [i, d] of due.entries()) {
     const row = placed[i];
     if (row && d.advance > d.must && d.advance > row.added) {

@@ -10,6 +10,7 @@ import { milestonesFor } from "./milestones.js";
 import type { DayDecision, DayWindow, EngineInput, Projection } from "./types.js";
 
 export type Violation =
+  | { date: string; kind: "invalid_change" | "displaced"; taskId: string }
   | { date: string; kind: "milestone"; taskId: string; goalId: string }
   | { date: string; kind: "daily_limit" | "cognitive_limit" | "physical_limit"; excessMinutes: number }
   | { date: string; kind: "deadline" | "order" | "wind_down" | "busy" | "overlap" | "invalid_block"; actionId: string };

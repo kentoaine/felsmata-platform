@@ -1,5 +1,5 @@
 import {
-  ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, needOf, taskKindSpec,
+  ACTION_MINUTES, actionMinutes, demandForLoad, effortRatios, estimateTask, fitToPhase, reviewWork, taskKindSpec,
   type ActionWork, type Demand, type EffortSample, type PhaseWeight, type TaskLoad,
 } from "@felsmata/rhythm";
 import { z } from "zod";
@@ -10,7 +10,6 @@ import { writtenQuantity } from "./task-kind-text";
 import { inRangeQuantity, isTaskKind } from "./task-plan";
 
 export const loadFor: Record<Demand, TaskLoad> = { 1: "light", 2: "normal", 3: "heavy" };
-const REVIEW_SHARE: Record<Demand, number> = { 1: 1 / 4, 2: 1 / 3, 3: 1 / 2 };
 const RECENT_ACTIONS = 6;
 const MIN_COMPARABLE = 3;
 const MAX_SIZE_RATIO = 1.5;
@@ -84,10 +83,7 @@ function effortRatio(ratios: ReadonlyMap<string, number>, kind: PlanningTask["ki
 }
 
 export function reviewAfterPreparation(task: PlanningTask, action: ActionWork): ActionWork {
-  const fixedStart = action.order === 0 && !!task.planned_at;
-  const keepMinutes = fixedStart || action.aiAssist !== "prep" || personalEstimate(action.minutesSource);
-  const minutes = keepMinutes ? action.minutes : actionMinutes(Math.ceil(action.minutes * REVIEW_SHARE[needOf(action)]));
-  return { ...action, minutes, aiAssist: "none" };
+  return reviewWork(action, action.order === 0 && !!task.planned_at);
 }
 
 /** 終えていない行動を木の順番で返す。大きさの無い行動は、工程表、タスクの負荷、既定の順に補う。 */

@@ -10,6 +10,7 @@ export interface DayWindow {
   free: FreeWindow[];
   freeMinutes: number;
   windDown: number;
+  bedtime?: number;
   dayStart: number;
   capacity: Capacity;
   agreed?: EngineInput["agreed"];
@@ -22,6 +23,7 @@ export interface EngineTask {
   workUntil?: number;
   notBefore?: number;
   horizonComplete?: boolean;
+  teamLinked?: boolean;
   actions: ActionWork[];
 }
 
@@ -31,6 +33,9 @@ export interface EngineInput {
   date: string;
   days: DayWindow[];
   tasks: EngineTask[];
+  targetToday?: { taskId: string; minutes: number };
+  calendarChecked?: boolean;
+  preparationAllowed?: boolean;
   agreed: { actionId: string; start: number; minutes: number; startOnly?: boolean }[];
   places?: (FreeWindow & { kind: ActionPlace | "other" })[];
   doneMinutesToday: number;
@@ -88,9 +93,20 @@ export interface Milestone {
   slackDays: number;
 }
 
+type Adjustment =
+  | { kind: "earlier"; minutesToday: number }
+  | { kind: "place"; toPlace: string; minutesToday: number }
+  | { kind: "scope"; dropIds: string[] }
+  | { kind: "deadline"; extendDays: number }
+  | { kind: "prep" | "split" | "move" | "team" };
+
+export type Alternative = Adjustment & { taskId: string; resolves: boolean; shortageAfter: number };
+export type PlanChange = { taskId: string } & (Adjustment | { kind: "decline"; actionId?: string; until?: number });
+
 export interface DayDecision {
   capacity: Capacity;
   milestones: Milestone[];
+  alternatives: Alternative[];
   blocks: Placed[];
   next: Next;
   bands: (FreeWindow & { band: Band })[];

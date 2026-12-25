@@ -1,9 +1,10 @@
-import type { ActionWork, Demand } from "../action-work.js";
+import { actionMinutes, type ActionWork, type Demand } from "../action-work.js";
 import type { Band } from "./types.js";
 
 export const SMALLEST_PIECE = 10;
 export const SHORT_ACTION = 25;
 export const RUN_MINUTES = 50;
+const REVIEW_SHARE: Record<Demand, number> = { 1: 1 / 4, 2: 1 / 3, 3: 1 / 2 };
 
 export function minimumPiece(action: ActionWork, remaining = action.minutes) {
   return action.splittable && remaining >= 2 * SMALLEST_PIECE ? SMALLEST_PIECE : remaining;
@@ -11,6 +12,12 @@ export function minimumPiece(action: ActionWork, remaining = action.minutes) {
 
 export function needOf({ demand: { cognitive, physical } }: ActionWork): Demand {
   return cognitive > physical ? cognitive : physical;
+}
+
+export function reviewWork(action: ActionWork, fixedStart: boolean): ActionWork {
+  const keep = fixedStart || action.aiAssist !== "prep" || action.minutesSource === "stated" || action.minutesSource === "observed";
+  const minutes = keep ? action.minutes : actionMinutes(Math.ceil(action.minutes * REVIEW_SHARE[needOf(action)]));
+  return { ...action, minutes, aiAssist: "none" };
 }
 
 export interface PieceRequest {
