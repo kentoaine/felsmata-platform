@@ -39,7 +39,26 @@ function hasWindow(input: EngineInput, task: EngineTask, action: ActionWork, day
     && day.free.some(w => duration(w) >= minimum) && selectBlock(input, day, [], request));
 }
 
-function lastWindowMinutes({ input, days, blocks }: Schedule, task: EngineTask) {
+function prefixBeforeTomorrow(schedule: Schedule, task: EngineTask, action: ActionWork, prefix: number) {
+  const { days, input, blocks } = schedule;
+  const tomorrow = days.future[0];
+  if (!tomorrow || action.splittable || action.minutes <= RUN_MINUTES || days.today.capacity.source === "legacy"
+    || prefix <= 0 || roomForAction(tomorrow.limits, action) < action.minutes) return 0;
+  if (hasWindow(input, task, action, days.future.slice(1))) return 0;
+  const last = selectBlock({ ...input, now: tomorrow.start, ease: {} }, tomorrow, [], {
+    task, action, budget: action.minutes, must: true, harder: false, latestFit: true,
+  });
+  if (!last) return 0;
+  const free = tomorrow.free.reduce((sum, w) => sum + Math.max(0, Math.min(w.end, last.start - BREAK) - w.start), 0);
+  const room = Math.floor(Math.min(free / MINUTE, tomorrow.limits.total - action.minutes));
+  if (!action.after) return Math.max(0, prefix - room);
+  const prior = ancestors(task, action.after);
+  const work = task.actions.reduce((sum, a) => sum + (prior.has(a.id) ? remaining(blocks, a) : 0), 0);
+  return Math.max(0, work - room);
+}
+
+function lastWindowMinutes(schedule: Schedule, task: EngineTask) {
+  const { input, days, blocks } = schedule;
   let prefix = 0, required = 0;
   const last: string[] = [];
   for (const action of task.actions) {
@@ -50,11 +69,11 @@ function lastWindowMinutes({ input, days, blocks }: Schedule, task: EngineTask) 
     if (!hasWindow(input, task, pending, days.hopeful) && hasWindow(input, task, pending, [days.today])) {
       if (action.after) last.push(action.id);
       else required = prefix;
-    }
+    } else required = Math.max(required, prefixBeforeTomorrow(schedule, task, pending, prefix - left));
   }
   if (last.length) {
     const needed = ancestors(task, last);
-    return task.actions.reduce((sum, a) => sum + (needed.has(a.id) ? remaining(blocks, a) : 0), 0);
+    return Math.max(required, task.actions.reduce((sum, a) => sum + (needed.has(a.id) ? remaining(blocks, a) : 0), 0));
   }
   return required;
 }

@@ -1,9 +1,25 @@
 import { expect, it } from "vitest";
-import { decideDay, legacyCapacity, planDayStart, projectSchedule, type EngineTask } from "../../src/index.js";
+import { decideDay, estimateCapacity, legacyCapacity, planDayStart, projectSchedule, verifyDecision, type EngineTask } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 
 const due = at(17, 0, 41);
 const weeks = Array.from({ length: 42 }, (_, i) => day(i));
+
+it.each([true, false])("翌朝150分が125分の最後の機会なら前提と休憩のために今日110分進める（明示した依存 %s）", explicit => {
+  const capacity = estimateCapacity({ version: 1 });
+  const days = ([[210, 100], [150, 170], [70, 210]] as const).map(([am, pm], i) => day(i, {
+    capacity, free: [window(at(9, 0, i), am), window(at(14, 0, i), pm)],
+  }));
+  const steps = [action("a", 75, 3), action("a", 50, 1, 1), { ...action("a", 125, 3, 2), splittable: false }];
+  const actions = steps.map((a, i) => explicit ? { ...a, after: i ? ["a" + String(i - 1)] : [] } : a);
+  const plan = input({ now: at(9), days, tasks: [task("a", at(17, 0, 2), ...actions)] });
+  const result = projectSchedule(plan);
+  expect(result.decision.outlooks[0]).toMatchObject({ todayMinutes: 110, shortageMinutes: 0 });
+  expect(result.futureDecisions[0]?.blocks).toMatchObject([
+    { actionId: "a1", end: at(9, 15, 1) }, { actionId: "a2", start: at(9, 25, 1), end: at(11, 30, 1) },
+  ]);
+  expect(verifyDecision(plan, result)).toEqual([]);
+});
 
 it("全期間の配置に明日の開始指定と時間の好みを使い、同じ条件での単日の結果と一致する", () => {
   const tasks = [task("a", at(20, 0, 1), action("a")), task("b", at(20, 0, 1), action("b"))];
