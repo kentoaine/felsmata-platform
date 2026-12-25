@@ -7,6 +7,7 @@ struct DayDecision: Codable, Equatable {
     var bands: [Span] = []
     var restKnown = true
     var outlooks: [Outlook] = []
+    var alternatives: [Alternative] = []
     var milestones: [Milestone] = []
     var limitMinutes: Int?
     var usedMinutes: Int?
@@ -123,6 +124,7 @@ extension DayDecision {
         bands = try fields.decodeReadable(forKey: .bands)
         restKnown = try fields.decodeIfPresent(Bool.self, forKey: .restKnown) ?? true
         outlooks = try fields.decodeReadable(forKey: .outlooks)
+        alternatives = (try? fields.decodeReadable(forKey: .alternatives)) ?? []
         milestones = try fields.decodeReadable(forKey: .milestones)
         limitMinutes = try fields.decodeIfPresent(Double.self, forKey: .limitMinutes).map { Int($0) }
         usedMinutes = try fields.decodeIfPresent(Double.self, forKey: .usedMinutes).map { Int($0) }

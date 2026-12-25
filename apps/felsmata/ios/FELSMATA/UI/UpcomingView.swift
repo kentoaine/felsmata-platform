@@ -7,7 +7,9 @@ struct UpcomingView: View {
     var body: some View {
         let days = store.upcomingDays
         let shortage = store.shortage.flatMap { risk in
-            store.question?.taskId == risk.taskId && store.question?.topic == .shortage ? nil : risk
+            let task = store.task(risk.taskId)
+            let choices = task.flatMap { store.plan?.decision?.choices(for: $0) } ?? []
+            return choices.isEmpty && store.question?.taskId == risk.taskId && store.question?.topic == .shortage ? nil : risk
         }
         if !days.isEmpty || shortage != nil {
             VStack(alignment: .leading, spacing: 12) {

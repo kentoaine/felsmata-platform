@@ -126,6 +126,13 @@ struct SamplePlanner {
         }
         if let until = input.tiredAt?.addingTimeInterval(15 * 60), until > now { decision.next = .rest(until: until) }
         decision.outlooks = outlooks(open, declined: declined, urgent: urgent)
+        if scene == .firstPlan, let risk = decision.outlooks.first, risk.shortageMinutes > 0 {
+            decision.alternatives = [
+                .init(taskId: risk.taskId, kind: .earlier, resolves: true, shortageAfter: 0, minutesToday: risk.shortageMinutes),
+                .init(taskId: risk.taskId, kind: .place, resolves: false, shortageAfter: 10, minutesToday: 30, toPlace: "図書館"),
+                .init(taskId: risk.taskId, kind: .move, resolves: true, shortageAfter: 0),
+            ]
+        }
         if scene == .norecord, !answered {
             decision.question = .init(id: Self.question, text: "「講義」は毎週ある？", options: [
                 .init(id: "weekly", label: "毎週ある", outcome: "来週から、この時間に作業を置かない"),
@@ -143,7 +150,8 @@ struct SamplePlanner {
     }
 
     private func outlooks(_ open: [TaskDTO], declined: Set<UUID>, urgent: Int) -> [DayDecision.Outlook] {
-        guard scene == .short || scene == .night, open.indices.contains(urgent), let due = open[urgent].dueAt else { return [] }
+        guard scene == .short || scene == .night || scene == .firstPlan, open.indices.contains(urgent),
+              let due = open[urgent].dueAt else { return [] }
         let freed = open.enumerated().filter { $0.offset != urgent }.flatMap { $0.element.fmTaskNodes ?? [] }
             .filter { declined.contains($0.id) }.reduce(0) { $0 + (Self.sizes[$1.title]?.minutes ?? 0) }
         let shortage = max(0, 40 - freed)

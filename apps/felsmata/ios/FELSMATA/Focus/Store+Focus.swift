@@ -70,10 +70,14 @@ extension Store {
     }
 
     /// `offered` は通知に書いた分数。計画に同じ行動があれば、いまの計画の分数を使う。
-    func startFocus(on taskID: UUID, nodeID: UUID, offered: Int? = nil, now: Date = .now) {
+    func startFocus(on taskID: UUID, nodeID: UUID, offered: Int? = nil, chosenMinutes: Int? = nil, now: Date = .now) {
         guard !editingTrees.contains(taskID), let task = task(taskID), let action = task.pendingAction(nodeID) else { return }
         let target = FocusTarget(taskID: taskID, nodeID: nodeID)
-        let length = focusLength(of: target, offered: offered)
+        var length = focusLength(of: target, offered: offered)
+        if let chosenMinutes, chosenMinutes > 0 {
+            let minutes = min(chosenMinutes, FocusSessionLog.allowedMinutes.upperBound)
+            length = (minutes, length.more || minutes < (action.minutes ?? length.minutes))
+        }
         focusTracker.start(target, titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now),
                            minutes: length.minutes, more: length.more)
         syncFocusEffects()

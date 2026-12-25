@@ -95,11 +95,12 @@ extension Store {
     }
 
     /// 足りない締切のために、後に回せる行動を今日の間だけ計画から外す。開始を決めてあった物も含む。
-    func setAsideOthers(for outlook: DayDecision.Outlook) async {
+    func setAsideOthers(for outlook: DayDecision.Outlook, actionID: UUID? = nil) async {
         let now = sources.now()
         let before = plan
         let others = (plan?.decision?.blocks ?? []).filter { piece in
-            piece.taskId != outlook.taskId && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon }
+            (actionID == nil || piece.actionId == actionID) && piece.taskId != outlook.taskId
+                && !piece.reasons.contains { $0.kind == .mustToday || $0.kind == .dueSoon }
                 && (!piece.agreed || task(piece.taskId)?.dueAt.map { $0 > max(outlook.dueDate, now.addingTimeInterval(86_400)) } != false)
         }
         guard !others.isEmpty, let endOfDay = LifeBlockSchedule.planWindow(now: now)?.upperBound else {
