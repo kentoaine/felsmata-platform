@@ -20,6 +20,7 @@ const direct = [
   "もう電話してこんで", "今日は電話かけんといて", "電話はやめてほしい", "ごめん、今日は電話やめて",
   "今日はもう電話しないでほしい", "お願いだから電話しないで", "電話しないでって言ったよね", "着信を止めて",
   "今日は鳴らさないで", "電話はしないでね", "もう電話やめてくれる？", "今日はもう電話しないでもらえる？",
+  "電話は今日はもう結構です", "通話は今日はいらんよ", "今日はもう電話はええから",
   "通話はいらん", "コールは結構です", "電話は勘弁して", "もう電話してこないで", "鳴らさんといて",
 ];
 
@@ -146,4 +147,15 @@ it.each([["電話せんといて", "alert"], ["はい", "voip"]])("8:25 の電�
   expect((await finish("本人: " + reply, object)).status).toBe(200);
   await advance(840);
   expect(sent.slice(1)).toEqual([[125, mode], [305, mode], [780, mode]]);
+});
+
+it.each(["電話はもういいかな？", "コールはちょっと…"])("静音かどうか迷う「%s」は一度確認する", async line => {
+  const { turn } = await liveCall(true);
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+  const first = human(line);
+  const response = await turn(first);
+  expect(response.text).toBe(ask);
+  expect(response.tools).toEqual([]);
+  const yes = await turn(first, character(response.text), human("はい"));
+  expect(yes.text).toBe(quiet);
 });

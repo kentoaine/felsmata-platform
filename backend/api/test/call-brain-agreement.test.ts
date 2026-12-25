@@ -23,10 +23,11 @@ const clear = [
   "そうしよう", "分かった", "うん、分かった", "いいです",
   "それでええわ", "いいよ〜", "おけ", "りょうかい",
   "オーケー", "うんうん", "それでいこう", "了解",
-  "いいよ、お願い",
+  "いいよ、お願い", "うん、その時間でお願い", "了解しました", "はい、その時刻でいいです",
 ];
 const confirm = ["はいはい", "大丈夫", "いいね", "そうかも"];
-const repeat = ["うーん", "うん？", "はい？", "ええ"];
+const repeat = ["うーん", "うん？", "はい？", "ええ", "えっ、何時って？", "えっ、もう一回？",
+  "うーん、どうしようかな", "それにするってこと？"];
 
 for (const short of [true, false]) {
   it.each(clear)(`言い切った「%s」を同じ案への承諾として照合する。${short ? "短い通話" : "通常の通話"}`, async line => {
@@ -89,14 +90,14 @@ it.each(["待って、もう一つある", "先生との約束はキャンセル
     expect(items?.[0]?.needsConfirmation).toBeUndefined();
   });
 
-it.each(["やっぱりやめる", "さっきのは無しで", "その案はキャンセルして", "取り消して"])(
+it.each(["やっぱりやめる", "さっきのは無しで", "その案はキャンセルして", "取り消して", "さっきの案はキャンセルで"])(
   "本人が取り消したときだけ確認項目を外す %s", async line => {
     const { review, turn, offer, first } = await proposal(false);
     await turn(first, character(offer.text), human("はい"));
     expect(await review("はい\n本人: " + line)).toEqual([]);
   });
 
-it.each(["その案はやめようかな", "さっきのはちょっと", "待って", "やっぱり迷う"])(
+it.each(["その案はやめようかな", "さっきのはちょっと", "待って", "やっぱり迷う", "今のは取り消そうか迷ってる"])(
   "取り消すか迷っている「%s」は確認が必要なままにする", async line => {
     const { review, turn, offer, first, candidate } = await proposal(false);
     await turn(first, character(offer.text), human("はい"));
