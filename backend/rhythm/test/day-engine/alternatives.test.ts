@@ -75,6 +75,29 @@ it("省略できる行動から不足を消す最小個数を探し、必要な�
   expect(offers({ ...engine, days: [slot(0, 50)] }).some(a => a.kind === "scope")).toBe(false);
 });
 
+it("同じ行動を二度外す範囲の変更は受け付けない", () => {
+  const optional = { ...action("a", 40, 1, 1), skippable: true };
+  const engine = input({ days: [slot(0, 90)], tasks: [task("a", due, action("a", 20, 1), optional)] });
+  const trial = tryChange(engine, { kind: "scope", taskId: "a", dropIds: ["a1", "a1"] });
+  expect(trial.violations).toEqual([{ date: engine.date, kind: "invalid_change", taskId: "a" }]);
+  expect(trial.input.tasks).toEqual(engine.tasks);
+});
+
+it("同じ行動と時刻の辞退を繰り返しても一つだけ残し、違う時刻の辞退は保つ", () => {
+  const first = { actionId: "a0", until: at(10) };
+  const engine = input({
+    days: [slot(0, 210), slot(1, 210)], tasks: [task("a", tomorrow, action("a", 25), action("a", 30, 1, 1))],
+    declined: [first],
+  });
+  const change = { kind: "decline" as const, taskId: "a", until: at(11) };
+  const once = tryChange(engine, change);
+  const twice = tryChange(once.input, change);
+  expect(once.input.declined).toEqual([first, { actionId: "a0", until: at(11) }, { actionId: "a1", until: at(11) }]);
+  expect(twice.input).toEqual(once.input);
+  expect(twice.decision).toEqual(once.decision);
+  expect(engine.declined).toEqual([first]);
+});
+
 it("行動が40件でも、見積もりと余力から取り下げる必要がない組み合わせを除いて最小の組を探す", () => {
   const steps = Array.from({ length: 40 }, (_, i) => ({ ...action("a", 10, 1, i), skippable: i > 0 }));
   const engine = input({ days: [slot(0, 100)], tasks: [task("a", due, ...steps)] });

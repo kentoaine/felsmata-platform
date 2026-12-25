@@ -44,8 +44,7 @@ export function extension(input: EngineInput, task: EngineTask, days: number) {
   return { ...task, dueAt: deadline, workUntil: bedtime ?? (workUntil === undefined ? undefined : shift(workUntil)), horizonComplete: true };
 }
 
-function reducedScope(task: EngineTask, ids: string[]) {
-  const drop = new Set(ids);
+function reducedScope(task: EngineTask, drop: Set<string>) {
   const replacements = new Map<string, string[]>();
   const actions: ActionWork[] = [];
   for (const action of orderedTask(task).actions) {
@@ -57,8 +56,10 @@ function reducedScope(task: EngineTask, ids: string[]) {
 }
 
 function defer(input: EngineInput, ids: string[], until: number): EngineInput {
-  const agreed = input.agreed.filter(a => !ids.includes(a.actionId) || a.start >= until);
-  const declined = [...input.declined, ...ids.map(actionId => ({ actionId, until }))];
+  const pending = new Set(ids);
+  const agreed = input.agreed.filter(a => !pending.has(a.actionId) || a.start >= until);
+  for (const d of input.declined) if (d.until === until) pending.delete(d.actionId);
+  const declined = [...input.declined, ...Array.from(pending, actionId => ({ actionId, until }))];
   return { ...input, agreed, declined };
 }
 
@@ -91,8 +92,9 @@ export function* revisions(input: EngineInput, before: Projection, change: PlanC
     }
     case "scope": {
       const ids = change.dropIds;
-      if (ids.length && ids.every(id => !fixed.has(id) && task.actions.some(a => a.id === id && a.skippable))) {
-        yield { input: replace(reducedScope(task, ids)) };
+      const drop = new Set(ids);
+      if (drop.size && drop.size === ids.length && ids.every(id => !fixed.has(id) && task.actions.some(a => a.id === id && a.skippable))) {
+        yield { input: replace(reducedScope(task, drop)) };
       }
       return;
     }
