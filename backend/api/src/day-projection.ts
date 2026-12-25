@@ -1,5 +1,5 @@
 import {
-  addDays, atLocal, dayPauses, projectSchedule, projectWork, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart,
+  addDays, atLocal, comparePlanIds, dayPauses, projectSchedule, projectWork, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart,
   type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
@@ -61,7 +61,7 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const today = reuse?.today ?? planningWindow(input, date, input.events, spans);
   const future = reuse?.future ?? futureAvailabilityFor(input, date, today.capacity);
   const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
-  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+  const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || comparePlanIds(a.id, b.id));
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
   const dayEnd = planDayStart(addDays(today.date, 1), timeZone);

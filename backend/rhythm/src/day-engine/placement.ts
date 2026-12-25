@@ -5,6 +5,7 @@ import { addWork, duration, emptyMinutes, remainingBudget, roomForAction, spent,
 import { latestWorkStart, selectBlock, type Request } from "./choice.js";
 import { cutoff, deadlines, dueSoon, scarceLoads, type Deadline } from "./deadlines.js";
 import { ancestors, orderedTask } from "./dependencies.js";
+import { comparePlanIds } from "./order.js";
 import { BREAK } from "./pacing.js";
 import { firstPieceMinutes, minimumPiece, needOf, RUN_MINUTES, SHORT_ACTION, SMALLEST_PIECE } from "./piece.js";
 import type { DayDecision, EngineInput, EngineTask, PendingAction, Placed } from "./types.js";
@@ -138,7 +139,7 @@ function agreements(schedule: Schedule) {
   const { input, days } = schedule;
   if (!input.agreed.length) return;
   const required = deadlines(input, days, []);
-  const ordered = [...input.agreed].sort((a, b) => a.start - b.start || a.actionId.localeCompare(b.actionId));
+  const ordered = [...input.agreed].sort((a, b) => a.start - b.start || comparePlanIds(a.actionId, b.actionId));
   for (const fixed of ordered) {
     const draft = { ...schedule, blocks: [...schedule.blocks] };
     const row = required.find(d => d.task.actions.some(a => a.id === fixed.actionId));

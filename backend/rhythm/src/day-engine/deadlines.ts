@@ -5,6 +5,7 @@ import { MINUTE } from "../time.js";
 import { HOUR, workFrom, type PlanningDays } from "./bands.js";
 import { addWork, duration, emptyMinutes, remainingBudget, type Minutes } from "./budget.js";
 import { reachableTask } from "./dependencies.js";
+import { comparePlanIds } from "./order.js";
 import type { EngineInput, EngineTask, Outlook, Placed } from "./types.js";
 
 export interface Deadline {
@@ -100,7 +101,7 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
   const now = workFrom(input);
   const limits = remainingBudget(input, today.limits, fixed);
   const ordered = input.tasks.filter(t => t.actions.length)
-    .sort((a, b) => cutoff(a) - cutoff(b) || (legacy ? a.id.localeCompare(b.id) : 0));
+    .sort((a, b) => cutoff(a) - cutoff(b) || (legacy ? comparePlanIds(a.id, b.id) : 0));
   const result: Deadline[] = [];
   let prior = emptyMinutes(), must = emptyMinutes(), early = emptyMinutes(), shortage = 0;
   for (const task of ordered) {

@@ -1,6 +1,7 @@
 import { model } from "../capacity/model.js";
 import { mergeIntervals } from "../day.js";
 import { addDays, MINUTE, planDayStart } from "../time.js";
+import { comparePlanIds } from "./order.js";
 import { SHORT_ACTION } from "./piece.js";
 import type { DayWindow, EngineInput, EngineTask, Placed } from "./types.js";
 
@@ -42,7 +43,7 @@ export function legacyAllowances(input: EngineInput, dayIndex: number, now: numb
     }
   }
   const tasks = input.tasks.filter(t => t.dueAt !== null && workDeadline(t) > now)
-    .sort((a, b) => workDeadline(a) - workDeadline(b) || a.id.localeCompare(b.id));
+    .sort((a, b) => workDeadline(a) - workDeadline(b) || comparePlanIds(a.id, b.id));
   const allowed = new Map<string, number>();
   let due = 0, heavyDue = 0, required = 0, heavyRequired = 0;
   for (const task of tasks) {

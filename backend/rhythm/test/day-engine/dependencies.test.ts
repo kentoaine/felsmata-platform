@@ -7,6 +7,17 @@ const days = [day(0, { capacity }), day(1, { capacity })];
 const step = (order: number, after?: string[]): ActionWork => ({ ...action("a", 20, 1, order), after });
 const work = (...steps: ActionWork[]) => input({ days, tasks: [task("a", at(20, 0, 1), ...steps)] });
 
+it("同時刻の合意は文字コード順、独立した行動は木の順に置く", () => {
+  const tasks = ["a", "A"].map(id => task(id, at(17), action(id, 20, 1)));
+  const agreed = tasks.map(t => ({ actionId: t.id + "0", start: at(9), minutes: 20 }));
+  const result = decideDay(input({ tasks, agreed }));
+  expect(result.outlooks.map(o => o.taskId)).toEqual(["A", "a"]);
+  expect(result.blocks.filter(b => b.agreed).map(b => b.actionId)).toEqual(["A0"]);
+  const independent = work({ ...step(0, []), id: "z" }, { ...step(1, []), id: "A" });
+  const { decision, futureDecisions } = projectSchedule(independent);
+  expect([decision, ...futureDecisions].flatMap(d => d.blocks.map(b => b.actionId))).toEqual(["z", "A"]);
+});
+
 it("断った行動を待つ枝だけを止め、独立した枝を先に置く。合流は両方が終わるまで待つ", () => {
   const engine = work(step(0), step(1, ["a0"]), step(2, []), step(3, ["a1", "a2"]));
   engine.declined = [{ actionId: "a0", until: at(8, 0, 1) }];

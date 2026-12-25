@@ -76,6 +76,13 @@ it("種類と見通しの変化は各3点。同点なら締切順とID順で1問
   expect(result.contact?.id).toBe("a");
 });
 
+it("同点の質問IDは言語設定によらない文字コード順で決める", () => {
+  const plan = input({ tasks: [task("a", at(11), action("a", 25, 1))] });
+  const tired = { ...plan, ease: { tiredAt: at(8) } };
+  const questions = ["a", "A", "z", "ä", "a_1", "a-1"].map(id => ({ id, answers: [{ id: "rest", input: tired }] }));
+  expect(compareAnswers(plan, questions).ranked.map(q => q.id)).toEqual(["A", "a", "a-1", "a_1", "z", "ä"]);
+});
+
 it("種類が同じでも今の行動が変わる答えを拾い、複数回答の最大を採る", () => {
   const plan = input({ tasks: [task("a", at(13), action("a")), task("b", at(14), action("b"))] });
   const later = { ...plan, declined: [{ actionId: "a0", until: at(9) }] };

@@ -1,6 +1,7 @@
 import { withoutInterval } from "../day.js";
 import { MINUTE } from "../time.js";
 import { MAX_REPLANS, projectWork } from "./decide.js";
+import { comparePlanIds } from "./order.js";
 import type { DayDecision, EngineInput, Next } from "./types.js";
 
 export interface QuestionCandidate {
@@ -56,7 +57,7 @@ export function compareAnswers(input: EngineInput, questions: readonly QuestionC
     const score = Math.max(0, ...answers.map(a => a.score));
     return { id: question.id, dueAt: question.dueAt ?? Infinity, score, answers };
   }).filter(q => q.score > 0)
-    .sort((a, b) => b.score - a.score || a.dueAt - b.dueAt || a.id.localeCompare(b.id))
+    .sort((a, b) => b.score - a.score || a.dueAt - b.dueAt || comparePlanIds(a.id, b.id))
     .map(({ id, score, answers }) => ({ id, score, answers }));
   const best = ranked[0];
   return { ranked, card: best && best.score >= 2 ? best : null, contact: best && best.score >= 3 ? best : null };
