@@ -74,6 +74,14 @@ it("明示した場合だけ Anthropic Messages を使い、道具の呼び出�
   ]);
 });
 
+it("Workers の manual で転送先を追わず、転送の本文も話さない", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response(sse([delta("続き"), "[DONE]"]).body, { status: 307, headers: { Location: "https://other.invalid" } }),
+  );
+  await expect(collect(bindings)).rejects.toThrow("model_error");
+  expect(request).toHaveBeenCalledExactlyOnceWith("https://api.openai.com/v1/chat/completions", expect.objectContaining({ redirect: "manual" }));
+});
+
 it("終端を欠いたストリームと長さによる中断は完了として扱わない", async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(sse([delta("途中")]))
     .mockResolvedValueOnce(sse([{ choices: [{ delta: {}, finish_reason: "length" }] }, "[DONE]"]));

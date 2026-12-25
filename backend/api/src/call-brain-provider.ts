@@ -160,7 +160,7 @@ export async function* streamChat(env: Env, input: ChatInput, attempt: number, s
   if (!config || !model) throw failure();
   const { claude } = config;
   const response = await fetch(claude ? "https://api.anthropic.com/v1/messages" : "https://api.openai.com/v1/chat/completions", {
-    method: "POST", signal, redirect: "error",
+    method: "POST", signal, redirect: "manual",
     headers: claude ? {
       "Content-Type": "application/json", "x-api-key": env.ANTHROPIC_API_KEY ?? "", "anthropic-version": "2023-06-01",
     } : { "Content-Type": "application/json", Authorization: `Bearer ${env.OPENAI_API_KEY}` },

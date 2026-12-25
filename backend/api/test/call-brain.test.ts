@@ -196,3 +196,39 @@ it("短い通話は開く・尋ねる・閉じるの順で、30秒を過ぎた�
   expect(records()[2]?.stage).toBe("close");
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("上流が無言でも先に相づちを受け取れる。先読みが破棄されたら上流を止め、記録を残さない", async () => {
+  const { post, records } = await liveCall();
+  const cancel = vi.fn();
+  const body = new ReadableStream<Uint8Array>({ cancel });
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(body));
+  const started = Date.now();
+  const response = await post(human("相談"));
+  const reader = response.body?.getReader();
+  assert(reader);
+  const piece = await reader.read();
+  const first = z.instanceof(Uint8Array).parse(piece.value);
+  expect(new TextDecoder().decode(first)).toContain(ACKNOWLEDGE);
+  expect(Date.now() - started).toBeLessThan(4000);
+  await reader.cancel();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(records()).toEqual([]);
+});
+
+it.each(["end_call", "skip_turn"])("ElevenLabs が指定した %s は元の呼び出し ID で返す", async name => {
+  const { turn } = await liveCall();
+  const args = { reason: "requested" };
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(modelTool(name, args, "original"));
+  const result = await turn(human("少し考えたい"));
+  expect(result.tools).toEqual([{ id: "original", function: { name, arguments: JSON.stringify(args) } }]);
+  if (name === "end_call") expect(result.content.at(-1)).toBe(GOODBYE);
+});
+
+it("終わりたい人には提案も問い返しもせず、先に別れの一言を流す", async () => {
+  const { turn } = await liveCall();
+  const fetcher = vi.spyOn(globalThis, "fetch");
+  const result = await turn(human("電話を切って"));
+  expect(result.content).toEqual([GOODBYE]);
+  expect(result.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(fetcher).not.toHaveBeenCalled();
+});
