@@ -123,7 +123,7 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
     const progress = node?.progress_percent ?? 0;
     if (progress > 0) {
       // 本人の申告は行動全体に対する割合。下準備の到着や前回の配分で二重に差し引かない。
-      return { ...work, minutes: actionMinutes(Math.ceil(work.minutes * (100 - progress) / 100)), aiAssist: "none" };
+      return { ...work, minutes: actionMinutes(Math.ceil(work.minutes * (100 - progress) / 100)), aiAssist: "none", continued: true };
     }
     const prepared = task.fm_task_preparations?.some(p => p.node_id === action.id);
     if (prepared && node?.prep_requested) return reviewAfterPreparation(task, work);

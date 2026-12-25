@@ -21,6 +21,15 @@ const now = instant("09:00");
 const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
 const base = { now, events: [], capacity, future: { through: "2026-12-10", busy: [], calendarChecked: true } };
 
+it("半分進んだ気の重い行動は、残り35分を初回の15分で区切らない", async () => {
+  const task = taskRow({ due_at: instant("17:00") });
+  const step = fakeNode(task, "本文", {
+    minutes: 70, minutes_source: "stated", progress_percent: 50, demand_emotional: 3, splittable: true,
+  });
+  const plan = await buildDayPlan({ ...base, profile, timeZone: "Asia/Tokyo", sleep: [], tasks: [planningTask.parse(task)] });
+  expect(plan.decision.blocks.map(b => [b.actionId, (b.end - b.start) / 60_000])).toEqual([[step.id, 35]]);
+});
+
 it("通話で今日を休む試算と、日付だけの締切を持つ行動の辞退を実際に反映した計画が一致する", () => {
   const task = taskRow({ due_at: "2026-12-08T23:59:00+09:00" });
   const node = fakeNode(task, "図を確認する", { minutes: 25, minutes_source: "stated" });
