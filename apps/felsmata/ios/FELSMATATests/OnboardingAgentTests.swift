@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FELSMATA
 
@@ -17,7 +18,7 @@ struct OnboardingAgentTests {
         #expect(Step.permissions.completion(nickname: "") == nil)
     }
 
-    @Test func onlyTheChosenNameAndCompletionLeaveThePhone() throws {
+    @Test func onlyTheChosenNameAndCompletionLeaveThePhoneByDefault() throws {
         let step = OnboardingView.Step.agent
         let patch = try #require(step.completion(nickname: "  見本  "))
         let payload = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(patch)) as? [String: Any])
@@ -44,6 +45,16 @@ struct OnboardingAgentTests {
         #expect(store.tab == .home && !store.showsConfirmations)
         await store.load()
         #expect(!store.needsOnboarding)
+    }
+
+    @Test func enablingCallsOnlyAddsTheCallDefaultsToTheProfile() throws {
+        let patch = try #require(OnboardingView.Step.agent.completion(nickname: "", ringForCalls: true))
+        let payload = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(patch)) as? [String: Any])
+        #expect(payload.keys.sorted() == ["eveningCallAuto", "eveningCallMinutes", "morningCallAuto", "morningCallMinutes",
+                                         "onboarded", "ringForCalls"])
+        #expect(payload["ringForCalls"] as? Bool == true)
+        #expect(payload["morningCallMinutes"] as? Int == 480)
+        #expect(payload["eveningCallMinutes"] as? Int == 1320)
     }
 
     @Test func existingProfileSkipsAllSteps() async throws {
@@ -108,6 +119,80 @@ struct OnboardingAgentTests {
         }
         for command in ["mcp add", "login", "share_context", "attach_preparation", "定期実行"] {
             #expect(!text.contains(command))
+        }
+    }
+}
+
+@MainActor
+extension TaskListingTests {
+    @Test(arguments: [false, true])
+    func calendarAndMicrophoneAreRequestedOnlyOnTheDevice(sample: Bool) async throws {
+        let base = try #require(SampleData.store())
+        var calendarRequests = 0, microphoneRequests = 0
+        var sources = base.sources
+        sources.calendarAvailable = { false }
+        sources.requestCalendar = { calendarRequests += 1; return false }
+        sources.requestMicrophone = { microphoneRequests += 1; return false }
+        let database = try LocalDatabase(path: nil, owner: sample ? nil : UUID())
+        let store = Store(api: base.api, database: database, sources: sources)
+        var choices = OnboardingPermissions.Choices()
+        let view = OnboardingPermissions(choices: Binding(get: { choices }, set: { choices = $0 }))
+            .environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 600)
+        defer { window.isHidden = true }
+        func select(_ title: String) async throws {
+            let row = try #require(accessibilityElements(in: host.view).first { $0.accessibilityLabel?.hasPrefix(title) == true })
+            try #require(row.accessibilityActivate())
+            try await waitUntil { !choices.requesting }
+        }
+        #expect(calendarRequests == 0 && microphoneRequests == 0)
+        try await select("カレンダー")
+        #expect(calendarRequests == (sample ? 0 : 1))
+        #expect(microphoneRequests == 0)
+        try await select("電話")
+        #expect(microphoneRequests == (sample ? 0 : 1))
+        #expect(choices.calls == (sample ? .on : .microphoneDenied))
+        try await select("電話")
+        #expect(microphoneRequests == (sample ? 0 : 1))
+        #expect(choices.calls == .off)
+    }
+
+    @Test(arguments: [false, true])
+    func initialPermissionsAndCallTimesReachTheFirstHome(keepCalls: Bool) async throws {
+        let store = try #require(SampleData.store(onboarded: false))
+        await store.load()
+        let view = OnboardingView().environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 980)
+        defer { window.isHidden = true }
+        func button(_ title: String) -> NSObject? {
+            callScreenElements(in: host.view).first { $0.accessibilityLabel?.hasPrefix(title) == true }
+        }
+        try #require(button("つぎへ")?.accessibilityActivate() == true)
+        try await waitUntil { button("ヘルスケア") != nil }
+        let rows = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
+        let names = ["通知", "ヘルスケア", "カレンダー", "電話"]
+        #expect(rows.compactMap { row in names.first(where: row.hasPrefix) } == names)
+        #expect(button("電話")?.accessibilityLabel?.contains("オフ") == true)
+        try #require(button("カレンダー")?.accessibilityActivate() == true)
+        try await waitUntil { button("カレンダー")?.accessibilityLabel?.contains("選択済み") == true }
+        try #require(button("電話")?.accessibilityActivate() == true)
+        try await waitUntil { button("電話")?.accessibilityLabel?.contains("オン") == true }
+        if !keepCalls {
+            try #require(button("電話")?.accessibilityActivate() == true)
+            try await waitUntil { button("電話")?.accessibilityLabel?.contains("オフ") == true }
+        }
+        try #require(button("つぎへ")?.accessibilityActivate() == true)
+        try await waitUntil { button("今はつながず、今日へ") != nil }
+        try #require(button("今はつながず、今日へ")?.accessibilityActivate() == true)
+        try await waitUntil { !store.needsOnboarding && store.dayReads == 0 }
+        #expect(store.profile?.ringsForCalls == keepCalls)
+        #expect(store.callPrompts.needsNotice(store.profile) == keepCalls)
+        #expect(!store.sharesCallPlan)
+        if keepCalls {
+            #expect(store.profile?.morningCallMinutes == 480)
+            #expect(store.profile?.eveningCallMinutes == 1320)
+            #expect(store.profile?.morningCallAuto == true)
+            #expect(store.profile?.eveningCallAuto == true)
         }
     }
 }

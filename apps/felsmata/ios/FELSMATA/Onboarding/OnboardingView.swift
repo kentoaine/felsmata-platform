@@ -17,10 +17,16 @@ struct OnboardingView: View {
 
         static let nicknameLimit = 40
 
-        func completion(nickname: String) -> ProfilePatch? {
+        func completion(nickname: String, ringForCalls: Bool = false) -> ProfilePatch? {
             let name = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
             guard self == .agent, name.utf16.count <= Self.nicknameLimit else { return nil }
-            return ProfilePatch(displayName: name.isEmpty ? nil : name, onboarded: true)
+            var patch = ProfilePatch(displayName: name.isEmpty ? nil : name, onboarded: true)
+            if ringForCalls {
+                patch.ringForCalls = true
+                CallTimeSetting(.morning).write(to: &patch)
+                CallTimeSetting(.evening).write(to: &patch)
+            }
+            return patch
         }
     }
 }
@@ -162,7 +168,7 @@ private struct OnboardingFlow: View {
     }
 
     private func finish() {
-        guard !busy, let patch = step.completion(nickname: nickname) else { return }
+        guard !busy, let patch = step.completion(nickname: nickname, ringForCalls: permissions.calls != .off) else { return }
         saving = true
         failed = false
         Task {
