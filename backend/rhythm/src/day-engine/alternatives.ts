@@ -1,13 +1,29 @@
 import { addDays, calendarDaysBetween, localDate, planDayStart } from "../time.js";
+import { addWork, emptyMinutes, remainingBudget, spent } from "./budget.js";
 import { placeSteps } from "./changes.js";
+import { selectBlock } from "./choice.js";
 import { cutoff } from "./deadlines.js";
 import { projectWork } from "./decide.js";
 import { scopes } from "./scope.js";
 import { evaluateChange, shortage } from "./trial.js";
-import type { Alternative, DayDecision, EngineInput, PlanChange } from "./types.js";
+import type { Alternative, DayDecision, EngineInput, EngineTask, PlanChange } from "./types.js";
 
 type Candidate = Exclude<PlanChange, { kind: "decline" }>;
 const MAX_SCOPE_TRIALS = 128;
+
+function advanceRoom(input: EngineInput, { today, decision }: ReturnType<typeof projectWork>, task: EngineTask) {
+  const left = remainingBudget(input, today.limits, decision.blocks);
+  const possible = emptyMinutes();
+  for (const action of task.actions) {
+    const minutes = action.minutes - spent(decision.blocks.filter(b => b.actionId === action.id));
+    if (minutes <= 0) continue;
+    const slot = selectBlock(input, today, [], {
+      task, action: { ...action, minutes }, budget: minutes, must: false, harder: false, firstFit: true,
+    });
+    if (slot) addWork(possible, action, minutes, today.capacity.source === "legacy");
+  }
+  return Math.min(possible.total, possible.total - possible.cognitive + left.cognitive, possible.total - possible.physical + left.physical);
+}
 
 function proposals(input: EngineInput, before: ReturnType<typeof projectWork>): Alternative[] {
   const { decision } = before;
@@ -27,9 +43,10 @@ function proposals(input: EngineInput, before: ReturnType<typeof projectWork>): 
     };
     if (row.outlook === "short") {
       const spare = Math.min(decision.limitMinutes - decision.usedMinutes, Math.min(before.freeToday, row.remainingMinutes) - row.todayMinutes);
-      if (cutoff(task) > tomorrow && before.canAdvance.has(taskId)
+      if (spare > 0 && cutoff(task) > tomorrow && before.canAdvance.has(taskId)
         && !decision.held.some(h => h.taskId === taskId && h.why === "needs_breakdown")) {
-        for (let minutesToday = 1; minutesToday <= spare; minutesToday++) {
+        const room = Math.min(spare, advanceRoom(input, before, task));
+        for (let minutesToday = 1; minutesToday <= room; minutesToday++) {
           if (offer({ taskId, kind: "earlier", minutesToday })) break;
         }
       }
@@ -39,7 +56,11 @@ function proposals(input: EngineInput, before: ReturnType<typeof projectWork>): 
       for (const dropIds of scopes(input, task, decision)) {
         if (offer({ taskId, kind: "scope", dropIds }) || ++trials >= MAX_SCOPE_TRIALS) break;
       }
+      const tried = new Set<string>();
       for (const { kind, minutes } of placeSteps(input, task)) {
+        const key = kind + "/" + String(minutes);
+        if (tried.has(key)) continue;
+        tried.add(key);
         if (minutes <= spare && offer({ taskId, kind: "place", toPlace: kind, minutesToday: minutes }, true)) break;
       }
       if (task.actions.some(a => a.aiAssist === "prep")) offer({ taskId, kind: "prep" }, true);

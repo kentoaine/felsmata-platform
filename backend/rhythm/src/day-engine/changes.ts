@@ -125,7 +125,7 @@ export function* placeSteps(input: EngineInput, task: EngineTask) {
     const minutes = minimumPiece(action);
     const times = input.times[needOf(action)];
     for (const span of input.places ?? []) {
-      if (span.kind === here.kind || span.kind === "other" || (action.place && action.place !== span.kind)) continue;
+      if (span.kind === here.kind || (action.place && action.place !== span.kind)) continue;
       const fits = (w: { start: number; end: number; source?: string }) =>
         w.source === "place" && w.start <= span.start && w.end >= span.end;
       if (!times?.suits.some(fits) && !times?.tendencies?.some(t => fits(t) && t.weight > 0)) continue;

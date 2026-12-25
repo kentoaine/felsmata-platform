@@ -1,7 +1,7 @@
 import { tryChange, verifyDecision } from "@felsmata/rhythm";
 import { afterEach, expect, it, vi } from "vitest";
 import { actionWorks } from "../src/action-works";
-import type { DayPlan } from "../src/day-plan";
+import { buildDayPlan, type DayPlan, type DayPlanInput } from "../src/day-plan";
 import { prepareDay, projectDays } from "../src/day-projection";
 import { Db } from "../src/db";
 import { planningTask } from "../src/models";
@@ -98,6 +98,35 @@ it("チームへの相談は本人の紐づけを読めたときだけ出し、�
     expect(url.searchParams.get("select")).toBe("fm_task_id");
     expect(url.searchParams.get("user_id")).toBe("eq." + userId);
   }
+});
+
+it("名前で登録した図書館への移動は今日の空きと好みが一致したときだけ試し、案には区分と分数だけを付ける", async () => {
+  const task = taskRow({ due_at: "2026-12-08T20:00:00+09:00", load: "normal" });
+  fakeNode(task, "草稿を整える", { minutes: 80, minutes_source: "stated", demand_cognitive: 2, splittable: true });
+  const tomorrow = Date.parse("2026-12-08T00:00:00+09:00");
+  const time = (minutes: number) => new Date(tomorrow + minutes * 60_000).toISOString();
+  const busy = (start: number, end: number) => ({ start: time(start), end: time(end), noTaskOnly: true, title: "予定" });
+  const input: DayPlanInput = {
+    ...base, timeZone: "Asia/Tokyo", profile, dayStart: instant("07:30"), sleep: [], tasks: [planningTask.parse(task)],
+    places: [
+      { start: instant("08:00"), end: instant("16:00"), kind: "home" },
+      { start: instant("17:00"), end: instant("18:00"), kind: "other", name: "市立図書館" },
+    ],
+    future: { through: "2026-12-08", busy: [
+      busy(240, 540), busy(550, 600), ...Array.from({ length: 15 }, (_, i) => busy(605 + i * 10, 610 + i * 10)), busy(755, 1440),
+    ] },
+  };
+  const without = await buildDayPlan(input);
+  expect(without.decision.alternatives.some(a => a.kind === "place")).toBe(false);
+  input.placePreferences = [{ created_at: now, context: { place: "other", name: "市立図書館", load: "any", stance: "suits" } }];
+  const { decision } = await buildDayPlan(input);
+  expect(decision.alternatives).toContainEqual({
+    kind: "place", taskId: task.id, minutesToday: 10, toPlace: "other", resolves: true, shortageAfter: 0,
+  });
+  expect(JSON.stringify(decision.alternatives)).not.toContain("市立図書館");
+  input.events = [{ start: instant("17:00"), end: instant("18:00"), title: "講義" }];
+  const full = await buildDayPlan(input);
+  expect(full.decision.alternatives.some(a => a.kind === "place")).toBe(false);
 });
 
 it("計画APIは依存元の辞退中に独立した行動を出し、工程の期限を返す。要件の本文や試算は保存しない", async () => {

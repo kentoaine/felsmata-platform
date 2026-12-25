@@ -65,7 +65,7 @@ export function projectWork(input: EngineInput) {
   decision.milestones = milestonesFor(input, days, { decision, futureDecisions });
   const canAdvance = new Set(due.filter(d => !d.summary.shortageMinutes).map(d => d.task.id));
   const free = days.today.free.reduce((sum, w) => sum + Math.max(0, w.end - Math.max(workFrom(input), w.start)), 0);
-  return { decision, futureDecisions, forecast, canAdvance, freeToday: Math.floor(free / MINUTE) };
+  return { decision, futureDecisions, forecast, today: days.today, canAdvance, freeToday: Math.floor(free / MINUTE) };
 }
 
 export function project(input: EngineInput, days: PlanningDays, decision: DayDecision) {
