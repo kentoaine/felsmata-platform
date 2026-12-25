@@ -10,6 +10,8 @@ extension Store {
     func shortCallContent(_ subject: ShortCall, invitation: CallInvitation?) -> ShortCallContent {
         let now = sources.now()
         switch subject {
+        case .unknown:
+            return ShortCallContent(title: "少しだけ話しましょう")
         case .beforeEvent:
             guard sources.calendarAvailable(),
                   let event = events.filter({ $0.start > now && $0.end > $0.start && $0.noTaskOnly != true })
@@ -64,6 +66,7 @@ extension CallSession {
 
     func scheduleShortEnd(started: ContinuousClock.Instant, connected: ContinuousClock.Instant? = nil) {
         shortTimeout?.cancel()
+        shortTimeout = nil
         guard shortCall != nil else { return }
         let deadline = Self.shortDeadline(started: started, connected: connected)
         shortTimeout = Task { [weak self] in

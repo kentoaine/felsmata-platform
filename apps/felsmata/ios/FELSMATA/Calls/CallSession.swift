@@ -137,7 +137,7 @@ final class CallSession: Identifiable {
         callID = response.callId
         slotTools = CallSlotTools(context: response.slotContext)
         callBrainToken = response.callBrainToken
-        if let subject = response.shortCallKind { shortCall = ShortCall(rawValue: subject) }
+        if let subject = response.shortCallKind { shortCall = ShortCall(rawValue: subject) ?? .unknown }
         if kind == .evening {
             eveningSummary = response.voiceVariables["verified_plan_summary"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         }

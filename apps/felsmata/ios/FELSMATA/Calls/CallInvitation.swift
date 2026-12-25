@@ -4,10 +4,11 @@ enum ShortCall: String, Encodable {
     case beforeEvent = "before_event"
     case action
     case atRisk = "at_risk"
+    case unknown
 
     var kind: CallKind {
         switch self {
-        case .beforeEvent, .atRisk: .checkin
+        case .beforeEvent, .atRisk, .unknown: .checkin
         case .action: .nudge
         }
     }
@@ -17,6 +18,7 @@ enum ShortCall: String, Encodable {
         case .beforeEvent: "このあとの予定"
         case .action: "取りかかりの確認"
         case .atRisk: "締切の確認"
+        case .unknown: "短い電話"
         }
     }
 }
@@ -37,7 +39,7 @@ struct CallInvitation: Equatable {
         expiresAt = payload["expiresAt"] as? String
         let raw = payload["kind"] as? String
         if let explicit = payload["shortCallKind"], !(explicit is NSNull) {
-            shortCall = (explicit as? String).flatMap(ShortCall.init(rawValue:))
+            shortCall = (explicit as? String).flatMap(ShortCall.init(rawValue:)) ?? .unknown
             kind = shortCall?.kind ?? .checkin
         } else {
             switch raw {

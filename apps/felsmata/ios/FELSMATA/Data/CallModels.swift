@@ -19,9 +19,11 @@ struct CallStartInput: Encodable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(kind, forKey: .kind)
         try container.encode(true, forKey: .supportsCallBrain)
-        try container.encodeIfPresent(invitation?.shortCall, forKey: .shortCallKind)
-        try container.encodeIfPresent(invitation?.actionID, forKey: .actionId)
-        try container.encodeIfPresent(invitation?.taskID, forKey: .taskId)
+        if let invitation, invitation.shortCall != .unknown {
+            try container.encodeIfPresent(invitation.shortCall, forKey: .shortCallKind)
+            try container.encodeIfPresent(invitation.actionID, forKey: .actionId)
+            try container.encodeIfPresent(invitation.taskID, forKey: .taskId)
+        }
         try container.encode(localMemories, forKey: .localMemories)
         try day.encode(to: encoder)
     }
