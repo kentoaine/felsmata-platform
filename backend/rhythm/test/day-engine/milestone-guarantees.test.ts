@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { expect, it } from "vitest";
-import { estimateCapacity, planDateFor, planDayStart, projectWork, verifyDecision, type EngineInput } from "../../src/index.js";
+import { estimateCapacity, planDateFor, planDayStart, projectCapacity, projectWork, verifyDecision, type EngineInput } from "../../src/index.js";
 import { morning, scenarios } from "../scenarios/friday.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 import { branchedCase, milestoneCase } from "./milestone-cases.js";
@@ -91,15 +91,17 @@ function unchanged(engine: EngineInput, change: EngineInput, seed: number) {
   }
 }
 
-it("単一タスク400件で締切を1日早めても余裕が増えず中間期限が遅くならない", () => {
-  for (let seed = 1; seed <= 400; seed++) {
+const batches = [1, 101, 201, 301];
+
+it.each(batches)("単一タスクで締切を1日早めても余裕が増えず中間期限が遅くならない（%iから100件）", from => {
+  for (let seed = from; seed < from + 100; seed++) {
     const { original, earlier } = milestoneCase(seed, true);
     unchanged(original, earlier, seed);
   }
 });
 
-it("単一タスク400件で翌日の余力を0.25下げても余裕は増えず、不足時だけ予定日か作業期限まで後ろに動く", () => {
-  for (let seed = 1; seed <= 400; seed++) {
+it.each(batches)("単一タスクで翌日の余力を0.25下げても余裕は増えず、不足時だけ期限が後ろに動く（%iから100件）", from => {
+  for (let seed = from; seed < from + 100; seed++) {
     const { original, reduced } = milestoneCase(seed, true);
     unchanged(original, reduced, seed);
   }
@@ -118,6 +120,71 @@ it.each([{ seed: 2, change: "earlier" }, { seed: 5, change: "reduced" }] as cons
   },
 );
 
+function splitPlan(free: number[], followUp: number, initial = capacity) {
+  return input({
+    now: at(9),
+    days: free.map((minutes, i) => day(i, { capacity: projectCapacity(initial, i), free: [window(at(9, 0, i), minutes)] })),
+    tasks: [task("a", at(17, 0, free.length - 1),
+      { ...action("a", 25, 1), goalId: "g0" }, { ...action("a", followUp, 1, 1), goalId: "g1" })],
+  });
+}
+
+it("25分の逆算が今日と明日に割れ、今日を休むと45分のうち35分しか置けなければ余裕は0日", () => {
+  const engine = splitPlan([60, 20, 40], 20);
+  const result = projectWork(engine);
+  const after = projectWork({ ...engine, declined: [{ actionId: "a0", until: at(4, 0, 1) }] });
+  const blocks = [after.decision, ...after.futureDecisions].flatMap(d => d.blocks);
+  expect(blocks.reduce((sum, b) => sum + (b.end - b.start) / minute, 0)).toBe(35);
+  expect(after.decision.outlooks[0]?.outlook).toBe("short");
+  expect(result.decision.milestones[0]).toMatchObject({
+    goalId: "g0", plannedDay: engine.date, latestDay: engine.date, slackDays: 0,
+  });
+  expect(verifyDecision(engine, result)).toEqual([]);
+});
+
+it("明日と明後日に割れる25分を明日から始めると不足が増える場合、工程の余裕は0日", () => {
+  const engine = splitPlan([150, 20, 70], 30);
+  const result = projectWork(engine);
+  expect(result.decision.outlooks[0]?.shortageMinutes).toBe(0);
+  const after = projectWork({ ...engine, declined: [{ actionId: "a0", until: at(4, 0, 1) }] });
+  expect(after.decision.outlooks[0]?.shortageMinutes).toBe(11);
+  expect(result.decision.milestones[0]).toMatchObject({ goalId: "g0", latestDay: engine.date, slackDays: 0 });
+  expect(verifyDecision(engine, result)).toEqual([]);
+});
+
+it("明日から始めても不足しない25分は、分割した最後の日を工程の期限にできる", () => {
+  const engine = splitPlan([60, 60, 20, 40], 20);
+  const result = projectWork(engine);
+  const after = projectWork({ ...engine, declined: [{ actionId: "a0", until: at(4, 0, 1) }] });
+  expect(after.decision.outlooks[0]?.shortageMinutes).toBe(0);
+  expect(result.reservations.map(parts => parts.some(b => b.actionId === "a0"))).toEqual([false, true, true, false]);
+  expect(result.decision.milestones[0]).toMatchObject({ goalId: "g0", latestDay: day(2).date, slackDays: 2 });
+  expect(verifyDecision(engine, result)).toEqual([]);
+});
+
+it("分割した工程を元に戻しても、同じ後続工程を同じ日まで遅らせる試算は1回で済む", () => {
+  const engine = splitPlan([60, 35, 40], 20);
+  const result = projectWork(engine);
+  expect(result.decision.milestones.map(m => m.slackDays)).toEqual([0, 1]);
+  expect(result.replans).toBe(1);
+  expect(verifyDecision(engine, result)).toEqual([]);
+});
+
+it.each([{ count: 14, slack: 2 }, { count: 15, slack: 0 }])(
+  "点数なしで他の$count工程を試した後、16回以内に確認できた工程だけに余裕を付ける", ({ count, slack }) => {
+    const plan = splitPlan([60, 60, 20, 40], 20, day().capacity);
+    const steps = Array.from({ length: count }, (_, i) => ({ ...action("x", 15, 1, i), goalId: "x" + String(i) }));
+    const engine = {
+      ...plan, days: [...plan.days, ...Array.from({ length: 38 }, (_, i) => day(i + 4))],
+      tasks: [...plan.tasks, { ...task("x", at(17, 0, 41), ...steps), notBefore: at(8, 0, 4) }],
+    };
+    const result = projectWork(engine);
+    expect(result.replans).toBe(16);
+    expect(result.decision.milestones.filter(m => m.taskId === "a").map(m => m.slackDays)).toEqual([slack, 2]);
+    expect(verifyDecision(engine, result)).toEqual([]);
+  },
+);
+
 function checkDelays(from: number, count: number, sample: (seed: number) => EngineInput) {
   let deferred = 0, split = 0;
   for (let seed = from; seed < from + count; seed++) {
@@ -131,14 +198,17 @@ function checkDelays(from: number, count: number, sample: (seed: number) => Engi
     deepStrictEqual(verifyDecision(original, delayed), [], "seed=" + String(seed));
     for (const goal of before.milestones) {
       if (!goal.slackDays) continue;
-      const steps = original.tasks.flatMap(t => t.actions.filter(a => a.goalId === goal.goalId));
-      const until = planDayStart(goal.latestDay, original.timeZone);
-      const work = reservations.flat().filter(b => steps.some(a => a.id === b.actionId));
-      ok(work.some(b => b.start >= until));
-      if (work.some(b => b.start < until)) {
-        split++;
-        continue;
-      }
+      const steps = original.tasks.find(t => t.id === goal.taskId)?.actions.filter(a => a.goalId === goal.goalId);
+      ok(steps);
+      const ids = new Set(steps.map(a => a.id));
+      const endDay = planDayStart(goal.latestDay, original.timeZone);
+      const work = reservations.flat().filter(b => ids.has(b.actionId));
+      ok(work.some(b => b.start >= endDay));
+      const first = Math.min(...work.map(b => b.start));
+      const until = planDayStart(planDateFor(new Date(first).toISOString(), original.timeZone), original.timeZone);
+      ok([before, ...futureDecisions].some(d => d.blocks.some(b => b.start < until && ids.has(b.actionId))),
+        JSON.stringify({ seed, goal, until }));
+      if (until < endDay) split++;
       const declined = steps.map(a => ({ actionId: a.id, until }));
       const after = projectWork({ ...original, declined }).decision;
       for (const row of after.outlooks) {
@@ -151,12 +221,12 @@ function checkDelays(from: number, count: number, sample: (seed: number) => Engi
   ok(deferred > 0 && split > 0);
 }
 
-it("400件で全工程を中間期限まで遅らせても不足せず、1日で済む工程は開始を待っても不足が増えない", () => {
-  checkDelays(1, 400, seed => milestoneCase(seed, seed % 2 === 0).original);
+it.each(batches)("全工程の中間期限を守り、日をまたぐ工程も最初の予約日まで待って不足が増えない（%iから100件）", from => {
+  checkDelays(from, 100, seed => milestoneCase(seed, seed % 2 === 0).original);
 });
 
-it.each([1, 201, 401, 601, 801])("気の重い行動・分岐・複数行動の工程も中間期限を守れる（%iから200件）", from => {
-  checkDelays(from, 200, branchedCase);
+it.each(Array.from({ length: 10 }, (_, i) => 100 * i + 1))("気の重い行動・分岐・複数行動の工程も中間期限を守れる（%iから100件）", from => {
+  checkDelays(from, 100, branchedCase);
 });
 
 it("準備と分割できない提出を一緒に先送りして不足する日は、工程全体の開始を遅らせない", () => {

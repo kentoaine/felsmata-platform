@@ -32,6 +32,7 @@ function calendar(input: EngineInput, days: PlanningDays, projection: Projection
 type Calendar = ReturnType<typeof calendar>;
 
 const finish = (parts: Placed[]) => Math.max(...parts.map(b => b.end));
+const start = (parts: Placed[]) => Math.min(...parts.map(b => b.start));
 
 function lastReservation(calendar: Calendar, task: EngineTask, action: ActionWork, until: number, original: Placed[],
   check: CheckDelay): Placed[] {
@@ -91,10 +92,55 @@ function preservesRest(input: EngineInput, slots: Calendar) {
   });
 }
 
+function goalActions(task: EngineTask) {
+  const groups = new Map<string, string[]>();
+  for (const action of task.actions) {
+    if (action.goalId === null) continue;
+    const ids = groups.get(action.goalId) ?? [];
+    ids.push(action.id);
+    groups.set(action.goalId, ids);
+  }
+  return groups;
+}
+
+function reserveTask(slots: Calendar, task: EngineTask, goals: Map<string, string[]>, original: Map<string, Placed[]>,
+  limits: Map<string, number>, check: CheckDelay) {
+  const keep = new Set<string>();
+  for (;;) {
+    const draft = slots.map(slot => ({ ...slot }));
+    const bounds = new Map(limits);
+    const parts = new Map<string, Placed[]>();
+    for (const [i, action] of [...task.actions.entries()].reverse()) {
+      const placed = original.get(action.id) ?? [];
+      const prior = prerequisites(task.actions, i);
+      const notBefore = Math.max(task.notBefore ?? -Infinity, ...prior.flatMap(id => original.get(id)?.map(b => b.end) ?? []));
+      const until = Math.min(bounds.get(action.id) ?? Infinity, cutoff(task));
+      const reserved = keep.has(action.id) ? placed : lastReservation(draft, { ...task, notBefore }, action, until, placed, check);
+      parts.set(action.id, reserved);
+      const from = start(reserved);
+      for (const id of prior) bounds.set(id, Math.min(from, bounds.get(id) ?? Infinity));
+    }
+    const previous = keep.size;
+    for (const ids of goals.values()) {
+      const later = ids.flatMap(id => parts.get(id) ?? []);
+      const end = finish(later);
+      const from = start(later);
+      const last = draft.find(slot => slot.day.start < end);
+      if (!last || from >= last.day.start) continue;
+      const planned = ids.flatMap(id => original.get(id) ?? []);
+      if (finish(planned) > last.day.start) continue;
+      const first = draft.find(slot => slot.day.start <= from);
+      if (first && start(planned) < first.day.start && check(ids, first.day.start)) continue;
+      for (const id of ids) keep.add(id);
+    }
+    if (keep.size === previous) return { draft, parts };
+  }
+}
+
 function reserve(input: EngineInput, days: PlanningDays, projection: Projection, check: CheckDelay, reference?: Milestone[]) {
   const dated = input.tasks.filter(t => t.dueAt !== null && (t.horizonComplete ?? input.horizonComplete));
   if (!dated.some(t => t.actions.some(a => a.goalId))) return { milestones: [], reservations: [] };
-  const slots = calendar(input, days, projection, new Set(dated.map(t => t.id)));
+  let slots = calendar(input, days, projection, new Set(dated.map(t => t.id)));
   const byAction = new Map<string, Placed[]>();
   for (const { blocks } of slots) {
     for (const block of blocks) {
@@ -106,43 +152,33 @@ function reserve(input: EngineInput, days: PlanningDays, projection: Projection,
   const date = (end: number) => planDateFor(new Date(end - 1).toISOString(), input.timeZone);
   const latest = new Map<string, string>();
   const planned = new Map<string, string>();
-  const bounds = new Map<string, number>();
   const short = new Set(projection.decision.outlooks.filter(o => o.shortageMinutes > 0).map(o => o.taskId));
-  dated.sort((a, b) => cutoff(a) - cutoff(b));
-  for (const source of [...dated].reverse()) {
+  const tasks = dated.sort((a, b) => cutoff(a) - cutoff(b)).map(task => ({ task, goals: goalActions(task) }));
+  for (const { task: source, goals } of [...tasks].reverse()) {
     for (const action of source.actions) {
       const parts = byAction.get(action.id) ?? [];
       if (spent(parts) === action.minutes) planned.set(action.id, date(finish(parts)));
       else short.add(source.id);
     }
     if (short.has(source.id)) continue;
+    const bounds = new Map<string, number>();
     for (const row of reference ?? []) {
       if (row.taskId !== source.id) continue;
-      const steps = source.actions.filter(a => a.goalId === row.goalId);
-      const plannedDay = steps.map(a => planned.get(a.id)).sort().at(-1);
+      const ids = goals.get(row.goalId) ?? [];
+      const plannedDay = ids.map(id => planned.get(id)).sort().at(-1);
       if (!plannedDay) continue;
       const bySlack = addDays(plannedDay, row.slackDays);
       const limit = row.latestDay < bySlack ? row.latestDay : bySlack;
       const end = planDayStart(addDays(limit, 1), input.timeZone);
-      for (const a of steps) bounds.set(a.id, end);
+      for (const id of ids) bounds.set(id, end);
     }
-    const task = orderedTask(source);
-    for (const [i, action] of [...task.actions.entries()].reverse()) {
-      const original = byAction.get(action.id) ?? [];
-      const prior = prerequisites(task.actions, i);
-      const notBefore = Math.max(task.notBefore ?? -Infinity, ...prior.flatMap(id => byAction.get(id)?.map(b => b.end) ?? []));
-      const until = Math.min(bounds.get(action.id) ?? Infinity, cutoff(task));
-      const reserved = lastReservation(slots, { ...task, notBefore }, action, until, original, check);
-      latest.set(action.id, date(finish(reserved)));
-      const start = Math.min(...reserved.map(b => b.start));
-      for (const id of prior) bounds.set(id, Math.min(start, bounds.get(id) ?? Infinity));
-    }
+    const { draft, parts } = reserveTask(slots, orderedTask(source), goals, byAction, bounds, check);
+    slots = draft;
+    for (const [id, blocks] of parts) latest.set(id, date(finish(blocks)));
   }
   const valid = preservesRest(input, slots);
-  const milestones = dated.flatMap(task => {
-    const goals = new Set(task.actions.map(a => a.goalId).filter(id => id !== null));
-    return [...goals].map(goalId => {
-      const ids = task.actions.filter(a => a.goalId === goalId).map(a => a.id);
+  const milestones = tasks.flatMap(({ task, goals }) => {
+    return [...goals].map(([goalId, ids]) => {
       const plannedDay = ids.every(id => planned.has(id)) ? ids.map(id => planned.get(id)).sort().at(-1) ?? null : null;
       if (short.has(task.id)) {
         const latestDay = plannedDay ?? date(cutoff(task));
@@ -185,13 +221,21 @@ function relaxedWindow(input: EngineInput) {
 
 export function milestonesFor(input: EngineInput, days: PlanningDays, projection: Projection, replay?: Replay) {
   let replans = 0;
-  const checks = (source: EngineInput, calendar: PlanningDays, before: Projection): CheckDelay => (ids, until) => {
-    if (!replay) return true;
-    if (replans >= MAX_MILESTONE_REPLANS) return;
-    replans++;
-    const declined = [...source.declined, ...ids.map(actionId => ({ actionId, until }))];
-    const after = replay({ ...source, declined }, calendar);
-    return !displaced(source, before, after).length;
+  const checks = (source: EngineInput, calendar: PlanningDays, before: Projection): CheckDelay => {
+    const results = new Map<string, boolean>();
+    return (ids, until) => {
+      if (!replay) return true;
+      const key = JSON.stringify([until, ...ids]);
+      const previous = results.get(key);
+      if (previous !== undefined) return previous;
+      if (replans >= MAX_MILESTONE_REPLANS) return;
+      replans++;
+      const declined = [...source.declined, ...ids.map(actionId => ({ actionId, until }))];
+      const after = replay({ ...source, declined }, calendar);
+      const allowed = !displaced(source, before, after).length;
+      results.set(key, allowed);
+      return allowed;
+    };
   };
   const nominal = replay && projection.decision.outlooks.some(o => !o.shortageMinutes) && relaxedWindow(input);
   let reference: Milestone[] | undefined;
