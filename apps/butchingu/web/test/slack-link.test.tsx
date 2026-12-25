@@ -56,6 +56,7 @@ it("設定で本人が発行し、Slack 用のコマンドをコピーして連�
   click(issue);
   await panel.findByText(issued.code);
   expect(panel.getByText(/10分間有効/)).toBeTruthy();
+  expect(panel.queryByText("まだ連携されていません。")).toBeNull();
   expect(changes()[1]).toEqual([linkPath, { method: "POST" }, "me"]);
   expect(write).not.toHaveBeenCalled();
   click("コマンドをコピー");
@@ -117,6 +118,15 @@ it("他の画面で先に連携したときは状態を取り直す", async () =
   fireEvent.click(await screen.findByRole("button", { name: issue }));
   await screen.findByText("Slack とつながっています");
   expect(changes().map(([, init]) => init?.method ?? "GET")).toEqual(["GET", "POST", "GET"]);
+});
+
+it("連携済みとの競合後に再確認に失敗した場合は発行を勧めない", async () => {
+  request.mockResolvedValueOnce(linked(false)).mockRejectedValueOnce(conflict("slack_already_linked")).mockRejectedValueOnce(new Error());
+  render(<SlackLinkSettings team={team} userId="me" />);
+  fireEvent.click(await screen.findByRole("button", { name: issue }));
+  await screen.findByText("いまは確認できません。");
+  expect(screen.queryByRole("button", { name: issue })).toBeNull();
+  expect(screen.getByRole("button", { name: check })).toBeTruthy();
 });
 
 it("投稿先が無効なら接続の確認を案内し、連携済みにしない", async () => {

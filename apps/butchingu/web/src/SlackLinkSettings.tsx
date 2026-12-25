@@ -3,9 +3,9 @@ import { apiErrorCode, ApiRequestError } from "./api";
 import { connectors, type SlackCode } from "./connectors";
 import type { Team } from "./teams";
 
-type Status = "unknown" | "unlinked" | "linked" | "confirm" | "removed" | "expired" | SlackCode;
+type Status = "unknown" | "unlinked" | "linked" | "confirm" | "removed" | "expired" | (SlackCode & { checked?: boolean });
 
-function SlackCommand({ issued }: { issued: SlackCode }) {
+function CopyCommand({ issued }: { issued: SlackCode }) {
   const [copy, setCopy] = useState<"done" | "failed">();
   async function copyCommand() {
     if (Date.parse(issued.expires_at) <= Date.now()) return;
@@ -17,14 +17,9 @@ function SlackCommand({ issued }: { issued: SlackCode }) {
     }
   }
   return <>
-    <p>Slack で次のコマンドを実行してください。コードは10分間有効です。</p>
-    <code translate="no">/butchingu link <strong>{issued.code}</strong></code>
-    <small>自分で発行したコードだけを使い、ほかの人には渡さないでください。</small>
-    <div className="task-actions">
-      <button onClick={() => void copyCommand()}>コマンドをコピー</button>
-      {copy === "done" && <small role="status">コピーしました。</small>}
-      {copy === "failed" && <small role="alert">コピーできませんでした。コマンドを選択してコピーしてください。</small>}
-    </div>
+    <button onClick={() => void copyCommand()}>コマンドをコピー</button>
+    {copy === "done" && <small role="status">コピーしました。</small>}
+    {copy === "failed" && <small role="alert">コピーできませんでした。コマンドを選択してコピーしてください。</small>}
   </>;
 }
 
@@ -34,6 +29,7 @@ export function SlackLinkSettings({ team, userId }: { team: Team; userId: string
   const [error, setError] = useState("");
   const stopped = team.status === "stopped";
   const busy = pending !== undefined;
+  const issued = typeof status === "object" ? status : undefined;
   const canIssue = !stopped && (status === "unlinked" || status === "removed" || status === "expired");
   useEffect(() => {
     if (pending !== "checking") return;
@@ -42,7 +38,8 @@ export function SlackLinkSettings({ team, userId }: { team: Team; userId: string
       if (!active) return;
       setStatus(current => {
         if (linked) return "linked";
-        return typeof current === "object" || current === "expired" ? current : "unlinked";
+        if (typeof current === "object") return { ...current, checked: true };
+        return current === "expired" ? current : "unlinked";
       });
       setPending(undefined);
     }, () => {
@@ -81,6 +78,7 @@ export function SlackLinkSettings({ team, userId }: { team: Team; userId: string
     } catch (error) {
       const code = error instanceof ApiRequestError && error.status === 409 ? await apiErrorCode(error) : null;
       if (code === "slack_already_linked") {
+        setStatus("unknown");
         setPending("checking");
         return;
       }
@@ -108,15 +106,20 @@ export function SlackLinkSettings({ team, userId }: { team: Team; userId: string
     </> : <>
       {status === "removed" && <p role="status">Slack の本人連携を解除しました。</p>}
       {status === "expired" && <p role="status">コードの有効期限が切れました。連携コードを出し直してください。</p>}
-      {typeof status === "object" && <SlackCommand issued={status} />}
+      {issued && <>
+        <p>Slack で次のコマンドを実行してください。コードは10分間有効です。</p>
+        <code translate="no">/butchingu link <strong>{issued.code}</strong></code>
+        <small>自分で発行したコードだけを使い、ほかの人には渡さないでください。</small>
+        {issued.checked && !busy && !error && <small role="status">まだ連携されていません。</small>}
+      </>}
       {status !== "unknown" && stopped && <small>停止中のチームでは Slack と新しく連携できません。</small>}
       {!stopped && (status === "unlinked" || status === "removed") && <p>「{team.name}」の依頼や会議に Slack から返答できます。</p>}
-      {!busy && typeof status === "object" && !error && <small role="status">まだ連携されていません。</small>}
       <div className="task-actions">
+        {issued && <CopyCommand issued={issued} />}
         {canIssue && <button className="primary" disabled={busy} onClick={() => void save()}>
-            {status === "expired" ? "連携コードを出し直す" : "連携コードを出す"}</button>}
-        {(!busy || status !== "unknown") && <button disabled={busy} onClick={() => { setError(""); setPending("checking"); }}>
-          連携を確かめる</button>}
+          {status === "expired" ? "連携コードを出し直す" : "連携コードを出す"}</button>}
+        {(!busy || status !== "unknown") && <button className={issued ? "primary" : undefined}
+          disabled={busy} onClick={() => { setError(""); setPending("checking"); }}>連携を確かめる</button>}
       </div>
     </>}
   </section>;
