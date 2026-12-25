@@ -69,7 +69,7 @@ export async function shortTurn(answer: Answer) {
   }
   if (call.topic === "resolved" || call.topic === "inactive") {
     if (/^(?:大丈夫|ない|ないよ|ありません|特にない|ありがとう)[。!]*$/u.test(text)) closeShort(answer);
-    else answer.acknowledge();
+    else answer.say("聞いとるよ。");
     return;
   }
   const index = call.tasks.findIndex(t => t.id === call.plan?.focus);

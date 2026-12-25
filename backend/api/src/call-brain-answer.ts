@@ -11,6 +11,7 @@ import { withinDeadline } from "./http";
 import type { ToolResult } from "./tool-run";
 
 export type ToolResponse = { result: ToolResult } & Pick<CallToolState, "trial" | "selection">;
+const waiting = [ACKNOWLEDGE, "うん、少し待ってね。", "うん、聞こえとるよ。"];
 
 export interface TurnInput {
   call: TurnContext;
@@ -71,11 +72,15 @@ export class Answer {
   }
 
   acknowledge() {
-    if (!this.record.text) this.say(ACKNOWLEDGE);
+    if (this.record.text || this.record.metrics.firstTokenMs !== undefined) return;
+    const previous = waiting.indexOf(this.input.history.lastAcknowledgement);
+    const message = waiting[(previous + 1) % waiting.length] ?? ACKNOWLEDGE;
+    this.record.acknowledgement = message;
+    this.say(message);
   }
 
   get hasSpeech() {
-    return !!this.record.text && this.record.text !== ACKNOWLEDGE;
+    return !!this.record.text && this.record.text !== this.record.acknowledgement;
   }
 
   sentence(value: string) {
@@ -134,7 +139,6 @@ export class Answer {
       this.say(`今から${spokenTitle(candidate.slot.title)}を始めるのはどう？`);
       return;
     }
-    this.acknowledge();
     this.say(candidate.speech);
     this.say(candidate.effect && this.input.request.canNote ? CONFIRM_OFFER : "この方向はどう？");
     this.record.proposal = candidate;

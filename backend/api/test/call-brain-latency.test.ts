@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { ACKNOWLEDGE } from "../src/call-brain-speech";
-import { modelText, modelTool } from "./call-brain-sse";
+import { delta, modelText, modelTool } from "./call-brain-sse";
 import { human, liveCall, readAnswer } from "./call-brain-worker";
 
 afterEach(() => {
@@ -89,4 +89,55 @@ it("記録の保存を待ってストリームを6秒より長く開いたまま
   const elapsed = readAnswer(await post(human("相談"))).then(() => Date.now() - started);
   await vi.advanceTimersByTimeAsync(7000);
   expect(await elapsed).toBe(6000);
+});
+
+it("すぐに返る三つの質問には前置きを付けない", async () => {
+  const { turn } = await liveCall();
+  const texts = ["どこが気になる？", "それはなんで？", "誰と話す？"];
+  const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+  for (const text of texts) {
+    model.mockResolvedValueOnce(modelText(text));
+    expect((await turn(human("相談"))).content).toEqual([text]);
+  }
+});
+
+it("最初の文字を受け取れば文末が850msより後でも相づちを入れない", async () => {
+  const { post, records } = await liveCall();
+  simulatedTime();
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      const frame = (text: string) => encoder.encode("data: " + JSON.stringify(delta(text)) + "\n\n");
+      controller.enqueue(frame("どこが"));
+      setTimeout(() => {
+        controller.enqueue(frame("気になる？"));
+        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+        controller.close();
+      }, 1000);
+    },
+  });
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(stream));
+  const answer = readAnswer(await post(human("相談")));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect((await answer).content).toEqual(["どこが気になる？"]);
+  expect(records()[0]?.metrics).toMatchObject({ firstTokenMs: 0, firstChunkMs: 1000 });
+});
+
+it("最初の文字が遅れるときだけ850msで一度、前と違う相づちを三種類以上使う", async () => {
+  const { post, records } = await liveCall();
+  simulatedTime();
+  const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+  const heard: string[] = [];
+  for (const question of ["どこが気になる？", "それはなんで？", "誰と話す？", "どうしたい？"]) {
+    model.mockImplementationOnce(after(900, modelText(question)));
+    const answer = readAnswer(await post(human("相談")));
+    await vi.advanceTimersByTimeAsync(900);
+    const { content } = await answer;
+    expect(content).toHaveLength(2);
+    expect(content[1]).toBe(question);
+    expect(content[0]).not.toBe(heard.at(-1));
+    heard.push(content[0] ?? "");
+    expect(records().at(-1)?.metrics).toMatchObject({ firstChunkMs: 850, firstTokenMs: 900 });
+  }
+  expect(new Set(heard).size).toBeGreaterThanOrEqual(3);
 });

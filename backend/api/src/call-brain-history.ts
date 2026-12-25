@@ -23,6 +23,7 @@ export interface TurnMetrics {
 export type ShortStage = "open" | "ask" | "close";
 export interface GeneratedTurn {
   text: string;
+  acknowledgement?: string;
   proposal?: CallCandidate;
   confirmed?: string;
   forReview?: string;
@@ -57,7 +58,9 @@ export function revoked(text: string) {
 export function heardHistory(call: Pick<PreparedCall, "opening">, records: GeneratedTurn[], messages: ChatLine[]) {
   const matches = new Map<string, GeneratedTurn>();
   const ambiguous = new Set<string>();
+  let lastAcknowledgement = "";
   for (const turn of records) {
+    if (turn.acknowledgement) lastAcknowledgement = turn.acknowledgement;
     const key = compact(turn.text);
     const other = matches.get(key);
     if (other && JSON.stringify(other.proposal?.effect) !== JSON.stringify(turn.proposal?.effect)) ambiguous.add(key);
@@ -102,7 +105,7 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
     pending = offered(record);
     lines.push({ role: "assistant", content: record.text });
   }
-  return { lines, latest, delivered, approved, uncertain, opened, unknown };
+  return { lines, latest, delivered, approved, uncertain, opened, unknown, lastAcknowledgement };
 }
 
 export type HeardHistory = ReturnType<typeof heardHistory>;

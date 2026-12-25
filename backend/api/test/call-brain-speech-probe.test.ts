@@ -117,6 +117,6 @@ it.each([
   const { turn, records } = await liveCall();
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelText(text));
   const answer = await turn(human("相談"));
-  expect(answer.content.filter(chunk => !chunk.includes("聞いとるよ"))).toEqual([replacement]);
+  expect(answer.content).toEqual([replacement]);
   expect(records()[0]?.metrics).toMatchObject({ replaced: 3, codes });
 });

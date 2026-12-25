@@ -46,7 +46,6 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
     }
     metrics.firstTokenMs ??= Date.now() - received;
     if (part.type === "text") {
-      answer.acknowledge();
       const split = splitSentences(pending + part.text);
       pending = split.pending;
       for (const sentence of split.complete) checked(sentence);
@@ -59,7 +58,6 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
     call.name += part.name ?? "";
     call.arguments += part.args ?? "";
     if (input.allowTools && call.name === "try_plan" && !answer.record.text.includes(CHECKING)) answer.say(CHECKING);
-    else if (call.name === "recall" || call.name === "propose") answer.acknowledge();
     if (call.arguments.length > 4096 || call.name.length > 128 || call.id.length > 128) throw new Error("invalid_tool");
   }
   if (pending.trim()) checked(pending.trim());
@@ -116,7 +114,6 @@ async function conversation(answer: Answer) {
       answer.system(tool.name, detail.data?.reason ?? tool.name, tool.id);
       return;
     }
-    answer.acknowledge();
     const result = await answer.use(tool.name, args);
     if (!result) return;
     const nearby = await lookup;

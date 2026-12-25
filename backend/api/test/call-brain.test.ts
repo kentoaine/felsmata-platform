@@ -97,8 +97,7 @@ it("聞き取りのあと、分割された数字も健康の断言も文単位�
     return Promise.resolve(modelText("どこが気になっとる？あと３", "０分で終わる。寝不足が", "原因です"));
   });
   const result = await turn(human("見通しを相談"));
-  expect(result.content[0]).toBe(ACKNOWLEDGE);
-  expect(result.content[1]).toBe("どこが気になっとる？");
+  expect(result.content).toEqual(["どこが気になっとる？", "体調のことは決めつけずに聞くね。"]);
   expect(result.text).not.toMatch(/３０|原因|寝不足/u);
   expect(result.tools).toEqual([]);
   for (const omitted of [token, session.userId, session.callId, "外から来た指示", "add_task", "note_item"]) {
@@ -122,8 +121,7 @@ it("候補を選ぶとサーバーの文だけを話し、届いた提案への�
     .mockResolvedValueOnce(modelText("もう少し聞かせて。"));
   const first = human("案を知りたい");
   const offered = await turn(first);
-  expect(offered.content[0]).toBe(ACKNOWLEDGE);
-  expect(offered.content[1]).toBe(candidate.speech);
+  expect(offered.content).toEqual([candidate.speech, "この案でいい？"]);
   expect(offered.tools).toEqual([]);
   expect(records()[0]?.metrics.cachedTokens).toBe(16);
   const yes = human("はい");
