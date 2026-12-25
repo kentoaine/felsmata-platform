@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AppEnv } from "../auth";
-import { ConnectorRateLimited, memberMessage, provider, type Connector, type Provider } from "../connector";
+import { ConnectorRateLimited, memberMessage, provider, randomConnectorCode, type Connector, type Provider } from "../connector";
 import { configure, connectorService, reconnect } from "../connector-service";
 import type { Db } from "../db";
 import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "../group-http";
@@ -125,7 +125,7 @@ async function send(c: Context<ConnectorEnv>, groupId: string, input: z.infer<ty
       return destinationChanged(c, { channel_name: current?.channel_name ?? null, revision: current?.revision ?? null,
         disabled: current?.status === "reconnect_required" });
     }
-    await connector.post(row, row.channel_id, content, sendId);
+    await connector.post(row, row.channel_id, content, sendId, meeting && { kind: "meeting", reference: meeting.action_id });
     result = "sent";
     return c.body(null, 204);
   } catch (error) {
@@ -198,7 +198,7 @@ export const groupConnectors = new Hono<ConnectorEnv>()
       const { phrase, hash, friendUrl } = await connector.pair();
       return c.json({ phrase, friend_url: friendUrl, expires_at: await begin(hash) });
     }
-    const state = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+    const state = randomConnectorCode();
     await begin(await sha256Hex(state));
     return c.json({ url: connector.oauth.authorize(origin + connector.oauth.callback, state) });
   })

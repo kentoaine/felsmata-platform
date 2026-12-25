@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { connectorFetch, ConnectorRateLimited, memberMessage, type OAuthConnector, type Target } from "./connector";
+import { connectorFetch, ConnectorRateLimited, memberMessage, type MessageActions, type OAuthConnector, type Target } from "./connector";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 
@@ -8,6 +8,39 @@ const encoder = new TextEncoder();
 const decode = (value: string) => Uint8Array.from(atob(value), ch => ch.charCodeAt(0));
 const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const field = z.string().min(1);
+
+export const slackUserId = z.string().regex(/^[UW][A-Z0-9]{1,63}$/u);
+export const slackButton = z.enum(["meeting_ack", "meeting_alternative", "task_accept", "task_decline"]);
+export type SlackAction = { workspaceId: string; channelId: string; userId: string } & (
+  | { action: "command" }
+  | { action: z.infer<typeof slackButton>; reference: string; actionAt: string }
+);
+export const slackResult = z.union([
+  z.strictObject({ status: z.enum(["link", "connected"]), group_id: z.uuid() }),
+  z.strictObject({ status: z.enum(["attending", "async", "accepted", "declined", "unavailable"]) }),
+]);
+
+export async function verifiedSlackBody(env: Env, request: Request) {
+  const secret = env.SLACK_SIGNING_SECRET;
+  if (!secret?.trim()) throw new HttpError(503, "slack_not_configured");
+  const timestamp = request.headers.get("x-slack-request-timestamp") ?? "";
+  const signature = request.headers.get("x-slack-signature") ?? "";
+  if (!/^\d{10}$/u.test(timestamp) || Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300 ||
+      !/^v0=[0-9a-f]{64}$/u.test(signature)) throw new HttpError(401, "slack_invalid_signature");
+  const raw = new Uint8Array(await request.arrayBuffer());
+  const prefix = encoder.encode(`v0:${timestamp}:`);
+  const signed = new Uint8Array(prefix.length + raw.length);
+  signed.set(prefix);
+  signed.set(raw, prefix.length);
+  const key = await crypto.subtle.importKey("raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const bytes = Uint8Array.from(signature.slice(3).match(/../gu) ?? [], pair => parseInt(pair, 16));
+  if (!await crypto.subtle.verify("HMAC", key, bytes, signed)) throw new HttpError(401, "slack_invalid_signature");
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(raw);
+  } catch {
+    throw new HttpError(400, "invalid_input");
+  }
+}
 
 async function slackConfig(env: Env) {
   const { SLACK_CLIENT_ID: id, SLACK_CLIENT_SECRET: secret, SLACK_TOKEN_KEY: encoded } = env;
@@ -26,7 +59,7 @@ type SlackConfig = Awaited<ReturnType<typeof slackConfig>>;
 function authorizationUrl(clientId: string, redirectUri: string, state: string) {
   const url = new URL("https://slack.com/oauth/v2/authorize");
   url.search = new URLSearchParams({
-    client_id: clientId, redirect_uri: redirectUri, state, scope: "chat:write,channels:read,groups:read",
+    client_id: clientId, redirect_uri: redirectUri, state, scope: "chat:write,channels:read,groups:read,commands",
   }).toString();
   return url.href;
 }
@@ -103,8 +136,8 @@ export async function decryptToken(key: CryptoKey, groupId: string, value: strin
   }
 }
 
-const channelId = z.string().regex(/^[CG][A-Z0-9]+$/u);
-const channel = z.object({ id: channelId, name: field });
+export const slackChannelId = z.string().regex(/^[CG][A-Z0-9]+$/u);
+const channel = z.object({ id: slackChannelId, name: field });
 const page = z.object({ channels: channel.array(), response_metadata: z.object({ next_cursor: z.string().optional() }).optional() });
 async function channels(token: string) {
   const result: z.infer<typeof channel>[] = [];
@@ -122,10 +155,43 @@ async function channels(token: string) {
   }
 }
 
-async function postMessage(token: string, channel: string, text: string) {
+const plain = (text: string) => ({ type: "plain_text", text });
+
+function messageBlocks(text: string, actions: MessageActions) {
+  const button = (id: z.infer<typeof slackButton>, label: string, attendance?: string) => ({
+    type: "button", action_id: id, value: actions.reference, text: plain(label),
+    ...(attendance && { confirm: {
+      title: plain("自分の出欠を変更"), text: plain(`この会議のあなたの出欠を「${attendance}」に変更します。`),
+      confirm: plain(`${attendance}に変更`), deny: plain("戻る"),
+    } }),
+  });
+  const elements = actions.kind === "meeting"
+    ? [button("meeting_ack", "了解", "出席"), button("meeting_alternative", "代わりの案", "非同期")]
+    : [button("task_accept", "引き受ける"), button("task_decline", "見送る")];
+  const blocks = [];
+  if (actions.kind === "task" && actions.slackUserId) {
+    blocks.push({ type: "section", text: { type: "mrkdwn", text: `<@${actions.slackUserId}>` } });
+  }
+  let section = "";
+  for (const character of text) {
+    const escaped = escapeText(character);
+    if (section.length + escaped.length > 3000) {
+      blocks.push({ type: "section", text: plain(section) });
+      section = "";
+    }
+    section += escaped;
+  }
+  blocks.push({ type: "section", text: plain(section) }, { type: "actions", elements });
+  return blocks;
+}
+
+async function postMessage(token: string, channel: string, text: string, actions?: MessageActions) {
   await slackRequest(new URL("chat.postMessage", api), {
     method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ channel, text, mrkdwn: false, unfurl_links: false, unfurl_media: false }),
+    body: JSON.stringify({
+      channel, text: escapeText(text), mrkdwn: false, unfurl_links: false, unfurl_media: false,
+      blocks: actions && messageBlocks(text, actions),
+    }),
   }, true);
 }
 
@@ -165,7 +231,8 @@ export async function slackConnector(env: Env): Promise<OAuthConnector> {
       if (!/^.{1,2000}$/su.test(text)) throw new HttpError(400, "invalid_input");
       return memberMessage(name, text + footer);
     },
-    post: async (row, channel, text) => postMessage(await token(row), channelId.parse(channel), escapeText(text)),
+    post: async (row, channel, text, _sendId, actions) =>
+      postMessage(await token(row), slackChannelId.parse(channel), text, env.SLACK_SIGNING_SECRET?.trim() ? actions : undefined),
     disconnectWithoutTarget: true,
     disconnect: row => token(row).then(revoke).catch(() => undefined),
   };

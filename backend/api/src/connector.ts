@@ -19,9 +19,12 @@ type OAuth = {
   exchange: (code: string, redirect: string, groupId: string) => Promise<Installation>;
 };
 type Pairing = { phrase: string; hash: string; friendUrl: string };
+export type MessageActions =
+  | { kind: "meeting"; reference: string }
+  | { kind: "task"; reference: string; slackUserId: string | null };
 type Delivery = {
   format: (name: string, text: string, footer?: string) => string;
-  post: (row: Target, channel: string, text: string, sendId: string) => Promise<void>;
+  post: (row: Target, channel: string, text: string, sendId: string, actions?: MessageActions) => Promise<void>;
 };
 export type OAuthConnector = Delivery & {
   provider: "slack" | "discord";
@@ -35,6 +38,10 @@ export type ChatConnector = Delivery & {
   pair: () => Promise<Pairing>;
 };
 export type Connector = OAuthConnector | ChatConnector;
+
+export function randomConnectorCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+}
 
 export function memberMessage(displayName: string, text: string) {
   return `${displayName.trim() || "メンバー"} さんからの連絡（ブッチングから送信）\n${text}`;

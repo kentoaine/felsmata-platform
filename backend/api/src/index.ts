@@ -20,6 +20,7 @@ import { groupNotices } from "./routes/group-notices";
 import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
+import { groupSlack, slackWebhook } from "./routes/group-slack";
 import { groupTasks } from "./routes/group-tasks";
 import { ingestions } from "./routes/ingestions";
 import { agentIntroductions } from "./routes/agent-introductions";
@@ -46,6 +47,7 @@ const groupApi = new Hono<AppEnv>()
   .route("/", groupShares)
   .route("/", groupNotices)
   .route("/", groupConnectors)
+  .route("/", groupSlack)
   .route("/", groups)
   .route("/", groupTasks)
   .onError((error, c) => {
@@ -101,6 +103,7 @@ export const app = new Hono<AppEnv>()
   .route("/", mcp)
   .route("/", notionCallback)
   .route("/", lineWebhook)
+  .route("/slack", slackWebhook)
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);
