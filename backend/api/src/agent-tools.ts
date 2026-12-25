@@ -1,3 +1,4 @@
+import { AI_ASSISTS } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
   getIntroduction, getIntroductionInput, introductionBatch, shareIntroduction, shareIntroductionInput,
@@ -46,7 +47,7 @@ interface Tool<S extends Surface = Surface, I extends z.ZodObject = z.ZodObject>
   listedInput?: z.ZodObject;
   effect: ToolEffect;
   surfaces: readonly S[];
-  run(ctx: Extract<ToolContext, { surface: S }>, input: z.output<I>): Promise<ToolOutput>;
+  run(ctx: Extract<ToolContext, { surface: S }>, input: z.output<I>): Promise<ToolOutput & { beforeReply?: () => Promise<void> }>;
 }
 
 export function defineTool<S extends Surface, I extends z.ZodObject>(tool: Tool<S, I>): Tool {
@@ -72,46 +73,74 @@ const addTaskInput = z.object({
   title: externalField(120).refine(taskContent).describe("タスクの名前。個人情報を含めず、動詞で終わる短い一文"),
   due_at: instant.optional().describe("締切。ISO 8601、オフセット付き"),
 });
-const task = z.object({ id: z.uuid(), updated_at: instant, title: z.string(), goal: z.string() });
+const sharedText = z.string().transform(text => !text.trim() || taskContent(text) ? text : "非公開");
+const task = z.object({ id: z.uuid(), updated_at: instant, title: sharedText, goal: sharedText });
 const item = task.extend({ id: z.string(), task_id: z.uuid(), due_at: instant.nullable() });
 const schedule = z.object({
   server_time: instant,
   plan_date: z.iso.date(),
   computed_at: instant.nullable(),
-  timed: item.extend({ start: instant, end: instant.nullable(), step: z.string().nullable() }).array(),
+  timed: item.extend({ start: instant, end: instant.nullable(), step: sharedText.nullable() }).array(),
   by_day: item.extend({
-    date: z.iso.date(), action_count: z.int().nonnegative(), minutes: z.int().positive(), next_step: z.string().nullable(),
+    date: z.iso.date(), action_count: z.int().nonnegative(), minutes: z.int().positive(), next_step: sharedText.nullable(),
   }).array(),
   deadlines: item.extend({
     due_at: instant, remaining_actions: z.int().nonnegative(), remaining_minutes: z.int().nonnegative(),
-    next_step: z.string().nullable(),
+    next_step: sharedText.nullable(),
     outlook: z.enum(["ok", "tight", "short", "overdue", "unknown"]).optional(),
     today_minutes: z.int().nonnegative().nullish(), shortage_minutes: z.int().nonnegative().nullish(),
     estimated: z.boolean().optional(),
   }).array(),
   preparations: z.object({
-    task_id: z.uuid(), action_id: z.uuid(), title: z.string(), step: z.string(), start: instant, requested: z.boolean().optional(),
+    task_id: z.uuid(), action_id: z.uuid(), title: sharedText, step: sharedText, start: instant, requested: z.boolean().optional(),
   }).array().default([]),
   removed: z.object({ id: z.string(), task_id: z.uuid(), updated_at: instant, reason: z.enum(["completed", "rescheduled"]) }).array(),
 });
+const node = z.object({
+  id: z.uuid(), parent_id: z.uuid().nullable(), title: sharedText, done_criteria: sharedText.nullable(),
+  position: z.int(), done: z.boolean(),
+});
+const goal = node.extend({ is_action: z.literal(false) });
+const action = node.extend({
+  is_action: z.literal(true), minutes: z.int().min(5).max(180).optional(), ai_assist: z.enum(AI_ASSISTS).optional(),
+  after: z.uuid().array().optional(),
+});
+
+function visibleDependencies(nodes: (z.infer<typeof goal> | z.infer<typeof action>)[]) {
+  const ids = new Set(nodes.filter(n => n.is_action).map(n => n.id));
+  return nodes.every(n => !n.is_action || !n.after || n.after.every(id => ids.has(id)));
+}
+
 const openTask = task.extend({
   planned_at: instant.nullable(), due_at: instant.nullable(),
-  steps: z.object({ title: z.string(), minutes: z.literal(25), done: z.boolean() }).array(),
-  nodes: z.object({
-    id: z.uuid(), parent_id: z.uuid().nullable(), title: z.string(), done_criteria: z.string().nullable(),
-    is_action: z.boolean(), position: z.int(), done: z.boolean(),
-  }).array(),
+  steps: z.object({ title: sharedText, minutes: z.literal(25), done: z.boolean() }).array(),
+  nodes: z.discriminatedUnion("is_action", [goal, action]).array().refine(visibleDependencies),
 });
 const preparationTarget = openTask.omit({ steps: true, planned_at: true }).extend({
-  nodes: openTask.shape.nodes.element.extend({ prep_requested: z.literal(true).optional() }).array(),
+  nodes: z.discriminatedUnion("is_action", [
+    goal, action.extend({ prep_requested: z.literal(true).optional() }),
+  ]).array().min(1).refine(visibleDependencies),
 });
-const requestedNode = openTask.shape.nodes.element.extend({ done: z.literal(false) });
 const requestedTask = preparationTarget.extend({
   nodes: z.discriminatedUnion("is_action", [
-    requestedNode.extend({ is_action: z.literal(false) }),
-    requestedNode.extend({ is_action: z.literal(true), prep_requested: z.literal(true) }),
-  ]).array().min(1),
+    goal.extend({ done: z.literal(false) }),
+    action.extend({ done: z.literal(false), prep_requested: z.literal(true) }),
+  ]).array().min(1).refine(visibleDependencies),
 });
+
+function preparations(db: Db, tokenHash: string, tasks: z.infer<typeof preparationTarget>[]) {
+  const actions = tasks.flatMap(t => t.nodes.flatMap(n =>
+    n.is_action && n.prep_requested ? [{ id: n.id, updated_at: t.updated_at }] : []));
+  return {
+    ...both({ tasks }),
+    beforeReply: async () => {
+      if (!actions.length) return;
+      await withContextScope(db, "fm_mcp_received_preparations", {
+        p_token_hash: tokenHash, p_actions: actions,
+      }, z.literal(true));
+    },
+  };
+}
 
 export const TOOLS: Readonly<Record<string, Tool>> = {
   get_schedule: defineTool({
@@ -135,13 +164,14 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
         const tasks = await withContextScope(db, "fm_mcp_requested_preparations", {
           p_token_hash: tokenHash,
         }, requestedTask.array());
-        return both({ tasks });
+        return preparations(db, tokenHash, tasks);
       }
       if (input.action_id) {
         const tasks = await withContextScope(db, "fm_mcp_preparation_target", {
           p_token_hash: tokenHash, p_action: input.action_id, p_updated_since: input.updated_since ?? null,
-        }, preparationTarget.array().max(1));
-        return both({ tasks });
+        }, preparationTarget.array().max(1).refine(rows => rows.every(t =>
+          t.nodes.every(n => !n.is_action || n.id === input.action_id))));
+        return preparations(db, tokenHash, tasks);
       }
       const tasks = await db.rpc("fm_mcp_tasks", {
         p_token_hash: tokenHash, p_updated_since: input.updated_since ?? null,

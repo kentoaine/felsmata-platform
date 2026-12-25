@@ -22,22 +22,31 @@ export function listTasks(db: Db, filter: string) {
 
 const preparationRow = z.object({ node_id: z.uuid().nullable(), summary: z.string(), links: z.string().array() });
 const preparations = `fm_task_preparations(${Object.keys(preparationRow.shape).join(",")})`;
-const storedTask = taskWithTree.extend({ fm_task_preparations: preparationRow.array().default([]) });
+const storedTask = taskWithTree.extend({
+  fm_task_preparations: preparationRow.array().default([]),
+  fm_preparation_receipts: z.object({ node_id: z.uuid() }).array().default([]),
+});
 
 /** 接続した AI の下準備を行動ごとに添える。組み直しで無くなった行動の分は、タスク全体の下準備として残す。 */
-function withPreparations({ fm_task_preparations: rows, ...task }: z.infer<typeof storedTask>) {
+function withPreparations({ fm_task_preparations: rows, fm_preparation_receipts: receipts, ...task }: z.infer<typeof storedTask>) {
+  const received = new Set(receipts.map(row => row.node_id));
+  const byNode = new Map(rows.map(row => [row.node_id, row]));
   const shown = (row?: z.infer<typeof preparationRow>) => row ? { preparation: { summary: row.summary, links: row.links } } : {};
   const nodeIds = new Set(task.fm_task_nodes.map(node => node.id));
   return {
     ...task,
     ...shown(rows.find(row => row.node_id === null) ?? rows.find(row => row.node_id !== null && !nodeIds.has(row.node_id))),
-    fm_task_nodes: task.fm_task_nodes.map(node => ({ ...node, ...shown(rows.find(row => row.node_id === node.id)) })),
+    fm_task_nodes: task.fm_task_nodes.map(node => {
+      const preparation = byNode.get(node.id);
+      const status = preparation ? "returned" : received.has(node.id) ? "received" : "requested";
+      return { ...node, ...shown(preparation), ...(node.is_action && node.prep_requested ? { prep_status: status } : {}) };
+    }),
   };
 }
 
 export async function listTaskTrees(db: Db, filter: string) {
   const rows = await db.select("fm_tasks",
-    `select=${relations},fm_task_nodes(${nodeFields}),${openQuestions},${origin},${preparations}&${order}&${activeTree}&${questionOrder}&${filter}`,
+    `select=${relations},fm_task_nodes(${nodeFields}),${openQuestions},${origin},${preparations},fm_preparation_receipts(node_id)&${order}&${activeTree}&${questionOrder}&${filter}`,
     storedTask);
   return rows.map(withPreparations);
 }

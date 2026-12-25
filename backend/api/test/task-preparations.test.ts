@@ -12,29 +12,43 @@ const shown = z.object({
   preparation: z.unknown().optional(),
   fm_task_nodes: z.object({
     title: z.string(), done_at: z.string().nullable(), prep_requested: z.boolean().optional(), preparation: z.unknown().optional(),
+    prep_status: z.enum(["requested", "received", "returned"]).optional(),
   }).array(),
 });
 
-async function read(preparations: (ids: Record<"outline" | "body", string>) => object[], requested = false) {
+async function read(preparations: (ids: Record<"outline" | "body", string>) => object[], requested = false, received = false) {
   const task = taskRow();
   const outline = fakeNode(task, "構成を決める", requested ? { prep_requested: true, ai_assist: "prep" } : {});
   const body = fakeNode(task, "本文を書く");
-  const db = fakeDb([{ ...task, fm_task_preparations: preparations({ outline: outline.id, body: body.id }) }]);
+  const db = fakeDb([{
+    ...task, fm_task_preparations: preparations({ outline: outline.id, body: body.id }),
+    fm_preparation_receipts: received ? [{ node_id: outline.id, received_at: now }, { node_id: body.id }] : [],
+  }]);
   const response = await request("GET", `/v1/tasks/${task.id}`);
   expect(response.status).toBe(200);
   const json: unknown = await response.json();
   expect(oldTask.safeParse(json).success).toBe(true);
-  expect(JSON.stringify(json)).not.toContain("fm_task_preparations");
+  expect(JSON.stringify(json)).not.toMatch(/fm_task_preparations|fm_preparation_receipts|received_at/u);
   return { task: shown.parse(json), select: db.mock.calls[0]?.[0].searchParams.get("select") };
 }
 
 it("本人が頼んだ行動にだけ依頼の印を返し、資料が届いても本人の完了にはしない", async () => {
   const waiting = await read(() => [{ node_id: null, summary: "全体", links: [] }], true);
   expect(waiting.select).toContain("prep_requested");
-  expect(waiting.task.fm_task_nodes[0]).toEqual({ title: "構成を決める", done_at: null, prep_requested: true });
+  expect(waiting.select).toContain("fm_preparation_receipts(node_id)");
+  expect(waiting.select).not.toContain("received_at");
+  expect(waiting.task.fm_task_nodes[0]).toEqual({ title: "構成を決める", done_at: null, prep_requested: true, prep_status: "requested" });
   expect(waiting.task.fm_task_nodes[1]?.prep_requested).not.toBe(true);
-  const arrived = await read(({ outline }) => [{ node_id: outline, summary: "案", links }], true);
-  expect(arrived.task.fm_task_nodes[0]).toMatchObject({ prep_requested: true, preparation: { summary: "案", links }, done_at: null });
+  const received = await read(() => [], true, true);
+  expect(received.task.fm_task_nodes[0]).toMatchObject({ prep_status: "received", done_at: null });
+  expect(received.task.fm_task_nodes[1]).not.toHaveProperty("prep_status");
+  const arrived = await read(({ outline }) => [{ node_id: outline, summary: "案", links }], true, true);
+  expect(arrived.task.fm_task_nodes[0]).toMatchObject({ prep_requested: true, prep_status: "returned", preparation: { summary: "案", links }, done_at: null });
+});
+
+it("受け取り記録の導入前に届いた下準備も戻った状態になる", async () => {
+  const { task } = await read(({ outline }) => [{ node_id: outline, summary: "資料", links }], true);
+  expect(task.fm_task_nodes[0]?.prep_status).toBe("returned");
 });
 
 it("下準備を、付けた行動とタスク全体に分けて返し、完了は変えない", async () => {
@@ -77,7 +91,9 @@ it.each([true, false])("本人の一歩だけに下準備の依頼を記録し�
   const response = await request("PATCH", "/v1/nodes/" + action.id, { prepRequested });
   expect(response.status).toBe(200);
   const result: unknown = await response.json();
-  expect(result).toEqual(saved);
+  expect(result).toEqual(prepRequested
+    ? { ...saved, fm_task_nodes: [{ ...saved.fm_task_nodes[0], prep_status: "requested" }] }
+    : saved);
   expect(oldTask.parse(result)).toEqual(oldTask.parse(row));
   expect(db.mock.calls.map(([url]) => url.pathname)).toEqual([
     "/rest/v1/fm_task_nodes", "/rest/v1/fm_tasks", "/rest/v1/rpc/fm_set_preparation_request", "/rest/v1/fm_tasks",

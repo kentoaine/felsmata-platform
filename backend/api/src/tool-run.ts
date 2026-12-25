@@ -29,10 +29,11 @@ export async function runTool(name: string, rawArgs: unknown, ctx: ToolContext):
   try {
     const input = tool.input.safeParse(rawArgs);
     if (!input.success) return invalidArguments(input.error);
-    const output = await tool.run(ctx, input.data);
+    const { beforeReply, ...output } = await tool.run(ctx, input.data);
     if (encoder.encode(JSON.stringify(output)).byteLength > MAX_RESULT_BYTES) {
       return { kind: "respond_to_model", code: "result_too_large", fix: "対象や期間を絞ってください。" };
     }
+    await beforeReply?.();
     return { kind: "ok", ...output };
   } catch (error) {
     if (error instanceof InvalidMcpArguments) return invalidArguments(error.validation);

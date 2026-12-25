@@ -922,10 +922,10 @@ describe("MCP の作業予定", () => {
       },
       {
         id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", parent_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
-        title: "校正", done_criteria: null, is_action: true, position: 0, done: false,
+        title: "校正", done_criteria: null, is_action: true, position: 0, done: false, minutes: 90, ai_assist: "prep", after: [],
       },
     ]);
-    expect(JSON.stringify(all)).not.toMatch(/load|step_id/);
+    expect(JSON.stringify(all)).not.toMatch(/load|step_id|place|minutes_source|prep_requested|received_at|demand_emotional/);
     expect(JSON.stringify(all)).not.toMatch(/phase|kind|origin|started_at|axes|easeToday|reason_key|level|memories/);
     const diff = await invoke(token, "list_tasks", { updated_since: updated });
     expect(await diff.json()).toMatchObject({ result: { structuredContent: { tasks: [] } } });
