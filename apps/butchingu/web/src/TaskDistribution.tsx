@@ -20,7 +20,11 @@ const accessHint = "ログイン状態とチームの参加権限を確認して
 const reasonLabels = {
   light_week: "今週の負荷が軽い", few_due_in_week: "同じ週の期限が少ない", fewest_tasks: "未完了の担当が少ない",
 };
-const actionLabels = { reduce_scope: "範囲の見直し", discuss_deadline: "期限の相談" };
+
+function shortfallAdvice({ actions }: NonNullable<DistributionData["shortfall"]>) {
+  if (!actions.includes("reduce_scope")) return "期限の相談を。";
+  return actions.includes("discuss_deadline") ? "範囲を絞るか、期限の相談を。" : "範囲を絞れないか相談を。";
+}
 
 function failureReason(error: unknown) {
   if (error instanceof ApiRequestError) {
@@ -141,9 +145,9 @@ export function TaskDistribution({ groupId, userId, tasks, members, repository, 
     }}>再試行</button>}</div>}
     {rows?.length === 0 && <p role="status">配分できるタスクはありません。</p>}
     {rows && rows.length > 0 && <>
-      {shortfall && <p>今週は受け手が{shortfall.count}件分足りません。{shortfall.actions.map(action => actionLabels[action]).join("か、")}を。</p>}
+      {shortfall && <p>今週は受け手が{shortfall.count}件分足りません。{shortfallAdvice(shortfall)}</p>}
       {!blocked && editable.length > 0 && <div className="task-spread">
-        <small>{pending.length ? "依頼は設定済みの投稿先にも通知します。引き受けるまでは担当なしです。"
+        <small>{pending.length ? "設定済みの投稿先にも依頼先とタスク名・期限を通知します。引き受けるまでは担当なしです。"
           : "未割当のまま閉じられます。依頼する場合は候補を選んでください。"}</small>
         <small role="status">{pending.length} / {editable.length} 件を選択</small>
       </div>}

@@ -67,7 +67,7 @@ it("オーナーはチームでだけ提案を開け、編集して閉じても�
   fireEvent.click(screen.getByRole("button", { name: "チーム" }));
   expect(repo.suggestDistribution).not.toHaveBeenCalled();
   const dialog = await open();
-  expect(dialog.getByText(/依頼は設定済みの投稿先にも通知します/)).toBeTruthy();
+  expect(dialog.getByText(/設定済みの投稿先にも依頼先とタスク名・期限を通知します/)).toBeTruthy();
   expect(repo.suggestDistribution.mock.calls).toEqual([["g"]]);
   expect(dialog.getAllByRole("combobox").map(row => row.getAttribute("aria-label"))).toEqual(["「資料を書く」の担当", "「会場を決める」の担当"]);
   fireEvent.change(dialog.getByLabelText("「会場を決める」の担当"), { target: { value: "a" } });
@@ -110,7 +110,7 @@ it("今週の不足と提案理由を表示し、候補を変えた行や未知�
   repo.suggestDistribution.mockImplementationOnce(groupId => taskRepository.suggestDistribution(groupId));
   const dialog = await open();
   expect(request.mock.calls).toEqual([["/v1/groups/g/tasks/distribution?details=1"]]);
-  expect(dialog.getByText("今週は受け手が1件分足りません。範囲の見直しか、期限の相談を。")).toBeTruthy();
+  expect(dialog.getByText("今週は受け手が1件分足りません。範囲を絞るか、期限の相談を。")).toBeTruthy();
   const reason = "今週の負荷が軽い・同じ週の期限が少ない・未完了の担当が少ない";
   const select = dialog.getByRole("combobox", { name: "「会場を決める」の担当", description: `期限なし ${reason}` });
   expect(dialog.getAllByRole("combobox", { description: "期限なし" })).toHaveLength(2);
@@ -119,6 +119,17 @@ it("今週の不足と提案理由を表示し、候補を変えた行や未知�
   fireEvent.change(select, { target: { value: "a" } });
   expect(dialog.getByText(reason)).toBeTruthy();
   expect(repo.requestTask).not.toHaveBeenCalled();
+});
+
+it.each([
+  { action: "reduce_scope", hint: "範囲を絞れないか相談を。" },
+  { action: "discuss_deadline", hint: "期限の相談を。" },
+] as const)("候補がいないときも API から届いた対策だけを提案する（$action）", async ({ action, hint }) => {
+  const repo = show([task]);
+  repo.suggestDistribution.mockResolvedValue({ suggestions: [{ taskId: "one", userId: null }], shortfall: { count: 1, actions: [action] } });
+  const dialog = await open();
+  expect(dialog.getByText("今週は受け手が1件分足りません。" + hint)).toBeTruthy();
+  expect(dialog.getByRole<HTMLButtonElement>("button", confirm).disabled).toBe(true);
 });
 
 it("自分への提案をまとめて外しても別の人に振り替えず、残した行だけを依頼する", async () => {

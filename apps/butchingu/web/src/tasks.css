@@ -150,11 +150,12 @@
 .task-distribution .task-actions .primary { min-height: 48px; }
 .distribution-list { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
 .distribution-list li > span { display: grid; flex: 1 1 160px; overflow-wrap: anywhere; }
-.distribution-candidate { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); max-width: 60%; }
+.distribution-candidate { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); width: 60%; }
+.distribution-candidate small { text-wrap: balance; }
 .distribution-list select { max-width: 100%; min-height: 44px; }
 @media (max-width: 520px) {
   .task-distribution { padding: 16px; }
-  .distribution-candidate { width: 100%; max-width: none; }
+  .distribution-candidate { width: 100%; }
 }
 
 .share-options { display: grid; gap: 8px; }
