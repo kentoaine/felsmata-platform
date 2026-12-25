@@ -212,6 +212,81 @@ describe("判断に使えない応答と送信中の変更", () => {
     expect((await object.status()).rings.map(row => row.at)).toEqual([at(34), at(24)]);
   });
 
+  it("Jev の返事待ちに着信を切って戻した旧端末に、同じ朝の電話と鳴らし直しを送る", async () => {
+    const { object, alarm, kinds, jev } = await setup();
+    await object.setRules(schedule);
+    jev.mockImplementationOnce(async () => {
+      await object.setRingForCalls(false, Date.now());
+      vi.setSystemTime(Date.now() + 1000);
+      await object.setRingForCalls(true, Date.now());
+      return Response.json(ringAnswer("ring"));
+    });
+    await alarm(24);
+    await alarm(35);
+    expect(kinds()).toEqual(["voip", "voip"]);
+    expect(jev).toHaveBeenCalledOnce();
+  });
+
+  it("旧端末の合意に合う集中の開始が届いたら別環境へ送り直さない", async () => {
+    const { object, alarm, apple } = await setup();
+    await object.setRules(rules({ morningMinutes: null }));
+    await object.setAgreed([start + 60 * minute]);
+    apple.mockImplementationOnce(async () => {
+      await object.focusStarted(start + 59 * minute);
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+    await alarm(64);
+    expect(apple).toHaveBeenCalledOnce();
+    expect((await object.status()).last).toBeNull();
+  });
+
+  it("旧端末の合意の電話を送り終えた後、同時刻の無音同期中に同じ予約を復活させない", async () => {
+    const { object, alarm, apple, kinds } = await setup();
+    await object.setRules(rules({ morningMinutes: 540 }));
+    const starts = [start + 30 * minute];
+    await object.setAgreed(starts);
+    apple.mockImplementation(async (_, init) => {
+      if (new Headers(init.headers).get("apns-push-type") === "background") await object.setAgreed(starts);
+      return new Response(null, { status: 200 });
+    });
+    await alarm(34);
+    await alarm(35);
+    expect(kinds()).toEqual(["voip", "background"]);
+  });
+
+  describe.each(["nudge", "checkin"])("旧端末の %s の送り直し", kind => {
+    it.each([...updates, "取り消し", "着信停止"])("APNs の 400 を待つ間に %s が届いた時点で再判定する", async change => {
+      const { object, alarm, apple } = await setup();
+      const settings = rules({ morningMinutes: null, checkinAfter: kind === "checkin" ? [at(59)] : [] });
+      const starts = kind === "nudge" ? [start + 60 * minute] : [];
+      await object.setRules(settings);
+      await object.setAgreed(starts);
+      apple.mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + 100);
+        if (change === "setRules") await object.setRules(settings);
+        if (change === "setAgreed") await object.setAgreed(starts);
+        if (change === "setQuestion") await object.setQuestion(start + DAY, Date.now());
+        if (change === "focusStarted") await object.focusStarted(start - 100 * minute);
+        if (change === "着信停止") await object.setRingForCalls(false, Date.now());
+        if (change === "取り消し") {
+          if (kind === "nudge") await object.setAgreed([]);
+          else await object.setRules({ ...settings, checkinAfter: [] });
+        }
+        return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+      });
+      const offset = kind === "nudge" ? 64 : 69;
+      await alarm(offset);
+      await alarm(offset + 1);
+      if (change === "取り消し" || change === "着信停止") {
+        expect(apple).toHaveBeenCalledOnce();
+        expect((await object.status()).last).toBeNull();
+        return;
+      }
+      expect(hostsOf(apple)).toEqual(["api.push.apple.com", "api.sandbox.push.apple.com"]);
+      expect((await object.status()).last).toMatchObject({ kind, at: at(offset), outcome: "sent" });
+    });
+  });
+
   describe.each([true, false])("はしごあり %s", ladder => {
     it.each(["確信度0.4", "500", "壊れた応答", "通信失敗", "時間切れ"])("Jev が %s なら規則だけで朝の電話を決める", async failure => {
       const { object, alarm, kinds, jev } = await setup();

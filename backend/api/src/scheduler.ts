@@ -176,6 +176,7 @@ export function schedulerFor(env: Pick<Env, "CALL_SCHEDULER">, userId: string): 
  */
 export class CallScheduler extends DurableObject<Env> {
   private handling?: Promise<void>;
+  private legacyInFlight?: Stored;
 
   async setDevice(token: string, environment: ApnsEnvironment, channel: Channel = "voip", deviceId?: string): Promise<void> {
     const keys = devices[channel];
@@ -375,6 +376,7 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
+    this.legacyInFlight = undefined;
     await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
       "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
@@ -490,7 +492,10 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
-    this.handling ??= this.handleAlarm().finally(() => { this.handling = undefined; });
+    this.handling ??= this.handleAlarm().finally(() => {
+      this.legacyInFlight = undefined;
+      this.handling = undefined;
+    });
     return this.handling;
   }
 
@@ -523,6 +528,7 @@ export class CallScheduler extends DurableObject<Env> {
     const latestAt = due.at(-1)?.at;
     const simultaneous = due.filter(item => item.at === latestAt);
     let call = simultaneous.shift();
+    if (!rules?.ladder && !call?.test) this.legacyInFlight = call;
     const policy = call ? await this.policy(call, rules, now) : "skip";
     const history = await this.history();
     if (history.pending || history.missed) {
@@ -572,6 +578,7 @@ export class CallScheduler extends DurableObject<Env> {
       const extra = await this.dispatch(call, decision, sentNudges, ladder);
       if (extra) extras.push(extra);
     }
+    this.legacyInFlight = undefined;
     for (const other of simultaneous) {
       const latest = await this.rules();
       if (!latest?.ladder) break;
@@ -761,8 +768,9 @@ export class CallScheduler extends DurableObject<Env> {
     const nudgeRules = this.nudgeRules(rules);
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
-    const pendingAt = kept.filter(call => call.at <= now
-      && (call.subject?.type === "action" || call.subject?.type === "before_event")).at(-1)?.at;
+    const pendingAt = kept.filter(call => call.at <= now && !call.test
+      && (call.subject?.type === "action" || call.subject?.type === "before_event"
+        || (!rules?.ladder && call.kind === "checkin" && !call.subject))).at(-1)?.at;
     const held = due.filter(call => {
       const { subject } = call;
       if (!rules?.ladder || !periods.length) return false;
@@ -785,16 +793,17 @@ export class CallScheduler extends DurableObject<Env> {
         const delay = reminderDelay(nudgeRules, subject);
         return [{ ...call, ...deferForFocus(call.focusDeferredFrom ?? call.at, periods, delay) }];
       }
+      if (!isAnchor(call.kind)) return [];
       if (call.retry === true && rules?.ladder) return [];
       if (call.retry === "notify" && !rules?.ladder) return [];
       if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
       if (call.reconsiderFrom !== undefined && call.date) {
-        if (isAnchor(call.kind) && call.date <= (done[call.kind] ?? "")) return [];
+        if (call.date <= (done[call.kind] ?? "")) return [];
         const at = reconsiderAt(rules, call.date, Math.max(now, call.reconsiderFrom));
         if (call.at <= now && at === now) return [call];
         return at === null ? [] : [{ ...call, at }];
       }
-      if (!call.retry && isAnchor(call.kind) && call.date) {
+      if (!call.retry && call.date) {
         const { kind, date, at } = call;
         return date > (done[kind] ?? "") && placeAnchor(rules, kind, date) === at ? [{ kind, date, at }] : [];
       }
@@ -820,9 +829,11 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   private async kept(now: number, handled?: Stored): Promise<Stored[]> {
-    return upcoming(await this.stored(), now).filter((call) => {
+    const calls = await this.stored();
+    if (!handled && this.legacyInFlight) calls.push(this.legacyInFlight);
+    return upcoming(calls, now).filter((call) => {
       if (call.test || call.retry) return true;
-      if (!handled && this.handling && (isAnchor(call.kind) || call.subject) && call.at <= now) return true;
+      if (!handled && this.handling && call.at <= now) return true;
       if (call.subject?.type === "action" && (call.notifyOnly || call.focusDeferredFrom !== undefined)) return true;
       if (call.subject?.type === "on_track" || call.subject?.type === "at_risk") return call.generation !== handled?.generation;
       if (call.reconsiderFrom === undefined) return false;

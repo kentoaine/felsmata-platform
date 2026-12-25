@@ -216,7 +216,7 @@ export function nextAnchor(rules: CallRules, kind: AnchorKind, now: number, done
 }
 
 /** 声かけの候補にバッファを足し、空いていて、朝夜から離れていて、間隔が空いているものだけを残す。 */
-export function placeCheckins(rules: CallRules, now: number): Placed[] {
+export function placeCheckins(rules: CallRules, now: number, pendingAt?: number): Placed[] {
   const busy = occupied(rules);
   const anchorsNear = (at: number) => (["morning", "evening"] as const)
     .flatMap((kind) => [-1, 0].map((offset) => placeAnchor(rules, kind, addDays(localDate(at, rules.timeZone), offset))))
@@ -224,7 +224,7 @@ export function placeCheckins(rules: CallRules, now: number): Placed[] {
   const placed: Placed[] = [];
   for (const at of [...rules.checkinAfter].map((after) => after + EVENT_BUFFER_MS).sort((a, b) => a - b)) {
     const last = placed.at(-1);
-    if (at <= now || !isFree(busy, at) || (last && at - last.at < CHECKIN_SPACING_MS)) continue;
+    if ((at <= now && at !== pendingAt) || !isFree(busy, at) || (last && at - last.at < CHECKIN_SPACING_MS)) continue;
     if (anchorsNear(at).some((anchor) => Math.abs(anchor - at) < CHECKIN_NEAR_ANCHOR_MS)) continue;
     placed.push({ at, kind: "checkin" });
     if (placed.length === MAX_CHECKINS) break;
@@ -247,7 +247,7 @@ function beforeEvents(rules: CallRules, now: number, pendingAt?: number): Placed
 /** 次の朝・次の夜・声かけを時刻順に。done は種類ごとに鳴らし終えた最後の日付。 */
 export function planCalls(rules: CallRules, now: number, done: Partial<Record<AnchorKind, string>>, pendingAt?: number): Placed[] {
   return [nextAnchor(rules, "morning", now, done.morning), nextAnchor(rules, "evening", now, done.evening),
-    ...beforeEvents(rules, now, pendingAt), ...placeCheckins(rules, now)]
+    ...beforeEvents(rules, now, pendingAt), ...placeCheckins(rules, now, rules.ladder ? undefined : pendingAt)]
     .filter((call): call is Placed => call !== null)
     .sort((a, b) => a.at - b.at);
 }
@@ -383,7 +383,8 @@ export function placeNudges(
   const used = [...sent];
   for (const start of [...new Set(agreed)].sort((a, b) => a - b)) {
     const at = start + NUDGE_AFTER_MS;
-    if (at <= now || focusStarts.some((started) => startedAsAgreed(start, started))) continue;
+    if (at <= now && !pending.some(call => call.kind === "nudge" && !call.subject && call.at === at)) continue;
+    if (focusStarts.some((started) => startedAsAgreed(start, started))) continue;
     if (!canNudge(rules, at, used)) continue;
     used.push(at);
     placed.push({ at, kind: "nudge" });
