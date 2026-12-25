@@ -21,6 +21,12 @@ enabled = false
 
 # 秘密の値は `wrangler secret put` で入れる。ここには公開してよい設定だけを書く。
 [vars]
+ELEVENLABS_SUMMARY_AGENT_ID = ""
+ELEVENLABS_CALL_BRAIN_AGENT_ID = ""
+ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID = ""
+CALL_BRAIN_PROVIDER = "openai"
+CALL_BRAIN_MODEL = ""
+CALL_BRAIN_FALLBACK_MODEL = ""
 TIME_ZONE = "Asia/Tokyo"
 SUPABASE_URL = "https://yxqccwkucrmpemuzsghv.supabase.co"
 APNS_VOIP_TOPIC = "com.felsmata.app.voip"

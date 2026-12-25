@@ -6,7 +6,7 @@ import { generateSecretValue, getSecretSpec, loadCatalog, validateSecretValue, v
 
 test("実際の Worker と WEB の全キーにカタログが一致する", () => {
   const catalog = loadCatalog();
-  assert.equal(catalog.length, 30);
+  assert.equal(catalog.length, 31);
   assert.equal(catalog.filter(s => s.required && s.target === "worker-secret").length, 6);
   assert.equal(catalog.filter(s => s.target === "vault-only").length, 1);
   const sarashina = getSecretSpec("SARASHINA_API_KEY");
@@ -21,7 +21,7 @@ test("実際の Worker と WEB の全キーにカタログが一致する", () =
 });
 
 test("生成・フォーマット・公開鍵の検証", () => {
-  for (const name of ["OAUTH_CODE_HMAC_KEY", "SLACK_TOKEN_KEY"]) {
+  for (const name of ["OAUTH_CODE_HMAC_KEY", "SLACK_TOKEN_KEY", "CALL_BRAIN_SECRET"]) {
     const spec = getSecretSpec(name);
     const value = generateSecretValue(spec);
     assert.equal(validateSecretValue(spec, value), value);
@@ -35,6 +35,17 @@ test("生成・フォーマット・公開鍵の検証", () => {
     assert.throws(() => validateSecretValue(getSecretSpec(name), value));
   }
   assert.throws(() => generateSecretValue(getSecretSpec("OPENAI_API_KEY")));
+});
+
+test("通話の切り替えは任意の専用鍵と別のエージェントを使い、既定で無効", () => {
+  const spec = getSecretSpec("CALL_BRAIN_SECRET");
+  assert.deepEqual([spec.target, spec.required, spec.feature], ["worker-secret", false, "call-brain"]);
+  const vars = workerVars(resolve(import.meta.dirname, "../../backend/api"));
+  assert.equal(Object.hasOwn(vars, spec.name), false);
+  assert.equal(vars.CALL_BRAIN_PROVIDER, "openai");
+  for (const name of ["ELEVENLABS_SUMMARY_AGENT_ID", "ELEVENLABS_CALL_BRAIN_AGENT_ID", "ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID"]) {
+    assert.equal(vars[name], "");
+  }
 });
 
 test("コネクタごとの鍵は任意で、LINE の公開 ID だけを vars に置く", () => {
