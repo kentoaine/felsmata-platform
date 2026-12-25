@@ -233,16 +233,19 @@ describe("利用者ごとの予約と配信", () => {
     expect(types()).toEqual(["alert"]);
   });
 
-  it("本人の開始で取り消し、古い規則が再同期されても鳴らさない", async () => {
-    const { object, types, wake, alarmAt } = await setup();
+  it("タイマーの開始報告で取り消し、古い規則が再同期されても鳴らさない", async () => {
+    const { object, bindings, wake, alarmAt } = await setup();
     expect(await object.scheduled()).toEqual([{ at: iso(40), kind: "nudge" }]);
     vi.setSystemTime(at(33));
-    await object.focusStarted(Date.now());
+    fakeDb(new Map<string, unknown>([["rpc/fm_upsert_focus_session", [{ id: crypto.randomUUID() }]], ["fm_group_task_links", []]]));
+    const response = await request("POST", "/v1/focus-sessions", { taskId, nodeId: actionId, startedAt: iso(33) }, { bindings });
+    expect(response.status).toBe(201);
+    const apple = apns(200);
     await object.setRules(rules(active));
     expect(await object.scheduled()).toEqual([]);
     expect(alarmAt()).toBeNull();
     await wake(40);
-    expect(types()).toEqual([]);
+    expect(apple).not.toHaveBeenCalled();
   });
 
   it.each([true, false])("ほかの予約がない日も10分で開始の有無を数える。5分後の電話あり %s", async urgent => {
@@ -385,12 +388,16 @@ describe("上流の障害と本人の割り込み", () => {
   });
 
   it("Jev が落ちたら朝を済みにせず、1時間は再判定を保留する。開始や未応答の内訳を送らない", async () => {
-    const { apple, object, values, wake } = await setup(anchorRules);
+    const { apple, object, values, wake } = await setup({ ...anchorRules, ladder: { plan, intensity: "gentle" } });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
+    expect(await object.notStarted({ actionId, reason: "low_capacity" })).toBe(true);
     await object.setQuestion(start + DAY, start);
     apple.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await wake(1);
     expect(apple).toHaveBeenCalledOnce();
+    const first = apple.mock.calls[0]?.[1].body;
+    if (typeof first !== "string") throw new Error("missing_jev");
+    for (const field of ["low_capacity", "gentle", actionId, taskId, "todayMinutes"]) expect(first).not.toContain(field);
     expect(values.has("done")).toBe(false);
     expect((await object.status()).last).toBeNull();
     await object.setRules(rules({ ...anchorRules, morningMinutes: 495 }));
