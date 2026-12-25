@@ -174,8 +174,19 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
       checkScope(path + ".title", node.title);
       checkScope(path + ".doneCriteria", node.doneCriteria);
     }
-    if (branch && !violations.length && (result.kind || result.nodes.some(n => needsPerson(n.title) || n.phaseKey))) {
-      return commonSteps(task, branch, retained);
+    if (branch && !violations.length) {
+      function beyondCommonSteps(path: string, value: string) {
+        violations.push({ code: "scope", path, fix: "「" + value + "」は分類を選ぶ前の範囲外です。kind と phaseKey は null にし、どの選択肢にも必要な作業だけにしてください。" });
+      }
+      if (result.kind) beyondCommonSteps("kind", result.kind);
+      for (const [i, node] of result.nodes.entries()) {
+        if (node.phaseKey) beyondCommonSteps("nodes." + String(i) + ".phaseKey", node.phaseKey);
+        if (needsPerson(node.title)) beyondCommonSteps("nodes." + String(i) + ".title", node.title);
+      }
+      if (violations.length) {
+        const common = commonSteps(task, branch, retained);
+        if (!common.violations.length) return common;
+      }
     }
     const questions = branch ? checkedQuestions([{ text: branch.question, options: Object.keys(branch.choices) }])
       : asked.mayAsk ? checkedQuestions(result.questions, forbidden) : [];

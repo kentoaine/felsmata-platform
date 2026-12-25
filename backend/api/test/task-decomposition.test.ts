@@ -233,6 +233,22 @@ describe("分解の検査と一度だけの直し", () => {
     expect(JSON.stringify(issues)).not.toContain("統計学");
   });
 
+  it("分類待ちの共通工程が使えないときも修正依頼に本人の題名を引用しない", async () => {
+    const title = "会員番号はA1234のレポート";
+    const state = setup({ answer: { ...simple, nodes: [action("a", "課題文を開く")] } });
+    state.model.mockResolvedValueOnce(modelResult({ ...simple, kind: "report",
+      nodes: [goal("g", "テーマを決める", null, "theme"), action("a", "資料を送る", "g")] }));
+    const result = await state.post("/tasks", { title });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, title });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    for (const [, init] of state.model.mock.calls) expect(init.body).not.toContain(title);
+    expect(violations(state)).toMatchObject([
+      { code: "scope", path: "kind", fix: expect.stringContaining("report") as string },
+      { code: "scope", path: "nodes.0.phaseKey", fix: expect.stringContaining("theme") as string },
+      { code: "scope", path: "nodes.1.title", fix: expect.stringContaining("資料を送る") as string },
+    ]);
+  });
+
   it("最初の生成中に同意が失効したら、本人の文脈を修正依頼に再送しない", async () => {
     const context = { consent: true, categories: [{ name: "演習" }] };
     const state = setup({ context });
