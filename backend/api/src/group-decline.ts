@@ -3,6 +3,7 @@ import type { Db } from "./db";
 import type { Env } from "./env";
 import { groupFilter } from "./group-http";
 import { heavyReason, joining, meetingColumns, meetingTime, type weeklyLoad } from "./group-load";
+import { withinDeadline } from "./http";
 import { askChoice } from "./jev";
 import { currentConsents, muripoConsent } from "./muripo-consent";
 
@@ -22,10 +23,14 @@ function bySize({ duration, people }: Size) {
 
 async function choose(db: Db, env: Env, userId: string, sizes: Record<string, Size>) {
   if (!env.TYPESAFE_API_KEY?.trim()) return;
-  const [consent] = await db.select("fm_profiles", `user_id=eq.${userId}&select=${Object.keys(muripoConsent.shape).join(",")}`, muripoConsent);
-  if (!currentConsents(consent).judge) return;
-  const { success } = await env.GROUP_LIMITER.limit({ key: "muripo:" + userId });
-  if (!success) return;
+  const allowed = await withinDeadline(1500, async signal => {
+    const query = `user_id=eq.${userId}&select=${Object.keys(muripoConsent.shape).join(",")}`;
+    const [consent] = await db.select("fm_profiles", query, muripoConsent, signal);
+    if (!currentConsents(consent).judge) return false;
+    const { success } = await env.GROUP_LIMITER.limit({ key: "muripo:" + userId });
+    return success;
+  });
+  if (!allowed) return;
   const questions = Object.fromEntries(Object.keys(sizes).map(key => [key, {
     instructions: `参加の負担を軽くする案を ${key} の会議について選ぶ。long は60分以上、pair は2人以下。出欠は本人が決める。`,
     criteria,

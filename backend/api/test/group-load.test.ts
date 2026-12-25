@@ -175,3 +175,23 @@ it("Jev が判定できなくても同じ順で候補を返す", async () => {
     { meetingId: first.id, suggestion: "async" }, { meetingId: second.id, suggestion: "async" },
   ]);
 });
+
+it("同意の読み取りに失敗しても、Jev を呼ばずに規則で候補を返す", async () => {
+  const { upstream } = prepareChoice();
+  const dbFetch = fetch;
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => new URL(url).pathname === "/rest/v1/fm_profiles"
+    ? Promise.resolve(new Response(null, { status: 503 })) : dbFetch(url, init));
+  const result = await request("GET", decline, undefined, { bindings });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject([{ suggestion: "async" }, { suggestion: "async" }]);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it("判定回数を確認できないときは外部に送信しない", async () => {
+  const { upstream } = prepareChoice();
+  const limiter = { limit: () => Promise.reject(new Error("unavailable")) };
+  const result = await request("GET", decline, undefined, { bindings: { ...bindings, GROUP_LIMITER: limiter } });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject([{ suggestion: "async" }, { suggestion: "async" }]);
+  expect(upstream).not.toHaveBeenCalled();
+});
