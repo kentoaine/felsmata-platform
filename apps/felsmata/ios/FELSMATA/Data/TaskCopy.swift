@@ -3,7 +3,6 @@ import Foundation
 enum TaskCopy {
     static let decomposeFailed = "行動に分けられませんでした"
     static let lastAction = "未完了の行動を1つ残してください"
-    static let onboarding = "タスクを行動に分ける"
     static let focus = "「できた」で行動を完了します"
     static let takeBreak = "5分休憩"
     static let finish = "ここまでにする"

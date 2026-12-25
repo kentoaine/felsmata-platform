@@ -44,7 +44,7 @@ final class ContextIntake {
     var introductions: [UUID: AgentIntroduction] = [:]
     fileprivate(set) var replying: UUID?
     fileprivate(set) var failedReply: UUID?
-    fileprivate(set) var receipts = 0
+    var firstReview: [UUID]?
     @ObservationIgnored fileprivate var revision = 0
 
     subscript(source: Source) -> Draft {
@@ -88,7 +88,6 @@ extension Store {
             return
         }
         intake[source] = ContextIntake.Draft()
-        intake.receipts += 1
         if intake.presented == source {
             intake.presented = nil
             if !needsOnboarding { openConfirmations() }
@@ -105,7 +104,7 @@ extension Store {
     /// 受け取った件数。送れなかったときは文章を残して nil。
     private func ingest(_ source: ContextIntake.Source, now: Date) async -> Int? {
         let draft = intake[source]
-        guard profile?.allowsAdditionalAI == true, draft.canSend else { return nil }
+        guard let owner = profile?.userId, profile?.allowsAdditionalAI == true, draft.canSend else { return nil }
         guard !draft.containsPersonalData else {
             intake[source].phase = .personalData
             return nil
@@ -114,9 +113,18 @@ extension Store {
         do {
             let input = IngestionInput(text: draft.body, source: source.rawValue, now: now)
             let response: IngestionResponse = try await api.send("POST", "/v1/ingestions", input, timeout: 60)
+            guard !schedulingStopped, profile?.userId == owner, profile?.allowsAdditionalAI == true else {
+                intake[source].phase = .failed
+                return nil
+            }
             let items = response.context.compactMap(ContextItem.init)
             mergeTasks(response.tasks)
             intake.add(items)
+            if source == .paste, needsOnboarding, !response.tasks.isEmpty || !items.isEmpty {
+                let tasks = response.tasks.filter { $0.status == "inbox" }.map(\.id)
+                let context = items.filter { !$0.needsTime }.map(\.id)
+                intake.firstReview = Array((tasks + context).prefix(5))
+            }
             return response.tasks.count + items.count
         } catch APIClient.Failure.server(422, "personal_data") {
             intake[source].phase = .personalData
@@ -143,6 +151,7 @@ extension Store {
     func eraseIntake() throws {
         IntroductionReceipts(owner: database.owner)?.clear()
         intake.introductions.removeAll()
+        intake.firstReview = nil
         intake.paste = ContextIntake.Draft()
         intake.share = ContextIntake.Draft()
         intake.shared = []

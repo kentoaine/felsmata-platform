@@ -111,7 +111,7 @@ final class AppModel {
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-sampleData") {
             store = SampleScene.requested(arguments).flatMap { SampleData.store(scene: $0) }
-                ?? SampleData.store(offline: arguments.contains("-sampleOffline"))
+                ?? SampleData.store(onboarded: !arguments.contains("-sampleOnboarding"), offline: arguments.contains("-sampleOffline"))
             if !arguments.contains("-sampleLoading") { await refresh(.load) }
             if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
                 store.activeCall = CallSession.sample(arguments[flag + 1], store: store)

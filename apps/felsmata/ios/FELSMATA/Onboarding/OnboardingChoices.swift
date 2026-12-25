@@ -1,64 +1,84 @@
 import SwiftUI
+import UserNotifications
 
-struct ChipFlow: View {
-    let options: [String]
-    let selected: Set<String>
-    let tap: (String) -> Void
+struct OnboardingPermissions: View {
+    @Environment(Store.self) private var store
+    @Binding var choices: Choices
+
+    struct Choices {
+        enum Health { case available, selected, failed }
+        var health = Health.available
+        var requesting = false
+        #if DEBUG
+        var sampleNotifications = false
+        #endif
+    }
+
+    private var notificationStatus: String? {
+        #if DEBUG
+        if store.database.owner == nil { return choices.sampleNotifications ? "選択済み" : nil }
+        #endif
+        guard let status = store.reminderAccess.status, status != .notDetermined else { return nil }
+        return status.reminderStatus
+    }
+
+    private var healthStatus: String? {
+        if choices.health == .selected { return "確認済み" }
+        #if DEBUG
+        if store.database.owner == nil { return nil }
+        #endif
+        return HealthReader.isAvailable ? nil : "利用できません"
+    }
 
     var body: some View {
-        FlowLayout(spacing: 8) {
-            ForEach(options, id: \.self) { option in
-                let isOn = selected.contains(option)
-                Button { tap(option) } label: {
-                    Text(option)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(isOn ? .white : Theme.text2)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .background(isOn ? Theme.action.opacity(0.2) : .clear, in: Capsule())
-                        .overlay(Capsule().stroke(isOn ? Theme.action.opacity(0.9) : Theme.line))
+        VStack(spacing: 12) {
+            choice("通知", symbol: "bell.fill", purpose: "作業の開始と予定の終了を知らせます。",
+                   status: notificationStatus, retry: store.reminderAccess.requestFailed) {
+                #if DEBUG
+                if store.database.owner == nil {
+                    choices.sampleNotifications = true
+                    return
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(isOn ? .isSelected : [])
+                #endif
+                await store.updateReminderAccess(.request)
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 8
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(subviews, width: proposal.width ?? .infinity)
-        return CGSize(width: proposal.width ?? rows.map(\.width).max() ?? 0, height: rows.last.map { $0.y + $0.height } ?? 0)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for row in arrange(subviews, width: bounds.width) {
-            var x = bounds.minX
-            for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
-                subviews[index].place(at: CGPoint(x: x, y: bounds.minY + row.y), proposal: ProposedViewSize(size))
-                x += size.width + spacing
+            .accessibilityIdentifier("onboarding-reminders")
+            choice("ヘルスケア", symbol: "heart.fill", purpose: "睡眠や心拍を今日の計画の目安にします。",
+                   status: healthStatus, retry: choices.health == .failed) {
+                do {
+                    if store.database.owner != nil { try await HealthReader().requestAccess() }
+                    choices.health = .selected
+                } catch {
+                    choices.health = .failed
+                }
             }
+            .accessibilityIdentifier("onboarding-health")
+            Text(store.database.owner == nil ? "見本ではiPhoneの設定は変わりません。" : "あとから設定でも選べます。")
+                .font(.footnote).foregroundStyle(Theme.text2)
         }
+        .disabled(choices.requesting)
     }
 
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> [(indices: [Int], y: CGFloat, width: CGFloat, height: CGFloat)] {
-        var rows: [(indices: [Int], y: CGFloat, width: CGFloat, height: CGFloat)] = []
-        for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
-            if var last = rows.last, last.width + spacing + size.width <= width {
-                last.indices.append(index)
-                last.width += spacing + size.width
-                last.height = max(last.height, size.height)
-                rows[rows.count - 1] = last
-            } else {
-                let y = rows.last.map { $0.y + $0.height + spacing } ?? 0
-                rows.append(([index], y, size.width, size.height))
+    private func choice(_ title: String, symbol: String, purpose: String, status: String?, retry: Bool,
+                        request: @escaping @MainActor () async -> Void) -> some View {
+        Button {
+            choices.requesting = true
+            Task {
+                await request()
+                choices.requesting = false
             }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                SettingsLabel(title, symbol: symbol, tint: Theme.fill, value: status ?? (retry ? "再試行" : "選ぶ"))
+                Text(purpose).font(.subheadline).foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(16)
+            .contentShape(Rectangle())
+            .card()
         }
-        return rows
+        .buttonStyle(.plain)
+        .disabled(status != nil)
     }
 }

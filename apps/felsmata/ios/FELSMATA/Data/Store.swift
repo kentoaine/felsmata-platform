@@ -35,6 +35,7 @@ final class Store {
             updateFocusPlaceAccess()
             if profile?.allowsAdditionalAI != true || oldValue?.userId != profile?.userId {
                 intake.introductions.removeAll()
+                intake.firstReview = nil
             }
             if profile?.allowsAdditionalAI == false { IntroductionReceipts(owner: database.owner)?.clear() }
         }
@@ -347,15 +348,19 @@ final class Store {
 
     func accept(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
-        attempt { [self] in
-            mergeTasks([try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open"))])
-            await refreshPlan()
-        }
+        attempt { [self] in try await reply(to: item, accept: true) }
     }
 
     func drop(_ item: InboxItem) {
         inbox.removeAll { $0.id == item.id }
-        attempt { [self] in
+        attempt { [self] in try await reply(to: item, accept: false) }
+    }
+
+    func reply(to item: InboxItem, accept: Bool) async throws {
+        if accept {
+            mergeTasks([try await api.send("PATCH", "/v1/tasks/\(item.id.uuidString)", TaskPatch(status: "open"))])
+            await refreshPlan()
+        } else {
             try await api.delete("/v1/tasks/\(item.id.uuidString)")
             removeTask(item.id)
         }

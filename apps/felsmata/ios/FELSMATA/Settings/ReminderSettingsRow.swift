@@ -33,26 +33,3 @@ struct ReminderSettingsRow: View {
         .accessibilityIdentifier("reminder-settings")
     }
 }
-
-struct OnboardingReminders: View {
-    @Environment(Store.self) private var store
-    @Binding var enabled: Bool
-
-    var body: some View {
-        Group {
-            if let status = store.reminderAccess.status, status != .notDetermined {
-                ReminderSettingsRow()
-            } else {
-                Toggle(isOn: $enabled) {
-                    Label("作業の開始と予定の終了を通知", systemImage: "bell")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .tint(Theme.fill)
-                .accessibilityIdentifier("onboarding-reminders")
-            }
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 60)
-        .card()
-    }
-}
