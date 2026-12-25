@@ -29,7 +29,10 @@ export function callAgent(env: Env, supported: boolean, short: boolean, consent:
   const current = { agent: env.ELEVENLABS_AGENT_ID, custom: false };
   if (!supported) return current;
   const summary = env.ELEVENLABS_SUMMARY_AGENT_ID?.trim();
-  const agent = (short ? env.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID : env.ELEVENLABS_CALL_BRAIN_AGENT_ID)?.trim();
+  const normal = env.ELEVENLABS_CALL_BRAIN_AGENT_ID?.trim();
+  const brief = env.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID?.trim();
+  if (summary && (summary === normal || summary === brief)) return current;
+  const agent = normal === brief ? undefined : short ? brief : normal;
   if (agent && agent !== current.agent && agent !== summary && consent && env.CALL_BRAIN && sharedSecret(env) && providerConfig(env)) {
     return { agent, custom: true };
   }

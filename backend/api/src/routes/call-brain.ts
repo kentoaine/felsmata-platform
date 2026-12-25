@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { timingSafeEqual } from "hono/utils/buffer";
 import { z } from "zod";
-import type { AppEnv } from "../auth";
+import type { Env } from "../env";
 import { brainFor, callBrainToken, sharedSecret } from "../call-brain";
 import type { TurnInput } from "../call-brain-answer";
 import type { GeneratedTurn, TurnRequest } from "../call-brain-history";
@@ -72,15 +72,22 @@ function stream(input: StreamInput) {
   return new Response(body, { headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
-export const callBrain = new Hono<AppEnv>()
+type BrainEndpoint = { Bindings: Env; Variables: { received: number; secret: string } };
+
+export const callBrain = new Hono<BrainEndpoint>()
   .post("/v1/chat/completions",
-    bodyLimit({ maxSize: 384 * 1024, onError: c => c.json({ error: "invalid_input" }, 413) }),
-    async c => {
-      const received = Date.now();
+    async (c, next) => {
+      c.set("received", Date.now());
       const secret = sharedSecret(c.env);
       if (!secret || !c.env.CALL_BRAIN) return c.json({ error: "unavailable" }, 503);
       const bearer = c.req.header("Authorization");
       if (!bearer || !await timingSafeEqual(bearer, "Bearer " + secret)) return c.json({ error: "unauthorized" }, 401);
+      c.set("secret", secret);
+      await next();
+    },
+    bodyLimit({ maxSize: 384 * 1024, onError: c => c.json({ error: "invalid_input" }, 413) }),
+    async c => {
+      const { received, secret } = c.var;
       const raw: unknown = await c.req.json().catch(() => undefined);
       const token = tokenField.safeParse(raw);
       if (!token.success) return c.json({ error: "unauthorized" }, 401);

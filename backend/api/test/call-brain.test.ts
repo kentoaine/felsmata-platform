@@ -22,6 +22,10 @@ it("既存端末は既存のエージェント。上流の鍵・本人の同意�
   expect(callAgent({ ...bindings, CALL_BRAIN: undefined }, true, true, true).agent).toBe("legacy");
   expect(callAgent(config, true, false, true)).toEqual({ agent: "custom", custom: true });
   expect(callAgent(config, true, true, true)).toEqual({ agent: "brief", custom: true });
+  expect(callAgent({ ...config, ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID: "custom" }, true, true, true))
+    .toEqual({ agent: "summary", custom: false });
+  expect(callAgent({ ...config, ELEVENLABS_SUMMARY_AGENT_ID: "custom" }, true, false, false))
+    .toEqual({ agent: "legacy", custom: false });
 });
 
 it("共有鍵未設定は503。不正なBearerや印のない要求では通話の状態も上流も読まない", async () => {
@@ -35,6 +39,18 @@ it("共有鍵未設定は503。不正なBearerや印のない要求では通話�
   expect(namespace.idFromName).not.toHaveBeenCalled();
   expect((await requestBrain(bindings, [], "f".repeat(64))).status).toBe(401);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("要求本文の読み出しと上限検査より先に、機能の有効化と共有鍵を確かめる", async () => {
+  const { bindings, namespace } = await brainEnv();
+  const body = "x".repeat(384 * 1024 + 1);
+  const post = (config: typeof bindings, bearer: string) => app.request("/v1/chat/completions", {
+    method: "POST", headers: { Authorization: "Bearer " + bearer }, body,
+  }, config);
+  expect((await post({ ...bindings, CALL_BRAIN_SECRET: "" }, "")).status).toBe(503);
+  expect((await post(bindings, crypto.randomUUID())).status).toBe(401);
+  expect((await post(bindings, bindings.CALL_BRAIN_SECRET ?? "")).status).toBe(413);
+  expect(namespace.idFromName).not.toHaveBeenCalled();
 });
 
 it("期限切れなら要求を断り、アラーム・終了でも通話の中身を消す", async () => {

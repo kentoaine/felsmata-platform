@@ -132,7 +132,7 @@ async function conversation(answer: Answer) {
 export async function answerTurn(input: TurnInput) {
   const answer = new Answer(input);
   const { history, call, signal } = input;
-  const early = AbortSignal.timeout(850);
+  const early = AbortSignal.timeout(Math.max(0, 850 - (Date.now() - input.received)));
   const speak = () => { answer.acknowledge(); };
   early.addEventListener("abort", speak, { once: true });
   try {
