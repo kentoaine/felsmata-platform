@@ -1,7 +1,7 @@
 import { addDays, atLocal, DEFAULT_PROFILE, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
-  allowsCall, focusTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
+  afterFocus, allowsCall, focusTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type LadderPlan, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -44,7 +44,10 @@ export interface StartRecord {
   at: number;
   started: boolean;
   startedAt?: number;
+  focusUntil?: number;
   declined?: true;
+  declinedAt?: number;
+  taskId?: string;
   reason?: keyof typeof nextStep;
 }
 
@@ -74,17 +77,27 @@ export function observeStarts(
   plan: LadderPlan, starts: StartRecord[], focus: FocusStart[], now: number, zone: string,
 ) {
   const used = new Set(starts.map(item => item.startedAt));
-  for (const { actionId, start, startedAt } of plannedStarts(plan, focus.filter(entry => !used.has(focusTime(entry))), zone)) {
+  for (const { actionId, taskId, start, startedAt } of plannedStarts(plan, focus.filter(entry => !used.has(focusTime(entry))), zone)) {
     if (startedAt === undefined && now < start + ringPolicy.learning.observeAfter) continue;
     const existing = startFor(starts, actionId, plan.date, zone);
     const entry = existing ?? { actionId, at: start, started: false };
     if (startedAt !== undefined) {
       entry.started = true;
       entry.startedAt = startedAt;
+      const explicit = focus.some(row => typeof row !== "number" && row.actionId === actionId && row.at === startedAt);
+      if (explicit && !plan.blocks.some(row => row.taskId === taskId && row.actionId !== actionId)) {
+        const minutes = plan.outlooks.find(row => row.taskId === taskId)?.todayMinutes;
+        if (minutes) entry.focusUntil = startedAt + minutes * MINUTE;
+      }
     }
     if (!existing) starts.push(entry);
   }
   return recentStarts(starts, now);
+}
+
+export function focusPeriods(starts: StartRecord[]) {
+  return starts.flatMap(row => row.startedAt !== undefined && row.focusUntil !== undefined
+    ? [{ start: row.startedAt, end: row.focusUntil }] : []).sort((a, b) => a.start - b.start);
 }
 
 export function subjectKey({ kind, subject, at, date }: Placed, planDate = date): string {
@@ -111,7 +124,9 @@ export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
   return outlook === "short" || outlook === "overdue";
 }
 
-export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, now: number): Placed | undefined {
+export function planNotice(
+  previous: LadderPlan | undefined, plan: LadderPlan, now: number, intensity: keyof typeof ringPolicy.intensity = "normal",
+): Placed | undefined {
   const { date, outlooks } = plan;
   const onTrack = (rows: LadderPlan["outlooks"]) => rows.length > 0 && rows.every(row => row.outlook === "ok");
   if (onTrack(outlooks) && (previous?.date !== date || !onTrack(previous.outlooks))) {
@@ -125,7 +140,7 @@ export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, n
   });
   if (risks.length) {
     const taskId = risks.length === 1 ? risks[0]?.taskId : undefined;
-    return { kind: "checkin", at: now, subject: { type: "at_risk", date, taskId } };
+    return { kind: "checkin", at: now + ringPolicy.intensity[intensity].tight, subject: { type: "at_risk", date, taskId } };
   }
 }
 
@@ -157,6 +172,17 @@ export function responseCounts(contacts: ContactRecord[], starts: StartRecord[],
   };
 }
 
+function declinedRisk(rules: CallRules, starts: StartRecord[], now: number, date: string, taskId?: string) {
+  const delay = ringPolicy.intensity[rules.ladder?.intensity ?? "normal"].tight;
+  return starts.some(row => {
+    if (!row.declined) return false;
+    if (row.declinedAt !== undefined && now < row.declinedAt + delay) return true;
+    if (!row.taskId || planDateFor(new Date(row.at).toISOString(), rules.timeZone) !== date) return false;
+    if (taskId) return row.taskId === taskId;
+    return rules.ladder?.plan?.outlooks.some(item => item.taskId === row.taskId && isAtRisk(item));
+  });
+}
+
 export function decideRing(
   rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[], now: number, voipDeviceId?: string,
   quietPlanDate?: string,
@@ -178,8 +204,11 @@ export function decideRing(
   if (!awake || rules.busy.some(span => (span.prepareAt ?? span.start) - eventBuffer < now + ringSpan
     && span.end + eventBuffer > now)) return "skip";
   if (handled(rules, call, contacts, starts)) return "skip";
+  const focused = afterFocus(now, focusPeriods(starts)) > now;
+  if (focused && (subject?.type === "action" || subject?.type === "at_risk")) return "skip";
+  if (subject?.type === "at_risk" && declinedRisk(rules, starts, now, subject.date, subject.taskId)) return "notify";
   if (quiet || ladder.quietDate === date || subject?.type === "on_track") return "notify";
-  if (subject?.type === "before_event" && (subject.covered || !supportsShortCalls(ladder, voipDeviceId))) return "notify";
+  if (subject?.type === "before_event" && (focused || subject.covered || !supportsShortCalls(ladder, voipDeviceId))) return "notify";
   if (contacts.some(item => item.mode === "ring" && (item.state === "uncertain" || item.state === "sending")
     && localDate(item.at, timeZone) === date)) return "notify";
   const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted");

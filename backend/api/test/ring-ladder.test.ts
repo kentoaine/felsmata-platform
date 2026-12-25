@@ -98,7 +98,7 @@ describe("端末からの同期", () => {
       const res = await sync({ date, blocks: [], outlooks: [{ ...outlook, outlook: level }] });
       expect(res.status).toBe(200);
       const apple = apns(200);
-      vi.setSystemTime(Date.now() + 1000);
+      vi.setSystemTime(Date.now() + (level === "short" ? 10 * minute : 1000));
       await object.alarm();
       results.push(...apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")));
       if (level === "short") await object.answered("checkin");
@@ -155,9 +155,9 @@ describe("短い電話の着信データ", () => {
     const { object, apple, wake } = await setup({ ladder: { ...active.ladder, plan: { ...plan, outlooks: rows } } });
     const outlooks = rows.map(row => row.taskId === taskId || count === 2 ? { ...row, outlook: "short" as const } : row);
     await object.setRules(rules({ ...active, ladder: { ...active.ladder, plan: { ...plan, outlooks } } }));
-    await wake(0);
+    await wake(10);
     expect(JSON.parse(voip(apple))).toEqual({
-      ...base, kind: "checkin", expiresAt: iso(1), shortCallKind: "at_risk", ...(count === 1 ? { taskId } : {}),
+      ...base, kind: "checkin", expiresAt: iso(11), shortCallKind: "at_risk", ...(count === 1 ? { taskId } : {}),
     });
   });
 
@@ -168,8 +168,8 @@ describe("短い電話の着信データ", () => {
       object.setRules(rules({ ...active, ladder: { ...active.ladder, plan: { ...plan, outlooks } } }));
     await sync([{ ...outlook, outlook: "short" }, overdue]);
     await sync([overdue]);
-    await wake(0);
-    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "checkin", expiresAt: iso(1), shortCallKind: "at_risk" });
+    await wake(10);
+    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "checkin", expiresAt: iso(11), shortCallKind: "at_risk" });
   });
 
   it.each(["未申告", "別の端末", "端末 ID なし"])("%s の場合は従来の促しの JSON をそのまま送る", async why => {
@@ -193,8 +193,8 @@ describe("短い電話の着信データ", () => {
     await object.setDevice(token, "production");
     const outlooks = [{ ...outlook, outlook: "short" as const }];
     await object.setRules(rules({ morningMinutes: null, ladder: { plan: { ...plan, outlooks } } }));
-    await wake(0);
-    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"checkin","callerName":"FELSMATA","expiresAt":"2026-12-07T23:01:00.000Z"}');
+    await wake(10);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"checkin","callerName":"FELSMATA","expiresAt":"2026-12-07T23:11:00.000Z"}');
   });
 });
 
@@ -467,7 +467,7 @@ describe("本人の操作", () => {
       const response = await post("not-started", { actionId, reason: answer });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ next });
-      expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true, reason }]);
+      expect(values.get("starts")).toEqual([{ actionId, taskId, at: block.start, started: false, declined: true, declinedAt: at(30), reason }]);
     }
     expect(await (await post("not-started", { actionId })).json()).toEqual({ next: "keep" });
     expect((await post("not-started", { actionId: crypto.randomUUID(), reason: "too_big" })).status).toBe(404);
@@ -483,7 +483,7 @@ describe("本人の操作", () => {
     const retried = await post("not-started", { actionId });
     expect(retried.status).toBe(200);
     expect(await retried.json()).toEqual({ next: "keep" });
-    expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true }]);
+    expect(values.get("starts")).toEqual([{ actionId, taskId, at: block.start, started: false, declined: true, declinedAt: at(30) }]);
   });
 
   it("計画に残る行動でも最初の理由と次の手を保つ", async () => {
@@ -513,7 +513,7 @@ describe("本人の操作", () => {
     vi.setSystemTime(start + DAY);
     await object.setRules(rules({ morningMinutes: null, ladder: { plan: { date: "2026-12-09", blocks: [], outlooks: [] } } }));
     expect((await post("not-started", { actionId, reason: "low_capacity" })).status).toBe(404);
-    expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true }]);
+    expect(values.get("starts")).toEqual([{ actionId, taskId, at: block.start, started: false, declined: true, declinedAt: start }]);
   });
 
   it.each([

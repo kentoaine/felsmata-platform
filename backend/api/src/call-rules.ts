@@ -241,6 +241,13 @@ export function focusTime(start: FocusStart): number {
   return typeof start === "number" ? start : start.at;
 }
 
+export function afterFocus(at: number, periods: readonly Span[]): number {
+  for (const { start, end } of periods) {
+    if (start <= at && at < end) at = end;
+  }
+  return at;
+}
+
 export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zone: string) {
   const seen = new Set<string>();
   const first = [...plan.blocks].sort((a, b) => a.start - b.start).filter(({ actionId, start }) =>
@@ -272,6 +279,7 @@ function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, t
 
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
+  periods: readonly Span[] = [],
 ): Placed[] {
   const placed: Placed[] = [];
   if (rules.ladder) {
@@ -282,7 +290,7 @@ export function placeNudges(
       if (block.startedAt !== undefined) continue;
       const impact = deadlineImpact(block, plan, rules.timeZone);
       if (!impact || (block.agreed && !agreed.includes(start))) continue;
-      const at = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
+      const at = afterFocus(start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"], periods);
       if (at <= now || at >= impact.dueAt) continue;
       placed.push({ at, kind: "nudge", date: plan.date, subject: { type: "action", actionId, dueAt: impact.dueAt } });
     }

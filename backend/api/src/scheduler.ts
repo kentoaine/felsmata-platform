@@ -3,14 +3,14 @@ import { planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  allowsCall, canNudge, canRetry, focusTime, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS,
+  afterFocus, allowsCall, canNudge, canRetry, focusTime, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS,
   retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import {
-  chooseRing, decideRing, handled, isAtRisk, nextStep, observeStarts, planNotice, recentStarts, startFor, subjectKey, supportsShortCalls,
+  chooseRing, decideRing, focusPeriods, handled, isAtRisk, nextStep, observeStarts, planNotice, recentStarts, startFor, subjectKey, supportsShortCalls,
   type ContactRecord, type NotStarted, type RingDecision, type RingResponse, type StartRecord,
 } from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
@@ -205,7 +205,7 @@ export class CallScheduler extends DurableObject<Env> {
     const previous = await this.ctx.storage.get<CallRules>("rules");
     const plan = rules.ladder?.plan;
     const notice = plan && plan.date === planDateFor(new Date(now).toISOString(), rules.timeZone)
-      ? planNotice(previous?.ladder?.plan, plan, now) : undefined;
+      ? planNotice(previous?.ladder?.plan, plan, now, rules.ladder?.intensity) : undefined;
     await this.ctx.storage.put("rules", rules);
     const kept = await this.kept(now);
     if (notice) kept.unshift(notice);
@@ -288,6 +288,10 @@ export class CallScheduler extends DurableObject<Env> {
       const first = !entry.declined;
       if (first || (reason && !entry.reason)) {
         entry.declined = true;
+        if (first) {
+          entry.declinedAt = now;
+          entry.taskId = block?.taskId;
+        }
         if (reason) entry.reason = reason;
         await txn.put("starts", recentStarts(starts, now));
       }
@@ -691,6 +695,7 @@ export class CallScheduler extends DurableObject<Env> {
     const starts = rules && plan ? observeStarts(plan, await this.ctx.storage.get<StartRecord[]>("starts") ?? [],
       focusStarts, now, rules.timeZone) : [];
     if (starts.length) await this.ctx.storage.put("starts", starts);
+    const periods = focusPeriods(starts);
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const remaining = kept.flatMap((call) => {
@@ -703,7 +708,7 @@ export class CallScheduler extends DurableObject<Env> {
         const risks = plan.outlooks.filter(isAtRisk);
         if (!risks.length) return [];
         if (!risks.some(row => row.taskId === subject.taskId)) delete subject.taskId;
-        return [call];
+        return [{ ...call, at: afterFocus(call.at, periods) }];
       }
       if (call.retry === true && rules?.ladder) return [];
       if (call.retry === "notify" && !rules?.ladder) return [];
@@ -719,7 +724,7 @@ export class CallScheduler extends DurableObject<Env> {
       }
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
-    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts.map(focusTime), now, await this.sentNudges(now));
+    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts.map(focusTime), now, await this.sentNudges(now), periods);
     const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
     const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges];
     await this.save(calls.filter(call => call.test || !rules?.ladder || (isAnchor(call.kind) && call.at <= now)
