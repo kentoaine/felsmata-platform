@@ -45,7 +45,7 @@ it.each([
   expect(await response.json()).toMatchObject({ tasks: [{ id: task, assignments: [] }], requests: null });
 });
 
-it("依頼の再送は同じ ID を渡す。担当追加や通知を呼ばない", async () => {
+it("連携未設定でも同じ ID で依頼を再送できる。担当追加や通知は呼ばない", async () => {
   const db = fakeDb(id);
   const { ctx, waits } = background();
   for (let attempt = 0; attempt < 2; attempt++) {

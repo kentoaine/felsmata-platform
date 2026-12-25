@@ -5,6 +5,7 @@ import type { Db } from "../db";
 import { loadGroupConditions } from "../group-conditions";
 import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
 import { assignee, openTask, openTeamTasks } from "../group-load";
+import { notifyTaskRequest } from "../group-task-notices";
 import { HttpError, withinDeadline } from "../http";
 import { indexAfterSave } from "../memory-background";
 import { suggestDistribution } from "../task-distribution";
@@ -129,6 +130,7 @@ export const groupTasks = new Hono<AppEnv>()
     await c.var.db.rpc("fm_group_request_task", {
       p_group_id: groupId, p_task_id: id, p_user_id: user_id, p_request_id: requestId,
     }, z.literal(requestId));
+    notifyTaskRequest(c, groupId, requestId);
     return c.json({ id: requestId, status: "pending" }, 201);
   })
   .patch("/:groupId/tasks/:id/requests/:requestId", noStore, noQuery, validate("param", itemParam.extend({ requestId: uuid })),

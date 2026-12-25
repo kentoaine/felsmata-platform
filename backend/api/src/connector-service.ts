@@ -8,10 +8,14 @@ import { lineConnector } from "./line";
 import { embeddingJob, rankingJob } from "./memory-ranking";
 import { noticeDecision, type NoticeKey, type NoticeResult } from "./notice";
 import { EMBEDDING_MODEL } from "./sarashina";
-import { slackConnector, slackResult, type SlackAction } from "./slack";
+import { slackConnector, slackResult, slackUserId, type SlackAction } from "./slack";
 
 type Channel = { revision: number; id: string; name: string };
 const noticeTarget = z.strictObject({ ...target.shape, display_name: z.string() });
+const taskNotice = z.strictObject({
+  ...target.shape, title: z.string().min(1), due_at: z.iso.date().nullable(), recipient: z.string().regex(/^[0-9a-f]{8}$/u),
+  slack_user_id: slackUserId.nullable(), action_id: z.uuid(),
+});
 const noticeArgs = ({ group_id, user_id, day }: NoticeKey) => ({ p_group_id: group_id, p_user_id: user_id, p_day: day });
 type MemoryScope = { userId?: string; taskId?: string };
 const memoryArgs = (scope: MemoryScope) => ({ p_user_id: scope.userId ?? null, p_task_id: scope.taskId ?? null });
@@ -70,6 +74,13 @@ function serviceDb(env: Env) {
           p_action_at: input.action === "command" ? null : input.actionAt, p_code_hash: codeHash,
         }, slackResult, AbortSignal.timeout(2300)),
     },
+    taskNotices: {
+      disable,
+      claim: (groupId: string, requestId: string, requestedBy: string, name: Provider) =>
+        db.rpc("fm_group_task_notice", {
+          p_group_id: groupId, p_request_id: requestId, p_requested_by: requestedBy, p_provider: name,
+        }, taskNotice.array().max(1), AbortSignal.timeout(5000)),
+    },
     notices: {
       disable,
       candidates: (day: string) =>
@@ -104,6 +115,10 @@ export async function expireActionReactions(env: Env) {
 
 export function noticeService(env: Env) {
   return serviceDb(env)?.notices;
+}
+
+export function taskNoticeService(env: Env) {
+  return serviceDb(env)?.taskNotices;
 }
 
 export function memoryService(env: Env) {

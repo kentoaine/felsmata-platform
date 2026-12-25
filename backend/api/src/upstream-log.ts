@@ -8,6 +8,7 @@ const connectorRpcs = [
   "fm_group_notice_send_begin", "fm_group_notice_finish",
   "fm_group_connector_disable", "fm_group_connector_send_begin", "fm_group_connector_send_finish",
   "fm_group_connector_slack_link", "fm_group_connector_slack_uninstall", "fm_group_connector_slack_action",
+  "fm_group_task_notice",
 ] as const;
 
 const tables = [
