@@ -56,13 +56,30 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     } });
   });
 
-  it("必要な成果だけを待ち、並行できる行動と省ける行動を前提にしないように伝える", async () => {
+  it("必要な成果だけを待ち、並行できる行動は独立させ、省ける行動は行う場合の順序を残すように伝える", async () => {
     const state = setup();
     await state.post("/tasks", { title: "発表資料を作る" });
     const { system } = state.modelInput();
     expect(system).toMatch(/work\.after .*成果が.*必要.*key だけ/u);
     expect(system).toMatch(/調べ物と素材集め.*並行.*\[\].*一列につなぎません/u);
-    expect(system).toContain("省ける行動を省けない行動の前提にしません");
+    expect(system).toMatch(/省ける行動でも、行うなら先に済ませる順序があるとき.*後に続く行動の after にその key を入れます/u);
+    expect(system).not.toContain("省ける行動を省けない行動の前提にしません");
+  });
+
+  it("省ける見直しを提出の前に置いた木を、順序と省ける印を保って保存する", async () => {
+    const state = setup({ answer: { ...simple, nodes: [
+      action("draft", "本文を最後まで書く", null, { after: [] }),
+      action("review", "友人に読んでもらい指摘を控える", null, { after: ["draft"], skippable: true }),
+      action("submit", "提出先に資料を出す", null, { after: ["review"] }),
+    ] } });
+    const response = await state.post("/tasks", { title: "資料" });
+    expect(await response.json()).toMatchObject({ decompose_failed: false });
+    expect(state.model).toHaveBeenCalledOnce();
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: { nodes: [
+      { key: "draft", after: [], skippable: false },
+      { key: "review", after: ["draft"], skippable: true },
+      { key: "submit", after: ["review"], skippable: false },
+    ] } }]);
   });
 
   it("成果を作る行動と、手元にない資料や指示を入手する行動を忘れないように伝える", async () => {
