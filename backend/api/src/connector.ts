@@ -20,7 +20,7 @@ type OAuth = {
 };
 type Pairing = { phrase: string; hash: string; friendUrl: string };
 type Delivery = {
-  format: (name: string, text: string) => string;
+  format: (name: string, text: string, footer?: string) => string;
   post: (row: Target, channel: string, text: string, sendId: string) => Promise<void>;
 };
 export type OAuthConnector = Delivery & {

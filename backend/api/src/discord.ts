@@ -67,7 +67,7 @@ export function discordConnector(env: Env): OAuthConnector {
         .flatMap(ch => ch.type === 0 && ch.name && (ch.guild_id === undefined || ch.guild_id === id)
           ? [{ id: ch.id, name: ch.name }] : []);
     },
-    format: (name, text) => limitedMessage(name, text, 2000),
+    format: (name, text, footer = "") => limitedMessage(name, text + footer, 2000),
     async post(_row, channel, content) {
       await discordRequest(`${api}/channels/${snowflake.parse(channel)}/messages`, {
         method: "POST", headers: { ...bot, "Content-Type": "application/json" },

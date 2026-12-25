@@ -161,9 +161,9 @@ export async function slackConnector(env: Env): Promise<OAuthConnector> {
       },
     },
     channels: async row => channels(await token(row)),
-    format(name, text) {
+    format(name, text, footer = "") {
       if (!/^.{1,2000}$/su.test(text)) throw new HttpError(400, "invalid_input");
-      return memberMessage(name, text);
+      return memberMessage(name, text + footer);
     },
     post: async (row, channel, text) => postMessage(await token(row), channelId.parse(channel), escapeText(text)),
     disconnectWithoutTarget: true,

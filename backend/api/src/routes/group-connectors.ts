@@ -10,6 +10,7 @@ import { butchinguWebOrigin, groupFilter, groupParam, noStore, validate } from "
 import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
 import { receiveLineWebhook } from "../line";
+import { draftStyle, meetingFooter, meetingReference } from "../muripo-text";
 
 type ConnectorEnv = AppEnv & { Variables: { connector: Connector; service: ReturnType<typeof connectorService> } };
 
@@ -88,18 +89,24 @@ function destinationChanged(c: Context<ConnectorEnv>, current: Destination) {
 const sendState = z.object({
   result: z.enum(["send", "sending", "sent", "failed", "unknown", "rejected_changed"]),
   channel_name: z.string().nullable(), revision: z.number().int().nullable(), disabled: z.boolean(),
+  meeting: z.unknown().optional(),
 });
-const message = z.strictObject({
+const plainMessage = z.strictObject({
   sendId: z.uuid(), revision: z.number().int().positive(),
   text: z.string().min(1).max(5000).refine(text => text.trim().length > 0),
 });
+const message = z.union([plainMessage, plainMessage.extend({ meetingId: z.uuid(), kind: draftStyle.shape.kind })]);
 
-async function send(c: Context<ConnectorEnv>, groupId: string, { sendId, revision, text }: z.infer<typeof message>) {
+async function send(c: Context<ConnectorEnv>, groupId: string, input: z.infer<typeof message>) {
   const { db, connector, service } = c.var;
+  const { sendId, revision, text } = input;
   const name = connector.provider;
-  const content = connector.format(await senderName(c), text);
-  const [state] = await db.rpc("fm_group_connector_send_begin",
-    { p_group_id: groupId, p_provider: name, p_send_id: sendId, p_revision: revision }, z.tuple([sendState]));
+  const sender = await senderName(c);
+  const plain = "meetingId" in input ? undefined : connector.format(sender, text);
+  const [state] = await db.rpc("fm_group_connector_send_begin", {
+    p_group_id: groupId, p_provider: name, p_send_id: sendId, p_revision: revision,
+    ...("meetingId" in input && { p_meeting_id: input.meetingId, p_kind: input.kind }),
+  }, z.tuple([sendState]));
   if (state.result === "sent") return c.body(null, 204);
   if (state.result === "sending") throw new HttpError(409, `${name}_send_in_progress`);
   if (state.result === "failed") throw new HttpError(502, `${name}_request_failed`);
@@ -109,6 +116,8 @@ async function send(c: Context<ConnectorEnv>, groupId: string, { sendId, revisio
   let result: "sent" | "rejected_changed" | "failed" | "unknown" = "failed";
   let revoked = false;
   try {
+    const meeting = "meetingId" in input ? meetingReference.parse(state.meeting) : undefined;
+    const content = plain ?? connector.format(sender, text, meeting && meetingFooter(meeting, c.env.TIME_ZONE));
     const row = await service.target(groupId);
     if (!row?.channel_id || row.revision !== revision || row.disabled) {
       result = "rejected_changed";
