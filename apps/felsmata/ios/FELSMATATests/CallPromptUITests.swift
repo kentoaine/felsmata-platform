@@ -6,7 +6,15 @@ import XCTest
 @MainActor
 extension TaskListingTests {
     func callScreenElements(in view: UIView) -> [NSObject] {
-        accessibilityElements(in: view) + view.subviews.flatMap { callScreenElements(in: $0) }
+        var seen = Set<ObjectIdentifier>()
+        func visibleElements(in item: NSObject) -> [NSObject] {
+            guard seen.insert(ObjectIdentifier(item)).inserted else { return [] }
+            if item.isAccessibilityElement { return [item] }
+            let children = item.accessibilityElements as? [NSObject] ?? []
+            let views = (item as? UIView)?.subviews ?? []
+            return (children + views).flatMap { visibleElements(in: $0) }
+        }
+        return visibleElements(in: view)
     }
 
     func promptedStore() async throws -> Store {
@@ -70,8 +78,11 @@ extension TaskListingTests {
         let start = FocusReminders.Start(taskID: piece.taskId, nodeID: piece.actionId, minutes: piece.minutes)
         if reminder { await store.respondToReminder(.decline(start)) } else { await store.declineNow(piece) }
         let prompt = try #require(store.startPrompt)
-        let (window, host) = try mounted(StartPromptCard(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true))
+        let view = ScrollView { StartPromptCard(prompt: prompt) }
+            .environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view)
         defer { window.isHidden = true }
+        try await waitUntil { callScreenElements(in: host.view).contains { $0.accessibilityLabel == "大きすぎた" } }
         let buttons = callScreenElements(in: host.view)
         let labels = buttons.compactMap(\.accessibilityLabel)
         for label in ["大きすぎた", "場所が合わない", "何をするか曖昧", "余力が無い", "割り込み"] {

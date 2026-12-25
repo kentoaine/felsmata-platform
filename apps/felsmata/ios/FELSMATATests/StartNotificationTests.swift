@@ -336,6 +336,7 @@ struct StartNotificationTests {
             if reminder { await store.respondToReminder(.decline(first.start)) } else { await store.declineNow(piece) }
             let prompt = try #require(store.startPrompt)
             #expect(prompt.target == piece.target && prompt.step == .ask)
+            if reason == .wrongPlace && !sharing { await store.load() }
             let next: (String, StartPrompt.Step?) = switch reason {
             case .tooBig: ("split", .revise)
             case .wrongPlace: ("suggest_place", .place)
