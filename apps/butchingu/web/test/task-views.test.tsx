@@ -42,6 +42,85 @@ it("表示ボタンは左右キーで一周でき、選択とフォーカスが�
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "ボード", pressed: true }));
 });
 
+it("ガントの期間を前後に送り、表示を切り替えても週の目盛りと期間を保つ", async () => {
+  await open([{ ...task, startAt: "2028-01-10", dueAt: "2028-01-12" }]);
+  click("ガントチャート");
+  const row = () => within(screen.getByRole("group", { name: "メンバーA（あなた）" }));
+  expect(row().queryByRole("button", { name: task.title })).toBeNull();
+  click("次の期間");
+  expect(screen.getByText("2028/01/10 〜 2028/01/23")).toBeTruthy();
+  expect(screen.queryByRole("time", { current: "date" })).toBeNull();
+  expect(row().getByRole("button", { name: task.title })).toBeTruthy();
+  click("週");
+  click("リスト");
+  click("ガントチャート");
+  expect(screen.getByText("2028/01/10 〜 2028/02/20")).toBeTruthy();
+  click("前の期間");
+  expect(screen.getByText("2027/11/29 〜 2028/01/09")).toBeTruthy();
+  click("今週");
+  expect(screen.getByRole("time", { current: "date" }).textContent).toContain("12/27");
+});
+
+it("ガントの左右キーで期間をずらし、取り消しと保存を選べる", async () => {
+  const { repository } = await open([task]);
+  click("ガントチャート");
+  const bar = within(screen.getByRole("group", { name: "メンバーA（あなた）" })).getByRole("button", { name: task.title });
+  bar.focus();
+  fireEvent.keyDown(bar, { key: "ArrowLeft" });
+  expect(screen.getByRole("status").textContent).toContain("2027-12-30 〜 2027-12-31");
+  fireEvent.keyDown(bar, { key: "Escape" });
+  expect(screen.queryByText(/2027-12-30/)).toBeNull();
+  fireEvent.keyDown(bar, { key: "ArrowRight" });
+  fireEvent.keyDown(bar, { key: "ArrowRight" });
+  fireEvent.keyDown(bar, { key: "Enter" });
+  expect(screen.getByLabelText<HTMLInputElement>("開始日").value).toBe("2028-01-02");
+  expect(screen.getByLabelText<HTMLInputElement>("期限").value).toBe("2028-01-03");
+  expect(repository.update).not.toHaveBeenCalled();
+  click("保存");
+  await screen.findByRole("button", { name: "ガントチャート", pressed: true });
+  expect(repository.update.mock.calls).toEqual([["g", "due", { startAt: "2028-01-02", dueAt: "2028-01-03" }]]);
+});
+
+it("期限だけの印はドラッグ後も開始日を設けず、キャンセルした操作は保存しない", async () => {
+  const { repository } = await open([{ ...task, startAt: null, assigneeIds: [] }]);
+  click("ガントチャート");
+  const bar = screen.getByRole("button", { name: task.title });
+  vi.spyOn(bar, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 150, 44));
+  Object.defineProperty(bar, "setPointerCapture", { value: vi.fn() });
+  const start = { pointerId: 1, button: 0, clientX: 100 };
+  fireEvent.pointerDown(bar, start);
+  fireEvent.pointerMove(bar, { ...start, clientX: 200 });
+  expect(screen.getByRole("status").textContent).toContain("期限 2028-01-03");
+  fireEvent.pointerCancel(bar, start);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.pointerDown(bar, start);
+  fireEvent.pointerUp(bar, { ...start, clientX: 50 });
+  expect(screen.getByLabelText<HTMLInputElement>("開始日").value).toBe("");
+  expect(screen.getByLabelText<HTMLInputElement>("期限").value).toBe("2027-12-31");
+  click("閉じる");
+  expect(repository.update).not.toHaveBeenCalled();
+});
+
+it.each([
+  { readOnly: true, row: task },
+  { readOnly: false, row: { ...task, kind: "personal" as const, createdBy: "b" } },
+  { readOnly: false, row: { ...task, kind: "personal" as const, linkDirection: "to_group" as const } },
+])("編集できない帯は移動せず詳細だけを開く ($row.kind, 停止=$readOnly)", async ({ readOnly, row }) => {
+  const { repository } = await open([row], readOnly);
+  click("ガントチャート");
+  if (row.kind === "personal") click("個人");
+  const [bar] = screen.getAllByRole("button", { name: row.title });
+  if (!bar) throw new Error("タスクがありません");
+  fireEvent.keyDown(bar, { key: "ArrowRight" });
+  fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: 100 });
+  fireEvent.pointerUp(bar, { pointerId: 1, clientX: 200 });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(bar);
+  expect(screen.getByLabelText<HTMLInputElement>("開始日").value).toBe(task.startAt);
+  expect(screen.getByLabelText("開始日").matches(":disabled")).toBe(true);
+  expect(repository.update).not.toHaveBeenCalled();
+});
+
 it("月をまたぐタスクは期限の日だけに置き、開始のみと日付未設定も開ける", async () => {
   await open([undated, startOnly, task]);
   click("カレンダー");

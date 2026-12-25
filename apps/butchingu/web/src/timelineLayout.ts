@@ -1,8 +1,16 @@
-import { assignees, type Member, type Task } from "./tasks";
+import { assignees, type Member, type Task, type TaskDates } from "./tasks";
 
 const dayMs = 86_400_000;
 export type Scale = "day" | "week";
+export interface TimelinePeriod { scale: Scale; weekOffset: number }
 type RowMember = Pick<Member, "id" | "name">;
+
+const isoDay = (day: number) => new Date(day * dayMs).toISOString().slice(0, 10);
+
+export function shiftDates(task: TaskDates, days: number): TaskDates {
+  const shift = (value?: string | null) => value && isoDay(Date.parse(value) / dayMs + days);
+  return { startAt: shift(task.startAt), dueAt: shift(task.dueAt) };
+}
 
 function partitionByPeriod(tasks: readonly Task[], monday: number, days: number) {
   const offset = (date: string) => Date.parse(date) / dayMs - monday;
@@ -22,10 +30,10 @@ function partitionByPeriod(tasks: readonly Task[], monday: number, days: number)
   return { visible, undated, outOfRange };
 }
 
-export function layoutTimeline(tasks: readonly Task[], members: readonly RowMember[], scale: Scale, today: Date) {
+export function layoutTimeline(tasks: readonly Task[], members: readonly RowMember[], scale: Scale, today: Date, weekOffset = 0) {
   const step = scale === "day" ? 1 : 7;
   const days = scale === "day" ? 14 : 42;
-  const todayIndex = (today.getDay() + 6) % 7;
+  const todayIndex = (today.getDay() + 6) % 7 - weekOffset * 7;
   const monday = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / dayMs - todayIndex;
   const ticks = Array.from({ length: days / step }, (_, i) => new Date((monday + i * step) * dayMs));
   const { visible, undated, outOfRange } = partitionByPeriod(tasks, monday, days);
@@ -49,5 +57,5 @@ export function layoutTimeline(tasks: readonly Task[], members: readonly RowMemb
     });
     return { member, items };
   });
-  return { days, todayIndex, ticks, rows, undated, outOfRange, outOfRangeCount: outOfRange.length };
+  return { days, first: isoDay(monday), last: isoDay(monday + days - 1), todayIndex, ticks, rows, undated, outOfRange, outOfRangeCount: outOfRange.length };
 }

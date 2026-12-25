@@ -4,13 +4,14 @@ import { ApiRequestError } from "./api";
 import { useDayRefresh } from "./dayRefresh";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, canDistribute, memberInitial, statusLabels, taskRepository, typeColor,
-  type Member, type RequestReply, type Task, type TaskData, type TaskRepository, type TaskRequest, type TaskType } from "./tasks";
+  type Member, type RequestReply, type Task, type TaskData, type TaskDates, type TaskRepository, type TaskRequest, type TaskType } from "./tasks";
 import { MyTaskAdd, type MyTaskAddServices } from "./MyTaskAdd";
 import { TaskDistribution } from "./TaskDistribution";
 import { TaskEditor } from "./TaskEditor";
 import { TaskRequests } from "./TaskRequests";
 import { TaskCalendar, TaskList } from "./TaskViews";
 import { Timeline } from "./Timeline";
+import type { TimelinePeriod } from "./timelineLayout";
 import "./tasks.css";
 
 const states = ["todo", "doing", "done"] as const;
@@ -116,12 +117,13 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const [kind, setKind] = useState<Task["kind"]>("team");
   const [view, setView] = useState<typeof views[number]["id"]>("board");
   const [month, setMonth] = useState<Date>();
+  const [period, setPeriod] = useState<TimelinePeriod>({ scale: "day", weekOffset: 0 });
   const [replyFilter, setReplyFilter] = useState<typeof replyFilters[number]["id"]>();
   const [typeId, setTypeId] = useState("");
   const typeSelect = useRef<HTMLSelectElement>(null);
   const [who, setWho] = useState("");
   const [state, setState] = useState<Task["status"]>();
-  const [editing, setEditing] = useState<Task | "new" | null>(null);
+  const [editing, setEditing] = useState<{ task: Task; dates?: TaskDates } | "new" | null>(null);
   const [distribution, setDistribution] = useState<Pick<TaskData, "tasks" | "members">>();
   const [replying, setReplying] = useState(false);
   const [notice, setNotice] = useState<RequestNotice>();
@@ -232,10 +234,11 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const rows = kind === "team" ? members : members.filter(member => member.id === userId || others.some(task => task.createdBy === member.id))
     .sort((a, b) => Number(b.id === userId) - Number(a.id === userId));
   const isWaiting = (task: Task) => canDistribute(task, groupId) && Boolean(data.requests?.has(task.id));
-  const viewProps = { tasks: visible, members: rows, types, onOpen: setEditing };
+  const onOpen = (task: Task, dates?: TaskDates) => setEditing({ task, dates });
+  const viewProps = { tasks: visible, members: rows, types, onOpen };
   const card = (task: Task) => <TaskCard key={task.id} task={task} type={types.find(type => type.id === task.typeId)} members={members}
     waiting={isWaiting(task)}
-    showStatus={task.kind === "personal" && task.createdBy !== userId} onOpen={setEditing} />;
+    showStatus={task.kind === "personal" && task.createdBy !== userId} onOpen={onOpen} />;
 
   return <main className="content task-page">{header}
     <div className="task-spread task-toolbar">
@@ -281,7 +284,8 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       }}>絞り込みを解除</button>}
     </div>
     {view === "list" && <TaskList {...viewProps} isWaiting={isWaiting} />}
-    {view === "gantt" && <Timeline {...viewProps} kind={kind} />}
+    {view === "gantt" && <Timeline {...viewProps} kind={kind} period={period} onPeriodChange={setPeriod}
+      editor={readOnly ? undefined : members.find(member => member.id === userId)} />}
     {view === "calendar" && <TaskCalendar {...viewProps} month={month} onMonthChange={setMonth} />}
     {view === "board" && <>
       <div className="task-board">{states.map(status => {
@@ -302,8 +306,8 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
         else if (requested) setNotice({ role: "status", text: `${sent}引き受けるまでは担当なしです。` });
         if (refresh) reload();
       }} />}
-    {editing && <TaskEditor task={editing === "new" ? undefined : editing} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
-      pendingRequest={editing !== "new" && data.requests?.has(editing.id)}
+    {editing && <TaskEditor {...(editing === "new" ? {} : editing)} kind={kind} groupId={groupId} userId={userId} readOnly={readOnly}
+      pendingRequest={editing !== "new" && data.requests?.has(editing.task.id)}
       members={members} types={types} repository={repository} onClose={() => setEditing(null)}
       onSaved={savedKind => { setEditing(null); setKind(savedKind); reload(); }} />}
   </main>;

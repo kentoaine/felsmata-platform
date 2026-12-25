@@ -18,6 +18,7 @@ export interface TaskData {
   requests?: ReadonlyMap<string, TaskRequest>;
 }
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
+export type TaskDates = Pick<Task, "startAt" | "dueAt">;
 export type TaskPatch = Partial<Pick<Task, "title" | "typeId" | "status" | "startAt" | "dueAt">>;
 export interface TaskRepository {
   load(groupId: string): Promise<TaskData>;

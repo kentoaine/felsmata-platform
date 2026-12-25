@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { canEditTask, statusLabels, type Member, type Task, type TaskPatch, type TaskRepository, type TaskType } from "./tasks";
+import { canEditTask, statusLabels, type Member, type Task, type TaskDates, type TaskPatch, type TaskRepository, type TaskType } from "./tasks";
 
 interface Props {
   task?: Task; kind: Task["kind"]; groupId: string; userId: string; readOnly?: boolean; pendingRequest?: boolean;
-  members: Member[]; types: TaskType[]; repository: TaskRepository;
+  members: Member[]; types: TaskType[]; repository: TaskRepository; dates?: TaskDates;
   onClose: () => void; onSaved: (kind: Task["kind"]) => void;
 }
 
@@ -17,7 +17,7 @@ function Choices<T extends string>({ label, options, value, change, disabled }: 
   </fieldset>;
 }
 
-export function TaskEditor({ task, kind: initialKind, groupId, userId, members, types, repository, readOnly,
+export function TaskEditor({ task, dates, kind: initialKind, groupId, userId, members, types, repository, readOnly,
   pendingRequest, onClose, onSaved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -30,8 +30,8 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const [title, setTitle] = useState(task?.title ?? "");
   const [typeId, setType] = useState(task?.typeId ?? types[0]?.id ?? "");
   const [status, setStatus] = useState(task?.status ?? "todo");
-  const [start, setStart] = useState(task?.startAt ?? "");
-  const [due, setDue] = useState(task?.dueAt ?? "");
+  const [start, setStart] = useState(dates?.startAt ?? task?.startAt ?? "");
+  const [due, setDue] = useState(dates?.dueAt ?? task?.dueAt ?? "");
   const [assigned, setAssigned] = useState(task?.assigneeIds ?? []);
   const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -143,6 +143,7 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
           {!saved && <Choices label="区分" value={kind} change={setKind} options={{ team: "チーム", personal: "個人" }} />}
           <Choices label="種類" value={typeId} change={setType} options={Object.fromEntries(types.map(type => [type.id, type.name]))} />
         </> : <p>{kind === "team" ? "チーム" : "個人"} · {types.find(type => type.id === typeId)?.name}</p>}
+        {task && dates && <small>移動前の{task.startAt ? `期間 ${task.startAt} 〜 ${task.dueAt}` : `期限 ${task.dueAt}`}</small>}
         <div className="task-dates">
           <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEdit} onChange={event => setStart(event.target.value)} /></label>
           <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEdit} onChange={event => setDue(event.target.value)} /></label>
