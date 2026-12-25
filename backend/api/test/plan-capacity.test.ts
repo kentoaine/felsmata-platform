@@ -18,7 +18,7 @@ const usual = {
 const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
 const condition = { day: "2026-12-07", level: "low", score: 25, sleep_band: "low", recovery_band: "low" };
 const base = { now, events: [] };
-const privateFields = /"(?:lastNight|debt|regularity|hrv|restingHeartRate|subjective|uncertainty|cognitive|physical|self_tired|self_good)"/u;
+const privateFields = /"(?:lastNight|debt|regularity|hrv|restingHeartRate|subjective|carry|uncertainty|cognitive|physical|self_tired|self_good)"/u;
 
 function setup() {
   const task = taskRow({ due_at: instant("20:00"), load: "heavy" });

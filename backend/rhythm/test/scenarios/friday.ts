@@ -31,7 +31,7 @@ export function morning(offset: number, tasks: EngineTask[]) {
     const free = i === 3 && offset >= 3
       ? [window(at(9, 0, i), 45), window(at(20, 0, i), 45)]
       : [window(at(9, 0, i), 180), window(at(14, 0, i), 120), window(at(19, 0, i), 120)];
-    return day(i, { free, capacity: projectCapacity(capacity, index, { sleep }) });
+    return day(i, { free, capacity: projectCapacity(capacity, index) });
   });
   const today = days[0];
   if (!today) throw new RangeError("月曜から金曜までを指定してください");

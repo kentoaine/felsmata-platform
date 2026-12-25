@@ -71,6 +71,7 @@ export function estimateCapacity(signals: CapacitySignals | undefined, personal:
     version: 1, source: missing.length === 3 && !signals?.ease ? "prior" : "signals",
     time: multiplier("time", cognitive * model.timeShare), cognitive: multiplier("cognitive", cognitive),
     physical: multiplier("physical", physical), basis, missing,
+    ...(sleep && (sleep.short > 0 || sleep.debt > 0) ? { carry: { shortHours: sleep.short, priorDebtHours: sleep.debt } } : {}),
     uncertainty: width(sleep?.nights, recovery?.days, !!level, k * cognitive, k * model.recovery.cognitive * excess),
   };
 }
@@ -84,15 +85,10 @@ export function summarizeCapacity({ time, cognitive, physical, uncertainty, basi
 export function projectCapacity(today: Capacity, daysAhead: number, history?: CapacityHistory): Capacity {
   if (daysAhead <= 0) return today;
   if (today.source === "legacy") return legacyCapacity({ rest: "unknown" });
-  const { usual, sleep, personal = model.calibration } = history ?? {};
-  const loss = sleepLoss(sleep);
+  const { usual, personal = model.calibration } = history ?? {};
   const k = personal.sensitivity;
-  const hasDebt = today.basis.includes("sleep_debt");
-  const reduced = (1 - today.cognitive) / k;
-  const short = loss?.short ?? (today.basis.includes("sleep_short") && !hasDebt ? reduced / model.short.cognitive : 0);
-  const debt = loss?.debt ?? (hasDebt ? Math.min(model.debt.max, reduced / model.debt.cognitive) : 0);
-  const carryShort = short * (model.short.carry[daysAhead] ?? 0);
-  const carryDebt = debt * (model.debt.carry[daysAhead] ?? 0);
+  const carryShort = (today.carry?.shortHours ?? 0) * (model.short.carry[daysAhead] ?? 0);
+  const carryDebt = (today.carry?.priorDebtHours ?? 0) * (model.debt.carry[daysAhead] ?? 0);
   const cognitive = k * (carryShort * model.short.cognitive + carryDebt * model.debt.cognitive);
   const physical = k * (carryShort * model.short.physical + carryDebt * model.debt.physical);
   const basis: Capacity["basis"] = [];

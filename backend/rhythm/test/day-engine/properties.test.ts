@@ -54,7 +54,7 @@ function sample(seed: number, modern: boolean) {
     version: 1, sleep, recovery: { days: seed % 61, hrv: seed % 47, restingHeartRate: seed % 83 }, ease: eased,
   }) : legacyCapacity({ rest, recoveryLow, ease: eased || tiredAt !== undefined });
   return input({
-    now, days: days.map((window, i) => ({ ...window, capacity: projectCapacity(capacity, i, { sleep }) })),
+    now, days: days.map((window, i) => ({ ...window, capacity: projectCapacity(capacity, i) })),
     tasks, agreed, doneMinutesToday, doneHeavyMinutesToday: { cognitive: heavy, physical: modern ? doneMinutesToday - heavy : heavy },
     ease: { tiredAt, lighterUntil },
     declined: tasks.flatMap(t => draw(6) ? [] : [{ actionId: t.id + "0", until: now + 60 * minute }]),

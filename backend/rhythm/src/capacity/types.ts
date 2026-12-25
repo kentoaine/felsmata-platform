@@ -15,13 +15,13 @@ export interface Capacity {
   basis: ("sleep_short" | "sleep_debt" | "sleep_irregular" | "recovery_low" | "self_tired" | "self_good" | "ease")[];
   missing: ("sleep" | "recovery" | "subjective")[];
   source: "signals" | "legacy" | "prior";
+  carry?: { shortHours: number; priorDebtHours: number };
 }
 
 export interface Calibration { sensitivity: 1 }
 
 export interface CapacityHistory {
   usual?: Pick<Capacity, "time" | "cognitive" | "physical">;
-  sleep?: CapacitySignals["sleep"];
   personal?: Calibration;
 }
 

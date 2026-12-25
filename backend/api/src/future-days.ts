@@ -74,7 +74,7 @@ export function futureAvailabilityFor(input: DayPlanInput, date: string, today =
   for (let day = addDays(date, 1); day <= future.through && day <= furthest; day = addDays(day, 1)) {
     const from = atLocal(addDays(day, -1), 0, timeZone), to = atLocal(addDays(day, 2), 0, timeZone);
     const busy = events.filter(event => event.start < to && event.end > from).map(({ event }) => event);
-    const capacity = projectCapacity(today, days.length + 1, { sleep: input.capacity?.sleep });
+    const capacity = projectCapacity(today, days.length + 1);
     days.push(planningWindow(input, day, busy, [], capacity));
   }
   return days;

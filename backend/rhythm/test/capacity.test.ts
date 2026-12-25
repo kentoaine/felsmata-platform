@@ -181,7 +181,7 @@ it("先の日は昨夜の不足とそれ以前の負債を別々に持ち越し�
   expect(projectCapacity(today, 0)).toEqual(today);
   const baseline = { time: 0.9, cognitive: 0.85, physical: 1 };
   for (const [days, recent, older] of [[1, 0.5, 0.75], [2, 0.25, 0.5], [3, 0, 0.25], [42, 0, 0]] as const) {
-    const future = projectCapacity(today, days, { usual: baseline, sleep });
+    const future = projectCapacity(today, days, { usual: baseline });
     expect(future.source).toBe("prior");
     expect(future.time).toBeCloseTo(0.9 - 0.12 * recent - 0.09 * older);
     expect(future.cognitive).toBeCloseTo(0.85 - 0.24 * recent - 0.18 * older);
@@ -193,6 +193,21 @@ it("先の日は昨夜の不足とそれ以前の負債を別々に持ち越し�
   const later = projectCapacity(estimateCapacity({ ...usual, ease: true }), 1);
   expect(later).toMatchObject({ time: 1, cognitive: 1, physical: 1, basis: [] });
 });
+
+it.each(["good", "usual", "tired", "exhausted"] as const)(
+  "申告 %s と回復の減点や抑えめの選択を睡眠の不足と取り違えて持ち越さない", level => {
+    const sleep = { lastNight: 20, debt: 20, nights: 28 };
+    const mixed = estimateCapacity({
+      version: 1, sleep, recovery: { days: 30, hrv: 10, restingHeartRate: 20 }, ease: true, subjective: reported(level),
+    });
+    const tomorrow = projectCapacity(mixed, 1);
+    expect(tomorrow.cognitive).toBeCloseTo(1 - 0.12 - 0.135);
+    expect(tomorrow.physical).toBeCloseTo(1 - 0.04 - 0.045);
+    expect(tomorrow.time).toBeCloseTo(1 - (0.12 + 0.135) / 2);
+    expect(tomorrow.basis).toEqual(["sleep_short", "sleep_debt"]);
+    expect(summarizeCapacity(mixed)).not.toHaveProperty("carry");
+  },
+);
 
 it.each([["usual", 1], ["short", 0.8], ["very_short", 0.63], ["unknown", 0.75]] as const)(
   "旧端末の %s で回復と控えめの全組み合わせを保つ", (rest, base) => {
