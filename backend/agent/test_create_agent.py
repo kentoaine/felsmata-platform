@@ -306,6 +306,21 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertFalse(any(method == "POST" or (method == "PATCH" and path == "tools/other")
                              for method, path, _ in self.api.calls))
 
+    def test_only_prompt_update_rewrites_shared_tools(self):
+        self.api.tools = {name: {"type": "client", "name": name} for name in create_agent.TOOLS}
+        original = self.api.tools.copy()
+        prompt = self.invoke([])
+        self.assertEqual(prompt["tool_ids"], list(original))
+        self.assertEqual([(method, path) for method, path, _ in self.api.calls if method != "GET"],
+                         [("POST", "agents/create")])
+        self.assertEqual(self.api.tools, original)
+        self.invoke(["--update", "sample"])
+        self.assertEqual(self.api.tools, original)
+        self.invoke(WITH_PROMPT)
+        self.assertEqual(self.api.tools, create_agent.TOOLS)
+        self.assertEqual([path for method, path, _ in self.api.calls if method == "PATCH" and path.startswith("tools/")],
+                         [f"tools/{name}" for name in original])
+
     def test_create_and_update_reuse_exact_name_in_workspace(self):
         for args in [[], WITH_PROMPT]:
             with self.subTest(args=args):
@@ -314,7 +329,10 @@ class AgentSettingsTests(unittest.TestCase):
                                   "existing": {"type": "client", "name": "find_slots"}}
                 prompt = self.invoke(args)
                 self.assertEqual(prompt["tool_ids"], ["new-note_item", "new-check_slot", "existing"])
-                self.assertTrue(self.api.tools["existing"]["expects_response"])
+                if args == WITH_PROMPT:
+                    self.assertTrue(self.api.tools["existing"]["expects_response"])
+                else:
+                    self.assertEqual(self.api.tools["existing"], {"type": "client", "name": "find_slots"})
 
     def test_duplicate_name_stops_before_writing_any_tools(self):
         self.api.ids = ["note"]

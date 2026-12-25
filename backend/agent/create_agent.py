@@ -279,7 +279,7 @@ def checked_note() -> dict:
     }}}
 
 
-def sync_tools(agent: dict, key: str, mode: Mode = Mode()) -> list[str]:
+def sync_tools(key: str, mode: Mode, *, update_agent: dict | None = None) -> list[str]:
     if mode.custom:
         tool_id = workspace_tool_id("note_item", key, checked=True)
         if tool_id:
@@ -288,13 +288,14 @@ def sync_tools(agent: dict, key: str, mode: Mode = Mode()) -> list[str]:
         if not tool_id:
             sys.exit("検査済みの案を渡す道具の ID が返らなかった。")
         return [tool_id]
+    agent = update_agent or {}
     ids = list(agent_prompt(agent).get("tool_ids") or [])
     connected = connected_tools(agent, key)
     targets = {name: connected.get(name) or workspace_tool_id(name, key) for name in TOOLS}
     for name, tool_id in targets.items():
         tool = TOOLS[name]
         if tool_id:
-            if not mode.summary:
+            if update_agent is not None and not mode.summary:
                 send("PATCH", f"tools/{tool_id}", {"tool_config": tool}, key)
         else:
             tool_id = post("tools", {"tool_config": tool}, key).get("id")
@@ -347,7 +348,8 @@ def check_settings(agent: dict, *, tools_key: str | None = None, mode: Mode = Mo
 def update(agent_id: str, key: str, with_prompt: bool, mode: Mode = Mode()) -> None:
     config = speech_config(mode) if with_prompt else {"agent": {"prompt": prompt_settings(False)}}
     if with_prompt:
-        config["agent"]["prompt"]["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key, mode)
+        agent = send("GET", f"agents/{agent_id}", None, key)
+        config["agent"]["prompt"]["tool_ids"] = sync_tools(key, mode, update_agent=agent)
     body = {"platform_settings": mode.platform(), "conversation_config": config}
     send("PATCH", f"agents/{agent_id}", body, key)
     check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key if with_prompt else None, mode=mode)
@@ -379,7 +381,7 @@ def main() -> None:
         return
 
     config = speech_config(mode)
-    config["agent"]["prompt"]["tool_ids"] = sync_tools({}, key, mode)
+    config["agent"]["prompt"]["tool_ids"] = sync_tools(key, mode)
 
     agent = post("agents/create", {
         "name": "FELSMATA 通話（felsmata-api）" + (
