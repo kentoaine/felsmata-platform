@@ -13,7 +13,7 @@ struct CallHandoffTests {
     }
 
     func store(for review: PendingReview, returning serverItems: [CallItemDTO]? = nil,
-               duringSummary: @escaping @MainActor @Sendable () -> Void = {}) throws -> Store {
+               duringSummary: @escaping @MainActor @Sendable () async throws -> Void = {}) throws -> Store {
         let finished = CallFinishResponse(call: review.call, items: review.items)
         let response = String(decoding: try APIClient.encoder.encode(finished), as: UTF8.self)
         let visible = serverItems ?? review.items
@@ -22,7 +22,7 @@ struct CallHandoffTests {
                                   pending: String(decoding: try APIClient.encoder.encode(list), as: UTF8.self))
         let sample = try #require(SampleData.store())
         let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" }, transport: { request in
-            if request.url?.path.hasSuffix("/finish") == true { await duringSummary() }
+            if request.url?.path.hasSuffix("/finish") == true { try await duringSummary() }
             return try await server.respond(to: request)
         })
         return Store(api: api, database: sample.database, sources: sample.sources)
@@ -66,6 +66,82 @@ struct CallHandoffTests {
         state.activeCall = session
         await session.hangUp()
         #expect(state.activeCall == nil)
+    }
+
+    @Test func refreshingDuringAShortSummaryDoesNotOfferAnotherSend() async throws {
+        let review = pending
+        weak var observed: Store?
+        let state = try store(for: review) {
+            let store = try #require(observed)
+            await store.refreshCalls()
+            #expect(store.confirmations.unsent.isEmpty)
+        }
+        observed = state
+        let session = CallSession(sampleLines: [], notes: [.init(group: "task", title: "見出し")], store: state, invitation: invitation)
+        session.prepareCall(.init(callId: call.id, conversationToken: "sample", variables: [:]))
+        state.activeCall = session
+        await session.hangUp()
+        #expect(state.confirmations.calls.flatMap(\.items).map(\.id) == review.items.map(\.id))
+    }
+
+    private var oneOff: CallItemDTO {
+        CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: "準備",
+                    detail: .init(startAt: Timestamp.format(Date.now.addingTimeInterval(3600)), oneOff: .init()))
+    }
+
+    @Test(arguments: [false, true])
+    func erasingLocalRecordsForgetsOnlyLocalCallItems(evenWhileSummarizing: Bool) async throws {
+        let remote = pending.items
+        let review = PendingReview(call: call, items: remote + [oneOff])
+        weak var observed: Store?
+        let state = try store(for: review, returning: remote) {
+            if evenWhileSummarizing { try #require(observed).eraseLocalRecords() }
+        }
+        observed = state
+        let note = NotedItem(group: "plan", title: "図の案", candidateId: UUID())
+        let session = CallSession(sampleLines: [], notes: [note], store: state, invitation: invitation)
+        session.prepareCall(.init(callId: call.id, conversationToken: "sample", variables: [:]))
+        state.activeCall = session
+        await session.hangUp()
+        if !evenWhileSummarizing {
+            #expect(state.confirmations.agreements.first?.titles == ["図の案"])
+            #expect(state.confirmations.calls.first?.items.count == 2)
+            try state.eraseLocalRecords()
+            #expect(state.confirmations.calls.flatMap(\.items).map(\.id) == remote.map(\.id))
+        }
+        #expect(state.confirmations.agreements.isEmpty)
+        let reopened = Store(api: state.api, database: state.database, sources: state.sources)
+        await reopened.refreshCalls()
+        #expect(reopened.confirmations.agreements.isEmpty)
+        #expect(reopened.confirmations.calls.flatMap(\.items).map(\.id) == remote.map(\.id))
+    }
+
+    @Test func localCallItemsExpireEvenWhenPendingCallsCannotBeFetched() async throws {
+        let review = PendingReview(call: call, items: [oneOff])
+        let state = try store(for: review, returning: [])
+        let session = CallSession(sampleLines: [], notes: [.init(group: "plan", title: "準備")], store: state, invitation: invitation)
+        session.prepareCall(.init(callId: call.id, conversationToken: "sample", variables: [:]))
+        await session.hangUp()
+        let api = APIClient(baseURL: state.api.baseURL, accessToken: { "sample" }, transport: { _ in throw APIClient.Failure.offline })
+        let offline = Store(api: api, database: state.database, sources: state.sources)
+        await offline.refreshCalls()
+        #expect(offline.confirmations.calls.first?.items.map(\.id) == review.items.map(\.id))
+        await offline.refreshCalls(now: .now.addingTimeInterval(48 * 3600 + 1))
+        #expect(offline.confirmations.calls.isEmpty)
+    }
+
+    @Test func answeringAReportedCallDuringFocusLeavesTheTimerRunning() async throws {
+        let state = try #require(SampleData.store(scene: .firstPlan))
+        await state.load()
+        let piece = try #require(state.nowCard.piece)
+        state.startNow(piece, at: state.sources.now())
+        defer { state.handleFocus(.stop) }
+        let id = UUID()
+        CallKitService.reportIncoming(["kind": "before_event"]) { invitation, _ in
+            state.answerCall(invitation, id: id)
+        }
+        #expect(state.activeCall?.owns(callKitID: id) == true)
+        #expect(state.focus == piece.target)
     }
 
     @Test func anUnsentShortSummaryRemainsAvailableWhileOffline() async throws {
