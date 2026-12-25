@@ -4,7 +4,7 @@ import { callMemorySources, callPrivacyFilter, type CallContextInput } from "./c
 import { knownForCall, MEMORY_QUERY_LIMIT, RECENT_LONG_LIMIT, RELATED_MEMORY_LIMIT, type KnownForCall } from "./call-memories";
 import type { Db } from "./db";
 import { withinDeadline } from "./http";
-import { byFreshness, memoryColumns } from "./memory-context";
+import { byFreshness, memoryColumns, type MemoryOrigin } from "./memory-context";
 import { activeMemory } from "./memory-matching";
 import { taskEmbeddingText } from "./memory-ranking";
 import { memoryRow, profileRow, type MemoryRow } from "./models";
@@ -35,18 +35,23 @@ export async function relatedTaskMemories(
   return (rows ?? []).filter(searchable).slice(0, limit);
 }
 
-const LONG_QUERY = "kind=eq.long&superseded_at=is.null&superseded_by=is.null&order=confirmed_at.desc.nullslast,created_at.desc,id.asc";
+const ACTIVE = "confirmed_at=not.is.null&superseded_at=is.null&superseded_by=is.null";
+const LONG_QUERY = "kind=eq.long&" + ACTIVE + "&order=confirmed_at.desc.nullslast,created_at.desc,id.asc";
 const placementMemory = memoryColumns.and(z.object({ id: z.uuid().optional(), created_at: z.iso.datetime({ offset: true }) }));
 const callProfile = profileRow.pick({ ai_consent_at: true, ai_consent_version: true, wake_minutes: true, bedtime_minutes: true });
+
+function visible(row: MemoryOrigin) {
+  return row.confirmed_at !== null && !row.superseded_at && !row.superseded_by;
+}
 
 export async function activeMemories(db: Db, now: string) {
   const [preferences, facts, short] = await Promise.all([
     db.selectAll("fm_memories", `select=*&${LONG_QUERY}&context_kind=in.(place,time,way)`, memoryRow),
     db.select("fm_memories", `select=*&${LONG_QUERY}&or=(context_kind.is.null,context_kind.eq.fact)&limit=${String(RECENT_LONG_LIMIT)}`, memoryRow),
-    db.select("fm_memories", `select=*&kind=eq.short&superseded_at=is.null&superseded_by=is.null&expires_at=gt.${encodeURIComponent(now)}&order=created_at.desc&limit=20`, memoryRow),
+    db.select("fm_memories", `select=*&kind=eq.short&${ACTIVE}&expires_at=gt.${encodeURIComponent(now)}&order=created_at.desc&limit=20`, memoryRow),
   ]);
-  const long = [...preferences, ...facts].filter(row => !row.superseded_at && !row.superseded_by).sort(byFreshness);
-  return { long, short: short.filter(row => !row.superseded_at && !row.superseded_by) };
+  const long = [...preferences, ...facts].filter(visible).sort(byFreshness);
+  return { long, short: short.filter(visible) };
 }
 
 async function markUsed(db: Db, rows: { id?: string }[]) {
@@ -62,7 +67,7 @@ async function forPlan(db: Db): Promise<Placement> {
     placementMemory, AbortSignal.timeout(2500)).catch(() => []);
   const result: Placement = { time: [], place: [] };
   for (const { context_kind, context, ...origin } of rows.sort(byFreshness)) {
-    if (origin.superseded_at || origin.superseded_by || !context) continue;
+    if (!visible(origin) || !context) continue;
     if (context_kind === "time" && "startMinute" in context) result.time.push({ ...origin, context });
     if (context_kind === "place" && "place" in context) result.place.push({ ...origin, context });
   }

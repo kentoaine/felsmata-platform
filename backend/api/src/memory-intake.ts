@@ -142,7 +142,7 @@ type Intake = {
 
 export async function intake(env: Jev, { candidates, known, observedAt, consent, confirmedKind }: Intake): Promise<Outcome[]> {
   const seen = new Set(known.memories.filter(activeMemory).map(row => memoryKey(row.body)));
-  return Promise.all(candidates.map(async (seed, index): Promise<Outcome> => {
+  const outcomes = await Promise.all(candidates.map(async (seed, index): Promise<Outcome> => {
     if (index >= MAX_INTAKE) return { status: "limit" };
     if (!seed || !contextText(seed.statement) || !seed.statement.trim() || seed.statement.length > 200
       || (seed.evidence && !quotable(seed.evidence)) || seed.match === "discard") return { status: "discard" };
@@ -168,4 +168,13 @@ export async function intake(env: Jev, { candidates, known, observedAt, consent,
       confidence, observed_at: seed.observed_at ?? observedAt, replacement: row.match,
     } };
   }));
+  const replaced = new Set<string>();
+  return outcomes.map(outcome => {
+    if (outcome.status !== "pending" || !outcome.item.replacement) return outcome;
+    const { target, id } = outcome.item.replacement;
+    const key = target + ":" + id;
+    if (replaced.has(key)) return { status: "same" };
+    replaced.add(key);
+    return outcome;
+  });
 }
