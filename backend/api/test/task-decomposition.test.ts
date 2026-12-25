@@ -48,14 +48,21 @@ describe("本人に見せる計画と外部に渡す文", () => {
   it.each(values)("値は計画のどの欄にも残さず質問と選択肢からも除く %#", async value => {
     const brief = { statement: value, deliverable: value, assumptions: [value] };
     const nodes = [{ ...goal("g", "書類をそろえる"), doneCriteria: value }, action("a", value, "g", { needs: [value] })];
-    const state = setup({ answer: { ...simple, brief, goal: value, nodes } });
+    const questions = [{ text: value, options: ["書面", "電子"] }, { text: "どの書類？", options: [value, "別紙"] }];
+    const state = setup({ answer: { ...simple, brief, goal: value, nodes, questions } });
     await state.post("/tasks", { title: "申請の準備" });
     expect(state.rpcBodies).toEqual([]);
-    expect(violations(state).map(v => v.path).sort()).toEqual([
+    const issues = violations(state);
+    expect(issues.map(v => v.path).sort()).toEqual([
       "brief.assumptions.0", "brief.deliverable", "brief.statement", "goal",
-      "nodes.0.doneCriteria", "nodes.1.title", "nodes.1.work.needs.0",
+      "nodes.0.doneCriteria", "nodes.1.title", "nodes.1.work.needs.0", "questions.0.text", "questions.1.options.0",
     ]);
-    expect(checkedQuestions([{ text: value, options: ["書面", "電子"] }, { text: "どの書類？", options: [value, "別紙"] }])).toEqual([]);
+    for (const issue of issues) {
+      expect(issue.code).toBe("personal_data");
+      expect(issue.fix).toContain("書類名や役割");
+      expect(issue.fix).not.toContain(value);
+    }
+    expect(checkedQuestions(questions)).toEqual([]);
     expect(containsPersonalData(value)).toBe(true);
   });
 
@@ -194,6 +201,50 @@ describe("一度の分解で得た理解と行動", () => {
 });
 
 describe("分解の検査と一度だけの直し", () => {
+  it("トークンの渡し方を説明する具体的な行動をそのまま保存する", async () => {
+    const title = "起動手順と設定項目（トークンは環境変数で渡す）を README に書く";
+    const state = setup({ answer: { ...simple, nodes: [action("a", title)] } });
+    const result = await state.post("/tasks", { title: "ボットの開発" });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [{ title }] });
+    expect(state.model).toHaveBeenCalledOnce();
+  });
+
+  it("型が違う項目が混ざっても読めた文の違反を同じ修正依頼で返す", async () => {
+    const state = setup();
+    const node = action("a", "調べる", "g", { physical: 0 });
+    state.model.mockResolvedValueOnce(modelResult({
+      ...simple, goal: "読む。出す。",
+      brief: { statement: "薬を処方する", deliverable: "体温37.5度", assumptions: [null, "20分で書く"] },
+      nodes: [
+        { ...goal("g", "資料"), doneCriteria: "書く。直す。" },
+        { ...node, work: { ...node.work, needs: [42, "会員番号はA1234"] } }, null,
+      ],
+      questions: [{ text: "会員番号はA1234？", options: ["書面", "心拍 80bpm"] }],
+    }));
+    const response = await state.post("/tasks", { title: "資料を準備する" });
+    expect(await response.json()).toMatchObject({ decompose_failed: false });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    const issues = violations(state);
+    expect(Object.fromEntries(issues.map(v => [v.path, v.code]))).toMatchObject({
+      "nodes.1.work.physical": "invalid_value", "nodes.2": "invalid_type", "nodes.1.work.needs.0": "invalid_type",
+      "brief.assumptions.0": "invalid_type", goal: "goal", "brief.statement": "brief",
+      "brief.deliverable": "personal_data", "brief.assumptions.1": "brief", "nodes.0.doneCriteria": "criteria",
+      "nodes.1.title": "vague_action", "nodes.1.work.needs.1": "personal_data",
+      "questions.0.text": "personal_data", "questions.0.options.1": "personal_data",
+    });
+    expect(JSON.stringify(issues)).not.toMatch(/A1234|37\.5度|80bpm/u);
+  });
+
+  it("質問だけに個人の値が残っても、二度目で止めて保存しない", async () => {
+    const questions = [{ text: "どこへ送る？", options: ["書面", "fixture@example.invalid"] }];
+    const state = setup({ answer: { ...simple, questions } });
+    const result = await state.post("/tasks", { title: "申請の準備" });
+    expect(await result.json()).toMatchObject({ decompose_failed: true });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(violations(state)).toMatchObject([{ code: "personal_data", path: "questions.0.options.1" }]);
+    expect(state.rpcBodies).toEqual([]);
+  });
+
   it("直す欄と生成値ごとに一文・助言・時間・個人の値・あいまいさを伝える", async () => {
     const state = setup();
     state.model.mockResolvedValueOnce(modelResult({
@@ -208,13 +259,14 @@ describe("分解の検査と一度だけの直し", () => {
       ["goal", "goal", "開く。閉じる。", "一文"], ["brief", "brief.statement", "作る。出す。", "一文"],
       ["brief", "brief.deliverable", "運動を推奨する", "助言"], ["brief", "brief.assumptions.1", "25分で読む", "所要時間"],
       ["criteria", "nodes.0.doneCriteria", "読む。書く。", "一文"], ["vague_action", "nodes.1.title", "調べる", "あいまい"],
-      ["needs", "nodes.1.work.needs.1", "会員番号はA1234", "個人"], ["needs", "nodes.1.work.needs.2", "休養を勧める", "助言"],
+      ["needs", "nodes.1.work.needs.2", "休養を勧める", "助言"],
     ] as const) {
       const fix = issues.find(v => v.code === code && v.path === path)?.fix;
       expect(fix).toContain(value);
       expect(fix).toContain(rule);
     }
-    expect(JSON.stringify(issues)).not.toMatch(/本人だけの題名|入力の完了基準|資料は配布済み/u);
+    expect(issues.find(v => v.path === "nodes.1.work.needs.1")).toMatchObject({ code: "personal_data" });
+    expect(JSON.stringify(issues)).not.toMatch(/本人だけの題名|入力の完了基準|資料は配布済み|A1234/u);
   });
 
   it("範囲外の工程と記述を一つずつ指し、本人の入力は引用しない", async () => {
@@ -267,8 +319,21 @@ describe("分解の検査と一度だけの直し", () => {
     const result = await state.post("/tasks", { title: titleWithId });
     expect(await result.json()).toMatchObject({ decompose_failed: true, title: titleWithId });
     expect(state.model).toHaveBeenCalledTimes(2);
-    expect(violations(state)).toMatchObject([{ path: "nodes.0.title" }]);
+    expect(violations(state)).toMatchObject([{ code: "personal_data", path: "nodes.0.title" }]);
+    expect(JSON.stringify(violations(state))).not.toMatch(/会員番号|A1234/u);
     expect(state.rpcBodies).toEqual([]);
+  });
+
+  it("別の違反でも同じ欄に書かれた題名や値は引用しない", async () => {
+    const title = "会員番号はA1234の試験勉強";
+    const state = setup({ answer: { ...simple, kind: "exam", nodes: [
+      { ...action("a", title + "で持ち込み資料を清書する"), doneCriteria: title },
+    ] } });
+    await state.post("/tasks", { title, kind: "exam" });
+    const issues = violations(state);
+    expect(issues.some(v => v.code === "scope")).toBe(true);
+    expect(issues.some(v => v.code === "criteria")).toBe(true);
+    expect(JSON.stringify(issues)).not.toMatch(/会員番号|A1234/u);
   });
 
   it("最初の生成中に同意が失効したら、本人の文脈を修正依頼に再送しない", async () => {

@@ -1,4 +1,4 @@
-import { TASK_KIND_TABLE } from "@felsmata/rhythm";
+import { ACTION_MINUTES, TASK_KIND_TABLE } from "@felsmata/rhythm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { callRule } from "../src/call-rule-proposal";
@@ -26,9 +26,21 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     const state = setup();
     await state.post("/tasks", { title: "資料" });
     const sent = keywords(state.modelInput().schema);
-    expect(sent).toEqual(new Set(["$schema", "type", "properties", "required", "additionalProperties", "anyOf", "enum", "items", "description"]));
+    expect(sent).toEqual(new Set(["$schema", "type", "properties", "required", "additionalProperties", "anyOf", "enum", "items", "description", "minimum", "maximum"]));
     const known = keywords(z.toJSONSchema(callRule));
     expect([...sent].filter(key => !known.has(key))).toEqual([]);
+  });
+
+  it("送信するスキーマでも負荷は整数の3段階、分数は保存可能な整数に制限する", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "資料" });
+    const level = { type: "number", enum: [1, 2, 3] };
+    expect(state.modelInput().schema).toMatchObject({ properties: { nodes: { items: { properties: {
+      work: { anyOf: [{ properties: {
+        cognitive: level, physical: level, emotional: level,
+        minutes: { type: "integer", minimum: ACTION_MINUTES.min, maximum: ACTION_MINUTES.max },
+      } }, { type: "null" }] },
+    } } } } });
   });
 
   it("言い直しと両方の完了基準に一文の区切り方を指示とスキーマで示す", async () => {
