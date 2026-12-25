@@ -13,7 +13,8 @@ import { brainFor, callAgent, callBrainToken as brainTokenField, startBrain } fr
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind } from "../call-brain-context";
 import { recoverOffers } from "../call-brain-recovery";
 import { prepareCall, voiceVariables } from "../call-brain-session";
-import { requestsQuiet } from "../call-brain-short";
+import { quietIntent } from "../call-brain-intent";
+import { quietInCall } from "../call-brain-short";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { actionProgress, spokenProgress } from "../call-progress";
 import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
@@ -626,11 +627,14 @@ export const calls = new Hono<AppEnv>()
       throw new HttpError(422, "call_empty");
     }
     const caller = prompt?.options || previous ? undefined : callSpeech(lines);
-    const quiet = checkedCall && caller?.replies.some(requestsQuiet);
+    const quiet = quietInCall(lines);
+    let quietPlanDate: string | undefined;
     if (quiet) {
       const now = Date.now();
-      if (planDateFor(started.started_at, c.env.TIME_ZONE) === planDateFor(new Date(now).toISOString(), c.env.TIME_ZONE)) {
+      const date = planDateFor(new Date(now).toISOString(), c.env.TIME_ZONE);
+      if (planDateFor(started.started_at, c.env.TIME_ZONE) === date) {
         await schedulerFor(c.env, userId).quietFromCall(now);
+        quietPlanDate = date;
       }
     }
     const progress = c.req.query("supportsActionProgress") === "true"
@@ -666,7 +670,7 @@ export const calls = new Hono<AppEnv>()
     const savedTexts = new Set(known.memories.map(row => memoryKey(row.body)));
     const repeated = !noted.length && !!input.transcript.trim() && (caller?.replies ?? lines).every(line =>
       line.split(/[。！？!?]/u).every(part => !part.trim() || savedTexts.has(memoryKey(part))));
-    const quietOnly = quiet && !noted.length && caller?.replies.every(requestsQuiet);
+    const quietOnly = quiet && !noted.length && caller?.replies.every(reply => quietIntent(reply) !== "no");
     if (prompt?.options || previous || caller?.hasContent === false || quietOnly || (progress?.only && !noted.length) || repeated) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...plans];
@@ -692,7 +696,7 @@ export const calls = new Hono<AppEnv>()
       });
       await closeBrain();
       if (local) items.push(local);
-      return c.json({ call, items, transcript: "" });
+      return c.json({ call, items, transcript: "", quietPlanDate });
     }
     const evening = started.kind === "evening";
     const outcomeSchema = missed ? withMissedAnswer : extraction;
@@ -953,7 +957,7 @@ export const calls = new Hono<AppEnv>()
     }
     const degraded = "degradedReason" in result ? { degraded: true, degradedReason: result.degradedReason } : {};
     // transcript は配布済みの版が読む項目なので空で残す。中身は返さない。
-    return c.json({ call, items, transcript: "", ...degraded });
+    return c.json({ call, items, transcript: "", quietPlanDate, ...degraded });
   })
   .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({
     acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS + MAX_MEMORY_CHANGES + 2),

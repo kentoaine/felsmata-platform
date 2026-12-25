@@ -1,5 +1,6 @@
 import type { Answer } from "./call-brain-answer";
 import { explicitYes } from "./call-brain-history";
+import { QUIET_QUESTION, quietIntent } from "./call-brain-intent";
 import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
 import { compact } from "./placement-rule";
@@ -12,8 +13,22 @@ export function wantsToEnd(text: string) {
 }
 
 export function requestsQuiet(text: string) {
-  const value = compact(text).replace(/[、,。!]/gu, "");
-  return /^(?:ごめん(?:ね)?|うん|はい)?(?:今日(?:は)?|もう|これ以上)*(?:電話|通話)(?:を|は)?(?:もう)?(?:しないで|してこないで|かけないで|かけてこないで|やめて|やめといて)(?:ね|よ|ください|ほしい)?$/u.test(value);
+  return quietIntent(text) === "yes";
+}
+
+export function quietInCall(lines: readonly string[]) {
+  const question = compact("キャラクター:" + QUIET_QUESTION);
+  let asked = false;
+  for (const line of lines) {
+    const value = compact(line);
+    if (!value) continue;
+    if (value.startsWith("本人:")) {
+      const reply = value.slice(3);
+      if (requestsQuiet(reply) || (asked && explicitYes(reply))) return true;
+    }
+    asked = value === question;
+  }
+  return false;
 }
 
 export function shortRemaining(call: Pick<TurnContext, "short" | "firstReplyAt">) {

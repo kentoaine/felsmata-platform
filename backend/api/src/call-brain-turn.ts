@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { Answer, type TurnInput } from "./call-brain-answer";
+import { explicitYes } from "./call-brain-history";
+import { QUIET_QUESTION, quietIntent } from "./call-brain-intent";
 import { asksToPostpone } from "./call-brain-plan";
 import { providerConfig, streamChat, type ChatInput, type FunctionCall } from "./call-brain-provider";
 import { preparedContext } from "./call-brain-session";
-import { closeShort, requestsQuiet, shortTurn, wantsToEnd } from "./call-brain-short";
+import { closeShort, shortTurn, wantsToEnd } from "./call-brain-short";
 import { CHECKING, splitSentences } from "./call-brain-speech";
 import { findKnown } from "./call-brain-tools";
 import { compact } from "./placement-rule";
@@ -130,9 +132,15 @@ export async function answerTurn(input: TurnInput) {
   const speak = () => { answer.acknowledge(); };
   early.addEventListener("abort", speak, { once: true });
   try {
-    if (requestsQuiet(history.latest)) {
+    const quiet = quietIntent(history.latest);
+    const previous = history.lines.at(-2);
+    const asked = previous?.role === "assistant" && previous.content === QUIET_QUESTION;
+    if (quiet === "yes" || (asked && explicitYes(history.latest))) {
       if (call.short) answer.record.stage = "close";
-      answer.system("end_call", "quiet_requested", undefined, "分かった。今日はもう電話せんね。");
+      answer.system("end_call", "quiet_requested", undefined, "分かった、今日はもう電話せんね。通知だけにするよ。");
+    } else if (quiet === "uncertain" && !history.delivered.some(turn => turn.text === QUIET_QUESTION)) {
+      if (call.short) answer.record.stage = "ask";
+      answer.say(QUIET_QUESTION);
     } else if (call.short) {
       if (await shortTurn(answer) === "clarify") {
         const tool = await completion(answer, {
