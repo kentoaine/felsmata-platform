@@ -25,12 +25,14 @@ it("そのままの案で間に合うときも、先送りで生じる不足と�
 it("曖昧な日時や複数の時刻を推測せず、先送りが収まるときは再配置を示す", async () => {
   const { projection } = await exampleCallDay();
   const plan = checkedPlan(projection);
-  for (const line of ["あとで", "朝", "明日か明後日", "9時と10時", "10分後か15分後", "25時"]) {
+  for (const line of ["あとで", "朝", "明日か明後日", "9時と10時", "10分後か15分後", "25時", "10:045", "10時12", "明日8",
+    "今夜", "午後2時半までに", "15分後じゃなくて", "明日の朝", "12時ごろ", "1時間15分後"]) {
     expect(trialPlan(plan, "t1", "postpone", line).outcome).toBe("unknown");
   }
   const trial = trialPlan(plan, "t1", "postpone", "15分後");
   assert(trial.outcome === "fits");
   expect(trial.candidate.speech).toMatch(/9時15分.*20分/u);
+  expect(trialPlan(plan, "t1", "postpone", "1時間後").outcome).toBe("short");
 });
 
 it("不足がある予定は断言せず、全期間で不足がなくなる締切変更だけを仮定の形で示す", async () => {
@@ -91,7 +93,8 @@ it("ストリームの途中で区切られた文は終端まで保留する", (
   expect(checkSentence("どこが気になっとる？")).toEqual({ text: "どこが気になっとる？" });
 });
 
-it.each(["１９時半だよ。", "五月五日。", "水曜にしよう！", "明後日なら。", "ごごさんじ。", "よじはん。", "あとじゅっぷん。", "Monday at noon.", "②で。"])(
+it.each(["１９時半だよ。", "五月五日。", "水曜にしよう！", "明後日なら。", "ごごさんじ。", "よじはん。", "あとじゅっぷん。", "Monday at noon.", "②で。",
+  "月ようび。", "きん曜。", "らいしゅう。", "アサッテ。", "あとじゅうご分。", "いち時。", "に\u200bじ。", "thirty."])(
   "未検査の日時と数を除く %s", value => {
     expect(checkSentence(value).code).toBe("number");
     expect(checkSentence(value).text).not.toBe(value);
@@ -100,5 +103,5 @@ it.each(["１９時半だよ。", "五月五日。", "水曜にしよう！", "�
 it.each(["寝不足が原因です。", "水を飲めば治るよ。", "風邪です。", "運動したら必ず改善します。"])(
   "健康を断定する発言を除く %s", value => { expect(checkSentence(value).code).toBe("health"); });
 
-it.each(["間に合うよ。", "締切を動かそう。", "原稿から始めよう。", "予定を変更したよ。"])(
+it.each(["間に合うよ。", "締切を動かそう。", "原稿から始めよう。", "予定を変更したよ。", "いいよ。", "その案で決まり！", "うまくいくよ。", "進もう。"])(
   "道具を通さない提案や実行の断言を防ぐ %s", value => { expect(checkSentence(value).code).toBe("unchecked"); });

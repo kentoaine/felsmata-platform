@@ -3,6 +3,7 @@ import { z } from "zod";
 import { CallBrain, startBrain } from "../src/call-brain";
 import type { GeneratedTurn } from "../src/call-brain-history";
 import type { ChatLine } from "../src/call-brain-provider";
+import type { CallSession } from "../src/call-brain-session";
 import type { Env } from "../src/env";
 import { app } from "../src/index";
 import { exampleSession } from "./call-brain-fixture";
@@ -84,14 +85,18 @@ export function requestBrain(bindings: Env, messages: ChatLine[], token?: string
   }, bindings);
 }
 
-export async function liveCall(short = false) {
+export async function liveCall(short = false, prepared?: CallSession) {
   const { bindings, objects, namespace } = await brainEnv();
-  const session = await exampleSession();
+  const session = prepared ?? await exampleSession();
   if (short) session.short = "action";
   const token = await startBrain(bindings, session.userId, session.callId, session);
   assert(token);
   const state = objects.get(token);
   assert(state);
+  const active = await state.brain.begin([]);
+  assert(active);
+  session.startedAt = active.call.startedAt;
+  session.expiresAt = active.call.expiresAt;
   const post = (...lines: ChatLine[]) => requestBrain(bindings, lines, token);
   const turn = async (...lines: ChatLine[]) => readAnswer(await post(...lines));
   return { bindings, namespace, ...state, session, post, turn, token };

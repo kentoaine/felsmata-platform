@@ -3,6 +3,7 @@ import { z } from "zod";
 import { callAgent } from "../src/call-brain";
 import { ACKNOWLEDGE, CHECKING, GOODBYE, LATER } from "../src/call-brain-speech";
 import { app } from "../src/index";
+import { exampleSession } from "./call-brain-fixture";
 import { delta, modelText, modelTool, sse } from "./call-brain-sse";
 import { brainEnv, character, human, liveCall, requestBrain } from "./call-brain-worker";
 
@@ -132,11 +133,38 @@ it("候補を選ぶとサーバーの文だけを話し、届いた提案への�
 it("締切に間に合わない先送りを試す前に声を出し、不足と間に合う案を数字で言う", async () => {
   const { turn, records } = await liveCall();
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelTool("try_plan", { task: "t1", kind: "postpone" }));
-  const answer = await turn(human("明日に回すとどうなる？"));
+  const answer = await turn(human("明日なら？"));
   expect(answer.content[0]).toBe(CHECKING);
   expect(answer.text).toMatch(/締切.*\d+分足りない.*9時.*20分.*間に合う/u);
   expect(answer.tools).toHaveLength(0);
   expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
+});
+
+it.each(["明日に回すとどうなる？", "原稿をあしたにしたい", "明日で間に合う？", "1時間後にずらせる？"])(
+  "先送りの相談には、モデルがそのまま賛成しようとしても試算結果を先に返す %s", async text => {
+    const { turn, records } = await liveCall();
+    const model = vi.spyOn(globalThis, "fetch").mockResolvedValue(modelText("いいよ。"));
+    const answer = await turn(human(text));
+    expect(model).not.toHaveBeenCalled();
+    expect(answer.content[0]).toBe(CHECKING);
+    expect(answer.text).toMatch(/締切.*\d+分足りない.*9時.*20分.*間に合う/u);
+    expect(answer.text).not.toContain("いいよ。");
+    expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
+  });
+
+it("先送りする作業が決まらなければどれかを一度尋ね、題名が一つに絞れたときだけ計算する", async () => {
+  const session = await exampleSession();
+  session.tasks.push({ id: crypto.randomUUID(), title: "仕分け" });
+  const { turn, records } = await liveCall(false, session);
+  const model = vi.spyOn(globalThis, "fetch");
+  const when = human("明日に回すとどう？");
+  const question = await turn(when);
+  expect(question.text).toContain("どの作業");
+  expect((await turn(human("原稿と仕分けを明日に回す"))).text).toContain("どの作業");
+  expect((await turn(human("原稿を明日に回す"))).text).toContain("分足りない");
+  expect((await turn(when, character(question.text), human("原稿。"))).text).toContain("分足りない");
+  expect(records().map(item => item.metrics.tools.length)).toEqual([0, 0, 1, 1]);
+  expect(model).not.toHaveBeenCalled();
 });
 
 it("不明な名前と壊れた引数を直せる形で返し、道具を2段で止める", async () => {

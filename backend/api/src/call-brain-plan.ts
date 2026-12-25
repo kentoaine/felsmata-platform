@@ -3,7 +3,7 @@ import {
   type Alternative, type EngineInput, type Placed, type Projection, type Trial,
 } from "@felsmata/rhythm";
 import { z } from "zod";
-import { clockOn } from "./answer-deadline";
+import { clockOn, deadlineLabel } from "./answer-deadline";
 import { spokenTitle } from "./call-brain-speech";
 import type { CallProjection } from "./day-plan";
 import { MINUTE } from "./day-projection";
@@ -72,7 +72,7 @@ function alternative(engine: EngineInput, option: Alternative, trial: Trial): Ca
     case "deadline": {
       const due = trial.input.tasks.find(t => t.id === taskId)?.dueAt;
       if (!due) return;
-      const date = when(due, engine);
+      const date = deadlineLabel(due, engine.timeZone, localMinuteOfDay(due, engine.timeZone) === 23 * 60 + 59);
       return { ...base, speech: `${name}の締切を${String(option.extendDays)}日延ばして${date}にできれば、収まる見込みやよ。`,
         ...(!task.teamLinked ? { effect: { taskId, dueAt: new Date(due).toISOString() } } : {}) };
     }
@@ -132,19 +132,29 @@ export function checkedPlan(projection: CallProjection): CheckedPlan {
   return { engine, candidates, verified: true, focus };
 }
 
+export function asksToPostpone(text: string) {
+  const value = compact(text);
+  if (/(?:締め?切り?|納期|期限)(?:を|は|が)|取り消|撤回|やめて|延ばさない|延期しない|回さない/u.test(value)) return false;
+  if (/今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|先送り|後回し/u.test(value)) return true;
+  return (!!value.match(dateWord) || /分後|時間後|\d時|\d:\d/u.test(value))
+    && /に(?:回|ずら|移|延|遅らせ|変更|でき|して|したい)|まで(?:待|延期|延ば)|から(?:始|や|にし)|間に合|で(?:いけ|大丈夫)|延期/u.test(value);
+}
+
 function deferredUntil(text: string, engine: EngineInput) {
   const { timeZone, now } = engine;
-  const value = compact(text).replace(/(今週|来週)の/gu, "$1");
-  if (/毎週|毎日|隔週|じゃなく|ではなく|やっぱりなし|取り消/u.test(value)) return;
+  const value = compact(text).replace(/(今週|来週)の/gu, "$1").replace(/十五分/gu, "15分");
+  if (/毎週|毎日|隔週|じゃなく|ではなく|やっぱりなし|取り消|回さない|しないで|までに|ごろ|頃|時前|時過ぎ/u.test(value)) return;
   const today = localDate(now, timeZone);
   const dates = value.match(dateWord);
   const date = dates ? spokenDate(value, today) : today;
   if (!date || !z.iso.date().safeParse(date).success) return;
-  const delay = /(?<!\d)(\d{1,3})分後/u.exec(value);
-  if (delay) return !dates && value.match(/\d+/gu)?.length === 1 ? now + Number(delay[1]) * MINUTE : undefined;
+  const delay = /(?<!\d)(\d{1,3})(分|時間)後/u.exec(value);
+  if (delay) return !dates && value.match(/\d+/gu)?.length === 1
+    ? now + Number(delay[1]) * (delay[2] === "時間" ? 60 : 1) * MINUTE : undefined;
   const times = value.match(/(?<!\d)(?:午[前後]|朝|夜|深夜)?\d{1,2}(?:時(?!間)(?:半|\d{1,2}分)?|:\d{2})/gu);
+  const extra = value.replace(dateWord, "").replace(times?.[0] ?? "", "");
+  if (/\d|時|分|午前|午後|朝|夜|昼|夕|来週末|正午|半|[月火水木金土日]よう/u.test(extra) || value.includes("今夜")) return;
   if (times) return times.length === 1 ? clockOn(date, times[0], timeZone) : undefined;
-  if (/時|分|午前|午後|朝|夜|昼|夕|来週末/u.test(value)) return;
   if (date > today) return atLocal(date, 0, timeZone);
   if (/今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|先送|後回し/u.test(value)) return planDayStart(addDays(engine.date, 1), timeZone);
 }
