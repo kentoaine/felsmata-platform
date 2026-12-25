@@ -9,11 +9,15 @@ const later = continuous("b", 25, at(10, 55));
 const small = [window(at(9), 15), window(at(9, 30), 10)];
 const shared = window(at(10), 25);
 
-it.each([estimateCapacity({ version: 1 }), legacyCapacity({ rest: "usual" })])(
-  "$source で今日20時の5分を足しても、朝の不足を明日締切の200分に重ねない", capacity => {
-    const days = [480, 120].map((length, i) => day(i, {
-      capacity: projectCapacity(capacity, i), free: [window(at(9, 0, i), length)],
-    }));
+const calendars = [estimateCapacity({ version: 1 }), legacyCapacity({ rest: "usual" })].map(capacity => ({
+  source: capacity.source,
+  days: [480, 120].map((length, i) => day(i, {
+    capacity: projectCapacity(capacity, i), free: [window(at(9, 0, i), length)],
+  })),
+}));
+
+it.each(calendars)(
+  "$source で今日20時の5分を足しても、朝の不足を明日締切の200分に重ねない", ({ days }) => {
     const a = task("A", at(10), action("A", 120, 1));
     const c = task("C", at(17, 0, 1), action("C", 200, 1));
     const z = task("Z", at(20), action("Z", 5, 1));
@@ -26,6 +30,18 @@ it.each([estimateCapacity({ version: 1 }), legacyCapacity({ rest: "usual" })])(
       expect(result.decision.outlooks.at(-1)).toMatchObject({ taskId: c.id, outlook: "tight", shortageMinutes: 0 });
       expect(verifyDecision(plan, result)).toEqual([]);
     }
+  },
+);
+
+it.each(calendars)(
+  "$source で依存先のない60分を挟んでも、明日締切の260分には新たな不足7分だけを数える", ({ days }) => {
+    const a = task("A", at(10), action("A", 120, 1));
+    const z = task("Z", at(20), { ...action("Z", 60, 1), after: ["missing"] });
+    const c = task("C", at(17, 0, 1), action("C", 260, 1));
+    const plan = input({ now: at(9), days, tasks: [a, z, c] });
+    const result = projectSchedule(plan);
+    expect(result.decision.outlooks.map(o => [o.taskId, o.shortageMinutes])).toEqual([["A", 90], ["Z", 60], ["C", 7]]);
+    expect(verifyDecision(plan, result)).toEqual([]);
   },
 );
 

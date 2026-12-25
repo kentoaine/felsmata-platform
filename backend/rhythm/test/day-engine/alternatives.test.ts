@@ -108,15 +108,18 @@ it("行動が40件でも、見積もりと余力から取り下げる必要が�
   expect(offers(early).find(a => a.kind === "scope")?.dropIds).toHaveLength(36);
 });
 
-it("全期間が自宅なら20件の最後にある外出2件を探索前に外す", () => {
-  const steps = Array.from({ length: 20 }, (_, i) => ({
-    ...action("a", 20, 1, i), skippable: true, after: [], place: i < 18 ? null : "away" as const,
+it.each([
+  { length: 20, away: 2, dropIds: ["a18", "a19"] },
+  { length: 16, away: 3, dropIds: ["a13", "a14", "a15"] },
+])("全期間が自宅なら$length件の最後にある外出$away件を探索前に外す", ({ length, away, dropIds }) => {
+  const steps = Array.from({ length }, (_, i) => ({
+    ...action("a", 20, 1, i), skippable: true, after: [], place: i < length - away ? null : "away" as const,
   }));
   const engine = input({
     days: [slot(0, 360), slot(1, 360)], tasks: [task("a", tomorrow, ...steps)],
     places: [{ ...window(at(8), 36 * 60), kind: "home" }],
   });
-  const choice = { kind: "scope" as const, taskId: "a", dropIds: ["a18", "a19"] };
+  const choice = { kind: "scope" as const, taskId: "a", dropIds };
   expect(tryChange(engine, choice)).toMatchObject({ resolves: true, violations: [] });
   const result = projectSchedule(engine).decision;
   expect(result.alternatives).toContainEqual({ ...choice, resolves: true, shortageAfter: 0 });
