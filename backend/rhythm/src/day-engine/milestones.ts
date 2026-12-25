@@ -145,7 +145,7 @@ function reserve(input: EngineInput, days: PlanningDays, projection: Projection,
       const ids = task.actions.filter(a => a.goalId === goalId).map(a => a.id);
       const plannedDay = ids.every(id => planned.has(id)) ? ids.map(id => planned.get(id)).sort().at(-1) ?? null : null;
       if (short.has(task.id)) {
-        const latestDay = cutoff(task) <= input.now ? date(cutoff(task)) : input.date;
+        const latestDay = plannedDay ?? date(cutoff(task));
         return { taskId: task.id, goalId, plannedDay, latestDay, slackDays: 0 };
       }
       const latestDay = (valid ? ids.map(id => latest.get(id)).sort().at(-1) : plannedDay) ?? input.date;

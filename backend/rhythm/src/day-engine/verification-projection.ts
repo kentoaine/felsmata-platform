@@ -153,7 +153,7 @@ export function auditMilestones(input: EngineInput, calendar: Calendar, rows: Mi
     const cutoff = cutoffs.get(until) ?? planDateFor(new Date(until - 1).toISOString(), input.timeZone);
     cutoffs.set(until, cutoff);
     if (short.has(taskId)) {
-      if (finish !== plannedDay || slackDays !== 0 || latestDay !== (cutoff < input.date ? cutoff : input.date)) {
+      if (finish !== plannedDay || slackDays !== 0 || latestDay !== (finish ?? cutoff)) {
         invalid.push(violation);
       }
       continue;

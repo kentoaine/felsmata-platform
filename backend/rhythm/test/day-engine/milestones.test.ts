@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, estimateCapacity, projectSchedule, verifyDecision, type EngineInput } from "../../src/index.js";
+import { decideDay, estimateCapacity, projectCapacity, projectSchedule, verifyDecision, type EngineInput } from "../../src/index.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
 
 const capacity = estimateCapacity({ version: 1 });
@@ -16,6 +16,35 @@ function project(engine: EngineInput) {
   expect(decideDay(engine).milestones).toEqual(result.decision.milestones);
   return result.decision.milestones;
 }
+
+it("余裕込みで35分不足しても、60分ずつの3工程はそれぞれの予定日を期限にする", () => {
+  const goals = ["調べる", "書く", "直す"];
+  const steps = goals.map((goalId, i) => ({ ...action("a", 60, 2, i), goalId }));
+  const engine = input({
+    now: at(9), tasks: [task("a", due, ...steps)],
+    days: [0, 1, 2].map(i => day(i, { capacity: projectCapacity(capacity, i), free: [window(at(9, 0, i), 100)] })),
+  });
+  const result = projectSchedule(engine);
+  expect(result.decision.outlooks).toMatchObject([{ outlook: "short", shortageMinutes: 35 }]);
+  expect(result.decision.milestones).toEqual(goals.map((goalId, i) => ({
+    taskId: "a", goalId, plannedDay: date(i), latestDay: date(i), slackDays: 0,
+  })));
+  expect(verifyDecision(engine, result)).toEqual([]);
+  for (const goal of result.decision.milestones) goal.latestDay = engine.date;
+  expect(verifyDecision(engine, result)).toEqual(goals.slice(1).map(goalId => ({
+    date: engine.date, kind: "milestone", taskId: "a", goalId,
+  })));
+});
+
+it("不足して未配置の工程は締切より早い作業期限を使い、朝4時の区切りは前日までとする", () => {
+  const engine = input({
+    days: days.map(d => ({ ...d, free: [], freeMinutes: 0 })),
+    tasks: [{ ...chain, workUntil: at(4, 0, 2) }],
+  });
+  expect(project(engine)).toEqual(["draft", "review"].map(goalId => ({
+    taskId: "a", goalId, plannedDay: null, latestDay: date(1), slackDays: 0,
+  })));
+});
 
 it("後続の見積もりが最終日を使うので、先行工程の中間期限は前日", () => {
   const engine = input({ days, tasks: [chain] });
@@ -36,7 +65,7 @@ it("別タスクが最後の日を使えば、中間期限も一緒に繰り上�
   expect(decideDay(reversed).outlooks.find(o => o.taskId === "a")?.shortageMinutes).toBeGreaterThan(0);
   expect(project(reversed)).toEqual([
     { taskId: "a", goalId: "draft", plannedDay: date(0), latestDay: date(0), slackDays: 0 },
-    { taskId: "a", goalId: "review", plannedDay: date(1), latestDay: date(0), slackDays: 0 },
+    { taskId: "a", goalId: "review", plannedDay: date(1), latestDay: date(1), slackDays: 0 },
   ]);
 });
 

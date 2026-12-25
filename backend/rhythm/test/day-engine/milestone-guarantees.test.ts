@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { expect, it } from "vitest";
-import { estimateCapacity, planDayStart, projectWork, verifyDecision, type EngineInput } from "../../src/index.js";
+import { estimateCapacity, planDateFor, planDayStart, projectWork, verifyDecision, type EngineInput } from "../../src/index.js";
 import { morning, scenarios } from "../scenarios/friday.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 import { branchedCase, milestoneCase } from "./milestone-cases.js";
@@ -39,7 +39,7 @@ it.each([
   }
 });
 
-it("後続が未完なら前の工程も余裕0日。未配置や不足のある工程の期限は今日を越えない", () => {
+it("後続が未完なら全工程の余裕は0日。完了できる工程は予定日、未完の工程は作業期限を返す", () => {
   const steps = [60, 100, 60].map((minutes, i) => ({
     ...action("b", minutes, i === 1 ? 3 : 1, i), goalId: "g" + String(i), splittable: i !== 1,
   }));
@@ -53,11 +53,11 @@ it("後続が未完なら前の工程も余裕0日。未配置や不足のある
   expect(result.decision.outlooks[0]?.shortageMinutes).toBeGreaterThan(0);
   const goals = result.decision.milestones;
   expect(goals.map(m => m.plannedDay)).toEqual([plan.date, day(2).date, null]);
-  expect(goals.map(m => [m.latestDay, m.slackDays])).toEqual(goals.map(() => [plan.date, 0]));
+  expect(goals.map(m => [m.latestDay, m.slackDays])).toEqual([[plan.date, 0], [day(2).date, 0], [day(2).date, 0]]);
   expect(verifyDecision(plan, result)).toEqual([]);
   const last = goals.at(-1);
   if (!last) throw new Error("未完の工程がありません");
-  last.latestDay = day(2).date;
+  last.latestDay = plan.date;
   expect(verifyDecision(plan, result)).toContainEqual({ date: plan.date, kind: "milestone", taskId: "b", goalId: "g2" });
 });
 
@@ -79,8 +79,15 @@ function unchanged(engine: EngineInput, change: EngineInput, seed: number) {
   deepStrictEqual(verifyDecision(change, after), [], "seed=" + String(seed));
   for (const goal of before.decision.milestones) {
     const next = after.decision.milestones.find(m => m.goalId === goal.goalId);
-    ok(next && next.latestDay <= goal.latestDay && next.slackDays <= goal.slackDays,
-      JSON.stringify({ seed, goal, next }));
+    const example = JSON.stringify({ seed, goal, next });
+    ok(next && next.slackDays <= goal.slackDays, example);
+    if (next.latestDay <= goal.latestDay) continue;
+    const work = change.tasks.find(t => t.id === next.taskId);
+    ok(work?.dueAt && work.dueAt === engine.tasks.find(t => t.id === next.taskId)?.dueAt, example);
+    ok(after.decision.outlooks.some(o => o.taskId === next.taskId && o.outlook === "short"), example);
+    const cutoff = Math.min(work.dueAt, work.workUntil ?? Infinity);
+    const last = planDateFor(new Date(cutoff - 1).toISOString(), change.timeZone);
+    deepStrictEqual([next.latestDay, next.slackDays], [next.plannedDay ?? last, 0], example);
   }
 }
 
@@ -91,7 +98,7 @@ it("単一タスク400件で締切を1日早めても余裕が増えず中間期
   }
 });
 
-it("単一タスク400件で翌日の余力を0.25下げても余裕が増えず中間期限が遅くならない", () => {
+it("単一タスク400件で翌日の余力を0.25下げても余裕は増えず、不足時だけ予定日か作業期限まで後ろに動く", () => {
   for (let seed = 1; seed <= 400; seed++) {
     const { original, reduced } = milestoneCase(seed, true);
     unchanged(original, reduced, seed);
