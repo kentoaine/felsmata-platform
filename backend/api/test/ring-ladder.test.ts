@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
-import { DAY, start } from "./ring-support";
+import { apns, DAY, env, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (offset: number) => start + offset * minute;
@@ -15,6 +16,29 @@ const schedule: CallRules = {
   timeZone: "Asia/Tokyo", morningMinutes: null, eveningMinutes: null, bedtimeMinutes: 1440, busy: [], checkinAfter: [],
   ladder: { plan },
 };
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("APNs は予定の前も合図だけ。通常通知には個人の予定・行動・理由を載せず、持ち越さない", async () => {
+  const apple = apns(200);
+  const bindings = await env("BEFORE");
+  const device = { token, environment: "production" as const };
+  const push = { callId: crypto.randomUUID(), expiresAt: new Date(at(1)).toISOString(), kind: "before_event" as const };
+  await deliverVoipPush(bindings, device, push);
+  for (const kind of ["before_event", "nudge", "at_risk", "on_track"] as const) await deliverCallAlert(bindings, device, kind);
+  const sent = apple.mock.calls.map(([, init]) => {
+    expect(new Headers(init.headers).get("apns-expiration")).toBe("0");
+    if (typeof init.body !== "string") throw new Error("missing_body");
+    return JSON.parse(init.body) as unknown;
+  });
+  expect(sent[0]).toEqual({ aps: {}, ...push, callerName: "FELSMATA" });
+  expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今日は予定どおり進んでいます。"]
+    .map(body => ({ aps: { alert: { title: "FELSMATA", body }, sound: "default" } })));
+});
 
 const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, start: block.start } };
 const answered = (time: number): ContactRecord => ({

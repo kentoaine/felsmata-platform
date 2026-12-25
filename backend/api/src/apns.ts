@@ -6,7 +6,7 @@ import { apnsReason, logUpstreamStatus } from "./upstream-log";
 
 export interface VoipPush {
   callId: string;
-  kind: CallKind;
+  kind: CallKind | "before_event";
   expiresAt: string;
 }
 
@@ -115,11 +115,20 @@ export function deliverBackgroundPush(env: Env, device: PushDevice): Promise<Del
   return deliver(device, (environment) => sendBackgroundPush(env, device.token, environment));
 }
 
-export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind): Promise<Delivery> {
-  const alert = { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" };
+const alerts = {
+  before_event: "次の予定の準備を確認しよう。",
+  checkin: "このあとの計画を確認しよう。",
+  nudge: "タイマーを始めますか？",
+  at_risk: "締切までの進め方を見直そう。",
+  on_track: "今日は予定どおり進んでいます。",
+};
+
+export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind | keyof typeof alerts): Promise<Delivery> {
+  const anchor = kind === "morning" || kind === "evening";
+  const alert = anchor ? { title: "1つだけ確かめる", body: "30秒ほど、電話で話せる？" } : { title: "FELSMATA", body: alerts[kind] };
   const notification = new Notification(device.token, {
     type: PushType.alert, topic: env.APNS_TOPIC, priority: Priority.immediate, expiration: 0,
-    alert, sound: "default", data: { callKind: kind },
+    alert, sound: "default", data: anchor ? { callKind: kind } : {},
   });
   return deliver(device, (environment) => sendPush(env, environment, notification, "alert_push"));
 }
