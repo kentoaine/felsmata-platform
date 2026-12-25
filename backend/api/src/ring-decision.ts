@@ -104,6 +104,10 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
   return contacts.some(item => item.key === key && item.state !== "failed");
 }
 
+export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
+  return outlook === "short" || outlook === "overdue";
+}
+
 export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, now: number): Placed | undefined {
   const { date, outlooks } = plan;
   const onTrack = (rows: LadderPlan["outlooks"]) => rows.length > 0 && rows.every(row => row.outlook === "ok");
@@ -112,7 +116,7 @@ export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, n
   }
   if (previous?.date !== date) return;
   const risks = outlooks.filter(row => {
-    if (row.outlook !== "short" && row.outlook !== "overdue") return false;
+    if (!isAtRisk(row)) return false;
     const before = previous.outlooks.find(other => other.taskId === row.taskId);
     return before?.outlook === "ok" || before?.outlook === "tight";
   });

@@ -10,7 +10,7 @@ import {
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import {
-  chooseRing, decideRing, handled, nextStep, observeStarts, planNotice, recentStarts, startFor, subjectKey, supportsShortCalls,
+  chooseRing, decideRing, handled, isAtRisk, nextStep, observeStarts, planNotice, recentStarts, startFor, subjectKey, supportsShortCalls,
   type ContactRecord, type NotStarted, type RingDecision, type RingResponse, type StartRecord,
 } from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
@@ -680,8 +680,14 @@ export class CallScheduler extends DurableObject<Env> {
       if (call.test) return [call];
       if (call.subject?.type === "on_track") return plan?.date === call.subject.date && plan.outlooks.length
         && plan.outlooks.every(row => row.outlook === "ok") ? [call] : [];
-      if (call.subject?.type === "at_risk") return plan?.date === call.subject.date
-        && plan.outlooks.some(row => row.outlook === "short" || row.outlook === "overdue") ? [call] : [];
+      if (call.subject?.type === "at_risk") {
+        const { subject } = call;
+        if (plan?.date !== subject.date) return [];
+        const risks = plan.outlooks.filter(isAtRisk);
+        if (!risks.length) return [];
+        if (!risks.some(row => row.taskId === subject.taskId)) delete subject.taskId;
+        return [call];
+      }
       if (call.retry && rules?.ladder) return [];
       if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
       if (call.reconsiderFrom !== undefined && call.date) {
