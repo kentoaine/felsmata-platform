@@ -789,6 +789,7 @@ export class CallScheduler extends DurableObject<Env> {
       if (call.retry === "notify" && !rules?.ladder) return [];
       if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
       if (call.reconsiderFrom !== undefined && call.date) {
+        if (isAnchor(call.kind) && call.date <= (done[call.kind] ?? "")) return [];
         const at = reconsiderAt(rules, call.date, Math.max(now, call.reconsiderFrom));
         if (call.at <= now && at === now) return [call];
         return at === null ? [] : [{ ...call, at }];

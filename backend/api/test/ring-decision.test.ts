@@ -113,6 +113,23 @@ describe("鳴らす直前の判断", () => {
     expect(kinds()).toEqual(["voip"]);
   });
 
+  it.each([true, false])("見送り後に8:50へ動いた朝は、済んだ後に8:55の見直しを残さない。応答 %s", async answered => {
+    const { object, alarm, kinds, jev } = await setup(["skip", "ring"]);
+    await object.setRules(rules({ aiConsent: true, morningMinutes: 505 }));
+    await alarm(24);
+    vi.setSystemTime(start + 30 * minute);
+    await object.setRules(rules({ aiConsent: true, morningMinutes: 530 }));
+    await alarm(49);
+    if (answered) await object.answered("morning");
+    await alarm(54);
+    await alarm(59);
+    await alarm(64);
+    expect(kinds()).toEqual(answered ? ["voip"] : ["voip", "voip"]);
+    expect(jev).toHaveBeenCalledTimes(2);
+    const sent = (await object.status()).rings.filter(row => row.outcome === "sent");
+    expect(sent.map(row => row.at)).toEqual(answered ? [at(49)] : [at(59), at(49)]);
+  });
+
   it.each([true, false])("見直しの判断中に規則が届いても再度見直さない（新しい避ける帯 %s）", async (avoid) => {
     const { object, alarm, kinds, jev } = await setup(["skip"]);
     await alarm();
