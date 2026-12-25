@@ -152,12 +152,14 @@ export function checkedPlan(projection: CallProjection, requested?: CallTarget):
   return { engine, candidates, verified: true, focus, target };
 }
 
-export function asksToPostpone(text: string) {
-  const value = compact(text);
-  if (/(?:締め?切り?|納期|期限)(?:を|は|が)|取り消|撤回|やめて|延ばさない|延期しない|回さない/u.test(value)) return false;
-  if (/今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|先送り|後回し/u.test(value)) return true;
+export function asksToPostpone(text: string, tasks: readonly { title: string }[]) {
+  const value = compact(text).replace(/[。!]+$/u, "");
+  if (/[?]|ない|ません|なかった|だった|昨日|取り消|撤回|(?:締め?切り?|納期|期限)(?:を|は|が)/u.test(value)) return false;
+  const named = tasks.some(t => t.title && t.title !== "作業" && value.includes(compact(t.title)));
+  if (!named && !/(?:それ|これ)(?:を|は|だけ|[、,])/u.test(value)) return false;
+  if (/(?:先送り|後回し|延期)に?(?:する|して|したい|します)(?:ね|よ|です|ください)?$/u.test(value)) return true;
   return (!!value.match(dateWord) || /分後|時間後|\d時|\d:\d/u.test(value))
-    && /に(?:回|ずら|移|延|遅らせ|変更|でき|して|したい)|まで(?:待|延期|延ば)|から(?:始|や|にし)|間に合|で(?:いけ|大丈夫)|延期/u.test(value);
+    && /(?:に|まで)(?:(?:回|ずら|移|動か|延ば)(?:す|して|したい|します)|遅らせ(?:る|て|たい)|(?:変更)?(?:する|して|したい|します))(?:ね|よ|です|ください)?$/u.test(value);
 }
 
 function deferredUntil(text: string, engine: EngineInput) {

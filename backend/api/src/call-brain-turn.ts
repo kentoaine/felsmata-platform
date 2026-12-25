@@ -73,8 +73,8 @@ async function conversation(answer: Answer) {
   const { call, history, request, signal } = answer.input;
   const previous = history.lines.at(-3);
   const afterQuestion = !history.unknown && history.lines.at(-2)?.content.endsWith(WHICH_TASK) && previous?.role === "user";
-  const requestText = asksToPostpone(history.latest) ? history.latest
-    : afterQuestion && asksToPostpone(previous.content) && call.tasks.some(t => compact(t.title) === compact(history.latest).replace(/[。!]+$/u, ""))
+  const requestText = asksToPostpone(history.latest, call.tasks) ? history.latest
+    : afterQuestion && asksToPostpone(previous.content, call.tasks) && call.tasks.some(t => compact(t.title) === compact(history.latest).replace(/[。!]+$/u, ""))
       ? previous.content : undefined;
   if (requestText) {
     const text = compact(history.latest);

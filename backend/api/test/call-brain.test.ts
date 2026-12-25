@@ -156,8 +156,23 @@ it("締切に間に合わない先送りを試す前に声を出し、不足と�
   expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
 });
 
-it.each(["明日に回すとどうなる？", "原稿をあしたにしたい", "明日で間に合う？", "1時間後にずらせる？"])(
-  "先送りの相談には、モデルがそのまま賛成しようとしても試算結果を先に返す %s", async text => {
+it.each([
+  "先送りしたくない", "後回しにはしないよ", "今日はやめないよ", "今日は休講だった", "今日は休みだったよ", "10時に間に合わなかった",
+  "明日に変更になった会議がある", "明日で大丈夫？", "昨日の3時から始めたんだ",
+  "原稿を先送りしたくない", "原稿を明日に移した", "原稿を明日にずらせる？", "それを後回しにしなかった", "これを明日に回すのかな",
+  "明日に回すとどうなる？", "明日で間に合う？", "1時間後にずらせる？", "明日に回したい", "それは明日に変更になった会議の話",
+])("否定・過去・質問・対象がない発言では先送りを決めつけない %s", async text => {
+  const { turn, records } = await liveCall();
+  const model = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelText("どこが気になる？"));
+  const answer = await turn(human(text));
+  expect(model).toHaveBeenCalledOnce();
+  expect(answer.text).toContain("どこが気になる？");
+  expect(answer.text).not.toContain("足りない");
+  expect(records()[0]?.metrics.tools).toEqual([]);
+});
+
+it.each(["原稿を明日に回す", "原稿をあしたにしたい", "それを後回しにする", "これを1時間後にずらして"])(
+  "対象と動かす意思があるときだけ、モデルを待たずに先送りを試算する %s", async text => {
     const { turn, records } = await liveCall();
     const model = vi.spyOn(globalThis, "fetch").mockResolvedValue(modelText("いいよ。"));
     const answer = await turn(human(text));
@@ -173,7 +188,7 @@ it("先送りする作業が決まらなければどれかを一度尋ね、題�
   session.tasks.push({ id: crypto.randomUUID(), title: "仕分け" });
   const { turn, records } = await liveCall(false, session);
   const model = vi.spyOn(globalThis, "fetch");
-  const when = human("明日に回すとどう？");
+  const when = human("それを明日に回したい");
   const question = await turn(when);
   expect(question.text).toContain("どの作業");
   expect((await turn(human("原稿と仕分けを明日に回す"))).text).toContain("どの作業");
