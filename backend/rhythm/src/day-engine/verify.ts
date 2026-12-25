@@ -4,7 +4,7 @@ import { addDays, MINUTE, planDayStart } from "../time.js";
 import { planningDays } from "./bands.js";
 import { addWork, duration, emptyMinutes, limitsFor } from "./budget.js";
 import { cutoff, dueSoon } from "./deadlines.js";
-import { project } from "./decide.js";
+import { forwardPlan, project } from "./decide.js";
 import { prerequisites } from "./dependencies.js";
 import { milestonesFor } from "./milestones.js";
 import type { DayDecision, DayWindow, EngineInput, Projection } from "./types.js";
@@ -46,7 +46,11 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
       previousEnd = Math.max(previousEnd, block.end);
       if (block.end > cutoff(task)) violations.push({ date, kind: "deadline", actionId });
       if (block.end > end) violations.push({ date, kind: "wind_down", actionId });
-      if (block.start < Math.max(start, day.dayStart) || !free.some(([s, e]) => s <= block.start && block.end <= e)) {
+      const started = block.agreed && block.end > now
+        && input.agreed.some(a => a.actionId === actionId && a.start === block.start);
+      const elsewhere = action.place && input.places?.some(p => p.kind !== action.place && p.start < block.end && block.start < p.end);
+      if ((block.start < now && !started) || elsewhere || block.start < Math.max(start, day.dayStart)
+        || !free.some(([s, e]) => s <= block.start && block.end <= e)) {
         violations.push({ date, kind: "busy", actionId });
       }
       const waiting = prerequisites(task.actions, task.actions.indexOf(action)).some(id => {
@@ -75,17 +79,16 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
     }
   }
 
-  const days = "decision" in result ? [result.decision, ...result.futureDecisions] : [result];
+  const projection = "decision" in result ? result : project(input, forwardPlan(input, planningDays(input)).days, result);
+  const days = [projection.decision, ...projection.futureDecisions];
   for (const [i, decision] of days.entries()) {
     const day = input.days[i];
     if (!day) throw new RangeError("見通しの範囲外です");
     checkDay(day, decision);
   }
-  const today = "decision" in result ? result.decision : result;
+  const today = projection.decision;
   if (today.milestones.length || input.tasks.some(t => t.actions.some(a => a.goalId))) {
-    const windows = planningDays(input);
-    const projection = "decision" in result ? result : project(input, windows, result);
-    const expected = milestonesFor(input, windows, projection);
+    const expected = milestonesFor(input, planningDays(input), projection);
     const missing = new Map(expected.map(m => [m.taskId + "/" + m.goalId, m]));
     for (const { taskId, goalId, plannedDay, latestDay, slackDays } of today.milestones) {
       const key = taskId + "/" + goalId;

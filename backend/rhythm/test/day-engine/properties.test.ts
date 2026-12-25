@@ -142,3 +142,13 @@ it.each(Array.from({ length: 500 }, (_, i) => 0x5eed1234 + i * 7919))("配置の
   check(sample(seed, false));
   check(sample(seed, true));
 });
+
+it.each([68, 282, 415, 436, 451])("前倒しで先の日が細切れでも幅だけでは不足を変えない seed=%i", seed => {
+  const engine = sample(seed, true);
+  const schedule = (uncertainty: number) => {
+    const days = engine.days.map(d => ({ ...d, capacity: { ...d.capacity, uncertainty } }));
+    const { outlooks } = decideDay({ ...engine, days });
+    return outlooks.map(o => [o.taskId, o.outlook, o.shortageMinutes, o.remedies]);
+  };
+  deepStrictEqual(schedule(0.35), schedule(0));
+});

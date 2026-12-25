@@ -29,8 +29,7 @@ export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<
   });
 }
 
-export function projectWork(input: EngineInput) {
-  const days = planningDays(input);
+function allocation(input: EngineInput, days: PlanningDays) {
   const { decision, due } = decide(input, days);
   const result = project(input, days, decision);
   if (days.today.capacity.source !== "legacy") {
@@ -46,24 +45,41 @@ export function projectWork(input: EngineInput) {
       if (row.outlook !== "overdue") row.outlook = "short";
     }
   }
-  result.decision.milestones = milestonesFor(input, days, result);
+  return { ...result, due, days };
+}
+
+export function forwardPlan(input: EngineInput, days: PlanningDays) {
+  const preferred = allocation(input, days);
+  if (days.today.capacity.source === "legacy" || !days.future.length
+    || (!preferred.advanced && !preferred.due.some(d => d.advance > d.must))) return preferred;
+  const expected = allocation(input, { ...days, future: days.future.map(d => ({ ...d, conservative: d.limits })) });
+  const noShortage = [expected, preferred].every(plan => plan.decision.outlooks.every(o => o.outlook !== "short"));
+  return noShortage ? preferred : expected;
+}
+
+export function projectWork(input: EngineInput) {
+  const { days, due, decision, futureDecisions, forecast } = forwardPlan(input, planningDays(input));
+  decision.milestones = milestonesFor(input, days, { decision, futureDecisions });
   const canAdvance = new Set(due.filter(d => !d.summary.shortageMinutes).map(d => d.task.id));
   const free = days.today.free.reduce((sum, w) => sum + Math.max(0, w.end - Math.max(workFrom(input), w.start)), 0);
-  return { ...result, canAdvance, freeToday: Math.floor(free / MINUTE) };
+  return { decision, futureDecisions, forecast, canAdvance, freeToday: Math.floor(free / MINUTE) };
 }
 
 export function project(input: EngineInput, days: PlanningDays, decision: DayDecision) {
+  let advanced = false;
   function forecast(index: number, work: Pick<EngineInput, "tasks" | "agreed" | "times">): DayDecision {
     const window = input.days[index + 1];
     const today = days.future[index];
     if (!window || !today) throw new RangeError("見通しの範囲外です");
     const future = days.future.slice(index + 1);
     const date = window.date;
-    return decide({
+    const result = decide({
       ...work, date, timeZone: input.timeZone, now: planDayStart(date, input.timeZone), days: input.days.slice(index + 1),
       declined: input.declined, places: input.places, ease: {}, horizonComplete: input.horizonComplete,
       doneMinutesToday: 0, doneHeavyMinutesToday: { cognitive: 0, physical: 0 },
-    }, { today, future, hopeful: days.hopeful.slice(index + 1) }).decision;
+    }, { today, future, hopeful: days.hopeful.slice(index + 1) });
+    if (result.due.some(d => d.advance > d.must)) advanced = true;
+    return result.decision;
   }
   const futureDecisions: DayDecision[] = [];
   let tasks = remainingTasks(input.tasks, decision);
@@ -73,7 +89,7 @@ export function project(input: EngineInput, days: PlanningDays, decision: DayDec
     futureDecisions.push(later);
     tasks = remainingTasks(tasks, later);
   }
-  return { decision, forecast, futureDecisions };
+  return { decision, forecast, futureDecisions, advanced };
 }
 
 function decide(input: EngineInput, days: PlanningDays) {
