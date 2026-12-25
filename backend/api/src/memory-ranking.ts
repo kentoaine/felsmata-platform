@@ -1,11 +1,14 @@
 import { z } from "zod";
 import { askStructured } from "./openai";
-import { canSendToSarashina, embeddingInput } from "./sarashina";
+import { canSendToSarashina } from "./sarashina";
 
 const consent = { ai_consent_version: z.string(), ai_consent_at: z.string().nullable() };
-const claim = { ticket: z.uuid(), display_name: z.string().optional(), ...consent };
+const claim = { ticket: z.uuid(), ...consent };
 export const embeddingJob = z.discriminatedUnion("kind", [
-  z.object({ ...claim, kind: z.literal("memory"), body: z.string(), context_kind: z.enum(["way", "fact", "place", "time"]).nullish() }),
+  z.object({ ...claim, kind: z.literal("memory"), body: z.string(),
+    context_kind: z.enum(["way", "fact", "place", "time"]).nullable(), confirmed_at: z.iso.datetime({ offset: true }).nullable(),
+    superseded_by: z.uuid().nullable(), superseded_at: z.string().nullable(),
+  }),
   z.object({ ...claim, kind: z.literal("task"), title: z.string(), goal: z.string().nullable() }),
 ]);
 const candidate = z.object({ body: z.string(), context_kind: z.enum(["place", "time", "way", "fact"]) });
@@ -14,13 +17,14 @@ export const rankingJob = z.union([
   z.object({ ...claim, title: z.string(), goal: z.string(), candidates: z.array(candidate).min(1).max(12) }),
 ]);
 
-type Task = { title: string; goal: string | null; display_name?: string };
+type Task = { title: string; goal: string | null };
 type Candidate = z.infer<typeof candidate>;
 type Model = Parameters<typeof askStructured>[0];
 
-export function taskEmbeddingText({ title, goal, display_name }: Task) {
-  if (goal === null) return;
-  return embeddingInput([title.trim(), goal.trim()].filter(Boolean).join("\n"), display_name);
+export function taskEmbeddingText({ title, goal }: Task) {
+  if (goal === null || !canSendToSarashina(title) || (goal.trim() && !canSendToSarashina(goal))) return;
+  const text = [title.trim(), goal.trim()].filter(Boolean).join("\n");
+  if (canSendToSarashina(text)) return text;
 }
 
 export async function scoreMemories(
@@ -28,7 +32,7 @@ export async function scoreMemories(
   fetcher?: Parameters<typeof askStructured>[2],
 ): Promise<number[]> {
   const scores = candidates.map(() => 0);
-  if (!taskEmbeddingText(task) || !canSendToSarashina(task.title) || (task.goal && !canSendToSarashina(task.goal))) return scores;
+  if (!taskEmbeddingText(task)) return scores;
   const safe = candidates.flatMap(({ body, context_kind }, index) =>
     canSendToSarashina(body) ? [{ index, memory: { body, context_kind } }] : []);
   if (!safe.length) return scores;

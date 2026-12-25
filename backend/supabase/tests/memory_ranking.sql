@@ -150,22 +150,35 @@ select set_config('request.jwt.claim.sub', md5('history-m')::uuid::text, true);
 do $$
 declare
   u uuid := auth.uid(); other_user uuid := md5('history-other')::uuid;
-  original uuid; fresh uuid; task uuid; job jsonb; model text := 'sarashina3-embedding';
+  original uuid; fresh uuid; task uuid; used_at timestamptz; job jsonb; model text := 'sarashina3-embedding';
   vec extensions.vector := (array[1]::real[] || array_fill(0::real,array[1535]))::extensions.vector;
 begin
   insert into fm_memories(kind, body, context_kind, source, basis, confirmed_at, created_at)
     values ('long','前は図から始めた','way','observed','inferred',null,now()-interval '100 days') returning id into original;
   set local role service_role;
   job := fm_claim_embedding(u,null);
-  if job->>'display_name' is distinct from '架空の呼び名' or job->>'context_kind' <> 'way'
-    or not fm_finish_embedding((job->>'ticket')::uuid,model,vec) then raise exception '伏せ字に必要な情報'; end if;
+  if job is not null then raise exception '未承認の記憶を埋め込みに送った'; end if;
   set local role authenticated;
   insert into fm_memories(kind, body, context_kind, source, confidence, created_at)
     values ('long','今は目次を作る','fact','manual',85,now()-interval '120 days') returning id into fresh;
   insert into fm_tasks(title) values ('資料を作る') returning id into task;
   if (select id from fm_related_task_memories(array[task],'{}',model,1,array['way','fact'])) is distinct from fresh
     then raise exception '古く未確認の推測を後に回さなかった'; end if;
+  update fm_memories set confirmed_at = now() where id = original;
+  set local role service_role;
+  for k in 1..3 loop
+    job := fm_claim_embedding(u,null);
+    if job is null or job ? 'display_name' or not fm_finish_embedding((job->>'ticket')::uuid,model,vec)
+      then raise exception '承認後の埋め込み'; end if;
+    exit when job->>'context_kind' = 'way' and job->>'confirmed_at' is not null;
+  end loop;
+  if job->>'context_kind' is distinct from 'way' or job->>'confirmed_at' is null then raise exception '承認後の対象が無い'; end if;
+  set local role authenticated;
   perform fm_use_memories(array[original]);
+  select last_used_at into used_at from fm_memories where id = original;
+  perform fm_use_memories(array[original]);
+  if (select last_used_at from fm_memories where id = original) is distinct from used_at
+    then raise exception '同じ日の利用で繰り返し書き込んだ'; end if;
   if not exists (select from fm_memories where id = original and last_used_at is not null)
     or not exists (select from fm_memory_embeddings where memory_id = original)
     or exists (select from fm_memories where id = fresh and last_used_at is not null)

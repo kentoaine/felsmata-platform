@@ -23,9 +23,9 @@ describe("Sarashina に送れる文", () => {
     "連絡先 user+memo@example.invalid", "宛先 ａｂｃ＠ｅｘａｍｐｌｅ．ｉｎｖａｌｉｄ",
     "電話 ０３（００００）００００", "09000000000", "連絡先 ０５０−００００−００００", "0 3 0000 0000",
     "電話 +81 90 0000 0000", "＋８１（０）３－００００－００００", "12/15 +81-3-0000-0000",
-    "番号 ４１１１ １１１１ １１１１ １１１１", "4000000000006", "4000000000000000006",
+    "番号 ４１１１ １１１１ １１１１ １１１１", "4000000000006", "4000000000000000006", "資料2 4111 1111 1111 1111 3",
     "〒０００ー００００", "000-0000", "0000000", "東京都架空区", "北海道 架空町", "架空県例示村", "京都府架空市",
-    "二丁目", "３番地", "架空町１－２－３", "1−2−3", "1 - 2 - 3", "101号室",
+    "二丁目", "３番地", "架空町１－２－３", "1−2−3", "1 - 2 - 3", "２０２６-１２-１５のあとに1-2-3", "101号室",
     "架空町１ー２ー３", "000ー0000", "架空町１ ー ２ ー ３",
     "架空市架空町 12-34", "架空区仮町12番3号", "000 Example Road", "連絡先 a@invalid", "＋１（２０２）５５５０１００",
     "blood pressure", "Heart-rate", "SpO2", "体脂肪を記録", "座標 00 00", "0°00′00″",
@@ -118,37 +118,11 @@ it("鍵がなければ送らず、期限後に届いた正常な応答も使わ�
 });
 
 it.each([
-  ["宛先は f.i+x@example.invalid", "f.i+x"],
-  ["メールは ｆｉｘ＠ｅｘａｍｐｌｅ．ｉｎｖａｌｉｄ", "fix"],
-  ["電話は ０５０−００００−００００", "050"],
-  ["窓口 +81 (0)3 0000 0000", "0000"],
-  ["住所：架空県例示市中央町1丁目2番3号 架空荘101号室", "架空"],
-  ["架空町 1-2-3", "架空町"],
-  ["000 Example Road", "Example"],
-  ["カード ４１１１ １１１１ １１１１ １１１１", "4111"],
-  ["資料2 4111 1111 1111 1111 3", "4111"],
-  ["２０２６-１２-１５のあとに1-2-3", "1-2-3"],
-  ["担当は 空\u200b 想くん", "想"],
-])("識別子を伏せて残りの文だけを埋め込む %#", async (identifier, privatePart) => {
-  const sent: string[] = [];
-  vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
-    assert(typeof init.body === "string");
-    sent.push(init.body);
-    return Promise.resolve(Response.json(responseBody(vector)));
-  });
-  await embed(env, "図を描いてから書く。" + identifier + "。見出しを決める", "RETRIEVAL_DOCUMENT",
-    new AbortController().signal, undefined, "空想");
-  expect(sent).toHaveLength(1);
-  expect(sent[0]).toContain("図を描いてから書く");
-  expect(sent[0]).toContain("見出しを決める");
-  expect(sent[0]).toContain("[伏字]");
-  expect(sent[0]).not.toContain(privatePart);
+  "宛先は f.i+x@example.invalid", "メールは ｆｉｘ＠ｅｘａｍｐｌｅ．ｉｎｖａｌｉｄ", "電話は ０５０−００００−００００", "窓口 +81 (0)3 0000 0000",
+  "住所：架空県例示市中央町1丁目2番3号 架空荘101号室", "架空町 1-2-3", "000 Example Road", "カード ４１１１ １１１１ １１１１ １１１１",
+  "血圧", "体温 37.5℃", "HRV", "パスワード:例示", "緯度 00.00", "服薬中",
+])("個人情報や健康の話が一部にでもあれば記憶全体を埋め込みから除く %#", async identifier => {
+  const upstream = vi.fn();
+  await embed(env, "図を描いてから書く。" + identifier + "。見出しを決める", "RETRIEVAL_DOCUMENT", new AbortController().signal, upstream);
+  expect(upstream).not.toHaveBeenCalled();
 });
-
-it.each(["血圧", "体温 37.5℃", "HRV", "パスワード:例示", "緯度 00.00", "服薬中"])(
-  "連絡先に混じった健康・秘密・座標の文は伏せ字にしても送らない %#", async topic => {
-    const upstream = vi.fn();
-    await embed(env, "下書き。住所：例示町 " + topic + "。見出しを決める", "RETRIEVAL_QUERY", new AbortController().signal, upstream);
-    expect(upstream).not.toHaveBeenCalled();
-  },
-);

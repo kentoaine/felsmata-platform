@@ -19,13 +19,14 @@ update public.fm_memories set confirmed_at = created_at;
 alter table public.fm_memories alter column confirmed_at set default now();
 
 create policy fm_memories_active on public.fm_memories as restrictive for select to authenticated
-  using (superseded_at is null);
+  using (superseded_at is null and superseded_by is null);
 create index fm_memories_replacement on public.fm_memories(user_id, superseded_by) where superseded_by is not null;
 
 create function public.fm_use_memories(p_ids uuid[]) returns void
 language sql security invoker set search_path = '' as $$
   update public.fm_memories set last_used_at = clock_timestamp()
-  where user_id = (select auth.uid()) and id = any(p_ids) and superseded_at is null
+  where user_id = (select auth.uid()) and id = any(p_ids) and superseded_at is null and superseded_by is null
+    and (last_used_at is null or last_used_at <= statement_timestamp() - interval '24 hours')
     and (kind = 'long' or expires_at > now())
 $$;
 revoke all on function public.fm_use_memories(uuid[]) from public, anon, authenticated, service_role;
@@ -34,14 +35,17 @@ grant execute on function public.fm_use_memories(uuid[]) to authenticated;
 create or replace function fm_private.queue_memory_embedding() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if tg_op = 'UPDATE' and (old.id, old.user_id, old.kind, old.body, old.context_kind, old.context, old.superseded_at)
-    is not distinct from (new.id, new.user_id, new.kind, new.body, new.context_kind, new.context, new.superseded_at)
+  if tg_op = 'UPDATE' and (old.id, old.user_id, old.kind, old.body, old.context_kind, old.context,
+      old.confirmed_at, old.superseded_by, old.superseded_at)
+    is not distinct from (new.id, new.user_id, new.kind, new.body, new.context_kind, new.context,
+      new.confirmed_at, new.superseded_by, new.superseded_at)
     then return null; end if;
   if tg_op <> 'INSERT' then
     delete from fm_private.embedding_jobs where kind = 'memory' and item_id = old.id;
     delete from public.fm_memory_embeddings where memory_id = old.id;
   end if;
-  if tg_op <> 'DELETE' and new.kind = 'long' and new.superseded_at is null
+  if tg_op <> 'DELETE' and new.kind = 'long' and new.confirmed_at is not null
+      and new.superseded_by is null and new.superseded_at is null
       and coalesce(new.context_kind, 'fact') in ('way','fact') then
     insert into fm_private.embedding_jobs(kind, item_id, user_id) values ('memory', new.id, new.user_id);
   end if;
@@ -55,7 +59,8 @@ delete from public.fm_memory_embeddings e using public.fm_memories m
 
 insert into fm_private.embedding_jobs(kind, item_id, user_id)
   select 'memory', m.id, m.user_id from public.fm_memories m
-  where m.kind = 'long' and coalesce(m.context_kind, 'fact') in ('way','fact')
+  where m.kind = 'long' and m.confirmed_at is not null and m.superseded_at is null and m.superseded_by is null
+    and coalesce(m.context_kind, 'fact') in ('way','fact')
     and not exists (select from public.fm_memory_embeddings e where e.memory_id = m.id and e.model = 'sarashina3-embedding')
   on conflict do nothing;
 
@@ -69,11 +74,13 @@ create or replace function public.fm_claim_embedding(p_user_id uuid, p_task_id u
 language plpgsql security definer set search_path = '' as $$
 declare job record; token uuid := gen_random_uuid();
 begin
-  select j.kind, j.item_id, p.ai_consent_version, p.ai_consent_at, p.display_name, m.body, m.context_kind, t.title,
+  select j.kind, j.item_id, p.ai_consent_version, p.ai_consent_at, m.body,
+    coalesce(m.context_kind, 'fact') context_kind, m.confirmed_at, m.superseded_by, m.superseded_at, t.title,
     case when char_length(t.goal) <= 200 then t.goal end as goal into job
     from fm_private.embedding_jobs j join public.fm_profiles p on p.user_id = j.user_id
     left join public.fm_memories m on j.kind = 'memory' and m.id = j.item_id and m.user_id = j.user_id and m.kind = 'long'
-      and m.superseded_at is null and coalesce(m.context_kind, 'fact') in ('way','fact')
+      and m.confirmed_at is not null and m.superseded_at is null and m.superseded_by is null
+      and coalesce(m.context_kind, 'fact') in ('way','fact')
     left join public.fm_tasks t on j.kind = 'task' and t.id = j.item_id and t.user_id = j.user_id
       and t.status in ('open','inbox') and t.completed_at is null
     where j.ready_at <= now() and (p_user_id is null or j.user_id = p_user_id)
@@ -97,11 +104,11 @@ returns setof public.fm_memories language sql stable security invoker set search
       and not coalesce((auth.jwt()->>'is_anonymous')::boolean, false)
       and ai_consent_version = 'ai-v2' and ai_consent_at is not null
   ), eligible as (
-    select m.id, m.user_id, m.created_at,
+    select m.id, m.user_id, m.created_at, m.confirmed_at,
       (m.basis = 'inferred' and m.confirmed_at is null and m.created_at < now() - interval '90 days') stale,
       array_position(p_kinds, coalesce(m.context_kind, 'fact')) priority
     from public.fm_memories m join me on m.user_id = me.user_id
-    where m.kind = 'long' and m.superseded_at is null and coalesce(m.context_kind, 'fact') in ('way','fact')
+    where m.kind = 'long' and m.superseded_at is null and m.superseded_by is null and coalesce(m.context_kind, 'fact') in ('way','fact')
       and (p_kinds is null or coalesce(m.context_kind, 'fact') = any(p_kinds))
   ), embedded as not materialized (
     select e.memory_id, e.user_id, e.embedding, m.stale from public.fm_memory_embeddings e
@@ -132,7 +139,7 @@ returns setof public.fm_memories language sql stable security invoker set search
       order by e.stale, distance, e.memory_id limit 16
     ) v
     union all
-    select m.id, row_number() over (order by m.stale, m.priority, m.created_at desc, m.id), 17
+    select m.id, row_number() over (order by m.stale, m.priority, coalesce(m.confirmed_at, m.created_at) desc, m.created_at desc, m.id), 17
     from eligible m where not exists (select from queries where ord > 8) and exists (
       select from tasks t where t.embedding is null or not exists (
         select from embedded e where e.user_id = t.user_id
@@ -153,11 +160,11 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
   with me as (
     select auth.uid() as id where not coalesce((auth.jwt()->>'is_anonymous')::boolean, false)
   ), memories as (
-    select count(*) as total, count(*) filter (where coalesce(m.context_kind, 'fact') in ('way','fact')) as semantic,
+    select count(*) as total, count(*) filter (where m.confirmed_at is not null and coalesce(m.context_kind, 'fact') in ('way','fact')) as semantic,
       count(e.memory_id) as embedded, max(e.updated_at) as latest
     from public.fm_memories m join me on m.user_id = me.id
     left join public.fm_memory_embeddings e on e.memory_id = m.id and e.user_id = me.id and e.model = p_model
-    where m.kind = 'long' and m.superseded_at is null
+    where m.kind = 'long' and m.superseded_at is null and m.superseded_by is null
   ), tasks as (
     select t.id, e.updated_at, e.ranked_at, count(l.memory_id) as links
     from public.fm_tasks t join me on t.user_id = me.id
