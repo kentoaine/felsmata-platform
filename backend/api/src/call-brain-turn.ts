@@ -104,7 +104,7 @@ async function conversation(answer: Answer) {
       tool = await completion(answer, chat, attempt);
     }
     answer.checkTime();
-    if (!tool) return;
+    if (!tool || answer.hasQuestion) return;
     if (!chat.allowTools) {
       answer.record.metrics.codes.push("tool_limit");
       answer.say("続きはあとで確かめようね。");
@@ -143,11 +143,11 @@ export async function answerTurn(input: TurnInput) {
       answer.say(QUIET_QUESTION);
     } else if (call.short) {
       if (await shortTurn(answer) === "clarify") {
-        const tool = await completion(answer, {
+        await completion(answer, {
           instructions: "本人の意図を短い質問ひとつで聞き返す。提案や助言はしない。",
           prepared: preparedContext(call), lines: history.lines.slice(-16), exchanges: [], systems: [], allowTools: false,
         }, 0);
-        if (tool || !answer.record.text.endsWith("？")) closeShort(answer);
+        if (!answer.hasQuestion) closeShort(answer);
       }
     } else if (wantsToEnd(history.latest)) answer.system("end_call", "requested");
     else if (history.approved) answer.note(history.approved);
@@ -159,7 +159,7 @@ export async function answerTurn(input: TurnInput) {
     signal.throwIfAborted();
     answer.speakReplacement();
     answer.record.metrics.codes.push(answer.stop.aborted || !answer.remainingMs ? "timeout" : "model_error");
-    if (call.short) closeShort(answer, answer.hasSpeech ? "" : undefined);
+    if (call.short && !answer.hasQuestion) closeShort(answer, answer.hasSpeech ? "" : undefined);
     else if (!answer.hasSpeech) answer.say("ごめん、もう一回言ってくれる？");
   } finally {
     early.removeEventListener("abort", speak);

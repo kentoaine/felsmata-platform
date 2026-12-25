@@ -83,6 +83,10 @@ export class Answer {
     return !!this.record.text && this.record.text !== this.record.acknowledgement;
   }
 
+  get hasQuestion() {
+    return /[?？]/u.test(this.record.text);
+  }
+
   sentence(value: string) {
     const started = Date.now();
     const { text, code } = checkSentence(value, this.utterances, this.sources);
@@ -97,7 +101,7 @@ export class Answer {
   }
 
   speakReplacement() {
-    if (this.#replacementSpoken) return;
+    if (this.#replacementSpoken || this.hasQuestion) return;
     const { codes } = this.record.metrics;
     const code = (["health", "number", "unchecked"] as const).find(key => codes.includes(key));
     if (!code) return;
@@ -134,7 +138,6 @@ export class Answer {
   }
 
   offer(candidate: CallCandidate) {
-    this.speakReplacement();
     if (candidate.slot && candidate.slot.start < currentPlanTime(this.input.call)) {
       this.say(`今から${spokenTitle(candidate.slot.title)}を始めるのはどう？`);
       return;
