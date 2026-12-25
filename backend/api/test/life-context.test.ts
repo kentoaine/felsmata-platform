@@ -2,11 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { Db } from "../src/db";
 import { memoryChange, proposeMemories, suitableMemory } from "../src/life-context";
 import { memoryContext } from "../src/memory-context";
 import { memoryRow } from "../src/models";
-import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeDb, request } from "./group-request";
 
 const examples = z.record(z.enum(["place", "time", "way", "fact"]), memoryContext).parse(
@@ -16,9 +14,7 @@ const row = {
   id: crypto.randomUUID(), body: "夜のほうが重い作業が進む", kind: "long",
   created_at: "2026-12-12T15:00:00Z", expires_at: null,
 };
-const db = new Db("https://db.example.invalid", "", "", () => Promise.resolve(Response.json([
-  { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: "2026-12-12T15:00:00Z" },
-])));
+const when = { consent: true, observed: "2026-12-11", today: "2026-12-13" };
 const env = { ANTHROPIC_API_KEY: "test", OPENAI_API_KEY: "", OPENAI_MODEL: "" };
 
 function respond(changes: object[]) {
@@ -70,16 +66,17 @@ describe("生活文脈の形と通話後の整理", () => {
     const messages = respond([
       { action: "add", body: place, ...examples.place },
       { action: "add", body: fact, ...examples.fact },
-      { action: "update", id: row.id, body: time, ...examples.time },
+      { action: "add", body: time, ...examples.time },
     ]);
     const transcript = [place, fact, time].map(text => `本人: ${text}`).join("\n");
-    const proposals = await proposeMemories(db, env, transcript, [memoryRow.parse(row)]);
+    const previous = memoryRow.parse({ ...row, context_kind: "time", context: { ...examples.time.context, weekdays: null } });
+    const proposals = await proposeMemories(env, transcript, [previous], when);
     expect(messages).toHaveLength(1);
     expect(JSON.parse(messages[0] ?? "{}")).toMatchObject({ transcript });
     expect(proposals).toEqual([
       { title: place, memoryChange: { action: "add", ...examples.place } },
       { title: fact, memoryChange: { action: "add", ...examples.fact } },
-      { title: time, memoryChange: { action: "update", id: row.id, before: row.body, ...examples.time } },
+      { title: time, replacement: { target: "memory", relation: "refines", id: row.id, before: row.body }, memoryChange: { action: "update", id: row.id, before: row.body, ...examples.time } },
     ]);
   });
 
@@ -91,14 +88,14 @@ describe("生活文脈の形と通話後の整理", () => {
   ])("体調・病気・薬・休息と座標を入力と提案の両方から除く %#", async (...blocked) => {
     const safe = "図から先に作る";
     const messages = respond([...blocked, safe].map(body => ({ action: "add", body, ...examples.way })));
-    const proposals = await proposeMemories(db, env, [...blocked, safe].join("\n"), []);
+    const proposals = await proposeMemories(env, [...blocked, safe].join("\n"), [], when);
     expect(JSON.parse(messages[0] ?? "{}")).toEqual({ transcript: safe, memories: [] });
     expect(proposals.map(p => p.title)).toEqual([safe]);
     expect(suitableMemory("現在地の近くの図書館では集中できる")).toBe(true);
   });
 
   it("不正な案だけを除き、別の有効な案と同じ対象への正しい変更を残す", async () => {
-    const edit = { action: "update", id: row.id, body: "研究室では集中できる" };
+    const edit = { action: "add", body: "研究室では集中できる" };
     const place = { contextKind: "place", context: { place: "work", stance: "suits", load: "any" } };
     respond([
       { ...edit, ...place, context: { ...place.context, latitude: 1 } },
@@ -107,10 +104,20 @@ describe("生活文脈の形と通話後の整理", () => {
       { ...edit, ...place },
       { action: "add", body: "ゼミは水曜3限", ...examples.fact },
     ]);
-    expect(await proposeMemories(db, env, "本人: 研究室では集中できる。ゼミは水曜3限", [memoryRow.parse(row)])).toEqual([
-      { title: edit.body, memoryChange: { action: "update", id: row.id, before: row.body, ...place } },
+    const previous = memoryRow.parse({ ...row, body: "研究室では集中しにくい",
+      context_kind: "place", context: { ...place.context, stance: "avoid" } });
+    expect(await proposeMemories(env, "本人: 研究室では集中できる。ゼミは水曜3限", [previous], when)).toEqual([
+      { title: edit.body, replacement: { target: "memory", relation: "contradicts", id: row.id, before: previous.body },
+        memoryChange: { action: "update", id: row.id, before: previous.body, ...place } },
       { title: "ゼミは水曜3限", memoryChange: { action: "add", ...examples.fact } },
     ]);
+  });
+
+  it("同じ発言の繰り返しと同意がない通話は外に出さない", async () => {
+    const messages = respond([]);
+    expect(await proposeMemories(env, "本人: 夜のほうが 重い作業が進む。", [memoryRow.parse(row)], when)).toEqual([]);
+    expect(await proposeMemories(env, "本人: 図から始める", [], { ...when, consent: false })).toEqual([]);
+    expect(messages).toEqual([]);
   });
 
   const time = { startMinute: 1260, endMinute: 60, weekdays: [2, 4], stance: "suits", load: "heavy" };
