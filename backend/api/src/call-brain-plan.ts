@@ -146,8 +146,9 @@ export function checkedPlan(projection: CallProjection, requested?: CallTarget):
     candidates.push(scheduleCandidate(engine, block, "start"));
     if (candidates.length === 8) break;
   }
-  for (const option of decision.alternatives.filter(item => item.resolves && !item.shortageAfter).slice(0, 8)) {
-    if (target && ("actionId" in target || option.taskId !== focus || option.kind === "move")) continue;
+  const alternatives = decision.alternatives.filter(item => item.resolves && !item.shortageAfter
+    && (!target || "taskId" in target && item.taskId === focus && item.kind !== "move"));
+  for (const option of alternatives.slice(0, 8)) {
     const candidate = alternative(engine, option, tryChange(engine, option));
     if (candidate) candidates.push(candidate);
   }

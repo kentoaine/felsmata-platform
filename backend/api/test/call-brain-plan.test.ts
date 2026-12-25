@@ -48,6 +48,25 @@ it("不足がある予定は断言せず、全期間で不足がなくなる締�
   expect(checkedPlan({ engine: linked, ...projectSchedule(linked) }).candidates.every(c => !c.effect)).toBe(true);
 });
 
+it.each([4, 9, 14])("締切に足りない%d件の末尾でも、対象の検査済みの案を落とさない", async count => {
+  const { projection } = await exampleCallDay();
+  const original = projection.engine.tasks[0];
+  assert(original);
+  const tasks = Array.from({ length: count }, (_, index) => ({
+    ...original, id: "t" + String(index), dueAt: Date.parse(instant("09:05")),
+    actions: original.actions.map(action => ({ ...action, id: "a" + String(index) })),
+  }));
+  const target = tasks.at(-1);
+  assert(target);
+  const engine = { ...projection.engine, tasks };
+  const schedule = projectSchedule(engine);
+  expect(verifyDecision(engine, schedule)).toEqual([]);
+  const options = schedule.decision.alternatives.filter(a => a.resolves && !a.shortageAfter);
+  expect(options.findIndex(a => a.taskId === target.id)).toBe(count - 1);
+  const plan = checkedPlan({ engine, ...schedule }, { taskId: target.id });
+  expect(plan.candidates.map(c => [c.taskId, c.kind])).toEqual([[target.id, "deadline"]]);
+});
+
 it("終了時刻を越しただけでは完了とせず、配置を重複なく数えて明日以降の順を伝える", async () => {
   const { projection, node, task, events } = await exampleCallDay();
   const engine = { ...projection.engine, days: projection.engine.days.map((day, index) =>
