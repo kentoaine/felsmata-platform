@@ -10,8 +10,8 @@ import {
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import {
-  chooseRing, decideRing, focusPeriods, handled, nextStep, observeStarts, planNotice, recentStarts, startFor, subjectKey, supportsShortCalls,
-  type ContactRecord, type NotStarted, type RingDecision, type RingResponse, type StartRecord,
+  chooseRing, decideRing, focusPeriods, handled, nextStep, observeStarts, planNotice, recentStarts, requiredNotice, startFor, subjectKey, supportsShortCalls,
+  type ContactRecord, type NotStarted, type RingChoice, type RingDecision, type RingResponse, type StartRecord,
 } from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
 import { logUpstreamStatus } from "./upstream-log";
@@ -104,6 +104,10 @@ function order({ subject, test, kind }: Stored) {
   return priority.indexOf(subject?.type ?? "checkin");
 }
 
+function queuedFrom(call: Stored) {
+  return call.queuedFrom ?? call.focusDeferredFrom ?? call.at;
+}
+
 export function upcoming(calls: Stored[], now: number): Stored[] {
   const seen = new Set<string>();
   return calls
@@ -113,7 +117,11 @@ export function upcoming(calls: Stored[], now: number): Stored[] {
       const key = `${String(call.at)}:${call.subject ? subjectKey(call) : ""}`;
       return !seen.has(key) && seen.add(key);
     })
-    .sort((a, b) => a.at - b.at || order(a) - order(b));
+    .sort((a, b) => {
+      if (a.at !== b.at) return a.at - b.at;
+      const waiting = requiredNotice(a.subject) && requiredNotice(b.subject);
+      return (waiting && queuedFrom(a) - queuedFrom(b)) || order(a) - order(b);
+    });
 }
 
 type Decision = Required<Pick<RingRecord, "decision" | "decisionSource">>;
@@ -128,6 +136,26 @@ export function ringRecord(call: Stored, now: number, result: PushResult | null,
 
 function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind === "morning" || kind === "evening";
+}
+
+function deferLadder(rules: CallRules, waiting: Stored[], from: number, now: number, notifyOnly: boolean): Stored[] {
+  const at = nextLadderTime(rules, from);
+  if (at === undefined || at <= now) return [];
+  const date = planDateFor(new Date(at).toISOString(), rules.timeZone);
+  const deferred: Stored[] = [];
+  for (const call of waiting) {
+    if (call.test) continue;
+    if (isAnchor(call.kind) && notifyOnly && call.date === date) {
+      deferred.push({ at, date, kind: call.kind, retry: "notify" });
+      continue;
+    }
+    if (date !== rules.ladder?.plan?.date) continue;
+    const type = call.subject?.type;
+    if (type !== "action" && type !== "at_risk" && type !== "on_track") continue;
+    deferred.push({ ...call, at, queuedFrom: queuedFrom(call), focusDeferredFrom: undefined,
+      notifyOnly: notifyOnly || type === "action" ? true : call.notifyOnly });
+  }
+  return deferred;
 }
 
 function canSend(call: Stored, rules: CallRules | undefined, now: number): boolean {
@@ -498,7 +526,7 @@ export class CallScheduler extends DurableObject<Env> {
     return this.handling;
   }
 
-  private async policy(call: Stored, rules: CallRules | undefined, now: number, sending?: string): Promise<RingDecision> {
+  private async policy(call: Stored, rules: CallRules | undefined, now: number, sending?: string): Promise<RingChoice> {
     if (!canSend(call, rules, now)) return "skip";
     if (call.test || !rules) return "ring";
     const quietPlanDate = await this.ctx.storage.get<string>("quietPlanDate");
@@ -513,7 +541,7 @@ export class CallScheduler extends DurableObject<Env> {
     const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), {
       quietPlanDate, focus, notifyOnly: call.notifyOnly || call.retry === "notify" || !registration.has(devices.voip.token),
     });
-    return choice === "notify" && !registration.has(devices.push.token) ? "skip" : choice;
+    return choice !== "ring" && !registration.has(devices.push.token) ? "skip" : choice;
   }
 
   private async handleAlarm(): Promise<void> {
@@ -525,10 +553,12 @@ export class CallScheduler extends DurableObject<Env> {
     const due = calls.filter((call) => call.at <= now
       && (call.kind !== "nudge" || call.test || call.subject || canNudge(this.nudgeRules(rules), now, sentNudges)));
     const latestAt = due.at(-1)?.at;
-    const simultaneous = due.filter(item => item.at === latestAt);
+    const required = (item: Stored) => requiredNotice(item.subject, rules?.ladder?.plan);
+    const simultaneous = due.filter(item => item.at === latestAt || required(item));
     let call = simultaneous.shift();
     if (!rules?.ladder && !call?.test) this.legacyInFlight = call;
-    const policy = call ? await this.policy(call, rules, now) : "skip";
+    const initial = call ? await this.policy(call, rules, now) : "skip";
+    const policy = typeof initial === "string" ? initial : "skip";
     const history = await this.history();
     if (history.pending || history.missed) {
       if (call?.retry && history.pending?.kind === call.kind && policy === "ring") {
@@ -551,7 +581,7 @@ export class CallScheduler extends DurableObject<Env> {
         : reconsiderAt(latest, call.date, ready) === ready;
       const current = stillDue && canSend(call, latest, ready) ? await this.reservation(call, ready) : undefined;
       const allowed = current ? await this.policy(current, latest, ready) : "skip";
-      if (!current || allowed === "skip") {
+      if (!current || allowed === "skip" || typeof allowed !== "string") {
         await this.replan(await this.kept(now, call), now);
         return;
       }
@@ -565,27 +595,19 @@ export class CallScheduler extends DurableObject<Env> {
     }
     const extras: Stored[] = [];
     if (call && rules?.ladder && policy === "skip") {
-      const at = nextLadderTime(rules, now);
-      if (at !== undefined && at > now && planDateFor(new Date(at).toISOString(), rules.timeZone) === rules.ladder.plan?.date) {
-        for (const item of [call, ...simultaneous]) {
-          if (item.subject?.type === "at_risk") extras.push({ ...item, at, focusDeferredFrom: undefined });
-          if (item.subject?.type === "action") extras.push({ ...item, at, focusDeferredFrom: undefined, notifyOnly: true });
-        }
-      }
+      const delayed = typeof initial === "object";
+      const waiting = delayed ? simultaneous.filter(required) : simultaneous;
+      extras.push(...deferLadder(rules, [call, ...waiting], delayed ? initial.notifyAt : now, now, delayed));
     }
     if (call && policy !== "skip") {
+      const sentAt = Date.now();
       const extra = await this.dispatch(call, decision, sentNudges, ladder);
       if (extra) extras.push(extra);
+      if (rules?.ladder && simultaneous.length) {
+        extras.push(...deferLadder(rules, simultaneous, sentAt + ringPolicy.spacing, now, true));
+      }
     }
     this.legacyInFlight = undefined;
-    for (const other of simultaneous) {
-      const latest = await this.rules();
-      if (!latest?.ladder) break;
-      const notice = { ...other, notifyOnly: true } as const;
-      if (await this.policy(notice, latest, Date.now()) !== "notify") continue;
-      const extra = await this.dispatch(notice, { decision: "notify", decisionSource: "default" }, sentNudges, latest.ladder);
-      if (extra) extras.push(extra);
-    }
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     await this.replan([...kept, ...extras], now, { due });
@@ -611,7 +633,7 @@ export class CallScheduler extends DurableObject<Env> {
     const now = Date.now();
     if (contact || isAnchor(call.kind)) {
       const ready = await this.policy(call, await this.rules(), now, contact?.callId);
-      if (ready === "skip" || (ready === "notify" && channel === "voip")) return false;
+      if (typeof ready !== "string" || ready === "skip" || (ready === "notify" && channel === "voip")) return false;
     }
     return !!await this.reservation(call, now);
   }

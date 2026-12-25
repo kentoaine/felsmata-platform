@@ -366,7 +366,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     expect(kinds()).toEqual(["alert"]);
   });
 
-  it.each([true, false])("朝の判定中に再同期しても同時刻の予定前の通知を再確認する。予定が残る %s", async remains => {
+  it.each(["同時刻", "削除", "時刻変更"])("朝の判定中の再同期で予定が%sなら、朝と重ならない予定前の知らせだけを送る", async change => {
     const { object, alarm, kinds, jev } = await setup();
     const deviceId = crypto.randomUUID();
     const settings = rules({
@@ -375,11 +375,14 @@ describe("判断に使えない応答と送信中の変更", () => {
     await object.setDevice(token, "production", "voip", deviceId);
     await object.setRules(settings);
     jev.mockImplementationOnce(async () => {
-      await object.setRules(remains ? settings : { ...settings, busy: [] });
+      const later = [{ start: morning + 104 * minute, end: morning + 119 * minute }];
+      await object.setRules({ ...settings, busy: change === "時刻変更" ? later : change === "削除" ? [] : settings.busy });
       return Response.json(ringAnswer("ring"));
     });
     await alarm(24);
-    expect(kinds()).toEqual(remains ? ["voip", "alert"] : ["voip"]);
+    expect(kinds()).toEqual(["voip"]);
+    await alarm(74);
+    expect(kinds()).toEqual(change === "時刻変更" ? ["voip", "alert"] : ["voip"]);
   });
 
   it.each(["鍵なし", "同意なし", "時間切れ", "通信失敗", "5xx", "確信度不足", "確率の欠落", "質問違い", "本文違い"])(

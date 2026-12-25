@@ -101,6 +101,7 @@ export interface Placed {
   retry?: true | "notify";
   notifyOnly?: true;
   focusDeferredFrom?: number;
+  queuedFrom?: number;
 }
 
 /** 予定とその前後のバッファに、鳴っている間が少しでも重なれば空いていない。区間は始まりを含み終わりを含まない。 */
@@ -376,7 +377,7 @@ export function placeNudges(
       const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
       const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;
       if (timing.at <= now && !pendingNudge && !releasedEarly) continue;
-      placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly,
+      placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly, queuedFrom: deferred?.queuedFrom,
         subject: { type: "action", actionId, dueAt, mustToday: block.mustToday } });
     }
     return placed;

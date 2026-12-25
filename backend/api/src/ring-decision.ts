@@ -34,6 +34,7 @@ const ringQuestion = {
   },
 };
 export type RingDecision = keyof typeof ringQuestion.criteria;
+export type RingChoice = RingDecision | { notifyAt: number };
 
 export const nextStep = {
   too_big: "split", wrong_place: "suggest_place", unclear: "rephrase", low_capacity: "redistribute", interrupted: "keep",
@@ -127,11 +128,18 @@ export function subjectKey({ kind, subject, at, date }: Placed, planDate = date)
   }
 }
 
-export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[]): boolean {
+export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[], now = call.at): boolean {
   const subject = call.subject;
-  const date = call.date ?? rules.ladder?.plan?.date;
+  const plan = rules.ladder?.plan;
+  const date = call.date ?? plan?.date;
   if (subject?.type === "action" && starts.some(item => item.actionId === subject.actionId && (item.started || item.declined)
     && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)) return true;
+  if (subject?.type === "at_risk" && call.notifyOnly) {
+    const needed = plan?.outlooks.some(row => isAtRisk(row) && row.dueAt > now && row.todayMinutes > 0
+      && (!subject.taskId || subject.taskId === row.taskId)
+      && !plan.blocks.some(block => block.taskId === row.taskId && startFor(starts, block.actionId, plan.date, rules.timeZone)?.started));
+    if (!needed) return true;
+  }
   const key = subjectKey(call, date);
   return contacts.some(item => {
     if (item.state === "failed") return false;
@@ -209,16 +217,23 @@ function reserveForToday(rules: CallRules, date: string, today: ContactRecord[],
   });
 }
 
+export function requiredNotice(subject: Placed["subject"], plan?: LadderPlan) {
+  if (subject?.type === "at_risk") return true;
+  return subject?.type === "action"
+    && (subject.mustToday ?? plan?.blocks.some(row => row.actionId === subject.actionId && row.mustToday) ?? false);
+}
+
 function notification(
   subject: Placed["subject"], plan: LadderPlan | undefined, today: ContactRecord[], starts: StartRecord[], now: number,
   focus: FocusStart[],
-): RingDecision {
+): RingChoice {
   if (!subject || subject.type === "on_track") return "notify";
   const notices = today.filter(item => item.mode === "notify" &&
     (item.key.startsWith("action:") || item.key.startsWith("event:") || item.key.startsWith("at_risk:")));
-  if (notices.some(item => now - item.at < ringPolicy.spacing)) return "skip";
-  if (subject.type === "at_risk") return "notify";
-  if (subject.type === "action" && (subject.mustToday ?? plan?.blocks.some(row => row.actionId === subject.actionId && row.mustToday))) return "notify";
+  const required = requiredNotice(subject, plan);
+  const notifyAt = Math.max(...notices.map(item => item.at)) + ringPolicy.spacing;
+  if (notifyAt > now) return required ? { notifyAt } : "skip";
+  if (required) return "notify";
   const since = notices.filter(item => item.state === "accepted").at(-ringPolicy.unansweredNoticeLimit)?.at;
   if (since === undefined) return "notify";
   const reacted = (at?: number) => at !== undefined && since <= at && at <= now;
@@ -236,7 +251,7 @@ interface RingContext {
 export function decideRing(
   rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[], now: number, voipDeviceId?: string,
   { quietPlanDate, notifyOnly, focus = [] }: RingContext = {},
-): RingDecision {
+): RingChoice {
   const { ladder, timeZone } = rules;
   const { subject, kind } = call;
   const { learning } = ringPolicy;
@@ -248,7 +263,7 @@ export function decideRing(
     return quiet && (kind === "morning" || kind === "evening") ? "notify" : "ring";
   }
   if (nextLadderTime(rules, now) !== now) return "skip";
-  if (handled(rules, call, contacts, starts)) return "skip";
+  if (handled(rules, call, contacts, starts, now)) return "skip";
   const periods = focusPeriods(starts, focus);
   if (periods.length && (subject?.type === "action" || subject?.type === "at_risk")
     && afterFocus(now, periods, reminderDelay(rules, subject)) > now) return "skip";
