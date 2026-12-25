@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { Bell } from "lucide-react";
 import { Link } from "react-router-dom";
 import { labels } from "./connectors";
 import { useDayRefresh } from "./dayRefresh";
 import { getNotice, saveNotice, type Notice } from "./notices";
+import { PageHeader } from "./PageHeader";
+import type { Team } from "./teams";
 import "./notice.css";
 
 const title = "コンディションが低い日にチームへ知らせる";
@@ -81,7 +84,7 @@ export function NoticeCard({ groupId }: { groupId: string }) {
       : notice.status === "destination_changed" ? "投稿先が変わったため、通知を止めています。"
         : "通知を再開するには、もう一度確認が必要です。"}</p>}
     {!notice.destinations.length && <p>投稿先が設定されていません。<Link to={`/t/${encodeURIComponent(groupId)}/connectors`}>コネクタを確認</Link></p>}
-    {notice.scope === "hidden" && <p>通知するには、このチームにコンディションの段階を共有してください。</p>}
+    {notice.scope === "hidden" && <p>通知するには、このチームにコンディションの段階を共有してください。<Link to={`/t/${encodeURIComponent(groupId)}/share`}>共有範囲を選ぶ</Link></p>}
     {ready && <Destinations notice={notice} />}
     {ready && (enabled || reviewing) && <>
       <div className="share-consent">
@@ -103,4 +106,11 @@ export function NoticeCard({ groupId }: { groupId: string }) {
       {ready && <button disabled={busy} onClick={() => setReviewing(true)}>もう一度確かめる</button>}
     </div>}
   </section>;
+}
+
+export function NoticesPage({ team }: { team: Team }) {
+  return <main className="content task-page">
+    <PageHeader title="通知" Icon={Bell} />
+    {team.status === "stopped" ? <p role="status">停止中のチームでは通知を変えられません。</p> : <NoticeCard groupId={team.id} />}
+  </main>;
 }
