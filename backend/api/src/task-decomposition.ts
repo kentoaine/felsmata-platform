@@ -4,6 +4,7 @@ import { phaseEstimates } from "./action-works";
 import type { CurrentWeight } from "./call-weight";
 import type { Db } from "./db";
 import { contextInstructions, loadDecompositionContext } from "./decomposition-context";
+import type { Env } from "./env";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
@@ -26,7 +27,6 @@ type Request = {
   kind?: TaskKind | "auto"; quantity?: number; excerpt?: string; answered?: boolean;
   allowGeneration?: () => Promise<boolean>;
 };
-type DecompositionEnv = Parameters<typeof askStructured>[0] & { TIME_ZONE?: string };
 
 export function taskSettings(request: Request, task?: TaskWithTree) {
   const selected = request.kind ?? task?.kind;
@@ -99,7 +99,7 @@ function commonSteps(task: TaskWithTree, branch: ScopeQuestion, retained: Return
   ]) };
 }
 
-async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, request: Request) {
+async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, request: Request) {
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
   const [weights, asked] = await Promise.all([
     loadCallWeights(db), taskQuestionState(db, task.id, signal),
@@ -114,8 +114,8 @@ async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, setti
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
   if (branch?.confirmFirst) return commonSteps(task, branch, retained);
   const choices = templates(weights, kind, scope.text);
-  const context = await loadDecompositionContext(db, task, kind, request.excerpt, {
-    timeZone: env.TIME_ZONE, quantity: quantity ?? (kind && writtenQuantity(kind, scope.text)),
+  const context = await loadDecompositionContext(db, task, kind, {
+    env, excerpt: request.excerpt, quantity: quantity ?? (kind && writtenQuantity(kind, scope.text)),
     allowed: new Set(choices[0]?.phases.map(phase => phase.key)),
   });
   const guide = branch ? { commonSteps: branch.actions, options: Object.keys(branch.choices) }
@@ -164,7 +164,7 @@ async function setDecompositionFailed(db: Db, task: TaskWithTree, failed: boolea
   if (!marked) throw new HttpError(409, "task_changed");
 }
 
-export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: TaskWithTree, request: Request = {}) {
+export async function decomposeTaskTree(db: Db, env: Env, task: TaskWithTree, request: Request = {}) {
   if (task.status !== "open") throw new HttpError(409, "task_changed");
   const settings = taskSettings(request, task);
   const actions = task.fm_task_nodes.filter(n => n.is_action);

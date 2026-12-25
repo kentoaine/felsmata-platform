@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { titleSimilarity } from "../src/decomposition-context";
+import type { Env } from "../src/env";
 import type { TaskWithTree } from "../src/models";
 import { decomposeTaskTree } from "../src/task-decomposition";
 import { fakeNode, project } from "./fake-task-tree";
-import { now, setup, slides, taskRow } from "./task-tree-api";
+import { consented, now, setup, slides, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -91,13 +92,39 @@ describe("分解に渡す本人の文脈", () => {
     expect(context(state)?.memories).toEqual([{ kind: "fact", body: fact.body }]);
   });
 
-  it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("題名 %s は埋め込まず、保存済みの順位で選ぶ", async title => {
+  it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("検索用の権限が無いときは題名 %s を埋め込まずに保存済みの順位で選ぶ", async title => {
     const state = setup({ env: { SARASHINA_API_KEY: "fixture" }, context: { related: [legacy, way, fact] } });
     await state.post("/tasks", { title });
     expect(state.embedded).toEqual([]);
     expect(state.searches).toHaveLength(1);
     expect(JSON.stringify(state.searches)).not.toContain(title);
     expect(context(state)?.memories?.map(item => item.body)).toEqual([legacy.body, way.body, fact.body]);
+  });
+
+  it("初回は同意済みの対象だけを埋め込んでから、そのタスクで関連する記憶を探す", async () => {
+    const row = taskRow({ title: "ゼミ発表のスライド" });
+    const env = { SUPABASE_URL: "https://db.example.invalid", SUPABASE_SERVICE_ROLE_KEY: "service-fixture",
+      SARASHINA_API_KEY: "fixture", OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env;
+    const state = setup({ rows: [row], context: { related: [way] } });
+    const ticket = crypto.randomUUID();
+    const beforeSearch: number[] = [];
+    state.model.mockResolvedValueOnce(Response.json({
+      kind: "task", task_status: "open", title: row.title, goal: "", ticket, display_name: "空想", ...consented,
+    })).mockResolvedValueOnce(Response.json({ data: [{ embedding: [3, 4, ...Array<number>(1534).fill(0)] }] }))
+      .mockImplementationOnce(() => {
+        beforeSearch.push(state.searches.length);
+        return Promise.resolve(Response.json(true));
+      });
+    await decomposeTaskTree(state.db, env, row);
+    expect(state.model.mock.calls.map(([url]) => new URL(url).pathname.split("/").at(-1)))
+      .toEqual(["fm_claim_embedding", "embeddings", "fm_finish_embedding", "completions"]);
+    expect(state.model.mock.calls[0]?.[1].body).toContain(row.id);
+    expect(state.model.mock.calls[1]?.[1].body).toContain("RETRIEVAL_QUERY");
+    expect(state.model.mock.calls[1]?.[1].body).toContain(row.title);
+    expect(state.model.mock.calls[2]?.[1].body).toContain(ticket);
+    expect(beforeSearch).toEqual([0]);
+    expect(state.searches).toMatchObject([{ p_task_ids: [row.id] }]);
+    expect(context(state)?.memories).toEqual([{ kind: "way", body: way.body }]);
   });
 
   it("検索が空なら別の経路で記憶を読み直さずに分解する", async () => {
@@ -142,7 +169,7 @@ describe("分解に渡す本人の文脈", () => {
 
   it("ai-v2 では出どころと明示的に渡された抜粋のどちらも分解に送らない", async () => {
     const row = taskRow({ title: "輪講の準備", origin: { kind: "document", label: "案内", excerpt: "本文は第2章だけ" } });
-    const env = { OPENAI_API_KEY: "", OPENAI_MODEL: "" };
+    const env = { OPENAI_API_KEY: "", OPENAI_MODEL: "" } as Env;
     const second = taskRow({ title: row.title });
     const state = setup({ rows: [row, second], context: { related: [way] } });
     await decomposeTaskTree(state.db, env, row);

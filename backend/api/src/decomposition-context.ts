@@ -3,8 +3,10 @@ import { z } from "zod";
 import { actionPhases } from "./action-works";
 import { AI_CONSENT_VERSION, DECOMPOSITION_EXCERPT_VERSIONS, hasStoredAIConsent } from "./ai-consent";
 import type { Db } from "./db";
+import type { Env } from "./env";
 import { withinDeadline } from "./http";
 import { suitableMemory } from "./life-context";
+import { indexTaskForDecomposition } from "./memory-background";
 import { contextFor } from "./memory-search";
 import { nodeRow, taskRow, type TaskWithTree } from "./models";
 import { containsPersonalData } from "./personal-data";
@@ -30,7 +32,7 @@ const pastNode = nodeRow.pick({
 }).extend({ archived_at: z.string().nullable(), phase_key: nodeRow.shape.phase_key.default(null) });
 type PastNode = z.infer<typeof pastNode>;
 type Scope = { kind: TaskKind; quantity: number | null; allowed: ReadonlySet<string> };
-type ScopeOptions = Omit<Scope, "kind"> & { timeZone?: string };
+type ScopeOptions = Omit<Scope, "kind"> & { env: Env; excerpt?: string };
 type PastEntry = { title: string; kind: string | null; did?: string[]; own?: string[]; removed?: string[] };
 type Granularity = { phaseKey: string | null; actions: number };
 
@@ -63,7 +65,11 @@ function sendable(text: string) {
   return text.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(text) && suitableMemory(text) && !containsPersonalData(text);
 }
 
-async function memories(db: Db, taskId: string) {
+async function memories(db: Db, env: Env, taskId: string, signal: AbortSignal) {
+  if (env.SARASHINA_API_KEY?.trim()) {
+    await withinDeadline(1500, attempt => indexTaskForDecomposition(env, taskId, AbortSignal.any([signal, attempt])));
+  }
+  if (signal.aborted) return [];
   const related = await contextFor(db, { purpose: "decompose", taskIds: [taskId], allowed: sendable });
   return related.flatMap(item => {
     const kind = item.context_kind ?? "fact";
@@ -217,25 +223,21 @@ async function categoryName(db: Db, task: TaskWithTree, signal: AbortSignal) {
  * 健康や位置に触れる記憶・題名は除く。
  */
 export async function loadDecompositionContext(
-  db: Db, task: TaskWithTree, kind: string | null, excerpt?: string, options?: ScopeOptions,
+  db: Db, task: TaskWithTree, kind: string | null, options: ScopeOptions,
 ): Promise<DecompositionContext | undefined> {
   return withinDeadline(CONTEXT_TIMEOUT_MS, async signal => {
     if (!(await hasStoredAIConsent(db, signal))) return;
-    const text = compact(task.title + "。" + task.goal);
-    const scope = isTaskKind(kind) ? {
-      kind, quantity: options ? options.quantity : task.quantity ?? writtenQuantity(kind, text),
-      allowed: options?.allowed ?? new Set(taskKindSpec(kind).phases.filter(p => includesPhase(kind, p.key, text)).map(p => p.key)),
-    } : undefined;
+    const scope = isTaskKind(kind) ? { kind, quantity: options.quantity, allowed: options.allowed } : undefined;
     const [remembered, examples, category, answers, smallerFirst] = await Promise.all([
-      memories(db, task.id),
+      memories(db, options.env, task.id, signal),
       pastTrees(db, task, scope, signal).catch(() => []),
       categoryName(db, task, signal).catch(() => undefined),
       pastAnswers(db, task, scope, signal).catch(() => []),
-      smallerFirstFor(db, task, scope, options?.timeZone ?? "UTC"),
+      smallerFirstFor(db, task, scope, options.env.TIME_ZONE),
     ]);
     const past = examples.map(example => example.entry);
     const granularity = granularityOf(examples);
-    const source = excerpt ?? task.origin?.excerpt;
+    const source = options.excerpt ?? task.origin?.excerpt;
     const note = DECOMPOSITION_EXCERPT_VERSIONS.includes(AI_CONSENT_VERSION) && source && sendable(source)
       ? Array.from(source.trim()).slice(0, 400).join("") : undefined;
     if (!remembered.length && !past.length && !category && !note && !answers.length && !smallerFirst.length) return;
