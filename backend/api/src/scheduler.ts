@@ -3,7 +3,7 @@ import { planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  afterFocus, allowsCall, canNudge, canRetry, deferForFocus, focusEnd, focusTime, isAtRisk, ladderInput, lastCallAt, nextLadderTime, placeAnchor,
+  allowsCall, canNudge, canRetry, deferForFocus, focusEnd, focusReminder, focusTime, isAtRisk, ladderInput, lastCallAt, nextLadderTime, placeAnchor,
   placeNudges, planCalls, plannedStarts, reconsiderAt, reminderDelay, RETRY_AFTER_MS, retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type FocusSession, type FocusStart, type Placed,
 } from "./call-rules";
@@ -801,7 +801,8 @@ export class CallScheduler extends DurableObject<Env> {
       const { subject } = call;
       if (!rules?.ladder || !periods.length) return false;
       if (subject?.type !== "at_risk" && !(subject?.type === "action" && call.notifyOnly)) return false;
-      return afterFocus(call.at, periods, reminderDelay(rules, subject)) > now
+      const deadline = subject.type === "action" && requiredNotice(subject, plan) ? subject.dueAt : undefined;
+      return focusReminder(call.at, periods, reminderDelay(rules, subject), deadline).at > now
         && !kept.some(item => subjectKey(item) === subjectKey(call));
     });
     const pending = [...kept, ...held];

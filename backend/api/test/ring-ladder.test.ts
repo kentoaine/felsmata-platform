@@ -742,6 +742,23 @@ describe("上流の障害と本人の割り込み", () => {
     expect((await object.status()).last).toBeNull();
   });
 
+  it.each([403, 429, 503])("禁止時間の後に出した締切前の通知が%sでも、集中待ちに戻して毎秒起こさない", async status => {
+    const urgent = { ...block, start: at(45), mustToday: true };
+    const current = { date, blocks: [urgent], outlooks: [{ ...outlook, dueAt: at(63) }] };
+    const { object, wake, apple, types, alarmAt } = await setup({
+      avoidCalls: [{ start: iso(48), end: iso(55) }], ladder: { plan: current },
+    });
+    vi.setSystemTime(at(35));
+    await object.focusStarted(Date.now(), crypto.randomUUID(), 25);
+    await wake(50);
+    expect(alarmAt()).toBe(at(55));
+    apple.mockResolvedValueOnce(new Response(null, { status }));
+    await wake(55);
+    expect(types()).toEqual(["alert"]);
+    expect(await object.scheduled()).toEqual([]);
+    expect(alarmAt()).toBeNull();
+  });
+
   it.each([503, "通信失敗"])("8:00の無音同期が%sでも、同期は一度で8:25の電話と8:55の必須行動は届く", async failure => {
     const settings = {
       morningMinutes: 505,

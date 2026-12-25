@@ -296,14 +296,19 @@ export function afterFocus(at: number, periods: readonly Span[], delay = 0): num
   return at;
 }
 
+export function focusReminder(at: number, periods: readonly Span[], delay: number, mustDueAt?: number) {
+  const after = afterFocus(at, periods, delay);
+  const notify = mustDueAt !== undefined && at < mustDueAt && after >= mustDueAt;
+  return { at: notify ? at : after, notify };
+}
+
 export function deferForFocus(
   from: number, periods: readonly Span[], delay: number,
   { now, pending, mustDueAt }: { now: number; pending?: Placed; mustDueAt?: number },
 ) {
   const earliest = pending?.focusDeferredFrom === from ? Math.max(from, Math.min(pending.at, now)) : from;
-  const after = afterFocus(earliest, periods, delay);
-  const at = mustDueAt !== undefined && after >= mustDueAt ? earliest : after;
-  return { at, focusDeferredFrom: after > from ? from : undefined };
+  const { at } = focusReminder(earliest, periods, delay, mustDueAt);
+  return { at, focusDeferredFrom: at > from ? from : undefined };
 }
 
 export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zone: string, usedTimes?: ReadonlySet<number>) {

@@ -1,7 +1,7 @@
 import { atLocal, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
-  afterFocus, allowsCall, focusEnd, focusTime, isAtRisk, nextLadderTime, plannedStarts, reminderDelay, ringPolicy, wakeAt, weekdayOf,
+  afterFocus, allowsCall, focusEnd, focusReminder, focusTime, isAtRisk, nextLadderTime, plannedStarts, reminderDelay, ringPolicy, wakeAt, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type LadderPlan, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -266,11 +266,10 @@ export function decideRing(
   const today = contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);
   const notify = () => notification(subject, ladder.plan, today, starts, now, focus);
   if (periods.length && (subject?.type === "action" || subject?.type === "at_risk")) {
-    const after = afterFocus(now, periods, reminderDelay(rules, subject));
-    if (after > now) {
-      const urgent = subject.type === "action" && requiredNotice(subject, ladder.plan) && now < subject.dueAt && after >= subject.dueAt;
-      return urgent ? notify() : "skip";
-    }
+    const deadline = subject.type === "action" && requiredNotice(subject, ladder.plan) ? subject.dueAt : undefined;
+    const next = focusReminder(now, periods, reminderDelay(rules, subject), deadline);
+    if (next.notify) return notify();
+    if (next.at > now) return "skip";
   }
   if (quiet || notifyOnly || subject?.type === "on_track") return notify();
   if (subject?.type === "at_risk" && declinedRisk(rules, starts, subject.date, subject.taskId)) return notify();
