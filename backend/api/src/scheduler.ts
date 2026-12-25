@@ -227,6 +227,11 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now);
   }
 
+  async quietFromCall(now: number): Promise<void> {
+    const rules = await this.ctx.storage.get<CallRules>("rules");
+    await this.ctx.storage.put("quietPlanDate", planDateFor(new Date(now).toISOString(), rules?.timeZone ?? this.env.TIME_ZONE));
+  }
+
   async setQuestion(until: number, updatedAt: number): Promise<void> {
     await this.ctx.storage.transaction(async txn => {
       const current = await txn.get<Contact>("contact");
@@ -327,7 +332,7 @@ export class CallScheduler extends DurableObject<Env> {
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
     await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
-      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil",
+      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
     if (history) {
@@ -449,7 +454,8 @@ export class CallScheduler extends DurableObject<Env> {
   private async policy(call: Stored, rules: CallRules | undefined, now: number, sending?: string): Promise<RingDecision> {
     if (!canSend(call, rules, now)) return "skip";
     if (call.test || !rules) return "ring";
-    if (!rules.ladder) return call.subject ? "skip" : "ring";
+    const quietPlanDate = await this.ctx.storage.get<string>("quietPlanDate");
+    if (!rules.ladder) return decideRing(rules, call, [], [], now, undefined, quietPlanDate);
     const [contacts, starts, registration, held, jevUntil] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"), this.ctx.storage.get<StartRecord[]>("starts"),
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
@@ -457,7 +463,7 @@ export class CallScheduler extends DurableObject<Env> {
     ]);
     if (call.retry || (held && now < held)) return "skip";
     const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
-    const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id));
+    const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), quietPlanDate);
     if (choice === "skip") return choice;
     if (choice === "notify" || !registration.has(devices.voip.token)) return registration.has(devices.push.token) ? "notify" : "skip";
     if (rules.aiConsent && isAnchor(call.kind) && jevUntil && now < jevUntil) return "skip";
@@ -482,7 +488,8 @@ export class CallScheduler extends DurableObject<Env> {
       settleAnswer(history, now);
       await this.ctx.storage.put("history", history);
     }
-    let decision: Decision | undefined = rules?.ladder && !call?.test ? { decision: policy, decisionSource: "default" } : undefined;
+    let decision: Decision | undefined = (rules?.ladder && !call?.test) || policy === "notify"
+      ? { decision: policy, decisionSource: "default" } : undefined;
     if (policy === "ring" && call && !call.test && !call.retry && isAnchor(call.kind) && call.date && rules) {
       const slot = slotFor(history, call.kind, weekdayOf(call.date));
       const choice = await chooseRing(this.env, rules, call.kind, call.date, now, slot.answers, slot.feedback?.reason)

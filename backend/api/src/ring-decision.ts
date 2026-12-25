@@ -156,12 +156,17 @@ export function responseCounts(contacts: ContactRecord[], starts: StartRecord[],
 
 export function decideRing(
   rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[], now: number, voipDeviceId?: string,
+  quietPlanDate?: string,
 ): RingDecision {
   const { ladder, timeZone } = rules;
   const { subject, kind } = call;
   const { ringSpan, eventBuffer, learning } = ringPolicy;
   if (!allowsCall(rules, now)) return "skip";
-  if (!ladder) return subject ? "skip" : "ring";
+  const quiet = quietPlanDate === planDateFor(new Date(now).toISOString(), timeZone);
+  if (!ladder) {
+    if (subject) return "skip";
+    return quiet && (kind === "morning" || kind === "evening") ? "notify" : "ring";
+  }
   const date = localDate(now, timeZone);
   const awake = [date, addDays(date, -1)].some(day => {
     const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
@@ -170,7 +175,7 @@ export function decideRing(
   if (!awake || rules.busy.some(span => (span.prepareAt ?? span.start) - eventBuffer < now + ringSpan
     && span.end + eventBuffer > now)) return "skip";
   if (handled(rules, call, contacts, starts)) return "skip";
-  if (ladder.quietDate === date || subject?.type === "on_track") return "notify";
+  if (quiet || ladder.quietDate === date || subject?.type === "on_track") return "notify";
   if (subject?.type === "before_event" && (subject.covered || !supportsShortCalls(ladder, voipDeviceId))) return "notify";
   if (contacts.some(item => item.mode === "ring" && (item.state === "uncertain" || item.state === "sending")
     && localDate(item.at, timeZone) === date)) return "notify";

@@ -543,6 +543,29 @@ describe("本人の操作", () => {
 
 describe("上流の障害と本人の割り込み", () => {
   const anchorRules = { morningMinutes: 481, aiConsent: true, ladder: {} };
+  it.each([true, false])("通話で頼んだ日は再同期しても朝夜を通知にし、翌朝に電話を戻す。はしごあり %s", async enabled => {
+    const settings = { morningMinutes: 505, eveningMinutes: 1260, ladder: enabled ? {} : undefined };
+    const { object, types, wake } = await setup(settings);
+    await object.setQuestion(start + 2 * DAY, start);
+    await object.quietFromCall(start);
+    await object.setRules(rules(settings));
+    await wake(25);
+    await wake(780);
+    await wake(1440 + 25);
+    expect(types()).toEqual(["alert", "alert", "voip"]);
+  });
+
+  it("通話で頼んだ静かな日はサインアウトで消す", async () => {
+    const { object, types, wake } = await setup(anchorRules);
+    await object.quietFromCall(start);
+    await object.clear();
+    await object.setDevice(token, "production");
+    await object.setRules(rules({ morningMinutes: 481 }));
+    await object.setQuestion(start + DAY, start);
+    await wake(1);
+    expect(types()).toEqual(["voip"]);
+  });
+
   it.each([true, false])("電話端末が外れたら Jev を呼ばず、通知の登録がある場合だけ通知。登録あり %s", async push => {
     const { object, values, types, wake } = await setup(anchorRules);
     await object.setQuestion(start + DAY, start);
