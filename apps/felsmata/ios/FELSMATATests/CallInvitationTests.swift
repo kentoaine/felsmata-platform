@@ -58,10 +58,10 @@ struct CallInvitationTests {
         #expect(body["actionId"] == nil)
     }
 
-    @Test func unknownAndIncompletePushesStillReportExactlyOnceAndStartOrdinaryCalls() throws {
+    @Test func unknownPushesStillReportOnceAndKeepShortCallsBounded() throws {
         let payloads: [[AnyHashable: Any]] = [
             [:], ["kind": "future"], ["kind": "nudge", "shortCallKind": "future"],
-            ["kind": "before_event", "shortCallKind": "future"], ["kind": "nudge", "shortCallKind": 4],
+            ["kind": "before_event", "shortCallKind": "future", "actionId": UUID().uuidString], ["kind": "nudge", "shortCallKind": 4],
             ["kind": "checkin", "expiresAt": "2001-01-01T10:00:00.000Z", "callId": "invalid"]
         ]
         for payload in payloads {
@@ -69,12 +69,14 @@ struct CallInvitationTests {
             CallKitService.reportIncoming(payload) { call, update in
                 reports.append(call)
                 #expect(update.remoteHandle?.type == .generic && !update.hasVideo)
-                if payload["shortCallKind"] != nil { #expect(update.localizedCallerName == "FELSMATA") }
+                if payload["shortCallKind"] != nil { #expect(update.localizedCallerName == "短い電話") }
             }
             #expect(reports.count == 1)
             let body = try callBody(#require(reports.first))
+            #expect((reports.first?.shortCall != nil) == (payload["shortCallKind"] != nil))
             #expect(body["kind"] as? String == "checkin")
             #expect(body["shortCallKind"] == nil)
+            #expect(body["actionId"] == nil && body["taskId"] == nil)
         }
     }
 

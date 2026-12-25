@@ -144,6 +144,23 @@ struct ShortCallTests {
         #expect(store.startPrompt == nil)
     }
 
+    @Test(arguments: [true, false])
+    func anUnknownSubjectStillEndsAtEitherShortCallLimit(connected: Bool) async throws {
+        let store = try await loaded()
+        let session = ringing(store, subject: "before_event")
+        session.scheduleShortEnd(started: .now)
+        let prior = try #require(session.shortTimeout)
+        defer { prior.cancel() }
+        session.prepareCall(.init(callId: UUID(), conversationToken: "sample", variables: [:], shortCallKind: "future"))
+        let started = ContinuousClock.now - .seconds(connected ? 47 : 61)
+        session.scheduleShortEnd(started: started, connected: connected ? .now - .seconds(46) : nil)
+        #expect(prior.isCancelled)
+        let deadline = try #require(session.shortTimeout)
+        await deadline.value
+        #expect(store.activeCall == nil && session.shortTimeout == nil)
+        #expect(store.startPrompt == nil && session.shortContent?.target == nil)
+    }
+
     @Test func oldAndNewRepliesCanOmitTheVoiceConfiguration() throws {
         let store = try #require(SampleData.store())
         let original = #"{"callId":"\#(UUID())","conversationToken":"sample","variables":{}}"#
@@ -156,7 +173,8 @@ struct ShortCallTests {
         var current = old
         current.shortCallKind = "future"
         session.prepareCall(current)
-        #expect(session.shortCall == nil)
+        #expect(session.shortCall?.heading == "短い電話")
+        #expect(session.shortContent != nil)
         current.shortCallKind = "at_risk"
         let checkin = CallSession(kind: .checkin, store: store)
         checkin.prepareCall(current)
