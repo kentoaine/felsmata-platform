@@ -38,7 +38,7 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
     if (sentences++ < 3) answer.sentence(text);
   };
   answer.checkTime();
-  for await (const part of streamChat(env, input, attempt, answer.stop)) {
+  for await (const part of streamChat(env, input, attempt, answer.stop, answer.input.call.consentVersion)) {
     answer.checkTime();
     if (part.type === "cache") {
       metrics.cachedTokens += part.tokens;
@@ -96,7 +96,7 @@ async function conversation(answer: Answer) {
       tool = await completion(answer, chat, attempt);
     } catch {
       answer.checkTime();
-      if (answer.hasSpeech || attempt || !providerConfig(answer.input.env)?.models[1]) throw new Error("model_error");
+      if (answer.hasSpeech || attempt || !providerConfig(answer.input.env, call.consentVersion)?.models[1]) throw new Error("model_error");
       attempt++;
       answer.record.metrics.usedFallback = true;
       tool = await completion(answer, chat, attempt);

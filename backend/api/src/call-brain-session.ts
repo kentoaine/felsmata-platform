@@ -1,4 +1,5 @@
 import type { DayDecision, EngineInput, Placed } from "@felsmata/rhythm";
+import { AI_CONSENT_VERSION, hasAIConsent } from "./ai-consent";
 import { callPrivacyFilter, type CallContextInput, type CallVariables } from "./call-context";
 import { beforeEvent, type EarlierPlacement, type ShortCallKind, summarizeCall } from "./call-brain-context";
 import { checkedPlan, type CallTarget, type CheckedPlan } from "./call-brain-plan";
@@ -11,6 +12,7 @@ import { canSendToSarashina } from "./sarashina";
 
 export interface PreparedCall {
   kind: CallKind;
+  consentVersion?: string;
   short?: ShortCallKind;
   topic?: "matched" | "resolved" | "inactive";
   summary: string;
@@ -35,7 +37,8 @@ export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
 export function turnContext(call: CallSession): TurnContext {
   const { kind, short, topic, summary, opening, known, plan, tasks, startedAt, expiresAt } = call;
   return {
-    kind, short, topic, summary, opening, known, tasks, startedAt, expiresAt, timeZone: plan?.engine.timeZone, planNow: plan?.engine.now,
+    kind, short, topic, summary, opening, known, tasks, startedAt, expiresAt, consentVersion: call.consentVersion,
+    timeZone: plan?.engine.timeZone, planNow: plan?.engine.now,
     plan: plan && { candidates: plan.candidates, focus: plan.focus, verified: plan.verified, target: plan.target },
   };
 }
@@ -102,6 +105,7 @@ export function prepareCall(input: CallContextInput, args: {
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   return {
     kind, short, topic, summary, opening, known: [...new Set(approved)].slice(0, 64), plan,
+    consentVersion: custom && hasAIConsent(input.profile) ? AI_CONSENT_VERSION : undefined,
     tasks: plan?.engine.tasks.map(({ id }) => {
       const task = tasks.get(id);
       return { id, title: task && (!target || id === plan.focus) ? title(task.title) : "作業", updated: task?.updated_at };

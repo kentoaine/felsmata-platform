@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { providerConfig, streamChat, type ChatInput } from "../src/call-brain-provider";
+import { AI_CONSENT_VERSION } from "../src/ai-consent";
+import { ANTHROPIC_CALL_VERSIONS, providerConfig, streamChat, type ChatInput } from "../src/call-brain-provider";
 import type { Env } from "../src/env";
 import { delta, sse } from "./call-brain-sse";
 import { env } from "./ring-support";
@@ -12,9 +13,9 @@ const input: ChatInput = {
 const bindings = { ...await env("CALL", ""), OPENAI_API_KEY: crypto.randomUUID(), OPENAI_MODEL: "existing-model" };
 afterEach(() => { vi.restoreAllMocks(); });
 
-async function collect(config: Env, data = input, attempt = 0) {
+async function collect(config: Env, data = input, attempt = 0, version?: string) {
   const parts = [];
-  for await (const part of streamChat(config, data, attempt, new AbortController().signal)) parts.push(part);
+  for await (const part of streamChat(config, data, attempt, new AbortController().signal, version)) parts.push(part);
   return parts;
 }
 
@@ -24,7 +25,22 @@ it("既定は既存の OpenAI の設定を使い、通話用の予備は指定�
   expect(providerConfig({ ...bindings, OPENAI_MODEL: "" })).toBeUndefined();
   expect(providerConfig({ ...bindings, CALL_BRAIN_MODEL: "fast", CALL_BRAIN_FALLBACK_MODEL: "fast" })?.models).toEqual(["fast"]);
   expect(providerConfig({ ...bindings, CALL_BRAIN_PROVIDER: "anthropic", ANTHROPIC_API_KEY: crypto.randomUUID() })?.models)
-    .toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
+    .toEqual(["existing-model"]);
+});
+
+it.each([undefined, "old", AI_CONSENT_VERSION])("未許可の版では設定と予備があっても通話をAnthropicへ送らない %s", async version => {
+  const config = { ...bindings, CALL_BRAIN_PROVIDER: "anthropic", ANTHROPIC_API_KEY: crypto.randomUUID(),
+    CALL_BRAIN_MODEL: "not-authorized", CALL_BRAIN_FALLBACK_MODEL: "not-authorized-alt" };
+  const request = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(sse([delta("そっか。"), "[DONE]"]));
+  await collect(config, input, 0, version);
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/chat/completions");
+  const body = z.string().parse(request.mock.calls[0]?.[1]?.body);
+  expect(JSON.parse(body)).toMatchObject({ model: "existing-model", store: false });
+  expect(body).not.toContain(AI_CONSENT_VERSION);
+  expect(providerConfig(config, version)).toEqual({ claude: false, models: ["existing-model"] });
+  expect(providerConfig({ ...config, OPENAI_API_KEY: "" }, version)).toBeUndefined();
+  expect(providerConfig({ ...config, OPENAI_MODEL: "" }, version)).toBeUndefined();
 });
 
 it("可変のデータは固定の指示と分け、文字の途中で割れた UTF-8 を復元する", async () => {
@@ -45,12 +61,18 @@ it("可変のデータは固定の指示と分け、文字の途中で割れた 
   expect(requests[1]).toMatchObject({ model: "explicit-alternate", tool_choice: "none" });
 });
 
-it("明示した場合だけ Anthropic Messages を使い、道具の呼び出しと結果を変換する", async () => {
+it("通話の送信を許可した版で同意した場合だけ Anthropic Messages の道具を変換する", async () => {
+  expect(ANTHROPIC_CALL_VERSIONS).toEqual([]);
+  vi.spyOn(ANTHROPIC_CALL_VERSIONS, "includes").mockImplementation(version => version === AI_CONSENT_VERSION);
   const configured = { ...bindings, CALL_BRAIN_PROVIDER: "anthropic", ANTHROPIC_API_KEY: crypto.randomUUID(),
     CALL_BRAIN_MODEL: "primary", CALL_BRAIN_FALLBACK_MODEL: "alternative" };
-  expect(providerConfig({ ...bindings, CALL_BRAIN_PROVIDER: "anthropic" })).toBeUndefined();
+  expect(providerConfig({ ...bindings, CALL_BRAIN_PROVIDER: "anthropic" }, AI_CONSENT_VERSION)).toBeUndefined();
   expect(providerConfig({ ...configured, CALL_BRAIN_PROVIDER: "invalid" })).toBeUndefined();
-  expect(providerConfig(configured)).toEqual({ claude: true, models: ["primary", "alternative"] });
+  expect(providerConfig(configured, "old")?.claude).toBe(false);
+  expect(providerConfig(configured)?.claude).toBe(false);
+  expect(providerConfig(configured, AI_CONSENT_VERSION)).toEqual({ claude: true, models: ["primary", "alternative"] });
+  expect(providerConfig({ ...bindings, CALL_BRAIN_PROVIDER: "anthropic", ANTHROPIC_API_KEY: crypto.randomUUID() }, AI_CONSENT_VERSION)?.models)
+    .toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
   const call = { name: "recall", id: "lookup", arguments: '{"query":"図"}' };
   const messages = [...input.lines,
     { role: "assistant", content: [{ type: "tool_use", name: "recall", id: "lookup", input: { query: "図" } }] },
@@ -68,7 +90,7 @@ it("明示した場合だけ Anthropic Messages を使い、道具の呼び出�
       { type: "message_delta", delta: { stop_reason: "tool_use" } }, { type: "message_stop" },
     ]));
   });
-  expect(await collect(configured, { ...input, exchanges: [{ call, result: {} }] }, 1)).toEqual([
+  expect(await collect(configured, { ...input, exchanges: [{ call, result: {} }] }, 1, AI_CONSENT_VERSION)).toEqual([
     { type: "cache", tokens: 32 }, { type: "tool", index: 0, id: "suggest", name: "propose" },
     { type: "tool", index: 0, args: "{}" },
   ]);

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { TOOLS } from "./agent-tools";
+import { AI_CONSENT_VERSION } from "./ai-consent";
 import type { Env } from "./env";
 import { HttpError } from "./http";
 
@@ -16,11 +17,17 @@ export interface ChatInput {
   allowTools: boolean;
 }
 
-export function providerConfig(env: Env) {
+export const ANTHROPIC_CALL_VERSIONS: readonly string[] = [];
+
+export function providerConfig(env: Env, consentVersion?: string) {
   const provider = env.CALL_BRAIN_PROVIDER?.trim() || "openai";
   if (provider !== "openai" && provider !== "anthropic") return;
-  const claude = provider === "anthropic";
+  const claude = provider === "anthropic" && consentVersion === AI_CONSENT_VERSION && ANTHROPIC_CALL_VERSIONS.includes(consentVersion);
   if (!(claude ? env.ANTHROPIC_API_KEY : env.OPENAI_API_KEY)?.trim()) return;
+  if (provider === "anthropic" && !claude) {
+    const model = env.OPENAI_MODEL.trim();
+    return model ? { claude, models: [model] } : undefined;
+  }
   const model = env.CALL_BRAIN_MODEL?.trim() || (claude ? "claude-haiku-5-5" : env.OPENAI_MODEL.trim());
   if (!model) return;
   const alternate = env.CALL_BRAIN_FALLBACK_MODEL?.trim() || (claude ? "claude-sonnet-5-5" : "");
@@ -154,8 +161,8 @@ function* decodeFrame(frame: string, claude: boolean): Generator<StreamPart, boo
   return false;
 }
 
-export async function* streamChat(env: Env, input: ChatInput, attempt: number, signal: AbortSignal): AsyncGenerator<StreamPart> {
-  const config = providerConfig(env);
+export async function* streamChat(env: Env, input: ChatInput, attempt: number, signal: AbortSignal, consentVersion?: string): AsyncGenerator<StreamPart> {
+  const config = providerConfig(env, consentVersion);
   const model = config?.models[attempt];
   if (!config || !model) throw failure();
   const { claude } = config;

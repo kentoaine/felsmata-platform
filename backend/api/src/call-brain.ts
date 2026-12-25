@@ -1,6 +1,7 @@
 import type { EngineInput } from "@felsmata/rhythm";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
+import { AI_CONSENT_VERSION } from "./ai-consent";
 import type { ToolResponse } from "./call-brain-answer";
 import { confirmedProposals, heardHistory, type GeneratedTurn } from "./call-brain-history";
 import type { CheckedEffect } from "./call-brain-plan";
@@ -35,7 +36,7 @@ export function callAgent(env: Env, supported: boolean, short: boolean, consent:
   const brief = env.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID?.trim();
   if (summary && (summary === normal || summary === brief)) return current;
   const agent = normal === brief ? undefined : short ? brief : normal;
-  if (agent && agent !== current.agent && agent !== summary && consent && env.CALL_BRAIN && sharedSecret(env) && providerConfig(env)) {
+  if (agent && agent !== current.agent && agent !== summary && consent && env.CALL_BRAIN && sharedSecret(env) && providerConfig(env, AI_CONSENT_VERSION)) {
     return { agent, custom: true };
   }
   return summary ? { agent: summary, custom: false } : current;
