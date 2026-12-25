@@ -3,6 +3,7 @@ import { CONFIRM_OFFER, CONFIRM_TIME, explicitYes } from "./call-brain-history";
 import { agreement, availability, completed, QUIET_QUESTION, quietIntent, replyText, requestedTime, shortReply, TIME_QUESTION, vagueTime } from "./call-brain-intent";
 import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
+import { callerReply } from "./call-speech";
 import { compact } from "./placement-rule";
 
 const farewell = /^(?:うん|はい|(?:それ)?じゃあ?|ありがとう)*(?:またね|じゃあ?ね|じゃあ?また|また(?:あと|後)でね|さようなら|おやすみ(?:なさい)?|バイバイ|ばいばい)(?:うん|じゃあ?|ありがとう)*$/u;
@@ -20,16 +21,22 @@ export function requestsQuiet(text: string) {
 export function quietInCall(lines: readonly string[]) {
   const question = compact("キャラクター:" + QUIET_QUESTION);
   let asked = false;
+  let requested = false;
+  let other = false;
   for (const line of lines) {
     const value = compact(line);
     if (!value) continue;
     if (value.startsWith("本人:")) {
       const reply = value.slice(3);
-      if (requestsQuiet(reply) || (asked && explicitYes(reply))) return true;
+      if (requestsQuiet(reply) || (asked && explicitYes(reply))) requested = true;
+      else {
+        const said = callerReply(line);
+        if (said && quietIntent(said) === "no") other = true;
+      }
     }
     asked = value === question;
   }
-  return false;
+  return { requested, only: requested && !other };
 }
 
 export function shortRemaining(call: Pick<TurnContext, "short" | "firstReplyAt">) {
@@ -65,7 +72,7 @@ export async function shortTurn(answer: Answer) {
     closeShort(answer);
     return;
   }
-  if (/^(?:いいえ|ううん|まだ|違う)$/u.test(text)) {
+  if (/^(?:いいえ|いえ|いや|ううん|まだ|違う|ちがう)$/u.test(text)) {
     if (replyingToOffer) {
       closeShort(answer, "分かった。");
       return;

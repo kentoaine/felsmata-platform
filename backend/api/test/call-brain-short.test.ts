@@ -258,6 +258,22 @@ it("行動の声かけでの断りだけを、その行動の「今はしない�
   expect(notStarted).toHaveBeenCalledExactlyOnceWith({ actionId: target.actionId });
 });
 
+it.each([["別れの一言が続いた", false], ["3分を過ぎてから終了が届いた", true]] as const)(
+  "断ったあとに%sときも、その行動の「今はしない」を一度だけ記録する", async (_, late) => {
+    const { turn, session, bindings, brain } = await brief("action");
+    const target = session.plan?.target;
+    assert(target && "actionId" in target);
+    const notStarted = vi.fn(() => Promise.resolve("keep"));
+    Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => ({ notStarted }) } });
+    const lines = [character(session.opening), human("今ちょっと")];
+    const reply = await turn(...lines);
+    if (late) vi.spyOn(Date, "now").mockReturnValue(session.expiresAt);
+    else await turn(...lines, character(reply.text), human("うん、ごめんね"));
+    await brain.finish(session.userId, session.callId);
+    await brain.finish(session.userId, session.callId);
+    expect(notStarted).toHaveBeenCalledExactlyOnceWith({ actionId: target.actionId });
+  });
+
 it("「運転中」で終えた通話は、対象の行動と断った時刻を次の声かけに引き継ぐ", async () => {
   vi.spyOn(Date, "now").mockReturnValue(start);
   const { turn, session, bindings, brain } = await brief("action");
@@ -299,13 +315,25 @@ it.each(["夜にやる", "明日の朝やる"])("聞き返しの前の「%s」�
   expect(reply.text).toContain("締切");
 });
 
-it.each(["終わったかも", "しつこい"])("「%s」の確認に対する否定を、行動の断りと混同しない", async text => {
-  const { turn, records } = await brief("action");
-  const first = human(text);
-  const question = await turn(first);
-  const reply = await turn(first, character(question.text), human("いいえ"));
-  expect(records()[1]?.declined).toBeUndefined();
-  expect(reply.text).not.toMatch(/ありがとう|通知だけ/u);
+it.each(["終わったかも", "しつこい"].flatMap(text => ["いいえ", "いや", "いえ", "ちがう"].map(denial => [text, denial] as const)))(
+  "「%s」の確認に対する「%s」を、行動の断りと混同しない", async (text, denial) => {
+    const { turn, records } = await brief("action");
+    const first = human(text);
+    const question = await turn(first);
+    const reply = await turn(first, character(question.text), human(denial));
+    expect(records()[1]?.declined).toBeUndefined();
+    expect(reply.text).toBe("分かった。");
+    expect(reply.tools).toEqual([]);
+  });
+
+it.each(["いいえ", "いや", "いえ"])("案への「%s」は案を見送って終えるだけで、行動の断りとして記録しない", async denial => {
+  const { turn, session, records } = await brief("action");
+  const lines = [character(session.opening), human("15 分後にする")];
+  const offer = await turn(...lines);
+  expect(offer.text).toMatch(/この案でいい？$/u);
+  const reply = await turn(...lines, character(offer.text), human(denial));
+  expect(reply.text).toBe("分かった。");
+  expect(records().some(row => row.declined)).toBe(false);
 });
 
 it.each([

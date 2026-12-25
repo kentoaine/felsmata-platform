@@ -1,4 +1,5 @@
 import { afterEach, assert, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { requestsQuiet } from "../src/call-brain-short";
 import { character, human, liveCall } from "./call-brain-worker";
 import { request, userId } from "./group-request";
@@ -78,10 +79,26 @@ function legacy(startedAt: number, endedAt?: number) {
   db.mockImplementation((url, init) => url.hostname === "api.openai.com"
     ? Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items: [] }) } }] })
     : fallback(url, init));
-  return (transcript: string, scheduler: object) => request("POST", "/v1/calls/" + id + "/finish", { transcript }, {
+  const finish = (transcript: string, scheduler: object) => request("POST", "/v1/calls/" + id + "/finish", { transcript }, {
     bindings: { OPENAI_API_KEY: "fixture", OPENAI_MODEL: "model", CALL_SCHEDULER: { idFromName: () => userId, get: () => scheduler } },
   });
+  return Object.assign(finish, { summarized: () => db.mock.calls.some(([url]) => url.hostname === "api.openai.com") });
 }
+
+it.each([
+  ["本人: 電話せんといて", false],
+  [`本人: もしもし\n本人: しつこい\nキャラクター: ${ask}\n本人: うん`, false],
+  ...["ええよ", "そうして", "オッケー"].map(reply => [`本人: しつこい\nキャラクター: ${ask}\n本人: ${reply}`, false] as const),
+  ["本人: 原稿を書く\n本人: 電話は明日にして", true],
+  [`本人: しつこい\nキャラクター: ${ask}\n本人: ええよ\n本人: 原稿は明日書く`, true],
+] as const)("電話を控える頼みとその確認への返事だけの通話は、要約に送らずに閉じる %s", async (transcript, summarized) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const call = legacy(start);
+  const response = await call(transcript, { quietFromCall: () => Promise.resolve("2026-12-08") });
+  const closed = z.object({ quietPlanDate: z.string(), call: z.object({ ended_at: z.string() }) }).safeParse(await response.json());
+  expect(closed.data?.quietPlanDate).toBe("2026-12-08");
+  expect(call.summarized()).toBe(summarized);
+});
 
 it.each([
   ["本人: 電話せんといて", true],

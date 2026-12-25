@@ -26,7 +26,7 @@ const clear = [
   "いいよ、お願い", "うん、それでいい", "お願いします！", "うん、その時間でお願い", "了解しました", "はい、その時刻でいいです",
   "その案でお願いしますね", "おっけー",
 ];
-const confirm = ["はいはい", "大丈夫", "いいね", "そうかも", "うん、でもちょっと不安", "うん…でも", "その時間でいいかも", "分かったかも"];
+const confirm = ["はいはい", "大丈夫", "いいね", "そうかも", "うん、でもちょっと不安", "うん…でも", "その時間でいいかも", "分かったかも", "迷う"];
 const repeat = ["うーん", "うん？", "はい？", "ええ", "えっ、何時って？", "えっ、もう一回？",
   "うーん、どうしようかな", "それにするってこと？", "うん、それでいいのかな？", "うーん、でもどうしよう"];
 
@@ -54,8 +54,9 @@ for (const short of [true, false]) {
     expect(records().some(t => t.confirmed)).toBe(false);
     const yes = await turn(...lines, character(question.text), human("うん"));
     expect(yes.tools[0]?.function.name).toBe("note_item");
-    expect(await review(line + "\nキャラクター: " + question.text + "\n本人: うん"))
-      .toMatchObject([{ candidateId: candidate.id, effect: candidate.effect }]);
+    const agreed = await review(line + "\nキャラクター: " + question.text + "\n本人: うん");
+    expect(agreed).toMatchObject([{ candidateId: candidate.id, effect: candidate.effect }]);
+    expect(agreed?.[0]?.needsConfirmation).toBeUndefined();
     expect(await review(line + "\nキャラクター: ほかにある？\n本人: うん")).toEqual([]);
     expect(model).not.toHaveBeenCalled();
   });

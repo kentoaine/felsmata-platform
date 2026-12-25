@@ -61,6 +61,7 @@ export type StoredCall = Pick<CallSession, "userId" | "callId"> & { context: Tur
 type ReviewSession = Pick<CallSession, "userId" | "callId"> & {
   finishBy: number;
   tasks: Pick<CallSession["tasks"][number], "id" | "updated">[];
+  declined?: string;
 };
 const FINISH_WINDOW = 24 * 60 * MINUTE;
 const RECORD_LIMIT = 128;
@@ -73,6 +74,11 @@ function callMetrics(records: GeneratedTurn[], earlier?: CallMetrics): CallMetri
     replaced: records.reduce((count, row) => count + row.metrics.replaced, earlier?.replaced ?? 0),
     usedFallback: !!earlier?.usedFallback || records.some(row => row.metrics.usedFallback),
   };
+}
+
+function declinedAction(context: TurnContext, records: GeneratedTurn[]) {
+  const target = context.plan?.target;
+  return target && "actionId" in target && records.some(row => row.declined) ? target.actionId : undefined;
 }
 
 export class CallBrain extends DurableObject<Env> {
@@ -96,9 +102,9 @@ export class CallBrain extends DurableObject<Env> {
     if (!("context" in session) || now < session.context.expiresAt) return session;
     this.#engine = undefined;
     const { userId, callId, context } = session;
-    const retained: ReviewSession = { userId, callId, finishBy,
-      tasks: context.tasks.map(({ id, updated }) => ({ id, updated })) };
     const records = await txn.get<GeneratedTurn[]>("records");
+    const retained: ReviewSession = { userId, callId, finishBy,
+      tasks: context.tasks.map(({ id, updated }) => ({ id, updated })), declined: declinedAction(context, records ?? []) };
     if (records) await txn.put("records", records.map(({ text, proposal, confirmed, metrics }) =>
       ({ text: proposal ? text : "", proposal, confirmed, metrics })));
     await txn.put("session", retained);
@@ -189,8 +195,7 @@ export class CallBrain extends DurableObject<Env> {
       if (session?.userId !== userId || session.callId !== callId) return;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       const summary = callMetrics(records, await txn.get<CallMetrics>("earlierMetrics"));
-      const target = "context" in session ? session.context.plan?.target : undefined;
-      const declined = target && "actionId" in target && records.at(-1)?.declined ? target.actionId : undefined;
+      const declined = "context" in session ? declinedAction(session.context, records) : session.declined;
       await this.#clear(txn);
       return { summary, declined };
     });

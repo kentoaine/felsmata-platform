@@ -119,8 +119,9 @@ export function heardOffers(transcript: string) {
   const lines = transcript.split("\n").map(compact).filter(Boolean);
   const heard = new Map<string, { order: number; needsConfirmation?: true }>();
   let latest: string | undefined;
+  let agreedAt = -1;
   for (const [order, line] of lines.entries()) {
-    if (line.startsWith("本人:") && latest) {
+    if (line.startsWith("本人:") && latest && order > agreedAt) {
       const revoke = cancellation(line.slice(3), !!lines[order - 1]?.startsWith("本人:"));
       if (revoke === "yes") {
         heard.delete(latest);
@@ -137,14 +138,19 @@ export function heardOffers(transcript: string) {
     if (!next?.startsWith("本人:")) continue;
     const reply = next.slice(3);
     let response = agreement(reply);
+    let answered = order + 1;
     if (response === "uncertain") {
       const check = compact("キャラクター:" + checkOffer(text, reply));
       const answer = lines[order + 3];
-      if (lines[order + 2] === check && answer?.startsWith("本人:")) response = agreement(answer.slice(3));
+      if (lines[order + 2] === check && answer?.startsWith("本人:")) {
+        response = agreement(answer.slice(3));
+        answered = order + 3;
+      }
     }
     if (response === "yes") {
       heard.set(text, { order });
       latest = text;
+      agreedAt = answered;
     }
   }
   return heard;

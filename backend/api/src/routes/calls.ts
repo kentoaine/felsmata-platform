@@ -13,7 +13,6 @@ import { brainFor, callAgent, callBrainToken as brainTokenField, startBrain } fr
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind } from "../call-brain-context";
 import { recoverOffers } from "../call-brain-recovery";
 import { prepareCall, voiceVariables } from "../call-brain-session";
-import { quietIntent } from "../call-brain-intent";
 import { quietInCall } from "../call-brain-short";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { actionProgress, spokenProgress } from "../call-progress";
@@ -613,7 +612,7 @@ export const calls = new Hono<AppEnv>()
     const local = slot && input.supportsOneOffPlans ? localOneOff(callId, "予定", slot.start, slot.end, callId) : undefined;
     const quiet = quietInCall(lines);
     // 静かな日を置くかどうかは、送り直しでも予約側が通話ごとに一度だけ決める。
-    const quietDay = () => quiet ? schedulerFor(c.env, userId).quietFromCall(callId, at) : undefined;
+    const quietDay = () => quiet.requested ? schedulerFor(c.env, userId).quietFromCall(callId, at) : undefined;
     if (started.ended_at) {
       // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。
       const [items, quietPlanDate] = await Promise.all([
@@ -665,7 +664,7 @@ export const calls = new Hono<AppEnv>()
     const savedTexts = new Set(known.memories.map(row => memoryKey(row.body)));
     const repeated = !noted.length && !!input.transcript.trim() && (caller?.replies ?? lines).every(line =>
       line.split(/[。！？!?]/u).every(part => !part.trim() || savedTexts.has(memoryKey(part))));
-    const quietOnly = quiet && !noted.length && caller?.replies.every(reply => quietIntent(reply) !== "no");
+    const quietOnly = quiet.only && !noted.length;
     if (prompt?.options || previous || caller?.hasContent === false || quietOnly || (progress?.only && !noted.length) || repeated) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...plans];
