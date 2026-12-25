@@ -1,4 +1,4 @@
-import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { app } from "../src/index";
 import { env, fakeDb, request, userId } from "./group-request";
 
@@ -122,76 +122,25 @@ it.each([
 const consent = {
   muripo_judge_version: "muripo-jev-v1", muripo_judge_at: iso(-60), muripo_generate_version: null, muripo_generate_at: null,
 };
-const bindings = { TYPESAFE_API_KEY: "fixture" };
-
-function prepareChoice(change: object = {}) {
-  const first = { ...meeting(45, 90, group), id: "00000000-0000-4000-8000-000000000001" };
-  const second = { ...first, id: "00000000-0000-4000-8000-000000000002" };
-  prepare([shared], [second, first], [due("2026-12-27")], [{ ...consent, ...change }]);
-  const dbFetch = fetch;
-  const upstream = vi.fn<(url: string, init: RequestInit) => Promise<Response>>().mockResolvedValue(Response.json({
-    model: "jev-1.13.0", answers: { short_group: {
-      type: "choice", choice: "decline", probabilities: { decline: 1, async: 0, reschedule: 0 }, confidence: 1,
-    } },
-  }));
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
-    new URL(url).origin === env.SUPABASE_URL ? dbFetch(url, init) : upstream(url, init));
-  return { upstream, first, second };
-}
-
-it("同意時の Jev に長さと人数の区分だけをまとめて渡し、提案の種類だけを採用する", async () => {
-  const { upstream, first, second } = prepareChoice();
-  const result = await request("GET", decline, undefined, { bindings });
-  expect(await result.json()).toMatchObject([
-    { meetingId: first.id, suggestion: "decline", reason: "capacity_low" },
-    { meetingId: second.id, suggestion: "decline", reason: "capacity_low" },
-  ]);
-  expect(upstream).toHaveBeenCalledOnce();
-  const [url, init] = upstream.mock.calls[0] ?? [];
-  expect(url).toBe("https://api.typesafe.ai/v1/systemone");
-  assert(typeof init?.body === "string");
-  const text = init.body;
-  expect(JSON.parse(text)).toMatchObject({ state: { short_group: { duration: "short", people: "group" } } });
-  for (const value of [groupId, userId, first.id, first.title, "2026-", "low", "sleep", "level", "meeting_url"]) {
-    expect(text).not.toContain(value);
-  }
-});
-
-it.each([{ muripo_judge_version: null }, { muripo_judge_at: iso(-180 * 1440) }, { muripo_judge_at: iso(1) }])(
-  "未同意・期限外では Jev を呼ばず規則で選ぶ %j", async change => {
-    const { upstream } = prepareChoice(change);
+it.each([consent, { ...consent, muripo_judge_version: null }, { ...consent, muripo_judge_at: iso(-180 * 1440) }])(
+  "辞退候補の一覧は選んでいない会議を外部に送らず、同意や利用枠も読まない %#", async profile => {
+    const first = { ...meeting(45, 90, group), id: "00000000-0000-4000-8000-000000000001" };
+    const second = { ...first, id: "00000000-0000-4000-8000-000000000002" };
+    const db = prepare([shared], [second, first], [due("2026-12-27")], [profile]);
+    const dbFetch = fetch;
+    const upstream = vi.fn().mockResolvedValue(Response.json({}));
+    vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
+      new URL(url).origin === env.SUPABASE_URL ? dbFetch(url, init) : upstream(url, init));
+    const limit = vi.fn().mockResolvedValue({ success: true });
+    const bindings = { TYPESAFE_API_KEY: "fixture", GROUP_LIMITER: { limit } };
     const result = await request("GET", decline, undefined, { bindings });
-    expect(await result.json()).toMatchObject([{ suggestion: "async" }, { suggestion: "async" }]);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject([
+      { meetingId: first.id, suggestion: "async", reason: "capacity_low" },
+      { meetingId: second.id, suggestion: "async", reason: "capacity_low" },
+    ]);
     expect(upstream).not.toHaveBeenCalled();
+    expect(limit).not.toHaveBeenCalled();
+    expect(db.mock.calls.some(([url]) => url.pathname.endsWith("/fm_profiles"))).toBe(false);
   },
 );
-
-it("Jev が判定できなくても同じ順で候補を返す", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const { upstream, first, second } = prepareChoice();
-  upstream.mockResolvedValueOnce(new Response(null, { status: 503 }));
-  const result = await request("GET", decline, undefined, { bindings });
-  expect(await result.json()).toMatchObject([
-    { meetingId: first.id, suggestion: "async" }, { meetingId: second.id, suggestion: "async" },
-  ]);
-});
-
-it("同意の読み取りに失敗しても、Jev を呼ばずに規則で候補を返す", async () => {
-  const { upstream } = prepareChoice();
-  const dbFetch = fetch;
-  vi.stubGlobal("fetch", (url: string, init: RequestInit) => new URL(url).pathname === "/rest/v1/fm_profiles"
-    ? Promise.resolve(new Response(null, { status: 503 })) : dbFetch(url, init));
-  const result = await request("GET", decline, undefined, { bindings });
-  expect(result.status).toBe(200);
-  expect(await result.json()).toMatchObject([{ suggestion: "async" }, { suggestion: "async" }]);
-  expect(upstream).not.toHaveBeenCalled();
-});
-
-it("判定回数を確認できないときは外部に送信しない", async () => {
-  const { upstream } = prepareChoice();
-  const limiter = { limit: () => Promise.reject(new Error("unavailable")) };
-  const result = await request("GET", decline, undefined, { bindings: { ...bindings, GROUP_LIMITER: limiter } });
-  expect(result.status).toBe(200);
-  expect(await result.json()).toMatchObject([{ suggestion: "async" }, { suggestion: "async" }]);
-  expect(upstream).not.toHaveBeenCalled();
-});

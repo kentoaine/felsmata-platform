@@ -19,11 +19,11 @@ function setup(life: string, consent: boolean) {
     ai_consent_version: consent ? AI_CONSENT_VERSION : null, ai_consent_at: consent ? at : null,
   };
   const captures: unknown[] = [];
-  const outbound: { url: string; data: string }[] = [];
+  const outbound: string[] = [];
   const receipts = new Set<string>();
   fakeDb().mockImplementation((url, init) => {
     if (url.origin !== env.SUPABASE_URL) {
-      outbound.push({ url: url.hostname, data: z.string().parse(init.body) });
+      outbound.push(url.hostname);
       return Response.json({});
     }
     if (url.pathname.endsWith("/fm_profiles")) {
@@ -61,11 +61,10 @@ it("プロフィールの場所・時間・進め方は未同意でも本人の�
   ] }]);
 });
 
-it("以前に書いたプロフィールの初読では、同意があっても本文はどの AI にも送らない", async () => {
+it("GET /v1/me の初読は同意とすべての鍵があっても DB 以外に要求を出さない", async () => {
   const { captures, outbound } = setup("空想研究会の会員", true);
   expect((await request("GET", "/v1/me", undefined, { bindings })).status).toBe(200);
-  expect(outbound.map(call => call.url)).toEqual(["api.typesafe.ai"]);
-  expect(outbound[0]?.data).not.toContain("空想研究会");
+  expect(outbound).toEqual([]);
   expect(captures).toMatchObject([{ p_items: [{ kind: "project", statement: "空想研究会の会員", confidence: 0 }] }]);
 });
 

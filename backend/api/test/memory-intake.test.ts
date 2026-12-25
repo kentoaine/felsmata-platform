@@ -24,6 +24,17 @@ function jev(choice: string, low = false) {
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
+it("現在の同意と鍵があっても種類を外部に尋ねず、入力から決めた種類で確認する", async () => {
+  const upstream = vi.fn().mockResolvedValue(jev("discard"));
+  vi.stubGlobal("fetch", upstream);
+  const results = await intake(env, { ...options, candidates: [seed, { ...seed, kind: "work_style", statement: "図から描く" }] });
+  expect(upstream).not.toHaveBeenCalled();
+  expect(results).toMatchObject([
+    { status: "pending", item: { kind: "project", confidence: 0 } },
+    { status: "pending", item: { kind: "work_style", confidence: 0 } },
+  ]);
+});
+
 it("完全一致、健康、連絡先、指示文はモデルに尋ねず、確認待ちに置かない", async () => {
   const upstream = vi.fn();
   vi.stubGlobal("fetch", upstream);

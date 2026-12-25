@@ -386,7 +386,7 @@ it("照合で取得した元の記憶は本人の確認用に限り、接続し�
   expect(JSON.stringify(answer)).not.toContain(earlier.id);
 });
 
-it("Jev が用事と判定した共有は本文を外部 AI に渡さずタスクの受信箱で確かめる", async () => {
+it("共有された前提を今の同意で Jev に渡さず、確認待ちの前提として残す", async () => {
   const task = "新しい図を描く";
   const probabilities = { place_preference: 0, time_preference: 0, routine: 0, commitment: 0, fact: 0, way: 0, task: 1, discard: 0 };
   const { call, calls } = connection({
@@ -396,10 +396,8 @@ it("Jev が用事と判定した共有は本文を外部 AI に渡さずタス�
   }, { SUPABASE_SERVICE_ROLE_KEY: "fixture", TYPESAFE_API_KEY: "fixture", SARASHINA_API_KEY: "fixture" });
   const result = await read(await call("share_context", { items: [{ kind: "project", statement: task, basis: "user_said" }] }));
   expect(result.structuredContent).toEqual({ results: [{ status: "created" }] });
-  expect(calls.map(entry => entry.name)).toEqual(["fm_mcp_intake_memories", "jev", "fm_mcp_share_context", "fm_mcp_propose_tasks"]);
-  expect(JSON.stringify(calls[1])).not.toContain(task);
-  expect(calls[2]?.args.p_items).toEqual([null]);
-  expect(calls[3]?.args).toMatchObject({ p_candidates: [{ title: task }], p_queries: null });
+  expect(calls.map(entry => entry.name)).toEqual(["fm_mcp_intake_memories", "fm_mcp_share_context"]);
+  expect(calls[1]?.args.p_items).toMatchObject([{ statement: task, kind: "project", confidence: 0 }]);
 });
 
 it("同意がなければJevを呼ばず、先頭8件を低い確信度で保存し超過分はlimitにする", async () => {
