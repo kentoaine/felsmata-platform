@@ -3,26 +3,11 @@ import { assert, expect, it } from "vitest";
 import { summarizeCall, type EarlierPlacement } from "../src/call-brain-context";
 import { checkedPlan, trialPlan } from "../src/call-brain-plan";
 import { checkSentence, splitSentences } from "../src/call-brain-speech";
-import { buildDayPlan } from "../src/day-plan";
-import { fakeNode } from "./fake-task-tree";
-import { instant, studentDay } from "./student-day";
-import { taskRow } from "./task-tree-api";
-
-async function setup() {
-  const task = taskRow({ title: "原稿", load: "light", due_at: instant("09:55") });
-  const node = fakeNode(task, "図を選ぶ", { minutes: 20, minutes_source: "stated", splittable: false });
-  const input = {
-    ...studentDay("09:00", "usual"), tasks: [task], events: [{ title: "非公開の用件", start: instant("10:00"), end: instant("11:00") }],
-    future: { through: "2026-12-09", calendarChecked: true, busy: [] },
-  };
-  const plan = await buildDayPlan(input, "call");
-  assert(plan.callProjection);
-  const projection = plan.callProjection;
-  return { projection, task, node, events: input.events };
-}
+import { exampleCallDay } from "./call-brain-fixture";
+import { instant } from "./student-day";
 
 it("そのままの案で間に合うときも、先送りで生じる不足と元の開始を検査して返す", async () => {
-  const { projection } = await setup();
+  const { projection } = await exampleCallDay();
   const original = structuredClone(projection);
   const plan = checkedPlan(projection);
   const candidate = plan.candidates[0];
@@ -38,7 +23,7 @@ it("そのままの案で間に合うときも、先送りで生じる不足と�
 });
 
 it("曖昧な日時や複数の時刻を推測せず、先送りが収まるときは再配置を示す", async () => {
-  const { projection } = await setup();
+  const { projection } = await exampleCallDay();
   const plan = checkedPlan(projection);
   for (const line of ["あとで", "朝", "明日か明後日", "9時と10時", "10分後か15分後", "25時"]) {
     expect(trialPlan(plan, "t1", "postpone", line).outcome).toBe("unknown");
@@ -49,7 +34,7 @@ it("曖昧な日時や複数の時刻を推測せず、先送りが収まると�
 });
 
 it("不足がある予定は断言せず、全期間で不足がなくなる締切変更だけを仮定の形で示す", async () => {
-  const { projection } = await setup();
+  const { projection } = await exampleCallDay();
   const engine = { ...projection.engine, tasks: projection.engine.tasks.map(task => ({ ...task, dueAt: Date.parse(instant("09:05")) })) };
   const plan = checkedPlan({ engine, ...projectSchedule(engine) });
   expect(plan.candidates.some(c => c.kind === "start")).toBe(false);
@@ -62,7 +47,7 @@ it("不足がある予定は断言せず、全期間で不足がなくなる締�
 });
 
 it("終了時刻を越しただけでは完了とせず、配置を重複なく数えて明日以降の順を伝える", async () => {
-  const { projection, node, task, events } = await setup();
+  const { projection, node, task, events } = await exampleCallDay();
   const engine = { ...projection.engine, days: projection.engine.days.map((day, index) =>
     index ? day : { ...day, free: [], freeMinutes: 0 }),
     tasks: projection.engine.tasks.map(t => ({ ...t, dueAt: Date.parse("2026-12-09T18:00:00+09:00") })),
@@ -78,7 +63,7 @@ it("終了時刻を越しただけでは完了とせず、配置を重複なく�
 });
 
 it("予定前は次の予定の時刻と、その前に収まる一歩だけにする", async () => {
-  const { projection, events } = await setup();
+  const { projection, events } = await exampleCallDay();
   const input = { kind: "checkin", shortCallKind: "before_event", projection, events } as const;
   const summary = summarizeCall(input);
   expect(summary).toMatch(/10時.*予定.*図を選ぶ/u);
@@ -88,7 +73,7 @@ it("予定前は次の予定の時刻と、その前に収まる一歩だけに�
 });
 
 it("検査を通らない配置や危険な題名を読み上げず、候補 ID を作らない", async () => {
-  const { projection, events } = await setup();
+  const { projection, events } = await exampleCallDay();
   const block = projection.decision.blocks[0];
   assert(block);
   block.end = Date.parse(instant("23:30"));
