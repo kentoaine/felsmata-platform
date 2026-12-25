@@ -95,6 +95,11 @@ export function latestWorkStart(free: FreeWindow[], until: number, minutes: numb
   return -Infinity;
 }
 
+export function freeAtPlace(input: EngineInput, day: Workday, action: ActionWork) {
+  return action.place && input.places
+    ? input.places.filter(span => span.kind !== action.place).reduce<FreeWindow[]>(withoutInterval, day.free) : day.free;
+}
+
 export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], request: Request): Placed | undefined {
   const { task, action, fixed, must, budget, harder } = request;
   const need = needOf(action);
@@ -111,8 +116,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
     ...declined.map(d => d.until), fixed?.start ?? workFrom(input));
   const until = Math.min(cutoff(task), request.until ?? Infinity);
   if (remaining <= 0 || budget < minimum || from >= until || (fixed && fixed.start < from)) return;
-  const available = action.place && input.places
-    ? input.places.filter(span => span.kind !== action.place).reduce<FreeWindow[]>(withoutInterval, day.free) : day.free;
+  const available = freeAtPlace(input, day, action);
   const busy = blocks.map<Interval>(b => [b.start, b.end]);
   const open = busy.length
     ? available.flatMap(w => gaps(busy, w.start, w.end, 0).map(([start, end]) => ({ start, end }))) : available;

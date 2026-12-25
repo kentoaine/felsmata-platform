@@ -1,9 +1,11 @@
 import type { ActionWork } from "../action-work.js";
 import { model } from "../capacity/model.js";
-import { MINUTE } from "../time.js";
+import { ceilTo, MINUTE } from "../time.js";
 import { workFrom, type PlanningDays } from "./bands.js";
 import { addWork, emptyMinutes, type Minutes } from "./budget.js";
+import { freeAtPlace } from "./choice.js";
 import { cutoff } from "./deadlines.js";
+import { minimumPiece } from "./piece.js";
 import type { DayDecision, EngineInput, EngineTask } from "./types.js";
 
 const axes = ["total", "cognitive", "physical"] as const;
@@ -68,8 +70,16 @@ export function* scopes(input: EngineInput, task: EngineTask, decision: DayDecis
   const optional = task.actions.filter(a => a.skippable && !fixed.has(a.id));
   if (!optional.length) return;
   const blocked = new Set(decision.held.filter(h => h.taskId === task.id && h.why === "needs_breakdown").map(h => h.actionId));
+  const from = Math.max(workFrom(input), task.notBefore ?? -Infinity);
+  const until = cutoff(task);
   for (const action of task.actions) {
-    if (input.declined.some(d => d.actionId === action.id && d.until >= cutoff(task))) blocked.add(action.id);
+    const start = input.declined.reduce((s, d) => d.actionId === action.id ? Math.max(s, d.until) : s, from);
+    if (start >= until) blocked.add(action.id);
+    if (!action.place || !input.places?.length || fixed.has(action.id)) continue;
+    const minimum = minimumPiece(action) * MINUTE;
+    const possible = [days.today, ...days.future].some(day => freeAtPlace(input, day, action).some(w =>
+      ceilTo(Math.max(w.start, start), 5) + minimum <= Math.min(w.end, until)));
+    if (!possible) blocked.add(action.id);
   }
   if (optional.filter(a => blocked.has(a.id)).length < blocked.size) return;
   const need = requiredReduction(input, task, decision, blocked, days);

@@ -85,6 +85,31 @@ it("行動が40件でも、見積もりと余力から取り下げる必要が�
   expect(offers(early).find(a => a.kind === "scope")?.dropIds).toHaveLength(36);
 });
 
+it("全期間が自宅なら20件の最後にある外出2件を探索前に外す", () => {
+  const steps = Array.from({ length: 20 }, (_, i) => ({
+    ...action("a", 20, 1, i), skippable: true, after: [], place: i < 18 ? null : "away" as const,
+  }));
+  const engine = input({
+    days: [slot(0, 360), slot(1, 360)], tasks: [task("a", tomorrow, ...steps)],
+    places: [{ ...window(at(8), 36 * 60), kind: "home" }],
+  });
+  const choice = { kind: "scope" as const, taskId: "a", dropIds: ["a18", "a19"] };
+  expect(tryChange(engine, choice)).toMatchObject({ resolves: true, violations: [] });
+  const result = projectSchedule(engine).decision;
+  expect(result.alternatives).toContainEqual({ ...choice, resolves: true, shortageAfter: 0 });
+  expect(result.incompleteAlternativeTaskIds).toBeUndefined();
+});
+
+it("場所の情報が途中で切れた日の空きには外出を残せる", () => {
+  const engine = input({
+    days: [slot(0, 120)], tasks: [task("a", due,
+      { ...action("a", 20, 1), place: "away", skippable: true, after: [] },
+      { ...action("a", 80, 1, 1), skippable: true, after: [] })],
+    places: [{ ...window(at(9), 90), kind: "home" }],
+  });
+  expect(offers(engine).find(a => a.kind === "scope")?.dropIds).toEqual(["a1"]);
+});
+
 it.each(["cognitive", "physical"] as const)("不足が %s の上限なら、先に並んだ軽作業を残し、必要な重い分だけ外す", axis => {
   const steps = Array.from({ length: 22 }, (_, i) => {
     const step = action("a", 10, 1, i);
