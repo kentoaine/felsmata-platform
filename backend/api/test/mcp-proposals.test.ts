@@ -1,6 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { app } from "../src/index";
+import { reserveMcpQueries } from "../src/memory-background";
+import { embedMissingQueries, hashQueries } from "../src/query-embeddings";
+import { env as workerEnv } from "./ring-support";
 import { toolList } from "../src/mcp-tools";
 import { newSecret } from "../src/oauth";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
@@ -71,7 +74,11 @@ function fixture(options: {
     SUPABASE_SERVICE_ROLE_KEY: service, OPENAI_API_KEY: "", OPENAI_MODEL: "",
   }, work.ctx);
   const saved = () => calls.find(call => call.name === "fm_mcp_propose_tasks")?.args;
-  return { send, saved, calls, inputs, id, work, reservations, claims };
+  const approvedQueries = async (titles: string[], cached: { text_hash: string }[] = [], signal = AbortSignal.timeout(5000)) => {
+    const env = { ...await workerEnv("APPROVED"), SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: service, SARASHINA_API_KEY: options.key };
+    return embedMissingQueries(env, await hashQueries(titles), cached, signal, reserveMcpQueries(env, hash(token)));
+  };
+  return { send, saved, calls, inputs, id, work, reservations, claims, approvedQueries };
 }
 
 it("提案の入力仕様と定期実行の許可を公開し、add_task の条件を引き継がない", () => {
@@ -160,7 +167,7 @@ it.each([{ key: "" }, { key: "fixture", context: null }, { key: "fixture", conte
   if (!options.key) expect(state.calls).toHaveLength(2);
 });
 
-it("認可された題名だけを一度送って通話検索の問いを再利用し、出どころは埋め込まない", async () => {
+it("ai-v2 では MCP の確認前の題名を Sarashina に送らず、照合には既存のキャッシュだけを使う", async () => {
   const existing = "英語プレゼンの資料";
   const state = fixture({ key: "fixture", context: {
     ...context, titles: [existing, "通院の話", "宛先 test@example.invalid", "ＰＤＦ　を印刷", "PDF を印刷"],
@@ -169,29 +176,31 @@ it("認可された題名だけを一度送って通話検索の問いを再利�
   const response = await state.send([candidate, { ...candidate, title: "英語のスライド", reference: "again" },
     { ...candidate, title: "連絡先 test@example.invalid" }]);
   expect(response.status).toBe(200);
-  expect(state.inputs).toEqual([candidate.title, "PDF を印刷"]);
-  expect(state.reservations).toEqual([2]);
-  expect(state.calls[2]?.args).toMatchObject({ p_count: 2 });
-  expect(state.calls[2]?.args).not.toHaveProperty("p_user_id");
+  await state.work.finish();
+  expect(state.inputs).toEqual([]);
+  expect(state.reservations).toEqual([]);
+  expect(state.claims).toEqual([]);
+  expect(state.calls.map(row => row.name)).toEqual(["fm_mcp_auth", "fm_mcp_proposal_context", "fm_mcp_propose_tasks"]);
   expect(state.calls[1]).toMatchObject({ name: "fm_mcp_proposal_context", args: { p_titles: [candidate.title], p_model: EMBEDDING_MODEL } });
   const q = z.object({ model: z.literal(EMBEDDING_MODEL), hashes: z.string().array(),
     values: z.object({ text_hash: z.string(), embedding: z.number().array().length(1536) }).array() }).parse(state.saved()?.p_queries);
   expect(q.hashes).toEqual([candidate.title, existing, "PDF を印刷"].map(hash));
-  expect(q.values.map(value => value.embedding.slice(0, 2))).toEqual([[0.6, 0.8], [0.6, 0.8]]);
-  expect(q.values.map(value => value.text_hash)).toEqual(state.inputs.map(hash));
+  expect(q.values).toEqual([]);
   expect(JSON.stringify(await response.json())).not.toMatch(/hash|embedding|資料|連絡先|英語|example/);
 });
 
-it("10件の候補と既存の題名を8件ずつ予約し、残りの枠が少なければ取れた分だけ送信する", async () => {
+it("許可された検索用の題名は8件ずつ予約し、残りの枠が少なければ取れた分だけ送る", async () => {
   const titles = Array.from({ length: 16 }, (_, i) => "既存の用件" + String(i));
   const input = Array.from({ length: 10 }, (_, i) => ({ ...candidate, title: "新しい候補" + String(i) }));
   const state = fixture({ key: "fixture", slots: [8, 3], context: { ...context, titles } });
-  await state.send(input);
+  const values = await state.approvedQueries([...input.map(row => row.title), ...titles]);
   expect(state.reservations).toEqual([8, 8]);
+  expect(state.calls[0]?.args).toMatchObject({ p_count: 8 });
+  expect(state.calls[0]?.args).not.toHaveProperty("p_user_id");
   expect(state.inputs).toEqual([...input.map(row => row.title), titles[0]]);
-  const queries = z.object({ hashes: z.string().array(), values: z.unknown().array() }).parse(state.saved()?.p_queries);
-  expect(queries.hashes).toHaveLength(26);
-  expect(queries.values).toHaveLength(11);
+  expect(values).toHaveLength(11);
+  expect(values.map(value => value.text_hash)).toEqual(state.inputs.map(hash));
+  expect(values[0]?.embedding.slice(0, 2)).toEqual([0.6, 0.8]);
 });
 
 it.each([{ slots: [0] }, { service: false }])("送信枠がないときも許可済みのキャッシュで照合し、新規送信しない %#", async options => {
@@ -204,7 +213,7 @@ it.each([{ slots: [0] }, { service: false }])("送信枠がないときも許可
   });
 });
 
-it("全件が保存済みなら送信枠を使わず、登録されたタスクだけをバックグラウンド処理に渡す", async () => {
+it("全件が保存済みでも受信箱の候補をバックグラウンド処理に渡さない", async () => {
   const created = crypto.randomUUID();
   const results = [{ status: "duplicate", id: crypto.randomUUID() }, { status: "created", id: created }, { status: "limit" }];
   const cached = [candidate.title, ...context.titles].map(title => ({ text_hash: hash(title) }));
@@ -214,29 +223,23 @@ it("全件が保存済みなら送信枠を使わず、登録されたタスク�
   expect(reply).toMatchObject({ result: { structuredContent: { results } } });
   expect(state.inputs).toEqual([]);
   expect(state.reservations).toEqual([]);
-  expect(state.claims).toEqual([{ p_user_id: null, p_task_id: created }]);
+  expect(state.claims).toEqual([]);
 });
 
-it("予約の取得に失敗したら無予約で外部へ送らず文字照合を続ける", async () => {
+it("予約に失敗したときは許可済みの題名も送らない", async () => {
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   const state = fixture({ key: "fixture", reservationError: true });
-  const response = await state.send([candidate]);
+  await expect(state.approvedQueries([candidate.title, ...context.titles])).rejects.toThrow();
   expect(state.reservations).toEqual([2]);
   expect(state.inputs).toEqual([]);
-  expect(state.saved()?.p_queries).toBeNull();
-  expect(await response.json()).toMatchObject({ result: { isError: false } });
 });
 
-it("5秒の期限が予約中に切れたら、後から枠を取得しても題名を送信しない", async () => {
+it("予約中に期限が切れたら、後から枠を取得しても許可済みの題名を送信しない", async () => {
   const deadline = new AbortController();
-  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 5000 ? deadline.signal : new AbortController().signal);
   const state = fixture({ key: "fixture", onReservation: () => { deadline.abort(); } });
-  const response = await state.send([candidate]);
-  await state.work.finish();
+  await expect(state.approvedQueries([candidate.title, ...context.titles], [], deadline.signal)).rejects.toThrow();
   expect(state.reservations).toEqual([2]);
   expect(state.inputs).toEqual([]);
-  expect(state.saved()?.p_queries).toBeNull();
-  expect(await response.json()).toMatchObject({ result: { isError: false } });
 });
 
 it("失効や上流障害時に外部の本文を返さず、埋め込みが無い項目は文字で判定する", async () => {
@@ -246,7 +249,9 @@ it("失効や上流障害時に外部の本文を返さず、埋め込みが無�
   const state = fixture({ key: "fixture", fail: true });
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const response = await state.send([candidate]);
-  expect(error.mock.calls).toEqual(state.inputs.map(() => ["Sarashina", "embeddings", 503]));
+  expect(state.inputs).toEqual([]);
+  expect(await state.approvedQueries([candidate.title])).toEqual([]);
+  expect(error.mock.calls).toEqual([["Sarashina", "embeddings", 503]]);
   expect(state.saved()?.p_queries).toMatchObject({ values: [] });
   expect(await response.json()).toMatchObject({ result: { isError: false, structuredContent: { results: [{ status: "created", id: state.id }] } } });
 });
@@ -282,6 +287,8 @@ it("Inbox の出どころと未回答の質問を本人に返し、AI 同意が�
 it("検索に使う題名の呼び名を伏せ、接続元へは呼び名を返さない", async () => {
   const state = fixture({ key: "fixture", displayName: "空想", context: { ...context, titles: ["空想の原稿"] } });
   const response = await state.send([{ ...candidate, title: "空想の発表" }]);
+  expect(state.inputs).toEqual([]);
+  await state.approvedQueries(["空想の発表", "空想の原稿"]);
   expect(state.inputs).toEqual(["[伏字]の発表", "[伏字]の原稿"]);
   expect(await response.text()).not.toContain("空想");
 });

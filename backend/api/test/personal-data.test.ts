@@ -132,10 +132,10 @@ it("混在時も安全な項目だけを照合し、通常の時刻と作業時�
   expect(context.structuredContent).toEqual({ results: [...items.map(() => ({ status: "limit" })), invalid] });
   const titles = ordinary.map(title => title.normalize("NFKC"));
   expect(requests.find(r => r.name === "fm_mcp_proposal_context")?.body.p_titles).toEqual(titles);
-  expect(requests.filter(r => r.name === "embeddings").map(r => r.body.input)).toEqual(titles);
+  expect(requests.filter(r => r.name === "embeddings" || r.name === "fm_reserve_mcp_embeddings")).toEqual([]);
   expect(requests.find(r => r.name === "fm_mcp_propose_tasks")?.body).toMatchObject({
     p_candidates: [null, ...candidates.map((item, n) => ({ ...item, reference_hash: hash("task-research-" + String(n)) }))],
-    p_queries: { hashes: titles.map(hash) },
+    p_queries: { hashes: titles.map(hash), values: [] },
   });
   expect(requests.find(r => r.name === "fm_mcp_share_context")?.body.p_items).toMatchObject(items.slice(0, 8));
   expect(JSON.stringify(requests)).not.toMatch(/処理対象外|架空|ｆｉｘ/u);

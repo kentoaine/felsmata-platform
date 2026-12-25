@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasAIConsent } from "./ai-consent";
+import { hasAIConsent, MCP_PROPOSAL_EMBEDDING_VERSIONS } from "./ai-consent";
 import { sha256Hex } from "./hash";
 import { withinDeadline } from "./http";
 import { externalField, materialUrl, taskContent } from "./mcp-content";
@@ -61,7 +61,8 @@ async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolConte
       if (taskContent(title)) titles.add(title);
     }
     const queries = await hashQueries([...titles]);
-    const values = await embedMissingQueries(env, queries, context.cached, signal, reserveQueries);
+    const authorized = MCP_PROPOSAL_EMBEDDING_VERSIONS.includes(context.ai_consent_version ?? "");
+    const values = authorized ? await embedMissingQueries(env, queries, context.cached, signal, reserveQueries) : [];
     return { model: EMBEDDING_MODEL, hashes: queries.map(q => q.hash), values };
   });
 }
@@ -75,6 +76,5 @@ export async function proposeTasks(context: ToolContext, args: Record<string, un
   const results = await context.db.rpc("fm_mcp_propose_tasks", {
     p_token_hash: context.tokenHash, p_candidates: cleaned, p_queries: queries ?? null,
   }, outcome.array().length(candidates.length));
-  for (const result of results) if (result.status === "created") context.onCreated(result.id);
   return { results };
 }
