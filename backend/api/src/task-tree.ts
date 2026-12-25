@@ -4,7 +4,7 @@ import { minutesFromPhases, type PhaseEstimates } from "./action-works";
 import { titleKey } from "./call-context";
 import type { Violation } from "./checked-output";
 import { taskBrief, type ActionSize, type NodeRow, type TaskWithTree } from "./models";
-import { conditionText, containsPersonalData } from "./personal-data";
+import { conditionText, containsPrivateValue } from "./personal-data";
 
 // fm_replace_task_tree の件数と sync_task_tree の深さ。タスク自体は深さ 0。
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60, minutes: 2400 } as const;
@@ -147,7 +147,7 @@ function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[]) {
   if (byKey.size !== all.length) issues.push({ code: "duplicate_key", path: "nodes", fix: "fixed も含めて key を一意にしてください。" });
   function checkText(code: string, path: string, value: string, form?: "sentence" | "action") {
     const problems = textProblems(value);
-    if (containsPersonalData(value)) problems.push("個人情報や認証の値を除き、書類名や役割だけにしてください。");
+    if (containsPrivateValue(value)) problems.push("個人の連絡先、住所、認証情報や識別子の値、健康の実測値を除き、書類名や役割だけにしてください。");
     if (form === "sentence" && multipleSentences(value)) problems.push("複数の文になっています。" + ONE_SENTENCE);
     if (form === "action" && vagueAction(value)) problems.push("行動があいまいです。何に何をするかを書いてください。");
     if (problems.length) issues.push({ code, path, fix: "「" + value + "」 " + problems.join("") });

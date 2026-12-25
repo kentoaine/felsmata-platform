@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { callerReply, settledReply } from "./call-speech";
 import type { Db } from "./db";
-import { containsPersonalData } from "./personal-data";
 import { compact } from "./placement-rule";
 import { listTaskTrees } from "./task-data";
 import { decomposeTaskTree } from "./task-decomposition";
@@ -22,8 +21,7 @@ export const spokenAnswer = z.object({
 
 export async function askedQuestion(db: Db, callId: string): Promise<AskedQuestion | undefined> {
   const rows = await db.select("fm_task_questions", `${columns}&asked_call_id=eq.${callId}&closed_at=is.null&limit=1`, row).catch(() => []);
-  const asked = rows[0];
-  if (asked && ![asked.question, ...asked.options].some(containsPersonalData)) return asked;
+  return rows[0];
 }
 
 export function answerPrompt({ question, options }: AskedQuestion) {

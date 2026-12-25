@@ -238,20 +238,37 @@ describe("分解の検査と一度だけの直し", () => {
     expect(JSON.stringify(issues)).not.toContain("統計学");
   });
 
-  it("分類待ちの共通工程が使えないときも修正依頼に本人の題名を引用しない", async () => {
-    const title = "会員番号はA1234のレポート";
+  const titleWithId = "会員番号はA1234のレポート";
+
+  it("最初の分解要求に本人が入力した題名と目的をそのまま含める", async () => {
+    const state = setup();
+    const input = { title: titleWithId, goal: "会員番号はA1234の書類が届いた" };
+    await state.post("/tasks", input);
+    expect(state.modelInput().input).toMatchObject(input);
+  });
+
+  it("分類待ちの共通工程が使えないときも違反の指示に本人の題名や値を引用しない", async () => {
     const state = setup({ answer: { ...simple, nodes: [action("a", "課題文を開く")] } });
     state.model.mockResolvedValueOnce(modelResult({ ...simple, kind: "report",
       nodes: [goal("g", "テーマを決める", null, "theme"), action("a", "資料を送る", "g")] }));
-    const result = await state.post("/tasks", { title });
-    expect(await result.json()).toMatchObject({ decompose_failed: false, title });
+    const result = await state.post("/tasks", { title: titleWithId });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, title: titleWithId });
     expect(state.model).toHaveBeenCalledTimes(2);
-    for (const [, init] of state.model.mock.calls) expect(init.body).not.toContain(title);
+    expect(JSON.stringify(violations(state))).not.toMatch(/会員番号|A1234/u);
     expect(violations(state)).toMatchObject([
       { code: "scope", path: "kind", fix: expect.stringContaining("report") as string },
       { code: "scope", path: "nodes.0.phaseKey", fix: expect.stringContaining("theme") as string },
       { code: "scope", path: "nodes.1.title", fix: expect.stringContaining("資料を送る") as string },
     ]);
+  });
+
+  it("本人の題名から番号を写した行動が修正後も残れば、生成した木を保存しない", async () => {
+    const state = setup({ answer: { ...simple, nodes: [action("a", titleWithId + "を出す")] } });
+    const result = await state.post("/tasks", { title: titleWithId });
+    expect(await result.json()).toMatchObject({ decompose_failed: true, title: titleWithId });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(violations(state)).toMatchObject([{ path: "nodes.0.title" }]);
+    expect(state.rpcBodies).toEqual([]);
   });
 
   it("最初の生成中に同意が失効したら、本人の文脈を修正依頼に再送しない", async () => {

@@ -9,7 +9,6 @@ import { contextInstructions, loadDecompositionContext } from "./decomposition-c
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
-import { containsPersonalData } from "./personal-data";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
@@ -123,10 +122,9 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   if (scope.awaitingChoice && !task.decompose_failed && !assumptions) return null;
   const quantity = settings.kind && scope.kind !== settings.kind ? null : settings.quantity;
   const kind = scope.kind && quantity !== null && quantity > taskKindSpec(scope.kind).maxQuantity ? null : scope.kind;
-  const answers = asked.answers.filter(({ question, answer }) => !containsPersonalData(question) && !containsPersonalData(answer));
+  const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
-  const fixed = retained.fixed.length ? retained.fixed.map(node =>
-    containsPersonalData(node.title) ? { ...node, title: "非公開" } : node) : undefined;
+  const fixed = retained.fixed.length ? retained.fixed : undefined;
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
   if (branch?.confirmFirst) {
     const tree = commonSteps(task, branch, retained);
@@ -198,13 +196,10 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     check: tree => tree.violations,
     allowRepair: async () => (!request.allowGeneration || await request.allowGeneration())
       && (!context || await hasStoredAIConsent(db, signal)),
-    system: [instructions, questionInstructions(asked.mayAsk && !branch, answers.length > 0),
+    system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),
       ...(branch ? ["options のどれか未確認です。kind と phaseKey は null にし、commonSteps をもとにどれでも必要な行動だけを具体化します。分類の質問はアプリが出します。"] : []),
       ...(context ? [contextInstructions] : [])].join("\n"),
-    user: JSON.stringify({
-      title: containsPersonalData(task.title) ? "非公開" : task.title, goal: containsPersonalData(task.goal) ? "" : task.goal,
-      assumptions, kind, quantity, ...guide, fixed, answers: answers.length ? answers : undefined, context,
-    }),
+    user: JSON.stringify({ title: task.title, goal: task.goal, assumptions, kind, quantity, ...guide, fixed, answers, context }),
   });
   if (!output.ok) throw new HttpError(502, "model_output_invalid");
   return output.value;

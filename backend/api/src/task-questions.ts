@@ -2,7 +2,7 @@ import { z } from "zod";
 import { asksDeadline } from "./answer-deadline";
 import type { Db } from "./db";
 import { suitableMemory } from "./life-context";
-import { containsPersonalData } from "./personal-data";
+import { containsPersonalData, containsPrivateValue } from "./personal-data";
 import { compact } from "./placement-rule";
 import { mentionsTaskSchedule } from "./task-scope";
 import { generatedQuestion, siblingKey, validNodeText } from "./task-tree";
@@ -45,7 +45,7 @@ export function checkedQuestions(raw: z.infer<typeof generatedQuestion>[], exclu
     const fits = Array.from(question).length <= QUESTION_LIMITS.text && choices.length >= 2 && choices.length <= 4
       && choices.every(choice => Array.from(choice).length <= QUESTION_LIMITS.option && !openEnded.test(choice));
     if (seen.has(key) || !fits || asksGoalOrTime.test(compact(question))
-      || [question, ...choices].some(text => !validNodeText(text) || containsPersonalData(text)
+      || [question, ...choices].some(text => !validNodeText(text) || containsPrivateValue(text)
         || asksSchedule.test(compact(text)) || mentionsTaskSchedule(text) || excluded?.(text))) return [];
     seen.add(key);
     return [{ question, options: choices }];

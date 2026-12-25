@@ -161,6 +161,10 @@ export function containsPersonalData(value: string): boolean {
     || names.some(pattern => pattern.test(compact)) || spacedNames.some(pattern => pattern.test(text)));
 }
 
+export function containsPrivateValue(value: string): boolean {
+  return inspect(value, hasPrivateValue);
+}
+
 export function maskDisplayName(input: string, displayName: string) {
   const name = displayName.normalize("NFKC").replace(invisible, "").replace(/\s+/gu, "");
   if (!name) return input;
@@ -168,7 +172,7 @@ export function maskDisplayName(input: string, displayName: string) {
   const literal = Array.from(name, letter => letter.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s*");
   const masked = normalized.replace(new RegExp(literal, "giu"), "[伏字]");
   if (masked === normalized) return input;
-  if (encodedByte.test(input) || inspect(input, hasPrivateValue)) return;
+  if (encodedByte.test(input) || containsPrivateValue(input)) return;
   if (!/[\p{L}]/u.test(masked.replaceAll("[伏字]", ""))) return;
   return masked.replace(/(?:氏名|本名|お?名前|担当者?)\s*[:=はが]\s*\[伏字\]/gu, "[伏字]");
 }
