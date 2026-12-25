@@ -53,7 +53,7 @@ it("要求本文の読み出しと上限検査より先に、機能の有効化�
   expect(namespace.idFromName).not.toHaveBeenCalled();
 });
 
-it("期限切れなら要求を断り、アラーム・終了でも通話の中身を消す", async () => {
+it("返事の期限で新しい要求を断り、終了または24時間後に照合用の記録も消す", async () => {
   const now = Date.now();
   const normal = await liveCall();
   const brief = await liveCall(true);
@@ -68,11 +68,31 @@ it("期限切れなら要求を断り、アラーム・終了でも通話の中�
   expect(normal.data.size).toBe(0);
   expect(normal.alarm()).toBeUndefined();
   const late = await liveCall(true);
-  vi.spyOn(Date, "now").mockReturnValue(now + 300_000);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now + 300_000);
   expect((await brief.post(human("確認"))).status).toBe(401);
-  expect(brief.data.size).toBe(0);
+  expect(brief.data.get("session")).not.toHaveProperty("context");
+  await late.brain.alarm();
+  expect(late.data.get("session")).not.toHaveProperty("context");
+  const { session } = late;
+  expect(await late.brain.review(session.userId, session.callId, [], "")).toEqual([]);
+  clock.mockReturnValue(session.startedAt + 24 * 60 * 60_000);
   await late.brain.alarm();
   expect(late.data.size).toBe(0);
+  expect(await late.brain.review(session.userId, session.callId, [], "")).toBeNull();
+});
+
+it("短い電話は3分で返事だけを止め、再起動後にも検査済みの合意を照合できる", async () => {
+  const { session, brain, records, turn, restart } = await liveCall(true);
+  const ask = await turn(human("15分後"));
+  const candidate = records()[0]?.proposal;
+  assert(candidate?.effect);
+  const note = await turn(character(ask.text), human("はい"));
+  expect(note.tools[0]?.function.name).toBe("note_item");
+  vi.spyOn(Date, "now").mockReturnValue(session.startedAt + 180_000);
+  expect(await brain.begin([human("相談")])).toBeUndefined();
+  const transcript = "キャラクター: " + ask.text + "\n本人: はい";
+  const notes = await restart().review(session.userId, session.callId, [candidate.id], transcript);
+  expect(notes).toMatchObject([{ candidateId: candidate.id, effect: candidate.effect }]);
 });
 
 it("余力を含む試算入力はメモリだけ。再起動しても確認済みの提案は残し、再試算で値を推測しない", async () => {
@@ -138,7 +158,7 @@ it("候補を選ぶとサーバーの文だけを話し、届いた提案への�
   expect(JSON.parse(note.arguments)).toMatchObject({ group: "plan", start: "2026-12-07 09:00", candidateId: candidate.id });
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(await brain.review(userId, callId, [candidate.id], transcript)).toMatchObject([{ effect: candidate.effect, candidateId: candidate.id }]);
-  expect(await brain.review(userId, callId, [crypto.randomUUID()], transcript)).toEqual([]);
+  expect(await brain.review(userId, callId, [crypto.randomUUID()], transcript)).toBeNull();
   expect(await brain.review(userId, crypto.randomUUID(), [candidate.id], transcript)).toEqual([]);
   expect(await brain.review(crypto.randomUUID(), callId, [candidate.id], transcript)).toEqual([]);
   expect(session.plan).toEqual(original);
@@ -281,6 +301,7 @@ for (const [kind, lines] of Object.entries(replies)) {
     expect(response.tools.map(t => t.function.name)).toEqual(kind === "no" ? ["end_call"] : ["note_item", "end_call"]);
     const transcript = `キャラクター: ${ask.text}\n本人: ${line}`;
     const items = await brain.review(session.userId, session.callId, [candidate.id], transcript);
+    assert(items);
     expect(items).toHaveLength(kind === "no" ? 0 : 1);
     if (kind === "uncertain") {
       expect(response.text).toContain("アプリの『確認』に入れておくね。違ったら消してね。");

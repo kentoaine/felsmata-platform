@@ -9,6 +9,7 @@ import { currentPlanTime, turnContext, type CallSession, type PreparedCall, type
 import { shortRemaining } from "./call-brain-short";
 import type { CallToolState } from "./call-brain-tools";
 import { randomConnectorCode } from "./connector";
+import { MINUTE } from "./day-projection";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
 import { runTool } from "./tool-run";
@@ -55,6 +56,11 @@ export async function startBrain(env: Env, userId: string, callId: string, prepa
 }
 
 export type StoredCall = Pick<CallSession, "userId" | "callId"> & { context: TurnContext };
+type ReviewSession = Pick<CallSession, "userId" | "callId"> & {
+  finishBy: number;
+  tasks: Pick<CallSession["tasks"][number], "id" | "updated">[];
+};
+const FINISH_WINDOW = 24 * 60 * MINUTE;
 
 export class CallBrain extends DurableObject<Env> {
   #engine?: EngineInput;
@@ -65,10 +71,31 @@ export class CallBrain extends DurableObject<Env> {
     await txn.deleteAlarm();
   }
 
+  async #session(txn: DurableObjectTransaction) {
+    const session = await txn.get<StoredCall | ReviewSession>("session");
+    if (!session) return;
+    const now = Date.now();
+    const finishBy = "context" in session ? session.context.startedAt + FINISH_WINDOW : session.finishBy;
+    if (now >= finishBy) {
+      await this.#clear(txn);
+      return;
+    }
+    if (!("context" in session) || now < session.context.expiresAt) return session;
+    this.#engine = undefined;
+    const { userId, callId, context } = session;
+    const retained: ReviewSession = { userId, callId, finishBy,
+      tasks: context.tasks.map(({ id, updated }) => ({ id, updated })) };
+    const records = await txn.get<GeneratedTurn[]>("records");
+    if (records) await txn.put("records", records.map(({ text, proposal, confirmed, forReview, metrics }) =>
+      ({ text: proposal ? text : "", proposal, confirmed, forReview, metrics })));
+    await txn.put("session", retained);
+    await txn.setAlarm(finishBy);
+    return retained;
+  }
+
   async #active(txn: DurableObjectTransaction) {
-    const session = await txn.get<StoredCall>("session");
-    if (!session || session.context.expiresAt > Date.now()) return session;
-    await this.#clear(txn);
+    const session = await this.#session(txn);
+    return session && "context" in session ? session : undefined;
   }
 
   async start(session: CallSession) {
@@ -124,13 +151,16 @@ export class CallBrain extends DurableObject<Env> {
     });
   }
 
-  review(userId: string, callId: string, ids: string[], transcript: string): Promise<VerifiedNote[]> {
+  review(userId: string, callId: string, ids: string[], transcript: string): Promise<VerifiedNote[] | null> {
     return this.ctx.storage.transaction(async txn => {
-      const session = await this.#active(txn);
-      if (session?.userId !== userId || session.callId !== callId) return [];
+      const session = await this.#session(txn);
+      if (!session) return null;
+      if (session.userId !== userId || session.callId !== callId) return [];
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
+      if (ids.length && !records.some(turn => turn.proposal && ids.includes(turn.proposal.id))) return null;
+      const tasks = "context" in session ? session.context.tasks : session.tasks;
       return confirmedProposals(records, ids, transcript).flatMap(({ id, effect, needsConfirmation }) => {
-        const task = session.context.tasks.find(t => t.id === effect?.taskId);
+        const task = tasks.find(t => t.id === effect?.taskId);
         return task && effect ? [{ candidateId: id, effect, updated: task.updated, needsConfirmation }] : [];
       });
     });
@@ -138,15 +168,15 @@ export class CallBrain extends DurableObject<Env> {
 
   finish(userId: string, callId: string) {
     return this.ctx.storage.transaction(async txn => {
-      const session = await this.#active(txn);
+      const session = await this.#session(txn);
       if (session?.userId === userId && session.callId === callId) await this.#clear(txn);
     });
   }
 
   override async alarm() {
     await this.ctx.storage.transaction(async txn => {
-      const session = await this.#active(txn);
-      if (session) await txn.setAlarm(session.context.expiresAt);
+      const session = await this.#session(txn);
+      if (session) await txn.setAlarm("context" in session ? session.context.expiresAt : session.finishBy);
     });
   }
 }

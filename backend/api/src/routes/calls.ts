@@ -11,6 +11,7 @@ import { callPrompt, eveningTime, spokenChoice, spokenDeadline, storedPrompt } f
 import { buildCallVariables, titleKey } from "../call-context";
 import { brainFor, callAgent, callBrainToken as brainTokenField, startBrain } from "../call-brain";
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind } from "../call-brain-context";
+import { recoverOffers } from "../call-brain-recovery";
 import { prepareCall, voiceVariables } from "../call-brain-session";
 import { requestsQuiet } from "../call-brain-short";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
@@ -213,6 +214,7 @@ function rowOf(item: Extracted, timeZone: string, weights: readonly CurrentWeigh
 const itemDetail = z.object({
   candidateId: z.uuid().optional(),
   needsConfirmation: z.literal(true).optional(),
+  taskChanged: z.literal(true).optional(),
   minutes: z.null().catch(null).default(null),
   actionCount: z.number().int().min(1).nullable().default(null),
   kind: z.enum(TASK_KINDS).nullable().catch(null).default(null),
@@ -635,14 +637,25 @@ export const calls = new Hono<AppEnv>()
       ? spokenProgress(open, lines, { startedAt: started.started_at, timeZone: c.env.TIME_ZONE }) : undefined;
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
     const ids = input.noted.flatMap(item => item.group === "plan" && item.candidateId ? [item.candidateId] : []);
-    const accepted = brain && ids.length ? await withinDeadline(1500, () => brain.review(userId, callId, ids, input.transcript)) : [];
-    if (!accepted) throw new HttpError(503, "call_review_unavailable");
-    const verified = accepted.flatMap(({ candidateId, effect, updated, needsConfirmation }) => {
+    if (input.callBrainToken && !brain) throw new HttpError(503, "call_review_unavailable");
+    const accepted = brain ? await withinDeadline(1500, () => brain.review(userId, callId, ids, input.transcript)) : null;
+    if (accepted === undefined) throw new HttpError(503, "call_review_unavailable");
+    const recover = checkedCall && (accepted === null || (accepted.length > 0 && ids.some(id => !accepted.some(row => row.candidateId === id))));
+    const plans = (accepted ?? []).flatMap(({ candidateId, effect, updated, needsConfirmation }) => {
       const task = open.find(t => t.id === effect.taskId);
-      if (!task || task.updated_at !== updated || confirmedKeys.has(itemKey("plan", task.title))) return [];
+      if (!task || confirmedKeys.has(itemKey("plan", task.title))) return [];
       return [{ call_id: callId, item_group: "plan" as const, title: task.title,
-        detail: itemDetail.parse({ ...effect, candidateId, needsConfirmation, summaryFromApproval: true }) }];
+        detail: itemDetail.parse({ ...effect, candidateId, needsConfirmation, taskChanged: task.updated_at !== updated || undefined,
+          summaryFromApproval: true }) }];
     });
+    if (recover) {
+      for (const effect of recoverOffers(input.transcript, open, at, c.env.TIME_ZONE)) {
+        const task = open.find(t => t.id === effect.taskId);
+        if (!task || plans.some(row => row.detail.taskId === task.id) || confirmedKeys.has(itemKey("plan", task.title))) continue;
+        plans.push({ call_id: callId, item_group: "plan", title: task.title,
+          detail: itemDetail.parse({ ...effect, needsConfirmation: true, summaryFromApproval: true }) });
+      }
+    }
     const noted = input.noted.filter(item => !item.candidateId && !(checkedCall && item.group === "plan")
       && !confirmedKeys.has(itemKey(item.group, item.title)) && !progress?.repeats(item));
     const checkpoint = progress && {
@@ -655,7 +668,7 @@ export const calls = new Hono<AppEnv>()
     const quietOnly = quiet && !noted.length && caller?.replies.every(requestsQuiet);
     if (prompt?.options || previous || caller?.hasContent === false || quietOnly || (progress?.only && !noted.length) || repeated) {
       await forgetVoice;
-      const review: (ReviewRow & { call_id: string })[] = [...verified];
+      const review: (ReviewRow & { call_id: string })[] = [...plans];
       let keep: z.infer<typeof storedPrompt> | null = null;
       if (spoken && (!spoken.local || local)) {
         const { record: dayAnswer, label } = spoken;
@@ -706,7 +719,7 @@ export const calls = new Hono<AppEnv>()
         }),
         user: transcript || "（文字起こしなし）",
       }) : Promise.reject(new HttpError(502, "model_error"))).catch((error: unknown) => {
-        if (verified.length) return { degradedReason: "model_error", items: [] };
+        if (plans.length) return { degradedReason: "model_error", items: [] };
         if ((noted.length > 0 || checkpoint) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
           return { degradedReason: error.code, items: [] };
         }
@@ -816,9 +829,12 @@ export const calls = new Hono<AppEnv>()
     const titles = linked.filter(row => row.item_group !== "memory").map(row => row.title);
     const decision = caller && taskSpeech(caller.replies, titles, localDate(at, c.env.TIME_ZONE), c.env.TIME_ZONE);
     let revised = caller?.revised ?? false;
-    const rows: typeof linked = [...verified];
+    const rows: typeof linked = [...plans];
     for (const row of linked) {
-      if (checkedCall && row.item_group === "plan") continue;
+      if (checkedCall && row.item_group === "plan") {
+        if (!recover || !decision || !row.detail.taskId || plans.some(plan => plan.detail.taskId === row.detail.taskId)) continue;
+        row.detail.needsConfirmation = true;
+      }
       if (confirmedKeys.has(itemKey(row.item_group, row.title))) continue;
       const spoken = linkedByTitle.get(titleKey(row.title)) && decision?.(row.title);
       if (row.item_group !== "memory" && spoken?.cancelled) {
@@ -914,7 +930,7 @@ export const calls = new Hono<AppEnv>()
       review.push({ call_id: callId, item_group: task ? "task" : "memory", title,
         detail: itemDetail.parse(task ? {} : { memoryChange, memoryInfo, lasting: true }) });
     }
-    const { call, items } = await saveReview(db, started, input.conversationId, review, "summary" in result || verified.length ? {
+    const { call, items } = await saveReview(db, started, input.conversationId, review, "summary" in result || plans.length ? {
       ...(question ? { missed_call: null } : {}),
       summary: summaryFromApproval || !("summary" in result) ? "" : result.summary.slice(0, 400),
     } : undefined);

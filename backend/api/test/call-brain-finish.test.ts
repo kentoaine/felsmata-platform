@@ -102,14 +102,15 @@ async function scenario(approve: boolean | string = true) {
   expect(task.planned_at).toBeNull();
   const transcript = "キャラクター: " + offer.text + "\n本人: " + reply;
   const noted = [{ group: "plan", title: "置換された題名", candidateId: candidate.id, startAt: instant("19:00"), dueAt: instant("19:45") }];
+  const sendFinish = (change: object = {}) => request("POST", "/v1/calls/" + callId + "/finish",
+    { callBrainToken, transcript, noted, ...change }, { bindings: api });
   const finish = async (change: object = {}) => {
-    const response = await request("POST", "/v1/calls/" + callId + "/finish",
-      { callBrainToken, transcript, noted, ...change }, { bindings: api });
+    const response = await sendFinish(change);
     expect(response.status).toBe(200);
     return z.object({ items: callItemRow.array(), transcript: z.literal("") }).parse(await response.json()).items;
   };
   const apply = (acceptedIds: string[]) => request("POST", "/v1/calls/" + callId + "/apply", { acceptedIds }, { bindings: api });
-  return { task, candidate, calls, finish, apply, stored, noted, transcript, modelBodies, db, callBrainToken };
+  return { task, candidate, calls, sendFinish, finish, apply, stored, session, noted, transcript, modelBodies, db, callBrainToken, profile };
 }
 
 it.each(["うん、いいよ", "うーん"])("通常通話でも提案への返事「%s」を反映前の確認に残す", async reply => {
@@ -149,16 +150,145 @@ it("確認画面で見送ると、通話で合意した場合でも計画は変�
   expect(task.planned_at).toBeNull();
 });
 
-it.each(["no", "stale", "forged", "missing", "withdrawn", "interrupted"])("確認が揃わない案を復元しない %s", async cause => {
-  const { task, finish, noted, transcript, calls } = await scenario(cause !== "no");
-  if (cause === "stale") task.updated_at = instant("09:02");
-  const changes = cause === "forged" ? { noted: [{ ...noted[0], candidateId: crypto.randomUUID() }] }
-    : cause === "missing" ? { callBrainToken: undefined }
-      : cause === "withdrawn" ? { transcript: transcript + "\n本人: やっぱりなし" }
-        : cause === "interrupted" ? { transcript: "キャラクター: 途中\n本人: はい" } : {};
+it.each(["no", "withdrawn", "interrupted"])("確認が揃わない案を復元しない %s", async cause => {
+  const { task, finish, transcript, calls } = await scenario(cause !== "no");
+  const changes = cause === "withdrawn" ? { transcript: transcript + "\n本人: やっぱりなし" }
+    : cause === "interrupted" ? { transcript: "キャラクター: 途中\n本人: はい" } : {};
   expect(await finish(changes)).toEqual([]);
   expect(task.planned_at).toBeNull();
   expect(calls).toEqual([]);
+});
+
+const dayMs = 24 * 60 * 60_000;
+
+it("返事の期限を過ぎても24時間は検査済みの合意を保持し、終了の再送は重複しない", async () => {
+  const { stored, session, finish, candidate, task, modelBodies } = await scenario();
+  assert(session);
+  const now = vi.spyOn(Date, "now").mockReturnValue(session.context.expiresAt);
+  await stored.brain.alarm();
+  expect(await stored.brain.begin([human("もう一つ")])).toBeUndefined();
+  expect(stored.alarm()).toBe(session.context.startedAt + dayMs);
+  expect(JSON.stringify(Object.fromEntries(stored.data))).not.toMatch(/"known"|"opening"|"summary"|"engine"|"capacity"/u);
+  now.mockReturnValue(session.context.startedAt + dayMs - 1);
+  const rows = await finish();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ accepted: null, detail: { candidateId: candidate.id, ...candidate.effect } });
+  expect(await finish()).toEqual(rows);
+  expect(stored.data.size).toBe(0);
+  expect(stored.alarm()).toBeUndefined();
+  expect(task.planned_at).toBeNull();
+  expect(modelBodies).toHaveLength(1);
+});
+
+it("更新されたタスクは変更を知らせる印を付けて確認待ちのまま残す", async () => {
+  const { task, finish, candidate } = await scenario();
+  task.updated_at = instant("09:02");
+  const items = await finish();
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ item_group: "plan", accepted: null,
+    detail: { taskChanged: true, candidateId: candidate.id, ...candidate.effect } });
+  expect(task.planned_at).toBeNull();
+});
+
+it("照合先に一時的に届かないときは終了せず503を返し、送り直せる", async () => {
+  const { stored, finish, sendFinish, task } = await scenario();
+  vi.spyOn(stored.brain, "review").mockRejectedValueOnce(new Error("unavailable"));
+  expect((await sendFinish()).status).toBe(503);
+  expect(stored.data.has("session")).toBe(true);
+  expect(await finish()).toHaveLength(1);
+  expect(task.planned_at).toBeNull();
+});
+
+it.each(["expired", "missing", "lost", "unmatched"])("照合できなくても聞こえた合意を確認に残し、端末が送った時刻は信用しない %s", async cause => {
+  const { stored, session, noted, finish, task, calls } = await scenario();
+  assert(session);
+  if (cause === "expired") {
+    vi.spyOn(Date, "now").mockReturnValue(session.context.startedAt + dayMs);
+    await stored.brain.alarm();
+    expect(stored.data.size).toBe(0);
+  }
+  if (cause === "lost") await stored.brain.finish(session.userId, session.callId);
+  const change = cause === "missing" ? { callBrainToken: undefined }
+    : cause === "unmatched" ? { noted: [{ ...noted[0], candidateId: crypto.randomUUID() }] } : {};
+  const items = await finish(change);
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ item_group: "plan", title: task.title, accepted: null,
+    detail: { taskId: task.id, needsConfirmation: true, startAt: new Date(instant("09:00")).toISOString(), dueAt: null } });
+  expect(items[0]?.detail.candidateId).toBeUndefined();
+  expect(await finish(change)).toEqual(items);
+  expect(task.planned_at).toBeNull();
+  expect(calls).toEqual([]);
+});
+
+it.each(["missing", "expired", "unmatched"])("照合できないときは通常の読み取りから本人が話した開始だけを採る %s", async cause => {
+  const { session, finish, task, noted, modelBodies } = await scenario();
+  assert(session);
+  if (cause === "expired") vi.spyOn(Date, "now").mockReturnValue(session.context.startedAt + dayMs);
+  const items = await finish({
+    transcript: "本人: 原稿は今日23時から始める",
+    ...(cause === "missing" ? { callBrainToken: undefined } : {}),
+    ...(cause === "unmatched" ? { noted: [{ ...noted[0], candidateId: crypto.randomUUID() }] } : {}),
+  });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ accepted: null, title: task.title, item_group: "plan",
+    detail: { needsConfirmation: true, taskId: task.id, dueAt: null } });
+  expect(Date.parse(String(items[0]?.detail.startAt))).toBe(Date.parse(instant("23:00")));
+  expect(items[0]?.detail.candidateId).toBeUndefined();
+  expect(modelBodies[1]).not.toContain("置換された題名");
+  expect(task.planned_at).toBeNull();
+});
+
+it.each(["本人: はい", "キャラクター: 途中\n本人: はい", "本人: 原稿の相談をしたい"])(
+  "照合できなくても、文字起こしに根拠のない時刻や端末の未検査の案を足さない %s", async transcript => {
+    const { finish, task } = await scenario();
+    expect(await finish({ callBrainToken: undefined, transcript })).toEqual([]);
+    expect(task.planned_at).toBeNull();
+  });
+
+it.each(["いいえ", "はい\n本人: やっぱりなし", "うん、でも…"])("記録がなくても断りや撤回を優先する %s", async reply => {
+  const { finish, transcript } = await scenario();
+  expect(await finish({ callBrainToken: undefined, transcript: transcript.replace("本人: はい", "本人: " + reply) })).toEqual([]);
+});
+
+it("別人の印は本人の記録が消えた扱いにせず、照合も消去もしない", async () => {
+  const { stored, finish, session } = await scenario();
+  assert(session);
+  stored.data.set("session", { ...session, userId: crypto.randomUUID() });
+  expect(await finish()).toEqual([]);
+  expect(stored.data.has("session")).toBe(true);
+});
+
+it("AIの同意を取り消したあとでも、終了時に端末から届いた提案と肯定だけで確認待ちにできる", async () => {
+  const { profile, finish, transcript, modelBodies, task } = await scenario();
+  profile.ai_consent_version = null;
+  profile.ai_consent_at = null;
+  const items = await finish({ callBrainToken: undefined, transcript: "本人: 案を聞きたい\n" + transcript });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ accepted: null, detail: { taskId: task.id, needsConfirmation: true,
+    startAt: new Date(instant("09:00")).toISOString(), dueAt: null } });
+  expect(task.planned_at).toBeNull();
+  expect(modelBodies).toHaveLength(1);
+});
+
+it("照合できた案と未照合のIDが混在しても、同じタスクの検査済みの案を一度だけ残す", async () => {
+  const { finish, noted, candidate, transcript } = await scenario();
+  const items = await finish({
+    transcript: "本人: 原稿は今日23時から始める\n" + transcript,
+    noted: [...noted, { ...noted[0], candidateId: crypto.randomUUID() }],
+  });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ accepted: null, detail: { candidateId: candidate.id, ...candidate.effect, dueAt: null } });
+  expect(items[0]?.detail.needsConfirmation).toBeUndefined();
+});
+
+it("照合先を失ったときも、読み上げと直後の肯定から締切案を一件だけ確認へ戻す", async () => {
+  const { finish, task } = await scenario();
+  const items = await finish({ callBrainToken: undefined,
+    transcript: "キャラクター: 「下書き」の締切を1日延ばして2026年12月8日12時にできれば、収まる見込みやよ。この案でいい？\n本人: いいよ" });
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ item_group: "plan", accepted: null, detail: { taskId: task.id, needsConfirmation: true,
+    startAt: null, dueAt: "2026-12-08T03:00:00.000Z" } });
+  expect(task.due_at).toBe(instant("09:55"));
 });
 
 it("会話の整理が別の開始・締切を出しても、端末の候補を本文から作り直さない", async () => {

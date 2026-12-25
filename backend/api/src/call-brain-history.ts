@@ -110,21 +110,32 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
 
 export type HeardHistory = ReturnType<typeof heardHistory>;
 
+export function heardOffers(transcript: string) {
+  const lines = transcript.split("\n").map(compact).filter(Boolean);
+  const withdrawn = lines.map(line => line.startsWith("本人:") && revoked(line.slice(3))).lastIndexOf(true);
+  const heard = new Map<string, { order: number; response: ReturnType<typeof replyToOffer> }>();
+  for (let order = withdrawn + 1; order < lines.length; order++) {
+    const line = lines[order];
+    if (!line?.startsWith("キャラクター:") || !line.endsWith(compact(CONFIRM_OFFER))) continue;
+    const next = lines[order + 1];
+    const response = next?.startsWith("本人:") ? replyToOffer(next.slice(3)) : undefined;
+    heard.set(line.slice("キャラクター:".length), { order, response });
+  }
+  return heard;
+}
+
 export function confirmedProposals(records: GeneratedTurn[], ids: readonly string[], transcript: string) {
   const confirmed = new Set(records.flatMap(r => r.confirmed ?? []));
   const forReview = new Set(records.flatMap(r => r.forReview ?? []));
-  const lines = transcript.split("\n").map(compact).filter(Boolean);
-  const lastWithdrawal = lines.map(line => line.startsWith("本人:") && revoked(line.slice(3))).lastIndexOf(true);
+  const heard = heardOffers(transcript);
   const candidates = new Map<string, { order: number; candidate: CallCandidate & { needsConfirmation?: true } }>();
   for (const record of records) {
     const candidate = offered(record);
     if (!candidate?.effect || !ids.includes(candidate.id)) continue;
-    const lastOffer = lines.lastIndexOf("キャラクター:" + compact(record.text));
-    if (lastOffer <= lastWithdrawal) continue;
-    const reply = lines[lastOffer + 1];
-    if (!reply?.startsWith("本人:")) continue;
-    const response = replyToOffer(reply.slice(3));
-    if (!response || !(response === "yes" ? confirmed : forReview).has(candidate.id)) continue;
+    const reply = heard.get(compact(record.text));
+    if (!reply?.response) continue;
+    const { response, order: lastOffer } = reply;
+    if (!(response === "yes" ? confirmed : forReview).has(candidate.id)) continue;
     if (lastOffer > (candidates.get(candidate.effect.taskId)?.order ?? -1)) {
       candidates.set(candidate.effect.taskId, { order: lastOffer,
         candidate: response === "yes" ? candidate : { ...candidate, needsConfirmation: true } });
