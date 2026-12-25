@@ -23,10 +23,9 @@ struct StartPromptCard: View {
                 case .ask: reasons
                 case .sending: ProgressView().accessibilityLabel("確認中")
                 case .revise, .rename:
-                    if let brief = ConfirmationQueue.BriefPrompt(task) {
-                        BriefConfirmation(prompt: brief)
+                    if prompt.step == .rename, let brief = ConfirmationQueue.BriefPrompt(task) {
+                        BriefConfirmation(prompt: brief, onConfirm: close)
                             .id(brief.id)
-                            .onChange(of: store.replies.confirmedBriefs[task.id]) { close() }
                     } else {
                         editButton(task: task, action: action)
                     }
@@ -67,10 +66,9 @@ struct StartPromptCard: View {
 
     private func editButton(task: TaskItem, action: TaskNode) -> some View {
         let split = prompt.step == .revise
-        return Button(split ? "一歩を分ける" : "行動を言い直す") {
+        return PrimaryButton(split ? "一歩を分ける" : "行動を言い直す", symbol: split ? "arrow.triangle.branch" : "pencil") {
             draft = split ? TaskNodeDraft(mode: .add(parent: action.parentId)) : .editing(action)
         }
-        .frame(minHeight: 44)
         .sheet(item: $draft) { draft in
             TaskNodeEditor(taskID: task.id, draft: draft, splitFrom: split ? action.title : nil) { _ in close() }
         }

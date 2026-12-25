@@ -3,6 +3,7 @@ import SwiftUI
 struct BriefConfirmation: View {
     @Environment(Store.self) private var store
     let prompt: ConfirmationQueue.BriefPrompt
+    var onConfirm: () -> Void = {}
     @State private var editing = false
     @State private var draft: [String] = []
     @State private var error: String?
@@ -37,8 +38,10 @@ struct BriefConfirmation: View {
                     focus = nil
                     error = nil
                     Task {
-                        do { try await store.reviseBrief(prompt, assumptions: values) }
-                        catch { self.error = TaskTreeEdit.message(for: error) }
+                        do {
+                            try await store.reviseBrief(prompt, assumptions: values)
+                            onConfirm()
+                        } catch { self.error = TaskTreeEdit.message(for: error) }
                     }
                 }
             } else {
@@ -51,7 +54,10 @@ struct BriefConfirmation: View {
                     draft = prompt.brief.assumptions
                     editing = true
                     focus = 0
-                } onAccept: { store.acceptBrief(prompt) }
+                } onAccept: {
+                    store.acceptBrief(prompt)
+                    onConfirm()
+                }
             }
         }
         .dimmedWhenDisabled(store.editingTrees.contains(prompt.taskID))
