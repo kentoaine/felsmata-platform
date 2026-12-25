@@ -120,7 +120,7 @@ const alerts = {
   checkin: "このあとの計画を確認しよう。",
   nudge: "タイマーを始めますか？",
   at_risk: "締切までの進め方を見直そう。",
-  on_track: "今日は予定どおり進んでいます。",
+  on_track: "今の計画なら間に合いそうです。",
 };
 
 export function deliverCallAlert(env: Env, device: PushDevice, kind: AnchorKind | keyof typeof alerts): Promise<Delivery> {

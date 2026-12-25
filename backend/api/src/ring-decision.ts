@@ -156,6 +156,8 @@ export function decideRing(
   if (handled(rules, call, contacts, starts)) return "skip";
   if (ladder.quietDate === date || subject?.type === "on_track") return "notify";
   if (subject?.type === "before_event" && (subject.covered || !voipDeviceId || voipDeviceId !== ladder.beforeEventDeviceId)) return "notify";
+  if (contacts.some(item => item.mode === "ring" && (item.state === "uncertain" || item.state === "sending")
+    && localDate(item.at, timeZone) === date)) return "notify";
   const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted");
   if (calls.some(item => now - item.at < ringPolicy.spacing)) return "notify";
   const today = calls.filter(item => localDate(item.at, timeZone) === date);

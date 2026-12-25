@@ -114,7 +114,7 @@ it("APNs は予定の前も合図だけ。通常通知には個人の予定・�
     return JSON.parse(init.body) as unknown;
   });
   expect(sent[0]).toEqual({ aps: {}, ...push, callerName: "FELSMATA" });
-  expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今日は予定どおり進んでいます。"]
+  expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今の計画なら間に合いそうです。"]
     .map(body => ({ aps: { alert: { title: "FELSMATA", body }, sound: "default" } })));
 });
 
@@ -172,6 +172,26 @@ describe("アラームの重複と配信結果", () => {
 });
 
 describe("利用者ごとの予約と配信", () => {
+  it("同じ時間帯で3日続けて出なかったら4日目は通知にする。ほかの時間帯では電話できる", async () => {
+    const times = [10, 1450, 2890, 4330, 4500];
+    const busy = times.map(offset => ({ start: iso(offset + 30), end: iso(offset + 35) }));
+    const { types, wake } = await setup({ busy, ladder: { beforeEventDeviceId: deviceId } });
+    for (const time of times) await wake(time);
+    expect(types()).toEqual(["voip", "voip", "voip", "alert", "voip"]);
+  });
+
+  it("未応答の後は朝でも Jev に尋ねず、電話に誘わない通知を出す", async () => {
+    const { object, apple, types, wake } = await setup({
+      morningMinutes: 600, aiConsent: true, busy: [{ start: iso(40), end: iso(45) }], ladder: { beforeEventDeviceId: deviceId },
+    });
+    await object.setQuestion(start + DAY, start);
+    await wake(10);
+    await wake(95);
+    await wake(120);
+    expect(types()).toEqual(["voip", "background", "alert"]);
+    expect(apple.mock.calls.at(-1)?.[1].body).toContain("このあとの計画を確認しよう。");
+  });
+
   it("応答が続いても短い通話は1日3回まで。44分後は通知にし、45分後は電話に戻す", async () => {
     const times = [10, 54, 55, 100, 145];
     const busy = times.map(offset => ({ start: iso(offset + 30), end: iso(offset + 35) }));
@@ -368,14 +388,15 @@ describe("上流の障害と本人の割り込み", () => {
     expect((await object.status()).last).toBeNull();
   });
 
-  it.each([0, 429, 503])("APNs の %s は再送せず、障害中の用件も保留。受理不明なら端末の結果で確かめる", async status => {
+  it.each([0, 403, 429, 503])("APNs の %s は再送せず、障害中の用件も保留。受理不明なら端末の結果で確かめる", async status => {
     const { object, values, apple, wake, post } = await setup({
-      morningMinutes: 481, busy: [{ start: iso(80), end: iso(90) }], ladder: { beforeEventDeviceId: deviceId },
+      morningMinutes: 481, busy: [{ start: iso(80), end: iso(90) }, { start: iso(150), end: iso(170) }],
+      ladder: { beforeEventDeviceId: deviceId },
     });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     await object.setQuestion(start + DAY, start);
     if (!status) apple.mockRejectedValueOnce(new TypeError("offline"));
-    else apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status }));
+    else apple.mockResolvedValueOnce(Response.json({ reason: status === 403 ? "InvalidProviderToken" : "ServiceUnavailable" }, { status }));
     await wake(1);
     await wake(11);
     await wake(50);
@@ -384,12 +405,14 @@ describe("上流の障害と本人の割り込み", () => {
     expect(values.get("contacts")).toMatchObject([{ state: status ? "failed" : "uncertain" }]);
     expect((await object.status()).last?.outcome).toBe("failed");
     if (status) return;
+    await wake(120);
+    expect(new Headers(apple.mock.calls.at(-1)?.[1].headers).get("apns-push-type")).toBe("alert");
     const body = apple.mock.calls[0]?.[1].body;
     if (typeof body !== "string") throw new Error("missing_voip");
     const { callId } = JSON.parse(body) as { callId: string };
     fakeDb();
     expect((await post("ring-response", { callId, response: "answered" })).status).toBe(204);
-    expect(values.get("contacts")).toMatchObject([{ state: "accepted", response: "answered" }]);
+    expect(values.get("contacts")).toMatchObject([{ state: "accepted", response: "answered" }, { mode: "notify" }]);
   });
 
   it("環境を切り替える直前に開始が届いたら、古い世代で再送しない", async () => {

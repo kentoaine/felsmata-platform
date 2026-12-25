@@ -141,6 +141,11 @@ function shouldRetry(result: PushResult | null): boolean {
   );
 }
 
+function shouldHold(result: PushResult | null): boolean {
+  return !!result && !result.ok && (shouldRetry(result) || result.status === 403
+    || result.reason === "MissingApnsKey" || result.reason === "InvalidSigningKey");
+}
+
 /** voipEnvironment を持たない古い登録は production のトークン。 */
 function environmentOf(registration: Map<string, unknown>, channel: Channel): ApnsEnvironment {
   return registration.get(devices[channel].environment) === "sandbox" ? "sandbox" : "production";
@@ -489,7 +494,7 @@ export class CallScheduler extends DurableObject<Env> {
       const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
       if (!await this.ctx.storage.get("rules")) return;
       if (result?.ok) await this.confirmDelivery("syncDone", sync.kind, sync.date);
-      else if (rules?.ladder && shouldRetry(result)) await this.ctx.storage.put("apnsUntil", Date.now() + ringPolicy.outageHold);
+      else if (rules?.ladder && shouldHold(result)) await this.ctx.storage.put("apnsUntil", Date.now() + ringPolicy.outageHold);
     }
   }
 
@@ -524,7 +529,7 @@ export class CallScheduler extends DurableObject<Env> {
         return;
       } else {
         item.state = result?.reason === "NetworkError" ? "uncertain" : "failed";
-        if (result && shouldRetry(result)) await txn.put("apnsUntil", Date.now() + ringPolicy.outageHold);
+        if (shouldHold(result)) await txn.put("apnsUntil", Date.now() + ringPolicy.outageHold);
       }
       await txn.put("contacts", contacts);
     });
@@ -550,7 +555,8 @@ export class CallScheduler extends DurableObject<Env> {
         expiresAt: new Date(Math.min(until, now + ringPolicy.ringSpan)).toISOString(),
       }), "voip_push", call, contact);
     } else if (decision.decision === "notify") {
-      const alert = subject && subject.type !== "action" ? subject.type : kind;
+      const stage = subject && subject.type !== "action" ? subject.type : kind;
+      const alert = decision.decisionSource === "default" && isAnchor(kind) ? "checkin" : stage;
       result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, alert), "alert_push", call, contact);
     }
     const rules = await this.ctx.storage.get<CallRules>("rules");
