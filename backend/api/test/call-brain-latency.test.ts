@@ -141,3 +141,28 @@ it("最初の文字が遅れるときだけ850msで一度、前と違う相づ�
   }
   expect(new Set(heard).size).toBeGreaterThanOrEqual(3);
 });
+
+it("本人の終了時に最初の発話までの時間・差し替え総数・予備の有無だけを一度返す", async () => {
+  const { bindings, post, turn, brain, session } = await liveCall();
+  bindings.CALL_BRAIN_FALLBACK_MODEL = "alternate";
+  simulatedTime();
+  vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"))
+    .mockImplementationOnce(after(900, new Response(null, { status: 500 })))
+    .mockResolvedValueOnce(modelText("30分だよ。"))
+    .mockResolvedValueOnce(modelText("間に合うよ。代わりにやるね。"));
+  const answer = readAnswer(await post(human("相談")));
+  await vi.advanceTimersByTimeAsync(900);
+  await answer;
+  await turn(human("続き"));
+  const { userId, callId } = session;
+  expect(await brain.finish(crypto.randomUUID(), callId)).toBeUndefined();
+  expect(await brain.finish(userId, callId)).toEqual({ firstChunkMs: 850, replaced: 3, usedFallback: true });
+  expect(await brain.finish(userId, callId)).toBeUndefined();
+});
+
+it("遅れて終了した通話も集計でき、最初の音が無ければ0ミリ秒と区別する", async () => {
+  const { brain, session } = await liveCall();
+  vi.spyOn(Date, "now").mockReturnValue(session.expiresAt);
+  await brain.alarm();
+  expect(await brain.finish(session.userId, session.callId)).toEqual({ firstChunkMs: null, replaced: 0, usedFallback: false });
+});

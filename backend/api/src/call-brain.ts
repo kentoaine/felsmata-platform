@@ -169,7 +169,16 @@ export class CallBrain extends DurableObject<Env> {
   finish(userId: string, callId: string) {
     return this.ctx.storage.transaction(async txn => {
       const session = await this.#session(txn);
-      if (session?.userId === userId && session.callId === callId) await this.#clear(txn);
+      if (session?.userId !== userId || session.callId !== callId) return;
+      const records = await txn.get<GeneratedTurn[]>("records") ?? [];
+      const first = records.find(row => row.metrics.firstChunkMs !== undefined);
+      const summary = {
+        firstChunkMs: first?.metrics.firstChunkMs ?? null,
+        replaced: records.reduce((count, row) => count + row.metrics.replaced, 0),
+        usedFallback: records.some(row => row.metrics.usedFallback),
+      };
+      await this.#clear(txn);
+      return summary;
     });
   }
 
