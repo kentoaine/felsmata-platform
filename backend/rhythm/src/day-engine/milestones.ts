@@ -13,7 +13,7 @@ import { restCheck } from "./verification-rest.js";
 
 const MAX_MILESTONE_REPLANS = 16;
 type Replay = (input: EngineInput, days: PlanningDays) => Projection;
-type CheckDelay = (actionId: string, until: number) => boolean | undefined;
+type CheckDelay = (ids: string[], until: number) => boolean | undefined;
 
 function calendar(input: EngineInput, days: PlanningDays, projection: Projection, dated: Set<string>) {
   const decisions = [projection.decision, ...projection.futureDecisions];
@@ -36,6 +36,7 @@ const finish = (parts: Placed[]) => Math.max(...parts.map(b => b.end));
 function lastReservation(calendar: Calendar, task: EngineTask, action: ActionWork, until: number, original: Placed[],
   check: CheckDelay): Placed[] {
   const fixed = original.filter(b => b.agreed);
+  const pending = fixed.length ? { ...action, continued: true } : action;
   let left = action.minutes - spent(fixed);
   if (!left) return original;
   const notBefore = Math.max(task.notBefore ?? -Infinity, ...fixed.map(b => b.end));
@@ -50,7 +51,7 @@ function lastReservation(calendar: Calendar, task: EngineTask, action: ActionWor
       const budget = Math.min(left, roomForAction(room, action));
       if (budget <= 0) break;
       const piece = selectBlock(context, day, blocks, {
-        task: { ...task, notBefore }, action: { ...action, minutes: left }, budget,
+        task: { ...task, notBefore }, action: { ...pending, minutes: left }, budget,
         must: true, harder: false, latestFit: true, until,
       });
       if (!piece) break;
@@ -66,7 +67,10 @@ function lastReservation(calendar: Calendar, task: EngineTask, action: ActionWor
   const end = finish(reserved);
   const last = draft.find(slot => slot.day.start < end);
   if (last && last.day.start >= finish(original) && reserved.every(b => b.start >= last.day.start)) {
-    const allowed = check(action.id, last.day.start);
+    const group = action.goalId === null ? [] : task.actions.filter(a => a.goalId === action.goalId).map(a => a.id);
+    const together = group.length > 1 && !draft.some(slot => slot.day.start < last.day.start
+      && slot.blocks.some(b => group.includes(b.actionId)));
+    const allowed = check(together ? group : [action.id], last.day.start);
     if (allowed === undefined) return original;
     if (!allowed) return lastReservation(calendar, task, action, last.day.start, original, check);
   }
@@ -181,11 +185,12 @@ function relaxedWindow(input: EngineInput) {
 
 export function milestonesFor(input: EngineInput, days: PlanningDays, projection: Projection, replay?: Replay) {
   let replans = 0;
-  const checks = (source: EngineInput, calendar: PlanningDays, before: Projection): CheckDelay => (actionId, until) => {
+  const checks = (source: EngineInput, calendar: PlanningDays, before: Projection): CheckDelay => (ids, until) => {
     if (!replay) return true;
     if (replans >= MAX_MILESTONE_REPLANS) return;
     replans++;
-    const after = replay({ ...source, declined: [...source.declined, { actionId, until }] }, calendar);
+    const declined = [...source.declined, ...ids.map(actionId => ({ actionId, until }))];
+    const after = replay({ ...source, declined }, calendar);
     return !displaced(source, before, after).length;
   };
   const nominal = replay && projection.decision.outlooks.some(o => !o.shortageMinutes) && relaxedWindow(input);

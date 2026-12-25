@@ -149,7 +149,9 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (segment.start >= last || segment.start >= start + max * MINUTE) break;
         if (segment.band < band) band = segment.band;
         const room = Math.min(max, (Math.min(segment.end, last) - start) / MINUTE, roomAt(start, band));
-        const piece = pieceFor(action, { remaining, room, band, short: day.short, must, allowStarter, lastChance });
+        const piece = pieceFor(action, {
+          remaining, room, band, short: day.short, must, allowStarter, lastChance, fromEnd: request.latestFit,
+        });
         if (!piece || (request.comfortable && piece.stretch) || (fixed && !fixed.startOnly && piece.minutes !== fixed.minutes)) continue;
         const end = start + piece.minutes * MINUTE;
         if (end <= segment.start || (fixed && end <= input.now)) continue;

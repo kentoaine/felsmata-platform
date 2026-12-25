@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { estimateCapacity, planDayStart, projectWork, verifyDecision, type EngineInput } from "../../src/index.js";
 import { morning, scenarios } from "../scenarios/friday.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
-import { milestoneCase } from "./milestone-cases.js";
+import { branchedCase, milestoneCase } from "./milestone-cases.js";
 
 const capacity = estimateCapacity({ version: 1 });
 const good = task("a", at(17, 0, 1), { ...action("a", 30, 1), goalId: "good", splittable: false });
@@ -111,10 +111,10 @@ it.each([{ seed: 2, change: "earlier" }, { seed: 5, change: "reduced" }] as cons
   },
 );
 
-it("400件で全工程を中間期限まで遅らせても不足せず、1日で済む工程は開始を待っても不足が増えない", () => {
+function checkDelays(from: number, count: number, sample: (seed: number) => EngineInput) {
   let deferred = 0, split = 0;
-  for (let seed = 1; seed <= 400; seed++) {
-    const { original } = milestoneCase(seed, seed % 2 === 0);
+  for (let seed = from; seed < from + count; seed++) {
+    const original = sample(seed);
     const { decision: before, futureDecisions, reservations } = projectWork(original);
     const milestones = before.milestones.map(row => row.slackDays ? { ...row, plannedDay: row.latestDay, slackDays: 0 } : row);
     const delayed = {
@@ -142,4 +142,27 @@ it("400件で全工程を中間期限まで遅らせても不足せず、1日で
     }
   }
   ok(deferred > 0 && split > 0);
+}
+
+it("400件で全工程を中間期限まで遅らせても不足せず、1日で済む工程は開始を待っても不足が増えない", () => {
+  checkDelays(1, 400, seed => milestoneCase(seed, seed % 2 === 0).original);
+});
+
+it.each([1, 201, 401, 601, 801])("気の重い行動・分岐・複数行動の工程も中間期限を守れる（%iから200件）", from => {
+  checkDelays(from, 200, branchedCase);
+});
+
+it("準備と分割できない提出を一緒に先送りして不足する日は、工程全体の開始を遅らせない", () => {
+  const engine = branchedCase(110);
+  const result = projectWork(engine);
+  const steps = engine.tasks[0]?.actions.slice(2) ?? [];
+  const latest = result.decision.milestones.find(m => m.goalId === "t0g1");
+  ok(latest && steps.length === 2);
+  const until = planDayStart(latest.latestDay, engine.timeZone);
+  const declined = steps.map(a => ({ actionId: a.id, until }));
+  const after = projectWork({ ...engine, declined });
+  expect(after.decision.outlooks[0]?.shortageMinutes).toBe(97);
+  const placed = result.reservations.flat().filter(b => steps.some(a => a.id === b.actionId));
+  expect(placed.some(b => b.actionId === "t02" && b.start < until)).toBe(true);
+  expect(placed.some(b => b.actionId === "t03" && b.start >= until)).toBe(true);
 });

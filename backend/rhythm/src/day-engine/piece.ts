@@ -35,6 +35,7 @@ export interface PieceRequest {
   must: boolean;
   allowStarter: boolean;
   lastChance: boolean;
+  fromEnd?: boolean;
 }
 
 export function firstPieceMinutes(action: ActionWork): number {
@@ -53,7 +54,12 @@ export function pieceFor(action: PieceAction, request: PieceRequest) {
   const cap = starter ? SMALLEST_PIECE : stretch ? SHORT_ACTION : action.splittable ? RUN_MINUTES : remaining;
   const first = !action.continued && remaining === action.minutes && action.demand.emotional === 3
     && action.splittable && (action.minutesBeforePreparation ?? remaining) >= 2 * SMALLEST_PIECE;
-  let minutes = Math.floor(Math.min(remaining, room, cap, first ? FIRST_EMOTIONAL_MINUTES : Infinity));
+  let minutes = Math.floor(Math.min(remaining, room, cap));
+  if (first && request.fromEnd) {
+    minutes = Math.min(minutes, remaining - SMALLEST_PIECE);
+    const left = remaining - minutes;
+    if (left > FIRST_EMOTIONAL_MINUTES && left < 2 * SMALLEST_PIECE) minutes = remaining - 2 * SMALLEST_PIECE;
+  } else if (first) minutes = Math.min(minutes, FIRST_EMOTIONAL_MINUTES);
   if (minutes < remaining) {
     if (!action.splittable) return;
     minutes = Math.min(minutes, remaining - SMALLEST_PIECE);

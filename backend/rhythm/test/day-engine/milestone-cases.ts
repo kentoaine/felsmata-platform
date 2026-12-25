@@ -1,4 +1,4 @@
-import { estimateCapacity, projectCapacity, type Demand } from "../../src/index.js";
+import { estimateCapacity, projectCapacity, type Demand, type EngineInput } from "../../src/index.js";
 import { action, at, day, input, seededDraw, task, window } from "./fixtures.js";
 
 export function milestoneCase(seed: number, single: boolean) {
@@ -26,4 +26,22 @@ export function milestoneCase(seed: number, single: boolean) {
     ...d, capacity: { ...d.capacity, time: lower(d.capacity.time), cognitive: lower(d.capacity.cognitive), physical: lower(d.capacity.physical) },
   } : d) };
   return { original, earlier, reduced };
+}
+
+export function branchedCase(seed: number): EngineInput {
+  const draw = seededDraw(Math.imul(seed, 8719));
+  const plan: EngineInput = milestoneCase(seed, seed % 2 === 0).original;
+  for (const task of plan.tasks) {
+    for (const [i, a] of task.actions.entries()) {
+      if (!draw(3)) a.demand.emotional = 3;
+      a.minutes += draw(5);
+      if (seed % 3) {
+        const parent = i > 0 && draw(2) ? task.actions[draw(i)] : undefined;
+        a.after = parent ? [parent.id] : [];
+      }
+      if (seed % 5 < 2) a.goalId = task.id + "g" + String(Math.floor(i / 2));
+      if (seed % 17 === 0) a.continued = true;
+    }
+  }
+  return plan;
 }
