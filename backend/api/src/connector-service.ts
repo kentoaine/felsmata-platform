@@ -70,11 +70,15 @@ function serviceDb(env: Env) {
       uninstall: (workspaceId: string, eventAt: string) =>
         db.rpc("fm_group_connector_slack_uninstall", { p_workspace_id: workspaceId, p_event_at: eventAt },
           z.unknown(), AbortSignal.timeout(2300)),
-      act: (input: SlackAction, codeHash: string) =>
+      accept: (workspaceId: string, userId: string, codeHash: string) =>
+        db.rpc("fm_group_connector_slack_accept", {
+          p_workspace_id: workspaceId, p_slack_user_id: userId, p_code_hash: codeHash,
+        }, z.enum(["linked", "invalid", "limited"]), AbortSignal.timeout(2300)),
+      act: (input: SlackAction) =>
         db.rpc("fm_group_connector_slack_action", {
           p_workspace_id: input.workspaceId, p_channel_id: input.channelId, p_slack_user_id: input.userId,
           p_action: input.action, p_reference: input.action === "command" ? null : input.reference,
-          p_action_at: input.action === "command" ? null : input.actionAt, p_code_hash: codeHash,
+          p_action_at: input.action === "command" ? null : input.actionAt,
         }, slackResult, AbortSignal.timeout(2300)),
     },
     taskNotices: {

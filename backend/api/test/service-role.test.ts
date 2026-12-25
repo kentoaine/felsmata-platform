@@ -21,7 +21,7 @@ it("service role の鍵と窓口をコネクタ、定期通知、記憶のバッ
   expect(filesWith("memoryService")).toEqual(["connector-service.ts", "memory-background.ts"]);
 });
 
-it("窓口は接続5つ、Slack 受信2つ、依頼通知1つ、記憶6つ、定期通知4つ、期限切れの削除1つの RPC だけを呼び、Db を渡さない", () => {
+it("窓口は接続5つ、Slack 受信3つ、依頼通知1つ、記憶6つ、定期通知4つ、期限切れの削除1つの RPC だけを呼び、Db を渡さない", () => {
   expect(serviceWindow).toContain("SUPABASE_SERVICE_ROLE_KEY");
   const calls = [...serviceWindow.matchAll(/\bdb\.(\w+)\(\s*"(\w+)"/gu)].map(([, method = "", name = ""]) => `${method} ${name}`);
   expect(calls).toEqual(["rpc fm_group_connector_disable", "rpc fm_expire_action_reactions",
@@ -29,10 +29,10 @@ it("窓口は接続5つ、Slack 受信2つ、依頼通知1つ、記憶6つ、定
     "rpc fm_claim_memory_rank", "rpc fm_finish_memory_rank",
     "rpc fm_group_connector_target", "rpc fm_group_connector_complete",
     "rpc fm_group_connector_set_channel", "rpc fm_group_connector_line_leave",
-    "rpc fm_group_connector_slack_uninstall", "rpc fm_group_connector_slack_action",
+    "rpc fm_group_connector_slack_uninstall", "rpc fm_group_connector_slack_accept", "rpc fm_group_connector_slack_action",
     "rpc fm_group_task_notice", "rpc fm_group_notice_candidates",
     "rpc fm_group_notice_begin", "rpc fm_group_notice_send_begin", "rpc fm_group_notice_finish"]);
-  expect([...serviceWindow.matchAll(/\bdb\b/gu)]).toHaveLength(20);
+  expect([...serviceWindow.matchAll(/\bdb\b/gu)]).toHaveLength(21);
   expect([...service.matchAll(/SUPABASE_SERVICE_ROLE_KEY/gu)]).toHaveLength(1);
   expect([...service.matchAll(/new Db\(/gu)]).toHaveLength(1);
 });

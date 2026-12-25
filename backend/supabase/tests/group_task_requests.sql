@@ -200,7 +200,7 @@ begin
         'select action_id from fm_group_task_notice(%L,%L,%L,''slack'')',grp,req,sender)) as s(v uuid);
       perform dblink_exec('first', 'set role authenticated');
       slack_reply := format('select fm_group_connector_slack_action(''TREQ'',''CREQ'',''URECIPIENT'',
-        ''task_accept'',%L,clock_timestamp(),%L)->>''status''',action_ref,repeat('f',64));
+        ''task_accept'',%L,clock_timestamp())->>''status''',action_ref);
     end if;
     if operation <> 'request' then perform dblink_exec('first', 'begin'); end if;
     second_query := format('select fm_group_resolve_task_request(%L,%L,%L,''accepted'')',grp,task,req);

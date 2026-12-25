@@ -13,18 +13,28 @@ insert into fm_group_connector_connections (group_id,provider,workspace_id,works
          (md5('button-group')::uuid,'discord','123','work',null,'789','channel',1),
          (md5('button-other-group')::uuid,'slack','T2','work','U2','C2','second',2);
 
-create function pg_temp.slack_action(who text, action text, ref uuid default null, code text default 'a',
+create function pg_temp.slack_action(who text, action text, ref uuid default null,
   workspace text default 'T1', channel text default 'C1', acted_at timestamptz default clock_timestamp())
 returns jsonb language plpgsql as $$
 declare caller text := current_user; reply jsonb;
 begin
   set local role service_role;
-  reply := public.fm_group_connector_slack_action(workspace,channel,who,action,ref,acted_at,repeat(code,64));
+  reply := public.fm_group_connector_slack_action(workspace,channel,who,action,ref,acted_at);
+  execute format('set local role %I',caller);
+  return reply;
+end $$;
+
+create function pg_temp.try_link(who text, code text, workspace text default 'T1') returns text language plpgsql as $$
+declare caller text := current_user; reply text;
+begin
+  set local role service_role;
+  reply := public.fm_group_connector_slack_accept(workspace,who,encode(sha256(convert_to(code,'UTF8')),'hex'));
   execute format('set local role %I',caller);
   return reply;
 end $$;
 
 \ir group_slack_recovery.sql
+\ir group_slack_link.sql
 
 do $$
 declare
@@ -34,20 +44,29 @@ declare
   peer uuid := md5('button-peer')::uuid;
   other_member uuid := md5('button-other')::uuid;
   meeting uuid; ref uuid; sid uuid := gen_random_uuid(); clicked_at timestamptz;
-  task uuid; req uuid; target record; action text;
+  task uuid; req uuid; target record; action text; code text; previous_code text;
   unavailable jsonb := '{"status":"unavailable"}';
   connect jsonb := jsonb_build_object('status','link','group_id',grp);
   connected jsonb := jsonb_build_object('status','connected','group_id',grp);
 begin
   foreach action in array array['anon','authenticated'] loop
     if has_table_privilege(action,'fm_private.group_slack_members','select,insert,update,delete')
-      or has_function_privilege(action,'public.fm_group_connector_slack_action(text,text,text,text,uuid,timestamptz,text)','execute')
+      or has_table_privilege(action,'fm_private.group_slack_link_failures','select,insert,update,delete')
+      or has_function_privilege(action,'public.fm_group_connector_slack_accept(text,text,text)','execute')
+      or has_function_privilege(action,'fm_private.apply_sent_attendance()','execute')
+      or has_function_privilege(action,'fm_private.send_stalled(timestamptz)','execute')
+      or has_function_privilege(action,'public.fm_group_connector_slack_action(text,text,text,text,uuid,timestamptz)','execute')
       or has_function_privilege(action,'public.fm_group_connector_slack_uninstall(text,timestamptz)','execute')
       or has_function_privilege(action,'public.fm_group_task_notice(uuid,uuid,uuid,text)','execute')
       or has_function_privilege(action,'fm_private.resolve_task_request(uuid,uuid,uuid,text,uuid,uuid)','execute')
     then raise exception '一般のセッションに Slack 操作または他人の対応表への権限がある'; end if;
   end loop;
-  if has_function_privilege('anon','public.fm_group_connector_slack_link(uuid,text)','execute') or
+  if has_function_privilege('anon','public.fm_group_connector_slack_link(uuid)','execute') or
+      has_function_privilege('anon','public.fm_group_connector_slack_linked(uuid)','execute') or
+      has_function_privilege('anon','public.fm_group_connector_slack_unlink(uuid)','execute') or
+      to_regprocedure('public.fm_group_connector_slack_link(uuid,text)') is not null or
+      to_regprocedure('public.fm_group_connector_slack_action(text,text,text,text,uuid,timestamptz,text)') is not null or
+      has_column_privilege('authenticated','fm_group_task_requests','notice_claimed_at','select') or
       has_column_privilege('authenticated','fm_group_task_requests','notice_id','select') then
     raise exception '未認証での連携、またはチームへの操作 ID の公開';
   end if;
@@ -59,26 +78,29 @@ begin
     from fm_group_connector_send_begin(grp,'slack',sid,3,meeting,'decline') meeting_ref;
   if pg_temp.slack_action('UPEER','meeting_ack',ref) <> unavailable then raise exception '未送信の操作が通る'; end if;
   perform fm_group_connector_send_finish('slack',sid,'sent');
-  if pg_temp.slack_action('UPEER','meeting_ack',ref,'a','T2','C2') <> unavailable
-    or pg_temp.slack_action('UPEER','meeting_ack',ref,'a','T1','C2') <> unavailable
+  if pg_temp.slack_action('UPEER','meeting_ack',ref,'T2','C2') <> unavailable
+    or pg_temp.slack_action('UPEER','meeting_ack',ref,'T1','C2') <> unavailable
     or pg_temp.slack_action('UPEER','task_accept',ref) <> unavailable
     or pg_temp.slack_action('UPEER','meeting_ack',ref) <> connect
   then raise exception '別の接続のボタンか、非連携の扱いが違う'; end if;
   perform set_config('request.jwt.claim.sub',md5('button-outside')::uuid::text,true);
   begin
-    perform fm_group_connector_slack_link(grp,repeat('a',64));
+    perform fm_group_connector_slack_link(grp);
     raise exception 'グループ外から連携できた';
   exception when insufficient_privilege then null; end;
+  begin
+    perform fm_group_connector_slack_linked(grp);
+    raise exception 'グループ外から連携状態が見えた';
+  exception when insufficient_privilege then null; end;
   perform set_config('request.jwt.claim.sub',peer::text,true);
-  begin
-    perform fm_group_connector_slack_link(other_group,repeat('a',64));
-    raise exception '別のチームで連携コードを使えた';
-  exception when sqlstate 'PT409' then null; end;
-  perform fm_group_connector_slack_link(grp,repeat('a',64));
-  begin
-    perform fm_group_connector_slack_link(grp,repeat('a',64));
-    raise exception '連携コードを再利用できた';
-  exception when sqlstate 'PT409' then null; end;
+  code := fm_group_connector_slack_link(grp)->>'code';
+  if pg_temp.try_link('UPEER',code,'T2') <> 'invalid' or fm_group_connector_slack_linked(other_group)
+    then raise exception '別のチームで連携コードを使えた'; end if;
+  if pg_temp.try_link('UPEER',code) <> 'linked' then raise exception 'Web で発行した本人のコードが通らない'; end if;
+  if not fm_group_connector_slack_linked(grp) then raise exception '連携後も未連携と表示される'; end if;
+  if pg_temp.try_link('UOTHER',code) <> 'invalid' then raise exception '連携コードを再利用できた'; end if;
+  if fm_group_connector_slack_link(grp) <> '{"error":"slack_already_linked"}'::jsonb
+    then raise exception '連携済みの人に新しいコードを発行した'; end if;
   if pg_temp.slack_action('UPEER','command') <> connected then raise exception '連携済みのコマンド'; end if;
   clicked_at := clock_timestamp();
   if pg_temp.slack_action('UPEER','meeting_ack',ref,acted_at=>clicked_at) <> '{"status":"attending"}'::jsonb
@@ -94,8 +116,10 @@ begin
   then raise exception '回答が本人に反映されないか、送信者または後からの訂正が変わった'; end if;
 
   perform set_config('request.jwt.claim.sub',other_member::text,true);
-  if pg_temp.slack_action('UOTHER','command',null,'b') <> connect then raise exception 'コマンドで連携できない'; end if;
-  perform fm_group_connector_slack_link(grp,repeat('b',64));
+  if pg_temp.slack_action('UOTHER','command') <> connect then raise exception 'コマンドで案内が届かない'; end if;
+  code := fm_group_connector_slack_link(grp)->>'code';
+  if pg_temp.try_link('UPEER',code) <> 'invalid' then raise exception '別人と連携済みの Slack 利用者が連携できた'; end if;
+  if pg_temp.try_link('UOTHER',code) <> 'linked' then raise exception '本人が連携できない'; end if;
   if pg_temp.slack_action('UOTHER','meeting_ack',ref) <> unavailable then raise exception '非参加者が出欠を変更'; end if;
 
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
@@ -143,22 +167,18 @@ begin
     then raise exception '再接続前のボタンが使えた'; end if;
   set local role authenticated;
   perform set_config('request.jwt.claim.sub',peer::text,true);
-  perform fm_group_connector_slack_link(grp,null);
-  if pg_temp.slack_action('UPEER','command',null,'c') <> connect then raise exception '解除が効かない'; end if;
+  perform fm_group_connector_slack_unlink(grp);
+  if fm_group_connector_slack_linked(grp) or pg_temp.slack_action('UPEER','command') <> connect
+    then raise exception '解除が効かない'; end if;
+  code := fm_group_connector_slack_link(grp)->>'code';
   reset role;
-  update fm_private.group_slack_members set expires_at = now() where slack_user_id = 'UPEER';
+  update fm_private.group_slack_members set expires_at = now() where group_id = grp and user_id = peer;
   set local role authenticated;
-  begin
-    perform fm_group_connector_slack_link(grp,repeat('c',64));
-    raise exception '期限切れのコードで連携できた';
-  exception when sqlstate 'PT409' then null; end;
-  perform pg_temp.slack_action('UPEER','command',null,'d');
-  perform pg_temp.slack_action('UPEER','command',null,'e');
-  begin
-    perform fm_group_connector_slack_link(grp,repeat('d',64));
-    raise exception '再発行前のコードが有効';
-  exception when sqlstate 'PT409' then null; end;
-  perform fm_group_connector_slack_link(grp,repeat('e',64));
+  if pg_temp.try_link('UPEER',code) <> 'invalid' then raise exception '期限切れのコードで連携できた'; end if;
+  previous_code := fm_group_connector_slack_link(grp)->>'code';
+  code := fm_group_connector_slack_link(grp)->>'code';
+  if pg_temp.try_link('UPEER',previous_code) <> 'invalid' then raise exception '再発行前のコードが有効'; end if;
+  if pg_temp.try_link('UPEER',code) <> 'linked' then raise exception '再発行後のコードで連携できない'; end if;
   perform fm_group_set_membership(grp,peer,'left');
   reset role;
   if exists (select from fm_private.group_slack_members where user_id = peer) then raise exception '退会後も連携が残る'; end if;
