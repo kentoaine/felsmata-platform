@@ -20,7 +20,7 @@ struct TasksView<CardContent: View>: View {
     private var listAnimation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
     var body: some View {
-        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: .now,
+        let listing = TaskListing(tasks: store.tasks, category: category, state: filter.state, now: store.sources.now(),
                                   completedPageIsFull: store.completedPageIsFull, retained: retained)
         let displayedCompletion = store.focus == nil ? listing.displayedCompletion : nil
         ScrollView {
@@ -32,6 +32,10 @@ struct TasksView<CardContent: View>: View {
                 TaskStateChips(listing: listing, selection: $filter.state)
                     .padding(.vertical, 4)
 
+                if listing.sections.isEmpty {
+                    ContentUnavailableView(filter.state.map { "\($0.label)のタスクはありません" } ?? "タスクはありません",
+                                           systemImage: "checklist")
+                }
                 ForEach(listing.sections) { section in
                     Section {
                         if filter.showsCards(in: section.kind) {
@@ -85,6 +89,9 @@ struct TasksView<CardContent: View>: View {
         } }
         .onChange(of: filter.state) { resetSelection() }
         .onChange(of: category) { resetSelection() }
+        .onChange(of: store.categories.map(\.name)) {
+            if let category, !store.categories.contains(where: { $0.name == category }) { self.category = nil }
+        }
         .onChange(of: store.tab) { resetSelection() }
         .animation(listAnimation, value: displayedCompletion)
         .task(id: displayedCompletion) {
@@ -96,6 +103,7 @@ struct TasksView<CardContent: View>: View {
 
     private func resetSelection() {
         retained = nil
+        openID = nil
         swipe.close()
     }
 
@@ -109,7 +117,7 @@ struct TasksView<CardContent: View>: View {
                     .font(.system(size: 12, weight: .bold))
                     .monospacedDigit()
                     .foregroundStyle(Theme.text2)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 8)
                     .frame(minWidth: 20, minHeight: 20)
                     .background(Theme.surface2, in: Capsule())
             }

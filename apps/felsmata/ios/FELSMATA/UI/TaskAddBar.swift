@@ -94,21 +94,20 @@ struct TaskAddBar: View {
                 .submitLabel(.done)
                 .onSubmit(submit)
             if saving { ProgressView().accessibilityLabel("追加中") }
-            Button {
-                store.startCall()
-            } label: {
-                Image(systemName: "mic.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Theme.fill, in: Circle())
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if !draft.text.isEmpty {
+                Button(action: submit) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.title2)
+                        .foregroundStyle(Theme.action)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("タスクを追加")
+                .dimmedWhenDisabled(saving || draft.input(categoryID: nil) == nil)
             }
-            .accessibilityLabel("話して登録")
         }
         .padding(.leading, 4)
-        .padding(.trailing, 6)
+        .padding(.trailing, 8)
         .frame(minHeight: 50)
         .background(Theme.surface2, in: Capsule())
         .overlay(Capsule().stroke(Theme.line))

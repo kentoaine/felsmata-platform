@@ -9,7 +9,7 @@ extension TaskItem {
         if statusIsDone { return .done }
         let count = progress
         if count.total > 0 && count.done == count.total { return .done }
-        return count.done > 0 ? .inProgress : .notStarted
+        return count.done > 0 || actions.contains { $0.progressText != nil } ? .inProgress : .notStarted
     }
 
     func actionsToReopen(retained: TaskListing.CardPosition?) -> Set<UUID>? {

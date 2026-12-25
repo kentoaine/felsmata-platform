@@ -6,16 +6,6 @@ extension Store {
         return plan
     }
 
-    func visibleSpread(for task: TaskItem) -> SpreadDTO? {
-        let now = sources.now()
-        guard !task.isDone,
-              let spread = currentPlan(at: now)?.spread?.first(where: { $0.matches(task) }),
-              let remaining = spread.remainingActions, remaining > 0,
-              !replies.isPaused(task, at: now) || !spread.days.contains(where: { $0.date == Timestamp.planDay(now) })
-        else { return nil }
-        return spread
-    }
-
     func dayPlan(for task: TaskItem) -> TaskDayPlan? {
         let now = sources.now()
         return TaskDayPlan(task: task, plan: currentPlan(at: now), now: now, paused: replies.isPaused(task, at: now))

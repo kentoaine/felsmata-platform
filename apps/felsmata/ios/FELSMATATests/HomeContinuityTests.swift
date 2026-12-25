@@ -31,29 +31,29 @@ struct HomeContinuityTests {
         #expect(HomeCopy.line(for: .windDown, deadlineAtRisk: true) == HomeCopy.line(for: .windDown))
     }
 
-    @Test func staleAndPausedAllocationsAreHiddenFromTheList() throws {
+    @Test func staleAndPausedAllocationsAreHiddenFromDetails() throws {
         let fixture = try TaskDayPlanTests.sample()
         let store = try #require(SampleData.store(server: SampleServer(now: fixture.now)))
         let task = fixture.task
         store.tasks = [task]
         store.plan = fixture.plan
-        #expect(store.visibleSpread(for: task) != nil)
+        #expect(store.dayPlan(for: task) != nil)
         store.planFailed = true
-        #expect(store.visibleSpread(for: task) == nil)
+        #expect(store.dayPlan(for: task) == nil)
         store.planFailed = false
         store.failed = true
-        #expect(store.visibleSpread(for: task) == nil)
+        #expect(store.dayPlan(for: task) == nil)
         store.failed = false
         store.plan?.date = "2022-02-02"
-        #expect(store.visibleSpread(for: task) == nil)
+        #expect(store.dayPlan(for: task) == nil)
         store.plan = fixture.plan
         store.plan?.spread?[0].remainingActions = 0
-        #expect(store.visibleSpread(for: task) == nil)
+        #expect(store.dayPlan(for: task) == nil)
         store.plan = fixture.plan
         store.replies.setPaused(true, taskID: task.id, at: fixture.now)
-        #expect(store.visibleSpread(for: task) == nil)
-        store.plan?.spread?[0].days.removeAll { $0.date == Timestamp.planDay(fixture.now) }
-        #expect(store.visibleSpread(for: task) != nil)
+        #expect(store.dayPlan(for: task) == nil)
+        store.replies.setPaused(false, taskID: task.id, at: fixture.now)
+        #expect(store.dayPlan(for: task) != nil)
     }
 
     @Test func capacityOpensWithoutLeavingToday() throws {

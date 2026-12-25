@@ -8,10 +8,9 @@ struct SettingsCopyTests {
     private static let requests = [AgentPrompts.connect(server) ?? "", AgentPrompts.schedule]
 
     private static let taskCopy = [
-        TaskCopy.next, TaskCopy.decomposeFailed, TaskCopy.lastAction, TaskCopy.onboarding, TaskCopy.focus, TaskCopy.takeBreak, TaskCopy.finish,
+        TaskCopy.decomposeFailed, TaskCopy.lastAction, TaskCopy.onboarding, TaskCopy.focus, TaskCopy.takeBreak, TaskCopy.finish,
         TaskCopy.resume(minutes: 25), TaskCopy.continueLater, TaskCopy.stop, TaskCopy.breakEnded, TaskCopy.timerEnded, TaskCopy.continueAction,
         TaskCopy.timed("見出しを書く", minutes: 10), TaskCopy.remaining(3), TaskCopy.agreed(2), TaskCopy.failedTasks(1),
-        SpreadStrip.unplaced(2, complete: true), SpreadStrip.unplaced(3, complete: false),
     ]
 
     @Test func activityCopyDoesNotLinkHealthToPerformance() {

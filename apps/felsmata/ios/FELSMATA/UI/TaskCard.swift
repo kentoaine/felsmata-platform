@@ -101,18 +101,6 @@ struct TaskCard: View {
                         .accessibilityHidden(true)
                 }
                 timing
-                if let openQuestion {
-                    Label(openQuestion, systemImage: "bubble.left")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Theme.text2)
-                        .lineLimit(2)
-                        .padding(.bottom, 8)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-                if let spread = store.visibleSpread(for: task) {
-                    SpreadStrip(spread: spread).padding(.bottom, 8).allowsHitTesting(false)
-                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !editingTitle {
@@ -152,7 +140,7 @@ struct TaskCard: View {
             Color.clear.contentShape(Rectangle())
         }
         .accessibilityLabel(isOpen ? "詳細を閉じる" : task.title)
-        .accessibilityValue([task.category, task.progress.total == 0 ? "行動なし" : task.progress.spoken]
+        .accessibilityValue([task.state.label, task.category, task.progress.total == 0 ? "行動なし" : task.progress.spoken]
             .filter { !$0.isEmpty }.joined(separator: "、"))
         .accessibilityHint(isOpen ? "" : openQuestion.map { "詳細で回答できます。\($0)" } ?? "詳細を開く")
         .accessibilityActions {
@@ -164,24 +152,15 @@ struct TaskCard: View {
     }
 
     private var progress: some View {
-        ZStack {
-            Circle().stroke(Theme.ring, lineWidth: 2.5)
-            Circle()
-                .trim(from: 0, to: CGFloat(task.progress.fraction))
-                .stroke(Theme.action, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if task.isDone {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.action)
-            } else if task.progress.total > 0 {
-                Text(task.progress.label)
-                    .font(.system(size: 10, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.text2)
-            }
+        VStack(spacing: 4) {
+            Image(systemName: task.state.symbol)
+                .font(.title3.weight(.medium))
+            Text(task.state.label)
+                .font(.caption2.weight(.semibold))
         }
-        .frame(width: 40, height: 40)
+        .foregroundStyle(task.state == .notStarted ? Theme.text2 : Theme.action)
+        .frame(minWidth: 40)
+        .fixedSize()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -322,40 +301,5 @@ struct TaskCalendar: UIViewRepresentable {
             guard let components, let day = Calendar.current.date(from: components) else { return }
             picker.select(day)
         }
-    }
-}
-
-struct NextActionCard: View {
-    @Environment(Store.self) private var store
-    let task: TaskItem
-    let action: TaskNode
-    let start: () -> Void
-
-    var body: some View {
-        Button(action: start) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(TaskCopy.next).font(.subheadline.bold()).foregroundStyle(Theme.action)
-                    Text(action.title).font(.title3.bold()).multilineTextAlignment(.leading)
-                    HStack(spacing: 8) {
-                        Text(task.title).lineLimit(2)
-                        Text(task.progress.label).monospacedDigit().accessibilityLabel(task.progress.spoken)
-                    }
-                    .font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "play.fill")
-                    .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
-                    .background(Theme.fill, in: Circle())
-                    .accessibilityHidden(true)
-            }
-            .padding(16)
-            .card()
-            .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.action, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("取り組む")
-        .dimmedWhenDisabled(store.editingTrees.contains(task.id))
     }
 }
