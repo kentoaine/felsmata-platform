@@ -58,8 +58,12 @@ const helpers = new Set([
 ]);
 const word = /\p{Script=Han}[\p{Script=Han}々]+|\p{Script=Katakana}[\p{Script=Katakana}ー]+/gu;
 const question = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+(?:\?|(?:かな|の|かいね|やろか|ですか)。?)$/u;
-const interrogative = /(?:何|なに|どこ|どれ|誰|だれ|いつ(?!も))(?!か(?!ら|な[?。]?$))|なんで(?!も)|どんな|どの|どっち|どちら|どう(?!か(?!な[?。]?$)|も|せ|しても|にか|やら)/u;
-const leading = /やない|じゃない|ちゃう|のでは|んでは|ほうが(?:ええ|いい)|たら(?:どう|ええ)|しとこか|しておこうか|とく[ねよ]|てあげ|ても(?:ええ|いい)/u;
+const interrogative = /(?:何|なに|どこ|どれ|誰|だれ|いつ|どっち|どちら)(?!か(?!ら|な[?。]?$)|(?:に|と|へ|から|まで|で)?も|だって)|なんで(?!も)|どんな|どの|どう(?!か|も|せ|しても|にか|やら|でも)/u;
+const suggestion = /(?:の[はがも]|[ただ]ら|[てで]は|とか|なら|って|[でにと、,])どう(?:[?。]|$|か|やろ|じゃろ|だろ|です|でしょ|なん|よ[?。]|ね[?。])/u;
+const why = /なんで(?!も)|何で(?!も)|なぜ|何故|どうして(?![るいほおみ])/u;
+const ownView = /(?:なんで|何で|なぜ|何故|どうして)[?。]*$|(?:と|って)(?:思う|思った|感じる|感じた)(?:の|ん)?[?。]*$/u;
+const fault = /のせい|悪[いかくさ]/u;
+const leading = /やない|じゃない|ちゃう|のでは|んでは|ほうが(?:ええ|いい)|[ただ]ら(?:ええ|いい)|[っしいん][とど]こか|[てで]おこうか|[とど]けば(?:ええ|いい)|[てで]おけば(?:ええ|いい)|[とど]く[ねよ]|てあげ|[てで]も(?:ええ|いい|大丈夫|かまわ|構わ)|代わりに|かわりに/u;
 const blame = /甘え|怠け|逃げ|言い訳|だらし|さぼ|やる気|本気|いい加減|情けな|ちゃんと/u;
 const reflection = /^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+?)(?:なん|ん|の)?やね。$/u;
 const health = /貧血|ひんけつ|うつ(?:な[のん]|[やかだでのはがにっ?。、]|$)|発達障害|自律神経|低気圧|かふぇいん|くすり|びょうき|原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|飲[んめむ]|痛[いみ]|眠|寝|食べ|疲|だる|しんど|つら|熱|咳|吐|酒|顔色|めんたる|すとれす/u;
@@ -93,6 +97,7 @@ export function checkSentence(text: string, utterances: readonly string[] = [], 
   const body = reflection.exec(line)?.[1];
   if (body) return restates(body, utterances) ? { text } : unchecked;
   if (!question.test(line) || !interrogative.test(line)) return unchecked;
+  if (suggestion.test(line) || fault.test(normalized) || (why.test(line) && !ownView.test(line))) return unchecked;
   const sources = [...utterances, ...context].map(compact);
   if (line.match(word)?.some(w => !helpers.has(w) && !sources.some(source => source.includes(w)))) return unchecked;
   return { text: text.replace(/[。?？]?$/u, "？") };
