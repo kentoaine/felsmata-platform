@@ -21,6 +21,23 @@ const now = instant("09:00");
 const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
 const base = { now, events: [], capacity, future: { through: "2026-12-10", busy: [], calendarChecked: true } };
 
+it("通話で今日を休む試算と、日付だけの締切を持つ行動の辞退を実際に反映した計画が一致する", () => {
+  const task = taskRow({ due_at: "2026-12-08T23:59:00+09:00" });
+  const node = fakeNode(task, "図を確認する", { minutes: 25, minutes_source: "stated" });
+  const input = { ...base, timeZone: "Asia/Tokyo", profile, tasks: [planningTask.parse(task)], sleep: [] };
+  const day = prepareDay(input);
+  const trial = tryChange(day.engine, { kind: "decline", taskId: task.id });
+  const resting = { ...input, declined: [{ actionId: node.id, until: "2026-12-08T04:00:00+09:00" }] };
+  const actual = prepareDay(resting);
+  const result = projectDays(resting, actual);
+  expect(trial.input.tasks).toEqual(actual.engine.tasks);
+  expect(trial.decision.blocks).toEqual([]);
+  expect(trial.futureDecisions[0]?.blocks).toEqual(result.tomorrow?.blocks);
+  expect(trial.resolves).toBe(true);
+  expect(trial.input.days).toEqual(day.engine.days);
+  expect(verifyDecision(trial.input, trial)).toEqual([]);
+});
+
 it("通話だけが内部の計画入力と全期間の配置を再利用し、端末の計画と通話の応答には含めない", async () => {
   const { task, node } = server();
   task.due_at = "2026-12-08T17:00:00+09:00";

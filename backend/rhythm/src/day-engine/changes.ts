@@ -10,6 +10,24 @@ export interface Revision {
   actionId?: string;
 }
 
+export function dayPauses(tasks: EngineTask[], declined: EngineInput["declined"], dayEnd: number, timeZone: string) {
+  const setAside = new Set(declined.filter(d => d.until >= dayEnd).map(d => d.actionId));
+  const paused = new Set<string>();
+  const adjusted = tasks.map(task => {
+    if (!task.actions.every(a => setAside.has(a.id))) return task;
+    paused.add(task.id);
+    const dateOnly = task.dueAt !== null && localMinuteOfDay(task.dueAt, timeZone) === 1439;
+    return dateOnly && (task.workUntil ?? Infinity) <= dayEnd ? { ...task, workUntil: undefined } : task;
+  });
+  return { tasks: adjusted, setAside, paused };
+}
+
+function withDayPauses(input: EngineInput, dayEnd: number) {
+  if (!input.declined.length) return input;
+  const { tasks } = dayPauses(input.tasks, input.declined, dayEnd, input.timeZone);
+  return { ...input, tasks };
+}
+
 export function extension(input: EngineInput, task: EngineTask, days: number) {
   const { timeZone } = input;
   const { dueAt, workUntil } = task;
@@ -55,12 +73,14 @@ export function* revisions(input: EngineInput, before: Projection, change: PlanC
     case "decline": {
       const ids = task.actions.filter(a => !change.actionId || a.id === change.actionId).map(a => a.id);
       const until = change.until ?? tomorrow;
-      if (ids.length && Number.isFinite(until) && until > input.now && until <= tomorrow) yield { input: defer(input, ids, until) };
+      if (ids.length && Number.isFinite(until) && until > input.now && until <= tomorrow) {
+        yield { input: withDayPauses(defer(input, ids, until), tomorrow) };
+      }
       return;
     }
     case "deadline": {
       const revised = extension(input, task, change.extendDays);
-      if (revised) yield { input: replace(revised) };
+      if (revised) yield { input: withDayPauses(replace(revised), tomorrow) };
       return;
     }
     case "earlier": {

@@ -1,5 +1,6 @@
 import {
-  addDays, atLocal, projectSchedule, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
+  addDays, atLocal, dayPauses, projectSchedule, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart,
+  type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { actionWorks } from "./action-works";
@@ -64,21 +65,16 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const days = [today, ...future];
   const through = planDayStart(addDays((future.at(-1) ?? today).date, 1), timeZone);
   const dayEnd = planDayStart(addDays(today.date, 1), timeZone);
-  const setAside = new Set((input.declined ?? []).filter(d => Date.parse(d.until) >= dayEnd).map(d => d.actionId));
-  const paused = new Set<string>();
+  const declined = (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) }));
   const preparationAllowed = input.questions?.preparationGrant === true && hasAIConsent(input.profile);
-  const tasks = engineTasks(ordered, days, input, preparationAllowed).map(task => {
-    const stopped = task.actions.every(action => setAside.has(action.id));
-    if (stopped) paused.add(task.id);
-    return {
-      ...task, workUntil: stopped && (task.workUntil ?? Infinity) <= dayEnd ? undefined : task.workUntil,
-      horizonComplete: task.dueAt === null || (task.dueAt <= through
-        && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),
-    };
-  });
+  const pauses = dayPauses(engineTasks(ordered, days, input, preparationAllowed), declined, dayEnd, timeZone);
+  const tasks = pauses.tasks.map(task => ({
+    ...task, horizonComplete: task.dueAt === null || (task.dueAt <= through
+      && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),
+  }));
   const agreed = (date: string) => {
     const starts = agreedBlocks(tasks, ordered, date, timeZone, Date.parse(input.now));
-    return date === today.date ? starts.filter(start => !setAside.has(start.actionId)) : starts;
+    return date === today.date ? starts.filter(start => !pauses.setAside.has(start.actionId)) : starts;
   };
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
   const place = placeBandsFor(spans, input.placePreferences);
@@ -95,13 +91,13 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
     undatedToday: input.habit?.undatedToday,
     doneHeavyMinutesToday: typeof doneHeavy === "number" ? { cognitive: doneHeavy, physical: doneHeavy } : doneHeavy,
     times: timesFor(input, today.date, timeBands, place, spans),
-    declined: (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) })),
+    declined,
     ease: {
       tiredAt: input.tiredAt ? Date.parse(input.tiredAt) : undefined,
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
   };
-  return { engine, open, today, future, spans, timeBands, place, tasks, paused };
+  return { engine, open, today, future, spans, timeBands, place, tasks, paused: pauses.paused };
 }
 
 export type PreparedDay = ReturnType<typeof prepareDay>;
