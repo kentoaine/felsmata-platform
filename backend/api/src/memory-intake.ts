@@ -5,6 +5,7 @@ import { withinDeadline } from "./http";
 import { askChoice } from "./jev";
 import type { Replacement } from "./memory-context";
 import { activeMemory, matchPreference, matchSchedule, memoryKey, type Known, type Match } from "./memory-matching";
+import { compact, spokenWindow } from "./placement-rule";
 
 export const MAX_INTAKE = 8;
 type Calendar = z.infer<typeof routine> | z.infer<typeof commitment>;
@@ -16,6 +17,7 @@ export type Seed = {
   basis: z.infer<typeof contextBasis>;
   evidence?: string | null;
   due_at?: string | null;
+  observed_at?: string;
   reference_hash?: string;
   match?: Match;
 };
@@ -98,15 +100,39 @@ function checkedContext(kind: Shape, seed: Seed, known: Known) {
   return { kind: kind === "way" ? "work_style" : "project", structured: null, match: seed.match } as const;
 }
 
+const places = [
+  ["自宅", "home"], ["家", "home"], ["学校", "work"], ["職場", "work"], ["出先", "away"], ["図書館", "other"],
+] as const;
+
+function localPreference(statement: string): Preference | undefined {
+  const text = compact(statement);
+  const match = /^(.*?)(?:で(?:は)?|は|が)(重い|軽い)?(?:作業|勉強|課題)?(?:が|に|を)?(集中しやすい|集中しにくい|進む|進まない|向く|向かない|避けたい)(?:です)?$/u.exec(text);
+  if (!match?.[1] || !match[3]) return;
+  const load = match[2] === "重い" ? "heavy" : match[2] === "軽い" ? "light" : "any";
+  const stance = /しにくい|ない|避け/u.test(match[3]) ? "avoid" : "suits";
+  const anchor = match[1];
+  for (const [name, kind] of places) {
+    if (anchor === name) return { contextKind: "place", context: { place: kind, name: kind === "other" ? name : undefined, load, stance } };
+  }
+  const window = /^(平日|週末|毎日)?(?:の)?(朝|午前|午後|\d{1,2}(?:時|:\d\d)(?:から|~|〜)\d{1,2}(?:時|:\d\d)(?:まで)?)$/u.exec(anchor);
+  if (!window?.[2]) return;
+  const [startMinute, end] = spokenWindow(window[2]);
+  if (startMinute === undefined || end === undefined || startMinute < 0 || end < 0 || startMinute === end) return;
+  const weekdays = window[1] === "平日" ? [2, 3, 4, 5, 6] : window[1] === "週末" ? [1, 7] : null;
+  return { contextKind: "time", context: { startMinute, endMinute: end || 1440, weekdays, load, stance } };
+}
+
 export function localStatements(text: string): Seed[] {
   return text.split(/[。\n]+/u).map(line => line.trim())
     .filter(line => line.length > 1 && line.length <= 200 && contextText(line)
       && !/^(本人|相手|user|assistant)[:：]|来週|昨日|明日|今日|今度|明後日|来月/iu.test(line))
     .slice(0, MAX_INTAKE)
-    .map(statement => ({
-      kind: /進め方|先に|から始め|順番|分けて|まとめて|が好き|しやすい/u.test(statement) ? "work_style" : "project",
-      statement, basis: "user_said", structured: null,
-    }));
+    .map(statement => {
+      const structured = localPreference(statement);
+      const method = /進め方|先に|から始め|順番|分けて|まとめて|が好き|しやすい/u.test(statement);
+      return { kind: structured ? "preference" : method ? "work_style" : "project",
+        statement, basis: "user_said", structured: structured ?? null };
+    });
 }
 
 type Intake = {
@@ -135,7 +161,7 @@ export async function intake(env: Jev, { candidates, known, observedAt, consent,
     if (row.match === "same") return { status: "same" };
     return { status: "pending", item: {
       kind: row.kind, structured: row.structured, statement, evidence: evidence ?? null, basis, reference_hash,
-      confidence, observed_at: observedAt, replacement: row.match,
+      confidence, observed_at: seed.observed_at ?? observedAt, replacement: row.match,
     } };
   }));
 }

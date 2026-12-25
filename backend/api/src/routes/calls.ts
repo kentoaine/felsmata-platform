@@ -29,6 +29,7 @@ import { extractedMemory, memoryInfo, reviewCallMemories } from "../memory-call"
 import { captureFor } from "../memory-capture";
 import { knownAtIntake, matchingInstructions, memoryKey, numberedMemories, semanticNeighbors } from "../memory-matching";
 import { searchCallMemories } from "../memory-search";
+import { captureNotes } from "../memory-notes";
 import { confirmedMissed, missedAnswer, repeatsMissed } from "../missed-call";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type CallRow, type PlanningTask } from "../models";
 import { localOneOff, localOneOffs, mentionsDatedTime, mentionsOneOffTime, oneOffProposal } from "../one-off-plan";
@@ -917,6 +918,9 @@ export const calls = new Hono<AppEnv>()
       applyAnswers(db, c.env, answers),
       syncAgreedStarts(db, c.env, c.var.user.userId).catch(() => undefined),
     ]);
+    const questionIds = answered ? answers.map(answer => answer.id) : [];
+    if (voiceItem?.accepted === null && voice?.effect.question) questionIds.push(voice.effect.question.id);
+    if (questionIds.length) await captureNotes(db, c.env, { source: "answer", ids: questionIds });
     if (applied > 0) indexAfterSave(c);
     if (applied > 0 && items.some((item) => item.detail.summaryFromApproval === true)) {
       await summarizeApprovedTasks(db, callId, c.env.TIME_ZONE);

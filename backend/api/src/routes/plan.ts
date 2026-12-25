@@ -144,7 +144,7 @@ export const plan = new Hono<AppEnv>()
     const selected = before.selection;
     const choice = selected?.question.id === id && selected.choices.find(item => item.id === optionId);
     if (!choice) throw new HttpError(409, "question_changed");
-    const result = await saveAnswer(db, id, choice);
+    const result = await saveAnswer(db, id, choice, c.env);
     const structured = choice.time && "structured" in choice.time ? choice.time.structured : undefined;
     const appliedAt = Date.now();
     const after = await assemble(await loadDay(db, c.env, user.userId, day), structured);
