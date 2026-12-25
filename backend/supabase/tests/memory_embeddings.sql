@@ -20,7 +20,7 @@ begin
     or public.fm_claim_embedding(u, null) is not null then raise exception '型・既存データの移行または未同意分の扱いが違う'; end if;
   foreach permission in array array['fm_claim_embedding(uuid,uuid)'::regprocedure,
     'fm_finish_embedding(uuid,text,extensions.vector)'::regprocedure, 'fm_reserve_query_embeddings(uuid,int,text)'::regprocedure,
-    'fm_reserve_mcp_embeddings(text,int)'::regprocedure,
+    'fm_reserve_mcp_embeddings(text,int)'::regprocedure, 'fm_mcp_intake_memories(text)'::regprocedure,
     'fm_claim_memory_rank(uuid,uuid)'::regprocedure, 'fm_finish_memory_rank(uuid,int[])'::regprocedure] loop
     if has_function_privilege('anon', permission, 'execute') or has_function_privilege('authenticated', permission, 'execute')
       or not has_function_privilege('service_role', permission, 'execute') then raise exception '処理専用 RPC の権限 %', permission; end if;

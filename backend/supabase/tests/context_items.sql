@@ -351,6 +351,25 @@ begin
     or exists (select from public.fm_context_items where id = schedule) then raise exception '端末用の枠を更新できない'; end if;
   reset role;
 end $$;
+do $$
+declare
+  u uuid := md5('context-owner')::uuid;
+  checked jsonb;
+begin
+  insert into public.fm_memories(user_id,kind,body) values (md5('context-other')::uuid,'long','別の人の仕事');
+  insert into public.fm_memories(user_id,kind,body,confirmed_at) values (u,'long','まだ確認していない',null);
+  if public.fm_mcp_intake_memories(md5('context-1')) is not null then raise exception '同意のない記憶の照合'; end if;
+  insert into public.fm_profiles(user_id,ai_consent_version,ai_consent_at) values (u,'ai-v2',now())
+    on conflict(user_id) do update set ai_consent_version = 'ai-v2', ai_consent_at = now();
+  set local role service_role;
+  if public.fm_mcp_intake_memories(md5('context-3')) is not null then raise exception '範囲外の照合'; end if;
+  checked := public.fm_mcp_intake_memories(md5('context-1'));
+  if checked is null or checked::text ~ '別の人の仕事|まだ確認していない|"user_id"' or not (checked->'memories' @> '[{"body":"目次から組み立てる"}]')
+    or not (checked->'schedules' @> '[{"statement":"月曜の講義","structured":{"startMinute":600}}]')
+    or checked->'schedules' @> '[{"statement":"月曜の講義","structured":{"startMinute":540}}]'
+    then raise exception '本人の確認済みの記憶と有効な生活枠だけを照合できない'; end if;
+  reset role;
+end $$;
 commit;
 
 -- 退会は別の取引で行われる。写した記憶が残っていても、候補・下準備・参照ごと消える。
