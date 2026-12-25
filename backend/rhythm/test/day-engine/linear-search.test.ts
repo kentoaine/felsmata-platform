@@ -48,3 +48,43 @@ it.each(Array.from({ length: 20 }, (_, i) => i * 50))("前倒し・延長は1分
   }
   deepStrictEqual(kinds, new Set(["earlier", "deadline"]));
 });
+
+function scopeExample(seed: number) {
+  const draw = seededDraw(9719 * seed + 17);
+  const capacity = estimateCapacity({ version: 1 });
+  const today = day(0, { capacity, free: [window(at(9), 75 + 5 * draw(41))] });
+  const steps = Array.from({ length: 3 + draw(4) }, (_, i) => {
+    const a = action("a", 10 + draw(51), draw(3) ? 2 : 3, i);
+    a.skippable = i > 0 && !!draw(5);
+    a.splittable = !!draw(3);
+    if (i > 0 && !draw(4)) a.place = "work";
+    return a;
+  });
+  const places = [{ ...window(at(8), draw(2) ? 600 : 120), kind: "home" as const }];
+  return input({ days: [today], tasks: [task("a", at(16), ...steps)], places });
+}
+
+function linearScope(engine: EngineInput) {
+  const options = engine.tasks[0]?.actions.filter(a => a.skippable) ?? [];
+  const priority = [...options].sort((a, b) => b.minutes - a.minutes);
+  let choices: string[][] = [[]];
+  for (const step of priority.reverse()) choices = [...choices.map(ids => [step.id, ...ids]), ...choices];
+  for (const ids of choices.sort((a, b) => a.length - b.length)) {
+    if (!ids.length) continue;
+    const dropIds = options.filter(a => ids.includes(a.id)).map(a => a.id);
+    if (tryChange(engine, { taskId: "a", kind: "scope", dropIds }).resolves) return dropIds;
+  }
+}
+
+it.each(Array.from({ length: 10 }, (_, i) => i * 100 + 1))("場所で候補を絞ってもすべての省略の組を試した結果と一致する（%iから100件）", start => {
+  let found = 0;
+  for (let seed = start; seed < start + 100; seed++) {
+    const engine = scopeExample(seed);
+    const { decision } = projectSchedule(engine);
+    const expected = decision.outlooks[0]?.outlook === "short" ? linearScope(engine) : undefined;
+    const chosen = decision.alternatives.find(a => a.kind === "scope");
+    deepStrictEqual(chosen?.dropIds, expected, "seed=" + String(seed));
+    if (chosen) found++;
+  }
+  ok(found > 0);
+});
