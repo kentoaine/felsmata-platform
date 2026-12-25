@@ -314,6 +314,7 @@ export class CallScheduler extends DurableObject<Env> {
       if (!item) return false;
       if (item.response && response !== "declined") return true;
       item.response = response;
+      if (response === "answered") item.answeredAt = now;
       item.state = "accepted";
       await txn.put("contacts", contacts);
       if (!isAnchor(item.kind)) return true;
@@ -458,20 +459,18 @@ export class CallScheduler extends DurableObject<Env> {
     if (!canSend(call, rules, now)) return "skip";
     if (call.test || !rules) return "ring";
     const quietPlanDate = await this.ctx.storage.get<string>("quietPlanDate");
-    if (!rules.ladder) return decideRing(rules, call, [], [], now, undefined, quietPlanDate);
-    const [contacts, starts, registration, held] = await Promise.all([
+    if (!rules.ladder) return decideRing(rules, call, [], [], now, undefined, { quietPlanDate });
+    const [contacts, starts, registration, held, focus] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"), this.ctx.storage.get<StartRecord[]>("starts"),
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
-      this.ctx.storage.get<number>("apnsUntil"),
+      this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<FocusStart[]>("focusStarts"),
     ]);
     if (call.retry === true || (held && now < held && call.retry !== "notify")) return "skip";
     const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
-    const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), quietPlanDate);
-    if (choice === "skip") return choice;
-    if (choice === "notify" || call.retry === "notify" || !registration.has(devices.voip.token)) {
-      return registration.has(devices.push.token) ? "notify" : "skip";
-    }
-    return "ring";
+    const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), {
+      quietPlanDate, focus, notifyOnly: call.retry === "notify" || !registration.has(devices.voip.token),
+    });
+    return choice === "notify" && !registration.has(devices.push.token) ? "skip" : choice;
   }
 
   private async handleAlarm(): Promise<void> {

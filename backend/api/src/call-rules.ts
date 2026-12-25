@@ -19,6 +19,7 @@ export const NUDGE_AFTER_MS = 5 * MINUTE;
 export const NUDGE_EARLY_START_MS = 30 * MINUTE;
 /** 経験則による初期値。強さを上げても就寝・予定・着信間隔と1日3回の上限は守る。 */
 export const ringPolicy = {
+  unansweredNoticeLimit: 3,
   intensity: {
     proactive: { limit: 3, today: 5 * MINUTE, tight: 5 * MINUTE },
     normal: { limit: 3, today: 5 * MINUTE, tight: 10 * MINUTE },

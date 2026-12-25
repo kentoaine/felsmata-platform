@@ -103,7 +103,7 @@ describe("端末からの同期", () => {
       results.push(...apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")));
       if (level === "short") await object.answered("checkin");
     }
-    expect(results).toEqual(["alert", "voip"]);
+    expect(results).toEqual(["voip", "alert"]);
   });
 });
 
@@ -740,13 +740,15 @@ describe("電話を控える条件", () => {
     expect(decideRing(schedule, nudge, calls, [], at(5) + DAY * 29)).toBe("ring");
   });
 
-  it("同じ日でも見通しの悪化は一度だけ。順調な計画は通知にする", () => {
+  it("同じ日の悪化は一度だけ。危ない状態から順調に戻ったときだけ通知にする", () => {
     const changed = (level: "ok" | "short") => ({ ...plan, outlooks: [{ ...outlook, outlook: level }] });
     const late = changed("short");
     expect(planNotice(undefined, late, start)).toBeUndefined();
     expect(planNotice(late, late, start)).toBeUndefined();
     expect(planNotice(plan, late, start)?.subject?.type).toBe("at_risk");
-    const good = planNotice(plan, changed("ok"), start);
+    expect(planNotice(plan, changed("ok"), start)).toBeUndefined();
+    expect(planNotice({ ...late, date: "2026-12-07" }, changed("ok"), start)).toBeUndefined();
+    const good = planNotice(late, changed("ok"), start);
     if (!good) throw new Error("missing plan notice");
     expect(decideRing(schedule, good, [], [], start)).toBe("notify");
   });
