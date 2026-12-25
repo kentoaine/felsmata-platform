@@ -1,5 +1,9 @@
 import SwiftUI
 
+private extension UnconfirmedAgreements {
+    var noticeID: String { "agreement-\(id)" }
+}
+
 struct ConfirmationsView: View {
     @Environment(Store.self) private var store
     @Environment(\.scenePhase) private var scenePhase
@@ -20,7 +24,7 @@ struct ConfirmationsView: View {
                     }
                     if let question = queue.question { QuestionCard(question: question) }
                     if let place = queue.place { PlaceSuggestionCard(prompt: place) }
-                    ForEach(queue.agreements) { notice in UnconfirmedAgreementNotice(notice: notice) }
+                    ForEach(queue.agreements, id: \.noticeID) { notice in UnconfirmedAgreementNotice(notice: notice) }
                     ForEach(queue.briefs) { prompt in BriefConfirmation(prompt: prompt) }
                     ForEach(queue.calls, id: \.call.id) { pending in
                         PendingCallConfirmation(pending: pending) { taskFailures += $0 }
