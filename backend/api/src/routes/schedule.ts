@@ -61,6 +61,10 @@ export const schedule = new Hono<AppEnv>()
     await schedulerFor(c.env, c.var.user.userId).clear();
     return c.body(null, 204);
   })
+  .delete("/calls/quiet", async (c) => {
+    await schedulerFor(c.env, c.var.user.userId).resumeCalls();
+    return c.body(null, 204);
+  })
   .post("/calls/not-started", zValidator("json", notStarted), async c => {
     const input = c.req.valid("json");
     const next = await schedulerFor(c.env, c.var.user.userId).notStarted(input);

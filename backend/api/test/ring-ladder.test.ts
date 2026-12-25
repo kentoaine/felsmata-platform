@@ -645,6 +645,22 @@ describe("上流の障害と本人の割り込み", () => {
     expect(types()).toEqual(["alert", "alert", "voip"]);
   });
 
+  it.each([true, false])("通話で頼んだ静かな日を本人が再開したら、その日の夜から電話に戻す。再開は繰り返しても同じ。はしごあり %s", async enabled => {
+    const settings = { morningMinutes: 505, eveningMinutes: 1260, ladder: enabled ? {} : undefined };
+    const { object, apple, types, wake, bindings } = await setup(settings);
+    await object.setQuestion(start + 2 * DAY, start);
+    await object.quietFromCall(start);
+    await object.setRules(rules(settings));
+    await wake(25);
+    fakeDb();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await request("DELETE", "/v1/calls/quiet", undefined, { bindings })).status).toBe(204);
+    }
+    vi.stubGlobal("fetch", apple);
+    await wake(780);
+    expect(types()).toEqual(["alert", "voip"]);
+  });
+
   it("通話で頼んだ静かな日はサインアウトで消す", async () => {
     const { object, types, wake } = await setup(anchorRules);
     await object.quietFromCall(start);
