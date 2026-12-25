@@ -73,9 +73,21 @@ extension Store {
         recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
         let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
         unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
+        updatePendingReviews((try? await api.pendingCalls())?.calls ?? pendingReviews)
+    }
+
+    private func updatePendingReviews(_ calls: [PendingReview]) {
         let local = Set(unfinishedCalls.map(\.callId))
-        let pending = (try? await api.pendingCalls())?.calls ?? pendingReviews
-        pendingReviews = pending.filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
+        pendingReviews = calls.filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
+    }
+
+    func refreshedReview(callID: UUID, keeping items: [ReviewItem]) async throws -> [ReviewItem] {
+        let pending = try await api.pendingCalls()
+        updatePendingReviews(pending.calls)
+        await refreshContext()
+        let latest = pending.calls.first { $0.call.id == callID }
+        let current = latest.map { reviewItems($0.items, for: $0.call) } ?? []
+        return current + items.filter { $0.localBlock != nil }
     }
 
     func startCall(_ kind: CallKind = .manual, callKitID: UUID? = nil) {
@@ -101,13 +113,17 @@ extension Store {
     }
 
     func memories() async throws -> [MemoryDTO] {
+        let owner = profile?.userId
         let response: MemoriesResponse = try await api.get("/v1/memories")
+        guard !schedulingStopped, owner == profile?.userId else { return [] }
+        do { try memory.identify(response.memories) }
+        catch { Self.logger.error("memory_identity_update_failed") }
         return response.memories
     }
 
     func forget(_ memory: MemoryDTO) async throws {
         try await api.delete("/v1/memories/\(memory.id.uuidString)")
-        try self.memory.remember(changes: [.init(before: memory.body)])
+        try self.memory.remember(changes: [.init(before: memory.body, beforeID: memory.id)])
     }
 
     func callEndedBySystem(_ callKitID: UUID) {

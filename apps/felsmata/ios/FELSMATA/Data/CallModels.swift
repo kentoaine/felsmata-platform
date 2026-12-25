@@ -88,6 +88,7 @@ struct CallItemDetail: Codable, Equatable {
     var oneOff: OneOffPlanDTO?
     var restMinutes: Int?
     var memoryChange: MemoryChangeDTO?
+    var memoryInfo: MemoryInfoDTO?
     var actionProgress: CallActionProgressDTO?
 }
 

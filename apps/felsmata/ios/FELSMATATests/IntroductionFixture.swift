@@ -5,7 +5,7 @@ import Testing
 actor IntroductionEndpoint {
     enum Reply {
         case waiting, opened, ready, second, declinedTask, savedMemory, done, lost, closed, wrongID, expired
-        case failure(Int)
+        case failure(Int), requiresReplacement
     }
 
     struct Decision: Decodable, Equatable {
@@ -15,6 +15,9 @@ actor IntroductionEndpoint {
 
     let connectionID = UUID()
     let sessionID = UUID()
+    let previousID = UUID()
+    let pendingContextID = UUID()
+    private var awaitingReplacement = false
     private let fallback: APIClient.Transport
     private var replies: [Reply]
     private var revoked = false
@@ -69,6 +72,12 @@ actor IntroductionEndpoint {
                 let data = try APIClient.encoder.encode(MeResponse(profile: serverProfile, categories: []))
                 return try response(String(decoding: data, as: UTF8.self))
             }
+            if url.path == "/v1/context", awaitingReplacement {
+                return try response("""
+                {"pending":[{"id":"\(UUID())","kind":"project","statement":"発表の準備","basis":"inferred","status":"pending"},
+                {"id":"\(pendingContextID)","kind":"work_style","statement":"見出しを決める","basis":"inferred","status":"pending"}]}
+                """)
+            }
             return try await fallback(request)
         }
         methods.append(method)
@@ -109,10 +118,11 @@ actor IntroductionEndpoint {
         case .declinedTask:
             phase = "ready"
             first = "declined"
-        case .savedMemory:
+        case .savedMemory, .requiresReplacement:
             phase = "done"
             first = "declined"
             second = "accepted"
+            if case .requiresReplacement = reply { awaitingReplacement = true }
         case .done:
             phase = "done"
             first = "accepted"
@@ -127,9 +137,13 @@ actor IntroductionEndpoint {
         case .failure(let status): return try response("{}", status: status)
         case .closed: return try response("", status: 204)
         }
+        let change = awaitingReplacement ? """
+        ,"pending_context_id":"\(pendingContextID)","question":"書き方を変えますか？",
+        "replacement":{"target":"memory","id":"\(previousID)","before":"本文を先に書く","relation":"contradicts"}
+        """ : ""
         let items = phase == "waiting" || phase == "opened" ? "" : """
         {"topic":"report","text":"レポートを書く","kind":"task","basis":"user_said","due_on":"2028-02-29","answer":"\(first)"},
-        {"topic":"outline_first","text":"見出しを決める","kind":"memory","basis":"inferred","due_on":null,"answer":"\(second)"}
+        {"topic":"outline_first","text":"見出しを決める","kind":"memory","basis":"inferred","due_on":null,"answer":"\(second)"\(change)}
         """
         return try response("""
         {"id":"\(id)","phase":"\(phase)","expires_at":"\(Timestamp.format(expires))","speech_enabled":false,"items":[\(items)]}

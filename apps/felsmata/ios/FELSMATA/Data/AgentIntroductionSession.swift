@@ -135,7 +135,13 @@ final class AgentIntroductionSession {
         let link = Link(connectionID: connection.id, introductionID: introduction.id)
         let decision = Decision(item: item, accept: accept)
         await request(.answering, connectionID: connection.id, link: link) {
-            let updated = try await self.format.send("PATCH", link.path, decision, api: self.store.api)
+            let updated: AgentIntroduction
+            do {
+                updated = try await self.format.send("PATCH", link.path, decision, api: self.store.api)
+            } catch APIClient.Failure.server(409, _) {
+                guard !Task.isCancelled, self.allowed, self.operation == .answering else { return nil }
+                return try await self.format.read(link.path, api: self.store.api)
+            }
             guard let result = updated.items.first(where: { $0.topic == item.topic }),
                   result.answer != .pending, (result.answer == .declined) != accept else {
                 throw APIClient.Failure.server(status: 409, code: "introduction_changed")
@@ -279,7 +285,7 @@ final class AgentIntroductionSession {
     private func reflect(_ reply: AgentIntroduction, generation current: Int) async {
         let changed = reply.items.filter { ($0.answer == .accepted || $0.answer == .exists) && !reflected.contains($0.topic) }
         guard !changed.isEmpty else { return }
-        if changed.contains(where: { $0.kind == .memory }) { await store.refreshContext() }
+        if changed.contains(where: { $0.kind == .memory }) { await store.refreshContext(introduced: changed) }
         guard generation == current, allowed, !Task.isCancelled else { return }
         let updated = await store.refreshPlan(reloadingTasks: changed.contains { $0.kind == .task })
         guard generation == current, allowed, !Task.isCancelled else { return }

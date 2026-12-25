@@ -237,4 +237,56 @@ struct ContextReplyTests {
         #expect(items.map(\.needsTime) == [true, false, true])
         #expect(items.first?.sourceLabel == "AI")
     }
+
+    @Test(arguments: [true, false])
+    func conflictReadsAgainWithoutReplayingAnAnswerOrKeepingAnError(accept: Bool) async throws {
+        let server = ContextServer()
+        let store = try await server.store()
+        let item = try item(.workStyle, in: store)
+        let reads = await server.bodies("GET /v1/context").count
+        await server.fail(path(item), status: 409)
+        await store.reply(to: item, accept: accept)
+        #expect(await server.bodies("GET /v1/context").count == reads + 1)
+        #expect(try accepted(await server.bodies(path(item))) == [accept])
+        #expect(store.intake.failedReply == nil && store.intake.replying == nil)
+        #expect(store.confirmations.context.contains(item))
+    }
+
+    @Test(arguments: [200, 409, 502])
+    func aRoutineIsReplacedOnlyAfterServerAcceptance(status: Int) async throws {
+        let index = try #require(SampleData.store())
+        let old = LifeBlock(kind: .other, name: "火曜は練習", blocksCalls: false,
+                            schedule: .weekly(weekdays: [3], startMinute: 1080, endMinute: 1200))
+        let id = UUID()
+        let question = "「火曜は練習」を「木曜は練習」に更新しますか？"
+        let change = MemoryReplacement(target: .context, id: old.id, before: old.name, relation: "refines")
+        let row = ContextItemDTO(id: id, kind: "routine", statement: "木曜は練習", basis: "user_said", evidence: question,
+                                 structured: .init(weekdays: [5], startMinute: 1080, endMinute: 1200),
+                                 status: "pending", replacement: change, question: question)
+        let pending = try APIClient.encoder.encode(ContextResponse(pending: [row]))
+        var accepted = row
+        accepted.status = "accepted"
+        let reply = try APIClient.encoder.encode(accepted)
+        var api = index.api
+        let fallback = api.transport
+        api.transport = { request in
+            let url = try #require(request.url)
+            guard url.path.hasPrefix("/v1/context") else { return try await fallback(request) }
+            let reading = request.httpMethod == "GET"
+            let response = try #require(HTTPURLResponse(url: url, statusCode: reading ? 200 : status,
+                                                       httpVersion: nil, headerFields: nil))
+            return (reading ? pending : reply, response)
+        }
+        let store = Store(api: api, database: index.database, sources: index.sources)
+        try store.database.save(old)
+        await store.load()
+        let item = try #require(store.confirmations.context.first)
+        #expect(item.statement == row.statement && item.question == question && item.evidence == nil)
+        await store.reply(to: item, accept: true)
+        let updated = try #require(item.block)
+        #expect(updated.name == row.statement && updated.id == row.id)
+        #expect(store.lifeBlocks == [status == 200 ? updated : old])
+        #expect(try store.database.lifeBlocks() == store.lifeBlocks)
+        #expect(store.intake.failedReply == (status == 502 ? item.id : nil))
+    }
 }

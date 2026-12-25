@@ -19,6 +19,16 @@ struct ContextItemDTO: Codable, Equatable {
     var sourceLabel: String?
     var structured: Structured?
     var status: String
+    var proposedStatement: String?
+    var replacement: MemoryReplacement?
+    var question: String?
+
+    func block(for kind: ContextItem.Kind, name: String) -> LifeBlock? {
+        guard let schedule = structured?.schedule(for: kind) else { return nil }
+        let block = LifeBlock(id: id, kind: .other, name: name, blocksCalls: structured?.blocksCalls ?? (kind == .commitment),
+                              schedule: schedule)
+        return block.isValid ? block : nil
+    }
 }
 
 extension ContextItemDTO.Structured {
@@ -68,6 +78,7 @@ extension ContextItemDTO.Structured {
 
 struct ContextResponse: Codable {
     var pending: [ContextItemDTO]
+    var accepted: [ContextItemDTO]?
 }
 
 /// `structured` は、本人が時刻を入れたときだけ添える。
@@ -97,6 +108,8 @@ struct ContextItem: Identifiable, Equatable {
     let id: UUID
     let kind: Kind
     let statement: String
+    let replacement: MemoryReplacement?
+    let question: String?
     let isInferred: Bool
     let evidence: String?
     let sourceLabel: String?
@@ -111,16 +124,21 @@ struct ContextItem: Identifiable, Equatable {
             let value = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return value.isEmpty ? nil : value
         }
-        guard row.status == "pending", let kind = Kind(rawValue: row.kind), let statement = trimmed(row.statement) else { return nil }
-        let block = row.structured?.schedule(for: kind).map {
-            LifeBlock(id: row.id, kind: .other, name: statement, blocksCalls: row.structured?.blocksCalls ?? (kind == .commitment), schedule: $0)
+        guard row.status == "pending", let kind = Kind(rawValue: row.kind),
+              let statement = trimmed(row.proposedStatement) ?? trimmed(row.statement) else { return nil }
+        if let change = row.replacement {
+            guard change.id != row.id, trimmed(change.before) != nil,
+                  (change.target == .context) == (kind == .routine || kind == .commitment) else { return nil }
         }
-        self.block = block?.isValid == true ? block : nil
+        block = row.block(for: kind, name: statement)
         id = row.id
         self.kind = kind
         self.statement = statement
+        replacement = row.replacement
+        question = trimmed(row.question)
         isInferred = row.basis != "user_said"
-        evidence = trimmed(row.evidence)
+        let excerpt = trimmed(row.evidence)
+        evidence = excerpt == question ? nil : excerpt
         sourceLabel = trimmed(row.sourceLabel)
     }
 }

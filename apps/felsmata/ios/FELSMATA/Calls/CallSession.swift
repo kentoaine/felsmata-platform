@@ -284,13 +284,11 @@ final class CallSession: Identifiable {
         items[index].pause = nil
     }
 
-    /// 項目がサーバーで変わっていたら読み直す。文字起こしが端末に残っていればまとめ直し、無ければ確かめていない項目を取り直す。
     private func reloadItems() async {
-        guard unfinished == nil, let callID else { return await finish() }
-        let pending = try? await store.api.pendingCalls()
-        if let latest = pending?.calls.first(where: { $0.call.id == callID }) {
-            items = store.reviewItems(latest.items, for: latest.call) + items.filter { $0.localBlock != nil }
-        }
+        guard let callID else { return }
+        if unfinished != nil && !items.contains(where: { $0.group == .memory }) { return await finish() }
+        do { items = try await store.refreshedReview(callID: callID, keeping: items) }
+        catch { applyFailure = "確認を読み込めませんでした" }
     }
 
     /// やり直さずに、端末に残した記録を消す。
@@ -310,11 +308,13 @@ final class CallSession: Identifiable {
               !isApplying, !selectionLocked, !hasApplied else { return }
         isApplying = true
         defer { isApplying = false }
-        let sent = try? await store.api.applyCall(callID, accepting: [])
-        if sent == nil { Self.logger.error("skip_failed") } else {
+        applyFailure = nil
+        do {
+            _ = try await store.api.applyCall(callID, accepting: [])
             hasApplied = true
             forgetTranscript(callID)
-        }
+        } catch APIClient.Failure.server(409, _) { return await reloadItems() }
+        catch { applyFailure = "返事を確認できませんでした" }
         await store.refreshCalls()
     }
 
@@ -334,18 +334,18 @@ final class CallSession: Identifiable {
                     return false
                 }
                 acceptedReview = (selection, response)
-            } catch {
-                if (error as? APIClient.Failure) == .server(status: 409, code: "conflict"),
-                   items.contains(where: { $0.on && $0.isProgress }) {
+            } catch APIClient.Failure.server(409, let code) {
+                if code == "conflict", items.contains(where: { $0.on && $0.isProgress }),
+                   !items.contains(where: { $0.on && $0.memoryChange != nil }) {
                     for index in items.indices where items[index].isProgress { items[index].on = false }
                     applyFailure = "作業の状態が変わったため、進み具合の選択を外しました。ほかの項目を確認してください。"
                 } else {
-                    applyFailure = APIClient.Failure.note(for: error)
-                    if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") {
-                        await reloadItems()
-                        for index in items.indices where items[index].isProgress { items[index].pause?.selected = false }
-                    }
+                    await reloadItems()
+                    for index in items.indices where items[index].isProgress { items[index].pause?.selected = false }
                 }
+                return false
+            } catch {
+                applyFailure = APIClient.Failure.note(for: error)
                 return false
             }
         }

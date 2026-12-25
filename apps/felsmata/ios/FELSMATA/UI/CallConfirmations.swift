@@ -3,7 +3,6 @@ import SwiftUI
 struct PendingCallConfirmation: View {
     @Environment(Store.self) private var store
     @State private var session: CallSession?
-    @State private var skipFailed = false
     let pending: PendingReview
     let reportFailures: (Int) -> Void
 
@@ -18,8 +17,6 @@ struct PendingCallConfirmation: View {
                 CallReviewChoices(session: session)
                 if let failure = session.applyFailure {
                     Text(verbatim: failure).font(.footnote).foregroundStyle(Theme.text2)
-                } else if skipFailed {
-                    Text("返事を確認できませんでした").font(.footnote).foregroundStyle(Theme.text2)
                 }
                 let count = session.items.count { $0.canApply && $0.on }
                 if session.items.isEmpty {
@@ -27,13 +24,9 @@ struct PendingCallConfirmation: View {
                 } else {
                     ConfirmationActions(decline: "見送る", accept: session.selectionLocked ? "もう一度保存" : "\(count)件を反映",
                                         canDecline: !session.selectionLocked, canAccept: count > 0) {
-                        Task {
-                            await session.skipAll()
-                            skipFailed = store.pendingReviews.contains { $0.call.id == pending.call.id }
-                        }
+                        Task { await session.skipAll() }
                     } onAccept: {
                         Task {
-                            skipFailed = false
                             if await session.apply() { reportFailures(session.decomposeFailedCount) }
                         }
                     }

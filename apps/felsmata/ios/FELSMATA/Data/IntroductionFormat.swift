@@ -39,12 +39,15 @@ extension AgentIntroduction {
             let dueOn: String?
             let answer: Item.Answer
             let first: Bool?
+            let pendingContextId: UUID?
+            let replacement: MemoryReplacement?
 
             var item: Item? {
                 guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
                 let detail = Detail(kind: kind, question: question, evidence: evidence, first: first == true)
                 let item = Item(topic: key, text: text, kind: kind == .task ? .task : .memory, basis: basis,
-                                dueOn: dueOn, answer: answer, detail: detail)
+                                dueOn: dueOn, answer: answer, detail: detail, pendingContextId: pendingContextId,
+                                replacement: replacement, question: question)
                 return item.isValid ? item : nil
             }
         }

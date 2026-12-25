@@ -112,7 +112,7 @@ struct AgentIntroductionTests {
         guard case .conversation(_, let done) = session.screen else { Issue.record("確認を完了できません"); return }
         #expect(done.phase == .done)
         #expect(store.confirmations.introductions.isEmpty)
-        #expect(try await store.memories().map(\.body) == ["作業を小さく分けて進めたい"])
+        #expect(try await store.memories().map(\.body) == ["紙にメモする", "作業を小さく分けて進めたい"])
         try await store.finishOnboarding(ProfilePatch(onboarded: true))
         let task = try #require(store.tasks.first { $0.title == "レポートを書く" })
         #expect(store.currentPlan(at: store.sources.now())?.blocks.contains { $0.taskId == task.id } == true)

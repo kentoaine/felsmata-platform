@@ -48,7 +48,7 @@ struct CallReviewChoices: View {
                                 if let weight = item.weight {
                                     WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
                                 } else if let change = item.memoryChange {
-                                    MemoryChangeRow(change: change, title: item.title)
+                                    MemoryChangeRow(change: change, title: item.title, question: item.memoryQuestion)
                                 } else if item.isPlacement {
                                     Label(item.title, systemImage: item.placementSymbol)
                                         .font(.subheadline.weight(.semibold)).monospacedDigit()

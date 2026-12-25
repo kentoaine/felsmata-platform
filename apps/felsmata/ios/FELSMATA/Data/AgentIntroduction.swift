@@ -15,8 +15,11 @@ struct AgentIntroduction: Decodable, Equatable, Identifiable {
         let dueOn: String?
         let answer: Answer
         var detail: Detail?
+        var pendingContextId: UUID?
+        var replacement: MemoryReplacement?
+        var question: String?
 
-        private enum CodingKeys: CodingKey { case topic, text, kind, basis, dueOn, answer }
+        private enum CodingKeys: CodingKey { case topic, text, kind, basis, dueOn, answer, pendingContextId, replacement, question }
 
         var label: String { detail?.kind.label ?? (kind == .task ? "タスク" : "記憶") }
         var hasFixedSpeech: Bool { AgentIntroduction.topics[topic] != nil && detail?.evidence == nil }

@@ -206,7 +206,7 @@ struct CallFinishTests {
 
         let applied = await session.apply()
         #expect(!applied)
-        #expect(session.applyFailure == "サーバー 409 call_items_changed")
+        #expect(session.applyFailure == nil)
         #expect(session.phase == .review)
         #expect(session.items.map { $0.id.uuidString.lowercased() } == [otherID])
         #expect(await server.finishBodies.count == 2)

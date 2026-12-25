@@ -216,7 +216,8 @@ struct AgentIntroductionConversation: View {
 
 private extension AgentIntroduction.Item {
     var result: String {
-        switch answer {
+        if pendingContextId != nil { return "置き換えは「今日」の「確認」で選べます" }
+        return switch answer {
         case .accepted: kind == .task ? "タスクに追加しました" : "記憶に残しました"
         case .declined: "この候補は使いません"
         case .exists: "同じ内容があるため追加しませんでした"

@@ -15,9 +15,10 @@ extension Store {
     }
 
     @discardableResult
-    func saveLifeBlock(_ block: LifeBlock) throws -> Task<Void, Never> {
-        try database.save(block)
-        var reschedule = block.blocksCalls
+    func saveLifeBlock(_ block: LifeBlock, replacing previous: UUID? = nil) throws -> Task<Void, Never> {
+        try database.save(block, replacing: previous)
+        var reschedule = block.blocksCalls || lifeBlocks.contains { $0.id == previous && $0.blocksCalls }
+        if let previous, previous != block.id { lifeBlocks.removeAll { $0.id == previous } }
         if let index = lifeBlocks.firstIndex(where: { $0.id == block.id }) {
             reschedule = reschedule || lifeBlocks[index].blocksCalls
             lifeBlocks[index] = block

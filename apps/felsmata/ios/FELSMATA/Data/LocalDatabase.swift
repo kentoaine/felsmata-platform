@@ -85,6 +85,7 @@ struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableReco
     var body: String
     var model: String
     var vector: Data
+    var serverId: UUID?
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
@@ -230,6 +231,9 @@ final class LocalDatabase: Sendable {
                 table.add(column: "restingHeartRateSource", .text)
             }
         }
+        migrator.registerMigration("memoryServerId") { db in
+            try db.alter(table: MemoryRecord.databaseTableName) { $0.add(column: "serverId", .blob) }
+        }
         return migrator
     }
 
@@ -306,9 +310,12 @@ final class LocalDatabase: Sendable {
         try queue.read { db in try LifeBlock.order(Column.rowID).fetchAll(db) }
     }
 
-    func save(_ block: LifeBlock) throws {
+    func save(_ block: LifeBlock, replacing previous: UUID? = nil) throws {
         guard block.isValid else { throw LifeSettingsError.invalidSchedule }
-        try queue.write { db in try block.save(db) }
+        try queue.write { db in
+            if let previous, previous != block.id { try LifeBlock.deleteOne(db, key: previous) }
+            try block.save(db)
+        }
     }
 
     func removeLifeBlock(id: UUID) throws {

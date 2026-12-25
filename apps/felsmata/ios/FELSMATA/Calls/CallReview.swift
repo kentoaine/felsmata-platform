@@ -49,6 +49,7 @@ struct ReviewItem: Identifiable, Equatable {
     let isRest: Bool
     private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
+    let memoryQuestion: String?
     private(set) var canApply = true
     private(set) var isProgress = false
     var pause: CallProgressPause?
@@ -77,7 +78,15 @@ struct ReviewItem: Identifiable, Equatable {
         id = item.id
         self.group = group
         weight = group == .memory ? item.detail.weight : nil
-        memoryChange = item.detail.memoryChange
+        memoryQuestion = item.detail.memoryInfo?.question
+        if let previous = item.detail.memoryInfo?.replacement {
+            guard previous.target == .memory else { return nil }
+            let change = item.detail.memoryChange ?? .init(action: .update, id: previous.id, before: previous.before)
+            guard change.action == .update, change.id == previous.id, change.before == previous.before else { return nil }
+            memoryChange = change
+        } else {
+            memoryChange = item.detail.memoryChange
+        }
         isRest = item.detail.restMinutes != nil
         if let progress = item.detail.actionProgress {
             let action = progress.actionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -278,7 +287,7 @@ struct ReviewSelection {
         memories = personal.filter { $0.memoryChange == nil }.map(\.title)
         memoryChanges = personal.compactMap { item in
             guard let change = item.memoryChange else { return nil }
-            return MemoryIndex.Change(before: change.before, after: change.action == .remove ? nil : item.title)
+            return MemoryIndex.Change(before: change.before, after: change.action == .remove ? nil : item.title, beforeID: change.id)
         }
     }
 }
@@ -305,6 +314,7 @@ struct CallProgressPauseRow: View {
 struct MemoryChangeRow: View {
     let change: MemoryChangeDTO
     let title: String
+    var question: String?
 
     var symbol: String {
         switch change.action {
@@ -317,24 +327,25 @@ struct MemoryChangeRow: View {
     var spoken: String {
         switch change.action {
         case .add: "追加、\(title)"
-        case .update: "変更、\(change.before ?? "")から、\(title)へ"
+        case .update: question ?? "変更、\(change.before ?? "")から、\(title)へ"
         case .remove: "削除、\(change.before ?? title)"
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        Group {
             if change.action == .update, let before = change.before {
-                Text(before).font(.caption).foregroundStyle(Theme.text2)
+                MemoryReplacementLabel(before: before, after: title, question: question)
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: symbol)
+                        .foregroundStyle(change.action == .remove ? Theme.caution : Theme.lavender)
+                        .frame(width: 16)
+                    Text(title)
+                }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: symbol)
-                    .foregroundStyle(change.action == .remove ? Theme.caution : Theme.lavender)
-                    .frame(width: 16)
-                Text(title)
-            }
-            .font(.subheadline.weight(.semibold))
         }
+        .font(.subheadline.weight(.semibold))
         .monospacedDigit()
         .padding(.vertical, 8)
         .fixedSize(horizontal: false, vertical: true)

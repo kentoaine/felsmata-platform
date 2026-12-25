@@ -48,7 +48,9 @@ actor SampleServer {
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
         tasks = SampleTasks(now: now, categories: groups, scene: scene)
-        context = SampleContext(now: now)
+        let previous = scene == .firstPlan ? MemoryDTO(id: UUID(), kind: "long", body: "紙にメモする", contextKind: "way") : nil
+        if let previous { memories = [previous] }
+        context = SampleContext(now: now, previous: previous)
     }
 
     func disconnect() { offline = true }
@@ -130,13 +132,17 @@ actor SampleServer {
             }
             return try reply(MeResponse(profile: profile, categories: categories))
         case ("GET", "context", 2):
-            return try reply(ContextResponse(pending: context.pending))
+            return try reply(ContextResponse(pending: context.pending, accepted: context.rows.filter { $0.status == "accepted" }))
         case ("POST", "context", 4) where parts[3] == "reply":
             let input = try APIClient.decoder.decode(ContextReplyInput.self, from: body)
             guard let id = UUID(uuidString: parts[2]) else { return try reply(["error": "invalid_input"], status: 400) }
             let result = context.reply(id, input)
             guard let row = result.row else {
                 return try reply(["error": result.refusal], status: result.refusal == "context_not_found" ? 404 : 422)
+            }
+            if row.status == "accepted", let change = row.replacement, change.target == .memory,
+               let index = memories.firstIndex(where: { $0.id == change.id }) {
+                memories[index] = MemoryDTO(id: UUID(), kind: "long", body: row.statement, contextKind: "way")
             }
             return try reply(row)
         case ("POST", "ingestions", 2):

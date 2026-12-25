@@ -138,8 +138,37 @@ struct AgentIntroductionSessionTests {
         #expect(await fixture.endpoint.otherPaths == ["GET /v1/context", "POST /v1/plan/today"])
     }
 
-    @Test func conflictingAndUnconfirmedAnswersRequireAReadBeforeTheNextDecision() async throws {
-        for result in [IntroductionEndpoint.Reply.failure(409), .ready, .declinedTask] {
+    @Test func acceptingAnIntroductionOnlyHandsOffItsReplacementForSeparateReview() async throws {
+        let fixture = try IntroductionFixture([.declinedTask, .requiresReplacement])
+        await fixture.start()
+        let old = "本文を先に書く"
+        try fixture.store.memory.remember(changes: [.init(after: old)])
+        let item = try #require(fixture.exchange?.current)
+        await fixture.session.answer(item, accept: true)
+        let decision = try #require(fixture.exchange?.items.last)
+        #expect(decision.answer == .accepted && decision.pendingContextId == fixture.endpoint.pendingContextID)
+        #expect(fixture.store.confirmations.introductions.isEmpty)
+        let queue = fixture.store.confirmations.context
+        #expect(queue.count == 2 && queue.first?.id == decision.pendingContextId)
+        #expect(queue.first?.replacement?.id == fixture.endpoint.previousID)
+        #expect(queue.first?.question == "書き方を変えますか？")
+        #expect(try fixture.store.memory.all().map(\.body) == [old])
+        #expect(await fixture.endpoint.otherPaths == ["GET /v1/context", "POST /v1/plan/today"])
+    }
+
+    @Test(arguments: [true, false])
+    func aConflictReadsTheServerDecisionWithoutSendingAnotherAnswer(accept: Bool) async throws {
+        let fixture = try IntroductionFixture([.ready, .failure(409), .declinedTask])
+        await fixture.start()
+        let item = try #require(fixture.exchange?.current)
+        await fixture.session.answer(item, accept: accept)
+        #expect(fixture.exchange?.current?.kind == .memory)
+        #expect(await fixture.endpoint.methods == ["POST", "PATCH", "GET"])
+        #expect(fixture.store.confirmations.introductions.first?.item.kind == .memory)
+    }
+
+    @Test func unconfirmedAnswersRequireAReadBeforeTheNextDecision() async throws {
+        for result in [IntroductionEndpoint.Reply.ready, .declinedTask] {
             let fixture = try IntroductionFixture([.ready, result, .declinedTask])
             await fixture.start()
             let first = try #require(fixture.exchange?.current)

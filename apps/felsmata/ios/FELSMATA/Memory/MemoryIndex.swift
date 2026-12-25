@@ -93,18 +93,39 @@ struct MemoryIndex {
     struct Change {
         var before: String?
         var after: String?
+        var beforeID: UUID?
+    }
+
+    private static func indexedText(_ text: String) -> String {
+        String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
+    }
+
+    func identify(_ memories: [MemoryDTO]) throws {
+        let groups = Dictionary(grouping: memories.filter { $0.kind == "long" }) { Self.indexedText($0.body) }
+        guard !groups.isEmpty else { return }
+        try database.queue.write { db in
+            for record in try MemoryRecord.filter(Column("serverId") == nil).fetchAll(db) {
+                guard let matches = groups[record.body], matches.count == 1, let id = record.id else { continue }
+                try MemoryRecord.filter(key: id).updateAll(db, Column("serverId").set(to: matches[0].id))
+            }
+        }
     }
 
     func remember(_ texts: [String] = [], changes: [Change] = [], at: Date = .now) throws {
         guard !texts.isEmpty || !changes.isEmpty else { return }
-        func indexedText(_ text: String) -> String {
-            String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
-        }
-        let previous = changes.compactMap(\.before).map(indexedText)
-        let additions = texts.map(indexedText).filter { $0.count >= 8 } + changes.compactMap(\.after).map(indexedText)
+        let additions = texts.map(Self.indexedText).filter { $0.count >= 8 } + changes.compactMap(\.after).map(Self.indexedText)
         try database.queue.write { db in
-            for body in previous {
-                try MemoryRecord.filter(Column("body") == body).deleteAll(db)
+            for change in changes {
+                guard let before = change.before else { continue }
+                let matches = Column("body") == Self.indexedText(before)
+                if let id = change.beforeID {
+                    let removed = try MemoryRecord.filter(Column("serverId") == id).deleteAll(db)
+                    if removed == 0 {
+                        try MemoryRecord.filter(Column("serverId") == nil && matches).deleteAll(db)
+                    }
+                } else {
+                    try MemoryRecord.filter(matches).deleteAll(db)
+                }
             }
             for body in additions {
                 guard try MemoryRecord.filter(Column("body") == body).fetchCount(db) == 0 else { continue }
