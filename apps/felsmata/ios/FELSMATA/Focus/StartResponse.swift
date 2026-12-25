@@ -20,11 +20,18 @@ struct NotStarted: Encodable, Equatable {
     }
 
     struct Response: Decodable {
-        enum Next: String, Decodable {
+        enum Next: String {
             case split, rephrase, redistribute, keep
             case suggestPlace = "suggest_place"
         }
+        private enum CodingKeys: String, CodingKey { case next }
         let next: Next
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            let value = try fields.decodeIfPresent(String.self, forKey: .next)
+            next = value.flatMap(Next.init(rawValue:)) ?? .keep
+        }
     }
 
     let actionId: UUID
@@ -60,10 +67,17 @@ extension Store {
     }
 
     func reportDecline(_ actionID: UUID) async {
-        do {
-            _ = try await notStarted(actionID, reason: nil)
-        } catch {
-            if !schedulingStopped { replies.note = "見送りを送れませんでした。電話が届くことがあります。" }
+        for attempt in 1...2 {
+            guard sharesCallPlan, !Task.isCancelled else { return }
+            do {
+                _ = try await notStarted(actionID, reason: nil)
+                return
+            } catch APIClient.Failure.offline where attempt == 1 {
+                continue
+            } catch {
+                if !schedulingStopped { replies.note = "見送りを送れませんでした。電話が届くことがあります。" }
+                return
+            }
         }
     }
 

@@ -9,10 +9,12 @@ private actor PromptTransport {
     private(set) var schedules: [Data] = []
     private(set) var paths: [String] = []
     private var next = "keep"
+    private var dropNextResponse = false
 
     init(server: SampleServer) { self.server = server }
 
     func reply(with next: String) { self.next = next }
+    func loseDeclineResponse() { dropNextResponse = true }
 
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path
@@ -20,6 +22,10 @@ private actor PromptTransport {
         if path == "/v1/calls/schedule" { schedules.append(try #require(request.httpBody)) }
         if path == "/v1/calls/not-started" {
             declines.append(try #require(request.httpBody))
+            if dropNextResponse {
+                dropNextResponse = false
+                throw APIClient.Failure.offline
+            }
             let url = try #require(request.url)
             let reply = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
             return (try JSONEncoder().encode(["next": next]), reply)
@@ -137,6 +143,33 @@ struct StartNotificationTests {
         #expect(FocusReminders.intent(for: request, action: "unknown", owner: owner) == nil)
         #expect(FocusReminders.intent(for: request, action: FocusReminders.startAction, owner: UUID()) == nil)
         #expect(FocusReminders.intent(for: request, action: UNNotificationDefaultActionIdentifier, owner: owner) == .start(first.start))
+    }
+
+    @Test func retryingALostDeclineUsesTheSameActionAndSyncsOneReplacementPlan() async throws {
+        let (store, transport, first) = try await sample()
+        let count = await transport.schedules.count
+        await transport.loseDeclineResponse()
+        await store.respondToReminder(.decline(first.start))
+        let sent = await transport.declines
+        #expect(sent.count == 2 && sent.first == sent.last)
+        #expect(await transport.schedules.count == count + 1)
+        #expect(store.startPrompt?.target.nodeID == first.start.nodeID)
+    }
+
+    @Test(arguments: ["{}", #"{"next":null}"#, #"{"next":"unspecified"}"#])
+    func noFollowUpForAnUnrecognizedReply(_ json: String) throws {
+        let response = try APIClient.decoder.decode(NotStarted.Response.self, from: Data(json.utf8))
+        #expect(response.next == .keep)
+    }
+
+    @Test func editingBusyTimeSendsOnlyTheRevisedPlanToTheScheduler() async throws {
+        let (store, transport, _) = try await sample()
+        let count = await transport.paths.count
+        let now = store.sources.now()
+        let block = LifeBlock(kind: .other, schedule: .once(start: now, end: now.addingTimeInterval(3600)))
+        await (try store.saveLifeBlock(block)).value
+        let updated = await transport.paths.dropFirst(count).filter { ["/v1/plan/today", "/v1/calls/schedule"].contains($0) }
+        #expect(updated == ["/v1/plan/today", "/v1/calls/schedule"])
     }
 
     @Test(arguments: NotStarted.Reason.allCases)

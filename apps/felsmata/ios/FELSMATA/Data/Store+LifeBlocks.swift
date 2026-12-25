@@ -58,14 +58,13 @@ extension Store {
     }
 
     func refreshLifeBlocks(rescheduleCalls: Bool = true) -> Task<Void, Never> {
-        let now = Date.now
+        let now = sources.now()
         refreshFutureBusy(now: now)
         rebuild(now: now, replaceEmptyTimeline: true)
         return Task {
             await ensureLookahead(now: now)
-            async let plan = refreshPlan(now: now)
+            await refreshPlan(now: now, syncCalls: !rescheduleCalls)
             if rescheduleCalls { await scheduleCalls(now: now) }
-            _ = await plan
         }
     }
 }
