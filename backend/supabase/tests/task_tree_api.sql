@@ -247,6 +247,38 @@ begin
     then raise exception '完了済みだけ残して未完了の行動を削除できた'; end if;
 end $$;
 
+select set_config('request.jwt.claim.sub', md5('tree-api-owner')::uuid::text, true);
+do $$
+declare
+  task uuid := public.fm_create_open_task('{"title":"レポート","source":"manual"}');
+  summary jsonb := '{"statement":"都市史の論点をまとめる","deliverable":"2000字のレポート","assumptions":["図は任意"]}';
+  invalid jsonb;
+begin
+  if not exists (select from public.fm_tasks where id = task and fm_tasks.brief is null)
+    or not exists (select from public.fm_task_nodes where task_id = task and after_ids is null
+      and not skippable and needs is null)
+    then raise exception '旧入力の既定値が変わった'; end if;
+  for invalid in select * from (values
+    (summary - 'deliverable'), (summary || '{"statement":" "}'::jsonb), (summary || '{"extra":true}'::jsonb),
+    (summary || '{"assumptions":["一","二","三","四"]}'::jsonb), (summary || '{"assumptions":[null]}'::jsonb)
+  ) v(item) loop
+    begin
+      update public.fm_tasks set brief = invalid where id = task;
+      raise exception '不正な前提を保存できた';
+    exception when check_violation then null; end;
+  end loop;
+  begin
+    update public.fm_task_nodes set needs = array['資料','設問','図','原稿'] where task_id = task;
+    raise exception '要る物を4件保存できた';
+  exception when check_violation then null; end;
+  update public.fm_tasks set brief = summary where id = task;
+  update public.fm_task_nodes set after_ids = '{}', skippable = true, needs = array['授業資料'] where task_id = task;
+  perform set_config('request.jwt.claim.sub', md5('tree-api-other')::uuid::text, true);
+  if exists (select from public.fm_tasks where id = task)
+    or exists (select from public.fm_task_nodes where task_id = task)
+    then raise exception '別の利用者から前提や要る物を読めた'; end if;
+end $$;
+
 set local role anon;
 do $$ begin
   if has_function_privilege(current_user, 'public.fm_create_open_task(jsonb)', 'execute')
