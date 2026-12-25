@@ -17,10 +17,9 @@ async function indexRows(env: Env, service: Service, scope: Scope, signal: Abort
     const job = await service.claimEmbedding(scope, attempt);
     if (!job || !hasAIConsent(job)) return;
     if (job.kind === "task" && job.task_status !== "open") return;
-    const body = job.kind === "task" ? taskEmbeddingText(job)
+    const text = job.kind === "task" ? taskEmbeddingText(job)
       : job.confirmed_at && !job.superseded_by && !job.superseded_at && (job.context_kind === "way" || job.context_kind === "fact")
-        ? job.body : undefined;
-    const text = body && embeddingInput(body, job.display_name);
+        ? embeddingInput(job.body, job.display_name) : undefined;
     if (!text) {
       await service.finishEmbedding(job.ticket, null, attempt);
       continue;

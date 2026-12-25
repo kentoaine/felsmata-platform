@@ -158,6 +158,8 @@ it("Inbox 保存からも別々のタスクを題名とゴールで引き、送�
 it("確認前と置き換え済みの記憶はジョブを受け取っても送らない", async () => {
   const state = fixture({ jobs: [
     task("空想の発表", "空想が発表する"),
+    task("空想さんの発表", "空想さんが発表する"),
+    task("空想さんの発表", "連絡先は a@example.invalid"),
     { ...job("案のまま"), confirmed_at: null },
     { ...job("別の記憶に変更"), superseded_by: crypto.randomUUID(), superseded_at: now },
     { ...job("変更先を削除済み"), superseded_at: now },
@@ -165,7 +167,7 @@ it("確認前と置き換え済みの記憶はジョブを受け取っても送�
   ] });
   await request("POST", "/v1/tasks", { status: "inbox", title: "課題を送る" }, { bindings: state.bindings, ctx: state.work.ctx });
   await state.work.finish();
-  expect(state.inputs()).toEqual(["[伏字]の発表\n[伏字]が発表する", "本人が確認したこと"]);
+  expect(state.inputs()).toEqual(["[伏字]の発表\n[伏字]が発表する", "[伏字]さんの発表\n[伏字]さんが発表する", "本人が確認したこと"]);
 });
 
 it.each([{ key: "" }, { role: "" }, { jobs: [{ ...job("未同意"), ai_consent_version: "ai-v1" }] },

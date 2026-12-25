@@ -16,6 +16,21 @@ const credentials = [
   /[?&#](?:key|auth|sig|code)=/iu,
   /eyJ[\w-]+\.[\w-]+\.[\w-]+|-----BEGIN[A-Z]*PRIVATEKEY-----/u,
 ];
+const personalCondition = [
+  /体調|病|薬|サプリ|診断|治療|症状|通院|受診|健診|検診|診察|健康|血圧|血糖|血中|心拍|脈拍|体温|体重|酸素飽和|疲労|疲れ|発熱|頭痛|月経|生理(?!学)/u,
+  // 就寝・起床の時刻は暮らしの予定として扱い、眠れた長さや質は扱わない。
+  /睡眠(?!時間(?:は|:)?\d{1,2}(?::\d|時(?!間)))|寝不足|寝てない|不眠|眠[いくれ]/u,
+  /風邪|不調|具合が?悪|熱が?(?:出|あ)|だる[いく]|しんど|つら[いく]|めまい|吐き気|動悸|息切れ|(?:頭|腹|腰|喉|おなか)が?痛|腹痛/u,
+  /気分(?!転換)|落ち込|憂[う鬱]|うつ(?:病|っぽ|状態|気味)|鬱|不安|イライラ|いらいら|ストレス|メンタル|心療|精神科/u,
+  /コンディション|調子|余裕(?:の目安|[はが]?(?:低|少|高))|回復度|体力/u,
+  /hrv|bpm|spo2|mmhg|medicat|illness|headache|fatigue|unwell|fever|exhausted|depress|anxiety|insomnia|diagnos|bloodpressure|bloodsugar|heartrate|sleepdebt/u,
+  /緯度|経度|latitude|longitude/u,
+];
+
+export function mentionsPersonalCondition(compact: string) {
+  return personalCondition.some(pattern => pattern.test(compact));
+}
+
 const measurements = [
   /(?:心拍数?|脈拍|血圧|血糖値?|体温|体重|体脂肪率?|身長|歩数|呼吸数|血中酸素(?:濃度)?|酸素飽和度|睡眠スコア|回復度)(?:の?(?:測定値|実測値|値))?[:=はが(]?[-+]?\d/u,
   /(?:\bhr|hrv|spo2|bmi|heart[_-]?rate|blood[_-]?(?:pressure|sugar)|sleep[_-]?score|pulse|weight)["']?[:=はが(]?[-+]?\d/iu,

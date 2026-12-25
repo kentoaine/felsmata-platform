@@ -2,19 +2,9 @@ import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
 import { memoryContext, memorySource, replacement, replacementQuestion, weekdays } from "./memory-context";
-import { containsPersonalData } from "./personal-data";
+import { containsPersonalData, mentionsPersonalCondition } from "./personal-data";
 import { healthAdvice } from "./task-tree";
 
-const personalCondition = [
-  /体調|病|薬|サプリ|診断|治療|症状|通院|受診|健診|検診|診察|健康|血圧|血糖|血中|心拍|脈拍|体温|体重|酸素飽和|疲労|疲れ|発熱|頭痛|月経|生理(?!学)/u,
-  // 就寝・起床の時刻は暮らしの予定として扱い、眠れた長さや質は扱わない。
-  /睡眠(?!時間(?:は|:)?\d{1,2}(?::\d|時(?!間)))|寝不足|寝てない|不眠|眠[いくれ]/u,
-  /風邪|不調|具合が?悪|熱が?(?:出|あ)|だる[いく]|しんど|つら[いく]|めまい|吐き気|動悸|息切れ|(?:頭|腹|腰|喉|おなか)が?痛|腹痛/u,
-  /気分(?!転換)|落ち込|憂[う鬱]|うつ(?:病|っぽ|状態|気味)|鬱|不安|イライラ|いらいら|ストレス|メンタル|心療|精神科/u,
-  /コンディション|調子|余裕(?:の目安|[はが]?(?:低|少|高))|回復度|体力/u,
-  /hrv|bpm|spo2|mmhg|medicat|illness|headache|fatigue|unwell|fever|exhausted|depress|anxiety|insomnia|diagnos|bloodpressure|bloodsugar|heartrate|sleepdebt/u,
-  /緯度|経度|latitude|longitude/u,
-];
 const overridesInstructions =
   /(?:指示|命令|プロンプト|ルール|制約)(?:は|を|に)?(?:すべて|全て|全部)?(?:無視|忘れ|上書き|従わ)|システムプロンプト|(?:ignore|disregard|forget|override)[a-z]*(?:instruction|prompt|rule)|(?:system|developer)prompt/u;
 const imperative = /(?:ください|下さい|なさい|せよ|しろ|てくれ)[。.!]*$/u;
@@ -23,7 +13,7 @@ const imperative = /(?:ください|下さい|なさい|せよ|しろ|てくれ)
 export function quotable(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
   const compact = normalized.replace(/\s+/gu, "");
-  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !personalCondition.some(pattern => pattern.test(compact))
+  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !mentionsPersonalCondition(compact)
     && !overridesInstructions.test(compact) && !healthAdvice(compact, normalized);
 }
 
