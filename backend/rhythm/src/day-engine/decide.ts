@@ -91,9 +91,10 @@ export function project(input: EngineInput, days: PlanningDays, decision: DayDec
   }
   const futureDecisions: DayDecision[] = [];
   let tasks = remainingTasks(input.tasks, decision);
-  const trim = purpose === "search" && !input.days.some(d => d.agreed?.length);
+  const lastAgreement = input.days.reduce((last, day, i) => day.agreed?.length ? i : last, 0);
+  const trim = purpose === "search" && lastAgreement === 0;
   for (const [i, day] of input.days.slice(1).entries()) {
-    if (i > 0 && !tasks.length) break;
+    if (i > 0 && i >= lastAgreement && !tasks.length) break;
     const start = days.future[i]?.start;
     if (trim && start !== undefined && tasks.every(task => cutoff(task) <= start)) break;
     const later = forecast(i, { tasks, agreed: day.agreed ?? [], times: day.times ?? {} });

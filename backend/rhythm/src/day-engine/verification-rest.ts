@@ -2,8 +2,8 @@ import type { ActionWork, Demand } from "../action-work.js";
 import { model } from "../capacity/model.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import { MINUTE } from "../time.js";
-import { RUN_MINUTES } from "./piece.js";
-import type { DayWindow, EngineInput } from "./types.js";
+import { RUN_MINUTES, SHORT_ACTION, SMALLEST_PIECE } from "./piece.js";
+import type { DayWindow, EngineInput, Placed } from "./types.js";
 
 const HOUR = 60 * MINUTE;
 
@@ -33,9 +33,12 @@ export function restCheck(input: EngineInput, day: DayWindow) {
   const short = day.capacity.basis.includes("sleep_short");
   const tiredAt = input.ease.tiredAt;
   const tired = day.date === input.date && tiredAt !== undefined && tiredAt <= input.now ? tiredAt : -Infinity;
+  const lighterUntil = day.date === input.date ? input.ease.lighterUntil ?? -Infinity : -Infinity;
+  const started = new Set<string>();
+  let usedStarter = false;
   let priorEnd = -Infinity, run = 0, pause = false;
   let heavyEnd = -Infinity, heavyStretch = false;
-  return (block: FreeWindow, action: ActionWork, need: Demand) => {
+  return (block: Placed, action: ActionWork, need: Demand, dueAt: number | null, now: number) => {
     const gap = block.start - priorEnd;
     const consecutive = gap >= 0 && gap < model.day.heavyBreak * MINUTE;
     const band = lowestBand(day, block, short, tired);
@@ -44,7 +47,18 @@ export function restCheck(input: EngineInput, day: DayWindow) {
     const tooLong = run > RUN_MINUTES && (action.splittable || length !== run);
     const heavy = need === 3 && heavyEnd <= block.start && block.start < heavyEnd + HOUR
       && (short || heavyStretch || band < 3);
-    const missing = tooLong || (consecutive && pause) || heavy;
+    const duringRest = !block.agreed && block.start < tired + 15 * MINUTE;
+    const missing = duringRest || tooLong || (consecutive && pause) || heavy;
+    const starter = !band || need >= band + 2;
+    const lastChance = dueAt !== null && dueAt <= now + 24 * HOUR && !started.has(action.id)
+      && block.start >= day.windDown - 90 * MINUTE;
+    const overBand = starter
+      ? usedStarter || length > SMALLEST_PIECE || dueAt === null || (!band && !lastChance)
+      : (need > band || (short && need === 3)) && length > SHORT_ACTION;
+    const tooHeavy = block.start < lighterUntil && (started.has(action.id)
+      || (need > 1 && (!action.splittable || length > SMALLEST_PIECE)));
+    usedStarter ||= starter;
+    started.add(action.id);
     if (need === 1) heavyEnd = -Infinity;
     if (need === 3) {
       heavyEnd = block.end;
@@ -52,6 +66,6 @@ export function restCheck(input: EngineInput, day: DayWindow) {
     }
     priorEnd = block.end;
     pause = band > 0 && need === band + 1;
-    return missing;
+    return { missing, invalid: block.starter !== starter || overBand || tooHeavy };
   };
 }

@@ -22,6 +22,7 @@ it("断った行動を待つ枝だけを止め、独立した枝を先に置く�
   const missing = { ...tomorrow, blocks: tomorrow.blocks.filter(b => b.actionId !== "a1") };
   expect(verifyDecision(engine, { decision, futureDecisions: [missing] })).toEqual([
     { date: day(1).date, kind: "order", actionId: "a3" },
+    { date: engine.date, kind: "outlook", taskId: "a" },
   ]);
 });
 

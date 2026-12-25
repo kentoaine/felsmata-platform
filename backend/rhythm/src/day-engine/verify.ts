@@ -1,14 +1,14 @@
 import { MINUTE } from "../time.js";
 import { planningDays } from "./bands.js";
 import { forwardPlan, project } from "./decide.js";
-import { milestonesFor } from "./milestones.js";
 import { FIRST_EMOTIONAL_MINUTES, SMALLEST_PIECE } from "./piece.js";
 import type { DayDecision, DayWindow, EngineInput, Projection } from "./types.js";
 import { auditWindow, legacyAllowances, workDeadline } from "./verification-limits.js";
+import { auditMilestones, auditOutlooks } from "./verification-projection.js";
 import { restCheck } from "./verification-rest.js";
 
 export type Violation =
-  | { date: string; kind: "invalid_change" | "displaced"; taskId: string }
+  | { date: string; kind: "invalid_change" | "displaced" | "outlook"; taskId: string }
   | { date: string; kind: "milestone"; taskId: string; goalId: string }
   | { date: string; kind: "daily_limit" | "cognitive_limit" | "physical_limit"; excessMinutes: number }
   | { date: string; kind: "deadline" | "order" | "wind_down" | "busy" | "overlap" | "break" | "invalid_block"; actionId: string };
@@ -17,20 +17,24 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
   if (input.days[0]?.date !== input.date) throw new RangeError("先頭に今日の計画日が必要です");
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   const progress = new Map<string, number>();
+  const last = new Map<string, string>();
+  const windows = input.days.map(day => auditWindow(day, input.timeZone));
   const violations: Violation[] = [];
   let previousEnd = -Infinity;
 
   function checkDay(day: DayWindow, decision: DayDecision, index: number) {
     const { date } = day;
     const today = date === input.date;
-    const { start, end, calendar, limits } = auditWindow(day, input.timeZone);
+    const window = windows[index];
+    if (!window) throw new RangeError("見通しの範囲外です");
+    const { start, end, calendar, limits } = window;
     const now = today ? input.now : start;
     const legacy = day.capacity.source === "legacy";
     const emergency = legacy ? legacyAllowances(input, index, now, progress, decision.blocks) : undefined;
     const agreements = today ? input.agreed : day.agreed ?? [];
     const times = today ? input.times : day.times;
     const used = { total: 0, cognitive: 0, physical: 0 };
-    const missingBreak = restCheck(input, day);
+    const checkRest = restCheck(input, day);
 
     for (const block of decision.blocks) {
       const { actionId } = block;
@@ -44,7 +48,8 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
       const { cognitive, physical } = action.demand;
       const need = cognitive > physical ? cognitive : physical;
       if (block.start < previousEnd) violations.push({ date, kind: "overlap", actionId });
-      if (missingBreak(block, action, need)) violations.push({ date, kind: "break", actionId });
+      const rest = checkRest(block, action, need, task.dueAt, now);
+      if (rest.missing) violations.push({ date, kind: "break", actionId });
       previousEnd = Math.max(previousEnd, block.end);
       if (block.end > workDeadline(task)) violations.push({ date, kind: "deadline", actionId });
       if (block.end > end) violations.push({ date, kind: "wind_down", actionId });
@@ -67,14 +72,18 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
       }
       const previous = progress.get(actionId) ?? 0;
       const done = previous + minutes;
+      const smallPart = minutes !== action.minutes
+        && (minutes < SMALLEST_PIECE || (done < action.minutes && action.minutes - done < SMALLEST_PIECE));
       const longStart = previous === 0 && !action.continued && action.demand.emotional === 3 && action.splittable
         && action.minutes >= 2 * SMALLEST_PIECE && minutes > FIRST_EMOTIONAL_MINUTES;
       const falseAvoidance = block.reasons.some(r => r.kind === "over_avoid")
         && !times?.[need]?.avoid.some(w => w.start < block.end && block.start < w.end);
-      if (longStart || done > action.minutes || (!action.splittable && minutes !== action.minutes) || (block.agreed && !agreed) || falseAvoidance) {
+      if (rest.invalid || smallPart || longStart || done > action.minutes || (!action.splittable && minutes !== action.minutes)
+        || (block.agreed && !agreed) || falseAvoidance) {
         violations.push({ date, kind: "invalid_block", actionId });
       }
       progress.set(actionId, done);
+      last.set(actionId, date);
       const allowance = emergency?.get(task.id) ?? 0;
       const counted = Math.max(0, minutes - allowance);
       emergency?.set(task.id, Math.max(0, allowance - minutes));
@@ -91,26 +100,20 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
     }
   }
 
-  const projection = "decision" in result ? result : project(input, forwardPlan(input, planningDays(input)).days, result);
+  const projection = "decision" in result ? result : input.days.length === 1 ? { decision: result, futureDecisions: [] }
+    : project(input, forwardPlan(input, planningDays(input)).days, result);
   const days = [projection.decision, ...projection.futureDecisions];
-  for (const [i, decision] of days.entries()) {
-    const day = input.days[i];
-    if (!day) throw new RangeError("見通しの範囲外です");
-    checkDay(day, decision, i);
-  }
-  const today = projection.decision;
-  if (today.milestones.length || input.tasks.some(t => t.actions.some(a => a.goalId))) {
-    const expected = milestonesFor(input, planningDays(input), projection);
-    const missing = new Map(expected.map(m => [m.taskId + "/" + m.goalId, m]));
-    for (const { taskId, goalId, plannedDay, latestDay, slackDays } of today.milestones) {
-      const key = taskId + "/" + goalId;
-      const row = missing.get(key);
-      if (!row || row.plannedDay !== plannedDay || row.latestDay !== latestDay || row.slackDays !== slackDays || slackDays < 0) {
-        violations.push({ date: input.date, kind: "milestone", taskId, goalId });
-      }
-      missing.delete(key);
+  if (days.length > input.days.length) throw new RangeError("見通しの範囲外です");
+  for (const [i, day] of input.days.entries()) {
+    const decision = days[i];
+    if (decision) checkDay(day, decision, i);
+    for (const { actionId, start } of i === 0 ? input.agreed : day.agreed ?? []) {
+      const placed = decision?.blocks.some(b => b.agreed && b.actionId === actionId && b.start === start);
+      const conflict = decision?.conflicts.some(c => c.actionId === actionId && c.start === start);
+      if (!placed && !conflict) violations.push({ date: day.date, kind: "invalid_block", actionId });
     }
-    for (const { taskId, goalId } of missing.values()) violations.push({ date: input.date, kind: "milestone", taskId, goalId });
   }
+  violations.push(...auditOutlooks(input, windows, projection.decision, progress));
+  violations.push(...auditMilestones(input, windows, projection.decision.milestones, progress, last));
   return violations;
 }

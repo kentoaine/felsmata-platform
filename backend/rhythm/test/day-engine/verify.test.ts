@@ -38,6 +38,8 @@ it("日をまたぐ分割を認め、途中の行動を飛ばした配置と翌�
   expect(verifyDecision(engine, { decision: today, futureDecisions: [bad] })).toEqual([
     { date: day(1).date, kind: "deadline", actionId: "a1" },
     { date: day(1).date, kind: "order", actionId: "a1" },
+    { date: day(1).date, kind: "invalid_block", actionId: "a1" },
+    { date: engine.date, kind: "outlook", taskId: "a" },
   ]);
 });
 
@@ -46,14 +48,17 @@ it("空きからはみ出す配置、作業同士の重なり、元気でも残�
   const days = [day(0, { capacity, windDown: at(21, 55), free: [window(at(9), 120), window(at(20, 40), 60)] })];
   expect(verifyDecision({ ...engine, days }, { ...decision, blocks })).toEqual([
     { date: engine.date, kind: "busy", actionId: "a0" },
+    { date: engine.date, kind: "invalid_block", actionId: "a0" },
     { date: engine.date, kind: "overlap", actionId: "a1" },
     { date: engine.date, kind: "wind_down", actionId: "a1" },
+    { date: engine.date, kind: "invalid_block", actionId: "a1" },
   ]);
 });
 
 it("前日の作業終了時刻ちょうどまでは許し、翌日の締切より早い作業期限の超過も検出する", () => {
-  const tasks = engine.tasks.map(t => ({ ...t, workUntil: at(20) }));
-  const check = (start: number) => verifyDecision({ ...engine, tasks }, { ...decision, blocks: [block("a0", start, 50)] });
+  const tasks = [{ ...task("a", at(14, 0, 1), action("a", 50, 1)), workUntil: at(20) }];
+  const plan = { ...engine, tasks };
+  const check = (start: number) => verifyDecision(plan, { ...decideDay(plan), blocks: [block("a0", start, 50)] });
   expect(check(at(19, 10))).toEqual([]);
   expect(check(at(19, 11))).toEqual([{ date: engine.date, kind: "deadline", actionId: "a0" }]);
 });
@@ -62,7 +67,7 @@ it("過去の空きへ新しい行動を差し込まず、開始指定のある�
   const trial = { ...decision, blocks: [block("a0", at(9), 50)] };
   const current = { ...engine, now: at(9, 20), agreed: [{ actionId: "a0", start: at(9), minutes: 50 }] };
   const busy = [{ date: engine.date, kind: "busy", actionId: "a0" }];
-  expect(verifyDecision(current, trial)).toEqual(busy);
+  expect(verifyDecision(current, trial)).toEqual([...busy, { date: engine.date, kind: "invalid_block", actionId: "a0" }]);
   trial.blocks = trial.blocks.map(b => ({ ...b, agreed: true }));
   expect(verifyDecision(current, trial)).toEqual([]);
   expect(verifyDecision({
@@ -112,8 +117,8 @@ it("空きの重複や申告分数で上限を水増しさせず、実際の180�
     days: [day(0, { capacity, free: [window(at(10), 120), window(at(9), 120)], freeMinutes: 600 })],
   });
   const blocks = [9, 10, 11].map(h => block("a0", at(h), 50));
-  expect(verifyDecision(plan, { ...decision, blocks })).toEqual([{ date: plan.date, kind: "daily_limit", excessMinutes: 33 }]);
   const schedule = projectSchedule(plan);
+  expect(verifyDecision(plan, { ...schedule.decision, blocks })).toEqual([{ date: plan.date, kind: "daily_limit", excessMinutes: 33 }]);
   expect(schedule.decision.limitMinutes).toBe(117);
   expect(verifyDecision(plan, schedule)).toEqual([]);
 });
