@@ -17,6 +17,17 @@ struct UpcomingDay: Equatable, Identifiable {
     let label: String
     let entries: [Entry]
 
+    static func preview(_ days: [Self]) -> [Self] {
+        var remaining = 5
+        var visible: [Self] = []
+        for day in days.prefix(3) where remaining > 0 {
+            let entries = Array(day.entries.prefix(remaining))
+            visible.append(Self(id: day.id, label: day.label, entries: entries))
+            remaining -= entries.count
+        }
+        return visible
+    }
+
     static func schedule(tasks: [TaskItem], plan: DayPlanDTO?, now: Date, paused: Set<UUID> = []) -> [Self] {
         let calendar = Timestamp.planCalendar
         let today = Timestamp.planDay(now)

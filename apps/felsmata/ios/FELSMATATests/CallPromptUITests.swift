@@ -56,9 +56,9 @@ extension TaskListingTests {
         #expect(!labels().contains(HomeCopy.notNow))
         #expect(!labels().contains(HomeCopy.lighter))
         #expect(!labels().contains("今日はここまで・休憩"))
+        #expect(labels().contains(HomeCopy.start))
         await store.answerStartPrompt(prompt, reason: .tooBig)
-        host.view.layoutIfNeeded()
-        #expect(!labels().contains(HomeCopy.start))
+        try await waitUntil { !labels().contains(HomeCopy.start) }
         store.replies.startPrompt = nil
         try await waitUntil { labels().contains(HomeCopy.notNow) && labels().contains(HomeCopy.lighter) }
     }

@@ -3,6 +3,12 @@ import Testing
 @testable import FELSMATA
 
 struct UpcomingDayTests {
+    @MainActor @Test func theFirstPlanSampleHasMoreUpcomingWorkToExpand() async throws {
+        let store = try #require(SampleData.store(scene: .firstPlan))
+        await store.load()
+        #expect(UpcomingDay.preview(store.upcomingDays) != store.upcomingDays)
+    }
+
     @Test func groupsActionsAndDeadlinesAcrossTasksWithoutRepeatingToday() throws {
         let (now, task, plan) = try TaskDayPlanTests.sample()
         let due = try #require(Timestamp.parse("2026-12-31T17:00:00+09:00"))

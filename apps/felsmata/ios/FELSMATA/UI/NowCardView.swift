@@ -19,8 +19,10 @@ struct NowCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
             .dimmedWhenDisabled(store.replies.held != nil)
-            if let piece = card.piece { replies(to: piece).dimmedWhenDisabled(store.replies.held != nil) }
-            if store.replies.awaitingReason != nil { reasons }
+            if store.startPrompt == nil {
+                if let piece = card.piece { replies(to: piece).dimmedWhenDisabled(store.replies.held != nil) }
+                if store.replies.awaitingReason != nil { reasons }
+            }
             if let note = store.replies.note {
                 Label(note, systemImage: "arrow.triangle.2.circlepath")
                     .font(.footnote.weight(.semibold))
@@ -76,13 +78,15 @@ struct NowCardView: View {
             PreparationLink(node: node, general: task?.preparation)
                 .id(node.id)
         }
-        if starting {
-            PrimaryButton(HomeCopy.start, symbol: "play.fill") { store.startNow(piece) }
-                .dimmedWhenDisabled(store.editingTrees.contains(piece.taskId))
-        } else {
-            Button { store.startNow(piece) } label: { ReplyLabel(HomeCopy.startEarly, symbol: "play.fill") }
-                .buttonStyle(.plain)
-                .dimmedWhenDisabled(store.editingTrees.contains(piece.taskId))
+        if store.startPrompt?.step != .revise && store.startPrompt?.step != .rename {
+            if starting {
+                PrimaryButton(HomeCopy.start, symbol: "play.fill") { store.startNow(piece) }
+                    .dimmedWhenDisabled(store.editingTrees.contains(piece.taskId))
+            } else {
+                Button { store.startNow(piece) } label: { ReplyLabel(HomeCopy.startEarly, symbol: "play.fill") }
+                    .buttonStyle(.plain)
+                    .dimmedWhenDisabled(store.editingTrees.contains(piece.taskId))
+            }
         }
     }
 

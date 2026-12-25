@@ -3,9 +3,13 @@ import SwiftUI
 struct UpcomingView: View {
     @Environment(Store.self) private var store
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var expanded = false
 
     var body: some View {
-        let days = store.upcomingDays
+        let all = store.upcomingDays
+        let preview = UpcomingDay.preview(all)
+        let days = expanded ? all : preview
+        let hidden = all.reduce(0) { $0 + $1.entries.count } - preview.reduce(0) { $0 + $1.entries.count }
         let shortage = store.shortage.flatMap { risk in
             let task = store.task(risk.taskId)
             let choices = task.flatMap { store.plan?.decision?.choices(for: $0) } ?? []
@@ -21,6 +25,15 @@ struct UpcomingView: View {
                 ForEach(days) { day in
                     dayRow(day)
                     if day.id != days.last?.id { Divider().overlay(Theme.line) }
+                }
+                if hidden > 0 {
+                    Button { expanded.toggle() } label: {
+                        Label(expanded ? "折りたたむ" : "あと\(hidden)件を見る", systemImage: expanded ? "chevron.up" : "chevron.down")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .foregroundStyle(Theme.action)
                 }
             }
             .padding(.top, 12)

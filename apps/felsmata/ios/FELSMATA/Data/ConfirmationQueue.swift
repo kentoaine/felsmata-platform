@@ -34,9 +34,17 @@ struct ConfirmationQueue {
         let question = store.question
         self.question = question
         let muted = store.mutedTasks(at: now)
+        let plan = store.currentPlan(at: now)
+        let dates = Set([Timestamp.planDay(now), Timestamp.planDay(now.addingTimeInterval(86_400))])
+        let blocks = plan.map { ($0.decision ?? DayDecision(legacy: $0)).blocks } ?? []
+        let placed = Dictionary(grouping: blocks.filter { dates.contains(Timestamp.planDay($0.startDate)) }, by: \.taskId)
         briefs = store.tasks.compactMap { task in
             guard !muted.contains(task.id), let item = BriefPrompt(task),
-                  store.replies.confirmedBriefs[task.id] != item.id else { return nil }
+                  store.replies.confirmedBriefs[task.id] != item.id,
+                  task.plannedAt.map({ dates.contains(Timestamp.planDay($0)) }) == true
+                    || placed[task.id]?.contains(where: { task.pendingAction($0.actionId) != nil }) == true
+                    || TaskDayPlan(task: task, plan: plan, now: now)?.rows.contains(where: { dates.contains($0.date) }) == true
+            else { return nil }
             return item
         }
         let plannedPrompt = question.flatMap { prompt -> UUID? in
