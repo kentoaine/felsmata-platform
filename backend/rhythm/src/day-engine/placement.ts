@@ -7,7 +7,7 @@ import { cutoff, deadlines, dueSoon, scarceLoads, type Deadline } from "./deadli
 import { ancestors, orderedTask } from "./dependencies.js";
 import { BREAK } from "./pacing.js";
 import { firstPieceMinutes, minimumPiece, needOf, RUN_MINUTES, SHORT_ACTION, SMALLEST_PIECE } from "./piece.js";
-import type { DayDecision, EngineInput, EngineTask, Placed } from "./types.js";
+import type { DayDecision, EngineInput, EngineTask, PendingAction, Placed } from "./types.js";
 
 /** 締切のない作業は、1日に合わせてこの長さまで。1つ目が分けられないときだけ50分まで許す。 */
 const OPTIONAL_MINUTES = 25;
@@ -46,7 +46,7 @@ function lastWindowMinutes({ input, days, blocks }: Schedule, task: EngineTask) 
     const left = remaining(blocks, action);
     if (left <= 0) continue;
     prefix += left;
-    const pending = left === action.minutes ? action : { ...action, minutes: left };
+    const pending = left === action.minutes ? action : { ...action, minutes: left, continued: true };
     if (!hasWindow(input, task, pending, days.hopeful) && hasWindow(input, task, pending, [days.today])) {
       if (action.after) last.push(action.id);
       else required = prefix;
@@ -59,13 +59,13 @@ function lastWindowMinutes({ input, days, blocks }: Schedule, task: EngineTask) 
   return required;
 }
 
-function extendRun(schedule: Schedule, action: ActionWork, block: Placed) {
+function extendRun(schedule: Schedule, action: PendingAction, block: Placed) {
   if (block.agreed || block.starter || block.part.index === 1) return false;
   const { blocks, days, input } = schedule;
   const index = blocks.findIndex(b => b.actionId === action.id && b.end === block.start);
   const prior = blocks[index];
   if (!prior || prior.agreed || prior.starter || prior.start < (input.ease.lighterUntil ?? -Infinity)) return false;
-  if (prior.part.index === 1 && action.demand.emotional === 3) return false;
+  if (!action.continued && prior.part.index === 1 && action.demand.emotional === 3) return false;
   if (days.today.bands.some(b => b.start < block.end && prior.start < b.end && b.band < block.need)) return false;
   if (prior.reasons.some(r => r.kind === "suits_time" || r.kind === "suits_place")) return false;
   blocks[index] = { ...prior, end: block.end, part: { ...prior.part, more: block.part.more } };

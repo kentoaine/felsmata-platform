@@ -17,6 +17,8 @@ export interface DayWindow {
   times?: EngineInput["times"];
 }
 
+export type PendingAction = ActionWork & { continued?: boolean };
+
 export interface EngineTask {
   id: string;
   dueAt: number | null;
@@ -24,7 +26,7 @@ export interface EngineTask {
   notBefore?: number;
   horizonComplete?: boolean;
   teamLinked?: boolean;
-  actions: ActionWork[];
+  actions: PendingAction[];
 }
 
 export interface EngineInput {

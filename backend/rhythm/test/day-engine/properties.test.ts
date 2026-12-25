@@ -91,7 +91,7 @@ function checkBlocks(plan: EngineInput, result: DayDecision) {
     ok(length > 0 && total <= action.minutes);
     if (b.part.more) ok(action.splittable && length >= 10 && action.minutes - total >= 10);
     else completed.add(b.actionId);
-    if (index === 1 && action.splittable && action.demand.emotional === 3) ok(length <= 15);
+    if (index === 1 && action.minutes >= 20 && action.splittable && action.demand.emotional === 3) ok(length <= 15);
     work.set(b.actionId, total);
     parts.set(b.actionId, index);
     ok(b.reasons.length <= 2);

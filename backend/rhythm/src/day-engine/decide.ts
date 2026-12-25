@@ -24,7 +24,8 @@ export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<
     const actions = task.actions.flatMap(a => {
       const minutes = a.minutes - (booked.get(a.id) ?? 0);
       if (minutes <= 0 || held.has(a.id)) return [];
-      return [{ ...a, minutes, ...(a.after ? { after: a.after.filter(id => !done.has(id)) } : {}) }];
+      return [{ ...a, minutes, ...(minutes < a.minutes ? { continued: true } : {}),
+        ...(a.after ? { after: a.after.filter(id => !done.has(id)) } : {}) }];
     });
     return actions.length ? [{ ...task, actions }] : [];
   });

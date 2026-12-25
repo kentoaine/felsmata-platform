@@ -2,6 +2,7 @@ import { MINUTE } from "../time.js";
 import { planningDays } from "./bands.js";
 import { forwardPlan, project } from "./decide.js";
 import { milestonesFor } from "./milestones.js";
+import { FIRST_EMOTIONAL_MINUTES, SMALLEST_PIECE } from "./piece.js";
 import type { DayDecision, DayWindow, EngineInput, Projection } from "./types.js";
 import { auditWindow, legacyAllowances, workDeadline } from "./verification-limits.js";
 import { restCheck } from "./verification-rest.js";
@@ -64,10 +65,13 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
         || input.declined.some(d => d.actionId === actionId && block.start < d.until)) {
         violations.push({ date, kind: "order", actionId });
       }
-      const done = (progress.get(actionId) ?? 0) + minutes;
+      const previous = progress.get(actionId) ?? 0;
+      const done = previous + minutes;
+      const longStart = previous === 0 && !action.continued && action.demand.emotional === 3 && action.splittable
+        && action.minutes >= 2 * SMALLEST_PIECE && minutes > FIRST_EMOTIONAL_MINUTES;
       const falseAvoidance = block.reasons.some(r => r.kind === "over_avoid")
         && !times?.[need]?.avoid.some(w => w.start < block.end && block.start < w.end);
-      if (done > action.minutes || (!action.splittable && minutes !== action.minutes) || (block.agreed && !agreed) || falseAvoidance) {
+      if (longStart || done > action.minutes || (!action.splittable && minutes !== action.minutes) || (block.agreed && !agreed) || falseAvoidance) {
         violations.push({ date, kind: "invalid_block", actionId });
       }
       progress.set(actionId, done);

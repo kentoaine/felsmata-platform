@@ -1,7 +1,8 @@
 import { actionMinutes, type ActionWork, type Demand } from "../action-work.js";
-import type { Band } from "./types.js";
+import type { Band, PendingAction } from "./types.js";
 
 export const SMALLEST_PIECE = 10;
+export const FIRST_EMOTIONAL_MINUTES = 15;
 export const SHORT_ACTION = 25;
 export const RUN_MINUTES = 50;
 const REVIEW_SHARE: Record<Demand, number> = { 1: 1 / 4, 2: 1 / 3, 3: 1 / 2 };
@@ -37,15 +38,16 @@ export function firstPieceMinutes(action: ActionWork): number {
   return piece?.minutes ?? minutes;
 }
 
-export function pieceFor(action: ActionWork, request: PieceRequest) {
+export function pieceFor(action: PendingAction, request: PieceRequest) {
   const { remaining, room, band, short, must, allowStarter, lastChance } = request;
   const need = needOf(action);
   const starter = band === 0 || need >= band + 2;
   if (starter && (!allowStarter || !(band === 0 ? lastChance : must))) return;
   const stretch = !starter && (need > band || (need === 3 && short));
   const cap = starter ? SMALLEST_PIECE : stretch ? SHORT_ACTION : action.splittable ? RUN_MINUTES : remaining;
-  const first = action.splittable && action.demand.emotional === 3 && remaining === action.minutes;
-  let minutes = Math.floor(Math.min(remaining, room, cap, first ? 15 : Infinity));
+  const first = !action.continued && remaining === action.minutes && action.demand.emotional === 3
+    && action.splittable && remaining >= 2 * SMALLEST_PIECE;
+  let minutes = Math.floor(Math.min(remaining, room, cap, first ? FIRST_EMOTIONAL_MINUTES : Infinity));
   if (minutes < remaining) {
     if (!action.splittable) return;
     minutes = Math.min(minutes, remaining - SMALLEST_PIECE);
