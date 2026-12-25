@@ -3,7 +3,7 @@ import { MINUTE } from "../time.js";
 import { workFrom, type PlanningDays, type Workday } from "./bands.js";
 import { addWork, duration, emptyMinutes, remainingBudget, roomForAction, spent, type Minutes } from "./budget.js";
 import { latestWorkStart, selectBlock, type Request } from "./choice.js";
-import { cutoff, deadlines, dueSoon, type Deadline } from "./deadlines.js";
+import { cutoff, deadlines, dueSoon, scarceLoads, type Deadline } from "./deadlines.js";
 import { ancestors, orderedTask } from "./dependencies.js";
 import { BREAK } from "./pacing.js";
 import { firstPieceMinutes, minimumPiece, needOf, RUN_MINUTES, SHORT_ACTION, SMALLEST_PIECE } from "./piece.js";
@@ -232,11 +232,20 @@ function placeRequired(schedule: Schedule, fixed: Placed[], due: Deadline[]) {
   return rows;
 }
 
+function prioritizeBranches(source: EngineInput, days: PlanningDays, task: EngineTask) {
+  if (!task.actions.some(a => a.after)) return task;
+  const scarce = scarceLoads(task, days);
+  const available = remainingBudget(source, days.today.limits, []);
+  return orderedTask(task, action => {
+    if (roomForAction(available, action) < minimumPiece(action) || !hasWindow(source, task, action, [days.today])) return 3;
+    if (!hasWindow(source, task, action, days.hopeful)) return 0;
+    if ((scarce.cognitive && action.demand.cognitive === 3) || (scarce.physical && action.demand.physical === 3)) return 1;
+    return 2;
+  });
+}
+
 export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: Placed) {
-  const tasks = source.tasks.map(task => orderedTask(task, action => {
-    if (!hasWindow(source, task, action, [days.today])) return 2;
-    return hasWindow(source, task, action, days.hopeful) ? 1 : 0;
-  }));
+  const tasks = source.tasks.map(task => prioritizeBranches(source, days, task));
   const input = { ...source, tasks };
   const schedule: Schedule = { input, days, lighterThan, blocks: [], conflicts: [] };
   agreements(schedule);

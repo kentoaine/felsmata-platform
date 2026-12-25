@@ -42,6 +42,15 @@ function futureCapacity({ future }: PlanningDays, until: number, from = -Infinit
   return { ...expected, lower, days };
 }
 
+export function scarceLoads(task: EngineTask, days: PlanningDays) {
+  const later = futureCapacity(days, cutoff(task), task.notBefore);
+  const work = emptyMinutes();
+  for (const action of task.actions) {
+    addWork(work, action, action.minutes * model.day.estimateFactor, days.today.capacity.source === "legacy");
+  }
+  return { cognitive: work.cognitive > later.cognitive, physical: work.physical > later.physical };
+}
+
 function sum(a: Minutes, b: Minutes): Minutes {
   return { total: a.total + b.total, cognitive: a.cognitive + b.cognitive, physical: a.physical + b.physical };
 }

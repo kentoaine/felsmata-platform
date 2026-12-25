@@ -53,6 +53,21 @@ it("重い作業の上限に達した日でも、依存しない軽い作業を�
   expect(run().blocks).toEqual([]);
 });
 
+it.each(["cognitive", "physical"] as const)("翌日の %s の余力に収まらない枝と前提を、独立した軽作業より先に置く", axis => {
+  const heavy = { ...step(1, ["a2"]), minutes: 120 };
+  heavy.demand[axis] = 3;
+  const engine = work({ ...step(0, []), minutes: 60 }, heavy, { ...step(2, []), minutes: 10 });
+  engine.days = [
+    day(0, { capacity, free: [window(at(9), 135)] }),
+    day(1, { capacity: { ...capacity, [axis]: 0.45 } }),
+  ];
+  const schedule = projectSchedule(engine);
+  expect(verifyDecision(engine, schedule)).toEqual([]);
+  expect(schedule.decision.outlooks[0]?.shortageMinutes).toBe(0);
+  expect(schedule.decision.blocks.map(b => b.actionId)).toEqual(["a2", "a1", "a1"]);
+  expect(schedule.futureDecisions[0]?.blocks.some(b => b.actionId === "a0")).toBe(true);
+});
+
 it("合意した開始にはその行動の先行分だけを予約し、独立した枝の辞退には触れない", () => {
   const engine = work(step(0), step(1, []), step(2, ["a1"]));
   engine.agreed = [{ actionId: "a2", start: at(10), minutes: 20 }];
