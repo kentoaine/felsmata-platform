@@ -44,6 +44,7 @@ struct HomeView: View {
                 .padding(.bottom, 24)
             }
             .scrollPosition($scrollPosition)
+            .padding(.bottom, 8)
             .onChange(of: canRead ? store.startPrompt?.target : nil, initial: true) { _, target in
                 if target != nil { scrollPosition.scrollTo(edge: .top) }
             }
