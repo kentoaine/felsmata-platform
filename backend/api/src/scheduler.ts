@@ -3,8 +3,8 @@ import { planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  afterFocus, allowsCall, canNudge, canRetry, focusTime, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS,
-  retryAfter, ringPolicy, weekdayOf,
+  afterFocus, allowsCall, canNudge, canRetry, focusTime, ladderInput, lastCallAt, nextLadderTime, placeAnchor, placeNudges,
+  planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS, retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -64,7 +64,6 @@ interface Stored extends Placed {
   /** 本人が「試しに鳴らす」で入れた着信。アプリが規則を送り直しても残す。 */
   test?: true;
   retry?: true | "notify";
-  notifyOnly?: true;
   reconsiderFrom?: number;
 }
 
@@ -220,7 +219,7 @@ export class CallScheduler extends DurableObject<Env> {
       ? planNotice(previous?.ladder?.plan, plan, now, rules.ladder?.intensity) : undefined;
     await this.ctx.storage.put("rules", rules);
     const kept = await this.kept(now);
-    if (notice) kept.unshift(notice);
+    if (notice && !kept.some(call => subjectKey(call) === subjectKey(notice))) kept.unshift(notice);
     await this.replan(kept, now);
   }
 
@@ -532,6 +531,15 @@ export class CallScheduler extends DurableObject<Env> {
       };
     }
     const extras: Stored[] = [];
+    if (call && rules?.ladder && policy === "skip") {
+      const at = nextLadderTime(rules, now);
+      if (at !== undefined && at > now && planDateFor(new Date(at).toISOString(), rules.timeZone) === rules.ladder.plan?.date) {
+        for (const item of [call, ...simultaneous]) {
+          if (item.subject?.type === "at_risk") extras.push({ ...item, at });
+          if (item.subject?.type === "action") extras.push({ ...item, at, notifyOnly: true });
+        }
+      }
+    }
     if (call && policy !== "skip") {
       const extra = await this.dispatch(call, decision, sentNudges, ladder);
       if (extra) extras.push(extra);
@@ -722,7 +730,8 @@ export class CallScheduler extends DurableObject<Env> {
     const periods = focusPeriods(starts);
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
-    const pendingAt = kept.filter(call => call.subject?.type === "action" || call.subject?.type === "before_event").at(-1)?.at;
+    const pendingAt = kept.filter(call => call.at <= now
+      && (call.subject?.type === "action" || call.subject?.type === "before_event")).at(-1)?.at;
     const remaining = kept.flatMap((call) => {
       if (call.test) return [call];
       if (call.subject?.type === "action" || call.subject?.type === "before_event") return [];
@@ -751,7 +760,7 @@ export class CallScheduler extends DurableObject<Env> {
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts.map(focusTime), now,
-      await this.sentNudges(now), periods, pendingAt);
+      await this.sentNudges(now), periods, kept);
     const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
     const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done, pendingAt) : []), ...nudges];
     await this.save(calls.filter(call => call.test || !rules?.ladder || call.at === pendingAt || (isAnchor(call.kind) && call.at <= now)
@@ -772,6 +781,7 @@ export class CallScheduler extends DurableObject<Env> {
     return upcoming(await this.stored(), now).filter((call) => {
       if (call.test || call.retry) return true;
       if (!handled && this.handling && (isAnchor(call.kind) || call.subject) && call.at <= now) return true;
+      if (call.subject?.type === "action" && call.notifyOnly) return true;
       if (call.subject?.type === "on_track" || call.subject?.type === "at_risk") return call.generation !== handled?.generation;
       if (call.reconsiderFrom === undefined) return false;
       // 判断の途中で同期が入ると、同じ見直しでも予約時刻は変わりうる。

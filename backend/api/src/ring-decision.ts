@@ -1,7 +1,7 @@
-import { addDays, atLocal, DEFAULT_PROFILE, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
+import { atLocal, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
-  afterFocus, allowsCall, focusTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
+  afterFocus, allowsCall, focusTime, nextLadderTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type LadderPlan, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -137,11 +137,7 @@ export function planNotice(
   if (outlooks.length && outlooks.every(row => row.outlook === "ok") && previous.outlooks.some(isAtRisk)) {
     return { kind: "checkin", at: now, subject: { type: "on_track", date } };
   }
-  const risks = outlooks.filter(row => {
-    if (!isAtRisk(row)) return false;
-    const before = previous.outlooks.find(other => other.taskId === row.taskId);
-    return before?.outlook === "ok" || before?.outlook === "tight";
-  });
+  const risks = outlooks.filter(isAtRisk);
   if (risks.length) {
     const taskId = risks.length === 1 ? risks[0]?.taskId : undefined;
     return { kind: "checkin", at: now + ringPolicy.intensity[intensity].tight, subject: { type: "at_risk", date, taskId } };
@@ -231,21 +227,15 @@ export function decideRing(
 ): RingDecision {
   const { ladder, timeZone } = rules;
   const { subject, kind } = call;
-  const { ringSpan, eventBuffer, learning } = ringPolicy;
-  if (!allowsCall(rules, now)) return "skip";
+  const { learning } = ringPolicy;
   const date = localDate(now, timeZone);
   const planDate = planDateFor(new Date(now).toISOString(), timeZone);
   const quiet = [quietPlanDate, ladder?.quietDate].some(day => day === planDate || day === date);
   if (!ladder) {
-    if (subject) return "skip";
+    if (subject || !allowsCall(rules, now)) return "skip";
     return quiet && (kind === "morning" || kind === "evening") ? "notify" : "ring";
   }
-  const awake = [date, addDays(date, -1)].some(day => {
-    const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
-    return atLocal(day, wake, timeZone) <= now && now + ringSpan <= atLocal(day, rules.bedtimeMinutes, timeZone) - ringPolicy.windDown;
-  });
-  if (!awake || rules.busy.some(span => (span.prepareAt ?? span.start) - eventBuffer < now + ringSpan
-    && span.end + eventBuffer > now)) return "skip";
+  if (nextLadderTime(rules, now) !== now) return "skip";
   if (handled(rules, call, contacts, starts)) return "skip";
   const focused = afterFocus(now, focusPeriods(starts)) > now;
   if (focused && (subject?.type === "action" || subject?.type === "at_risk")) return "skip";

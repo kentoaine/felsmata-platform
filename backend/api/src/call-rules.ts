@@ -93,7 +93,7 @@ export type Subject =
   | { type: "at_risk"; date: string; taskId?: string }
   | { type: "on_track"; date: string };
 
-export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string; subject?: Subject }
+export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string; subject?: Subject; notifyOnly?: true }
 
 /** 予定とその前後のバッファに、鳴っている間が少しでも重なれば空いていない。区間は始まりを含み終わりを含まない。 */
 export function isFree(busy: Span[], at: number): boolean {
@@ -141,6 +141,27 @@ function anchorTarget(rules: CallRules, kind: AnchorKind, date: string): number 
 
 export function lastCallAt(rules: CallRules, date: string, span = CALL_SPAN_MS): number {
   return atLocal(date, rules.bedtimeMinutes, rules.timeZone) - span;
+}
+
+export function nextLadderTime(rules: CallRules, from: number): number | undefined {
+  const { timeZone, busy, avoidCalls = [] } = rules;
+  const { ringSpan, eventBuffer, windDown } = ringPolicy;
+  const blocked = [
+    ...busy.map(span => ({ start: (span.prepareAt ?? span.start) - eventBuffer - ringSpan, end: span.end + eventBuffer })),
+    ...avoidCalls.map(span => ({ start: span.start - CALL_SPAN_MS, end: span.end })),
+  ].sort((a, b) => a.start - b.start);
+  const date = localDate(from, timeZone);
+  for (const day of [addDays(date, -1), date]) {
+    const until = lastCallAt(rules, day, ringSpan) - windDown;
+    if (from > until) continue;
+    const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
+    let at = Math.max(from, atLocal(day, wake, timeZone));
+    for (const span of blocked) {
+      if (span.start >= at) break;
+      at = Math.max(at, span.end);
+    }
+    if (at <= until) return at;
+  }
 }
 
 /**
@@ -280,7 +301,7 @@ function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, t
 
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
-  periods: readonly Span[] = [], pendingAt?: number,
+  periods: readonly Span[] = [], pending: readonly Placed[] = [],
 ): Placed[] {
   const placed: Placed[] = [];
   if (rules.ladder) {
@@ -291,9 +312,13 @@ export function placeNudges(
       if (block.startedAt !== undefined) continue;
       const impact = deadlineImpact(block, plan, rules.timeZone);
       if (!impact || (block.agreed && !agreed.includes(start))) continue;
-      const at = afterFocus(start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"], periods);
-      if ((at <= now && at !== pendingAt) || at >= impact.dueAt) continue;
-      placed.push({ at, kind: "nudge", date: plan.date, subject: { type: "action", actionId, dueAt: impact.dueAt, mustToday: block.mustToday } });
+      const earlier = pending.find(call => call.date === plan.date && call.subject?.type === "action" && call.subject.actionId === actionId);
+      const target = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
+      const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
+      const at = afterFocus(deferred?.at ?? target, periods);
+      if ((at <= now && at !== earlier?.at) || at >= impact.dueAt) continue;
+      placed.push({ at, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly,
+        subject: { type: "action", actionId, dueAt: impact.dueAt, mustToday: block.mustToday } });
     }
     return placed;
   }

@@ -744,7 +744,12 @@ describe("電話を控える条件", () => {
     const changed = (level: "ok" | "short") => ({ ...plan, outlooks: [{ ...outlook, outlook: level }] });
     const late = changed("short");
     expect(planNotice(undefined, late, start)).toBeUndefined();
-    expect(planNotice(late, late, start)).toBeUndefined();
+    const pending = planNotice(late, late, start);
+    expect(pending?.subject?.type).toBe("at_risk");
+    if (!pending) throw new Error("missing risk notice");
+    expect(decideRing(schedule, pending, [], [], pending.at)).toBe("ring");
+    const sent = { ...answered(start), key: `at_risk:${date}` };
+    expect(decideRing(schedule, pending, [sent], [], pending.at)).toBe("skip");
     expect(planNotice(plan, late, start)?.subject?.type).toBe("at_risk");
     expect(planNotice(plan, changed("ok"), start)).toBeUndefined();
     expect(planNotice({ ...late, date: "2026-12-07" }, changed("ok"), start)).toBeUndefined();
