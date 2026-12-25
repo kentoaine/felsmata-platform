@@ -165,6 +165,7 @@ struct CallItemDTO: Codable, Equatable, Identifiable {
 struct CallFinishResponse: Codable {
     var call: CallDTO
     var items: [CallItemDTO]
+    var quietPlanDate: String?
     var degraded: Bool?
     var degradedReason: String?
 }
@@ -174,6 +175,7 @@ extension CallFinishResponse {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         call = try fields.decode(CallDTO.self, forKey: .call)
         items = try fields.decodeReadable(forKey: .items, required: true)
+        quietPlanDate = try fields.decodeIfPresent(String.self, forKey: .quietPlanDate)
         degraded = try fields.decodeIfPresent(Bool.self, forKey: .degraded)
         degradedReason = try fields.decodeIfPresent(String.self, forKey: .degradedReason)
     }

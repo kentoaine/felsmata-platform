@@ -17,7 +17,11 @@ extension Store {
         }
     }
 
-    func keepReview(_ result: CallFinishResponse, reviewed: [ReviewItem], at: Date) -> PendingReview? {
+    func keepCallResult(_ result: CallFinishResponse, reviewed: [ReviewItem], at: Date) -> PendingReview? {
+        let now = sources.now()
+        if let date = result.quietPlanDate, !schedulingStopped, date == Timestamp.day(now) || date == Timestamp.planDay(now) {
+            callPrompts.setQuiet(true, at: now)
+        }
         let call = result.call
         let valid = Set(reviewed.map(\.id))
         let items = result.items.filter { $0.callId == call.id && valid.contains($0.id) }

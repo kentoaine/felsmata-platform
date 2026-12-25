@@ -16,6 +16,19 @@ extension Store {
         callPrompts.choose(intensity)
         syncCallPrompts()
     }
+
+    func resumeCallsToday() async {
+        guard !schedulingStopped, callPrompts.isQuiet(at: sources.now()), callPrompts.resumeStatus != .sending else { return }
+        callPrompts.resumeStatus = .sending
+        do {
+            try await api.delete("/v1/calls/quiet")
+            guard !schedulingStopped, callPrompts.resumeStatus == .sending else { return }
+            callPrompts.setQuiet(false, at: sources.now())
+            syncCallPrompts()
+        } catch {
+            if callPrompts.resumeStatus == .sending { callPrompts.resumeStatus = .failed }
+        }
+    }
 }
 
 struct CallPromptSettings: View {
@@ -93,8 +106,12 @@ struct QuietTodayButton: View {
         if store.profile?.ringsForCalls == true {
             let quiet = store.callPrompts.isQuiet(at: store.sources.now())
             Button {
-                store.callPrompts.setQuiet(!quiet, at: store.sources.now())
-                store.syncCallPrompts()
+                if quiet {
+                    Task { await store.resumeCallsToday() }
+                } else {
+                    store.callPrompts.setQuiet(true, at: store.sources.now())
+                    store.syncCallPrompts()
+                }
             } label: {
                 Label(quiet ? "今日は電話を再開" : "今日は電話しないで",
                       systemImage: quiet ? "phone.down.fill" : "phone.down")
@@ -103,6 +120,7 @@ struct QuietTodayButton: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.plain)
+            .disabled(store.callPrompts.resumeStatus == .sending)
             .accessibilityIdentifier("quiet-today")
         }
     }
@@ -112,7 +130,13 @@ struct CallSyncFailure: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        if store.callPrompts.syncFailed {
+        if store.callPrompts.resumeStatus == .failed, store.callPrompts.isQuiet(at: store.sources.now()) {
+            Button("電話を再開できませんでした。もう一度試す") {
+                Task { await store.resumeCallsToday() }
+            }
+            .font(.footnote.weight(.semibold))
+            .frame(minHeight: 44)
+        } else if store.callPrompts.syncFailed {
             Button("電話の設定を送れませんでした。もう一度送る", action: store.syncCallPrompts)
                 .font(.footnote.weight(.semibold))
                 .frame(minHeight: 44)

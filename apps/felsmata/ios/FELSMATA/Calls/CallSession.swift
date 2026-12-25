@@ -252,7 +252,7 @@ final class CallSession: Identifiable {
             guard store.summarizingCallIDs.contains(unfinished.callId) else { return }
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
             store.checkAgreements(callID: callID, at: unfinished.at, notes: noted, reviewed: items)
-            if finished.call.id == callID { latest = store.keepReview(finished, reviewed: items, at: unfinished.at) }
+            if finished.call.id == callID { latest = store.keepCallResult(finished, reviewed: items, at: unfinished.at) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil

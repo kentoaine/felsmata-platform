@@ -15,6 +15,8 @@ enum CallIntensity: String, Codable, CaseIterable {
 
 @MainActor @Observable
 final class CallPrompts {
+    enum ResumeStatus { case idle, sending, failed }
+
     enum Choice: Codable, Equatable {
         case undecided, off, on(CallIntensity)
     }
@@ -33,6 +35,7 @@ final class CallPrompts {
         }
     }
     private(set) var syncFailed = false
+    var resumeStatus = ResumeStatus.idle
     let retry = FocusRetry()
 
     init(owner: UUID?, defaults: UserDefaults = .standard) {
@@ -65,6 +68,7 @@ final class CallPrompts {
 
     func setQuiet(_ quiet: Bool, at now: Date) {
         preferences.quietDate = quiet ? Timestamp.day(now) : nil
+        resumeStatus = .idle
     }
 
     func didSync(_ success: Bool) {

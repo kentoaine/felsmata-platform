@@ -1,9 +1,71 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FELSMATA
 
 @MainActor
 struct CallLadderTests {
+    @Test func finishHonorsOnlyThisCallsQuietDateForTodayOrItsPlanDay() async throws {
+        let now = try #require(Timestamp.parse("2026-12-26T02:30:00+09:00"))
+        let id = UUID()
+        let cases: [(UUID, String?, Bool)] = [
+            (id, Timestamp.day(now), true), (id, Timestamp.planDay(now), true),
+            (id, "2026-12-24", false), (id, "2026-12-27", false),
+            (id, nil, false), (UUID(), Timestamp.day(now), false)
+        ]
+        for (returned, date, quiet) in cases {
+            let call = ["id": returned.uuidString, "kind": "manual", "started_at": Timestamp.format(now),
+                        "ended_at": Timestamp.format(now), "summary": ""]
+            var body: [String: Any] = ["call": call, "items": []]
+            body["quietPlanDate"] = date
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+            let server = FinishServer(callID: id, finishReplies: [(200, json)])
+            let base = try #require(SampleData.store())
+            var api = base.api
+            api.transport = { try await server.respond(to: $0) }
+            var sources = base.sources
+            sources.now = { now }
+            let store = Store(api: api, database: base.database, sources: sources)
+            let record = TranscriptRecord(callId: id.uuidString, at: now, text: "", conversationId: nil)
+            let session = CallSession(resuming: record, store: store)
+            await session.finish()
+            #expect(session.finishFailure == nil)
+            #expect(store.callPrompts.isQuiet(at: now) == quiet)
+            #expect(store.callPrompts.choice == .undecided)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func resumeWaitsForTheServerAndIgnoresRepeatedTaps() async throws {
+        let server = SampleServer(demo: .prompts)
+        let base = try #require(SampleData.store(server: server))
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        var api = base.api
+        api.transport = { request in
+            let reply = try await server.respond(to: request)
+            if request.url?.path == "/v1/calls/quiet" {
+                #expect(request.httpBody == nil && request.httpMethod == "DELETE")
+                #expect(reply.1.statusCode == 204)
+                started.continuation.finish()
+                for await _ in release.stream {}
+            }
+            return reply
+        }
+        let store = Store(api: api, database: base.database, sources: base.sources)
+        await store.load()
+        let now = store.sources.now()
+        store.callPrompts.setQuiet(true, at: now)
+        let first = Task { await store.resumeCallsToday() }
+        for await _ in started.stream {}
+        #expect(store.callPrompts.isQuiet(at: now))
+        let second = Task { await store.resumeCallsToday() }
+        release.continuation.finish()
+        await first.value
+        await second.value
+        #expect(!store.callPrompts.isQuiet(at: now))
+        #expect(await server.requests.filter { $0 == "DELETE /v1/calls/quiet" }.count == 1)
+    }
+
     private func rules(_ store: Store, at now: Date) throws -> CallRules {
         let profile = try #require(store.profile)
         var result = CallPlanner.rules(profile: profile, events: store.events, now: now, timing: CallTiming(), currentPlace: nil)
@@ -126,5 +188,42 @@ struct CallLadderTests {
         store.callPrompts.choose(nil)
         #expect(await store.refreshPlan())
         #expect(await server.requests.filter { $0 == path }.count == initial + 1)
+    }
+}
+
+@MainActor
+extension TaskListingTests {
+    @Test(arguments: [false, true])
+    func resumingCallsDeletesQuietOnceAndKeepsTheDayQuietOnFailure(offline: Bool) async throws {
+        let server = SampleServer(demo: .prompts)
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        if offline { await server.disconnect() }
+        let now = store.sources.now()
+        store.callPrompts.setQuiet(true, at: now)
+        let view = VStack {
+            QuietTodayButton()
+            CallSyncFailure()
+        }.environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 320)
+        defer { window.isHidden = true }
+        func button(_ label: String) -> NSObject? {
+            accessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
+        }
+        let resume = "今日は電話を再開"
+        try #require(button(resume)?.accessibilityActivate() == true)
+        let retry = "電話を再開できませんでした。もう一度試す"
+        try await waitUntil { button("今日は電話しないで") != nil || button(retry) != nil }
+        let requests = await server.requests
+        #expect(requests.filter { $0 == "DELETE /v1/calls/quiet" }.count == 1)
+        #expect(store.callPrompts.isQuiet(at: now) == offline)
+        #expect((button(resume) != nil) == offline)
+        #expect((button(retry) != nil) == offline)
+        if offline {
+            try #require(button(retry)?.accessibilityActivate() == true)
+            try await waitUntil { button(retry) != nil }
+            #expect(await server.requests.filter { $0 == "DELETE /v1/calls/quiet" }.count == 2)
+            #expect(store.callPrompts.isQuiet(at: now))
+        }
     }
 }
