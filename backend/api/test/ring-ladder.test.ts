@@ -3,7 +3,7 @@ import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
 import { fakeDb, request, userId } from "./group-request";
-import { apns, DAY, env, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
+import { apns, DAY, env, ringAnswer, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (offset: number) => start + offset * minute;
@@ -213,6 +213,82 @@ describe("本人の操作", () => {
     await wake(110);
     expect(push).toHaveBeenCalledOnce();
     expect(new Headers(push.mock.calls[0]?.[1].headers).get("apns-push-type")).toBe(response === "answered" ? "voip" : "alert");
+  });
+});
+
+describe("上流の障害と本人の割り込み", () => {
+  const anchorRules = { morningMinutes: 481, aiConsent: true, ladder: {} };
+  it("Jev が落ちたら朝を済みにせず、1時間は再判定を保留する。開始や未応答の内訳を送らない", async () => {
+    const { apple, object, values, wake } = await setup(anchorRules);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await object.setQuestion(start + DAY, start);
+    apple.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await wake(1);
+    expect(apple).toHaveBeenCalledOnce();
+    expect(values.has("done")).toBe(false);
+    expect((await object.status()).last).toBeNull();
+    await object.setRules(rules({ ...anchorRules, morningMinutes: 495 }));
+    await wake(15);
+    expect(apple).toHaveBeenCalledOnce();
+    await object.setRules(rules({ ...anchorRules, morningMinutes: 545 }));
+    apple.mockResolvedValueOnce(Response.json(ringAnswer("ring")));
+    await wake(65);
+    expect(apple).toHaveBeenCalledTimes(3);
+    const body = apple.mock.calls[1]?.[1].body;
+    if (typeof body !== "string") throw new Error("missing_jev");
+    const request = JSON.parse(body) as { state: Record<string, unknown> };
+    expect(Object.keys(request.state).sort()).toEqual([
+      "call_kind", "day_type", "last_missed_reason", "missed_streak", "place", "place_freshness",
+      "recent_answer_rate", "until_next_event", "wake_offset",
+    ]);
+  });
+
+  it("静かな時間には Jev にも APNs にも送らず、配信の記録も作らない", async () => {
+    const { object, values, apple, wake } = await setup(anchorRules);
+    await object.setQuestion(start + DAY, start);
+    await object.setRules({ ...rules(anchorRules), morningCallAuto: false, wakeMinutes: 550 });
+    await wake(1);
+    expect(apple).not.toHaveBeenCalled();
+    expect(values.has("contacts")).toBe(false);
+    expect(values.has("done")).toBe(false);
+    expect((await object.status()).last).toBeNull();
+  });
+
+  it.each([0, 429, 503])("APNs の %s は再送せず、障害中の用件も保留。受理不明なら端末の結果で確かめる", async status => {
+    const { object, values, apple, wake, post } = await setup({
+      morningMinutes: 481, busy: [{ start: iso(80), end: iso(90) }], ladder: { beforeEventDeviceId: deviceId },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await object.setQuestion(start + DAY, start);
+    if (!status) apple.mockRejectedValueOnce(new TypeError("offline"));
+    else apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status }));
+    await wake(1);
+    await wake(11);
+    await wake(50);
+    expect(apple).toHaveBeenCalledOnce();
+    expect(values.has("done")).toBe(false);
+    expect(values.get("contacts")).toMatchObject([{ state: status ? "failed" : "uncertain" }]);
+    expect((await object.status()).last?.outcome).toBe("failed");
+    if (status) return;
+    const body = apple.mock.calls[0]?.[1].body;
+    if (typeof body !== "string") throw new Error("missing_voip");
+    const { callId } = JSON.parse(body) as { callId: string };
+    fakeDb();
+    expect((await post("ring-response", { callId, response: "answered" })).status).toBe(204);
+    expect(values.get("contacts")).toMatchObject([{ state: "accepted", response: "answered" }]);
+  });
+
+  it("環境を切り替える直前に開始が届いたら、古い世代で再送しない", async () => {
+    const { object, values, apple, wake } = await setup();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    apple.mockImplementationOnce(async () => {
+      await object.focusStarted(at(40));
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+    await wake(40);
+    expect(apple).toHaveBeenCalledOnce();
+    expect(values.get("contacts")).toEqual([]);
+    expect((await object.status()).last).toBeNull();
   });
 });
 

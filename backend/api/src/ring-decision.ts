@@ -184,9 +184,11 @@ function eventDistance(rules: CallRules, now: number) {
 export async function chooseRing(
   env: Pick<Env, "TYPESAFE_API_KEY" | "JEV_MODEL">, rules: CallRules, kind: AnchorKind, date: string, now: number,
   answers: readonly boolean[], reason?: MissedReason,
-): Promise<RingDecision | undefined> {
+): Promise<RingDecision | "hold" | undefined> {
   if (!rules.aiConsent) return;
-  return askChoice(env, ringQuestion, (): z.infer<typeof ringState> => {
+  let unavailable: "hold" | undefined;
+  const choice = await askChoice(env, ringQuestion, (): z.infer<typeof ringState> => {
+    if (rules.ladder) unavailable = "hold";
     const weekday = weekdayOf(date);
     const place = rules.place && rules.place.observedAt <= now ? rules.place : undefined;
     return {
@@ -201,4 +203,5 @@ export async function chooseRing(
       missed_streak: answers.at(-1) !== false ? "0" : answers.at(-2) === false ? "2+" : "1",
     };
   });
+  return choice ?? unavailable;
 }
