@@ -1,5 +1,5 @@
 import { useRef, useState, type ButtonHTMLAttributes, type CSSProperties } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { canEditTask, memberInitial, typeColor, type Member, type Task, type TaskDates, type TaskType } from "./tasks";
 import { layoutTimeline, shiftDates, type TimelinePeriod } from "./timelineLayout";
 import { TaskDateGroup } from "./TaskViews";
@@ -10,6 +10,7 @@ interface Props {
   types: readonly TaskType[];
   members: readonly Member[];
   onOpen: (task: Task, dates?: TaskDates) => void;
+  onAdd: () => void;
   kind: Task["kind"];
   editor?: Member;
   period: TimelinePeriod;
@@ -17,6 +18,7 @@ interface Props {
 }
 const monthDay = new Intl.DateTimeFormat("ja-JP", { month: "numeric", day: "numeric", timeZone: "UTC" });
 const weekday = new Intl.DateTimeFormat("ja-JP", { weekday: "short", timeZone: "UTC" });
+const memberPrefix = "メンバー ";
 
 const datesLabel = ({ startAt, dueAt }: TaskDates) => startAt ? `${startAt} 〜 ${dueAt}` : `期限 ${dueAt}`;
 
@@ -87,9 +89,13 @@ function useDateMove(onOpen: Props["onOpen"]) {
   return { move, controls };
 }
 
-export function Timeline({ tasks, types, members, kind, editor, onOpen, period, onPeriodChange }: Props) {
+export function Timeline({ tasks, types, members, kind, editor, onOpen, onAdd, period, onPeriodChange }: Props) {
   const { scale, weekOffset } = period;
   const { move, controls } = useDateMove(onOpen);
+  if (!tasks.length) return <section className="timeline timeline-empty task-actions" aria-label="タスクのガントチャート">
+    <p role="status">表示するタスクはありません。</p>
+    {editor && <button aria-haspopup="dialog" onClick={onAdd}><Plus aria-hidden="true" />タスクを追加</button>}
+  </section>;
   const names = kind === "team" ? [...members, { id: "", name: "担当なし" }] : members;
   const { days, first, last, todayIndex, ticks, rows, undated, outOfRange } = layoutTimeline(tasks, names, scale, new Date(), weekOffset);
   const geometry = { "--days": days, "--ticks": ticks.length, "--today": `${(todayIndex + 0.5) / days * 100}%` };
@@ -120,7 +126,11 @@ export function Timeline({ tasks, types, members, kind, editor, onOpen, period, 
             {monthDay.format(date)}<small>{scale === "day" ? weekday.format(date) : "の週"}</small>
           </time>)}</div>
         {rows.map(({ member, items }) => <div className="timeline-row" key={member.id} role="group" aria-label={member.name}>
-          <div className="timeline-name"><i aria-hidden="true">{member.id && memberInitial(member.name)}</i>{member.name}</div>
+          <div className="timeline-name" title={member.name}>
+            <i aria-hidden="true">{member.id && memberInitial(member.name)}</i>
+            <span>{member.name.startsWith(memberPrefix)
+              ? <><span className="timeline-prefix">{memberPrefix}</span>{member.name.slice(memberPrefix.length)}</> : member.name}</span>
+          </div>
           <div className="timeline-track">{items.map(({ task, start, end, left, right, point, labelOutside, labelFirst, lane }) => {
             const movable = canEditTask(task, editor);
             const delta = movable && move?.task === task ? move.days : 0;

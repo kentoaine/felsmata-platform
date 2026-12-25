@@ -1,4 +1,7 @@
 .timeline { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-card); background: var(--surface); }
+.timeline.timeline-empty { flex-direction: column; justify-content: center; gap: 16px; min-height: 192px; color: var(--text-2); }
+.timeline.timeline-empty button { min-height: 44px; color: var(--text); }
+.timeline.timeline-empty button:hover { border-color: var(--action); }
 .timeline-tools { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; color: var(--text-2); font-size: var(--caption); }
 .timeline-tools h2 { color: var(--text); margin-inline-end: auto; }
 .timeline-tools div { display: flex; gap: 4px; }
@@ -31,7 +34,12 @@
 .timeline .task-date-group { margin-top: 16px; }
 @media (max-width: 760px) {
   .timeline { padding: 12px; }
-  .timeline-scroll { --name-width: min(112px, 32vw); }
-  .timeline-name i { display: none; }
+  .timeline-scroll { --name-width: 84px; }
+  .timeline-name { padding: 4px; font-size: var(--meta); }
+  .timeline-name i, .timeline-prefix { display: none; }
+  .timeline-track button span {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    white-space: normal; text-wrap: balance; overflow-wrap: anywhere; line-height: 1.35;
+  }
   .timeline-legend small { margin-inline-start: 0; }
 }

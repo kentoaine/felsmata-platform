@@ -43,6 +43,23 @@ it("表示ボタンは左右キーで一周でき、選択とフォーカスが�
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "ボード", pressed: true }));
 });
 
+it("タスクが空のガントは格子の代わりに追加の入口を表示し、いつもの編集画面を開く", async () => {
+  await open([]);
+  click("ガントチャート");
+  const chart = within(screen.getByRole("region", { name: "タスクのガントチャート" }));
+  expect(chart.getByText("表示するタスクはありません。")).toBeTruthy();
+  expect(chart.queryByRole("region", { name: "担当別の日程" })).toBeNull();
+  fireEvent.click(chart.getByRole("button", { name: "タスクを追加" }));
+  expect(screen.getByRole("dialog", { name: "タスクを追加" })).toBeTruthy();
+});
+
+it("停止中の空のガントにはタスク追加の操作を出さない", async () => {
+  await open([], true);
+  click("ガントチャート");
+  expect(screen.getByText("表示するタスクはありません。")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "タスクを追加" })).toBeNull();
+});
+
 it("ガントの期間を前後に送り、表示を切り替えても週の目盛りと期間を保つ", async () => {
   await open([{ ...task, startAt: "2028-01-10", dueAt: "2028-01-12" }]);
   click("ガントチャート");

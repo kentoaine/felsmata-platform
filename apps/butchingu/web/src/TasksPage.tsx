@@ -198,6 +198,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const available = unassigned.filter(task => !data?.requests?.has(task.id));
   const waiting = unassigned.length - available.length;
   const members = data?.members.map(member => member.id === userId ? { ...member, name: member.name + "（あなた）" } : member) ?? [];
+  const addTask = () => setEditing("new");
   const header = <header className="task-spread task-heading"><h1><SquareCheck aria-hidden="true" />タスク</h1>
     {data && !readOnly && <div className="task-actions">
       {kind === "team" && <button title="依頼を更新" aria-label="依頼を更新" disabled={replying}
@@ -208,7 +209,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
         {available.length > 0 && <button aria-haspopup="dialog" aria-describedby="unassigned-count" disabled={replying}
           onClick={() => { setNotice(undefined); setDistribution({ tasks: available, members }); }}>配分を提案</button>}
       </>}
-      <button className={distribution || editing ? undefined : "primary"} onClick={() => setEditing("new")}><Plus />タスクを追加</button>
+      <button className={distribution || editing ? undefined : "primary"} onClick={addTask}><Plus />タスクを追加</button>
     </div>}</header>;
   const feedback = kind === "team" && notice && <small role={notice.role}>{notice.text}</small>;
   if (!data) return <main className="content task-page">{header}{feedback}{data === null
@@ -289,7 +290,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
       }}>絞り込みを解除</button>}
     </div>
     {view === "list" && <TaskList {...viewProps} isWaiting={isWaiting} />}
-    {view === "gantt" && <Timeline {...viewProps} kind={kind} period={period} onPeriodChange={setPeriod}
+    {view === "gantt" && <Timeline {...viewProps} kind={kind} period={period} onPeriodChange={setPeriod} onAdd={addTask}
       editor={readOnly ? undefined : members.find(member => member.id === userId)} />}
     {view === "calendar" && <TaskCalendar {...viewProps} month={month} onMonthChange={setMonth}
       groupId={kind === "team" ? groupId : undefined} listMeetings={listMeetings} tick={tick} />}
