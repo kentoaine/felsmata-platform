@@ -98,6 +98,7 @@ export interface Placed {
   kind: AnchorKind | "checkin" | "nudge";
   date?: string;
   subject?: Subject;
+  retry?: true | "notify";
   notifyOnly?: true;
   focusDeferredFrom?: number;
 }

@@ -63,7 +63,6 @@ interface Stored extends Placed {
   generation?: number;
   /** 本人が「試しに鳴らす」で入れた着信。アプリが規則を送り直しても残す。 */
   test?: true;
-  retry?: true | "notify";
   reconsiderFrom?: number;
 }
 
@@ -689,7 +688,8 @@ export class CallScheduler extends DurableObject<Env> {
     if (result?.ok && date) await this.confirmDelivery("done", anchor.kind, date);
     if (decision?.decision === "skip") return { ...call, reconsiderFrom: now + RECONSIDER_MS };
     if (ring && !await this.ctx.storage.delete("delivering")) return;
-    if (ladder && !call.retry && result && !result.ok && result.status >= 500) {
+    if (ladder && !call.retry && result && !result.ok
+      && (ring ? shouldRetry(result) || result.status === 403 : result.status >= 500)) {
       const at = retryAfter(rules, now, kind === "evening" ? date : undefined);
       return at === null ? undefined : { at, kind, date, retry: "notify" };
     }
