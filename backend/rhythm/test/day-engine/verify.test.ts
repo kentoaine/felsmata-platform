@@ -164,3 +164,32 @@ it("余力の帯を超えた直後は軽い作業に替えても休憩を取る"
   const blocks = [block("a0", at(13), 20), block("a1", at(13, 20), 10)];
   expect(verifyDecision(plan, { ...decision, blocks, bands: [] })).toEqual([{ date: plan.date, kind: "break", actionId: "a1" }]);
 });
+
+it.each([
+  {
+    name: "翌朝に空きが50分あっても高い帯は20分しかなく、分けられない45分は今日が最後",
+    now: at(12), capacity: day().capacity, lengths: [50, 40, 20],
+    tasks: [task("a", at(9, 0, 1), { ...action("a", 45, 3), splittable: false })], agreed: [], minutes: 45,
+  },
+  {
+    name: "入らない先の作業の長さを次の締切の必須分から引かない",
+    now: at(13), capacity: legacyCapacity({ rest: "usual", ease: true }), lengths: [155, 120, 20],
+    tasks: [task("a", at(11, 0, 1), action("a", 45, 2), action("a", 45, 1, 1)),
+      task("b", at(9, 0, 1), { ...action("b", 75, 3), splittable: false })], agreed: [], minutes: 45,
+  },
+  {
+    name: "軽い作業の合意を消化しても、重い作業の必須分は減らない",
+    now: at(17), capacity: legacyCapacity({ rest: "usual", recoveryLow: true }), lengths: [175, 90, 60],
+    tasks: [task("a", at(13, 0, 1), action("a", 95, 3)),
+      task("b", at(17, 0, 1), action("b", 50, 2), action("b", 60, 3, 1), { ...action("b", 10, 1, 2), splittable: false })],
+    agreed: [{ actionId: "b0", start: at(17, 30), minutes: 25 }], minutes: 75,
+  },
+])("旧入力の上限消化後でも正しい必須分を通す。$name", ({ now, capacity, lengths, tasks, agreed, minutes }) => {
+  const free = lengths.map((length, i) => window(at(i === 0 ? 8 : 9 + 3 * i, 0, 1), length));
+  const plan = input({ now, tasks, agreed, days: [day(0, { capacity }), day(1, { free })],
+    doneMinutesToday: 300, doneHeavyMinutesToday: { cognitive: 180, physical: 180 } });
+  const schedule = projectSchedule(plan);
+  expect(schedule.decision.usedMinutes).toBe(300 + minutes);
+  expect(verifyDecision(plan, schedule)).toEqual([]);
+  expect(verifyDecision(plan, schedule.decision)).toEqual([]);
+});

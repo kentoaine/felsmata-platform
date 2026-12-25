@@ -1,7 +1,8 @@
 import { model } from "../capacity/model.js";
 import { mergeIntervals } from "../day.js";
 import { addDays, MINUTE, planDayStart } from "../time.js";
-import type { DayWindow, EngineInput, EngineTask } from "./types.js";
+import { SHORT_ACTION } from "./piece.js";
+import type { DayWindow, EngineInput, EngineTask, Placed } from "./types.js";
 
 export function auditWindow(day: DayWindow, timeZone: string) {
   const start = planDayStart(day.date, timeZone);
@@ -22,10 +23,24 @@ export function auditWindow(day: DayWindow, timeZone: string) {
 
 export const workDeadline = (task: EngineTask) => Math.min(task.dueAt ?? Infinity, task.workUntil ?? Infinity);
 
+function fullFocusWindow(day: DayWindow, from: number, to: number) {
+  const hour = 60 * MINUTE;
+  const end = Math.min(to, day.windDown - 90 * MINUTE);
+  const length = (start: number) => Math.min(end, start + 4 * hour) - Math.max(from, start);
+  return Math.max(0, length(day.dayStart + hour), length(day.dayStart + 8 * hour)) / MINUTE;
+}
+
 // 旧入力の例外は24時間以内の締切で、将来の空きだけでは吸収できない分に限る。
-export function legacyAllowances(input: EngineInput, dayIndex: number, now: number, progress: Map<string, number>) {
+export function legacyAllowances(input: EngineInput, dayIndex: number, now: number, progress: Map<string, number>, blocks: Placed[]) {
   const later = input.days.slice(dayIndex + 1).filter(d => d.dayStart < now + 1440 * MINUTE)
-    .map(day => auditWindow(day, input.timeZone));
+    .map(day => ({ day, ...auditWindow(day, input.timeZone) }));
+  const agreed = dayIndex === 0 ? input.agreed : input.days[dayIndex]?.agreed ?? [];
+  const booked = new Map<string, number>();
+  for (const b of blocks) {
+    if (b.agreed && agreed.some(a => a.actionId === b.actionId && a.start === b.start)) {
+      booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + (b.end - b.start) / MINUTE);
+    }
+  }
   const tasks = input.tasks.filter(t => t.dueAt !== null && workDeadline(t) > now)
     .sort((a, b) => workDeadline(a) - workDeadline(b) || a.id.localeCompare(b.id));
   const allowed = new Map<string, number>();
@@ -33,30 +48,39 @@ export function legacyAllowances(input: EngineInput, dayIndex: number, now: numb
   for (const task of tasks) {
     const until = workDeadline(task);
     if (until > now + 1440 * MINUTE) break;
-    let available = 0, heavyAvailable = 0, longest = 0;
-    for (const { free, limits } of later) {
+    let available = 0, heavyAvailable = 0, longest = 0, longestHeavy = 0;
+    for (const { day, free, limits } of later) {
       let raw = 0;
       for (const [from, to] of free) {
         const length = Math.max(0, Math.min(to, until) - from) / MINUTE;
         raw += length;
         longest = Math.max(longest, length);
+        longestHeavy = Math.max(longestHeavy, fullFocusWindow(day, from, Math.min(to, until)));
       }
       const room = Math.min(limits.total, raw * model.day.availablePercent / 100);
       available += room;
       heavyAvailable += Math.min(room, limits.cognitive, limits.physical);
     }
-    let prefix = 0, lastChance = 0;
+    let prefix = 0, lastChance = 0, lightBooked = 0;
     for (const action of task.actions) {
       const left = action.minutes - (progress.get(action.id) ?? 0);
       if (left <= 0) continue;
       prefix += left;
       due += left * model.day.estimateFactor;
-      if (action.demand.cognitive === 3 || action.demand.physical === 3) heavyDue += left * model.day.estimateFactor;
-      if (!action.splittable && left > longest) lastChance = prefix;
+      const heavy = action.demand.cognitive === 3 || action.demand.physical === 3;
+      if (heavy) heavyDue += left * model.day.estimateFactor;
+      else lightBooked += booked.get(action.id) ?? 0;
+      const uninterrupted = heavy && left > SHORT_ACTION ? longestHeavy : longest;
+      if (!action.splittable && left > uninterrupted) lastChance = prefix;
     }
     heavyRequired = Math.max(heavyRequired, heavyDue - heavyAvailable);
-    const need = Math.max(required + lastChance, due - available, heavyRequired);
-    if (task.dueAt !== null && task.dueAt <= now + 1440 * MINUTE) allowed.set(task.id, Math.ceil(need - required));
+    const need = Math.max(required, due - available, heavyRequired);
+    const quota = Math.ceil(need - required);
+    const heavy = Math.ceil(heavyRequired - required);
+    if (task.dueAt !== null && task.dueAt <= now + 1440 * MINUTE) {
+      const prefixDue = (task.horizonComplete ?? input.horizonComplete) ? lastChance : 0;
+      allowed.set(task.id, Math.max(prefixDue, quota, heavy + Math.min(quota, lightBooked)));
+    }
     required = need;
   }
   return allowed;

@@ -25,7 +25,7 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
     const { start, end, calendar, limits } = auditWindow(day, input.timeZone);
     const now = today ? input.now : start;
     const legacy = day.capacity.source === "legacy";
-    const emergency = legacy ? legacyAllowances(input, index, now, progress) : undefined;
+    const emergency = legacy ? legacyAllowances(input, index, now, progress, decision.blocks) : undefined;
     const agreements = today ? input.agreed : day.agreed ?? [];
     const times = today ? input.times : day.times;
     const used = { total: 0, cognitive: 0, physical: 0 };
@@ -87,7 +87,7 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
     }
   }
 
-  const projection = "decision" in result ? result : { decision: result, futureDecisions: [] };
+  const projection = "decision" in result ? result : project(input, forwardPlan(input, planningDays(input)).days, result);
   const days = [projection.decision, ...projection.futureDecisions];
   for (const [i, decision] of days.entries()) {
     const day = input.days[i];
@@ -96,9 +96,7 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
   }
   const today = projection.decision;
   if (today.milestones.length || input.tasks.some(t => t.actions.some(a => a.goalId))) {
-    const windows = planningDays(input);
-    const full = "decision" in result ? result : project(input, forwardPlan(input, windows).days, result);
-    const expected = milestonesFor(input, windows, full);
+    const expected = milestonesFor(input, planningDays(input), projection);
     const missing = new Map(expected.map(m => [m.taskId + "/" + m.goalId, m]));
     for (const { taskId, goalId, plannedDay, latestDay, slackDays } of today.milestones) {
       const key = taskId + "/" + goalId;
