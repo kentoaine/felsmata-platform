@@ -35,6 +35,7 @@ end $$;
 
 \ir group_slack_recovery.sql
 \ir group_slack_link.sql
+\ir group_slack_events.sql
 
 do $$
 declare
@@ -56,7 +57,9 @@ begin
       or has_function_privilege(action,'fm_private.apply_sent_attendance()','execute')
       or has_function_privilege(action,'fm_private.send_stalled(timestamptz)','execute')
       or has_function_privilege(action,'public.fm_group_connector_slack_action(text,text,text,text,uuid,timestamptz)','execute')
-      or has_function_privilege(action,'public.fm_group_connector_slack_uninstall(text,timestamptz)','execute')
+      or has_table_privilege(action,'fm_private.group_slack_events','select,insert,update,delete')
+      or has_function_privilege(action,'public.fm_group_connector_slack_event_targets(text,text,text[])','execute')
+      or has_function_privilege(action,'public.fm_group_connector_slack_uninstall(text,text,jsonb)','execute')
       or has_function_privilege(action,'public.fm_group_task_notice(uuid,uuid,uuid,text)','execute')
       or has_function_privilege(action,'fm_private.resolve_task_request(uuid,uuid,uuid,text,uuid,uuid)','execute')
     then raise exception '一般のセッションに Slack 操作または他人の対応表への権限がある'; end if;
@@ -64,6 +67,7 @@ begin
   if has_function_privilege('anon','public.fm_group_connector_slack_link(uuid)','execute') or
       has_function_privilege('anon','public.fm_group_connector_slack_linked(uuid)','execute') or
       has_function_privilege('anon','public.fm_group_connector_slack_unlink(uuid)','execute') or
+      to_regprocedure('public.fm_group_connector_slack_uninstall(text,timestamptz)') is not null or
       to_regprocedure('public.fm_group_connector_slack_link(uuid,text)') is not null or
       to_regprocedure('public.fm_group_connector_slack_action(text,text,text,text,uuid,timestamptz,text)') is not null or
       has_column_privilege('authenticated','fm_group_task_requests','notice_claimed_at','select') or
@@ -183,9 +187,9 @@ begin
   reset role;
   if exists (select from fm_private.group_slack_members where user_id = peer) then raise exception '退会後も連携が残る'; end if;
   set local role service_role;
-  perform fm_group_connector_slack_uninstall('T1',now()-interval '1 hour');
+  perform fm_group_connector_slack_uninstall('T1','EvPrior',jsonb_build_array(jsonb_build_object('group_id',grp,'revision',3)));
   if pg_temp.slack_action('UOTHER','command') <> connected then raise exception '古い削除通知で無効になった'; end if;
-  perform fm_group_connector_slack_uninstall('T1',clock_timestamp());
+  perform fm_group_connector_slack_uninstall('T1','EvCurrent',jsonb_build_array(jsonb_build_object('group_id',grp,'revision',4)));
   if pg_temp.slack_action('UOTHER','command') <> unavailable then raise exception '削除後も有効'; end if;
   reset role;
   if exists (select from fm_private.group_slack_members where group_id = grp) then raise exception '削除後も連携が残る'; end if;

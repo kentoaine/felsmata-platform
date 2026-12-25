@@ -9,7 +9,7 @@ import { intakeMemories } from "./memory-matching";
 import { embeddingJob, rankingJob } from "./memory-ranking";
 import { noticeDecision, type NoticeKey, type NoticeResult } from "./notice";
 import { EMBEDDING_MODEL } from "./sarashina";
-import { slackConnector, slackResult, slackUserId, type SlackAction } from "./slack";
+import { revokedSlackTargets, slackConnector, slackEventTargets, slackResult, slackUserId, type SlackAction } from "./slack";
 
 type Channel = { revision: number; id: string; name: string };
 const noticeTarget = z.strictObject({ ...target.shape, display_name: z.string() });
@@ -67,9 +67,14 @@ function serviceDb(env: Env) {
       },
     }),
     slack: {
-      uninstall: (workspaceId: string, eventAt: string) =>
-        db.rpc("fm_group_connector_slack_uninstall", { p_workspace_id: workspaceId, p_event_at: eventAt },
-          z.unknown(), AbortSignal.timeout(2300)),
+      async uninstall(workspaceId: string, eventId: string, botUserIds: string[] | null) {
+        const event = { p_workspace_id: workspaceId, p_event_id: eventId };
+        const targets = await db.rpc("fm_group_connector_slack_event_targets", { ...event, p_bot_user_ids: botUserIds },
+          slackEventTargets.nullable(), AbortSignal.timeout(2300));
+        if (!targets) return;
+        const revoked = await revokedSlackTargets(env, workspaceId, targets);
+        await db.rpc("fm_group_connector_slack_uninstall", { ...event, p_revoked: revoked }, z.unknown(), AbortSignal.timeout(2300));
+      },
       accept: (workspaceId: string, userId: string, codeHash: string) =>
         db.rpc("fm_group_connector_slack_accept", {
           p_workspace_id: workspaceId, p_slack_user_id: userId, p_code_hash: codeHash,

@@ -9,6 +9,7 @@ const connectorRpcs = [
   "fm_group_connector_disable", "fm_group_connector_send_begin", "fm_group_connector_send_finish",
   "fm_group_connector_slack_link", "fm_group_connector_slack_uninstall", "fm_group_connector_slack_action",
   "fm_group_connector_slack_linked", "fm_group_connector_slack_unlink", "fm_group_connector_slack_accept",
+  "fm_group_connector_slack_event_targets",
   "fm_group_task_notice",
 ] as const;
 

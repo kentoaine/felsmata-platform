@@ -43,7 +43,8 @@ const event = z.discriminatedUnion("type", [
   z.object({ type: z.literal("url_verification"), challenge: z.string().min(1).max(1024) }),
   z.object({
     type: z.literal("event_callback"), team_id: workspace, event_time: z.int().min(1).max(9999999999),
-    event: z.object({ type: z.string().min(1) }),
+    event_id: z.string().min(1).max(128),
+    event: z.object({ type: z.string().min(1), tokens: z.object({ bot: slackUserId.array().optional() }).optional() }),
   }),
 ]);
 const command = z.object({
@@ -117,7 +118,9 @@ export const slackWebhook = new Hono<AppEnv & { Variables: { slackBody: string }
     const data = parseJson(event, c.var.slackBody);
     if (data.type === "url_verification") return c.json({ challenge: data.challenge });
     if (data.event.type === "app_uninstalled") {
-      await slackService(c.env).uninstall(data.team_id, new Date(data.event_time * 1000).toISOString());
+      await slackService(c.env).uninstall(data.team_id, data.event_id, null);
+    } else if (data.event.type === "tokens_revoked" && data.event.tokens?.bot?.length) {
+      await slackService(c.env).uninstall(data.team_id, data.event_id, data.event.tokens.bot);
     }
     return c.body(null, 200);
   })

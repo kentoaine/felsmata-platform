@@ -100,15 +100,19 @@ async function slackRequest(url: URL, init: RequestInit, posting = false): Promi
   return body;
 }
 
+async function authTest(token: string) {
+  return z.object({ team_id: field, user_id: field }).parse(await slackRequest(new URL("auth.test", api), {
+    method: "POST", headers: { Authorization: `Bearer ${token}` },
+  }));
+}
+
 async function exchange(config: SlackConfig, code: string, redirectUri: string) {
   const grant = z.object({ token_type: z.literal("bot"), team: z.object({ id: field, name: field }),
     bot_user_id: field, access_token: field }).parse(await slackRequest(new URL("oauth.v2.access", api), {
     method: "POST", headers: { Authorization: `Basic ${btoa(`${config.id}:${config.secret}`)}` },
     body: new URLSearchParams({ code, redirect_uri: redirectUri }),
   }));
-  const identity = z.object({ team_id: field, user_id: field }).parse(await slackRequest(new URL("auth.test", api), {
-    method: "POST", headers: { Authorization: `Bearer ${grant.access_token}` },
-  }));
+  const identity = await authTest(grant.access_token);
   if (identity.team_id !== grant.team.id || identity.user_id !== grant.bot_user_id) {
     throw new HttpError(502, "slack_identity_mismatch");
   }
@@ -134,6 +138,33 @@ export async function decryptToken(key: CryptoKey, groupId: string, value: strin
   } catch {
     throw new HttpError(502, "invalid_slack_token");
   }
+}
+
+async function workspaceToken(key: CryptoKey, groupId: string, workspaceId: string, cipher: string) {
+  const stored = await decryptToken(key, groupId, cipher);
+  if (stored.workspaceId !== workspaceId) throw new HttpError(502, "invalid_slack_token");
+  return stored.token;
+}
+
+export const slackEventTargets = z.array(z.strictObject({
+  group_id: z.uuid(), revision: z.int().positive(), token_cipher: field,
+}));
+
+export async function revokedSlackTargets(env: Env, workspaceId: string, targets: z.infer<typeof slackEventTargets>) {
+  if (!targets.length) return [];
+  const { key } = await slackConfig(env);
+  const results = await Promise.all(targets.map(async ({ group_id, revision, token_cipher }) => {
+    const token = await workspaceToken(key, group_id, workspaceId, token_cipher);
+    try {
+      const identity = await authTest(token);
+      if (identity.team_id !== workspaceId) throw new HttpError(502, "slack_identity_mismatch");
+      return null;
+    } catch (error) {
+      if (error instanceof HttpError && error.code === "slack_reconnect_required") return { group_id, revision };
+      throw error;
+    }
+  }));
+  return results.filter(result => result !== null);
 }
 
 export const slackChannelId = z.string().regex(/^[CG][A-Z0-9]+$/u);
@@ -210,11 +241,7 @@ export function escapeText(text: string) {
 
 export async function slackConnector(env: Env): Promise<OAuthConnector> {
   const config = await slackConfig(env);
-  async function token(row: Target) {
-    const stored = await decryptToken(config.key, row.groupId, row.token_cipher ?? "");
-    if (stored.workspaceId !== row.workspace_id) throw new HttpError(502, "invalid_slack_token");
-    return stored.token;
-  }
+  const token = (row: Target) => workspaceToken(config.key, row.groupId, row.workspace_id, row.token_cipher ?? "");
   return {
     provider: "slack",
     oauth: {
