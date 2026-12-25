@@ -370,3 +370,5 @@ update public.fm_group_memberships set role = 'member'
 set local role authenticated;
 select pg_temp.denied('select pg_temp.complete(''owner'',$2)', md5('slack-group')::uuid, repeat('c',64));
 rollback;
+
+\ir group_slack_actions.sql
