@@ -121,6 +121,7 @@
 		5DAE512523E0155629788124 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A56524904AD0804762BFCBE /* LiveKit */; };
 		5E0D89DAC10D7462CAB0371C /* CallPromptSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF447C2CB34360F046E812BC /* CallPromptSettings.swift */; };
 		5EE9CD187A5CF983B1BD0A45 /* UpcomingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBA3CEAD30FC2567E41E1DAE /* UpcomingDay.swift */; };
+		611900E463056C655EB8F638 /* CallHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D8BD808F0537471E9474856 /* CallHandoffTests.swift */; };
 		622BC041D90AE8EA176AB5FC /* TaskAddBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0588ADBEFF24F881D43F8 /* TaskAddBar.swift */; };
 		62A75D5C95AA0047BD43793A /* HomeContinuityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EFCFC33A7A8783B25C21F43 /* HomeContinuityTests.swift */; };
 		62EBF1BC63583201370FBA83 /* WatchCaptureAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C28D1BADDF0F56518AF1B3F /* WatchCaptureAudio.swift */; };
@@ -419,6 +420,7 @@
 		1C2C44606D3BA3A0BA378B3B /* Store+PlaceSuggestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+PlaceSuggestions.swift"; sourceTree = "<group>"; };
 		1C695226ECBB20E9C8FF1411 /* TasksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TasksView.swift; sourceTree = "<group>"; };
 		1D1F94E3B862A460378D9AFD /* Store+LifeBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+LifeBlocks.swift"; sourceTree = "<group>"; };
+		1D8BD808F0537471E9474856 /* CallHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallHandoffTests.swift; sourceTree = "<group>"; };
 		1EFB9D1259631FF171C65CC7 /* LifeBlockPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlockPresentationTests.swift; sourceTree = "<group>"; };
 		1F3100295341D8E9CBE0ECAC /* CycleReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CycleReader.swift; sourceTree = "<group>"; };
 		2117BA3C5C63C5560A9014ED /* CallKitService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallKitService.swift; sourceTree = "<group>"; };
@@ -756,6 +758,7 @@
 				3EA1BC6E1F4F6E5917D74EB0 /* CallAgreementTests.swift */,
 				A6AFEAFB781B36D388483A09 /* CallFailureTests.swift */,
 				3B764BB3AAAB220992F1C72D /* CallFinishTests.swift */,
+				1D8BD808F0537471E9474856 /* CallHandoffTests.swift */,
 				5F13E4C84C9C35AFB4A141F3 /* CallInvitationTests.swift */,
 				CF4A2B708C70D1BD1729BED0 /* CallKitStartTests.swift */,
 				E366718FD99BC69E44CA5196 /* CallLadderTests.swift */,
@@ -1621,6 +1624,7 @@
 				E431F6BB401029ACE3BAA672 /* CallAgreementTests.swift in Sources */,
 				D6B27ED82CE6D39F35BAA949 /* CallFailureTests.swift in Sources */,
 				674D287140B4F9CAF332FE04 /* CallFinishTests.swift in Sources */,
+				611900E463056C655EB8F638 /* CallHandoffTests.swift in Sources */,
 				C80BAA9CB1148079BD47D665 /* CallInvitationTests.swift in Sources */,
 				55E0114FA67F893C15A9DE24 /* CallKitStartTests.swift in Sources */,
 				18D2CE1D604883CD7ADE2430 /* CallLadderTests.swift in Sources */,
