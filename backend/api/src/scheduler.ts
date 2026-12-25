@@ -585,7 +585,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (until <= now) return;
     const callId = crypto.randomUUID();
     const contact: ContactRecord | undefined = ladder && !call.test && decision?.decision !== "skip"
-      ? { key: subjectKey(call), at: now, kind, mode: ring ? "ring" : "notify", state: "sending", callId } : undefined;
+      ? { key: subjectKey(call, ladder.plan?.date), at: now, kind, mode: ring ? "ring" : "notify", state: "sending", callId } : undefined;
     if (contact) await this.recordContact(contact);
     if (ring) {
       if (anchor) await this.ctx.storage.put("delivering", call.retry ? (await this.history()).pending ?? anchor : anchor);

@@ -87,10 +87,10 @@ export function observeStarts(
   return recentStarts(starts, now);
 }
 
-export function subjectKey({ kind, subject, at, date }: Placed): string {
+export function subjectKey({ kind, subject, at, date }: Placed, planDate = date): string {
   if (!subject) return `${kind}:${date ?? String(at)}`;
   switch (subject.type) {
-    case "action": return `action:${subject.actionId}`;
+    case "action": return planDate ? `action:${planDate}:${subject.actionId}` : `action:${subject.actionId}`;
     case "before_event": return `event:${String(subject.start)}`;
     default: return `${subject.type}:${subject.date}`;
   }
@@ -98,10 +98,13 @@ export function subjectKey({ kind, subject, at, date }: Placed): string {
 
 export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[]): boolean {
   const subject = call.subject;
+  const date = call.date ?? rules.ladder?.plan?.date;
   if (subject?.type === "action" && starts.some(item => item.actionId === subject.actionId && (item.started || item.declined)
-    && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === rules.ladder?.plan?.date)) return true;
-  const key = subjectKey(call);
-  return contacts.some(item => item.key === key && item.state !== "failed");
+    && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)) return true;
+  const key = subjectKey(call, date);
+  return contacts.some(item => item.state !== "failed" && (item.key === key
+    || (subject?.type === "action" && item.key === `action:${subject.actionId}`
+      && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)));
 }
 
 export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {

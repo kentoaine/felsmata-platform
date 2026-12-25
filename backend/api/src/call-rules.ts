@@ -284,7 +284,7 @@ export function placeNudges(
       if (!impact || (block.agreed && !agreed.includes(start))) continue;
       const at = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
       if (at <= now || at >= impact.dueAt) continue;
-      placed.push({ at, kind: "nudge", subject: { type: "action", actionId, dueAt: impact.dueAt } });
+      placed.push({ at, kind: "nudge", date: plan.date, subject: { type: "action", actionId, dueAt: impact.dueAt } });
     }
     return placed;
   }

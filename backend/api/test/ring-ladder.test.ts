@@ -252,6 +252,37 @@ describe("アラームの重複と配信結果", () => {
 });
 
 describe("利用者ごとの予約と配信", () => {
+  it.each([true, false])("前日に促した行動を翌日の必須に置き直すと、同じ日には一度だけ届く。前日は通知 %s", async quiet => {
+    const { object, values, types, wake } = await setup({ ladder: { plan, quietDate: quiet ? date : undefined } });
+    await wake(40);
+    expect(types()).toEqual([quiet ? "alert" : "voip"]);
+    vi.setSystemTime(start + DAY);
+    const tomorrow = "2026-12-09";
+    const move = (offset: number) => object.setRules(rules({ morningMinutes: null, ladder: { plan: {
+      date: tomorrow, blocks: [{ ...block, start: at(offset) + DAY, mustToday: true }],
+      outlooks: [{ ...outlook, dueAt: at(300) + DAY }],
+    } } }));
+    await move(30);
+    await wake(1440 + 35);
+    await move(90);
+    await wake(1440 + 95);
+    expect(types()).toEqual([quiet ? "alert" : "voip", "voip"]);
+    expect(values.get("contacts")).toMatchObject([
+      { key: `action:${date}:${actionId}`, at: at(40) },
+      { key: `action:${tomorrow}:${actionId}`, at: at(35) + DAY },
+    ]);
+  });
+
+  it.each([true, false])("日付なしの古い履歴は記録時の計画日だけ有効。同じ計画日 %s", async sameDay => {
+    const { object, values, types, wake } = await setup();
+    const previous = { ...answered(at(sameDay ? -60 : -450)), key: `action:${actionId}`, kind: "nudge" };
+    values.set("contacts", [previous]);
+    await object.setRules(rules(active));
+    await wake(40);
+    expect(types()).toEqual(sameDay ? [] : ["voip"]);
+    expect(values.get("contacts")).toContainEqual(previous);
+  });
+
   it("通常通知で履歴が一杯になっても、未応答の電話を消して同じ日に鳴らさない", async () => {
     const busy = [{ start: iso(40), end: iso(50) }, { start: iso(140), end: iso(150) }];
     const { types, wake, values } = await setup({ busy, ladder: { beforeEventDeviceId: deviceId } });
