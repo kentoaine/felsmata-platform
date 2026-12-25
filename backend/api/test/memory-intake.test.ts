@@ -68,6 +68,36 @@ it("確定済みの時間帯の言い換えと同じ生活枠は、Jev を呼ぶ
   expect(upstream).not.toHaveBeenCalled();
 });
 
+it("同じ記憶を置き換える時間帯の候補は、同じ取り込みの先頭だけを残す", async () => {
+  const context = { weekdays: null, startMinute: 420, endMinute: 660, stance: "suits", load: "heavy" };
+  const time = memoryRow.parse({ ...previous, body: "朝は重い作業が進む", context_kind: "time", context });
+  const candidates: Seed[] = ["朝は重い作業を避けたい", "平日の朝は重い作業を避けたい"].map((statement, index) => ({
+    ...seed, kind: "preference", statement,
+    structured: { contextKind: "time", context: {
+      ...context, load: "heavy", stance: "avoid", weekdays: index ? [2, 3, 4, 5, 6] : null,
+    } },
+  }));
+  const results = await intake(env, { ...options, candidates, known: { ...known, memories: [time] } });
+  expect(results).toMatchObject([
+    { status: "pending", item: { statement: candidates[0]?.statement, replacement: { id: time.id } } },
+    { status: "same" },
+  ]);
+});
+
+it("違う表現の置き換えが重なるときも入力順を保ち、別の記憶の候補は残す", async () => {
+  const match = { target: "memory", relation: "refines", before: previous.body, id: previous.id } as const;
+  const other = { ...match, id: crypto.randomUUID(), before: "資料は紙で読む" };
+  const results = await intake(env, { ...options, candidates: [
+    { ...seed, statement: "章ごとに見出しをつける", match },
+    { ...seed, statement: "見出しは後でつける", match: { ...match, relation: "contradicts" } },
+    { ...seed, statement: "図版だけ紙で読む", match: other },
+  ] });
+  expect(results).toMatchObject([
+    { status: "pending", item: { statement: "章ごとに見出しをつける", replacement: match } },
+    { status: "same" }, { status: "pending", item: { replacement: other } },
+  ]);
+});
+
 function allowMemoryShape() {
   vi.spyOn(consentVersions, "MEMORY_SHAPE_VERSIONS", "get").mockReturnValue([consentVersions.AI_CONSENT_VERSION]);
 }

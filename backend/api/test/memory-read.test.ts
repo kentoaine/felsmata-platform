@@ -18,6 +18,7 @@ const active = [inferred, past, current, privateFact];
 
 function setup(rows: object[]) {
   const used: string[][] = [];
+  const queries: URLSearchParams[] = [];
   const db = new Db("https://db.example.invalid", "fixture", "fixture", (url, init) => {
     const target = new URL(url);
     if (target.pathname.endsWith("/fm_use_memories")) {
@@ -27,11 +28,12 @@ function setup(rows: object[]) {
     if (target.pathname.endsWith("/fm_profiles")) return Promise.resolve(Response.json([{
       ai_consent_version: "ai-v2", ai_consent_at: now, wake_minutes: 390, bedtime_minutes: 1350, display_name: "",
     }]));
+    if (target.pathname.endsWith("/fm_memories")) queries.push(target.searchParams);
     const context = target.searchParams.get("context_kind");
     const omit = context === "in.(place,time,way)" || target.searchParams.get("kind") === "eq.short";
     return Promise.resolve(Response.json(omit ? [] : rows));
   });
-  return { db, used };
+  return { db, used, queries };
 }
 
 it("通話に渡す既知の項目には起床・就寝と出典があり、確認前の推測は読み上げない", async () => {
@@ -50,16 +52,18 @@ it.each(["agent", "decompose"] as const)("%s に渡す前に古い記憶と健�
   expect(used).toEqual([[current.id]]);
 });
 
-it("配置には本文を渡さず、確認済みの時間帯を優先する", async () => {
+it("配置に未確認の時間帯や場所を使わず、確認済みの行だけを利用済みにする", async () => {
   const at = { startMinute: 600, endMinute: 660, weekdays: [7], load: "any" };
   const time = { ...current, context_kind: "time", context: { ...at, stance: "suits" } };
   const avoid = { ...inferred, context_kind: "time", context: { ...at, stance: "avoid" } };
-  const { db, used } = setup([avoid, time, past]);
+  const place = { ...inferred, id: crypto.randomUUID(), context_kind: "place", context: { place: "home", load: "heavy", stance: "avoid" } };
+  const { db, used, queries } = setup([avoid, time, past, place]);
   const result = await contextFor(db, { purpose: "plan" });
   expect(result.time[0]).toMatchObject({ source: "call", id: time.id });
   expect(JSON.stringify(result)).not.toContain(current.body);
   expect(timeBandsFor("2026-12-26", "UTC", result.time).heavy.suits).toHaveLength(1);
-  expect(used).toEqual([[current.id, inferred.id]]);
+  expect({ ids: result.time.map(row => row.id), place: result.place, used, filters: queries.map(q => q.get("confirmed_at")) })
+    .toEqual({ ids: [current.id], place: [], used: [[current.id]], filters: ["not.is.null"] });
 });
 
 it("文章だけの探索は同意後に本人の記憶を絞り、未確認の文を外へ出さない", async () => {

@@ -159,11 +159,11 @@ select set_config('request.jwt.claim.sub', md5('history-m')::uuid::text, true);
 do $$
 declare
   u uuid := auth.uid(); other_user uuid := md5('history-other')::uuid;
-  original uuid; fresh uuid; task uuid; used_at timestamptz; job jsonb; model text := 'sarashina3-embedding';
+  original uuid := gen_random_uuid(); fresh uuid; task uuid; used_at timestamptz; job jsonb; model text := 'sarashina3-embedding';
   vec extensions.vector := (array[1]::real[] || array_fill(0::real,array[1535]))::extensions.vector;
 begin
-  insert into fm_memories(kind, body, context_kind, source, basis, confirmed_at, created_at)
-    values ('long','前は図から始めた','way','observed','inferred',null,now()-interval '100 days') returning id into original;
+  insert into fm_memories(id, kind, body, context_kind, source, basis, confirmed_at, created_at)
+    values (original,'long','前は図から始めた','way','observed','inferred',null,now()-interval '100 days');
   set local role service_role;
   job := fm_claim_embedding(u,null);
   if job is not null then raise exception '未承認の記憶を埋め込みに送った'; end if;
@@ -173,6 +173,7 @@ begin
   insert into fm_tasks(title) values ('資料を作る') returning id into task;
   if (select id from fm_related_task_memories(array[task],'{}',model,1,array['way','fact'])) is distinct from fresh
     then raise exception '古く未確認の推測を後に回さなかった'; end if;
+  set local role postgres;
   update fm_memories set confirmed_at = now() where id = original;
   set local role service_role;
   for k in 1..3 loop
