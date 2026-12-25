@@ -407,6 +407,54 @@ describe("利用者ごとの予約と配信", () => {
 });
 
 describe("本人の操作", () => {
+  const empty = { ...active, ladder: { ...active.ladder, plan: { ...plan, blocks: [] } } };
+
+  it("今はしないの後に行動が計画から消えても同じ日の理由を追記し keep を返す", async () => {
+    const { object, post, values } = await setup();
+    vi.setSystemTime(at(30));
+    const db = fakeDb();
+    expect((await post("not-started", { actionId })).status).toBe(200);
+    await object.setRules(rules(empty));
+    for (const reason of ["too_big", "low_capacity"]) {
+      const response = await post("not-started", { actionId, reason });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ next: "keep" });
+      expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true, reason: "too_big" }]);
+    }
+    expect((await post("not-started", { actionId })).status).toBe(404);
+    expect((await post("not-started", { actionId: crypto.randomUUID(), reason: "too_big" })).status).toBe(404);
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  it("計画に残る行動でも最初の理由と次の手を保つ", async () => {
+    const { post, values } = await setup();
+    fakeDb();
+    for (const reason of ["too_big", "low_capacity"]) {
+      const response = await post("not-started", { actionId, reason });
+      expect(await response.json()).toEqual({ next: "split" });
+    }
+    expect(values.get("starts")).toMatchObject([{ actionId, declined: true, reason: "too_big" }]);
+  });
+
+  it("本人が見送っていない未開始記録への理由の追記は拒む", async () => {
+    const { object, post, values, wake } = await setup();
+    await wake(40);
+    await object.setRules(rules(empty));
+    fakeDb();
+    expect((await post("not-started", { actionId, reason: "too_big" })).status).toBe(404);
+    expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false }]);
+  });
+
+  it("前の計画日の見送りには理由を追記しない", async () => {
+    const { object, post, values } = await setup();
+    fakeDb();
+    expect((await post("not-started", { actionId })).status).toBe(200);
+    vi.setSystemTime(start + DAY);
+    await object.setRules(rules({ morningMinutes: null, ladder: { plan: { date: "2026-12-09", blocks: [], outlooks: [] } } }));
+    expect((await post("not-started", { actionId, reason: "low_capacity" })).status).toBe(404);
+    expect(values.get("starts")).toEqual([{ actionId, at: block.start, started: false, declined: true }]);
+  });
+
   it.each([
     ["too_big", "split"], ["wrong_place", "suggest_place"], ["unclear", "rephrase"],
     ["low_capacity", "redistribute"], ["interrupted", "keep"], [undefined, "keep"],
