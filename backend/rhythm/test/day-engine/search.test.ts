@@ -1,15 +1,34 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { compareAnswers, estimateCapacity, projectSchedule, tryChange, verifyDecision } from "../../src/index.js";
+import * as choice from "../../src/day-engine/choice.js";
 import * as plans from "../../src/day-engine/decide.js";
 import * as milestones from "../../src/day-engine/milestones.js";
 import * as verification from "../../src/day-engine/verify.js";
-import { action, at, day, input, task } from "./fixtures.js";
+import { action, at, day, input, task, window } from "./fixtures.js";
 
 const capacity = estimateCapacity({ version: 1 });
 const days = [day(0, { capacity, free: [] })];
 const linked = (id: string, deadline: number) => ({ ...task(id, deadline, action(id, 40)), teamLinked: true });
 
 afterEach(() => vi.restoreAllMocks());
+
+it("日上限65分を使い切ったら、先の65分を守ったまま20分を足す再配置を試さない", () => {
+  const tasks = Array.from({ length: 12 }, (_, i) => {
+    const id = String(i);
+    return task(id, at(17), { ...action(id, 20), splittable: false });
+  });
+  const engine = input({
+    days: [day(0, { capacity, free: [window(at(9), 100)] })],
+    tasks: [task("first", at(16), action("first", 65)), ...tasks],
+  });
+  const attempts = vi.spyOn(choice, "selectBlock");
+  const result = plans.projectWork(engine);
+  expect(result.decision.usedMinutes).toBe(65);
+  expect(result.decision.blocks.every(b => b.taskId === "first")).toBe(true);
+  expect(verifyDecision(engine, result)).toEqual([]);
+  const retries = attempts.mock.calls.filter(([, , , request]) => !request.firstFit && request.task.id !== "first");
+  expect(retries).toHaveLength(0);
+});
 
 it("42日40工程でも中間期限の先送り試算を16回までに収める", () => {
   const steps = Array.from({ length: 40 }, (_, i) => ({ ...action("a", 15, 1, i), goalId: "g" + String(i) }));

@@ -35,6 +35,7 @@ function roomIn(limits: Minutes, free: number): Minutes {
 function futureCapacity({ future }: PlanningDays, until: number, from = -Infinity) {
   let expected = emptyMinutes(), lower = emptyMinutes(), days = 0;
   for (const day of future) {
+    if (day.start >= until) break;
     const free = available(day.free, from, until) * model.day.availablePercent / 100;
     const room = roomIn(day.limits, free);
     if (room.total > 0) days++;

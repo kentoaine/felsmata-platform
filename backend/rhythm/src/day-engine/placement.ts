@@ -34,6 +34,7 @@ function remaining(blocks: Placed[], action: ActionWork) {
 }
 
 function hasWindow(input: EngineInput, task: EngineTask, action: ActionWork, days: Workday[]) {
+  if (days[0] && days[0].start >= cutoff(task)) return false;
   const request = { task, action, budget: action.minutes, must: true, harder: false, firstFit: true };
   const minimum = minimumPiece(action);
   return days.some(day => (day.capacity.source === "legacy" || roomForAction(day.limits, action) >= minimum)
@@ -151,8 +152,13 @@ function agreements(schedule: Schedule) {
 
 type FillMode = { must: true; later: Minutes } | { must: false; reduced?: boolean };
 
+function remainingTime({ input, days: { today } }: Schedule, blocks: Placed[]) {
+  return today.capacity.source === "legacy" ? Infinity : today.limits.total - input.doneMinutesToday - spent(blocks);
+}
+
 function fill(schedule: Schedule, task: EngineTask, quota: number, mode: FillMode) {
   const { blocks } = schedule;
+  if (quota <= 0 || remainingTime(schedule, blocks) <= 0) return 0;
   const { must } = mode;
   let added = 0;
   for (const action of task.actions) {
@@ -219,13 +225,15 @@ function rebalance(schedule: Schedule, fixed: Placed[], earlier: Allocation[], c
   const requiredGap = (row: Allocation) => row === current ? row.longest : row.shortest;
   const priority = (a: Allocation, b: Allocation) => requiredGap(b) - requiredGap(a) || b.earliest - a.earliest;
   if (!earlier.some(row => priority(current, row) < 0)) return;
-  let minutes = Math.max(current.shortest, current.added + 1), longest = Math.max(RUN_MINUTES, current.longest);
+  let keep = 0, longest = Math.max(RUN_MINUTES, current.longest);
   let separateRuns = Number(current.shortest > RUN_MINUTES / 2);
   for (const row of earlier) {
-    minutes += Math.min(row.must, row.added);
+    keep += Math.min(row.must, row.added);
     longest = Math.max(longest, row.longest);
     if (row.shortest > RUN_MINUTES / 2) separateRuns++;
   }
+  if (keep + current.added >= remainingTime(schedule, fixed)) return;
+  const minutes = keep + Math.max(current.shortest, current.added + 1);
   const from = workFrom(schedule.input), until = cutoff(current.task);
   if (minutes * MINUTE + Math.max(0, separateRuns - 1) * BREAK > until - from) return;
   if (latestWorkStart(schedule.days.today.free, until, minutes, longest) < from) return;
