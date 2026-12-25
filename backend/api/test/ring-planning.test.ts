@@ -839,6 +839,21 @@ describe("通知の頻度", () => {
     expect(sent.slice(1)).toEqual(state === "不足" ? [[115, "alert"]] : []);
   });
 
+  it("1件の悪化を間隔で待つ間に別のタスクも悪化したら、最初のタスクを始めても9:55に一度通知する", async () => {
+    const [first, task, other] = [action(60), action(210), action(220)];
+    const plan = planFor([first, task, other]);
+    const { object, advance, sent, sync } = await arrange(plan, quiet);
+    await advance(75);
+    const short = (rows: typeof task[]) => ({ ...plan, outlooks: plan.outlooks.map(row =>
+      rows.some(item => item.taskId === row.taskId) ? { ...row, outlook: "short" as const, dueAt: at(300) } : row) });
+    await sync(short([task]));
+    await advance(90);
+    await sync(short([task, other]));
+    await object.focusStarted(Date.now(), task.actionId, 10);
+    await advance(150);
+    expect(sent).toEqual([[70, "alert"], [115, "alert"]]);
+  });
+
   it("集中明けの必須行動3件は枠の開始順に9:25、10:10、10:55に一度ずつ届ける", async () => {
     const blocks = [40, 50, 60].map(time => ({ ...action(time), mustToday: true }));
     const plan = planFor([...blocks].reverse());

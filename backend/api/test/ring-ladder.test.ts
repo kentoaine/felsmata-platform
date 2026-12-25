@@ -931,6 +931,80 @@ describe("上流の障害と本人の割り込み", () => {
   });
 });
 
+describe("同じ時刻に重なった連絡", () => {
+  const urgent = (offset: number) => ({ taskId: crypto.randomUUID(), actionId: crypto.randomUUID(), start: at(offset), mustToday: true });
+  const due = (row: { taskId: string }) => ({ ...outlook, taskId: row.taskId, dueAt: at(720) });
+  const sent = (values: Map<string, unknown>) => (values.get("contacts") as ContactRecord[])
+    .map(item => [item.key, (item.at - start) / minute, item.mode, item.state]);
+
+  it("朝の電話が503で通知へ回る8:35に締切当日の行動が重なっても、朝の通知を出し、行動は保留が明けてから通知する", async () => {
+    const must = urgent(30);
+    const { object, values, apple, wake } = await setup({
+      morningMinutes: 505, ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await object.setQuestion(start + DAY, start);
+    apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status: 503 }));
+    for (const offset of [25, 35, 85]) await wake(offset);
+    expect(sent(values)).toEqual([
+      [`morning:${date}`, 25, "ring", "failed"], [`morning:${date}`, 35, "notify", "accepted"],
+      [`action:${date}:${must.actionId}`, 85, "notify", "accepted"],
+    ]);
+  });
+
+  it("静かな日に締切当日の行動を45分後へ回しても、同じ8:25の朝は通知で出す", async () => {
+    const [first, second] = [urgent(0), urgent(20)];
+    const { object, values, wake } = await setup({
+      morningMinutes: 505, ladder: { quietDate: date, plan: { date, blocks: [first, second], outlooks: [due(first), due(second)] } },
+    });
+    await object.setQuestion(start + DAY, start);
+    for (const offset of [5, 25, 50]) await wake(offset);
+    expect(sent(values)).toEqual([
+      [`action:${date}:${first.actionId}`, 5, "notify", "accepted"], [`morning:${date}`, 25, "notify", "accepted"],
+      [`action:${date}:${second.actionId}`, 50, "notify", "accepted"],
+    ]);
+  });
+
+  it("後へ回した締切の相談が遅れた起動で不要になっても、同じ時刻へ回した締切当日の行動は通知する", async () => {
+    const [first, second] = [urgent(0), urgent(20)];
+    const other = crypto.randomUUID();
+    const view = (level: "tight" | "short") => ({ quietDate: date, plan: { date, blocks: [first, second], outlooks: [
+      due(first), due(second), { ...outlook, taskId: other, dueAt: at(51), outlook: level },
+    ] } });
+    const { object, values, wake } = await setup({ ladder: view("tight") });
+    vi.setSystemTime(at(1));
+    await object.setRules(rules({ ...active, ladder: view("short") }));
+    for (const offset of [5, 11, 25, 51.5]) await wake(offset);
+    expect(sent(values)).toEqual([
+      [`action:${date}:${first.actionId}`, 5, "notify", "accepted"], [`action:${date}:${second.actionId}`, 51.5, "notify", "accepted"],
+    ]);
+  });
+
+  it.each([[60, 125], [80, 70]])("朝と締切当日の行動が8:25に重なり、8:00から%i分後に予定が始まる日も、45分後へ回した朝の通知を%i分後に出す", async (eventStart, notified) => {
+    const must = urgent(20);
+    const { object, values, wake } = await setup({
+      morningMinutes: 505, busy: [{ start: iso(eventStart), end: iso(120) }],
+      ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } },
+    });
+    await object.setQuestion(start + DAY, start);
+    for (const offset of [25, notified]) await wake(offset);
+    expect(sent(values)).toEqual([
+      [`action:${date}:${must.actionId}`, 25, "ring", "accepted"], [`morning:${date}`, notified, "notify", "accepted"],
+    ]);
+  });
+
+  it("別環境への再送の前に静かな日を頼まれたら、電話をやめて1秒後に通知を送る", async () => {
+    const { object, apple, types, wake } = await setup();
+    apple.mockImplementationOnce(async () => {
+      await object.quietFromCall(crypto.randomUUID(), Date.now());
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+    await wake(40);
+    await wake(40 + 1 / 60);
+    expect(types()).toEqual(["voip", "alert"]);
+  });
+});
+
 const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, dueAt: outlook.dueAt } };
 const answered = (time: number): ContactRecord => ({
   key: String(time), at: time, kind: "checkin", mode: "ring", state: "accepted", response: "answered", callId: crypto.randomUUID(),

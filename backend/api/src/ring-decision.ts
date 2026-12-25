@@ -136,7 +136,6 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
     && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)) return true;
   if (subject?.type === "at_risk" && call.notifyOnly) {
     const needed = plan?.outlooks.some(row => isAtRisk(row) && row.dueAt > now && row.todayMinutes > 0
-      && (!subject.taskId || subject.taskId === row.taskId)
       && !plan.blocks.some(block => block.taskId === row.taskId && startFor(starts, block.actionId, plan.date, rules.timeZone)?.started));
     if (!needed) return true;
   }

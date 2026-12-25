@@ -577,9 +577,18 @@ export class CallScheduler extends DurableObject<Env> {
     const latestAt = due.at(-1)?.at;
     const required = (item: Stored) => requiredNotice(item.subject, rules?.ladder?.plan);
     const simultaneous = due.filter(item => item.at === latestAt || required(item));
+    const extras: Stored[] = [];
     let call = simultaneous.shift();
     if (!rules?.ladder && !call?.test) this.legacyInFlight = call;
-    const initial = call ? await this.policy(call, rules, now) : "skip";
+    let initial = call ? await this.policy(call, rules, now) : "skip";
+    // 先頭を見送るときも後へ回すときも、同じ時刻に重なった残りはそれぞれの条件で決める。
+    while (call && rules?.ladder && (typeof initial === "object" || initial === "skip")) {
+      extras.push(...deferLadder(rules, [call], typeof initial === "object" ? initial.notifyAt : now, now, typeof initial === "object"));
+      const next = simultaneous.shift();
+      if (!next) break;
+      call = next;
+      initial = await this.policy(call, rules, now);
+    }
     const policy = typeof initial === "string" ? initial : "skip";
     const history = await this.history();
     if (history.pending || history.missed) {
@@ -614,12 +623,6 @@ export class CallScheduler extends DurableObject<Env> {
         decision: action === "skip" && call.reconsiderFrom !== undefined ? "notify" : action ?? allowed,
         decisionSource: action ? "jev" : "default",
       };
-    }
-    const extras: Stored[] = [];
-    if (call && rules?.ladder && policy === "skip") {
-      const delayed = typeof initial === "object";
-      const waiting = delayed ? simultaneous.filter(required) : simultaneous;
-      extras.push(...deferLadder(rules, [call, ...waiting], delayed ? initial.notifyAt : now, now, delayed));
     }
     if (call && policy !== "skip") {
       const sentAt = Date.now();
@@ -722,7 +725,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (contact) await this.recordContact(contact, result);
     if (result && !result.ok && result.reason === "Cancelled") {
       if (anchor) await this.ctx.storage.delete("delivering");
-      if (!ladder && ring && await this.policy(call, rules, Date.now()) === "notify") {
+      if (ladder || (ring && await this.policy(call, rules, Date.now()) === "notify")) {
         return this.reservation(call, Date.now());
       }
       return;
@@ -867,6 +870,7 @@ export class CallScheduler extends DurableObject<Env> {
         const { kind, date, at } = call;
         return date > (done[kind] ?? "") && placeAnchor(rules, kind, date) === at ? [{ kind, date, at }] : [];
       }
+      if (rules.ladder) return nextLadderTime(rules, call.at) === call.at ? [call] : [];
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const legacyStarts = plan ? [] : focusStarts.filter(row => typeof row === "number" || !row.endOnly).map(focusTime);
