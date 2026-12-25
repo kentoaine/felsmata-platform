@@ -97,8 +97,11 @@ async function loadDay(
 
 async function assemble(input: DayPlanInput, structured?: LocalTime, purpose: "plan" | "call" = "plan") {
   const day = structured ? withTimeChange(input, { structured }, prepareDay(input)) : input;
-  const { selection, slotContext, deadlineRisks, pausedTasks, ifResting, assignments, ...plan } = await buildDayPlan(day, purpose);
-  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks, ifResting };
+  const { selection, slotContext, deadlineRisks, pausedTasks, ifResting, assignments, callProjection, ...plan } = await buildDayPlan(day, purpose);
+  return {
+    plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks, ifResting,
+    ...(callProjection ? { callProjection } : {}),
+  };
 }
 
 type PlanEnv = Pick<Env, "TIME_ZONE"> & Partial<Pick<Env, "CALL_SCHEDULER">>;

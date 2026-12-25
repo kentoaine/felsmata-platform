@@ -1,12 +1,16 @@
-import { verifyDecision } from "@felsmata/rhythm";
+import { tryChange, verifyDecision } from "@felsmata/rhythm";
 import { afterEach, expect, it, vi } from "vitest";
 import { actionWorks } from "../src/action-works";
 import type { DayPlan } from "../src/day-plan";
 import { prepareDay, projectDays } from "../src/day-projection";
+import { Db } from "../src/db";
 import { planningTask } from "../src/models";
+import { todaysPlan } from "../src/routes/plan";
+import { fakeScheduler } from "./fake-scheduler";
 import { fakeNode } from "./fake-task-tree";
-import { fakeDb, request, userId } from "./group-request";
+import { env, fakeDb, request, userId } from "./group-request";
 import { oldDayPlan } from "./old-build-models";
+import { server } from "./question-api";
 import { instant, studentDay } from "./student-day";
 import { taskRow } from "./task-tree-api";
 
@@ -16,6 +20,28 @@ const capacity = { version: 1 } as const;
 const now = instant("09:00");
 const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
 const base = { now, events: [], capacity, future: { through: "2026-12-10", busy: [], calendarChecked: true } };
+
+it("通話だけが内部の計画入力と全期間の配置を再利用し、端末の計画と通話の応答には含めない", async () => {
+  const { task, node } = server();
+  task.due_at = "2026-12-08T17:00:00+09:00";
+  Object.assign(node, { minutes: 120, splittable: true, needs: ["校正用の資料"] });
+  const db = new Db(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY);
+  const day = { ...base, sleep: [] };
+  const regular = await todaysPlan(db, env, userId, day);
+  expect(regular).not.toHaveProperty("callProjection");
+  const { callProjection, plan } = await todaysPlan(db, env, userId, day, "call");
+  if (!callProjection) throw new Error("通話用の計画がない");
+  expect(callProjection.decision.blocks).toBe(plan.decision.blocks);
+  expect(callProjection.futureDecisions[0]?.blocks.length).toBeGreaterThan(0);
+  expect(verifyDecision(callProjection.engine, callProjection)).toEqual([]);
+  expect(tryChange(callProjection.engine, { taskId: task.id, kind: "decline" }).decision.blocks).toEqual([]);
+  expect(plan).toEqual(regular.plan);
+  const response = await request("POST", "/v1/calls", { ...day, kind: "manual" }, { bindings: fakeScheduler().bindings });
+  expect(response.status).toBe(201);
+  const daily = await request("POST", "/v1/plan/today", day);
+  expect(daily.status).toBe(200);
+  expect(JSON.stringify([plan, await daily.json(), await response.json()])).not.toMatch(/callProjection|futureDecisions|校正用の資料/u);
+});
 
 function report() {
   const task = taskRow({ due_at: "2026-12-09T17:00:00+09:00" });

@@ -36,7 +36,9 @@ it("新しい計画では翌日に空きがなければ、試算で不足が消�
   expect(ask.label).toContain("12月9日9時50分");
   expect(effects).toEqual([]);
   const result = await answer(q, ask.id, checked);
-  expect(await result.json()).toMatchObject({ plan: { decision: { outlooks: [{ shortageMinutes: 0 }] } } });
+  const reply: unknown = await result.json();
+  expect(reply).toMatchObject({ plan: { decision: { outlooks: [{ shortageMinutes: 0 }] } } });
+  expect(JSON.stringify(reply)).not.toContain("callProjection");
   expect(task.due_at).toBe("2026-12-09T00:50:00.000Z");
   expect(effects).toHaveLength(1);
 });

@@ -1,7 +1,7 @@
 import {
   DEFAULT_PROFILE, localIso, needOf, NAP_DEBT_MINUTES, napInterval, STEP_MINUTES, summarizeCapacity,
   withoutInterval, type Block, type ConditionAxes, type DayDecision, type EngineInput, type EngineTask, type FreeWindow, type MealClockMinutes,
-  type CapacitySignals, type LegacyCapacityInput, type PlacementHabit, type PlacementReasonKey,
+  type CapacitySignals, type LegacyCapacityInput, type PlacementHabit, type PlacementReasonKey, type Projection,
 } from "@felsmata/rhythm";
 import { loadFor } from "./action-works";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
@@ -148,7 +148,12 @@ function availability(day: PlanWindow, time: Bands, place?: Bands) {
   return avoid.reduce(withoutInterval, day.free);
 }
 
-export type BuiltDayPlan = DayPlan & CallPlanContext & { assignments?: FutureAssignment[]; selection?: Selection };
+export type CallProjection = Projection & { engine: EngineInput };
+export type BuiltDayPlan = DayPlan & CallPlanContext & {
+  assignments?: FutureAssignment[];
+  selection?: Selection;
+  callProjection?: CallProjection;
+};
 
 function remediesFor(decision: DayDecision) {
   if (decision.capacity.source === "legacy") return;
@@ -165,7 +170,7 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
   const prepared = prepareDay(input);
   const { today, future, spans, open, tasks, timeBands, place } = prepared;
   const { date } = today;
-  const { decision, tomorrow, spread, assignments } = projectDays(input, prepared);
+  const { decision, futureDecisions, tomorrow, spread, assignments } = projectDays(input, prepared);
   remediesFor(decision);
   const selection = input.questions && chooseQuestion(input, prepared, decision, input.questions);
   const { next } = decision;
@@ -222,7 +227,10 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
     },
     ...(input.future ? { spread, assignments } : {}),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
-    ...(purpose === "call" ? { ifResting: restForecast(input, prepared, decision) } : {}),
+    ...(purpose === "call" ? {
+      ifResting: restForecast(input, prepared, decision),
+      callProjection: { engine: prepared.engine, decision, futureDecisions },
+    } : {}),
     ...(prepared.paused.size ? { pausedTasks: prepared.paused } : {}),
     slotContext,
   });
