@@ -2,11 +2,13 @@ import { afterEach, assert, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AI_CONSENT_VERSION } from "../src/ai-consent";
 import type { StoredCall } from "../src/call-brain";
-import { brainEnv } from "./call-brain-worker";
+import { brainEnv, character, human, readAnswer, requestBrain } from "./call-brain-worker";
 import { fakeScheduler } from "./fake-scheduler";
+import { fakeNode } from "./fake-task-tree";
 import { request } from "./group-request";
 import { context, day, server } from "./question-api";
 import { instant } from "./student-day";
+import { taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -23,6 +25,88 @@ async function start(input: object, extra: object = {}) {
 }
 const event = { start: instant("10:00"), end: instant("11:00"), title: "非公開の用件" };
 const before = { kind: "checkin", shortCallKind: "before_event", supportsCallBrain: true, events: [event] };
+const action = { kind: "nudge", shortCallKind: "action", supportsCallBrain: true };
+const risk = { kind: "checkin", shortCallKind: "at_risk", supportsCallBrain: true };
+
+function pair() {
+  const state = server();
+  state.task.due_at = instant("10:00");
+  const other = taskRow({ title: "発表", load: "light", due_at: instant("15:00") });
+  const second = fakeNode(other, "図を選ぶ", { minutes: 20, minutes_source: "stated", splittable: false });
+  state.tasks.push(other);
+  return { ...state, other, second };
+}
+
+it("合図の行動が今の先頭と違っても、その行動だけを話す。ID と他の作業は音声変数へ渡さない", async () => {
+  const { second, node } = pair();
+  const untargeted = await start(action);
+  expect(untargeted.variables.opening_line).toContain("下書き");
+  const targeted = await start({ ...action, actionId: second.id.toUpperCase() });
+  expect(targeted.variables.opening_line).toContain("図を選ぶ");
+  expect(Object.keys(targeted.variables).sort()).toEqual(Object.keys(untargeted.variables).sort());
+  const payload = JSON.stringify(targeted.variables);
+  for (const omitted of ["下書き", "原稿", node.id, second.id]) expect(payload).not.toContain(omitted);
+});
+
+it("複数の不足があるときは合図の締切だけを説明し、解消済みと知らないIDを区別しない", async () => {
+  const { task, other } = pair();
+  task.due_at = instant("09:03");
+  other.due_at = instant("09:05");
+  const focused = await start({ ...risk, taskId: other.id });
+  expect(focused.variables.opening_line).toMatch(/図を選ぶ.*締切.*分足りない/u);
+  expect(JSON.stringify(focused.variables)).not.toMatch(/下書き|原稿/u);
+  other.due_at = instant("15:00");
+  const cleared = await start({ ...risk, taskId: other.id });
+  const unknown = await start({ ...risk, taskId: crypto.randomUUID() });
+  expect(cleared.variables).toEqual(unknown.variables);
+  expect(cleared.variables.opening_line).toContain("確認せんでええ");
+  expect(cleared.variables.opening_line).not.toMatch(/図を選ぶ|下書き|足りない/u);
+});
+
+it("着手済み・完了済み・今日の計画外と該当しない行動は、次の行動を使わず同じ一言で始める", async () => {
+  const { node, db, second } = pair();
+  const unknown = await start({ ...action, actionId: crypto.randomUUID() });
+  const handle = db.getMockImplementation();
+  assert(handle);
+  const rows = [{ node_id: node.id, step_id: null }];
+  db.mockImplementation((url, init) => url.pathname.endsWith("/fm_focus_sessions") ? Response.json(rows) : handle(url, init));
+  const begun = await start({ ...action, actionId: node.id });
+  expect(begun.variables).toEqual(unknown.variables);
+  const pending = await start({ ...action, actionId: second.id });
+  expect(pending.variables.opening_line).toContain("図を選ぶ");
+  rows.length = 0;
+  const removed = await start({ ...action, actionId: node.id, declined: [{ actionId: node.id, until: instant("23:59") }] });
+  expect(removed.variables).toEqual(unknown.variables);
+  node.done_at = instant("08:50");
+  const done = await start({ ...action, actionId: node.id });
+  expect(done.variables).toEqual(unknown.variables);
+  expect(done.variables.opening_line).toContain("確認せんでええ");
+  expect(JSON.stringify(done.variables)).not.toMatch(/下書き|図を選ぶ|原稿|発表/u);
+});
+
+it("Custom でも合図の対象に絞り、解消後は新しい提案をせず、本人が話したいときだけ聞く", async () => {
+  const { profile, second, other } = pair();
+  profile.ai_consent_version = AI_CONSENT_VERSION;
+  profile.ai_consent_at = day.now;
+  const { bindings, objects } = await brainEnv();
+  const current = await start({ ...action, actionId: second.id }, bindings);
+  assert(current.callBrainToken);
+  const stored = objects.get(current.callBrainToken)?.data.get("session") as StoredCall | undefined;
+  expect(stored?.context.plan?.focus).toBe(other.id);
+  expect(stored?.context.plan?.candidates.map(c => c.taskId)).toEqual([other.id]);
+  const closed = await start({ ...action, actionId: crypto.randomUUID() }, bindings);
+  const { callBrainToken, variables } = closed;
+  assert(callBrainToken && variables.opening_line);
+  const opening = character(variables.opening_line);
+  const listen = await readAnswer(await requestBrain(bindings, [opening, human("少し話したい")], callBrainToken));
+  expect(listen.tools).toHaveLength(0);
+  expect(listen.text).toContain("聞いとる");
+  const goodbye = await readAnswer(await requestBrain(bindings, [opening, human("特にない")], callBrainToken));
+  expect(goodbye.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(goodbye.text).not.toMatch(/下書き|図を選ぶ|始め/u);
+  const state = objects.get(callBrainToken);
+  expect(state?.records().every(r => !r.proposal && !r.metrics.tools.length)).toBe(true);
+});
 
 it.each(["evening", "checkin", "nudge"])("配信済み端末の %s は既定の最初の一言と応答の項目を変えない", async kind => {
   const { profile, db } = server([context("commitment", { start: instant("09:05"), end: instant("10:00") })]);

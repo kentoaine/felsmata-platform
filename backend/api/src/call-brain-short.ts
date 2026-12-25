@@ -55,6 +55,11 @@ export async function shortTurn(answer: Answer) {
   }
 
   const text = compact(history.latest).replace(/十五分/gu, "15分");
+  if (call.topic === "resolved") {
+    if (!text || /^(?:はい|うん|いいえ|ううん|大丈夫|ない|ないよ|ありません|特にない|結構|ありがとう)[。!]*$/u.test(text)) closeShort(answer);
+    else answer.acknowledge();
+    return;
+  }
   const focus = call.plan?.focus;
   const index = call.tasks.findIndex(t => t.id === focus);
   const decline = /今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|明日|明後日|(?:分後|時半?|:\d\d)|後回し|先送り/u.test(text);

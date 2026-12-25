@@ -23,8 +23,10 @@ export interface CheckedPlan {
   engine: EngineInput;
   candidates: CallCandidate[];
   focus?: string;
+  target?: CallTarget;
   verified: boolean;
 }
+export type CallTarget = { actionId: string; started: boolean } | { taskId: string };
 export const trialKind = z.enum(["postpone", "split", "move", "prep"]);
 export type TrialResult =
   | { outcome: "unknown" }
@@ -108,13 +110,26 @@ function alternative(engine: EngineInput, option: Alternative, trial: Trial): Ca
   }
 }
 
-export function checkedPlan(projection: CallProjection): CheckedPlan {
+function focusOf({ engine, decision }: CallProjection, target?: CallTarget) {
+  if (!target) return "block" in decision.next ? decision.next.block.taskId : undefined;
+  if ("taskId" in target) {
+    return decision.outlooks.find(row => row.taskId === target.taskId && (row.outlook === "overdue"
+      || row.outlook === "short" && row.shortageMinutes > 0))?.taskId;
+  }
+  if (target.started || engine.declined.some(d => d.actionId === target.actionId && d.until > engine.now)) return;
+  return decision.blocks.find(b => b.actionId === target.actionId && b.end > engine.now)?.taskId;
+}
+
+export function checkedPlan(projection: CallProjection, target?: CallTarget): CheckedPlan {
   const { engine, decision } = projection;
   const candidates: CallCandidate[] = [];
   if (verifyDecision(engine, projection).length) return { engine, candidates, verified: false };
+  const focus = focusOf(projection, target);
+  if (target && !focus) return { engine, candidates, verified: true };
   const blocks = slots(projection);
   const seen = new Set<string>();
   for (const block of blocks) {
+    if (target && (block.taskId !== focus || "actionId" in target && target.actionId !== block.actionId)) continue;
     if (block.start < engine.now || seen.has(block.taskId)) continue;
     seen.add(block.taskId);
     const outlook = decision.outlooks.find(o => o.taskId === block.taskId);
@@ -125,11 +140,11 @@ export function checkedPlan(projection: CallProjection): CheckedPlan {
     if (candidates.length === 8) break;
   }
   for (const option of decision.alternatives.filter(item => item.resolves && !item.shortageAfter).slice(0, 8)) {
+    if (target && ("actionId" in target || option.taskId !== focus || option.kind === "move")) continue;
     const candidate = alternative(engine, option, tryChange(engine, option));
     if (candidate) candidates.push(candidate);
   }
-  const focus = "block" in decision.next ? decision.next.block.taskId : undefined;
-  return { engine, candidates, verified: true, focus };
+  return { engine, candidates, verified: true, focus, target };
 }
 
 export function asksToPostpone(text: string) {
@@ -162,18 +177,20 @@ function deferredUntil(text: string, engine: EngineInput) {
 export function trialPlan(plan: CheckedPlan, taskRef: string, kind: z.infer<typeof trialKind>, text: string): TrialResult {
   const { engine, candidates } = plan;
   const task = engine.tasks.find((_, index) => taskRef === "t" + String(index + 1));
-  if (!task || !plan.verified) return { outcome: "unknown" };
+  if (!task || !plan.verified || (plan.target && task.id !== plan.focus)) return { outcome: "unknown" };
   const taskId = task.id;
+  const actionId = plan.target && "actionId" in plan.target ? plan.target.actionId : undefined;
   const until = kind === "postpone" ? deferredUntil(text, engine) : undefined;
   if (kind === "postpone" && (!until || until <= engine.now)) return { outcome: "unknown" };
   const tomorrow = planDayStart(addDays(engine.date, 1), engine.timeZone);
+  if (actionId && until && until > tomorrow && task.actions.length > 1) return { outcome: "unknown" };
   const input = until && until > tomorrow ? { ...engine, tasks: engine.tasks.map(t => t === task
     ? { ...t, notBefore: Math.max(t.notBefore ?? 0, until) } : t) } : engine;
-  const trial = tryChange(input, kind === "postpone" ? { kind: "decline", taskId, until: Math.min(until ?? tomorrow, tomorrow) }
+  const trial = tryChange(input, kind === "postpone" ? { kind: "decline", taskId, actionId, until: Math.min(until ?? tomorrow, tomorrow) }
     : { kind, taskId });
   if (trial.violations.some(v => v.kind === "invalid_change")) return { outcome: "unknown" };
   if (feasible(trial)) {
-    const first = slots(trial).find(b => b.taskId === taskId);
+    const first = slots(trial).find(b => b.taskId === taskId && (!actionId || b.actionId === actionId));
     const candidate = kind === "postpone" ? first && scheduleCandidate(engine, first, kind)
       : alternative(engine, { kind, taskId, resolves: true, shortageAfter: 0 }, trial);
     if (candidate) return { outcome: "fits", candidate };

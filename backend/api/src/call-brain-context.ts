@@ -1,6 +1,6 @@
-import { verifyDecision, type Placed } from "@felsmata/rhythm";
+import { addDays, planDayStart, verifyDecision, type Placed } from "@felsmata/rhythm";
 import { z } from "zod";
-import { when, type CheckedPlan } from "./call-brain-plan";
+import { when, type CallTarget, type CheckedPlan } from "./call-brain-plan";
 import { spokenTitle } from "./call-brain-speech";
 import type { Subject } from "./call-rules";
 import type { CallProjection } from "./day-plan";
@@ -14,6 +14,19 @@ export type ShortCallKind = z.infer<typeof shortCallKind>;
 export function shortKind(kind: CallKind, subject?: ShortCallKind): ShortCallKind | undefined {
   if (kind === "nudge") return "action";
   if (kind === "checkin" && subject !== "action") return subject;
+}
+
+export async function requestedTarget(db: Db, short: ShortCallKind | undefined, ids: { actionId?: string; taskId?: string },
+  date: string, timeZone: string): Promise<CallTarget | undefined> {
+  if (short === "at_risk" && ids.taskId) return { taskId: ids.taskId };
+  if (short !== "action" || !ids.actionId) return;
+  const { actionId } = ids;
+  const from = new Date(planDayStart(date, timeZone)).toISOString();
+  const until = new Date(planDayStart(addDays(date, 1), timeZone)).toISOString();
+  const starts = await withinDeadline(700, signal => db.selectAll("fm_focus_sessions",
+    `select=node_id,step_id&started_at=gte.${from}&started_at=lt.${until}&order=started_at.desc,id.asc`,
+    z.object({ node_id: z.uuid().nullable(), step_id: z.uuid().nullable() }), signal));
+  return { actionId, started: !starts || starts.some(row => (row.node_id ?? row.step_id) === actionId) };
 }
 
 const placement = z.object({
@@ -35,6 +48,7 @@ export interface SummaryInput {
   projection?: CallProjection;
   history?: EarlierPlacement[];
   plan?: CheckedPlan;
+  resolved?: boolean;
 }
 
 function sequence(blocks: readonly Placed[]) {
@@ -68,22 +82,33 @@ function evening({ engine, decision, futureDecisions }: CallProjection, history?
   return `${previous}。${remaining}${today ? "、今日の案は" + today : ""}。${order}`;
 }
 
-export function summarizeCall({ kind, shortCallKind, events, projection, history, plan }: SummaryInput) {
+export function beforeEvent(events: SummaryInput["events"], projection: CallProjection) {
+  const { now } = projection.engine;
+  const start = Math.min(...events.filter(event => !event.noTaskOnly).map(event => Date.parse(event.start)).filter(at => at > now));
+  if (!Number.isFinite(start)) return;
+  const { next } = projection.decision;
+  const item = "block" in next && next.block.start >= now && next.block.end <= start ? next.block : undefined;
+  return { start, item };
+}
+
+export function summarizeCall({ kind, shortCallKind, events, projection, history, plan, resolved }: SummaryInput) {
+  if (resolved) return "この件はもう確認せんでええよ。話したいことがあれば、聞くよ。";
   const checked = projection && !verifyDecision(projection.engine, projection).length ? projection : undefined;
   const decision = checked?.decision;
-  const next = decision && "block" in decision.next ? decision.next.block : undefined;
+  const target = plan?.target;
+  const next = target && "actionId" in target ? decision?.blocks.find(block => block.actionId === target.actionId)
+    : decision && "block" in decision.next ? decision.next.block : undefined;
   if (shortCallKind === "before_event") {
-    if (!projection) return "このあとの予定は未確認やよ。";
-    const { now } = projection.engine;
-    const start = Math.min(...events.filter(event => !event.noTaskOnly).map(event => Date.parse(event.start)).filter(at => at > now));
-    if (!Number.isFinite(start)) return "このあとの予定は未確認やよ。";
-    const item = next && next.start >= now && next.end <= start ? `それまでにできるのは${spokenTitle(next.title)}やよ。`
+    const event = checked && beforeEvent(events, checked);
+    if (!checked || !event) return "このあとの予定は未確認やよ。";
+    const item = event.item ? `それまでにできるのは${spokenTitle(event.item.title)}やよ。`
       : "それまでに追加する作業はないよ。";
-    return `このあと${when(start, projection.engine)}から予定があるよ。${item}`;
+    return `このあと${when(event.start, checked.engine).replace(/^今日/u, "")}から予定があるよ。${item}`;
   }
   if (!checked || !decision) return "今の計画はまだ確かめられてないよ。";
   if (shortCallKind === "at_risk") {
-    const risk = decision.outlooks.find(row => row.outlook === "short" || row.outlook === "overdue");
+    const risk = decision.outlooks.find(row => (!target || row.taskId === plan.focus)
+      && (row.outlook === "short" || row.outlook === "overdue"));
     if (risk) {
       const task = checked.engine.tasks.find(t => t.id === risk.taskId);
       const title = spokenTitle(task?.actions[0]?.title ?? "");
@@ -96,6 +121,7 @@ export function summarizeCall({ kind, shortCallKind, events, projection, history
   if (kind === "evening") return evening(checked, history);
   if (next) {
     const title = spokenTitle(next.title);
+    if (target && next.start > checked.engine.now) return `${title}、${when(next.start, checked.engine)}から始められそう？`;
     return shortCallKind === "action" ? `${title}、今から始められそう？` : `次は${title}やよ。`;
   }
   return "いま始める作業はないよ。";

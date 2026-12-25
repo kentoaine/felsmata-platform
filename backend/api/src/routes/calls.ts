@@ -10,7 +10,7 @@ import { answerRecord } from "../answer-record";
 import { callPrompt, eveningTime, spokenChoice, spokenDeadline, storedPrompt } from "../call-day-answer";
 import { buildCallVariables, titleKey } from "../call-context";
 import { brainFor, callAgent, callBrainToken as brainTokenField, startBrain } from "../call-brain";
-import { earlierPlacements, shortCallKind, shortKind } from "../call-brain-context";
+import { earlierPlacements, requestedTarget, shortCallKind, shortKind } from "../call-brain-context";
 import { prepareCall, voiceVariables } from "../call-brain-session";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { actionProgress, spokenProgress } from "../call-progress";
@@ -72,6 +72,8 @@ const startCall = dayInput.extend({
   supportsTaskQuestions: z.boolean().default(false),
   supportsCallBrain: z.boolean().default(false),
   shortCallKind: shortCallKind.optional(),
+  actionId: z.uuid().toLowerCase().optional(),
+  taskId: z.uuid().toLowerCase().optional(),
 });
 
 const notedItem = z.object({
@@ -521,9 +523,10 @@ export const calls = new Hono<AppEnv>()
     const { plan, tasks } = context;
     const voice = callAgent(c.env, supported, !!short, hasAIConsent(profile));
     const ownOpening = supported && (voice.custom || !!short || input.kind === "evening");
-    const [token, history] = await Promise.all([
+    const [token, history, target] = await Promise.all([
       legacy ?? credential(voice.agent),
       supported && input.kind === "evening" ? earlierPlacements(db, plan.date) : undefined,
+      requestedTarget(db, short, input, plan.date, c.env.TIME_ZONE),
     ]);
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
@@ -555,7 +558,7 @@ export const calls = new Hono<AppEnv>()
       ? { ...plan, decision: { ...plan.decision, question: undefined } } : plan };
     const variables = buildCallVariables(contextWithKnown);
     const prepared = supported ? prepareCall(contextWithKnown, {
-      opening: variables.opening_line, source: callProjection, short, history, custom: voice.custom,
+      opening: variables.opening_line, source: callProjection, short, history, custom: voice.custom, target,
     }) : undefined;
     const callBrainToken = prepared && voice.custom ? await startBrain(c.env, c.var.user.userId, call.id, prepared) : undefined;
     const conversation = voice.custom && !callBrainToken

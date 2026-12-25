@@ -1,7 +1,7 @@
 import type { DayDecision, EngineInput, Placed } from "@felsmata/rhythm";
 import { callPrivacyFilter, type CallContextInput, type CallVariables } from "./call-context";
-import { type EarlierPlacement, type ShortCallKind, summarizeCall } from "./call-brain-context";
-import { checkedPlan, type CheckedPlan } from "./call-brain-plan";
+import { beforeEvent, type EarlierPlacement, type ShortCallKind, summarizeCall } from "./call-brain-context";
+import { checkedPlan, type CallTarget, type CheckedPlan } from "./call-brain-plan";
 import type { CallProjection } from "./day-plan";
 import { activeMemory } from "./memory-matching";
 import type { CallKind } from "./models";
@@ -11,6 +11,7 @@ import { canSendToSarashina } from "./sarashina";
 export interface PreparedCall {
   kind: CallKind;
   short?: ShortCallKind;
+  topic?: "matched" | "resolved";
   summary: string;
   opening: string;
   known: string[];
@@ -29,10 +30,10 @@ export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
 };
 
 export function turnContext(call: CallSession): TurnContext {
-  const { kind, short, summary, opening, known, plan, tasks, startedAt, expiresAt } = call;
+  const { kind, short, topic, summary, opening, known, plan, tasks, startedAt, expiresAt } = call;
   return {
-    kind, short, summary, opening, known, tasks, startedAt, expiresAt, timeZone: plan?.engine.timeZone,
-    plan: plan && { candidates: plan.candidates, focus: plan.focus, verified: plan.verified },
+    kind, short, topic, summary, opening, known, tasks, startedAt, expiresAt, timeZone: plan?.engine.timeZone,
+    plan: plan && { candidates: plan.candidates, focus: plan.focus, verified: plan.verified, target: plan.target },
   };
 }
 
@@ -55,35 +56,34 @@ function safeProjection(source: CallProjection, title: (text: string) => string)
 }
 
 export function prepareCall(input: CallContextInput, args: {
-  opening: string; short?: ShortCallKind; source?: CallProjection; history?: EarlierPlacement[]; custom: boolean;
+  opening: string; short?: ShortCallKind; source?: CallProjection; history?: EarlierPlacement[]; custom: boolean; target?: CallTarget;
 }): PreparedCall {
   const { kind, known } = input;
-  const { short, custom, source } = args;
+  const { short, custom, source, target } = args;
   const withoutNames = callPrivacyFilter(input);
   const safe = (text: string) => withoutNames(text) && canSendToSarashina(text) && canQuoteTask(text);
   const title = (text: string) => safe(text) ? text : "作業";
   const history = args.history?.map(row => ({ ...row, step: row.step && { title: title(row.step.title) } }));
   const projection = source && safeProjection(source, title);
-  const plan = projection && (custom || short === "at_risk") ? checkedPlan(projection) : undefined;
-  if (plan?.verified && projection) {
-    const { next, outlooks } = projection.decision;
+  const checked = projection && (custom || short === "at_risk" || target) ? checkedPlan(projection, target) : undefined;
+  const topic = target ? checked?.focus ? "matched" : "resolved" : undefined;
+  const plan = topic === "resolved" ? undefined : checked;
+  if (!target && plan?.verified && projection) {
+    const { outlooks } = projection.decision;
     if (short === "at_risk") plan.focus = outlooks.find(o => o.outlook === "short" || o.outlook === "overdue")?.taskId;
-    if (short === "before_event") {
-      const start = Math.min(...input.plan.events.filter(e => !e.noTaskOnly).map(e => Date.parse(e.start)).filter(at => at > plan.engine.now));
-      if (!Number.isFinite(start) || !("block" in next) || next.block.end > start) plan.focus = undefined;
-    }
+    if (short === "before_event") plan.focus = beforeEvent(input.plan.events, projection)?.item?.taskId;
   }
-  const summary = summarizeCall({ kind, shortCallKind: short, events: input.plan.events, projection, history, plan });
+  const summary = summarizeCall({ kind, shortCallKind: short, events: input.plan.events, projection, history, plan, resolved: topic === "resolved" });
   const opening = short ? summary : kind === "evening" ? summary + "この先、調整したいところはある？"
     : custom && kind !== "manual" ? summary + "ここから何か変えたい？" : args.opening;
   const memories = custom && !short && known ? [...known.way, ...known.fact] : [];
   const approved = memories.filter(row => row.confirmed_at && activeMemory(row) && safe(row.body) && row.body.length <= 400).map(row => row.body);
   const tasks = new Map(input.tasks.map(task => [task.id, task]));
   return {
-    kind, short, summary, opening, known: [...new Set(approved)].slice(0, 64), plan,
+    kind, short, topic, summary, opening, known: [...new Set(approved)].slice(0, 64), plan,
     tasks: plan?.engine.tasks.map(({ id }) => {
       const task = tasks.get(id);
-      return { id, title: task ? title(task.title) : "作業", updated: task?.updated_at };
+      return { id, title: task && (!target || id === plan.focus) ? title(task.title) : "作業", updated: task?.updated_at };
     }) ?? [],
   };
 }
@@ -92,6 +92,16 @@ export function voiceVariables(variables: CallVariables, prepared: PreparedCall,
   const { opening, summary, short, kind } = prepared;
   const extra = { opening_line: opening, short_call_kind: short ?? "", verified_plan_summary: summary };
   if (custom) return extra;
+  if (prepared.topic) {
+    const goal = prepared.topic === "resolved"
+      ? "用件は解消済み。新しく促さない。本人が話し始めたときだけ聞き、話がなければ短く別れを告げる。"
+      : "最初の用件だけを確認する。別の行動や締切に切り替えない。新しい時刻や分数を作らない。";
+    return {
+      ...Object.fromEntries(Object.keys(variables).map(key => [key, "なし"])), ...extra,
+      user_name: "", call_kind: variables.call_kind, question_options: "[]", proposed_plan: summary,
+      call_goal: goal + "体調の原因や対処を断定しない。30〜45秒で終える。",
+    };
+  }
   const goal = short ? "短い電話。最初の用件と次の一歩だけで、30〜45秒で別れの一言を伝えて終える。"
     : kind === "evening" ? "最初に伝えた予定と完了、残り、明日以降の順番について、調整したい点だけを確かめる。" : "";
   return { ...variables, ...extra, call_goal: (goal || variables.call_goal)
