@@ -87,7 +87,11 @@ extension CallSession {
     }
 
     func returnFromShortCall() {
-        guard store.activeCall == nil, let target = shortContent?.target else { return }
+        guard store.activeCall == nil, store.focusTracker.lastStart == lastFocusAtAnswer,
+              lines.contains(where: { !$0.fromAI && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+              !noted.contains(where: { $0.startAt != nil || $0.candidateId != nil }),
+              !items.contains(where: { $0.plannedStart != nil || $0.candidateID != nil }),
+              let target = shortContent?.target else { return }
         store.askAboutStart(target)
     }
 }

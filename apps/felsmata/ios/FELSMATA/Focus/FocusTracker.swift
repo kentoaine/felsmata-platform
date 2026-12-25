@@ -43,6 +43,7 @@ final class FocusTracker {
     private(set) var recordingLost = false
 
     var session: FocusSessionLog.Session? { log.session }
+    var lastStart: Date? { log.lastStart }
     var canStart: Bool { log.canStart }
 
     init(api: APIClient, owner: UUID?, defaults: UserDefaults = .standard) {

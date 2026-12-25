@@ -134,7 +134,7 @@ struct FocusSessionLog: Codable, Equatable {
 
     private(set) var session: Session?
     private(set) var pending: [Entry] = []
-    private var lastStart: Date?
+    private(set) var lastStart: Date?
 
     var canStart: Bool { session == nil || (session?.phase == .completed && session?.needsActionSave == false) }
 

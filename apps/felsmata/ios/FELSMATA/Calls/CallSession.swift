@@ -19,6 +19,7 @@ final class CallSession: Identifiable {
     let id = UUID()
     let kind: CallKind
     let invitation: CallInvitation?
+    let lastFocusAtAnswer: Date?
     private(set) var shortCall: ShortCall?
     private(set) var eveningSummary: String?
     private(set) var phase: Phase = .connecting
@@ -58,6 +59,7 @@ final class CallSession: Identifiable {
     init(kind: CallKind, store: Store, callKitID: UUID? = nil, invitation: CallInvitation? = nil) {
         self.kind = kind
         self.invitation = invitation
+        lastFocusAtAnswer = store.focusTracker.lastStart
         shortCall = invitation?.shortCall
         self.store = store
         self.callKitID = callKitID
