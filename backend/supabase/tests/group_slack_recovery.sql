@@ -1,6 +1,8 @@
 savepoint slack_recovery;
 insert into fm_private.group_slack_members(group_id,slack_user_id,user_id)
   values (md5('button-group')::uuid,'UPEER',md5('button-peer')::uuid);
+insert into fm_group_connector_connections(group_id,provider,workspace_id,workspace_name,channel_id,channel_name,revision)
+  values (md5('button-group')::uuid,'line','C'||repeat('a',32),'work','C'||repeat('a',32),'line',1);
 
 do $$
 declare
@@ -77,7 +79,17 @@ begin
   perform fm_group_request_task(grp,task,peer,req);
   set local role service_role;
   if exists (select from fm_group_task_notice(grp,req,sender,'slack'))
+    or exists (select from fm_group_task_notice(grp,req,sender,'line'))
+    or exists (select from fm_group_task_notice(grp,req,sender,'discord'))
     then failures := array_append(failures,'撤回直後の同じ相手への再通知'); end if;
+  reset role;
+  update fm_group_task_requests set notice_claimed_at = clock_timestamp() - interval '61 seconds'
+    where task_id = task and status = 'withdrawn';
+  set local role service_role;
+  if not exists (select from fm_group_task_notice(grp,req,sender,'slack'))
+    or not exists (select from fm_group_task_notice(grp,req,sender,'line'))
+    or not exists (select from fm_group_task_notice(grp,req,sender,'discord'))
+    then raise exception '1分経過後の再通知ができない'; end if;
   if cardinality(failures) > 0 then raise exception '失敗 %', failures; end if;
 end $$;
 rollback to slack_recovery;

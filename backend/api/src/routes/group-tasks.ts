@@ -127,6 +127,8 @@ export const groupTasks = new Hono<AppEnv>()
     return c.json({ suggestions: result.suggestions.map(({ task_id, user_id, reason }) => ({ task_id, user_id, reason })) });
   })
   .post("/:groupId/tasks/:id/requests", noStore, noQuery, validate("param", itemParam), validate("json", requestTask), async c => {
+    const { success } = await c.env.GROUP_LIMITER.limit({ key: `task-request:${c.var.user.userId}` });
+    if (!success) throw new HttpError(429, "rate_limited");
     const { groupId, id } = c.req.valid("param");
     const { user_id, id: requestId } = c.req.valid("json");
     await c.var.db.rpc("fm_group_request_task", {
