@@ -80,6 +80,9 @@ extension Store {
         }
         focusTracker.start(target, titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now),
                            minutes: length.minutes, more: length.more)
+        if database.owner != nil, focus == target {
+            FocusReminders.withdraw(taskID, actions: [nodeID])
+        }
         syncFocusEffects()
     }
 

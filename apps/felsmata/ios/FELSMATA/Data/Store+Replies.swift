@@ -17,12 +17,13 @@ extension Store {
         let card = nowCard
         decline(piece, at: now)
         send(Reaction(.notNow, to: piece, at: now))
+        if sharesCallPlan { await reportDecline(piece.actionId) }
         await replan(holding: card, now: now)
     }
 
     private func decline(_ piece: DayDecision.Piece, at now: Date) {
         replies.decline(piece.actionId, now: now)
-        if database.owner != nil { FocusReminders.withdraw(piece.taskId) }
+        if database.owner != nil { FocusReminders.withdraw(piece.taskId, actions: [piece.actionId]) }
     }
 
     /// 送る前の「今は無理」に理由を添える。選ばなくてもよい。
@@ -60,7 +61,7 @@ extension Store {
         replies.setPaused(paused, taskID: taskID, at: now)
         if paused {
             if let current = placeSuggestions.current, current.start.taskID == taskID { placeSuggestions.dismiss(current) }
-            if database.owner != nil { FocusReminders.withdraw(taskID) }
+            if database.owner != nil { FocusReminders.withdraw(taskID, actions: task.actions.map(\.id)) }
         }
         replies.note = nil
         let accepted = await replan(holding: card, now: now)
@@ -145,7 +146,7 @@ extension Store {
             if let replanning {
                 await replanning.value
             } else if isLatest {
-                await updateQuestionNotice()
+                await syncPlanReminders(at: now)
             } else {
                 await refreshPlan(reloadingTasks: true)
             }

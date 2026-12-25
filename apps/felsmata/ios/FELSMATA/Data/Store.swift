@@ -11,6 +11,7 @@ final class Store {
     var categories: [TaskCategory] = []
     var tab: AppTab = .home
     let reminderAccess = ReminderAccess()
+    let callPrompts: CallPrompts
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
     @ObservationIgnored private(set) lazy var replies = DayReplies(owner: database.owner)
     @ObservationIgnored private(set) lazy var questionNotices = QuestionNotices(owner: database.owner)
@@ -89,6 +90,7 @@ final class Store {
 
     init(api: APIClient, database: LocalDatabase, sources: DeviceSources = .live) {
         self.api = api
+        callPrompts = CallPrompts(owner: database.owner)
         focusTracker = FocusTracker(api: api, owner: database.owner)
         self.database = database
         self.sources = sources
@@ -139,10 +141,9 @@ final class Store {
 
     func calendarChanged(now: Date = .now) async {
         guard profile != nil else { return }
-        async let calls = scheduleCalls(now: now)
         readPlanCalendar(now: now)
-        await refreshPlan(now: now)
-        _ = await calls
+        await refreshPlan(now: now, syncCalls: false)
+        await scheduleCalls(now: now)
     }
 
     func readPlanCalendar(now: Date) {
@@ -221,7 +222,7 @@ final class Store {
         await updateCondition(estimates.daily, at: now, displaying: estimates.current)
         guard !Task.isCancelled, !schedulingStopped else { return }
         await refreshLookahead(now: now)
-        await refreshPlan(now: now)
+        await refreshPlan(now: now, syncCalls: false)
         await scheduleCalls(now: now)
     }
 

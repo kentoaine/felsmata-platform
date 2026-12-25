@@ -24,6 +24,8 @@ struct HomeView: View {
                 VStack(spacing: 12) {
                     ScreenHeader(title: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil),
                                  date: today, character: cheering ? "full_cheer" : card.character)
+                    CallPromptNotice()
+                    CallSyncFailure()
                     CapacityStrip()
                     TodayDecision(card: card, showsIntroduction: $showsIntroduction)
                     laterToday(after: card)

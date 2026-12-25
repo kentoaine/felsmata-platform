@@ -38,6 +38,7 @@ extension Store {
         if let place = rules.place, sources.currentPlace()?.current(at: now)?.scheduleLabel != place.label {
             rules.place = nil
         }
+        addCallPrompts(to: &rules, now: now)
         let placed: ScheduledCalls = try await api.send("PUT", "/v1/calls/schedule", rules)
         try Task.checkCancellation()
         guard !schedulingStopped else { return false }

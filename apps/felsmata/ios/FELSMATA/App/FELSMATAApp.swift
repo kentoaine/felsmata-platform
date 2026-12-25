@@ -77,7 +77,6 @@ final class AppModel {
     var voipRegistration: PushRegistration { voip.state }
     @ObservationIgnored private var isSigningOut = false
     @ObservationIgnored private var waitingAnswer: (id: UUID, kind: CallKind)?
-    @ObservationIgnored private var waitingFocus: FocusReminders.Start?
     @ObservationIgnored private var storeWaiters: [UUID: CheckedContinuation<Void, Never>] = [:]
     @ObservationIgnored private var restoringStore = true
 
@@ -194,18 +193,10 @@ final class AppModel {
                 await store.load()
             }
         }?.value
-        if store.isLoaded, self.store === store, let pending = waitingFocus {
-            waitingFocus = nil
-            store.startFocus(from: pending)
-        }
     }
 
     nonisolated static func shouldRefreshOnActivation(lastRefresh: Date, now: Date, calendar: Calendar = .current) -> Bool {
         !calendar.isDate(lastRefresh, inSameDayAs: now) || now.timeIntervalSince(lastRefresh) > 5 * 60
-    }
-
-    func startFocus(from start: FocusReminders.Start) {
-        if let store, store.isLoaded { store.startFocus(from: start) } else { waitingFocus = start }
     }
 
     func readyStore() async -> Store? {
@@ -224,7 +215,6 @@ final class AppModel {
     func signOut() async {
         guard !isSigningOut else { return }
         isSigningOut = true
-        waitingFocus = nil
         defer { isSigningOut = false }
         store?.schedulingStopped = true
         if let store, store.focus != nil {

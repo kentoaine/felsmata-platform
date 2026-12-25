@@ -26,8 +26,12 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
             await model.readyStore()?.openQuestion(from: request)
             return
         }
-        guard let start = FocusReminders.start(from: response) else { return }
-        model.startFocus(from: start)
+        guard request.content.categoryIdentifier == FocusReminders.category,
+              let store = await model.readyStore(),
+              let intent = FocusReminders.intent(for: request, action: action, owner: store.database.owner) else { return }
+        if !store.isLoaded { await model.refresh(.load) }
+        guard model.store === store, store.isLoaded else { return }
+        await store.respondToReminder(intent)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {

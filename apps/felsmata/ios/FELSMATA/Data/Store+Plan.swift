@@ -35,7 +35,7 @@ extension Store {
     }
 
     @discardableResult
-    func refreshPlan(now: Date? = nil, reloadingTasks: Bool = false, recoveryOnly: Bool = false) async -> Bool {
+    func refreshPlan(now: Date? = nil, reloadingTasks: Bool = false, recoveryOnly: Bool = false, syncCalls: Bool = true) async -> Bool {
         guard !Task.isCancelled, !schedulingStopped else { return false }
         let now = now ?? sources.now()
         if recoveryOnly {
@@ -72,11 +72,16 @@ extension Store {
         }
         adopt(day, from: body.schedule, now: now, tasks: needsListFirst ? nil : list)
         recoverySync.applied = adjustment
+        await syncPlanReminders(at: now, syncCalls: syncCalls)
+        return !Task.isCancelled && !schedulingStopped
+    }
+
+    func syncPlanReminders(at now: Date, syncCalls: Bool = true) async {
         if let owner = database.owner {
             await FocusReminders.schedule(plan: plan, tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
         }
         await updateQuestionNotice()
-        return !Task.isCancelled && !schedulingStopped
+        if syncCalls && sharesCallPlan { await scheduleCalls(now: now) }
     }
 
     func reminderRows(_ rows: [TaskDTO], at now: Date) -> [TaskDTO] {

@@ -146,7 +146,7 @@ struct MemoryIndex {
 
     private static let healthTerms = /体調|病|薬|診断|治療|症状|通院|健康|血圧|血糖|心拍|脈拍|体温|睡眠|疲労|疲れ|発熱|頭痛|休息|生理|月経|hrv|bpm|medication|illness/
 
-    private static func searchable(_ text: String) -> Bool {
+    static func searchable(_ text: String) -> Bool {
         let key = text.precomposedStringWithCompatibilityMapping.lowercased().filter { !$0.isWhitespace }
         return !key.isEmpty && !key.contains(healthTerms)
     }

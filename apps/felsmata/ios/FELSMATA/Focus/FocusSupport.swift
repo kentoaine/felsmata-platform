@@ -110,16 +110,17 @@ enum FocusAlarm {
     }
 }
 
-/// 計画した集中の開始時刻に通知を出す。通知か、その「取り組む」から 1 回のタップで集中を始められる。
 enum FocusReminders {
     static let category = "FOCUS"
     static let startAction = "FOCUS_START"
+    static let declineAction = "FOCUS_DECLINE"
     private static let prefix = "focus-"
     @MainActor private static var writing: Task<Void, Never>?
 
     static var categories: Set<UNNotificationCategory> {
-        let start = UNNotificationAction(identifier: startAction, title: "取り組む", options: [.foreground])
-        return [UNNotificationCategory(identifier: category, actions: [start], intentIdentifiers: []),
+        let start = UNNotificationAction(identifier: startAction, title: "始める", options: [.foreground])
+        let decline = UNNotificationAction(identifier: declineAction, title: "今はしない", options: [.foreground])
+        return [UNNotificationCategory(identifier: category, actions: [start, decline], intentIdentifiers: []),
                 EventEnd.category, PlaceSuggestion.category]
     }
 
@@ -154,6 +155,9 @@ enum FocusReminders {
             info["minutes"] = minutes.map(String.init)
             return info
         }
+
+        var key: UUID { nodeID ?? taskID }
+        var identifier: String { prefix + taskID.uuidString + (nodeID.map { "-" + $0.uuidString } ?? "") }
     }
 
     struct Reminder: Equatable {
@@ -168,23 +172,32 @@ enum FocusReminders {
     static func reminders(plan: DayPlanDTO?, tasks: [TaskDTO], now: Date = .now, limit: Int = 12,
                           reminded: Set<UUID> = [], focusing: Bool = false) -> [Reminder] {
         guard limit > 0 else { return [] }
-        let blocks = plan?.blocks ?? []
         let open = tasks.filter { $0.status == "open" }
+        let pending = Dictionary(uniqueKeysWithValues: open.compactMap { task -> (UUID, Set<UUID>)? in
+            guard let nodes = task.fmTaskNodes else { return nil }
+            return (task.id, Set(TaskTree(nodes).actions.filter { !$0.done }.map(\.id)))
+        })
+        let blocks = (plan?.blocks ?? []).filter { block in
+            guard block.kind == "focus", block.end > block.start, let taskID = block.taskId else { return false }
+            guard let id = block.stepId, let actions = pending[taskID] else { return true }
+            return actions.contains(id)
+        }.sorted { $0.start < $1.start }
         let agreed = open.compactMap { task -> Reminder? in
             guard let at = task.plannedAt, at > now else { return nil }
-            let block = Timestamp.planDay(at) == plan?.date ? blocks.first {
-                $0.kind == "focus" && $0.taskId == task.id
-            } : nil
-            return Reminder(start: Start(taskID: task.id, nodeID: block?.stepId, minutes: block?.minutes), at: at, title: task.title,
-                            body: agreedBody, agreed: true)
+            let block = Timestamp.planDay(at) == plan?.date ? blocks.first { $0.taskId == task.id } : nil
+            let body = block.map { TaskCopy.timed($0.title, minutes: $0.minutes) } ?? agreedBody
+            return Reminder(start: Start(taskID: task.id, nodeID: block?.stepId, minutes: block?.minutes),
+                            at: at, title: task.title, body: body, agreed: true)
         }.sorted { $0.at < $1.at }
         let titles = Dictionary(uniqueKeysWithValues: open.map { ($0.id, $0.title) })
-        var seen = reminded.union(agreed.map(\.taskID))
-        let planned = blocks.sorted { $0.start < $1.start }.compactMap { block -> Reminder? in
-            guard block.kind == "focus", block.endDate > now, block.end > block.start,
+        var seen = reminded.union(agreed.map(\.start.key))
+        let unlinked = Set(agreed.filter { $0.start.nodeID == nil }.map(\.taskID))
+        let planned = blocks.compactMap { block -> Reminder? in
+            guard block.endDate > now,
                   let taskID = block.taskId, let title = titles[taskID],
+                  !unlinked.contains(taskID), !reminded.contains(taskID),
                   !(focusing && block.startDate <= now),
-                  seen.insert(taskID).inserted else { return nil }
+                  seen.insert(block.stepId ?? taskID).inserted else { return nil }
             let action = TaskCopy.timed(block.title, minutes: block.minutes)
             let body = block.startDate <= now ? "今から始められます。\(action)" : action
             return Reminder(start: Start(taskID: taskID, nodeID: block.stepId, minutes: block.minutes), at: max(now, block.startDate), title: title, body: body)
@@ -199,8 +212,8 @@ enum FocusReminders {
 
     private static func historyKey(_ owner: UUID) -> String { "focus.reminders.\(owner.uuidString)" }
 
-    static func withdraw(_ taskID: UUID) {
-        let ids = [prefix + taskID.uuidString]
+    static func withdraw(_ taskID: UUID, actions: [UUID]) {
+        let ids = [prefix + taskID.uuidString] + actions.map { Start(taskID: taskID, nodeID: $0).identifier }
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ids)
         center.removeDeliveredNotifications(withIdentifiers: ids)
@@ -212,6 +225,8 @@ enum FocusReminders {
         let center = UNUserNotificationCenter.current()
         let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
         center.removePendingNotificationRequests(withIdentifiers: pending)
+        let delivered = await center.deliveredNotifications().map(\.request.identifier).filter { $0.hasPrefix(prefix) }
+        center.removeDeliveredNotifications(withIdentifiers: delivered)
         if let owner { UserDefaults.standard.removeObject(forKey: historyKey(owner)) }
     }
 
@@ -249,41 +264,67 @@ enum FocusReminders {
         var reservations = elapsed(previous, now: now)
         let reminded = Set(reservations.keys.compactMap(UUID.init(uuidString:)))
         let next = allowed ? reminders(plan: plan, tasks: tasks, now: now, reminded: reminded, focusing: focusing) : []
-        var keep = Set(next.map { prefix + $0.taskID.uuidString })
-        if allowed, plan == nil {
-            for taskID in retainedSuggestions(pending, tasks: tasks) {
-                keep.insert(prefix + taskID.uuidString)
-                reservations[taskID.uuidString] = previous[taskID.uuidString]
-            }
+        let retained = allowed && plan == nil ? Set(retainedSuggestions(pending, tasks: tasks)) : []
+        for request in pending {
+            guard let start = Start(userInfo: request.content.userInfo), retained.contains(start.taskID),
+                  belongs(request, to: owner) else { continue }
+            reservations[start.key.uuidString] = previous[start.key.uuidString]
         }
-        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { !keep.contains($0) })
+        let retired = obsolete(pending, replacingWith: next, retaining: retained, owner: owner)
+        center.removePendingNotificationRequests(withIdentifiers: retired)
         defer { UserDefaults.standard.set(reservations, forKey: key) }
         for reminder in next {
             guard !Task.isCancelled else { return }
             do {
-                try await center.add(request(for: reminder))
-                reservations[reminder.taskID.uuidString] = reminder.at
+                try await center.add(request(for: reminder, owner: owner))
+                reservations[reminder.start.key.uuidString] = reminder.at
             } catch {
+                center.removePendingNotificationRequests(withIdentifiers: [reminder.start.identifier])
                 Store.logger.error("focus_reminder_schedule_failed")
             }
         }
     }
 
-    static func request(for reminder: Reminder, now: Date = .now) -> UNNotificationRequest {
+    static func obsolete(_ pending: [UNNotificationRequest], replacingWith next: [Reminder],
+                         retaining retained: Set<UUID>, owner: UUID) -> [String] {
+        let keep = Set(next.map(\.start.identifier))
+        return pending.compactMap { request in
+            guard request.identifier.hasPrefix(prefix), !keep.contains(request.identifier) else { return nil }
+            if belongs(request, to: owner), let start = Start(userInfo: request.content.userInfo),
+               retained.contains(start.taskID) { return nil }
+            return request.identifier
+        }
+    }
+
+    static func request(for reminder: Reminder, now: Date = .now, owner: UUID? = nil) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
-        content.title = reminder.title
-        content.body = reminder.body
+        content.title = TaskCopy.publicAction(reminder.title, fallback: "次の行動")
+        content.body = TaskCopy.publicAction(reminder.body, fallback: "最初の一歩を確認しましょう。")
         content.sound = .default
         content.categoryIdentifier = category
         content.userInfo = reminder.start.userInfo
+        content.userInfo["owner"] = owner?.uuidString
         if reminder.agreed { content.userInfo["agreed"] = true }
         let interval = reminder.at.timeIntervalSince(now)
         let trigger = interval > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: interval, repeats: false) : nil
-        return UNNotificationRequest(identifier: prefix + reminder.taskID.uuidString, content: content, trigger: trigger)
+        return UNNotificationRequest(identifier: reminder.start.identifier, content: content, trigger: trigger)
     }
 
-    static func start(from response: UNNotificationResponse) -> Start? {
-        guard response.notification.request.content.categoryIdentifier == category else { return nil }
-        return Start(userInfo: response.notification.request.content.userInfo)
+    private static func belongs(_ request: UNNotificationRequest, to owner: UUID?) -> Bool {
+        guard let value = request.content.userInfo["owner"] else { return true }
+        guard let owner, let raw = value as? String else { return false }
+        return UUID(uuidString: raw) == owner
+    }
+
+    enum Intent: Equatable { case start(Start), decline(Start) }
+
+    static func intent(for request: UNNotificationRequest, action: String, owner: UUID?) -> Intent? {
+        guard request.content.categoryIdentifier == category, belongs(request, to: owner),
+              let start = Start(userInfo: request.content.userInfo) else { return nil }
+        switch action {
+        case startAction, UNNotificationDefaultActionIdentifier: return .start(start)
+        case declineAction: return .decline(start)
+        default: return nil
+        }
     }
 }

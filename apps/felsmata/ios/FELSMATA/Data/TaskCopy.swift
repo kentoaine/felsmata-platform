@@ -12,6 +12,19 @@ enum TaskCopy {
     static let timerEnded = "集中の時間が終わりました"
     static let continueAction = "次の行動へ"
 
+    static func publicAction(_ value: String, fallback: String) -> String {
+        let text = value.precomposedStringWithCompatibilityMapping
+            .replacingOccurrences(of: #"[\p{Cf}\p{Cc}\s]"#, with: "", options: .regularExpression)
+            .lowercased()
+        var draft = ContextIntake.Draft()
+        draft.text = value
+        guard MemoryIndex.searchable(text), !draft.containsPersonalData,
+              !text.contains(/余力|体力|睡眠|回復|痛み|不調|体重|歩数|酸素|憂うつ|メンタル|ストレス|ぐったり|しんど|倦怠|服用|受診|健診|health|heart(rate)?|sleep|spo2/) else {
+            return fallback
+        }
+        return value
+    }
+
     static func resume(minutes: Int) -> String { "\(minutes)分続ける" }
     static func timed(_ title: String, minutes: Int) -> String { "\(title)・\(minutes)分" }
     static func remaining(_ count: Int) -> String { "残り\(count)個" }

@@ -9,14 +9,15 @@ extension Data {
 @MainActor @Observable
 final class DeviceRegistration {
     enum Channel: String { case voip, push }
-    private let path: String
+    private let channel: Channel
+    private var path: String { "/v1/devices/\(channel.rawValue)" }
     private(set) var state = PushRegistration.unregistered
     @ObservationIgnored private var token: String?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pending: (generation: Int, task: Task<Void, Never>)?
 
     init(_ channel: Channel) {
-        path = "/v1/devices/\(channel.rawValue)"
+        self.channel = channel
     }
 
     func reset() {
@@ -44,7 +45,8 @@ final class DeviceRegistration {
               let token, let store else { return nil }
         return queue(onFailure: PushRegistration.failed) { [generation] in
             guard generation == self.generation else { return .unregistered }
-            try await store.api.send("PUT", self.path, PushDeviceInput(token: token, environment: environment))
+            let id = self.channel == .voip ? store.callPrompts.deviceId : nil
+            try await store.api.send("PUT", self.path, PushDeviceInput(token: token, environment: environment, deviceId: id))
             return .registered(token: token, at: .now)
         }
     }

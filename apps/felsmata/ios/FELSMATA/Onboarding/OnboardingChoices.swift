@@ -53,6 +53,12 @@ struct OnboardingPermissions: View {
                 }
             }
             .accessibilityIdentifier("onboarding-health")
+            Text(SettingsCopy.ladderSharing)
+                .font(.footnote).foregroundStyle(Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+                .onAppear {
+                    if store.callPrompts.choice == .undecided { store.callPrompts.choose(nil) }
+                }
             Text(store.database.owner == nil ? "見本ではiPhoneの設定は変わりません。" : "あとから設定でも選べます。")
                 .font(.footnote).foregroundStyle(Theme.text2)
         }

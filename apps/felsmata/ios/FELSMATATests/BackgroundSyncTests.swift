@@ -388,7 +388,9 @@ struct BackgroundSyncTests {
         #expect(devices.compactMap { $0.url?.path } == ["/v1/devices/push", "/v1/devices/voip", "/v1/devices/push"])
         #expect(devices.compactMap(\.httpMethod) == ["PUT", "PUT", "DELETE"])
         let bodies = try devices.map { try JSONDecoder().decode([String: String].self, from: #require($0.httpBody)) }
-        #expect(bodies == [["token": value, "environment": "sandbox"], ["token": "ca", "environment": "sandbox"], ["token": value]])
+        let id = subject.callPrompts.deviceId.uuidString.lowercased()
+        #expect(bodies == [["token": value, "environment": "sandbox"],
+                           ["token": "ca", "environment": "sandbox", "deviceId": id], ["token": value]])
         #expect(ordinary.state == .unregistered)
     }
 }

@@ -11,7 +11,10 @@ struct ReminderAccessTests {
         func actions(_ id: String) -> [String]? {
             categories.first { $0.identifier == id }?.actions.map(\.identifier)
         }
-        #expect(actions(FocusReminders.category) == [FocusReminders.startAction])
+        #expect(actions(FocusReminders.category) == [FocusReminders.startAction, FocusReminders.declineAction])
+        let focus = categories.first { $0.identifier == FocusReminders.category }
+        #expect(focus?.actions.map(\.title) == ["始める", "今はしない"])
+        #expect(focus?.actions.allSatisfy { $0.options.contains(.foreground) } == true)
         #expect(actions(EventEnd.prefix) == ["add", "call", "none"])
         #expect(actions(PlaceSuggestion.categoryID) == ["accepted", "declined"])
     }

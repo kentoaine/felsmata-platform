@@ -61,6 +61,7 @@ struct ScreenHeader<Accessory: View>: View {
                     .font(date == nil ? .title.bold() : .headline)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                if date != nil { QuietTodayButton() }
             }
             Spacer(minLength: 0)
             accessory
