@@ -10,12 +10,13 @@ export const embeddingJob = z.discriminatedUnion("kind", [
     context_kind: z.enum(["way", "fact", "place", "time"]).nullable(), confirmed_at: z.iso.datetime({ offset: true }).nullable(),
     superseded_by: z.uuid().nullable(), superseded_at: z.string().nullable(),
   }),
-  z.object({ ...embeddingClaim, kind: z.literal("task"), title: z.string(), goal: z.string().nullable() }),
+  z.object({ ...embeddingClaim, kind: z.literal("task"), task_status: z.string(), title: z.string(), goal: z.string().nullable() }),
 ]);
 const candidate = z.object({ body: z.string(), context_kind: z.enum(["place", "time", "way", "fact"]) });
+const semanticCandidate = candidate.extend({ context_kind: z.enum(["way", "fact"]) });
 export const rankingJob = z.union([
   z.object({ unchanged: z.literal(true) }),
-  z.object({ ...claim, title: z.string(), goal: z.string(), candidates: z.array(candidate).min(1).max(12) }),
+  z.object({ ...claim, task_status: z.string(), title: z.string(), goal: z.string(), candidates: z.array(semanticCandidate).min(1).max(12) }),
 ]);
 
 type Task = { title: string; goal: string | null };

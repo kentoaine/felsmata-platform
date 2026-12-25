@@ -90,7 +90,7 @@ declare job record; token uuid := gen_random_uuid();
 begin
   select j.kind, j.item_id, p.ai_consent_version, p.ai_consent_at, p.display_name, m.body,
     coalesce(m.context_kind, 'fact') context_kind, m.confirmed_at, m.superseded_by, m.superseded_at, t.title,
-    case when char_length(t.goal) <= 200 then t.goal end as goal into job
+    t.status task_status, case when char_length(t.goal) <= 200 then t.goal end as goal into job
     from fm_private.embedding_jobs j join public.fm_profiles p on p.user_id = j.user_id
     left join public.fm_memories m on j.kind = 'memory' and m.id = j.item_id and m.user_id = j.user_id and m.kind = 'long'
       and m.confirmed_at is not null and m.superseded_at is null and m.superseded_by is null

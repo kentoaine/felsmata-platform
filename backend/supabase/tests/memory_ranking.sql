@@ -36,7 +36,8 @@ begin
   update fm_tasks set status = 'open' where id = inbox;
   set local role service_role;
   job := fm_claim_embedding(null, task);
-  if job->>'goal' is distinct from '提出する' or job->>'title' is distinct from '図案を作る'
+  if job->>'task_status' is distinct from 'open'
+    or job->>'goal' is distinct from '提出する' or job->>'title' is distinct from '図案を作る'
     or not fm_finish_embedding((job->>'ticket')::uuid,model,x) then raise exception 'タスクの取得'; end if;
   if fm_claim_memory_rank(u, task) is not null then raise exception '記憶の計算中に採点開始'; end if;
   set local role authenticated;
@@ -68,7 +69,8 @@ begin
     then raise exception '予定名のキャッシュかモデルが違う'; end if;
   set local role service_role;
   job := fm_claim_memory_rank(null,task);
-  if jsonb_array_length(job->'candidates') is distinct from 12 or job#>>'{candidates,0,body}' <> '資料1'
+  if job->>'task_status' is distinct from 'open'
+    or jsonb_array_length(job->'candidates') is distinct from 12 or job#>>'{candidates,0,body}' <> '資料1'
     or job#>>'{candidates,11,body}' <> '資料12' or fm_claim_memory_rank(u,task) is not null
     then raise exception '1段目の候補・二重取得'; end if;
   previous := (job->>'ticket')::uuid;

@@ -72,7 +72,7 @@ create or replace function public.fm_claim_memory_rank(p_user_id uuid, p_task_id
 language plpgsql security definer set search_path = '' as $$
 declare job record; candidates jsonb; token uuid := gen_random_uuid();
 begin
-  select e.*, t.title, t.goal, p.ai_consent_version, p.ai_consent_at into job
+  select e.*, t.title, t.goal, t.status task_status, p.ai_consent_version, p.ai_consent_at into job
     from public.fm_task_embeddings e join public.fm_tasks t on t.id = e.task_id and t.user_id = e.user_id
     join public.fm_profiles p on p.user_id = e.user_id
     where e.rank_due_at <= now() and (p_user_id is null or p_user_id = e.user_id)
@@ -89,7 +89,7 @@ begin
   end if;
   update public.fm_task_embeddings set rank_due_at = now() + interval '2 minutes', rank_ticket = token
     where task_id = job.task_id;
-  return jsonb_build_object('ticket', token, 'title', job.title, 'goal', job.goal,
+  return jsonb_build_object('ticket', token, 'title', job.title, 'goal', job.goal, 'task_status', job.task_status,
     'ai_consent_version', job.ai_consent_version, 'ai_consent_at', job.ai_consent_at, 'candidates', candidates);
 end $$;
 

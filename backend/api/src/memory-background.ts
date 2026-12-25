@@ -16,6 +16,7 @@ async function indexRows(env: Env, service: Service, scope: Scope, signal: Abort
     const attempt = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
     const job = await service.claimEmbedding(scope, attempt);
     if (!job || !hasAIConsent(job)) return;
+    if (job.kind === "task" && job.task_status !== "open") return;
     const body = job.kind === "task" ? taskEmbeddingText(job)
       : job.confirmed_at && !job.superseded_by && !job.superseded_at && (job.context_kind === "way" || job.context_kind === "fact")
         ? job.body : undefined;
@@ -37,7 +38,7 @@ async function rankRows(env: Env, service: Service, scope: Scope, signal: AbortS
     const job = await service.claimRank(scope, attempt);
     if (!job) return;
     if ("unchanged" in job) continue;
-    if (!hasAIConsent(job)) return;
+    if (!hasAIConsent(job) || job.task_status !== "open") return;
     const scores = await scoreMemories(env, job, job.candidates, attempt);
     await service.finishRank(job.ticket, scores, attempt);
   }
@@ -54,6 +55,11 @@ export function indexAfterSave(c: Context<AppEnv>, mcpTaskId?: string) {
   if (!service || !c.env.SARASHINA_API_KEY?.trim()) return;
   const scope = mcpTaskId ? { taskId: mcpTaskId } : { userId: c.var.user.userId };
   c.executionCtx.waitUntil(processJobs(c.env, service, scope, false));
+}
+
+export async function indexTaskForDecomposition(env: Env, taskId: string, signal: AbortSignal) {
+  const service = memoryService(env);
+  if (service && env.SARASHINA_API_KEY?.trim()) await indexRows(env, service, { taskId }, signal, 1);
 }
 
 export async function catchUpMemoryIndex(env: Env) {
