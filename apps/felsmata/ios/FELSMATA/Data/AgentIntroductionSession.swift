@@ -13,6 +13,13 @@ final class AgentIntroductionSession {
         var path: String { "/v1/mcp/introductions/\(introductionID.uuidString)" }
     }
 
+    struct Candidate: Identifiable {
+        let connection: McpConnection
+        let exchange: AgentIntroduction
+        let item: AgentIntroduction.Item
+        var id: UUID { exchange.id }
+    }
+
     enum Screen: Equatable {
         case choosing
         case conversation(McpConnection, AgentIntroduction)
@@ -37,10 +44,14 @@ final class AgentIntroductionSession {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var reflected: Set<String> = []
 
-    init(store: Store, defaults: UserDefaults? = nil) {
+    init(store: Store, defaults: UserDefaults? = nil, candidate: Candidate? = nil) {
         self.store = store
         owner = store.profile?.userId
         receipts = IntroductionReceipts(owner: owner, defaults: defaults ?? (store.database.owner == nil ? nil : .standard))
+        if let candidate, choices.contains(where: { $0.id == candidate.connection.id }),
+           store.intake.introductions[candidate.connection.id] == candidate.exchange {
+            screen = .conversation(candidate.connection, candidate.exchange)
+        }
     }
 
     var isOwner: Bool {
@@ -56,6 +67,16 @@ final class AgentIntroductionSession {
     }
 
     var busy: Bool { operation != nil }
+
+    func refreshPending() async {
+        guard allowed, let receipts, receipts.hasOpenIntroductions else { return }
+        await chooseAgain()
+        for connection in choices {
+            guard let id = receipts.awaitingReply(for: connection.id) else { continue }
+            reflected = []
+            await read(Link(connectionID: connection.id, introductionID: id))
+        }
+    }
 
     func chooseAgain() async {
         guard !busy else { return }
@@ -98,13 +119,13 @@ final class AgentIntroductionSession {
         guard case .conversation(let connection, let introduction) = screen,
               introduction.current == item, !busy else { return }
         guard introduction.expiresAt > .now else {
+            forget(introduction.id, connectionID: connection.id)
             screen = .problem(.expired, nil)
             return
         }
         let link = Link(connectionID: connection.id, introductionID: introduction.id)
         let decision = Decision(topic: item.topic, accept: accept)
         await request(.answering, connectionID: connection.id, link: link) {
-            self.receipts?.remember(introduction.id, connection: connection.id, expiresAt: introduction.expiresAt)
             let updated: AgentIntroduction = try await self.store.api.send("PATCH", link.path, decision)
             guard let result = updated.items.first(where: { $0.topic == item.topic }),
                   result.answer != .pending, (result.answer == .declined) != accept else {
@@ -167,6 +188,13 @@ final class AgentIntroductionSession {
         return connection
     }
 
+    private func forget(_ id: UUID, connectionID: UUID) {
+        receipts?.confirmed(id, connection: connectionID)
+        if store.intake.introductions[connectionID]?.id == id {
+            store.intake.introductions.removeValue(forKey: connectionID)
+        }
+    }
+
     private func request(_ action: Operation, connectionID: UUID, link: Link? = nil,
                          perform: () async throws -> AgentIntroduction?) async {
         guard !busy, !Task.isCancelled, verifiedConnection(connectionID) != nil else { return }
@@ -177,34 +205,41 @@ final class AgentIntroductionSession {
             let reply = try await perform()
             guard generation == current, !Task.isCancelled, verifiedConnection(connectionID) != nil else { return }
             guard let reply else {
-                if let link { receipts?.confirmed(link.introductionID, connection: connectionID) }
+                if let link { forget(link.introductionID, connectionID: connectionID) }
                 screen = .ended
                 return
             }
             guard link == nil || reply.id == link?.introductionID else {
+                store.intake.introductions.removeValue(forKey: connectionID)
                 screen = .problem(.invalidResponse, nil)
                 return
             }
             guard reply.expiresAt > .now else {
-                receipts?.confirmed(reply.id, connection: connectionID)
+                forget(reply.id, connectionID: connectionID)
                 screen = .problem(.expired, nil)
                 return
             }
             await reflect(reply, generation: current)
             guard generation == current, !Task.isCancelled, let connection = verifiedConnection(connectionID) else { return }
-            if !refreshFailed { receipts?.confirmed(reply.id, connection: connectionID) }
+            if reply.phase == .done && !refreshFailed {
+                forget(reply.id, connectionID: connectionID)
+            } else {
+                receipts?.remember(reply.id, connection: connectionID, expiresAt: reply.expiresAt)
+                store.intake.introductions[connectionID] = reply.current == nil ? nil : reply
+            }
             screen = .conversation(connection, reply)
         } catch {
             guard generation == current, !Task.isCancelled else { return }
             switch error {
             case APIClient.Failure.signedOut:
+                store.intake.introductions.removeValue(forKey: connectionID)
                 screen = .problem(.signedOut, nil)
             case APIClient.Failure.server(403, _):
-                if let link { receipts?.confirmed(link.introductionID, connection: connectionID) }
+                if let link { forget(link.introductionID, connectionID: connectionID) }
                 screen = .problem(.permission, nil)
                 await refreshConsent(generation: current)
             case APIClient.Failure.server(404, _), APIClient.Failure.server(410, _):
-                if let link { receipts?.confirmed(link.introductionID, connection: connectionID) }
+                if let link { forget(link.introductionID, connectionID: connectionID) }
                 screen = .problem(.expired, nil)
                 await refreshConsent(generation: current)
             case APIClient.Failure.server(409, _):
@@ -241,5 +276,17 @@ final class AgentIntroductionSession {
         guard generation == current, allowed, !Task.isCancelled else { return }
         refreshFailed = !updated
         if updated { reflected.formUnion(changed.map(\.topic)) }
+    }
+}
+
+extension Store {
+    var introductionCandidates: [AgentIntroductionSession.Candidate] {
+        guard !intake.introductions.isEmpty, let profile, profile.allowsAdditionalAI, !schedulingStopped,
+              database.owner == nil || database.owner == profile.userId else { return [] }
+        return preparationConnections.compactMap { connection in
+            guard connection.canIntroduce == true, let exchange = intake.introductions[connection.id],
+                  exchange.expiresAt > .now, let item = exchange.current else { return nil }
+            return .init(connection: connection, exchange: exchange, item: item)
+        }
     }
 }

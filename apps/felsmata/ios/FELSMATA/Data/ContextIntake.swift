@@ -41,9 +41,9 @@ final class ContextIntake {
     var share = Draft()
     fileprivate(set) var shared: [SharedInbox.Entry] = []
     fileprivate(set) var pending: [ContextItem] = []
+    var introductions: [UUID: AgentIntroduction] = [:]
     fileprivate(set) var replying: UUID?
     fileprivate(set) var failedReply: UUID?
-    /// 文章から何かを受け取った回数。タスク画面はこれを見て、届いた物が見える位置に戻る。
     fileprivate(set) var receipts = 0
     @ObservationIgnored fileprivate var revision = 0
 
@@ -142,6 +142,7 @@ extension Store {
     /// 端末の記録を消すときとログアウトのときに、渡しかけの文章も残さない。
     func eraseIntake() throws {
         IntroductionReceipts(owner: database.owner)?.clear()
+        intake.introductions.removeAll()
         intake.paste = ContextIntake.Draft()
         intake.share = ContextIntake.Draft()
         intake.shared = []

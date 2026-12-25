@@ -34,6 +34,9 @@ final class Store {
     var profile: ProfileDTO? {
         didSet {
             updateFocusPlaceAccess()
+            if profile?.allowsAdditionalAI != true || oldValue?.userId != profile?.userId {
+                intake.introductions.removeAll()
+            }
             if profile?.allowsAdditionalAI == false { IntroductionReceipts(owner: database.owner)?.clear() }
         }
     }
