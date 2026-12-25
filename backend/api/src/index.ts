@@ -12,6 +12,7 @@ import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
 import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
+import { groupLoad } from "./routes/group-load";
 import { groupMeetings } from "./routes/group-meetings";
 import { consentPath, draftPath, groupMuripo } from "./routes/group-muripo";
 import { groupMyTasks } from "./routes/group-my-tasks";
@@ -38,6 +39,7 @@ import { sweepConversations } from "./voice-cleanup";
 export { CallScheduler } from "./scheduler";
 
 const groupApi = new Hono<AppEnv>()
+  .route("/", groupLoad)
   .route("/", groupMeetings)
   .route("/", groupMuripo)
   .route("/", groupMyTasks)

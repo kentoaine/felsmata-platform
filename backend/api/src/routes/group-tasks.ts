@@ -4,6 +4,7 @@ import type { AppEnv } from "../auth";
 import type { Db } from "../db";
 import { loadGroupConditions } from "../group-conditions";
 import { checkListLimit, groupFilter, groupParam, noStore, one, validate } from "../group-http";
+import { assignee, openTask, openTeamTasks } from "../group-load";
 import { HttpError, withinDeadline } from "../http";
 import { indexAfterSave } from "../memory-background";
 import { suggestDistribution } from "../task-distribution";
@@ -28,12 +29,10 @@ const taskRow = z.object({
   id: uuid, group_id: uuid, title: z.string(), scope: scopes, type_id: uuid, status: statuses,
   start_at: date, due_at: date, created_by: uuid, created_at: timestamp, completed_at: timestamp.nullable(),
 });
-const assignee = z.strictObject({ user_id: uuid });
 const assignment = assignee.extend({ if_unassigned: z.boolean().optional() });
 const requestTask = assignee.extend({ id: uuid.toLowerCase() });
 const requestReply = z.strictObject({ status: z.enum(["accepted", "declined", "withdrawn"]) });
 const noQuery = validate("query", z.strictObject({}));
-const openTask = z.strictObject({ id: uuid, due_at: date, assignments: z.array(assignee) });
 const distribution = z.strictObject({
   suggestions: z.array(z.discriminatedUnion("reason", [
     z.strictObject({ task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks") }),
@@ -113,9 +112,7 @@ export const groupTasks = new Hono<AppEnv>()
     // 共有関数は担当の追加と同じ fm_group_role(group_id, true) を確かめ、在籍中の全員を返す。
     const members = await loadGroupConditions(c.var.db, groupId);
     checkListLimit(members);
-    const query = "select=id,due_at,assignments:fm_group_task_assignments(user_id)"
-      + `&${groupFilter(groupId)}&scope=eq.team&status=in.(todo,doing)&order=id.asc`;
-    const tasks = await c.var.db.selectAll("fm_group_tasks", query, openTask);
+    const tasks = await openTeamTasks(c.var.db, groupId);
     const [requests, options] = await Promise.all([
       pendingRequests(c.var.db, groupId, tasks),
       c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, z.array(z.strictObject({ task_id: uuid, user_ids: z.array(uuid) }))),
