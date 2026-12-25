@@ -174,6 +174,28 @@ describe("分解の検査と一度だけの直し", () => {
     expect(state.rpcBodies).toEqual([]);
   });
 
+  it("表記ゆれを統合すると消えてしまう循環も修正の対象にする", async () => {
+    const state = setup({ answer: { ...simple, nodes: [
+      action("a", "設問を抜き出す", null, { after: [] }),
+      action("alias", " 設問を抜き出す ", null, { after: ["draft"] }),
+      action("draft", "回答の下書きを作る", null, { after: ["alias"] }),
+    ] } });
+    const task = await (await state.post("/tasks", { title: "資料" })).json<TaskWithTree>();
+    expect(task.decompose_failed).toBe(true);
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(state.rpcBodies).toEqual([]);
+  });
+
+  it("元の出力は循環しなくても、表記ゆれを統合して自分を待つ行動になるなら保存しない", async () => {
+    const state = setup({ answer: { ...simple, nodes: [
+      action("a", "図Ａを描く", null, { after: ["alias"] }), action("alias", "図Aを描く", null, { after: [] }),
+    ] } });
+    await state.post("/tasks", { title: "資料" });
+    expect(state.model).toHaveBeenCalledTimes(2);
+    expect(messages(state.model.mock.calls[1]?.[1])[2]?.content).toContain("dependency_cycle");
+    expect(state.rpcBodies).toEqual([]);
+  });
+
   it("確定した行動と、統合した重複の行動を参照でき、修正依頼に内部 ID を出さない", async () => {
     const row = taskRow();
     const fixed = fakeNode(row, "原稿を確認する", { origin: "user" });

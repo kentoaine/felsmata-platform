@@ -118,10 +118,15 @@ export function vagueAction(title: string) {
   return /^(?:調べる|進める|やる|取りかかる|まとめる|見直す|(?:準備|作業|対応|確認|検討|調査|整理)する)$/u.test(key);
 }
 
+const dependencyCycle: Violation = {
+  code: "dependency_cycle", path: "nodes",
+  fix: "依存の循環を解いてください。after が null なら木の順で前の全行動に依存し、[] なら独立です。",
+};
+
 function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[]) {
   const { nodes, brief } = tree;
   const issues: Violation[] = [];
-  const all = [...nodes, ...fixed];
+  const all = [...fixed, ...nodes];
   const byKey = new Map(all.map(node => [node.key, node]));
   if (byKey.size !== all.length) issues.push({ code: "duplicate_key", path: "nodes", fix: "fixed も含めて key を一意にしてください。" });
   if (!validCriteria(tree.goal)) issues.push({ code: "goal", path: "goal", fix: "完了の基準を見積もりや助言を含まない一文にしてください。" });
@@ -157,6 +162,13 @@ function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[]) {
       }
       current = parent;
     }
+  }
+  if (!issues.length && nodes.some(node => node.work?.after?.length)) {
+    const original = pendingActions(all.map((node, position) => ({
+      id: node.key, parent_id: node.parentKey, is_action: node.isAction, position, done_at: null,
+      after: "work" in node ? node.work?.after : [],
+    })));
+    if (hasDependencyCycle(original)) issues.push(dependencyCycle);
   }
   return issues;
 }
@@ -334,9 +346,7 @@ export function prepareTree(
       violations.push({ code: "duplicate_dependency", path: "nodes", fix: "同じ行動を複数の key で指定しないでください。" });
     }
   }
-  if (hasDependencyCycle(orderedActions(task, keep, add))) {
-    violations.push({ code: "dependency_cycle", path: "nodes", fix: "依存の循環を解いてください。after が null なら木の順で前の全行動に依存し、[] なら独立です。" });
-  }
+  if (hasDependencyCycle(orderedActions(task, keep, add))) violations.push(dependencyCycle);
   const nodes = fitToPhases(add, [...keep], phases);
   if (nodes.reduce((sum, n) => sum + (n.minutes ?? 0), 0) > TREE_LIMITS.minutes) violations.push(tooLarge);
   return { nodes, violations };
