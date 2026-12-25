@@ -91,3 +91,68 @@ it("候補なしと対象タスクなしを区別する", () => {
   expect(suggest([], [member("x")])).toEqual([]);
   expect(suggest([task("a", null, "x")], [member("x", 1)])).toEqual([]);
 });
+
+const normal = (userId: string, openTasks = 0): Member => ({ ...member(userId, openTasks), meetingMinutes: 180, load: "normal" });
+const history = (accepted: Record<string, number>, experienced: Record<string, string[]> = {}) =>
+  ({ accepted: new Map(Object.entries(accepted)), experienced: new Map(Object.entries(experienced)) });
+function suggestWith(record: ReturnType<typeof history>, members: Member[], tasks = [task("a")],
+  requests: { task_id: string; user_id: string }[] = []) {
+  return suggestDistribution({ week, tasks, members }, requests, undefined, record).suggestions;
+}
+
+it("負荷が同じなら、持っているタスクの数より先に、直近の引き受けが少ない人を選ぶ", () => {
+  expect(suggestWith(history({ x: 2, y: 1 }), [member("x"), member("y", 3)]))
+    .toEqual([suggestion("a", "y", ["light_week", "fewer_recent_requests"])]);
+  expect(suggestWith(history({ x: 1 }), [member("x"), member("y")]))
+    .toEqual([suggestion("a", "y", ["light_week", "fewer_recent_requests", "fewest_tasks"])]);
+});
+
+it("今週が軽い人と、締切の週に締切が少ない人は、引き受けが多くても先に選ぶ", () => {
+  expect(suggestWith(history({ x: 9 }), [member("x"), normal("y")]))
+    .toEqual([suggestion("a", "x", ["light_week", "fewest_tasks"])]);
+  const tasks = [task("a", "2026-12-28"), task("b", "2026-12-29", "y")];
+  expect(suggestWith(history({ x: 9 }), [member("x", 2), member("y", 1)], tasks))
+    .toEqual([suggestion("a", "x", ["light_week", "few_due_in_week"])]);
+});
+
+it("引き受けが少ない人にも提案と返答待ちを数え、一人に集めない", () => {
+  const tasks = ["a", "b", "c", "d"].map(id => task(id));
+  const fair = ["light_week", "fewer_recent_requests", "fewest_tasks"];
+  expect(suggestWith(history({ y: 1 }), [member("x"), member("y")], tasks))
+    .toEqual([suggestion("a", "x", fair), suggestion("b", "y"), suggestion("c", "x", fair), suggestion("d", "y")]);
+  expect(suggestWith(history({ y: 1 }), [normal("x"), normal("y", 5)], tasks.slice(0, 3),
+    [{ task_id: "a", user_id: "x" }, { task_id: "b", user_id: "x" }]))
+    .toEqual([suggestion("c", "y", ["fewer_recent_requests"])]);
+});
+
+it("経験は持っているタスクが同じときだけ順番に効き、経験のある人の一覧は選ばれない人も含めて返す", () => {
+  const record = history({}, { a: ["y", "z"] });
+  const listed = { experienced_user_ids: ["y", "z"] };
+  expect(suggestWith(record, [member("x"), member("y"), member("z", 0, "low")]))
+    .toEqual([{ ...suggestion("a", "y", ["light_week", "fewest_tasks", "done_same_type"]), ...listed }]);
+  expect(suggestWith(record, [member("x"), member("y", 1), member("z", 0, "low")]))
+    .toEqual([{ ...suggestion("a", "x"), ...listed }]);
+  expect(suggestWith(record, [member("z", 0, "low")]))
+    .toEqual([{ task_id: "a", user_id: null, reason: "no_candidate", ...listed }]);
+});
+
+it("引き受けの件数も経験も全員が同じなら、新しい理由を出さず順番も変えない", () => {
+  const members = [member("x"), member("y", 2)];
+  const tasks = [task("a"), task("b"), task("c")];
+  const before = suggest(tasks, members);
+  expect(suggestWith(history({ x: 3, y: 3 }), members, tasks)).toEqual(before);
+  expect(suggestWith(history({ x: 3, y: 3 }, { a: ["x", "y"] }), members).map(row => "reasons" in row && row.reasons))
+    .toEqual([["light_week", "fewest_tasks"]]);
+  expect(suggestWith(history({ z: 5 }, { a: ["z"] }), [member("x"), member("z", 0, "low")]).map(row => "reasons" in row && row.reasons))
+    .toEqual([["light_week", "fewest_tasks"]]);
+});
+
+it("引き受け・返答待ち・担当数がどう食い違っても、選んだ理由が一つは残る", () => {
+  const counts = [0, 1, 2];
+  for (const accepted of counts) for (const waiting of counts) for (const openTasks of counts) for (const due_at of [null, week.end]) {
+    const pending = Array.from({ length: waiting }, (_, index) => task(`w${String(index)}`));
+    const rows = suggestWith(history({ y: accepted }), [normal("x"), normal("y", openTasks)], [...pending, task("a", due_at), task("b")],
+      pending.map(({ id }) => ({ task_id: id, user_id: "x" })));
+    expect(rows.map(row => "reasons" in row && row.reasons.length > 0)).toEqual([true, true]);
+  }
+});

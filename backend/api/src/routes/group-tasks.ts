@@ -35,12 +35,18 @@ const requestTask = assignee.extend({ id: uuid.toLowerCase() });
 const requestReply = z.strictObject({ status: z.enum(["accepted", "declined", "withdrawn"]) });
 const noQuery = validate("query", z.strictObject({}));
 const distributionQuery = z.strictObject({ details: z.literal("1").optional() });
+const people = z.array(uuid);
+const taskPeople = z.array(z.strictObject({ task_id: uuid, user_ids: people }));
+const distributionHistory = z.strictObject({
+  accepted: z.array(z.strictObject({ user_id: uuid, count: z.int().positive() })), experienced: taskPeople,
+});
 const distribution = z.strictObject({
   suggestions: z.array(z.discriminatedUnion("reason", [
     z.strictObject({
       task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks"), reasons: z.array(z.enum(selectionReasons)).nonempty(),
+      experienced_user_ids: people.optional(),
     }),
-    z.strictObject({ task_id: uuid, user_id: z.null(), reason: z.literal("no_candidate") }),
+    z.strictObject({ task_id: uuid, user_id: z.null(), reason: z.literal("no_candidate"), experienced_user_ids: people.optional() }),
   ])),
   shortfall: z.strictObject({ count: z.int().positive(), actions: z.array(z.enum(reviewActions)).nonempty() }).optional(),
 });
@@ -116,13 +122,17 @@ export const groupTasks = new Hono<AppEnv>()
     const { groupId } = c.req.valid("param");
     const zone = c.env.TIME_ZONE;
     const load = await weeklyLoadWithTasks(c.var.db, groupId, localDate(Date.now(), zone), zone);
-    const [requests, options] = await Promise.all([
+    const [requests, options, { accepted, experienced }] = await Promise.all([
       pendingRequests(c.var.db, groupId, load.tasks),
-      c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, z.array(z.strictObject({ task_id: uuid, user_ids: z.array(uuid) }))),
+      c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, taskPeople),
+      c.var.db.rpc("fm_group_distribution_history", { p_group_id: groupId }, distributionHistory),
     ]);
     if (requests === null) throw new HttpError(503, "requests_unavailable");
     const available = new Map(options.map(option => [option.task_id, new Set(option.user_ids)]));
-    const result = distribution.parse(suggestDistribution(load, requests ?? [], available));
+    const result = distribution.parse(suggestDistribution(load, requests ?? [], available, {
+      accepted: new Map(accepted.map(({ user_id, count }) => [user_id, count])),
+      experienced: new Map(experienced.map(({ task_id, user_ids }) => [task_id, user_ids])),
+    }));
     if (c.req.valid("query").details) return c.json(result);
     return c.json({ suggestions: result.suggestions.map(({ task_id, user_id, reason }) => ({ task_id, user_id, reason })) });
   })
