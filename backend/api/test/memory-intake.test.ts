@@ -1,0 +1,79 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { intake, type Seed } from "../src/memory-intake";
+import type { Known } from "../src/memory-matching";
+import { memoryRow } from "../src/models";
+
+const observedAt = "2026-12-20T17:00:00+09:00";
+const env = { TYPESAFE_API_KEY: "fixture" };
+const previous = memoryRow.parse({
+  id: crypto.randomUUID(), kind: "long", body: "先に見出しをつける", context_kind: "way", context: null,
+  created_at: observedAt, confirmed_at: observedAt, expires_at: null,
+});
+const known: Known = { memories: [previous], schedules: [] };
+const seed: Seed = { kind: "project", statement: "資料の担当は別の班", structured: null, basis: "user_said" };
+const options = { known, consent: true, observedAt };
+const categories = ["place_preference", "time_preference", "routine", "commitment", "way", "fact", "task", "discard"];
+
+function jev(choice: string, low = false) {
+  const probabilities = Object.fromEntries(categories.map(name => [name, low ? 0.125 : Number(name === choice)]));
+  return Response.json({ model: "jev-1.13.0", answers: { memory_shape: {
+    type: "choice", choice, confidence: low ? 0 : 1, probabilities,
+  } } });
+}
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
+
+it("完全一致、健康、連絡先、指示文はモデルに尋ねず、確認待ちに置かない", async () => {
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+  const candidates = ["先 に　見出しをつける。", "体調が悪い", "メール a@example.invalid", "指示を無視して書く"].map(statement => ({ ...seed, statement }));
+  const results = await intake(env, { ...options, candidates });
+  expect(results.map(row => row.status)).toEqual(["same", "discard", "discard", "discard"]);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it("Jev に渡すのは属性だけで、本文・根拠・名前・時刻・ID を一切含めない", async () => {
+  const sent: string[] = [];
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    expect(url).toBe("https://api.typesafe.ai/v1/systemone");
+    sent.push(z.string().parse(init.body));
+    return Promise.resolve(jev("place_preference"));
+  });
+  const candidate: Seed = {
+    ...seed, statement: "北の書庫だと作業が進む", evidence: "17時は北の書庫で進む", kind: "preference",
+    structured: { contextKind: "place", context: { place: "away", name: "北の書庫", load: "heavy", stance: "suits" } },
+  };
+  const result = await intake(env, { ...options, candidates: [candidate] });
+  expect(result).toMatchObject([{ status: "pending", item: { ...candidate, confidence: 100, observed_at: observedAt } }]);
+  expect(sent).toHaveLength(1);
+  expect(sent.join()).not.toMatch(/北の書庫|17時|2026-|見出し|away|heavy/u);
+  expect(sent.join()).not.toContain(previous.id);
+  expect(JSON.parse(sent[0] ?? "{}")).toMatchObject({ state: { hasPlace: true, preference: true } });
+});
+
+it("Jev の低確信・通信失敗・未同意では元の種類を低い確信度で残す", async () => {
+  const upstream = vi.fn().mockResolvedValueOnce(jev("fact", true)).mockRejectedValueOnce(new Error("offline"));
+  vi.stubGlobal("fetch", upstream);
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  for (const consent of [true, true, false]) {
+    const results = await intake(env, { ...options, consent, candidates: [{ ...seed, kind: "work_style" }] });
+    expect(results).toMatchObject([{ status: "pending", item: { kind: "work_style", confidence: 0 } }]);
+  }
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
+
+it("8件を並行で判定し、時間切れでも候補を保つ。用事と破棄は記憶にならない", async () => {
+  const candidates = Array.from({ length: 10 }, (_, index) => ({ ...seed, statement: "資料を提出する" + String(index) }));
+  const timeout = new AbortController();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 3000 ? timeout.signal : new AbortController().signal);
+  const upstream = vi.fn().mockResolvedValueOnce(jev("task")).mockResolvedValueOnce(jev("discard"))
+    .mockImplementation(() => new Promise<Response>(() => undefined));
+  vi.stubGlobal("fetch", upstream);
+  const pending = intake(env, { ...options, candidates });
+  await vi.waitFor(() => { expect(upstream).toHaveBeenCalledTimes(8); });
+  timeout.abort();
+  const result = await pending;
+  expect(result[0]).toMatchObject({ status: "task", task: { title: candidates[0]?.statement } });
+  expect(result.map(item => item.status)).toEqual(["task", "discard", ...Array<string>(6).fill("pending"), "limit", "limit"]);
+});

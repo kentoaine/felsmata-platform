@@ -10,6 +10,7 @@ interface ChoicePrompt<Choice extends string> {
 interface Question<C extends string, S extends z.ZodType> extends ChoicePrompt<C> {
   name: string;
   state: S;
+  onConfidence?: (confidence: number) => void;
 }
 interface Questions<C extends string, S extends z.ZodType> {
   state: S;
@@ -80,6 +81,7 @@ export async function askChoice<C extends string, S extends z.ZodType>(
         const selected = answers[name];
         const choice = selected && validatedChoice(selected, criteria);
         if (!choice) return;
+        if ("name" in question) question.onConfidence?.(selected.confidence);
         choices[name] = choice;
       }
       return "name" in question ? choices[question.name] : choices;

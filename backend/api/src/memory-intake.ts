@@ -1,0 +1,127 @@
+import { z } from "zod";
+import { commitment, contextBasis, contextKind, contextText, preference, quotable, routine } from "./context-items";
+import type { Env } from "./env";
+import { withinDeadline } from "./http";
+import { askChoice } from "./jev";
+import type { Replacement } from "./memory-context";
+import { activeMemory, matchPreference, matchSchedule, memoryKey, type Known, type Match } from "./memory-matching";
+
+export const MAX_INTAKE = 8;
+type Calendar = z.infer<typeof routine> | z.infer<typeof commitment>;
+type Preference = z.infer<typeof preference>;
+export type Seed = {
+  kind: z.infer<typeof contextKind> | "task";
+  statement: string;
+  structured: Preference | Calendar | null;
+  basis: z.infer<typeof contextBasis>;
+  evidence?: string | null;
+  due_at?: string | null;
+  reference_hash?: string;
+  match?: Match;
+};
+export type Pending = Omit<Seed, "kind" | "match" | "due_at"> & {
+  kind: z.infer<typeof contextKind>;
+  confidence: number;
+  observed_at: string;
+  replacement?: Replacement;
+};
+type Outcome =
+  | { status: "discard" | "same" | "limit" }
+  | { status: "task"; task: { title: string; due_at: string | null; evidence: string | null } }
+  | { status: "pending"; item: Pending };
+
+const criteria = {
+  place_preference: "場所の区分で向き不向きが違う",
+  time_preference: "時間帯で向き不向きが違う",
+  routine: "繰り返し時間を空ける予定",
+  commitment: "一度だけ時間を空ける予定",
+  way: "本人の作業の進め方に関する継続的な好み",
+  fact: "今後の作業にも関係する事実",
+  task: "本人がこれから行う用事",
+  discard: "一時的で計画に残す必要がない",
+};
+type Shape = keyof typeof criteria;
+const features = z.strictObject({
+  timing: z.enum(["fixed", "window", "unspecified"]),
+  repeats: z.boolean(), hasPlace: z.boolean(), preference: z.boolean(), method: z.boolean(),
+  actionable: z.boolean(), durable: z.boolean(), basis: contextBasis,
+});
+type Jev = Pick<Env, "TYPESAFE_API_KEY" | "JEV_MODEL">;
+
+function kindOf(seed: Seed): Shape {
+  switch (seed.kind) {
+    case "preference": return preference.safeParse(seed.structured).data?.contextKind === "place" ? "place_preference" : "time_preference";
+    case "work_style": return "way";
+    case "project": return "fact";
+    default: return seed.kind;
+  }
+}
+
+async function shapeOf(env: Jev, seed: Seed, consent: boolean) {
+  const kind = kindOf(seed);
+  let confidence = 0;
+  if (!consent || !env.TYPESAFE_API_KEY?.trim()) return { kind, confidence };
+  const chosen = await withinDeadline(3000, () => askChoice(env, {
+    name: "memory_shape", criteria, state: features,
+    instructions: "取り出した候補の区分から、本人に何として確認するかを一つ選ぶ。固定の予定、作業の向き不向き、個別の用事を区別する。",
+    onConfidence: value => { confidence = Math.round(value * 100); },
+  }, (): z.infer<typeof features> => ({
+    timing: kind === "routine" || kind === "commitment" ? "fixed" : kind === "time_preference" ? "window" : "unspecified",
+    repeats: kind === "routine", hasPlace: kind === "place_preference", preference: seed.kind === "preference", method: kind === "way",
+    actionable: kind === "task", durable: kind !== "task" && kind !== "commitment", basis: seed.basis,
+  })));
+  if (!chosen) return { kind, confidence: 0 };
+  if (chosen !== kind && chosen !== "discard" && (seed.structured || !["way", "fact", "task"].includes(chosen))) {
+    return { kind, confidence: 0 };
+  }
+  return { kind: chosen, confidence };
+}
+
+function checkedContext(kind: Shape, seed: Seed, known: Known) {
+  const { statement, structured } = seed;
+  if (kind === "place_preference" || kind === "time_preference") {
+    const value = preference.safeParse(structured).data;
+    if (!value || (value.contextKind === "place" && value.context.name && !quotable(value.context.name))) return;
+    return { kind: "preference", structured: value, match: matchPreference(value, known.memories) } as const;
+  }
+  if (kind === "routine" || kind === "commitment") {
+    if (structured === null) return { kind, structured, match: undefined };
+    if (kind === "routine") {
+      const value = routine.safeParse(structured).data;
+      if (value) return { kind, structured: value, match: matchSchedule({ kind, statement, structured: value }, known.schedules) };
+    } else {
+      const value = commitment.safeParse(structured).data;
+      if (value) return { kind, structured: value, match: matchSchedule({ kind, statement, structured: value }, known.schedules) };
+    }
+    return;
+  }
+  return { kind: kind === "way" ? "work_style" : "project", structured: null, match: seed.match } as const;
+}
+
+type Intake = { candidates: readonly (Seed | null)[]; known: Known; observedAt: string; consent: boolean };
+
+export async function intake(env: Jev, { candidates, known, observedAt, consent }: Intake): Promise<Outcome[]> {
+  const seen = new Set(known.memories.filter(activeMemory).map(row => memoryKey(row.body)));
+  return Promise.all(candidates.map(async (seed, index): Promise<Outcome> => {
+    if (index >= MAX_INTAKE) return { status: "limit" };
+    if (!seed || !contextText(seed.statement) || !seed.statement.trim() || seed.statement.length > 200
+      || (seed.evidence && !quotable(seed.evidence)) || seed.match === "discard") return { status: "discard" };
+    const key = memoryKey(seed.statement) + (seed.kind === "routine" || seed.kind === "commitment" ? JSON.stringify(seed.structured) : "");
+    if (seen.has(key) || seed.match === "same") return { status: "same" };
+    seen.add(key);
+    const { kind, confidence } = await shapeOf(env, seed, consent);
+    const { statement, evidence, basis, reference_hash } = seed;
+    if (kind === "discard") return { status: "discard" };
+    if (kind === "task") {
+      if (statement.length > 120) return { status: "discard" };
+      return { status: "task", task: { title: statement, due_at: seed.due_at ?? null, evidence: evidence ?? null } };
+    }
+    const row = checkedContext(kind, seed, known);
+    if (!row || row.match === "discard") return { status: "discard" };
+    if (row.match === "same") return { status: "same" };
+    return { status: "pending", item: {
+      kind: row.kind, structured: row.structured, statement, evidence, basis, reference_hash,
+      confidence, observed_at: observedAt, replacement: row.match,
+    } };
+  }));
+}
