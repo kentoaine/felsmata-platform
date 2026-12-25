@@ -8,7 +8,8 @@ const MAX_PAGES = 3;
 const ID = /^[A-Za-z0-9_-]{1,128}$/;
 const TERMINAL = new Set(["done", "failed"]);
 
-type VoiceEnv = Pick<Env, "ELEVENLABS_API_KEY" | "ELEVENLABS_AGENT_ID">;
+type VoiceEnv = Pick<Env, "ELEVENLABS_API_KEY" | "ELEVENLABS_AGENT_ID" | "ELEVENLABS_SUMMARY_AGENT_ID"
+  | "ELEVENLABS_CALL_BRAIN_AGENT_ID" | "ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID">;
 type Fetcher = (input: string, init: RequestInit) => Promise<Response>;
 
 const page = z.object({
@@ -42,10 +43,7 @@ export async function deleteConversation(env: VoiceEnv, conversationId: string, 
  * このエージェントの終わった会話を古い順に集めてから消す。消しながら一覧をめくると順番がずれるので、先に集める。
  * 一覧には本文を含めない要求を出し、id・エージェント・状態だけを読む。
  */
-export async function sweepConversations(env: VoiceEnv, fetcher: Fetcher = (input, init) => fetch(input, init)): Promise<{ deleted: number; failed: number }> {
-  const agentId = env.ELEVENLABS_AGENT_ID;
-  if (!ID.test(agentId)) return { deleted: 0, failed: 0 };
-  const ids: string[] = [];
+async function collectConversations(env: VoiceEnv, fetcher: Fetcher, agentId: string, ids: Set<string>) {
   let cursor: string | null | undefined;
   for (let index = 0; index < MAX_PAGES; index++) {
     const url = new URL(CONVERSATIONS);
@@ -67,14 +65,23 @@ export async function sweepConversations(env: VoiceEnv, fetcher: Fetcher = (inpu
     }
     for (const row of parsed.data.conversations) {
       // 一覧の絞り込みが効かなくても、別のエージェントの会話と、まだ続いている会話には触れない。
-      if (row.agent_id === agentId && TERMINAL.has(row.status) && ID.test(row.conversation_id)) ids.push(row.conversation_id);
+      if (row.agent_id === agentId && TERMINAL.has(row.status) && ID.test(row.conversation_id)) ids.add(row.conversation_id);
     }
     cursor = parsed.data.next_cursor;
     if (!parsed.data.has_more || !cursor) break;
+  }
+}
+
+export async function sweepConversations(env: VoiceEnv, fetcher: Fetcher = (input, init) => fetch(input, init)): Promise<{ deleted: number; failed: number }> {
+  const agents = new Set([env.ELEVENLABS_AGENT_ID, env.ELEVENLABS_SUMMARY_AGENT_ID,
+    env.ELEVENLABS_CALL_BRAIN_AGENT_ID, env.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID].map(value => value?.trim()));
+  const ids = new Set<string>();
+  for (const agent of agents) {
+    if (agent && ID.test(agent)) await collectConversations(env, fetcher, agent, ids);
   }
   let deleted = 0;
   for (const id of ids) {
     if (await deleteConversation(env, id, fetcher)) deleted++;
   }
-  return { deleted, failed: ids.length - deleted };
+  return { deleted, failed: ids.size - deleted };
 }

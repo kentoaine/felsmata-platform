@@ -41,6 +41,42 @@ describe("ElevenLabs に残った通話の記録を消す", () => {
     expect(requests.every((request) => request.redirect === "manual")).toBe(true);
   });
 
+  it("既定と通話用の終了済みの会話を両方消し、空と重複と処理中は除く", async () => {
+    const { fetcher, requests } = fakeVoice([{
+      conversations: [row("a"), row("b", "done", "brain"), row("c", "processing", "brain"), row("d", "done", "other")],
+      has_more: false,
+    }]);
+    const settings = { ...env, ELEVENLABS_SUMMARY_AGENT_ID: " ", ELEVENLABS_CALL_BRAIN_AGENT_ID: "brain",
+      ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID: " brain " };
+    expect(await sweepConversations(settings, fetcher)).toEqual({ deleted: 2, failed: 0 });
+    const lists = requests.filter(r => r.method === "GET");
+    expect(lists.map(r => r.url.searchParams.get("agent_id"))).toEqual(["agent_1", "brain"]);
+    expect(lists.every(r => r.url.searchParams.get("summary_mode") === "exclude")).toBe(true);
+    expect(requests.filter(r => r.method === "DELETE").map(r => r.url.pathname.split("/").pop())).toEqual(["a", "b"]);
+  });
+
+  it("一覧取得が途中で失敗しても、別のエージェントの先頭ページから続ける", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const settings = { ...env, ELEVENLABS_SUMMARY_AGENT_ID: "summary", ELEVENLABS_CALL_BRAIN_AGENT_ID: "brain",
+      ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID: "short" };
+    const agents: (string | null)[] = [];
+    const { fetcher, requests } = fakeVoice([{
+      conversations: [row("s", "done", "summary"), row("b", "done", "brain"), row("c", "failed", "short")], has_more: false,
+    }]);
+    const result = await sweepConversations(settings, (url, init) => {
+      if (init.method === "GET") {
+        const agent = new URL(url).searchParams.get("agent_id");
+        agents.push(agent);
+        if (agent === "summary") return Promise.reject(new Error("unavailable"));
+      }
+      return fetcher(url, init);
+    });
+    expect(agents).toEqual(["agent_1", "summary", "brain", "short"]);
+    expect(result).toEqual({ deleted: 2, failed: 0 });
+    expect(requests.filter(r => r.method === "DELETE").map(r => r.url.pathname.split("/").pop())).toEqual(["b", "c"]);
+    expect(log.mock.calls).toEqual([["ElevenLabs", "conversations", 0]]);
+  });
+
   it("消せなかった会話は数え、状態だけを記録する", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { fetcher } = fakeVoice([{ conversations: [row("a"), row("b")], has_more: false }], (id) => (id === "a" ? 429 : 404));
