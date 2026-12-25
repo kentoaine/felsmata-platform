@@ -198,7 +198,7 @@ it("不明な名前と壊れた引数を直せる形で返し、道具を2段で
   expect(result.tools).toEqual([]);
 });
 
-it("試算の結果が1.5秒を超えた場合は捨て、後で確かめると伝える", async () => {
+it("試算の結果が1.5秒を超えた場合は捨て、アプリの今日に案内する", async () => {
   const { turn, brain, records } = await liveCall();
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelTool("try_plan", { task: "t1", kind: "postpone" }));
   const now = Date.now();
@@ -211,6 +211,7 @@ it("試算の結果が1.5秒を超えた場合は捨て、後で確かめると�
   });
   const result = await turn(human("明日"));
   expect(result.content).toEqual([CHECKING, LATER]);
+  expect(result.text).toContain("アプリの『今日』で確かめられるよ。");
   expect(records()[0]?.proposal).toBeUndefined();
   expect(records()[0]?.metrics.codes).toEqual(["timeout"]);
 });
@@ -221,7 +222,19 @@ it("予備が未設定なら最初の発言前の障害でも切り替えない"
   const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
   const result = await turn(human("相談"));
   expect(fetcher).toHaveBeenCalledOnce();
-  expect(result.content).toEqual([ACKNOWLEDGE, LATER]);
+  expect(result.content).toEqual(["ごめん、もう一回言ってくれる？"]);
+});
+
+it("上流の答えが空なら聞き返し、一文届いた後の切断なら何も足さない", async () => {
+  const { turn } = await liveCall();
+  vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(modelText(""))
+    .mockResolvedValueOnce(sse([delta("どこが気になる？")]));
+  const empty = await turn(human("相談"));
+  expect(empty.text).toBe("ごめん、もう一回言ってくれる？");
+  const interrupted = await turn(human("続き"));
+  expect(interrupted.content.at(-1)).toBe("どこが気になる？");
+  expect(interrupted.text).not.toMatch(/今日|送る|もう一回/u);
 });
 
 it("最初の発言前の失敗だけ同一提供元で再試行し、話し始めた後の切断では再試行しない", async () => {

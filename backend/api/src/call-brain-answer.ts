@@ -60,6 +60,10 @@ export class Answer {
     if (!this.record.text) this.say(ACKNOWLEDGE);
   }
 
+  get hasSpeech() {
+    return !!this.record.text && this.record.text !== ACKNOWLEDGE;
+  }
+
   sentence(value: string) {
     const started = Date.now();
     const { text, code } = checkSentence(value, this.sources);

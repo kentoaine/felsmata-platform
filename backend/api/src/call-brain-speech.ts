@@ -4,7 +4,7 @@ import { compact } from "./placement-rule";
 import { canQuoteTask, subject } from "./question-text";
 
 export const CHECKING = "…確かめますね... ";
-export const LATER = "通話のあとで、確かめた案を送るね。";
+export const LATER = "アプリの『今日』で確かめられるよ。";
 export const GOODBYE = "うん、またね。";
 export const ACKNOWLEDGE = "うん、聞いとるよ。";
 const NOT_CHECKED = "その見通しは、まだ確かめられてないよ。";

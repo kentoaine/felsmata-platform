@@ -108,7 +108,7 @@ async function conversation(answer: Answer) {
     }
     signal.throwIfAborted();
     if (!tool) {
-      answer.acknowledge();
+      if (!answer.hasSpeech) throw new Error("model_error");
       return;
     }
     if (!chat.allowTools) {
@@ -155,16 +155,12 @@ export async function answerTurn(input: TurnInput) {
     else if (history.uncertain) {
       answer.note(history.uncertain, true);
       answer.system("end_call", "review_requested");
-    }
-    else await conversation(answer);
+    } else await conversation(answer);
   } catch {
     signal.throwIfAborted();
     answer.record.metrics.codes.push("model_error");
-    if (call.short) closeShort(answer);
-    else {
-      answer.acknowledge();
-      answer.say(LATER);
-    }
+    if (call.short) closeShort(answer, answer.hasSpeech ? "" : undefined);
+    else if (!answer.hasSpeech) answer.say("ごめん、もう一回言ってくれる？");
   } finally {
     early.removeEventListener("abort", speak);
   }

@@ -96,8 +96,9 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(prompt["llm"], "gpt-6.1-terra")
             self.assertNotIn("custom_llm", prompt)
             for phrase in ("{{short_call_kind}}", "{{verified_plan_summary}}", "before_event", "action",
-                           "at_risk", "30〜45秒", "夜", "数字を変えず", "聞き直さない", "通話のあとで"):
+                           "at_risk", "30〜45秒", "夜", "数字を変えず", "聞き直さない", "アプリの『今日』で確かめられるよ"):
                 self.assertIn(phrase, prompt["prompt"])
+            self.assertNotIn("案を送るね", prompt["prompt"])
             self.check_variables()
             self.assertFalse(any(method == "PATCH" and path.startswith("tools/") for method, path, _ in self.api.calls))
 
@@ -133,8 +134,9 @@ class AgentSettingsTests(unittest.TestCase):
             if short:
                 self.assertLess(config["turn"]["silence_end_call_timeout"], 30)
                 self.assertLess(config["turn"]["turn_timeout"], 7)
-            for phrase in ("{{verified_plan_summary}}", "新しい時刻", "分数", "通知", "end_call"):
+            for phrase in ("{{verified_plan_summary}}", "新しい時刻", "分数", "アプリの『今日』で確かめられるよ", "end_call"):
                 self.assertIn(phrase, prompt["prompt"])
+            self.assertNotIn("通知で送る", prompt["prompt"])
             self.assertNotIn("{{memory}}", prompt["prompt"])
             self.assertEqual(self.api.tools["hosted"], create_agent.NOTE_TOOL)
             self.assertEqual(len(prompt["tool_ids"]), 1)
