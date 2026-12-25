@@ -11,7 +11,7 @@ import { canSendToSarashina } from "./sarashina";
 export interface PreparedCall {
   kind: CallKind;
   short?: ShortCallKind;
-  topic?: "matched" | "resolved";
+  topic?: "matched" | "resolved" | "inactive";
   summary: string;
   opening: string;
   known: string[];
@@ -55,25 +55,38 @@ function safeProjection(source: CallProjection, title: (text: string) => string)
   };
 }
 
+function topicFor(input: CallContextInput, target?: CallTarget, checked?: CheckedPlan): PreparedCall["topic"] {
+  if (!target) return;
+  if ("actionId" in target) {
+    const { actionId, started } = target;
+    const declined = (checked?.engine.declined ?? []).some(d => d.actionId === actionId && d.until > Date.parse(input.now));
+    const done = input.tasks.some(t => (t.fm_task_nodes ?? t.fm_task_steps).some(a => a.id === actionId && a.done_at));
+    if (started || declined || done) return "resolved";
+  }
+  return checked?.focus ? "matched" : "inactive";
+}
+
 export function prepareCall(input: CallContextInput, args: {
   opening: string; short?: ShortCallKind; source?: CallProjection; history?: EarlierPlacement[]; custom: boolean; target?: CallTarget;
 }): PreparedCall {
   const { kind, known } = input;
-  const { short, custom, source, target } = args;
+  const { custom, source, target } = args;
   const withoutNames = callPrivacyFilter(input);
   const safe = (text: string) => withoutNames(text) && canSendToSarashina(text) && canQuoteTask(text);
   const title = (text: string) => safe(text) ? text : "作業";
   const history = args.history?.map(row => ({ ...row, step: row.step && { title: title(row.step.title) } }));
   const projection = source && safeProjection(source, title);
-  const checked = projection && (custom || short === "at_risk" || target) ? checkedPlan(projection, target) : undefined;
-  const topic = target ? checked?.focus ? "matched" : "resolved" : undefined;
-  const plan = topic === "resolved" ? undefined : checked;
+  const checked = projection && (custom || args.short === "at_risk" || target) ? checkedPlan(projection, target) : undefined;
+  const short = checked?.target && "taskId" in checked.target ? "at_risk" : args.short;
+  const topic = topicFor(input, target, checked);
+  const inactive = topic === "inactive" ? checked?.moved ?? "unknown" : topic === "resolved" ? topic : undefined;
+  const plan = inactive ? undefined : checked;
   if (!target && plan?.verified && projection) {
     const { outlooks } = projection.decision;
     if (short === "at_risk") plan.focus = outlooks.find(o => o.outlook === "short" || o.outlook === "overdue")?.taskId;
     if (short === "before_event") plan.focus = beforeEvent(input.plan.events, projection)?.item?.taskId;
   }
-  const summary = summarizeCall({ kind, shortCallKind: short, events: input.plan.events, projection, history, plan, resolved: topic === "resolved" });
+  const summary = summarizeCall({ kind, shortCallKind: short, events: input.plan.events, projection, history, plan, inactive });
   const opening = short ? summary : kind === "evening" ? summary + "この先、調整したいところはある？"
     : custom && kind !== "manual" ? summary + "ここから何か変えたい？" : args.opening;
   const memories = custom && !short && known ? [...known.way, ...known.fact] : [];
@@ -93,12 +106,14 @@ export function voiceVariables(variables: CallVariables, prepared: PreparedCall,
   const extra = { opening_line: opening, short_call_kind: short ?? "", verified_plan_summary: summary };
   if (custom) return extra;
   if (prepared.topic) {
-    const goal = prepared.topic === "resolved"
-      ? "用件は解消済み。新しく促さない。本人が話し始めたときだけ聞き、話がなければ短く別れを告げる。"
-      : "最初の用件だけを確認する。別の行動や締切に切り替えない。新しい時刻や分数を作らない。";
+    const risk = prepared.topic === "matched" && short === "at_risk";
+    const goal = prepared.topic === "matched"
+      ? (risk ? "この締切と検査済みの案だけを確認する。" : "最初の用件だけを確認する。") + "別の行動や締切に切り替えない。新しい時刻や分数を作らない。"
+      : (prepared.topic === "resolved" ? "用件は解消済み。" : "") + "新しく促さない。本人が話し始めたときだけ聞き、話がなければ短く別れを告げる。";
     return {
       ...Object.fromEntries(Object.keys(variables).map(key => [key, "なし"])), ...extra,
       user_name: "", call_kind: variables.call_kind, question_options: "[]", proposed_plan: summary,
+      deadline_risk: risk ? summary : "なし",
       call_goal: goal + "体調の原因や対処を断定しない。30〜45秒で終える。",
     };
   }

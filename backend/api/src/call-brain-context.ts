@@ -26,7 +26,7 @@ export async function requestedTarget(db: Db, short: ShortCallKind | undefined, 
   const starts = await withinDeadline(700, signal => db.selectAll("fm_focus_sessions",
     `select=node_id,step_id&started_at=gte.${from}&started_at=lt.${until}&order=started_at.desc,id.asc`,
     z.object({ node_id: z.uuid().nullable(), step_id: z.uuid().nullable() }), signal));
-  return { actionId, started: !starts || starts.some(row => (row.node_id ?? row.step_id) === actionId) };
+  return { actionId, started: starts?.some(row => (row.node_id ?? row.step_id) === actionId) };
 }
 
 const placement = z.object({
@@ -48,7 +48,7 @@ export interface SummaryInput {
   projection?: CallProjection;
   history?: EarlierPlacement[];
   plan?: CheckedPlan;
-  resolved?: boolean;
+  inactive?: "resolved" | "unknown" | Placed;
 }
 
 function sequence(blocks: readonly Placed[]) {
@@ -91,9 +91,11 @@ export function beforeEvent(events: SummaryInput["events"], projection: CallProj
   return { start, item };
 }
 
-export function summarizeCall({ kind, shortCallKind, events, projection, history, plan, resolved }: SummaryInput) {
-  if (resolved) return "この件はもう確認せんでええよ。話したいことがあれば、聞くよ。";
+export function summarizeCall({ kind, shortCallKind, events, projection, history, plan, inactive }: SummaryInput) {
+  if (inactive === "resolved") return "この件はもう確認せんでええよ。話したいことがあれば、聞くよ。";
+  if (inactive === "unknown") return "話したいことがあれば、聞くよ。";
   const checked = projection && !verifyDecision(projection.engine, projection).length ? projection : undefined;
+  if (inactive && checked) return `${spokenTitle(inactive.title)}は${when(inactive.start, checked.engine)}に置き直したよ。`;
   const decision = checked?.decision;
   const target = plan?.target;
   const next = target && "actionId" in target ? decision?.blocks.find(block => block.actionId === target.actionId)

@@ -24,9 +24,10 @@ export interface CheckedPlan {
   candidates: CallCandidate[];
   focus?: string;
   target?: CallTarget;
+  moved?: Placed;
   verified: boolean;
 }
-export type CallTarget = { actionId: string; started: boolean } | { taskId: string };
+export type CallTarget = { actionId: string; started: boolean | undefined } | { taskId: string };
 export const trialKind = z.enum(["postpone", "split", "move", "prep"]);
 export type TrialResult =
   | { outcome: "unknown" }
@@ -110,22 +111,26 @@ function alternative(engine: EngineInput, option: Alternative, trial: Trial): Ca
   }
 }
 
-function focusOf({ engine, decision }: CallProjection, target?: CallTarget) {
-  if (!target) return "block" in decision.next ? decision.next.block.taskId : undefined;
-  if ("taskId" in target) {
-    return decision.outlooks.find(row => row.taskId === target.taskId && (row.outlook === "overdue"
-      || row.outlook === "short" && row.shortageMinutes > 0))?.taskId;
-  }
-  if (target.started || engine.declined.some(d => d.actionId === target.actionId && d.until > engine.now)) return;
-  return decision.blocks.find(b => b.actionId === target.actionId && b.end > engine.now)?.taskId;
+function focusOf({ engine, decision, futureDecisions }: CallProjection, target?: CallTarget): Pick<CheckedPlan, "focus" | "target" | "moved"> {
+  if (!target) return { focus: "block" in decision.next ? decision.next.block.taskId : undefined };
+  const risk = (taskId: string) => decision.outlooks.some(row => row.taskId === taskId && (row.outlook === "overdue"
+    || row.outlook === "short" && row.shortageMinutes > 0));
+  if ("taskId" in target) return risk(target.taskId) ? { focus: target.taskId, target } : {};
+  const { actionId } = target;
+  if (target.started !== false || engine.declined.some(d => d.actionId === actionId && d.until > engine.now)) return {};
+  const current = decision.blocks.find(b => b.actionId === actionId && b.end > engine.now);
+  if (current) return { focus: current.taskId, target };
+  const task = engine.tasks.find(t => t.actions.some(a => a.id === actionId));
+  if (task && risk(task.id)) return { focus: task.id, target: { taskId: task.id } };
+  return { moved: futureDecisions.flatMap(day => day.blocks).find(b => b.actionId === actionId && b.start >= engine.now) };
 }
 
-export function checkedPlan(projection: CallProjection, target?: CallTarget): CheckedPlan {
+export function checkedPlan(projection: CallProjection, requested?: CallTarget): CheckedPlan {
   const { engine, decision } = projection;
   const candidates: CallCandidate[] = [];
   if (verifyDecision(engine, projection).length) return { engine, candidates, verified: false };
-  const focus = focusOf(projection, target);
-  if (target && !focus) return { engine, candidates, verified: true };
+  const { focus, target, moved } = focusOf(projection, requested);
+  if (requested && !focus) return { engine, candidates, verified: true, moved };
   const blocks = slots(projection);
   const seen = new Set<string>();
   for (const block of blocks) {

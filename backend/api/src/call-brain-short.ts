@@ -55,7 +55,7 @@ export async function shortTurn(answer: Answer) {
   }
 
   const text = compact(history.latest).replace(/十五分/gu, "15分");
-  if (call.topic === "resolved") {
+  if (call.topic === "resolved" || call.topic === "inactive") {
     if (!text || /^(?:はい|うん|いいえ|ううん|大丈夫|ない|ないよ|ありません|特にない|結構|ありがとう)[。!]*$/u.test(text)) closeShort(answer);
     else answer.acknowledge();
     return;

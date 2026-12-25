@@ -565,7 +565,7 @@ export const calls = new Hono<AppEnv>()
       conversationToken: conversation.token,
       slotContext, decision: plan.decision,
       variables: prepared ? voiceVariables(variables, prepared, !!callBrainToken) : variables,
-      ...(prepared ? { shortCallKind: short ?? null } : {}),
+      ...(prepared ? { shortCallKind: prepared.short ?? null } : {}),
       ...(callBrainToken ? { callBrainToken } : {}),
     }, 201);
   })

@@ -28,6 +28,55 @@ const before = { kind: "checkin", shortCallKind: "before_event", supportsCallBra
 const action = { kind: "nudge", shortCallKind: "action", supportsCallBrain: true };
 const risk = { kind: "checkin", shortCallKind: "at_risk", supportsCallBrain: true };
 
+const future = { through: "2026-12-09", calendarChecked: true, busy: [] };
+for (const custom of [false, true]) {
+  it.each([
+    { now: "09:10", minutes: 50, due: instant("09:50"), risk: true },
+    { now: "09:00", minutes: 60, due: instant("09:15"), risk: true },
+    { now: "09:00", minutes: 20, due: "2026-12-08T10:00:00+09:00", risk: false, busy: true, slot: "7時45分" },
+    { now: "21:30", minutes: 90, due: "2026-12-08T12:00:00+09:00", risk: false, slot: "8時35分" },
+  ])(`今日の枠から外れた $minutes 分の行動を締切と次の枠で案内する（custom=${String(custom)}）`, async row => {
+    const { task, node, profile } = server();
+    task.due_at = row.due;
+    node.minutes = row.minutes;
+    profile.ai_consent_version = AI_CONSENT_VERSION;
+    profile.ai_consent_at = day.now;
+    const { bindings, objects } = await brainEnv();
+    const events = row.busy ? [{ start: instant("09:00"), end: instant("23:59") }] : [];
+    const result = await start({ ...action, actionId: node.id, now: instant(row.now), events, future }, custom ? bindings : {});
+    const { variables, callBrainToken } = result;
+    expect(!!callBrainToken).toBe(custom);
+    expect(variables.opening_line).not.toContain("確認せんでええ");
+    expect(variables.opening_line).toEqual(variables.verified_plan_summary);
+    if (row.risk) {
+      expect(variables.opening_line).toContain(`締切までに${String(row.minutes)}分足りない`);
+      expect(variables.opening_line).toContain("できれば");
+      expect(result.shortCallKind).toBe("at_risk");
+      if (callBrainToken) {
+        const state = await objects.get(callBrainToken)?.brain.begin([]);
+        expect(state?.call.plan?.focus).toBe(task.id);
+        expect(state?.call.plan?.candidates.map(c => c.taskId)).toEqual([task.id]);
+      } else {
+        expect(variables.call_goal).toContain("締切");
+        expect(variables.deadline_risk).toContain("分足りない");
+      }
+    } else {
+      expect(variables.opening_line).toBe(`「下書き」は明日${row.slot ?? ""}に置き直したよ。`);
+      expect(variables.opening_line).not.toContain("？");
+      if (callBrainToken) expect((await objects.get(callBrainToken)?.brain.begin([]))?.call.plan).toBeUndefined();
+      else expect(variables.call_goal).toContain("新しく促さない");
+    }
+  });
+}
+
+it("締切を過ぎた行動を解消済みにしない", async () => {
+  const { node, task } = server();
+  task.due_at = instant("08:55");
+  const { variables } = await start({ ...action, actionId: node.id, future });
+  expect(variables.opening_line).toContain("締切を過ぎとるよ");
+  expect(variables.deadline_risk).toEqual(variables.opening_line);
+});
+
 function pair() {
   const state = server();
   state.task.due_at = instant("10:00");
@@ -48,7 +97,7 @@ it("合図の行動が今の先頭と違っても、その行動だけを話す�
   for (const omitted of ["下書き", "原稿", node.id, second.id]) expect(payload).not.toContain(omitted);
 });
 
-it("複数の不足があるときは合図の締切だけを説明し、解消済みと知らないIDを区別しない", async () => {
+it("複数の不足があるときは合図の締切だけを説明し、該当する不足がなければ中立にする", async () => {
   const { task, other } = pair();
   task.due_at = instant("09:03");
   other.due_at = instant("09:05");
@@ -59,11 +108,11 @@ it("複数の不足があるときは合図の締切だけを説明し、解消�
   const cleared = await start({ ...risk, taskId: other.id });
   const unknown = await start({ ...risk, taskId: crypto.randomUUID() });
   expect(cleared.variables).toEqual(unknown.variables);
-  expect(cleared.variables.opening_line).toContain("確認せんでええ");
+  expect(cleared.variables.opening_line).not.toContain("確認せんでええ");
   expect(cleared.variables.opening_line).not.toMatch(/図を選ぶ|下書き|足りない/u);
 });
 
-it("着手済み・完了済み・今日の計画外と該当しない行動は、次の行動を使わず同じ一言で始める", async () => {
+it("着手済み・完了済み・見送りだけを解消済みにし、知らない行動は中立にする", async () => {
   const { node, db, second } = pair();
   const unknown = await start({ ...action, actionId: crypto.randomUUID() });
   const handle = db.getMockImplementation();
@@ -71,15 +120,17 @@ it("着手済み・完了済み・今日の計画外と該当しない行動は�
   const rows = [{ node_id: node.id, step_id: null }];
   db.mockImplementation((url, init) => url.pathname.endsWith("/fm_focus_sessions") ? Response.json(rows) : handle(url, init));
   const begun = await start({ ...action, actionId: node.id });
-  expect(begun.variables).toEqual(unknown.variables);
+  expect(unknown.variables.opening_line).not.toContain("確認せんでええ");
+  expect(unknown.variables.call_goal).not.toContain("解消済み");
+  expect(begun.variables.opening_line).toContain("確認せんでええ");
   const pending = await start({ ...action, actionId: second.id });
   expect(pending.variables.opening_line).toContain("図を選ぶ");
   rows.length = 0;
   const removed = await start({ ...action, actionId: node.id, declined: [{ actionId: node.id, until: instant("23:59") }] });
-  expect(removed.variables).toEqual(unknown.variables);
+  expect(removed.variables).toEqual(begun.variables);
   node.done_at = instant("08:50");
   const done = await start({ ...action, actionId: node.id });
-  expect(done.variables).toEqual(unknown.variables);
+  expect(done.variables).toEqual(begun.variables);
   expect(done.variables.opening_line).toContain("確認せんでええ");
   expect(JSON.stringify(done.variables)).not.toMatch(/下書き|図を選ぶ|原稿|発表/u);
 });
