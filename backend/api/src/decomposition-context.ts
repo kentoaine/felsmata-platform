@@ -14,7 +14,7 @@ import { compact } from "./placement-rule";
 import { loadPlacementHabit } from "./placements";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
-import { includesPhase, outsideScope } from "./task-scope";
+import { includesPhase, mentionsTaskSchedule, outsideScope } from "./task-scope";
 import { siblingKey, TREE_LIMITS } from "./task-tree";
 
 const CONTEXT_TIMEOUT_MS = 3000;
@@ -62,7 +62,8 @@ export const contextInstructions = [
 ].join("\n");
 
 function sendable(text: string) {
-  return text.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(text) && suitableMemory(text) && !containsPersonalData(text);
+  return text.trim().length > 0 && !/[\p{Cc}\p{Cs}]/u.test(text) && suitableMemory(text)
+    && !containsPersonalData(text) && !mentionsTaskSchedule(text);
 }
 
 async function memories(db: Db, env: Env, taskId: string, signal: AbortSignal) {

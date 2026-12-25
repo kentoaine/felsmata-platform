@@ -92,6 +92,16 @@ describe("分解に渡す本人の文脈", () => {
     expect(context(state)?.memories).toEqual([{ kind: "fact", body: fact.body }]);
   });
 
+  it("文脈の中に書かれた締切日、空き時間、予定枠も分解には渡さない", async () => {
+    const related = [memory("提出は2026-12-11の予定"), memory("締切は１２月１１日"), memory("午後は空いている"),
+      memory("空き時間に作業をする", "way"), way];
+    const state = setup({ context: { related, categories: [{ name: "12/11締切" }],
+      answers: [{ question: "何から始める？", answer: "12/11までに作図" }] } });
+    await state.post("/tasks", { title: "資料", kind: "slides", categoryId: crypto.randomUUID() });
+    expect(context(state)).toEqual({ memories: [{ kind: "way", body: way.body }] });
+    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/2026-12-11|１２月１１日|空いている|空き時間|12\/11/u);
+  });
+
   it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("検索用の権限が無いときは題名 %s を埋め込まずに保存済みの順位で選ぶ", async title => {
     const state = setup({ env: { SARASHINA_API_KEY: "fixture" }, context: { related: [legacy, way, fact] } });
     await state.post("/tasks", { title });

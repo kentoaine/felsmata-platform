@@ -3,6 +3,7 @@ import type { Db } from "./db";
 import { suitableMemory } from "./life-context";
 import { containsPersonalData } from "./personal-data";
 import { compact } from "./placement-rule";
+import { mentionsTaskSchedule } from "./task-scope";
 import { generatedQuestion, siblingKey, validNodeText } from "./task-tree";
 
 export const QUESTION_LIMITS = { questions: 2, text: 40, option: 20, answer: 40 } as const;
@@ -15,7 +16,7 @@ const asksSchedule = /何時|いつ(?!も)|何曜|どの曜日|作業枠|時間�
 export function validAssumption(value: string) {
   const text = compact(value);
   return validNodeText(value) && suitableMemory(value) && !containsPersonalData(value)
-    && !asksSchedule.test(text) && !/(?:\d{1,2}月\d{1,2}日|\d{4}[-/]\d{1,2}[-/]\d{1,2}|[月火水木金土日]曜|空き時間)/u.test(text);
+    && !asksSchedule.test(text) && !/[月火水木金土日]曜/u.test(text) && !mentionsTaskSchedule(text);
 }
 
 const asking = [
@@ -43,7 +44,7 @@ export function checkedQuestions(raw: z.infer<typeof generatedQuestion>[], exclu
     const fits = Array.from(question).length <= QUESTION_LIMITS.text && choices.length >= 2 && choices.length <= 4
       && choices.every(choice => Array.from(choice).length <= QUESTION_LIMITS.option && !openEnded.test(choice));
     if (seen.has(key) || !fits || asksGoalOrTime.test(compact(question))
-      || [question, ...choices].some(text => !validNodeText(text) || asksSchedule.test(compact(text)) || excluded?.(text))) return [];
+      || [question, ...choices].some(text => !validNodeText(text) || asksSchedule.test(compact(text)) || mentionsTaskSchedule(text) || excluded?.(text))) return [];
     seen.add(key);
     return [{ question, options: choices }];
   }).slice(0, QUESTION_LIMITS.questions);
@@ -53,7 +54,7 @@ export function checkedQuestions(raw: z.infer<typeof generatedQuestion>[], exclu
 export function freeAnswer(text: string) {
   const answer = text.trim();
   const fits = answer.length > 0 && Array.from(answer).length <= QUESTION_LIMITS.answer && !/[\p{Cc}\p{Cs}]/u.test(answer);
-  return fits && suitableMemory(answer) && validNodeText(answer) ? answer : undefined;
+  return fits && suitableMemory(answer) && validNodeText(answer) && !mentionsTaskSchedule(answer) ? answer : undefined;
 }
 
 /** このタスクにこれまで作った質問。読めないときは、聞き直しも答えの反映もしない。 */
