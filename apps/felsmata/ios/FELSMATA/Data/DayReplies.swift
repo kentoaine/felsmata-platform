@@ -18,6 +18,7 @@ final class DayReplies {
         var day = ""
         var declined: [Declined] = []
         var pausedTasks: Set<UUID>?
+        var deferredTeamOffers: Set<UUID>?
         var lighterUntil: Date?
         var feeling: Feeling?
     }
@@ -83,6 +84,16 @@ final class DayReplies {
 
     func pausedTaskIDs(at now: Date) -> Set<UUID> {
         today.day == Timestamp.planDay(now) ? today.pausedTasks ?? [] : []
+    }
+
+    func deferredTeamOffers(at now: Date) -> Set<UUID> {
+        today.day == Timestamp.planDay(now) ? today.deferredTeamOffers ?? [] : []
+    }
+
+    func deferTeamOffer(_ id: UUID, at now: Date) {
+        enter(now)
+        today.deferredTeamOffers = deferredTeamOffers(at: now).union([id])
+        save()
     }
 
     func isPaused(_ task: TaskItem, at now: Date) -> Bool {

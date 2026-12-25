@@ -46,11 +46,11 @@ extension Store {
 
     /// チームの担当を自分の計画に入れる。Inbox を通さずそのまま受け入れ、チーム側は進行中になる。
     func takeTeamTask(_ offer: TeamTaskDTO) async throws {
-        teamOffers.removeAll { $0.id == offer.id }
         let planned: PlannedTeamTask = try await api.send(
             "POST", "/v1/groups/\(offer.groupId.uuidString)/tasks/\(offer.id.uuidString)/plan", [String: String]())
         let accepted: TaskDTO = try await api.send(
             "PATCH", "/v1/tasks/\(planned.fmTaskId.uuidString)", TaskPatch(status: "open"))
+        teamOffers.removeAll { $0.id == offer.id }
         mergeTasks([accepted])
         await refreshPlan()
     }
