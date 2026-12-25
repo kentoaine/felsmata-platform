@@ -10,7 +10,7 @@ import {
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import {
-  chooseRing, decideRing, handled, observeStarts, planNotice, subjectKey, supportsShortCalls,
+  chooseRing, decideRing, handled, nextStep, observeStarts, planNotice, recentStarts, startFor, subjectKey, supportsShortCalls,
   type ContactRecord, type NotStarted, type RingDecision, type RingResponse, type StartRecord,
 } from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
@@ -266,14 +266,31 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now);
   }
 
-  async notStarted(input: NotStarted): Promise<boolean> {
+  async notStarted({ actionId, reason }: NotStarted) {
     const now = Date.now();
-    const rules = await this.rules();
-    const plan = rules?.ladder?.plan;
-    if (!rules || !plan || plan.date !== planDateFor(new Date(now).toISOString(), rules.timeZone)
-      || !plan.blocks.some(block => block.actionId === input.actionId)) return false;
-    await this.replan(await this.kept(now), now, input);
-    return true;
+    const result = await this.ctx.storage.transaction(async txn => {
+      const rules = await txn.get<CallRules>("rules");
+      if (!rules) return;
+      const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
+      const plan = rules.ladder?.plan;
+      const block = plan?.date === date ? plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === actionId) : undefined;
+      const starts = await txn.get<StartRecord[]>("starts") ?? [];
+      let entry = startFor(starts, actionId, date, rules.timeZone);
+      if (!entry && block) {
+        entry = { actionId, at: block.start, started: false };
+        starts.push(entry);
+      }
+      if (!entry || (!block && (!entry.declined || !reason))) return;
+      const first = !entry.declined;
+      if (first || (reason && !entry.reason)) {
+        entry.declined = true;
+        if (reason) entry.reason = reason;
+        await txn.put("starts", recentStarts(starts, now));
+      }
+      return { first, next: block && reason ? nextStep[entry.reason ?? reason] : "keep" } as const;
+    });
+    if (result?.first) await this.replan(await this.kept(now), now);
+    return result?.next;
   }
 
   async ringResponse(callId: string, response: RingResponse): Promise<boolean> {
@@ -648,16 +665,15 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から、合意した時刻の電話は合意と集中の記録から置き直す。 */
-  private async replan(kept: Stored[], now: number, declined?: NotStarted): Promise<void> {
+  private async replan(kept: Stored[], now: number): Promise<void> {
     const { enabled } = await this.permission();
-    if (!enabled && !declined) return this.save(kept.filter(call => call.test));
+    if (!enabled) return this.save(kept.filter(call => call.test));
     const rules = await this.rules();
     const focusStarts = (await this.ctx.storage.get<FocusStart[]>("focusStarts")) ?? [];
     const plan = rules?.ladder?.plan;
     const starts = rules && plan ? observeStarts(plan, await this.ctx.storage.get<StartRecord[]>("starts") ?? [],
-      focusStarts, now, rules.timeZone, declined) : [];
+      focusStarts, now, rules.timeZone) : [];
     if (starts.length) await this.ctx.storage.put("starts", starts);
-    if (!enabled) return;
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const remaining = kept.flatMap((call) => {

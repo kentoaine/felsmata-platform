@@ -61,28 +61,30 @@ export interface ContactRecord {
 export type RingResponse = NonNullable<ContactRecord["response"]>;
 export type NotStarted = Pick<StartRecord, "actionId" | "reason">;
 
+export function recentStarts(starts: StartRecord[], now: number) {
+  const { history, maxRecords } = ringPolicy.learning;
+  return starts.filter(item => item.at > now - history).slice(-maxRecords);
+}
+
+export function startFor(starts: StartRecord[], actionId: string, date: string, zone: string) {
+  return starts.find(row => row.actionId === actionId && planDateFor(new Date(row.at).toISOString(), zone) === date);
+}
+
 export function observeStarts(
-  plan: LadderPlan, starts: StartRecord[], focus: FocusStart[], now: number, zone: string, declined?: NotStarted,
+  plan: LadderPlan, starts: StartRecord[], focus: FocusStart[], now: number, zone: string,
 ) {
-  const { history, maxRecords, observeAfter } = ringPolicy.learning;
-  const records = starts.filter(item => item.at > now - history);
-  const used = new Set(records.map(item => item.startedAt));
+  const used = new Set(starts.map(item => item.startedAt));
   for (const { actionId, start, startedAt } of plannedStarts(plan, focus.filter(entry => !used.has(focusTime(entry))), zone)) {
-    const dismissed = actionId === declined?.actionId;
-    if (!dismissed && startedAt === undefined && now < start + observeAfter) continue;
-    const existing = records.find(row => row.actionId === actionId && planDateFor(new Date(row.at).toISOString(), zone) === plan.date);
+    if (startedAt === undefined && now < start + ringPolicy.learning.observeAfter) continue;
+    const existing = startFor(starts, actionId, plan.date, zone);
     const entry = existing ?? { actionId, at: start, started: false };
     if (startedAt !== undefined) {
       entry.started = true;
       entry.startedAt = startedAt;
     }
-    if (dismissed) {
-      entry.declined = true;
-      if (declined.reason) entry.reason = declined.reason;
-    }
-    if (!existing) records.push(entry);
+    if (!existing) starts.push(entry);
   }
-  return records.slice(-maxRecords);
+  return recentStarts(starts, now);
 }
 
 export function subjectKey({ kind, subject, at, date }: Placed): string {

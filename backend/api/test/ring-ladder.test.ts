@@ -433,6 +433,7 @@ describe("本人の操作", () => {
       const response = await post("not-started", { actionId, reason });
       expect(await response.json()).toEqual({ next: "split" });
     }
+    expect(await (await post("not-started", { actionId })).json()).toEqual({ next: "keep" });
     expect(values.get("starts")).toMatchObject([{ actionId, declined: true, reason: "too_big" }]);
   });
 
@@ -542,7 +543,7 @@ describe("上流の障害と本人の割り込み", () => {
   it("Jev が落ちたら朝を済みにせず、1時間は再判定を保留する。開始や未応答の内訳を送らない", async () => {
     const { apple, object, values, wake } = await setup({ ...anchorRules, ladder: { plan, intensity: "gentle" } });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    expect(await object.notStarted({ actionId, reason: "low_capacity" })).toBe(true);
+    expect(await object.notStarted({ actionId, reason: "low_capacity" })).toBe("redistribute");
     await object.setQuestion(start + DAY, start);
     apple.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await wake(1);

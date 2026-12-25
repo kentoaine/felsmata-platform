@@ -63,9 +63,9 @@ export const schedule = new Hono<AppEnv>()
   })
   .post("/calls/not-started", zValidator("json", notStarted), async c => {
     const input = c.req.valid("json");
-    const found = await schedulerFor(c.env, c.var.user.userId).notStarted(input);
-    if (!found) return c.json({ error: "action_not_found" }, 404);
-    return c.json({ next: input.reason ? nextStep[input.reason] : "keep" });
+    const next = await schedulerFor(c.env, c.var.user.userId).notStarted(input);
+    if (!next) return c.json({ error: "action_not_found" }, 404);
+    return c.json({ next });
   })
   .post("/calls/ring-response", zValidator("json", ringResponse), async c => {
     const { callId, response } = c.req.valid("json");
