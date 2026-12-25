@@ -544,9 +544,9 @@ export const calls = new Hono<AppEnv>()
       recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
-    const scheduler = input.kind === "nudge" ? undefined : schedulerFor(c.env, c.var.user.userId);
-    const question = await scheduler?.answered(input.kind);
-    if (scheduler && question) {
+    const scheduler = schedulerFor(c.env, c.var.user.userId);
+    const question = await scheduler.answered(input.kind);
+    if (question) {
       try {
         const [saved] = await db.update("fm_calls", `id=eq.${call.id}`, { missed_call: question }, id, "id");
         if (!saved) throw new HttpError(502, "database_error");

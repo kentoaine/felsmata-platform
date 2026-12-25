@@ -29,6 +29,14 @@ const action = { kind: "nudge", shortCallKind: "action", supportsCallBrain: true
 const risk = { kind: "checkin", shortCallKind: "at_risk", supportsCallBrain: true };
 
 const future = { through: "2026-12-09", calendarChecked: true, busy: [] };
+it.each([false, true])("行動の電話に出たことを着信の管理に一度伝える（supportsCallBrain=%s）", async supportsCallBrain => {
+  const { node } = server();
+  const scheduler = fakeScheduler();
+  const answered = vi.spyOn(scheduler.CALL_SCHEDULER.get(), "answered");
+  await start({ ...action, supportsCallBrain, actionId: node.id }, scheduler.bindings);
+  expect(answered).toHaveBeenCalledExactlyOnceWith("nudge");
+});
+
 for (const custom of [false, true]) {
   it.each([
     { now: "09:10", minutes: 50, due: instant("09:50"), risk: true },
