@@ -1,6 +1,6 @@
-import { atLocal } from "@felsmata/rhythm";
+import { addDays, atLocal, DEFAULT_PROFILE, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
-import { wakeAt, weekdayOf, type AnchorKind, type CallRules } from "./call-rules";
+import { allowsCall, ringPolicy, wakeAt, weekdayOf, type AnchorKind, type CallRules, type LadderPlan, type Placed } from "./call-rules";
 import type { Env } from "./env";
 import { askChoice, rateBand } from "./jev";
 
@@ -31,6 +31,109 @@ const ringQuestion = {
   },
 };
 export type RingDecision = keyof typeof ringQuestion.criteria;
+
+export const nextStep = {
+  too_big: "split", wrong_place: "suggest_place", unclear: "rephrase", low_capacity: "redistribute", interrupted: "keep",
+} as const;
+
+export interface StartRecord {
+  actionId: string;
+  at: number;
+  started: boolean;
+  declined?: true;
+  reason?: keyof typeof nextStep;
+}
+
+export interface ContactRecord {
+  key: string;
+  callId: string;
+  at: number;
+  kind: Placed["kind"];
+  mode: "ring" | "notify";
+  state: "sending" | "accepted" | "uncertain" | "failed";
+  response?: "answered" | "declined" | "missed";
+}
+
+export function subjectKey({ kind, subject, at, date }: Placed): string {
+  if (!subject) return `${kind}:${date ?? String(at)}`;
+  switch (subject.type) {
+    case "action": return `action:${subject.actionId}`;
+    case "before_event": return `event:${String(subject.start)}`;
+    default: return `${subject.type}:${subject.date}`;
+  }
+}
+
+export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, now: number): Placed | undefined {
+  const { date, outlooks } = plan;
+  const onTrack = (rows: LadderPlan["outlooks"]) => rows.length > 0 && rows.every(row => row.outlook === "ok");
+  if (onTrack(outlooks) && (previous?.date !== date || !onTrack(previous.outlooks))) {
+    return { kind: "checkin", at: now, subject: { type: "on_track", date } };
+  }
+  if (previous?.date !== date) return;
+  const risk = outlooks.some(row => {
+    if (row.outlook !== "short" && row.outlook !== "overdue") return false;
+    const before = previous.outlooks.find(other => other.taskId === row.taskId);
+    return before?.outlook === "ok" || before?.outlook === "tight";
+  });
+  if (risk) return { kind: "checkin", at: now, subject: { type: "at_risk", date } };
+}
+
+function band(at: number, zone: string): number {
+  const hour = localMinuteOfDay(at, zone) / 60;
+  const boundaries = ringPolicy.learning.bandHours;
+  const index = boundaries.findIndex(limit => hour < limit);
+  return Math.max(0, index);
+}
+
+function missed(contact: ContactRecord, now: number): boolean {
+  return contact.response !== "answered" && (contact.response !== undefined || contact.at + ringPolicy.ringSpan <= now);
+}
+
+export function responseCounts(contacts: ContactRecord[], starts: StartRecord[], now: number, zone: string) {
+  const current = band(now, zone);
+  const recent = ({ at }: { at: number }) => at <= now && at > now - ringPolicy.learning.history && band(at, zone) === current;
+  const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted" && recent(item));
+  const actions = starts.filter(recent);
+  return {
+    answered: calls.filter(item => item.response === "answered").length,
+    missed: calls.filter(item => missed(item, now)).length,
+    started: actions.filter(item => item.started).length,
+    notStarted: actions.filter(item => !item.started).length,
+  };
+}
+
+export function decideRing(
+  rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[], now: number, voipDeviceId?: string,
+): RingDecision {
+  const { ladder, timeZone } = rules;
+  const { subject, kind } = call;
+  const { ringSpan, eventBuffer, learning } = ringPolicy;
+  if (!allowsCall(rules, now)) return "skip";
+  if (!ladder) return subject ? "skip" : "ring";
+  const date = localDate(now, timeZone);
+  const awake = [date, addDays(date, -1)].some(day => {
+    const wake = wakeAt(rules, weekdayOf(day)) ?? DEFAULT_PROFILE.defaultWakeMinute;
+    return atLocal(day, wake, timeZone) <= now && now + ringSpan <= atLocal(day, rules.bedtimeMinutes, timeZone) - ringPolicy.windDown;
+  });
+  if (!awake || rules.busy.some(span => (span.prepareAt ?? span.start) - eventBuffer < now + ringSpan
+    && span.end + eventBuffer > now)) return "skip";
+  if (subject?.type === "action" && starts.some(item => item.actionId === subject.actionId && (item.started || item.declined)
+    && planDateFor(new Date(item.at).toISOString(), timeZone) === ladder.plan?.date)) return "skip";
+  const key = subjectKey(call);
+  if (contacts.some(item => item.key === key && item.state !== "failed")) return "skip";
+  if (ladder.quietDate === date || subject?.type === "on_track") return "notify";
+  if (subject?.type === "before_event" && (subject.covered || !voipDeviceId || voipDeviceId !== ladder.beforeEventDeviceId)) return "notify";
+  const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted");
+  if (calls.some(item => now - item.at < ringPolicy.spacing)) return "notify";
+  const today = calls.filter(item => localDate(item.at, timeZone) === date);
+  if (today.some(item => missed(item, now))) return "notify";
+  const limit = ringPolicy.intensity[ladder.intensity ?? "normal"].limit;
+  if (kind !== "morning" && kind !== "evening"
+    && today.filter(item => item.kind !== "morning" && item.kind !== "evening").length >= limit) return "notify";
+  const counts = responseCounts(calls, starts, now, timeZone);
+  const total = counts.answered + counts.missed;
+  return total >= learning.minCalls && counts.answered / total <= learning.lowAnswerRate ? "notify" : "ring";
+}
 
 function wakeOffset(rules: CallRules, date: string, weekday: number, now: number) {
   const wake = wakeAt(rules, weekday);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { placeNudges, planCalls, type CallRules, type LadderPlan } from "../src/call-rules";
+import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
+import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
 import { DAY, start } from "./ring-support";
 
 const minute = 60_000;
@@ -14,6 +15,51 @@ const schedule: CallRules = {
   timeZone: "Asia/Tokyo", morningMinutes: null, eveningMinutes: null, bedtimeMinutes: 1440, busy: [], checkinAfter: [],
   ladder: { plan },
 };
+
+const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, start: block.start } };
+const answered = (time: number): ContactRecord => ({
+  key: String(time), at: time, kind: "checkin", mode: "ring", state: "accepted", response: "answered", callId: crypto.randomUUID(),
+});
+
+describe("電話を控える条件", () => {
+  it("日をまたぐ就寝の前後と予定中は何も送らない。準備と前後5分も予定に含める", () => {
+    const rules = { ...schedule, bedtimeMinutes: 1500, wakeMinutes: 420, busy: [{ start: at(150), end: at(200), prepareAt: at(120) }] };
+    for (const offset of [-61, 115, 120, 130, 160, 204, 960, 1020, 1080]) {
+      expect(decideRing(rules, nudge, [], [], at(offset))).toBe("skip");
+    }
+    for (const offset of [-60, 114, 205, 959]) expect(decideRing(rules, nudge, [], [], at(offset))).toBe("ring");
+  });
+
+  it("前回から45分空け、朝夜以外を3回まで。通知・未配信は数えない", () => {
+    const calls = [answered(at(0)), answered(at(50)), answered(at(100))];
+    expect(decideRing(schedule, nudge, calls.slice(0, 1), [], at(44))).toBe("notify");
+    expect(decideRing(schedule, nudge, calls.slice(0, 1), [], at(45))).toBe("ring");
+    expect(decideRing(schedule, nudge, calls, [], at(145))).toBe("notify");
+    expect(decideRing(schedule, { at: at(150), kind: "morning" }, calls, [], at(150))).toBe("ring");
+    expect(decideRing(schedule, nudge, [...calls.slice(1), { ...answered(at(120)), mode: "notify" },
+      { ...answered(at(140)), state: "failed" }], [], at(150))).toBe("ring");
+  });
+
+  it("出なかった時間帯だけ通知に回し、開始と未開始も同じ帯で数える", () => {
+    const calls = [1, 2, 3].map(days => ({ ...answered(start - DAY * days), response: days === 1 ? "answered" as const : undefined }));
+    const starts = [0, 1, 2].map(days => ({ actionId, at: start - DAY * days, started: days !== 0 }));
+    expect(responseCounts(calls, starts, at(5), schedule.timeZone)).toEqual({ answered: 1, missed: 2, started: 2, notStarted: 1 });
+    expect(decideRing(schedule, nudge, calls, [], at(5))).toBe("notify");
+    expect(decideRing(schedule, nudge, calls, [], at(100))).toBe("ring");
+    expect(decideRing(schedule, nudge, calls, [], at(5) + DAY * 29)).toBe("ring");
+  });
+
+  it("同じ日でも見通しの悪化は一度だけ。順調な計画は通知にする", () => {
+    const changed = (level: "ok" | "short") => ({ ...plan, outlooks: [{ ...outlook, outlook: level }] });
+    const late = changed("short");
+    expect(planNotice(undefined, late, start)).toBeUndefined();
+    expect(planNotice(late, late, start)).toBeUndefined();
+    expect(planNotice(plan, late, start)?.subject?.type).toBe("at_risk");
+    const good = planNotice(plan, changed("ok"), start);
+    if (!good) throw new Error("missing plan notice");
+    expect(decideRing(schedule, good, [], [], start)).toBe("notify");
+  });
+});
 
 describe("計画と声かけの時刻", () => {
   it.each([
