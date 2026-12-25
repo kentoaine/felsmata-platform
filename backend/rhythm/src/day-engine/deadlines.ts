@@ -1,13 +1,15 @@
+import { model } from "../capacity/model.js";
 import { withoutInterval } from "../day.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import { MINUTE } from "../time.js";
 import { HOUR, workFrom, type PlanningDays } from "./bands.js";
-import { needOf } from "./piece.js";
+import { addWork, duration, emptyMinutes, remainingBudget, type Minutes } from "./budget.js";
 import type { EngineInput, EngineTask, Outlook, Placed } from "./types.js";
 
 export interface Deadline {
   task: EngineTask;
   must: number;
+  advance: number;
   target: number;
   pace: "near" | "flexible";
   share: number;
@@ -16,16 +18,6 @@ export interface Deadline {
 
 export const cutoff = (task: EngineTask) => Math.min(task.dueAt ?? Infinity, task.workUntil ?? Infinity);
 export const dueSoon = (task: EngineTask, now: number) => task.dueAt !== null && task.dueAt <= now + 24 * HOUR;
-export const duration = (slot: FreeWindow) => (slot.end - slot.start) / MINUTE;
-
-export function spent(blocks: Placed[]) {
-  let total = 0, heavy = 0;
-  for (const block of blocks) {
-    total += duration(block);
-    if (block.need === 3) heavy += duration(block);
-  }
-  return { total, heavy };
-}
 
 function available(windows: FreeWindow[], from: number, until: number) {
   let minutes = 0;
@@ -33,84 +25,124 @@ function available(windows: FreeWindow[], from: number, until: number) {
   return minutes;
 }
 
-function futureCapacity({ future }: PlanningDays, until: number, from = -Infinity) {
-  let total = 0, heavy = 0, days = 0;
-  for (const day of future) {
-    const minutes = Math.min(day.limit, available(day.free, from, until) * 65 / 100);
-    if (minutes > 0) days++;
-    total += minutes;
-    heavy += Math.min(minutes, day.heavyLimit);
-  }
-  return { total, heavy, days };
+function roomIn(limits: Minutes, free: number): Minutes {
+  const total = Math.min(limits.total, free);
+  return { total, cognitive: Math.min(total, limits.cognitive), physical: Math.min(total, limits.physical) };
 }
 
-function outlook(needed: number, available: number, heavy: number, heavyAvailable: number): "tight" | "ok" {
-  return needed >= available * 0.85 || (heavy > 0 && heavy >= heavyAvailable * 0.85) ? "tight" : "ok";
+function futureCapacity({ future }: PlanningDays, until: number, from = -Infinity) {
+  let expected = emptyMinutes(), lower = emptyMinutes(), days = 0;
+  for (const day of future) {
+    const free = available(day.free, from, until) * model.day.availablePercent / 100;
+    const room = roomIn(day.limits, free);
+    if (room.total > 0) days++;
+    expected = sum(expected, room);
+    lower = sum(lower, roomIn(day.conservative, free));
+  }
+  return { ...expected, lower, days };
+}
+
+function sum(a: Minutes, b: Minutes): Minutes {
+  return { total: a.total + b.total, cognitive: a.cognitive + b.cognitive, physical: a.physical + b.physical };
+}
+
+function deficit(work: Minutes, room: Minutes) {
+  return Math.max(0, work.total - room.total, work.cognitive - room.cognitive, work.physical - room.physical);
+}
+
+function tight(work: Minutes, room: Minutes) {
+  return work.total >= room.total * model.day.tightShare
+    || (work.cognitive > 0 && work.cognitive >= room.cognitive * model.day.tightShare)
+    || (work.physical > 0 && work.physical >= room.physical * model.day.tightShare);
+}
+
+function requiredPrefix(task: EngineTask, booked: Map<string, number>, cognitive: number, physical: number) {
+  let minutes = 0;
+  for (const action of task.actions) {
+    if (cognitive <= 0 && physical <= 0) break;
+    const left = action.minutes - (booked.get(action.id) ?? 0);
+    const needed = Math.max(cognitive, physical);
+    if (needed <= left && (cognitive <= 0 || action.demand.cognitive === 3)
+      && (physical <= 0 || action.demand.physical === 3)) return minutes + needed;
+    if (action.demand.cognitive === 3) cognitive -= left;
+    if (action.demand.physical === 3) physical -= left;
+    minutes += left;
+  }
+  return minutes;
+}
+
+function dueToday(due: Minutes, later: Minutes, prior: Minutes, prefix: number, task: EngineTask,
+  booked: Map<string, number>, legacy: boolean): Minutes {
+  const cognitive = Math.max(prior.cognitive, due.cognitive - later.cognitive);
+  const physical = Math.max(prior.physical, due.physical - later.physical);
+  const ordered = legacy ? 0 : requiredPrefix(task, booked, cognitive - prior.cognitive, physical - prior.physical);
+  const total = Math.max(prior.total + Math.max(prefix, ordered), due.total - later.total, cognitive, physical);
+  return { total, cognitive, physical };
 }
 
 export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[],
   lastWindow?: (task: EngineTask) => number): Deadline[] {
   const { today } = days;
-  const booked = spent(fixed);
+  const legacy = today.capacity.source === "legacy";
+  const booked = new Map<string, number>();
+  for (const b of fixed) booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + duration(b));
   const free = fixed.reduce((windows, block) => withoutInterval(windows, block), today.free);
   const now = workFrom(input);
-  const limit = Math.max(0, today.limit - input.doneMinutesToday - booked.total);
-  const heavyLimit = Math.max(0, today.heavyLimit - input.doneHeavyMinutesToday - booked.heavy);
+  const limits = remainingBudget(input, today.limits, fixed);
   const ordered = input.tasks.filter(t => t.actions.length)
     .sort((a, b) => cutoff(a) - cutoff(b) || a.id.localeCompare(b.id));
   const result: Deadline[] = [];
-  let total = 0, heavy = 0, must = 0, mustHeavy = 0, shortage = 0;
+  let prior = emptyMinutes(), must = emptyMinutes(), early = emptyMinutes(), shortage = 0;
   for (const task of ordered) {
     const { dueAt, actions } = task;
     if (dueAt === null) continue;
     const until = cutoff(task);
     const later = futureCapacity(days, until);
-    const room = Math.min(limit, available(free, now, until));
-    const heavyRoom = Math.min(room, heavyLimit);
+    const room = roomIn(limits, available(free, now, until));
     const from = Math.max(task.notBefore ?? now, now);
     const afterStart = from > now ? futureCapacity(days, until, from) : later;
-    const afterRoom = from > now ? Math.min(limit, available(free, from, until)) : room;
-    const usableDays = afterStart.days + Number(afterRoom > 0);
-    const remainingMinutes = actions.reduce((sum, a) => sum + a.minutes, 0);
-    const heavyMinutes = actions.reduce((sum, a) => sum + (needOf(a) === 3 ? a.minutes : 0), 0);
-    const reserved = spent(fixed.filter(block => block.taskId === task.id));
-    const needed = remainingMinutes * 1.25;
-    const work = needed - reserved.total;
-    const hard = heavyMinutes * 1.25 - reserved.heavy;
-    const dueWork = total + work;
-    const dueHeavy = heavy + hard;
-
+    const afterRoom = from > now ? roomIn(limits, available(free, from, until)) : room;
+    const usableDays = afterStart.days + Number(afterRoom.total > 0);
+    const work = emptyMinutes();
+    const factor = model.day.estimateFactor;
+    let remainingMinutes = 0, reserved = 0;
+    for (const action of actions) {
+      const fixedMinutes = booked.get(action.id) ?? 0;
+      remainingMinutes += action.minutes;
+      reserved += fixedMinutes;
+      addWork(work, action, action.minutes * factor - fixedMinutes, legacy);
+    }
+    const needed = remainingMinutes * factor;
+    const due = sum(prior, work);
     const known = task.horizonComplete ?? input.horizonComplete;
     const prefix = known && dueAt > now && afterStart.days > 0 ? lastWindow?.(task) ?? 0 : 0;
-    const requiredHeavy = Math.max(mustHeavy, dueHeavy - later.heavy);
-    const cumulative = Math.max(must + prefix, dueWork - later.total, requiredHeavy);
-    const usable = afterRoom + afterStart.total;
-    const usableHeavy = Math.min(afterRoom, heavyLimit) + afterStart.heavy;
-    const lateStart = from > now ? Math.max(work - usable, hard - usableHeavy) : 0;
-    const deficit = Math.max(0, cumulative - room, requiredHeavy - heavyRoom);
-    const required = Math.ceil(cumulative - must);
-    const shortageMinutes = known ? Math.ceil(Math.max(0, deficit - shortage, lateStart)) : 0;
+    const cumulative = dueToday(due, later, must, prefix, task, booked, legacy);
+    const preferred = legacy ? cumulative : dueToday(due, later.lower, early, prefix, task, booked, false);
+    const advance = Math.ceil(preferred.total - early.total);
+    const usable = sum(afterRoom, afterStart);
+    const lateStart = from > now ? deficit(work, usable) : 0;
+    const missing = deficit(cumulative, room);
+    const required = Math.ceil(cumulative.total - must.total);
+    const shortageMinutes = known ? Math.ceil(Math.max(0, missing - shortage, lateStart)) : 0;
     const pace = afterStart.days > 2 ? "flexible" : "near";
     const even = usableDays ? needed / usableDays : 0;
-    const todayCapacity = Math.min(today.limit, available(today.free, from, until));
+    const todayCapacity = Math.min(today.limits.total, available(today.free, from, until));
     const portion = pace === "flexible" ? Math.min(even * today.paceFactor, needed * todayCapacity / (todayCapacity + afterStart.total))
       : usableDays > 1 ? needed / 2 : remainingMinutes;
-    const share = (todayCapacity > 0 ? portion : 0) - reserved.total;
-    const target = Math.max(required, Math.ceil(even - reserved.total));
+    const share = (todayCapacity > 0 ? portion : 0) - reserved;
+    const target = Math.max(required, Math.ceil(even - reserved));
     const state = dueAt <= input.now ? "overdue" : !known ? "unknown" : shortageMinutes > 0 ? "short"
-      : from > now && outlook(work, usable, hard, usableHeavy) === "tight" ? "tight"
-      : outlook(dueWork, room + later.total, dueHeavy, heavyRoom + later.heavy);
+      : (from > now && tight(work, usable)) || tight(due, sum(room, later)) ? "tight" : "ok";
     result.push({
-      task, must: required, target, pace, share,
+      task, must: required, advance, target, pace, share,
       summary: { taskId: task.id, dueAt, remainingMinutes, shortageMinutes, outlook: state,
         estimated: actions.some(a => a.minutesSource === "default") },
     });
     if (until > input.now) {
-      total = dueWork;
-      heavy = dueHeavy;
+      prior = due;
       must = cumulative;
-      mustHeavy = requiredHeavy;
-      shortage = deficit;
+      early = preferred;
+      shortage = missing;
     }
   }
   return result;

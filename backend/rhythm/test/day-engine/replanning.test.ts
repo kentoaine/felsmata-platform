@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, planDayStart, projectSchedule, type EngineTask } from "../../src/index.js";
+import { decideDay, legacyCapacity, planDayStart, projectSchedule, type EngineTask } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 
 const due = at(17, 0, 41);
@@ -14,9 +14,9 @@ function backlog(count: number, minutes = 25) {
 
 it("翌日以降の試算は各日を独立に組んだ結果と一致し、今日の体調と実績を翌日に引き継がない", () => {
   const tasks = backlog(12);
-  const days = [day(), ...weeks.slice(1).map(window => ({ ...window, rest: "unknown" as const }))];
+  const days = [day(0, { capacity: legacyCapacity({ rest: "usual", recoveryLow: true, ease: true }) }), ...weeks.slice(1)];
   const initial = input({
-    days, tasks, doneMinutesToday: 135, doneHeavyMinutesToday: 45, ease: { tiredAt: at(8), recoveryLow: true },
+    days, tasks, doneMinutesToday: 135, doneHeavyMinutesToday: { cognitive: 45, physical: 45 }, ease: { tiredAt: at(8) },
     agreed: [{ actionId: "t000", start: at(10), minutes: 25 }], declined: [{ actionId: "t020", until: at(15, 0, 3) }],
   });
   const { decision, forecast } = projectSchedule(initial);
@@ -139,10 +139,11 @@ it("余裕のある日より空きの少ない日を軽くして、余白を使�
 it("余力の上限に届かない作業量でも、軽めの指定を今日の配分だけに反映する", () => {
   const plan = input({ days: weeks, tasks: backlog(20, 120) });
   const usual = decideDay(plan);
-  const eased = decideDay({ ...plan, ease: { easeToday: true } });
+  const days = [day(0, { capacity: legacyCapacity({ rest: "usual", ease: true }) }), ...weeks.slice(1)];
+  const eased = decideDay({ ...plan, days });
   expect(eased.usedMinutes).toBeGreaterThan(0);
   expect(eased.usedMinutes).toBeLessThan(usual.usedMinutes);
-  expect(eased.usedMinutes).toBe(decideDay({ ...plan, ease: { easeToday: true, tiredAt: at(8) } }).usedMinutes);
+  expect(eased.usedMinutes).toBe(decideDay({ ...plan, days, ease: { tiredAt: at(8) } }).usedMinutes);
   expect(eased.outlooks.map(o => o.remainingMinutes)).toEqual(usual.outlooks.map(o => o.remainingMinutes));
 });
 
@@ -154,12 +155,12 @@ it("6週先の長い行動を少しずつ全件始めず、続けられる行動
 });
 
 it.each([
-  { rest: "very_short", ease: {} }, { rest: "usual", ease: { easeToday: true } },
+  { rest: "very_short", ease: false }, { rest: "usual", ease: true },
 ] as const)("締切に余裕があり負荷を下げた日は軽い作業を選ぶ %o", ({ rest, ease }) => {
   const tasks = [task("a", due, action("a", 120, 3)), task("b", due, action("b", 25, 1))];
   const plan = input({ days: weeks, tasks });
   expect(decideDay(plan).blocks[0]?.taskId).toBe("a");
-  const short = { ...plan, days: [day(0, { rest }), ...weeks.slice(1)], ease };
+  const short = { ...plan, days: [day(0, { capacity: legacyCapacity({ rest, ease }) }), ...weeks.slice(1)] };
   expect(decideDay(short).blocks.map(b => b.taskId)).toEqual(["b"]);
   const urgent = decideDay({ ...short, tasks: [task("a", at(12), action("a", 25, 3))] });
   expect(urgent.blocks.some(b => b.taskId === "a")).toBe(true);
@@ -221,7 +222,7 @@ it("最後のまとまった空きが本人の指定と重なるときは指定�
 
 it("今日必要な量が15分でも25分の一歩を一度に終えられれば続きに分けない", () => {
   const result = decideDay(input({
-    now: at(9), days: [day(0, { rest: "unknown" }), day(1, { free: [window(at(9, 0, 1), 25)] })],
+    now: at(9), days: [day(0, { capacity: legacyCapacity({ rest: "unknown" }) }), day(1, { free: [window(at(9, 0, 1), 25)] })],
     tasks: [task("a", at(17, 0, 1), action("a", 25, 3))],
   }));
   expect(result.blocks).toMatchObject([{ start: at(9), end: at(9, 25), part: { more: false } }]);
@@ -267,7 +268,7 @@ it("42日先の開始指定を前倒しせず、作業できる時刻を過ぎ�
   };
   const plan = input({ days: [day(), last], tasks: [work] });
   expect(decideDay(plan).outlooks[0]).toMatchObject({ todayMinutes: 0, outlook: "ok" });
-  const ready = { ...plan, days: [last], date: last.date, now: at(9, 0, 42) };
+  const ready = { ...plan, days: [day(42, { capacity: legacyCapacity({ rest: "usual" }) })], date: last.date, now: at(9, 0, 42) };
   expect(decideDay(ready).blocks).toMatchObject([{ start: work.notBefore, end: at(14, 40, 42) }]);
   const late = decideDay({ ...ready, now: at(15, 30, 42) });
   expect(late.blocks).toEqual([]);

@@ -1,10 +1,24 @@
 import { planDayStart } from "../time.js";
 import { planningDays, type PlanningDays } from "./bands.js";
-import { spent } from "./deadlines.js";
+import { duration, spent } from "./budget.js";
 import { nextFor } from "./next.js";
 import { outlooksFor } from "./outlooks.js";
 import { heldActions, placeDay } from "./placement.js";
-import type { DayDecision, EngineInput, Placed } from "./types.js";
+import type { DayDecision, EngineInput, EngineTask, Placed } from "./types.js";
+
+export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<DayDecision, "blocks" | "conflicts">) {
+  const booked = new Map<string, number>();
+  for (const b of blocks) booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + duration(b));
+  const held = new Set(conflicts.map(c => c.actionId));
+  return tasks.flatMap(task => {
+    if (task.actions.some(a => held.has(a.id))) return [];
+    const actions = task.actions.flatMap(a => {
+      const minutes = a.minutes - (booked.get(a.id) ?? 0);
+      return minutes > 0 ? [{ ...a, minutes }] : [];
+    });
+    return actions.length ? [{ ...task, actions }] : [];
+  });
+}
 
 export function decideDay(input: EngineInput): DayDecision {
   return decide(input, planningDays(input));
@@ -23,7 +37,7 @@ export function projectSchedule(input: EngineInput) {
     return decide({
       ...work, date, timeZone: input.timeZone, now: planDayStart(date, input.timeZone), days: input.days.slice(index + 1),
       declined: input.declined, ease: {}, horizonComplete: input.horizonComplete,
-      doneMinutesToday: 0, doneHeavyMinutesToday: 0,
+      doneMinutesToday: 0, doneHeavyMinutesToday: { cognitive: 0, physical: 0 },
     }, { today, future, hopeful: days.hopeful.slice(index + 1) });
   }
   return { decision, forecast };
@@ -41,8 +55,9 @@ function decide(input: EngineInput, days: PlanningDays): DayDecision {
   const { blocks, conflicts } = plan;
   const held = heldActions(plan);
   return {
-    blocks, next: nextFor(plan), bands: days.today.bands, restKnown: days.today.rest !== "unknown",
-    outlooks: outlooksFor(plan, held), held, conflicts, limitMinutes: Math.floor(days.today.limit),
-    usedMinutes: input.doneMinutesToday + spent(blocks).total,
+    blocks, next: nextFor(plan), bands: days.today.bands, capacity: days.today.capacity,
+    restKnown: !days.today.capacity.missing.includes("sleep"),
+    outlooks: outlooksFor(plan, held), held, conflicts, limitMinutes: Math.floor(days.today.limits.total),
+    usedMinutes: input.doneMinutesToday + spent(blocks),
   };
 }

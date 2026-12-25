@@ -1,6 +1,6 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { expect, it } from "vitest";
-import { estimateCapacity, legacyCapacity, projectCapacity, type Capacity, type CapacitySignals } from "../src/index.js";
+import { estimateCapacity, legacyCapacity, projectCapacity, summarizeCapacity, type Capacity, type CapacitySignals } from "../src/index.js";
 
 const reported = (level: NonNullable<CapacitySignals["subjective"]>["level"]) => ({ level, at: "2026-12-07T08:00:00+09:00" });
 const usual = {
@@ -18,6 +18,19 @@ it("何も分からない日はふだんを中心に置き、下側は旧端末�
   expect(estimateCapacity({ version: 1 })).toEqual(prior);
   expect(estimateCapacity({ version: 1, sleep: { nights: 7 }, recovery: { days: 30 } })).toEqual(prior);
   expect(prior.time - prior.uncertainty).toBe(0.75);
+});
+
+it("要約は段階、根拠、欠けた軸、幅の有無の4項目に限る", () => {
+  const summary = (signals: CapacitySignals) => summarizeCapacity(estimateCapacity(signals));
+  expect(summary({ version: 1 })).toEqual({
+    level: "steady", basis: [], missing: ["sleep", "recovery", "subjective"], uncertain: true,
+  });
+  expect(summary(usual)).toEqual({ level: "steady", basis: [], missing: [], uncertain: false });
+  expect(summary({ ...usual, subjective: reported("good") }).level).toBe("good");
+  expect(summary({ ...usual, subjective: reported("good"), sleep: { ...usual.sleep, debt: 30 } }).level).toBe("steady");
+  expect(summary({ ...usual, ease: true }).level).toBe("low");
+  expect(summary({ ...usual, subjective: reported("tired") }).level).toBe("low");
+  expect(summary({ ...usual, sleep: { ...usual.sleep, lastNight: 0 } }).level).toBe("low");
 });
 
 it("入力の有無の全組み合わせで、1軸欠けるたびに幅を広げる", () => {

@@ -1,31 +1,34 @@
+import { model } from "../capacity/model.js";
 import { mergeIntervals } from "../day.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import { addDays, MINUTE, planDayStart } from "../time.js";
-import type { Band, DayDecision, DayWindow, EngineInput, Rest } from "./types.js";
+import { limitsFor, type Minutes } from "./budget.js";
+import type { Band, DayDecision, DayWindow, EngineInput } from "./types.js";
 
-const baseByRest = { usual: 1, short: 0.8, very_short: 0.63, unknown: 0.75 };
 export const HOUR = 60 * MINUTE;
 
 export interface Workday {
   free: FreeWindow[];
   bands: DayDecision["bands"];
-  rest: Rest;
+  capacity: DayWindow["capacity"];
   short: boolean;
   paceFactor: number;
   windDown: number;
-  limit: number;
-  heavyLimit: number;
+  limits: Minutes;
+  conservative: Minutes;
 }
 
 function rhythm(at: number, day: DayWindow, short: boolean) {
+  const factors = model.rhythm;
   const hours = (at - day.dayStart) / HOUR;
   if (hours < 0 || at >= day.windDown) return 0;
-  if (at >= day.windDown - 90 * MINUTE) return 0.5;
-  if (short && hours < 2) return 0.6;
-  if (hours < 1) return 0.7;
+  if (at >= day.windDown - 90 * MINUTE) return factors.windDown;
+  if (short && hours < 2) return factors.short;
+  if (hours < 1) return factors.firstHour;
   if (hours < 5) return 1;
-  if (hours < 8) return short ? 0.6 : 0.75;
-  return hours < 12 ? 0.9 : 0.7;
+  if (hours < 8) return short ? factors.short : factors.afternoon;
+  if (hours < 12) return factors.evening;
+  return day.capacity.basis.includes("sleep_debt") ? factors.lateDebt : factors.late;
 }
 
 function level(cap: number, tired: boolean): Band {
@@ -35,12 +38,10 @@ function level(cap: number, tired: boolean): Band {
 }
 
 function workday(day: DayWindow, start: number, end: number, ease: EngineInput["ease"]): Workday {
-  const { rest, windDown, dayStart } = day;
-  const short = rest === "short" || rest === "very_short";
+  const { capacity, windDown, dayStart } = day;
+  const short = capacity.basis.includes("sleep_short");
   const tired = ease.tiredAt ?? -Infinity;
-  const adjusted = baseByRest[rest] - (ease.recoveryLow ? 0.1 : 0);
-  const base = Math.max(0.45, adjusted * (ease.easeToday || tired >= start ? 0.8 : 1));
-  const scaledMinutes = (minutes: number) => Math.round(minutes * MINUTE * base) / MINUTE;
+  const base = capacity.time;
   const edges = [dayStart, ...[short ? 2 : 1, 5, 8, 12].map(h => dayStart + h * HOUR),
     windDown - 90 * MINUTE, windDown, tired, tired + 90 * MINUTE, end].sort((a, b) => a - b);
   const bands: Workday["bands"] = [];
@@ -53,12 +54,12 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
     else bands.push({ start: cursor, end: edge, band });
     cursor = edge;
   }
-  const free = mergeIntervals(day.free.map(w => [Math.max(start, dayStart, w.start), Math.min(end, windDown - 30 * MINUTE, w.end)]))
+  const free = mergeIntervals(day.free.map(w => [Math.max(start, dayStart, w.start), Math.min(end, windDown - model.day.windDownBuffer * MINUTE, w.end)]))
     .filter(([s, e]) => e - s >= 5 * MINUTE).map(([s, e]) => ({ start: s, end: e }));
   return {
-    rest, short, windDown, bands, free,
-    paceFactor: rest === "unknown" ? base / baseByRest.unknown : base,
-    limit: Math.min(day.freeMinutes * 65 / 100, scaledMinutes(300)), heavyLimit: scaledMinutes(180),
+    capacity, short, windDown, bands, free,
+    paceFactor: capacity.source === "legacy" && capacity.missing.includes("sleep") ? base / model.legacy.unknown : base,
+    limits: limitsFor(day), conservative: limitsFor(day, capacity.uncertainty),
   };
 }
 
@@ -72,15 +73,17 @@ export function planningDays(input: EngineInput) {
   const ease = { ...input.ease };
   if (ease.tiredAt !== undefined && ease.tiredAt > now) delete ease.tiredAt;
   const today = workday(first, start, end, ease);
-  // 実際の仮配置は控えめにし、分割が不可欠かどうかだけは、ふだんの夜を過ごせた場合でも確かめる。
   const future: Workday[] = [], hopeful: Workday[] = [];
   for (const day of days.slice(1)) {
     const begin = day.date === nextDate ? end : planDayStart(day.date, timeZone);
     nextDate = addDays(day.date, 1);
     end = planDayStart(nextDate, timeZone);
-    const estimate = workday({ ...day, rest: "unknown" }, begin, end, {});
+    const estimate = workday(day, begin, end, {});
     future.push(estimate);
-    hopeful.push(workday({ ...day, rest: "usual" }, begin, end, {}));
+    const capacity = day.capacity;
+    hopeful.push(capacity.source === "legacy"
+      ? workday({ ...day, capacity: { ...capacity, time: 1, cognitive: 1, physical: 1, basis: [], missing: [] } }, begin, end, {})
+      : estimate);
   }
   return { today, future, hopeful };
 }

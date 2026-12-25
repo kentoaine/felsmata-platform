@@ -3,7 +3,8 @@ import { gaps, withoutInterval, type Interval } from "../day.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import { ceilTo, MINUTE } from "../time.js";
 import { workFrom, type Workday } from "./bands.js";
-import { cutoff, dueSoon, duration } from "./deadlines.js";
+import { duration } from "./budget.js";
+import { cutoff, dueSoon } from "./deadlines.js";
 import { BREAK, roomInGap } from "./pacing.js";
 import { minimumPiece, needOf, pieceFor, RUN_MINUTES, SHORT_ACTION } from "./piece.js";
 import type { Band, EngineInput, EngineTask, Placed, Reason } from "./types.js";
@@ -42,7 +43,7 @@ function reasons(choice: Choice, day: Workday, request: Request, now: number): R
   if (choice.suits) facts.push({ kind: choice.suits === "place" ? "suits_place" : "suits_time" });
   if (task.dueAt !== null && dueSoon(task, now)) facts.push({ kind: "due_soon", dueAt: task.dueAt });
   if (day.short) facts.push({ kind: "short_rest" });
-  if (day.rest === "unknown") facts.push({ kind: "unknown_rest" });
+  if (day.capacity.missing.includes("sleep")) facts.push({ kind: "unknown_rest" });
   return facts.slice(0, 2);
 }
 

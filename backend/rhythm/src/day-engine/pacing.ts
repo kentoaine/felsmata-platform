@@ -1,12 +1,13 @@
 import type { Demand } from "../action-work.js";
+import { model } from "../capacity/model.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import { MINUTE } from "../time.js";
 import { HOUR, type Workday } from "./bands.js";
-import { duration } from "./deadlines.js";
+import { duration } from "./budget.js";
 import { RUN_MINUTES } from "./piece.js";
 import type { Band, DayDecision, Placed } from "./types.js";
 
-export const BREAK = 10 * MINUTE;
+export const BREAK = model.day.heavyBreak * MINUTE;
 
 function run(blocks: Placed[]) {
   let minutes = 0;

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, type Rest } from "../../src/index.js";
+import { decideDay } from "../../src/index.js";
 import { at, minute } from "./fixtures.js";
 import { student } from "./student.js";
 
@@ -11,7 +11,7 @@ it("朝の目安に端数が出ても、本文前半を25分続けてから別�
 });
 
 it("同じ授業の日に通常・寝不足・記録なしで朝の組み方が変わる", () => {
-  const plans = (["usual", "very_short", "unknown"] satisfies Rest[]).map(rest => decideDay(student(at(8), rest)));
+  const plans = (["usual", "very_short", "unknown"] as const).map(rest => decideDay(student(at(8), rest)));
   const [usual, short, unknown] = plans;
   expect(usual?.blocks).not.toEqual(short?.blocks);
   expect(unknown?.restKnown).toBe(false);

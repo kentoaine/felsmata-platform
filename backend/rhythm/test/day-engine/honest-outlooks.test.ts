@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay } from "../../src/index.js";
+import { decideDay, legacyCapacity } from "../../src/index.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
 import { student } from "./student.js";
 
@@ -24,7 +24,7 @@ it("疲れて約束の時刻に置けないとき、今日の締切の不足を�
 
 it.each(["very_short", "unknown"] as const)("今朝が%sでも、これからの夜が未確定なだけで不足を断定しない", rest => {
   const work = { ...action("a", 60, 3), splittable: false };
-  const days = [day(0, { rest }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
+  const days = [day(0, { capacity: legacyCapacity({ rest }) }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
   const { blocks, held, outlooks } = decideDay(input({ days, tasks: [task("a", at(18, 0, 7), work)] }));
   expect(blocks).toEqual([]);
   expect(held).toEqual([{ taskId: "a", actionId: "a0", why: "no_room" }]);
@@ -33,7 +33,7 @@ it.each(["very_short", "unknown"] as const)("今朝が%sでも、これからの
 
 it("置けない理由が帯なら、後の予定を動かしても減らない不足に後回しを勧めない", () => {
   const { outlooks } = decideDay(input({
-    now: at(15, 20), days: [day(0, { rest: "very_short", free: [window(at(15, 20), 240)] })],
+    now: at(15, 20), days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }), free: [window(at(15, 20), 240)] })],
     tasks: [task("a", at(20), { ...action("a", 60, 3), splittable: false }), task("b", null, action("b", 10, 1))],
     agreed: [{ actionId: "b0", start: at(18), minutes: 10 }],
   }));
@@ -56,7 +56,7 @@ it("分けられない40分の作業しか残っていなければ、締切が�
 
 it("余力が足りない時間には、締切のない重い作業を勧めない", () => {
   const { blocks } = decideDay(input({
-    now: at(14), days: [day(0, { rest: "very_short" })], tasks: [task("a", null, action("a", 60, 3))],
+    now: at(14), days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }) })], tasks: [task("a", null, action("a", 60, 3))],
   }));
   expect(blocks).toEqual([]);
 });

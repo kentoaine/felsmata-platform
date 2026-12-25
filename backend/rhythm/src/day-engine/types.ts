@@ -1,9 +1,9 @@
 import type { ActionPlace, ActionWork, Demand } from "../action-work.js";
+import type { Capacity } from "../capacity/index.js";
 import type { FreeWindow } from "../focus-blocks.js";
 import type { PlacementHabit } from "../placement-habit.js";
 
 export type Band = 0 | Demand;
-export type Rest = "usual" | "short" | "very_short" | "unknown";
 
 export interface DayWindow {
   date: string;
@@ -11,7 +11,7 @@ export interface DayWindow {
   freeMinutes: number;
   windDown: number;
   dayStart: number;
-  rest: Rest;
+  capacity: Capacity;
 }
 
 export interface EngineTask {
@@ -32,7 +32,7 @@ export interface EngineInput {
   agreed: { actionId: string; start: number; minutes: number; startOnly?: boolean }[];
   places?: (FreeWindow & { kind: ActionPlace | "other" })[];
   doneMinutesToday: number;
-  doneHeavyMinutesToday: number;
+  doneHeavyMinutesToday: { cognitive: number; physical: number };
   undatedToday?: PlacementHabit["undatedToday"];
   times: Partial<Record<Demand, {
     suits: (FreeWindow & { source?: "time" | "place" })[];
@@ -40,7 +40,7 @@ export interface EngineInput {
     tendencies?: (FreeWindow & { source: "time" | "place"; weight: number })[];
   }>>;
   declined: { actionId: string; until: number }[];
-  ease: { tiredAt?: number; easeToday?: boolean; recoveryLow?: boolean; lighterUntil?: number };
+  ease: { tiredAt?: number; lighterUntil?: number };
   horizonComplete: boolean;
 }
 
@@ -79,6 +79,7 @@ export interface Outlook {
 }
 
 export interface DayDecision {
+  capacity: Capacity;
   blocks: Placed[];
   next: Next;
   bands: (FreeWindow & { band: Band })[];

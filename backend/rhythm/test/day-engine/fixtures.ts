@@ -1,4 +1,4 @@
-import { addDays, atLocal, type ActionWork, type DayWindow, type Demand, type EngineInput } from "../../src/index.js";
+import { addDays, atLocal, legacyCapacity, type ActionWork, type DayWindow, type Demand, type EngineInput } from "../../src/index.js";
 
 export const date = "2026-12-07";
 export const timeZone = "Asia/Tokyo";
@@ -9,7 +9,7 @@ export const window = (start: number, minutes: number) => ({ start, end: start +
 export function day(offset = 0, values: Partial<DayWindow> = {}): DayWindow {
   const free = values.free ?? [window(at(8, 0, offset), 13 * 60)];
   return {
-    date: addDays(date, offset), dayStart: at(7, 30, offset), windDown: at(23, 0, offset), rest: "usual",
+    date: addDays(date, offset), dayStart: at(7, 30, offset), windDown: at(23, 0, offset), capacity: legacyCapacity({ rest: offset === 0 ? "usual" : "unknown" }),
     free, freeMinutes: free.reduce((sum, slot) => sum + (slot.end - slot.start) / minute, 0), ...values,
   };
 }
@@ -29,6 +29,6 @@ export function task(id: string, dueAt: number | null, ...actions: ActionWork[])
 export function input(values: Partial<EngineInput> = {}): EngineInput {
   return {
     now: at(8), date, timeZone, days: [day()], tasks: [], agreed: [], doneMinutesToday: 0,
-    doneHeavyMinutesToday: 0, times: {}, declined: [], ease: {}, horizonComplete: true, ...values,
+    doneHeavyMinutesToday: { cognitive: 0, physical: 0 }, times: {}, declined: [], ease: {}, horizonComplete: true, ...values,
   };
 }

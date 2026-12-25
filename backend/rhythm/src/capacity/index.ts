@@ -75,6 +75,12 @@ export function estimateCapacity(signals: CapacitySignals | undefined, personal?
   };
 }
 
+export function summarizeCapacity({ time, cognitive, physical, uncertainty, basis, missing }: Capacity) {
+  const minimum = Math.min(time, cognitive, physical);
+  const level = minimum <= model.summary.low ? "low" : minimum === 1 && basis.includes("self_good") ? "good" : "steady";
+  return { level, basis, missing, uncertain: uncertainty >= model.summary.uncertain } as const;
+}
+
 export function projectCapacity(today: Capacity, daysAhead: number, history?: CapacityHistory): Capacity {
   if (daysAhead <= 0) return today;
   if (today.source === "legacy") return legacyCapacity({ rest: "unknown" });

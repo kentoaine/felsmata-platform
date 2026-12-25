@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, projectSchedule } from "../../src/index.js";
+import { decideDay, legacyCapacity, projectSchedule } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 
 const early = task("a", at(10, 25), action("a"));
@@ -104,7 +104,7 @@ it("入れ替えると先の締切に間に合わないなら、合意枠と先�
 
 const tomorrow = at(9, 25, 1);
 const limited = input({
-  now: at(15), days: [day(0, { rest: "very_short" }), day(1, { free: [window(at(9, 0, 1), 25)] })],
+  now: at(15), days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }) }), day(1, { free: [window(at(9, 0, 1), 25)] })],
   tasks: [task("a", tomorrow, action("a"))], doneMinutesToday: 174,
 });
 
@@ -130,7 +130,7 @@ it.each([45, 50, 55, 60])("明朝に締切が3件続く日は、残り%d分で�
   const tasks = ["a", "b", "c"].map((id, i) => task(id, tomorrow + 25 * i * minute, action(id, 25, 1)));
   const result = decideDay({
     ...limited, tasks, doneMinutesToday: 189 - room,
-    days: [day(0, { rest: "very_short" }), day(1, { free: [window(at(9, 0, 1), 75)] })],
+    days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }) }), day(1, { free: [window(at(9, 0, 1), 75)] })],
   });
   expect(result.outlooks.map(o => o.todayMinutes)).toEqual([room >= 55 ? 25 : 15, 15, 15]);
   expect(result.usedMinutes).toBeLessThanOrEqual(result.limitMinutes);
@@ -150,8 +150,8 @@ it("今日置けない後続の分を差し引いて、余力に収まる一歩�
 
 it("全体に余力が残っていても、重い作業の上限を切り上げで超えない", () => {
   const result = decideDay({
-    ...limited, doneMinutesToday: 120, doneHeavyMinutesToday: 120,
-    days: [day(0, { rest: "unknown" }), day(1, { free: [window(at(9, 0, 1), 25)] })],
+    ...limited, doneMinutesToday: 120, doneHeavyMinutesToday: { cognitive: 120, physical: 120 },
+    days: [day(0, { capacity: legacyCapacity({ rest: "unknown" }) }), day(1, { free: [window(at(9, 0, 1), 25)] })],
     tasks: [task("a", tomorrow, action("a", 25, 3))],
   });
   expect(result.usedMinutes).toBe(135);

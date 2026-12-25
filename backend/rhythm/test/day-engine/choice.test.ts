@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { ActionWork, EngineInput, Placed } from "../../src/index.js";
+import { legacyCapacity, type ActionWork, type EngineInput, type Placed } from "../../src/index.js";
 import { planningDays } from "../../src/day-engine/bands.js";
 import { selectBlock } from "../../src/day-engine/choice.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
@@ -37,7 +37,7 @@ it("置き済みの枠の前後で50分の連続作業を超えず、直後10分
 });
 
 it("寝不足の朝は重い作業の間に60分か軽い行動が要り、重い作業の直後は10分休む", () => {
-  const values = { now: at(9, 30), days: [day(0, { rest: "very_short" })] };
+  const values = { now: at(9, 30), days: [day(0, { capacity: legacyCapacity({ rest: "very_short" }) })] };
   const prior = fixed(at(9, 30), 25, 3);
   expect(choose(action("a", 25, 3), values, [prior])?.start).toBe(at(10, 55));
   expect(choose(action("a", 5, 1), values, [prior])?.start).toBe(at(10, 5));
