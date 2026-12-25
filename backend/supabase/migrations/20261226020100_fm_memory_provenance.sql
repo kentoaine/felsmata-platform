@@ -70,11 +70,25 @@ insert into fm_private.embedding_jobs(kind, item_id, user_id)
     and not exists (select from public.fm_task_embeddings e where e.task_id = t.id)
   on conflict do nothing;
 
+create function public.fm_reserve_mcp_embeddings(p_token_hash text, p_count int) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  u uuid := (fm_private.mcp_grant(p_token_hash)).user_id;
+  reserved int := public.fm_reserve_query_embeddings(u, p_count);
+begin
+  if reserved < 1 then return null; end if;
+  return (select jsonb_build_object('count', reserved, 'display_name', display_name)
+    from public.fm_profiles where user_id = u and ai_consent_version = 'ai-v2' and ai_consent_at is not null);
+end $$;
+
+revoke all on function public.fm_reserve_mcp_embeddings(text,int) from public, anon, authenticated;
+grant execute on function public.fm_reserve_mcp_embeddings(text,int) to service_role;
+
 create or replace function public.fm_claim_embedding(p_user_id uuid, p_task_id uuid) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare job record; token uuid := gen_random_uuid();
 begin
-  select j.kind, j.item_id, p.ai_consent_version, p.ai_consent_at, m.body,
+  select j.kind, j.item_id, p.ai_consent_version, p.ai_consent_at, p.display_name, m.body,
     coalesce(m.context_kind, 'fact') context_kind, m.confirmed_at, m.superseded_by, m.superseded_at, t.title,
     case when char_length(t.goal) <= 200 then t.goal end as goal into job
     from fm_private.embedding_jobs j join public.fm_profiles p on p.user_id = j.user_id

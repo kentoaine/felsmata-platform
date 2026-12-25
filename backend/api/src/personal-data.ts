@@ -30,7 +30,6 @@ const labels = [
   /(?:^|[^a-z\d])(?:(?:bearer|basic)[ :=]+|fm[arc]_|sk[-_]|gh[pousr]_|github_pat_|xox[baprs]-|sb_secret_)[a-z\d_+./=-]+/iu,
 ];
 const spacedPatterns = [
-  englishName,
   /\bhr["']? *(?:[:=はが(] *)?[-+]?\d/iu,
   /(?<!\p{Script=Han})\p{Script=Han}{1,3} \p{Script=Han}{1,3} ?(?:さん|様|宛|[にへ](?:送|渡|連絡|提出|返信|報告)|と(?:会う|打合|相談|面談))/u,
   /(?:住所|自宅|住まい|パスワード|暗証番号|認証コード|トークン|秘密鍵) \S/u,
@@ -81,14 +80,15 @@ function containsAddress(text: string, compact: string) {
   return /\d+-\d+-\d+/u.test(withoutDates);
 }
 
-const compactPatterns = [...names, ...identifiers, ...credentials, ...measurements, ...coordinates, ...labels];
+const compactPatterns = [...identifiers, ...credentials, ...measurements, ...coordinates, ...labels];
 const wordPatterns = [...spacedPatterns, ...labels];
 const encodedByte = /%[\da-f]{2}/iu;
 const invisible = /[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]/gu;
 
-function matchesPersonalData(text: string): boolean {
+function matchesPersonalData(text: string, includeNames = true): boolean {
   const compact = text.replace(/ /gu, "");
-  return /\S@\S/u.test(compact) || compactPatterns.some(pattern => pattern.test(compact))
+  return (includeNames && (names.some(pattern => pattern.test(compact)) || englishName.test(text)))
+    || /\S@\S/u.test(compact) || compactPatterns.some(pattern => pattern.test(compact))
     || wordPatterns.some(pattern => pattern.test(text))
     || containsPhoneOrCard(text) || containsAddress(text, compact);
 }
@@ -110,4 +110,16 @@ export function containsPersonalData(value: string): boolean {
       return true;
     }
   });
+}
+
+export function maskDisplayName(input: string, displayName: string) {
+  const name = displayName.normalize("NFKC").replace(invisible, "").replace(/\s+/gu, "");
+  if (!name) return input;
+  const normalized = input.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+  const literal = Array.from(name, letter => letter.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s*");
+  const masked = normalized.replace(new RegExp(literal, "giu"), "[伏字]");
+  if (masked === normalized) return input;
+  if (encodedByte.test(input) || inspectionForms(input).some(text => matchesPersonalData(text, false))) return;
+  if (!/[\p{L}]/u.test(masked.replaceAll("[伏字]", ""))) return;
+  return masked.replace(/(?:氏名|本名|お?名前|担当者?)\s*[:=はが]\s*\[伏字\]/gu, "[伏字]");
 }

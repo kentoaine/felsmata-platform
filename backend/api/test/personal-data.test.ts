@@ -49,7 +49,7 @@ function connection() {
     if (name === "fm_mcp_proposal_context") return Promise.resolve(Response.json({
       ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: "2026-12-01T00:00:00Z", titles: [person, mail], cached: [],
     }));
-    if (name === "fm_reserve_query_embeddings") return Promise.resolve(Response.json(body.p_count));
+    if (name === "fm_reserve_mcp_embeddings") return Promise.resolve(Response.json({ count: body.p_count, display_name: "" }));
     if (name === "embeddings") return Promise.resolve(Response.json(vector));
     if (name === "fm_mcp_context_gaps") return Promise.resolve(Response.json({
       undated: [person, ordinary[0]], unsized: [mail],

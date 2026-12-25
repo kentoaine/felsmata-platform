@@ -19,7 +19,7 @@ const vector = [3, 4, ...Array<number>(1534).fill(0)];
 const dbArgs = z.record(z.string(), z.unknown());
 
 function fixture(options: {
-  key?: string; auth?: boolean; context?: object | null; response?: object; fail?: boolean;
+  displayName?: string; key?: string; auth?: boolean; context?: object | null; response?: object; fail?: boolean;
   slots?: number[]; service?: boolean; reservationError?: boolean; onReservation?: () => void;
 } = {}) {
   const work = background();
@@ -45,15 +45,16 @@ function fixture(options: {
       return Promise.resolve(Response.json(null));
     }
     calls.push({ name, args });
-    if (privileged !== (name === "fm_reserve_query_embeddings") || args.p_token_hash !== hash(token)) return Promise.resolve(new Response(null, { status: 403 }));
+    if (privileged !== (name === "fm_reserve_mcp_embeddings") || args.p_token_hash !== hash(token)) return Promise.resolve(new Response(null, { status: 403 }));
     if (name === "fm_mcp_auth") return Promise.resolve(Response.json(options.auth ?? true));
     if (name === "fm_mcp_proposal_context") return Promise.resolve(Response.json(options.context === undefined ? context : options.context));
-    if (name === "fm_reserve_query_embeddings") {
+    if (name === "fm_reserve_mcp_embeddings") {
       const count = z.int().min(1).max(8).parse(args.p_count);
       reservations.push(count);
       options.onReservation?.();
       if (options.reservationError) return Promise.resolve(new Response(null, { status: 503 }));
-      return Promise.resolve(Response.json(options.slots?.[reservations.length - 1] ?? count));
+      const slots = options.slots?.[reservations.length - 1] ?? count;
+      return Promise.resolve(Response.json(slots ? { count: slots, display_name: options.displayName ?? "" } : null));
     }
     if (name === "fm_mcp_propose_tasks") {
       const items = z.array(z.unknown()).parse(args.p_candidates);
@@ -170,7 +171,8 @@ it("認可された題名だけを一度送って通話検索の問いを再利�
   expect(response.status).toBe(200);
   expect(state.inputs).toEqual([candidate.title, "PDF を印刷"]);
   expect(state.reservations).toEqual([2]);
-  expect(state.calls[2]?.args).toMatchObject({ p_user_id: null, p_count: 2 });
+  expect(state.calls[2]?.args).toMatchObject({ p_count: 2 });
+  expect(state.calls[2]?.args).not.toHaveProperty("p_user_id");
   expect(state.calls[1]).toMatchObject({ name: "fm_mcp_proposal_context", args: { p_titles: [candidate.title], p_model: EMBEDDING_MODEL } });
   const q = z.object({ model: z.literal(EMBEDDING_MODEL), hashes: z.string().array(),
     values: z.object({ text_hash: z.string(), embedding: z.number().array().length(1536) }).array() }).parse(state.saved()?.p_queries);
@@ -275,4 +277,11 @@ it("Inbox の出どころと未回答の質問を本人に返し、AI 同意が�
   const { templates, ...aboutTask } = z.looseObject({ templates: z.array(z.unknown()) }).parse(state.modelInput().input);
   expect(templates).not.toHaveLength(0);
   expect(JSON.stringify(aboutTask)).not.toMatch(/ゼミ|担当分|lab\.example|origin/u);
+});
+
+it("検索に使う題名の呼び名を伏せ、接続元へは呼び名を返さない", async () => {
+  const state = fixture({ key: "fixture", displayName: "空想", context: { ...context, titles: ["空想の原稿"] } });
+  const response = await state.send([{ ...candidate, title: "空想の発表" }]);
+  expect(state.inputs).toEqual(["[伏字]の発表", "[伏字]の原稿"]);
+  expect(await response.text()).not.toContain("空想");
 });

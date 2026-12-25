@@ -8,13 +8,12 @@ import { lineConnector } from "./line";
 import { embeddingJob, rankingJob } from "./memory-ranking";
 import { noticeDecision, type NoticeKey, type NoticeResult } from "./notice";
 import { EMBEDDING_MODEL } from "./sarashina";
-import { slackConnector } from "./slack";
+import { slackConnector, slackResult, type SlackAction } from "./slack";
 
 type Channel = { revision: number; id: string; name: string };
 const noticeTarget = z.strictObject({ ...target.shape, display_name: z.string() });
 const noticeArgs = ({ group_id, user_id, day }: NoticeKey) => ({ p_group_id: group_id, p_user_id: user_id, p_day: day });
 type MemoryScope = { userId?: string; taskId?: string };
-type QueryScope = { userId: string } | { tokenHash: string };
 const memoryArgs = (scope: MemoryScope) => ({ p_user_id: scope.userId ?? null, p_task_id: scope.taskId ?? null });
 
 function serviceDb(env: Env) {
@@ -32,11 +31,9 @@ function serviceDb(env: Env) {
       finishEmbedding: (ticket: string, embedding: number[] | null, signal: AbortSignal) =>
         db.rpc("fm_finish_embedding", { p_ticket: ticket, p_model: EMBEDDING_MODEL,
           p_embedding: embedding && JSON.stringify(embedding) }, z.boolean(), signal),
-      reserveQueries: (scope: QueryScope, count: number, signal: AbortSignal) =>
-        db.rpc("fm_reserve_query_embeddings", {
-          p_count: count, p_user_id: "userId" in scope ? scope.userId : null,
-          p_token_hash: "tokenHash" in scope ? scope.tokenHash : undefined,
-        }, z.int().min(0).max(count), signal),
+      reserveQueries: (tokenHash: string, count: number, signal: AbortSignal) =>
+        db.rpc("fm_reserve_mcp_embeddings", { p_count: count, p_token_hash: tokenHash },
+          z.object({ count: z.int().min(1).max(count), display_name: z.string() }).nullable(), signal),
       claimRank: (scope: MemoryScope, signal: AbortSignal) =>
         db.rpc("fm_claim_memory_rank", memoryArgs(scope), rankingJob.nullable(), signal),
       finishRank: (ticket: string, scores: number[], signal: AbortSignal) =>
@@ -62,6 +59,17 @@ function serviceDb(env: Env) {
         await db.rpc("fm_group_connector_line_leave", { p_workspace_id: workspaceId, p_event_at: eventAt }, z.unknown());
       },
     }),
+    slack: {
+      uninstall: (workspaceId: string, eventAt: string) =>
+        db.rpc("fm_group_connector_slack_uninstall", { p_workspace_id: workspaceId, p_event_at: eventAt },
+          z.unknown(), AbortSignal.timeout(2300)),
+      act: (input: SlackAction, codeHash: string) =>
+        db.rpc("fm_group_connector_slack_action", {
+          p_workspace_id: input.workspaceId, p_channel_id: input.channelId, p_slack_user_id: input.userId,
+          p_action: input.action, p_reference: input.action === "command" ? null : input.reference,
+          p_action_at: input.action === "command" ? null : input.actionAt, p_code_hash: codeHash,
+        }, slackResult, AbortSignal.timeout(2300)),
+    },
     notices: {
       disable,
       candidates: (day: string) =>
@@ -82,6 +90,12 @@ export function connectorService(env: Env, name: Provider) {
   const service = serviceDb(env);
   if (!service) throw new HttpError(503, `${name}_not_configured`);
   return service.connector(name);
+}
+
+export function slackService(env: Env) {
+  const service = serviceDb(env);
+  if (!service) throw new HttpError(503, "slack_not_configured");
+  return service.slack;
 }
 
 export async function expireActionReactions(env: Env) {

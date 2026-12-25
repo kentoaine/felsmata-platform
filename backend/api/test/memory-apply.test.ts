@@ -26,9 +26,9 @@ const items = [
 ];
 const acceptedIds = items.slice(0, 3).map(row => row.id);
 const consent = { ai_consent_version: AI_CONSENT_VERSION, ai_consent_at: now };
-const job = (body: string) => ({ kind: "memory", ticket: crypto.randomUUID(), body, context_kind: "fact",
+const job = (body: string) => ({ kind: "memory", display_name: "空想", ticket: crypto.randomUUID(), body, context_kind: "fact",
   confirmed_at: now, superseded_by: null, superseded_at: null, ...consent });
-const task = (title: string, goal: string) => ({ kind: "task", ticket: crypto.randomUUID(), title, goal, ...consent });
+const task = (title: string, goal: string) => ({ kind: "task", display_name: "空想", ticket: crypto.randomUUID(), title, goal, ...consent });
 const embedding = { data: [{ embedding: [3, 4, ...Array<number>(1534).fill(0)] }] };
 const sentText = z.strictObject({ task_type: z.string(), model: z.literal(model), input: z.string() });
 const saved = z.strictObject({ p_ticket: z.uuid(), p_model: z.literal(model), p_embedding: z.string().nullable() });
@@ -146,7 +146,7 @@ it("Inbox 保存からも別々のタスクを題名とゴールで引き、送�
     { bindings: state.bindings, ctx: state.work.ctx });
   expect(response.status).toBe(201);
   await state.work.finish();
-  expect(state.inputs()).toEqual(["ゼミの図案\n資料を提出する", "貸出本の返却", "場所は図書館", "空想は図を先に描く"]);
+  expect(state.inputs()).toEqual(["ゼミの図案\n資料を提出する", "貸出本の返却", "場所は図書館", "[伏字]は図を先に描く"]);
   expect(state.sent("embeddings").map(call => sentText.parse(call.body).task_type))
     .toEqual(["RETRIEVAL_QUERY", "RETRIEVAL_QUERY", "RETRIEVAL_DOCUMENT", "RETRIEVAL_DOCUMENT"]);
   expect(state.sent("fm_finish_embedding").filter(call => saved.parse(call.body).p_embedding === null)).toHaveLength(6);
@@ -154,6 +154,7 @@ it("Inbox 保存からも別々のタスクを題名とゴールで引き、送�
 
 it("確認前と置き換え済みの記憶はジョブを受け取っても送らない", async () => {
   const state = fixture({ jobs: [
+    task("空想の発表", "空想が発表する"),
     { ...job("案のまま"), confirmed_at: null },
     { ...job("別の記憶に変更"), superseded_by: crypto.randomUUID(), superseded_at: now },
     { ...job("変更先を削除済み"), superseded_at: now },
@@ -161,7 +162,7 @@ it("確認前と置き換え済みの記憶はジョブを受け取っても送�
   ] });
   await request("POST", "/v1/tasks", { status: "inbox", title: "課題を送る" }, { bindings: state.bindings, ctx: state.work.ctx });
   await state.work.finish();
-  expect(state.inputs()).toEqual(["本人が確認したこと"]);
+  expect(state.inputs()).toEqual(["[伏字]の発表\n[伏字]が発表する", "本人が確認したこと"]);
 });
 
 it.each([{ key: "" }, { role: "" }, { jobs: [{ ...job("未同意"), ai_consent_version: "ai-v1" }] },

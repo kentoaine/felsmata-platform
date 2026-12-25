@@ -168,7 +168,7 @@ begin
   set local role service_role;
   for k in 1..3 loop
     job := fm_claim_embedding(u,null);
-    if job is null or job ? 'display_name' or not fm_finish_embedding((job->>'ticket')::uuid,model,vec)
+    if job is null or job->>'display_name' is distinct from '架空の呼び名' or not fm_finish_embedding((job->>'ticket')::uuid,model,vec)
       then raise exception '承認後の埋め込み'; end if;
     exit when job->>'context_kind' = 'way' and job->>'confirmed_at' is not null;
   end loop;

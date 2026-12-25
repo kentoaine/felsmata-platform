@@ -5,7 +5,7 @@ import { memoryService } from "./connector-service";
 import type { Env } from "./env";
 import { scoreMemories, taskEmbeddingText } from "./memory-ranking";
 import type { ReserveQueries } from "./query-embeddings";
-import { canSendToSarashina, embed } from "./sarashina";
+import { embeddingInput, embed } from "./sarashina";
 
 type Service = NonNullable<ReturnType<typeof memoryService>>;
 type Scope = Parameters<Service["claimEmbedding"]>[0];
@@ -15,10 +15,11 @@ async function indexRows(env: Env, service: Service, scope: Scope, signal: Abort
     const attempt = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
     const job = await service.claimEmbedding(scope, attempt);
     if (!job || !hasAIConsent(job)) return;
-    const text = job.kind === "task" ? taskEmbeddingText(job)
+    const body = job.kind === "task" ? taskEmbeddingText(job)
       : job.confirmed_at && !job.superseded_by && !job.superseded_at && (job.context_kind === "way" || job.context_kind === "fact")
         ? job.body : undefined;
-    if (!text || !canSendToSarashina(text)) {
+    const text = body && embeddingInput(body, job.display_name);
+    if (!text) {
       await service.finishEmbedding(job.ticket, null, attempt);
       continue;
     }
@@ -60,5 +61,5 @@ export async function catchUpMemoryIndex(env: Env) {
 }
 
 export function reserveMcpQueries(env: Env, tokenHash: string): ReserveQueries {
-  return (count, signal) => memoryService(env)?.reserveQueries({ tokenHash }, count, signal) ?? Promise.resolve(0);
+  return (count, signal) => memoryService(env)?.reserveQueries(tokenHash, count, signal) ?? Promise.resolve(null);
 }

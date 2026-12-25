@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, expect, it, vi } from "vitest";
-import { canSendToSarashina, embed } from "../src/sarashina";
+import { canSendToSarashina, embed, embeddingInput } from "../src/sarashina";
 
 const env = { SARASHINA_API_KEY: "fixture" };
 const title = "読書ゼミ";
@@ -125,4 +125,13 @@ it.each([
   const upstream = vi.fn();
   await embed(env, "図を描いてから書く。" + identifier + "。見出しを決める", "RETRIEVAL_DOCUMENT", new AbortController().signal, upstream);
   expect(upstream).not.toHaveBeenCalled();
+});
+
+it("呼び名だけを正規化して伏せ、呼び名が含まれても連絡先と体調の話は文ごと除く", () => {
+  expect(embeddingInput("担当は 空\u200b 想くん。図から書く", "空想")).toBe("[伏字]くん。図から書く");
+  expect(embeddingInput("Ｐａｔの下書き", "pAt")).toBe("[伏字]の下書き");
+  expect(embeddingInput("A+Bと資料を読む", "A+B")).toBe("[伏字]と資料を読む");
+  for (const identifier of ["空想は架空町1-2-3", "空想は服薬中", "空想の連絡先 ０５０−００００−００００", "空想 a@example.invalid", "空想 4111 1111 1111 1111"]) {
+    expect(embeddingInput(identifier, "空想")).toBeUndefined();
+  }
 });

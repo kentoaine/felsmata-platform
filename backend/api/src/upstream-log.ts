@@ -7,6 +7,7 @@ const connectorRpcs = [
   "fm_group_notice", "fm_group_set_notice", "fm_group_notice_candidates", "fm_group_notice_begin",
   "fm_group_notice_send_begin", "fm_group_notice_finish",
   "fm_group_connector_disable", "fm_group_connector_send_begin", "fm_group_connector_send_finish",
+  "fm_group_connector_slack_link", "fm_group_connector_slack_uninstall", "fm_group_connector_slack_action",
 ] as const;
 
 const tables = [
@@ -34,7 +35,7 @@ const rpcs = [
   "fm_create_open_task", "fm_replace_task_tree", "fm_save_task_tree", "fm_edit_task_node", "fm_set_node_done",
   "fm_task_time_actuals", "fm_action_actuals", "fm_record_action_reaction", "fm_expire_action_reactions", "fm_finish_focus_session", "fm_set_focus_place",
   "fm_claim_embedding", "fm_finish_embedding", "fm_reserve_query_embeddings", "fm_claim_memory_rank",
-  "fm_use_memories",
+  "fm_use_memories", "fm_reserve_mcp_embeddings",
   "fm_finish_memory_rank", "fm_related_task_memories", "fm_memory_search_status",
   "fm_group_issue_invite_link", "fm_group_invite_preview", "fm_group_issue_invite", "fm_group_set_join_approval",
   "fm_group_create", "fm_group_set_membership", "fm_group_approve_membership", "fm_group_accept_invite", "fm_group_assign_task",

@@ -4,12 +4,13 @@ import { canSendToSarashina } from "./sarashina";
 
 const consent = { ai_consent_version: z.string(), ai_consent_at: z.string().nullable() };
 const claim = { ticket: z.uuid(), ...consent };
+const embeddingClaim = { ...claim, display_name: z.string() };
 export const embeddingJob = z.discriminatedUnion("kind", [
-  z.object({ ...claim, kind: z.literal("memory"), body: z.string(),
+  z.object({ ...embeddingClaim, kind: z.literal("memory"), body: z.string(),
     context_kind: z.enum(["way", "fact", "place", "time"]).nullable(), confirmed_at: z.iso.datetime({ offset: true }).nullable(),
     superseded_by: z.uuid().nullable(), superseded_at: z.string().nullable(),
   }),
-  z.object({ ...claim, kind: z.literal("task"), title: z.string(), goal: z.string().nullable() }),
+  z.object({ ...embeddingClaim, kind: z.literal("task"), title: z.string(), goal: z.string().nullable() }),
 ]);
 const candidate = z.object({ body: z.string(), context_kind: z.enum(["place", "time", "way", "fact"]) });
 export const rankingJob = z.union([
