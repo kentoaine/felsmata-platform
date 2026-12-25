@@ -12,6 +12,7 @@ import { buildCallVariables, titleKey } from "../call-context";
 import { brainFor, callAgent, callBrainToken as brainTokenField, startBrain } from "../call-brain";
 import { earlierPlacements, requestedTarget, shortCallKind, shortKind } from "../call-brain-context";
 import { prepareCall, voiceVariables } from "../call-brain-session";
+import { requestsQuiet } from "../call-brain-short";
 import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { actionProgress, spokenProgress } from "../call-progress";
 import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
@@ -623,6 +624,13 @@ export const calls = new Hono<AppEnv>()
       throw new HttpError(422, "call_empty");
     }
     const caller = prompt?.options || previous ? undefined : callSpeech(lines);
+    const quiet = checkedCall && caller?.replies.some(requestsQuiet);
+    if (quiet) {
+      const now = Date.now();
+      if (planDateFor(started.started_at, c.env.TIME_ZONE) === planDateFor(new Date(now).toISOString(), c.env.TIME_ZONE)) {
+        await schedulerFor(c.env, userId).quietFromCall(now);
+      }
+    }
     const progress = c.req.query("supportsActionProgress") === "true"
       ? spokenProgress(open, lines, { startedAt: started.started_at, timeZone: c.env.TIME_ZONE }) : undefined;
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
@@ -644,7 +652,8 @@ export const calls = new Hono<AppEnv>()
     const savedTexts = new Set(known.memories.map(row => memoryKey(row.body)));
     const repeated = !noted.length && !!input.transcript.trim() && (caller?.replies ?? lines).every(line =>
       line.split(/[。！？!?]/u).every(part => !part.trim() || savedTexts.has(memoryKey(part))));
-    if (prompt?.options || previous || caller?.hasContent === false || (progress?.only && !noted.length) || repeated) {
+    const quietOnly = quiet && !noted.length && caller?.replies.every(requestsQuiet);
+    if (prompt?.options || previous || caller?.hasContent === false || quietOnly || (progress?.only && !noted.length) || repeated) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [...verified];
       let keep: z.infer<typeof storedPrompt> | null = null;

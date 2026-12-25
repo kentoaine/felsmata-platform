@@ -70,8 +70,8 @@ export class Answer {
     if (!this.record.text.endsWith(text)) this.say(text);
   }
 
-  system(name: SystemTool, reason: string, id?: string) {
-    if (name === "end_call") this.say(GOODBYE);
+  system(name: SystemTool, reason: string, id?: string, farewell = GOODBYE) {
+    if (name === "end_call") this.say(farewell);
     if (this.input.request.systems.includes(name)) this.clientTools.push({ name, args: { reason }, id });
   }
 

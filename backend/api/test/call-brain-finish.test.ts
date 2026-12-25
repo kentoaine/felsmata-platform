@@ -10,7 +10,32 @@ import { request } from "./group-request";
 import { day, server } from "./question-api";
 import { instant } from "./student-day";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it.each(["morning", "evening", "nudge"])("本人が今日は電話をやめてと言ったときだけ %s の終了時に着信を止める", async kind => {
+  const { profile } = server();
+  const { bindings } = await brainEnv();
+  const scheduler = fakeScheduler();
+  const quietFromCall = vi.fn(() => Promise.resolve());
+  const api = { ...bindings, CALL_SCHEDULER: { ...scheduler.CALL_SCHEDULER,
+    get: () => ({ ...scheduler.CALL_SCHEDULER.get(), quietFromCall }) } };
+  profile.ai_consent_version = AI_CONSENT_VERSION;
+  profile.ai_consent_at = day.now;
+  const now = Date.parse(day.now);
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  const started = await request("POST", "/v1/calls", { ...day, kind, supportsCallBrain: true }, { bindings: api });
+  const { callId, callBrainToken } = z.object({ callId: z.uuid(), callBrainToken: z.string() }).parse(await started.json());
+  const reply = "今日は電話しないで";
+  const answer = await readAnswer(await requestBrain(bindings, [human(reply)], callBrainToken));
+  expect(answer.text).toBe("分かった。今日はもう電話せんね。");
+  expect(answer.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(quietFromCall).not.toHaveBeenCalled();
+  const finish = () => request("POST", "/v1/calls/" + callId + "/finish",
+    { callBrainToken, transcript: `本人: ${reply}\nキャラクター: ${answer.text}` }, { bindings: api });
+  expect((await finish()).status).toBe(200);
+  expect((await finish()).status).toBe(200);
+  expect(quietFromCall).toHaveBeenCalledExactlyOnceWith(now);
+});
 
 const application = z.object({
   p_item_ids: z.uuid().array(),

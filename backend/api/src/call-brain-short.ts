@@ -1,82 +1,80 @@
 import type { Answer } from "./call-brain-answer";
-import type { HeardHistory, ShortStage } from "./call-brain-history";
+import { explicitYes } from "./call-brain-history";
 import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
 import { compact } from "./placement-rule";
-
-const stages: Record<ShortStage, { maxTurns: number; tools: string[]; line: (call: TurnContext) => string }> = {
-  open: { maxTurns: 1, tools: [], line: call => call.opening },
-  ask: {
-    maxTurns: 1, tools: ["try_plan", "propose", "note_item"],
-    line: call => call.short === "before_event" ? "それまでの動きはこれでよさそう？"
-      : call.short === "action" ? "今から始められそう？" : "どこを調整するか、あとで確認する？",
-  },
-  close: { maxTurns: 1, tools: ["end_call"], line: () => GOODBYE },
-};
 
 const ending = /(?:電話|通話)(?:を)?(?:切|終)|もういい|またね|さようなら|話せ(?:ない|ません|へん)|(?:もう|今は)無理|また今度|おやすみ|バイバイ|切って|切りたい|今日はここまで|おしまい|終わりにし|終わりたい/u;
 export function wantsToEnd(text: string) {
   return ending.test(compact(text));
 }
 
+export function requestsQuiet(text: string) {
+  const value = compact(text).replace(/[、,。!]/gu, "");
+  return /^(?:ごめん(?:ね)?|うん|はい)?(?:今日(?:は)?|もう|これ以上)*(?:電話|通話)(?:を|は)?(?:もう)?(?:しないで|してこないで|かけないで|かけてこないで|やめて|やめといて)(?:ね|よ|ください|ほしい)?$/u.test(value);
+}
+
 export function shortRemaining(call: Pick<TurnContext, "short" | "firstReplyAt">) {
   if (!call.short) return Infinity;
-  return Math.max(0, (call.firstReplyAt ?? Date.now()) + 30_000 - Date.now());
+  const now = Date.now();
+  return Math.max(0, (call.firstReplyAt ?? now) + 30_000 - now);
 }
 
-export function closeShort(answer: Answer) {
+export function closeShort(answer: Answer, message = GOODBYE) {
   answer.record.stage = "close";
-  if (stages.close.tools.includes("end_call")) answer.system("end_call", "short_call_complete");
+  answer.system("end_call", "short_call_complete", undefined, message);
 }
 
-function nextStage(call: TurnContext, history: HeardHistory): ShortStage {
-  const count = (stage: ShortStage) => history.delivered.filter(r => r.stage === stage).length;
-  if (!shortRemaining(call) || wantsToEnd(history.latest)
-      || count("close") >= stages.close.maxTurns || count("ask") >= stages.ask.maxTurns) return "close";
-  if (!history.opened && count("open") < stages.open.maxTurns && !history.latest) return "open";
-  return "ask";
+function timing(text: string) {
+  if (/^(?:後で|あとで|15分)(?:やる|にする)?(?:[、,]?何時がいい\??)?[。!]*$/u.test(text)) return "15分後";
+  if (/^(?:今日の?)?午後に(?:したい|する|して)[。!]*$/u.test(text)) return "12時";
+  if (/明日|明後日|\d+(?:分後|時間後|時|:\d\d)|後回し|先送り/u.test(text)) return text;
+}
+
+function farewellFor(text: string) {
+  if (wantsToEnd(text)) return GOODBYE;
+  if (/しんどい|つらい|辛い|体調が悪い|具合が悪い/u.test(text)) return "分かった。無理せんでね。";
+  if (/無理|むり|嫌だ|やりたくない|会議中|忙しい|都合が悪い|やめ[てると]|いらない|いいえ|ううん|今は難しい|今日は(?:休|見送|しない|やらない)|結構/u.test(text)) {
+    return GOODBYE;
+  }
+  if (/始めてい?る|始めた|やってい?る|やった|終わった|出した|提出した|済ませた|完了した/u.test(text)) {
+    return "分かった、ありがとう。";
+  }
+  if (explicitYes(text) || /^(?:(?:はい|うん)[、,]?)?(?:今から|いまから|今)?(?:やる|やります|始める|始めます)(?:ね|よ)?[。!]*$/u.test(text)) {
+    return "分かった。";
+  }
 }
 
 export async function shortTurn(answer: Answer) {
   const { call, history } = answer.input;
-  const stage = nextStage(call, history);
-  answer.record.stage = stage;
-  const script = stages[stage];
-  if (stage === "close") {
-    if (history.approved) answer.note(history.approved);
-    else if (history.uncertain) answer.note(history.uncertain, true);
-    closeShort(answer);
+  if (!history.opened && !history.lines.length) {
+    answer.record.stage = "open";
+    answer.say(call.opening);
     return;
   }
-  if (stage === "open") {
-    answer.acknowledge();
-    answer.say(script.line(call));
-    return;
-  }
-
+  if (history.approved) answer.note(history.approved);
+  else if (history.uncertain) answer.note(history.uncertain, true);
   const text = compact(history.latest).replace(/十五分/gu, "15分");
+  const farewell = history.approved || history.uncertain ? GOODBYE : farewellFor(text);
+  if (farewell || !shortRemaining(call) || history.delivered.some(turn => turn.stage === "ask" || turn.stage === "close")) {
+    closeShort(answer, farewell);
+    return;
+  }
+  answer.record.stage = "ask";
+  if (!/[\p{L}\p{N}]/u.test(text)) {
+    answer.say("聞こえる？");
+    return;
+  }
   if (call.topic === "resolved" || call.topic === "inactive") {
-    if (!text || /^(?:はい|うん|いいえ|ううん|大丈夫|ない|ないよ|ありません|特にない|結構|ありがとう)[。!]*$/u.test(text)) closeShort(answer);
+    if (/^(?:大丈夫|ない|ないよ|ありません|特にない|ありがとう)[。!]*$/u.test(text)) closeShort(answer);
     else answer.acknowledge();
     return;
   }
-  const focus = call.plan?.focus;
-  const index = call.tasks.findIndex(t => t.id === focus);
-  const decline = /今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|明日|明後日|(?:分後|時半?|:\d\d)|後回し|先送り/u.test(text);
-  const later = /^(?:後で|あとで|15分)[。!]*$/u.test(text);
-  if (index >= 0 && (decline || (call.short === "action" && later)) && script.tools.includes("try_plan")) {
-    await answer.use("try_plan", { task: "t" + String(index + 1), kind: "postpone" }, decline ? text : "15分後");
+  const index = call.tasks.findIndex(t => t.id === call.plan?.focus);
+  const requested = timing(text);
+  if (index >= 0 && requested) {
+    await answer.use("try_plan", { task: "t" + String(index + 1), kind: "postpone" }, requested);
     return;
   }
-  if (later || /やめて|やめる|やめとく|結構|いらない|いいえ|ううん|今は難しい/u.test(text)) {
-    closeShort(answer);
-    return;
-  }
-  const candidate = call.plan?.candidates.find(c => c.taskId === focus);
-  if (candidate && script.tools.includes("propose")) {
-    await answer.use("propose", { candidateId: candidate.id });
-    return;
-  }
-  answer.acknowledge();
-  answer.say(script.line(call));
+  return "clarify";
 }

@@ -311,10 +311,11 @@ it("短い電話で試算中に30秒を過ぎたら結果を読まず、終了�
   expect(records()[0]?.proposal).toBeUndefined();
 });
 
-it("今日の作業をやめる相談には代案を、電話自体を断る返事には別れだけを返す", async () => {
+it("短い電話で作業をやめる意思と電話自体を断る返事を尊重する", async () => {
   const { turn, records } = await liveCall(true);
   const answer = await turn(human("今日はやめる"));
-  expect(answer.text).toMatch(/締切.*\d+分足りない.*9時.*20分/u);
+  expect(answer.text).toBe(GOODBYE);
+  expect(answer.tools.map(t => t.function.name)).toEqual(["end_call"]);
   const closed = await turn(human("いいえ"));
   expect(closed.content).toEqual([GOODBYE]);
   expect(closed.tools.map(t => t.function.name)).toEqual(["end_call"]);

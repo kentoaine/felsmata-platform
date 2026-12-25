@@ -3,7 +3,7 @@ import { Answer, type TurnInput } from "./call-brain-answer";
 import { asksToPostpone } from "./call-brain-plan";
 import { providerConfig, streamChat, type ChatInput, type FunctionCall } from "./call-brain-provider";
 import { preparedContext } from "./call-brain-session";
-import { shortTurn, wantsToEnd } from "./call-brain-short";
+import { closeShort, requestsQuiet, shortTurn, wantsToEnd } from "./call-brain-short";
 import { CHECKING, LATER, splitSentences } from "./call-brain-speech";
 import { findKnown } from "./call-brain-tools";
 import { compact } from "./placement-rule";
@@ -136,8 +136,18 @@ export async function answerTurn(input: TurnInput) {
   const speak = () => { answer.acknowledge(); };
   early.addEventListener("abort", speak, { once: true });
   try {
-    if (call.short) await shortTurn(answer);
-    else if (wantsToEnd(history.latest)) answer.system("end_call", "requested");
+    if (requestsQuiet(history.latest)) {
+      if (call.short) answer.record.stage = "close";
+      answer.system("end_call", "quiet_requested", undefined, "分かった。今日はもう電話せんね。");
+    } else if (call.short) {
+      if (await shortTurn(answer) === "clarify") {
+        const tool = await completion(answer, {
+          instructions: "本人の意図を短い質問ひとつで聞き返す。提案や助言はしない。",
+          prepared: preparedContext(call), lines: history.lines.slice(-16), exchanges: [], systems: [], allowTools: false,
+        }, 0);
+        if (tool || !answer.record.text.endsWith("？")) closeShort(answer);
+      }
+    } else if (wantsToEnd(history.latest)) answer.system("end_call", "requested");
     else if (history.approved) answer.note(history.approved);
     else if (history.uncertain) {
       answer.note(history.uncertain, true);
@@ -147,8 +157,11 @@ export async function answerTurn(input: TurnInput) {
   } catch {
     signal.throwIfAborted();
     answer.record.metrics.codes.push("model_error");
-    answer.acknowledge();
-    answer.say(LATER);
+    if (call.short) closeShort(answer);
+    else {
+      answer.acknowledge();
+      answer.say(LATER);
+    }
   } finally {
     early.removeEventListener("abort", speak);
   }
