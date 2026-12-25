@@ -18,6 +18,7 @@ export interface Request {
   budget: number;
   harder: boolean;
   firstFit?: boolean;
+  latestFit?: boolean;
   comfortable?: boolean;
   until?: number;
   fixed?: EngineInput["agreed"][number];
@@ -98,7 +99,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
   const { task, action, fixed, must, budget, harder } = request;
   const need = needOf(action);
   const times = input.times[need];
-  const previous = blocks.filter(b => b.taskId === task.id
+  const previous = request.latestFit ? [] : blocks.filter(b => b.taskId === task.id
     && (!action.after || b.actionId === action.id || action.after.includes(b.actionId)));
   const parts = previous.filter(b => b.actionId === action.id);
   const remaining = action.minutes - parts.reduce((sum, b) => sum + duration(b), 0);
@@ -116,7 +117,7 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
   const open = busy.length
     ? available.flatMap(w => gaps(busy, w.start, w.end, 0).map(([start, end]) => ({ start, end }))) : available;
   const free = !must && !fixed && times ? times.avoid.reduce(withoutInterval, open) : open;
-  const latest = latestStart(request, free, previous, until);
+  const latest = request.latestFit ? Infinity : latestStart(request, free, previous, until);
   const lighterUntil = input.ease.lighterUntil ?? -Infinity;
   const light = parts.length ? 0 : lighterBudget(request);
   const target = must ? Math.min(remaining, budget) : remaining;
@@ -144,6 +145,12 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
         if (!piece || (request.comfortable && piece.stretch) || (fixed && !fixed.startOnly && piece.minutes !== fixed.minutes)) continue;
         const end = start + piece.minutes * MINUTE;
         if (end <= segment.start || (fixed && end <= input.now)) continue;
+        if (request.latestFit) {
+          if (!best || end > best.end || (end === best.end && start < best.start)) {
+            best = { start, end, score: 0, starter: piece.starter, avoided: false };
+          }
+          continue;
+        }
         const avoided = times?.avoid.some(w => w.start < end && start < w.end) ?? false;
         const suits = times?.suits.find(w => w.start <= start && end <= w.end);
         const learned = !suits && !avoided ? times?.tendencies?.filter(w => w.start <= start && end <= w.end) : undefined;

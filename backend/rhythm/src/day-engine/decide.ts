@@ -2,6 +2,7 @@ import { planDayStart } from "../time.js";
 import { planningDays, type PlanningDays } from "./bands.js";
 import { duration, spent } from "./budget.js";
 import { orderedTask } from "./dependencies.js";
+import { milestonesFor } from "./milestones.js";
 import { nextFor } from "./next.js";
 import { outlooksFor } from "./outlooks.js";
 import { heldActions, placeDay } from "./placement.js";
@@ -29,13 +30,17 @@ export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<
 }
 
 export function decideDay(input: EngineInput): DayDecision {
-  return decide(input, planningDays(input));
+  return projectSchedule(input).decision;
 }
 
-/** 同じ計画内で先の日を試算するときは、日ごとの余力と空き時間を一度だけ求める。 */
 export function projectSchedule(input: EngineInput) {
   const days = planningDays(input);
-  const decision = decide(input, days);
+  const result = project(input, days);
+  result.decision.milestones = milestonesFor(input, days, result);
+  return result;
+}
+
+export function project(input: EngineInput, days: PlanningDays, decision = decide(input, days)) {
   function forecast(index: number, work: Pick<EngineInput, "tasks" | "agreed" | "times">): DayDecision {
     const window = input.days[index + 1];
     const today = days.future[index];
@@ -71,7 +76,7 @@ function decide(input: EngineInput, days: PlanningDays): DayDecision {
   const { blocks, conflicts } = plan;
   const held = heldActions(plan);
   return {
-    blocks, next: nextFor(plan), bands: days.today.bands, capacity: days.today.capacity,
+    blocks, next: nextFor(plan), bands: days.today.bands, capacity: days.today.capacity, milestones: [],
     restKnown: !days.today.capacity.missing.includes("sleep"),
     outlooks: outlooksFor(plan, held), held, conflicts, limitMinutes: Math.floor(days.today.limits.total),
     usedMinutes: input.doneMinutesToday + spent(blocks),

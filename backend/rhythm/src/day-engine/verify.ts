@@ -1,12 +1,16 @@
 import { model } from "../capacity/model.js";
 import { mergeIntervals } from "../day.js";
 import { addDays, MINUTE, planDayStart } from "../time.js";
+import { planningDays } from "./bands.js";
 import { addWork, duration, emptyMinutes, limitsFor } from "./budget.js";
 import { cutoff, dueSoon } from "./deadlines.js";
+import { project } from "./decide.js";
 import { prerequisites } from "./dependencies.js";
+import { milestonesFor } from "./milestones.js";
 import type { DayDecision, DayWindow, EngineInput, Projection } from "./types.js";
 
 export type Violation =
+  | { date: string; kind: "milestone"; taskId: string; goalId: string }
   | { date: string; kind: "daily_limit" | "cognitive_limit" | "physical_limit"; excessMinutes: number }
   | { date: string; kind: "deadline" | "order" | "wind_down" | "busy" | "overlap" | "invalid_block"; actionId: string };
 
@@ -75,6 +79,22 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
     const day = input.days[i];
     if (!day) throw new RangeError("見通しの範囲外です");
     checkDay(day, decision);
+  }
+  const today = "decision" in result ? result.decision : result;
+  if (today.milestones.length || input.tasks.some(t => t.actions.some(a => a.goalId))) {
+    const windows = planningDays(input);
+    const projection = "decision" in result ? result : project(input, windows, result);
+    const expected = milestonesFor(input, windows, projection);
+    const missing = new Map(expected.map(m => [m.taskId + "/" + m.goalId, m]));
+    for (const { taskId, goalId, plannedDay, latestDay, slackDays } of today.milestones) {
+      const key = taskId + "/" + goalId;
+      const row = missing.get(key);
+      if (!row || row.plannedDay !== plannedDay || row.latestDay !== latestDay || row.slackDays !== slackDays || slackDays < 0) {
+        violations.push({ date: input.date, kind: "milestone", taskId, goalId });
+      }
+      missing.delete(key);
+    }
+    for (const { taskId, goalId } of missing.values()) violations.push({ date: input.date, kind: "milestone", taskId, goalId });
   }
   return violations;
 }

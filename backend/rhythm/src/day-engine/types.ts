@@ -80,8 +80,17 @@ export interface Outlook {
   remedies: Remedy[];
 }
 
+export interface Milestone {
+  taskId: string;
+  goalId: string;
+  plannedDay: string | null;
+  latestDay: string;
+  slackDays: number;
+}
+
 export interface DayDecision {
   capacity: Capacity;
+  milestones: Milestone[];
   blocks: Placed[];
   next: Next;
   bands: (FreeWindow & { band: Band })[];
