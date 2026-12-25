@@ -146,9 +146,9 @@ export function numberedMemories(rows: MemoryRow[]) {
   }));
 }
 
-const indices = z.int().min(0).max(11).array().max(12);
+const indices = z.preprocess(value => value === undefined ? [] : value, z.int().min(0).max(11).array().max(12));
 export const relationFields = {
-  duplicates: indices.default([]), contradictions: indices.default([]), refinements: indices.default([]),
+  duplicates: indices, contradictions: indices, refinements: indices,
 };
 export const matchingInstructions = [
   "memories は本人が確認した記憶。候補ごとに同じ内容の番号を duplicates、矛盾する番号を contradictions、より具体的になった番号を refinements の別々の配列にする。該当なしは空配列。番号は入力の index だけを使う。",

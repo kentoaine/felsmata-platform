@@ -98,6 +98,17 @@ function checkedContext(kind: Shape, seed: Seed, known: Known) {
   return { kind: kind === "way" ? "work_style" : "project", structured: null, match: seed.match } as const;
 }
 
+export function localStatements(text: string): Seed[] {
+  return text.split(/[。\n]+/u).map(line => line.trim())
+    .filter(line => line.length > 1 && line.length <= 200 && contextText(line)
+      && !/^(本人|相手|user|assistant)[:：]|来週|昨日|明日|今日|今度|明後日|来月/iu.test(line))
+    .slice(0, MAX_INTAKE)
+    .map(statement => ({
+      kind: /進め方|先に|から始め|順番|分けて|まとめて|が好き|しやすい/u.test(statement) ? "work_style" : "project",
+      statement, basis: "user_said", structured: null,
+    }));
+}
+
 type Intake = { candidates: readonly (Seed | null)[]; known: Known; observedAt: string; consent: boolean };
 
 export async function intake(env: Jev, { candidates, known, observedAt, consent }: Intake): Promise<Outcome[]> {
@@ -120,7 +131,7 @@ export async function intake(env: Jev, { candidates, known, observedAt, consent 
     if (!row || row.match === "discard") return { status: "discard" };
     if (row.match === "same") return { status: "same" };
     return { status: "pending", item: {
-      kind: row.kind, structured: row.structured, statement, evidence, basis, reference_hash,
+      kind: row.kind, structured: row.structured, statement, evidence: evidence ?? null, basis, reference_hash,
       confidence, observed_at: observedAt, replacement: row.match,
     } };
   }));
