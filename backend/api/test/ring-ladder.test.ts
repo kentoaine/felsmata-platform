@@ -337,6 +337,21 @@ describe("利用者ごとの予約と配信", () => {
     expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(45) }]);
   });
 
+  it("前の計画日に始めた同じ行動を今日の開始に数えない", async () => {
+    const { object, startFocus } = await setup();
+    await startFocus(0, { nodeId: actionId, startedAt: iso(-300) });
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(40) }]);
+  });
+
+  it("計画の同期前に届いた時刻だけの開始と ID 付きの開始を両方読む", async () => {
+    const later = { ...block, actionId: crypto.randomUUID(), start: at(90) };
+    const { object, startFocus } = await setup({ ladder: undefined });
+    await startFocus(30, { completed: false });
+    await startFocus(31, { nodeId: later.actionId });
+    await object.setRules(rules({ morningMinutes: null, ladder: { plan: { ...plan, blocks: [block, later] } } }));
+    expect(await object.scheduled()).toEqual([]);
+  });
+
   it.each([true, false])("ほかの予約がない日も10分で開始の有無を数える。5分後の電話あり %s", async urgent => {
     const blocks = [{ ...block, mustToday: true }];
     const outlooks = urgent ? [outlook] : [];

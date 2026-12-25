@@ -3,9 +3,9 @@ import { planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  allowsCall, canNudge, canRetry, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS,
+  allowsCall, canNudge, canRetry, focusTime, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS,
   retryAfter, ringPolicy, weekdayOf,
-  type AnchorKind, type CallRules, type Placed,
+  type AnchorKind, type CallRules, type FocusStart, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
@@ -258,10 +258,11 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 集中を始めた。合意した時刻の電話のうち、これで始めたことになるものを置かない。 */
-  async focusStarted(at: number): Promise<void> {
+  async focusStarted(at: number, actionId?: string): Promise<void> {
     const now = Date.now();
-    const starts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
-    await this.ctx.storage.put("focusStarts", [...starts.filter((started) => started > now - BUSY_KEPT_MS), at]);
+    const starts = (await this.ctx.storage.get<FocusStart[]>("focusStarts")) ?? [];
+    const recent = starts.filter(start => focusTime(start) > now - BUSY_KEPT_MS);
+    await this.ctx.storage.put("focusStarts", [...recent, actionId ? { at, actionId } : at]);
     await this.replan(await this.kept(now), now);
   }
 
@@ -651,7 +652,7 @@ export class CallScheduler extends DurableObject<Env> {
     const { enabled } = await this.permission();
     if (!enabled && !declined) return this.save(kept.filter(call => call.test));
     const rules = await this.rules();
-    const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
+    const focusStarts = (await this.ctx.storage.get<FocusStart[]>("focusStarts")) ?? [];
     const plan = rules?.ladder?.plan;
     const starts = rules && plan ? observeStarts(plan, await this.ctx.storage.get<StartRecord[]>("starts") ?? [],
       focusStarts, now, rules.timeZone, declined) : [];
@@ -673,7 +674,7 @@ export class CallScheduler extends DurableObject<Env> {
       }
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
-    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts, now, await this.sentNudges(now));
+    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts.map(focusTime), now, await this.sentNudges(now));
     const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
     const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges];
     await this.save(calls.filter(call => call.test || !rules?.ladder || !handled(rules, call, contacts, starts)));

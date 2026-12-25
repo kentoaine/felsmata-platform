@@ -1,6 +1,9 @@
 import { addDays, atLocal, DEFAULT_PROFILE, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
-import { allowsCall, plannedStarts, ringPolicy, wakeAt, weekdayOf, type AnchorKind, type CallRules, type LadderPlan, type Placed } from "./call-rules";
+import {
+  allowsCall, focusTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
+  type AnchorKind, type CallRules, type FocusStart, type LadderPlan, type Placed,
+} from "./call-rules";
 import type { Env } from "./env";
 import { askChoice, rateBand } from "./jev";
 
@@ -59,12 +62,12 @@ export type RingResponse = NonNullable<ContactRecord["response"]>;
 export type NotStarted = Pick<StartRecord, "actionId" | "reason">;
 
 export function observeStarts(
-  plan: LadderPlan, starts: StartRecord[], focus: number[], now: number, zone: string, declined?: NotStarted,
+  plan: LadderPlan, starts: StartRecord[], focus: FocusStart[], now: number, zone: string, declined?: NotStarted,
 ) {
   const { history, maxRecords, observeAfter } = ringPolicy.learning;
   const records = starts.filter(item => item.at > now - history);
   const used = new Set(records.map(item => item.startedAt));
-  for (const { actionId, start, startedAt } of plannedStarts(plan, focus.filter(time => !used.has(time)), zone)) {
+  for (const { actionId, start, startedAt } of plannedStarts(plan, focus.filter(entry => !used.has(focusTime(entry))), zone)) {
     const dismissed = actionId === declined?.actionId;
     if (!dismissed && startedAt === undefined && now < start + observeAfter) continue;
     const existing = records.find(row => row.actionId === actionId && planDateFor(new Date(row.at).toISOString(), zone) === plan.date);

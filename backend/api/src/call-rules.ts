@@ -235,17 +235,29 @@ export function startedAsAgreed(start: number, started: number, until = start + 
   return started >= start - NUDGE_EARLY_START_MS && started <= until;
 }
 
-export function plannedStarts(plan: LadderPlan, focus: readonly number[], zone: string) {
+export type FocusStart = number | { at: number; actionId: string };
+
+export function focusTime(start: FocusStart): number {
+  return typeof start === "number" ? start : start.at;
+}
+
+export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zone: string) {
   const seen = new Set<string>();
   const first = [...plan.blocks].sort((a, b) => a.start - b.start).filter(({ actionId, start }) =>
     !seen.has(actionId) && planDateFor(new Date(start).toISOString(), zone) === plan.date && seen.add(actionId));
   const times = first.map(block => block.start);
-  const matches = new Map<number, number>();
-  for (const time of focus) {
+  const byAction = new Map<string, number>();
+  const byTime = new Map<number, number>();
+  for (const entry of focus) {
+    const time = focusTime(entry);
+    if (typeof entry !== "number" && seen.has(entry.actionId)) {
+      if (planDateFor(new Date(time).toISOString(), zone) === plan.date) byAction.set(entry.actionId, time);
+      continue;
+    }
     const start = nearest(times, time);
-    if (start !== undefined && startedAsAgreed(start, time, start + ringPolicy.learning.startWindow)) matches.set(start, time);
+    if (start !== undefined && startedAsAgreed(start, time, start + ringPolicy.learning.startWindow)) byTime.set(start, time);
   }
-  return first.map(block => ({ ...block, startedAt: matches.get(block.start) }));
+  return first.map(block => ({ ...block, startedAt: byAction.get(block.actionId) ?? byTime.get(block.start) }));
 }
 
 function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string) {
