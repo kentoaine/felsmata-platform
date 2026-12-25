@@ -83,11 +83,15 @@ export const focusSessions = new Hono<AppEnv>()
         p_session_id: session.id, p_place_kind: input.place.kind, p_place_name: null,
       }, z.unknown());
     }
+    const scheduler = schedulerFor(c.env, c.var.user.userId);
+    const at = Date.parse(input.startedAt);
     if (input.endedAt === undefined) {
       await Promise.all([
-        schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt), actionId, input.plannedMinutes),
+        scheduler.focusStarted(at, actionId, input.plannedMinutes),
         markLinkedTeamTasksDoing(c.var.db, input.taskId),
       ]);
+    } else {
+      await scheduler.focusEnded(at, actionId, Date.parse(input.endedAt));
     }
     return c.json(session, 201);
   });

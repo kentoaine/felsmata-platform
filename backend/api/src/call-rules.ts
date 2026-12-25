@@ -93,7 +93,14 @@ export type Subject =
   | { type: "at_risk"; date: string; taskId?: string }
   | { type: "on_track"; date: string };
 
-export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string; subject?: Subject; notifyOnly?: true }
+export interface Placed {
+  at: number;
+  kind: AnchorKind | "checkin" | "nudge";
+  date?: string;
+  subject?: Subject;
+  notifyOnly?: true;
+  focusDeferredFrom?: number;
+}
 
 /** 予定とその前後のバッファに、鳴っている間が少しでも重なれば空いていない。区間は始まりを含み終わりを含まない。 */
 export function isFree(busy: Span[], at: number): boolean {
@@ -246,6 +253,11 @@ export function planCalls(rules: CallRules, now: number, done: Partial<Record<An
 }
 
 type NudgeRules = Pick<CallRules, "timeZone" | "busy" | "avoidCalls" | "ladder">;
+interface NudgeContext {
+  periods?: readonly Span[];
+  pending?: readonly Placed[];
+  earlyEnd?: number;
+}
 
 export function canNudge(rules: NudgeRules, at: number, used: readonly number[]): boolean {
   if (!isFree(rules.busy, at) || !allowsCall(rules, at)) return false;
@@ -257,10 +269,22 @@ export function startedAsAgreed(start: number, started: number, until = start + 
   return started >= start - NUDGE_EARLY_START_MS && started <= until;
 }
 
-export type FocusStart = number | { at: number; actionId?: string; plannedMinutes?: number };
+export interface FocusSession {
+  at: number;
+  actionId?: string;
+  plannedMinutes?: number;
+  endedAt?: number;
+  endOnly?: true;
+}
+export type FocusStart = number | FocusSession;
 
 export function focusTime(start: FocusStart): number {
   return typeof start === "number" ? start : start.at;
+}
+
+export function focusEnd(row: FocusSession) {
+  if (row.endedAt !== undefined) return row.endedAt;
+  if (row.plannedMinutes !== undefined) return row.at + row.plannedMinutes * MINUTE;
 }
 
 export function afterFocus(at: number, periods: readonly Span[]): number {
@@ -270,7 +294,12 @@ export function afterFocus(at: number, periods: readonly Span[]): number {
   return at;
 }
 
-export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zone: string) {
+export function deferForFocus(from: number, periods: readonly Span[]) {
+  const at = afterFocus(from, periods);
+  return { at, focusDeferredFrom: at > from ? from : undefined };
+}
+
+export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zone: string, usedTimes?: ReadonlySet<number>) {
   const seen = new Set<string>();
   const first = [...plan.blocks].sort((a, b) => a.start - b.start).filter(({ actionId, start }) =>
     !seen.has(actionId) && planDateFor(new Date(start).toISOString(), zone) === plan.date && seen.add(actionId));
@@ -279,10 +308,16 @@ export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zo
   const byTime = new Map<number, number>();
   for (const entry of focus) {
     const time = focusTime(entry);
-    if (typeof entry !== "number" && entry.actionId && seen.has(entry.actionId)) {
-      if (planDateFor(new Date(time).toISOString(), zone) === plan.date) byAction.set(entry.actionId, time);
-      continue;
+    if (typeof entry !== "number" && entry.actionId) {
+      if (seen.has(entry.actionId)) {
+        if (planDateFor(new Date(time).toISOString(), zone) === plan.date) {
+          byAction.set(entry.actionId, Math.max(time, byAction.get(entry.actionId) ?? time));
+        }
+        continue;
+      }
+      if (focusEnd(entry) !== undefined) continue;
     }
+    if (usedTimes?.has(time)) continue;
     const start = nearest(times, time);
     if (start !== undefined && startedAsAgreed(start, time, start + ringPolicy.learning.startWindow)) byTime.set(start, time);
   }
@@ -305,7 +340,7 @@ function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, t
 
 export function placeNudges(
   rules: NudgeRules, agreed: readonly number[], focusStarts: readonly number[], now: number, sent: readonly number[] = [],
-  periods: readonly Span[] = [], pending: readonly Placed[] = [],
+  { periods = [], pending = [], earlyEnd }: NudgeContext = {},
 ): Placed[] {
   const placed: Placed[] = [];
   if (rules.ladder) {
@@ -319,9 +354,12 @@ export function placeNudges(
       const earlier = pending.find(call => call.date === plan.date && call.subject?.type === "action" && call.subject.actionId === actionId);
       const target = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
       const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
-      const at = afterFocus(deferred?.at ?? target, periods);
-      if ((at <= now && at !== earlier?.at) || at >= impact.dueAt) continue;
-      placed.push({ at, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly,
+      const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
+      const timing = deferForFocus(from, periods);
+      if (timing.at >= impact.dueAt) continue;
+      const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
+      if (timing.at <= now && !pendingNudge && timing.at !== earlyEnd) continue;
+      placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly,
         subject: { type: "action", actionId, dueAt: impact.dueAt, mustToday: block.mustToday } });
     }
     return placed;

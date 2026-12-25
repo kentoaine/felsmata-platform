@@ -1,7 +1,7 @@
 import { atLocal, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
-  afterFocus, allowsCall, focusTime, isAtRisk, nextLadderTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
+  afterFocus, allowsCall, focusEnd, focusTime, isAtRisk, nextLadderTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type LadderPlan, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -77,17 +77,17 @@ export function startFor(starts: StartRecord[], actionId: string, date: string, 
 export function observeStarts(
   plan: LadderPlan, starts: StartRecord[], focus: FocusStart[], now: number, zone: string,
 ) {
-  const used = new Set(starts.map(item => item.startedAt));
-  for (const { actionId, taskId, start, startedAt } of plannedStarts(plan, focus.filter(entry => !used.has(focusTime(entry))), zone)) {
+  const used = new Set(starts.flatMap(item => item.startedAt ?? []));
+  for (const { actionId, taskId, start, startedAt } of plannedStarts(plan, focus, zone, used)) {
     if (startedAt === undefined && now < start + ringPolicy.learning.observeAfter) continue;
     const existing = startFor(starts, actionId, plan.date, zone);
     const entry = existing ?? { actionId, at: start, started: false };
-    if (startedAt !== undefined) {
+    if (startedAt !== undefined && (entry.startedAt === undefined || startedAt > entry.startedAt)) {
       entry.started = true;
       entry.startedAt = startedAt;
       delete entry.focusUntil;
       const missingMinutes = focus.some(row => typeof row !== "number" && row.actionId === actionId
-        && row.at === startedAt && row.plannedMinutes === undefined);
+        && row.at === startedAt && focusEnd(row) === undefined);
       if (missingMinutes && !plan.blocks.some(row => row.taskId === taskId && row.actionId !== actionId)) {
         const minutes = plan.outlooks.find(row => row.taskId === taskId)?.todayMinutes;
         if (minutes) entry.focusUntil = startedAt + minutes * MINUTE;
@@ -99,12 +99,17 @@ export function observeStarts(
 }
 
 export function focusPeriods(starts: StartRecord[], focus: FocusStart[]) {
-  const periods = starts.flatMap(row => row.startedAt !== undefined && row.focusUntil !== undefined
-    ? [{ start: row.startedAt, end: row.focusUntil }] : []);
+  const periods = [];
+  for (const { actionId, startedAt, focusUntil } of starts) {
+    if (startedAt === undefined || focusUntil === undefined) continue;
+    if (focus.some(row => typeof row !== "number" && row.actionId === actionId && row.at === startedAt
+      && focusEnd(row) !== undefined)) continue;
+    periods.push({ start: startedAt, end: focusUntil });
+  }
   for (const row of focus) {
-    if (typeof row !== "number" && row.plannedMinutes !== undefined) {
-      periods.push({ start: row.at, end: row.at + row.plannedMinutes * MINUTE });
-    }
+    if (typeof row === "number") continue;
+    const end = focusEnd(row);
+    if (end !== undefined) periods.push({ start: row.at, end });
   }
   return periods.sort((a, b) => a.start - b.start);
 }
