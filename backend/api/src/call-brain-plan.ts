@@ -1,0 +1,176 @@
+import {
+  addDays, atLocal, localDate, localMinuteOfDay, planDayStart, tryChange, verifyDecision,
+  type Alternative, type EngineInput, type Placed, type Projection, type Trial,
+} from "@felsmata/rhythm";
+import { z } from "zod";
+import { clockOn } from "./answer-deadline";
+import { spokenTitle } from "./call-brain-speech";
+import type { CallProjection } from "./day-plan";
+import { MINUTE } from "./day-projection";
+import { dateWord, spokenDate } from "./one-off-plan";
+import { compact } from "./placement-rule";
+import { clockTime } from "./question-text";
+
+export type CheckedEffect = { taskId: string } & ({ startAt: string } | { dueAt: string });
+export interface CallCandidate {
+  id: string;
+  taskId: string;
+  kind: "start" | "postpone" | Alternative["kind"];
+  speech: string;
+  effect?: CheckedEffect;
+}
+export interface CheckedPlan {
+  engine: EngineInput;
+  candidates: CallCandidate[];
+  focus?: string;
+  verified: boolean;
+}
+export const trialKind = z.enum(["postpone", "split", "move", "prep"]);
+export type TrialResult =
+  | { outcome: "unknown" }
+  | { outcome: "fits"; candidate: CallCandidate }
+  | { outcome: "short"; reason: string; candidate?: CallCandidate };
+
+export function when(at: number, { now, timeZone }: EngineInput) {
+  const day = localDate(at, timeZone);
+  const today = localDate(now, timeZone);
+  const date = day === today ? "今日" : day === addDays(today, 1) ? "明日"
+    : String(Number(day.slice(5, 7))) + "月" + String(Number(day.slice(8))) + "日";
+  return date + clockTime(localMinuteOfDay(at, timeZone));
+}
+
+function slots({ decision, futureDecisions }: Projection) {
+  return [decision, ...futureDecisions].flatMap(day => day.blocks);
+}
+
+function scheduleCandidate(engine: EngineInput, block: Placed, kind: CallCandidate["kind"], lead = ""): CallCandidate {
+  const { taskId, title, start, end } = block;
+  const minutes = String((end - start) / MINUTE);
+  const task = engine.tasks.find(t => t.id === taskId);
+  const first = task?.actions[0]?.id === block.actionId && block.part.index === 1;
+  const speech = `${lead}${when(start, engine)}から${spokenTitle(title)}を${minutes}分。`
+    + (task?.dueAt ? "この順なら締切に間に合う見込みやよ。" : "");
+  return {
+    id: crypto.randomUUID(), kind, taskId, speech,
+    ...(first && kind !== "place" && kind !== "earlier" ? { effect: { taskId, startAt: new Date(start).toISOString() } } : {}),
+  };
+}
+
+function feasible(trial: Trial) {
+  return trial.resolves && !trial.shortageAfter && !trial.violations.length && !verifyDecision(trial.input, trial).length;
+}
+
+function alternative(engine: EngineInput, option: Alternative, trial: Trial): CallCandidate | undefined {
+  const { kind, taskId } = option;
+  const task = engine.tasks.find(t => t.id === taskId);
+  if (!task || !feasible(trial)) return;
+  const id = crypto.randomUUID();
+  const name = spokenTitle(task.actions[0]?.title ?? "");
+  const base = { id, kind, taskId };
+  const blocks = slots(trial);
+  switch (option.kind) {
+    case "deadline": {
+      const due = trial.input.tasks.find(t => t.id === taskId)?.dueAt;
+      if (!due) return;
+      const date = when(due, engine);
+      return { ...base, speech: `${name}の締切を${String(option.extendDays)}日延ばして${date}にできれば、収まる見込みやよ。`,
+        ...(!task.teamLinked ? { effect: { taskId, dueAt: new Date(due).toISOString() } } : {}) };
+    }
+    case "move": {
+      const moved = blocks.find(b => b.actionId === trial.actionId);
+      if (!moved) return;
+      const candidate = scheduleCandidate(engine, moved, kind);
+      return { ...candidate, taskId, speech: `${spokenTitle(moved.title)}を${when(moved.start, engine)}に回すと、${name}が締切に間に合う見込みやよ。` };
+    }
+    case "earlier":
+    case "place": {
+      const first = blocks.find(b => b.taskId === taskId);
+      if (!first) return;
+      const lead = option.kind === "earlier" ? `今日にあと${String(option.minutesToday)}分移す案やよ。`
+        : `作業場所を変えて、今日にあと${String(option.minutesToday)}分取れたら、`;
+      return scheduleCandidate(engine, first, kind, lead);
+    }
+    case "split": {
+      const pieces = blocks.filter(b => b.actionId === trial.actionId);
+      const step = pieces[0];
+      if (!step) return;
+      return { ...base, speech: `${spokenTitle(step.title)}を${String(pieces.length)}回に分けて、${when(step.start, engine)}から${String((step.end - step.start) / MINUTE)}分進めると間に合う見込みやよ。` };
+    }
+    case "scope":
+      return { ...base, speech: `省ける工程を${String(option.dropIds.length)}件減らせれば、締切に間に合う見込みやよ。` };
+    case "prep": {
+      const action = trial.input.tasks.find(t => t.id === taskId)?.actions.find(a => a.id === trial.actionId);
+      if (!action) return;
+      return { ...base, speech: `${spokenTitle(action.title)}の下準備を頼んで、届いたら確認に${String(action.minutes)}分取る案やよ。` };
+    }
+    case "team":
+      return { ...base, speech: `${name}の担当をチームで相談する案があるよ。まだ誰にも頼んでないよ。` };
+  }
+}
+
+export function checkedPlan(projection: CallProjection): CheckedPlan {
+  const { engine, decision } = projection;
+  const candidates: CallCandidate[] = [];
+  if (verifyDecision(engine, projection).length) return { engine, candidates, verified: false };
+  const blocks = slots(projection);
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    if (block.start < engine.now || seen.has(block.taskId)) continue;
+    seen.add(block.taskId);
+    const outlook = decision.outlooks.find(o => o.taskId === block.taskId);
+    if (outlook && (outlook.outlook !== "ok" && outlook.outlook !== "tight"
+      || outlook.shortageMinutes > 0 || blocks.filter(b => b.taskId === block.taskId)
+        .reduce((sum, b) => sum + (b.end - b.start) / MINUTE, 0) < outlook.remainingMinutes)) continue;
+    candidates.push(scheduleCandidate(engine, block, "start"));
+    if (candidates.length === 8) break;
+  }
+  for (const option of decision.alternatives.filter(item => item.resolves && !item.shortageAfter).slice(0, 8)) {
+    const candidate = alternative(engine, option, tryChange(engine, option));
+    if (candidate) candidates.push(candidate);
+  }
+  const focus = "block" in decision.next ? decision.next.block.taskId : undefined;
+  return { engine, candidates, verified: true, focus };
+}
+
+function deferredUntil(text: string, engine: EngineInput) {
+  const { timeZone, now } = engine;
+  const value = compact(text).replace(/(今週|来週)の/gu, "$1");
+  if (/毎週|毎日|隔週|じゃなく|ではなく|やっぱりなし|取り消/u.test(value)) return;
+  const today = localDate(now, timeZone);
+  const dates = value.match(dateWord);
+  const date = dates ? spokenDate(value, today) : today;
+  if (!date || !z.iso.date().safeParse(date).success) return;
+  const delay = /(?<!\d)(\d{1,3})分後/u.exec(value);
+  if (delay) return !dates && value.match(/\d+/gu)?.length === 1 ? now + Number(delay[1]) * MINUTE : undefined;
+  const times = value.match(/(?<!\d)(?:午[前後]|朝|夜|深夜)?\d{1,2}(?:時(?!間)(?:半|\d{1,2}分)?|:\d{2})/gu);
+  if (times) return times.length === 1 ? clockOn(date, times[0], timeZone) : undefined;
+  if (/時|分|午前|午後|朝|夜|昼|夕|来週末/u.test(value)) return;
+  if (date > today) return atLocal(date, 0, timeZone);
+  if (/今日(?:は|の分は)?(?:やめ|休|しない|やらな|見送)|先送|後回し/u.test(value)) return planDayStart(addDays(engine.date, 1), timeZone);
+}
+
+export function trialPlan(plan: CheckedPlan, taskRef: string, kind: z.infer<typeof trialKind>, text: string): TrialResult {
+  const { engine, candidates } = plan;
+  const task = engine.tasks.find((_, index) => taskRef === "t" + String(index + 1));
+  if (!task || !plan.verified) return { outcome: "unknown" };
+  const taskId = task.id;
+  const until = kind === "postpone" ? deferredUntil(text, engine) : undefined;
+  if (kind === "postpone" && (!until || until <= engine.now)) return { outcome: "unknown" };
+  const tomorrow = planDayStart(addDays(engine.date, 1), engine.timeZone);
+  const input = until && until > tomorrow ? { ...engine, tasks: engine.tasks.map(t => t === task
+    ? { ...t, notBefore: Math.max(t.notBefore ?? 0, until) } : t) } : engine;
+  const trial = tryChange(input, kind === "postpone" ? { kind: "decline", taskId, until: Math.min(until ?? tomorrow, tomorrow) }
+    : { kind, taskId });
+  if (trial.violations.some(v => v.kind === "invalid_change")) return { outcome: "unknown" };
+  if (feasible(trial)) {
+    const first = slots(trial).find(b => b.taskId === taskId);
+    const candidate = kind === "postpone" ? first && scheduleCandidate(engine, first, kind)
+      : alternative(engine, { kind, taskId, resolves: true, shortageAfter: 0 }, trial);
+    if (candidate) return { outcome: "fits", candidate };
+  }
+  const row = trial.decision.outlooks.find(o => o.taskId === taskId);
+  if (!row || row.outlook === "unknown" || !trial.shortageAfter) return { outcome: "unknown" };
+  const reason = `その案だと、締切までに${String(trial.shortageAfter)}分足りない見込みやよ。`;
+  const safe = candidates.find(c => c.taskId === taskId && c.kind !== "deadline" && c.kind !== "team");
+  return { outcome: "short", reason, candidate: safe ?? candidates.find(c => c.taskId === taskId) };
+}

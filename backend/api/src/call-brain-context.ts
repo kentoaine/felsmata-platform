@@ -1,0 +1,102 @@
+import { verifyDecision, type Placed } from "@felsmata/rhythm";
+import { z } from "zod";
+import { when, type CheckedPlan } from "./call-brain-plan";
+import { spokenTitle } from "./call-brain-speech";
+import type { Subject } from "./call-rules";
+import type { CallProjection } from "./day-plan";
+import type { Db } from "./db";
+import { withinDeadline } from "./http";
+import type { CallKind } from "./models";
+
+export const shortCallKind = z.enum(["before_event", "action", "at_risk"] satisfies Subject["type"][]);
+export type ShortCallKind = z.infer<typeof shortCallKind>;
+
+export function shortKind(kind: CallKind, subject?: ShortCallKind): ShortCallKind | undefined {
+  if (kind === "nudge") return "action";
+  if (kind === "checkin" && subject !== "action") return subject;
+}
+
+const placement = z.object({
+  task_id: z.uuid(), step_id: z.uuid().nullable(), outcome: z.enum(["pending", "done", "missed", "dropped"]),
+  done_at: z.iso.datetime({ offset: true }).nullable(),
+  step: z.object({ title: z.string() }).nullish(),
+});
+export type EarlierPlacement = z.infer<typeof placement>;
+
+export function earlierPlacements(db: Db, date: string) {
+  return withinDeadline(700, signal => db.selectAll("fm_placements",
+    `select=task_id,step_id,outcome,done_at,step:fm_task_steps(title)&plan_date=eq.${date}&order=first_placed_at.asc,id.asc`, placement, signal));
+}
+
+export interface SummaryInput {
+  kind: CallKind;
+  shortCallKind?: ShortCallKind;
+  events: readonly { start: string; noTaskOnly?: boolean }[];
+  projection?: CallProjection;
+  history?: EarlierPlacement[];
+  plan?: CheckedPlan;
+}
+
+function sequence(blocks: readonly Placed[]) {
+  const seen = new Set<string>();
+  const titles: string[] = [];
+  for (const block of blocks) {
+    if (seen.has(block.actionId)) continue;
+    seen.add(block.actionId);
+    titles.push(spokenTitle(block.title));
+    if (titles.length === 3) break;
+  }
+  return titles.join("、");
+}
+
+function evening({ engine, decision, futureDecisions }: CallProjection, history?: EarlierPlacement[]) {
+  const known = history?.filter(row => row.step_id);
+  const planned = new Set(known?.map(row => row.step_id));
+  const completed = known?.filter(row => row.outcome === "done" && row.done_at && Date.parse(row.done_at) <= engine.now);
+  const done = new Set(completed?.map(row => row.step_id));
+  const example = known?.find(row => row.step)?.step?.title;
+  const finished = completed?.find(row => row.step)?.step?.title;
+  const previous = planned.size ? `今日は${example ? spokenTitle(example) + "を含む" : ""}${String(planned.size)}件の予定で、`
+    + `完了の記録は${finished && finished !== example ? spokenTitle(finished) + "を含む" : ""}${String(done.size)}件`
+    : "今日の予定と完了の記録は未確認";
+  const outstanding = engine.tasks.flatMap(t => t.actions);
+  const remaining = outstanding.length ? `残りは全部で${String(outstanding.length)}件` : "残りの作業はないよ";
+  const next = sequence(futureDecisions.flatMap(d => d.blocks));
+  const order = next ? `明日以降は${next}の順で進める案やよ。`
+    : outstanding.length ? "明日以降の順番はまだ決まってないよ。" : "";
+  const today = sequence(decision.blocks);
+  return `${previous}。${remaining}${today ? "、今日の案は" + today : ""}。${order}`;
+}
+
+export function summarizeCall({ kind, shortCallKind, events, projection, history, plan }: SummaryInput) {
+  const checked = projection && !verifyDecision(projection.engine, projection).length ? projection : undefined;
+  const decision = checked?.decision;
+  const next = decision && "block" in decision.next ? decision.next.block : undefined;
+  if (shortCallKind === "before_event") {
+    if (!projection) return "このあとの予定は未確認やよ。";
+    const { now } = projection.engine;
+    const start = Math.min(...events.filter(event => !event.noTaskOnly).map(event => Date.parse(event.start)).filter(at => at > now));
+    if (!Number.isFinite(start)) return "このあとの予定は未確認やよ。";
+    const item = next && next.start >= now && next.end <= start ? `それまでにできるのは${spokenTitle(next.title)}やよ。`
+      : "それまでに追加する作業はないよ。";
+    return `このあと${when(start, projection.engine)}から予定があるよ。${item}`;
+  }
+  if (!checked || !decision) return "今の計画はまだ確かめられてないよ。";
+  if (shortCallKind === "at_risk") {
+    const risk = decision.outlooks.find(row => row.outlook === "short" || row.outlook === "overdue");
+    if (risk) {
+      const task = checked.engine.tasks.find(t => t.id === risk.taskId);
+      const title = spokenTitle(task?.actions[0]?.title ?? "");
+      const nextStep = plan?.candidates.find(c => c.taskId === risk.taskId)?.speech ?? "どこを調整できるか、確かめたいんよ。";
+      if (risk.outlook === "overdue") return `${title}の締切を過ぎとるよ。${nextStep}`;
+      if (risk.shortageMinutes > 0) return `${title}は締切までに${String(risk.shortageMinutes)}分足りない見込みやよ。${nextStep}`;
+    }
+    return "締切までの進め方を確かめたいんよ。";
+  }
+  if (kind === "evening") return evening(checked, history);
+  if (next) {
+    const title = spokenTitle(next.title);
+    return shortCallKind === "action" ? `${title}、今から始められそう？` : `次は${title}やよ。`;
+  }
+  return "いま始める作業はないよ。";
+}
