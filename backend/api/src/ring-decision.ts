@@ -106,12 +106,19 @@ export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, n
     return { kind: "checkin", at: now, subject: { type: "on_track", date } };
   }
   if (previous?.date !== date) return;
-  const risk = outlooks.some(row => {
+  const risks = outlooks.filter(row => {
     if (row.outlook !== "short" && row.outlook !== "overdue") return false;
     const before = previous.outlooks.find(other => other.taskId === row.taskId);
     return before?.outlook === "ok" || before?.outlook === "tight";
   });
-  if (risk) return { kind: "checkin", at: now, subject: { type: "at_risk", date } };
+  if (risks.length) {
+    const taskId = risks.length === 1 ? risks[0]?.taskId : undefined;
+    return { kind: "checkin", at: now, subject: { type: "at_risk", date, taskId } };
+  }
+}
+
+export function supportsShortCalls(ladder: CallRules["ladder"], voipDeviceId?: string): boolean {
+  return !!voipDeviceId && voipDeviceId === ladder?.beforeEventDeviceId;
 }
 
 function band(at: number, zone: string): number {
@@ -155,7 +162,7 @@ export function decideRing(
     && span.end + eventBuffer > now)) return "skip";
   if (handled(rules, call, contacts, starts)) return "skip";
   if (ladder.quietDate === date || subject?.type === "on_track") return "notify";
-  if (subject?.type === "before_event" && (subject.covered || !voipDeviceId || voipDeviceId !== ladder.beforeEventDeviceId)) return "notify";
+  if (subject?.type === "before_event" && (subject.covered || !supportsShortCalls(ladder, voipDeviceId))) return "notify";
   if (contacts.some(item => item.mode === "ring" && (item.state === "uncertain" || item.state === "sending")
     && localDate(item.at, timeZone) === date)) return "notify";
   const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted");

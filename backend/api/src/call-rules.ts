@@ -89,7 +89,8 @@ export interface CallRules {
 export type Subject =
   | { type: "before_event"; start: number; covered: boolean }
   | { type: "action"; actionId: string; dueAt: number }
-  | { type: "at_risk" | "on_track"; date: string };
+  | { type: "at_risk"; date: string; taskId?: string }
+  | { type: "on_track"; date: string };
 
 export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string; subject?: Subject }
 

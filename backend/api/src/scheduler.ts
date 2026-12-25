@@ -10,7 +10,7 @@ import {
 import type { Env } from "./env";
 import type { CallKind } from "./models";
 import {
-  chooseRing, decideRing, handled, observeStarts, planNotice, subjectKey,
+  chooseRing, decideRing, handled, observeStarts, planNotice, subjectKey, supportsShortCalls,
   type ContactRecord, type NotStarted, type RingDecision, type RingResponse, type StartRecord,
 } from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
@@ -489,7 +489,7 @@ export class CallScheduler extends DurableObject<Env> {
         decisionSource: action ? "jev" : "default",
       };
     }
-    const extra = call && policy !== "skip" ? await this.dispatch(call, decision, sentNudges, !!rules?.ladder) : undefined;
+    const extra = call && policy !== "skip" ? await this.dispatch(call, decision, sentNudges, rules?.ladder) : undefined;
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     if (extra) kept.push(extra);
@@ -544,7 +544,7 @@ export class CallScheduler extends DurableObject<Env> {
     });
   }
 
-  private async dispatch(call: Stored, decision: Decision | undefined, sentNudges: number[], ladder: boolean): Promise<Stored | undefined> {
+  private async dispatch(call: Stored, decision: Decision | undefined, sentNudges: number[], ladder: CallRules["ladder"]): Promise<Stored | undefined> {
     const now = Date.now();
     const { kind, date, subject } = call;
     const anchor = isAnchor(kind) && date && !call.test ? { kind, weekday: weekdayOf(date), at: now } : undefined;
@@ -559,10 +559,16 @@ export class CallScheduler extends DurableObject<Env> {
     if (contact) await this.recordContact(contact);
     if (ring) {
       if (anchor) await this.ctx.storage.put("delivering", call.retry ? (await this.history()).pending ?? anchor : anchor);
-      result = await this.deliver("voip", (device) => deliverVoipPush(this.env, device, {
-        callId, kind: subject?.type === "before_event" ? "before_event" : kind,
-        expiresAt: new Date(Math.min(until, now + ringPolicy.ringSpan, subject?.type === "action" ? subject.dueAt : Infinity)).toISOString(),
-      }), "voip_push", call, contact);
+      result = await this.deliver("voip", (device, deviceId) => {
+        const short = supportsShortCalls(ladder, deviceId) && subject?.type !== "on_track" ? subject : undefined;
+        return deliverVoipPush(this.env, device, {
+          callId, kind: subject?.type === "before_event" ? "before_event" : kind,
+          expiresAt: new Date(Math.min(until, now + ringPolicy.ringSpan, subject?.type === "action" ? subject.dueAt : Infinity)).toISOString(),
+          shortCallKind: short?.type,
+          actionId: short?.type === "action" ? short.actionId : undefined,
+          taskId: short?.type === "at_risk" ? short.taskId : undefined,
+        });
+      }, "voip_push", call, contact);
     } else if (decision.decision === "notify") {
       const stage = subject && subject.type !== "action" ? subject.type : kind;
       const alert = decision.decisionSource === "default" && isAnchor(kind) ? "checkin" : stage;
@@ -596,7 +602,7 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** 送信中に再登録された端末を消したり、宛先を書き戻したりしない。 */
   private async deliver(
-    channel: Channel, send: (device: PushDevice) => Promise<Delivery>, resource: "voip_push" | "background_push" | "alert_push",
+    channel: Channel, send: (device: PushDevice, deviceId?: string) => Promise<Delivery>, resource: "voip_push" | "background_push" | "alert_push",
     call?: Stored, contact?: ContactRecord,
   ): Promise<PushResult | null> {
     const keys = devices[channel];
@@ -611,7 +617,7 @@ export class CallScheduler extends DurableObject<Env> {
         const current = await this.ctx.storage.get<string>(names);
         return names.every(name => current.get(name) === registration.get(name)) && this.current(call, contact);
       } : undefined;
-      delivery = await send({ token, environment, canSend });
+      delivery = await send({ token, environment, canSend }, registration.get(devices.voip.id));
     } catch {
       logUpstreamStatus("APNs", resource, 0);
       return { ok: false, status: 0, reason: "NetworkError", unregistered: false };
