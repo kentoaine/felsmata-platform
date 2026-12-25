@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, ringPolicy, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
@@ -37,7 +37,13 @@ async function setup(overrides: Parameters<typeof rules>[0] = {}, registered: st
   const types = () => apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"));
   const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
   const post = (path: string, body: object) => request("POST", "/v1/calls/" + path, body, { bindings });
-  return { ...state, apple, types, wake, post, bindings };
+  const startFocus = async (offset: number, fields: object) => {
+    vi.setSystemTime(at(offset));
+    fakeDb(new Map<string, unknown>([["rpc/fm_upsert_focus_session", [{ id: crypto.randomUUID() }]], ["fm_group_task_links", []]]));
+    const input = { taskId, startedAt: iso(offset), ...fields };
+    expect((await request("POST", "/v1/focus-sessions", input, { bindings })).status).toBe(201);
+  };
+  return { ...state, apple, types, wake, post, bindings, startFocus };
 }
 
 afterEach(() => {
@@ -116,6 +122,69 @@ it("APNs は予定の前も合図だけ。通常通知には個人の予定・�
   expect(sent[0]).toEqual({ aps: {}, ...push, callerName: "FELSMATA" });
   expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今の計画なら間に合いそうです。"]
     .map(body => ({ aps: { alert: { title: "FELSMATA", body }, sound: "default" } })));
+});
+
+describe("短い電話の着信データ", () => {
+  const callId = "00000000-0000-4000-8000-000000000001";
+  const other = crypto.randomUUID();
+  const base = { aps: {}, callId, callerName: "FELSMATA" };
+  beforeEach(() => { vi.spyOn(crypto, "randomUUID").mockReturnValue(callId); });
+
+  function voip(apple: ReturnType<typeof apns>) {
+    expect(apple).toHaveBeenCalledOnce();
+    const init = apple.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get("apns-push-type")).toBe("voip");
+    if (typeof init?.body !== "string") throw new Error("missing_voip");
+    return init.body;
+  }
+
+  it("予定前の合図に種類だけを足す", async () => {
+    const { apple, wake } = await setup({ busy: [event], ladder: { beforeEventDeviceId: deviceId } });
+    await wake(60);
+    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "before_event", expiresAt: iso(61), shortCallKind: "before_event" });
+  });
+
+  it("促しの合図に行動 ID を添える", async () => {
+    const { apple, wake } = await setup();
+    await wake(40);
+    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "nudge", expiresAt: iso(41), shortCallKind: "action", actionId });
+  });
+
+  it.each([1, 2])("締切の悪化が %i 件。対象が一つのときだけタスク ID を添える", async count => {
+    const rows = [{ ...outlook, taskId: other }, outlook];
+    const { object, apple, wake } = await setup({ ladder: { ...active.ladder, plan: { ...plan, outlooks: rows } } });
+    const outlooks = rows.map(row => row.taskId === taskId || count === 2 ? { ...row, outlook: "short" as const } : row);
+    await object.setRules(rules({ ...active, ladder: { ...active.ladder, plan: { ...plan, outlooks } } }));
+    await wake(0);
+    expect(JSON.parse(voip(apple))).toEqual({
+      ...base, kind: "checkin", expiresAt: iso(1), shortCallKind: "at_risk", ...(count === 1 ? { taskId } : {}),
+    });
+  });
+
+  it.each(["未申告", "別の端末", "端末 ID なし"])("%s の場合は従来の促しの JSON をそのまま送る", async why => {
+    const { object, apple, wake } = await setup(why === "未申告" ? { ladder: { plan } } : {}, why === "別の端末" ? other : deviceId);
+    if (why === "端末 ID なし") await object.setDevice(token, "production");
+    await wake(40);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"nudge","callerName":"FELSMATA","expiresAt":"2026-12-07T23:41:00.000Z"}');
+  });
+
+  it("はしごを使わない旧端末の合意時刻の促しも JSON を変えない", async () => {
+    const { object, apple, wake } = await setup({ ladder: undefined });
+    await object.setDevice(token, "production");
+    await object.setQuestion(start + DAY, start);
+    await object.setAgreed([block.start]);
+    await wake(35);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"nudge","callerName":"FELSMATA","expiresAt":"2026-12-07T23:36:00.000Z"}');
+  });
+
+  it("申告も端末 ID もないときは締切の合図を従来の JSON のまま送る", async () => {
+    const { object, apple, wake } = await setup();
+    await object.setDevice(token, "production");
+    const outlooks = [{ ...outlook, outlook: "short" as const }];
+    await object.setRules(rules({ morningMinutes: null, ladder: { plan: { ...plan, outlooks } } }));
+    await wake(0);
+    expect(voip(apple)).toBe('{"aps":{},"callId":"00000000-0000-4000-8000-000000000001","kind":"checkin","callerName":"FELSMATA","expiresAt":"2026-12-07T23:01:00.000Z"}');
+  });
 });
 
 describe("アラームの重複と配信結果", () => {
@@ -234,18 +303,38 @@ describe("利用者ごとの予約と配信", () => {
   });
 
   it("タイマーの開始報告で取り消し、古い規則が再同期されても鳴らさない", async () => {
-    const { object, bindings, wake, alarmAt } = await setup();
+    const { object, startFocus, wake, alarmAt } = await setup();
     expect(await object.scheduled()).toEqual([{ at: iso(40), kind: "nudge" }]);
-    vi.setSystemTime(at(33));
-    fakeDb(new Map<string, unknown>([["rpc/fm_upsert_focus_session", [{ id: crypto.randomUUID() }]], ["fm_group_task_links", []]]));
-    const response = await request("POST", "/v1/focus-sessions", { taskId, nodeId: actionId, startedAt: iso(33) }, { bindings });
-    expect(response.status).toBe(201);
+    await startFocus(33, { nodeId: actionId });
     const apple = apns(200);
     await object.setRules(rules(active));
     expect(await object.scheduled()).toEqual([]);
     expect(alarmAt()).toBeNull();
     await wake(40);
     expect(apple).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["nodeId", 30], ["stepId", 35], ["nodeId", 90],
+  ] as const)("%s で指定した行動だけ促しを止める（予定は %i 分後）", async (field, offset) => {
+    const selected = { ...block, actionId: crypto.randomUUID(), start: at(offset) };
+    const ladder = { ...active.ladder, plan: { ...plan, blocks: [block, selected] } };
+    const { object, startFocus, wake } = await setup({ ladder });
+    await startFocus(30, { [field]: selected.actionId.toUpperCase(), completed: false });
+    await object.setRules(rules({ ...active, ladder }));
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(40) }]);
+    const apple = apns(200);
+    await wake(40);
+    await wake(offset + 10);
+    expect(apple).toHaveBeenCalledOnce();
+    expect(apple.mock.calls[0]?.[1].body).toContain(`"actionId":"${actionId}"`);
+  });
+
+  it.each(["省略", "計画外"])("行動 ID が%sなら開始時刻に最も近い行動の促しを止める", async variant => {
+    const later = { ...block, actionId: crypto.randomUUID(), start: at(35) };
+    const { object, startFocus } = await setup({ ladder: { plan: { ...plan, blocks: [block, later] } } });
+    await startFocus(31, { nodeId: variant === "省略" ? undefined : crypto.randomUUID(), completed: false });
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(45) }]);
   });
 
   it.each([true, false])("ほかの予約がない日も10分で開始の有無を数える。5分後の電話あり %s", async urgent => {
