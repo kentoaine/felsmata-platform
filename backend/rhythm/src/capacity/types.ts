@@ -21,8 +21,7 @@ export interface Calibration { sensitivity: number }
 
 export interface CapacityHistory {
   usual?: Pick<Capacity, "time" | "cognitive" | "physical">;
-  /** ほかの要因による減点と区別するための、今日の睡眠負債の点数。 */
-  debt?: number;
+  sleep?: CapacitySignals["sleep"];
   personal?: Calibration;
 }
 

@@ -12,10 +12,40 @@ export const EVIDENCE: Record<EvidenceKey, { citation: string; url: string; clai
     url: "https://pubmed.ncbi.nlm.nih.gov/26423706/",
     claim: "競技者の練習負荷の変化を本人の申告が捉えた研究のレビュー。日常の作業量への換算は未検証。",
   },
+  banks2010: {
+    citation: "Banks et al. 2010",
+    url: "https://pubmed.ncbi.nlm.nih.gov/20815182/",
+    claim: "実験で睡眠を5夜続けて制限した後、1夜の回復睡眠では注意課題の成績が戻りきらなかった。",
+  },
+  lowe2017: {
+    citation: "Lowe et al. 2017",
+    url: "https://pubmed.ncbi.nlm.nih.gov/28757454/",
+    claim: "睡眠制限の実験をまとめた分析で、持続注意や実行機能など課題ごとに成績の変化量が異なった。",
+  },
+  vanDongen2004: {
+    citation: "Van Dongen et al. 2004",
+    url: "https://pubmed.ncbi.nlm.nih.gov/15164894/",
+    claim: "同じ参加者で断眠実験を繰り返すと、成績の変化に一貫した個人差がみられた。",
+  },
+  buchheit2014: {
+    citation: "Buchheit 2014",
+    url: "https://pubmed.ncbi.nlm.nih.gov/24578692/",
+    claim: "心拍指標は測定誤差や個人内の変化幅を考慮し、本人の申告などと合わせて解釈する。",
+  },
+  altini2021: {
+    citation: "Altini & Plews 2021",
+    url: "https://pubmed.ncbi.nlm.nih.gov/34883936/",
+    claim: "日常のさまざまな状況で安静時心拍とHRVに変化がみられた。数値から原因は特定できない。",
+  },
+  cohen2010: {
+    citation: "Cohen et al. 2010",
+    url: "https://pubmed.ncbi.nlm.nih.gov/20371466/",
+    claim: "長時間の覚醒を繰り返す実験で、睡眠不足が続くと夜間の課題成績の低下が大きかった。",
+  },
   watson2015: {
     citation: "Watson et al. 2015（AASM・SRS 合同声明）",
-    url: "https://www.aasm.org/resources/pdf/adultsleepdurationconsensus.pdf",
-    claim: "成人は定期的に7時間以上の睡眠を。6時間以下は不十分。",
+    url: "https://pubmed.ncbi.nlm.nih.gov/26039963/",
+    claim: "成人の睡眠時間の一般的な目安は、定期的に1晩7時間以上。",
   },
   vanDongen2003: {
     citation: "Van Dongen et al. 2003",
