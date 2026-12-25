@@ -1,4 +1,6 @@
 import { assert } from "vitest";
+import { prepareCall, type CallSession } from "../src/call-brain-session";
+import type { CallContextInput } from "../src/call-context";
 import { buildDayPlan } from "../src/day-plan";
 import { fakeNode } from "./fake-task-tree";
 import { instant, studentDay } from "./student-day";
@@ -14,5 +16,15 @@ export async function exampleCallDay() {
   const plan = await buildDayPlan(input, "call");
   assert(plan.callProjection);
   const projection = plan.callProjection;
-  return { projection, task, node, events: input.events };
+  const context: CallContextInput = {
+    ...input, plan, kind: "manual", categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
+  };
+  return { projection, task, node, events: input.events, context };
+}
+
+export async function exampleSession(): Promise<CallSession> {
+  const { context, projection } = await exampleCallDay();
+  const prepared = prepareCall(context, { opening: "聞いとるよ。", source: projection, custom: true });
+  return { ...prepared, callId: crypto.randomUUID(), userId: crypto.randomUUID(),
+    startedAt: Date.now(), expiresAt: Date.now() + 900_000 };
 }
