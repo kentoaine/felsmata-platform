@@ -17,6 +17,30 @@ function tree() {
 }
 
 describe("本人のタスクの節", () => {
+  it("詳細と一覧で理解を返し、依存なしと木の順を区別し、DB の列名を表に出さない", async () => {
+    const { row, parent, child, last } = tree();
+    row.brief = { statement: "星図を使って発表する", deliverable: "説明用の星図", assumptions: ["投影する"] };
+    Object.assign(parent, { after_ids: null, skippable: false, needs: null });
+    Object.assign(child, { after_ids: [], skippable: true, needs: ["星図"] });
+    Object.assign(last, { after_ids: [child.id], skippable: false, needs: [] });
+    const legacy = fakeNode(row, "発表の準備を確認する", { after_ids: null, skippable: false, needs: null });
+    const state = setup({ rows: [row] });
+    const detail = await (await state.send("/tasks/" + row.id, "GET")).json<TaskWithTree>();
+    const list = await (await state.send("/tasks", "GET")).json<{ tasks: TaskWithTree[] }>();
+    expect(list.tasks).toEqual([detail]);
+    expect(detail.brief).toEqual(row.brief);
+    expect(detail.fm_task_nodes).toMatchObject([
+      { id: parent.id }, { id: child.id, after: [], skippable: true, needs: ["星図"] },
+      { id: last.id, after: [child.id], skippable: false, needs: [] }, { id: legacy.id },
+    ]);
+    for (const index of [0, 3]) {
+      for (const field of ["after", "skippable", "needs"]) expect(detail.fm_task_nodes[index]).not.toHaveProperty(field);
+    }
+    expect(JSON.stringify(detail)).not.toContain("after_ids");
+    const columns = /fm_task_nodes\(([^)]*)\)/u.exec(state.queries[0] ?? "")?.[1]?.split(",");
+    expect(columns).toEqual(expect.arrayContaining(["after_ids", "skippable", "needs"]));
+  });
+
   it("途中の記録は本人の未完了行動だけに上書きし、完了や分解で消さない", async () => {
     const { row, parent, child } = tree();
     const state = setup({ rows: [row], answer: slides });

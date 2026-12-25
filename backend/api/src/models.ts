@@ -51,11 +51,19 @@ export const taskOrigin = z.object({
   url: z.string().nullish(),
 });
 
+const briefText = z.string().trim().min(1).max(200);
+export const taskBrief = z.strictObject({
+  statement: briefText,
+  deliverable: briefText,
+  assumptions: briefText.array().max(3),
+});
+
 export const taskRow = z.object({
   id: uuid,
   category_id: uuid.nullable(),
   title: z.string(),
   goal: z.string(),
+  brief: taskBrief.nullable().transform(value => value ?? undefined).optional(),
   due_at: z.string().nullable(),
   /** 通話で「この時刻から始める」と本人と決めた時刻。今日の計画で、この時刻以降の空きに先に置く。 */
   planned_at: z.string().nullish(),
@@ -123,9 +131,18 @@ export const nodeRow = z.object({
   phase_key: z.string().nullable(),
   prep_requested: z.boolean().optional(),
   progress_percent: z.literal([0, 25, 50, 75]).optional(),
+  after_ids: uuid.array().nullish(),
+  skippable: z.boolean().optional(),
+  needs: z.string().array().nullish(),
   ...actionSize.shape,
 });
 export type NodeRow = z.infer<typeof nodeRow>;
+
+const detailNode = nodeRow.transform(({ after_ids, skippable, needs, ...node }): NodeRow & { after?: string[] } => ({
+  ...node,
+  ...(node.is_action && after_ids ? { after: after_ids } : {}),
+  ...(node.is_action && (needs || after_ids || skippable) ? { skippable, needs: needs ?? undefined } : {}),
+}));
 
 /** 配置と通話では、行動の大きさは取得し、タスク全体の見積もりと計測値は取得しない。旧工程の負荷は一歩の ID で引く。 */
 export const planningFields = taskRow.pick({
@@ -156,7 +173,7 @@ export type PlanningTask = z.infer<typeof planningTask>;
 
 export const taskWithTree = taskWithSteps.extend({
   updated_at: timestamp,
-  fm_task_nodes: nodeRow.array(),
+  fm_task_nodes: detailNode.array(),
   fm_task_questions: taskQuestionRow.array().default([]),
 });
 export type TaskWithTree = z.infer<typeof taskWithTree>;
