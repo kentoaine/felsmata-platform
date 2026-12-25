@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import UserNotifications
+import XCTest
 @testable import FELSMATA
 
 private actor PromptTransport {
@@ -10,16 +11,30 @@ private actor PromptTransport {
     private(set) var paths: [String] = []
     private var next = "keep"
     private var dropNextResponse = false
+    private var scheduleArrival: XCTestExpectation?
+    private var offline = false
 
     init(server: SampleServer) { self.server = server }
 
     func reply(with next: String) { self.next = next }
     func loseDeclineResponse() { dropNextResponse = true }
 
+    func watchSchedule(offline: Bool = false) -> XCTestExpectation {
+        self.offline = offline
+        let arrival = XCTestExpectation(description: "通話を避ける時間を更新する")
+        scheduleArrival = arrival
+        return arrival
+    }
+
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path
         if let path { paths.append(path) }
-        if path == "/v1/calls/schedule" { schedules.append(try #require(request.httpBody)) }
+        if path == "/v1/calls/schedule" {
+            schedules.append(try #require(request.httpBody))
+            scheduleArrival?.fulfill()
+            scheduleArrival = nil
+            if offline { throw APIClient.Failure.offline }
+        }
         if path == "/v1/calls/not-started" {
             declines.append(try #require(request.httpBody))
             if dropNextResponse {
@@ -48,6 +63,88 @@ struct StartNotificationTests {
         #expect(await store.scheduleCalls(now: store.sources.now()))
         let reminders = FocusReminders.reminders(plan: store.plan, tasks: store.taskRows, now: store.sources.now())
         return (store, transport, try #require(reminders.first { $0.start.nodeID == store.nowCard.piece?.actionId }))
+    }
+
+    private struct SentRules: Decodable {
+        struct Span: Decodable { let start, end: Date }
+        let avoidCalls: [Span]?
+        struct Ladder: Decodable { let intensity: CallIntensity }
+        let ladder: Ladder?
+    }
+
+    @Test(arguments: [true, false])
+    func focusTransitionsUpdateTheQuietWindowEvenWithoutShortCalls(sharing: Bool) async throws {
+        let (store, transport, reminder) = try await sample()
+        if !sharing { store.callPrompts.choose(nil) }
+        let target = try #require(store.focusTarget(from: reminder.start))
+        let start = store.sources.now()
+        func at(_ minutes: Int) -> Date { start.addingTimeInterval(Double(minutes * 60)) }
+        func check(_ event: FocusSessionLog.Event?, minute: Int, until: Int?) async throws {
+            let arrival = await transport.watchSchedule()
+            if let event {
+                store.handleFocus(event, at: at(minute))
+            } else {
+                store.startFocus(on: target.taskID, nodeID: target.nodeID, chosenMinutes: 25, now: start)
+            }
+            try #require(await XCTWaiter.fulfillment(of: [arrival], timeout: 2) == .completed)
+            let rules = try APIClient.decoder.decode(SentRules.self, from: #require(await transport.schedules.last))
+            #expect(rules.ladder?.intensity == (sharing ? .normal : nil))
+            if let until {
+                let span = try #require(rules.avoidCalls?.first)
+                #expect(abs(span.start.timeIntervalSince(at(minute))) < 1)
+                #expect(abs(span.end.timeIntervalSince(at(until))) < 1)
+            } else {
+                #expect(rules.avoidCalls == nil)
+            }
+        }
+        try await check(nil, minute: 0, until: 25)
+        try await check(.pause, minute: 5, until: 35)
+        try await check(.resume, minute: 8, until: 28)
+        try await check(.tick, minute: 28, until: 58)
+        try await check(.takeBreak, minute: 29, until: 34)
+        try await check(.tick, minute: 34, until: 64)
+        try await check(.continueFocus, minute: 35, until: 60)
+        try await check(.stop, minute: 38, until: nil)
+    }
+
+    @Test func pausingCannotRenewItselfWhenThePlanRefreshes() async throws {
+        let (store, transport, reminder) = try await sample()
+        let start = store.sources.now()
+        store.startFocus(from: reminder.start, now: start)
+        let paused = await transport.watchSchedule()
+        store.handleFocus(.pause, at: start.addingTimeInterval(60))
+        let later = start.addingTimeInterval(20 * 60)
+        let action = try #require(store.focus)
+        let sent = await XCTWaiter.fulfillment(of: [paused], timeout: 2)
+        #expect(sent == .completed)
+        let block = LifeBlock(kind: .other, schedule: .once(start: later.addingTimeInterval(1800), end: later.addingTimeInterval(2400)))
+        store.lifeBlocks = [block]
+        #expect(await store.scheduleCalls(now: later))
+        var rules = try APIClient.decoder.decode(SentRules.self, from: #require(await transport.schedules.last))
+        #expect(rules.avoidCalls?.count == 2)
+        let end = try #require(rules.avoidCalls?.first?.end)
+        #expect(abs(end.timeIntervalSince(start) - 31 * 60) < 1)
+        #expect(await store.scheduleCalls(now: start.addingTimeInterval(32 * 60)))
+        rules = try APIClient.decoder.decode(SentRules.self, from: #require(await transport.schedules.last))
+        #expect(rules.avoidCalls?.count == 1)
+        #expect(store.focus == action)
+        store.handleFocus(.stop)
+    }
+
+    @Test func retryingOfflineFocusSendsTheCurrentWindowAndClearsTheWarning() async throws {
+        let (store, transport, first) = try await sample()
+        let blocked = await transport.watchSchedule(offline: true)
+        store.startFocus(from: first.start, now: store.sources.now())
+        try #require(await XCTWaiter.fulfillment(of: [blocked], timeout: 2) == .completed)
+        let failed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in store.callPrompts.syncFailed }, object: nil)
+        try #require(await XCTWaiter.fulfillment(of: [failed], timeout: 2) == .completed)
+        let retry = await transport.watchSchedule()
+        try #require(await XCTWaiter.fulfillment(of: [retry], timeout: 6) == .completed)
+        let rules = try APIClient.decoder.decode(SentRules.self, from: #require(await transport.schedules.last))
+        #expect(rules.avoidCalls?.count == 1)
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !store.callPrompts.syncFailed }, object: nil)
+        #expect(await XCTWaiter.fulfillment(of: [restored], timeout: 2) == .completed)
+        store.handleFocus(.stop)
     }
 
     @Test func movingAndRemovingActionsReplacesOnlyTheOldReservations() async throws {

@@ -5,6 +5,20 @@ import XCTest
 
 @MainActor
 extension TaskListingTests {
+    @Test func anotherStartExplainsWhyTheCurrentTimerIsStillRunning() async throws {
+        let store = try #require(SampleData.store(scene: .firstPlan))
+        await store.load()
+        let first = try #require(store.nowCard.piece)
+        let other = try #require(store.plan?.decision?.blocks.first { $0.actionId != first.actionId })
+        store.startNow(first)
+        defer { store.handleFocus(.stop) }
+        await store.respondToReminder(.start(.init(taskID: other.taskId, nodeID: other.actionId)))
+        #expect(store.focus == first.target)
+        let (window, host) = try mounted(FocusView().environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        #expect(accessibilityElements(in: host.view).contains { $0.accessibilityLabel == "今の集中を終えてから始められます。" })
+    }
+
     @Test func permissionsLeaveTheFirstHomeChoiceOpen() async throws {
         let store = try #require(SampleData.store(scene: .usual, onboarded: false, demo: .prompts))
         await store.load()

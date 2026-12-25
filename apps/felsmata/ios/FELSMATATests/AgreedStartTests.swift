@@ -113,6 +113,21 @@ struct AgreedStartTests {
         #expect(try refreshedSlot() == draft)
     }
 
+    @Test func focusSuspendsFutureSuggestionsAndAppointmentsUntilItEnds() {
+        let other = row("整理")
+        let agreed = row("発表", plannedIn: 30)
+        let day = plan([(other.id, 10), (agreed.id, 30)])
+        let tasks = [other, agreed]
+        let before = FocusReminders.reminders(plan: day, tasks: tasks, now: now)
+        let pending = before.map { FocusReminders.request(for: $0, now: now) }
+        let during = FocusReminders.reminders(plan: day, tasks: tasks, now: now, focusing: true)
+        #expect(during.isEmpty)
+        #expect(FocusReminders.reminders(plan: nil, tasks: tasks, now: now, focusing: true).isEmpty)
+        #expect(FocusReminders.obsolete(pending, replacingWith: during, retaining: [], owner: UUID()).count == 2)
+        let after = FocusReminders.reminders(plan: day, tasks: tasks, now: now.addingTimeInterval(300))
+        #expect(after.map(\.taskID) == [other.id, agreed.id])
+    }
+
     @Test func agreedStartsComeFirstAndReplaceThatTasksPlanBlock() {
         let slides = row("英語のスライド", plannedIn: 3 * 24 * 60)
         let math = row("数学の課題")
