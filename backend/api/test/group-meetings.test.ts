@@ -124,7 +124,7 @@ it("照合時だけグループの登録済みキーを全ページ分返し、�
     }]));
 });
 
-it("取り込みは新規登録に限り、照合用の値と会議の項目だけを保存する", async () => {
+it("取り込み元は新規登録でだけ受け取り、予定の詳細や外部の参加者名簿を保存しない", async () => {
   const db = fakeDb([{ id }]);
   const imported = { ...fields, google_event_key: "b".repeat(64) };
   const res = await request("POST", base, imported);
@@ -133,13 +133,26 @@ it("取り込みは新規登録に限り、照合用の値と会議の項目だ�
   expect(db.mock.calls[0]?.[1].body).toBe(JSON.stringify({ p_group_id: groupId, p_meeting_id: null, p_fields: imported }));
   for (const change of [
     { google_event_key: null }, { google_event_key: "raw-id" }, { google_event_key: "x".repeat(64) },
-    { google_event_key: "f".repeat(65) }, { participant_ids: [member] },
+    { google_event_key: "f".repeat(65) }, { participant_ids: ["external"] },
     { description: "説明" }, { location: "場所" }, { attendees: [] }, { provider_token: "invalid" },
   ]) {
     expect((await request("POST", base, { ...imported, ...change })).status).toBe(400);
   }
   expect((await request("PATCH", item, imported)).status).toBe(400);
   expect(db).toHaveBeenCalledOnce();
+});
+
+it("Google 会議の登録時と登録後に、選んだチームの参加者だけを指定できる", async () => {
+  const db = fakeDb([{ id }]);
+  const imported = { ...fields, google_event_key: "b".repeat(64) };
+  expect((await request("POST", base, { ...imported, participant_ids: [member] })).status).toBe(201);
+  const response = await request("PATCH", item, { participant_ids: [member, userId] });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ id });
+  expect(db.mock.calls.map(([, init]) => init.body)).toEqual([
+    JSON.stringify({ p_group_id: groupId, p_meeting_id: null, p_fields: imported, p_participant_ids: [member] }),
+    JSON.stringify({ p_group_id: groupId, p_meeting_id: id, p_fields: {}, p_participant_ids: [member, userId] }),
+  ]);
 });
 
 it("同じ予定の同時取り込みには照合用の値を含まない409を返す", async () => {

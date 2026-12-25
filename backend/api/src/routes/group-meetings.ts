@@ -25,8 +25,7 @@ function validDuration({ start_at, end_at }: { start_at?: string; end_at?: strin
   return duration > 0 && duration <= 86_400_000;
 }
 const googleEventKey = z.string().regex(/^[0-9a-f]{64}$/);
-const create = fields.extend({ google_event_key: googleEventKey.optional() })
-  .refine(validDuration).refine(values => !values.google_event_key || !values.participant_ids?.length);
+const create = fields.extend({ google_event_key: googleEventKey.optional() }).refine(validDuration);
 const patch = fields.partial().refine(values => Object.keys(values).length > 0).refine(validDuration);
 const query = z.strictObject({
   from: timestamp.optional(), to: timestamp.optional(),
