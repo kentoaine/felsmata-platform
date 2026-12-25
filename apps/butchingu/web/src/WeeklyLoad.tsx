@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ApiRequestError } from "./api";
 import { msUntilNextDay, weeklyLoadRepository, type WeeklyLoadData, type WeeklyLoadRepository } from "./conditions";
 import { useDayRefresh } from "./dayRefresh";
+import { DeclineSuggestions } from "./DeclineSuggestions";
 import { memberName } from "./tasks";
 
 const labels = { light: "余裕あり", normal: "ふつう", heavy: "詰まり気味" };
@@ -40,6 +41,7 @@ export function WeeklyLoad({ groupId, userId, repository = weeklyLoadRepository 
         <span className="condition-chip" data-load={member.load}>{labels[member.load]}</span>
         <small>会議 {member.meetingMinutes}分</small>
         <small>未完了 {member.openTasks}件（今週が期限 {member.dueTasks}件）</small>
+        {member.userId === userId && member.load === "heavy" && <DeclineSuggestions groupId={groupId} userId={userId} />}
       </li>)}
     </ul>}
   </section>;

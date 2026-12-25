@@ -4,8 +4,10 @@ import { useNavigate } from "react-router-dom";
 import { ApiRequestError } from "./api";
 import { useDayRefresh } from "./dayRefresh";
 import { CalendarImport } from "./CalendarImport";
+import { DeclineSuggestions } from "./DeclineSuggestions";
 import { calendarSignIn, forgetCalendarCallback, returningToMeetings } from "./calendar-oauth";
 import { MeetingEditor } from "./MeetingEditor";
+import { muripoPath } from "./muripo";
 import {
   attendanceLabels, attendanceOptions, dateLabel, meetingDate, meetingRepository, nextMeetingRefresh, timeRange,
   type Attendance, type Meeting, type MeetingData, type MeetingRepository,
@@ -71,7 +73,6 @@ function MeetingCard({ meeting, members, day, userId, readOnly, edit, saving, on
   const people = members.filter(member => meeting.participantIds.includes(member.id));
   const ended = Date.parse(meeting.endAt) <= Date.now();
   const current = meeting.attendance?.get(userId);
-  const path = `/t/${encodeURIComponent(meeting.groupId)}/meetings/${encodeURIComponent(meeting.id)}/muripo`;
   return <article className="meeting-card" aria-labelledby={`meeting-${meeting.id}`}>
     <div className="task-spread">
       <time dateTime={meeting.startAt}>{timeRange(meeting, day)}</time>
@@ -91,7 +92,7 @@ function MeetingCard({ meeting, members, day, userId, readOnly, edit, saving, on
       {ended && <small>終了</small>}
       {edit && <button onClick={edit}><Pencil aria-hidden="true" />編集</button>}
       {!ended && !readOnly && <button className="muripo" title="辞退・日程変更・非同期参加の連絡を作る"
-        onClick={() => void navigate(path)}><MessageCircle aria-hidden="true" />無理ぽ</button>}
+        onClick={() => void navigate(muripoPath(meeting.groupId, meeting.id))}><MessageCircle aria-hidden="true" />無理ぽ</button>}
     </footer>
   </article>;
 }
@@ -196,6 +197,7 @@ export function MeetingsPage({ groupId, userId, teamName, googleLogin, readOnly,
     <header className="task-spread">{title}{days.size > 0 && register}</header>
     {!days.size && <div className="meeting-empty">{readOnly ? <small>会議はありません</small> : register}</div>}
     {pageError && <p role="alert">{pageError}</p>}
+    {!readOnly && !importing && <DeclineSuggestions key={`${groupId}:${userId}`} groupId={groupId} userId={userId} data={data} />}
     {googleLogin && !readOnly && importing && <CalendarImport groupId={groupId} userId={userId} teamName={teamName}
       repository={repository} onClose={changed => {
         forgetCalendarCallback(groupId);

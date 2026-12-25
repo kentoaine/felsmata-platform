@@ -10,7 +10,7 @@ export interface MuripoDestinationProps {
   actions: (send?: ReactNode) => ReactNode; onSent: () => void;
 }
 interface Props extends Pick<MuripoDestinationProps, "meeting" | "userId" | "disabled" | "onSent"> {
-  answer?: Attendance; Destination?: ComponentType<MuripoDestinationProps>;
+  answer?: Attendance; suggestedKind?: Kind; Destination?: ComponentType<MuripoDestinationProps>;
 }
 type Draft = Extract<DraftResult, { draft: string }>;
 interface Writing { text: string; original?: Draft | "example"; suggestion?: Draft }
@@ -43,10 +43,11 @@ function errorText(error: unknown) {
   return "文面を作れませんでした。もう一度お試しください。";
 }
 
-export function MuripoEditor({ meeting, userId, answer, disabled, Destination, onSent }: Props) {
-  const [kind, setKind] = useState<Kind>(answer === "async" ? "async" : answer === "attending" ? "reschedule" : "decline");
+export function MuripoEditor({ meeting, userId, answer, suggestedKind, disabled, Destination, onSent }: Props) {
+  const [kind, setKind] = useState<Kind>(suggestedKind ?? (answer === "async" ? "async" : answer === "attending" ? "reschedule" : "decline"));
   const [tone, setTone] = useState<Tone>("polite");
-  const [writing, setWriting] = useState<Writing>({ text: "" });
+  const [writing, setWriting] = useState<Writing>(() => suggestedKind
+    ? { text: examples[suggestedKind], original: "example" } : { text: "" });
   const { text, original, suggestion } = writing;
   const draft = original === "example" ? undefined : original;
   const [outcome, setOutcome] = useState<{ result: DraftResult; templateOnly: boolean }>();

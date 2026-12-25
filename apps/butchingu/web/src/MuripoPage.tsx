@@ -1,11 +1,12 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { ArrowLeft, MessageCircle, SquareCheck } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { ApiRequestError } from "./api";
 import { useDayRefresh } from "./dayRefresh";
 import { attendanceLabels, dateLabel, meetingDate, meetingRepository, nextMeetingRefresh, timeRange,
   type Meeting, type MeetingRepository } from "./meetings";
 import { MuripoEditor, type MuripoDestinationProps } from "./MuripoEditor";
+import { muripoKind } from "./muripo";
 import "./tasks.css";
 import "./meetings.css";
 
@@ -15,6 +16,7 @@ interface Props {
 }
 
 export function MuripoPage({ groupId, meetingId, userId, readOnly, repository = meetingRepository, Destination }: Props) {
+  const suggestedKind = muripoKind.safeParse(useLocation().state).data;
   const [meeting, setMeeting] = useState<Meeting | "missing" | "forbidden" | "failed">();
   const [refresh, setRefresh] = useState({ fromList: false });
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -73,7 +75,8 @@ export function MuripoPage({ groupId, meetingId, userId, readOnly, repository = 
           {refreshFailed && <div role="alert">会議を更新できませんでした。{retry}</div>}
         </section>
         <MuripoEditor key={`${groupId}:${meetingId}:${userId}`} meeting={current} disabled={!canContact}
-          userId={userId} answer={answer} Destination={participant ? Destination : undefined} onSent={() => setRefresh({ fromList: true })} />
+          userId={userId} answer={answer} suggestedKind={participant ? suggestedKind : undefined}
+          Destination={participant ? Destination : undefined} onSent={() => setRefresh({ fromList: true })} />
         {canContact && <footer className="task-spread muripo-tasks">
           <small>会議の日程やタスクの担当は変わりません。</small>
           <Link to={`/t/${encodeURIComponent(groupId)}/tasks`}><SquareCheck aria-hidden="true" />チームの分担を確認</Link>

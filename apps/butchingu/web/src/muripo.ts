@@ -1,14 +1,34 @@
 import * as z from "zod/mini";
 import { apiRequest, json, readJson } from "./api";
-import { meetingPath } from "./meetings";
+import { dayMs, meetingPath, meetingTimestamp } from "./meetings";
+import { groupPath } from "./tasks";
 
 const consentPath = "/v1/groups/muripo/consents";
 const versions = { judge: "muripo-jev-v1", generate: "muripo-sarashina-v1" };
 const consents = z.strictObject({ judge: z.boolean(), generate: z.boolean() });
 export type Consents = z.infer<typeof consents>;
 export type Purpose = keyof Consents;
-export type Kind = "decline" | "reschedule" | "async";
+export const muripoKind = z.enum(["decline", "reschedule", "async"]);
+export type Kind = z.infer<typeof muripoKind>;
 export type Tone = "polite" | "brief";
+export const muripoPath = (groupId: string, meetingId: string) =>
+  `/t/${encodeURIComponent(groupId)}/meetings/${encodeURIComponent(meetingId)}/muripo`;
+
+const proposal = z.strictObject({
+  meetingId: z.uuid(), title: z.string().check(z.regex(/^.{1,120}$/su), z.refine(title => !!title.trim())),
+  startsAt: meetingTimestamp, endsAt: meetingTimestamp, suggestion: muripoKind,
+  reason: z.enum(["capacity_low", "near_deadline", "week_heavy"]),
+}).check(z.refine(({ startsAt, endsAt }) => {
+  const duration = Date.parse(endsAt) - Date.parse(startsAt);
+  return duration > 0 && duration <= dayMs;
+}));
+export type DeclineSuggestion = z.infer<typeof proposal>;
+const proposals = z.array(z.catch(z.nullable(proposal), null));
+
+export async function declineSuggestions(groupId: string, userId: string, signal: AbortSignal) {
+  const request = apiRequest(`${groupPath(groupId)}/decline-suggestions`, { signal }, userId);
+  return (await readJson(request, proposals)).filter(row => row !== null);
+}
 
 const empty = { source: z.literal("none"), draft: z.null() };
 const generated = { decision: z.literal("allowed"), draft: z.string().check(z.minLength(1), z.maxLength(400)) };
