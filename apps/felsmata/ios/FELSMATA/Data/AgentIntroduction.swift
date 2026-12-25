@@ -65,7 +65,7 @@ struct AgentIntroduction: Decodable, Equatable, Identifiable {
         phase = try values.decode(Phase.self, forKey: .phase)
         expiresAt = try values.decode(Date.self, forKey: .expiresAt)
         speechEnabled = try values.decode(Bool.self, forKey: .speechEnabled)
-        items = try values.decode([Item].self, forKey: .items)
+        items = try values.decodeReadable(forKey: .items, required: true)
         guard items.count <= 3, Set(items.map(\.topic)).count == items.count, items.allSatisfy(\.isValid),
               !awaitsReply || items.isEmpty, (phase == .ready) == (current != nil) else {
             throw DecodingError.dataCorruptedError(forKey: .items, in: values, debugDescription: "確認項目の形式が違います")

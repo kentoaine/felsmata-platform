@@ -81,6 +81,16 @@ struct ContextResponse: Codable {
     var accepted: [ContextItemDTO]?
 }
 
+extension ContextResponse {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        pending = try fields.decodeReadable(forKey: .pending, required: true)
+        if fields.contains(.accepted), try !fields.decodeNil(forKey: .accepted) {
+            accepted = try fields.decodeReadable(forKey: .accepted)
+        }
+    }
+}
+
 /// `structured` は、本人が時刻を入れたときだけ添える。
 struct ContextReplyInput: Codable {
     let accept: Bool
@@ -96,6 +106,14 @@ struct IngestionInput: Codable {
 struct IngestionResponse: Codable {
     var tasks: [TaskDTO]
     var context: [ContextItemDTO]
+}
+
+extension IngestionResponse {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        tasks = try fields.decode([TaskDTO].self, forKey: .tasks)
+        context = try fields.decodeReadable(forKey: .context, required: true)
+    }
 }
 
 /// 本人が「そう」と返すまで計画に使わない、暮らしと仕事の候補。

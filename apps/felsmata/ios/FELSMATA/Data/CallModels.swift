@@ -168,6 +168,16 @@ struct CallFinishResponse: Codable {
     var degradedReason: String?
 }
 
+extension CallFinishResponse {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        call = try fields.decode(CallDTO.self, forKey: .call)
+        items = try fields.decodeReadable(forKey: .items, required: true)
+        degraded = try fields.decodeIfPresent(Bool.self, forKey: .degraded)
+        degradedReason = try fields.decodeIfPresent(String.self, forKey: .degradedReason)
+    }
+}
+
 struct CallApplyResponse: Decodable {
     let applied: Int
     let decomposeFailed: [String]?
@@ -202,6 +212,21 @@ struct PendingReview: Codable, Equatable {
     var items: [CallItemDTO]
 }
 
+extension PendingReview {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        call = try fields.decode(CallDTO.self, forKey: .call)
+        items = try fields.decodeReadable(forKey: .items, required: true)
+    }
+}
+
 struct PendingReviewsResponse: Codable {
     var calls: [PendingReview]
+}
+
+extension PendingReviewsResponse {
+    init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: CodingKeys.self)
+        calls = try fields.decodeReadable(forKey: .calls, required: true)
+    }
 }
