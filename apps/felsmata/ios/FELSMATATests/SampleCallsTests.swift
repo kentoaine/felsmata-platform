@@ -51,7 +51,7 @@ struct SampleCallsTests {
         else { #expect(session.shortContent?.target != nil) }
         await session.hangUp()
         #expect(store.activeCall == nil)
-        #expect((store.startPrompt != nil) == (name == "action"))
+        #expect(store.startPrompt == nil)
     }
 
     @Test(arguments: [true, false])

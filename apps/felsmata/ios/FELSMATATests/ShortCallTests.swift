@@ -32,6 +32,7 @@ struct ShortCallTests {
         let store = try await loaded()
         let action = try #require(store.nowCard.piece)
         let session = ringing(store, subject: "action", action: action.actionId)
+        session.append("まだです", fromAI: false)
         session.scheduleShortEnd(started: .now - .seconds(61), connected: .now - .seconds(5))
         let timeout = try #require(session.shortTimeout)
         await timeout.value
@@ -40,6 +41,31 @@ struct ShortCallTests {
         store.replies.startPrompt = nil
         await session.hangUp()
         #expect(store.startPrompt == nil)
+    }
+
+    @Test(arguments: ["silence", "characterOnly", "time", "candidate", "startedAndStopped"])
+    func silenceAnAgreementOrAPersonalStartEndsTheNudgeWithoutQuestions(reply: String) async throws {
+        let store = try await loaded()
+        let action = try #require(store.nowCard.piece)
+        let session = ringing(store, subject: "action", action: action.actionId)
+        if reply != "silence" { session.append("確認", fromAI: reply == "characterOnly") }
+        switch reply {
+        case "time":
+            #expect(session.keepNote(.init(group: "plan", title: "準備", startAt: "2026-12-26 16:00"), group: .plan))
+        case "candidate":
+            #expect(session.keepNote(.init(group: "plan", title: "準備", candidateId: UUID()), group: .plan))
+        case "startedAndStopped":
+            store.startNow(action)
+            try #require(store.focus == action.target)
+            store.handleFocus(.stop)
+            await store.focusTracker.flush()?.value
+            #expect(store.focus == nil)
+        default: break
+        }
+        await session.hangUp()
+        #expect(store.activeCall == nil)
+        #expect(store.startPrompt == nil)
+        #expect(store.replies.today.askedAboutStarts?.contains(action.actionId) != true)
     }
 
     @Test func noClockForANormalConversationAndManualHangupCancelsTheLimit() async throws {
