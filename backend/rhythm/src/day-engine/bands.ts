@@ -42,14 +42,15 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
   const { capacity, windDown, dayStart } = day;
   const short = capacity.basis.includes("sleep_short");
   const tired = ease.tiredAt ?? -Infinity;
-  const base = capacity.time;
+  const paceFactor = capacity.source === "legacy" && capacity.missing.includes("sleep")
+    ? capacity.time / model.legacy.unknown : capacity.time;
   const edges = [dayStart, ...[short ? 2 : 1, 5, 8, 12].map(h => dayStart + h * HOUR),
     windDown - 90 * MINUTE, windDown, tired, tired + 90 * MINUTE, end].sort((a, b) => a - b);
   const bands: Workday["bands"] = [];
   let cursor = start;
   for (const edge of edges) {
     if (edge <= cursor || edge > end) continue;
-    const band = level(3 * base * rhythm(cursor, day, short), tired <= cursor && cursor < tired + 90 * MINUTE);
+    const band = level(3 * paceFactor * rhythm(cursor, day, short), tired <= cursor && cursor < tired + 90 * MINUTE);
     const last = bands.at(-1);
     if (last?.band === band) last.end = edge;
     else bands.push({ start: cursor, end: edge, band });
@@ -60,8 +61,7 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
   const usable = free.reduce((sum, w) => sum + (w.end - w.start) / MINUTE, 0);
   const budget = capacity.source === "legacy" ? day : { ...day, freeMinutes: Math.min(day.freeMinutes, usable) };
   return {
-    start, capacity, short, windDown, bands, free,
-    paceFactor: capacity.source === "legacy" && capacity.missing.includes("sleep") ? base / model.legacy.unknown : base,
+    start, capacity, short, windDown, bands, free, paceFactor,
     limits: limitsFor(budget), conservative: limitsFor(budget, capacity.uncertainty),
   };
 }

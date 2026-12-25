@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, legacyCapacity } from "../../src/index.js";
+import { decideDay, legacyCapacity, projectSchedule } from "../../src/index.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
 import { student } from "./student.js";
 
@@ -25,9 +25,13 @@ it("疲れて約束の時刻に置けないとき、今日の締切の不足を�
 it.each(["very_short", "unknown"] as const)("今朝が%sでも、これからの夜が未確定なだけで不足を断定しない", rest => {
   const work = { ...action("a", 60, 3), splittable: false };
   const days = [day(0, { capacity: legacyCapacity({ rest }) }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
-  const { blocks, held, outlooks } = decideDay(input({ days, tasks: [task("a", at(18, 0, 7), work)] }));
-  expect(blocks).toEqual([]);
-  expect(held).toEqual([{ taskId: "a", actionId: "a0", why: "no_room" }]);
+  const { decision, futureDecisions } = projectSchedule(input({ days, tasks: [task("a", at(18, 0, 7), work)] }));
+  const { blocks, held, outlooks } = decision;
+  expect(held).toEqual(rest === "unknown" ? [] : [{ taskId: "a", actionId: "a0", why: "no_room" }]);
+  const offset = rest === "unknown" ? 0 : 1;
+  expect([blocks, ...futureDecisions.map(d => d.blocks)].flat()).toMatchObject([
+    { actionId: "a0", ...window(at(8, 30, offset), 60) },
+  ]);
   expect(outlooks[0]).toMatchObject({ outlook: "ok", shortageMinutes: 0, remedies: [] });
 });
 

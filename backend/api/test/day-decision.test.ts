@@ -15,7 +15,7 @@ it.each(scenes)("%s %s の画面・通話の予定と締切が同じ結論にな
   expect(decision.restKnown).toBe(rest !== "unknown");
   if (rest === "unknown") {
     expect(input.dayStart).toBeUndefined();
-    expect(decision.bands.every(b => b.band < 3)).toBe(true);
+    expect(decision.bands).toContainEqual({ start: at("08:30"), end: at("12:30"), band: 3 });
   }
   expect(decision.blocks.length).toBeGreaterThan(0);
   const focus = plan.blocks.filter(b => b.kind === "focus");
@@ -56,7 +56,7 @@ it.each(scenes)("%s %s の画面・通話の予定と締切が同じ結論にな
   }
 });
 
-it("睡眠が短い朝は配置が変わり、重い作業を続けない。記録がなければ総合点が高くても高の帯を作らない", async () => {
+it("短眠の朝は重い作業を続けず、睡眠の記録がなければふだんと同じ帯を使う", async () => {
   const normal = studentDay("08:00", "usual");
   const usual = await buildDayPlan({
     ...normal, sleep: normal.sleep.map(n => ({ ...n, start: n.date + "T00:00:00+09:00" })),
@@ -75,7 +75,7 @@ it("睡眠が短い朝は配置が変わり、重い作業を続けない。記�
   const legacy = { ...studentDay("08:00", "unknown"), rest: undefined, score: 90, level: "good" as const };
   const unknown = await buildDayPlan(legacy);
   expect(unknown.decision.restKnown).toBe(false);
-  expect(unknown.decision.bands.some(b => b.band === 3)).toBe(false);
+  expect(unknown.decision.bands).toEqual(usual.decision.bands);
   for (const [sleep, rest] of [["low", "short"], ["mid", "usual"], ["high", "usual"]] as const) {
     const old = await buildDayPlan({ ...legacy, axes: { sleep } });
     const modern = await buildDayPlan({ ...legacy, rest, easeToday: true });

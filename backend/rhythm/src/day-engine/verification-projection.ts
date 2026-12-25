@@ -67,7 +67,7 @@ export function auditOutlooks(input: EngineInput, calendar: Calendar, decision: 
     const row = rows.get(task.id);
     const known = task.horizonComplete ?? input.horizonComplete;
     const until = workDeadline(task);
-    const left = known && !legacy ? task.actions.reduce((sum, a) => sum + a.minutes - (progress.get(a.id) ?? 0), 0) : 0;
+    const left = known ? task.actions.reduce((sum, a) => sum + a.minutes - (progress.get(a.id) ?? 0), 0) : 0;
     for (const a of reachableTask(task).actions) {
       if (!known || until <= input.now) continue;
       const minutes = a.minutes * model.day.estimateFactor;

@@ -26,7 +26,7 @@ it("疲れた直後の90分を低以下にし、今日の調整を明日の見�
   expect(today.limits.total).toBe(216);
   expect(today.bands.find(s => s.start <= at(10) && s.end > at(10))).toMatchObject({ band: 1, end: at(11, 30) });
   expect(future[0]).toMatchObject({ limits: { total: 225, cognitive: 135, physical: 135 } });
-  expect(future[0]?.bands.some(s => s.band === 3)).toBe(false);
+  expect(future[0]?.bands).toContainEqual({ start: at(8, 30, 1), end: at(12, 30, 1), band: 3 });
 });
 
 it("抑える日に疲れたと答えても0.8倍は1回。90分後は帯の制限だけを外す", () => {

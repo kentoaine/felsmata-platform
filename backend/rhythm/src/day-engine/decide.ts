@@ -36,18 +36,17 @@ type Purpose = "plan" | "search";
 function allocation(input: EngineInput, days: PlanningDays, purpose: Purpose, today = decide(input, days, purpose)) {
   const { decision, due } = today;
   const result = project(input, days, decision, purpose);
-  if (days.today.capacity.source !== "legacy") {
-    const placed = new Map<string, number>();
-    for (const { blocks } of [result.decision, ...result.futureDecisions]) {
-      for (const b of blocks) placed.set(b.taskId, (placed.get(b.taskId) ?? 0) + duration(b));
-    }
-    for (const row of result.decision.outlooks) {
-      if (row.outlook === "unknown") continue;
-      const left = row.remainingMinutes - (placed.get(row.taskId) ?? 0);
-      if (left <= row.shortageMinutes) continue;
-      row.shortageMinutes = left;
-      if (row.outlook !== "overdue") row.outlook = "short";
-    }
+  const placed = new Map<string, number>();
+  for (const { blocks } of [decision, ...result.futureDecisions]) {
+    for (const b of blocks) placed.set(b.taskId, (placed.get(b.taskId) ?? 0) + duration(b));
+  }
+  for (const row of decision.outlooks) {
+    if (row.outlook === "unknown") continue;
+    const left = row.remainingMinutes - (placed.get(row.taskId) ?? 0);
+    if (left <= row.shortageMinutes) continue;
+    row.shortageMinutes = left;
+    if (row.outlook !== "overdue") row.outlook = "short";
+    if (days.today.capacity.source === "legacy" && !row.remedies.length) row.remedies.push("ask");
   }
   return { ...result, due, days };
 }

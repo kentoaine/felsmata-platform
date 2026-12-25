@@ -299,20 +299,45 @@ describe("締切までの配分(future)", () => {
     expect(await replan("2026-12-21T11:00:00+09:00")).toMatchObject({ remainingActions: 1, remainingMinutes: 25 });
   });
 
-  it.each(["unknown", "very_short"] as const)("睡眠が%sでも、連続作業の未配置と物理的な不足は分けて再計算する", async rest => {
+  it("点数なしで明日の重い作業が1つ残ると、見通しと配分と締切の質問が同じ不足を伝える", async () => {
+    const report = taskRow({ due_at: "2026-12-12T15:00:00+09:00" });
+    for (const title of ["前半の練習", "後半の練習"]) {
+      fakeNode(report, title, { minutes: 45, minutes_source: "stated", demand_cognitive: 3, splittable: false });
+    }
+    project(report);
+    const plan = await buildDayPlan({
+      ...base, rest: "short", tasks: [report], questions: { pending: [], answered: new Map() },
+      future: future("2026-12-13", [
+        { start: "2026-12-12T09:30:00+09:00", end: "2026-12-12T12:30:00+09:00", title: "", noTaskOnly: true },
+      ]),
+    });
+    expect(first(plan.spread)).toMatchObject({ unplacedMinutes: 45, days: [{ date: "2026-12-12", minutes: 45 }] });
+    expect(plan.deadlineRisks).toEqual([{ taskId: report.id, level: "behind", shortageMinutes: 45 }]);
+    expect(plan.decision.outlooks[0]?.remedies).toContain("ask");
+    expect(plan.decision.alternatives).toContainEqual({
+      kind: "deadline", taskId: report.id, extendDays: 1, resolves: true, shortageAfter: 0,
+    });
+    expect(plan.decision.question).toMatchObject({ topic: "shortage", taskId: report.id });
+    expect(plan.decision.question?.text).toContain("45分");
+  });
+
+  it.each(["unknown", "very_short"] as const)("睡眠が%sのとき、連続作業を置ける日と不足を配分に合わせる", async rest => {
     const report = taskRow({ due_at: "2027-01-01T18:00:00+09:00" });
     fakeNode(report, "通しの練習", { minutes: 60, minutes_source: "stated", demand_cognitive: 3, splittable: false });
     project(report);
     const input = { ...base, tasks: [report], future: future("2027-01-01") };
     const pending = await buildDayPlan({ ...input, rest });
-    expect(first(pending.spread)).toMatchObject({ days: [], unplacedMinutes: 60, horizonComplete: true });
+    const date = rest === "unknown" ? "2026-12-11" : "2026-12-12";
+    expect(first(pending.spread)).toMatchObject({ days: [{ date, minutes: 60 }], unplacedMinutes: 0, horizonComplete: true });
     expect(pending.decision.outlooks).toMatchObject([{ shortageMinutes: 0, remedies: [] }]);
     const ready = await buildDayPlan({ ...input, now: "2026-12-12T09:00:00+09:00", rest: "usual" });
     expect(first(ready.spread)).toMatchObject({ days: [{ date: "2026-12-12", minutes: 60 }], unplacedMinutes: 0 });
     const blocked = await buildDayPlan({ ...input, rest, future: future("2027-01-01", [
       { start: "2026-12-12T00:00:00+09:00", end: "2027-01-01T23:59:00+09:00", title: "", noTaskOnly: true },
     ]) });
-    expect(blocked.decision.outlooks).toMatchObject([{ outlook: "short", shortageMinutes: 60 }]);
+    const missing = rest === "very_short" ? 60 : 0;
+    expect(first(blocked.spread).unplacedMinutes).toBe(missing);
+    expect(blocked.decision.outlooks).toMatchObject([{ outlook: missing ? "short" : "ok", shortageMinutes: missing }]);
   });
 
   it("先の日は午後の空きを残し、取得期間は今日から6週間までにする", () => {

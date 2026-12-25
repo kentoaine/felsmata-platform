@@ -1,8 +1,9 @@
-import { deepStrictEqual, ok } from "node:assert/strict";
+import { deepStrictEqual, equal, ok } from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import {
-  legacyCapacity, projectSchedule, verifyDecision, type DayDecision, type Demand, type EngineInput,
+  legacyCapacity, projectSchedule, verifyDecision, type DayDecision, type Demand, type EngineInput, type Projection,
 } from "../../src/index.js";
-import { action, at, day, input, seededDraw, task, window } from "../day-engine/fixtures.js";
+import { action, at, day, input, minute, seededDraw, task, window } from "../day-engine/fixtures.js";
 import { milestoneCase } from "../day-engine/milestone-cases.js";
 import type { loadBaseline } from "./baseline.js";
 
@@ -40,20 +41,50 @@ function legacyCase(seed: number) {
   return { rest, plan };
 }
 
+export function checkLegacy(plan: EngineInput, result: Projection, label: string) {
+  deepStrictEqual(verifyDecision(plan, result), [], label);
+  const blocks = [result.decision, ...result.futureDecisions].flatMap(d => d.blocks);
+  for (const row of result.decision.outlooks) {
+    if (row.outlook !== "ok" && row.outlook !== "tight") continue;
+    const work = plan.tasks.find(t => t.id === row.taskId);
+    ok(work && work.dueAt !== null, label);
+    const until = Math.min(work.dueAt, work.workUntil ?? Infinity);
+    for (const step of work.actions) {
+      const placed: number = blocks.filter(b => b.taskId === work.id && b.actionId === step.id && b.end <= until)
+        .reduce((sum, b) => sum + (b.end - b.start) / minute, 0);
+      equal(placed, step.minutes, label + " " + step.id + " " + row.outlook);
+    }
+  }
+}
+
 export function compareLegacy(original: ReturnType<typeof loadBaseline>) {
+  const counts = { total: 200, changed: 0, placement: 0, blocksOnly: 0, outlook: 0, shortage: 0, both: 0, other: 0 };
   let withOptions = 0, withMilestones = 0;
   const fields = ["blocks", "next", "bands", "restKnown", "outlooks", "held", "conflicts", "limitMinutes", "usedMinutes"] as const;
-  for (let seed = 1; seed <= 200; seed++) {
+  for (let seed = 1; seed <= counts.total; seed++) {
     const { plan, rest } = legacyCase(seed);
     const before = original(plan, rest).decision;
     const after = projectSchedule(plan);
-    deepStrictEqual(verifyDecision(plan, after), [], "seed=" + String(seed));
-    for (const key of fields) deepStrictEqual(after.decision[key], before[key], "seed=" + String(seed) + " " + key);
+    checkLegacy(plan, after, "seed=" + String(seed));
     if (after.decision.alternatives.length) withOptions++;
     if (after.decision.milestones.length) withMilestones++;
+    const changed = fields.filter(key => !isDeepStrictEqual(after.decision[key], before[key]));
+    if (!changed.length) continue;
+    counts.changed++;
+    const prior = new Map(before.outlooks.map(o => [o.taskId, o]));
+    const outlook = after.decision.outlooks.some(o => o.outlook !== prior.get(o.taskId)?.outlook);
+    const shortage = after.decision.outlooks.some(o => o.shortageMinutes !== prior.get(o.taskId)?.shortageMinutes);
+    if (outlook) counts.outlook++;
+    if (shortage) counts.shortage++;
+    if (outlook && shortage) counts.both++;
+    if (changed.length === 1 && changed[0] === "blocks") counts.blocksOnly++;
+    if (!outlook && !shortage) {
+      if (changed.includes("blocks")) counts.placement++;
+      else counts.other++;
+    }
   }
   ok(withOptions > 0 && withMilestones > 0);
-  return { withOptions, withMilestones };
+  return { ...counts, withOptions, withMilestones };
 }
 
 export function inversions(run: (input: EngineInput) => { decision: DayDecision }, single: boolean) {

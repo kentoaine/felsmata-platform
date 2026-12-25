@@ -142,12 +142,13 @@ it("分割不可の60分は帯が合う空きに置き、地平線のどこに�
   expect(decideDay(input({ tasks, days: [small] })).held[0]?.why).toBe("needs_breakdown");
 });
 
-it("睡眠の記録がなければ高を出さず、24時間より先の締切では今日の上限を守る", () => {
+it("睡眠の記録がなくても高い帯を使い、24時間より先の締切では今日の上限を守る", () => {
   const tasks = [task("a", at(32, 1), action("a", 60))];
   const plan = input({ tasks, days: [day(0, { capacity: legacyCapacity({ rest: "unknown" }), free: [window(at(8, 30), 60)] })] });
   const result = decideDay(plan);
   expect(result.restKnown).toBe(false);
-  expect(result.bands.every(b => b.band < 3)).toBe(true);
+  expect(result.bands).toContainEqual({ start: at(8, 30), end: at(12, 30), band: 3 });
+  expect(result.limitMinutes).toBe(39);
   expect(result.usedMinutes).toBe(39);
   const urgent = decideDay({ ...plan, tasks: [task("a", at(32), action("a", 60))] });
   expect(urgent.usedMinutes).toBeGreaterThan(result.limitMinutes);

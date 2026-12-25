@@ -575,7 +575,7 @@ describe("朝に確かめる休息の案", () => {
     expect(usual).not.toHaveProperty("proposedRest");
     expect(short.sleepDebtMinutes).toBe(60);
     expect(short.blocks).toEqual(usual.blocks);
-    expect(short.proposedRest).toEqual({ start: at("13:05"), end: at("13:25") });
+    expect(short.proposedRest).toEqual({ start: at("12:55"), end: at("13:15") });
   });
 
   it("通常や抑える印・回復の低さだけの日は提案せず、睡眠の印は総合点がなくても使う", async () => {

@@ -23,7 +23,8 @@ function lowestBand(day: DayWindow, block: FreeWindow, short: boolean, tired: nu
     from = to;
     if (from >= block.end || from >= late) break;
   }
-  const ability = capacity.time * 3 * factor;
+  const baseline = capacity.source === "legacy" && capacity.missing.includes("sleep") ? model.legacy.unknown : 1;
+  const ability = capacity.time / baseline * 3 * factor;
   if (ability < 1) return 0;
   if (ability < 1.8 || (block.start < tired + 90 * MINUTE && tired < block.end)) return 1;
   return ability < 2.6 ? 2 : 3;

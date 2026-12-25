@@ -15,7 +15,7 @@ it("同じ授業の日に通常・寝不足・記録なしで朝の組み方が�
   const [usual, short, unknown] = plans;
   expect(usual?.blocks).not.toEqual(short?.blocks);
   expect(unknown?.restKnown).toBe(false);
-  expect(unknown?.bands.some(s => s.band === 3)).toBe(false);
+  expect(unknown?.bands).toEqual(usual?.bands);
   for (const plan of plans) {
     expect(plan.next).toEqual({ kind: "wait", block: plan.blocks[0] });
     expect(plan.blocks.some(b => b.taskId === "A")).toBe(true);

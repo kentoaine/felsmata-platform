@@ -124,7 +124,10 @@ function check(plan: EngineInput) {
   checkBlocks(plan, result);
   if ("block" in result.next) ok(result.blocks.includes(result.next.block));
   else if (result.next.kind !== "rest") equal(result.blocks.length, 0);
-  if (!result.restKnown && result.capacity.source === "legacy") ok(result.bands.every(s => s.band < 3));
+  if (!result.restKnown && result.capacity.source === "legacy") {
+    const normalized = result.capacity.time / 0.75;
+    equal(result.bands.some(s => s.band === 3), 3 * normalized >= 2.6);
+  }
   for (const t of plan.tasks) {
     if (t.dueAt !== null && t.dueAt <= plan.now + 1440 * minute) ok(result.outlooks.some(o => o.taskId === t.id));
   }

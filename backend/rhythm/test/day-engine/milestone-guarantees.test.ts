@@ -10,7 +10,7 @@ const good = task("a", at(17, 0, 1), { ...action("a", 30, 1), goalId: "good", sp
 const blocked = { ...action("z", 45, 1), goalId: "blocked", splittable: false };
 const days = [day(0, { capacity, free: [window(at(9), 120)] }), day(1, { capacity, free: [window(at(9, 0, 1), 80)] })];
 
-it("旧入力の不足表示が0分でも先送りで10分が未配置になる工程に余裕を付けない", () => {
+it("記録なしの先の日に85分すべてを置ける旧入力の工程に1日の余裕を付ける", () => {
   const step = { ...action("a", 30, 2), goalId: "draft" };
   const engine = input({
     days: [day(), day(1, { free: [window(at(15, 0, 1), 130)] }), day(2, { free: [window(at(9, 0, 2), 55)] })],
@@ -19,8 +19,8 @@ it("旧入力の不足表示が0分でも先送りで10分が未配置になる�
   const trial = projectWork({ ...engine, declined: [{ actionId: step.id, until: at(4, 0, 1) }] });
   expect(trial.decision.outlooks[0]?.shortageMinutes).toBe(0);
   const worked = trial.futureDecisions.flatMap(d => d.blocks).reduce((n, b) => n + (b.end - b.start) / minute, 0);
-  expect(worked).toBe(75);
-  expect(projectWork(engine).decision.milestones[0]?.slackDays).toBe(0);
+  expect(worked).toBe(85);
+  expect(projectWork(engine).decision.milestones[0]?.slackDays).toBe(1);
 });
 
 it.each([
