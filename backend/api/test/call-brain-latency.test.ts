@@ -166,3 +166,15 @@ it("遅れて終了した通話も集計でき、最初の音が無ければ0ミ
   await brain.alarm();
   expect(await brain.finish(session.userId, session.callId)).toEqual({ firstChunkMs: null, replaced: 0, usedFallback: false });
 });
+
+it("履歴の上限を超えて再起動しても、最初の音と差し替えと予備は通話全体を集計する", async () => {
+  const { brain, records, restart, session, data } = await liveCall();
+  const metrics = { cachedTokens: 0, tools: [], checkMs: 0, replaced: 1, codes: [] };
+  await brain.remember({ text: "最初", metrics: { ...metrics, firstChunkMs: 850, usedFallback: true } });
+  for (let i = 0; i < 129; i++) await brain.remember({ text: "続き", metrics: { ...metrics, firstChunkMs: 0 } });
+  expect(records()).toHaveLength(128);
+  expect(JSON.stringify(records())).not.toContain("最初");
+  vi.spyOn(Date, "now").mockReturnValue(session.expiresAt);
+  expect(await restart().finish(session.userId, session.callId)).toEqual({ firstChunkMs: 850, replaced: 130, usedFallback: true });
+  expect(data.size).toBe(0);
+});

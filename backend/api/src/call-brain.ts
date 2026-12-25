@@ -62,13 +62,24 @@ type ReviewSession = Pick<CallSession, "userId" | "callId"> & {
   tasks: Pick<CallSession["tasks"][number], "id" | "updated">[];
 };
 const FINISH_WINDOW = 24 * 60 * MINUTE;
+const RECORD_LIMIT = 128;
+type CallMetrics = { firstChunkMs: number | null; replaced: number; usedFallback: boolean };
+
+function callMetrics(records: GeneratedTurn[], earlier?: CallMetrics): CallMetrics {
+  const first = records.find(row => row.metrics.firstChunkMs !== undefined);
+  return {
+    firstChunkMs: earlier?.firstChunkMs ?? first?.metrics.firstChunkMs ?? null,
+    replaced: records.reduce((count, row) => count + row.metrics.replaced, earlier?.replaced ?? 0),
+    usedFallback: !!earlier?.usedFallback || records.some(row => row.metrics.usedFallback),
+  };
+}
 
 export class CallBrain extends DurableObject<Env> {
   #engine?: EngineInput;
 
   async #clear(txn: DurableObjectTransaction) {
     this.#engine = undefined;
-    await txn.delete(["session", "records"]);
+    await txn.delete(["session", "records", "earlierMetrics"]);
     await txn.deleteAlarm();
   }
 
@@ -147,7 +158,12 @@ export class CallBrain extends DurableObject<Env> {
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       const noted = record.confirmed ?? record.forReview;
       if (noted && !records.some(r => r.proposal?.id === noted)) return false;
-      await txn.put("records", [...records.slice(-127), record]);
+      records.push(record);
+      if (records.length > RECORD_LIMIT) {
+        const removed = records.splice(0, records.length - RECORD_LIMIT);
+        await txn.put("earlierMetrics", callMetrics(removed, await txn.get<CallMetrics>("earlierMetrics")));
+      }
+      await txn.put("records", records);
       return true;
     });
   }
@@ -172,12 +188,7 @@ export class CallBrain extends DurableObject<Env> {
       const session = await this.#session(txn);
       if (session?.userId !== userId || session.callId !== callId) return;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
-      const first = records.find(row => row.metrics.firstChunkMs !== undefined);
-      const summary = {
-        firstChunkMs: first?.metrics.firstChunkMs ?? null,
-        replaced: records.reduce((count, row) => count + row.metrics.replaced, 0),
-        usedFallback: records.some(row => row.metrics.usedFallback),
-      };
+      const summary = callMetrics(records, await txn.get<CallMetrics>("earlierMetrics"));
       await this.#clear(txn);
       return summary;
     });
