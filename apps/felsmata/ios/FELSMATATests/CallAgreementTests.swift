@@ -157,15 +157,25 @@ struct CallAgreementTests {
         #expect(try database.callBrainToken(for: record.callId) == nil)
     }
 
-    @Test func anUnfinishedSummaryKeepsTheMarkerForRetryAndDiscardForgetsIt() async throws {
+    @Test(arguments: [false, true])
+    func anUnfinishedSummaryKeepsTheMarkerForRetryAndDiscardForgetsIt(saveFails: Bool) async throws {
         let unfinished = """
         {"call":{"id":"\(callID)","kind":"evening","started_at":"2026-12-08T00:19:15Z","ended_at":null,"summary":""},
          "items":[],"degraded":true,"degradedReason":"model_error"}
         """
         let server = FinishServer(callID: callID, finishReplies: [(200, unfinished), (503, "{}")])
         let call = try session(server: server)
+        if saveFails {
+            try await call.store.database.queue.write { db in
+                try db.execute(sql: """
+                CREATE TRIGGER rejectMarker BEFORE UPDATE OF callBrainToken ON transcript
+                BEGIN SELECT RAISE(ABORT, 'rejected'); END
+                """)
+            }
+        }
         #expect(try !call.handleTool(name: "note_item", parameters: note(candidate)).isError)
         await call.hangUp()
+        #expect(try call.store.database.transcripts().isEmpty == saveFails)
         await call.finish()
         let body = try #require(await server.finishBodies.last)
         #expect(try APIClient.decoder.decode(Finish.self, from: body).callBrainToken == marker)

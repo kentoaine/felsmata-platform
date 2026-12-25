@@ -13,6 +13,8 @@ final class CallSession: Identifiable {
         case connecting, talking, wrappingUp, review, failed
     }
 
+    private enum TranscriptSource { case live, saved }
+
     /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
     static let finishTimeout: TimeInterval = 90
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
@@ -52,7 +54,7 @@ final class CallSession: Identifiable {
     @ObservationIgnored private var conversation: Conversation?
     @ObservationIgnored private var disconnectedDuringStart = false
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
-    @ObservationIgnored private var unfinished: TranscriptRecord?
+    @ObservationIgnored private var unfinished: (record: TranscriptRecord, source: TranscriptSource)?
     @ObservationIgnored var answeredTools = Set<String>()
     @ObservationIgnored var slotTools = CallSlotTools()
 
@@ -79,7 +81,7 @@ final class CallSession: Identifiable {
         phase = .wrappingUp
         callID = UUID(uuidString: record.callId)
         noted = record.noted ?? []
-        unfinished = record
+        unfinished = (record, .saved)
     }
 
     func owns(callKitID id: UUID) -> Bool { callKitID == id }
@@ -225,7 +227,7 @@ final class CallSession: Identifiable {
             let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
             do { try store.database.save(record, callBrainToken: callBrainToken) }
             catch { Self.logger.error("transcript_save_failed") }
-            unfinished = record
+            unfinished = (record, .live)
         }
         await conversation?.endConversation()
         conversation = nil
@@ -239,20 +241,20 @@ final class CallSession: Identifiable {
 
     /// 通話の記録を送り、拾ったものを受け取る。失敗しても記録は端末に残り、同じ内容でやり直せる。
     func finish() async {
-        guard let callID, let unfinished, store.summarizingCallIDs.insert(unfinished.callId).inserted else { return }
-        defer { store.summarizingCallIDs.remove(unfinished.callId) }
+        guard let callID, let (record, source) = unfinished,
+              store.summarizingCallIDs.insert(record.callId).inserted else { return }
+        defer { store.summarizingCallIDs.remove(record.callId) }
         phase = .wrappingUp
         var latest: PendingReview?
         do {
-            let marker = try callBrainToken ?? store.database.callBrainToken(for: unfinished.callId)
-            let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
-                                        transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: marker)
+            let marker = try source == .saved ? store.database.callBrainToken(for: record.callId) : callBrainToken
+            let input = CallFinishInput(conversationId: record.conversationId, noted: noted,
+                                        transcript: record.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: marker)
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
-            callBrainToken = nil
-            guard store.summarizingCallIDs.contains(unfinished.callId) else { return }
+            guard store.summarizingCallIDs.contains(record.callId) else { callBrainToken = nil; return }
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
-            store.checkAgreements(callID: callID, at: unfinished.at, notes: noted, reviewed: items)
-            if finished.call.id == callID { latest = store.keepCallResult(finished, reviewed: items, at: unfinished.at) }
+            store.checkAgreements(callID: callID, at: record.at, notes: noted, reviewed: items)
+            if finished.call.id == callID { latest = store.keepCallResult(finished, reviewed: items, at: record.at) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
@@ -274,6 +276,7 @@ final class CallSession: Identifiable {
         } catch {
             Self.logger.error("transcript_remove_failed")
         }
+        callBrainToken = nil
         unfinished = nil
     }
 
@@ -293,7 +296,6 @@ final class CallSession: Identifiable {
     /// やり直さずに、端末に残した記録を消す。
     func discard() async {
         guard let callID, !store.summarizingCallIDs.contains(callID.uuidString) else { return }
-        callBrainToken = nil
         forgetTranscript(callID)
         await store.refreshCalls()
     }
