@@ -157,8 +157,18 @@ it("試算の結果が1.5秒を超えた場合は捨て、後で確かめると�
   expect(records()[0]?.metrics.codes).toEqual(["timeout"]);
 });
 
+it("予備が未設定なら最初の発言前の障害でも切り替えない", async () => {
+  const { turn, bindings } = await liveCall();
+  bindings.CALL_BRAIN_FALLBACK_MODEL = "";
+  const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 503 }));
+  const result = await turn(human("相談"));
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(result.content).toEqual([ACKNOWLEDGE, LATER]);
+});
+
 it("最初の発言前の失敗だけ同一提供元で再試行し、話し始めた後の切断では再試行しない", async () => {
-  const { turn } = await liveCall();
+  const { turn, bindings } = await liveCall();
+  bindings.CALL_BRAIN_FALLBACK_MODEL = "alternate";
   const fetcher = vi.spyOn(globalThis, "fetch")
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(modelText("そうなんや。"))

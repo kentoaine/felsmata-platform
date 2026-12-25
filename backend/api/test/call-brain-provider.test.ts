@@ -9,7 +9,7 @@ const input: ChatInput = {
   instructions: "固定", prepared: "開始時", lines: [{ role: "user", content: "今回" }],
   exchanges: [], systems: ["end_call"], allowTools: true,
 };
-const bindings = { ...await env("CALL", ""), OPENAI_API_KEY: crypto.randomUUID() };
+const bindings = { ...await env("CALL", ""), OPENAI_API_KEY: crypto.randomUUID(), OPENAI_MODEL: "existing-model" };
 afterEach(() => { vi.restoreAllMocks(); });
 
 async function collect(config: Env, data = input, attempt = 0) {
@@ -18,7 +18,16 @@ async function collect(config: Env, data = input, attempt = 0) {
   return parts;
 }
 
-it("既定は OpenAI 内の切り替え。可変のデータは固定の指示と分け、文字の途中で割れた UTF-8 を復元する", async () => {
+it("既定は既存の OpenAI の設定を使い、通話用の予備は指定された場合だけ選ぶ", () => {
+  expect(providerConfig(bindings)).toEqual({ claude: false, models: ["existing-model"] });
+  expect(providerConfig({ ...bindings, CALL_BRAIN_MODEL: "", CALL_BRAIN_FALLBACK_MODEL: " " })?.models).toEqual(["existing-model"]);
+  expect(providerConfig({ ...bindings, OPENAI_MODEL: "" })).toBeUndefined();
+  expect(providerConfig({ ...bindings, CALL_BRAIN_MODEL: "fast", CALL_BRAIN_FALLBACK_MODEL: "fast" })?.models).toEqual(["fast"]);
+  expect(providerConfig({ ...bindings, CALL_BRAIN_PROVIDER: "anthropic", ANTHROPIC_API_KEY: crypto.randomUUID() })?.models)
+    .toEqual(["claude-haiku-5-5", "claude-sonnet-5-5"]);
+});
+
+it("可変のデータは固定の指示と分け、文字の途中で割れた UTF-8 を復元する", async () => {
   const requests: unknown[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation((url, options) => {
     expect(url).toBe("https://api.openai.com/v1/chat/completions");
@@ -26,14 +35,14 @@ it("既定は OpenAI 内の切り替え。可変のデータは固定の指示�
     return Promise.resolve(sse([delta("そうなんや。"), { choices: [], usage: { prompt_tokens_details: { cached_tokens: 64 } } }, "[DONE]"], true));
   });
   expect(await collect(bindings)).toEqual([{ type: "text", text: "そうなんや。" }, { type: "cache", tokens: 64 }]);
-  await collect(bindings, { ...input, allowTools: false }, 1);
+  await collect({ ...bindings, CALL_BRAIN_FALLBACK_MODEL: "explicit-alternate" }, { ...input, allowTools: false }, 1);
   const request = z.object({ tools: z.array(z.object({ function: z.object({ name: z.string() }) })) }).parse(requests[0]);
   expect(request.tools.map(t => t.function.name)).toEqual(["recall", "try_plan", "propose", "end_call"]);
   expect(requests[0]).toMatchObject({
-    model: "gpt-4.1-mini", store: false, stream: true, parallel_tool_calls: false,
+    model: "existing-model", store: false, stream: true, parallel_tool_calls: false,
     messages: [{ role: "system", content: "固定" }, { role: "user", content: "開始時" }, ...input.lines],
   });
-  expect(requests[1]).toMatchObject({ model: "gpt-4.1-nano", tool_choice: "none" });
+  expect(requests[1]).toMatchObject({ model: "explicit-alternate", tool_choice: "none" });
 });
 
 it("明示した場合だけ Anthropic Messages を使い、道具の呼び出しと結果を変換する", async () => {

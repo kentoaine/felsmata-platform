@@ -21,9 +21,10 @@ export function providerConfig(env: Env) {
   if (provider !== "openai" && provider !== "anthropic") return;
   const claude = provider === "anthropic";
   if (!(claude ? env.ANTHROPIC_API_KEY : env.OPENAI_API_KEY)?.trim()) return;
-  const model = env.CALL_BRAIN_MODEL?.trim() || (claude ? "claude-haiku-5-5" : "gpt-4.1-mini");
-  const alternate = env.CALL_BRAIN_FALLBACK_MODEL?.trim() || (claude ? "claude-sonnet-5-6" : "gpt-4.1-nano");
-  return { claude, models: [...new Set([model, alternate])] };
+  const model = env.CALL_BRAIN_MODEL?.trim() || (claude ? "claude-haiku-5-5" : env.OPENAI_MODEL.trim());
+  if (!model) return;
+  const alternate = env.CALL_BRAIN_FALLBACK_MODEL?.trim() || (claude ? "claude-sonnet-5-5" : "");
+  return { claude, models: alternate && alternate !== model ? [model, alternate] : [model] };
 }
 
 function functionSpec(name: string, description: string, input: z.ZodObject) {

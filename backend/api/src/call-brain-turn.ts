@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Answer, type TurnInput } from "./call-brain-answer";
-import { streamChat, type ChatInput, type FunctionCall } from "./call-brain-provider";
+import { providerConfig, streamChat, type ChatInput, type FunctionCall } from "./call-brain-provider";
 import { preparedContext } from "./call-brain-session";
 import { shortTurn, wantsToEnd } from "./call-brain-short";
 import { CHECKING, LATER, splitSentences } from "./call-brain-speech";
@@ -78,7 +78,7 @@ async function conversation(answer: Answer) {
     try {
       tool = await completion(answer, chat, attempt);
     } catch {
-      if (answer.record.text || attempt || signal.aborted) throw new Error("model_error");
+      if (answer.record.text || attempt || signal.aborted || !providerConfig(answer.input.env)?.models[1]) throw new Error("model_error");
       attempt++;
       tool = await completion(answer, chat, attempt);
     }

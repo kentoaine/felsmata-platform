@@ -40,6 +40,7 @@ export async function brainEnv() {
   bindings.CALL_BRAIN = namespace as unknown as DurableObjectNamespace<CallBrain>;
   bindings.CALL_BRAIN_SECRET = crypto.randomUUID();
   bindings.OPENAI_API_KEY = crypto.randomUUID();
+  bindings.OPENAI_MODEL = "default-model";
   bindings.ELEVENLABS_AGENT_ID = "legacy";
   bindings.ELEVENLABS_CALL_BRAIN_AGENT_ID = "custom";
   bindings.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID = "brief";
