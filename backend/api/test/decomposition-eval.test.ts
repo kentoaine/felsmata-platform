@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { TaskWithTree } from "../src/models";
 import { cases, pastTasks, removedActions, type EvalCase } from "./decomposition-eval-cases";
 import { gradeDecomposition } from "./decomposition-eval-quality";
-import { modelResult, setup } from "./task-tree-api";
+import { action, modelResult, setup, simple } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -44,7 +44,9 @@ function replay(directory: string, name: string) {
   return { exchange, pending: () => missing };
 }
 
-async function sentRequest(item: EvalCase, withContext: boolean, name: string, directory?: string) {
+const files = outDir ? (name: string) => replay(outDir, name) : undefined;
+
+async function sentRequest(item: EvalCase, withContext: boolean, name: string, source = files) {
   const categoryId = crypto.randomUUID();
   const state = setup({
     rows: structuredClone(pastTasks),
@@ -54,7 +56,7 @@ async function sentRequest(item: EvalCase, withContext: boolean, name: string, d
       answers: item.answers,
     } : { consent: false },
   });
-  const generation = directory ? replay(directory, name) : undefined;
+  const generation = source?.(name);
   if (generation) state.model.mockImplementation(generation.exchange);
   const response = await state.post("/tasks", { ...item.task, categoryId });
   expect(response.status).toBe(201);
@@ -65,10 +67,10 @@ async function sentRequest(item: EvalCase, withContext: boolean, name: string, d
   if (typeof raw !== "string") throw new Error("missing model call");
   const body = request.parse(JSON.parse(raw));
   const missing = generation?.pending();
-  if (!directory || missing) return { body, score: { status: "waiting", file: missing } };
+  if (!source || missing) return { body, score: { status: "waiting", file: missing } };
   const task = await response.json<TaskWithTree>();
   const { context } = z.object({ context: z.record(z.string(), z.unknown()).optional() }).parse(JSON.parse(body.messages[1].content));
-  const judge = replay(directory, name + ".judge");
+  const judge = source(name + ".judge");
   const result = await gradeDecomposition(item, task, context, body.model, judge.exchange);
   const file = judge.pending();
   const score = file ? { status: "waiting", file } : result;
@@ -82,8 +84,8 @@ describe("分解の評価用の入力", () => {
   it.each(cases.map((item, index) => ({ ...item, index })))("$slug: 文脈は入力の context と指示文の追記だけを変える", async item => {
     const name = String(item.index + 1).padStart(2, "0") + "-" + item.slug;
     if (outDir) mkdirSync(outDir, { recursive: true });
-    const plain = await sentRequest(item, false, name + ".without", outDir);
-    const personal = await sentRequest(item, true, name + ".with", outDir);
+    const plain = await sentRequest(item, false, name + ".without");
+    const personal = await sentRequest(item, true, name + ".with");
     scores[name] = { without: plain.score, with: personal.score };
     const [plainSystem, plainUser] = plain.body.messages;
     const [system, user] = personal.body.messages;
@@ -108,4 +110,16 @@ describe("分解の評価用の入力", () => {
     writeFileSync(join(outDir, "scores.json"), JSON.stringify(scores, null, 2) + "\n");
     writeFileSync(join(outDir, "context-diff.md"), ["# 文脈なし・ありの入力の差", "", "架空のデータだけを使っている。", "", ...summary].join("\n"));
   });
+});
+
+it("分解が2回とも失敗したら各回のコードと場所だけを得点に残す", async () => {
+  const item = cases.find(row => row.slug === "tax");
+  if (!item) throw new Error("missing case");
+  const exchange = vi.fn().mockResolvedValueOnce(modelResult({ ...simple, goal: "読む。書く。" }))
+    .mockResolvedValueOnce(modelResult({ ...simple, nodes: [action("a", "調べる")] }));
+  const { score } = await sentRequest(item, false, "invalid", () => ({ exchange, pending: () => undefined }));
+  expect(exchange).toHaveBeenCalledTimes(2);
+  expect(score).toEqual({ status: "generation_failed", percent: 0, violations: {
+    initial: [{ code: "goal", path: "goal" }], repair: [{ code: "vague_action", path: "nodes.0.title" }],
+  } });
 });

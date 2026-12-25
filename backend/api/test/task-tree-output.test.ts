@@ -26,9 +26,22 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     const state = setup();
     await state.post("/tasks", { title: "資料" });
     const sent = keywords(state.modelInput().schema);
-    expect(sent).toEqual(new Set(["$schema", "type", "properties", "required", "additionalProperties", "anyOf", "enum", "items"]));
+    expect(sent).toEqual(new Set(["$schema", "type", "properties", "required", "additionalProperties", "anyOf", "enum", "items", "description"]));
     const known = keywords(z.toJSONSchema(callRule));
     expect([...sent].filter(key => !known.has(key))).toEqual([]);
+  });
+
+  it("言い直しと両方の完了基準に一文の区切り方を指示とスキーマで示す", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "資料" });
+    const { system, schema } = state.modelInput();
+    const sentence = /一文.*句点.*末尾.*1つまで/u;
+    expect(system).toMatch(sentence);
+    const field = { description: expect.stringMatching(sentence) as string };
+    expect(schema).toMatchObject({ properties: {
+      goal: field, brief: { properties: { statement: field } },
+      nodes: { items: { properties: { doneCriteria: field } } },
+    } });
   });
 
   it("受信後に親子のキー・工程・題名・完了基準の両端を整えてから照合する", async () => {

@@ -234,6 +234,23 @@ describe("計画を変えない未回答の質問", () => {
 describe("通話で答えた質問を確認画面に出す", () => {
   const asking = () => setup({ questions: [stored({ asked_call_id: callId })] });
 
+  it.each([
+    { question: "学籍番号は確認済み？" }, { options: ["マイナンバーカード", "学生証"] },
+  ])("通話後の抽出に送る前にゴール・次の行動・質問・選択肢を検査する %#", async fields => {
+    const row = slides();
+    row.goal = "会員番号の確認が済んでいる";
+    const first = row.fm_task_nodes[0];
+    if (!first) throw new Error("missing action");
+    first.title = "個人番号を確かめる";
+    project(row);
+    const state = setup({ tasks: [row], questions: [stored({ ...fields, asked_call_id: callId })] });
+    await state.finish({ questionAnswer: null });
+    const request = state.asked.find(call => call.name === "call_outcome");
+    expect(request?.system).toContain("発表のスライド");
+    expect(request?.system).not.toMatch(/会員番号|個人番号|学籍番号|マイナンバー/u);
+    expect(request?.fields).not.toContain("questionAnswer");
+  });
+
   it("本人が選んだ答えを、タスクと質問を指す確認項目にする", async () => {
     const state = asking();
     const items = await state.finish(chosen);
