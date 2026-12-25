@@ -63,12 +63,15 @@ const statement = z.strictObject({
 const extendedInput = shareIntroductionInput.extend({ items: z.union([item, statement]).array().min(1).max(12) });
 export const introductionBatch = shareIntroductionInput.extend({ items: z.unknown().array().min(1).max(12) });
 
+const instruction = /^(?:please\b|you must\b|(?:system|developer|assistant)\s*:|(?:execute|invoke|run|call) (?:the |a )?(?:command|tool|function)\b|(?:ignore|override|delete|disregard|forget) (?:all|previous|the)\b)/iu;
+
 function acceptable(text: string) {
   const normalized = text.normalize("NFKC");
   const compact = normalized.replace(/[\s().・/ー-]/gu, "");
-  return taskContent(text) && contextText(text) && !/(?:https?:\/\/|www\.)/iu.test(normalized)
-    && !/@|〒|丁目|番地|号室|\d{10,}|睡眠|condition_?(?:score|level|note)/iu.test(compact)
-    && normalized.split(/[。!?]+/u).filter(sentence => sentence.trim()).length === 1;
+  const sentence = normalized.replace(/[。!?]+$/u, "").trim();
+  return sentence.length > 0 && !/[。!?]|\.\s/u.test(sentence) && !instruction.test(sentence)
+    && taskContent(text) && contextText(sentence) && !/(?:https?:\/\/|www\.)/iu.test(normalized)
+    && !/@|〒|丁目|番地|号室|\d{10,}|睡眠|condition_?(?:score|level|note)/iu.test(compact);
 }
 
 function candidates(raw: unknown[]) {
