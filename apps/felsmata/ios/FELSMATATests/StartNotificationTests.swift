@@ -7,17 +7,22 @@ private actor PromptTransport {
     let server: SampleServer
     private(set) var declines: [Data] = []
     private(set) var schedules: [Data] = []
+    private(set) var paths: [String] = []
+    private var next = "keep"
 
     init(server: SampleServer) { self.server = server }
 
+    func reply(with next: String) { self.next = next }
+
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path
+        if let path { paths.append(path) }
         if path == "/v1/calls/schedule" { schedules.append(try #require(request.httpBody)) }
         if path == "/v1/calls/not-started" {
             declines.append(try #require(request.httpBody))
             let url = try #require(request.url)
             let reply = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
-            return (Data(#"{"next":"keep"}"#.utf8), reply)
+            return (try JSONEncoder().encode(["next": next]), reply)
         }
         return try await server.respond(to: request)
     }
@@ -132,5 +137,71 @@ struct StartNotificationTests {
         #expect(FocusReminders.intent(for: request, action: "unknown", owner: owner) == nil)
         #expect(FocusReminders.intent(for: request, action: FocusReminders.startAction, owner: UUID()) == nil)
         #expect(FocusReminders.intent(for: request, action: UNNotificationDefaultActionIdentifier, owner: owner) == .start(first.start))
+    }
+
+    @Test(arguments: NotStarted.Reason.allCases)
+    func declineStopsTheNudgeThenAsksOnceAndRoutesTheReply(reason: NotStarted.Reason) async throws {
+        let (store, transport, first) = try await sample()
+        let target = try #require(store.focusTarget(from: first.start))
+        await store.respondToReminder(.decline(first.start))
+        let prompt = try #require(store.startPrompt)
+        #expect(prompt.target == target && prompt.step == .ask)
+        let next: (String, StartPrompt.Step?) = switch reason {
+        case .tooBig: ("split", .revise)
+        case .wrongPlace: ("suggest_place", .place)
+        case .unclear: ("rephrase", .rename)
+        case .lowCapacity: ("redistribute", .redistribute)
+        case .interrupted: ("keep", nil)
+        }
+        await transport.reply(with: next.0)
+        await store.answerStartPrompt(prompt, reason: reason)
+        await store.answerStartPrompt(prompt, reason: reason)
+        #expect(store.startPrompt?.step == next.1)
+        let paths = await transport.paths
+        let start = try #require(paths.firstIndex(of: "/v1/calls/not-started"))
+        let followUp = paths[start...].filter { ["/v1/calls/not-started", "/v1/calls/schedule", "/v1/plan/today"].contains($0) }
+        let expected = ["/v1/calls/not-started", "/v1/plan/today", "/v1/calls/schedule", "/v1/calls/not-started"]
+        #expect(followUp == expected + (reason == .lowCapacity ? ["/v1/plan/today", "/v1/calls/schedule"] : []))
+        let body = try #require(await transport.declines.last)
+        let fields = try JSONDecoder().decode([String: String].self, from: body)
+        #expect(fields.count == 2 && fields["reason"] == reason.rawValue)
+        #expect(fields["actionId"].flatMap(UUID.init(uuidString:)) == target.nodeID)
+        store.replies.startPrompt = nil
+        store.askAboutStart(target)
+        #expect(store.startPrompt == nil)
+    }
+
+    @Test func anAnswerUsesTheServerDecisionAndNeverOffersACompletedAction() async throws {
+        let (store, transport, first) = try await sample()
+        let target = try #require(store.focusTarget(from: first.start))
+        store.askAboutStart(target)
+        let prompt = try #require(store.startPrompt)
+        await transport.reply(with: "rephrase")
+        await store.answerStartPrompt(prompt, reason: .tooBig)
+        #expect(store.startPrompt?.step == .rename)
+        let index = try #require(store.tasks.firstIndex { $0.id == target.taskID })
+        store.tasks[index].setAction(target.nodeID, done: true)
+        #expect(store.startPrompt == nil)
+        store.tasks.remove(at: index)
+        #expect(store.startPrompt == nil)
+    }
+
+    @Test func dismissingTheQuestionSendsNothingAndDoesNotRepeatAcrossLaunches() async throws {
+        let (store, transport, first) = try await sample()
+        let target = try #require(store.focusTarget(from: first.start))
+        store.askAboutStart(target)
+        let prompt = try #require(store.startPrompt)
+        store.replies.startPrompt = nil
+        await store.answerStartPrompt(prompt, reason: .interrupted)
+        #expect(await transport.declines.isEmpty)
+        let owner = UUID()
+        let now = store.sources.now()
+        DayReplies(owner: owner).askAboutStart(target, at: now)
+        let restored = DayReplies(owner: owner)
+        defer { restored.clear() }
+        restored.askAboutStart(target, at: now)
+        #expect(restored.startPrompt == nil)
+        restored.askAboutStart(target, at: now.addingTimeInterval(86_400))
+        #expect(restored.startPrompt?.target == target)
     }
 }

@@ -26,6 +26,7 @@ struct HomeView: View {
                                  date: today, character: cheering ? "full_cheer" : card.character)
                     CallPromptNotice()
                     CallSyncFailure()
+                    if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
                     CapacityStrip()
                     TodayDecision(card: card, showsIntroduction: $showsIntroduction)
                     laterToday(after: card)
@@ -188,7 +189,7 @@ private struct SpeechBubble: Shape {
     }
 }
 
-private struct TimelineRow: View {
+struct TimelineRow: View {
     @Environment(Store.self) private var store
     @ScaledMetric(relativeTo: .subheadline) private var symbolWidth = 20
     let slot: Slot

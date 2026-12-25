@@ -31,6 +31,15 @@ struct NotStarted: Encodable, Equatable {
     var reason: Reason?
 }
 
+struct StartPrompt: Equatable {
+    enum Step: Equatable {
+        case ask, sending, revise, rename, place, redistribute, failed
+    }
+
+    let target: FocusTarget
+    var step = Step.ask
+}
+
 extension Store {
     func respondToReminder(_ intent: FocusReminders.Intent) async {
         guard !schedulingStopped, !needsOnboarding else { return }
@@ -43,16 +52,60 @@ extension Store {
             replies.decline(target.nodeID, now: now)
             if database.owner != nil { FocusReminders.withdraw(target.taskID, actions: [target.nodeID]) }
             tab = .home
-            if sharesCallPlan { await reportDecline(target.nodeID) }
+            let shared = sharesCallPlan
+            if shared { await reportDecline(target.nodeID) }
             await refreshPlan()
+            if shared { askAboutStart(target) }
         }
     }
 
     func reportDecline(_ actionID: UUID) async {
         do {
-            let _: NotStarted.Response = try await api.send("POST", "/v1/calls/not-started", NotStarted(actionId: actionID), timeout: 5)
+            _ = try await notStarted(actionID, reason: nil)
         } catch {
             if !schedulingStopped { replies.note = "見送りを送れませんでした。電話が届くことがあります。" }
+        }
+    }
+
+    private func notStarted(_ actionID: UUID, reason: NotStarted.Reason?) async throws -> NotStarted.Response {
+        try await api.send("POST", "/v1/calls/not-started", NotStarted(actionId: actionID, reason: reason), timeout: 5)
+    }
+
+    private func canAskAboutStart(_ target: FocusTarget) -> Bool {
+        sharesCallPlan && focus == nil && task(target.taskID)?.pendingAction(target.nodeID) != nil
+            && !mutedTasks(at: sources.now()).contains(target.taskID)
+    }
+
+    func askAboutStart(_ target: FocusTarget) {
+        guard canAskAboutStart(target) else { return }
+        replies.askAboutStart(target, at: sources.now())
+        if replies.startPrompt?.target == target { tab = .home }
+    }
+
+    var startPrompt: StartPrompt? {
+        guard let prompt = replies.startPrompt, replies.today.day == Timestamp.planDay(sources.now()),
+              canAskAboutStart(prompt.target) else { return nil }
+        return prompt
+    }
+
+    func answerStartPrompt(_ prompt: StartPrompt, reason: NotStarted.Reason) async {
+        guard startPrompt == prompt, prompt.step == .ask else { return }
+        let sending = StartPrompt(target: prompt.target, step: .sending)
+        replies.startPrompt = sending
+        do {
+            let response = try await notStarted(prompt.target.nodeID, reason: reason)
+            guard startPrompt == sending else { return }
+            switch response.next {
+            case .split: replies.startPrompt?.step = .revise
+            case .rephrase: replies.startPrompt?.step = .rename
+            case .suggestPlace: replies.startPrompt?.step = .place
+            case .redistribute:
+                let updated = await refreshPlan()
+                if startPrompt == sending { replies.startPrompt?.step = updated ? .redistribute : .failed }
+            case .keep: replies.startPrompt = nil
+            }
+        } catch {
+            if startPrompt == sending { replies.startPrompt?.step = .failed }
         }
     }
 }

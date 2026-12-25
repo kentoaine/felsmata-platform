@@ -27,6 +27,7 @@ final class DayReplies {
         var declined: [Declined] = []
         var pausedTasks: Set<UUID>?
         var deferredTeamOffers: Set<UUID>?
+        var askedAboutStarts: Set<UUID>?
         var lighterUntil: Date?
         var feeling: Feeling?
         var feelingAt: Date?
@@ -42,6 +43,7 @@ final class DayReplies {
     private(set) var confirmedBriefs: [UUID: Data] = [:]
     /// 理由を選べるように、まだ送らずに持っている「今は無理」。
     private(set) var awaitingReason: Reaction?
+    var startPrompt: StartPrompt?
     /// 計画を作り直しているあいだ、押した時のカードを動かさない。
     var held: NowCard?
     var note: String? { didSet { lastPause = nil } }
@@ -86,7 +88,17 @@ final class DayReplies {
         let day = Timestamp.planDay(now)
         guard today.day != day else { return }
         today = Today(day: day)
+        startPrompt = nil
         note = nil
+        save()
+    }
+
+    func askAboutStart(_ target: FocusTarget, at now: Date) {
+        enter(now)
+        var asked = today.askedAboutStarts ?? []
+        guard asked.insert(target.nodeID).inserted else { return }
+        today.askedAboutStarts = asked
+        startPrompt = StartPrompt(target: target)
         save()
     }
 
@@ -195,6 +207,7 @@ final class DayReplies {
         confirmedBriefs = [:]
         queue = []
         awaitingReason = nil
+        startPrompt = nil
         note = nil
         if let key { defaults.removeObject(forKey: key) }
     }
