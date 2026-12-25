@@ -139,6 +139,8 @@
 .task-requests li > span { display: grid; gap: 4px; flex: 1 1 180px; overflow-wrap: anywhere; }
 .task-requests .task-actions button, .task-page > header .task-actions button { min-width: 44px; min-height: 44px; }
 .slack-link { overflow-wrap: anywhere; }
+.slack-link code { padding: 12px; background: var(--surface-2); border-radius: var(--radius-small); user-select: all; }
+.slack-link code strong { font-size: var(--title); }
 .slack-link .task-actions button { min-height: 44px; }
 .slack-link .task-actions button:hover { border-color: var(--action); color: var(--text); }
 .task-requests time { font-variant-numeric: tabular-nums; }

@@ -1,4 +1,3 @@
-import "./slack-link";
 import { returnedFromConnector } from "./connector-callback";
 import { createClient, type SupportedStorage, type User } from "@supabase/supabase-js";
 

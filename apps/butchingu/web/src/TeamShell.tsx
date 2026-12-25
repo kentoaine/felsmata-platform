@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { CalendarDays, ChartNoAxesColumn, Check, ChevronDown, SquareCheck, Plug, Plus, Settings, UserRound, Users } from "lucide-react";
-import { Link, Navigate, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
+import { Link, Navigate, NavLink, useLocation, useMatch } from "react-router-dom";
 import { listTeams as defaultListTeams, type ListTeams, type Team } from "./teams";
 import { ConditionPage } from "./ConditionPage";
 import { ConnectorsPage } from "./ConnectorsPage";
@@ -14,7 +14,6 @@ import { JoinPage } from "./JoinPage";
 import { MembersPage } from "./MembersPage";
 import { MemberDetailPage } from "./MemberDetailPage";
 import { SettingsPage } from "./SettingsPage";
-import { hasSlackLink, receiveSlackLink } from "./slack-link";
 
 const navigation = [
   { path: "condition", label: "状態", title: "コンディション", Icon: ChartNoAxesColumn }, // TODO(Q1): 状態の共有範囲
@@ -112,13 +111,6 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
   const [result, setResult] = useState<TeamResult>();
   const [attempt, setAttempt] = useState(0);
   const location = useLocation();
-  const navigate = useNavigate();
-  const linking = hasSlackLink(location.hash);
-  useEffect(() => {
-    const { pathname, search, hash } = location;
-    receiveSlackLink(pathname, hash, userId);
-    if (linking) void navigate({ pathname, search }, { replace: true });
-  }, [linking, location, navigate, userId]);
   const [created, setCreated] = useState<{ from: string; path: string }>();
   const detail = useMatch("/t/:teamId/members/:memberId");
   const muripo = useMatch("/t/:teamId/meetings/:meetingId/muripo");
@@ -140,7 +132,7 @@ export function TeamShell({ userId, email, googleLogin, onSignOut, listTeams = d
     void load();
     return () => { active = false; };
   }, [attempt, listTeams, tick, userId]);
-  if (linking || result?.loader !== listTeams || result.attempt !== attempt) {
+  if (result?.loader !== listTeams || result.attempt !== attempt) {
     return <main className="content"><p role="status">チームを読み込み中</p></main>;
   }
   const { teams } = result;

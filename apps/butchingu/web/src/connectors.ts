@@ -15,6 +15,9 @@ export function channelLabel(name: Provider, channel: string | null) {
 }
 
 const path = (groupId: string) => `/v1/groups/${encodeURIComponent(groupId)}/connectors` as const;
+const slackLinkPath = (groupId: string) => `/v1/groups/${encodeURIComponent(groupId)}/slack/link` as const;
+const slackLink = z.strictObject({ linked: z.boolean() });
+const slackCode = z.strictObject({ code: z.string().check(z.regex(/^\S+$/u)), expires_at: z.iso.datetime({ offset: true }) });
 const destination = z.object({ channel_name: z.nullable(z.string()), revision: z.int().check(z.positive()) });
 const connection = z.union([
   z.object({ provider, connected: z.literal(false), status: z.enum(["disconnected", "not_configured"]) }),
@@ -38,7 +41,7 @@ const pairing = z.object({ phrase: z.string(), friend_url: z.url(), expires_at: 
 export type Connection = z.infer<typeof connection>;
 export type MessageTarget = Extract<Connection, { connected: true }> & { status: "active"; channel_name: string };
 export type MeetingMessage = { sendId: string; meetingId: string; kind: Kind; text: string };
-export type SlackLinkAction = { kind: "link"; code: string } | { kind: "unlink" };
+export type SlackCode = z.infer<typeof slackCode>;
 export type SendResult =
   | { status: "sent" }
   | { status: "unknown"; final: boolean }
@@ -53,9 +56,18 @@ const authorization = {
 };
 
 export const connectors = {
-  async updateSlackLink(groupId: string, userId: string, action: SlackLinkAction) {
-    const init = action.kind === "link" ? json("POST", { code: action.code }) : { method: "DELETE" };
-    const response = await apiRequest(`/v1/groups/${encodeURIComponent(groupId)}/slack/link`, init, userId);
+  async getSlackLink(groupId: string, userId: string) {
+    const response = await apiRequest(slackLinkPath(groupId), { cache: "no-store" }, userId);
+    if (response.status !== 200) throw new Error("Slack の本人連携を確認できませんでした。");
+    return slackLink.parse(await response.json());
+  },
+  async issueSlackCode(groupId: string, userId: string) {
+    const response = await apiRequest(slackLinkPath(groupId), { method: "POST" }, userId);
+    if (response.status !== 200) throw new Error("連携コードを発行できませんでした。");
+    return slackCode.parse(await response.json());
+  },
+  async unlinkSlack(groupId: string, userId: string) {
+    const response = await apiRequest(slackLinkPath(groupId), { method: "DELETE" }, userId);
     if (response.status !== 204) throw new Error("Slack の本人連携を確認できませんでした。");
   },
   list(groupId: string, include?: "message_limits") {

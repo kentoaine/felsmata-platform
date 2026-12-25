@@ -201,7 +201,7 @@ export function SettingsPage({ team, teams, userId, email, hash, title, onSignOu
   }, [api, teamId, revision]);
   return <main className="content task-page">
     <header className="task-spread"><h1><Settings aria-hidden="true" />{title}</h1></header>
-    {!hash && team && <SlackLinkSettings key={`${team.id}:${userId}`} team={team} userId={userId} />}
+    {!hash && team && <SlackLinkSettings key={`${team.id}:${userId}:${team.status}`} team={team} userId={userId} />}
     {only("#share") && (team ? <>
       <ShareCard key={`${team.id}:${hiddenAll}`} team={team} api={api} onChanged={() => setRevision(value => value + 1)} />
       {team.status !== "stopped" && <NoticeCard key={`notice:${team.id}:${revision}`} groupId={team.id} />}
