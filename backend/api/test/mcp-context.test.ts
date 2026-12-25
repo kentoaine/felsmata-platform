@@ -272,6 +272,20 @@ it("依頼が取り消されて受け取りを記録できないときは古い�
   expect(calls.map(c => c.name)).toEqual(["fm_mcp_requested_preparations", "fm_mcp_received_preparations"]);
 });
 
+it("外部の一覧に製品名や作業名を残し、符号化された体調の話は伏せる", async () => {
+  const title = "Pull Request を確認する";
+  const task = {
+    id: crypto.randomUUID(), updated_at: "2026-12-25T08:00:00Z", planned_at: null, due_at: null,
+    title: "Google Docs でレポートを書く", goal: "Visual Studio Code の手順をまとめる",
+    steps: [{ title, minutes: 25, done: false }],
+    nodes: [{ id: crypto.randomUUID(), parent_id: null, title, done_criteria: encodeURIComponent("体調不良で病院"),
+      is_action: false, position: 0, done: false }],
+  };
+  const { call } = connection({ fm_mcp_tasks: [task] });
+  const result = await read(await call("list_tasks"));
+  expect(result.structuredContent).toEqual({ tasks: [{ ...task, nodes: [{ ...task.nodes[0], done_criteria: "非公開" }] }] });
+});
+
 it("予定と一歩の題名、ゴール、完了の基準に含まれる健康・位置・連絡先の文を外部に返さない", async () => {
   const updated_at = "2026-12-25T08:00:00Z";
   const task = { id: crypto.randomUUID(), updated_at, title: "心拍が高め", goal: "緯度を記録する", due_at: null };

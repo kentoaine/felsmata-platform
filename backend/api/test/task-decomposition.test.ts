@@ -4,6 +4,7 @@ import type { TaskWithTree } from "../src/models";
 import { containsPersonalData } from "../src/personal-data";
 import { checkedQuestions, validAssumption } from "../src/task-questions";
 import { fakeNode, project } from "./fake-task-tree";
+import { documents, values } from "./personal-data-cases";
 import { action, goal, modelResult, now, setup, simple, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -34,11 +35,7 @@ function violations(state: ReturnType<typeof setup>) {
 }
 
 describe("本人に見せる計画と外部に渡す文", () => {
-  it.each([
-    "マイナンバーカード", "本人確認の書類とマイナンバーカード", "学生証で学籍番号を確かめる", "会員番号の分かる書類",
-    "個人番号の記載がある書類", "認証情報は開発者本人が用意する", "パスワードを再設定する", "API キーを発行して環境に登録する",
-    "個人番号が記載された書類", "暗証番号は本人が入力する",
-  ])("名称だけなら計画に残す %#", async value => {
+  it.each(documents)("名称だけなら計画に残す %#", async value => {
     const brief = { statement: value, deliverable: value, assumptions: [value] };
     const nodes = [{ ...goal("g", "書類をそろえる"), doneCriteria: value }, action("a", value, "g", { needs: [value] })];
     const state = setup({ answer: { ...simple, brief, goal: value, nodes } });
@@ -48,13 +45,7 @@ describe("本人に見せる計画と外部に渡す文", () => {
     expect(state.model).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    "マイナンバー 1234 5678 9012", "学籍番号はA1234567", "パスワードはfixture2", "会員番号：Ｘ１２３",
-    "個人番号＝１２３４５６７８９０１２", "認証情報はabc123", "ＡＰＩ キー：例示", "暗証番号は誕生日と同じ",
-    "fixture@example.invalid", "０５０ー００００ー００００", "架空町１−２−３", "00000000-0000-4000-8000-000000000000",
-    "Bearer fixture", "心拍 ７０bpm", "架空例子さん", "学籍番号を確認し、会員番号はＸ１２３", "パスワード%3Dfixture",
-    "マイナンバーカードの番号は1234 5678 9012", "マイナンバー（例：1234 5678 9012）", "パスワードは確認123",
-  ])("値は計画のどの欄にも残さず質問と選択肢からも除く %#", async value => {
+  it.each(values)("値は計画のどの欄にも残さず質問と選択肢からも除く %#", async value => {
     const brief = { statement: value, deliverable: value, assumptions: [value] };
     const nodes = [{ ...goal("g", "書類をそろえる"), doneCriteria: value }, action("a", value, "g", { needs: [value] })];
     const state = setup({ answer: { ...simple, brief, goal: value, nodes } });
