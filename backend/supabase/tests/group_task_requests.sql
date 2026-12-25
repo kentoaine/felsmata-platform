@@ -165,6 +165,11 @@ select pg_temp.reject('select fm_group_request_task(null,null,null,null)', '4250
 select pg_temp.reject('select fm_group_resolve_task_request(null,null,null,null)', '42501');
 rollback;
 
+insert into fm_group_connector_connections(group_id,provider,workspace_id,workspace_name,bot_user_id,channel_id,channel_name,revision)
+  values (md5('request-team')::uuid,'slack','TREQ','work','UBOT','CREQ','channel',1);
+insert into fm_private.group_slack_members(group_id,slack_user_id,user_id)
+  values (md5('request-team')::uuid,'URECIPIENT',md5('request-recipient')::uuid);
+
 do $$
 declare
   grp uuid := md5('request-team')::uuid; sender uuid := md5('request-sender')::uuid;
@@ -172,6 +177,7 @@ declare
   conn text := format('host=%L port=%s dbname=%L user=%L', current_setting('unix_socket_directories'),
     current_setting('port'), current_database(), session_user);
   first_pid int; second_pid int; operation text; second_query text; deadline timestamptz;
+  action_ref uuid; slack_reply text;
   expected uuid[];
 begin
   perform dblink_connect('first', conn);
@@ -181,13 +187,21 @@ begin
   perform dblink_exec('first', format('set role authenticated; set request.jwt.claim.sub = %L', sender));
   perform dblink_exec('second', format('set role authenticated; set statement_timeout = ''15s'';
     set request.jwt.claim.sub = %L', recipient));
-  foreach operation in array array['request','withdraw','direct','assign','complete','accept','leave'] loop
+  foreach operation in array array['request','withdraw','direct','assign','complete','accept','slack_first','web_first','leave'] loop
     task := gen_random_uuid();
     req := gen_random_uuid();
     perform dblink_exec('first', format('insert into fm_group_tasks(id,group_id,title,scope)
       values (%L,%L,''準備'',''team'')',task,grp));
     if operation = 'request' then perform dblink_exec('first', 'begin'); end if;
     perform * from dblink('first', format('select fm_group_request_task(%L,%L,%L,%L)',grp,task,recipient,req)) as s(v uuid);
+    if operation in ('slack_first','web_first') then
+      perform dblink_exec('first', 'set role service_role');
+      select v into strict action_ref from dblink('first', format(
+        'select action_id from fm_group_task_notice(%L,%L,%L,''slack'')',grp,req,sender)) as s(v uuid);
+      perform dblink_exec('first', 'set role authenticated');
+      slack_reply := format('select fm_group_connector_slack_action(''TREQ'',''CREQ'',''URECIPIENT'',
+        ''task_accept'',%L,clock_timestamp(),%L)->>''status''',action_ref,repeat('f',64));
+    end if;
     if operation <> 'request' then perform dblink_exec('first', 'begin'); end if;
     second_query := format('select fm_group_resolve_task_request(%L,%L,%L,''accepted'')',grp,task,req);
     expected := null;
@@ -208,6 +222,15 @@ begin
         perform dblink_exec('first', format('set local request.jwt.claim.sub = %L', recipient));
         perform * from dblink('first', second_query) as s(v text);
         expected := array[recipient];
+      when 'slack_first' then
+        perform dblink_exec('first', 'set local role service_role');
+        if (select v from dblink('first',slack_reply) as s(v text)) is distinct from 'accepted'
+          then raise exception 'Slack で先に引き受けられない'; end if;
+        expected := array[recipient];
+      when 'web_first' then
+        perform * from dblink('first', format('select fm_group_resolve_task_request(%L,%L,%L,''withdrawn'')',grp,task,req)) as s(v text);
+        perform dblink_exec('second', 'set role service_role');
+        second_query := slack_reply;
       when 'leave' then
         perform * from dblink('first', format('select fm_group_set_membership(%L,%L,''left'')',grp,sender)) as s(v text);
     end case;
@@ -224,6 +247,7 @@ begin
     exception when sqlstate 'PT409' then null;
     end;
     perform * from dblink_get_result('second') as s(v text);
+    if operation = 'web_first' then perform dblink_exec('second', 'set role authenticated'); end if;
     if (select array_agg(user_id) from fm_group_task_assignments where task_id=task) is distinct from expected
       or (exists (select from fm_group_task_requests where task_id=task and status='pending')) <> (operation='request')
     then raise exception '競合時に最初の操作の結果が保たれなかった %', operation; end if;
@@ -231,3 +255,5 @@ begin
   perform dblink_disconnect('first');
   perform dblink_disconnect('second');
 end $$;
+
+delete from fm_group_connector_connections where group_id = md5('request-team')::uuid and provider = 'slack';
