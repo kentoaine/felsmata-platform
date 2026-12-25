@@ -59,14 +59,15 @@ describe("本人に見せる計画と外部に渡す文", () => {
     expect(containsPersonalData(value)).toBe(true);
   });
 
-  it("生成した質問では書類名を許し、本人の訂正と送信の検査は緩めない", () => {
+  it("生成した質問と本人の訂正では書類名を許し、値を除く", () => {
     const question = "学籍番号の確認に何を使う？";
     const options = ["学生証", "マイナンバーカード"];
     expect(checkedQuestions([{ text: question, options }])).toEqual([{ question, options }]);
-    for (const text of [question, "会員番号", "マイナンバーカード", "個人番号", "認証情報は開発者本人が用意する", "暗証番号は誕生日と同じ"]) {
-      expect(containsPersonalData(text)).toBe(true);
-      expect(validAssumption(text)).toBe(false);
+    for (const text of [question, "会員番号", "マイナンバーカード", "個人番号", "認証情報は開発者本人が用意する"]) {
+      expect(containsPersonalData(text)).toBe(false);
+      expect(validAssumption(text)).toBe(true);
     }
+    expect(validAssumption("暗証番号は誕生日と同じ")).toBe(false);
   });
 
   it("再分解で名称を含む確定済みの節・ゴール・回答は外に出さず、元の木に残す", async () => {

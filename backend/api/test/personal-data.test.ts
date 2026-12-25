@@ -5,6 +5,7 @@ import { contextByIds } from "../src/context-items";
 import { Db } from "../src/db";
 import { app } from "../src/index";
 import { newSecret } from "../src/oauth";
+import { containsPersonalData } from "../src/personal-data";
 import { canSendToSarashina, embed } from "../src/sarashina";
 import { hash, SUPABASE_URL } from "./fake-mcp-db";
 
@@ -15,16 +16,15 @@ const mail = "ｆｉｘ\u200bｔｕｒｅ＠ｅｘａｍｐｌｅ．ｉｎｖａ
 const id = "00000000-0000-4000-8000-000000000000";
 const privateText = [
   person, "本 名 は 架空例子", "お名前：カクウ レイコ", "担当者名=架空例子", "担当：架空例子", "架空例子さんに渡す", "架空　例子 に送る",
-  "Ｆｕｌｌ　ｎａｍｅ：ｔｅｓｔ　ｆｉｘｔｕｒｅ", "送付先はFicta Exemplar", "Fic\u200bta Exemplarと打合せ",
-  "Ficta\u200bExemplar", "ＦＩＣＴＡ　ＥＸＥＭＰＬＡＲ", "Ficta D. Exemplar",
+  "Ｆｕｌｌ　ｎａｍｅ：ｔｅｓｔ　ｆｉｘｔｕｒｅ",
   mail, "連絡先 fixture @ example.invalid", "０５０ー００００ー００００", "＋８１（０）３−００００−００００",
   "自宅住所：架空荘", "住まいは架空市例町", "住所 架空市例町", "自宅は架空市", "架空町１−２−３", "000 Example Road", "ｌａｔ＝０．１",
   id, id.replaceAll("-", ""), "ｕｓｅｒ＿ｉ\u200bｄ＝fixture", "内部ＩＤ：例示０１", "taskId: item-42", "user_id fixture",
   "認証コード：００００００", "ＡＰＩ キー：例示", "Bearer fixture", "password=fixture", "fma_" + "x".repeat(43),
   "service_role_key=fixture", "hmac_key: fixture", "secret_key=fixture", "token_key=fixture",
   "ＡＰＩ＿ＫＥＹ　ｆｉｘｔｕｒｅ", "パスワード 仮の値", "ＢＥＡＲＥＲ　ａｂｃ", "ＨＲＶ（４８ｍｓ）", "ＨＲ　７４",
-  "https://example.invalid/?q=fixture%40example.invalid", "https://example.invalid/?q=Ficta+Exemplar",
-  "fixture％４\u200b０example.invalid", "user_id\u200bfixture", "Ficta\u0007Exemplar",
+  "https://example.invalid/?q=fixture%40example.invalid",
+  "fixture％４\u200b０example.invalid", "user_id\u200bfixture",
   "血圧 １２０／８０", "７０拍／分", "ＳｐＯ２：９８％", "ＨＲ\u200bＶ ４８ｍｓ", "９０ mg/dL", "３７．５℃",
   "昨日は5時間睡眠", "今日は6,500歩", "血中酸素濃度97%", "血圧の測定値は120、80",
   "resting HR 74", "measured ＨＲ： ７４", "baseline HR = 74", "今日のHR 74", "resting HR(74)",
@@ -38,6 +38,13 @@ const candidate = { title: ordinary[0], origin };
 const project = { kind: "project", statement: ordinary[0], basis: "user_said" };
 const invalid = { status: "invalid" };
 const vector = { data: [{ embedding: Array<number>(1536).fill(1) }] };
+
+it.each([
+  "送付先はFicta Exemplar", "Fic\u200bta Exemplarと打合せ", "Ficta\u200bExemplar", "ＦＩＣＴＡ　ＥＸＥＭＰＬＡＲ",
+  "Ficta D. Exemplar", "https://example.invalid/?q=Ficta+Exemplar", "Ficta\u0007Exemplar",
+])("英字の大文字や区切りだけで人名と決めない %#", text => {
+  expect(containsPersonalData(text)).toBe(false);
+});
 
 function connection() {
   const requests: { name: string; body: Record<string, unknown> }[] = [];

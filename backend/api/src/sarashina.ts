@@ -19,21 +19,18 @@ const chatAnswer = z.object({
 });
 const answer = z.object({ data: z.tuple([z.object({ embedding: z.array(z.number()).length(1536) })]) });
 
-function permittedTopic(text: string): boolean {
-  const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").replace(/[‐‑‒–—―−]/gu, "-").trim();
-  if (!normalized || !suitableMemory(normalized)) return false;
-  const compact = normalized.replace(/\s+/gu, "");
-  if (mentionsPersonalCondition(compact.toLowerCase()) || /クリニック|歯医者|予防接種|体脂肪|倦怠感|座標/u.test(compact)) return false;
-  if (/息切れ|動悸|悪寒|咳が|鼻水|呼吸数|安静時脈|血液検査|胸痛|体温計/u.test(compact)) return false;
-  return !/\b(?:health|heart[ _-]?rate|blood[ _-]?(?:pressure|sugar)|sleep|fever|fatigue|headache|diagnosis|hospital|clinic|spo2)\b/iu.test(normalized);
+function excludedFromEmbedding(text: string, compact: string): boolean {
+  return !text || !suitableMemory(text)
+    || /クリニック|歯医者|予防接種|体脂肪|倦怠感|座標|悪寒|鼻水|呼吸数|安静時脈|血液検査|胸痛/u.test(compact)
+    || /\b(?:health|sleep|hospital|clinic)\b/iu.test(text);
 }
 
 export function canSendToSarashina(text: string) {
-  return permittedTopic(text) && !containsPersonalData(text);
+  return !mentionsPersonalCondition(text, excludedFromEmbedding) && !containsPersonalData(text);
 }
 
 export function embeddingInput(text: string, displayName: string) {
-  if (!permittedTopic(text)) return;
+  if (mentionsPersonalCondition(text, excludedFromEmbedding)) return;
   const safe = maskDisplayName(text, displayName);
   if (safe && canSendToSarashina(safe)) return safe;
 }

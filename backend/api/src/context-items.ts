@@ -13,7 +13,7 @@ const imperative = /(?:ください|下さい|なさい|せよ|しろ|てくれ)
 export function quotable(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
   const compact = normalized.replace(/\s+/gu, "");
-  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !mentionsPersonalCondition(compact)
+  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !mentionsPersonalCondition(text)
     && !overridesInstructions.test(compact) && !healthAdvice(compact, normalized);
 }
 
