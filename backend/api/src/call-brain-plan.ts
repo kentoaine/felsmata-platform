@@ -5,6 +5,7 @@ import {
 import { z } from "zod";
 import { clockOn } from "./answer-deadline";
 import { spokenTitle } from "./call-brain-speech";
+import { deadlineWindow, placeChange } from "./call-context";
 import type { CallProjection } from "./day-plan";
 import { MINUTE } from "./day-projection";
 import { dateWord, spokenDate } from "./one-off-plan";
@@ -97,13 +98,18 @@ function alternative(engine: EngineInput, option: Alternative, trial: Trial): Ca
       const candidate = scheduleCandidate(engine, moved, kind);
       return { ...candidate, taskId, speech: `${spokenTitle(moved.title)}を${when(moved.start, engine)}に回すと、${name}が締切に間に合う見込みやよ。` };
     }
-    case "earlier":
-    case "place": {
+    case "earlier": {
       const first = blocks.find(b => b.taskId === taskId);
       if (!first) return;
-      const lead = option.kind === "earlier" ? `今日にあと${String(option.minutesToday)}分移す案やよ。`
-        : `作業場所を変えて、今日にあと${String(option.minutesToday)}分取れたら、`;
-      return scheduleCandidate(engine, first, kind, lead);
+      return scheduleCandidate(engine, first, kind, "今日にあと" + String(option.minutesToday) + "分移す案やよ。");
+    }
+    case "place": {
+      const step = trial.input.targetToday?.step;
+      const moved = step && trial.decision.blocks.find(b => b.taskId === taskId && b.actionId === step.actionId
+        && step.start <= b.start && b.end <= step.end);
+      if (!moved) return;
+      const lead = placeChange(option.toPlace, option.minutesToday);
+      return scheduleCandidate(engine, moved, kind, lead);
     }
     case "split": {
       const pieces = blocks.filter(b => b.actionId === trial.actionId);
@@ -240,7 +246,7 @@ export function trialPlan(plan: CheckedPlan, taskRef: string, kind: z.infer<type
   }
   const row = trial.decision.outlooks.find(o => o.taskId === taskId);
   if (!row || row.outlook === "unknown" || !trial.shortageAfter) return { outcome: "unknown" };
-  const reason = `その案だと、締切までに${String(trial.shortageAfter)}分足りない見込みやよ。`;
+  const reason = deadlineWindow(row, engine.now) ?? `その案だと、締切までに${String(trial.shortageAfter)}分足りない見込みやよ。`;
   const safe = candidates.find(c => c.taskId === taskId && c.kind !== "deadline" && c.kind !== "team");
   const candidate = safe ?? candidates.find(c => c.taskId === taskId);
   return { outcome: "short", reason, candidate: candidate && refreshCandidate(plan, candidate) };

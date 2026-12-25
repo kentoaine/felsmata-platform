@@ -1,7 +1,8 @@
-import { localDate, localMinuteOfDay, planDayStart, taskKindSpec } from "@felsmata/rhythm";
+import { localDate, localMinuteOfDay, planDayStart, taskKindSpec, type Outlook } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { MAX_DEADLINE_NOTES, type RestForecast } from "./call-rest-forecast";
 import { selectCallMemories, type KnownForCall } from "./call-memories";
+import { MINUTE } from "./day-projection";
 import { deadlineRisks } from "./deadline-risk";
 import { canSendToSarashina } from "./sarashina";
 import { canQuoteTask, clockTime, subject } from "./question-text";
@@ -118,6 +119,19 @@ function clock(iso: string, timeZone: string): string {
 
 const PLACE_KIND_LABEL: Record<PlaceTag["kind"], string> = { home: "自宅", work: "学校・職場", away: "出先", other: "" };
 
+export function placeChange(kind: string, minutes: number) {
+  const label = Object.entries(PLACE_KIND_LABEL).find(([key]) => key === kind)?.[1];
+  const extra = "、今日にあと" + String(minutes) + "分";
+  return label === undefined ? "作業場所を変えて" + extra + "取れたら、" : (label || "その他の場所") + "でやると" + extra + "取れるよ。";
+}
+
+export function deadlineWindow(row: Outlook, now: number) {
+  const time = row.dueAt - now;
+  if (time <= 0 || time >= row.remainingMinutes * MINUTE) return;
+  const available = time < MINUTE ? "1分未満" : String(Math.floor(time / MINUTE)) + "分";
+  return "締切まであと" + available + "で、作業は" + String(row.remainingMinutes) + "分かかる見込みやよ。";
+}
+
 function fixedSchedule({ plan, timeZone, calendarUnconfirmed }: CallContextInput): string {
   return plan.events.filter(event => !event.noTaskOnly)
     .map(({ start, end }) => `${clock(start, timeZone)}-${clock(end, timeZone)}`)
@@ -171,7 +185,7 @@ export function callQuestion(plan: DayPlan, now: number) {
   return q?.contact && (q.expiresAt === undefined || q.expiresAt > now) ? q : undefined;
 }
 
-function spokenQuestion(q: Question, { plan, tasks, timeZone }: CallContextInput, text: ReturnType<typeof callText>) {
+function spokenQuestion(q: Question, { plan, tasks, timeZone, now }: CallContextInput, text: ReturnType<typeof callText>) {
   if (q.topic === "context") {
     const when = q.text.replace(/^(?:「[^」]*」|作業)と聞いたけど、/u, "");
     return when.replace(/を空ける？$/u, "は空けとく？");
@@ -188,6 +202,8 @@ function spokenQuestion(q: Question, { plan, tasks, timeZone }: CallContextInput
     const row = plan.decision.outlooks.find(item => item.taskId === task.id);
     if (row?.outlook === "overdue") return `${name}、締切を過ぎとるよ。どうしよか？`;
     if (row?.outlook !== "short" || row.shortageMinutes <= 0) return;
+    const timing = row.shortageMinutes >= row.remainingMinutes && deadlineWindow(row, Date.parse(now));
+    if (timing) return name + "、" + timing + "どうしよか？";
     return `${name}、余裕をみると締切までに${String(row.shortageMinutes)}分足りん見込み。どうしよか？`;
   }
   if (q.options.some(option => option.id.startsWith("due-"))) {

@@ -1,15 +1,16 @@
 import type { Answer } from "./call-brain-answer";
 import { CONFIRM_OFFER, CONFIRM_TIME, explicitYes } from "./call-brain-history";
-import { agreement, availability, completed, QUIET_QUESTION, quietIntent, requestedTime, shortReply, TIME_QUESTION, vagueTime } from "./call-brain-intent";
+import { agreement, availability, completed, QUIET_QUESTION, quietIntent, replyText, requestedTime, shortReply, TIME_QUESTION, vagueTime } from "./call-brain-intent";
 import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
 import { compact } from "./placement-rule";
 
-const farewell = /^(?:うん|はい|じゃあ?|ありがとう)*(?:またね|じゃあ?ね|さようなら|おやすみ(?:なさい)?|バイバイ|(?:もう|そろそろ)?切るね|もう切って)(?:うん|じゃあ?|ありがとう)*$/u;
-const endPhone = /(?:電話|通話)を?(?:もう|そろそろ)?(?:切る|切ります|切って|切りたい|終える|終えて|終わる|終わりたい|終わりにし(?:て|たい|よう)|終了して)(?:ね|よ|ください|です)?$/u;
+const farewell = /^(?:うん|はい|じゃあ?|ありがとう)*(?:またね|じゃあ?ね|じゃあ?また|また(?:あと|後)でね|さようなら|おやすみ(?:なさい)?|バイバイ|ばいばい)(?:うん|じゃあ?|ありがとう)*$/u;
+const endPhone = /^(?:(?:この)?(?:電話|通話)(?:を|は)?(?:もう|そろそろ)?(?:切る|切ります|切って|切りたい|終える|終えて|終わる|終わりたい|終わりにし(?:て|たい|よう)|終了して)|切って|切るね)(?:ね|よ|ください|です|くれる\??|もらえる\??)?$/u;
+
 export function wantsToEnd(text: string) {
-  const value = compact(text).replace(/[、,。!]/gu, "");
-  return farewell.test(value) || endPhone.test(value);
+  const value = replyText(text);
+  return farewell.test(value) || endPhone.test(value.replace(/^(?:うん|はい|じゃあ?|ありがとう|もう|そろそろ)+/u, ""));
 }
 
 export function requestsQuiet(text: string) {

@@ -1,6 +1,7 @@
 import { addDays, planDayStart, verifyDecision, type Placed } from "@felsmata/rhythm";
 import { z } from "zod";
 import { beforeSleep, when, type CallTarget, type CheckedPlan } from "./call-brain-plan";
+import { deadlineWindow } from "./call-context";
 import { spokenTitle } from "./call-brain-speech";
 import type { Subject } from "./call-rules";
 import type { CallProjection } from "./day-plan";
@@ -117,6 +118,8 @@ export function summarizeCall({ kind, shortCallKind, events, projection, history
       const title = spokenTitle(task?.actions[0]?.title ?? "");
       const nextStep = plan?.candidates.find(c => c.taskId === risk.taskId)?.speech ?? "どこを調整できるか、確かめたいんよ。";
       if (risk.outlook === "overdue") return `${title}の締切を過ぎとるよ。${nextStep}`;
+      const timing = deadlineWindow(risk, checked.engine.now);
+      if (timing) return title + "は" + timing + nextStep;
       if (risk.shortageMinutes > 0) return `${title}は締切までに${String(risk.shortageMinutes)}分足りない見込みやよ。${nextStep}`;
     }
     return "締切までの進め方を確かめたいんよ。";

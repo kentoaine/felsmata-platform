@@ -156,7 +156,7 @@ export function confirmedProposals(records: GeneratedTurn[], ids: readonly strin
   const candidates = new Map<string, { order: number; candidate: CallCandidate & { needsConfirmation?: true } }>();
   for (const record of records) {
     const candidate = offered(record);
-    if (!candidate?.effect || !ids.includes(candidate.id)) continue;
+    if (!candidate?.effect || (ids.length && !ids.includes(candidate.id))) continue;
     const reply = heard.get(compact(record.text));
     if (!reply || !confirmed.has(candidate.id)) continue;
     const { needsConfirmation, order: lastOffer } = reply;
