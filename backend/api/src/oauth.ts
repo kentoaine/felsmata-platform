@@ -86,7 +86,6 @@ function authorizationServerMetadata(origin: string) {
     token_endpoint_auth_methods_supported: ["none"],
     revocation_endpoint_auth_methods_supported: ["none"],
     scopes_supported: [SCOPE, CONTEXT_SCOPE],
-    client_id_metadata_document_supported: true,
     authorization_response_iss_parameter_supported: true,
   };
 }

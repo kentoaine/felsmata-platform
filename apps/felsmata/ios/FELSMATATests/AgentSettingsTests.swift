@@ -11,7 +11,8 @@ struct AgentSettingsTests {
         #expect(AgentClient.claudeCode.instruction.contains("/mcp"))
         #expect(AgentClient.claudeCode.loginCommand == nil)
         #expect(AgentClient.codex.registration(for: server) == "codex mcp add felsmata --url https://work-2.example.invalid/mcp")
-        #expect(AgentClient.codex.loginCommand == "codex mcp login felsmata --scopes schedule,context")
+        #expect(AgentClient.codex.loginCommand ==
+                "codex mcp login felsmata --scopes schedule,context --oauth-client-registration dcr")
         for client in [AgentClient.muse, .other] {
             #expect(client.registration(for: server) == "https://work-2.example.invalid/mcp")
             #expect(client.instruction.contains("Streamable HTTP"))

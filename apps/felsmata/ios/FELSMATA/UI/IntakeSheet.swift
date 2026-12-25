@@ -40,6 +40,7 @@ struct IntakeSheet: View {
 
     private var notice: String? {
         switch draft.phase {
+        case .personalData: "AIに渡す前に止めました。名前や住所、連絡先、健康の数値などを取り除いてください。"
         case .failed: "取り込めませんでした。文章は残っています"
         case .nothingFound: "取り出せるものがありませんでした"
         case .editing, .sending: nil

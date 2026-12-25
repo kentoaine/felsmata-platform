@@ -163,9 +163,10 @@ describe("OAuth の入口", () => {
     const server: Record<string, unknown> = await (await call("/.well-known/oauth-authorization-server")).json();
     expect(server).toMatchObject({
       issuer: ORIGIN, code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"],
-      registration_endpoint: `${ORIGIN}/oauth/register`, client_id_metadata_document_supported: true,
+      registration_endpoint: `${ORIGIN}/oauth/register`,
       revocation_endpoint: `${ORIGIN}/oauth/revoke`, scopes_supported: ["schedule", "context"],
     });
+    expect(server).not.toHaveProperty("client_id_metadata_document_supported");
   });
 
   it("登録 → 認可 → トークン → 道具の一覧 → 時間割 → 候補の追加 → 更新が通る", async () => {

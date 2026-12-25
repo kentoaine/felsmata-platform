@@ -55,7 +55,7 @@ enum AgentClient: String, CaseIterable {
     }
 
     var loginCommand: String? {
-        self == .codex ? "codex mcp login felsmata --scopes schedule,context" : nil
+        self == .codex ? "codex mcp login felsmata --scopes schedule,context --oauth-client-registration dcr" : nil
     }
 }
 
@@ -169,7 +169,8 @@ enum AgentPrompts {
     ・仕事の進め方
     1行に1つ、全部で20行まで。行の頭に、私が言ったことは「本人:」、あなたの推測は「推測:」と付けて。
     分からない項目は飛ばして、日付や時刻を作らないで。時刻が未定でも聞き返さないで。終わった仕事はいらない。
-    健康や体調のこと、通話の内容、ほかの人の名前や連絡先など他人の情報、住所、パスワードや鍵などの秘密は書かないで。
+    私の氏名・住所・メールアドレス・連絡先、場所の固有名や座標は書かないで。「自宅」「学校」などの区分だけでいい。
+    健康や体調のこと、通話の内容、ほかの人の名前や連絡先など他人の情報、パスワードや鍵などの秘密は書かないで。
     前置きとまとめは付けず、書き出した行だけを返して。
     """
 

@@ -10,23 +10,23 @@ actor ContextServer {
     }
 
     private(set) var requests: [Request] = []
-    private var failures: [String: Int] = [:]
+    private var failures: [String: (Int, String)] = [:]
     private let sample = SampleServer()
 
     /// 通信そのものの失敗は 0、サーバーの拒否はその状態コード。
-    func fail(_ line: String, status: Int = 0) { failures[line] = status }
+    func fail(_ line: String, status: Int = 0, code: String = "refused") { failures[line] = (status, code) }
     func recover() { failures = [:] }
     func bodies(_ line: String) -> [Data] { requests.filter { $0.line == line }.map(\.body) }
 
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let line = "\(request.httpMethod ?? "") \(request.url?.path ?? "")"
         requests.append(Request(line: line, body: request.httpBody ?? Data()))
-        if let status = failures[line] {
+        if let (status, code) = failures[line] {
             guard status > 0, let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil) else {
                 throw APIClient.Failure.offline
             }
-            return (Data(#"{"error":"refused"}"#.utf8), response)
+            return (try JSONEncoder().encode(["error": code]), response)
         }
         return try await sample.respond(to: request)
     }
@@ -73,6 +73,38 @@ struct ContextIntakeTests {
         #expect(body["text"] as? String == "来週レポート提出\n集中するのは朝がいい")
         #expect(body["source"] as? String == "paste")
         #expect(body["now"] as? String == Timestamp.format(now))
+    }
+
+    @Test(arguments: ["本名：架空", "住所は架空町", "test＠example.invalid", "名\u{200b}前：見本", "HRV 70", "睡眠時間は６時間"])
+    func sensitiveTextStaysEditableOnThePhone(text: String) async throws {
+        let server = ContextServer()
+        let store = try await server.store()
+        store.intake.paste.text = text
+        await store.submitIntake(.paste)
+        #expect(await server.bodies(ingestion).isEmpty)
+        #expect(store.intake.paste.text == text)
+        #expect(store.intake.paste.phase == .personalData)
+        #expect(!store.intake.paste.canSend)
+        store.intake.paste.text = "テロップを直す"
+        #expect(store.intake.paste.canSend)
+        await store.submitIntake(.paste)
+        #expect(await server.bodies(ingestion).count == 1)
+    }
+
+    @Test func serverPrivacyCheckAlsoRequiresAnEdit() async throws {
+        let server = ContextServer()
+        let store = try await server.store()
+        store.intake.paste.text = "資料を送る"
+        await server.fail(ingestion, status: 422, code: "personal_data")
+        await store.submitIntake(.paste)
+        #expect(store.intake.paste.text == "資料を送る")
+        #expect(store.intake.paste.phase == .personalData)
+        await store.submitIntake(.paste)
+        #expect(await server.bodies(ingestion).count == 1)
+        await server.recover()
+        store.intake.paste.text = "資料をまとめる"
+        await store.submitIntake(.paste)
+        #expect(store.intake.paste.text.isEmpty)
     }
 
     @Test(arguments: [0, 502])
@@ -198,6 +230,25 @@ struct SharedInboxTests {
         #expect(store.intake.paste.text == "書きかけ")
         let sources = try await server.bodies(ingestion).map { try APIClient.decoder.decode(IngestionInput.self, from: $0).source }
         #expect(Set(sources) == ["share"])
+    }
+
+    @Test func shareStopsAtTheFirstRestrictedEntryAndResumesAfterCorrection() async throws {
+        let inbox = SharedInbox(directory: folder())
+        let server = ContextServer()
+        let store = try await server.store(inbox: inbox)
+        try inbox.add(entry("先に骨子を作る", at: 10))
+        try inbox.add(entry("メールはtest@example.invalid", at: 20))
+        try inbox.add(entry("提出先を確認", at: 30))
+        store.readSharedInbox()
+        await store.submitShared()
+        #expect(store.intake.share.phase == .personalData)
+        #expect(await server.bodies(ingestion).count == 1)
+        #expect(inbox.entries().count == 2)
+        store.intake.share.text = "メールの下書き"
+        await store.submitShared()
+        #expect(inbox.entries().isEmpty)
+        let texts = try await server.bodies(ingestion).map { try APIClient.decoder.decode(IngestionInput.self, from: $0).text }
+        #expect(texts == ["先に骨子を作る", "メールの下書き", "提出先を確認"])
     }
 
     @Test func erasingTheDeviceRecordsRemovesUnsentTexts() async throws {
