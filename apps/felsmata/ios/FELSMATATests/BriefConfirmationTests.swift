@@ -1,12 +1,14 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FELSMATA
 
 @MainActor
 struct BriefConfirmationTests {
-    private func read(_ brief: [String: Any]?, status: String? = nil) throws -> TaskItem {
+    fileprivate func read(_ brief: [String: Any]?, status: String? = nil, needs: [String]? = nil) throws -> TaskItem {
         var node: [String: Any] = ["id": UUID().uuidString, "title": "構成を作る", "is_action": true, "position": 0]
         node["prep_status"] = status
+        node["needs"] = needs
         var task: [String: Any] = [
             "id": UUID().uuidString, "title": "発表資料", "goal": "", "status": "open", "source": "manual",
             "load": "normal", "created_at": "2026-12-01T00:00:00Z", "fm_task_nodes": [node],
@@ -125,5 +127,41 @@ struct BriefConfirmationTests {
             #expect(node.showsPreparation(taskDone: false, hasGeneral: false) == (status == "returned"))
             #expect(node.preparationStatus == (status == "returned" ? "下準備・結果が戻った" : nil))
         }
+    }
+}
+
+@MainActor
+extension TaskListingTests {
+    @Test(arguments: [nil, [], ["ノートPC", "先生の返信"]] as [[String]?])
+    func actionNeedsAppearInDetailsAndBriefOnlyWhenPresent(needs: [String]?) throws {
+        let store = try #require(SampleData.store())
+        let task = try BriefConfirmationTests().read(["assumptions": ["図を入れる"]], needs: needs)
+        #expect(task.actions.first?.needs == needs)
+        store.tasks = [task]
+        let prompt = try #require(ConfirmationQueue.BriefPrompt(task))
+        let expected = needs?.isEmpty == false ? ["要るもの：ノートPC・先生の返信"] : []
+        func lines(_ content: some View) throws -> [String] {
+            let view = content.environment(store).environment(\.accessibilityEnabled, true)
+            let (window, host) = try mounted(view, height: 800)
+            defer { window.isHidden = true }
+            let labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+            return labels.filter { $0.hasPrefix("要るもの") }
+        }
+        #expect(try lines(TaskDetails(task: task, beforeEditingActions: {})) == expected)
+        #expect(try lines(BriefConfirmation(prompt: prompt)) == expected)
+    }
+
+    @Test func briefListsEachNeedOnceAndOmitsCompletedActions() throws {
+        let store = try #require(SampleData.store())
+        var task = try BriefConfirmationTests().read(["assumptions": ["図を入れる"]], needs: ["ノートPC"])
+        task.nodes.append(TaskNode(id: UUID(), title: "図を描く", isAction: true, position: 1, needs: ["ノートPC", "図案"]))
+        task.nodes.append(TaskNode(id: UUID(), title: "測る", isAction: true, position: 2, doneAt: .now, needs: ["計測器"]))
+        store.tasks = [task]
+        let prompt = try #require(ConfirmationQueue.BriefPrompt(task))
+        let view = BriefConfirmation(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 500)
+        defer { window.isHidden = true }
+        let labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        #expect(labels.filter { $0.hasPrefix("要るもの") } == ["要るもの：ノートPC・図案"])
     }
 }

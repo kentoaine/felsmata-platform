@@ -50,6 +50,7 @@ enum SampleScene: String, CaseIterable {
         if self == .firstPlan {
             rows[0].brief = TaskBrief(statement: "実験の流れを発表用にまとめる。", deliverable: "共有用の発表資料",
                                       assumptions: ["初めて聞く人向けに、スライドは5枚にする"])
+            rows[0].fmTaskNodes?[2].needs = ["ノートPC", "先生の返信"]
             rows[1].brief = TaskBrief(statement: "実験結果と考察を提出できる形にする。", deliverable: "図入りのレポート", assumptions: [])
             rows[1].fmTaskNodes?[0].prepRequested = true
             rows[1].fmTaskNodes?[0].prepStatus = "requested"

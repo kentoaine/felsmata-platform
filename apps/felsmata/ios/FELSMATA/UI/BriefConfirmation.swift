@@ -17,6 +17,9 @@ struct BriefConfirmation: View {
             if prompt.retry {
                 Text(TaskCopy.decomposeFailed).font(.footnote).foregroundStyle(Theme.text2)
             }
+            if let task = store.task(prompt.taskID) {
+                ActionNeeds(actions: task.actions.filter { !$0.done })
+            }
             if editing {
                 ForEach(draft.indices, id: \.self) { index in
                     TextField("前提 \(index + 1)", text: $draft[index], axis: .vertical)

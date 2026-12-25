@@ -1,5 +1,28 @@
 import SwiftUI
 
+struct ActionNeeds: View {
+    let actions: [TaskNode]
+
+    private var text: String {
+        var seen = Set<String>()
+        return actions.flatMap { $0.needs ?? [] }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .joined(separator: "・")
+    }
+
+    var body: some View {
+        let needs = text
+        if !needs.isEmpty {
+            Text(verbatim: "要るもの：\(needs)")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+                .lineLimit(1)
+                .privacySensitive()
+        }
+    }
+}
+
 struct TaskDetails: View {
     @Environment(Store.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -55,6 +78,10 @@ struct TaskDetails: View {
                     if !task.isDone { menu(row) }
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
+                if row.node.isAction {
+                    ActionNeeds(actions: [row.node])
+                        .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)
+                }
                 if row.node.showsPreparation(taskDone: task.isDone, hasGeneral: row.id == next && task.preparation != nil) {
                     PreparationLink(node: row.node, general: row.id == next ? task.preparation : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)

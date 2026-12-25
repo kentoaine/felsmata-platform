@@ -52,6 +52,7 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var minutes: Int?
     var splittable: Bool?
     var skippable: Bool?
+    var needs: [String]?
     var aiAssist: String?
     var preparation: Preparation?
     var prepRequested: Bool?
@@ -85,7 +86,7 @@ struct TaskNode: Codable, Identifiable, Equatable {
 
     private enum CodingKeys: String, CodingKey {
         case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt, minutes, splittable
-        case skippable, aiAssist, preparation, prepRequested, prepStatus, progressPercent
+        case skippable, needs, aiAssist, preparation, prepRequested, prepStatus, progressPercent
     }
 
     static func precedes(_ lhs: Self, _ rhs: Self) -> Bool {
