@@ -5,6 +5,7 @@ import { env, fakeDb, request, userId } from "./group-request";
 
 const groupId = crypto.randomUUID();
 const path = `/v1/groups/${groupId}/tasks/distribution`;
+const details = path + "?details=1";
 const first = "10000000-0000-4000-8000-000000000001";
 const second = "20000000-0000-4000-8000-000000000002";
 const empty = { level: null, sleep_band: null, schedule_band: null, updated_at: null };
@@ -13,6 +14,7 @@ const shared = { user_id: userId, state: "shared", level: "low", sleep_band: "hi
   updated_at: "2026-12-19T03:00:00Z" };
 const task = { id: crypto.randomUUID(), due_at: null, assignments: [] };
 const due = { ...task, id: crypto.randomUUID(), due_at: "2026-12-21" };
+const dated = (due_at: string) => ({ ...task, id: crypto.randomUUID(), due_at });
 const meeting = {
   start_at: "2026-12-21T00:00:00+09:00", end_at: "2026-12-21T10:00:00+09:00",
   participants: [{ user_id: first, attendance: "attending" }],
@@ -66,12 +68,51 @@ it("会議が多い人と低めを共有した人を外し、唯一余裕があ�
   });
 });
 
-it("今週の会議が少ない人を、未完了の件数が少ないふつうの人より先に提案する", async () => {
+it("今週の負荷を優先した候補に、事実と違う「担当が少ない」という理由を付けない", async () => {
   const assigned = { ...task, id: crypto.randomUUID(), assignments: [{ user_id: second }] };
   prepare([hidden, { ...shared, user_id: second, level: "steady" }], [assigned, task],
     [{ ...meeting, end_at: "2026-12-21T03:00:00+09:00" }]);
-  expect(await (await request("GET", path)).json()).toEqual({
-    suggestions: [{ task_id: task.id, user_id: second, reason: "fewest_tasks" }],
+  expect(await (await request("GET", details)).json()).toEqual({
+    suggestions: [{ task_id: task.id, user_id: second, reason: "fewest_tasks", reasons: ["light_week"] }],
+  });
+});
+
+it("全員が詰まり気味なら担当を提案せず、月曜から日曜までの不足3件だけに見直しを促す", async () => {
+  const tasks = [dated("2026-12-20"), due, dated("2026-12-25"), dated("2026-12-27"), dated("2026-12-28"), task];
+  const assigned = Array.from({ length: 3 }, () => ({ ...dated("2026-12-25"), assignments: [{ user_id: second }] }));
+  prepare([hidden, { ...shared, user_id: second, level: "good" }], [...tasks, ...assigned], [meeting]);
+  const suggestions = tasks.map(({ id }) => ({ task_id: id, user_id: null, reason: "no_candidate" }));
+  const result = await request("GET", details);
+  expect(result.headers.get("Cache-Control")).toBe("no-store");
+  expect(await result.json()).toEqual({
+    suggestions, shortfall: { count: 3, actions: ["reduce_scope", "discuss_deadline"] },
+  });
+  expect(await (await request("GET", path)).json()).toEqual({ suggestions });
+});
+
+it("非公開・記録待ち・共有済みを同じ条件で比べ、理由から段階や共有の有無を明かさない", async () => {
+  const other = { ...shared, level: "steady", user_id: second };
+  for (const person of [hidden, { ...hidden, state: "waiting" }, { ...shared, level: "good", user_id: first }]) {
+    prepare([other, person], [due, task]);
+    expect(await (await request("GET", details)).json()).toEqual({ suggestions: [
+      { task_id: due.id, user_id: first, reason: "fewest_tasks", reasons: ["light_week", "few_due_in_week", "fewest_tasks"] },
+      { task_id: task.id, user_id: second, reason: "fewest_tasks", reasons: ["light_week", "fewest_tasks"] },
+    ] });
+  }
+});
+
+it("今週の会議が同じなら、同じ週に期限の重なりが少ない人を優先する", async () => {
+  const normal = { ...meeting, end_at: "2026-12-21T04:00:00+09:00", participants: [
+    { user_id: first, attendance: null }, { user_id: second, attendance: null },
+  ] };
+  const assigned = [
+    { ...dated("2026-12-27"), assignments: [{ user_id: first }] },
+    { ...dated("2026-12-28"), assignments: [{ user_id: second }] },
+    { ...dated("2026-12-29"), assignments: [{ user_id: second }] },
+  ];
+  prepare([hidden, { ...hidden, user_id: second }], [due, ...assigned], [normal]);
+  expect(await (await request("GET", details)).json()).toEqual({
+    suggestions: [{ task_id: due.id, user_id: second, reason: "fewest_tasks", reasons: ["few_due_in_week"] }],
   });
 });
 
@@ -92,10 +133,12 @@ it("停止・非所属で共有関数が拒否したら、タスクを読まず 
   expect(log.mock.calls).toEqual([["PostgREST", "fm_group_condition_shares", 403]]);
 });
 
-it("未認証・不正なグループ ID は DB に届かない", async () => {
+it("未認証・不正なグループ ID や詳細指定は DB に届かない", async () => {
   const db = fakeDb();
   expect((await app.request(path, {}, env)).status).toBe(401);
   expect((await request("GET", "/v1/groups/invalid/tasks/distribution")).status).toBe(400);
+  expect((await request("GET", path + "?details=unknown")).status).toBe(400);
+  expect((await request("GET", details + "&user_id=" + first)).status).toBe(400);
   expect(db).not.toHaveBeenCalled();
 });
 
@@ -111,11 +154,30 @@ it("共有行に想定外の列や非公開の段階が来たら提案しない"
 
 it.each([{ level: "low" }, { axes: {} }, { score: 1 }])("提案への余分な項目の混入は 502 にする %j", async extra => {
   prepare([hidden]);
-  const unsafe = { task_id: task.id, user_id: first, reason: "fewest_tasks" as const, ...extra };
-  vi.spyOn(distribution, "suggestDistribution").mockReturnValue([unsafe]);
+  const unsafe = { task_id: task.id, user_id: first, reason: "fewest_tasks" as const, reasons: ["light_week" as const], ...extra };
+  vi.spyOn(distribution, "suggestDistribution").mockReturnValue({ suggestions: [unsafe] });
   const res = await request("GET", path);
   expect(res.status).toBe(502);
   expect(await res.json()).toEqual({ error: "unexpected_data" });
+});
+
+it("不足の応答に個人の情報が混入したら返さない", async () => {
+  prepare([hidden], [due]);
+  const shortfall = { count: 1, actions: distribution.reviewActions, user_id: first };
+  vi.spyOn(distribution, "suggestDistribution").mockReturnValue({ suggestions: [], shortfall });
+  const res = await request("GET", details);
+  expect(res.status).toBe(502);
+  expect(await res.json()).toEqual({ error: "unexpected_data" });
+});
+
+it("返答待ちの一覧が読めない場合は重複する候補や不足件数を出さない", async () => {
+  fakeDb(new Map<string, unknown>([
+    ["rpc/fm_group_condition_shares", [hidden]], ["fm_group_meetings", []], ["fm_group_tasks", [due]],
+    ["fm_group_task_requests", [{ task_id: due.id }]], ["rpc/fm_group_request_options", []],
+  ]));
+  const res = await request("GET", details);
+  expect(res.status).toBe(503);
+  expect(await res.json()).toEqual({ error: "requests_unavailable" });
 });
 
 it("上限に達した不完全なメンバー一覧では配分しない", async () => {

@@ -8,7 +8,7 @@ import { assignee, openTask, weeklyLoadWithTasks } from "../group-load";
 import { notifyTaskRequest } from "../group-task-notices";
 import { HttpError, withinDeadline } from "../http";
 import { indexAfterSave } from "../memory-background";
-import { suggestDistribution } from "../task-distribution";
+import { reviewActions, selectionReasons, suggestDistribution } from "../task-distribution";
 
 const uuid = z.uuid();
 const itemParam = groupParam.extend({ id: uuid });
@@ -34,11 +34,15 @@ const assignment = assignee.extend({ if_unassigned: z.boolean().optional() });
 const requestTask = assignee.extend({ id: uuid.toLowerCase() });
 const requestReply = z.strictObject({ status: z.enum(["accepted", "declined", "withdrawn"]) });
 const noQuery = validate("query", z.strictObject({}));
+const distributionQuery = z.strictObject({ details: z.literal("1").optional() });
 const distribution = z.strictObject({
   suggestions: z.array(z.discriminatedUnion("reason", [
-    z.strictObject({ task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks") }),
+    z.strictObject({
+      task_id: uuid, user_id: uuid, reason: z.literal("fewest_tasks"), reasons: z.array(z.enum(selectionReasons)).nonempty(),
+    }),
     z.strictObject({ task_id: uuid, user_id: z.null(), reason: z.literal("no_candidate") }),
   ])),
+  shortfall: z.strictObject({ count: z.int().positive(), actions: z.array(z.enum(reviewActions)).nonempty() }).optional(),
 });
 const shareTask = z.strictObject({ fm_task_id: uuid });
 const taskLink = shareTask.extend({ direction: z.enum(["to_group", "to_felsmata"]) });
@@ -108,7 +112,7 @@ export const groupTasks = new Hono<AppEnv>()
       ...task, linked_fm_task_id: link?.fm_task_id ?? null, linked_direction: link?.direction ?? null,
     })) });
   })
-  .get("/:groupId/tasks/distribution", noStore, validate("param", groupParam), async (c) => {
+  .get("/:groupId/tasks/distribution", noStore, validate("param", groupParam), validate("query", distributionQuery), async (c) => {
     const { groupId } = c.req.valid("param");
     const zone = c.env.TIME_ZONE;
     const load = await weeklyLoadWithTasks(c.var.db, groupId, localDate(Date.now(), zone), zone);
@@ -117,8 +121,10 @@ export const groupTasks = new Hono<AppEnv>()
       c.var.db.rpc("fm_group_request_options", { p_group_id: groupId }, z.array(z.strictObject({ task_id: uuid, user_ids: z.array(uuid) }))),
     ]);
     if (requests === null) throw new HttpError(503, "requests_unavailable");
-    const suggestions = suggestDistribution(load, requests ?? [], new Map(options.map(option => [option.task_id, new Set(option.user_ids)])));
-    return c.json(distribution.parse({ suggestions }));
+    const available = new Map(options.map(option => [option.task_id, new Set(option.user_ids)]));
+    const result = distribution.parse(suggestDistribution(load, requests ?? [], available));
+    if (c.req.valid("query").details) return c.json(result);
+    return c.json({ suggestions: result.suggestions.map(({ task_id, user_id, reason }) => ({ task_id, user_id, reason })) });
   })
   .post("/:groupId/tasks/:id/requests", noStore, noQuery, validate("param", itemParam), validate("json", requestTask), async c => {
     const { groupId, id } = c.req.valid("param");

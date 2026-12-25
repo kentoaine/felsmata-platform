@@ -10,15 +10,18 @@ const member = (userId: string, openTasks = 0, level?: Member["level"]): Member 
 const task = (id: string, due_at: string | null = null, ...ids: string[]) => ({
   id, due_at, assignments: ids.map(user_id => ({ user_id })),
 });
-const suggestion = (task_id: string, user_id: string) => ({ task_id, user_id, reason: "fewest_tasks" });
+const lightDue = ["light_week", "few_due_in_week", "fewest_tasks"];
+const suggestion = (task_id: string, user_id: string, reasons = ["light_week", "fewest_tasks"]) =>
+  ({ task_id, user_id, reason: "fewest_tasks", reasons });
 const suggest = (tasks: ReturnType<typeof task>[], members: Member[]) =>
-  suggestDistribution({ week, tasks, members });
+  suggestDistribution({ week, tasks, members }).suggestions;
 
 it("期限の早い順、同日と期限なしは ID 順に、提案した件数も含めて配分する", () => {
   const tasks = [task("b"), task("d", "2026-12-20"), task("a"), task("c", "2026-12-20"), task("e", "2026-12-19")];
   const members = [member("z", 0, "good"), member("x"), member("y", 0, "steady")];
   const expected = [
-    suggestion("e", "x"), suggestion("c", "y"), suggestion("d", "z"), suggestion("a", "x"), suggestion("b", "y"),
+    suggestion("e", "x", lightDue), suggestion("c", "y", lightDue), suggestion("d", "z", lightDue),
+    suggestion("a", "x"), suggestion("b", "y"),
   ];
   expect(suggest(tasks, members)).toEqual(expected);
   expect(suggest([...tasks].reverse(), [...members].reverse())).toEqual(expected);
@@ -29,14 +32,44 @@ it("複数担当の期限は一人ずつ数え、担当中のタスクは再配�
   const tasks = [task("a", "2026-12-28", "x", "y"), task("b", "2027-01-04", "z"),
     task("c", "2027-01-03"), task("d"), task("e", null, "z")];
   expect(suggest(tasks, [member("x", 1), member("y", 1), member("z", 2)]))
-    .toEqual([suggestion("c", "z"), suggestion("d", "x")]);
+    .toEqual([suggestion("c", "z", ["light_week", "few_due_in_week"]), suggestion("d", "x")]);
 });
 
 it("年をまたぐ同じ週の期限を未完了の件数より先に比べ、提案した分も次の比較に含める", () => {
   const tasks = [task("a", "2026-12-28", "x"), task("b", "2027-01-04", "y"), task("c", null, "y"),
     task("d", "2027-01-01"), task("e", "2027-01-03")];
   expect(suggest(tasks, [member("x", 1), member("y", 2)]))
-    .toEqual([suggestion("d", "y"), suggestion("e", "x")]);
+    .toEqual([suggestion("d", "y", ["light_week", "few_due_in_week"]), suggestion("e", "x", lightDue)]);
+});
+
+it("余裕あり2件とふつう1件の枠を超えた分は未割当とし、翌週と期限なしに今週の上限をかけない", () => {
+  const members = [member("x"), { ...member("y"), meetingMinutes: 180, load: "normal" as const }];
+  const tasks = [task("a", week.start), task("b", "2026-12-22"), task("c", "2026-12-23"), task("d", week.end),
+    task("e", "2026-12-28"), task("f")];
+  const fitting = [suggestion("a", "x", lightDue), suggestion("b", "x", ["light_week"]),
+    suggestion("c", "y", ["few_due_in_week", "fewest_tasks"])];
+  expect(suggestDistribution({ week, members, tasks: tasks.slice(0, 3) })).toEqual({ suggestions: fitting });
+  expect(suggestDistribution({ week, members, tasks })).toEqual({
+    suggestions: [...fitting, { task_id: "d", user_id: null, reason: "no_candidate" },
+      suggestion("e", "x", ["light_week", "few_due_in_week"]), suggestion("f", "x", ["light_week"])],
+    shortfall: { count: 1, actions: ["reduce_scope", "discuss_deadline"] },
+  });
+});
+
+it("返答待ちの今週期限だけが枠を使い、再提案や二重計上をしない", () => {
+  const tasks = [task("a", week.start), task("b", "2026-12-28"), task("c", week.start), task("d", week.end)];
+  const requests = [{ task_id: "a", user_id: "x" }, { task_id: "b", user_id: "x" }];
+  expect(suggestDistribution({ week, tasks, members: [member("x")] }, requests)).toEqual({
+    suggestions: [suggestion("c", "x", lightDue), { task_id: "d", user_id: null, reason: "no_candidate" }],
+    shortfall: { count: 1, actions: ["reduce_scope", "discuss_deadline"] },
+  });
+});
+
+it("特定の依頼を全員が見送っただけならチーム全体の不足としない", () => {
+  const load = { week, tasks: [task("a", week.end)], members: [member("x")] };
+  expect(suggestDistribution(load, [], new Map([["a", new Set<string>()]]))).toEqual({
+    suggestions: [{ task_id: "a", user_id: null, reason: "no_candidate" }],
+  });
 });
 
 it("未共有の人は担当数だけで扱い、総合が low の人には積まない", () => {
