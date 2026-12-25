@@ -15,6 +15,7 @@ actor SampleServer {
     let now: Date
     private var offline: Bool
     private var planner: SamplePlanner?
+    private var evening: PendingReview?
 
     private static let encoder: JSONEncoder = {
         let encoder = JSONEncoder()
@@ -27,7 +28,7 @@ actor SampleServer {
     }()
 
     /// 場面を渡さないときは、`decision` を返さないサーバーとして答える。
-    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false, scene: SampleScene? = nil) {
+    init(now: Date = .now, onboarded: Bool = true, offline: Bool = false, scene: SampleScene? = nil, demo: SampleCalls? = nil) {
         planner = scene.map { SamplePlanner(scene: $0) }
         self.now = now
         self.offline = offline
@@ -48,6 +49,8 @@ actor SampleServer {
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
         tasks = SampleTasks(now: now, categories: groups, scene: scene)
+        if demo != nil { profile.ringForCalls = true }
+        if demo == .evening, let task = tasks.rows.first { evening = SampleCalls.eveningReview(for: task, now: now) }
         let previous = scene == .firstPlan ? MemoryDTO(id: UUID(), kind: "long", body: "紙にメモする", contextKind: "way") : nil
         if let previous { memories = [previous] }
         context = SampleContext(now: now, previous: previous)
@@ -229,9 +232,21 @@ actor SampleServer {
                                       structured: weekly ? .init(weekdays: [day], startMinute: 645, endMinute: 735) : nil))
         case ("PUT", "calls", 3):
             return try reply(["calls": [String]()])
+        case ("POST", "calls", 3) where parts.last == "not-started":
+            return try reply(["next": SampleCalls.next(for: body)])
+        case ("GET", "calls", 3) where parts.last == "pending":
+            return try reply(PendingReviewsResponse(calls: [evening].compactMap { $0 }))
         case ("POST", "calls", 4) where parts.last == "apply":
             struct Review: Decodable { let acceptedIds: [UUID] }
             let selection = try JSONDecoder().decode(Review.self, from: body)
+            if let evening, evening.call.id == UUID(uuidString: parts[2]) {
+                for item in evening.items where selection.acceptedIds.contains(item.id) {
+                    guard let task = item.detail.taskId, let index = tasks.rows.firstIndex(where: { $0.id == task }),
+                          let at = item.detail.startAt.flatMap(Timestamp.parse) else { continue }
+                    tasks.update(at: index, patch: .start(at))
+                }
+                self.evening = nil
+            }
             return try reply(["applied": selection.acceptedIds.count])
         case ("GET", "calls", 2):
             return try reply(CallsResponse(calls: [CallDTO(id: UUID(), kind: "morning", startedAt: now.addingTimeInterval(-7200),
@@ -274,9 +289,10 @@ enum SampleData {
     }
 
     @MainActor
-    static func store(scene: SampleScene, onboarded: Bool = true) -> Store? {
+    static func store(scene: SampleScene, onboarded: Bool = true, demo: SampleCalls? = nil) -> Store? {
         let now = scene.now()
-        let store = store(server: SampleServer(now: now, onboarded: onboarded, scene: scene), scene: scene)
+        let store = store(server: SampleServer(now: now, onboarded: onboarded, scene: scene, demo: demo), scene: scene)
+        if let demo, demo != .prompts { store?.callPrompts.choose(.normal) }
         if scene == .tired { store?.replies.feel(.tired(at: now), now: now) }
         return store
     }

@@ -26,6 +26,9 @@ struct HomeView: View {
                                  date: today, character: cheering ? "full_cheer" : card.character)
                     CallPromptNotice()
                     CallSyncFailure()
+                    #if DEBUG
+                    if let reminder = store.sampleReminder { SampleStartNotice(reminder: reminder) }
+                    #endif
                     if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
                     CapacityStrip()
                     TodayDecision(card: card, showsIntroduction: $showsIntroduction)

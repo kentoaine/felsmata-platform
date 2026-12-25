@@ -101,6 +101,7 @@ struct SamplePlanner {
         let urgent = scene == .short ? 1 : 0
         let open = rows.filter { $0.status == "open" }
         for task in (open.dropFirst(urgent).prefix(1) + open.enumerated().filter { $0.offset != urgent }.map(\.element)) {
+            if let at = task.plannedAt, Timestamp.planDay(at) > Timestamp.planDay(now) { continue }
             for action in TaskTree(task.fmTaskNodes ?? []).actions where !action.done {
                 if declined.contains(action.id) { break }
                 let size = Self.sizes[action.title] ?? (25, 1)

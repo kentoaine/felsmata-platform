@@ -49,6 +49,9 @@ final class Store {
     var unfinishedCalls: [TranscriptRecord] = []
     var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
+    #if DEBUG
+    var sampleReminder: FocusReminders.Reminder?
+    #endif
     var callFeedback: (sessionID: UUID, outcome: CallOutcome)?
     var isLoaded = false
     var failed = false
