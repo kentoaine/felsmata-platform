@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
-import { apns, DAY, env, start, token } from "./ring-support";
+import { apns, DAY, env, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (offset: number) => start + offset * minute;
@@ -38,6 +38,40 @@ it("APNs は予定の前も合図だけ。通常通知には個人の予定・�
   expect(sent[0]).toEqual({ aps: {}, ...push, callerName: "FELSMATA" });
   expect(sent.slice(1)).toEqual(["次の予定の準備を確認しよう。", "タイマーを始めますか？", "締切までの進め方を見直そう。", "今日は予定どおり進んでいます。"]
     .map(body => ({ aps: { alert: { title: "FELSMATA", body }, sound: "default" } })));
+});
+
+describe("アラームの重複と配信結果", () => {
+  it("遅れた15回分の起動を1回にまとめ、APNs が受け取ってから朝を済みにする", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const { object, values } = await schedulerWithQuestion(await env("COALESCE"));
+    await object.setDevice(token, "production");
+    await object.setRules(rules());
+    const before: unknown[] = [];
+    const apple = apns(200).mockImplementation(() => {
+      before.push(values.get("done"));
+      return Promise.resolve(new Response(null, { status: 200 }));
+    });
+    vi.setSystemTime(at(2));
+    await Promise.all(Array.from({ length: 15 }, () => object.alarm()));
+    expect(apple).toHaveBeenCalledOnce();
+    expect(before).toEqual([undefined]);
+    expect(values.get("done")).toEqual({ morning: date });
+  });
+
+  it("APNs が拒否した朝は済みと数えず、その日に予約を動かせる", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { object, values } = await schedulerWithQuestion(await env("REJECTED"));
+    await object.setDevice(token, "production");
+    await object.setRules(rules());
+    apns(403, "InvalidProviderToken");
+    vi.setSystemTime(at(1));
+    await object.alarm();
+    expect(values.get("done")).toBeUndefined();
+    expect((await object.status()).last?.outcome).toBe("failed");
+    await object.setRules(rules({ morningMinutes: 600 }));
+    expect((await object.status()).morning).toBe(new Date(at(120)).toISOString());
+  });
 });
 
 const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, start: block.start } };

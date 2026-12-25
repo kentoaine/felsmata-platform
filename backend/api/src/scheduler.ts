@@ -3,7 +3,7 @@ import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
   allowsCall, canNudge, canRetry, lastCallAt, placeAnchor, placeNudges, planCalls, reconsiderAt, RETRY_AFTER_MS, retryAfter, weekdayOf,
-  type AnchorKind, type CallRules,
+  type AnchorKind, type CallRules, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
@@ -51,18 +51,15 @@ export const callRulesInput = z.object({
 });
 export type CallRulesInput = z.input<typeof callRulesInput>;
 
-type RingKind = "morning" | "evening" | "checkin" | "nudge";
+type RingKind = Placed["kind"];
 
-interface Stored {
-  at: number;
-  kind: RingKind;
+interface Stored extends Placed {
+  generation?: number;
   /** 本人が「試しに鳴らす」で入れた着信。アプリが規則を送り直しても残す。 */
   test?: true;
   /** 朝・夜に出なかったときの鳴らし直し。出たら消す。 */
   retry?: true;
   reconsiderFrom?: number;
-  /** 朝・夜がどの日のぶんか。鳴らしたら、その日を済みにする。 */
-  date?: string;
 }
 
 /** 直近に鳴らそうとした結果。端末のトークンや鍵は含めない。 */
@@ -156,6 +153,8 @@ export function schedulerFor(env: Pick<Env, "CALL_SCHEDULER">, userId: string): 
  * 利用者ごとに 1 つ。アプリから受け取った規則（朝夜の時刻・予定の時間帯・声かけの候補）と端末のトークンを持つ。
  */
 export class CallScheduler extends DurableObject<Env> {
+  private handling?: Promise<void>;
+
   async setDevice(token: string, environment: ApnsEnvironment, channel: Channel = "voip"): Promise<void> {
     const keys = devices[channel];
     await this.ctx.storage.put({ [keys.token]: token, [keys.environment]: environment, [keys.registeredAt]: new Date().toISOString() });
@@ -246,7 +245,8 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
-    await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "agreed", "focusStarts", "sync", "syncDone", "delivering",
+    await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
+      "sync", "syncAttempt", "syncDone", "delivering",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
     if (history) {
@@ -360,6 +360,11 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    this.handling ??= this.handleAlarm().finally(() => { this.handling = undefined; });
+    return this.handling;
+  }
+
+  private async handleAlarm(): Promise<void> {
     const now = Date.now();
     const sync = await this.takeSync(now);
     const calls = upcoming(await this.stored(), now);
@@ -396,18 +401,26 @@ export class CallScheduler extends DurableObject<Env> {
         decisionSource: action ? "jev" : "default",
       };
     }
-    const done = (await this.ctx.storage.get<Done>("done")) ?? {};
-    for (const { kind, date } of due) {
-      if (isAnchor(kind) && date !== undefined && date > (done[kind] ?? "")) done[kind] = date;
-    }
-    await this.ctx.storage.put("done", done);
     const extra = call && canSend(call, await this.ctx.storage.get<CallRules>("rules"), Date.now())
       ? await this.dispatch(call, decision, sentNudges) : undefined;
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
     if (extra) kept.push(extra);
     await this.replan(kept, now);
-    if (sync) await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push", true);
+    if (sync) {
+      const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
+      if (result?.ok && await this.ctx.storage.get("rules")) await this.confirmDelivery("syncDone", sync.kind, sync.date);
+    }
+  }
+
+  private async confirmDelivery(key: "done" | "syncDone", kind: AnchorKind, date: string) {
+    const done = await this.ctx.storage.get<Done>(key) ?? {};
+    if (date > (done[kind] ?? "")) await this.ctx.storage.put(key, { ...done, [kind]: date });
+  }
+
+  private async current(call: Stored) {
+    return upcoming(await this.stored(), Date.now()).some(other =>
+      other.generation === call.generation && other.kind === call.kind && (call.generation !== undefined || other.at === call.at));
   }
 
   private async dispatch(call: Stored, decision: Decision | undefined, sentNudges: number[]): Promise<Stored | undefined> {
@@ -422,9 +435,9 @@ export class CallScheduler extends DurableObject<Env> {
       if (anchor) await this.ctx.storage.put("delivering", call.retry ? (await this.history()).pending ?? anchor : anchor);
       result = await this.deliver("voip", (device) => deliverVoipPush(this.env, device, {
         callId: crypto.randomUUID(), kind, expiresAt: new Date(Math.min(until, now + RING_SECONDS * 1000)).toISOString(),
-      }), "voip_push", call.test);
+      }), "voip_push", call);
     } else if (anchor && decision.decision === "notify") {
-      result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, anchor.kind), "alert_push");
+      result = await this.deliver("push", (device) => deliverCallAlert(this.env, device, anchor.kind), "alert_push", call);
     }
     const rules = await this.ctx.storage.get<CallRules>("rules");
     if (anchor && !rules) return;
@@ -433,6 +446,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (isSentNudge(record)) sentNudges.push(now);
     await this.ctx.storage.put({ rings: [...rings, record].slice(-MAX_RING_RECORDS), sentNudges });
     if (!anchor) return;
+    if (result?.ok && date) await this.confirmDelivery("done", anchor.kind, date);
     if (decision?.decision === "skip") return { ...call, reconsiderFrom: now + RECONSIDER_MS };
     if (!ring || !await this.ctx.storage.delete("delivering")) return;
     const retryAt = !call.retry && shouldRetry(result) ? retryAfter(rules, now, kind === "evening" ? date : undefined) : null;
@@ -449,7 +463,7 @@ export class CallScheduler extends DurableObject<Env> {
   /** 送信中に再登録された端末を消したり、宛先を書き戻したりしない。 */
   private async deliver(
     channel: Channel, send: (device: PushDevice) => Promise<Delivery>, resource: "voip_push" | "background_push" | "alert_push",
-    requested = false,
+    call?: Stored,
   ): Promise<PushResult | null> {
     const keys = devices[channel];
     const names = Object.values(keys);
@@ -459,7 +473,7 @@ export class CallScheduler extends DurableObject<Env> {
     const environment = environmentOf(registration, channel);
     let delivery: Delivery;
     try {
-      const canSend = requested ? undefined : async () => await this.automaticUntil() > Date.now();
+      const canSend = call ? () => this.current(call) : undefined;
       delivery = await send({ token, environment, canSend });
     } catch {
       logUpstreamStatus("APNs", resource, 0);
@@ -476,14 +490,17 @@ export class CallScheduler extends DurableObject<Env> {
     return result;
   }
 
-  /** 端末から同日の予定が戻ってくる前に、朝・夜それぞれの送信を済みにする。 */
-  private async takeSync(now: number): Promise<boolean> {
+  private async syncAttempts() {
+    return await this.ctx.storage.get<Done>("syncAttempt") ?? await this.ctx.storage.get<Done>("syncDone") ?? {};
+  }
+
+  private async takeSync(now: number): Promise<Sync | undefined> {
     const sync = await this.ctx.storage.get<Sync>("sync");
-    if (!sync || sync.at > now || sync.at + SYNC_LEAD_MS <= now) return false;
-    const done = (await this.ctx.storage.get<Done>("syncDone")) ?? {};
-    if (sync.date <= (done[sync.kind] ?? "")) return false;
-    await this.ctx.storage.put("syncDone", { ...done, [sync.kind]: sync.date });
-    return true;
+    if (!sync || sync.at > now || sync.at + SYNC_LEAD_MS <= now) return;
+    const attempted = await this.syncAttempts();
+    if (sync.date <= (attempted[sync.kind] ?? "")) return;
+    await this.ctx.storage.put("syncAttempt", { ...attempted, [sync.kind]: sync.date });
+    return sync;
   }
 
   /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から、合意した時刻の電話は合意と集中の記録から置き直す。 */
@@ -539,7 +556,11 @@ export class CallScheduler extends DurableObject<Env> {
 
   private async save(calls: Stored[]): Promise<void> {
     const next = upcoming(await this.permitted(calls), Date.now());
-    await this.ctx.storage.put("calls", next);
+    await this.ctx.storage.transaction(async txn => {
+      let generation = await txn.get<number>("generation") ?? 0;
+      const scheduled = next.map(call => ({ ...call, generation: call.generation ?? ++generation }));
+      await txn.put({ calls: scheduled, generation });
+    });
     await this.arm(next);
   }
 
@@ -549,12 +570,12 @@ export class CallScheduler extends DurableObject<Env> {
     let sync: Sync | undefined;
     const rules = await this.rules();
     if (rules && await this.ctx.storage.get<string>(devices.push.token)) {
-      const done = (await this.ctx.storage.get<Done>("syncDone")) ?? {};
+      const attempted = await this.syncAttempts();
       const pending = await this.ctx.storage.get<Sync>("sync");
       // 音の鳴らない同期は、着信の許可や用件が無くても、朝と夜の前に計画を読み直すために送る。
       const rung = (await this.ctx.storage.get<Done>("done")) ?? {};
       for (const { at, kind, date } of planCalls(rules, now, rung)) {
-        if (!isAnchor(kind) || !date || date <= (done[kind] ?? "") || at <= now) continue;
+        if (!isAnchor(kind) || !date || date <= (attempted[kind] ?? "") || at <= now) continue;
         const syncAt = at - SYNC_LEAD_MS;
         // 別の着信の送信中に時刻を過ぎた同期も、元の予約が続いていれば残す。
         const scheduled = pending?.kind === kind && pending.date === date && pending.at === syncAt;
