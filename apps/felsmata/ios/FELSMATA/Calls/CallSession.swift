@@ -13,12 +13,6 @@ final class CallSession: Identifiable {
         case connecting, talking, wrappingUp, review, failed
     }
 
-    struct StartFailure {
-        let reason: CallFailure
-        let stage: CallStartStage
-        let elapsedMilliseconds: Int64
-    }
-
     /// 抽出はモデルの応答待ちで 10 秒を超える。通常の 30 秒では長い通話が切れる。
     static let finishTimeout: TimeInterval = 90
     static let logger = os.Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app", category: "call")
@@ -218,7 +212,9 @@ final class CallSession: Identifiable {
         shortTimeout?.cancel()
         shortTimeout = nil
         phase = .wrappingUp
-        defer { if wasTalking { returnFromShortCall() } }
+        let wasPrompt = wasTalking && shortCall == .action && store.activeCall === self
+        if shortCall != nil { store.closeCall(self) }
+        defer { if wasPrompt { returnFromShortCall() } }
         subscriptions.removeAll()
         let conversationID = conversation?.conversationMetadata?.conversationId
         if let callKitID { CallKitService.shared.end(callKitID) }
@@ -244,6 +240,7 @@ final class CallSession: Identifiable {
     func finish() async {
         guard let callID, let unfinished else { return }
         phase = .wrappingUp
+        var latest: PendingReview?
         do {
             let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
                                         transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: callBrainToken)
@@ -251,6 +248,7 @@ final class CallSession: Identifiable {
             callBrainToken = nil
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
             store.checkAgreements(callID: callID, at: unfinished.at, notes: noted, reviewed: items)
+            if finished.call.id == callID { latest = store.keepReview(finished, reviewed: items, at: unfinished.at) }
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
@@ -261,7 +259,7 @@ final class CallSession: Identifiable {
             finishFailure = note
             Self.logger.error("finish_failed note=\(note, privacy: .public)")
         }
-        await store.refreshCalls()
+        await store.refreshCalls(including: latest)
         phase = .review
     }
 
@@ -310,6 +308,7 @@ final class CallSession: Identifiable {
         do {
             _ = try await store.api.applyCall(callID, accepting: [])
             hasApplied = true
+            store.removeLocalReview(callID)
             forgetTranscript(callID)
         } catch APIClient.Failure.server(409, _) { return await reloadItems() }
         catch { applyFailure = "返事を確認できませんでした" }
@@ -361,6 +360,7 @@ final class CallSession: Identifiable {
             applyFailure = "時間の設定を保存できませんでした。もう一度お試しください"
             return false
         }
+        store.removeLocalReview(callID)
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }

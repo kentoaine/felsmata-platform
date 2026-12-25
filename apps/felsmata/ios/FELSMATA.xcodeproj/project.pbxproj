@@ -303,6 +303,7 @@
 		E9E4387819F52BC9E2CEB4D5 /* DayInput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 516696403577837215652E1A /* DayInput.swift */; };
 		EB7836622A9EAC1087A45543 /* SleepSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E1819B92035B854681DA25 /* SleepSettings.swift */; };
 		EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C695226ECBB20E9C8FF1411 /* TasksView.swift */; };
+		ED59E635325B10749F289154 /* LocalCallReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24F6BAF92C123C737889E3C /* LocalCallReview.swift */; };
 		EDE0A7D3FC96D9B9E46201D2 /* FocusRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62782E211BC73E42E09C6EF9 /* FocusRecoveryTests.swift */; };
 		EDFD28EA2B3DCD9933BE845C /* TaskQuestionConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8B0F41F3283079ACDCFB7F3 /* TaskQuestionConfirmation.swift */; };
 		EF16456E768109B9E2D994DA /* IntakeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945A6EEBEC2E4C2EFE0F1B09 /* IntakeSheet.swift */; };
@@ -613,6 +614,7 @@
 		C1499CCCD4DB07A1C120C433 /* DayReplies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayReplies.swift; sourceTree = "<group>"; };
 		C19F5A0AF5B4E3B80D55BC1D /* FELSMATAShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = FELSMATAShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		C210DB38541EC7F93EF70E80 /* TaskTreeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskTreeStoreTests.swift; sourceTree = "<group>"; };
+		C24F6BAF92C123C737889E3C /* LocalCallReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCallReview.swift; sourceTree = "<group>"; };
 		C2FA7720436DFE3F8150F140 /* TaskAddSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskAddSheet.swift; sourceTree = "<group>"; };
 		C3029762DA401E4E88B23C22 /* SampleCalls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleCalls.swift; sourceTree = "<group>"; };
 		C3A458B44CB313723E389C69 /* PreparationRequestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreparationRequestTests.swift; sourceTree = "<group>"; };
@@ -1028,6 +1030,7 @@
 				DD72F3C0716699F5930DB65B /* IntroductionReceipts.swift */,
 				5406435405F86AA28C651D63 /* LifeBlock.swift */,
 				B2A52147C4EA01F689D5586F /* LifeBlockSchedule.swift */,
+				C24F6BAF92C123C737889E3C /* LocalCallReview.swift */,
 				5D89835E317CCCD82A85FA2B /* LocalDatabase.swift */,
 				8CBDB35A8D8A9D073A7B3D9D /* MemoryModels.swift */,
 				E5A6D2DECBCC83E3B11DB5DC /* Models.swift */,
@@ -1501,6 +1504,7 @@
 				D137D9447EAFE190003CA37B /* LifeBlockSettings.swift in Sources */,
 				699C23DF6F0CEB756B45B529 /* LifeRoutineEditor.swift in Sources */,
 				A8A6A8B40D77DB98E5ACFD14 /* LifecycleRefresh.swift in Sources */,
+				ED59E635325B10749F289154 /* LocalCallReview.swift in Sources */,
 				F7CA1E7885E1D56028DBFB44 /* LocalDatabase.swift in Sources */,
 				8A5D6C80A71D36D821FA2A06 /* MemoryIndex.swift in Sources */,
 				086BDC295F98906244A123E2 /* MemoryModels.swift in Sources */,

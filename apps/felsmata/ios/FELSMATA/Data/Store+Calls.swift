@@ -73,16 +73,20 @@ extension Store {
     }
 
     /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話と、まだ確かめていない項目を拾う。
-    func refreshCalls(now: Date = .now) async {
+    func refreshCalls(now: Date = .now, including latest: PendingReview? = nil) async {
         do {
             unconfirmedAgreements = try database.refreshCallRecords(since: now.addingTimeInterval(-Self.transcriptRetention))
         } catch {
             Self.logger.error("transcript_cleanup_failed")
         }
         recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
-        let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
-        unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
-        updatePendingReviews((try? await api.pendingCalls())?.calls ?? pendingReviews)
+        let ended = Set(recentCalls.filter { $0.endedAt != nil }.map { $0.id.uuidString })
+        unfinishedCalls = ((try? database.transcripts()) ?? []).filter { !ended.contains($0.callId) }
+        var pending = (try? await api.pendingCalls())?.calls ?? pendingReviews
+        if let latest, !pending.contains(where: { $0.call.id == latest.call.id }) {
+            pending.insert(latest, at: 0)
+        }
+        updatePendingReviews(pending)
     }
 
     func checkAgreements(callID: UUID, at: Date, notes: [NotedItem], reviewed: [ReviewItem]) {
@@ -110,7 +114,7 @@ extension Store {
 
     private func updatePendingReviews(_ calls: [PendingReview]) {
         let local = Set(unfinishedCalls.map(\.callId))
-        pendingReviews = calls.filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
+        pendingReviews = includingLocalReviews(in: calls).filter { !local.contains($0.call.id.uuidString) && !$0.items.isEmpty }
     }
 
     func refreshedReview(callID: UUID, keeping items: [ReviewItem]) async throws -> [ReviewItem] {

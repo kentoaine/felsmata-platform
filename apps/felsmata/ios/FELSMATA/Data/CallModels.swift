@@ -68,6 +68,13 @@ struct OneOffPlanDTO: Codable, Equatable {
 }
 
 extension OneOffPlanDTO {
+    private enum CodingKeys: String, CodingKey { case endAt }
+
+    func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: CodingKeys.self)
+        try fields.encode(endAt, forKey: .endAt)
+    }
+
     init(from decoder: Decoder) throws {
         do {
             let fields = try decoder.container(keyedBy: CodingKeys.self)

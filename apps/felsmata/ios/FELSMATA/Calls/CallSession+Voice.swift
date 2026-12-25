@@ -3,6 +3,12 @@ import ElevenLabs
 import Foundation
 
 extension CallSession {
+    struct StartFailure {
+        let reason: CallFailure
+        let stage: CallStartStage
+        let elapsedMilliseconds: Int64
+    }
+
     func configuration(response: CallStartResponse, started: ContinuousClock.Instant) -> ConversationConfig {
         ConversationConfig(
             conversationOverrides: .init(textOnly: false),

@@ -248,6 +248,14 @@ final class LocalDatabase: Sendable {
                 table.column("titles", .text).notNull()
             }
         }
+        migrator.registerMigration("localCallReview") { db in
+            try db.create(table: LocalCallReview.databaseTableName) { table in
+                table.primaryKey("id", .blob)
+                table.column("at", .datetime).notNull()
+                table.column("kind", .text).notNull()
+                table.column("items", .text).notNull()
+            }
+        }
         return migrator
     }
 
@@ -283,9 +291,11 @@ final class LocalDatabase: Sendable {
     }
 
     /// この端末に記録が残っている通話。新しい順。
-    func transcripts(callIds: [UUID]) throws -> [TranscriptRecord] {
+    func transcripts(callIds: [UUID]? = nil) throws -> [TranscriptRecord] {
         try queue.read { db in
-            try TranscriptRecord.filter(callIds.map(\.uuidString).contains(Column("callId"))).order(Column("at").desc).fetchAll(db)
+            var records = TranscriptRecord.order(Column("at").desc)
+            if let callIds { records = records.filter(callIds.map(\.uuidString).contains(Column("callId"))) }
+            return try records.fetchAll(db)
         }
     }
 
@@ -297,6 +307,7 @@ final class LocalDatabase: Sendable {
         try queue.write { db in
             try TranscriptRecord.filter(Column("at") < date).deleteAll(db)
             try UnconfirmedAgreements.filter(Column("at") < date).deleteAll(db)
+            try LocalCallReview.filter(Column("at") < date).deleteAll(db)
             return try UnconfirmedAgreements.order(Column("at").desc).fetchAll(db)
         }
     }

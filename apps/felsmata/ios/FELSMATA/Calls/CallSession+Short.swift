@@ -87,8 +87,7 @@ extension CallSession {
     }
 
     func returnFromShortCall() {
-        guard shortCall != nil, store.activeCall === self else { return }
-        if shortCall == .action, let target = shortContent?.target { store.askAboutStart(target) }
-        if items.isEmpty, finishFailure == nil { store.activeCall = nil }
+        guard store.activeCall == nil, let target = shortContent?.target else { return }
+        store.askAboutStart(target)
     }
 }
