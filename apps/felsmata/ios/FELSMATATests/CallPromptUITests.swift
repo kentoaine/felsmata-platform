@@ -147,6 +147,23 @@ extension TaskListingTests {
         #expect(store.startPrompt == nil)
     }
 
+    @Test func aMissingAgreementAndItsRecoveredPlanCanShareOneList() async throws {
+        let store = try #require(SampleData.store(scene: .firstPlan, demo: .recovered))
+        await store.load()
+        SampleCalls.recovered.present(in: store)
+        let view = NavigationStack { ConfirmationsView() }.environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view, height: 1400)
+        defer { window.isHidden = true }
+        func controls() -> [NSObject] { callScreenElements(in: host.view) }
+        let message = "合意した1件を確認できませんでした"
+        try await waitUntil { controls().contains { $0.accessibilityLabel == message } }
+        try await waitUntil { controls().contains { $0.accessibilityLabel == "確かめたい項目" } }
+        let close = try #require(controls().first { $0.accessibilityLabel == "確認した" })
+        try #require(close.accessibilityActivate())
+        try await waitUntil { !controls().contains { $0.accessibilityLabel == message } }
+        #expect(controls().contains { $0.accessibilityLabel == "確かめたい項目" })
+    }
+
     @Test(arguments: [false, true])
     func aRecoveredOrAmbiguousPlanWaitsForAnExplicitChoice(hasID: Bool) async throws {
         let call = CallHandoffTests().call
