@@ -220,21 +220,20 @@ final class CallSession: Identifiable {
         subscriptions.removeAll()
         let conversationID = conversation?.conversationMetadata?.conversationId
         if let callKitID { CallKitService.shared.end(callKitID) }
+        if wasTalking, let callID, !lines.isEmpty || !noted.isEmpty {
+            let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
+            let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
+            do { try store.database.save(record, callBrainToken: callBrainToken) }
+            catch { Self.logger.error("transcript_save_failed") }
+            unfinished = record
+        }
         await conversation?.endConversation()
         conversation = nil
-        guard wasTalking, let callID, !lines.isEmpty || !noted.isEmpty else {
+        guard unfinished != nil else {
             callBrainToken = nil
             phase = lines.isEmpty ? .failed : .review
             return
         }
-        let transcript = lines.map { "\($0.fromAI ? "キャラクター" : "本人"): \($0.text)" }.joined(separator: "\n")
-        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: transcript, conversationId: conversationID, noted: noted)
-        do {
-            try store.database.save(record)
-        } catch {
-            Self.logger.error("transcript_save_failed")
-        }
-        unfinished = record
         await finish()
     }
 
@@ -245,8 +244,9 @@ final class CallSession: Identifiable {
         phase = .wrappingUp
         var latest: PendingReview?
         do {
+            let marker = try callBrainToken ?? store.database.callBrainToken(for: unfinished.callId)
             let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
-                                        transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: callBrainToken)
+                                        transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: marker)
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
             callBrainToken = nil
             guard store.summarizingCallIDs.contains(unfinished.callId) else { return }

@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import FELSMATA
 
@@ -9,6 +10,11 @@ struct CallAgreementTests {
     private let reviewed = UUID()
     private let task = UUID()
     private let marker = String(repeating: "a", count: 64)
+
+    private struct Finish: Decodable {
+        var callBrainToken: String?
+        var noted: [NotedItem]
+    }
 
     private var response: CallStartResponse {
         .init(callId: callID, conversationToken: "sample", variables: ["verified_plan_summary": "今日は3件。残りは1件。明日は表から。"],
@@ -23,10 +29,10 @@ struct CallAgreementTests {
         """
     }
 
-    private func session(server: FinishServer) throws -> CallSession {
+    private func session(server: FinishServer, database: LocalDatabase? = nil) throws -> CallSession {
         let sample = try #require(SampleData.store())
         let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
-        let store = Store(api: api, database: sample.database, sources: sample.sources)
+        let store = Store(api: api, database: database ?? sample.database, sources: sample.sources)
         let session = CallSession(sampleLines: [], notes: [], store: store, kind: .evening)
         session.prepareCall(response)
         return session
@@ -73,10 +79,6 @@ struct CallAgreementTests {
         #expect(call.store.confirmations.agreements.isEmpty)
         let bodies = await server.finishBodies
         #expect(bodies.count == 2)
-        struct Finish: Decodable {
-            var callBrainToken: String?
-            var noted: [NotedItem]
-        }
         for data in bodies {
             let sent = try APIClient.decoder.decode(Finish.self, from: data)
             #expect(sent.callBrainToken == marker)
@@ -91,6 +93,86 @@ struct CallAgreementTests {
         let accepted = try #require(await server.applyBodies.first)
         let fields = try APIClient.decoder.decode([String: [UUID]].self, from: accepted)
         #expect(fields == ["acceptedIds": [reviewed]])
+    }
+
+    @Test func reopenedDatabaseRestoresTheMarkerOnlyForTheUnfinishedCall() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).sqlite")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let server = FinishServer(callID: callID, finishReplies: [(503, "{}"), (503, "{}"), (503, "{}"), (200, checked)])
+        let call = try session(server: server, database: LocalDatabase(path: file.path))
+        #expect(try !call.handleTool(name: "note_item", parameters: note(candidate)).isError)
+        await call.hangUp()
+        try call.store.database.queue.close()
+
+        let reopened = try LocalDatabase(path: file.path)
+        let store = Store(api: call.store.api, database: reopened, sources: call.store.sources)
+        await store.refreshCalls()
+        let saved = try #require(store.unfinishedCalls.first)
+        let another = Store(api: store.api, database: try LocalDatabase(path: nil), sources: store.sources)
+        await CallSession(resuming: saved, store: another).finish()
+        let unrelated = TranscriptRecord(callId: UUID().uuidString, at: .now, text: "", conversationId: nil)
+        try reopened.save(unrelated)
+        await CallSession(resuming: unrelated, store: store).finish()
+
+        let resumed = CallSession(resuming: saved, store: store)
+        await resumed.finish()
+        let sent = try await server.finishBodies.map { try APIClient.decoder.decode(Finish.self, from: $0) }
+        try #require(sent.count == 4)
+        #expect(sent[1].callBrainToken == nil && sent[2].callBrainToken == nil)
+        #expect(sent[3].callBrainToken == marker && sent[3].noted.first?.candidateId == candidate)
+        #expect(resumed.items.map(\.id) == [reviewed] && !resumed.hasPendingCallBrain)
+        #expect(try reopened.callBrainToken(for: saved.callId) == nil)
+        #expect(try reopened.transcripts().map(\.callId) == [unrelated.callId])
+        try reopened.queue.close()
+    }
+
+    @Test func upgradingAnUnfinishedCallPreservesItsNotesWithoutAddingAMarker() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).sqlite")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let prior = try DatabaseQueue(path: file.path)
+        try LocalDatabase.migrator.migrate(prior, upTo: "localCallReview")
+        let note = NotedItem(group: "plan", title: "案", candidateId: candidate)
+        let record = TranscriptRecord(callId: callID.uuidString, at: .now, text: "", conversationId: nil, noted: [note])
+        try prior.write { db in try record.save(db) }
+        try prior.close()
+
+        let upgraded = try LocalDatabase(path: file.path)
+        #expect(try upgraded.transcripts().first?.noted == [note])
+        #expect(try upgraded.callBrainToken(for: record.callId) == nil)
+        try upgraded.queue.close()
+    }
+
+    @Test(arguments: [false, true])
+    func clearingOrExpiringUnfinishedCallsAlsoRemovesTheirMarkers(erase: Bool) async throws {
+        let call = try session(server: FinishServer(callID: callID, finishReplies: [(503, "{}")]))
+        #expect(try !call.handleTool(name: "note_item", parameters: note(candidate)).isError)
+        await call.hangUp()
+        let database = call.store.database
+        let record = try #require(try database.transcripts().first)
+        let expiry = record.at.addingTimeInterval(Store.transcriptRetention)
+        await call.store.refreshCalls(now: expiry.addingTimeInterval(-1))
+        #expect(try database.callBrainToken(for: record.callId) != nil)
+        if erase { try database.eraseAll() }
+        else { await call.store.refreshCalls(now: expiry.addingTimeInterval(1)) }
+        #expect(try database.callBrainToken(for: record.callId) == nil)
+    }
+
+    @Test func anUnfinishedSummaryKeepsTheMarkerForRetryAndDiscardForgetsIt() async throws {
+        let unfinished = """
+        {"call":{"id":"\(callID)","kind":"evening","started_at":"2026-12-08T00:19:15Z","ended_at":null,"summary":""},
+         "items":[],"degraded":true,"degradedReason":"model_error"}
+        """
+        let server = FinishServer(callID: callID, finishReplies: [(200, unfinished), (503, "{}")])
+        let call = try session(server: server)
+        #expect(try !call.handleTool(name: "note_item", parameters: note(candidate)).isError)
+        await call.hangUp()
+        await call.finish()
+        let body = try #require(await server.finishBodies.last)
+        #expect(try APIClient.decoder.decode(Finish.self, from: body).callBrainToken == marker)
+        await call.discard()
+        #expect(!call.hasPendingCallBrain)
+        #expect(try call.store.database.callBrainToken(for: callID.uuidString) == nil)
+        #expect(try call.store.database.transcripts().isEmpty)
     }
 
     @Test func unverifiedSpeechDoesNotCreateAProposalAndTheSameIDIsOnlyNotedOnce() async throws {

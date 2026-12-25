@@ -256,6 +256,9 @@ final class LocalDatabase: Sendable {
                 table.column("items", .text).notNull()
             }
         }
+        migrator.registerMigration("unfinishedCallMarker") { db in
+            try db.alter(table: TranscriptRecord.databaseTableName) { $0.add(column: "callBrainToken", .text) }
+        }
         return migrator
     }
 
@@ -286,8 +289,17 @@ final class LocalDatabase: Sendable {
         }
     }
 
-    func save(_ transcript: TranscriptRecord) throws {
-        try queue.write { db in try transcript.save(db) }
+    func save(_ transcript: TranscriptRecord, callBrainToken: String? = nil) throws {
+        try queue.write { db in
+            try transcript.save(db)
+            try TranscriptRecord.filter(key: transcript.callId).updateAll(db, Column("callBrainToken").set(to: callBrainToken))
+        }
+    }
+
+    func callBrainToken(for callId: String) throws -> String? {
+        try queue.read { db in
+            try TranscriptRecord.filter(key: callId).select(Column("callBrainToken"), as: String.self).fetchOne(db)
+        }
     }
 
     /// この端末に記録が残っている通話。新しい順。
