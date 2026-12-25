@@ -10,11 +10,12 @@ import { conditionText, containsPrivateValue } from "./personal-data";
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60, minutes: 2400 } as const;
 export const ONE_SENTENCE = "一文で書き、句点は末尾に1つまで。途中で文を切らず、複数の条件は読点でつなぎます。";
 
+const level = z.literal([1, 2, 3]);
 const generatedWork = z.strictObject({
-  minutes: z.number(),
-  cognitive: z.number(),
-  physical: z.number(),
-  emotional: z.number(),
+  minutes: z.int().min(ACTION_MINUTES.min).max(ACTION_MINUTES.max),
+  cognitive: level,
+  physical: level,
+  emotional: level,
   splittable: z.boolean(),
   aiAssist: z.enum(AI_ASSISTS),
   place: z.enum(ACTION_PLACES).nullable(),
@@ -46,10 +47,7 @@ export const treeOutput = z.strictObject({
 });
 
 const nodeKey = z.string().trim().regex(/^[A-Za-z0-9_-]{1,64}$/);
-const level = z.literal([1, 2, 3]);
 const checkedWork = generatedWork.extend({
-  minutes: z.int().min(ACTION_MINUTES.min).max(ACTION_MINUTES.max),
-  cognitive: level, physical: level, emotional: level,
   after: nodeKey.array().max(TREE_LIMITS.actions - 1).nullish(),
   needs: z.string().trim().min(1).max(120).array().max(3),
 });
