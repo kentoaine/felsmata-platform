@@ -51,6 +51,20 @@ it("受け取り記録の導入前に届いた下準備も戻った状態にな�
   expect(task.fm_task_nodes[0]?.prep_status).toBe("returned");
 });
 
+it("完了した行動はAIに依頼できないため待ち状態を外し、受領済みの結果だけを表示する", async () => {
+  const task = taskRow();
+  const finished = { prep_requested: true, done_at: now };
+  fakeNode(task, "目次を整理する", finished);
+  const read = fakeNode(task, "図を描く", finished);
+  const delivered = fakeNode(task, "出典を確認する", finished);
+  fakeDb([{
+    ...task, fm_preparation_receipts: [{ node_id: read.id }, { node_id: delivered.id }],
+    fm_task_preparations: [{ node_id: delivered.id, summary: "資料", links }],
+  }]);
+  const result = shown.parse(await (await request("GET", `/v1/tasks/${task.id}`)).json());
+  expect(result.fm_task_nodes.map(node => node.prep_status)).toEqual([undefined, undefined, "returned"]);
+});
+
 it("下準備を、付けた行動とタスク全体に分けて返し、完了は変えない", async () => {
   const { task, select } = await read(({ outline }) => [
     { node_id: null, summary: "全体の要点", links: [] }, { node_id: outline, summary: "先行研究は3本", links },

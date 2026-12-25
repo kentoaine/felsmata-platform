@@ -35,11 +35,13 @@ function withPreparations({ fm_task_preparations: rows, fm_preparation_receipts:
   const nodeIds = new Set(task.fm_task_nodes.map(node => node.id));
   return {
     ...task,
-    ...shown(rows.find(row => row.node_id === null) ?? rows.find(row => row.node_id !== null && !nodeIds.has(row.node_id))),
+    ...shown(byNode.get(null) ?? rows.find(row => row.node_id !== null && !nodeIds.has(row.node_id))),
     fm_task_nodes: task.fm_task_nodes.map(node => {
       const preparation = byNode.get(node.id);
+      const pending = task.status === "open" && !task.completed_at && !node.done_at;
+      const requested = node.is_action && node.prep_requested && (pending || preparation);
       const status = preparation ? "returned" : received.has(node.id) ? "received" : "requested";
-      return { ...node, ...shown(preparation), ...(node.is_action && node.prep_requested ? { prep_status: status } : {}) };
+      return { ...node, ...shown(preparation), ...(requested ? { prep_status: status } : {}) };
     }),
   };
 }
