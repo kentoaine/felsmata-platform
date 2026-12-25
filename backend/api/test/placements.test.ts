@@ -12,7 +12,7 @@ import { tasks } from "../src/routes/tasks";
 import { fakeScheduler } from "./fake-scheduler";
 import { fakeNode, project, unsized } from "./fake-task-tree";
 import { oldDayPlan } from "./old-build-models";
-import { taskRow } from "./task-tree-api";
+import { consented, taskRow } from "./task-tree-api";
 
 vi.mock("../src/upstream-log");
 
@@ -338,7 +338,7 @@ describe("POST /v1/plan/today の配置記録", () => {
     }
   });
 
-  it("実績補正を1回だけ掛けた分数を計画・通話・MCP用の保存で共有し、本人の5分は変えない", async () => {
+  it.each([true, false])("補正した分数と本人の5分を計画・通話・MCP用の保存で共有し、場所の保存は同意に従う（同意 %s）", async allowed => {
     vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ token: "" })));
     const day = "2026-12-07T09:00:00+09:00";
     const source = taskRow({ due_at: "2026-12-07T16:00:00+09:00", kind: "report", updated_at: now });
@@ -346,6 +346,7 @@ describe("POST /v1/plan/today の配置記録", () => {
     const last = fakeNode(source, "返信", { minutes: 5, minutes_source: "stated" });
     project(source);
     const { request, today, writes } = planRequests([source], {
+      dayProfile: allowed ? { ...profile, ...consented } : profile,
       actuals: [{ task_kind: "report", estimated_minutes: 20, actual_seconds: 2400 }],
     });
     const fields = {
@@ -366,10 +367,12 @@ describe("POST /v1/plan/today の配置記録", () => {
     const plans = writes.filter(w => w.path === "rpc/fm_record_day_decision").map(w => w.body);
     expect(plans).toHaveLength(2);
     expect(plans[0]).toEqual(plans[1]);
+    const location = allowed ? { place_kind: "work" } : {};
+    if (!allowed) expect(JSON.stringify(plans)).not.toContain("place_kind");
     expect(plans[0]).toMatchObject({
       p_placements: [
-        { step_id: first.id, planned_minutes: 40, place_kind: "work" },
-        { step_id: last.id, planned_minutes: 5, place_kind: "work" },
+        { step_id: first.id, planned_minutes: 40, ...location },
+        { step_id: last.id, planned_minutes: 5, ...location },
       ],
       p_outlooks: [{ remaining_minutes: 45, today_minutes: 45, estimated: false, remaining_actions: 2 }],
     });

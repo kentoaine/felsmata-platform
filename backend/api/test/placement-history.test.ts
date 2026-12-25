@@ -4,6 +4,7 @@ import type { CallSlotContext } from "../src/call-slots";
 import type { DayPlan } from "../src/day-plan";
 import { fakeScheduler } from "./fake-scheduler";
 import { fakeDb, request, userId } from "./group-request";
+import { consented } from "./task-tree-api";
 
 const today = "2026-12-07";
 const at = (day: string, time: string) => `${day}T${time}:00+09:00`;
@@ -20,7 +21,7 @@ const profile = {
   morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
 };
 
-function setup(count = 8, tasks: readonly object[] = [task]) {
+function setup(count = 8, tasks: readonly object[] = [task], dayProfile = profile) {
   const memories: object[] = [];
   const history: object[] = Array.from({ length: count }, (_, i) => ({
     task_id: taskId, action_id: stepId, at: at(addDays(today, -1 - i), "10:30"), load: "heavy",
@@ -41,7 +42,7 @@ function setup(count = 8, tasks: readonly object[] = [task]) {
       }
       const offset = Number(query.get("offset"));
       const end = offset + Number(query.get("limit"));
-      if (resource === "fm_profiles") return Response.json([profile]);
+      if (resource === "fm_profiles") return Response.json([dayProfile]);
       if (resource === "fm_tasks") return Response.json(tasks);
       if (resource === "fm_memories" && query.has("context_kind")) return Response.json(memories.slice(offset, end));
       if (resource === "fm_action_history") return Response.json(history.slice(offset, end));
@@ -219,8 +220,8 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect(JSON.stringify(plan)).not.toMatch(/not_feeling|active_seconds/u);
   });
 
-  it("名前を記録せず、同じ種類の場所で実際に始めた反応で空きの優先順位を変える", async () => {
-    const state = setup(0);
+  it("同意があるときは名前を記録せず、同じ種類の場所で実際に始めた反応で空きの優先順位を変える", async () => {
+    const state = setup(0, [task], { ...profile, ...consented });
     state.history.push(...Array.from({ length: 5 }, () => ({
       task_id: taskId, action_id: stepId, at: at(today, "08:30"), load: "light",
       kind: "started", reason: null, place_kind: "work", active_seconds: null,
