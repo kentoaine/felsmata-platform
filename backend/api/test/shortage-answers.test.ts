@@ -72,6 +72,29 @@ it("新しい計画の下準備は同意と接続があるときだけ提案し�
   expect((await readPlan(checked)).decision.alternatives.some(a => a.kind === "prep")).toBe(false);
 });
 
+it("開始指定を過ぎた一歩は下準備が届いても分数が変わらないので短縮案に数えない", async () => {
+  const { task, profile, grants } = shortage();
+  task.planned_at = instant("08:00");
+  Object.assign(profile, consented);
+  grants.push({ id: crypto.randomUUID() });
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives.some(a => a.kind === "prep")).toBe(false);
+  expect(decision.outlooks[0]?.remedies).toEqual(["ask"]);
+});
+
+it("省略案では DB の省略可の一歩だけを外し、旧端末用の種類を増やさない", async () => {
+  const { task, node } = shortage();
+  node.minutes = 30;
+  const optional = fakeNode(task, "補足の図", { minutes: 25, minutes_source: "table", skippable: true, after_ids: [node.id] });
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives).toContainEqual({
+    taskId: task.id, kind: "scope", dropIds: [optional.id], resolves: true, shortageAfter: 0,
+  });
+  expect(decision.outlooks[0]?.remedies).toEqual(["ask"]);
+  expect(node.done_at).toBeNull();
+  expect(optional.done_at).toBeNull();
+});
+
 it("接続と同意がそろえば下準備を依頼でき、届くまでは不足も分数も変えない", async () => {
   const { task, node, profile, grants, effects } = shortage();
   const allowed = async () => (await question(input)).options.some(c => c.id.startsWith("prep-"));

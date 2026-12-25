@@ -82,8 +82,12 @@ function effortRatio(ratios: ReadonlyMap<string, number>, kind: PlanningTask["ki
   return nearby ?? ratios.get(kind) ?? 1;
 }
 
+function hasFixedStart(task: PlanningTask, action: ActionWork) {
+  return action.order === 0 && !!task.planned_at;
+}
+
 export function reviewAfterPreparation(task: PlanningTask, action: ActionWork): ActionWork {
-  return reviewWork(action, action.order === 0 && !!task.planned_at);
+  return reviewWork(action, hasFixedStart(task, action));
 }
 
 /** 終えていない行動を木の順番で返す。大きさの無い行動は、工程表、タスクの負荷、既定の順に補う。 */
@@ -123,7 +127,7 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
     }
     const prepared = task.fm_task_preparations?.some(p => p.node_id === action.id);
     if (prepared && node?.prep_requested) return reviewAfterPreparation(task, work);
-    if (prepared || (node?.prep_requested && canPrepare)) work.aiAssist = "none";
+    if (prepared || (node?.prep_requested && canPrepare) || hasFixedStart(task, work)) work.aiAssist = "none";
     return work;
   });
 }
