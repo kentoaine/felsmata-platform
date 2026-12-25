@@ -72,31 +72,128 @@ describe("行動ごとの集中時間", () => {
   const plan = { date, blocks, outlooks: [tight] };
   const closing = { ...opening, endedAt: iso(45), endReason: "stopped" };
   const required = { ...plan, blocks: [a, { ...second, start: at(50), mustToday: true }, third] };
+  const first = { ...a, start: at(35) };
+  const must = { ...second, mustToday: true };
+  const today = { ...tight, todayMinutes: 50, dueAt: at(120) };
+  const dueToday = { date, blocks: [first, must], outlooks: [today] };
 
-  it.each(["voip", "alert"])("3行動のうち8:35から25分集中したら、8:45の行動の%sは9:00まで待つ", async type => {
+  it.each([
+    ["normal", "voip", 65], ["normal", "alert", 65], ["gentle", "voip", 70],
+  ] as const)("9:00に集中が終わると、8:45の必須行動は%sの遅れを空けて%sを一度だけ送る", async (intensity, type, time) => {
+    const { focus, advance, sent } = await arrange(dueToday, { ladder: { intensity, quietDate: type === "alert" ? date : undefined } });
+    await advance(35);
+    await focus(opening);
+    await advance(time - 1);
+    expect(sent).toEqual([]);
+    await advance(90);
+    expect(sent).toEqual([[time, type]]);
+  });
+
+  it.each([
+    [60, "未着手"], [60, "開始"], [45, "開始"], [45, "完了"], [45, "見送り"],
+  ] as const)("8:00から%i分後の必須行動が9:03に%s。9:05の促しは未着手のときだけ", async (time, state) => {
+    const current = { ...dueToday, blocks: [first, { ...must, start: at(time) }] };
+    const { focus, advance, sent, object } = await arrange(current);
+    await advance(35);
+    await focus(opening);
+    await advance(60);
+    await focus({ ...closing, endedAt: iso(60), endReason: "timer_done" });
+    await advance(63);
+    if (state === "開始") await focus({ ...opening, nodeId: must.actionId, startedAt: iso(63) });
+    if (state === "完了") await focus({ ...opening, nodeId: must.actionId, startedAt: iso(61), endedAt: iso(63), endReason: "action_done" });
+    if (state === "見送り") await object.notStarted({ actionId: must.actionId });
+    await advance(100);
+    expect(sent).toEqual(state === "未着手" ? [[65, "voip"]] : []);
+  });
+
+  it("9:02から別の集中が続けば、待っていた必須行動は9:27の終了から5分後に一度だけ促す", async () => {
+    const current = { ...dueToday, blocks: [first, must, { ...third, start: at(62) }] };
+    const { focus, advance, sync, sent } = await arrange(current);
+    await advance(35);
+    await focus(opening);
+    await advance(62);
+    await focus({ ...opening, nodeId: third.actionId, startedAt: iso(62) });
+    await advance(87);
+    await sync(current);
+    await advance(91);
+    expect(sent).toEqual([]);
+    await advance(100);
+    expect(sent).toEqual([[92, "voip"]]);
+  });
+
+  it.each([64, 65, 66])("集中後の促しが9:05なら、締切が8:00から%i分後の行動は締切前に限り促す", async due => {
+    const { focus, advance, sent } = await arrange({ ...dueToday, outlooks: [{ ...today, dueAt: at(due) }] });
+    await advance(35);
+    await focus(opening);
+    await advance(90);
+    expect(sent).toEqual(due > 65 ? [[65, "voip"]] : []);
+  });
+
+  it.each(["action", "at_risk"])("集中の終わりに保存済みの%sも、送信前に待ち時間を見直す", async kind => {
+    const blocks = kind === "action" ? [{ ...must, start: at(55) }] : [];
+    const { advance, sync, values, sent, ringing } = await arrange({ date, blocks, outlooks: [today, outlook(b)] });
+    await advance(50);
+    if (kind === "at_risk") await sync({ date, blocks, outlooks: [today, outlook(b, "short")] });
+    values.set("focusStarts", [{ at: at(35), actionId: first.actionId, plannedMinutes: 25 }]);
+    await advance(90);
+    expect(sent).toEqual([[kind === "action" ? 65 : 70, "voip"]]);
+    expect(ringing).toEqual([kind]);
+  });
+
+  it("禁止時間の後に回した通知が集中終了と重なっても、9:05に通知のまま届ける", async () => {
+    const current = { ...dueToday, blocks: [{ ...must, start: at(20) }] };
+    const { advance, values, sent } = await arrange(current, { avoidCalls: [event(20, 60)] });
+    await advance(35);
+    values.set("focusStarts", [{ at: at(35), actionId: first.actionId, plannedMinutes: 25 }]);
+    await advance(90);
+    expect(sent).toEqual([[65, "alert"]]);
+  });
+
+  it("同じ行動の枠が逆順でも、最初の枠が必須なら集中終了の5分後に促す", async () => {
+    const current = { ...plan, blocks: [first, { ...second, start: at(100) }, must] };
+    const { advance, focus, sent } = await arrange(current);
+    await advance(35);
+    await focus(opening);
+    await advance(120);
+    expect(sent).toEqual([[65, "voip"]]);
+  });
+
+  it("9:00の集中終了後は、9:32の予定を通常どおり9:02に電話で知らせる", async () => {
+    const { focus, advance, sent, ringing } = await arrange({ ...plan, blocks: [first] }, { busy: [event(92, 120)] });
+    await advance(35);
+    await focus(opening);
+    await advance(70);
+    expect(sent).toEqual([[62, "voip"]]);
+    expect(ringing).toEqual(["before_event"]);
+  });
+
+  it.each(["voip", "alert"])("3行動のうち8:35から25分集中したら、8:45の行動の%sは9:10まで待つ", async type => {
     const { focus, advance, alarmAt, sent } = await arrange(plan, type === "alert" ? { ladder: { quietDate: date } } : {});
     await advance(35);
     await focus(opening);
-    await advance(59);
+    await advance(69);
     expect(sent).toEqual([]);
-    expect(alarmAt()).toBe(at(60));
-    await advance(60);
-    expect(sent).toEqual([[60, type]]);
+    expect(alarmAt()).toBe(at(70));
+    await advance(70);
+    expect(sent).toEqual([[70, type]]);
   });
 
-  it("8:40に別のタスクの時間が足りなくなったら、3行動の最初の集中が終わる9:00に相談する", async () => {
+  it.each([
+    ["normal", "voip", 70], ["normal", "alert", 70], ["proactive", "voip", 65],
+  ] as const)("8:40に別のタスクの時間が足りなくなったら、9:00の集中終了から%sの遅れを空けて%sで相談する", async (intensity, type, time) => {
     const current = { date, blocks, outlooks: [outlook(a, "ok"), outlook(b)] };
-    const { focus, advance, sync, sent, ringing, alarmAt } = await arrange(current);
+    const { focus, advance, sync, sent, ringing, alarmAt } = await arrange(current,
+      { ladder: { intensity, quietDate: type === "alert" ? date : undefined } });
     await advance(35);
     await focus(opening);
     await advance(40);
     await sync({ ...current, outlooks: [outlook(a, "ok"), outlook(b, "short")] });
-    await advance(59);
+    await advance(time - 1);
     expect(sent).toEqual([]);
-    expect(alarmAt()).toBe(at(60));
-    await advance(60);
-    expect(sent).toEqual([[60, "voip"]]);
-    expect(ringing).toEqual(["at_risk"]);
+    expect(alarmAt()).toBe(at(time));
+    await advance(time);
+    expect(sent).toEqual([[time, type]]);
+    expect(ringing).toEqual(type === "alert" ? [] : ["at_risk"]);
   });
 
   it("3行動の最初の集中中も9:15の予定には8:45に通知だけ出す", async () => {
@@ -107,12 +204,12 @@ describe("行動ごとの集中時間", () => {
     expect(sent).toEqual([[45, "alert"]]);
   });
 
-  it("1行動でもタスクの合計75分よりタイマーの25分を優先する", async () => {
+  it("タスク合計75分でもタイマー25分を優先し、終了5分後の促しを9:10まで待つ", async () => {
     const { focus, advance, sent } = await arrange({ ...plan, blocks: [a, b], outlooks: [tight, outlook(b)] });
     await advance(35);
     await focus(opening);
     await advance(110);
-    expect(sent).toEqual([[65, "voip"]]);
+    expect(sent).toEqual([[70, "voip"]]);
   });
 
   it("計画の同期より先に始めた集中も、予定前の電話を通知に下げる", async () => {
@@ -168,7 +265,7 @@ describe("行動ごとの集中時間", () => {
       expect(sent).toEqual([[55, "voip"]]);
     });
 
-  it("集中中に延期した締切の相談は、8:45に終了しても8:40の悪化から10分待つ", async () => {
+  it("8:40に悪化した締切の相談は、集中を早く終えた8:45から10分待つ", async () => {
     const current = { date, blocks, outlooks: [outlook(a, "ok"), outlook(b)] };
     const { focus, advance, sync, sent, ringing } = await arrange(current);
     await advance(35);
@@ -178,18 +275,18 @@ describe("行動ごとの集中時間", () => {
     await advance(45);
     await focus(closing);
     await advance(60);
-    expect(sent).toEqual([[50, "voip"]]);
+    expect(sent).toEqual([[55, "voip"]]);
     expect(ringing).toEqual(["at_risk"]);
   });
 
-  it("8:55の促しを待たせていた集中が8:57に終われば、終了直後のアラームで再判定する", async () => {
+  it("8:55の促しを待たせていた集中が8:57に終われば、9:02に促す", async () => {
     const { focus, advance, sent } = await arrange(required);
     await advance(35);
     await focus(opening);
     await advance(57);
     await focus({ ...closing, endedAt: iso(57) });
     await advance(65);
-    expect(sent).toEqual([[57 + 1 / 60, "voip"]]);
+    expect(sent).toEqual([[62, "voip"]]);
   });
 
   it("8:45の終了が8:58に届いても2分を超えて遅れた促しは出さない", async () => {
@@ -202,7 +299,17 @@ describe("行動ごとの集中時間", () => {
     expect(sent).toEqual([]);
   });
 
-  it.each([55, 57, 59])("集中の予定より早い8:59の締切も、8:%iの終了時点で間に合う場合だけ促す", async end => {
+  it("早期終了で締切に間に合うようになり、終了から5分後に記録が届けば、次のアラームで促す", async () => {
+    const { focus, advance, sent } = await arrange({ ...dueToday, outlooks: [{ ...today, dueAt: at(59) }] });
+    await advance(35);
+    await focus(opening);
+    await advance(58);
+    await focus({ ...closing, endedAt: iso(53) });
+    await advance(65);
+    expect(sent).toEqual([[58 + 1 / 60, "voip"]]);
+  });
+
+  it.each([53, 54, 55, 57, 59])("8:59の締切には、8:%iに集中を終えて5分待っても間に合う場合だけ促す", async end => {
     const { focus, advance, sent } = await arrange({
       date, blocks: [{ ...a, start: at(35) }, { ...second, start: at(50) }], outlooks: [{ ...tight, dueAt: at(59) }],
     });
@@ -211,7 +318,7 @@ describe("行動ごとの集中時間", () => {
     await advance(end);
     await focus({ ...closing, endedAt: iso(end) });
     await advance(65);
-    expect(sent).toEqual(end === 59 ? [] : [[end + 1 / 60, "voip"]]);
+    expect(sent).toEqual(end === 53 ? [[58, "voip"]] : []);
   });
 
   it("終了しても前の電話から45分未満なら通知にする", async () => {
@@ -296,7 +403,7 @@ describe("行動ごとの集中時間", () => {
     await focus(done);
     await focus(done);
     await advance(65);
-    expect(sent).toEqual([[55 + 1 / 60, "voip"]]);
+    expect(sent).toEqual([[60, "voip"]]);
   });
 
   it("分数なしで推定した集中も旧形式の終了で閉じ、予定前の電話に戻す", async () => {
@@ -323,19 +430,19 @@ describe("行動ごとの集中時間", () => {
     await advance(45);
     await focus(closing);
     await advance(70);
-    expect(sent).toEqual([[65, "voip"]]);
+    expect(sent).toEqual([[70, "voip"]]);
   });
 
-  it("一時停止で9:10に終わった記録が後から届いても、9:00の配信を繰り返さない", async () => {
+  it("一時停止で9:10に終わった記録が後から届いても、9:05の配信を繰り返さない", async () => {
     const { focus, advance, sent, sync } = await arrange(required);
     await advance(35);
     await focus(opening);
     await advance(70);
-    expect(sent).toEqual([[60, "voip"]]);
+    expect(sent).toEqual([[65, "voip"]]);
     await focus({ ...closing, endReason: "timer_done", endedAt: iso(70), pausedSeconds: 600 });
     await sync(required);
     await advance(80);
-    expect(sent).toEqual([[60, "voip"]]);
+    expect(sent).toEqual([[65, "voip"]]);
   });
 
   it.each([true, false])("はしご未申告なら終了は合意時刻の電話に影響しない。開始の受信あり %s", async started => {
@@ -376,21 +483,21 @@ describe("集中と見送り", () => {
     expect(sent).toEqual([[40, declined === 30 ? "voip" : "alert"]]);
   });
 
-  it("8:35 に始めた25分の集中は再同期で行動が消えても続き、別の締切の相談は9:00に判定する", async () => {
+  it("8:35 に始めた25分の集中は再同期で行動が消えても続き、別の締切の相談は9:10に判定する", async () => {
     const plan = { date, blocks: [a], outlooks: [outlook(a), outlook(b)] };
     const { object, sync, sent, advance, alarmAt } = await arrange(plan);
     await advance(35);
     await object.focusStarted(Date.now(), a.actionId);
     await advance(40);
     await sync({ date, blocks: [], outlooks: [outlook(b, "short")] });
-    await advance(59);
+    await advance(69);
     expect(sent).toEqual([]);
-    expect(alarmAt()).toBe(at(60));
-    await advance(60);
-    expect(sent).toEqual([[60, "voip"]]);
+    expect(alarmAt()).toBe(at(70));
+    await advance(70);
+    expect(sent).toEqual([[70, "voip"]]);
   });
 
-  it.each(["継続", "開始済み", "期限切れ"] as const)("8:44 に集中を始めると別の行動は9:05に鳴らさず、9:09に再判定する。%s", async state => {
+  it.each(["継続", "開始済み", "期限切れ"] as const)("8:44 に集中を始めると別の行動は9:05に鳴らさず、9:19に再判定する。%s", async state => {
     const dueAt = state === "期限切れ" ? at(68) : start + DAY;
     const plan = { date, blocks: [a, b], outlooks: [outlook(a, "ok"), { ...outlook(b), dueAt }] };
     const { object, sync, sent, advance } = await arrange(plan);
@@ -401,7 +508,7 @@ describe("集中と見送り", () => {
     if (state === "開始済み") await object.focusStarted(Date.now(), b.actionId);
     await sync(plan);
     await advance(90);
-    expect(sent).toEqual(state === "継続" ? [[69, "voip"]] : []);
+    expect(sent).toEqual(state === "継続" ? [[79, "voip"]] : []);
   });
 
   it("集中の間も朝の電話は残し、予定の30分前は通知に下げる", async () => {

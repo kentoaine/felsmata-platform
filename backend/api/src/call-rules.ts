@@ -287,15 +287,15 @@ export function focusEnd(row: FocusSession) {
   if (row.plannedMinutes !== undefined) return row.at + row.plannedMinutes * MINUTE;
 }
 
-export function afterFocus(at: number, periods: readonly Span[]): number {
+export function afterFocus(at: number, periods: readonly Span[], delay = 0): number {
   for (const { start, end } of periods) {
-    if (start <= at && at < end) at = end;
+    if (start <= at) at = Math.max(at, end + delay);
   }
   return at;
 }
 
-export function deferForFocus(from: number, periods: readonly Span[]) {
-  const at = afterFocus(from, periods);
+export function deferForFocus(from: number, periods: readonly Span[], delay: number) {
+  const at = afterFocus(from, periods, delay);
   return { at, focusDeferredFrom: at > from ? from : undefined };
 }
 
@@ -328,14 +328,28 @@ export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
   return outlook === "short" || outlook === "overdue";
 }
 
-function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string) {
+function deadlineImpact(
+  block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string, intensity: keyof typeof ringPolicy.intensity,
+) {
   const row = plan.outlooks.find(item => item.taskId === block.taskId);
   if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "unknown") return;
   const { milestone } = block;
   const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date
     || (milestone !== undefined && milestone.latestDay <= plan.date);
   const tight = milestone ? milestone.slackDays <= ringPolicy.lowSlackDays : row.outlook === "tight";
-  if (today || tight || isAtRisk(row)) return { today, dueAt: row.dueAt };
+  if (today || tight || isAtRisk(row)) {
+    return { delay: ringPolicy.intensity[intensity][today ? "today" : "tight"], dueAt: row.dueAt };
+  }
+}
+
+export function reminderDelay(rules: NudgeRules, subject: Extract<Subject, { type: "action" | "at_risk" }>) {
+  const { plan, intensity = "normal" } = rules.ladder ?? {};
+  if (subject.type === "action" && plan) {
+    const block = plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === subject.actionId);
+    const impact = block && deadlineImpact(block, plan, rules.timeZone, intensity);
+    if (impact) return impact.delay;
+  }
+  return ringPolicy.intensity[intensity].tight;
 }
 
 export function placeNudges(
@@ -349,18 +363,20 @@ export function placeNudges(
     for (const block of plannedStarts(plan, focusStarts, rules.timeZone)) {
       const { actionId, start } = block;
       if (block.startedAt !== undefined) continue;
-      const impact = deadlineImpact(block, plan, rules.timeZone);
+      const impact = deadlineImpact(block, plan, rules.timeZone, intensity);
       if (!impact || (block.agreed && !agreed.includes(start))) continue;
       const earlier = pending.find(call => call.date === plan.date && call.subject?.type === "action" && call.subject.actionId === actionId);
-      const target = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
+      const { delay, dueAt } = impact;
+      const target = start + delay;
       const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
       const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
-      const timing = deferForFocus(from, periods);
-      if (timing.at >= impact.dueAt) continue;
+      const timing = deferForFocus(from, periods, delay);
+      if (timing.at >= dueAt) continue;
       const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
-      if (timing.at <= now && !pendingNudge && timing.at !== earlyEnd) continue;
+      const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;
+      if (timing.at <= now && !pendingNudge && !releasedEarly) continue;
       placed.push({ ...timing, kind: "nudge", date: plan.date, notifyOnly: deferred?.notifyOnly,
-        subject: { type: "action", actionId, dueAt: impact.dueAt, mustToday: block.mustToday } });
+        subject: { type: "action", actionId, dueAt, mustToday: block.mustToday } });
     }
     return placed;
   }

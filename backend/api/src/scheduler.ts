@@ -3,8 +3,8 @@ import { planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  allowsCall, canNudge, canRetry, deferForFocus, focusEnd, focusTime, isAtRisk, ladderInput, lastCallAt, nextLadderTime, placeAnchor, placeNudges,
-  planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS, retryAfter, ringPolicy, weekdayOf,
+  afterFocus, allowsCall, canNudge, canRetry, deferForFocus, focusEnd, focusTime, isAtRisk, ladderInput, lastCallAt, nextLadderTime, placeAnchor,
+  placeNudges, planCalls, plannedStarts, reconsiderAt, reminderDelay, RETRY_AFTER_MS, retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type FocusSession, type FocusStart, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -306,7 +306,7 @@ export class CallScheduler extends DurableObject<Env> {
     });
     if (!changed) return;
     if (update.endedAt !== undefined && !(await this.ctx.storage.get<CallRules>("rules"))?.ladder) return;
-    await this.replan(await this.kept(now), now, changed.earlyEnd);
+    await this.replan(await this.kept(now), now, changed);
   }
 
   async notStarted({ actionId, reason }: NotStarted) {
@@ -582,7 +582,7 @@ export class CallScheduler extends DurableObject<Env> {
     }
     if (rules && !await this.ctx.storage.get<CallRules>("rules")) return;
     const kept = (await this.kept(now, call)).filter((other) => other.at > now);
-    await this.replan([...kept, ...extras], now);
+    await this.replan([...kept, ...extras], now, { due });
     if (sync && (!rules?.ladder || (await this.ctx.storage.get<number>("apnsUntil") ?? 0) <= Date.now())) {
       const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
       if (!await this.ctx.storage.get("rules")) return;
@@ -746,7 +746,9 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から、合意した時刻の電話は合意と集中の記録から置き直す。 */
-  private async replan(kept: Stored[], now: number, earlyEnd?: number): Promise<void> {
+  private async replan(
+    kept: Stored[], now: number, { earlyEnd, due = [] }: { earlyEnd?: number; due?: Stored[] } = {},
+  ): Promise<void> {
     const { enabled } = await this.permission();
     if (!enabled) return this.save(kept.filter(call => call.test));
     const rules = await this.rules();
@@ -756,11 +758,20 @@ export class CallScheduler extends DurableObject<Env> {
       focusStarts, now, rules.timeZone) : [];
     if (starts.length) await this.ctx.storage.put("starts", starts);
     const periods = focusPeriods(starts, focusStarts);
+    const nudgeRules = this.nudgeRules(rules);
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const pendingAt = kept.filter(call => call.at <= now
       && (call.subject?.type === "action" || call.subject?.type === "before_event")).at(-1)?.at;
-    const remaining = kept.flatMap((call) => {
+    const held = due.filter(call => {
+      const { subject } = call;
+      if (!rules?.ladder || !periods.length) return false;
+      if (subject?.type !== "at_risk" && !(subject?.type === "action" && call.notifyOnly)) return false;
+      return afterFocus(call.at, periods, reminderDelay(rules, subject)) > now
+        && !kept.some(item => subjectKey(item) === subjectKey(call));
+    });
+    const pending = [...kept, ...held];
+    const remaining = pending.flatMap((call) => {
       if (call.test) return [call];
       if (call.subject?.type === "action" || call.subject?.type === "before_event") return [];
       if (call.subject?.type === "on_track") return plan?.date === call.subject.date && plan.outlooks.length
@@ -771,7 +782,8 @@ export class CallScheduler extends DurableObject<Env> {
         const risks = plan.outlooks.filter(isAtRisk);
         if (!risks.length) return [];
         if (!risks.some(row => row.taskId === subject.taskId)) delete subject.taskId;
-        return [{ ...call, ...deferForFocus(call.focusDeferredFrom ?? call.at, periods) }];
+        const delay = reminderDelay(nudgeRules, subject);
+        return [{ ...call, ...deferForFocus(call.focusDeferredFrom ?? call.at, periods, delay) }];
       }
       if (call.retry === true && rules?.ladder) return [];
       if (call.retry === "notify" && !rules?.ladder) return [];
@@ -788,8 +800,8 @@ export class CallScheduler extends DurableObject<Env> {
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const legacyStarts = plan ? [] : focusStarts.filter(row => typeof row === "number" || !row.endOnly).map(focusTime);
-    const nudges = placeNudges(this.nudgeRules(rules), agreed, legacyStarts, now,
-      await this.sentNudges(now), { periods, pending: kept, earlyEnd });
+    const nudges = placeNudges(nudgeRules, agreed, legacyStarts, now,
+      await this.sentNudges(now), { periods, pending, earlyEnd });
     const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
     const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done, pendingAt) : []), ...nudges];
     await this.save(calls.filter(call => call.test || !rules?.ladder || call.at === pendingAt || (isAnchor(call.kind) && call.at <= now)
