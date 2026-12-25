@@ -24,7 +24,7 @@ export const ringPolicy = {
     normal: { limit: 3, today: 5 * MINUTE, tight: 10 * MINUTE },
     gentle: { limit: 1, today: 10 * MINUTE, tight: 10 * MINUTE },
   },
-  spacing: 45 * MINUTE, eventBuffer: 5 * MINUTE, ringSpan: MINUTE,
+  spacing: 45 * MINUTE, eventBuffer: 5 * MINUTE, ringSpan: MINUTE, lowSlackDays: 1,
   eventLead: 30 * MINUTE, maxEventLead: HOUR, windDown: DEFAULT_PROFILE.windDownMinutes * MINUTE,
   expiry: 2 * MINUTE, outageHold: HOUR,
   learning: {
@@ -43,6 +43,7 @@ export const ladderInput = z.strictObject({
     date: z.iso.date(),
     blocks: z.strictObject({
       actionId: id, taskId: id, start: epoch, mustToday: z.boolean().optional(), agreed: z.boolean().optional(),
+      milestone: z.strictObject({ latestDay: z.iso.date(), slackDays: z.int().nonnegative() }).optional(),
     }).array().max(200),
     outlooks: z.strictObject({
       taskId: id, todayMinutes: z.number().min(0).max(1500), dueAt: epoch, outlook: z.enum(["ok", "tight", "short", "overdue", "unknown"]),
@@ -249,8 +250,11 @@ export function plannedStarts(plan: LadderPlan, focus: readonly number[], zone: 
 function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string) {
   const row = plan.outlooks.find(item => item.taskId === block.taskId);
   if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "overdue" || row.outlook === "unknown") return;
-  const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date;
-  if (today || row.outlook === "tight" || row.outlook === "short") return { today, dueAt: row.dueAt };
+  const { milestone } = block;
+  const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date
+    || (milestone !== undefined && milestone.latestDay <= plan.date);
+  const tight = milestone ? milestone.slackDays <= ringPolicy.lowSlackDays : row.outlook === "tight" || row.outlook === "short";
+  if (today || tight) return { today, dueAt: row.dueAt };
 }
 
 export function placeNudges(

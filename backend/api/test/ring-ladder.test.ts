@@ -435,6 +435,17 @@ describe("計画と声かけの時刻", () => {
     }
   });
 
+  it("工程が分かればその中間期限を優先する。今日が限度なら5分、余裕1日なら10分、2日なら電話しない", () => {
+    const reminders = (latestDay: string, slackDays: number, level: "ok" | "tight") => {
+      const blocks = [{ ...block, milestone: { latestDay, slackDays } }];
+      const outlooks = [{ ...outlook, dueAt: start + 7 * DAY, outlook: level }];
+      return placeNudges({ ...schedule, ladder: { plan: { ...plan, blocks, outlooks } } }, [], [], start).map(item => item.at);
+    };
+    expect(reminders(date, 0, "ok")).toEqual([at(35)]);
+    expect(reminders("2026-12-09", 1, "ok")).toEqual([at(40)]);
+    expect(reminders("2026-12-10", 2, "tight")).toEqual([]);
+  });
+
   it("同じ計画日の締切は5分後。違う日の計画や取り消した合意では鳴らさない", () => {
     const today = { ...plan, outlooks: [{ ...outlook, dueAt: at(210), outlook: "ok" as const }] };
     const calls = (plan: LadderPlan) => placeNudges({ ...schedule, ladder: { plan } }, [], [], start);
