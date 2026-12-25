@@ -288,8 +288,8 @@ it("最初の発言前の失敗だけ同一提供元で再試行し、話し始�
 const replies = {
   yes: ["はい", "それでいいよ", "はい、それでいいです", "それでお願い", "うん", "うん、いいよ", "いいよ", "お願い",
     "お願いします", "OK", "オッケー", "そうする", "ええよ", "それでええよ", "はい、大丈夫です", "はい、いいです", "了解"],
-  no: ["うん、でも…", "いいけど…", "いや", "やっぱり…", "いいえ"],
-  uncertain: ["うーん", "そうかも", "はい？"],
+  no: ["いや", "いいえ"],
+  uncertain: ["うーん", "そうかも", "はい？", "うん、でも…", "いいけど…", "やっぱり…"],
 };
 for (const [kind, lines] of Object.entries(replies)) {
   it.each(lines)(`提案の直後と通話後で同じ返事を照合する（${kind}）%s`, async line => {
@@ -298,14 +298,15 @@ for (const [kind, lines] of Object.entries(replies)) {
     const candidate = records()[0]?.proposal;
     assert(candidate?.effect);
     const response = await turn(character(ask.text), human(line));
-    expect(response.tools.map(t => t.function.name)).toEqual(kind === "no" ? ["end_call"] : ["note_item", "end_call"]);
+    expect(response.tools.map(t => t.function.name)).toEqual(
+      kind === "uncertain" ? [] : kind === "no" ? ["end_call"] : ["note_item", "end_call"]);
     const transcript = `キャラクター: ${ask.text}\n本人: ${line}`;
     const items = await brain.review(session.userId, session.callId, [candidate.id], transcript);
     assert(items);
-    expect(items).toHaveLength(kind === "no" ? 0 : 1);
+    expect(items).toHaveLength(kind === "yes" ? 1 : 0);
     if (kind === "uncertain") {
-      expect(response.text).toContain("アプリの『確認』に入れておくね。違ったら消してね。");
-      expect(items[0]).toMatchObject({ needsConfirmation: true });
+      expect(response.text).toContain("この時間でいい？");
+      expect(response.text).not.toContain("確認");
     }
     expect(records()[1]?.confirmed).toBe(kind === "yes" ? candidate.id : undefined);
   });
@@ -361,10 +362,10 @@ it("短い電話で試算中に30秒を過ぎたら結果を読まず、終了�
 it("短い電話で作業をやめる意思と電話自体を断る返事を尊重する", async () => {
   const { turn, records } = await liveCall(true);
   const answer = await turn(human("今日はやめる"));
-  expect(answer.text).toBe(GOODBYE);
+  expect(answer.text).toBe("分かった、またあとで。");
   expect(answer.tools.map(t => t.function.name)).toEqual(["end_call"]);
   const closed = await turn(human("いいえ"));
-  expect(closed.content).toEqual([GOODBYE]);
+  expect(closed.content).toEqual(["分かった、またあとで。"]);
   expect(closed.tools.map(t => t.function.name)).toEqual(["end_call"]);
   expect(records()[1]?.metrics.tools).toEqual([]);
 });

@@ -22,11 +22,13 @@ async function brief(short: "action" | "at_risk" | "before_event") {
   return liveCall(false, { ...await exampleSession(), ...prepared });
 }
 
+const declined = "分かった、またあとで。";
+const unwell = "分かった。無理に今やらんでいいよ。予定はアプリで見直そう。";
 const endings = [
   { lines: ["はい", "うん、今からやる", "やるよ"], answer: "分かった。" },
   { lines: ["もう始めてるよ", "もうやったよ", "終わったよ", "もう出したよ"], answer: "分かった、ありがとう。" },
-  { lines: ["ちょっと無理", "今日は無理", "嫌だ", "やりたくない", "今会議中なんだけど", "無理やって", "今日はやめる"], answer: GOODBYE },
-  { lines: ["しんどい", "つらい"], answer: "分かった。無理せんでね。" },
+  { lines: ["ちょっと無理", "今日は無理", "嫌だ", "やりたくない", "今会議中なんだけど", "無理やって", "今日はやめる"], answer: declined },
+  { lines: ["しんどい", "つらい"], answer: unwell },
   { lines: ["今日は電話しないで", "もう電話してこないで"], answer: "分かった、今日はもう電話せんね。通知だけにするよ。" },
 ];
 
@@ -74,8 +76,9 @@ for (const short of ["action", "at_risk"] as const) {
     const first = human("どうしたらいいのかな");
     const ask = await turn(open, first);
     expect(ask.text).toContain("どこが気になる？");
-    const close = await turn(open, first, character(ask.text), human("ちょっと迷う"));
-    expect(close.tools.map(t => t.function.name)).toEqual(["end_call"]);
+    const undecided = await turn(open, first, character(ask.text), human("ちょっと迷う"));
+    expect(undecided.tools).toEqual([]);
+    expect(undecided.text).toBe("いったん決めずにおこう。");
     expect(model).toHaveBeenCalledOnce();
   });
 }
@@ -120,4 +123,160 @@ it.each([
   expect(answer.tools.map(t => t.function.name)).toEqual(["end_call"]);
   expect(answer.text).toBe(GOODBYE);
   expect(model).not.toHaveBeenCalled();
+});
+
+const startNow = [
+  "よし、やるか", "今からやるところ", "始めるわ", "おっけー、やる",
+  "いまから始めるね", "はいはい、やります", "うん、始めるよ", "とりかかるね",
+  "無理じゃない、やるよ", "忙しいけどやる", "しんどいけどやる",
+];
+const finished = [
+  "もうやってるよ", "さっき終わらせた", "もう済んだ", "終わってる",
+  "とっくにやった", "できたよ", "もう出してある", "完了",
+  "片づいたよ",
+];
+const unavailable = [
+  "いやだ", "やだ", "むりむり", "パス",
+  "今日はもういいや", "あとにして", "また後で", "今ちょっと",
+  "気分じゃない", "ほっといて", "授業中", "運転中",
+  "電車の中", "バイト中", "今外にいる", "手が離せない",
+  "人と話してる", "提出したくない", "明日は無理",
+];
+const condition = [
+  "疲れた", "眠い", "だるい", "頭が痛い",
+  "熱がある", "気分が悪い", "お腹痛い", "昨日寝てない",
+  "メンタルやばい", "ちょっと吐きそう",
+];
+const later = [
+  "夜にやる", "帰ってからやる", "ご飯のあとで",
+  "お昼食べたらやる", "明日の朝やる", "夕方からにしたい",
+];
+const specific = [
+  "30分後でもいい？", "10時からにする", "あとでやる",
+  "1時間後にして",
+];
+const replies = [
+  { lines: startNow, expected: "分かった。" },
+  { lines: finished, expected: "分かった、ありがとう。" },
+  { lines: unavailable, expected: declined },
+  { lines: condition, expected: unwell },
+];
+
+for (const short of ["action", "at_risk"] as const) {
+  for (const { lines, expected } of replies) {
+    it.each(lines)(`${short} で「%s」を作業開始、済み、断り、体調に分ける`, async text => {
+      const { turn, records, session } = await brief(short);
+      const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+      const result = await turn(character(session.opening), human(text));
+      expect(result.text).toBe(expected);
+      expect(result.tools.map(t => t.function.name)).toEqual(["end_call"]);
+      expect(records()[0]?.declined).toBe(expected === declined ? true : undefined);
+      expect(model).not.toHaveBeenCalled();
+    });
+  }
+
+  it.each(later)(`${short} で「%s」なら一度だけ時刻を尋ね、返事の時刻を使う`, async text => {
+    const { turn, records, session } = await brief(short);
+    const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+    const input = [character(session.opening), human(text)];
+    const result = await turn(...input);
+    expect(result.text).toBe("何時ごろにする？");
+    expect(result.tools).toEqual([]);
+    const response = await turn(...input, character(result.text), human("9時15分"));
+    expect(response.text).toContain("この案でいい？");
+    expect(records()[1]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
+    expect(model).not.toHaveBeenCalled();
+  });
+
+  it.each(specific)(`${short} で「%s」はそのまま試算する`, async text => {
+    const { turn, records } = await brief(short);
+    const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+    const result = await turn(human(text));
+    expect(result.text).toContain("この案でいい？");
+    expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
+    expect(model).not.toHaveBeenCalled();
+  });
+}
+
+it.each(["まだやってない", "やったことない", "終わってない", "まだ始めてない", "全然終わらない",
+  "やってられない", "あとではやらない", "さっき始めようとした", "やめないよ", "さっき",
+  "体調は悪くないよ", "もうつらくない", "終わったわけじゃない", "明日にはやりたくない", "終わらせたくない"])(
+  "まだ済んでいない・取り消した時刻・否定した体調で済みや試算を返さない %s", async text => {
+    const { turn, records } = await brief("action");
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelText("どこが気になる？"));
+    const response = await turn(human(text));
+    expect(response.text).not.toMatch(/ありがとう|無理に今|この案でいい/u);
+    expect(records()[0]?.metrics.tools).toEqual([]);
+    expect(records()[0]?.confirmed).toBeUndefined();
+  });
+
+it.each(["出したかった", "終わったかも", "やったと思う", "終わった？", "提出できたはず"])(
+  "完了か迷う「%s」は一度だけ尋ね、答えを待って済みと受け取る", async text => {
+    const { turn } = await brief("action");
+    const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+    const first = human(text);
+    const question = await turn(first);
+    expect(question.text).toBe("もう終わった？");
+    expect(question.tools).toEqual([]);
+    const yes = await turn(first, character(question.text), human("うん"));
+    expect(yes.text).toBe("分かった、ありがとう。");
+    expect(yes.tools.map(t => t.function.name)).toEqual(["end_call"]);
+    expect(model).not.toHaveBeenCalled();
+  });
+
+it.each(["しつこい", "夜にやる", "終わったかも"])("聞き直しのあとの曖昧な返事で決めたり切ったりしない %s", async text => {
+  const { turn } = await brief("action");
+  const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+  const first = human(text);
+  const question = await turn(first);
+  const next = await turn(first, character(question.text), human("わからない"));
+  expect(next.text).not.toBe(question.text);
+  expect(next.tools).toEqual([]);
+  expect(next.text).not.toMatch(/ありがとう|通知だけ|確認に/u);
+  expect(model).not.toHaveBeenCalled();
+});
+
+it("行動の声かけでの断りだけを、その行動の「今はしない」として記録する", async () => {
+  const { turn, session, bindings, brain } = await brief("action");
+  const target = session.plan?.target;
+  assert(target && "actionId" in target);
+  const notStarted = vi.fn(() => Promise.resolve("keep"));
+  Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => ({ notStarted }) } });
+  await turn(character(session.opening), human("今ちょっと"));
+  await brain.finish(crypto.randomUUID(), session.callId);
+  expect(notStarted).not.toHaveBeenCalled();
+  await brain.finish(session.userId, session.callId);
+  await brain.finish(session.userId, session.callId);
+  expect(notStarted).toHaveBeenCalledExactlyOnceWith({ actionId: target.actionId });
+});
+
+it.each(["夜にやる", "帰ってからやる", "ご飯のあとで"])("通常の電話でも「%s」だけで時刻を推測しない", async text => {
+  const { turn, records } = await liveCall();
+  const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+  const first = human(text);
+  const question = await turn(first);
+  expect(question.text).toBe("何時ごろにする？");
+  const reply = await turn(first, character(question.text), human("9時15分"));
+  expect(records()[1]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
+  if (text === "夜にやる") expect(reply.text).not.toContain("今日9時15分から");
+  else expect(reply.text).toContain("今日9時15分から");
+  expect(model).not.toHaveBeenCalled();
+});
+
+it.each(["夜にやる", "明日の朝やる"])("聞き返しの前の「%s」を踏まえて、今日の朝に読み替えない", async text => {
+  const { turn } = await brief("action");
+  const first = human(text);
+  const question = await turn(first);
+  const reply = await turn(first, character(question.text), human("9時15分"));
+  expect(reply.text).not.toContain("今日9時15分から");
+  expect(reply.text).toContain("締切");
+});
+
+it.each(["終わったかも", "しつこい"])("「%s」の確認に対する否定を、行動の断りと混同しない", async text => {
+  const { turn, records } = await brief("action");
+  const first = human(text);
+  const question = await turn(first);
+  const reply = await turn(first, character(question.text), human("いいえ"));
+  expect(records()[1]?.declined).toBeUndefined();
+  expect(reply.text).not.toMatch(/ありがとう|通知だけ/u);
 });

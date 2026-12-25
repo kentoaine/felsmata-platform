@@ -95,8 +95,13 @@ async function scenario(approve: boolean | string = true) {
   if (approve) {
     const note = await readAnswer(await requestBrain(bindings, [first, character(offer.text), human(reply)], callBrainToken));
     const args = note.tools[0]?.function;
-    assert(args?.name === "note_item");
-    expect(JSON.parse(args.arguments)).toMatchObject({ candidateId: candidate.id });
+    if (reply === "うーん") {
+      expect(note.tools).toEqual([]);
+      expect(note.text).toContain("この時間でいい？");
+    } else {
+      assert(args?.name === "note_item");
+      expect(JSON.parse(args.arguments)).toMatchObject({ candidateId: candidate.id });
+    }
   }
   expect(db.mock.calls.every(([url]) => url.hostname === "api.openai.com")).toBe(true);
   expect(effects).toEqual([]);
@@ -114,12 +119,15 @@ async function scenario(approve: boolean | string = true) {
   return { task, candidate, calls, sendFinish, finish, apply, stored, session, noted, transcript, modelBodies, db, callBrainToken, profile };
 }
 
-it.each(["うん、いいよ", "うーん"])("通常通話でも提案への返事「%s」を反映前の確認に残す", async reply => {
+it.each(["うん、いいよ", "うーん"])("通常通話で提案への返事「%s」が明確な承諾のときだけ確認に残す", async reply => {
   const { task, candidate, finish } = await scenario(reply);
   const items = await finish();
-  expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({ accepted: null, detail: { candidateId: candidate.id, ...candidate.effect } });
-  expect(items[0]?.detail.needsConfirmation).toBe(reply === "うーん" ? true : undefined);
+  if (reply === "うーん") expect(items).toEqual([]);
+  else {
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ accepted: null, detail: { candidateId: candidate.id, ...candidate.effect } });
+    expect(items[0]?.detail.needsConfirmation).toBeUndefined();
+  }
   expect(task.planned_at).toBeNull();
 });
 
