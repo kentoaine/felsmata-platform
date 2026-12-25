@@ -50,13 +50,18 @@ export function agreement(text: string): Intent {
   return agrees(value) ? "yes" : "no";
 }
 
-const retract = /^(?:やっぱり?)?(?:(?:(?:今|さっき)の(?:案)?|それ|この案|その案)(?:は|を)?(?:やっぱり?)?)?(?:やめ(?:る|て|ます|とく)|なし|無し|キャンセル(?:する|して)?|取り?消(?:す|し|して)|撤回(?:する|して)?|保留|変更|無理|しない|やらない)(?:で|にして|にする|ください|ね|よ)?$/u;
-const reconsider = /^(?:待って|ちょっと待って|(?:やっぱり?|それは?|その案は?|(?:さっき|今)の(?:案)?は?)(?:ちょっと|迷う|考え直したい|やめようかな|やめるかも|やめたい|取り?消そうか迷ってい?る|違う|なしでいいかな|どうしよう))$/u;
+const priorOffer = /^(?:(?:今|さっき)の(?:案)?|それ|この案|その案)(?:は|を)?(?:やっぱり?)?/u;
+const retract = /^(?:やめ(?:る|て|ます|とく)|なし|無し|キャンセル(?:する|して)?|取り?消(?:す|し|して)|撤回(?:する|して)?|保留|変更|無理|しない|やらない)(?:で|にして|にする|ください|ね|よ)?$/u;
+const reconsider = /^(?:待って|ちょっと待って|迷う|考え直したい|やめようかな|やめたい|取り?消そうか迷ってい?る|なしでいいかな|どうしよう)$/u;
 
 export function cancellation(text: string, consecutive: boolean): Intent {
   const value = replyText(text);
-  if (retract.test(value) || (consecutive && /^(?:いいえ|ううん|違う|ちがう)$/u.test(value))) return "yes";
-  return reconsider.test(value.replace(/\?+$/u, "")) ? "uncertain" : "no";
+  const action = value.replace(/^やっぱり?/u, "").replace(priorOffer, "");
+  if (retract.test(action) || (consecutive && /^(?:いいえ|ううん|違う|ちがう)$/u.test(value))) return "yes";
+  const words = action.replace(/\?+$/u, "");
+  if (action !== value && /^(?:ちょっと|違う)$/u.test(words)) return "uncertain";
+  if (reconsider.test(words) || retract.test(words.replace(/(?:かな|かも(?:しれない)?)$/u, ""))) return "uncertain";
+  return "no";
 }
 
 export function shortReply(text: string, title?: string) {
