@@ -254,6 +254,28 @@ it("送信は確かめた投稿先に1回だけ、送り主の表示名を付け
   expect(provider).toHaveBeenCalledOnce();
 });
 
+it.each([1, 3])("会議の完了記録が %i 回失敗しても投稿を繰り返さず、完了記録だけを再試行する", async failures => {
+  const meeting = {
+    title: "進行の相談", start_at: "2026-12-29T14:30:00Z", end_at: "2026-12-29T15:30:00Z", action_id: crypto.randomUUID(),
+  };
+  const input = { ...message(), meetingId: crypto.randomUUID(), kind: "async" };
+  const { db, provider } = mockServices({ ...sending, ...begun("send", { meeting }) }, Response.json({ ok: true }));
+  const respond = db.getMockImplementation();
+  if (!respond) throw new Error("missing DB fixture");
+  let attempts = 0;
+  db.mockImplementation((url, init) => {
+    if (url.pathname.endsWith("/fm_group_connector_send_finish") && ++attempts <= failures) {
+      return new Response(null, { status: 503 });
+    }
+    return respond(url, init);
+  });
+  const res = await send("POST", base + "/messages", input);
+  expect(res.status).toBe(failures === 1 ? 204 : 502);
+  expect(attempts).toBe(failures === 1 ? 2 : 3);
+  expect(provider).toHaveBeenCalledOnce();
+  expect(finishResult(db)).toBe("sent");
+});
+
 it("会議付きの連絡は題名・日時を示し、受信者自身の出欠を確認してから変えるボタンを付ける", async () => {
   const meeting = {
     title: "進行の相談", start_at: "2026-12-29T14:30:00Z", end_at: "2026-12-29T15:30:00Z", action_id: crypto.randomUUID(),

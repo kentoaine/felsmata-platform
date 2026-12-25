@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { sha256Hex } from "../src/hash";
 import { app } from "../src/index";
+import { encryptToken } from "../src/slack";
 import { background, env, fakeDb, request, web } from "./group-request";
 
 const signingSecret = crypto.randomUUID();
@@ -104,39 +105,97 @@ it("署名があっても壊れたイベント・フォームや別のコマン�
   expect(reply).not.toHaveBeenCalled();
 });
 
-it("イベントはアプリ削除の時刻とワークスペースだけ DB に渡し、他のイベントに応答する", async () => {
+const callback = (event: object, id = "Ev1") => JSON.stringify({
+  type: "event_callback", team_id: "T1", event_id: id, event_time: seconds() + 1, event,
+});
+const removed = { type: "app_uninstalled" };
+const revoked = { type: "tokens_revoked", tokens: { bot: ["U1"], oauth: ["U2"] } };
+const eventTargets = "/rest/v1/rpc/fm_group_connector_slack_event_targets";
+const uninstall = "/rest/v1/rpc/fm_group_connector_slack_uninstall";
+
+it("イベント ID のない削除を拒否し、ユーザーだけの失効や他のイベントでは接続に触れない", async () => {
   const { service } = mockSlack();
-  const event = (type: string) => JSON.stringify({ type: "event_callback", team_id: "T1", event_time: 1798160400, event: { type } });
-  expect((await post("events", event("app_mention"))).status).toBe(200);
+  expect((await post("events", callback(removed, ""))).status).toBe(400);
+  expect((await post("events", callback({ type: "app_mention" }))).status).toBe(200);
+  for (const tokens of [{ oauth: ["U2"] }, { bot: [], oauth: ["U2"] }]) {
+    expect((await post("events", callback({ type: "tokens_revoked", tokens }))).status).toBe(200);
+  }
   expect(service).not.toHaveBeenCalled();
-  expect((await post("events", event("app_uninstalled"))).status).toBe(200);
-  expect(service).toHaveBeenCalledOnce();
-  expect(service.mock.calls[0]?.[0].pathname).toBe("/rest/v1/rpc/fm_group_connector_slack_uninstall");
-  expect(service.mock.calls[0]?.[1].body).toBe(JSON.stringify({ p_workspace_id: "T1", p_event_at: new Date(1798160400000).toISOString() }));
+});
+
+async function eventFixture(auth: Response) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const config = {
+    SLACK_CLIENT_ID: "client", SLACK_CLIENT_SECRET: crypto.randomUUID(), SLACK_TOKEN_KEY: btoa(String.fromCharCode(...bytes)),
+  };
+  const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt"]);
+  const token = crypto.randomUUID();
+  const token_cipher = await encryptToken(key, groupId, { workspaceId: "T1", token });
+  const target = { group_id: groupId, revision: 3, token_cipher };
+  const { service } = mockSlack([target]);
+  const dbFetch = fetch;
+  const probe = vi.fn((url: string, init: RequestInit) => {
+    expect(url).toBe("https://slack.com/api/auth.test");
+    expect(init.redirect).toBe("error");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer " + token);
+    return auth;
+  });
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => new URL(url).origin === env.SUPABASE_URL
+    ? dbFetch(url, init) : Promise.resolve(probe(url, init)));
+  return { config, probe, service };
+}
+
+it.each([removed, revoked])("$type は失効した Bot の接続だけをイベント ID と版で無効にする", async event => {
+  const { service, config, probe } = await eventFixture(Response.json({ ok: false, error: "token_revoked" }));
+  const body = callback(event);
+  expect((await post("events", body, { config })).status).toBe(200);
+  expect(service.mock.calls.map(([url]) => url.pathname)).toEqual([eventTargets, uninstall]);
+  expect(jsonBody(service.mock.calls[0]?.[1])).toEqual({
+    p_workspace_id: "T1", p_event_id: "Ev1", p_bot_user_ids: event.type === "tokens_revoked" ? ["U1"] : null,
+  });
+  expect(jsonBody(service.mock.calls[1]?.[1])).toEqual({
+    p_workspace_id: "T1", p_event_id: "Ev1", p_revoked: [{ group_id: groupId, revision: 3 }],
+  });
+  service.mockReturnValueOnce(Response.json(null));
+  expect((await post("events", body, { config })).status).toBe(200);
+  expect(probe).toHaveBeenCalledOnce();
+  expect(service.mock.calls.map(([url]) => url.pathname)).toEqual([eventTargets, uninstall, eventTargets]);
+});
+
+it.each([removed, revoked])("$type が1秒進んで届いても再導入済みの有効な接続を切らない", async event => {
+  const { service, config, probe } = await eventFixture(Response.json({ ok: true, team_id: "T1", user_id: "U1" }));
+  expect((await post("events", callback(event), { config })).status).toBe(200);
+  expect(probe).toHaveBeenCalledOnce();
+  expect(jsonBody(service.mock.calls[1]?.[1])).toEqual({ p_workspace_id: "T1", p_event_id: "Ev1", p_revoked: [] });
+});
+
+it("Slack の照会が失敗したらイベントを処理済みにせず再送を受け付ける", async () => {
+  const { service, config } = await eventFixture(new Response(null, { status: 503 }));
+  expect((await post("events", callback(removed), { config })).status).toBe(502);
+  expect(service.mock.calls.map(([url]) => url.pathname)).toEqual([eventTargets]);
 });
 
 const ephemeral = z.strictObject({ response_type: z.literal("ephemeral"), replace_original: z.literal(false), text: z.string() });
 const params = z.strictObject({
   p_workspace_id: z.literal("T1"), p_channel_id: z.literal("C2"), p_slack_user_id: z.literal("U3"),
   p_action: z.string(), p_reference: z.uuid().nullable(), p_action_at: z.string().nullable(),
-  p_code_hash: z.string().regex(/^[a-f0-9]{64}$/u),
 });
 
 it.each([["commands", command], ["interactions", interaction()]])(
-  "未連携の %s に本人だけが読めるリンクを発行し、DB にはハッシュだけを渡す", async (path, body) => {
+  "未連携の %s にはコードを発行せず本人だけに設定を案内する", async (path, body) => {
     const { service } = mockSlack({ status: "link", group_id: groupId });
     const res = await post(path, body);
     expect(res.status).toBe(200);
     const { text } = ephemeral.parse(await res.json());
-    const code = /#slack-link=([a-f0-9]{64})\|/u.exec(text)?.[1];
-    expect(text).toContain(web + "/t/" + groupId + "/settings#slack-link=");
+    expect(text).toContain(web + "/t/" + groupId + "/settings|");
+    expect(text).toContain("/butchingu link コード");
+    expect(text).not.toContain("#slack-link");
     expect(service.mock.calls[0]?.[0].pathname).toBe("/rest/v1/rpc/fm_group_connector_slack_action");
     const args = params.parse(jsonBody(service.mock.calls[0]?.[1]));
-    expect(args.p_code_hash).toBe(await sha256Hex(z.string().parse(code)));
     expect(args.p_reference).toBe(path === "commands" ? null : actionId);
     expect(args.p_action).toBe(path === "commands" ? "command" : "meeting_ack");
     const again = ephemeral.parse(await (await post(path, body)).json());
-    expect(again.text).not.toBe(text);
+    expect(again.text).toBe(text);
   },
 );
 
@@ -157,8 +216,9 @@ it("DM とチームを特定できないチャンネルには本人だけに使�
     const res = await post("commands", command.replace("C2", channel));
     expect(res.status).toBe(200);
     const { text } = ephemeral.parse(await res.json());
-    expect(text).toContain("送信先に設定したチャンネル");
-    expect(text).not.toContain("https://");
+    expect(text).toContain("/butchingu link コード");
+    expect(text).toContain(web + "/settings|");
+    expect(text).not.toContain(groupId);
   }
   expect(service).toHaveBeenCalledOnce();
   expect(reply).not.toHaveBeenCalled();
@@ -175,7 +235,7 @@ it.each([
   await work.finish();
   expect(service).toHaveBeenCalledOnce();
   const args = params.parse(jsonBody(service.mock.calls[0]?.[1]));
-  expect([args.p_action, args.p_reference, args.p_action_at]).toEqual([id, actionId, new Date(1798160400123).toISOString()]);
+  expect([args.p_action, args.p_reference, args.p_action_at]).toEqual([id, actionId, "2026-12-25T01:00:00.123456Z"]);
   expect(reply).toHaveBeenCalledOnce();
   const { text } = ephemeral.parse(jsonBody(reply.mock.calls[0]?.[1]));
   expect(text).toContain(label);
@@ -189,7 +249,7 @@ it("未連携ボタンもチャンネルには送らず、操作本人宛てに�
   await post("interactions", interaction({ response_url: replyUrl }), { work });
   await work.finish();
   expect(ephemeral.parse(jsonBody(reply.mock.calls[0]?.[1])).text)
-    .toContain(web + "/t/" + groupId + "/settings#slack-link=");
+    .toContain(web + "/t/" + groupId + "/settings|");
 });
 
 it("署名済みでも外部ホスト、クエリ、資格情報や別 API への返信と出欠変更を拒否", async () => {
@@ -211,22 +271,63 @@ it("回答の競合時は再処理せず、既に使えないことだけを本�
 });
 
 const link = "/v1/groups/" + groupId + "/slack/link";
-it("Web の本人確認と解除に利用者の JWT を使い、本文から Slack ID やユーザー ID を取らない", async () => {
+it("旧形式のコードや利用者を指定する本文・クエリでは連携できない", async () => {
   const db = fakeDb(null, 204);
   const code = "a".repeat(64);
-  expect((await app.request(link, { method: "POST" }, env)).status).toBe(401);
-  expect((await request("POST", link, { code, userId: crypto.randomUUID() })).status).toBe(400);
-  expect((await request("POST", link, { code: "no" })).status).toBe(400);
-  expect((await request("POST", link + "?code=" + code, { code })).status).toBe(400);
+  for (const body of [{ code }, { code, userId: crypto.randomUUID() }, { code: "no" }, {}]) {
+    expect((await request("POST", link, body)).status).toBe(400);
+  }
+  for (const method of ["GET", "POST", "DELETE"]) {
+    expect((await app.request(link, { method }, env)).status).toBe(401);
+    expect((await request(method, link + "?code=" + code)).status).toBe(400);
+  }
   expect(db).not.toHaveBeenCalled();
-  expect((await request("POST", link, { code })).status).toBe(204);
-  expect((await request("DELETE", link)).status).toBe(204);
-  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.body])).toEqual([await sha256Hex(code), null]
-    .map(hash => ["/rest/v1/rpc/fm_group_connector_slack_link", JSON.stringify({ p_group_id: groupId, p_code_hash: hash })]));
 });
 
-it("コードの失効や別チームでの使用を Web に 409 で返す", async () => {
-  fakeDb(null, 409);
-  const res = await request("POST", link, { code: "a".repeat(64) });
-  expect([res.status, await res.json()]).toEqual([409, { error: "conflict" }]);
+const issued = { code: "A2BC3DFG4H", expires_at: new Date(Date.now() + 600000).toISOString() };
+it("Web の本人だけが連携状態を読み、本文なしでコードを発行し、解除できる", async () => {
+  const db = fakeDb(issued);
+  db.mockReturnValueOnce(Response.json(false));
+  const status = await request("GET", link);
+  expect([status.status, await status.json()]).toEqual([200, { linked: false }]);
+  const issue = await request("POST", link);
+  expect([issue.status, await issue.json()]).toEqual([200, issued]);
+  db.mockReturnValueOnce(new Response(null, { status: 204 }));
+  const remove = await request("DELETE", link);
+  expect([remove.status, await remove.text()]).toEqual([204, ""]);
+  for (const res of [status, issue, remove]) expect(res.headers.get("cache-control")).toBe("no-store");
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, jsonBody(init)])).toEqual(
+    ["slack_linked", "slack_link", "slack_unlink"].map(name => ["/rest/v1/rpc/fm_group_connector_" + name, { p_group_id: groupId }]));
+});
+
+it.each(["slack_already_linked", "slack_not_connected"])("本人連携を開始できない場合は 409 %s を返す", async error => {
+  fakeDb({ error });
+  const res = await request("POST", link);
+  expect([res.status, await res.json(), res.headers.get("cache-control")]).toEqual([409, { error }, "no-store"]);
+});
+
+it.each(["D1", "C2", "G9"])("署名された link は %s からでも本人とワークスペースとコードのハッシュだけで照合する", async channel => {
+  const { service, reply } = mockSlack("linked");
+  const form = new URLSearchParams(command);
+  form.set("channel_id", channel);
+  form.set("text", "link " + issued.code.toLowerCase());
+  const res = await post("commands", form.toString());
+  expect(res.status).toBe(200);
+  const { text } = ephemeral.parse(await res.json());
+  expect(text).toContain("連携しました");
+  expect(text).not.toContain(issued.code);
+  expect(service).toHaveBeenCalledOnce();
+  expect(service.mock.calls[0]?.[0].pathname).toBe("/rest/v1/rpc/fm_group_connector_slack_accept");
+  expect(jsonBody(service.mock.calls[0]?.[1])).toEqual({
+    p_workspace_id: "T1", p_slack_user_id: "U3", p_code_hash: await sha256Hex(issued.code),
+  });
+  expect(reply).not.toHaveBeenCalled();
+});
+
+it.each([["invalid", "確認"], ["limited", "しばらく"]])("link の %s をコードや本人情報を含めず本人だけに伝える", async (result, hint) => {
+  mockSlack(result);
+  const res = await post("commands", command + "&text=link+" + issued.code);
+  const { text } = ephemeral.parse(await res.json());
+  expect(text).toContain(hint);
+  for (const value of [issued.code, groupId, "U3"]) expect(text).not.toContain(value);
 });

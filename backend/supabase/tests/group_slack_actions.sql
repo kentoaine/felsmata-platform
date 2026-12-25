@@ -24,6 +24,8 @@ begin
   return reply;
 end $$;
 
+\ir group_slack_recovery.sql
+
 do $$
 declare
   grp uuid := md5('button-group')::uuid;

@@ -58,6 +58,20 @@ async function create(extra: object = {}) {
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
+it("担当依頼が上限を超えたら作成も通知もせず 429 を返す", async () => {
+  const { user, service, post } = mocks();
+  const limit = vi.fn(() => Promise.resolve({ success: false }));
+  const work = background();
+  const res = await request("POST", path, input, { bindings: { ...bindings, GROUP_LIMITER: { limit } }, ctx: work.ctx });
+  await work.finish();
+  expect([res.status, await res.json()]).toEqual([429, { error: "rate_limited" }]);
+  expect(limit).toHaveBeenCalledWith({ key: `task-request:${userId}` });
+  expect(user).not.toHaveBeenCalled();
+  expect(service).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+  expect(work.waits).toHaveLength(0);
+});
+
 it("依頼が保存されたら設定済みの送信先でだけ宛名・タスク・期限を知らせ、Slack は本人を呼び出す", async () => {
   const { user, service, post } = mocks();
   await create();
