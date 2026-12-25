@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ConditionPage } from "../src/ConditionPage";
@@ -90,8 +90,8 @@ it.each(["hidden", "waiting"])("本人の今日の記録がない場合だけ iP
   expect(panel.textContent).toContain("共有を許可すると、チームには余力の段階だけが自動で届きます。健康の実測値は届きません。");
   expect(within(panel).getByRole("link", { name: "共有設定を開く" }).getAttribute("href")).toBe("/t/g/settings#share");
   fireEvent(document, new Event("visibilitychange"));
-  await screen.findByRole("table");
-  expect(request).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole("table")).toBeTruthy();
   expect(screen.queryByRole("region", guide)).toBeNull();
   expect(document.body.textContent).not.toContain("72");
 });
@@ -102,8 +102,8 @@ it("非公開でも同期済み、応答に欠けがあるとき、通信失敗�
   open(undefined, emptyWeek, "hidden");
   for (let pass = 1; pass <= 3; pass++) {
     if (pass > 1) fireEvent(document, new Event("visibilitychange"));
-    await screen.findByRole("table");
-    expect(request).toHaveBeenCalledTimes(pass);
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(pass));
+    expect(screen.getByRole("table")).toBeTruthy();
     expect(screen.queryByRole("region", guide)).toBeNull();
     expect(document.body.textContent).not.toContain("72");
   }
