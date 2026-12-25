@@ -106,6 +106,12 @@
 .task-editor .task-actions .task-delete { margin-inline-end: auto; }
 .task-editor h2 { font-size: var(--title); margin-bottom: 16px; }
 .task-editor fieldset, .share-options { border: 0; padding: 0; margin: 0; min-width: 0; }
+.task-editor[open]:has(.task-edit-form) { display: flex; flex-direction: column; padding: 0; }
+.task-edit-form { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+.task-edit-form .task-fields { min-height: 0; padding: 24px; overflow-y: auto; scroll-padding-block: 24px; }
+.task-edit-form .task-fields h2 { margin: 0; }
+.task-edit-form .task-editor-actions { padding: 12px 24px 20px; border-top: 1px solid var(--line); }
+.task-editor-actions :is(small, p) { flex-basis: 100%; }
 .task-fields, .task-fields > label, .task-dates label { display: grid; gap: 6px; }
 .task-fields { gap: 16px; }
 .team-create { max-width: 480px; }

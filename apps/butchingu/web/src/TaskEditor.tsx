@@ -20,9 +20,16 @@ function Choices<T extends string>({ label, options, value, change, disabled }: 
 export function TaskEditor({ task, dates, kind: initialKind, groupId, userId, members, types, repository, readOnly,
   pendingRequest, onClose, onSaved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const movedDate = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     const element = dialog.current;
     element?.showModal();
+    const field = movedDate.current;
+    field?.focus({ preventScroll: true });
+    if (field && fields.current && fields.current.scrollHeight > fields.current.clientHeight) {
+      field.scrollIntoView({ block: "center" });
+    }
     return () => element?.close();
   }, []);
   const [saved, setSaved] = useState(task);
@@ -125,8 +132,8 @@ export function TaskEditor({ task, dates, kind: initialKind, groupId, userId, me
     event.preventDefault();
     if (!busy) close();
   }}>
-    <h2 id="task-editor-title">{deleting ? "タスクを削除しますか" : saved?.title ?? "タスクを追加"}</h2>
     {deleting && saved ? <fieldset className="task-fields" disabled={busy}>
+      <h2 id="task-editor-title">タスクを削除しますか</h2>
       <strong>{saved.title}</strong>
       <p>グループから削除します。この操作は取り消せません。</p>
       {pendingRequest && <small>返答待ちの依頼も取り消されます。</small>}
@@ -135,8 +142,9 @@ export function TaskEditor({ task, dates, kind: initialKind, groupId, userId, me
         <button type="button" autoFocus onClick={close}>戻る</button>
         <button type="button" onClick={() => void remove()}>削除する</button>
       </div>
-    </fieldset> : <form onSubmit={event => void save(event)}>
-      <fieldset className="task-fields" disabled={busy}>
+    </fieldset> : <form className="task-edit-form" onSubmit={event => void save(event)}>
+      <fieldset ref={fields} className="task-fields" disabled={busy}>
+        <h2 id="task-editor-title">{saved?.title ?? "タスクを追加"}</h2>
         {canEdit ? <>
           <label>題名<input required value={title} onChange={event => setTitle(event.target.value)} aria-invalid={tooLong} /></label>
           {tooLong && <small role="alert">題名は120字以内で入力してください。</small>}
@@ -145,11 +153,12 @@ export function TaskEditor({ task, dates, kind: initialKind, groupId, userId, me
         </> : <p>{kind === "team" ? "チーム" : "個人"} · {types.find(type => type.id === typeId)?.name}</p>}
         {task && dates && <small>移動前の{task.startAt ? `期間 ${task.startAt} 〜 ${task.dueAt}` : `期限 ${task.dueAt}`}</small>}
         <div className="task-dates">
-          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEdit} onChange={event => setStart(event.target.value)} /></label>
-          <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEdit} onChange={event => setDue(event.target.value)} /></label>
+          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEdit}
+            ref={dates?.startAt ? movedDate : undefined} onChange={event => setStart(event.target.value)} /></label>
+          <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEdit}
+            ref={dates && !dates.startAt ? movedDate : undefined} onChange={event => setDue(event.target.value)} /></label>
         </div>
         {reversed && <small role="alert">開始日は期限以前の日付を選んでください。</small>}
-        {pendingRequest && !readOnly && <small>返答待ちの依頼があります。担当を決めるかタスクを変更して保存すると、この依頼は取り消されます。</small>}
         {kind === "team" ? <fieldset className="task-choices" disabled={!canAssign}><legend>担当</legend>
           {members.map(person => <label key={person.id}><input type="checkbox" checked={assigned.includes(person.id)}
             onChange={event => setAssigned(event.target.checked ? [...assigned, person.id] : assigned.filter(id => id !== person.id))} />{person.name}</label>)}
@@ -162,12 +171,14 @@ export function TaskEditor({ task, dates, kind: initialKind, groupId, userId, me
             {planFailed && <span role="alert">Inbox に入れられませんでした。</span>}
             <button type="button" aria-describedby="task-plan-note" onClick={() => void plan()}>{planFailed ? "再試行" : "FELSMATA の Inbox に入れる"}</button>
           </div>)}
+      </fieldset>
+      <fieldset className="task-actions task-editor-actions" disabled={busy}>
+        {pendingRequest && !readOnly && <small id="task-request-warning">返答待ちの依頼があります。担当を決めるかタスクを変更して保存すると、この依頼は取り消されます。</small>}
         {error && <p role="alert">{error}</p>}
-        <div className="task-actions">
-          {saved && canEdit && <button type="button" className="task-delete" onClick={() => { setError(""); setDeleting(true); }}>削除</button>}
-          <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>
-          {(canStatus || canAssign) && <button className="primary" disabled={!valid}>{saved ? "保存" : "追加する"}</button>}
-        </div>
+        {saved && canEdit && <button type="button" className="task-delete" onClick={() => { setError(""); setDeleting(true); }}>削除</button>}
+        <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>
+        {(canStatus || canAssign) && <button className="primary" disabled={!valid}
+          aria-describedby={pendingRequest ? "task-request-warning" : undefined}>{saved ? "保存" : "追加する"}</button>}
       </fieldset>
     </form>}
   </dialog>;

@@ -74,6 +74,7 @@ it("ガントの左右キーで期間をずらし、取り消しと保存を選�
   fireEvent.keyDown(bar, { key: "ArrowRight" });
   fireEvent.keyDown(bar, { key: "ArrowRight" });
   fireEvent.keyDown(bar, { key: "Enter" });
+  expect(document.activeElement).toBe(screen.getByLabelText("開始日"));
   expect(screen.getByLabelText<HTMLInputElement>("開始日").value).toBe("2028-01-02");
   expect(screen.getByLabelText<HTMLInputElement>("期限").value).toBe("2028-01-03");
   expect(repository.update).not.toHaveBeenCalled();
@@ -96,6 +97,7 @@ it("期限だけの印はドラッグ後も開始日を設けず、キャンセ�
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.pointerDown(bar, start);
   fireEvent.pointerUp(bar, { ...start, clientX: 50 });
+  expect(document.activeElement).toBe(screen.getByLabelText("期限"));
   expect(screen.getByLabelText<HTMLInputElement>("開始日").value).toBe("");
   expect(screen.getByLabelText<HTMLInputElement>("期限").value).toBe("2027-12-31");
   click("閉じる");
