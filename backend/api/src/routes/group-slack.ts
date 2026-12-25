@@ -10,7 +10,7 @@ import { sha256Hex } from "../hash";
 import { HttpError } from "../http";
 import { slackButton, slackChannelId, slackUserId, verifiedSlackBody, type SlackAction } from "../slack";
 
-const link = "/:groupId/slack/link";
+export const slackLinkPath = "/:groupId/slack/link";
 const emptyBody = bodyLimit({ maxSize: 0, onError: c => c.json({ error: "invalid_input" }, 400) });
 const linkCode = z.union([
   z.strictObject({ code: z.string().regex(/^[A-HJ-NP-Z2-9]{10}$/u), expires_at: z.iso.datetime({ offset: true }) }),
@@ -18,20 +18,20 @@ const linkCode = z.union([
 ]);
 const noQuery = validate("query", z.strictObject({}));
 export const groupSlack = new Hono<AppEnv>()
-  .get(link, noStore, validate("param", groupParam), noQuery, async c => {
+  .get(slackLinkPath, validate("param", groupParam), noQuery, async c => {
     const linked = await c.var.db.rpc("fm_group_connector_slack_linked", {
       p_group_id: c.req.valid("param").groupId,
     }, z.boolean());
     return c.json({ linked });
   })
-  .post(link, noStore, validate("param", groupParam), noQuery, emptyBody, async c => {
+  .post(slackLinkPath, validate("param", groupParam), noQuery, emptyBody, async c => {
     const issued = await c.var.db.rpc("fm_group_connector_slack_link", {
       p_group_id: c.req.valid("param").groupId,
     }, linkCode);
     if ("error" in issued) throw new HttpError(409, issued.error);
     return c.json(issued);
   })
-  .delete(link, noStore, validate("param", groupParam), noQuery, async c => {
+  .delete(slackLinkPath, validate("param", groupParam), noQuery, async c => {
     await c.var.db.rpc("fm_group_connector_slack_unlink", {
       p_group_id: c.req.valid("param").groupId,
     }, z.unknown());

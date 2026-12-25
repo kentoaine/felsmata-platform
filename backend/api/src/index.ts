@@ -20,7 +20,7 @@ import { groupNotices } from "./routes/group-notices";
 import { groups } from "./routes/groups";
 import { groupConnectors, lineWebhook } from "./routes/group-connectors";
 import { groupShares } from "./routes/group-shares";
-import { groupSlack, slackWebhook } from "./routes/group-slack";
+import { groupSlack, slackLinkPath, slackWebhook } from "./routes/group-slack";
 import { groupTasks } from "./routes/group-tasks";
 import { ingestions } from "./routes/ingestions";
 import { agentIntroductions } from "./routes/agent-introductions";
@@ -71,6 +71,7 @@ function ownDataForWeb(methods: string[]): MiddlewareHandler<AppEnv> {
 const v1 = new Hono<AppEnv>()
   .use(`/groups${consentPath}`, noStore)
   .use(`/groups${draftPath}`, noStore)
+  .use(`/groups${slackLinkPath}`, noStore)
   .use("/groups/*", cors({
     origin: butchinguWebOrigin,
     allowHeaders: ["Authorization", "Content-Type"],
