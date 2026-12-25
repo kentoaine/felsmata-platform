@@ -164,12 +164,12 @@ export function refreshCandidate(plan: CheckedPlan, candidate: CallCandidate) {
 
 export function asksToPostpone(text: string, tasks: readonly { title: string }[]) {
   const value = compact(text).replace(/[。!]+$/u, "");
-  if (/[?]|ない|ません|なかった|だった|昨日|取り消|撤回|(?:締め?切り?|納期|期限)(?:を|は|が)/u.test(value)) return false;
+  if (/[?]|ない|ません|なかった|だった|たんだ|昨日|取り消|撤回|(?:締め?切り?|納期|期限)(?:を|は|が)/u.test(value)) return false;
+  if (!value.match(dateWord) && !/分後|時間後|\d時|\d:\d/u.test(value)) return false;
   const named = tasks.some(t => t.title && t.title !== "作業" && value.includes(compact(t.title)));
-  if (!named && !/(?:それ|これ)(?:を|は|だけ|[、,])/u.test(value)) return false;
+  if (tasks.length !== 1 && !named && !/(?:それ|これ)(?:を|は|だけ|[、,])/u.test(value)) return false;
   if (/(?:先送り|後回し|延期)に?(?:する|して|したい|します)(?:ね|よ|です|ください)?$/u.test(value)) return true;
-  return (!!value.match(dateWord) || /分後|時間後|\d時|\d:\d/u.test(value))
-    && /(?:に|まで)(?:(?:回|ずら|移|動か|延ば)(?:す|して|したい|します)|遅らせ(?:る|て|たい)|(?:変更)?(?:する|して|したい|します))(?:ね|よ|です|ください)?$/u.test(value);
+  return /(?:(?:に|から)始め(?:る|て|たい|ます)|(?:に|まで)(?:(?:回|ずら|移|動か|延ば)(?:す|して|したい|します)|遅らせ(?:る|て|たい)|(?:変更)?(?:する|して|したい|します)))(?:ね|よ|です|ください)?$/u.test(value);
 }
 
 function deferredUntil(text: string, engine: EngineInput) {

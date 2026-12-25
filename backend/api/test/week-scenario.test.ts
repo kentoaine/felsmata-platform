@@ -335,7 +335,7 @@ describe.sequential("金曜17時締切のレポートを相談して進める一
     expect(scheduled).toEqual([first.at + wait, second.at + wait, last.at + wait]);
     expect(scheduled).not.toContain(optional.at + wait);
     await api.advance(first.at);
-    expect(api.sent.some(r => r.push === "alert" && r.at < first.at && r.body.includes("間に合いそう"))).toBe(true);
+    expect(api.sent.filter(r => r.push === "alert" && r.at < first.at)).toEqual([]);
     expect(rings()).toEqual([]);
     await api.advance(first.at + wait - 1);
     expect(rings()).toEqual([]);

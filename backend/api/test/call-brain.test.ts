@@ -160,8 +160,9 @@ it.each([
   "先送りしたくない", "後回しにはしないよ", "今日はやめないよ", "今日は休講だった", "今日は休みだったよ", "10時に間に合わなかった",
   "明日に変更になった会議がある", "明日で大丈夫？", "昨日の3時から始めたんだ",
   "原稿を先送りしたくない", "原稿を明日に移した", "原稿を明日にずらせる？", "それを後回しにしなかった", "これを明日に回すのかな",
-  "明日に回すとどうなる？", "明日で間に合う？", "1時間後にずらせる？", "明日に回したい", "それは明日に変更になった会議の話",
-])("否定・過去・質問・対象がない発言では先送りを決めつけない %s", async text => {
+  "明日に回すとどうなる？", "明日で間に合う？", "1時間後にずらせる？", "それは明日に変更になった会議の話",
+  "それを後回しにする", "明日17時から始めたくない", "今日9時から始めたんだ", "明日17時から始めても大丈夫？",
+])("タスクが1件でも否定・過去・質問・日時がない発言では先送りを決めつけない %s", async text => {
   const { turn, records } = await liveCall();
   const model = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelText("どこが気になる？"));
   const answer = await turn(human(text));
@@ -171,7 +172,8 @@ it.each([
   expect(records()[0]?.metrics.tools).toEqual([]);
 });
 
-it.each(["原稿を明日に回す", "原稿をあしたにしたい", "それを後回しにする", "これを1時間後にずらして"])(
+it.each(["原稿を明日に回す", "原稿をあしたにしたい", "これを1時間後にずらして",
+  "明日17時から始めたい", "明日に回したい", "明日にする", "明日にして", "明日に延ばしたい"])(
   "対象と動かす意思があるときだけ、モデルを待たずに先送りを試算する %s", async text => {
     const { turn, records } = await liveCall();
     const model = vi.spyOn(globalThis, "fetch").mockResolvedValue(modelText("いいよ。"));
@@ -183,19 +185,17 @@ it.each(["原稿を明日に回す", "原稿をあしたにしたい", "それ�
     expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
   });
 
-it("先送りする作業が決まらなければどれかを一度尋ね、題名が一つに絞れたときだけ計算する", async () => {
+it("複数の作業から一つに決まらない発話はモデルに任せ、題名が一つに絞れたときだけ計算する", async () => {
   const session = await exampleSession();
   session.tasks.push({ id: crypto.randomUUID(), title: "仕分け" });
   const { turn, records } = await liveCall(false, session);
-  const model = vi.spyOn(globalThis, "fetch");
-  const when = human("それを明日に回したい");
-  const question = await turn(when);
-  expect(question.text).toContain("どの作業");
-  expect((await turn(human("原稿と仕分けを明日に回す"))).text).toContain("どの作業");
+  const model = vi.spyOn(globalThis, "fetch").mockImplementation(() => Promise.resolve(modelText("どの作業を動かしたい？")));
+  for (const text of ["明日17時から始めたい", "明日に回したい", "それを明日に回したい", "原稿と仕分けを明日に回す"]) {
+    expect((await turn(human(text))).text).toContain("どの作業");
+  }
   expect((await turn(human("原稿を明日に回す"))).text).toContain("分足りない");
-  expect((await turn(when, character(question.text), human("原稿。"))).text).toContain("分足りない");
-  expect(records().map(item => item.metrics.tools.length)).toEqual([0, 0, 1, 1]);
-  expect(model).not.toHaveBeenCalled();
+  expect(records().map(item => item.metrics.tools.length)).toEqual([0, 0, 0, 0, 1]);
+  expect(model).toHaveBeenCalledTimes(4);
 });
 
 it("不明な名前と壊れた引数を直せる形で返し、道具を2段で止める", async () => {

@@ -4,7 +4,7 @@ import { asksToPostpone } from "./call-brain-plan";
 import { providerConfig, streamChat, type ChatInput, type FunctionCall } from "./call-brain-provider";
 import { preparedContext } from "./call-brain-session";
 import { closeShort, requestsQuiet, shortTurn, wantsToEnd } from "./call-brain-short";
-import { CHECKING, LATER, splitSentences } from "./call-brain-speech";
+import { CHECKING, splitSentences } from "./call-brain-speech";
 import { findKnown } from "./call-brain-tools";
 import { compact } from "./placement-rule";
 
@@ -68,28 +68,18 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
   return call;
 }
 
-const WHICH_TASK = "どの作業を動かしたい？";
-
 async function conversation(answer: Answer) {
   const { call, history, request, signal } = answer.input;
-  const previous = history.lines.at(-3);
-  const afterQuestion = !history.unknown && history.lines.at(-2)?.content.endsWith(WHICH_TASK) && previous?.role === "user";
-  const requestText = asksToPostpone(history.latest, call.tasks) ? history.latest
-    : afterQuestion && asksToPostpone(previous.content, call.tasks) && call.tasks.some(t => compact(t.title) === compact(history.latest).replace(/[。!]+$/u, ""))
-      ? previous.content : undefined;
-  if (requestText) {
+  if (asksToPostpone(history.latest, call.tasks)) {
     const text = compact(history.latest);
     const named = call.tasks.filter(t => t.title !== "作業" && text.includes(compact(t.title)));
     const lastId = history.delivered.at(-1)?.proposal?.taskId;
     const matches = named.length ? named : call.tasks.length === 1 ? call.tasks : call.tasks.filter(t => t.id === lastId);
     const task = matches.length === 1 ? matches[0] : undefined;
     if (task) {
-      await answer.use("try_plan", { kind: "postpone", task: "t" + String(call.tasks.indexOf(task) + 1) }, requestText);
-    } else {
-      answer.acknowledge();
-      answer.say(call.tasks.length ? WHICH_TASK : LATER);
+      await answer.use("try_plan", { kind: "postpone", task: "t" + String(call.tasks.indexOf(task) + 1) });
+      return;
     }
-    return;
   }
   const chat: ChatInput = {
     instructions, prepared: preparedContext(call), lines: history.lines.slice(-16), exchanges: [],
