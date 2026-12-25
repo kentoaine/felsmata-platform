@@ -46,6 +46,61 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+function scheduleDb(enabled = true) {
+  const profile = {
+    onboarded_at: iso(-1), ring_for_calls: enabled, wake_minutes: 450, evening_call_minutes: null, morning_call_auto: false,
+  };
+  return fakeDb(new Map<string, unknown>([["fm_profiles", [profile]], ["fm_tasks", []]]));
+}
+
+describe("端末からの同期", () => {
+  it.each([true, false])("予定前の種類は申告した端末にだけ送る。登録時に端末 ID あり %s", async supported => {
+    vi.useFakeTimers({ toFake: ["Date"], now: start });
+    const { object } = scheduler(await env("SCHEDULE"));
+    const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+    const put = (path: string, body: object) => request("PUT", "/v1/" + path, body, { bindings });
+    scheduleDb();
+    expect((await put("devices/voip", { token, deviceId: supported ? deviceId : undefined })).status).toBe(204);
+    expect((await put("devices/push", { token: "cd".repeat(32) })).status).toBe(204);
+    const body = { ...rules({ morningMinutes: null }), busy: [event], ladder: { beforeEventDeviceId: deviceId } };
+    expect(await (await put("calls/schedule", body)).json()).toEqual({ calls: [{ at: iso(60), kind: "checkin" }] });
+    const apple = apns(200);
+    vi.setSystemTime(at(60));
+    await object.alarm();
+    expect(apple).toHaveBeenCalledOnce();
+    const init = apple.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get("apns-push-type")).toBe(supported ? "voip" : "alert");
+    if (typeof init?.body !== "string") throw new Error("missing_body");
+    expect(init.body.includes("before_event")).toBe(supported);
+    scheduleDb(false);
+    expect(await (await put("calls/schedule", { ...body, busy: [{ start: iso(180), end: iso(210) }] })).json())
+      .toEqual({ calls: [] });
+  });
+
+  it("規則の同期と合意の読み直しを経ても順調の通知と悪化の電話は1日1度ずつ。余計な本文は拒否する", async () => {
+    const { object, bindings } = await setup();
+    const sync = (view: object) => request("PUT", "/v1/calls/schedule",
+      { ...rules({ morningMinutes: null }), ladder: { plan: view } }, { bindings });
+    const db = scheduleDb();
+    expect((await sync({ ...plan, blocks: [{ ...block, title: "自由文" }] })).status).toBe(400);
+    expect((await sync({ ...plan, capacity: 50 })).status).toBe(400);
+    expect(db).not.toHaveBeenCalled();
+    const results = [];
+    for (const [index, level] of ["ok", "ok", "short", "short", "ok", "short"].entries()) {
+      vi.setSystemTime(at(index * 60));
+      scheduleDb();
+      const res = await sync({ date, blocks: [], outlooks: [{ ...outlook, outlook: level }] });
+      expect(res.status).toBe(200);
+      const apple = apns(200);
+      vi.setSystemTime(Date.now() + 1000);
+      await object.alarm();
+      results.push(...apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type")));
+      if (level === "short") await object.answered("checkin");
+    }
+    expect(results).toEqual(["alert", "voip"]);
+  });
+});
+
 it("APNs は予定の前も合図だけ。通常通知には個人の予定・行動・理由を載せず、持ち越さない", async () => {
   const apple = apns(200);
   const bindings = await env("BEFORE");
@@ -98,6 +153,17 @@ describe("アラームの重複と配信結果", () => {
 });
 
 describe("利用者ごとの予約と配信", () => {
+  it("応答が続いても短い通話は1日3回まで。44分後は通知にし、45分後は電話に戻す", async () => {
+    const times = [10, 54, 55, 100, 145];
+    const busy = times.map(offset => ({ start: iso(offset + 30), end: iso(offset + 35) }));
+    const { object, types, wake } = await setup({ busy, ladder: { beforeEventDeviceId: deviceId } });
+    for (const time of times) {
+      await wake(time);
+      if (types().at(-1) === "voip") await object.answered("checkin");
+    }
+    expect(types()).toEqual(["voip", "alert", "voip", "voip", "alert"]);
+  });
+
   it("質問がない日も許可済みの予定だけ30分前に電話する。古い状態画面では既存の種類を返す", async () => {
     const { object, apple, wake } = await setup({ busy: [event], aiConsent: true, ladder: { beforeEventDeviceId: deviceId } });
     expect(await object.scheduled()).toEqual([{ at: iso(60), kind: "checkin" }]);
