@@ -34,6 +34,14 @@ struct CallStartResponse: Decodable {
     var slotContext: CallSlotContext?
     var shortCallKind: String?
     var callBrainToken: String?
+
+    var voiceVariables: [String: String] {
+        variables.filter { name, value in
+            guard name != "call_token", name != "callBrainToken" else { return false }
+            guard let callBrainToken, !callBrainToken.isEmpty else { return true }
+            return !value.contains(callBrainToken)
+        }
+    }
 }
 
 struct NotedItem: Codable, Equatable {
@@ -42,6 +50,7 @@ struct NotedItem: Codable, Equatable {
     /// キャラクターが拾った締切と始める時刻（「2026-12-15」「2026-12-12 19:00」）。日付への直しは backend が本人のタイムゾーンで行う。
     var dueAt: String?
     var startAt: String?
+    var candidateId: UUID?
 }
 
 struct CallFinishInput: Encodable {
@@ -78,6 +87,7 @@ struct CallDTO: Codable, Equatable, Identifiable {
 }
 
 struct CallItemDetail: Codable, Equatable {
+    var candidateId: UUID?
     var minutes: Int?
     var actionCount: Int?
     var dueAt: String?

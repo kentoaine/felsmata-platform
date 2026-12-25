@@ -239,7 +239,9 @@ struct CallSessionView: View {
 
             let count = session.items.filter { $0.canApply && $0.on }.count
             if canApply {
-                reviewButton(session.selectionLocked ? "もう一度保存" : "\(count)", symbol: "checkmark") {
+                let verified = session.items.contains { $0.on && $0.candidateID != nil }
+                let accept = verified ? "はい、\(count)件を反映" : "\(count)"
+                reviewButton(session.selectionLocked ? "もう一度保存" : accept, symbol: "checkmark") {
                     Task {
                         guard await session.apply(), session.decomposeFailedCount == 0 else { return }
                         showTasks()

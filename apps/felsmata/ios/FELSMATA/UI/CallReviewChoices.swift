@@ -9,9 +9,12 @@ struct CallReviewChoices: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if session.items.contains(where: { $0.candidateID != nil }) {
+                reviewSection("検査済みの案", symbol: "checkmark.seal", color: Theme.action) { $0.candidateID != nil }
+            }
             ForEach(ReviewGroup.allCases, id: \.self) { group in
                 let belongs = { (item: ReviewItem) in
-                    item.group == group && !item.isWorkStyle && item.callRule == nil && !item.isPlacement
+                    item.group == group && item.candidateID == nil && !item.isWorkStyle && item.callRule == nil && !item.isPlacement
                 }
                 if session.items.contains(where: belongs) {
                     reviewSection(group.rawValue, symbol: group.symbol, color: group.color, belongs: belongs)

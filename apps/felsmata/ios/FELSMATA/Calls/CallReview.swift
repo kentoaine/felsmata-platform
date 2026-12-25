@@ -52,6 +52,7 @@ struct ReviewItem: Identifiable, Equatable {
     let memoryQuestion: String?
     private(set) var canApply = true
     private(set) var isProgress = false
+    private(set) var candidateID: UUID?
     var pause: CallProgressPause?
     var on = true {
         didSet { if !on { pause?.selected = false } }
@@ -68,6 +69,13 @@ struct ReviewItem: Identifiable, Equatable {
     init?(_ item: CallItemDTO, calendar: Calendar = .current, blocks: [LifeBlock] = [],
           readEvents: ((Date, Date) -> [BusyInterval])? = nil) {
         guard let group = ReviewGroup(wire: item.itemGroup) else { return nil }
+        if let id = item.detail.candidateId {
+            let detail = item.detail
+            guard group == .plan, detail.taskId != nil, detail.actionProgress == nil,
+                  detail.restMinutes == nil, detail.oneOff == nil, detail.invalidDue != true,
+                  detail.startAt.flatMap(Timestamp.parse) != nil || detail.dueAt.flatMap(Timestamp.parse) != nil else { return nil }
+            candidateID = id
+        }
         let count = item.detail.actionCount
         if let count {
             guard count > 0, group != .memory, item.detail.oneOff == nil, item.detail.restMinutes == nil else { return nil }
@@ -258,6 +266,7 @@ extension Store {
     func reviewItems(_ rows: [CallItemDTO], for call: CallDTO?) -> [ReviewItem] {
         let unique = rows.count { $0.detail.actionProgress != nil } == 1
         return rows.compactMap { row in
+            guard row.detail.candidateId == nil || row.callId == call?.id else { return nil }
             var item = ReviewItem(row, blocks: lifeBlocks, readEvents: { [sources] in sources.events($0, $1) })
             if unique, let call, item?.isProgress == true {
                 item?.pause = CallProgressPause(row, call: call, store: self)

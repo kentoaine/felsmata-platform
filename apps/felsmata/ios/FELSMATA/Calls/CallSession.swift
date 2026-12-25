@@ -51,6 +51,7 @@ final class CallSession: Identifiable {
 
     @ObservationIgnored let store: Store
     @ObservationIgnored private var callBrainToken: String?
+    var hasPendingCallBrain: Bool { callBrainToken != nil }
     @ObservationIgnored var shortTimeout: Task<Void, Never>?
     @ObservationIgnored private var callKitID: UUID?
     @ObservationIgnored private var conversation: Conversation?
@@ -142,7 +143,7 @@ final class CallSession: Identifiable {
         callBrainToken = response.callBrainToken
         shortCall = response.shortCallKind.flatMap(ShortCall.init(rawValue:)) ?? invitation?.shortCall
         if kind == .evening {
-            eveningSummary = response.variables["verified_plan_summary"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            eveningSummary = response.voiceVariables["verified_plan_summary"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -173,12 +174,17 @@ final class CallSession: Identifiable {
     }
 
     func keepNote(_ item: NotedItem, group: ReviewGroup) -> Bool {
-        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title }
+        if let candidate = item.candidateId, noted.contains(where: { $0.candidateId == candidate }) { return true }
+        let existing = noted.firstIndex { $0.group == item.group && $0.title == item.title && $0.candidateId == nil }
         guard existing != nil || noted.count < Self.notedLimit else { return false }
         if group == .plan, let start = item.startAt {
             slotTools.reserve(start: start, rest: item.title == "休息")
         }
         if let existing {
+            if item.candidateId != nil {
+                noted[existing] = item
+                return true
+            }
             if let due = item.dueAt { noted[existing].dueAt = due }
             if noted[existing].startAt == nil { noted[existing].startAt = item.startAt }
             return true
@@ -241,8 +247,8 @@ final class CallSession: Identifiable {
         do {
             let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
                                         transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: callBrainToken)
-            callBrainToken = nil
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
+            callBrainToken = nil
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
@@ -284,6 +290,7 @@ final class CallSession: Identifiable {
     /// やり直さずに、端末に残した記録を消す。
     func discard() async {
         guard let callID else { return }
+        callBrainToken = nil
         do {
             try store.database.removeTranscript(callId: callID)
         } catch {

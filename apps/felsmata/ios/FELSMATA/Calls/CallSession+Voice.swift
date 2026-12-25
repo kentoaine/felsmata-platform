@@ -7,7 +7,7 @@ extension CallSession {
         ConversationConfig(
             conversationOverrides: .init(textOnly: false),
             customLlmExtraBody: response.callBrainToken.map { ["call_token": $0] },
-            dynamicVariables: response.variables,
+            dynamicVariables: response.voiceVariables,
             onDisconnect: { [weak self] _ in Task { @MainActor in await self?.voiceDisconnected(since: started) } },
             startupConfiguration: .init(agentReadyTimeout: 15),
             audioConfiguration: .init(recordingAlwaysPrepared: false),
