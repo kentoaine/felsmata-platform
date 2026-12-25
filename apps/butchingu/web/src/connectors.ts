@@ -38,6 +38,7 @@ const pairing = z.object({ phrase: z.string(), friend_url: z.url(), expires_at: 
 export type Connection = z.infer<typeof connection>;
 export type MessageTarget = Extract<Connection, { connected: true }> & { status: "active"; channel_name: string };
 export type MeetingMessage = { sendId: string; meetingId: string; kind: Kind; text: string };
+export type SlackLinkAction = { kind: "link"; code: string } | { kind: "unlink" };
 export type SendResult =
   | { status: "sent" }
   | { status: "unknown"; final: boolean }
@@ -52,6 +53,11 @@ const authorization = {
 };
 
 export const connectors = {
+  async updateSlackLink(groupId: string, userId: string, action: SlackLinkAction) {
+    const init = action.kind === "link" ? json("POST", { code: action.code }) : { method: "DELETE" };
+    const response = await apiRequest(`/v1/groups/${encodeURIComponent(groupId)}/slack/link`, init, userId);
+    if (response.status !== 204) throw new Error("Slack の本人連携を確認できませんでした。");
+  },
   list(groupId: string, include?: "message_limits") {
     return readJson(apiRequest(`${path(groupId)}${include ? "?include=" + include : ""}`), listing);
   },

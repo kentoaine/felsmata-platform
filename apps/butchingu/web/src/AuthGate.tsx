@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { InviteEntry } from "./InviteEntry";
 import { auth, googleLogin } from "./auth";
 import { callbackProvider } from "./connector-callback";
+import { forgetSavedSlackLink, saveSlackLinkForLogin } from "./slack-link";
 
 type Account = { userId: string; email: string; googleLogin: boolean; onSignOut: () => Promise<void> };
 
@@ -32,6 +33,7 @@ function SessionGate({ children }: AuthGateProps) {
     setError("");
     try {
       const redirectTo = window.location.origin + (callbackProvider() ? "/" : window.location.pathname);
+      if (provider) saveSlackLinkForLogin();
       const result = provider
         ? await auth.signInWithOAuth({ provider, options: {
           redirectTo, ...(provider === "google" ? { queryParams: { prompt: "select_account" } } : {}),
@@ -39,6 +41,7 @@ function SessionGate({ children }: AuthGateProps) {
         : await auth.signOut({ scope: "local" });
       if (result.error) throw result.error;
     } catch {
+      if (provider) forgetSavedSlackLink();
       setError(provider ? "ログインできませんでした。" : "ログアウトできませんでした。");
     } finally {
       setPending(false);

@@ -133,3 +133,33 @@ it("API は現在の認証情報を付け、ログアウト後は送信しない
   await expect(apiRequest("/v1/me")).rejects.toThrow("ログインが必要です");
   expect(send).toHaveBeenCalledOnce();
 });
+
+it("Slack の本人連携を認証より先に URL から外し、ログイン後も同じチームでの確認を待つ", async () => {
+  const path = "/t/g/settings";
+  const code = "ac".repeat(32);
+  window.history.replaceState(null, "", path + "#slack-link=" + code);
+  const { AuthGate } = await import("../src/AuthGate");
+  expect(window.location.hash).toBe("");
+  expect(window.sessionStorage.length).toBe(0);
+  const first = render(<AuthGate>{() => null}</AuthGate>, { wrapper: BrowserRouter });
+  act(() => sdk.subscribe.mock.calls[0]?.[0]("INITIAL_SESSION", null));
+  fireEvent.click(screen.getByRole("button", { name: "Google でログイン" }));
+  await waitFor(() => expect(sdk.signInWithOAuth).toHaveBeenCalledWith({
+    provider: "google", options: { redirectTo: window.location.origin + path, queryParams: { prompt: "select_account" } },
+  }));
+  first.unmount();
+  vi.resetModules();
+  window.history.replaceState(null, "", path + "?code=login");
+  const { AuthGate: LoggedIn } = await import("../src/AuthGate");
+  const { SlackLinkSettings } = await import("../src/SlackLinkSettings");
+  expect(window.sessionStorage.length).toBe(0);
+  expect(window.location.search).toBe("?code=login");
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", send);
+  render(<LoggedIn>{({ userId }) => <SlackLinkSettings team={{ id: "g", name: "例", join_approval: "none" }} userId={userId} />}</LoggedIn>,
+    { wrapper: BrowserRouter });
+  act(() => sdk.subscribe.mock.calls[1]?.[0]("INITIAL_SESSION", { user: { id: "me", email: "" } }));
+  await screen.findByText("Slack のアカウントとつなぎますか？");
+  expect(send).not.toHaveBeenCalled();
+  expect(document.body.innerHTML).not.toContain(code);
+});

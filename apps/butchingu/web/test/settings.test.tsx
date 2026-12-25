@@ -25,7 +25,7 @@ function api(overrides: Partial<SettingsApi> = {}): SettingsApi {
     ...overrides,
   };
 }
-const open = (services: SettingsApi, hash = "#share") => render(<SettingsPage team={team} teams={[team, other]} email="member@example.invalid"
+const open = (services: SettingsApi, hash = "#share") => render(<SettingsPage team={team} teams={[team, other]} userId="me" email="member@example.invalid"
   hash={hash} title="共有設定" onSignOut={vi.fn(() => Promise.resolve())} api={services} />);
 const conflict = (error: string) => new ApiError(Response.json({ error }, { status: 409 }), "PATCH");
 
