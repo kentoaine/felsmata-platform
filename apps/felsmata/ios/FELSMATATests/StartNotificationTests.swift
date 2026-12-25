@@ -78,8 +78,16 @@ struct StartNotificationTests {
         let old = FocusReminders.obsolete(pending, replacingWith: after, retaining: [], owner: owner)
         let obsoleteID = try #require(pending.first?.identifier)
         #expect(old == [obsoleteID])
-        #expect(FocusReminders.obsolete(pending, replacingWith: [], retaining: [taskID], owner: owner).isEmpty)
-        #expect(FocusReminders.obsolete(pending, replacingWith: [], retaining: [taskID], owner: UUID()).count == 2)
+        let retained = Set(FocusReminders.retainedSuggestions(pending, tasks: store.taskRows))
+        #expect(retained == Set(before.map(\.start.key)))
+        #expect(FocusReminders.obsolete(pending, replacingWith: [], retaining: retained, owner: owner).isEmpty)
+        #expect(FocusReminders.obsolete(pending, replacingWith: [], retaining: retained, owner: UUID()).count == 2)
+        var row = try #require(store.taskRows.first { $0.id == taskID })
+        let index = try #require(row.fmTaskNodes?.firstIndex { $0.id == first.stepId })
+        row.fmTaskNodes?[index].doneAt = now
+        let remaining = Set(FocusReminders.retainedSuggestions(pending, tasks: [row]))
+        #expect(remaining == [second])
+        #expect(FocusReminders.obsolete(pending, replacingWith: [], retaining: remaining, owner: owner) == [obsoleteID])
     }
 
     @Test func startBeginsTheTimerAndReportsOnlyThatNodeOnce() async throws {
@@ -98,6 +106,20 @@ struct StartNotificationTests {
         #expect(await transport.declines.isEmpty)
         store.handleFocus(.stop)
         await store.focusTracker.flush()?.value
+    }
+
+    @Test func aStalePlanCannotRescheduleADeclinedActionDuringThePause() async throws {
+        let (store, _, first) = try await sample()
+        let now = store.sources.now()
+        let id = try #require(first.start.nodeID)
+        store.replies.decline(id, now: now)
+        #expect(store.reminderPlan(at: now)?.blocks.contains { $0.stepId == id } == false)
+        #expect(store.plan?.blocks.contains { $0.stepId == id } == true)
+        let index = try #require(store.plan?.blocks.firstIndex { $0.stepId == id })
+        let later = now.addingTimeInterval(DayReplies.replyDuration + 60)
+        store.plan?.blocks[index].start = later.timeIntervalSince1970 * 1000
+        store.plan?.blocks[index].end = later.addingTimeInterval(600).timeIntervalSince1970 * 1000
+        #expect(store.reminderPlan(at: now)?.blocks.contains { $0.stepId == id } == true)
     }
 
     @Test func declineTellsTheSchedulerAndRemovesTheActionFromTheNextPlan() async throws {

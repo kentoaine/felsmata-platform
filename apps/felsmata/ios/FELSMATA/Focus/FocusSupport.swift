@@ -169,14 +169,18 @@ enum FocusReminders {
         var agreed = false
     }
 
+    private static func pendingActions(in tasks: [TaskDTO]) -> [UUID: Set<UUID>] {
+        Dictionary(uniqueKeysWithValues: tasks.compactMap { task -> (UUID, Set<UUID>)? in
+            guard let nodes = task.fmTaskNodes else { return nil }
+            return (task.id, Set(TaskTree(nodes).actions.filter { !$0.done }.map(\.id)))
+        })
+    }
+
     static func reminders(plan: DayPlanDTO?, tasks: [TaskDTO], now: Date = .now, limit: Int = 12,
                           reminded: Set<UUID> = [], focusing: Bool = false) -> [Reminder] {
         guard limit > 0 else { return [] }
         let open = tasks.filter { $0.status == "open" }
-        let pending = Dictionary(uniqueKeysWithValues: open.compactMap { task -> (UUID, Set<UUID>)? in
-            guard let nodes = task.fmTaskNodes else { return nil }
-            return (task.id, Set(TaskTree(nodes).actions.filter { !$0.done }.map(\.id)))
-        })
+        let pending = pendingActions(in: open)
         let blocks = (plan?.blocks ?? []).filter { block in
             guard block.kind == "focus", block.end > block.start, let taskID = block.taskId else { return false }
             guard let id = block.stepId, let actions = pending[taskID] else { return true }
@@ -244,12 +248,15 @@ enum FocusReminders {
     }
 
     static func retainedSuggestions(_ pending: [UNNotificationRequest], tasks: [TaskDTO]) -> [UUID] {
-        let open = Set(tasks.filter { $0.status == "open" && $0.plannedAt == nil }.map(\.id))
+        let available = tasks.filter { $0.status == "open" && $0.plannedAt == nil }
+        let open = Set(available.map(\.id))
+        let actions = pendingActions(in: available)
         return pending.compactMap { request in
             let info = request.content.userInfo
             guard request.content.categoryIdentifier == category, info["agreed"] as? Bool != true,
                   let start = Start(userInfo: info), open.contains(start.taskID) else { return nil }
-            return start.taskID
+            if let node = start.nodeID, actions[start.taskID]?.contains(node) == false { return nil }
+            return start.key
         }
     }
 
@@ -266,7 +273,7 @@ enum FocusReminders {
         let next = allowed ? reminders(plan: plan, tasks: tasks, now: now, reminded: reminded, focusing: focusing) : []
         let retained = allowed && plan == nil ? Set(retainedSuggestions(pending, tasks: tasks)) : []
         for request in pending {
-            guard let start = Start(userInfo: request.content.userInfo), retained.contains(start.taskID),
+            guard let start = Start(userInfo: request.content.userInfo), retained.contains(start.key),
                   belongs(request, to: owner) else { continue }
             reservations[start.key.uuidString] = previous[start.key.uuidString]
         }
@@ -291,7 +298,7 @@ enum FocusReminders {
         return pending.compactMap { request in
             guard request.identifier.hasPrefix(prefix), !keep.contains(request.identifier) else { return nil }
             if belongs(request, to: owner), let start = Start(userInfo: request.content.userInfo),
-               retained.contains(start.taskID) { return nil }
+               retained.contains(start.key) { return nil }
             return request.identifier
         }
     }

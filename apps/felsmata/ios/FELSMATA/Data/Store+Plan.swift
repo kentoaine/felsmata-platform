@@ -78,10 +78,19 @@ extension Store {
 
     func syncPlanReminders(at now: Date, syncCalls: Bool = true) async {
         if let owner = database.owner {
-            await FocusReminders.schedule(plan: plan, tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
+            await FocusReminders.schedule(plan: reminderPlan(at: now), tasks: reminderRows(taskRows, at: now), owner: owner, focusing: focus != nil)
         }
         await updateQuestionNotice()
         if syncCalls && sharesCallPlan { await scheduleCalls(now: now) }
+    }
+
+    func reminderPlan(at now: Date) -> DayPlanDTO? {
+        guard var day = currentPlan(at: now) else { return nil }
+        let declined = replies.declinedActions(at: now)
+        day.blocks.removeAll { block in
+            declined.contains { $0.actionId == block.stepId && block.startDate < $0.until }
+        }
+        return day
     }
 
     func reminderRows(_ rows: [TaskDTO], at now: Date) -> [TaskDTO] {
