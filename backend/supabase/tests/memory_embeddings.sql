@@ -3,6 +3,10 @@ begin;
 do $$
 declare u uuid := md5('embedding-seed')::uuid; permission regprocedure;
 begin
+  if not exists (select from fm_memories where user_id = u) or exists (
+    select from fm_memories where user_id = u and (source <> 'call' or basis <> 'said'
+      or confirmed_at is distinct from created_at or last_used_at is not null or superseded_at is not null))
+    then raise exception '移行した記憶の由来・確認日時'; end if;
   if (select count(*) from pg_attribute where attname = 'embedding'
       and attrelid in ('public.fm_query_embeddings'::regclass,'public.fm_memory_embeddings'::regclass,
         'public.fm_task_embeddings'::regclass)
@@ -21,7 +25,7 @@ begin
       or not has_function_privilege('service_role', permission, 'execute') then raise exception '処理専用 RPC の権限 %', permission; end if;
   end loop;
   foreach permission in array array['fm_related_task_memories(uuid[],text[],text,int,text[])'::regprocedure,
-    'fm_memory_search_status(text)'::regprocedure] loop
+    'fm_memory_search_status(text)'::regprocedure, 'fm_use_memories(uuid[])'::regprocedure] loop
     if has_function_privilege('anon',permission,'execute') or has_function_privilege('service_role',permission,'execute')
       or not has_function_privilege('authenticated',permission,'execute') then raise exception '本人の RPC の権限 %', permission; end if;
   end loop;

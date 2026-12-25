@@ -228,7 +228,9 @@ begin
       then raise exception '承認済みの記憶を正しく登録できない %',topic_row.topic; end if;
   end loop;
   reset role;
-  if (select count(*) from fm_private.embedding_jobs where user_id = md5('intro-other')::uuid) <> 13
+  if (select count(*) from fm_private.embedding_jobs where user_id = md5('intro-other')::uuid) <> 12
+    or exists (select from fm_private.embedding_jobs j join public.fm_memories m on m.id = j.item_id
+      where j.user_id = md5('intro-other')::uuid and j.kind = 'memory' and m.context_kind = 'time')
     or exists (select from public.fm_group_tasks where created_by = md5('intro-other')::uuid)
     or exists (select from public.fm_group_task_links where user_id = md5('intro-other')::uuid)
     then raise exception '本人の承認後の索引か共有の範囲が違う'; end if;
