@@ -268,6 +268,15 @@ describe("利用者ごとの予約と配信", () => {
     expect(types()).toEqual(["voip"]);
   });
 
+  it("遅れが2分以内でも、締切を過ぎた行動では鳴らさない", async () => {
+    const outlooks = [{ ...outlook, dueAt: at(36) }];
+    const { object, types, wake } = await setup({ ladder: { plan: { ...plan, outlooks } } });
+    expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
+    await wake(36);
+    expect(types()).toEqual([]);
+    expect((await object.status()).last).toBeNull();
+  });
+
   it("初回設定が済むまで、または電話の許可を切った後は新しい用件も送信しない", async () => {
     const { object, types, wake } = await setup({ busy: [event] });
     await object.setRingForCalls(false, start);
@@ -337,6 +346,17 @@ describe("本人の操作", () => {
 
 describe("上流の障害と本人の割り込み", () => {
   const anchorRules = { morningMinutes: 481, aiConsent: true, ladder: {} };
+  it.each([true, false])("電話端末が外れたら Jev を呼ばず、通知の登録がある場合だけ通知。登録あり %s", async push => {
+    const { object, values, types, wake } = await setup(anchorRules);
+    await object.setQuestion(start + DAY, start);
+    await object.removeDevice(token);
+    if (!push) await object.removeDevice("cd".repeat(32), "push");
+    await wake(1);
+    expect(types()).toEqual(push ? ["alert"] : []);
+    expect(values.has("contacts")).toBe(push);
+    expect(values.has("done")).toBe(push);
+  });
+
   it("APNs の返事を待つ間に本人が朝の電話に出たら、次の通話で未応答として聞かない", async () => {
     const { object, apple, wake } = await setup({ morningMinutes: 481, ladder: {} });
     await object.setQuestion(start + DAY, start);
@@ -429,7 +449,7 @@ describe("上流の障害と本人の割り込み", () => {
   });
 });
 
-const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, start: block.start } };
+const nudge: Placed = { at: at(40), kind: "nudge", subject: { type: "action", actionId, dueAt: outlook.dueAt } };
 const answered = (time: number): ContactRecord => ({
   key: String(time), at: time, kind: "checkin", mode: "ring", state: "accepted", response: "answered", callId: crypto.randomUUID(),
 });

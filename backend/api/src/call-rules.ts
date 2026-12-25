@@ -88,7 +88,7 @@ export interface CallRules {
 
 export type Subject =
   | { type: "before_event"; start: number; covered: boolean }
-  | { type: "action"; actionId: string; start: number }
+  | { type: "action"; actionId: string; dueAt: number }
   | { type: "at_risk" | "on_track"; date: string };
 
 export interface Placed { at: number; kind: AnchorKind | "checkin" | "nudge"; date?: string; subject?: Subject }
@@ -271,7 +271,7 @@ export function placeNudges(
       if (!impact || (block.agreed && !agreed.includes(start))) continue;
       const at = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
       if (at <= now || at >= impact.dueAt) continue;
-      placed.push({ at, kind: "nudge", subject: { type: "action", actionId, start } });
+      placed.push({ at, kind: "nudge", subject: { type: "action", actionId, dueAt: impact.dueAt } });
     }
     return placed;
   }

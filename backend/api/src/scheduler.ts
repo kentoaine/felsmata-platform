@@ -101,6 +101,7 @@ type Sync = { at: number; kind: AnchorKind; date: string };
 export function upcoming(calls: Stored[], now: number): Stored[] {
   const seen = new Set<number>();
   return calls
+    .filter(call => call.subject?.type !== "action" || now < call.subject.dueAt)
     .filter(call => call.subject || call.kind === "nudge" ? now - call.at <= ringPolicy.expiry : call.at > now - LATE_LIMIT_MS)
     .sort((a, b) => a.at - b.at)
     .filter((call) => !seen.has(call.at) && seen.add(call.at));
@@ -431,15 +432,18 @@ export class CallScheduler extends DurableObject<Env> {
     if (!canSend(call, rules, now)) return "skip";
     if (call.test || !rules) return "ring";
     if (!rules.ladder) return call.subject ? "skip" : "ring";
-    const [contacts, starts, deviceId, held, jevUntil] = await Promise.all([
+    const [contacts, starts, registration, held, jevUntil] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"), this.ctx.storage.get<StartRecord[]>("starts"),
-      this.ctx.storage.get<string>(devices.voip.id), this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<number>("jevUntil"),
+      this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
+      this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<number>("jevUntil"),
     ]);
     if (call.retry || (held && now < held)) return "skip";
     const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
-    const choice = decideRing(rules, call, prior, starts ?? [], now, deviceId);
-    if (choice === "ring" && rules.aiConsent && isAnchor(call.kind) && jevUntil && now < jevUntil) return "skip";
-    return choice;
+    const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id));
+    if (choice === "skip") return choice;
+    if (choice === "notify" || !registration.has(devices.voip.token)) return registration.has(devices.push.token) ? "notify" : "skip";
+    if (rules.aiConsent && isAnchor(call.kind) && jevUntil && now < jevUntil) return "skip";
+    return "ring";
   }
 
   private async handleAlarm(): Promise<void> {
@@ -509,8 +513,8 @@ export class CallScheduler extends DurableObject<Env> {
       const ready = await this.policy(call, await this.rules(), now, contact.callId);
       if (ready === "skip" || (ready === "notify" && contact.mode === "ring")) return false;
     }
-    return upcoming(await this.stored(), now).some(other => other.generation === call.generation
-      && other.kind === call.kind && (call.generation !== undefined || other.at === call.at));
+    return upcoming(await this.stored(), now).some(other => other.at <= now && other.generation === call.generation
+      && subjectKey(other) === subjectKey(call) && (call.generation !== undefined || other.at === call.at));
   }
 
   private async recordContact(contact: ContactRecord, result?: PushResult | null) {
@@ -552,7 +556,7 @@ export class CallScheduler extends DurableObject<Env> {
       if (anchor) await this.ctx.storage.put("delivering", call.retry ? (await this.history()).pending ?? anchor : anchor);
       result = await this.deliver("voip", (device) => deliverVoipPush(this.env, device, {
         callId, kind: subject?.type === "before_event" ? "before_event" : kind,
-        expiresAt: new Date(Math.min(until, now + ringPolicy.ringSpan)).toISOString(),
+        expiresAt: new Date(Math.min(until, now + ringPolicy.ringSpan, subject?.type === "action" ? subject.dueAt : Infinity)).toISOString(),
       }), "voip_push", call, contact);
     } else if (decision.decision === "notify") {
       const stage = subject && subject.type !== "action" ? subject.type : kind;
