@@ -28,6 +28,12 @@ extension AgentIntroduction {
     ]
 
     func dialogue(for item: Item, client: String) -> Dialogue {
+        if let detail = item.detail {
+            let label = sourceLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Dialogue(source: label.flatMap { $0.isEmpty ? nil : $0 } ?? client,
+                            question: detail.question, answer: item.text, inferred: item.basis == .inferred,
+                            evidence: detail.evidence, dueOn: item.dueOn)
+        }
         let topic = Self.topics[item.topic]
         return Dialogue(source: client, question: topic?.question ?? AgentPrompts.introductionQuestion,
                         answer: topic?.answer ?? item.text, inferred: item.basis == .inferred, evidence: nil, dueOn: item.dueOn)

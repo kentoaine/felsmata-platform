@@ -11,6 +11,7 @@ struct IntroListenTests {
             let endpoint = try #require(request.url)
             #expect(request.httpMethod == "POST")
             #expect(endpoint.path == "/v1/mcp/introductions/\(id.uuidString.lowercased())/speech")
+            #expect(endpoint.query == nil)
             #expect(request.value(forHTTPHeaderField: "Accept") == "audio/mpeg")
             #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
             let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))

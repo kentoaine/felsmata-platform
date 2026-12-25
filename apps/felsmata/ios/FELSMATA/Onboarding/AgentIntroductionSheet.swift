@@ -48,7 +48,7 @@ private struct IntroductionContent: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("閉じる") { dismiss() }.disabled(saving)
                 }
-                if case .conversation(_, let exchange) = session.screen, exchange.phase != .done, session.allowed {
+                if case .conversation(_, let exchange) = session.screen, !exchange.firstFinished, session.allowed {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("確認を終了", systemImage: "phone.down") { confirmsEnd = true }
                             .disabled(session.busy)

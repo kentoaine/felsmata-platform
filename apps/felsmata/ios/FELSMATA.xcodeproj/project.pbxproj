@@ -110,6 +110,7 @@
 		5813A06EDFDCEAF2561E2AC0 /* AgentSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCD8A2DDA97DC457989EDF90 /* AgentSettings.swift */; };
 		599CB60C46F26AD1B456D79D /* FutureBusy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A19E30255C67F1E73C5CFCA6 /* FutureBusy.swift */; };
 		5AA90FFFDBA5382802404447 /* CallSlotToolsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BCC085F164865E73B669C51 /* CallSlotToolsTests.swift */; };
+		5ACE3283878C82F7798AF1FC /* ExpandedIntroductionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5483442E8496A96BED71076F /* ExpandedIntroductionTests.swift */; };
 		5DAE512523E0155629788124 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 1A56524904AD0804762BFCBE /* LiveKit */; };
 		5EE9CD187A5CF983B1BD0A45 /* UpcomingDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBA3CEAD30FC2567E41E1DAE /* UpcomingDay.swift */; };
 		622BC041D90AE8EA176AB5FC /* TaskAddBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4C0588ADBEFF24F881D43F8 /* TaskAddBar.swift */; };
@@ -209,6 +210,7 @@
 		B271D71A19AB534A0224CBC0 /* PlaceRegions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF6D96484E0BB4B77C078AC3 /* PlaceRegions.swift */; };
 		B36DA583587815590FD3CC82 /* WatchWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6AFB86D6E623159D594D3675 /* WatchWire.swift */; };
 		B3DEA77AEE4028D7A161C2BA /* WatchCaptureEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A47FE0C8DAEC2D2319257608 /* WatchCaptureEntry.swift */; };
+		B4A2AC063C94440414045B22 /* IntroductionFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB1FDA7E04756152BDDA3E9F /* IntroductionFormat.swift */; };
 		B4B6AE961BFB2C668F9893DC /* SettingsCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5316B47A4BFAAD6D22B751A /* SettingsCopyTests.swift */; };
 		B61A3E8F0E22F5A8B9608B98 /* PlanAlternativeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAD4EA2256BE253CA27643E4 /* PlanAlternativeTests.swift */; };
 		B684E4FA523FE09EF83E7FFB /* TaskSwipe.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA57104F930510DB96E5EDCF /* TaskSwipe.swift */; };
@@ -462,6 +464,7 @@
 		5241766D688F316B72948EE9 /* QuestionNoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionNoticeTests.swift; sourceTree = "<group>"; };
 		534E4B835E5EB5B6076BBF81 /* FocusPlaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusPlaceTests.swift; sourceTree = "<group>"; };
 		5406435405F86AA28C651D63 /* LifeBlock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LifeBlock.swift; sourceTree = "<group>"; };
+		5483442E8496A96BED71076F /* ExpandedIntroductionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpandedIntroductionTests.swift; sourceTree = "<group>"; };
 		550C71939A1D484BB263A574 /* RecoverySyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverySyncTests.swift; sourceTree = "<group>"; };
 		554DBF34D2300DAB800C1308 /* FocusLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusLiveActivity.swift; sourceTree = "<group>"; };
 		56F9C41268E0550163546103 /* Store+Lookahead.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+Lookahead.swift"; sourceTree = "<group>"; };
@@ -566,6 +569,7 @@
 		B7EE15AFE0F9A584FF10E65B /* FinishServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FinishServer.swift; sourceTree = "<group>"; };
 		B8E0CF25BD182D93BA5B0222 /* FELSMATAWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FELSMATAWatchApp.swift; sourceTree = "<group>"; };
 		BAF76ACFDFA440568794EDD0 /* UpcomingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpcomingView.swift; sourceTree = "<group>"; };
+		BB1FDA7E04756152BDDA3E9F /* IntroductionFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IntroductionFormat.swift; sourceTree = "<group>"; };
 		BC0A066AC0A3034D54835B54 /* TaskFilterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskFilterTests.swift; sourceTree = "<group>"; };
 		BC4A51686E8222488A347D25 /* SampleTasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleTasks.swift; sourceTree = "<group>"; };
 		BCBD182B6A6F56B8C5B4DCFB /* TaskDayPlanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskDayPlanTests.swift; sourceTree = "<group>"; };
@@ -736,6 +740,7 @@
 				DA72DCD63203227DA4250E1F /* DeclinedReminderTests.swift */,
 				8B90544A33ACEEFB67F4EDEB /* EaseSignalTests.swift */,
 				36CB8F4C8028A5CBA837DEA7 /* EventEndTests.swift */,
+				5483442E8496A96BED71076F /* ExpandedIntroductionTests.swift */,
 				B7EE15AFE0F9A584FF10E65B /* FinishServer.swift */,
 				534E4B835E5EB5B6076BBF81 /* FocusPlaceTests.swift */,
 				62782E211BC73E42E09C6EF9 /* FocusRecoveryTests.swift */,
@@ -968,6 +973,7 @@
 				A594D41E5CD4CFDCC34FCFE3 /* DeviceSources.swift */,
 				A19E30255C67F1E73C5CFCA6 /* FutureBusy.swift */,
 				F93296872E2C37F2F95BEB6D /* HomeCopy.swift */,
+				BB1FDA7E04756152BDDA3E9F /* IntroductionFormat.swift */,
 				DD72F3C0716699F5930DB65B /* IntroductionReceipts.swift */,
 				5406435405F86AA28C651D63 /* LifeBlock.swift */,
 				B2A52147C4EA01F689D5586F /* LifeBlockSchedule.swift */,
@@ -1427,6 +1433,7 @@
 				EF16456E768109B9E2D994DA /* IntakeSheet.swift in Sources */,
 				CC5267F40E8165155BD84B71 /* IntroListenButton.swift in Sources */,
 				D005E72300DE1CD909986EBD /* IntroductionDialogue.swift in Sources */,
+				B4A2AC063C94440414045B22 /* IntroductionFormat.swift in Sources */,
 				043A935FD503A503C192DB67 /* IntroductionReceipts.swift in Sources */,
 				7A01502825532087EB8049C8 /* LifeBlock.swift in Sources */,
 				3E4F8E1334CC1C0A98600E76 /* LifeBlockEditor.swift in Sources */,
@@ -1573,6 +1580,7 @@
 				958CBE2B801ADBC615EA1F62 /* DeclinedReminderTests.swift in Sources */,
 				41737DF6F0AE375E2D4CEA6F /* EaseSignalTests.swift in Sources */,
 				1FFF5D6EB61A6AAA4AC4383C /* EventEndTests.swift in Sources */,
+				5ACE3283878C82F7798AF1FC /* ExpandedIntroductionTests.swift in Sources */,
 				1D8E9EC68C0B411471B6F2DA /* FinishServer.swift in Sources */,
 				479E1B5C244962D16613CFF5 /* FocusPlaceTests.swift in Sources */,
 				EDE0A7D3FC96D9B9E46201D2 /* FocusRecoveryTests.swift in Sources */,
@@ -1707,6 +1715,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = FELSMATA/App/FELSMATAScreenTime.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				FELSMATA_INTRODUCTION_V2 = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FELSMATA/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -1888,6 +1897,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = FELSMATA/App/FELSMATA.entitlements;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
+				FELSMATA_INTRODUCTION_V2 = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = FELSMATA/App/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

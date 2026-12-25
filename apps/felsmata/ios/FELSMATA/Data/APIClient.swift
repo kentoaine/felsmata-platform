@@ -84,7 +84,8 @@ struct APIClient: Sendable {
 
     func introductionSpeech(_ id: UUID, topic: String?) async throws -> Data {
         struct Input: Encodable { let topic: String? }
-        return try await perform("POST", "/v1/mcp/introductions/\(id.uuidString)/speech",
+        if let topic, AgentIntroduction.topics[topic] == nil { throw Failure.server(status: 400, code: "invalid_topic") }
+        return try await perform("POST", "/v1/mcp/introductions/\(id.uuidString)/speech" + AgentIntroduction.Format.current.suffix,
                                  body: Self.encoder.encode(Input(topic: topic)), timeout: 14, audio: true)
     }
 

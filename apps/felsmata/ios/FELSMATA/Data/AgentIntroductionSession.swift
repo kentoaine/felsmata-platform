@@ -31,10 +31,18 @@ final class AgentIntroductionSession {
     enum Operation { case connecting, checking, answering, ending }
 
     private struct Decision: Encodable {
-        let topic: String
+        let topic: String?
+        let key: String?
         let accept: Bool
+
+        init(item: AgentIntroduction.Item, accept: Bool) {
+            topic = item.detail == nil ? item.topic : nil
+            key = item.detail == nil ? nil : item.topic
+            self.accept = accept
+        }
     }
 
+    private let format: AgentIntroduction.Format
     private let store: Store
     private let owner: UUID?
     private let receipts: IntroductionReceipts?
@@ -44,7 +52,8 @@ final class AgentIntroductionSession {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var reflected: Set<String> = []
 
-    init(store: Store, defaults: UserDefaults? = nil, candidate: Candidate? = nil) {
+    init(store: Store, defaults: UserDefaults? = nil, candidate: Candidate? = nil, format: AgentIntroduction.Format = .current) {
+        self.format = format
         self.store = store
         owner = store.profile?.userId
         receipts = IntroductionReceipts(owner: owner, defaults: defaults ?? (store.database.owner == nil ? nil : .standard))
@@ -93,7 +102,7 @@ final class AgentIntroductionSession {
             return
         }
         await request(.connecting, connectionID: id) {
-            try await self.store.api.send("POST", "/v1/mcp/introductions", ["connectionId": id])
+            try await self.format.send("POST", "/v1/mcp/introductions", ["connectionId": id], api: self.store.api)
         }
     }
 
@@ -111,7 +120,7 @@ final class AgentIntroductionSession {
 
     private func read(_ link: Link) async {
         await request(.checking, connectionID: link.connectionID, link: link) {
-            try await self.store.api.get(link.path)
+            try await self.format.read(link.path, api: self.store.api)
         }
     }
 
@@ -124,9 +133,9 @@ final class AgentIntroductionSession {
             return
         }
         let link = Link(connectionID: connection.id, introductionID: introduction.id)
-        let decision = Decision(topic: item.topic, accept: accept)
+        let decision = Decision(item: item, accept: accept)
         await request(.answering, connectionID: connection.id, link: link) {
-            let updated: AgentIntroduction = try await self.store.api.send("PATCH", link.path, decision)
+            let updated = try await self.format.send("PATCH", link.path, decision, api: self.store.api)
             guard let result = updated.items.first(where: { $0.topic == item.topic }),
                   result.answer != .pending, (result.answer == .declined) != accept else {
                 throw APIClient.Failure.server(status: 409, code: "introduction_changed")
@@ -139,7 +148,7 @@ final class AgentIntroductionSession {
         guard case .conversation(let connection, let introduction) = screen, !busy else { return }
         let link = Link(connectionID: connection.id, introductionID: introduction.id)
         await request(.ending, connectionID: connection.id, link: link) {
-            try await self.store.api.delete(link.path)
+            try await self.store.api.delete(link.path + self.format.suffix)
             return nil
         }
     }

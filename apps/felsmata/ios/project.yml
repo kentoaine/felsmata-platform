@@ -46,6 +46,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app
         PRODUCT_NAME: FELSMATA
+        FELSMATA_INTRODUCTION_V2: "NO"
         INFOPLIST_FILE: FELSMATA/App/Info.plist
         GENERATE_INFOPLIST_FILE: false
         TARGETED_DEVICE_FAMILY: "1"

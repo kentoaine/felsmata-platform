@@ -43,7 +43,14 @@ enum SettingsCopy {
     「AI の利用」に同意したときだけ、国内の SB Intuitions が提供する Sarashina に、承認した記憶の本文と、検索に必要なタスクの題名や目的を送ります。\
     住所・電話番号・メールアドレス・カード番号・体調の話を検出した文は除きます。
     """
-    static let introduction = """
+    static let introduction = AgentIntroduction.Format.current == .expanded ? expandedIntroduction : topicIntroduction
+    static let expandedIntroduction = """
+    接続を許可したPCのAIが、タスク・習慣・好み・予定の候補を最大12件送ります。\
+    定型の候補はキーを、文の候補は種類・本文・根拠の一文をサーバーに送ります。どちらも、あなたの発言かAIの推測かの区別と、あなたが明示した締切日があればその日付も送ります。\
+    iPhoneで承認したものだけをタスクや記憶として保存します。
+    「音声で聞く」を選んだときだけ、外部サービスの ElevenLabs に読み上げを依頼します。送るのは質問や候補の定型文だけです。
+    """
+    private static let topicIntroduction = """
     接続を許可したPCのAIが、仕事や進め方の14種類の候補から最大3件を選びます。\
     サーバーには、候補を示すキーと、あなたの発言かAIの推測かの区別を送ります。あなたが明示した締切日があれば、その日付も送ります。\
     iPhoneで承認したものだけをタスクや記憶として保存します。

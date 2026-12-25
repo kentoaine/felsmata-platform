@@ -72,6 +72,7 @@ actor IntroductionEndpoint {
             return try await fallback(request)
         }
         methods.append(method)
+        #expect(url.query == nil)
         if method == "POST" {
             #expect(url.path == "/v1/mcp/introductions")
             let body = try JSONDecoder().decode([String: UUID].self, from: #require(request.httpBody))

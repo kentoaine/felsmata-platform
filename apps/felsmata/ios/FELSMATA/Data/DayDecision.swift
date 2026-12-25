@@ -229,7 +229,7 @@ private struct Readable<Element: Decodable>: Decodable {
     init(from decoder: Decoder) throws { value = try? Element(from: decoder) }
 }
 
-private extension KeyedDecodingContainer {
+extension KeyedDecodingContainer {
     func decodeReadable<Element: Decodable>(forKey key: Key) throws -> [Element] {
         try decodeIfPresent([Readable<Element>].self, forKey: key)?.compactMap(\.value) ?? []
     }

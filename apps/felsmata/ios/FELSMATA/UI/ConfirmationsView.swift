@@ -121,7 +121,7 @@ private struct IntroductionConfirmation: View {
         let item = candidate.item
         VStack(alignment: .leading, spacing: 10) {
             IntroductionDialogue(dialogue: candidate.exchange.dialogue(for: item, client: candidate.connection.clientName))
-            if candidate.exchange.speechEnabled {
+            if candidate.exchange.speechEnabled && item.hasFixedSpeech {
                 IntroListenButton(introductionID: candidate.id, topic: item.topic)
             }
             if item.kind == .memory {

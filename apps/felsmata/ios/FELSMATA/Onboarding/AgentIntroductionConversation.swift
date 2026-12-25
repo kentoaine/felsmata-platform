@@ -15,7 +15,7 @@ struct AgentIntroductionConversation: View {
     let onCheck: () -> Void
     let onFinish: () -> Void
 
-    private var turn: String { exchange.current?.topic ?? exchange.phase.rawValue }
+    private var turn: String { exchange.firstPending?.topic ?? exchange.phase.rawValue }
     private var pollID: UUID? { scenePhase == .active && exchange.awaitsReply && !confirmingEnd ? exchange.id : nil }
 
     var body: some View {
@@ -27,13 +27,13 @@ struct AgentIntroductionConversation: View {
                         PrimaryButton("最新の状態を確認", symbol: "arrow.clockwise", action: onCheck)
                             .dimmedWhenDisabled(session.busy)
                     } else {
-                        if exchange.phase != .ready { participants }
+                        if exchange.firstPending == nil { participants }
                         switch exchange.phase {
                         case .waiting: waiting
                         case .opened: opened
-                        case .ready:
-                            if let item = exchange.current { candidate(item) }
-                        case .done: results
+                        case .ready, .done:
+                            if let item = exchange.firstPending { candidate(item) }
+                            else { results }
                         }
                         if session.refreshFailed {
                             Text("反映した内容を読み込めませんでした。回答のやり直しは不要です。")
@@ -41,7 +41,7 @@ struct AgentIntroductionConversation: View {
                             Button("最新の状態を確認", action: onCheck)
                                 .frame(minHeight: 44).disabled(session.busy)
                         }
-                        if exchange.phase != .done { deadline }
+                        if !exchange.firstFinished { deadline }
                     }
                 }
                 .padding(20)
@@ -73,7 +73,7 @@ struct AgentIntroductionConversation: View {
                     .accessibilityLabel("FELSTUNINGからの質問。\(AgentPrompts.introductionQuestion)")
             }
             HStack(spacing: 16) {
-                Image(exchange.phase == .done ? "face_happy" : exchange.phase == .opened ? "face_think" : "face_neutral")
+                Image(exchange.firstFinished ? "face_happy" : exchange.phase == .opened ? "face_think" : "face_neutral")
                     .resizable().scaledToFit().padding(8)
                     .frame(width: 92, height: 92)
                     .overlay(Circle().stroke(Theme.spectrum, lineWidth: 2))
@@ -87,7 +87,7 @@ struct AgentIntroductionConversation: View {
                     .overlay(Circle().stroke(Theme.line))
             }
             .accessibilityHidden(true)
-            Text(verbatim: "FELSTUNING と \(connection.clientName)")
+            Text(verbatim: "FELSTUNING と \(exchange.sourceLabel ?? connection.clientName)")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Theme.text2)
                 .multilineTextAlignment(.center)
@@ -142,14 +142,15 @@ struct AgentIntroductionConversation: View {
 
     @ViewBuilder private func candidate(_ item: AgentIntroduction.Item) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            let position = exchange.items.count - exchange.remaining + 1
-            Text("\(item.kind == .task ? "タスク" : "記憶")　\(position) / \(exchange.items.count)")
+            let items = exchange.firstItems
+            let position = items.count { $0.answer != .pending } + 1
+            Text("\(item.label)　\(position) / \(items.count)")
                 .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Theme.action)
-                .accessibilityLabel("\(exchange.items.count)件中\(position)件目、\(item.kind == .task ? "タスク" : "記憶")")
+                .accessibilityLabel("\(items.count)件中\(position)件目、\(item.label)")
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($focused, equals: turn)
             IntroductionDialogue(dialogue: exchange.dialogue(for: item, client: connection.clientName))
-            if exchange.speechEnabled {
+            if exchange.speechEnabled && item.hasFixedSpeech {
                 IntroListenButton(introductionID: exchange.id, topic: item.topic)
                     .id(item.topic)
             }
@@ -176,17 +177,21 @@ struct AgentIntroductionConversation: View {
 
     private var results: some View {
         VStack(spacing: 16) {
-            Text("確認が終わりました")
+            Text(exchange.remaining > 0 ? "最初の確認はここまで" : "確認が終わりました")
                 .font(.title2.bold())
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($focused, equals: turn)
-            ForEach(exchange.items, id: \.topic) { item in
+            ForEach(exchange.firstItems, id: \.topic) { item in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: exchange.dialogue(for: item, client: connection.clientName).answer).font(.headline)
                     Text(item.result).font(.subheadline).foregroundStyle(Theme.text2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
+            }
+            if exchange.remaining > 0 {
+                Text("残り\(exchange.remaining)件は「今日」の「確認」にあります。")
+                    .font(.subheadline).foregroundStyle(Theme.text2)
             }
             PrimaryButton("完了", symbol: "checkmark", action: onFinish)
                 .dimmedWhenDisabled(session.busy)
