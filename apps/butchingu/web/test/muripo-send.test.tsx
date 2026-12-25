@@ -107,7 +107,7 @@ it("手入力の連絡で会議と用件を送り、出欠を読み直してか�
   expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? "GET"])).toEqual([
     [base + "?include=message_limits", "GET"], [base + "/slack/messages", "POST"],
     ["/v1/groups/g/tasks", "GET"], ["/v1/groups/g/task-types", "GET"], ["/v1/groups/g/members", "GET"],
-    ["/v1/groups/g/tasks/distribution", "GET"],
+    ["/v1/groups/g/tasks/distribution?details=1", "GET"],
   ]);
   expect(document.body.textContent).not.toMatch(/サンプル会議|欠席|連絡済み/);
 });

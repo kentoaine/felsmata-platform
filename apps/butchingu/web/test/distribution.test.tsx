@@ -1,12 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, assert, beforeAll, expect, it, vi } from "vitest";
-import { ApiRequestError } from "../src/api";
+import * as api from "../src/api";
 import { TasksPage } from "../src/TasksPage";
 import { taskRepository, type Task, type TaskData, type TaskRepository } from "../src/tasks";
 import { installTestDialog } from "./dialog";
 
 beforeAll(installTestDialog);
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const task: Task = { id: "one", title: "会場を決める", groupId: "g", kind: "team", typeId: "k",
   createdBy: "a", status: "todo", assigneeIds: [] };
@@ -23,9 +23,9 @@ function show(tasks = [task, two, three], readOnly = false, userId = "b") {
   const repository = {
     ...taskRepository,
     load: vi.fn<TaskRepository["load"]>().mockResolvedValue(data),
-    suggestDistribution: vi.fn<TaskRepository["suggestDistribution"]>().mockResolvedValue([
+    suggestDistribution: vi.fn<TaskRepository["suggestDistribution"]>().mockResolvedValue({ suggestions: [
       { taskId: "two", userId: "a" }, { taskId: "one", userId: "b" }, { taskId: "three", userId: "a" },
-    ]),
+    ] }),
     requestTask: vi.fn<TaskRepository["requestTask"]>().mockResolvedValue(undefined),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
   };
@@ -97,14 +97,39 @@ it("一般メンバーが候補の変更と解除を確認したときだけ、�
   expect(await screen.findByText(/2件を依頼しました/)).toBeTruthy();
 });
 
+it("今週の不足と提案理由を表示し、候補を変えた行や未知の理由を含む行では理由を出さない", async () => {
+  const request = vi.spyOn(api, "apiRequest").mockResolvedValueOnce(Response.json({
+    suggestions: [
+      { task_id: "one", user_id: "a", reason: "fewest_tasks", reasons: ["light_week", "few_due_in_week", "fewest_tasks"] },
+      { task_id: "two", user_id: "b", reason: "fewest_tasks", reasons: ["unknown", "light_week"] },
+      { task_id: "three", user_id: null, reason: "no_candidate" },
+    ],
+    shortfall: { count: 1, actions: ["reduce_scope", "discuss_deadline"] },
+  }));
+  const repo = show();
+  repo.suggestDistribution.mockImplementationOnce(groupId => taskRepository.suggestDistribution(groupId));
+  const dialog = await open();
+  expect(request.mock.calls).toEqual([["/v1/groups/g/tasks/distribution?details=1"]]);
+  expect(dialog.getByText("今週は受け手が1件分足りません。範囲の見直しか、期限の相談を。")).toBeTruthy();
+  const reason = "今週の負荷が軽い・同じ週の期限が少ない・未完了の担当が少ない";
+  const select = dialog.getByRole("combobox", { name: "「会場を決める」の担当", description: `期限なし ${reason}` });
+  expect(dialog.getAllByRole("combobox", { description: "期限なし" })).toHaveLength(2);
+  fireEvent.change(select, { target: { value: "b" } });
+  expect(dialog.queryByText(/今週の負荷|unknown/)).toBeNull();
+  fireEvent.change(select, { target: { value: "a" } });
+  expect(dialog.getByText(reason)).toBeTruthy();
+  expect(repo.requestTask).not.toHaveBeenCalled();
+});
+
 it("自分への提案をまとめて外しても別の人に振り替えず、残した行だけを依頼する", async () => {
   const repo = show();
-  repo.suggestDistribution.mockResolvedValue([
-    { taskId: "two", userId: "b" }, { taskId: "one", userId: "b" }, { taskId: "three", userId: "a" },
-  ]);
+  repo.suggestDistribution.mockResolvedValue({ suggestions: [
+    { taskId: "two", userId: "b", reasons: ["light_week"] }, { taskId: "one", userId: "b" }, { taskId: "three", userId: "a" },
+  ] });
   expect(await screen.findByText("チーム全体の未割当 3件")).toBeTruthy();
   const dialog = await open();
   fireEvent.click(dialog.getByRole("button", { name: "今回の提案から自分を外す" }));
+  expect(dialog.queryByText("今週の負荷が軽い")).toBeNull();
   expect(dialog.getAllByRole<HTMLSelectElement>("combobox").map(select => select.value)).toEqual(["", "", "a"]);
   expect(dialog.getByRole("status").textContent).toBe("1 / 3 件を選択");
   expect(repo.requestTask).not.toHaveBeenCalled();
@@ -116,12 +141,14 @@ it("自分への提案をまとめて外しても別の人に振り替えず、�
 
 it("候補なしや退会済みの行では理由を出さず、全件を未割当のまま閉じられる", async () => {
   const repo = show([task, two]);
-  repo.suggestDistribution.mockResolvedValue([{ taskId: "one", userId: null }, { taskId: "two", userId: "former" }]);
+  repo.suggestDistribution.mockResolvedValue({ suggestions: [
+    { taskId: "one", userId: null }, { taskId: "two", userId: "former", reasons: ["light_week"] },
+  ] });
   const dialog = await open();
   expect(dialog.getByText(/未割当のまま閉じられます/)).toBeTruthy();
   expect(dialog.getAllByRole<HTMLSelectElement>("combobox").map(select => select.value)).toEqual(["", ""]);
   expect(dialog.getByRole<HTMLButtonElement>("button", confirm).disabled).toBe(true);
-  expect(screen.getByRole("dialog").textContent).not.toMatch(/未共有|体調|段階|low|former/);
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/未共有|体調|段階|low|former|今週の負荷/);
   fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
   expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
@@ -129,7 +156,7 @@ it("候補なしや退会済みの行では理由を出さず、全件を未割�
 
 it("候補がない行は担当なしで始まり、選んだ人を外すと依頼できない", async () => {
   const repo = show([task]);
-  repo.suggestDistribution.mockResolvedValue([{ taskId: "one", userId: null }]);
+  repo.suggestDistribution.mockResolvedValue({ suggestions: [{ taskId: "one", userId: null }] });
   const dialog = await open();
   const select = dialog.getByRole<HTMLSelectElement>("combobox");
   const button = dialog.getByRole<HTMLButtonElement>("button", confirm);
@@ -176,7 +203,7 @@ it("途中で失敗したら依頼済みの行を固定し、残りだけを変�
 
 it("読み込みの再試行で対象がなくなったら依頼を出さない", async () => {
   const repo = show();
-  repo.suggestDistribution.mockRejectedValueOnce(new Error()).mockResolvedValueOnce([]);
+  repo.suggestDistribution.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ suggestions: [] });
   fireEvent.click(await screen.findByRole("button", offer));
   fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
   await screen.findByText("配分できるタスクはありません。");
@@ -187,7 +214,7 @@ it("読み込みの再試行で対象がなくなったら依頼を出さない"
 
 it("配分を閲覧できなければ候補なしと区別し、依頼へ進めない", async () => {
   const repo = show();
-  repo.suggestDistribution.mockRejectedValueOnce(new ApiRequestError("GET", 403));
+  repo.suggestDistribution.mockRejectedValueOnce(new api.ApiRequestError("GET", 403));
   fireEvent.click(await screen.findByRole("button", offer));
   expect((await screen.findByRole("alert")).textContent).toContain("参加権限");
   expect(screen.queryByRole("button", confirm)).toBeNull();
@@ -264,7 +291,7 @@ it("提案後に依頼を確認できなくなったら送信せず、直接の�
 
 it("依頼時に競合した行は対象から外し、他の行を重ねて送らない", async () => {
   const repo = show([task, two]);
-  repo.requestTask.mockRejectedValueOnce(new ApiRequestError("POST", 409));
+  repo.requestTask.mockRejectedValueOnce(new api.ApiRequestError("POST", 409));
   const dialog = await open();
   fireEvent.click(dialog.getByRole("button", confirm));
   await dialog.findByText("変更あり・対象外");
@@ -278,7 +305,7 @@ it("依頼時に競合した行は対象から外し、他の行を重ねて送�
 
 it("依頼中に権限を失ったら以後を送らず、依頼済みの件数と権限の確認を伝える", async () => {
   const repo = show();
-  repo.requestTask.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new ApiRequestError("POST", 403));
+  repo.requestTask.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new api.ApiRequestError("POST", 403));
   const dialog = await open();
   fireEvent.click(dialog.getByRole("button", confirm));
   expect((await dialog.findByRole("alert")).textContent).toMatch(/1件を依頼.*参加権限/);

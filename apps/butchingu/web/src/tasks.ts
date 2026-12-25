@@ -10,7 +10,8 @@ export interface Task {
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
-export interface TaskSuggestion { taskId: string; userId: string | null }
+export interface TaskSuggestion { taskId: string; userId: string | null; reasons?: z.infer<typeof selectionReasons> }
+export interface DistributionData { suggestions: TaskSuggestion[]; shortfall?: z.infer<typeof shortfall> }
 export interface TaskRequest { id: string; taskId: string; requestedBy: string; userId: string }
 export type RequestReply = "accepted" | "declined" | "withdrawn";
 export interface TaskData {
@@ -28,7 +29,7 @@ export interface TaskRepository {
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
   remove(groupId: string, taskId: string): Promise<void>;
   plan(groupId: string, taskId: string): Promise<string>;
-  suggestDistribution(groupId: string): Promise<TaskSuggestion[]>;
+  suggestDistribution(groupId: string): Promise<DistributionData>;
   requestTask(groupId: string, request: TaskRequest): Promise<void>;
   resolveRequest(groupId: string, request: TaskRequest, status: RequestReply): Promise<void>;
   assign(groupId: string, taskId: string, userId: string, selected: boolean, options?: { ifUnassigned: boolean }): Promise<void>;
@@ -48,10 +49,18 @@ export function typeColor(type?: TaskType) {
 
 const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
-const distribution = z.strictObject({ suggestions: z.array(z.discriminatedUnion("reason", [
-  z.strictObject({ task_id: id, user_id: id, reason: z.literal("fewest_tasks") }),
-  z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate") }),
-])) });
+const selectionReasons = z.array(z.enum(["light_week", "few_due_in_week", "fewest_tasks"])).check(z.minLength(1));
+const shortfall = z.strictObject({
+  count: z.int().check(z.positive()),
+  actions: z.array(z.enum(["reduce_scope", "discuss_deadline"])).check(z.minLength(1)),
+});
+const distribution = z.strictObject({
+  suggestions: z.array(z.discriminatedUnion("reason", [
+    z.strictObject({ task_id: id, user_id: id, reason: z.literal("fewest_tasks"), reasons: z.catch(z.optional(selectionReasons), undefined) }),
+    z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate") }),
+  ])),
+  shortfall: z.catch(z.optional(shortfall), undefined),
+});
 const taskRows = z.object({ requests: z.optional(z.unknown()), tasks: z.array(z.object({
   id, group_id: id, scope: z.enum(["personal", "team"]), title: z.string(), type_id: id, status: z.enum(["todo", "doing", "done"]),
   start_at: date, due_at: date, created_by: id, assignments: z.array(z.object({ user_id: id })),
@@ -127,8 +136,13 @@ export const taskRepository: TaskRepository = {
     return (await readJson(response, z.object({ fm_task_id: id }))).fm_task_id;
   },
   async suggestDistribution(groupId) {
-    const { suggestions } = await readJson(apiRequest(`${groupPath(groupId)}/tasks/distribution`), distribution);
-    return suggestions.map(row => ({ taskId: row.task_id, userId: row.user_id }));
+    const { suggestions, shortfall } = await readJson(apiRequest(`${groupPath(groupId)}/tasks/distribution?details=1`), distribution);
+    return {
+      suggestions: suggestions.map(row => ({
+        taskId: row.task_id, userId: row.user_id, reasons: row.reason === "fewest_tasks" ? row.reasons : undefined,
+      })),
+      shortfall,
+    };
   },
   async requestTask(groupId, { id, taskId, userId, requestedBy }) {
     const body = json("POST", { id, user_id: userId });

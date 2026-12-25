@@ -26,7 +26,7 @@ function show(userId = "b", initial = data, readOnly = false) {
     load: vi.fn<TaskRepository["load"]>().mockResolvedValue(initial),
     requestTask: vi.fn<TaskRepository["requestTask"]>().mockResolvedValue(undefined),
     resolveRequest: vi.fn<TaskRepository["resolveRequest"]>().mockResolvedValue(undefined),
-    suggestDistribution: vi.fn<TaskRepository["suggestDistribution"]>().mockResolvedValue([{ taskId: task.id, userId: "b" }]),
+    suggestDistribution: vi.fn<TaskRepository["suggestDistribution"]>().mockResolvedValue({ suggestions: [{ taskId: task.id, userId: "b" }] }),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
   };
   const view = render(<TasksPage groupId="g" userId={userId} readOnly={readOnly} repository={repository} myTasks={() => Promise.resolve([])} />);

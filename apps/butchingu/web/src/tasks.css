@@ -148,10 +148,11 @@
 .task-distribution .task-actions .primary { min-height: 48px; }
 .distribution-list { min-height: 80px; overflow-y: auto; padding-inline: 4px; }
 .distribution-list li > span { display: grid; flex: 1 1 160px; overflow-wrap: anywhere; }
+.distribution-candidate { display: grid; gap: 4px; grid-template-columns: minmax(0, 1fr); max-width: 60%; }
 .distribution-list select { max-width: 100%; min-height: 44px; }
 @media (max-width: 520px) {
   .task-distribution { padding: 16px; }
-  .distribution-list select { width: 100%; }
+  .distribution-candidate { width: 100%; max-width: none; }
 }
 
 .share-options { display: grid; gap: 8px; }
