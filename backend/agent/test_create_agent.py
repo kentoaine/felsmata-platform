@@ -143,6 +143,34 @@ class AgentSettingsTests(unittest.TestCase):
             self.assertEqual(config["agent"]["language"], "ja")
             self.assertEqual(config["turn"]["turn_eagerness"], "patient")
 
+    def test_stop_mentions_known_risk_once_without_reopening_the_call(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            self.assertIn("{{deadline_risk}}", prompt)
+            self.assertRegex(prompt, r"休むときは.*不足や期限超過.*聞かれるのを待たず.*一件だけ")
+            self.assertIn("すでに伝えた事実は繰り返さない", prompt)
+            self.assertIn("「なし」や未確認なら一文目で終え", prompt)
+            self.assertIn("進捗を報告した直後は古い見積もりを使わず", prompt)
+            self.assertIn("作業名が出たらその作業だけ", prompt)
+            self.assertIn("残り時間・空き時間・不足", prompt)
+            self.assertIn("不足をゼロ分と読まない", prompt)
+            self.assertIn("不明なら未確認と伝える", prompt)
+            self.assertRegex(prompt, r"今は話せん.*締切の話は一切しない")
+            self.assertNotIn("明日で間に合う？」と聞かれた場合だけ", prompt)
+
+    def test_rest_uses_only_the_projection_for_that_decision(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            rule = "全部休むなら、その作業の休む場合の試算を見通しより優先"
+            self.assertIn(rule, prompt)
+            self.assertIn("試算がなければ今の案の見通しを使う", prompt)
+            self.assertIn("余裕をみると", prompt)
+            self.assertIn("一部だけ休む場合や朝だけに、全体の試算を使わない", prompt)
+            self.assertIn("新しい予定", prompt)
+            self.assertIn("「今日はここまで」「今は見送り」の作業を促さない", prompt)
+            self.assertIn("下準備は許可がある場合だけ提案", prompt)
+            self.assertNotIn("必ず「見通し」欄を確認する", prompt)
+
     def test_spoken_style_change_never_replaces_attached_tools(self):
         config = create_agent.speech_config()
         self.assertNotIn("tool_ids", config["agent"]["prompt"])

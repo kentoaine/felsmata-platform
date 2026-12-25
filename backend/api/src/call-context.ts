@@ -1,5 +1,6 @@
 import { conditionDrivers, localDate, localMinuteOfDay, planDayStart, taskKindSpec, type AxisKind, type ConditionAxes } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
+import { MAX_DEADLINE_NOTES, type RestForecast } from "./call-rest-forecast";
 import { selectCallMemories } from "./call-memories";
 import { deadlineRisks } from "./deadline-risk";
 import { canSendToSarashina } from "./sarashina";
@@ -22,6 +23,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   timeZone: string;
   profile: ProfileRow;
   plan: DayPlan;
+  calendarUnconfirmed?: boolean;
   declined?: DayPlanInput["declined"];
   tasks: PlanningTask[];
   categories: string[];
@@ -57,7 +59,6 @@ export interface CallVariables {
   task_weights: string;
 }
 
-const MAX_DEADLINE_NOTES = 3;
 const DATE_ONLY_MINUTE = 23 * 60 + 59;
 
 export const MANUAL_OPENINGS = [
@@ -130,10 +131,10 @@ function clock(iso: string, timeZone: string): string {
 
 const PLACE_KIND_LABEL: Record<PlaceTag["kind"], string> = { home: "自宅", work: "学校・職場", away: "出先", other: "" };
 
-function fixedSchedule({ plan, timeZone }: CallContextInput): string {
+function fixedSchedule({ plan, timeZone, calendarUnconfirmed }: CallContextInput): string {
   return plan.events.filter(event => !event.noTaskOnly)
     .map(({ start, end }) => `${clock(start, timeZone)}-${clock(end, timeZone)}`)
-    .join(" / ") || "今日の固定の予定はない";
+    .join(" / ") || (calendarUnconfirmed ? "カレンダーの予定は未確認" : "今日の時間指定の予定はない");
 }
 
 function callText({ profile, plan, memories, relatedMemories, recentSummaries, localMemories }: CallContextInput) {
@@ -194,7 +195,7 @@ function spokenQuestion(q: Question, { plan, tasks, timeZone }: CallContextInput
     const row = plan.decision.outlooks.find(item => item.taskId === task.id);
     if (row?.outlook === "overdue") return `${name}、締切を過ぎとるよ。どうしよか？`;
     if (row?.outlook !== "short" || row.shortageMinutes <= 0) return;
-    return `${name}、締切までに${String(row.shortageMinutes)}分足りん見込み。どうしよか？`;
+    return `${name}、余裕をみると締切までに${String(row.shortageMinutes)}分足りん見込み。どうしよか？`;
   }
   if (q.options.some(option => option.id.startsWith("due-"))) {
     if (!task.due_at) return `${name}、締切の日は決まっとる？`;
@@ -223,6 +224,16 @@ function futureNote(item: SpreadItem | undefined, day: string, format: (date: st
   if (!item.horizonComplete) return next + "、締切までの予定は未取得";
   if (item.unplacedMinutes > 0) return next + "、未配置の分あり";
   return first && last && first !== last ? next + "、最後の仮置き " + format(last.date) : next;
+}
+
+function restingNote(rest: RestForecast | undefined, current: SpreadItem | undefined, noShortage: boolean) {
+  if (!rest) return "";
+  const placed = noShortage && current?.horizonComplete && current.unplacedMinutes === 0
+    ? "、今の案は残り" + String(current.remainingMinutes) + "分を配置済み" : "";
+  const risk = rest.shortageMinutes > 0
+    ? "余裕を含めると" + String(rest.shortageMinutes) + "分不足する見込み" : "余裕を含めても収まる見込み";
+  return placed + "、今日の作業をすべて休む場合の試算: 残り" + String(rest.remainingMinutes)
+    + "分、明日の仮置き" + String(rest.tomorrowMinutes) + "分、" + risk;
 }
 
 function actionNote(task: PlanningTask, actionId: string | undefined, aiConsent: boolean) {
@@ -260,7 +271,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     const dueAt = Date.parse(task.due_at);
     if (overdue.has(taskId)) return [{ taskId, dueAt, text: `${title}: ${deadline(dueAt)}の締切を過ぎている` }];
     if (!shortageMinutes || shortageMinutes <= 0) return [];
-    return [{ taskId, dueAt, text: `${title}: ${deadline(dueAt)}の締切までに、今の案では${String(shortageMinutes)}分不足する見込み` }];
+    return [{ taskId, dueAt, text: `${title}: ${deadline(dueAt)}の締切までに、今の案では遅れへの備えを含めると${String(shortageMinutes)}分不足する見込み` }];
   }).sort((a, b) => a.dueAt - b.dueAt || a.taskId.localeCompare(b.taskId, "en"));
   const unknown = open.some(({ task, risk }) => task.due_at && (!risk || risk.level === "unknown"));
   const question = callQuestion(plan, now);
@@ -287,7 +298,13 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
   return {
     call_kind: input.kind,
     call_goal: (questionText ? "1つだけ確かめる。答えが一つに決まったら、承認後にどう変わるかを伝える。" : "頭の中を話す。本人の話を聞く。次の一歩は提案だけ。")
-      + "分かっていることは聞き返さない。時刻を尋ねない。休むなら不足の見込みか期限超過だけ一言添える。勝手に予定を変えない。",
+      + "分かっていることは聞き返さない。時刻を尋ねない。休むなら該当する不足か期限超過だけ一言添える。勝手に予定を変えない。"
+      + "下準備の提案は今回の選択肢にある場合だけ。"
+      + (input.calendarUnconfirmed ? "先の予定は未確認。明日の空きや間に合うかは分からない。" : "")
+      + (input.ifResting?.size
+        ? "全部休むなら、その作業の休む場合の試算を見通しより優先。仮置きは取れそうな時間。不足は遅れに備える余裕込みで、残りからの引き算は禁止。"
+          + "予定どおりのときは休む場合の不足を使わない。今の案と足し合わせない。明日全体の試算を朝だけに転用しない。"
+        : "") + "予定は時刻指定分のみ。終日予定は未確認。",
     opening_line: questionText ?? listeningLine(input.kind === "manual" ? random() : 0),
     question_text: questionText ?? "なし",
     question_options: JSON.stringify(options.map(({ label, outcome }) => ({ label, outcome }))),
@@ -301,9 +318,12 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     deadline_risk: urgent.slice(0, MAX_DEADLINE_NOTES).map(item => item.text).join(" / ")
       || (unknown ? "締切までの見通しは未確認" : "なし"),
     open_tasks: open.length > 0
-      ? open.map(({ task, title, actions, action, pause }) => {
-        const due = task.due_at ? `締切 ${deadline(Date.parse(task.due_at))}` : "締切なし";
-        const forecast = futureNote(spread.get(task.id), plan.date, formatDate);
+      ? open.map(({ task, title, actions, action, pause, risk }) => {
+        const noTime = task.due_at && localMinuteOfDay(Date.parse(task.due_at), timeZone) === DATE_ONLY_MINUTE;
+        const due = task.due_at ? `締切 ${deadline(Date.parse(task.due_at))}` + (noTime ? "、締切時刻は未確認" : "") : "締切なし";
+        const current = spread.get(task.id);
+        const forecast = futureNote(current, plan.date, formatDate)
+          + restingNote(input.ifResting?.get(task.id), current, risk?.level === "on_track" || risk?.level === "tight");
         if (pause) return `${title}（${due}、${pause}${forecast}）`;
         const start = task.planned_at ? Date.parse(task.planned_at) : NaN;
         const agreed = Number.isFinite(start) && localDate(start, timeZone) >= today

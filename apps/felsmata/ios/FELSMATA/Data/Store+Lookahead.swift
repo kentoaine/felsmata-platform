@@ -27,14 +27,19 @@ extension Store {
 
     func refreshFutureBusy(now: Date) {
         let range = LifeBlockSchedule.eventRange(for: FutureBusy.window(now: now), blocks: lifeBlocks)
-        let events = sources.events(range.lowerBound, range.upperBound)
+        let available = sources.calendarAvailable()
+        let events = available ? sources.events(range.lowerBound, range.upperBound) : []
+        let checked = available && sources.calendarAvailable()
         lookahead.planDay = Timestamp.planDay(now)
-        lookahead.future = FutureBusy.input(calendarEvents: events, blocks: lifeBlocks, now: now)
+        lookahead.future = FutureBusy.input(calendarEvents: checked ? events : [], blocks: lifeBlocks, now: now)
+        lookahead.future?.calendarChecked = checked
     }
 
     /// 起動直後の着信などで今日の分が未計算なら、通話の本文を組む前に読み直す。
     func ensureLookahead(now: Date) async {
         if lookahead.day != Timestamp.day(now) { await refreshLookahead(now: now) }
-        else if lookahead.planDay != Timestamp.planDay(now) { refreshFutureBusy(now: now) }
+        else if lookahead.planDay != Timestamp.planDay(now) || lookahead.future?.calendarChecked != sources.calendarAvailable() {
+            refreshFutureBusy(now: now)
+        }
     }
 }

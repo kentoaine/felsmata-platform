@@ -197,7 +197,7 @@ describe("通話に渡す固定の予定", () => {
     const { variables } = await checkinFor({ ...input, profile: agreed, events: [seminar, excluded, tomorrow] });
     expect(variables.schedule).toBe("13:00-14:30 / 04:00-05:00");
     const only = await checkinFor({ ...input, profile: agreed, events: [excluded] });
-    expect(only.variables.schedule).toBe("今日の固定の予定はない");
+    expect(only.variables.schedule).toBe("今日の時間指定の予定はない");
   });
 
   it("旧版の同意しかないときは、端末から名前が届いても通話に渡さない", async () => {

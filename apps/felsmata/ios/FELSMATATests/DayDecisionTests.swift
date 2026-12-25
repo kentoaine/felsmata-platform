@@ -180,10 +180,10 @@ struct NowCardTests {
         let due = try #require(Timestamp.parse("2026-12-12T17:00:00+09:00"))
         let today = try #require(Timestamp.parse("2026-12-11T10:00:00+09:00"))
         var outlook = DayDecision.Outlook(taskId: task, dueAt: due.timeIntervalSince1970 * 1000, outlook: .short, shortageMinutes: 40)
-        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "あと40分足りない")
+        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "余裕をみると、あと40分必要")
         outlook.shortageMinutes = 90
         outlook.estimated = true
-        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "あとおよそ1時間30分足りない")
+        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "余裕をみると、あとおよそ1時間30分必要")
         #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).title.hasPrefix("レポート: "))
         outlook.outlook = .overdue
         #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "締切を過ぎています")

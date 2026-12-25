@@ -221,7 +221,7 @@ it.each(["量", "工程", "下準備", "開始指定"] as const)("%s もカー�
   const q = await question(input);
   const { variables, finish, apply } = await begin(input);
   const line = kind === "量" ? "「原稿」は20枚の案でええ？" : kind === "工程" ? "「下書き」からでええ？"
-    : `「原稿」、締切までに${String(originalShortage)}分足りん見込み。どうしよか？`;
+    : `「原稿」、余裕をみると締切までに${String(originalShortage)}分足りん見込み。どうしよか？`;
   expect(variables.opening_line).toBe(line);
   expect(variables.question_text).toBe(line);
   expect(JSON.parse(variables.question_options)).toEqual(q.options.map(({ label, outcome }) => ({ label, outcome })));

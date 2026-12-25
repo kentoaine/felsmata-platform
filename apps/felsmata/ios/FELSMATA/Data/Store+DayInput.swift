@@ -66,10 +66,12 @@ extension Store {
     }
 
     func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        var schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now,
-                                              readEvents: { [sources] in sources.events($0, $1) })
-        let places = canSharePlace ? PlanningPlaces(now: now, reading: sources.currentPlace(), events: events,
-                                                   blocks: lifeBlocks, calendarAvailable: sources.calendarAvailable()) : nil
+        let available = sources.calendarAvailable()
+        let calendarEvents = available ? events : []
+        var schedule = LifeBlockSchedule.plan(calendarEvents: calendarEvents, blocks: lifeBlocks, now: now,
+                                              readEvents: { [sources] in available ? sources.events($0, $1) : [] })
+        let places = canSharePlace ? PlanningPlaces(now: now, reading: sources.currentPlace(), events: calendarEvents,
+                                                   blocks: lifeBlocks, calendarAvailable: available) : nil
         schedule.currentPlace = places?.current
         var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now),
                              routine: lifeRoutine, planningPlaces: places)
@@ -82,7 +84,14 @@ extension Store {
         input.lighterUntil = replies.lighterUntil(at: now)
         let declined = replies.exclusions(for: tasks, at: now)
         input.declined = declined.isEmpty ? nil : declined
-        if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
+        if lookahead.planDay == Timestamp.planDay(now), let future = lookahead.future {
+            if available {
+                input.future = future
+            } else {
+                input.future = FutureBusy.input(calendarEvents: [], blocks: lifeBlocks, now: now)
+                input.future?.calendarChecked = false
+            }
+        }
         return (input, schedule)
     }
 

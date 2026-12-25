@@ -484,7 +484,7 @@ export const calls = new Hono<AppEnv>()
     const input = c.req.valid("json");
     const nowIso = new Date(Date.parse(input.now)).toISOString();
     const [today, categories, recent, memories, taskWeights, token] = await Promise.all([
-      todaysPlan(db, c.env, c.var.user.userId, input),
+      todaysPlan(db, c.env, c.var.user.userId, input, "call"),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
       db.select("fm_calls", `select=*&summary=neq.&order=started_at.desc&limit=${String(SUMMARY_LIMIT)}`, callRow),
       activeMemories(db, nowIso),
@@ -495,7 +495,7 @@ export const calls = new Hono<AppEnv>()
     const { plan, tasks } = context;
     const callContext = {
       kind: input.kind, now: input.now, timeZone: c.env.TIME_ZONE, profile, ...context,
-      declined: input.declined,
+      declined: input.declined, calendarUnconfirmed: !input.future?.calendarChecked,
       categories: categories.map((category) => category.name),
       recentSummaries: recent.map((item) => item.summary),
       memories: [...memories.long, ...memories.short],

@@ -93,7 +93,7 @@ enum HomeCopy {
     static func shortage(_ outlook: DayDecision.Outlook, title: String, now: Date) -> (title: String, detail: String) {
         guard outlook.outlook != .overdue else { return (title, "締切を過ぎています") }
         let amount = "\(outlook.estimated ? "およそ" : "")\(ClockTime.duration(minutes: outlook.shortageMinutes))"
-        return ("\(title): \(deadline(outlook.dueDate, now: now))まで", "あと\(amount)足りない")
+        return ("\(title): \(deadline(outlook.dueDate, now: now))まで", "余裕をみると、あと\(amount)必要")
     }
 
     static func remedy(_ remedy: DayDecision.Outlook.Remedy) -> (label: String, symbol: String) {

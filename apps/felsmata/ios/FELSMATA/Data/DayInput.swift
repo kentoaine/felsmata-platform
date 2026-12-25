@@ -60,4 +60,5 @@ struct DayInput: Encodable {
 struct FutureInput: Encodable, Equatable {
     var through: String
     var busy: [FutureBusyInterval]
+    var calendarChecked: Bool?
 }

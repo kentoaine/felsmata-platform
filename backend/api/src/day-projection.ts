@@ -86,7 +86,8 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
     if (stopped) paused.add(task.id);
     return {
       ...task, workUntil: stopped && (task.workUntil ?? Infinity) <= dayEnd ? undefined : task.workUntil,
-      horizonComplete: task.dueAt === null || task.dueAt <= through,
+      horizonComplete: task.dueAt === null || (task.dueAt <= through
+        && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),
     };
   });
   const agreed = (work: EngineTask[], date: string) => {

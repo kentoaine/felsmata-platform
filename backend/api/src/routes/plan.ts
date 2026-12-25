@@ -61,6 +61,7 @@ export const dayInput = z.object({
   /** 明日から `through`（その日を含む）までの時間帯。最長6週間。 */
   future: z.object({
     through: z.iso.date(),
+    calendarChecked: z.boolean().optional(),
     busy: busyInterval.array().max(500),
   }).optional(),
 });
@@ -89,10 +90,10 @@ async function loadDay(
   };
 }
 
-async function assemble(input: DayPlanInput, structured?: LocalTime) {
+async function assemble(input: DayPlanInput, structured?: LocalTime, purpose: "plan" | "call" = "plan") {
   const day = structured ? withTimeChange(input, { structured }, prepareDay(input)) : input;
-  const { selection, slotContext, deadlineRisks, pausedTasks, assignments, ...plan } = await buildDayPlan(day);
-  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks };
+  const { selection, slotContext, deadlineRisks, pausedTasks, ifResting, assignments, ...plan } = await buildDayPlan(day, purpose);
+  return { plan, selection, profile: input.profile, tasks: input.tasks, assignments, slotContext, deadlineRisks, pausedTasks, ifResting };
 }
 
 type PlanEnv = Pick<Env, "TIME_ZONE"> & Partial<Pick<Env, "CALL_SCHEDULER">>;
@@ -107,9 +108,9 @@ async function syncContact(env: PlanEnv, userId: string, today: Awaited<ReturnTy
   await schedulerFor({ CALL_SCHEDULER }, userId).setQuestion(until, checkedAt);
 }
 
-export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: DayInput) {
+export async function todaysPlan(db: Db, env: PlanEnv, userId: string, input: DayInput, purpose: "plan" | "call" = "plan") {
   const checkedAt = Date.now();
-  const today = await assemble(await loadDay(db, env, userId, input));
+  const today = await assemble(await loadDay(db, env, userId, input), undefined, purpose);
   await syncContact(env, userId, today, checkedAt);
   return today;
 }
