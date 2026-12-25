@@ -24,10 +24,11 @@ const clear = [
   "それでええわ", "いいよ〜", "おけ", "りょうかい",
   "オーケー", "うんうん", "それでいこう", "了解",
   "いいよ、お願い", "うん、それでいい", "お願いします！", "うん、その時間でお願い", "了解しました", "はい、その時刻でいいです",
+  "その案でお願いしますね",
 ];
-const confirm = ["はいはい", "大丈夫", "いいね", "そうかも"];
+const confirm = ["はいはい", "大丈夫", "いいね", "そうかも", "うん、でもちょっと不安", "うん…でも", "その時間でいいかも", "分かったかも"];
 const repeat = ["うーん", "うん？", "はい？", "ええ", "えっ、何時って？", "えっ、もう一回？",
-  "うーん、どうしようかな", "それにするってこと？"];
+  "うーん、どうしようかな", "それにするってこと？", "うん、それでいいのかな？", "うーん、でもどうしよう"];
 
 for (const short of [true, false]) {
   it.each(clear)(`言い切った「%s」を同じ案への承諾として照合する。${short ? "短い通話" : "通常の通話"}`, async line => {
@@ -144,6 +145,26 @@ it.each(["いいえ", "ううん"])("提案した時刻への返事「%s」を�
   const reply = await turn(first, character(offer.text), human(line));
   expect(reply.tools.some(t => t.function.name === "note_item")).toBe(false);
   expect(records().at(-1)?.declined).toBeUndefined();
+  expect(await review(line)).toEqual([]);
+});
+
+it.each(["いいけど明日は無理", "えっと", "いいよ、でも明日にして", "それでいいとは言ってない"])(
+  "提案に条件や保留がついた「%s」で決めたり切ったりしない", async line => {
+    const { turn, first, offer, review, model } = await proposal(true);
+    const response = await turn(first, character(offer.text), human(line));
+    expect(response.tools).toEqual([]);
+    expect(response.text).not.toContain("またね");
+    expect(await review(line)).toEqual([]);
+    expect(model).not.toHaveBeenCalled();
+  });
+
+it("「うん、でも今運転中」は提案への肯定や迷いより本人の都合を優先する", async () => {
+  const { turn, first, offer, review, records } = await proposal(true);
+  const line = "うん、でも今運転中";
+  const response = await turn(first, character(offer.text), human(line));
+  expect(response.text).toBe("分かった、またあとで。");
+  expect(response.tools.map(tool => tool.function.name)).toEqual(["end_call"]);
+  expect(records().at(-1)?.declined).toBe(true);
   expect(await review(line)).toEqual([]);
 });
 
