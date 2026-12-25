@@ -128,7 +128,7 @@ it.each([consent, { ...consent, muripo_judge_version: null }, { ...consent, muri
     const second = { ...first, id: "00000000-0000-4000-8000-000000000002" };
     const db = prepare([shared], [second, first], [due("2026-12-27")], [profile]);
     const dbFetch = fetch;
-    const upstream = vi.fn().mockResolvedValue(Response.json({}));
+    const upstream = vi.fn<(url: string, init: RequestInit) => Promise<Response>>().mockResolvedValue(Response.json({}));
     vi.stubGlobal("fetch", (url: string, init: RequestInit) =>
       new URL(url).origin === env.SUPABASE_URL ? dbFetch(url, init) : upstream(url, init));
     const limit = vi.fn().mockResolvedValue({ success: true });

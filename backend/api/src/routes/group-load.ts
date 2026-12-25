@@ -21,5 +21,5 @@ export const groupLoad = new Hono<AppEnv>()
     const { members } = await weeklyLoad(c.var.db, groupId, localDate(now, zone), zone);
     const me = members.find(member => member.userId === c.var.user.userId);
     if (!me) return c.json([]);
-    return c.json(await declineSuggestions(c.var.db, c.env, groupId, me, now));
+    return c.json(await declineSuggestions(c.var.db, groupId, me, now));
   });

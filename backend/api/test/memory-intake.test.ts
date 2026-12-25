@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as consentVersions from "../src/ai-consent";
 import { intake, type Seed } from "../src/memory-intake";
 import type { Known } from "../src/memory-matching";
 import { memoryRow } from "../src/models";
@@ -35,6 +36,14 @@ it("現在の同意と鍵があっても種類を外部に尋ねず、入力か�
   ]);
 });
 
+it("記憶の種類を尋ねてよい版に別の版だけがある場合も送らない", async () => {
+  vi.spyOn(consentVersions, "MEMORY_SHAPE_VERSIONS", "get").mockReturnValue(["other-version"]);
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+  expect(await intake(env, { ...options, candidates: [seed] })).toMatchObject([{ status: "pending", item: { kind: seed.kind } }]);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
 it("完全一致、健康、連絡先、指示文はモデルに尋ねず、確認待ちに置かない", async () => {
   const upstream = vi.fn();
   vi.stubGlobal("fetch", upstream);
@@ -59,7 +68,12 @@ it("確定済みの時間帯の言い換えと同じ生活枠は、Jev を呼ぶ
   expect(upstream).not.toHaveBeenCalled();
 });
 
-it("Jev に渡すのは属性だけで、本文・根拠・名前・時刻・ID を一切含めない", async () => {
+function allowMemoryShape() {
+  vi.spyOn(consentVersions, "MEMORY_SHAPE_VERSIONS", "get").mockReturnValue([consentVersions.AI_CONSENT_VERSION]);
+}
+
+it("種類の判定に同意できる版でも、Jev に本文・根拠・名前・時刻・ID を一切渡さない", async () => {
+  allowMemoryShape();
   const sent: string[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
     expect(url).toBe("https://api.typesafe.ai/v1/systemone");
@@ -79,6 +93,7 @@ it("Jev に渡すのは属性だけで、本文・根拠・名前・時刻・ID 
 });
 
 it("Jev の低確信・通信失敗・未同意では元の種類を低い確信度で残す", async () => {
+  allowMemoryShape();
   const upstream = vi.fn().mockResolvedValueOnce(jev("fact", true)).mockRejectedValueOnce(new Error("offline"));
   vi.stubGlobal("fetch", upstream);
   vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -90,6 +105,7 @@ it("Jev の低確信・通信失敗・未同意では元の種類を低い確信
 });
 
 it("8件を並行で判定し、時間切れでも候補を保つ。用事と破棄は記憶にならない", async () => {
+  allowMemoryShape();
   const candidates = Array.from({ length: 10 }, (_, index) => ({ ...seed, statement: "資料を提出する" + String(index) }));
   const timeout = new AbortController();
   vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 3000 ? timeout.signal : new AbortController().signal);

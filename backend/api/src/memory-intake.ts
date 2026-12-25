@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AI_CONSENT_VERSION, MEMORY_SHAPE_VERSIONS } from "./ai-consent";
 import { commitment, contextBasis, contextKind, contextText, preference, quotable, routine } from "./context-items";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
@@ -62,7 +63,7 @@ function kindOf(seed: Seed): Shape {
 async function shapeOf(env: Jev, seed: Seed, consent: boolean) {
   const kind = kindOf(seed);
   let confidence = 0;
-  if (!consent || !env.TYPESAFE_API_KEY?.trim()) return { kind, confidence };
+  if (!consent || !MEMORY_SHAPE_VERSIONS.includes(AI_CONSENT_VERSION) || !env.TYPESAFE_API_KEY?.trim()) return { kind, confidence };
   const chosen = await withinDeadline(3000, () => askChoice(env, {
     name: "memory_shape", criteria, state: features,
     instructions: "取り出した候補の区分から、本人に何として確認するかを一つ選ぶ。固定の予定、作業の向き不向き、個別の用事を区別する。",

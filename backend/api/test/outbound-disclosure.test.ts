@@ -63,7 +63,7 @@ it("通話の頭脳が外部のモデルを呼ぶ入口は、共有鍵を確か�
 });
 
 it("区分だけを渡す判定と埋め込みは、決まった場所からだけ呼ぶ", () => {
-  expect(filesWith("askChoice(")).toEqual(["condition-notices.ts", "group-decline.ts", "memory-intake.ts", "muripo.ts", "ring-decision.ts"]);
+  expect(filesWith("askChoice(")).toEqual(["condition-notices.ts", "memory-intake.ts", "muripo.ts", "ring-decision.ts"]);
   expect(filesWith("embed(")).toEqual(["memory-background.ts", "query-embeddings.ts", "sarashina.ts"]);
   const consent = read("apps", "butchingu", "web", "src", "MuripoConsent.tsx");
   expect(consent).toContain("TypeSafe");

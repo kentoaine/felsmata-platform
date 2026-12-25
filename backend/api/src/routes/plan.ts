@@ -19,7 +19,7 @@ import { placeKind, placeName } from "../memory-context";
 import { axisBand, busyInterval, capacitySignals, conditionRow, sleepNight } from "../models";
 import { completedHeavyMinutes, loadPlacementHabit, recordPlacements } from "../placements";
 import { placementPreferences } from "./memories";
-import { allowsAutomaticCalls, loadProfile } from "./profile";
+import { allowsAutomaticCalls, hasAIConsent, loadProfile } from "./profile";
 import { listTasks } from "./tasks";
 
 const planCondition = z.object({
@@ -84,6 +84,10 @@ async function loadDay(
     db.selectAll("fm_group_task_links", `select=fm_task_id&user_id=eq.${userId}&order=fm_task_id.asc`,
       z.object({ fm_task_id: z.uuid() }), AbortSignal.timeout(2500)).catch(() => []),
   ]);
+  if (!hasAIConsent(profile)) {
+    delete input.places;
+    for (const event of input.events) delete event.place;
+  }
   const condition = rows.find((row) => row.day === today);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   return {
