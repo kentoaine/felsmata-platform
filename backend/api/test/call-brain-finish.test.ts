@@ -17,9 +17,9 @@ it.each(["morning", "evening", "nudge"])("本人が今日は電話をやめて�
   const { profile } = server();
   const { bindings } = await brainEnv();
   const scheduler = fakeScheduler();
-  const quietFromCall = vi.fn(() => Promise.resolve());
+  const quietFromCall = vi.fn(() => Promise.resolve("2026-12-07"));
   const api = { ...bindings, CALL_SCHEDULER: { ...scheduler.CALL_SCHEDULER,
-    get: () => ({ ...scheduler.CALL_SCHEDULER.get(), quietFromCall, quietDay: () => Promise.resolve("2026-12-07") }) } };
+    get: () => ({ ...scheduler.CALL_SCHEDULER.get(), quietFromCall }) } };
   profile.ai_consent_version = AI_CONSENT_VERSION;
   profile.ai_consent_at = day.now;
   const now = Date.parse(day.now);
@@ -37,7 +37,7 @@ it.each(["morning", "evening", "nudge"])("本人が今日は電話をやめて�
   const resent = await finish();
   expect(resent.status).toBe(200);
   expect(await resent.json()).toMatchObject({ quietPlanDate: "2026-12-07", transcript: "" });
-  expect(quietFromCall).toHaveBeenCalledExactlyOnceWith(now);
+  expect(quietFromCall.mock.calls).toEqual([[callId, now], [callId, now]]);
 });
 
 const application = z.object({

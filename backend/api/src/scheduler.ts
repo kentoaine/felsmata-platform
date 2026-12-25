@@ -93,6 +93,7 @@ type Contact = { until: number; updatedAt: number };
 type RingSetting = { enabled: boolean; updatedAt: number };
 
 type Done = Partial<Record<AnchorKind, string>>;
+type QuietRequests = { date: string; calls: string[] };
 type Sync = { at: number; kind: AnchorKind; date: string };
 
 const priority = ["test", "mustToday", "at_risk", "anchor", "before_event", "action", "checkin", "on_track"] as const;
@@ -265,17 +266,25 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now);
   }
 
-  async quietFromCall(now: number): Promise<void> {
-    const rules = await this.ctx.storage.get<CallRules>("rules");
-    await this.ctx.storage.put("quietPlanDate", planDateFor(new Date(now).toISOString(), rules?.timeZone ?? this.env.TIME_ZONE));
+  /**
+   * 通話で頼まれた静かな日を置き、いまも静かな日ならその日付を返す。日付は本人の時間帯の計画日。
+   * 同じ通話からは一度しか置かないので、終了の送り直しで、本人が再開した日を静かに戻さない。
+   */
+  async quietFromCall(callId: string, startedAt: number): Promise<string | undefined> {
+    const now = Date.now();
+    return this.ctx.storage.transaction(async txn => {
+      const zone = (await txn.get<CallRules>("rules"))?.timeZone ?? this.env.TIME_ZONE;
+      const date = planDateFor(new Date(now).toISOString(), zone);
+      if (planDateFor(new Date(startedAt).toISOString(), zone) !== date) return;
+      const asked = await txn.get<QuietRequests>("quietRequests");
+      const calls = asked?.date === date ? asked.calls : [];
+      if (!calls.includes(callId)) await txn.put({ quietPlanDate: date, quietRequests: { date, calls: [...calls, callId] } });
+      return await txn.get<string>("quietPlanDate") === date ? date : undefined;
+    });
   }
 
   async resumeCalls(): Promise<void> {
     await this.ctx.storage.delete("quietPlanDate");
-  }
-
-  quietDay(): Promise<string | undefined> {
-    return this.ctx.storage.get<string>("quietPlanDate");
   }
 
   async setQuestion(until: number, updatedAt: number): Promise<void> {
@@ -413,7 +422,7 @@ export class CallScheduler extends DurableObject<Env> {
   async clear(): Promise<void> {
     this.legacyInFlight = undefined;
     await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
-      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
+      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate", "quietRequests",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
     if (history) {

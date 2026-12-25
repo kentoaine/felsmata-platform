@@ -637,7 +637,7 @@ describe("上流の障害と本人の割り込み", () => {
     const settings = { morningMinutes: 505, eveningMinutes: 1260, ladder: enabled ? {} : undefined };
     const { object, types, wake } = await setup(settings);
     await object.setQuestion(start + 2 * DAY, start);
-    await object.quietFromCall(start);
+    await object.quietFromCall(crypto.randomUUID(), start);
     await object.setRules(rules(settings));
     await wake(25);
     await wake(780);
@@ -647,25 +647,45 @@ describe("上流の障害と本人の割り込み", () => {
 
   it.each([true, false])("通話で頼んだ静かな日を本人が再開したら、その日の夜から電話に戻す。再開は繰り返しても同じ。はしごあり %s", async enabled => {
     const settings = { morningMinutes: 505, eveningMinutes: 1260, ladder: enabled ? {} : undefined };
-    const { object, apple, types, wake, bindings } = await setup(settings);
+    const { object, values, apple, types, wake, bindings } = await setup(settings);
     await object.setQuestion(start + 2 * DAY, start);
-    await object.quietFromCall(start);
+    await object.quietFromCall(crypto.randomUUID(), start);
     await object.setRules(rules(settings));
     await wake(25);
-    expect(await object.quietDay()).toBe("2026-12-08");
+    expect(values.get("quietPlanDate")).toBe(date);
     fakeDb();
     for (let attempt = 0; attempt < 2; attempt++) {
       expect((await request("DELETE", "/v1/calls/quiet", undefined, { bindings })).status).toBe(204);
     }
-    expect(await object.quietDay()).toBeUndefined();
+    expect(values.has("quietPlanDate")).toBe(false);
     vi.stubGlobal("fetch", apple);
     await wake(780);
     expect(types()).toEqual(["alert", "voip"]);
   });
 
+  it("同じ通話の終了を送り直しても、本人が再開した静かな日を置き直さない。別の通話で頼めばまた静かにする", async () => {
+    const { object, values } = await setup({ morningMinutes: 505 });
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
+    expect(await object.quietFromCall(first, start)).toBe(date);
+    expect(await object.quietFromCall(first, start)).toBe(date);
+    await object.resumeCalls();
+    expect(await object.quietFromCall(first, start)).toBeUndefined();
+    expect(values.has("quietPlanDate")).toBe(false);
+    expect(await object.quietFromCall(second, start)).toBe(date);
+    await object.resumeCalls();
+    expect([await object.quietFromCall(first, start), await object.quietFromCall(second, start)]).toEqual([undefined, undefined]);
+  });
+
+  it("静かな日は本人の時間帯の計画日で決め、前の計画日に始めた通話では置かない", async () => {
+    const { object, values } = await setup({ morningMinutes: 505, timeZone: "America/Los_Angeles" });
+    expect(await object.quietFromCall(crypto.randomUUID(), start - DAY)).toBeUndefined();
+    expect(values.has("quietPlanDate")).toBe(false);
+    expect(await object.quietFromCall(crypto.randomUUID(), start)).toBe("2026-12-07");
+  });
+
   it("通話で頼んだ静かな日はサインアウトで消す", async () => {
     const { object, types, wake } = await setup(anchorRules);
-    await object.quietFromCall(start);
+    await object.quietFromCall(crypto.randomUUID(), start);
     await object.clear();
     await object.setDevice(token, "production");
     await object.setRules(rules({ morningMinutes: 481 }));
@@ -679,7 +699,7 @@ describe("上流の障害と本人の割り込み", () => {
     const { object, types, wake } = await setup(settings);
     await object.setQuestion(start + 2 * DAY, start);
     await object.setAgreed([at(90), at(1440 + 90)]);
-    await object.quietFromCall(start);
+    await object.quietFromCall(crypto.randomUUID(), start);
     await object.setRules(rules(settings));
     for (const time of [95, 250, 1440 + 95, 1440 + 250]) await wake(time);
     expect(types()).toEqual(["alert", "alert", "voip", "voip"]);
@@ -690,7 +710,7 @@ describe("上流の障害と本人の割り込み", () => {
     await object.setQuestion(start + DAY, start);
     await object.setAgreed([at(90)]);
     apple.mockImplementationOnce(async () => {
-      await object.quietFromCall(Date.now());
+      await object.quietFromCall(crypto.randomUUID(), Date.now());
       return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
     });
     await wake(95);

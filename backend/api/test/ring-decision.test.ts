@@ -135,7 +135,7 @@ describe("鳴らす直前の判断", () => {
     await object.setRules(rules({ aiConsent: true, morningMinutes: 505 }));
     await alarm(24);
     vi.setSystemTime(start + 30 * minute);
-    if (reason === "静かな日") await object.quietFromCall(Date.now());
+    if (reason === "静かな日") await object.quietFromCall(crypto.randomUUID(), Date.now());
     await object.setRules(rules({ aiConsent: true, morningMinutes: 530 }));
     await alarm(49);
     expect(await object.scheduled()).not.toContainEqual({ at: at(54), kind: "morning" });
@@ -412,7 +412,7 @@ describe("判断に使えない応答と送信中の変更", () => {
     const { object, alarm, kinds, jev } = await setup();
     await object.setRules({ ...schedule, ladder: ladder ? {} : undefined });
     jev.mockImplementationOnce(async () => {
-      await object.quietFromCall(Date.now());
+      await object.quietFromCall(crypto.randomUUID(), Date.now());
       return Response.json(ringAnswer("ring"));
     });
     await alarm(24);

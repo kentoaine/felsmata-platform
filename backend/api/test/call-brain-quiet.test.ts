@@ -95,38 +95,28 @@ it.each([
   ["本人: 先生に電話しないでって言われた", false],
 ] as const)("従来の通話の終了でも本人の依頼だけを拾い、静かにした日だけを返す %s", async (transcript, active) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
-  const quietFromCall = vi.fn(() => Promise.resolve());
-  const response = await legacy(start)(transcript, { quietFromCall });
+  const quietFromCall = vi.fn(() => Promise.resolve("2026-12-08"));
+  const response = await legacy(start - 60_000)(transcript, { quietFromCall });
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
-  expect(quietFromCall).toHaveBeenCalledTimes(active ? 1 : 0);
+  expect(quietFromCall.mock.calls).toEqual(active ? [[expect.any(String), start - 60_000]] : []);
   if (active) expect(body).toMatchObject({ quietPlanDate: "2026-12-08", transcript: "" });
   else expect(body).not.toHaveProperty("quietPlanDate");
 });
 
 it.each([
   ["本人: 電話せんといて", "2026-12-08", true],
-  ["本人: 電話せんといて", undefined, false],
-  ["本人: 電話せんといて", "2026-12-07", false],
+  ["本人: 電話せんといて", undefined, true],
   ["本人: 原稿を書く", "2026-12-08", false],
-] as const)("応答が届かず終了を送り直したときも、まだ静かな日だけを同じように返す %s 予約側の静かな日 %s", async (transcript, stored, active) => {
+] as const)("終了を送り直したときも静かな日は予約側が決め、その答えをそのまま返す %s 予約側の答え %s", async (transcript, stored, asked) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
-  const quietFromCall = vi.fn(() => Promise.resolve());
-  const response = await legacy(start, start + 60_000)(transcript, { quietFromCall, quietDay: () => Promise.resolve(stored) });
+  const quietFromCall = vi.fn(() => Promise.resolve(stored));
+  const response = await legacy(start, start + 60_000)(transcript, { quietFromCall });
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
-  expect(quietFromCall).not.toHaveBeenCalled();
-  if (active) expect(body).toMatchObject({ quietPlanDate: "2026-12-08", transcript: "" });
+  expect(quietFromCall.mock.calls).toEqual(asked ? [[expect.any(String), start]] : []);
+  if (asked && stored) expect(body).toMatchObject({ quietPlanDate: stored, transcript: "" });
   else expect(body).not.toHaveProperty("quietPlanDate");
-});
-
-it("前の計画日の終了が遅れて届いても今日を静かにしない", async () => {
-  vi.useFakeTimers({ toFake: ["Date"], now: start });
-  const quietFromCall = vi.fn(() => Promise.resolve());
-  const response = await legacy(start - 86_400_000)("本人: 電話せんといて", { quietFromCall });
-  expect(response.status).toBe(200);
-  expect(await response.json()).not.toHaveProperty("quietPlanDate");
-  expect(quietFromCall).not.toHaveBeenCalled();
 });
 
 it.each([["電話せんといて", "alert"], ["はい", "voip"]])("8:25 の電話で「%s」と返した日の 10:05、13:05、21:00 の声かけ", async (reply, mode) => {

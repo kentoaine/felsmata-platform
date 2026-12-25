@@ -611,34 +611,27 @@ export const calls = new Hono<AppEnv>()
       }, lines, at, c.env.TIME_ZONE) : undefined;
     const slot = prompt?.localHash ? await eveningTime(prompt.id, prompt.localHash, lines, c.env.TIME_ZONE) : spoken?.local;
     const local = slot && input.supportsOneOffPlans ? localOneOff(callId, "予定", slot.start, slot.end, callId) : undefined;
+    const quiet = quietInCall(lines);
+    // 静かな日を置くかどうかは、送り直しでも予約側が通話ごとに一度だけ決める。
+    const quietDay = () => quiet ? schedulerFor(c.env, userId).quietFromCall(callId, at) : undefined;
     if (started.ended_at) {
       // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。
-      const [items, quietDay] = await Promise.all([
+      const [items, quietPlanDate] = await Promise.all([
         db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
-        quietInCall(lines) ? schedulerFor(c.env, userId).quietDay() : undefined,
+        quietDay(),
         forgetVoice,
         closeBrain(),
       ]);
       if (items.some((i) => incompatibleReview(c.req, i))) throw new HttpError(409, "call_items_changed");
       if (local) items.push(local);
-      const date = planDateFor(started.started_at, c.env.TIME_ZONE);
-      return c.json({ call: started, items, transcript: "", quietPlanDate: quietDay === date ? date : undefined });
+      return c.json({ call: started, items, transcript: "", quietPlanDate });
     }
     if (!prompt?.options && !previous && !input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
       await Promise.all([forgetVoice, closeBrain()]);
       throw new HttpError(422, "call_empty");
     }
     const caller = prompt?.options || previous ? undefined : callSpeech(lines);
-    const quiet = quietInCall(lines);
-    let quietPlanDate: string | undefined;
-    if (quiet) {
-      const now = Date.now();
-      const date = planDateFor(new Date(now).toISOString(), c.env.TIME_ZONE);
-      if (planDateFor(started.started_at, c.env.TIME_ZONE) === date) {
-        await schedulerFor(c.env, userId).quietFromCall(now);
-        quietPlanDate = date;
-      }
-    }
+    const quietPlanDate = await quietDay();
     const progress = c.req.query("supportsActionProgress") === "true"
       ? spokenProgress(open, lines, { startedAt: started.started_at, timeZone: c.env.TIME_ZONE }) : undefined;
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));

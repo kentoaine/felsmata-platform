@@ -687,7 +687,7 @@ describe("日付をまたぐ声かけ", () => {
     await object.setQuestion(start + DAY, start);
     await advance(offset);
     if (quietDate) await object.setRules(rules({ ...evening, ladder: { quietDate } }));
-    else await object.quietFromCall(Date.now());
+    else await object.quietFromCall(crypto.randomUUID(), Date.now());
     await advance(1000);
     expect(sent).toEqual([[990, "alert"]]);
   });
@@ -996,7 +996,7 @@ describe("鳴らせない時間の後の声かけ", () => {
     await sync(short, limits);
     await advance(80);
     await sync(short, limits);
-    await object.quietFromCall(Date.now());
+    await object.quietFromCall(crypto.randomUUID(), Date.now());
     await advance(150);
     expect(sent).toEqual([[135, "alert"]]);
   });
