@@ -43,6 +43,7 @@ export class Answer {
   };
   readonly clientTools: ClientTool[] = [];
   readonly sources: string[];
+  readonly results: string[] = [];
   readonly utterances: string[];
   readonly stop: AbortSignal;
   #replacementSpoken = false;
@@ -89,7 +90,7 @@ export class Answer {
 
   sentence(value: string) {
     const started = Date.now();
-    const { text, code } = checkSentence(value, this.utterances, this.sources);
+    const { text, code } = checkSentence(value, this.utterances, this.sources, this.results);
     const { metrics } = this.record;
     metrics.checkMs += Date.now() - started;
     if (code) {

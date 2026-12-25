@@ -120,7 +120,7 @@ async function conversation(answer: Answer) {
     if (!result) return;
     const nearby = await lookup;
     const recalled = z.object({ approved: z.string().array() }).safeParse(result);
-    answer.sources.push(...nearby, ...recalled.data?.approved ?? []);
+    answer.results.push(...nearby, ...recalled.data?.approved ?? []);
     chat.exchanges.push({ call: tool, result: nearby.length ? { result, 今回だけの関連情報: nearby } : result });
   }
 }
