@@ -1,4 +1,4 @@
-import type { ActionWork, Placed } from "../../src/index.js";
+import type { ActionWork, Alternative, Outlook, Placed } from "../../src/index.js";
 import { minute } from "../day-engine/fixtures.js";
 
 export interface Allocation {
@@ -38,18 +38,20 @@ export function changedMinutes(previous: Allocation[], current: Allocation[]) {
   return { changed, unplaced };
 }
 
-type Work = Pick<ActionWork, "id" | "minutes"> & Partial<Pick<ActionWork, "demand">>;
+type Work = Pick<ActionWork, "id" | "minutes"> & Partial<Pick<ActionWork, "demand">> & { dueAt?: number | null };
 
-export function metrics(executed: Allocation[], actions: Work[], due: number, changes: number, unplacedChanges = 0) {
+export function metrics(executed: Allocation[], actions: Work[], endOfWeek: number, changes: number, unplacedChanges = 0) {
   const remaining = new Map(actions.map(a => [a.id, a.minutes]));
+  const deadlines = new Map(actions.map(a => [a.id, a.dueAt]));
   const required = actions.reduce((sum, a) => sum + a.minutes, 0);
   const heavy = new Set(actions.filter(a => a.demand?.cognitive === 3 || a.demand?.physical === 3).map(a => a.id));
   const daily: number[] = [];
-  const cutoff = due - 24 * 60 * minute;
   let buffer = 0, lastDay = 0, heavyOnLowDays = 0;
   for (const { windDown, blocks, low } of executed) {
     let total = 0;
     for (const { actionId, start, end } of blocks) {
+      const due = deadlines.get(actionId) ?? endOfWeek;
+      const cutoff = due - 24 * 60 * minute;
       const minutes = (end - start) / minute;
       total += minutes;
       if (low && heavy.has(actionId)) heavyOnLowDays += minutes;
@@ -63,4 +65,26 @@ export function metrics(executed: Allocation[], actions: Work[], due: number, ch
   const unfinished = [...remaining.values()].reduce((sum, m) => sum + m, 0);
   return { onTime: !unfinished, unfinished, buffer, peak: Math.max(0, ...daily), heavyOnLowDays,
     share: required ? lastDay / required : 0, changes, unplacedChanges, daily };
+}
+
+interface Offers {
+  outlooks: Pick<Outlook, "taskId" | "outlook" | "shortageMinutes">[];
+  alternatives: Pick<Alternative, "taskId" | "resolves" | "shortageAfter">[];
+}
+
+export function shortageResults(days: Offers[]) {
+  const short = new Set<string>(), solved = new Set<string>();
+  let partialOffers = 0;
+  for (const day of days) {
+    for (const row of day.outlooks) {
+      if (row.outlook !== "short" && row.outlook !== "overdue") continue;
+      short.add(row.taskId);
+      for (const option of day.alternatives) {
+        if (option.taskId !== row.taskId) continue;
+        if (option.resolves) solved.add(row.taskId);
+        else if (option.shortageAfter < row.shortageMinutes) partialOffers++;
+      }
+    }
+  }
+  return { shortTasks: short.size, solvedTasks: solved.size, partialOffers };
 }

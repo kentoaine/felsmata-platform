@@ -4,7 +4,7 @@ import {
   type CapacitySignals, type DayDecision, type EngineInput, type EngineTask, type LegacyCapacityInput,
 } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "../day-engine/fixtures.js";
-import { changedMinutes, metrics, type Allocation } from "./metrics.js";
+import { changedMinutes, metrics, shortageResults, type Allocation } from "./metrics.js";
 
 type Work = Pick<DayDecision, "blocks" | "conflicts">;
 export interface Projection<T extends Work = Work> {
@@ -33,9 +33,18 @@ const moving = task("moving", due,
   { ...action("moving", 120, 1, 1), title: "機材を搬入する", goalId: "搬入", after: ["moving0"],
     demand: { cognitive: 1, physical: 3, emotional: 1 } });
 
+const interview = task("interview", at(9, 0, 1),
+  { ...action("interview", 65), title: "質問をまとめる", goalId: "準備", after: [],
+    demand: { cognitive: 2, physical: 1, emotional: 3 } },
+  { ...action("interview", 60, 2, 1), title: "話を聞く", goalId: "記録", after: ["interview0"], splittable: false },
+  { ...action("interview", 55, 3, 2), title: "資料を確認する", goalId: "記録", after: ["interview0"] },
+  { ...action("interview", 45, 2, 3), title: "記録を提出する", goalId: "記録", after: ["interview1", "interview2"] });
+
 interface Scenario {
   name: string;
   tasks: EngineTask[];
+  calm?: boolean;
+  mondayAgreed?: EngineInput["agreed"];
   declineOn?: number;
   noScores?: boolean;
   persistentDebt?: boolean;
@@ -54,18 +63,20 @@ export const scenarios: Scenario[] = [
   { name: "競合と辞退", tasks: [report, slides], declineOn: 2 },
   interrupted,
   { name: "頭と体", tasks: [report, moving] },
+  { ...standard, name: "平穏", calm: true },
+  { name: "複数締切", tasks: [report, interview], mondayAgreed: [{ actionId: "interview0", start: at(9), minutes: 15 }] },
 ];
 
 export function morning(offset: number, tasks: EngineTask[], scenario = standard) {
-  const short = offset === 2;
-  const debt = scenario.persistentDebt ? 20 : short || (offset > 2 && !scenario.resetDebt) ? 45 : 60;
+  const short = !scenario.calm && offset === 2;
+  const debt = scenario.persistentDebt ? 20 : short || (offset > 2 && !scenario.calm && !scenario.resetDebt) ? 45 : 60;
   const sleep = { lastNight: short ? 0 : 60, debt, regularity: 60, nights: 28 };
   const signals: CapacitySignals = { version: 1, sleep, recovery: { days: 30, hrv: 60, restingHeartRate: 60 } };
   const reference = estimateCapacity(signals);
   const capacity = scenario.noScores ? estimateCapacity(undefined) : reference;
   const days = Array.from({ length: 5 - offset }, (_, index) => {
     const i = offset + index;
-    const free = i === 3 && offset >= 3
+    const free = !scenario.calm && i === 3 && offset >= 3
       ? [window(at(9, 0, i), 45), window(at(20, 0, i), 45)]
       : [window(at(9, 0, i), 180), window(at(14, 0, i), 120), window(at(19, 0, i), 120)];
     return day(i, { free, capacity: projectCapacity(capacity, index) });
@@ -73,6 +84,7 @@ export function morning(offset: number, tasks: EngineTask[], scenario = standard
   const today = days[0];
   if (!today) throw new RangeError("月曜から金曜までを指定してください");
   const engine = input({ now: at(8, 0, offset), date: today.date, days, tasks });
+  if (offset === 0 && scenario.mondayAgreed) engine.agreed = scenario.mondayAgreed;
   if (offset === scenario.declineOn) {
     const until = planDayStart(addDays(today.date, 1), engine.timeZone);
     engine.declined = tasks.flatMap(t => t.actions.map(a => ({ actionId: a.id, until })));
@@ -91,7 +103,8 @@ function completed(blocks: DayDecision["blocks"], minutes: number) {
   });
 }
 
-export function replay<T extends Work>(schedule: Schedule<T>, check?: (input: EngineInput, days: T[]) => void, scenario = standard) {
+export function replay<T extends Work>(schedule: Schedule<T>, check?: (input: EngineInput, days: T[]) => void, scenario = standard,
+  remaining = remainingTasks) {
   let tasks = scenario.tasks;
   let previous: Allocation[] = [];
   let changes = 0, unplacedChanges = 0;
@@ -100,11 +113,12 @@ export function replay<T extends Work>(schedule: Schedule<T>, check?: (input: En
     const { engine, rest, low } = morning(offset, tasks, scenario);
     const { decision, forecast } = schedule(engine, rest);
     const decisions = [decision];
-    let pending = remainingTasks(tasks, decision);
+    let pending = remaining(tasks, decision);
     for (let index = 0; index < engine.days.length - 1; index++) {
-      const later = forecast(index, { tasks: pending, agreed: [], times: {} });
+      const next = engine.days[index + 1];
+      const later = forecast(index, { tasks: pending, agreed: next?.agreed ?? [], times: next?.times ?? {} });
       decisions.push(later);
-      pending = remainingTasks(pending, later);
+      pending = remaining(pending, later);
     }
     check?.(engine, decisions);
     const current = engine.days.map(({ date, windDown }, i) => ({ date, windDown, blocks: decisions[i]?.blocks ?? [] }));
@@ -117,27 +131,33 @@ export function replay<T extends Work>(schedule: Schedule<T>, check?: (input: En
     if (!today) throw new RangeError("評価日に空きの定義がありません");
     const limit = scenario.stopAfter;
     const blocks = limit?.day === offset ? completed(decision.blocks, limit.minutes) : decision.blocks;
-    tasks = remainingTasks(tasks, { blocks, conflicts: decision.conflicts });
+    tasks = remaining(tasks, { blocks, conflicts: decision.conflicts });
     executed.push({ ...today, blocks, low });
     previous = current;
   }
-  return { executed, metrics: metrics(executed, scenario.tasks.flatMap(t => t.actions), due, changes, unplacedChanges) };
+  const work = scenario.tasks.flatMap(t => t.actions.map(a => ({ ...a, dueAt: t.dueAt })));
+  return { executed, metrics: metrics(executed, work, due, changes, unplacedChanges) };
 }
 
-export function currentWeek(scenario = standard) {
-  let slack: (number | null)[] | undefined;
-  let resolved = 0, offered = 0;
-  const result = replay(projectSchedule, (engine, [decision, ...futureDecisions]) => {
+export interface WeekEngine {
+  projectSchedule: Schedule<DayDecision>;
+  remainingTasks: typeof remainingTasks;
+  verifyDecision: typeof verifyDecision;
+  tryChange: typeof tryChange;
+}
+
+export function currentWeek(scenario = standard, version: WeekEngine = { projectSchedule, remainingTasks, verifyDecision, tryChange }) {
+  const mornings: DayDecision[] = [];
+  const result = replay(version.projectSchedule, (engine, [decision, ...futureDecisions]) => {
     if (!decision) throw new RangeError("今日の計画がありません");
-    deepStrictEqual(verifyDecision(engine, { decision, futureDecisions }), []);
-    slack ??= decision.milestones.map(m => m.plannedDay === null ? null : m.slackDays);
+    deepStrictEqual(version.verifyDecision(engine, { decision, futureDecisions }), []);
+    mornings.push(decision);
     for (const option of decision.alternatives) {
-      const trial = tryChange(engine, option);
+      const trial = version.tryChange(engine, option);
       deepStrictEqual(trial.violations, []);
       deepStrictEqual([trial.resolves, trial.shortageAfter], [option.resolves, option.shortageAfter]);
-      offered++;
-      if (trial.resolves) resolved++;
     }
-  }, scenario);
-  return { ...result, slack: slack ?? [], resolved, offered };
+  }, scenario, version.remainingTasks);
+  const slack = mornings[0]?.milestones.map(m => m.plannedDay === null ? null : m.slackDays) ?? [];
+  return { ...result, slack, ...shortageResults(mornings) };
 }
