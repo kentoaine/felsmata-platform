@@ -289,14 +289,18 @@ export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zo
   return first.map(block => ({ ...block, startedAt: byAction.get(block.actionId) ?? byTime.get(block.start) }));
 }
 
+export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
+  return outlook === "short" || outlook === "overdue";
+}
+
 function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string) {
   const row = plan.outlooks.find(item => item.taskId === block.taskId);
-  if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "overdue" || row.outlook === "unknown") return;
+  if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "unknown") return;
   const { milestone } = block;
   const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date
     || (milestone !== undefined && milestone.latestDay <= plan.date);
-  const tight = milestone ? milestone.slackDays <= ringPolicy.lowSlackDays : row.outlook === "tight" || row.outlook === "short";
-  if (today || tight) return { today, dueAt: row.dueAt };
+  const tight = milestone ? milestone.slackDays <= ringPolicy.lowSlackDays : row.outlook === "tight";
+  if (today || tight || isAtRisk(row)) return { today, dueAt: row.dueAt };
 }
 
 export function placeNudges(

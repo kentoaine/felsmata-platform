@@ -394,3 +394,25 @@ describe("鳴らせない時間の後の声かけ", () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe("中間期限とタスク全体の見通し", () => {
+  it.each([
+    ["short", 2], ["short", 5], ["overdue", 2], ["overdue", 5],
+  ] as const)("タスクが %s なら中間期限に %i 日の余裕があっても、8:30の行動を8:40に促す", async (level, slackDays) => {
+    const latestDay = slackDays === 2 ? "2026-12-10" : "2026-12-13";
+    const blocks = [{ ...a, milestone: { latestDay, slackDays } }];
+    const outlooks = [{ ...outlook(a, level), dueAt: start + 7 * DAY }];
+    const { sent, ringing, advance } = await arrange({ date, blocks, outlooks });
+    await advance(90);
+    expect(sent).toEqual([[40, "voip"]]);
+    expect(ringing).toEqual(["action"]);
+  });
+
+  it("タスクが超過でも実際の締切を過ぎた行動は促さない", async () => {
+    const blocks = [{ ...a, milestone: { latestDay: "2026-12-10", slackDays: 2 } }];
+    const outlooks = [{ ...outlook(a, "overdue"), dueAt: at(25) }];
+    const { sent, advance } = await arrange({ date, blocks, outlooks });
+    await advance(90);
+    expect(sent).toEqual([]);
+  });
+});

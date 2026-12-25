@@ -1,7 +1,7 @@
 import { atLocal, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
-  afterFocus, allowsCall, focusTime, nextLadderTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
+  afterFocus, allowsCall, focusTime, isAtRisk, nextLadderTime, plannedStarts, ringPolicy, wakeAt, weekdayOf,
   type AnchorKind, type CallRules, type FocusStart, type LadderPlan, type Placed,
 } from "./call-rules";
 import type { Env } from "./env";
@@ -123,10 +123,6 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
   return contacts.some(item => item.state !== "failed" && (item.key === key
     || (subject?.type === "action" && item.key === actionKey(subject.actionId)
       && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date)));
-}
-
-export function isAtRisk({ outlook }: LadderPlan["outlooks"][number]): boolean {
-  return outlook === "short" || outlook === "overdue";
 }
 
 export function planNotice(
