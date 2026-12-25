@@ -114,6 +114,7 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
     }
   }
   violations.push(...auditOutlooks(input, windows, projection.decision, progress));
-  violations.push(...auditMilestones(input, windows, projection.decision.milestones, progress, last));
+  const short = new Set(projection.decision.outlooks.filter(o => o.shortageMinutes > 0).map(o => o.taskId));
+  violations.push(...auditMilestones(input, windows, projection.decision.milestones, short, progress, last));
   return violations;
 }

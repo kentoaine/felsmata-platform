@@ -5,8 +5,9 @@ import { selectBlock } from "./choice.js";
 import { cutoff } from "./deadlines.js";
 import { MAX_REPLANS, projectWork } from "./decide.js";
 import { scopes } from "./scope.js";
-import { evaluateChange, shortage } from "./trial.js";
+import { evaluateChange } from "./trial.js";
 import type { Alternative, DayDecision, EngineInput, EngineTask, Outlook, PlanChange } from "./types.js";
+import { shortage } from "./verification-projection.js";
 
 type Candidate = Exclude<PlanChange, { kind: "decline" }>;
 
@@ -75,7 +76,7 @@ function proposals(input: EngineInput, before: ReturnType<typeof projectWork>) {
     const row = outlooks.get(task.id);
     return row && (row.outlook === "short" || row.outlook === "overdue") ? [{ task, row }] : [];
   }).sort((a, b) => a.row.dueAt - b.row.dueAt);
-  let attempts = 0;
+  let attempts = before.replans;
   const take = () => ++attempts <= MAX_REPLANS;
   for (const [i, { task, row }] of pending.entries()) {
     const missing = shortage(before, task.id);

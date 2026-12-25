@@ -1,11 +1,42 @@
 import { model } from "../capacity/model.js";
 import { calendarDaysBetween, MINUTE, planDateFor } from "../time.js";
+import { duration } from "./budget.js";
+import { reachableTask } from "./dependencies.js";
 import { SMALLEST_PIECE } from "./piece.js";
-import type { DayDecision, EngineInput, EngineTask, Milestone, PendingAction } from "./types.js";
+import type { DayDecision, EngineInput, EngineTask, Milestone, PendingAction, Projection } from "./types.js";
 import { type auditWindow, workDeadline } from "./verification-limits.js";
 import type { Violation } from "./verify.js";
 
 type Calendar = ReturnType<typeof auditWindow>[];
+
+export function shortage(projection: Projection, taskId: string) {
+  const row = projection.decision.outlooks.find(o => o.taskId === taskId);
+  if (!row) return 0;
+  let left = row.remainingMinutes;
+  for (const day of [projection.decision, ...projection.futureDecisions]) {
+    for (const block of day.blocks) if (block.taskId === taskId) left -= duration(block);
+  }
+  return Math.max(left, row.shortageMinutes);
+}
+
+export function displaced(input: EngineInput, before: Projection, result: Projection, taskId?: string) {
+  const violations: Violation[] = [];
+  const conflicts = [result.decision, ...result.futureDecisions].flatMap(d => d.conflicts);
+  for (const day of [before.decision, ...before.futureDecisions]) {
+    for (const block of day.blocks) {
+      if (block.agreed && conflicts.some(c => c.actionId === block.actionId && c.start === block.start)) {
+        violations.push({ date: input.date, kind: "displaced", taskId: block.taskId });
+      }
+    }
+  }
+  for (const row of before.decision.outlooks) {
+    if (row.taskId === taskId || row.outlook === "unknown") continue;
+    if (shortage(result, row.taskId) > shortage(before, row.taskId)) {
+      violations.push({ date: input.date, kind: "displaced", taskId: row.taskId });
+    }
+  }
+  return violations;
+}
 
 function available(input: EngineInput, calendar: Calendar, until: number, fixed: number) {
   const room = { total: 0, cognitive: 0, physical: 0 };
@@ -36,9 +67,8 @@ export function auditOutlooks(input: EngineInput, calendar: Calendar, decision: 
     const row = rows.get(task.id);
     const known = task.horizonComplete ?? input.horizonComplete;
     const until = workDeadline(task);
-    let left = 0;
-    for (const a of task.actions) {
-      if (known && !legacy) left += a.minutes - (progress.get(a.id) ?? 0);
+    const left = known && !legacy ? task.actions.reduce((sum, a) => sum + a.minutes - (progress.get(a.id) ?? 0), 0) : 0;
+    for (const a of reachableTask(task).actions) {
       if (!known || until <= input.now) continue;
       const minutes = a.minutes * model.day.estimateFactor;
       work.total += minutes;
@@ -87,7 +117,7 @@ function fitsAfter(calendar: Calendar, index: number, task: EngineTask, actions:
   return actions.some(action => minimumSuffix(task, action) <= room);
 }
 
-export function auditMilestones(input: EngineInput, calendar: Calendar, rows: Milestone[],
+export function auditMilestones(input: EngineInput, calendar: Calendar, rows: Milestone[], short: Set<string>,
   progress: Map<string, number>, last: Map<string, string>) {
   const invalid: Violation[] = [];
   const grouped = new Map<string, Map<string, PendingAction[]>>();
@@ -96,6 +126,7 @@ export function auditMilestones(input: EngineInput, calendar: Calendar, rows: Mi
     if (task.dueAt === null || !(task.horizonComplete ?? input.horizonComplete)) continue;
     const goals = new Map<string, PendingAction[]>();
     for (const action of task.actions) {
+      if (progress.get(action.id) !== action.minutes) short.add(task.id);
       if (action.goalId === null) continue;
       const actions = goals.get(action.goalId) ?? [];
       actions.push(action);
@@ -121,6 +152,12 @@ export function auditMilestones(input: EngineInput, calendar: Calendar, rows: Mi
     const until = workDeadline(task);
     const cutoff = cutoffs.get(until) ?? planDateFor(new Date(until - 1).toISOString(), input.timeZone);
     cutoffs.set(until, cutoff);
+    if (short.has(taskId)) {
+      if (finish !== plannedDay || slackDays !== 0 || latestDay !== (cutoff < input.date ? cutoff : input.date)) {
+        invalid.push(violation);
+      }
+      continue;
+    }
     const index = input.days.findIndex(d => d.date === latestDay);
     if (finish !== plannedDay || latestDay > cutoff || slackDays < 0
       || slackDays !== (plannedDay ? calendarDaysBetween(plannedDay, latestDay) : 0)

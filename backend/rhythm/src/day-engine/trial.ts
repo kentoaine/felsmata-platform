@@ -1,24 +1,15 @@
-import { duration, spent } from "./budget.js";
+import { spent } from "./budget.js";
 import { revisions, type Revision } from "./changes.js";
-import { forwardPlan, projectWork } from "./decide.js";
+import { forwardPlan, projectWork, replayDelay } from "./decide.js";
 import { milestonesFor } from "./milestones.js";
 import type { EngineInput, PlanChange, Projection } from "./types.js";
+import { displaced, shortage } from "./verification-projection.js";
 import { verifyDecision, type Violation } from "./verify.js";
 
 export interface Trial extends Projection, Revision {
   violations: Violation[];
   shortageAfter: number;
   resolves: boolean;
-}
-
-export function shortage(projection: Projection, taskId: string) {
-  const row = projection.decision.outlooks.find(o => o.taskId === taskId);
-  if (!row) return 0;
-  let left = row.remainingMinutes;
-  for (const day of [projection.decision, ...projection.futureDecisions]) {
-    for (const block of day.blocks) if (block.taskId === taskId) left -= duration(block);
-  }
-  return Math.max(left, row.shortageMinutes);
 }
 
 function applicable(change: PlanChange, before: Projection, revised: Projection, actionId?: string) {
@@ -35,25 +26,6 @@ function applicable(change: PlanChange, before: Projection, revised: Projection,
     return placed.length > 0 && placed[0] !== decision && booked(revised) >= booked(before);
   }
   return true;
-}
-
-function displaced(input: EngineInput, before: Projection, result: Projection, taskId: string) {
-  const violations: Violation[] = [];
-  const conflicts = [result.decision, ...result.futureDecisions].flatMap(d => d.conflicts);
-  for (const day of [before.decision, ...before.futureDecisions]) {
-    for (const block of day.blocks) {
-      if (block.agreed && conflicts.some(c => c.actionId === block.actionId && c.start === block.start)) {
-        violations.push({ date: input.date, kind: "displaced", taskId: block.taskId });
-      }
-    }
-  }
-  for (const row of before.decision.outlooks) {
-    if (row.taskId === taskId || row.outlook === "unknown") continue;
-    if (shortage(result, row.taskId) > shortage(before, row.taskId)) {
-      violations.push({ date: input.date, kind: "displaced", taskId: row.taskId });
-    }
-  }
-  return violations;
 }
 
 interface Search {
@@ -75,7 +47,7 @@ export function evaluateChange(input: EngineInput, before: ReturnType<typeof pro
     if (search && !fits && shortageAfter >= (best?.shortageAfter ?? search.improveOn)) continue;
     const displacedTasks = displaced(input, before, result, taskId);
     if (search && displacedTasks.length) continue;
-    decision.milestones = milestonesFor(revision.input, days, result);
+    decision.milestones = milestonesFor(revision.input, days, result, search ? undefined : replayDelay).milestones;
     const violations = [...verifyDecision(revision.input, result), ...displacedTasks];
     if (search && violations.length) continue;
     const resolves = !violations.length && fits;

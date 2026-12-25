@@ -32,7 +32,12 @@ it("別タスクが最後の日を使えば、中間期限も一緒に繰り上�
     { taskId: "a", goalId: "draft", plannedDay: date(0), latestDay: date(0), slackDays: 0 },
     { taskId: "a", goalId: "review", plannedDay: date(1), latestDay: date(1), slackDays: 0 },
   ]);
-  expect(project({ ...engine, tasks: [other, chain] })).toEqual(project(engine));
+  const reversed = { ...engine, tasks: [other, chain] };
+  expect(decideDay(reversed).outlooks.find(o => o.taskId === "a")?.shortageMinutes).toBeGreaterThan(0);
+  expect(project(reversed)).toEqual([
+    { taskId: "a", goalId: "draft", plannedDay: date(0), latestDay: date(0), slackDays: 0 },
+    { taskId: "a", goalId: "review", plannedDay: date(1), latestDay: date(0), slackDays: 0 },
+  ]);
 });
 
 it("同じ日を取り合う2件に最終日の余力を二重に配らない", () => {

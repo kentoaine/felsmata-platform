@@ -11,6 +11,18 @@ const linked = (id: string, deadline: number) => ({ ...task(id, deadline, action
 
 afterEach(() => vi.restoreAllMocks());
 
+it("42日40工程でも中間期限の先送り試算を16回までに収める", () => {
+  const steps = Array.from({ length: 40 }, (_, i) => ({ ...action("a", 15, 1, i), goalId: "g" + String(i) }));
+  const engine = input({
+    days: Array.from({ length: 42 }, (_, i) => day(i, { capacity })),
+    tasks: [task("a", at(17, 0, 41), ...steps)],
+  });
+  const result = plans.projectWork(engine);
+  expect(result.replans).toBe(16);
+  expect(result.decision.milestones).toHaveLength(40);
+  expect(verifyDecision(engine, result)).toEqual([]);
+});
+
 it("多数の不足を締切順・同点は入力順で試し、探索できなかったタスクを返す", () => {
   const tasks = Array.from({ length: 140 }, (_, i) => linked(String(150 - i), at(i % 2 ? 16 : 17)));
   const engine = input({ days, tasks });

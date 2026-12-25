@@ -87,6 +87,8 @@ export interface Outlook {
   remedies: Remedy[];
 }
 
+/** 締切が同じタスクの優先順は入力順。予定日と中間期限は工程の完了日で、分割した作業はそれ以前に始める。未完なら予定日は null。
+ * タスクに不足があれば全工程の余裕を0日とし、期限は今日と作業期限の早い方を返す。 */
 export interface Milestone {
   taskId: string;
   goalId: string;

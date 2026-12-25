@@ -4,6 +4,7 @@ import type { FreeWindow } from "../focus-blocks.js";
 import { MINUTE } from "../time.js";
 import { HOUR, workFrom, type PlanningDays } from "./bands.js";
 import { addWork, duration, emptyMinutes, remainingBudget, type Minutes } from "./budget.js";
+import { reachableTask } from "./dependencies.js";
 import type { EngineInput, EngineTask, Outlook, Placed } from "./types.js";
 
 export interface Deadline {
@@ -99,7 +100,7 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
   const now = workFrom(input);
   const limits = remainingBudget(input, today.limits, fixed);
   const ordered = input.tasks.filter(t => t.actions.length)
-    .sort((a, b) => cutoff(a) - cutoff(b) || a.id.localeCompare(b.id));
+    .sort((a, b) => cutoff(a) - cutoff(b) || (legacy ? a.id.localeCompare(b.id) : 0));
   const result: Deadline[] = [];
   let prior = emptyMinutes(), must = emptyMinutes(), early = emptyMinutes(), shortage = 0;
   for (const task of ordered) {
@@ -114,25 +115,28 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
     const usableDays = afterStart.days + Number(afterRoom.total > 0);
     const work = emptyMinutes();
     const factor = model.day.estimateFactor;
-    let remainingMinutes = 0, reserved = 0;
-    for (const action of actions) {
+    const reachable = reachableTask(task);
+    let reachableMinutes = 0, reserved = 0;
+    for (const action of reachable.actions) {
       const fixedMinutes = booked.get(action.id) ?? 0;
-      remainingMinutes += action.minutes;
+      reachableMinutes += action.minutes;
       reserved += fixedMinutes;
       addWork(work, action, action.minutes * factor - fixedMinutes, legacy);
     }
-    const needed = remainingMinutes * factor;
+    const remainingMinutes = reachable === task ? reachableMinutes : actions.reduce((sum, a) => sum + a.minutes, 0);
+    const blocked = remainingMinutes - reachableMinutes;
+    const needed = reachableMinutes * factor;
     const due = sum(prior, work);
     const known = task.horizonComplete ?? input.horizonComplete;
-    const prefix = known && dueAt > now && afterStart.days > 0 ? lastWindow?.(task) ?? 0 : 0;
-    const cumulative = dueToday(due, later, must, prefix, task, booked, legacy);
-    const preferred = legacy ? cumulative : dueToday(due, later.lower, early, prefix, task, booked, false);
+    const prefix = known && dueAt > now && afterStart.days > 0 ? lastWindow?.(reachable) ?? 0 : 0;
+    const cumulative = dueToday(due, later, must, prefix, reachable, booked, legacy);
+    const preferred = legacy ? cumulative : dueToday(due, later.lower, early, prefix, reachable, booked, false);
     const advance = Math.ceil(preferred.total - early.total);
     const usable = sum(afterRoom, afterStart);
     const lateStart = from > now ? deficit(work, usable) : 0;
     const missing = deficit(cumulative, room);
     const required = Math.ceil(cumulative.total - must.total);
-    const shortageMinutes = known ? Math.ceil(Math.max(0, missing - shortage, lateStart)) : 0;
+    const shortageMinutes = known ? blocked + Math.ceil(Math.max(0, missing - shortage, lateStart)) : 0;
     const pace = afterStart.days > 2 ? "flexible" : "near";
     const futureMinutes = !legacy && pace === "flexible" ? afterStart.lower.total : afterStart.total;
     const todayWeight = !legacy && usableDays > 2 ? today.paceFactor : 1;
@@ -141,7 +145,7 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
     const even = pacedDays ? needed / pacedDays : 0;
     const todayCapacity = Math.min(today.limits.total, available(today.free, from, until));
     const portion = pace === "flexible" ? Math.min(even * today.paceFactor, needed * todayCapacity / (todayCapacity + futureMinutes))
-      : usableDays > 1 ? needed / 2 : remainingMinutes;
+      : usableDays > 1 ? needed / 2 : reachableMinutes;
     const share = (todayCapacity > 0 ? portion : 0) - reserved;
     const target = Math.max(required, Math.ceil(even * todayWeight - reserved));
     const state = dueAt <= input.now ? "overdue" : !known ? "unknown" : shortageMinutes > 0 ? "short"

@@ -19,22 +19,35 @@ function topological(steps: Step[]) {
     ready.add(next.id);
     actions.push(next);
   }
+  return { actions, pending };
+}
+
+function stepsFor(task: EngineTask) {
+  return task.actions.map((action, i) => ({ ...action, after: prerequisites(task.actions, i) }));
+}
+
+export function reachableTask(task: EngineTask) {
+  if (!task.actions.some(a => a.after?.length)) return task;
+  const { actions, pending } = topological(stepsFor(task));
+  return pending.length ? { ...task, actions } : task;
+}
+
+function ordered(steps: Step[]) {
+  const { actions, pending } = topological(steps);
   return [...actions, ...pending];
 }
 
 export function orderedTask(task: EngineTask, priority?: (action: ActionWork) => number): EngineTask {
   if (!task.actions.some(a => a.after !== undefined)) return task;
-  const steps = task.actions.map((action, i) => ({
-    ...action, after: prerequisites(task.actions, i),
-  }));
-  const ordered = topological(steps);
-  if (!priority) return { ...task, actions: ordered };
+  const steps = stepsFor(task);
+  const actions = ordered(steps);
+  if (!priority) return { ...task, actions };
   const rank = new Map(steps.map(a => [a.id, priority(a)]));
-  for (const action of ordered.reverse()) {
+  for (const action of actions.reverse()) {
     for (const id of action.after) rank.set(id, Math.min(rank.get(id) ?? Infinity, rank.get(action.id) ?? Infinity));
   }
   steps.sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
-  return { ...task, actions: topological(steps) };
+  return { ...task, actions: ordered(steps) };
 }
 
 export function ancestors(task: EngineTask, ids: string[]) {
