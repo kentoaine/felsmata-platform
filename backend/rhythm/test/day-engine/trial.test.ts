@@ -71,3 +71,13 @@ it("締切延長で作業期限の現地時刻も動かす。日付だけの締�
   expect(trial.input.tasks[0]).toMatchObject({ dueAt: at(23, 59, 2), workUntil: at(23, 30, 1) });
   expect(trial.violations).toEqual([]);
 });
+
+it("独立の指定と木の順が混じる40行動で、途中を省略しても先行IDを重複させない", () => {
+  const actions = Array.from({ length: 40 }, (_, i) => ({
+    ...action("a", 10, 1, i), skippable: i > 0 && i < 39, ...(i === 0 ? { after: [] } : {}),
+  }));
+  const source = input({ days, tasks: [task("a", at(16), ...actions)] });
+  const trial = tryChange(source, { kind: "scope", taskId: "a", dropIds: actions.slice(1, -1).map(a => a.id) });
+  expect(trial.input.tasks[0]?.actions.map(a => a.after)).toEqual([[], ["a0"]]);
+  expect(trial.resolves).toBe(true);
+});

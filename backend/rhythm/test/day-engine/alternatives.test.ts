@@ -81,6 +81,20 @@ it("行動が40件でも、見積もりと余力から取り下げる必要が�
   const scope = offers(engine).find(a => a.kind === "scope");
   expect(scope?.dropIds).toHaveLength(35);
   expect(scope?.dropIds).not.toContain("a0");
+  const early = input({ days: [day(0, { capacity })], tasks: [task("a", at(8, 50), ...steps)] });
+  expect(offers(early).find(a => a.kind === "scope")?.dropIds).toHaveLength(36);
+});
+
+it.each(["cognitive", "physical"] as const)("不足が %s の上限なら、先に並んだ軽作業を残し、必要な重い分だけ外す", axis => {
+  const steps = Array.from({ length: 22 }, (_, i) => {
+    const step = action("a", 10, 1, i);
+    if (i > 17) step.demand[axis] = 3;
+    return { ...step, skippable: i > 0 };
+  });
+  const days = [day(0, { capacity: { ...capacity, [axis]: 0.1 } })];
+  const engine = input({ days, tasks: [task("a", at(21), ...steps)] });
+  const scope = offers(engine).find(a => a.kind === "scope");
+  expect(scope?.dropIds).toEqual(["a18", "a19", "a20"]);
 });
 
 it("場所の好みと今日の滞在が一致する移動先で、追加の10分を確保し残る不足を示す", () => {

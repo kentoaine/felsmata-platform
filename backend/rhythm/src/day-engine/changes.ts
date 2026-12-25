@@ -31,9 +31,9 @@ function reducedScope(task: EngineTask, ids: string[]) {
   const replacements = new Map<string, string[]>();
   const actions: ActionWork[] = [];
   for (const action of orderedTask(task).actions) {
-    const after = action.after?.flatMap(id => replacements.get(id) ?? [id]);
+    const after = action.after && [...new Set(action.after.flatMap(id => replacements.get(id) ?? [id]))];
     if (drop.has(action.id)) replacements.set(action.id, after ?? []);
-    else actions.push(after ? { ...action, after: [...new Set(after)] } : action);
+    else actions.push(after ? { ...action, after } : action);
   }
   return { ...task, actions };
 }
