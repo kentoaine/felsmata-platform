@@ -183,7 +183,7 @@ export type EvidenceKey =
   | "watson2015" | "vanDongen2003" | "belenky2003" | "phillips2017" | "windred2024"
   | "haghayegh2019" | "stutz2019" | "craven2022"
   | "brooksLack2006" | "drake2013" | "chang2015" | "youngstedt2019" | "wehrens2017" | "smarrSchirmer2018"
-  | "gu2020" | "duan2021";
+  | "gu2020" | "duan2021" | "plews2013" | "saw2016";
 
 export type SlotChoice = "nap" | "task" | "walk";
 

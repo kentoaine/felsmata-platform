@@ -7,6 +7,7 @@ export {
   type ActionWork, type Demand,
 } from "./action-work.js";
 export * from "./day-engine/index.js";
+export * from "./capacity/index.js";
 export {
   TASK_KINDS, estimateTask, type PhaseWeight, type TaskKind, type TaskKindSpec, type TaskPhaseSpec,
 } from "./task-kinds.js";

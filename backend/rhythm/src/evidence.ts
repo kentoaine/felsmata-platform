@@ -2,6 +2,16 @@ import type { EvidenceKey } from "./types.js";
 
 // 提案の根拠となる文献。
 export const EVIDENCE: Record<EvidenceKey, { citation: string; url: string; claim: string }> = {
+  plews2013: {
+    citation: "Plews et al. 2013",
+    url: "https://pubmed.ncbi.nlm.nih.gov/23852425/",
+    claim: "持久系選手のHRVの解釈では平均化や個人差に注意が必要。単日の値で作業量を決める根拠にはしない。",
+  },
+  saw2016: {
+    citation: "Saw et al. 2016",
+    url: "https://pubmed.ncbi.nlm.nih.gov/26423706/",
+    claim: "競技者の練習負荷の変化を本人の申告が捉えた研究のレビュー。日常の作業量への換算は未検証。",
+  },
   watson2015: {
     citation: "Watson et al. 2015（AASM・SRS 合同声明）",
     url: "https://www.aasm.org/resources/pdf/adultsleepdurationconsensus.pdf",
