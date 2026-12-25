@@ -4,9 +4,11 @@ import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
 import { compact } from "./placement-rule";
 
-const ending = /(?:電話|通話)(?:を)?(?:切|終)|もういい|またね|さようなら|話せ(?:ない|ません|へん)|(?:もう|今は)無理|また今度|おやすみ|バイバイ|切って|切りたい|今日はここまで|おしまい|終わりにし|終わりたい/u;
+const farewell = /^(?:うん|はい|じゃあ?|ありがとう)*(?:またね|じゃあ?ね|さようなら|おやすみ(?:なさい)?|バイバイ|(?:もう|そろそろ)?切るね|もう切って)(?:うん|じゃあ?|ありがとう)*$/u;
+const endPhone = /(?:電話|通話)を?(?:もう|そろそろ)?(?:切る|切ります|切って|切りたい|終える|終えて|終わる|終わりたい|終わりにし(?:て|たい|よう)|終了して)(?:ね|よ|ください|です)?$/u;
 export function wantsToEnd(text: string) {
-  return ending.test(compact(text));
+  const value = compact(text).replace(/[、,。!]/gu, "");
+  return farewell.test(value) || endPhone.test(value);
 }
 
 export function requestsQuiet(text: string) {
