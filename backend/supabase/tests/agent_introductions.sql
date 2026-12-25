@@ -438,3 +438,5 @@ do $$ begin
     then raise exception '退会後も対話が残る'; end if;
 end $$;
 select 'agent introductions ok' as result;
+
+\ir introduction_candidates.sql
