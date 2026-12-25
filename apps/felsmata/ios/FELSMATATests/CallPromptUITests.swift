@@ -148,6 +148,28 @@ extension TaskListingTests {
     }
 
     @Test(arguments: [false, true])
+    func aRecoveredOrAmbiguousPlanWaitsForAnExplicitChoice(hasID: Bool) async throws {
+        let call = CallHandoffTests().call
+        var response: [String: Any] = ["needsConfirmation": true, "taskId": UUID().uuidString, "startAt": Timestamp.format(.now)]
+        if hasID { response["candidateId"] = UUID().uuidString }
+        let detail = try APIClient.decoder.decode(CallItemDetail.self, from: JSONSerialization.data(withJSONObject: response))
+        let plan = CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: "図の案", detail: detail)
+        let state = try #require(SampleData.store())
+        let session = CallSession(reviewing: PendingReview(call: call, items: [plan]), store: state)
+        let view = CallReviewChoices(session: session).environment(state).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(view)
+        defer { window.isHidden = true }
+        let labels = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
+        #expect(labels.contains("確かめたい項目"))
+        #expect(!labels.contains("検査済みの案"))
+        #expect(ReviewSelection(session.items).ids.isEmpty)
+        #expect(session.requiresPhoneReview)
+        try #require(session.items.count == 1)
+        session.items[0].on = true
+        #expect(ReviewSelection(session.items).ids == [plan.id])
+    }
+
+    @Test(arguments: [false, true])
     func aMissingAgreementKeepsOnlyItsOwnTitleEvenAfterResending(resending: Bool) async throws {
         let fixture = CallHandoffTests()
         let call = fixture.call

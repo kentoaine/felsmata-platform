@@ -54,6 +54,19 @@ struct SampleCallsTests {
         #expect(store.startPrompt == nil)
     }
 
+    @Test func theRecoveredSampleShowsTheMissingTitleAndTheNewOfferSeparately() async throws {
+        let store = try await sample("recovered")
+        let notice = try #require(store.confirmations.agreements.first)
+        let waiting = try #require(store.confirmations.calls.first)
+        #expect(store.activeCall == nil && store.showsConfirmations)
+        #expect(notice.id == waiting.call.id && notice.titles == waiting.items.map(\.title))
+        let session = CallSession(reviewing: waiting, store: store)
+        #expect(session.items.count == 1 && ReviewSelection(session.items).ids.isEmpty)
+        store.dismissAgreements(notice.id)
+        #expect(store.confirmations.calls.first?.items == waiting.items)
+        #expect(store.confirmations.agreements.isEmpty)
+    }
+
     @Test(arguments: [true, false])
     func eveningReviewChangesTheSampleTaskOnlyWhenAccepted(accept: Bool) async throws {
         let store = try await sample("evening")
