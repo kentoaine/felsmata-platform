@@ -96,6 +96,20 @@ const plainMessage = z.strictObject({
   text: z.string().min(1).max(5000).refine(text => text.trim().length > 0),
 });
 const message = z.union([plainMessage, plainMessage.extend({ meetingId: z.uuid(), kind: draftStyle.shape.kind })]);
+type SendResult = Exclude<z.infer<typeof sendState>["result"], "send" | "sending">;
+
+async function finishSend(db: Db, name: Provider, sendId: string, result: SendResult) {
+  const args = { p_provider: name, p_send_id: sendId, p_result: result };
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.rpc("fm_group_connector_send_finish", args, z.unknown(), AbortSignal.timeout(2500));
+      return;
+    } catch (error) {
+      if (attempt === 3 || (error instanceof HttpError && error.status < 500)) throw error;
+      await new Promise(resolve => setTimeout(resolve, attempt * 100));
+    }
+  }
+}
 
 async function send(c: Context<ConnectorEnv>, groupId: string, input: z.infer<typeof message>) {
   const { db, connector, service } = c.var;
@@ -113,7 +127,7 @@ async function send(c: Context<ConnectorEnv>, groupId: string, input: z.infer<ty
   if (state.result === "unknown") throw new HttpError(502, `${name}_delivery_unknown`);
   if (state.result === "rejected_changed") return destinationChanged(c, state);
 
-  let result: "sent" | "rejected_changed" | "failed" | "unknown" = "failed";
+  let result: SendResult = "failed";
   let revoked = false;
   try {
     const meeting = "meetingId" in input ? meetingReference.parse(state.meeting) : undefined;
@@ -134,7 +148,7 @@ async function send(c: Context<ConnectorEnv>, groupId: string, input: z.infer<ty
     throw error;
   } finally {
     try {
-      await db.rpc("fm_group_connector_send_finish", { p_provider: name, p_send_id: sendId, p_result: result }, z.unknown());
+      await finishSend(db, name, sendId, result);
     } finally {
       if (revoked) await service.disable(groupId, revision);
     }

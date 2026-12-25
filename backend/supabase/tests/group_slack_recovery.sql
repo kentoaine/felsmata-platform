@@ -30,11 +30,15 @@ begin
       perform fm_group_connector_send_finish('slack',sid,'unknown');
     else
       perform fm_group_connector_send_finish('slack',sid,'sent');
+      perform fm_group_connector_send_finish('slack',sid,'sent');
     end if;
     case scenario
       when 'Slack が1秒遅い初回' then
-        reply := pg_temp.slack_action('UPEER','meeting_ack',ref,acted_at=>clock_timestamp()-interval '1 second');
+        clicked := clock_timestamp() - interval '1 second';
+        reply := pg_temp.slack_action('UPEER','meeting_ack',ref,acted_at=>clicked);
         if reply is distinct from '{"status":"attending"}'::jsonb then failures := array_append(failures,scenario); end if;
+        if pg_temp.slack_action('UPEER','meeting_alternative',ref,acted_at=>clicked+interval '1 microsecond')
+            is distinct from '{"status":"async"}'::jsonb then raise exception '1マイクロ秒後の別案が通らない'; end if;
       when 'Slack が1秒進んだ再送' then
         clicked := clock_timestamp() + interval '1 second';
         if pg_temp.slack_action('UPEER','meeting_alternative',ref,acted_at=>clicked) <> '{"status":"async"}'::jsonb
@@ -47,8 +51,8 @@ begin
             (select attendance from fm_group_meeting_participants where meeting_id = meeting and user_id = peer) is distinct from 'attending'
           then failures := array_append(failures,scenario); end if;
       when '送信中の回収' then
-        if (select result from fm_group_connector_send_begin(grp,'slack',sid,3,meeting,'decline')) is distinct from 'unknown'
-          or (select result from fm_muripo_sends where send_id = sid) is distinct from 'unknown'
+        perform from fm_group_connector_send_begin(grp,'slack',sid,3,meeting,'decline') where result = 'unknown';
+        if not found or (select result from fm_muripo_sends where send_id = sid) is distinct from 'unknown'
           then failures := array_append(failures,scenario); end if;
       else
         if scenario = '送信者が訂正した後のボタン' then
