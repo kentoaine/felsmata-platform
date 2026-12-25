@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
-import { apns, DAY, env, rules, schedulerWithQuestion, start, token } from "./ring-support";
+import { apns, DAY, env, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (offset: number) => start + offset * minute;
@@ -16,6 +16,26 @@ const schedule: CallRules = {
   timeZone: "Asia/Tokyo", morningMinutes: null, eveningMinutes: null, bedtimeMinutes: 1440, busy: [], checkinAfter: [],
   ladder: { plan },
 };
+const deviceId = crypto.randomUUID();
+const iso = (offset: number) => new Date(at(offset)).toISOString();
+const event = { start: iso(90), end: iso(120) };
+const active = { morningMinutes: null, ladder: { beforeEventDeviceId: deviceId, plan } };
+
+async function setup(overrides: Parameters<typeof rules>[0] = {}, registered: string | undefined = deviceId) {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const state = scheduler({ ...await env("LADDER"), TYPESAFE_API_KEY: "fixture" });
+  const { object } = state;
+  await object.setDevice(token, "production", "voip", registered);
+  await object.setDevice("cd".repeat(32), "production", "push");
+  await object.setRules(rules({ ...active, ...overrides }));
+  const apple = apns(200);
+  const wake = async (offset: number) => {
+    vi.setSystemTime(at(offset));
+    await object.alarm();
+  };
+  const types = () => apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"));
+  return { ...state, apple, types, wake };
+}
 
 afterEach(() => {
   vi.useRealTimers();
@@ -71,6 +91,58 @@ describe("アラームの重複と配信結果", () => {
     expect((await object.status()).last?.outcome).toBe("failed");
     await object.setRules(rules({ morningMinutes: 600 }));
     expect((await object.status()).morning).toBe(new Date(at(120)).toISOString());
+  });
+});
+
+describe("利用者ごとの予約と配信", () => {
+  it("質問がない日も許可済みの予定だけ30分前に電話する。古い状態画面では既存の種類を返す", async () => {
+    const { object, apple, wake } = await setup({ busy: [event], aiConsent: true, ladder: { beforeEventDeviceId: deviceId } });
+    expect(await object.scheduled()).toEqual([{ at: iso(60), kind: "checkin" }]);
+    await wake(60);
+    expect(apple).toHaveBeenCalledOnce();
+    expect(apple.mock.calls[0]?.[1].body).toContain('"kind":"before_event"');
+    expect((await object.status()).last).toMatchObject({ kind: "checkin", outcome: "sent", decision: "ring" });
+  });
+
+  it.each(["未申告", "別の端末", "再登録", "朝に伝えた", "今日は電話しない"])("%s なら予定前は通常通知だけにする", async why => {
+    const ladder = { beforeEventDeviceId: why === "未申告" ? undefined : deviceId, quietDate: why === "今日は電話しない" ? date : undefined };
+    const { object, types, wake } = await setup({ busy: [{ ...event, coveredInMorning: why === "朝に伝えた" }], ladder },
+      why === "別の端末" ? crypto.randomUUID() : deviceId);
+    if (why === "再登録") await object.setDevice("ef".repeat(32), "production");
+    await wake(60);
+    expect(types()).toEqual(["alert"]);
+  });
+
+  it("本人の開始で取り消し、古い規則が再同期されても鳴らさない", async () => {
+    const { object, types, wake } = await setup();
+    expect(await object.scheduled()).toEqual([{ at: iso(40), kind: "nudge" }]);
+    vi.setSystemTime(at(33));
+    await object.focusStarted(Date.now());
+    await object.setRules(rules(active));
+    expect(await object.scheduled()).toEqual([]);
+    await wake(40);
+    expect(types()).toEqual([]);
+  });
+
+  it("開始の促しは2分を超えて遅れたら捨て、同じ行動を移動しても2回は鳴らさない", async () => {
+    const { object, types, wake } = await setup();
+    await wake(43);
+    expect(types()).toEqual([]);
+    expect((await object.status()).last).toBeNull();
+    for (const offset of [100, 180]) {
+      await object.setRules(rules({ morningMinutes: null, ladder: { plan: { ...plan, blocks: [{ ...block, start: at(offset) }] } } }));
+      await wake(offset + 10);
+    }
+    expect(types()).toEqual(["voip"]);
+  });
+
+  it("初回設定が済むまで、または電話の許可を切った後は新しい用件も送信しない", async () => {
+    const { object, types, wake } = await setup({ busy: [event] });
+    await object.setRingForCalls(false, start);
+    expect(await object.scheduled()).toEqual([]);
+    await wake(40);
+    await wake(60);
+    expect(types()).toEqual([]);
   });
 });
 

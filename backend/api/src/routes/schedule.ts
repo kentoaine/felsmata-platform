@@ -9,13 +9,15 @@ import { allowsAutomaticCalls, hasAIConsent } from "./profile";
 
 const token = z.string().regex(/^[0-9a-f]{64,200}$/i);
 const device = zValidator("json", z.object({ token }));
-const registration = zValidator("json", z.object({ token, environment: z.enum(["sandbox", "production"]).default("production") }));
+const registration = zValidator("json", z.object({
+  token, environment: z.enum(["sandbox", "production"]).default("production"), deviceId: z.uuid().toLowerCase().optional(),
+}));
 
 function devices(channel: "voip" | "push") {
   return new Hono<AppEnv>()
     .put("/", registration, async (c) => {
-      const { token, environment } = c.req.valid("json");
-      await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment, channel);
+      const { token, environment, deviceId } = c.req.valid("json");
+      await schedulerFor(c.env, c.var.user.userId).setDevice(token, environment, channel, deviceId);
       return c.body(null, 204);
     })
     .delete("/", device, async (c) => {
