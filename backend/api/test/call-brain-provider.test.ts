@@ -1,0 +1,73 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { providerConfig, streamChat, type ChatInput } from "../src/call-brain-provider";
+import type { Env } from "../src/env";
+import { delta, sse } from "./call-brain-sse";
+import { env } from "./ring-support";
+
+const input: ChatInput = {
+  instructions: "固定", prepared: "開始時", lines: [{ role: "user", content: "今回" }],
+  exchanges: [], systems: ["end_call"], allowTools: true,
+};
+const bindings = { ...await env("CALL", ""), OPENAI_API_KEY: crypto.randomUUID() };
+afterEach(() => { vi.restoreAllMocks(); });
+
+async function collect(config: Env, data = input, attempt = 0) {
+  const parts = [];
+  for await (const part of streamChat(config, data, attempt, new AbortController().signal)) parts.push(part);
+  return parts;
+}
+
+it("既定は OpenAI 内の切り替え。可変のデータは固定の指示と分け、文字の途中で割れた UTF-8 を復元する", async () => {
+  const requests: unknown[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation((url, options) => {
+    expect(url).toBe("https://api.openai.com/v1/chat/completions");
+    requests.push(JSON.parse(z.string().parse(options?.body)));
+    return Promise.resolve(sse([delta("そうなんや。"), { choices: [], usage: { prompt_tokens_details: { cached_tokens: 64 } } }, "[DONE]"], true));
+  });
+  expect(await collect(bindings)).toEqual([{ type: "text", text: "そうなんや。" }, { type: "cache", tokens: 64 }]);
+  await collect(bindings, { ...input, allowTools: false }, 1);
+  const request = z.object({ tools: z.array(z.object({ function: z.object({ name: z.string() }) })) }).parse(requests[0]);
+  expect(request.tools.map(t => t.function.name)).toEqual(["recall", "try_plan", "propose", "end_call"]);
+  expect(requests[0]).toMatchObject({
+    model: "gpt-4.1-mini", store: false, stream: true, parallel_tool_calls: false,
+    messages: [{ role: "system", content: "固定" }, { role: "user", content: "開始時" }, ...input.lines],
+  });
+  expect(requests[1]).toMatchObject({ model: "gpt-4.1-nano", tool_choice: "none" });
+});
+
+it("明示した場合だけ Anthropic Messages を使い、道具の呼び出しと結果を変換する", async () => {
+  const configured = { ...bindings, CALL_BRAIN_PROVIDER: "anthropic", ANTHROPIC_API_KEY: crypto.randomUUID(),
+    CALL_BRAIN_MODEL: "primary", CALL_BRAIN_FALLBACK_MODEL: "alternative" };
+  expect(providerConfig({ ...bindings, CALL_BRAIN_PROVIDER: "anthropic" })).toBeUndefined();
+  expect(providerConfig({ ...configured, CALL_BRAIN_PROVIDER: "invalid" })).toBeUndefined();
+  expect(providerConfig(configured)).toEqual({ claude: true, models: ["primary", "alternative"] });
+  const call = { name: "recall", id: "lookup", arguments: '{"query":"図"}' };
+  const messages = [...input.lines,
+    { role: "assistant", content: [{ type: "tool_use", name: "recall", id: "lookup", input: { query: "図" } }] },
+    { role: "user", content: [{ type: "tool_result", tool_use_id: "lookup", content: "{}" }] },
+  ];
+  vi.spyOn(globalThis, "fetch").mockImplementation((url, options) => {
+    expect(url).toBe("https://api.anthropic.com/v1/messages");
+    expect(JSON.parse(z.string().parse(options?.body))).toMatchObject({
+      model: "alternative", system: "固定", messages: [{ role: "user", content: "開始時" }, ...messages],
+    });
+    return Promise.resolve(sse([
+      { type: "message_start", message: { usage: { cache_read_input_tokens: 32 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "suggest", name: "propose" } },
+      { type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{}" } },
+      { type: "message_delta", delta: { stop_reason: "tool_use" } }, { type: "message_stop" },
+    ]));
+  });
+  expect(await collect(configured, { ...input, exchanges: [{ call, result: {} }] }, 1)).toEqual([
+    { type: "cache", tokens: 32 }, { type: "tool", index: 0, id: "suggest", name: "propose" },
+    { type: "tool", index: 0, args: "{}" },
+  ]);
+});
+
+it("終端を欠いたストリームと長さによる中断は完了として扱わない", async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(sse([delta("途中")]))
+    .mockResolvedValueOnce(sse([{ choices: [{ delta: {}, finish_reason: "length" }] }, "[DONE]"]));
+  await expect(collect(bindings)).rejects.toThrow("model_error");
+  await expect(collect(bindings)).rejects.toThrow("model_error");
+});
