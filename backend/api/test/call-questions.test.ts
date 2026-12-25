@@ -236,7 +236,7 @@ describe("通話で答えた質問を確認画面に出す", () => {
 
   it.each([
     { question: "学籍番号は確認済み？" }, { options: ["マイナンバーカード", "学生証"] },
-  ])("通話後の抽出に送る前にゴール・次の行動・質問・選択肢を検査する %#", async fields => {
+  ])("通話後の抽出にはゴールと次の行動を渡し、質問と選択肢は別に検査する %#", async fields => {
     const row = slides();
     row.goal = "会員番号の確認が済んでいる";
     const first = row.fm_task_nodes[0];
@@ -247,7 +247,9 @@ describe("通話で答えた質問を確認画面に出す", () => {
     await state.finish({ questionAnswer: null });
     const request = state.asked.find(call => call.name === "call_outcome");
     expect(request?.system).toContain("発表のスライド");
-    expect(request?.system).not.toMatch(/会員番号|個人番号|学籍番号|マイナンバー/u);
+    expect(request?.system).toContain(JSON.stringify(row.goal));
+    expect(request?.system).toContain(JSON.stringify(first.title));
+    expect(request?.system).not.toMatch(/学籍番号|マイナンバー/u);
     expect(request?.fields).not.toContain("questionAnswer");
   });
 
