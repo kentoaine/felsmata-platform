@@ -34,11 +34,14 @@ const query = z.strictObject({
   offset: z.coerce.number().int().min(0).default(0),
 });
 const saved = z.object({ id: uuid });
+const attendance = z.enum(["attending", "declined", "async"]).nullable();
+const reply = z.strictObject({ attendance, previous: attendance.optional() });
 const meeting = z.object({
   id: uuid, group_id: uuid, title: z.string(), start_at: timestamp, end_at: timestamp, meeting_url: meetingUrl.nullable(),
-  created_by: uuid, created_at: timestamp, updated_at: timestamp, participants: z.array(z.object({ user_id: uuid })),
+  created_by: uuid, created_at: timestamp, updated_at: timestamp,
+  participants: z.array(z.object({ user_id: uuid, attendance: attendance.optional() })),
 });
-const select = "select=id,group_id,title,start_at,end_at,meeting_url,created_by,created_at,updated_at,participants:fm_group_meeting_participants(user_id)";
+const select = "select=id,group_id,title,start_at,end_at,meeting_url,created_by,created_at,updated_at,participants:fm_group_meeting_participants(*)";
 const itemFilter = ({ groupId, meetingId }: z.infer<typeof itemParam>) => `${groupFilter(groupId)}&id=eq.${meetingId}`;
 
 async function saveMeeting(db: Db, groupId: string, meetingId: string | null, values: z.infer<typeof create> | z.infer<typeof patch>) {
@@ -73,6 +76,15 @@ export const groupMeetings = new Hono<AppEnv>()
   })
   .post("/:groupId/meetings", validate("param", groupParam), validate("json", create), async c =>
     c.json(await saveMeeting(c.var.db, c.req.valid("param").groupId, null, c.req.valid("json")), 201))
+  .put("/:groupId/meetings/:meetingId/attendance", noStore, validate("param", itemParam),
+    validate("query", z.strictObject({})), validate("json", reply), async c => {
+      const { groupId, meetingId } = c.req.valid("param");
+      const filter = `${groupFilter(groupId)}&meeting_id=eq.${meetingId}&user_id=eq.${c.var.user.userId}`;
+      const { attendance: answer, previous } = c.req.valid("json");
+      const condition = previous === undefined ? "" : "&attendance=" + (previous === null ? "is.null" : "eq." + previous);
+      return c.json(one(await c.var.db.update("fm_group_meeting_participants", filter + condition, { attendance: answer },
+        z.object({ attendance }), "attendance")));
+    })
   .patch("/:groupId/meetings/:meetingId", validate("param", itemParam), validate("json", patch), async c => {
     const { groupId, meetingId } = c.req.valid("param");
     return c.json(await saveMeeting(c.var.db, groupId, meetingId, c.req.valid("json")));

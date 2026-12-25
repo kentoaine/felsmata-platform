@@ -145,7 +145,7 @@ struct WatchCallView: View {
                 }
             case .review:
                 if model.call.requiresPhoneReview == true {
-                    Label("iPhone で締切を確認", systemImage: "iphone")
+                    Label("iPhone で内容を確認", systemImage: "iphone")
                 } else { summary }
             case .failed:
                 WatchDoneView(symbol: "iphone.slash", text: "iPhone につながらない") { model.send(.closeCall) }

@@ -14,6 +14,10 @@ struct TaskAddBar: View {
             if let suggestion = draft.suggestion {
                 chip(suggestion).disabled(saving)
                 if suggestion.starts { TaskStartHint(start: suggestion.date) }
+            } else if !draft.title.isEmpty {
+                Text("締切なし・開始はおまかせ")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.text2)
             }
             TaskFieldLimit(field: .title, text: draft.title)
             if failed {
@@ -86,6 +90,7 @@ struct TaskAddBar: View {
             }))
                 .font(.subheadline)
                 .disabled(saving)
+                .accessibilityHint("題名だけで追加できます。締切は「来週金曜まで」のように入力できます")
                 .submitLabel(.done)
                 .onSubmit(submit)
             if saving { ProgressView().accessibilityLabel("追加中") }

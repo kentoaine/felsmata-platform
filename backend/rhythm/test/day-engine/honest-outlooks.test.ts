@@ -22,10 +22,11 @@ it("疲れて約束の時刻に置けないとき、今日の締切の不足を�
   expect(outlooks[0]).toMatchObject({ outlook: "short", shortageMinutes: 60 });
 });
 
-it("これから眠る夜の長さを知らないだけで、先の日の重い作業を置けないと決めない", () => {
+it.each(["very_short", "unknown"] as const)("今朝が%sでも、これからの夜が未確定なだけで不足を断定しない", rest => {
   const work = { ...action("a", 60, 3), splittable: false };
-  const days = [day(0, { rest: "very_short" }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
-  const { held, outlooks } = decideDay(input({ days, tasks: [task("a", at(18, 0, 7), work)] }));
+  const days = [day(0, { rest }), ...Array.from({ length: 7 }, (_, i) => day(i + 1))];
+  const { blocks, held, outlooks } = decideDay(input({ days, tasks: [task("a", at(18, 0, 7), work)] }));
+  expect(blocks).toEqual([]);
   expect(held).toEqual([{ taskId: "a", actionId: "a0", why: "no_room" }]);
   expect(outlooks[0]).toMatchObject({ outlook: "ok", shortageMinutes: 0, remedies: [] });
 });

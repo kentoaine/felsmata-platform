@@ -3,6 +3,7 @@ import { minutesFromPhases, phaseEstimates } from "./action-works";
 import { compact } from "./placement-rule";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind } from "./task-plan";
+import { includesPhase } from "./task-scope";
 import { asksDeadline, deadlineFrom, deadlineLabel } from "./answer-deadline";
 import type { TaskChange } from "./answer-record";
 import type { DayPlanInput } from "./day-plan";
@@ -34,7 +35,9 @@ function resized(task: PlanningTask, quantity: number) {
   const sizes = minutesFromPhases(nodes, estimates);
   if (!nodes.some(n => n.phase_key)) {
     const actions = nodes.filter(n => n.is_action);
-    const total = [...estimates.values()].reduce((sum, phase) => sum + phase.minutes, 0);
+    const text = compact(task.title + "。" + task.goal);
+    const total = [...estimates].reduce((sum, [key, phase]) =>
+      isTaskKind(task.kind) && includesPhase(task.kind, key, text) ? sum + phase.minutes : sum, 0);
     const minutes = fitToPhase(actions.map(node => node.minutes), total);
     actions.forEach((node, i) => {
       const value = minutes?.[i];

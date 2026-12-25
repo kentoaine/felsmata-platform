@@ -49,6 +49,7 @@ const sources: ((data: QuestionInput) => Candidate[])[] = [
 
 export function chooseQuestion(input: DayPlanInput, day: PreparedDay, decision: DayDecision, state: QuestionState): Selection | undefined {
   const candidates = sources.flatMap(source => source({ input, day, decision, state }))
+    .filter(q => !q.taskId || !day.paused.has(q.taskId))
     .filter(q => !state.answered.has(q.id) && (q.expiresAt === undefined || q.expiresAt > day.engine.now));
   if (!candidates.length) return;
   const { card, contact } = compareAnswers(day.engine, candidates.map(({ id, dueAt, choices }) => ({

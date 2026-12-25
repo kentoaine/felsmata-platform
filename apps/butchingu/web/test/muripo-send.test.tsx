@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import * as z from "zod/mini";
 import { ApiError, apiRequest } from "../src/api";
 import { providers, type Provider } from "../src/connectors";
@@ -9,6 +9,7 @@ import { muripoApi } from "../src/muripo";
 import { MuripoDestination } from "../src/MuripoDestination";
 import { MuripoPage } from "../src/MuripoPage";
 import { TeamShell } from "../src/TeamShell";
+import { installTestDialog } from "./dialog";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
@@ -55,6 +56,7 @@ async function open(rows: Partial<Record<Provider, object>> = { slack }) {
   return view;
 }
 
+beforeAll(installTestDialog);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-12-19T09:00:00+09:00"));
@@ -63,6 +65,43 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup(); request.mockReset(); writeText.mockReset(); vi.restoreAllMocks(); vi.useRealTimers();
+});
+
+it("手入力の連絡とタスクの提案は別に扱い、出欠や担当を変更せず同じチームで分担を確認する", async () => {
+  list({ slack });
+  render(<MemoryRouter initialEntries={["/t/g/meetings/one/muripo"]}>
+    <TeamShell userId="me" listTeams={() => Promise.resolve([{ id: "g", name: "例", join_approval: "none" }])}
+      onSignOut={() => Promise.resolve()} />
+  </MemoryRouter>);
+  await screen.findByRole("button", { name: "#連絡 に送る" });
+  click("例文を使う");
+  type(text);
+  click("コピー");
+  await screen.findByText(/コピーだけでは送信されません/);
+  expect(screen.queryByText("連絡済み")).toBeNull();
+  expect(request).toHaveBeenCalledExactlyOnceWith(base + "?include=message_limits");
+  request.mockResolvedValueOnce(sent());
+  click("#連絡 に送る");
+  await screen.findByText("連絡済み");
+  expect(message(0).text).toBe(text);
+  expect(screen.getByText(/出欠・日程やタスクの担当は変わりません/)).toBeTruthy();
+  const link = screen.getByRole("link", { name: "チームの分担を確認" });
+  expect(link.getAttribute("href")).toBe("/t/g/tasks");
+  request.mockResolvedValueOnce(Response.json({ tasks: [{
+    id: "t", group_id: "g", scope: "team", type_id: "k", title: "議題を整理する", status: "todo", start_at: null,
+    due_at: null, created_by: "me", assignments: [], linked_fm_task_id: null,
+  }] })).mockResolvedValueOnce(Response.json({ types: [] }))
+    .mockResolvedValueOnce(Response.json({ members: [{ user_id: "me", status: "active", role: "member" }] }))
+    .mockResolvedValueOnce(Response.json({ suggestions: [{ task_id: "t", user_id: null, reason: "no_candidate" }] }));
+  fireEvent.click(link);
+  fireEvent.click(await screen.findByRole("button", { name: "配分を提案" }));
+  await screen.findByRole("combobox", { name: "「議題を整理する」の担当" });
+  expect(request.mock.calls.map(([path, init]) => [path, init?.method ?? "GET"])).toEqual([
+    [base + "?include=message_limits", "GET"], [base + "/slack/messages", "POST"],
+    ["/v1/groups/g/tasks", "GET"], ["/v1/groups/g/task-types", "GET"], ["/v1/groups/g/members", "GET"],
+    ["/v1/groups/g/tasks/distribution", "GET"],
+  ]);
+  expect(document.body.textContent).not.toMatch(/サンプル会議|欠席|連絡済み/);
 });
 
 it("会議から開き、生成や送り先の選択だけでは送らず、本人が直した文面を1か所にだけ送る", async () => {
@@ -75,6 +114,7 @@ it("会議から開き、生成や送り先の選択だけでは送らず、本�
   await screen.findByRole("group", { name: "送り先" });
   expect(primary()).toEqual(["コピー"]);
   expect(screen.queryByRole("button", { name: /送る/ })).toBeNull();
+  fireEvent.click(screen.getByText("AI で下書き（任意）"));
   click("文面を作る");
   await screen.findByDisplayValue("下書き");
   type(text);
@@ -118,6 +158,7 @@ it("一つだけ送れる場合は選択済み。二度押しを防ぎ、通信�
   assert(finish);
   finish();
   await screen.findByText(/前の文面を Slack の #連絡 に送りました/);
+  expect(screen.queryByText("連絡済み")).toBeNull();
   expect(send.disabled).toBe(false);
   type(text);
   expect(send.disabled).toBe(true);
@@ -180,9 +221,27 @@ it("配信結果が不明と記録されたら、同じ文面の送信を止め�
   click("談話室 に送る");
   await screen.findByText(/送信結果が不明.*LINE の投稿先を確認.*コピー/);
   expect(button("談話室 に送る").disabled).toBe(true);
+  expect(screen.queryByText("連絡済み")).toBeNull();
   click("コピー");
   await screen.findByText("コピーしました");
   expect(posts()).toHaveLength(1);
+});
+
+it("送り先の権限不足と未接続を区別し、どちらもコピーはできて送信済みにならない", async () => {
+  request.mockRejectedValueOnce(error(403, "forbidden"));
+  render(page());
+  await screen.findByText(/参加権限/);
+  type(text);
+  click("コピー");
+  await screen.findByText("コピーしました");
+  expect(screen.queryByText(/使える送り先がありません/)).toBeNull();
+  list({});
+  click("接続を再確認");
+  await screen.findByText(/使える送り先がありません/);
+  expect(screen.queryByRole("button", { name: /に送る/ })).toBeNull();
+  expect(screen.queryByText("連絡済み")).toBeNull();
+  expect(button("コピー").disabled).toBe(false);
+  expect(posts()).toHaveLength(0);
 });
 
 it("未接続・サーバー未設定・投稿先未設定を区別し、owner とコネクタへ案内してコピーを残す", async () => {

@@ -10,7 +10,7 @@ final class ContextIntake {
     }
 
     struct Draft: Equatable {
-        enum Phase { case editing, sending, failed, nothingFound }
+        enum Phase { case editing, sending, failed, personalData, nothingFound }
         static let limit = 8000
 
         var text = "" {
@@ -22,7 +22,18 @@ final class ContextIntake {
 
         var body: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
         var length: Int { body.utf16.count }
-        var canSend: Bool { phase != .sending && (1...Self.limit).contains(length) }
+        var canSend: Bool { phase != .sending && phase != .personalData && (1...Self.limit).contains(length) }
+
+        var containsPersonalData: Bool {
+            let normalized = body.precomposedStringWithCompatibilityMapping
+                .replacingOccurrences(of: #"[\p{Cf}\p{Cc}\s]"#, with: "", options: .regularExpression)
+            return [
+                #"\S@\S|(?:氏名|本名|姓名|フルネーム|名前|住所|居住地|電話番号|メールアドレス|パスワード|認証コード)[:=はが]\S"#,
+                #"丁目|番地|号室|〒\d{3}[-ー]?\d{4}|(?:^|\D)(?:0|\+81)(?:[-ー]?\d){9,10}(?:\D|$)"#,
+                #"(?:HRV?|心拍数?|体温|血圧|睡眠(?:時間)?|安静時心拍数?)[:=はが]?\d|\d(?:bpm|mmHg|時間睡眠)"#,
+                #"(?:api[_-]?key|password|full[_-]?name|address|phone|氏名|住所)[:=]\S"#,
+            ].contains { normalized.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }
+        }
     }
 
     var presented: Source?
@@ -95,6 +106,10 @@ extension Store {
     private func ingest(_ source: ContextIntake.Source, now: Date) async -> Int? {
         let draft = intake[source]
         guard profile?.allowsAdditionalAI == true, draft.canSend else { return nil }
+        guard !draft.containsPersonalData else {
+            intake[source].phase = .personalData
+            return nil
+        }
         intake[source].phase = .sending
         do {
             let input = IngestionInput(text: draft.body, source: source.rawValue, now: now)
@@ -103,6 +118,9 @@ extension Store {
             mergeTasks(response.tasks)
             intake.add(items)
             return response.tasks.count + items.count
+        } catch APIClient.Failure.server(422, "personal_data") {
+            intake[source].phase = .personalData
+            return nil
         } catch {
             if case APIClient.Failure.server(403, _) = error, let me: MeResponse = try? await api.get("/v1/me") {
                 profile = me.profile
@@ -123,6 +141,7 @@ extension Store {
 
     /// 端末の記録を消すときとログアウトのときに、渡しかけの文章も残さない。
     func eraseIntake() throws {
+        IntroductionReceipts(owner: database.owner)?.clear()
         intake.paste = ContextIntake.Draft()
         intake.share = ContextIntake.Draft()
         intake.shared = []

@@ -1,25 +1,32 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeDb, request, userId } from "./group-request";
 import { apns, env, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (minutes: number) => new Date(start + minutes * minute).toISOString();
 const automatic = rules({ eveningMinutes: 1320, checkinAfter: [at(90)] });
+const schedule = { ...automatic, checkinAfter: [at(90)] };
+const consent = { aiConsent: { enabled: true, version: AI_CONSENT_VERSION } };
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-it("既定は入。朝夜の時刻・おまかせは新旧どちらからでも独立して保存できる", async () => {
+async function profileRoutes(settings: { onboarded_at: string | null; ring_for_calls?: boolean }) {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
   const row = {
     user_id: userId, display_name: "", life_context: "", bedtime_minutes: 1440, wake_minutes: 450,
     morning_call_minutes: 480, morning_call_auto: true, evening_call_minutes: 1320, evening_call_auto: false,
-    metric_sources: {}, onboarded_at: null,
+    metric_sources: {}, ...settings,
   };
-  fakeDb().mockImplementation((url, init) => {
+  const db = fakeDb().mockImplementation((url, init) => {
     if (!url.pathname.endsWith("/fm_profiles")) return Response.json([]);
-    if (init.method === "PATCH" && typeof init.body === "string") Object.assign(row, JSON.parse(init.body));
+    if (init.method === "PATCH" && typeof init.body === "string") {
+      if (url.searchParams.get("onboarded_at") === "is.null" && row.onboarded_at !== null) return Response.json([]);
+      Object.assign(row, JSON.parse(init.body));
+    }
     return Response.json([row]);
   });
   const { object } = await schedulerWithQuestion(await env("PERMISSION"));
@@ -29,7 +36,12 @@ it("既定は入。朝夜の時刻・おまかせは新旧どちらからでも�
     expect(response.status).toBe(200);
     return response.json();
   };
-  expect(await send("GET", "/v1/me")).toEqual({ profile: { ...row, ring_for_calls: true }, categories: [] });
+  return { send, object, row, db };
+}
+
+it("許可がなければ切。朝夜の時刻・おまかせは新旧どちらからでも独立して保存できる", async () => {
+  const { send, row } = await profileRoutes({ onboarded_at: at(-1) });
+  expect(await send("GET", "/v1/me")).toEqual({ profile: { ...row, ring_for_calls: false }, categories: [] });
   expect(await send("PUT", "/v1/me", { ringForCalls: true })).toMatchObject({
     profile: { ring_for_calls: true, morning_call_minutes: 480, morning_call_auto: true, evening_call_auto: false },
   });
@@ -42,6 +54,93 @@ it("既定は入。朝夜の時刻・おまかせは新旧どちらからでも�
   expect(await send("GET", "/v1/me")).toMatchObject({ profile: { ring_for_calls: false, evening_call_minutes: 1380 } });
   expect(await send("PUT", "/v1/calls/schedule", { ...automatic, checkinAfter: [], ringForCalls: true }))
     .toEqual({ calls: [] });
+});
+
+it.each([true, false])("初回設定中は AI 同意と同期だけで着信しない（保存値 %s）", async ring_for_calls => {
+  const { send, object } = await profileRoutes({ onboarded_at: null, ring_for_calls });
+  const test = await object.ringTest(30);
+  expect(await send("PUT", "/v1/calls/schedule", schedule)).toEqual({ calls: [{ at: test, kind: "test" }] });
+  expect(await send("PUT", "/v1/me", consent)).toMatchObject({
+    profile: { onboarded_at: null, ai_consent_version: AI_CONSENT_VERSION, ring_for_calls: false },
+  });
+  expect(await send("GET", "/v1/me")).toMatchObject({ profile: { ring_for_calls: false } });
+  expect(await object.scheduled()).toEqual([{ at: test, kind: "test" }]);
+});
+
+it.each(["GET", "PUT"])("旧既定で入のまま再開しても、%s /me で以前の自動予約だけを取り消す", async method => {
+  const { object, send } = await profileRoutes({ onboarded_at: null, ring_for_calls: true });
+  await object.setRules(automatic);
+  const test = await object.ringTest(30);
+  expect((await object.scheduled()).map(call => call.kind)).toContain("morning");
+  await send(method, "/v1/me", method === "GET" ? undefined : consent);
+  expect(await object.scheduled()).toEqual([{ at: test, kind: "test" }]);
+});
+
+it("許可の保存だけでは完了前に自動着信しない", async () => {
+  const { send, object } = await profileRoutes({ onboarded_at: null, ring_for_calls: false });
+  await object.setRules({ ...automatic, ringForCalls: false });
+  expect(await send("PUT", "/v1/me", { ringForCalls: true })).toMatchObject({
+    profile: { onboarded_at: null, ring_for_calls: false },
+  });
+  expect(await object.scheduled()).toEqual([]);
+});
+
+it.each([true, false])("完了だけを送ると、再同期後も自動着信しない（保存値 %s）", async ring_for_calls => {
+  const { send, object, row } = await profileRoutes({ onboarded_at: null, ring_for_calls });
+  await object.setRules(automatic);
+  expect(await send("PUT", "/v1/me", { onboarded: true })).toMatchObject({
+    profile: { onboarded_at: at(0), ring_for_calls: false },
+  });
+  expect(row.ring_for_calls).toBe(false);
+  expect(await object.scheduled()).toEqual([]);
+  expect(await send("PUT", "/v1/calls/schedule", schedule)).toEqual({ calls: [] });
+});
+
+it("詳細設定で明示して完了すると、用件があれば自動着信を予約する", async () => {
+  const { send, object } = await profileRoutes({ onboarded_at: null, ring_for_calls: false });
+  await send("PUT", "/v1/calls/schedule", schedule);
+  vi.setSystemTime(start + minute);
+  expect(await send("PUT", "/v1/me", { onboarded: true, ringForCalls: true })).toMatchObject({
+    profile: { onboarded_at: at(1), ring_for_calls: true },
+  });
+  expect((await object.scheduled()).map(call => call.kind)).toContain("checkin");
+});
+
+it.each([true, false])("完了済みなら同意と完了の再送で本人の着信設定 %s を変えない", async ring_for_calls => {
+  const previous = { onboarded_at: at(-1), ring_for_calls };
+  const { send, object } = await profileRoutes(previous);
+  await send("PUT", "/v1/calls/schedule", schedule);
+  await send("PUT", "/v1/me", consent);
+  expect(await send("PUT", "/v1/me", { onboarded: true })).toMatchObject({ profile: previous });
+  expect((await object.scheduled()).some(call => call.kind === "checkin")).toBe(ring_for_calls);
+});
+
+it("完了を保存する直前に別の端末で選んだ入を、遅れた完了だけの送信で上書きしない", async () => {
+  const { send, object, row, db } = await profileRoutes({ onboarded_at: null, ring_for_calls: false });
+  await object.setRules(automatic);
+  db.mockImplementationOnce(() => {
+    const before = Response.json([row]);
+    Object.assign(row, { onboarded_at: at(0), ring_for_calls: true });
+    vi.setSystemTime(start + minute);
+    return before;
+  });
+  expect(await send("PUT", "/v1/me", { onboarded: true })).toMatchObject({
+    profile: { onboarded_at: at(0), ring_for_calls: true },
+  });
+  expect((await object.scheduled()).map(call => call.kind)).toContain("checkin");
+});
+
+it("プロフィールが無いときに端末から許可を送っても自動着信を予約しない", async () => {
+  const { send, object } = await profileRoutes({ onboarded_at: null });
+  await object.setRules({ ...automatic, ringUpdatedAt: start - minute });
+  fakeDb();
+  expect(await send("PUT", "/v1/calls/schedule", schedule)).toEqual({ calls: [] });
+});
+
+it("更新日時のない古い入の同期で直近の切を取り消さない", async () => {
+  const { send, object } = await profileRoutes({ onboarded_at: at(-2), ring_for_calls: true });
+  await object.setRingForCalls(false, start - minute);
+  expect(await send("PUT", "/v1/calls/schedule", schedule)).toEqual({ calls: [] });
 });
 
 it.each([null, "true", 1])("着信の許可は真偽値だけを受け付ける（%s）", async ringForCalls => {

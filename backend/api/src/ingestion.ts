@@ -4,9 +4,11 @@ import { contextByIds, contextText, preference, quotable, routine, type ContextI
 import type { Db } from "./db";
 import type { Env } from "./env";
 import { derivedIds } from "./hash";
+import { HttpError } from "./http";
 import { externalText } from "./mcp-content";
 import { placeKind } from "./memory-context";
 import { askStructured } from "./openai";
+import { containsPersonalData } from "./personal-data";
 import { normalizeDateTime } from "./routes/calls";
 import { listTaskTrees } from "./task-data";
 
@@ -68,7 +70,7 @@ function extract(env: Env, text: string, now: string) {
       `events は日が決まった一度きりの予定。最大${String(MAX_EVENTS)}件。`,
       `context は計画の前提になること。最大${String(MAX_CONTEXT)}件。routine は毎週決まった予定、preference は集中しやすい・しにくい時間帯や場所、work_style は進め方、project は進行中の仕事と前提。他の人の担当は project に入れる。`,
       "statement は本人の言葉に沿った短い一文。命令文にせず、「来週」などは実際の日付に直す。書かれていることは user_said、読み取った推測は inferred。",
-      "健康状態・気分・薬・診断の話、連絡先、住所は入れない。同じ内容を2か所に入れない。なければ空にする。",
+      "本人や他人の氏名、連絡先、住所、健康状態・気分・薬・診断の話は根拠にも入れない。同じ内容を2か所に入れない。なければ空にする。",
     ].join("\n"),
     user: JSON.stringify({ text }),
   });
@@ -88,6 +90,7 @@ function dated(source: string, when: { text: string; date: string }, times: (str
 
 function taskRows({ tasks }: Extracted, source: string, now: string, timeZone: string) {
   return tasks.flatMap(({ title: named, evidence: basis, due }) => {
+    if ([named, basis, due?.text ?? ""].some(containsPersonalData)) return [];
     const title = externalText(named, 120);
     if (!title || !contextText(title)) return [];
     const times = due && dated(source, due, [due.time]);
@@ -107,6 +110,7 @@ type ContextRow = Pick<ContextItem, "kind" | "statement" | "basis" | "evidence" 
 
 function eventRows({ events }: Extracted, source: string, timeZone: string) {
   return events.flatMap(({ title, evidence: basis, when }): ContextRow[] => {
+    if ([title, basis, when.text].some(containsPersonalData)) return [];
     const times = dated(source, when, [when.start, when.end]);
     const day = normalizeDateTime(when.date, timeZone);
     if (!times || !day) return [];
@@ -128,6 +132,7 @@ function endAfter(start: string, end: string) {
 
 function contextRows({ context }: Extracted, source: string) {
   return context.flatMap((item): ContextRow[] => {
+    if ([item.statement, item.evidence, item.placeName ?? ""].some(containsPersonalData)) return [];
     const statement = externalText(item.statement, 200);
     if (!statement || !contextText(statement)) return [];
     const excerpt = quoted(source, item.evidence, 200);
@@ -149,6 +154,7 @@ function contextRows({ context }: Extracted, source: string) {
 export async function ingest(db: Db, env: Env, userId: string, input: z.infer<typeof ingestionInput>): Promise<{
   tasks: Awaited<ReturnType<typeof listTaskTrees>>; context: ContextItem[];
 }> {
+  if (containsPersonalData(input.text)) throw new HttpError(422, "personal_data");
   const source = compact(input.text);
   const seed = `${userId}:${planDateFor(input.now, env.TIME_ZONE)}:${source}`;
   const [captureIdFor, taskIdFor, contextIdFor] = await Promise.all([

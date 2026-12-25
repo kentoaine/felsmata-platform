@@ -143,15 +143,16 @@ describe("場所の記憶を効かせた配置", () => {
     ]);
   });
 
-  it("帰宅後は家で重い作業を置かず、軽い作業だけにする", async () => {
+  it("帰宅後は家で重い作業を置かず、軽い作業を夜遅くに分けずに終える", async () => {
     const night = { ...day, now: at("19:00") };
     expect(focus(await buildDayPlan(night)).map(block => block.taskId)).toEqual(["slides", "mail"]);
     const plan = await buildDayPlan({ ...night, events, places, placePreferences: memories });
     expect(plan.reasonKey).toBe("place_avoid");
-    expect(focus(plan)).toEqual([{ at: "21:45", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } }]);
+    expect(focus(plan)).toEqual([{ at: "19:00", taskId: "mail", title: "返信を2件", where: { kind: "home", reason: "location" } }]);
+    expect(plan.blocks.find(block => block.taskId === "mail")?.end).toBe(ms("19:25"));
   });
 
-  it("向く場所の空きを先に使い、通話では「時刻 場所で 行動」と言える", async () => {
+  it("向く場所の空きを先に使い、通話には予定名と場所名を出さない", async () => {
     const plan = await buildDayPlan({ ...located, profile: agreed });
     expect(focus(plan)[0]).toEqual({ at: "10:45", taskId: "slides", title: "見出しを3つ", where: { kind: "other", name: "図書館", reason: "memory_suits" } });
     expect(plan.reasonKey).toBe("place_suits_heavy");
@@ -159,8 +160,9 @@ describe("場所の記憶を効かせた配置", () => {
       kind: "morning", now: located.now, timeZone: located.timeZone, profile: agreed, plan, tasks: located.tasks,
       categories: [], recentSummaries: [], memories: [], localMemories: [], taskWeights: [],
     });
-    expect(variables.proposed_plan).toMatch(/^次は10:45 図書館で 発表資料「見出しを3つ」/u);
-    expect(variables.schedule).toBe("09:00-10:30 講義（講義棟） / 14:00-16:00 研究室ミーティング（研究室） / 18:00-18:30 駅前の用事（駅前）");
+    expect(variables.proposed_plan).toMatch(/^次は10:45 発表資料「見出しを3つ」/u);
+    expect(variables.schedule).toBe("09:00-10:30 / 14:00-16:00 / 18:00-18:30");
+    expect(JSON.stringify(variables)).not.toMatch(/図書館|講義棟|研究室|駅前/u);
     expect(variables.condition_note).toContain("本人が進めやすいと話していた場所の空きに重い作業を寄せる案にしてある。");
   });
 
@@ -173,7 +175,7 @@ describe("場所の記憶を効かせた配置", () => {
     });
     expect(variables.proposed_plan).toContain("10:45 学校・職場で 発表資料「見出しを3つ」");
     expect(JSON.stringify(variables)).not.toMatch(/図書館|講義棟|駅前/u);
-    expect(variables.schedule).toBe("09:00-10:30（学校・職場） / 14:00-16:00（学校・職場） / 18:00-18:30（出先）");
+    expect(variables.schedule).toBe("09:00-10:30 / 14:00-16:00 / 18:00-18:30");
   });
 
   it("向かない場所しか空いていなくても、締切が近い作業は落とさず理由を付ける", async () => {

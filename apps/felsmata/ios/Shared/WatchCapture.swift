@@ -1,23 +1,65 @@
 import Foundation
 
-struct WatchCaptureMetadata: Codable, Equatable {
-    static let retentionInterval: TimeInterval = 24 * 60 * 60
-    static let speechReadyKey = "speechReady"
+struct WatchCaptureContext: Equatable {
+    private static let speechReadyKey = "speechReady"
+    static let generationKey = "captureGeneration"
 
-    let id: UUID
-    let finishedAt: Date
+    let generation: UUID?
+    let speechReady: Bool
 
     var dictionary: [String: Any] {
-        [WatchMessage.captureKey: true, "captureID": id.uuidString, "finishedAt": finishedAt.timeIntervalSince1970]
+        var context: [String: Any] = [Self.speechReadyKey: speechReady]
+        context[Self.generationKey] = generation?.uuidString
+        return context
+    }
+}
+
+extension WatchCaptureContext {
+    init(_ dictionary: [String: Any]) {
+        generation = (dictionary[Self.generationKey] as? String).flatMap(UUID.init(uuidString:))
+        speechReady = dictionary[Self.speechReadyKey] as? Bool == true
+    }
+}
+
+struct WatchCaptureStart: Codable, Equatable {
+    let generation: UUID
+    let startedAt: Date
+}
+
+struct WatchCaptureReference: Codable, Equatable {
+    let id: UUID
+    let generation: UUID
+}
+
+struct WatchCaptureMetadata: Codable, Equatable {
+    static let retentionInterval: TimeInterval = 24 * 60 * 60
+
+    let id: UUID
+    let start: WatchCaptureStart
+    let finishedAt: Date
+
+    var reference: WatchCaptureReference { WatchCaptureReference(id: id, generation: start.generation) }
+
+    var dictionary: [String: Any] {
+        [WatchMessage.captureKey: true, "captureID": id.uuidString,
+         WatchCaptureContext.generationKey: start.generation.uuidString,
+         "startedAt": start.startedAt, "finishedAt": finishedAt]
+    }
+
+    func canTransfer(at now: Date) -> Bool {
+        start.startedAt <= finishedAt && finishedAt <= now && now.timeIntervalSince(finishedAt) < Self.retentionInterval
     }
 }
 
 extension WatchCaptureMetadata {
     init?(_ dictionary: [String: Any]?) {
-        guard dictionary?[WatchMessage.captureKey] as? Bool == true,
-              let rawID = dictionary?["captureID"] as? String, let id = UUID(uuidString: rawID),
-              let seconds = dictionary?["finishedAt"] as? TimeInterval, seconds.isFinite else { return nil }
-        self.init(id: id, finishedAt: Date(timeIntervalSince1970: seconds))
+        guard let dictionary, dictionary[WatchMessage.captureKey] as? Bool == true,
+              let rawID = dictionary["captureID"] as? String, let id = UUID(uuidString: rawID),
+              let rawGeneration = dictionary[WatchCaptureContext.generationKey] as? String,
+              let generation = UUID(uuidString: rawGeneration),
+              let start = dictionary["startedAt"] as? Date, start.timeIntervalSinceReferenceDate.isFinite,
+              let end = dictionary["finishedAt"] as? Date, end.timeIntervalSinceReferenceDate.isFinite, start <= end else { return nil }
+        self.init(id: id, start: WatchCaptureStart(generation: generation, startedAt: start), finishedAt: end)
     }
 }
 
@@ -114,12 +156,14 @@ enum CaptureOutcome: Codable, Equatable {
 
 struct WatchCaptureReply: Codable, Equatable {
     let id: UUID
+    let generation: UUID?
     let attempt: Int
     let outcome: CaptureOutcome
     let detail: CaptureFailureDetail?
 
-    init(id: UUID, attempt: Int, outcome: CaptureOutcome, detail: CaptureFailureDetail? = nil) {
-        self.id = id
+    init(capture: WatchCaptureReference, attempt: Int, outcome: CaptureOutcome, detail: CaptureFailureDetail? = nil) {
+        id = capture.id
+        generation = capture.generation
         self.attempt = attempt
         self.outcome = outcome
         self.detail = detail
@@ -143,6 +187,13 @@ struct WatchCaptureState: Codable, Equatable {
 
     var deadline: Date { metadata.finishedAt.addingTimeInterval(60) }
 
+    var forStorage: Self {
+        guard case .result(.success) = phase else { return self }
+        var state = Self(metadata: metadata)
+        state.phase = .checkOnPhone
+        return state
+    }
+
     var displayText: String {
         switch phase {
         case .extracting: "タスクを探しています"
@@ -156,13 +207,20 @@ struct WatchCaptureState: Codable, Equatable {
         if phase == .extracting && now >= deadline { phase = .checkOnPhone }
     }
 
+    mutating func requestReview(_ reference: WatchCaptureReference) -> Bool {
+        guard metadata.reference == reference, phase == .extracting || phase == .transferFailed else { return false }
+        phase = .checkOnPhone
+        return true
+    }
+
     mutating func transferFailed(id: UUID) {
         guard id == metadata.id, lastAttempt == 0 else { return }
         phase = .transferFailed
     }
 
     mutating func receive(_ reply: WatchCaptureReply) -> Bool {
-        guard reply.id == metadata.id, reply.attempt > lastAttempt else { return false }
+        guard reply.id == metadata.id, reply.generation == metadata.start.generation,
+              reply.attempt > lastAttempt else { return false }
         if case .result(let outcome) = phase, !outcome.isRetryable { return false }
         lastAttempt = reply.attempt
         phase = .result(reply.outcome)

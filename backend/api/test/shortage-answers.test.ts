@@ -1,9 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { buildDayPlan } from "../src/day-plan";
 import { fakeScheduler } from "./fake-scheduler";
 import { fakeNode } from "./fake-task-tree";
 import { answer, day, question, readPlan, server } from "./question-api";
-import { instant } from "./student-day";
-import { taskRow } from "./task-tree-api";
+import { instant, studentDay } from "./student-day";
+import { consented, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -16,7 +17,7 @@ function shortage() {
   return state;
 }
 
-it("接続と同意がそろった下準備だけを選べ、確認に残した分が答えどおりになる", async () => {
+it("接続と同意がそろえば下準備を依頼でき、届くまでは不足も分数も変えない", async () => {
   const { task, node, profile, grants, effects } = shortage();
   const allowed = async () => (await question(input)).options.some(c => c.id.startsWith("prep-"));
   expect(await allowed()).toBe(false);
@@ -24,20 +25,69 @@ it("接続と同意がそろった下準備だけを選べ、確認に残した�
   profile.ai_consent_at = day.now;
   expect(await allowed()).toBe(false);
   grants.push({ id: crypto.randomUUID() });
-  const q = await question(input);
+  const before = await readPlan(input);
+  const q = before.decision.question;
+  const shortageMinutes = before.decision.outlooks[0]?.shortageMinutes;
+  expect(shortageMinutes).toBeGreaterThan(0);
   expect(q).toMatchObject({ topic: "shortage", taskId: task.id, contact: true });
-  const prep = q.options.find(c => c.id.startsWith("prep-"));
-  if (!prep) throw new Error("下準備を選べない");
-  expect(prep.label).toContain("5分");
-  expect(prep.outcome).toContain("不足");
+  const prep = q?.options.find(c => c.id === "prep-" + node.id);
+  if (!q || !prep) throw new Error("下準備を選べない");
+  expect(prep.label).toContain("下準備をAIに頼む");
+  expect(prep.label).toContain("届いたら自分で確認");
+  expect(prep.label).not.toMatch(/\d+分/u);
+  expect(prep.outcome).toBe("計画はそのまま。");
   const res = await answer(q, prep.id, input);
   expect(await res.json()).toMatchObject({
-    changed: prep.outcome, plan: { decision: { outlooks: [{ remainingMinutes: 5, shortageMinutes: 0 }] } },
+    changed: prep.outcome, plan: {
+      decision: { outlooks: [{ remainingMinutes: 55, shortageMinutes }], blocks: before.decision.blocks },
+      spread: [{ remainingActions: 1, remainingMinutes: 55 }],
+    },
   });
   expect((await answer(q, prep.id, input)).status).toBe(200);
   expect(effects).toEqual([{ task: { id: task.id, updated_at: task.updated_at, nodes: [{ id: node.id, prep_requested: true }] } }]);
   expect(node.done_at).toBeNull();
   expect(node.minutes).toBe(55);
+  Object.assign(task, { fm_task_preparations: [{ node_id: node.id }] });
+  const ready = await readPlan(input);
+  expect(ready.decision.outlooks).toMatchObject([{ remainingMinutes: 14, shortageMinutes: 0 }]);
+  expect(ready.spread).toMatchObject([{ remainingActions: 1, remainingMinutes: 14 }]);
+  expect(ready.nextAction?.nodeId).toBe(node.id);
+});
+
+it("重い作業の時間だけが不足するときは、届いても不足を減らせない軽作業を候補にしない", async () => {
+  const base = studentDay("09:00", "usual");
+  const task = taskRow({ title: "原稿", load: "light", due_at: instant("11:50") });
+  fakeNode(task, "資料を集める", { minutes: 20, minutes_source: "table", ai_assist: "prep" });
+  const heavy = fakeNode(task, "下書き", { minutes: 80, minutes_source: "table", demand_cognitive: 3, ai_assist: "prep" });
+  const { decision } = await buildDayPlan({
+    ...base, profile: { ...base.profile, ...consented }, tasks: [task], events: [], doneMinutesToday: 90, doneHeavyMinutesToday: 90,
+    questions: { preparationGrant: true, answered: new Map(), pending: [] },
+  });
+  expect(new Set(decision.blocks.map(b => b.actionId)).size).toBe(2);
+  expect(decision.question?.options.filter(o => o.id.startsWith("prep-")).map(o => o.id)).toEqual(["prep-" + heavy.id]);
+});
+
+it("本人の作業枠がない行動は依頼の候補にせず、期限の相談を残す", async () => {
+  const { node, profile, grants } = shortage();
+  Object.assign(profile, consented);
+  grants.push({ id: crypto.randomUUID() });
+  node.splittable = false;
+  const q = await question(input);
+  expect(q.options.map(o => o.id)).toEqual([expect.stringMatching(/^ask-/u), "decline"]);
+});
+
+it.each(["成果物の到着", "同意の取り消し", "接続の解除"])("質問の表示後に%sがあれば古い依頼を受け付けない", async change => {
+  const { task, node, profile, grants, effects } = shortage();
+  Object.assign(profile, consented);
+  grants.push({ id: crypto.randomUUID() });
+  const q = await question(input);
+  const id = "prep-" + node.id;
+  expect(q.options.map(o => o.id)).toContain(id);
+  if (change === "成果物の到着") Object.assign(task, { fm_task_preparations: [{ node_id: node.id }] });
+  else if (change === "同意の取り消し") profile.ai_consent_at = null;
+  else grants.pop();
+  expect((await answer(q, id, input)).status).toBe(409);
+  expect(effects).toEqual([]);
 });
 
 it("先の締切のための開始指定だけを外して不足を減らし、着信の開始候補も更新する", async () => {

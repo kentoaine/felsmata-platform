@@ -32,23 +32,28 @@ final class AgentConnections {
 
     init(api: APIClient) { self.api = api }
 
+    var server: AgentServer? {
+        loadFailed ? nil : AgentServer(serverURL, apiBaseURL: api.baseURL)
+    }
+
     func updateDates(from now: Date) -> [Date] {
         var dates = connections.map(\.statusDeadline)
         if case .available(let offer) = pairing { dates.append(offer.expiresAt) }
         return [now] + dates.filter { $0 > now }.sorted()
     }
 
-    func reload() async {
+    func reload(offerPairingIfEmpty: Bool = true) async {
         expirePairing(at: .now)
         guard !busy else { return }
         busy = true
         defer { busy = false }
-        await fetchConnections()
+        await fetchConnections(offerPairingIfEmpty: offerPairingIfEmpty)
     }
 
-    private func fetchConnections() async {
+    private func fetchConnections(offerPairingIfEmpty: Bool = true) async {
         do {
             let response: McpConnectionsResponse = try await api.get("/v1/mcp/connections")
+            guard !Task.isCancelled else { return }
             serverURL = response.serverUrl.trimmingCharacters(in: .whitespacesAndNewlines)
             let known = Set(connections.map(\.id))
             if response.connections.contains(where: { !known.contains($0.id) }) {
@@ -56,14 +61,14 @@ final class AgentConnections {
             }
             connections = response.connections
             loadFailed = serverURL.isEmpty
-            if connections.isEmpty, pairing == .idle, !loadFailed { await issuePairing() }
+            if offerPairingIfEmpty, connections.isEmpty, pairing == .idle, server != nil { await issuePairing() }
         } catch {
-            loadFailed = true
+            if !Task.isCancelled { loadFailed = true }
         }
     }
 
     func startPairing() async {
-        guard !busy, !serverURL.isEmpty else { return }
+        guard !busy, server != nil else { return }
         expirePairing(at: .now)
         if case .available = pairing { return }
         busy = true
@@ -98,7 +103,7 @@ final class AgentConnections {
             try await api.delete("/v1/mcp/connections/\(id.uuidString)")
             connections.removeAll { $0.id == id }
             revokeFailed = false
-            await fetchConnections()
+            await fetchConnections(offerPairingIfEmpty: false)
         } catch {
             revokeFailed = true
         }

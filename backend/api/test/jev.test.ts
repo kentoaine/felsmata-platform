@@ -83,10 +83,10 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"] as const)("%s は�
   expect(result.opening_line).not.toMatch(/[?？]|架空の課題|相談/u);
 });
 
-it("予定の名前は同意後の通話にだけ渡し、進行を選ぶ Jev には送らない", async () => {
+it("予定の名前は同意後も通話や Jev に渡さない", async () => {
   const events = [{ start: "2026-12-15T13:00:00+09:00", end: "2026-12-15T14:30:00+09:00", title: "ゼミ" }];
   const current = await start({ events });
-  expect(current.schedule).toBe("13:00-14:30 ゼミ");
+  expect(current.schedule).toBe("13:00-14:30");
   expect(current.sent).toEqual([]);
   const previous = await start({ events, consent: "ai-v1" });
   expect(previous.schedule).toBe("13:00-14:30");

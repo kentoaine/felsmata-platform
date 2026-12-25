@@ -11,17 +11,29 @@ const problems = {
 
 /** 色は design-harness の tokens（text.primary / text.secondary / surface / surface.muted / border / action.fill）。 */
 const STYLE = `:root{--text:#0B1B2B;--text2:#536673;--surface:#FFFFFF;--muted:#F8FAFF;--border:#D9E4E8;--fill:#108263;--on-fill:#FFFFFF}
-body{margin:0;font-family:-apple-system,"Hiragino Sans",sans-serif;background:var(--muted);color:var(--text);line-height:1.8}
-main{max-width:26rem;margin:0 auto;padding:2.5rem 1.25rem}
-h1{font-size:1.4rem;line-height:1.4;margin:0 0 1rem}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:1.25rem;margin:1rem 0}
-ul{margin:.25rem 0;padding-left:1.2rem}
-label{display:block;font-weight:700;margin-bottom:.5rem}
-input[name=code]{box-sizing:border-box;width:100%;font-size:1.5rem;letter-spacing:.12em;text-align:center;padding:.75rem;border:2px solid var(--border);border-radius:12px;text-transform:uppercase;color:var(--text)}
-button{width:100%;margin-top:1rem;font-size:1.1rem;font-weight:700;border-radius:12px;padding:.9rem}
+html,body,main,section,form,input,button{box-sizing:border-box}
+body{margin:0;font:1rem/1.65 -apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;background:var(--muted);color:var(--text);overflow-wrap:anywhere}
+main{max-width:53rem;margin:0 auto;padding:clamp(1.5rem,4vw,4rem) 1.25rem}
+header{display:flex;align-items:center;gap:.55rem;font-weight:750;letter-spacing:.06em}
+header svg{width:1.75rem;height:1.75rem;color:var(--fill)}
+h1{font-size:clamp(1.32rem,3vw,1.6rem);line-height:1.5;text-wrap:pretty;margin:1.5rem 0 .5rem}
+h2,label{display:block;font-size:1.05rem;line-height:1.42;font-weight:700;margin:0}
+p{margin:.4rem 0}
+code{font-size:.93em;color:var(--text);font-family:ui-monospace,monospace}
+section{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);margin:1.6rem 0;overflow:hidden;background:var(--surface);border:1px solid var(--border);border-radius:20px}
+section>div,form{padding:1.65rem;min-width:0}
+form{border-left:1px solid var(--border)}
+ul{margin:.4rem 0 1.4rem;padding-left:1.2rem}li+li{margin-top:.3rem}
+input[name=code]{width:100%;margin:.75rem 0 .25rem;font:600 clamp(1.15rem,4vw,1.4rem)/1.5 ui-monospace,monospace;letter-spacing:.08em;text-align:center;padding:.65rem .25rem;border:1px solid var(--text2);border-radius:12px;text-transform:uppercase;color:var(--text);background:var(--surface)}
+button{width:100%;min-height:48px;margin-top:1rem;font:inherit;font-weight:600;border-radius:12px;padding:.7rem;cursor:pointer}
+:is(input,button):focus-visible{outline:3px solid var(--fill);outline-offset:3px}
 .submitting{opacity:.65;pointer-events:none}
-.approve{color:var(--on-fill);background:var(--fill);border:0}.deny{color:var(--text);background:transparent;border:1px solid var(--border)}
-.problem{color:var(--text);font-weight:700}.note{font-size:.9rem;color:var(--text2)}`;
+.approve{color:var(--on-fill);background:var(--fill);border:1px solid var(--fill)}
+.deny{color:var(--text);background:transparent;border:1px solid var(--border);margin-top:.65rem}
+.problem{font-weight:700;margin:0 0 1rem}
+.note{font-size:.9rem;color:var(--text2)}.accent{margin:.7rem 0 0;font-size:.95rem;font-weight:600}
+.foot{padding-top:.85rem;border-top:1px solid var(--border)}
+@media(max-width:44rem){main{max-width:32rem;padding:1.25rem 1rem}section{grid-template-columns:1fr;margin:1rem 0}section>div,form{padding:1.15rem}form{border-left:0;border-top:1px solid var(--border)}h1{margin-top:1rem}ul{margin-bottom:1rem}}`;
 
 const SUBMIT_SCRIPT = `const form = document.querySelector("form");
 let timer;
@@ -69,21 +81,32 @@ export function authorizePage(input: {
     ? `<p class="problem" role="alert">${problems[input.problem]}${input.remaining === undefined ? "" : `（あと${String(input.remaining)}回）`}</p>`
     : "";
   const context = input.writesContext
-    ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）と、タスクの下準備の要約・リンク</li>" : "";
-  return page("FELSMATA を AI につなぐ", `<h1>「${name}」に今後の作業予定とタスクを共有しますか</h1>
-<p class="note">戻り先: ${escapeHtml(input.redirect.host)}</p>
-<div class="card"><strong>読み取れるもの</strong><ul>
+    ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）</li><li>タスクに添える下準備の要約とリンク</li>" : "";
+  const access = input.writesContext
+    ? "初回確認では最大3件。計画や記憶に残すものをiPhoneで選べます。"
+    : "この許可では初回確認や下準備はできません。";
+  return page("FELSMATA を AI につなぐ", `<header>
+<svg viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+<path d="M3 12 Q14 0 25 12 M7 20 Q14 27 21 20"/><circle cx="14" cy="13" r="2" fill="currentColor"/></svg>FELSMATA</header>
+<h1>「${name}」に今後の作業予定とタスクを共有しますか？</h1>
+<p class="note">接続先のAIと戻り先を確認してください。<br>戻り先　<code>${escapeHtml(input.redirect.origin)}</code></p>
+<section aria-label="接続の許可"><div>
+<h2>読み取れるもの</h2><ul>
 <li>作業の日付・時刻・分数と、変更や完了</li><li>タスクの題名・ゴール・締切・一歩</li></ul>
-<strong>追加できるもの</strong><ul><li>Inbox へのタスク候補と出どころ（定期的な提案も、あなたが確認するまで計画には入りません）</li>${context}</ul>
+<h2>追加できるもの</h2><ul><li>Inbox へのタスク候補と出どころ。定期提案も本人の確認後に計画に入ります。</li>${context}</ul>
+<p class="accent">${access}</p>
 <p class="note">タスクの完了・締切・予定は書き換えられません。心拍などの健康の数値、余裕の段階、通話の内容は渡しません。</p>
-<p class="note">接続はアプリの「設定 → AI エージェント」からいつでも取り消せます。</p></div>
-<form method="post" action="/oauth/authorize" class="card">${problem}
-<label for="code">FELSMATA アプリに出ている確認コード</label>
-<input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" maxlength="${String(PAIRING_INPUT_LIMIT)}" placeholder="XXXXX-XXXXX" required autofocus>
+</div>
+<form method="post" action="/oauth/authorize">${problem}
+<label for="code">iPhoneの確認コード</label>
+<p class="note" id="code-help">FELSMATAの「AIと始める」または「設定 → AI エージェント」で表示できます。コードはAIに伝えないでください。</p>
+<input id="code" name="code" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" aria-describedby="code-help" spellcheck="false" maxlength="${String(PAIRING_INPUT_LIMIT)}" placeholder="XXXXX-XXXXX" required>
 <input type="hidden" name="request" value="${escapeHtml(input.request)}">
+<p class="note">10分間有効・1回限り</p>
+<p class="note">今回の操作後も許可は続きます。iPhoneの「設定 → AI エージェント」で解除できます。</p>
 <button class="approve" type="submit" name="action" value="approve">許可する</button>
 <button class="deny" type="submit" name="action" value="deny" formnovalidate>許可しない</button>
-<p class="note">コードはアプリの「設定 → AI エージェント」で出せます。10分で切れ、1回だけ使えます。</p></form>`,
+<p class="note foot">許可したら、iPhoneで「接続を確認」を押してください。</p></form></section>`,
   input.problem ? 400 : 200, input.redirect.origin);
 }
 

@@ -8,6 +8,8 @@ struct FocusView: View {
     @State private var now = Date.now
     @State private var previewOffset: TimeInterval = 0
     @State private var showsPreparation = false
+    @State private var savingProgress = false
+    @State private var progressError: String?
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     private var clockNow: Date { Date.now.addingTimeInterval(previewOffset) }
@@ -39,6 +41,11 @@ struct FocusView: View {
                                 .frame(minHeight: 44)
                         }
                         controls(session)
+                            .disabled(savingProgress)
+                        if session.phase == .paused || session.phase == .focusEnded || session.phase == .breakEnded,
+                           let current = store.focusedAction?.checkpoint {
+                            partialFinish(session, current: current)
+                        }
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 16)
@@ -194,9 +201,47 @@ struct FocusView: View {
             .frame(minHeight: 44)
     }
 
+    @ViewBuilder private func partialFinish(_ session: FocusSessionLog.Session, current: ActionCheckpoint) -> some View {
+        Menu {
+            CheckpointChoices(current: current) { value in
+                let end = clockNow
+                savingProgress = true
+                progressError = nil
+                Task {
+                    defer { savingProgress = false }
+                    do { try await store.finishPartly(session, at: end, progress: value) }
+                    catch { progressError = TaskTreeEdit.message(for: error) }
+                }
+            }
+        } label: {
+            Label(savingProgress ? "保存中" : "進み具合を記録して終了", systemImage: "circle.lefthalf.filled")
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
+        }
+        .disabled(savingProgress)
+        if let progressError {
+            Text(progressError).font(.footnote).foregroundStyle(Theme.text2)
+        }
+    }
+
     private func send(_ event: FocusSessionLog.Event) {
         now = clockNow
         store.handleFocus(event, at: now)
+    }
+}
+
+struct CheckpointChoices: View {
+    let current: ActionCheckpoint
+    let select: (ActionCheckpoint) -> Void
+
+    var body: some View {
+        ForEach(ActionCheckpoint.allCases.filter { $0 != .none }, id: \.rawValue) { value in
+            Button { select(value) } label: {
+                if value == current { Label(value.title, systemImage: "checkmark") }
+                else { Text(value.title) }
+            }
+        }
+        if current != .none { Button(ActionCheckpoint.none.title) { select(.none) } }
     }
 }
 
@@ -222,7 +267,7 @@ private struct BreakNotificationAccess: View {
 }
 
 /// 先に用意された要約と資料。
-private struct PreparationSheet: View {
+struct PreparationSheet: View {
     @Environment(\.dismiss) private var dismiss
     let preparation: Preparation
 

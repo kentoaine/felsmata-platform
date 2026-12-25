@@ -24,6 +24,18 @@ struct RestLevelTests {
         #expect(judge(240, before: [300, 300, 300]) == .veryShort)
     }
 
+    @MainActor @Test func sampleSleepBelongsToTheSameTokyoMorningAsThePlan() throws {
+        let scene = SampleScene.short
+        let now = scene.now(on: try #require(Timestamp.parse("2026-12-31T16:30:00Z")))
+        let rows = scene.metrics(now: now, days: 60)
+        let morning = try #require(rows.last)
+        let wake = try #require(Store.dayStart(rows, now: now))
+        #expect(morning.day == "2027-01-01")
+        #expect(Timestamp.planDay(wake) == morning.day)
+        #expect(rows.dropLast().last?.day == "2026-12-31")
+        #expect([RestLevel.short, .veryShort].contains(RestLevel.judge(metrics: rows, day: morning.day)))
+    }
+
     @Test func usesTheMedianOfTheSevenNightsBefore() {
         #expect(judge(400, before: [450, 450, 450, 450, 900, 900, 900]) == .usual)
         let old = (8...12).map { night($0, 600) }
@@ -85,6 +97,16 @@ struct CapacityReadingTests {
         #expect(eased.word == "控えめの日")
         #expect(eased.sleepWord == "ふだんどおり")
         for line in eased.changes { #expect(!line.contains("睡眠") && !line.contains("周期")) }
+    }
+
+    @Test func separatesLearningFromMissingRecordsAndEstimatesFromWork() {
+        var state = reading(.unknown, restKnown: false)
+        state.hasSleepRecord = true
+        state.decision?.limitMinutes = 90
+        state.decision?.usedMinutes = 50
+        #expect(state.word == "比較の準備中・控えめ")
+        #expect(state.sleepWord == "比較の準備中")
+        #expect(state.changes == ["睡眠を比較できるまで、控えめに見積もり", "今日の作業量の目安は1時間30分", "実績とこのあとの予定で50分"])
     }
 
     @Test func changesFollowTheDecisionOnly() {

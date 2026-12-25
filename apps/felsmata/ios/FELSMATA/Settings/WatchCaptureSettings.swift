@@ -32,6 +32,13 @@ struct WatchCaptureSettings: View {
                 }
             } header: {
                 Text("文字起こし")
+            }
+            .listRowBackground(Theme.surface2)
+
+            Section {
+                WatchExtractionToggle()
+            } header: {
+                Text("タスクの候補")
             } footer: {
                 Text(SettingsCopy.watchRecording)
             }

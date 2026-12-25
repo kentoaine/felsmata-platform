@@ -25,7 +25,7 @@ const transcript = [
   "キャラクター: テストさん、おつかれさん。今日の分、一緒に決めよか。",
   "本人: 英語プレゼンのスライド、木曜の18時に出すことになった。今日は夜に25分だけやりたい",
   "キャラクター: ほな今日は19時からスライドの見出しを25分やろか。これでええ？",
-  "本人: うん。あと水理学のレポートが新しく出た。来週月曜締切で、2時間くらいかかりそう",
+  "本人: 今日19時から始める。あと水理学のレポートが新しく出た。来週月曜締切で、2時間くらいかかりそう",
   "キャラクター: 2時間なら25分を5つやな。ゴールはどうする？",
   "本人: 演習問題3問を解いて、考察を2000字、1枚にまとめて提出",
   "本人: ちなみにゼミは毎週水曜の3限で、研究テーマは河川の土砂輸送。いまは実験データの整理をしてる",
@@ -379,7 +379,7 @@ describe("通話で合意した開始時刻", () => {
   const noted = [{ group: "task", title: added.title, dueAt: added.dueAt },
     { group: "plan", title: added.title, startAt: "2026-12-10 10:00" }];
   const input = { noted, supportsOneOffPlans: true,
-    transcript: "本人: 今日15時から英語プレゼンのスライド作成。\n本人: 新しく図版を作る。明日10時からやる。" };
+    transcript: "本人: 今日15時から英語プレゼンのスライド作成。\n本人: 新しく図版を作る。締切は12月11日。明日10時からやる。" };
 
   it.each([
     ["タスクに開始を含む", [{ ...added, startAt: tomorrow }]],
@@ -478,7 +478,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(body.items[0]?.detail).toMatchObject({
       taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-10T09:00:00.000Z", startAt: "2026-12-09T19:00:00+09:00",
     });
-    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: null, actionCount: null, kind: "report", quantity: 2000 });
+    expect(body.items[1]?.detail).toMatchObject({ dueAt: "2026-12-14T14:59:00.000Z", minutes: null, actionCount: null, kind: "problemset", quantity: 3 });
     const extraction = asked.find((request) => request.name === "call_outcome");
     expect(extraction?.system).toContain(`"id":"${slidesId}"`);
     expect(extraction?.system).toContain("いまの日時: 2026-12-09T14:00:00+09:00");
@@ -491,7 +491,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(scheduler.agreed.at(-1)).toEqual([Date.parse("2026-12-09T19:00:00+09:00")]);
     const report = tasks.find((row) => row.title === "水理学のレポート");
     expect(report).toMatchObject({
-      due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察を1枚にまとめて提出する", kind: "report", quantity: 2000,
+      due_at: "2026-12-14T14:59:00.000Z", goal: "演習問題3問を解き、考察（2000字）を1枚にまとめて提出する", kind: "problemset", quantity: 3,
       decompose_failed: false,
     });
     expect(report?.estimate_minutes).toBeUndefined();
@@ -505,8 +505,8 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(calledTimes(asked, "decompose_task_tree")).toBe(1);
     const sent = asked.find(request => request.name === "decompose_task_tree");
     expect(JSON.parse(sent?.user ?? "{}")).toEqual({
-      title: "水理学のレポート", goal: "演習問題3問を解き、考察を1枚にまとめて提出する",
-      kind: "report", quantity: 2000, phases: expect.any(Array) as unknown[],
+      title: "水理学のレポート", goal: "演習問題3問を解き、考察（2000字）を1枚にまとめて提出する",
+      kind: "problemset", quantity: 3, phases: expect.any(Array) as unknown[],
     });
     expect(sent?.user).not.toMatch(/土砂輸送|バイト|minutes|scale|load|memory|memories|category|dueAt/);
   });
@@ -529,19 +529,61 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(applyArgs.parse(state.writes[0]?.body).p_steps).toMatchObject([{ title: "スライド", minutes: 25 }]);
   });
 
+  it.each([
+    { title: "力学のレポート", goal: "演習問題10問のうち3問を解いて考察を2000字書く", guessed: "report", amount: 2000,
+      kind: "problemset", quantity: 3, step: "解く3問に印を付ける" },
+    { title: "YouTubeに投稿する動画の字幕だけ直す", goal: "1本の字幕の修正が終わる", guessed: "youtube", amount: 1,
+      kind: "youtube", quantity: 1, step: "指定された字幕を直す" },
+  ])("$title の用途や全体量は、本人の確認から承認後の工程まで取り違えない", async ({ title, goal, guessed, amount, kind, quantity, step }) => {
+    const { db, tasks } = fakeDb();
+    const asked = stubModel({
+      call_outcome: { summary: title, items: [{ ...blank, group: "task", title, goal, kind: guessed, quantity: amount }] },
+      decompose_task_tree: { ...tree, kind, goal, nodes: [{ ...tree.nodes[0], title: step }] },
+    });
+    const finished = await post(db, `/calls/${callId}/finish`, { conversationId: "conv_1", transcript: "本人: " + title + "。" + goal });
+    const { items } = z.object({ items: z.object({ id: z.uuid(), detail: z.record(z.string(), z.unknown()) }).array() })
+      .parse(await finished.json());
+    expect(items.map(item => item.detail)).toMatchObject([{ kind, quantity }]);
+    if (guessed !== kind) expect(items[0]?.detail.summaryFromApproval).toBe(true);
+    const applied = await post(db, `/calls/${callId}/apply`, { acceptedIds: items.map(item => item.id) });
+    expect(await applied.json()).toMatchObject({ applied: 1, decomposed: 1 });
+    expect(tasks.find(t => t.source === "call")).toMatchObject({
+      kind, quantity, planned_at: null, due_at: null, fm_task_nodes: [{ title: step }],
+    });
+    if (kind === "youtube") {
+      const request = asked.find(r => r.name === "decompose_task_tree");
+      expect(z.object({ phases: z.object({ key: z.string() }).array() }).parse(JSON.parse(request?.user ?? "{}")).phases)
+        .toEqual([{ key: "telop" }]);
+    }
+  });
+
   it("種類がないときも一度の問い合わせで木と種類を決め、量を捏造しない", async () => {
     const state = fakeDb();
     const asked = stubModel({ decompose_task_tree: { ...tree, nodes: [
       { key: "g", parentKey: null, title: "下書き", doneCriteria: "草稿がある", isAction: false, phaseKey: "draft", work: null },
       { ...tree.nodes[0], parentKey: "g" },
     ] } });
-    const response = await applyNewTasks(state, ["水理学のレポート"]);
+    const response = await applyNewTasks(state, ["水理学のレポートの下書き"]);
     expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
     expect(state.tasks.find(row => row.source === "call")).toMatchObject({
       kind: "report", quantity: null, decompose_failed: false, fm_task_nodes: [{ phase_key: "draft" }, { phase_key: null }],
     });
     expect(asked[0]?.user).toContain('"key":"draft"');
     expect(asked.map(request => request.name)).toEqual(["decompose_task_tree"]);
+  });
+
+  it("レポートの中身が不明ならモデルが文章と決めても共通の準備と一問だけを保存する", async () => {
+    const state = fakeDb();
+    const asked = stubModel(models);
+    const response = await applyNewTasks(state, ["材料学のレポート"]);
+    expect(await response.json()).toEqual({ applied: 1, decomposed: 1, decomposeFailed: [] });
+    const created = state.tasks.find(row => row.source === "call");
+    expect(created).toMatchObject({ kind: null, quantity: null, planned_at: null, decompose_failed: false });
+    expect(created?.fm_task_nodes[0]).toMatchObject({ title: "課題文で必要な回答と提出方法を確認する", minutes_source: "table" });
+    expect(asked.map(request => request.name)).toEqual(["decompose_task_tree"]);
+    expect(state.writes.find(write => write.table === "fm_task_questions")?.body).toMatchObject([
+      { question: "どんなレポート？", options: ["設問を解く", "実験と考察", "文章で論じる"] },
+    ]);
   });
 
   it("出力の形が違うときは再試行せず、互換の一歩と失敗の印を残す", async () => {
@@ -623,7 +665,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     const duplicate = { ...blank, group: "task", title: "英語プレゼンのスライド", dueAt: "2026-12-11T09:00:00+09:00", taskId: slidesId };
     stubModel({ call_outcome: { summary: "s", items: [duplicate] } });
     const { db } = fakeDb();
-    const response = await post(db, `/calls/${callId}/finish`, { transcript });
+    const response = await post(db, `/calls/${callId}/finish`, { transcript: "本人: 英語プレゼンのスライドの締切は12月11日9時" });
     expect(await response.json()).toMatchObject({
       items: [{ item_group: "plan", detail: { taskId: slidesId, taskTitle: "英語プレゼンのスライド作成", dueAt: "2026-12-11T09:00:00+09:00" } }],
     });

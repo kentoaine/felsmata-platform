@@ -145,6 +145,14 @@ describe("計画に渡す行動の大きさ", () => {
     return row;
   }
 
+  function requested(task: TaskWithTree, delivered: "all" | (string | null)[]): PlanningTask {
+    const ids = delivered === "all" ? task.fm_task_nodes.map(node => node.id) : delivered;
+    return {
+      ...task, fm_task_nodes: task.fm_task_nodes.map(node => ({ ...node, prep_requested: true })),
+      fm_task_preparations: ids.map(node_id => ({ node_id })),
+    };
+  }
+
   it("保存した大きさを木の順番で返し、終えた行動とゴールは含めない", () => {
     const task = planning({}, row => {
       const parent = fakeNode(row, "本文", { is_action: false, done_criteria: "書いた" });
@@ -228,6 +236,62 @@ describe("計画に渡す行動の大きさ", () => {
     expect(minutes("slides")).toEqual([30, 60, 80, 13]);
     expect(minutes("exam")).toEqual([60, 60, 160, 25]);
     expect(minutes(null)).toEqual([60, 60, 160, 25]);
+  });
+
+  it("途中の進み具合は元の大きさから一度だけ引き、完了かどうかは別に扱う", () => {
+    const task = taskRow({ kind: "report" });
+    const stated = fakeNode(task, "本文", { minutes: 120, minutes_source: "stated", progress_percent: 50, ai_assist: "prep" });
+    fakeNode(task, "表", { minutes: 80, minutes_source: "table", progress_percent: 25 });
+    fakeNode(task, "見出し", { minutes: 10, minutes_source: "observed", progress_percent: 75 });
+    const ratios = new Map([["report", 1.25]]);
+    for (const input of [task, requested(task, [stated.id]), task]) {
+      expect(actionWorks(input, ratios, true).map(work => work.minutes)).toEqual([60, 75, 5]);
+    }
+    expect(stated.minutes).toBe(120);
+    expect(stated.done_at).toBeNull();
+    stated.progress_percent = 75;
+    expect(actionWorks(task, ratios)[0]?.minutes).toBe(30);
+    stated.progress_percent = 0;
+    expect(actionWorks(task, ratios)[0]?.minutes).toBe(120);
+  });
+
+  it("下準備を依頼しても、対象の行動に届くまでは軽い20分も重い80分も残す", () => {
+    const task = taskRow();
+    const light = fakeNode(task, "資料を集める", { minutes: 20, minutes_source: "llm", demand_cognitive: 1,
+      demand_physical: 1, ai_assist: "prep" });
+    const heavy = fakeNode(task, "本文を書く", { minutes: 80, minutes_source: "table", demand_cognitive: 3, ai_assist: "prep" });
+    expect(actionWorks(requested(task, [null, crypto.randomUUID()]), none, true)).toMatchObject([
+      { id: light.id, minutes: 20, aiAssist: "none" }, { id: heavy.id, minutes: 80, aiAssist: "none" },
+    ]);
+    expect(actionWorks(requested(task, [light.id]), none, true).map(a => a.minutes)).toEqual([5, 80]);
+    expect(actionWorks(requested(task, "all"), none)).toMatchObject([
+      { id: light.id, minutes: 5, minutesSource: "llm", demand: { cognitive: 1 } },
+      { id: heavy.id, minutes: 40, minutesSource: "table", demand: { cognitive: 3 } },
+    ]);
+  });
+
+  it("依頼した行動の確認時間には補正を一度だけ反映し、本人の分数・実績・開始指定を守る", () => {
+    const task = taskRow({ kind: "report", planned_at: now, load: "heavy" });
+    for (const source of ["table", "stated", "observed", "llm"] as const) {
+      fakeNode(task, "本文を整える", { minutes: 80, minutes_source: source, ai_assist: "prep" });
+    }
+    expect(actionWorks(requested(task, "all"), new Map([["report", 1.25]]), true).map(a => a.minutes)).toEqual([100, 80, 80, 50]);
+  });
+
+  it("同じ分数でも負荷の高い行動ほど確認に時間を取り、短い行動も消さない", () => {
+    const task = taskRow({ load: "light" });
+    for (const demand of [1, 2, 3] as const) {
+      fakeNode(task, "出典を確認する", { minutes: 60, minutes_source: "llm", demand_cognitive: demand, ai_assist: "prep" });
+    }
+    fakeNode(task, "表記をそろえる", { minutes: 5, minutes_source: "llm", ai_assist: "prep" });
+    expect(actionWorks(requested(task, "all"), none).map(a => a.minutes)).toEqual([15, 20, 30, 5]);
+  });
+
+  it("本人が依頼していない資料が既にあれば、再依頼も見積もりの短縮もしない", () => {
+    const task = taskRow();
+    const node = fakeNode(task, "資料を読む", { minutes: 40, minutes_source: "table", ai_assist: "prep" });
+    const ready = { ...task, fm_task_preparations: [{ node_id: node.id }] };
+    expect(actionWorks(ready, none, true)).toMatchObject([{ minutes: 40, aiAssist: "none" }]);
   });
 });
 

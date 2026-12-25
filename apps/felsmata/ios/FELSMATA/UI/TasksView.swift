@@ -10,6 +10,7 @@ struct TasksView<CardContent: View>: View {
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
     @State private var retained: TaskListing.CardPosition?
     @State private var showsAddSheet = false
+    @State private var reviewing: CaptureNotice?
 
     private let cardContent: (TaskCard) -> CardContent
 
@@ -141,6 +142,7 @@ struct TasksView<CardContent: View>: View {
             filter.state = nil
             if category != nil, added != category { category = added }
         } }
+        .sheet(item: $reviewing) { WatchCaptureReview(id: $0.id) }
         .onChange(of: filter.state) { resetSelection() }
         .onChange(of: category) { resetSelection() }
         .onChange(of: store.tab) { resetSelection() }
@@ -176,7 +178,14 @@ struct TasksView<CardContent: View>: View {
             .monospacedDigit()
             .accessibilityElement(children: .combine)
             Spacer(minLength: 0)
-            if notice.detail == .speechNotDetermined {
+            if notice.needsReview {
+                Button { reviewing = notice } label: {
+                    Text("確認")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("\(date)の文字起こしをこのiPhoneで確認")
+            } else if notice.detail == .speechNotDetermined {
                 Button {
                     Task { await WatchLink.shared.requestSpeechAccess() }
                 } label: {

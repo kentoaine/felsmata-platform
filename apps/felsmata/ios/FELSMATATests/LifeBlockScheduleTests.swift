@@ -147,15 +147,16 @@ struct LifeBlockScheduleTests {
         #expect(today.localBlocks.map(\.end) == [at(3, day: 8), start, start])
         let future = FutureBusy.window(now: at(9))
         let range = LifeBlockSchedule.eventRange(for: future, blocks: blocks)
-        #expect(range == at(3, 15, day: 8)..<at(4, 30, day: 22))
-        let later = BusyInterval(start: at(4, 20, day: 22), end: at(5, day: 22), title: "範囲外")
+        #expect(range == at(3, 15, day: 8)..<future.upperBound.addingTimeInterval(30 * 60))
+        let later = BusyInterval(start: future.upperBound.addingTimeInterval(20 * 60),
+                                 end: future.upperBound.addingTimeInterval(60 * 60), title: "範囲外")
         let input = FutureBusy.input(calendarEvents: events + [later], blocks: blocks, now: at(9))
         #expect(input.busy == [
             .init(start: at(4, 10, day: 8), end: at(5, day: 8)),
             .init(start: start, end: at(4, 10, day: 8), noTaskOnly: true),
             .init(start: start, end: at(4, 30, day: 8), noTaskOnly: true),
             .init(start: at(5, day: 8), end: at(5, 45, day: 8), noTaskOnly: true),
-            .init(start: at(3, 50, day: 22), end: future.upperBound, noTaskOnly: true),
+            .init(start: future.upperBound.addingTimeInterval(-10 * 60), end: future.upperBound, noTaskOnly: true),
         ])
         let text = String(decoding: try APIClient.encoder.encode(input), as: UTF8.self)
         #expect(!text.contains("翌日") && !text.contains("端末") && !text.contains("範囲外"))

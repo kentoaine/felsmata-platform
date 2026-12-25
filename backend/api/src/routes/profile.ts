@@ -62,17 +62,29 @@ export async function loadProfile(db: Db, userId: string): Promise<ProfileRow> {
   return created;
 }
 
-function settings(row: ProfileRow) {
-  return { ...row, ring_for_calls: row.ring_for_calls ?? true };
+export function allowsAutomaticCalls(row: Pick<ProfileRow, "onboarded_at" | "ring_for_calls"> | undefined) {
+  return row?.onboarded_at != null && row.ring_for_calls === true;
+}
+
+async function syncCallSettings(c: Context<AppEnv>, row: ProfileRow, at: number, syncAfterSave = false) {
+  const enabled = allowsAutomaticCalls(row);
+  const pendingOldDefault = row.ring_for_calls && !enabled;
+  if (syncAfterSave || pendingOldDefault) {
+    await schedulerFor(c.env, c.var.user.userId).setRingForCalls(enabled, at);
+  }
+  return { ...row, ring_for_calls: enabled };
 }
 
 async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatch>) {
   const db = c.var.db;
-  await loadProfile(db, c.var.user.userId);
+  const current = await loadProfile(db, c.var.user.userId);
+  const firstCompletion = current.onboarded_at === null && patch.onboarded === true;
   const eveningAuto = patch.eveningCallAuto ?? (patch.eveningCallMinutes == null ? undefined : false);
-  const now = new Date().toISOString();
-  if (patch.ringForCalls === false) await schedulerFor(c.env, c.var.user.userId).setRingForCalls(false, Date.parse(now));
-  const [updated] = await db.update("fm_profiles", `user_id=eq.${c.var.user.userId}`, {
+  const at = Date.now();
+  const now = new Date(at).toISOString();
+  if (patch.ringForCalls === false) await schedulerFor(c.env, c.var.user.userId).setRingForCalls(false, at);
+  const filter = `user_id=eq.${c.var.user.userId}`;
+  const values = {
     ...(patch.aiConsent === undefined ? {} : {
       ai_consent_version: patch.aiConsent.enabled ? patch.aiConsent.version : null,
       ai_consent_at: patch.aiConsent.enabled ? now : null,
@@ -87,28 +99,33 @@ async function saveProfile(c: Context<AppEnv>, patch: z.infer<typeof profilePatc
     ...(patch.eveningCallMinutes === undefined ? {} : { evening_call_minutes: patch.eveningCallMinutes }),
     ...(eveningAuto === undefined ? {} : { evening_call_auto: eveningAuto }),
     ...(patch.metricSources === undefined ? {} : { metric_sources: patch.metricSources }),
-    ...(patch.onboarded ? { onboarded_at: now } : {}),
     updated_at: now,
-  }, profileRow);
+  };
+  let [updated] = await db.update("fm_profiles", firstCompletion ? `${filter}&onboarded_at=is.null` : filter,
+    firstCompletion ? { onboarded_at: now, ring_for_calls: false, ...values } : values, profileRow);
+  if (firstCompletion && !updated) {
+    [updated] = await db.update("fm_profiles", `${filter}&onboarded_at=not.is.null`, values, profileRow);
+  }
   if (!updated) throw new HttpError(502, "database_error");
-  if (patch.ringForCalls === true) await schedulerFor(c.env, c.var.user.userId).setRingForCalls(true, Date.parse(now));
-  if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(Date.parse(now));
+  const profile = await syncCallSettings(c, updated, at, patch.ringForCalls ?? firstCompletion);
+  if (patch.aiConsent?.enabled === false) await schedulerFor(c.env, c.var.user.userId).revokeAIConsent(at);
   if (patch.aiConsent?.enabled) indexAfterSave(c);
   if (patch.categories && patch.categories.length > 0) {
     await db.upsert("fm_categories", "user_id,name", patch.categories.map((category, position) => ({ ...category, position })), categoryRow);
   }
   const categories = await db.select("fm_categories", "select=*&order=position.asc", categoryRow);
-  return { profile: settings(updated), categories };
+  return { profile, categories };
 }
 
 export const profile = new Hono<AppEnv>()
   .get("/me", async (c) => {
     const db = c.var.db;
+    const checkedAt = Date.now();
     const [me, categories] = await Promise.all([
       loadProfile(db, c.var.user.userId),
       db.select("fm_categories", "select=*&order=position.asc", categoryRow),
     ]);
-    return c.json({ profile: settings(me), categories });
+    return c.json({ profile: await syncCallSettings(c, me, checkedAt), categories });
   })
   .put("/me", zValidator("json", profilePatch), async (c) => {
     return c.json(await saveProfile(c, c.req.valid("json")));

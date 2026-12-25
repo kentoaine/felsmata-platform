@@ -88,6 +88,15 @@ struct CallItemDetail: Codable, Equatable {
     var oneOff: OneOffPlanDTO?
     var restMinutes: Int?
     var memoryChange: MemoryChangeDTO?
+    var actionProgress: CallActionProgressDTO?
+}
+
+struct CallActionProgressDTO: Codable, Equatable {
+    let actionId: UUID
+    let actionTitle: String
+    let previous: Int
+    let percent: Int
+    var pauseOn: String?
 }
 
 struct MemoryChangeDTO: Codable, Equatable {
@@ -140,7 +149,7 @@ struct CallApplyResponse: Decodable {
 }
 
 extension APIClient {
-    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true"
+    private static let reviewQuery = "?supportsMemoryChanges=true&supportsMissedCalls=true&supportsEveningShifts=true&supportsDayAnswers=true&supportsActionProgress=true"
 
     func finishCall(_ callID: UUID, input: CallFinishInput, timeout: TimeInterval) async throws -> CallFinishResponse {
         try await send("POST", "/v1/calls/\(callID.uuidString)/finish\(Self.reviewQuery)", input, timeout: timeout)

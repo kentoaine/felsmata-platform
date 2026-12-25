@@ -45,7 +45,7 @@ export const questions = new Hono<AppEnv>()
       return c.json(await oneTask(db, id));
     }
     if (!(await closeQuestion(db, questionId, chosen))) throw new HttpError(409, "question_closed");
-    await decomposeTaskTree(db, c.env, task);
+    await decomposeTaskTree(db, c.env, task, { answered: true });
     indexAfterSave(c);
     return c.json(await oneTask(db, id));
   });

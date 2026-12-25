@@ -13,27 +13,13 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
         case micDenied
         case sessionFailed
         case transferUnavailable
-
-        var symbol: String {
-            switch self {
-            case .micDenied: "mic.slash"
-            case .sessionFailed: "exclamationmark.triangle"
-            case .transferUnavailable: "iphone.slash"
-            }
-        }
-
-        var text: String {
-            switch self {
-            case .micDenied: "Watch のマイクを許可してください"
-            case .sessionFailed: "録音を始められませんでした"
-            case .transferUnavailable: "録音を送れませんでした"
-            }
-        }
+        case phoneRequired
+        case expired
     }
 
     enum RecordPhase: Equatable {
         case idle
-        case recording(startedAt: Date, segment: Int)
+        case recording(start: WatchCaptureStart, segment: Int)
         case capture(WatchCaptureState)
         case sendingSelection(UUID)
         case selectionSent
@@ -48,10 +34,11 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     private(set) var call = WatchCallState()
     private(set) var talkingSince: Date?
     private(set) var phoneSpeechReady: Bool?
+    private(set) var captureGeneration: UUID?
     private(set) var recordPhase: RecordPhase = .idle {
         didSet {
             if case .capture(let capture) = recordPhase {
-                UserDefaults.standard.set(try? JSONEncoder().encode(capture), forKey: Self.captureKey)
+                UserDefaults.standard.set(try? JSONEncoder().encode(capture.forStorage), forKey: Self.captureKey)
             } else {
                 UserDefaults.standard.removeObject(forKey: Self.captureKey)
             }
@@ -62,34 +49,24 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
 
     private static let captureKey = "watch.latestCapture"
     private static let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "com.felsmata.app.watchkitapp", category: "capture")
-    private let audio = WatchCaptureAudio(directory: FileManager.default.temporaryDirectory)
+    let audio = WatchCaptureAudio(directory: URL.applicationSupportDirectory.appending(path: "WatchCaptures"))
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var timeout: Task<Void, Never>?
     @ObservationIgnored private var interruptionObserver: NSObjectProtocol?
-    @ObservationIgnored private var sessionStartedAt: Date?
-    @ObservationIgnored private var segmentIndex = 0
     @ObservationIgnored private var userStopped = false
-    private var session: WCSession? { WCSession.isSupported() ? WCSession.default : nil }
+    var session: WCSession? { WCSession.isSupported() ? WCSession.default : nil }
 
     override init() {
         super.init()
+        WatchCaptureAudio(directory: FileManager.default.temporaryDirectory).removeExpired(at: .now)
         audio.removeExpired(at: .now)
-        if let data = UserDefaults.standard.data(forKey: Self.captureKey),
-           var capture = try? JSONDecoder().decode(WatchCaptureState.self, from: data) {
-            capture.checkTimeout(at: .now)
-            if case .result(let outcome) = capture.phase {
-                audio.removeIfTerminal(capture.metadata.id, outcome: outcome)
-            }
-            recordPhase = .capture(capture)
-            kept = Set(candidates.map(\.id))
-        }
         session?.delegate = self
         session?.activate()
-        scheduleTimeout()
     }
 
     var candidates: [WatchCandidate] {
-        guard case .capture(let capture) = recordPhase, case .result(.success(let list)) = capture.phase else { return [] }
+        guard case .capture(let capture) = recordPhase, capture.metadata.start.generation == captureGeneration,
+              capture.metadata.canTransfer(at: .now), case .result(.success(let list)) = capture.phase else { return [] }
         return list
     }
 
@@ -109,16 +86,31 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
         })
     }
 
-    private func receive(_ dictionary: [String: Any]) {
-        switch WatchMessage(dictionary) {
+    func receive(_ dictionary: [String: Any]) {
+        guard let message = WatchMessage(dictionary) else { return }
+        switch message {
         case .state(let task, let state):
             nowTask = task
             if state.phase == .talking, call.phase != .talking { talkingSince = .now }
             call = state
+        case .sendCapture(let reference):
+            transferRecording(reference)
+        case .captureReceived(let reference), .captureUpdated(let reference), .reviewCapture(let reference):
+            guard reference.generation == captureGeneration else { return }
+            audio.acknowledge(reference)
+            guard case .capture(var capture) = recordPhase, capture.metadata.reference == reference else { return }
+            if case .captureUpdated = message {
+                if isReachable { send(.captureSync(reference)) }
+                return
+            }
+            guard case .reviewCapture = message, capture.requestReview(reference) else { return }
+            timeout?.cancel()
+            recordPhase = .capture(capture)
         case .captureResult(let reply):
-            guard reply.attempt > 0 else { return }
-            audio.removeIfTerminal(reply.id, outcome: reply.outcome)
-            guard case .capture(var capture) = recordPhase, capture.receive(reply) else { return }
+            if case .success = reply.outcome, !isReachable { return }
+            guard let captureGeneration, reply.generation == captureGeneration,
+                  case .capture(var capture) = recordPhase, capture.metadata.canTransfer(at: .now), capture.receive(reply) else { return }
+            audio.removeIfTerminal(capture.metadata.reference, outcome: reply.outcome)
             timeout?.cancel()
             recordPhase = .capture(capture)
             kept = Set(candidates.map(\.id))
@@ -126,31 +118,58 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
         }
     }
 
-    private func applyContext(_ context: [String: Any]) {
-        if let ready = context[WatchCaptureMetadata.speechReadyKey] as? Bool {
-            phoneSpeechReady = ready
+    private func applyContext(_ dictionary: [String: Any]) {
+        let context = WatchCaptureContext(dictionary)
+        phoneSpeechReady = context.speechReady
+        if captureGeneration != context.generation {
+            captureGeneration = context.generation
+            kept = []
+            switch recordPhase {
+            case .recording: stopRecording()
+            case .capture, .sendingSelection:
+                timeout?.cancel()
+                recordPhase = .failed(.phoneRequired)
+            default: break
+            }
         }
+        if recordPhase == .idle, let data = UserDefaults.standard.data(forKey: Self.captureKey),
+           var capture = try? JSONDecoder().decode(WatchCaptureState.self, from: data),
+           capture.metadata.start.generation == captureGeneration, capture.metadata.canTransfer(at: .now) {
+            capture.checkTimeout(at: .now)
+            recordPhase = .capture(capture.forStorage)
+            scheduleTimeout()
+        }
+        syncCaptures()
     }
 
     // MARK: - 録音
 
     func startRecording() async {
+        guard recorder == nil else { return }
         resetRecording()
+        guard let generation = captureGeneration else {
+            recordPhase = .failed(.phoneRequired)
+            return
+        }
         guard await AVAudioApplication.requestRecordPermission() else {
             Self.logger.error("watch_record_mic_denied")
             recordPhase = .failed(.micDenied)
             return
         }
+        guard generation == captureGeneration else {
+            recordPhase = .failed(.phoneRequired)
+            return
+        }
         do {
+            try audio.prepare()
             let audioSession = AVAudioSession.sharedInstance()
             try audioSession.setCategory(.playAndRecord, mode: .default)
             try audioSession.setActive(true)
-            sessionStartedAt = .now
-            segmentIndex = 1
             userStopped = false
             observeInterruptions()
+            let start = WatchCaptureStart(generation: generation, startedAt: .now)
             try beginSegmentRecorder()
-            recordPhase = .recording(startedAt: sessionStartedAt ?? .now, segment: segmentIndex)
+            recordPhase = .recording(start: start, segment: 1)
             WKInterfaceDevice.current().play(.start)
         } catch {
             let nsError = error as NSError
@@ -214,8 +233,6 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     private func deactivateAudioSession() {
         removeInterruptionObserver()
         recorder = nil
-        sessionStartedAt = nil
-        segmentIndex = 0
         do {
             try AVAudioSession.sharedInstance().setActive(false)
         } catch {
@@ -224,26 +241,36 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     }
 
     func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        let finishedAt = Date.now
+        guard self.recorder === recorder, case .recording(let start, let segment) = recordPhase else { return }
         self.recorder = nil
-        guard flag, let session, session.activationState == .activated, let id = audio.captureID(for: recorder.url) else {
-            try? FileManager.default.removeItem(at: recorder.url)
+        guard flag, let id = audio.captureID(for: recorder.url) else {
             deactivateAudioSession()
             WKInterfaceDevice.current().play(.stop)
             Self.logger.error("watch_record_finish_failed flag=\(flag, privacy: .public)")
-            recordPhase = .failed(flag ? .transferUnavailable : .sessionFailed)
+            recordPhase = .failed(.sessionFailed)
             return
         }
 
-        let metadata = WatchCaptureMetadata(id: id, finishedAt: finishedAt)
-        Self.logger.info("recording_finished segment=\(self.segmentIndex, privacy: .public)")
-        session.transferFile(recorder.url, metadata: metadata.dictionary)
+        let metadata = WatchCaptureMetadata(id: id, start: start, finishedAt: .now)
+        do { try audio.enqueue(metadata) }
+        catch {
+            deactivateAudioSession()
+            WKInterfaceDevice.current().play(.stop)
+            recordPhase = .failed(.transferUnavailable)
+            return
+        }
+        guard captureGeneration == start.generation else {
+            deactivateAudioSession()
+            WKInterfaceDevice.current().play(.stop)
+            recordPhase = .failed(.phoneRequired)
+            return
+        }
+        requestTransfer(metadata.reference)
 
-        if !userStopped && segmentIndex < Self.maxSegments {
-            segmentIndex += 1
+        if !userStopped && segment < Self.maxSegments {
             do {
                 try beginSegmentRecorder()
-                recordPhase = .recording(startedAt: sessionStartedAt ?? finishedAt, segment: segmentIndex)
+                recordPhase = .recording(start: start, segment: segment + 1)
                 return
             } catch {
                 let nsError = error as NSError
@@ -258,7 +285,14 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     }
 
     func checkTimeout() {
-        guard case .capture(var capture) = recordPhase, capture.phase == .extracting else { return }
+        syncCaptures()
+        guard case .capture(var capture) = recordPhase else { return }
+        guard capture.metadata.canTransfer(at: .now) else {
+            kept = []
+            recordPhase = .failed(.expired)
+            return
+        }
+        guard capture.phase == .extracting else { return }
         capture.checkTimeout(at: .now)
         if capture.phase == .checkOnPhone { recordPhase = .capture(capture) }
     }
@@ -274,19 +308,21 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     }
 
     func confirmCandidates(keeping selection: Set<UUID>) {
-        guard case .capture(let capture) = recordPhase else { return }
+        guard case .capture(let capture) = recordPhase, capture.metadata.start.generation == captureGeneration else { return }
         let dropped = candidates.map(\.id).filter { !selection.contains($0) }
         guard !dropped.isEmpty else { return }
         guard let session, session.isReachable else {
             recordPhase = .checkSelectionOnPhone
             return
         }
-        let message = WatchMessage.keepCandidates(kept: Array(selection), dropped: dropped)
+        let reference = capture.metadata.reference
+        let message = WatchMessage.keepCandidates(capture: reference, dropped: dropped)
         recordPhase = .sendingSelection(capture.metadata.id)
-        session.sendMessage(message.dictionary, replyHandler: { [weak self] _ in
+        session.sendMessage(message.dictionary, replyHandler: { [weak self] response in
+            let accepted = WatchMessage(response) == .selectionAccepted(reference)
             Task { @MainActor in
                 guard let self, self.recordPhase == .sendingSelection(capture.metadata.id) else { return }
-                self.recordPhase = .selectionSent
+                self.recordPhase = accepted ? .selectionSent : .checkSelectionOnPhone
             }
         }, errorHandler: { [weak self] _ in
             Task { @MainActor in
@@ -305,10 +341,10 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     // MARK: - WCSessionDelegate
 
     nonisolated func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-        let context = session.receivedApplicationContext
+        let context = activationState == .activated && error == nil ? session.receivedApplicationContext : [:]
         Task { @MainActor in
-            applyContext(context)
             isReachable = session.isReachable
+            applyContext(context)
             if isReachable { send(.requestState) }
         }
     }
@@ -320,6 +356,11 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     nonisolated func sessionReachabilityDidChange(_ session: WCSession) {
         Task { @MainActor in
             isReachable = session.isReachable
+            if !isReachable, case .capture(let capture) = recordPhase, case .result(.success) = capture.phase {
+                kept = []
+                recordPhase = .capture(capture.forStorage)
+            }
+            syncCaptures()
             if isReachable { send(.requestState) }
         }
     }
@@ -329,16 +370,16 @@ final class WatchModel: NSObject, WCSessionDelegate, @preconcurrency AVAudioReco
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
-        DispatchQueue.main.sync { receive(userInfo) }
+        Task { @MainActor in receive(userInfo) }
     }
 
     nonisolated func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
-        try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
         guard let error, let metadata = WatchCaptureMetadata(fileTransfer.file.metadata) else { return }
         let code = (error as NSError).code
         Task { @MainActor in
             Self.logger.error("watch_transfer_failed code=\(code, privacy: .public)")
-            guard case .capture(var capture) = recordPhase, capture.metadata.id == metadata.id else { return }
+            guard metadata.start.generation == captureGeneration, audio.pending(metadata.reference) != nil,
+                  case .capture(var capture) = recordPhase, capture.metadata.reference == metadata.reference else { return }
             capture.transferFailed(id: metadata.id)
             recordPhase = .capture(capture)
         }

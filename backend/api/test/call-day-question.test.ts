@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CallVariables } from "../src/call-context";
+import { AI_CONSENT_VERSION } from "../src/ai-consent";
 import type { DayPlan } from "../src/day-plan";
 import { fakeScheduler } from "./fake-scheduler";
 import { request } from "./group-request";
@@ -24,8 +25,10 @@ it.each(["morning", "evening", "manual", "checkin", "nudge"])("%s の用件と�
   const q = await question();
   const { decision, variables } = await start(kind);
   expect(decision.question).toEqual(q);
-  expect(variables.opening_line).toBe(q.text);
-  expect(variables.question_text).toBe(q.text);
+  expect(variables.opening_line).toBe("今日の9時5分から10時は空けとく？");
+  expect(variables.question_text).toBe(variables.opening_line);
+  expect(JSON.stringify(variables)).not.toContain(item.statement);
+  expect(variables.proposed_plan).toBe("なし");
   expect(variables.call_goal).toContain("1つだけ確かめる");
   expect(JSON.parse(variables.question_options)).toEqual(q.options.map(({ label, outcome }) => ({ label, outcome })));
   expect(JSON.stringify(variables)).not.toContain(item.id);
@@ -58,4 +61,54 @@ it("作業がない日は話すことも次の一歩も無理に作らない", a
   expect(variables.opening_line).not.toMatch(/[?？]/u);
   expect(variables.next_action).toBe("なし");
   expect(variables.question_text).toBe("なし");
+});
+
+it("今は無理と返した固定開始を、通話でもすぐに読み上げない", async () => {
+  const { task, node } = server();
+  task.planned_at = instant("09:05");
+  const input = { ...day, declined: [{ actionId: node.id, until: instant("10:00") }] };
+  const { variables } = await start("manual", input);
+  expect(variables.open_tasks).toContain("今は見送り");
+  expect(variables.open_tasks).not.toMatch(/09:05|今日はここまで|次は「下書き」/u);
+  expect(variables.next_action).toBe("なし");
+  expect(variables.proposed_plan).not.toContain("下書き");
+  const later = await start("manual", { ...input, now: instant("10:01") });
+  expect(later.variables.open_tasks).not.toContain("見送り");
+  expect(later.variables.next_action).not.toContain("09:05");
+  expect(later.variables.open_tasks).toContain("次は「下書き」");
+});
+
+it("休止中の一歩を通話で勧めず、日付だけの締切と次の仮置きを区別する", async () => {
+  const { task, node } = server();
+  task.due_at = "2026-12-08T23:59:00+09:00";
+  task.planned_at = instant("16:00");
+  const input = { ...day, declined: [{ actionId: node.id, until: "2026-12-08T04:00:00+09:00" }],
+    future: { through: "2026-12-10", busy: [] } };
+  const { variables } = await start("manual", input);
+  expect(variables.next_action).toBe("なし");
+  expect(variables.open_tasks).toContain("今日はここまで");
+  expect(variables.open_tasks).toContain("次の仮置き 12/8");
+  expect(variables.open_tasks).not.toMatch(/16:00|次は「下書き」/u);
+  expect(variables.deadline_risk).not.toMatch(/原稿|不足/u);
+});
+
+it("複数週の計画で、本人の途中記録と未着の下準備を引き継ぐ。未取得の週を断言しない", async () => {
+  const { task, node, profile } = server();
+  task.due_at = "2027-01-12T18:00:00+09:00";
+  node.progress_percent = 50;
+  node.prep_requested = true;
+  Object.assign(profile, { ai_consent_at: day.now, ai_consent_version: AI_CONSENT_VERSION });
+  const input = { ...day, future: { through: "2026-12-15", busy: [] } };
+  const { variables } = await start("manual", input);
+  expect(variables.open_tasks).toContain("下書き」・本人の記録50%");
+  expect(variables.open_tasks).toContain("下準備は依頼済み・未着");
+  expect(variables.open_tasks).toContain("締切までの予定は未取得");
+  expect(variables.open_tasks).not.toContain(node.id);
+  Object.assign(task, { fm_task_preparations: [{ node_id: node.id }] });
+  const loaded = await start("manual", { ...day, future: { through: "2027-01-14", busy: [] } });
+  expect(loaded.variables.open_tasks).toContain("下準備が到着・作業は未完了");
+  expect(loaded.variables.open_tasks).not.toMatch(/未取得|未着/u);
+  Object.assign(profile, { ai_consent_at: null, ai_consent_version: null });
+  const revoked = await start("manual", input);
+  expect(revoked.variables.open_tasks).not.toContain("下準備");
 });

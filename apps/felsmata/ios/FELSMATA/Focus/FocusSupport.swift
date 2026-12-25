@@ -123,7 +123,7 @@ enum FocusReminders {
                 EventEnd.category, PlaceSuggestion.category]
     }
 
-    static let agreedBody = "決めた時間やで。そろそろ始めよか。"
+    static let agreedBody = "決めとった時間やね。そろそろ始めよか。"
 
     struct Start: Equatable {
         let taskID: UUID
@@ -198,6 +198,13 @@ enum FocusReminders {
     }
 
     private static func historyKey(_ owner: UUID) -> String { "focus.reminders.\(owner.uuidString)" }
+
+    static func withdraw(_ taskID: UUID) {
+        let ids = [prefix + taskID.uuidString]
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
 
     @MainActor static func cancelPending(owner: UUID?) async {
         writing?.cancel()

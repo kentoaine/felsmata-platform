@@ -35,6 +35,41 @@ it("同じ行動で気が乗らないが3件になったときだけ分け直し
   expect(habit(no, no, no, no).breakdownSuggestions).toEqual([{ actionId: "a", taskId: "t" }]);
 });
 
+it("実際に進んだ後は古い見送りを引き継がず、再び3回見送った行動だけ分け直す", () => {
+  const no: PlacementSample = { ...sample, kind: "not_now", reason: "not_feeling" };
+  const progress = { ...sample, at: at + 60_000, activeSeconds: 120 };
+  const later = { ...no, at: at + 180_000 };
+  const responses: PlacementSample[] = [no, no, no, { ...no, reason: "no_time" }, later, later, progress];
+  expect(habit(...responses).breakdownSuggestions).toEqual([]);
+  expect(habit(...responses.reverse()).breakdownSuggestions).toEqual([]);
+  expect(habit(...responses, later).breakdownSuggestions).toEqual([{ actionId: "a", taskId: "t" }]);
+  expect(habit(no, no, no, { ...progress, activeSeconds: 0 }).breakdownSuggestions).toHaveLength(1);
+});
+
+it("同じ時間・場所で好みが変わったら、件数を保ったまま新しい反応を優先する", () => {
+  const old = { ...sample, at: at - 60 * 86400000 };
+  const no: PlacementSample = { ...sample, kind: "not_now" };
+  const result = habit(old, no);
+  expect(result.places[0]).toMatchObject({ place: "work", done: 1, total: 2 });
+  expect(result.places[0]?.weight).toBeLessThan(0);
+  expect(result.times[0]?.weight).toBeLessThan(0);
+  expect(habit({ ...no, at: old.at }, sample).times[0]?.weight).toBeGreaterThan(0);
+});
+
+it("期限のない行動の今日の実績だけを分け、未計測の完了は実働にも好みの時間帯にも変換しない", () => {
+  const manual: PlacementSample = { ...sample, kind: "completed", undated: true };
+  const timed = { ...manual, activeSeconds: 1500 };
+  const other = { ...timed, actionId: "b", undated: false };
+  expect(habit(manual)).toMatchObject({
+    undatedToday: { minutes: 0, completedWithoutTimer: true }, doneMinutesToday: 0, times: [], places: [],
+  });
+  expect(habit({ ...manual, at: Date.parse("2026-12-07T03:59:00+09:00") }).undatedToday).toBeUndefined();
+  expect(habit(manual, timed, other)).toMatchObject({
+    undatedToday: { minutes: 25, completedWithoutTimer: false }, doneMinutesToday: 50,
+  });
+  expect(habit(timed, manual)).toEqual(habit(timed));
+});
+
 it("朝4時で計画日を分け、休憩を除いた実績を1度だけ上限から引く", () => {
   const focus: PlacementSample = { ...sample, kind: "completed", load: "heavy", activeSeconds: 900 };
   const early = Date.parse("2026-12-07T03:59:00+09:00");

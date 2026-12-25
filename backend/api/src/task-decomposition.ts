@@ -7,8 +7,10 @@ import { contextInstructions, loadDecompositionContext } from "./decomposition-c
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
 import { askStructured } from "./openai";
+import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
+import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
 import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 // iOS はタスクの作成と分解の応答を30秒待つ。
@@ -20,8 +22,11 @@ const savedTree = z.union([
 ]).nullable();
 
 /** excerpt はタスクの出どころの抜粋。取り込み元が持っているときだけ渡す。 */
-type Request = { kind?: TaskKind | "auto"; quantity?: number; excerpt?: string };
-type DecompositionEnv = Parameters<typeof askStructured>[0];
+type Request = {
+  kind?: TaskKind | "auto"; quantity?: number; excerpt?: string; answered?: boolean;
+  allowGeneration?: () => Promise<boolean>;
+};
+type DecompositionEnv = Parameters<typeof askStructured>[0] & { TIME_ZONE?: string };
 
 export function taskSettings(request: Request, task?: TaskWithTree) {
   const selected = request.kind ?? task?.kind;
@@ -29,7 +34,8 @@ export function taskSettings(request: Request, task?: TaskWithTree) {
   const quantity = request.quantity ?? (kind === (task?.kind ?? null) ? task?.quantity : null) ?? null;
   if (kind) requireQuantityInRange(taskKindSpec(kind), quantity);
   else if (quantity !== null && quantity > maxQuantity) throw new HttpError(422, "quantity_out_of_range");
-  return { kind, quantity };
+  const selection: Selection = isTaskKind(request.kind) ? "manual" : request.answered ? "answer" : "automatic";
+  return { kind, quantity, selection };
 }
 
 const instructions = [
@@ -42,6 +48,11 @@ const instructions = [
   "タスクに当てはまらない工程と手本は省き、足りない作業は足します。小さなタスクでは複数の手本を一つの行動にまとめます。",
   "量が多いときは一単位を一行動にせず、一回の集中で区切りがつく中身のまとまり（問の束、章、シーン、数枚など）で分け、件数の上限に収めます。",
   "youtube と reel は動画の編集から納品までを扱い、企画・台本作成・撮影・サムネイル作成・投稿は含めません。",
+  "『だけ』『まで』『済み』を守ります。今回の範囲を超える工程は、行動・完了条件・質問のどれにも足しません。小さな修正は直接一つの行動にします。",
+  "social_post は動画編集と別です。投稿文の下書きなら保存まで。確認依頼、投稿、予約は担当するときだけで、外へ送る・提出する・公開する判断と操作は本人が行い、aiAssist は none です。",
+  "coursework は授業の短い課題です。課題文の条件に沿い、本人が回答を書く一歩と必要なときの受付確認を分けます。AI の下準備は要件の整理や確認観点までです。",
+  "試験が複数なら科目ごとに範囲と解き直す順を整理し、つまずいた点を一枚にまとめて最後に見返します。科目数は講義の回数ではありません。復習メモと本番に持ち込む資料を区別します。",
+  "レポートは課題の条件・提出方法から始めます。論文紹介は主張と根拠の図、進捗報告は前回との差と次に相談する点を軸にします。日割り・作業枠の確保はアプリがするので行動に含めません。",
   "nodes は平らな配列です。各節に一意な key（半角英数字・_・- で1〜64文字）を付け、親の key を parentKey に、タスク直下なら null を入れます。",
   "title は120文字以内、goal は200文字以内、doneCriteria は400文字以内です。",
   "fixed は確定済みです。完了済み（done）の行動も本人が決めた節も、作り直さず、言い換えて重ねて作らないでください。",
@@ -61,13 +72,13 @@ const instructions = [
   `タスクを深さ 0 として深さ ${String(TREE_LIMITS.depth)} まで。行動は 1〜${String(TREE_LIMITS.actions)} 個、節は全部で ${String(TREE_LIMITS.nodes)} 個以内です。`,
 ].join("\n");
 
-function templates(weights: readonly CurrentWeight[], kind: TaskKind | null) {
+function templates(weights: readonly CurrentWeight[], kind: TaskKind | null, text: string) {
   const specs = kind ? [taskKindSpec(kind)] : TASK_KIND_TABLE;
   return specs.map(spec => {
     const skip = new Set(weights.filter(row => row.skip && row.kind === spec.kind).map(row => row.phase_key));
     const skippedNames = new Set<string>();
     const phases = spec.phases.flatMap(({ key, name, todo, steps, skippable }) => {
-      if (!skippable || !skip.has(key)) return [{ key, name, todo, steps }];
+      if ((!skippable || !skip.has(key)) && (!kind || includesPhase(kind, key, text))) return [{ key, name, todo, steps }];
       skippedNames.add(siblingKey(name));
       return [];
     });
@@ -75,35 +86,73 @@ function templates(weights: readonly CurrentWeight[], kind: TaskKind | null) {
   });
 }
 
-async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, excerpt?: string) {
-  const { kind, quantity } = settings;
+function commonSteps(task: TaskWithTree, branch: ScopeQuestion, retained: ReturnType<typeof retainedNodes>) {
+  const common = branch.actions.map((title, i) => ({
+    key: "step" + String(i), parentKey: null, title, isAction: true, phaseKey: null, doneCriteria: null, work: null,
+  }));
+  const tree = { nodes: common, goal: branch.goal, kind: null, questions: [] };
+  const nodes = prepareTree(tree, new Map(), task, retained).map((node, i) => ({
+    ...node, minutes: i === 0 ? 5 : 25, minutes_source: "table" as const,
+  }));
+  return { nodes, goal: branch.goal, kind: null, quantity: null, questions: checkedQuestions([
+    { text: branch.question, options: Object.keys(branch.choices) },
+  ]) };
+}
+
+async function generate(db: Db, env: DecompositionEnv, task: TaskWithTree, settings: ReturnType<typeof taskSettings>, request: Request) {
   const signal = AbortSignal.timeout(TREE_TIMEOUT_MS);
-  const [weights, context, asked] = await Promise.all([
-    loadCallWeights(db), loadDecompositionContext(db, task, kind, excerpt), taskQuestionState(db, task.id, signal),
+  const [weights, asked] = await Promise.all([
+    loadCallWeights(db), taskQuestionState(db, task.id, signal),
   ]);
-  const choices = templates(weights, kind);
+  const scope = taskScope(task, settings.kind, asked.answers, settings.selection);
+  if (scope.awaitingChoice && !task.decompose_failed) return null;
+  const quantity = settings.kind && scope.kind !== settings.kind ? null : settings.quantity;
+  const kind = scope.kind && quantity !== null && quantity > taskKindSpec(scope.kind).maxQuantity ? null : scope.kind;
   const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
-  const guide = kind ? { phases: choices[0]?.phases } : {
+  const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
+  if (branch?.confirmFirst) return commonSteps(task, branch, retained);
+  const choices = templates(weights, kind, scope.text);
+  const context = await loadDecompositionContext(db, task, kind, request.excerpt, {
+    timeZone: env.TIME_ZONE, quantity: quantity ?? (kind && writtenQuantity(kind, scope.text)),
+    allowed: new Set(choices[0]?.phases.map(phase => phase.key)),
+  });
+  const guide = branch ? { commonSteps: branch.actions, options: Object.keys(branch.choices) }
+    : kind ? { phases: choices[0]?.phases } : {
     templates: choices.map(({ kind, label, useWhen, phases }) => ({ kind, label, useWhen, phases })),
   };
+  if (request.allowGeneration && !(await request.allowGeneration())) throw new HttpError(403, "consent_required");
   const output = await askStructured(env, {
     name: "decompose_task_tree", schema: treeOutput, signal,
-    system: [instructions, questionInstructions(asked.mayAsk, !!answers), ...(context ? [contextInstructions] : [])].join("\n"),
+    system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),
+      ...(branch ? ["options のどれか未確認です。kind と phaseKey は null にし、commonSteps をもとにどれでも必要な行動だけを具体化します。分類の質問はアプリが出します。"] : []),
+      ...(context ? [contextInstructions] : [])].join("\n"),
     user: JSON.stringify({ title: task.title, goal: task.goal, kind, quantity, ...guide, fixed, answers, context }),
   });
   const result = checkedTree.parse(output);
+  if (branch && (result.kind || result.nodes.some(n => needsPerson(n.title) || n.phaseKey))) {
+    return commonSteps(task, branch, retained);
+  }
+  if (!settings.kind && result.kind === null && kind && result.nodes.every(node => node.phaseKey === null)) result.kind = kind;
   const inferred = result.kind && quantity !== null && quantity > taskKindSpec(result.kind).maxQuantity ? null : result.kind;
   const chosen = choices.find(choice => choice.kind === inferred);
   if ((kind && kind !== result.kind) || result.nodes.some(node => chosen?.skippedNames.has(siblingKey(node.title)))) {
     throw new HttpError(502, "model_output_invalid");
   }
-  const goal = task.goal || result.goal;
+  const goal = branch?.goal ?? (task.goal || result.goal);
   const phases = phaseEstimates({ title: task.title, goal, kind: inferred, quantity },
     weights.filter(row => row.kind === inferred).map(phaseWeight));
+  const allowed = new Set([...phases.keys()].filter(key => inferred && includesPhase(inferred, key, scope.text)));
+  const forbidden = (text: string) => outsideScope(inferred, text, allowed);
+  if (forbidden(result.goal) || result.nodes.some(n => (n.phaseKey !== null && !allowed.has(n.phaseKey))
+    || forbidden(n.title) || (n.doneCriteria !== null && forbidden(n.doneCriteria)))) {
+    throw new HttpError(502, "model_output_invalid");
+  }
+  for (const node of result.nodes) if (node.work && needsPerson(node.title)) node.work.aiAssist = "none";
   const nodes = prepareTree(result, phases, task, retained);
-  const questions = asked.mayAsk ? checkedQuestions(result.questions) : [];
+  const questions = branch ? checkedQuestions([{ text: branch.question, options: Object.keys(branch.choices) }])
+    : asked.mayAsk ? checkedQuestions(result.questions, forbidden) : [];
   return { nodes, goal, kind: kind ?? inferred, quantity, questions };
 }
 
@@ -123,7 +172,8 @@ export async function decomposeTaskTree(db: Db, env: DecompositionEnv, task: Tas
   if (actions.length && done.length === actions.length) return true;
 
   try {
-    const tree = await generate(db, env, task, settings, request.excerpt);
+    const tree = await generate(db, env, task, settings, request);
+    if (!tree) return true;
     if (tree.nodes.length === 0) {
       await setDecompositionFailed(db, task, false);
       await saveQuestions(db, task.id, tree.questions);

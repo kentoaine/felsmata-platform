@@ -11,6 +11,7 @@ export interface Workday {
   bands: DayDecision["bands"];
   rest: Rest;
   short: boolean;
+  paceFactor: number;
   windDown: number;
   limit: number;
   heavyLimit: number;
@@ -56,6 +57,7 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
     .filter(([s, e]) => e - s >= 5 * MINUTE).map(([s, e]) => ({ start: s, end: e }));
   return {
     rest, short, windDown, bands, free,
+    paceFactor: rest === "unknown" ? base / baseByRest.unknown : base,
     limit: Math.min(day.freeMinutes * 65 / 100, scaledMinutes(300)), heavyLimit: scaledMinutes(180),
   };
 }
@@ -65,14 +67,22 @@ export function planningDays(input: EngineInput) {
   const first = days[0];
   if (first?.date !== date) throw new RangeError("先頭に今日の計画日が必要です");
   const start = planDayStart(date, timeZone);
-  const end = (day: DayWindow) => planDayStart(addDays(day.date, 1), timeZone);
+  let nextDate = addDays(date, 1);
+  let end = planDayStart(nextDate, timeZone);
   const ease = { ...input.ease };
   if (ease.tiredAt !== undefined && ease.tiredAt > now) delete ease.tiredAt;
-  const today = workday(first, start, end(first), ease);
-  const ahead = (rest: Rest) => days.slice(1).map(day =>
-    workday({ ...day, rest }, planDayStart(day.date, timeZone), end(day), {}));
-  // 量は控えめに見積もる。置けるかどうかは、記録のある人ならふだんの夜を過ごせた日で確かめる。
-  return { today, future: ahead("unknown"), hopeful: ahead(first.rest === "unknown" ? "unknown" : "usual") };
+  const today = workday(first, start, end, ease);
+  // 実際の仮配置は控えめにし、分割が不可欠かどうかだけは、ふだんの夜を過ごせた場合でも確かめる。
+  const future: Workday[] = [], hopeful: Workday[] = [];
+  for (const day of days.slice(1)) {
+    const begin = day.date === nextDate ? end : planDayStart(day.date, timeZone);
+    nextDate = addDays(day.date, 1);
+    end = planDayStart(nextDate, timeZone);
+    const estimate = workday({ ...day, rest: "unknown" }, begin, end, {});
+    future.push(estimate);
+    hopeful.push(workday({ ...day, rest: "usual" }, begin, end, {}));
+  }
+  return { today, future, hopeful };
 }
 
 export type PlanningDays = ReturnType<typeof planningDays>;

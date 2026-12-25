@@ -11,8 +11,7 @@
 通話の終わりと Worker の定期実行で会話ごと消す。zero_retention_mode は使わない（本人が 2026-10-31 に、Luna を保つため一時保持と通話後削除を承認）。
 通話はサーバーが発行する conversation token で始めるので、エージェント ID だけでは話せないよう認証を必須にする。
 声を変えるときは環境変数 FELSMATA_VOICE_ID を使う。通話の主モデルと予備モデルは AGENT_LLMS の順に固定する。
-既定の声は「Goro - Kansai/Osaka Dialect」。関西弁の話者から作られた日本語の声で、旧アプリで本人が試聴して選んだ。
-TTS のモデルと数値も、そのとき本人が承認した組み合わせ（音声タグなし）に合わせている。
+日本語話者 Sawaro の声で、讃岐弁の短い相づちと締切の数字が聞き取りやすい速度にする。
 """
 
 import getpass
@@ -39,7 +38,7 @@ PLATFORM_SETTINGS = {
 }
 HERE = pathlib.Path(__file__).parent
 
-VOICE_ID = "OixLI492Bx532sSKQRim"
+VOICE_ID = "EbuvaInXUGWtpYRUnKLQ"
 TTS_MODEL = "eleven_v4_turbo"
 AGENT_LLMS = ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna")
 
@@ -49,15 +48,15 @@ PLACEHOLDERS = {
     "question_text": "なし",
     "question_options": "[]",
     "next_action": "見出しを決める（20分）",
-    "opening_line": "聞いてるで。まとまってなくてもええよ。",
-    "user_name": "テスト",
+    "opening_line": "聞いとるよ。",
+    "user_name": "",
     "now_local": "14:00",
     "today_local": "2026-12-12（土）",
-    "condition_note": "いつもどおりの余裕がある。",
-    "schedule": "16:00-17:00 ミーティング",
+    "condition_note": "未確認",
+    "schedule": "16:00-17:00 予定",
     "proposed_plan": "次は14:10 発表資料の作成「見出しを決める」（20分）",
     "open_tasks": "発表資料の作成（締切 12/18、残り3個、次は「スライドの見出しを決める」）",
-    "deadline_risk": "締切が迫っているものはない",
+    "deadline_risk": "締切までの見通しは未確認",
     "categories": "FELSMATA、Lab",
     "bedtime": "0:00",
     "memory": "まだ記録はない",
@@ -134,7 +133,7 @@ def send(method: str, path: str, body: dict | None, key: str) -> dict:
         with urllib.request.urlopen(request, timeout=60) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
-        sys.exit(f"ElevenLabs が {error.code} を返した（{path}）: {error.read().decode()[:600]}")
+        sys.exit(f"ElevenLabs が {error.code} を返した（{method}）。")
 
 
 def post(path: str, body: dict, key: str) -> dict:
@@ -150,6 +149,22 @@ def prompt_settings(with_prompt: bool) -> dict:
     if with_prompt:
         settings["prompt"] = (HERE / "system-prompt.md").read_text()
     return settings
+
+
+def speech_config() -> dict:
+    return {
+        "agent": {
+            "first_message": "{{opening_line}}",
+            "language": "ja",
+            "prompt": prompt_settings(with_prompt=True),
+            "dynamic_variables": DYNAMIC_VARIABLES,
+        },
+        "tts": {
+            "model_id": TTS_MODEL, "voice_id": os.environ.get("FELSMATA_VOICE_ID", VOICE_ID),
+            "expressive_mode": False, "stability": 0.54, "similarity_boost": 0.75, "speed": 0.96,
+        },
+        "turn": {"turn_timeout": 7, "turn_eagerness": "patient"},
+    }
 
 
 def agent_prompt(agent: dict) -> dict:
@@ -229,16 +244,10 @@ def check_settings(agent: dict, *, tools_key: str | None = None) -> None:
 
 
 def update(agent_id: str, key: str, with_prompt: bool) -> None:
-    prompt = prompt_settings(with_prompt)
+    config = speech_config() if with_prompt else {"agent": {"prompt": prompt_settings(False)}}
     if with_prompt:
-        prompt["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key)
-    body = {
-        "platform_settings": PLATFORM_SETTINGS,
-        "conversation_config": {"agent": {
-            "prompt": prompt,
-            **({"dynamic_variables": DYNAMIC_VARIABLES} if with_prompt else {}),
-        }},
-    }
+        config["agent"]["prompt"]["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key)
+    body = {"platform_settings": PLATFORM_SETTINGS, "conversation_config": config}
     send("PATCH", f"agents/{agent_id}", body, key)
     check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key if with_prompt else None)
     sys.stdout.write(f"{agent_id}\n")
@@ -260,28 +269,13 @@ def main() -> None:
         update(args[1], key, "--with-prompt" in args)
         return
 
-    tool_ids = sync_tools({}, key)
-
-    tts = {
-        "model_id": TTS_MODEL,
-        "voice_id": os.environ.get("FELSMATA_VOICE_ID", VOICE_ID),
-        "expressive_mode": False,
-        "stability": 0.5,
-        "similarity_boost": 0.75,
-        "speed": 1.0,
-    }
+    config = speech_config()
+    config["agent"]["prompt"]["tool_ids"] = sync_tools({}, key)
 
     agent = post("agents/create", {
         "name": "FELSMATA 通話（felsmata-api）",
         "conversation_config": {
-            "agent": {
-                "first_message": "{{opening_line}}",
-                "language": "ja",
-                "prompt": {**prompt_settings(with_prompt=True), "tool_ids": tool_ids},
-                "dynamic_variables": DYNAMIC_VARIABLES,
-            },
-            "tts": tts,
-            "turn": {"turn_timeout": 7, "turn_eagerness": "normal"},
+            **config,
             "conversation": {
                 "max_duration_seconds": 600,
                 "client_events": [
@@ -294,7 +288,7 @@ def main() -> None:
     }, key)
     agent_id = agent.get("agent_id")
     if not agent_id:
-        sys.exit(f"エージェントの ID が返らなかった: {json.dumps(agent)[:300]}")
+        sys.exit("エージェントの ID が返らなかった。")
     check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key)
     sys.stdout.write(f"{agent_id}\n")
 

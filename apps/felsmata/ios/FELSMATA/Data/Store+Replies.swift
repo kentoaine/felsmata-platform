@@ -15,9 +15,14 @@ extension Store {
     func declineNow(_ piece: DayDecision.Piece) async {
         let now = sources.now()
         let card = nowCard
-        replies.decline(piece.actionId, now: now)
+        decline(piece, at: now)
         send(Reaction(.notNow, to: piece, at: now))
         await replan(holding: card, now: now)
+    }
+
+    private func decline(_ piece: DayDecision.Piece, at now: Date) {
+        replies.decline(piece.actionId, now: now)
+        if database.owner != nil { FocusReminders.withdraw(piece.taskId) }
     }
 
     /// 送る前の「今は無理」に理由を添える。選ばなくてもよい。
@@ -31,12 +36,49 @@ extension Store {
         let card = nowCard
         replies.lighten(now: now)
         // すでに軽いなら、同じ物をもう一度出さない。
-        if piece.isLight { replies.decline(piece.actionId, now: now) }
+        if piece.isLight { decline(piece, at: now) }
         send(Reaction(.lighter, to: piece, at: now))
         let replanned = await replan(holding: card, now: now)
         if !replanned || resolvedCard.piece.map({ $0.actionId == piece.actionId && $0.minutes >= piece.minutes }) == true {
             replies.decline(piece.actionId, now: now)
         }
+    }
+
+    func canChangePause(for task: TaskItem, at now: Date) -> Bool {
+        task.canPauseForToday(at: now) && replies.held == nil && focus?.taskID != task.id
+            && !editingTrees.contains(task.id) && !schedulingStopped
+    }
+
+    @discardableResult
+    func pauseForToday(_ taskID: UUID, paused: Bool, on day: String? = nil) async -> String? {
+        let now = sources.now()
+        guard day == nil || day == Timestamp.planDay(now),
+              let task = task(taskID), canChangePause(for: task, at: now) else { return nil }
+        let before = currentPlan(at: now)
+        let card = nowCard
+        releaseReaction()
+        replies.setPaused(paused, taskID: taskID, at: now)
+        if paused {
+            if let current = placeSuggestions.current, current.start.taskID == taskID { placeSuggestions.dismiss(current) }
+            if database.owner != nil { FocusReminders.withdraw(taskID) }
+        }
+        replies.note = nil
+        let accepted = await replan(holding: card, now: now)
+        guard Timestamp.planDay(sources.now()) == Timestamp.planDay(now) else { return nil }
+        if accepted, let plan = currentPlan(at: now) {
+            if let risk = shortage(for: taskID) {
+                let warning = HomeCopy.shortage(risk, title: task.title, now: now)
+                replies.note = "\(warning.title)、\(warning.detail)"
+            } else if let before {
+                replies.note = PlanChange.line(from: before, to: plan, now: now, taskID: taskID)
+            } else {
+                replies.note = "新しい配分に更新しました"
+            }
+        } else {
+            replies.note = "新しい配分はまだ届いていません"
+        }
+        if paused && replies.isPaused(task, at: now) { replies.lastPause = taskID }
+        return replies.note
     }
 
     /// 端末の中だけに置く。通信に失敗したときも、疲れた直後は休みを出す。

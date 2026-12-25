@@ -153,11 +153,17 @@ struct PlanningPlacesTests {
         func assertPayload(_ input: some Encodable, sending: Bool, receivesEvent: Bool) throws {
             let data = try APIClient.encoder.encode(input)
             let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-            let event = try #require((body["events"] as? [[String: Any]])?.first)
-            if receivesEvent {
-                #expect(event["place"] as? [String: String] == ["kind": "other"])
+            let events = try #require(body["events"] as? [[String: Any]])
+            if !calendarAllowed {
+                #expect(events.isEmpty)
+                #expect(!receivesEvent)
             } else {
-                #expect(event["place"] == nil)
+                let event = try #require(events.first)
+                if receivesEvent {
+                    #expect(event["place"] as? [String: String] == ["kind": "other"])
+                } else {
+                    #expect(event["place"] == nil)
+                }
             }
             if sending {
                 let stay = try #require((body["places"] as? [[String: String]])?.first)

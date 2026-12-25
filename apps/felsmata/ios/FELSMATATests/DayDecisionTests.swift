@@ -89,6 +89,16 @@ struct DayDecisionTests {
         #expect(node.preparation?.links.map(\.absoluteString) == ["https://example.com/a"])
         let bare = try APIClient.decoder.decode(TaskNode.self, from: Data(#"{"id":"\#(first)","title":"見出し","is_action":true,"position":0,"minutes":null,"preparation":null}"#.utf8))
         #expect(bare.minutes == nil && bare.preparation == nil)
+        #expect(!bare.awaitingPreparation)
+        var waiting = try APIClient.decoder.decode(TaskNode.self, from: Data(#"""
+        {"id":"\#(first)","title":"見出し","is_action":true,"position":0,"prep_requested":true}
+        """#.utf8))
+        #expect(waiting.awaitingPreparation)
+        waiting.preparation = node.preparation
+        #expect(!waiting.awaitingPreparation && !waiting.done)
+        waiting.preparation = nil
+        waiting.doneAt = Date(timeIntervalSince1970: 1_797_000_000)
+        #expect(!waiting.awaitingPreparation)
         let task = UUID(), own = UUID(), other = UUID()
         let row = try APIClient.decoder.decode(TaskDTO.self, from: Data(#"""
         {"id":"\#(task)","title":"資料","goal":"","load":"normal","status":"open","source":"manual","created_at":"2026-12-12T00:00:00Z",
@@ -170,10 +180,10 @@ struct NowCardTests {
         let due = try #require(Timestamp.parse("2026-12-12T17:00:00+09:00"))
         let today = try #require(Timestamp.parse("2026-12-11T10:00:00+09:00"))
         var outlook = DayDecision.Outlook(taskId: task, dueAt: due.timeIntervalSince1970 * 1000, outlook: .short, shortageMinutes: 40)
-        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "あと40分足りない")
+        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "余裕をみると、あと40分必要")
         outlook.shortageMinutes = 90
         outlook.estimated = true
-        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "あとおよそ1時間30分足りない")
+        #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "余裕をみると、あとおよそ1時間30分必要")
         #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).title.hasPrefix("レポート: "))
         outlook.outlook = .overdue
         #expect(HomeCopy.shortage(outlook, title: "レポート", now: today).detail == "締切を過ぎています")

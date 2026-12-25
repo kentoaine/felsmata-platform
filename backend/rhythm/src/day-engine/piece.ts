@@ -2,6 +2,12 @@ import type { ActionWork, Demand } from "../action-work.js";
 import type { Band } from "./types.js";
 
 export const SMALLEST_PIECE = 10;
+export const SHORT_ACTION = 25;
+export const RUN_MINUTES = 50;
+
+export function minimumPiece(action: ActionWork, remaining = action.minutes) {
+  return action.splittable && remaining >= 2 * SMALLEST_PIECE ? SMALLEST_PIECE : remaining;
+}
 
 export function needOf({ demand: { cognitive, physical } }: ActionWork): Demand {
   return cognitive > physical ? cognitive : physical;
@@ -30,7 +36,7 @@ export function pieceFor(action: ActionWork, request: PieceRequest) {
   const starter = band === 0 || need >= band + 2;
   if (starter && (!allowStarter || !(band === 0 ? lastChance : must))) return;
   const stretch = !starter && (need > band || (need === 3 && short));
-  const cap = starter ? 10 : stretch ? 25 : action.splittable ? 50 : remaining;
+  const cap = starter ? SMALLEST_PIECE : stretch ? SHORT_ACTION : action.splittable ? RUN_MINUTES : remaining;
   const first = action.splittable && action.demand.emotional === 3 && remaining === action.minutes;
   let minutes = Math.floor(Math.min(remaining, room, cap, first ? 15 : Infinity));
   if (minutes < remaining) {

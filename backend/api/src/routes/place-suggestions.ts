@@ -23,6 +23,7 @@ const suggestionInput = z.strictObject({
   /** いまいる場所。離れたときは、離れた先として端末が分かる場所（分からなければ away）。 */
   place: placeTag,
   nextEventAt: instant.optional(),
+  pausedTaskIds: z.array(z.uuid().toLowerCase()).optional(),
 });
 
 const promptRow = z.object({
@@ -57,10 +58,11 @@ export const placeSuggestions = new Hono<AppEnv>()
       db.select("fm_focus_sessions", `select=started_at,planned_minutes&started_at=gte.${focusSince}&ended_at=is.null`, openFocusRow),
       loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
     ]);
+    const paused = new Set(input.pausedTaskIds);
     const result = suggestHere({
       now, planDate, timeZone, trigger: input.trigger, place: input.place,
       ...(input.nextEventAt ? { nextEventAt: Date.parse(input.nextEventAt) } : {}),
-      profile, tasks, ratios, placePreferences: preferences.place, tendencies: habit.places, history,
+      profile, tasks: tasks.filter(task => !paused.has(task.id)), ratios, placePreferences: preferences.place, tendencies: habit.places, history,
       openFocus: focus,
     });
     if ("skip" in result) return c.json({ id: null, suggestion: null, skip: result.skip });

@@ -169,6 +169,63 @@ struct DayRepliesTests {
         #expect(store.replies.note != nil)
     }
 
+    @Test func failedAndOutOfDatePlansDoNotClaimHealthAdjustmentsOrShortages() async throws {
+        let (store, _) = try store(.short)
+        await store.load()
+        let outlook = try #require(store.shortage)
+        #expect(store.shortage(for: outlook.taskId) == outlook)
+        #expect(store.capacity.decision != nil)
+        store.planFailed = true
+        #expect(store.capacity.decision == nil)
+        #expect(store.shortage(for: outlook.taskId) == nil)
+        store.planFailed = false
+        store.plan?.date = "2024-01-01"
+        #expect(store.capacity.decision == nil && store.shortage == nil)
+    }
+
+    @Test func aTaskPauseAndUndoRemainDistinctFromDecliningJustOneAction() async throws {
+        let (store, transport) = try store(.usual)
+        await store.load()
+        let task = try #require(store.nextAction?.task)
+        let now = store.sources.now()
+        let first = try #require(task.actions.first { !$0.done })
+        store.replies.decline(first.id, now: now)
+        await store.pauseForToday(task.id, paused: true)
+        #expect(store.replies.isPaused(task, at: now))
+        #expect(store.replies.lastPause == task.id)
+        #expect(store.nextAction?.task.id != task.id)
+        let future = try #require(store.taskHorizon.goals.first { $0.id == task.id })
+        #expect(future.weeks.flatMap(\.days).first?.id == Timestamp.planDay(now.addingTimeInterval(86_400)))
+        let sent = try #require(await transport.plans.last?["declined"] as? [[String: String]])
+        #expect(Set(sent.compactMap { $0["actionId"].flatMap(UUID.init(uuidString:)) }) == Set(task.actions.filter { !$0.done }.map(\.id)))
+        await store.pauseForToday(task.id, paused: false)
+        #expect(store.replies.lastPause == nil)
+        #expect(!store.replies.isPaused(task, at: now))
+        #expect(store.replies.exclusions(for: [task], at: now).map(\.actionId) == [first.id])
+    }
+
+    @Test func backgroundReplanLoadsThePausedTaskBeforeSendingItsActionIDs() async throws {
+        let (store, transport) = try store(.usual)
+        await store.load()
+        let task = try #require(store.nextAction?.task)
+        let now = store.sources.now()
+        let ids = Set(task.actions.filter { !$0.done }.map(\.id))
+        store.replies.setPaused(true, taskID: task.id, at: now)
+        let rows = store.taskRows
+        store.apply(TasksResponse(categories: [], tasks: []), now: now)
+        #expect(!store.reminderRows(rows, at: now).contains { $0.id == task.id })
+        let previous = await transport.plans.count
+        #expect(await store.refreshPlan(now: now, reloadingTasks: true))
+        #expect(await transport.plans.count == previous + 1)
+        let sent = try #require(await transport.plans.last?["declined"] as? [[String: String]])
+        #expect(Set(sent.compactMap { $0["actionId"].flatMap(UUID.init(uuidString:)) }) == ids)
+        #expect(store.nextAction?.task.id != task.id)
+        await transport.goOffline()
+        #expect(await !store.refreshPlan(now: now, reloadingTasks: true))
+        #expect(store.planFailed)
+        #expect(store.currentPlan(at: now) == nil)
+    }
+
     @Test func settingAsideReleasesAgreedStartsThatCanWaitButKeepsUrgentOnes() async throws {
         let (store, _) = try store(.short)
         await store.load()

@@ -18,7 +18,7 @@ struct CalendarSettings: View {
                     }
                 }
             } footer: {
-                Text("Google カレンダーは、iPhone の「設定 › アプリ › カレンダー › カレンダーアカウント」に Google アカウントを追加すると読めます。予定の時間帯を計画と声かけに使います。「AI の利用」で\(SettingsCopy.calendarSharing)")
+                Text("Google カレンダーは、iPhone の「設定 › アプリ › カレンダー › カレンダーアカウント」に Google アカウントを追加すると読めます。\(SettingsCopy.calendarSharing)")
             }
             .listRowBackground(Theme.surface2)
         }

@@ -1,5 +1,26 @@
 import SwiftUI
 
+private extension WatchModel.RecordingError {
+    var symbol: String {
+        switch self {
+        case .micDenied: "mic.slash"
+        case .sessionFailed: "exclamationmark.triangle"
+        case .transferUnavailable, .phoneRequired: "iphone.slash"
+        case .expired: "clock"
+        }
+    }
+
+    var text: String {
+        switch self {
+        case .micDenied: "Watch のマイクを許可してください"
+        case .sessionFailed: "録音を始められませんでした"
+        case .transferUnavailable: "録音を送れませんでした"
+        case .phoneRequired: "iPhone で FELSMATA を開いてください"
+        case .expired: "録音の確認期限が過ぎました"
+        }
+    }
+}
+
 struct WatchRecordView: View {
     @Environment(WatchModel.self) private var model
     @Environment(\.isLuminanceReduced) private var isLuminanceReduced
@@ -10,7 +31,7 @@ struct WatchRecordView: View {
         Group {
             switch model.recordPhase {
             case .idle, .sendingSelection: ProgressView().tint(Theme.lavender)
-            case .recording(let startedAt, let segment): recording(startedAt, segment: segment)
+            case .recording(let start, let segment): recording(start.startedAt, segment: segment)
             case .capture(let capture):
                 switch capture.phase {
                 case .extracting: extracting
@@ -142,7 +163,7 @@ struct WatchRecordView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.text3)
                 .buttonStyle(.plain)
-                .padding(.top, 2)
+                .padding(.top, 4)
             }
             .padding(.horizontal, 4)
         }

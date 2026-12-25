@@ -16,7 +16,7 @@ struct WatchCaptureLibraryTests {
 
         var directory: URL { folder.appending(path: "recordings") }
 
-        func open(now: Date = .now) throws -> WatchCaptureLibrary {
+        func open(now: Date? = nil) throws -> WatchCaptureLibrary {
             let library = WatchCaptureLibrary(directory: directory, now: now)
             try library.attach(owner: owner)
             return library
@@ -41,8 +41,8 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let first = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
-        let second = WatchCaptureMetadata(id: UUID(), finishedAt: first.finishedAt.addingTimeInterval(10))
+        let first = try library.recording()
+        let second = try library.recording(finishedAt: first.finishedAt.addingTimeInterval(10))
         for (capture, outcome) in [(first, CaptureOutcome.transcriptionFailed), (second, .apiFailed)] {
             try files.receive(capture, in: library)
             _ = try #require(try library.begin(capture.id))
@@ -64,7 +64,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         _ = try #require(try library.begin(capture.id))
         try files.receive(capture, in: library, bytes: [3, 4])
@@ -85,7 +85,7 @@ struct WatchCaptureLibraryTests {
     }
 
     @Test func interruptedStateQueuesOneFailureEvenBeforeFirstAttempt() throws {
-        let entry = CaptureEntry(id: UUID(), finishedAt: .now, receivedAt: .now, owner: UUID())
+        let entry = CaptureEntry(id: UUID(), finishedAt: .now, receivedAt: .now, owner: UUID(), start: nil)
         let recovered = try #require(entry.recoveringInterruptedAttempt())
         #expect(recovered.attempt == 1)
         #expect(recovered.outcome == .apiFailed)
@@ -97,7 +97,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         _ = try #require(try library.begin(capture.id))
         let outcome = CaptureOutcome.registered([WatchCandidate(id: UUID(), title: "資料を読む")])
@@ -121,8 +121,8 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let first = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
-        let second = WatchCaptureMetadata(id: UUID(), finishedAt: first.finishedAt.addingTimeInterval(1))
+        let first = try library.recording()
+        let second = try library.recording(finishedAt: first.finishedAt.addingTimeInterval(1))
         for capture in [first, second] {
             try files.receive(capture, in: library)
             try library.finish(capture.id, outcome: .success([WatchCandidate(id: UUID(), title: "確認")]))
@@ -139,7 +139,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         let missing = files.folder.appending(path: "missing.m4a")
         #expect(throws: (any Error).self) {
             try library.receive(file: missing, metadata: capture, receivedAt: .now)
@@ -155,7 +155,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         _ = try #require(try library.begin(capture.id))
         try library.finish(capture.id, outcome: .noTasks)
@@ -176,10 +176,10 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         let entry = CaptureEntry(id: capture.id, finishedAt: capture.finishedAt, receivedAt: .now,
-                                 owner: files.owner, attempt: 1, outcome: .noTasks, needsReply: false)
+                                 owner: files.owner, start: nil, attempt: 1, outcome: .noTasks, needsReply: false)
         try JSONEncoder().encode(entry).write(to: files.directory.appending(path: "\(capture.id.uuidString).json"))
         let restored = try files.open()
         #expect(restored.notices.isEmpty)
@@ -190,10 +190,10 @@ struct WatchCaptureLibraryTests {
     @Test func terminalResultsExpireEvenWhileWaitingToReply() throws {
         let files = try Files()
         defer { files.remove() }
-        let library = try files.open()
         let finishedAt = Date(timeIntervalSince1970: 1_700_000_000)
-        let empty = WatchCaptureMetadata(id: UUID(), finishedAt: finishedAt)
-        let success = WatchCaptureMetadata(id: UUID(), finishedAt: finishedAt)
+        let library = try files.open(now: finishedAt.addingTimeInterval(3))
+        let empty = try library.recording(finishedAt: finishedAt)
+        let success = try library.recording(finishedAt: finishedAt)
         let task = WatchCandidate(id: UUID(), title: "確認")
         for (capture, outcome) in [(empty, CaptureOutcome.noTasks), (success, .success([task]))] {
             try files.receive(capture, in: library)
@@ -212,7 +212,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         _ = try #require(try library.begin(capture.id))
         try library.finish(capture.id, outcome: .apiFailed)
@@ -226,14 +226,14 @@ struct WatchCaptureLibraryTests {
         #expect(try library.begin(capture.id)?.attempt == 2)
     }
 
-    @Test func recordingDuringTemporarySignOutUsesLastOwnerAfterRelaunch() throws {
+    @Test func previouslyBoundRecordingWaitsForSameOwnerAfterRelaunch() throws {
         let files = try Files()
         defer { files.remove() }
         let signedIn = try files.open()
+        let capture = try signedIn.recording()
         try signedIn.attach(owner: nil)
         let library = WatchCaptureLibrary(directory: files.directory)
         try library.attach(owner: nil)
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
         #expect(try files.receive(capture, in: library))
         #expect(try library.begin(capture.id) == nil)
         try library.finish(capture.id, outcome: .apiFailed)
@@ -262,7 +262,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         _ = try #require(try library.begin(capture.id))
         try library.attach(owner: nil)
@@ -276,18 +276,18 @@ struct WatchCaptureLibraryTests {
         #expect(WatchCaptureMetadata.retentionInterval == 86_400)
         let files = try Files()
         defer { files.remove() }
-        let library = try files.open()
         let now = Date.now
         let cutoff = now.addingTimeInterval(-WatchCaptureMetadata.retentionInterval)
-        let expired = WatchCaptureMetadata(id: UUID(), finishedAt: cutoff.addingTimeInterval(-3))
-        let recent = WatchCaptureMetadata(id: UUID(), finishedAt: cutoff.addingTimeInterval(-2))
-        let legacy = WatchCaptureMetadata(id: UUID(), finishedAt: cutoff)
+        let library = try files.open(now: cutoff)
+        let expired = try library.recording(finishedAt: cutoff.addingTimeInterval(-3))
+        let recent = try library.recording(finishedAt: cutoff.addingTimeInterval(-2))
+        let legacy = try library.recording(finishedAt: cutoff)
         for capture in [expired, recent, legacy] {
             try files.receive(capture, in: library)
             try library.finish(capture.id, outcome: .transcriptionFailed)
         }
         let legacyEntry = CaptureEntry(id: legacy.id, finishedAt: legacy.finishedAt, receivedAt: nil,
-                                       owner: files.owner, attempt: 1, outcome: .apiFailed)
+                                       owner: files.owner, start: nil, attempt: 1, outcome: .apiFailed)
         let legacyURL = files.directory.appending(path: "\(legacy.id.uuidString).json")
         try JSONEncoder().encode(legacyEntry).write(to: legacyURL)
 
@@ -302,8 +302,8 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let first = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
-        let second = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let first = try library.recording()
+        let second = try library.recording()
         for capture in [first, second] {
             try files.receive(capture, in: library)
             try library.finish(capture.id, outcome: .apiFailed)
@@ -320,7 +320,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let active = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let active = try library.recording()
         try files.receive(active, in: library)
         _ = try #require(try library.begin(active.id))
         try Data([3]).write(to: files.directory.appending(path: UUID().uuidString + ".m4a"))
@@ -348,14 +348,14 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         let library = try files.open()
-        let capture = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
+        let capture = try library.recording()
         try files.receive(capture, in: library)
         try library.finish(capture.id, outcome: .apiFailed)
+        let late = try library.recording()
         try library.attach(owner: nil, signingOut: true)
         #expect(library.pendingReplies.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: files.directory.path))
         let relaunched = WatchCaptureLibrary(directory: files.directory)
-        let late = WatchCaptureMetadata(id: UUID(), finishedAt: .now)
         let incoming = files.folder.appending(path: "late.m4a")
         for signedOut in [library, relaunched] {
             try Data([1, 2]).write(to: incoming)
@@ -375,7 +375,7 @@ struct WatchCaptureLibraryTests {
         let files = try Files()
         defer { files.remove() }
         try FileManager.default.createDirectory(at: files.directory, withIntermediateDirectories: true)
-        let entry = CaptureEntry(id: UUID(), finishedAt: .now, receivedAt: .now, owner: hasDifferentOwner ? UUID() : nil,
+        let entry = CaptureEntry(id: UUID(), finishedAt: .now, receivedAt: .now, owner: hasDifferentOwner ? UUID() : nil, start: nil,
                                  attempt: 1, outcome: .apiFailed, needsReply: true)
         try JSONEncoder().encode(entry).write(to: files.directory.appending(path: "\(entry.id.uuidString).json"))
         try Data([1, 2]).write(to: files.directory.appending(path: "\(entry.id.uuidString).m4a"))

@@ -1,6 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { sha256Hex } from "../src/hash";
 import type { BusyInterval, CallKind } from "../src/models";
 import { AI_CONSENT_VERSION } from "../src/routes/profile";
 import { fakeScheduler } from "./fake-scheduler";
@@ -178,7 +177,7 @@ it("着手の約束を先頭に未完了の ID を8つまで選び、DB に題�
   expect(ids.slice(1).every(id => rest.some(row => row.id === id))).toBe(true);
 });
 
-it("今日の予定名のハッシュだけで検索し、未取得分は空き枠の範囲で並列に保存する", async () => {
+it("同意と送信枠があっても通話から予定名を検索や埋め込みに使わない", async () => {
   const state = fixture({ slots: 2 });
   const events = [
     event("ゼミ"), event(" ゼミ　"), event("メール a@example.invalid"), event("病院"),
@@ -188,58 +187,38 @@ it("今日の予定名のハッシュだけで検索し、未取得分は空き�
     { title: "日付をまたぐ予定", start: "2026-12-17T00:00:00+09:00", end: "2026-12-17T01:00:00+09:00" },
     event("次の発表"),
   ];
-  await state.start(events);
+  const { selected } = await state.start(events);
   await state.work.finish();
-  expect(state.sent("fm_reserve_query_embeddings").map(([, init]) => read(init)))
-    .toEqual([{ p_user_id: userId, p_count: 3 }]);
-  expect(state.inputs()).toHaveLength(2);
-  expect(state.maxActive()).toBe(2);
-  expect([...state.cache.keys()]).toEqual(await Promise.all(state.inputs().map(sha256Hex)));
-  const hashes = await Promise.all(["ゼミ", "日付をまたぐ予定", "次の発表"].map(sha256Hex));
-  const search = z.object({ p_query_hashes: z.string().array() }).parse(read(state.sent("fm_related_task_memories")[0]?.[1] ?? {}));
-  expect(search.p_query_hashes.sort()).toEqual(hashes.sort());
-  for (const [url, init] of state.sent("fm_query_embeddings")) {
-    expect(url.searchParams.get("select")).toBe("text_hash");
-    if (init.method === "POST") {
-      expect(url.searchParams.get("on_conflict")).toBe("user_id,text_hash,model");
-      const saved = savedQuery.array().parse(read(init));
-      expect(saved.map(item => z.number().array().parse(JSON.parse(item.embedding)).slice(0, 2))).toEqual([[0.6, 0.8], [0.6, 0.8]]);
-    }
-    expect(url.href + JSON.stringify(read(init))).not.toMatch(/ゼミ|予定|発表/u);
-  }
-  await state.start(state.inputs().map(event));
-  await state.work.finish();
-  expect(state.inputs()).toHaveLength(2);
-  expect(state.sent("fm_reserve_query_embeddings")).toHaveLength(1);
+  expect(selected).toEqual(factLines(facts.slice(0, 40)));
+  expect(state.sent("fm_related_task_memories")).toHaveLength(0);
+  expect(state.sent("fm_reserve_query_embeddings")).toHaveLength(0);
+  expect(state.sent("fm_query_embeddings")).toHaveLength(0);
+  expect(state.inputs()).toEqual([]);
+  expect(state.maxActive()).toBe(0);
 });
 
-it("予約枠がなければ予定名を送らず、検索結果は使う", async () => {
-  const state = fixture({ slots: 0 });
+it("予約枠がなくてもタスクから検索した結果は使う", async () => {
+  const state = fixture({ slots: 0, tasks: [task("教材を読む")] });
   expect((await state.start()).selected).toHaveLength(24);
   await state.work.finish();
   expect(state.inputs()).toEqual([]);
 });
 
-it("予定名の埋め込みを待たず通話を開始する", async () => {
-  let release: (() => void) | undefined;
-  const state = fixture({
-    reply: () => new Response(new ReadableStream({
-      start(controller) {
-        release = () => { controller.enqueue(embedded); controller.close(); };
-      },
-    }))
-  });
+it("予定とタスクが両方あってもタスクの ID だけで検索し、予定名の非同期処理を起動しない", async () => {
+  const active = task("教材を読む");
+  const state = fixture({ tasks: [active] });
   const { selected } = await state.start();
   expect(selected).toHaveLength(24);
-  expect(state.work.waits).toHaveLength(1);
-  expect(state.cache.size).toBe(0);
-  release?.();
+  expect(state.sent("fm_related_task_memories").map(([, init]) => read(init)))
+    .toEqual([{ p_task_ids: [active.id], p_query_hashes: [], p_model: model, p_limit: 16 }]);
+  expect(state.work.waits).toHaveLength(0);
   await state.work.finish();
-  expect(state.cache.size).toBe(1);
+  expect(state.cache.size).toBe(0);
+  expect(state.inputs()).toEqual([]);
 });
 
 it("検索の該当が少ないときは直近の8件を補う", async () => {
-  const state = fixture({ search: () => Response.json(matches.slice(0, 1)) });
+  const state = fixture({ tasks: [task("教材を読む")], search: () => Response.json(matches.slice(0, 1)) });
   const { selected } = await state.start();
   await state.work.finish();
   expect(selected).toEqual(factLines([...matches.slice(0, 1), ...facts.slice(0, 8)]));

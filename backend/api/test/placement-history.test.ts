@@ -20,7 +20,7 @@ const profile = {
   morning_call_minutes: null, evening_call_minutes: null, metric_sources: {}, onboarded_at: null,
 };
 
-function setup(count = 8) {
+function setup(count = 8, tasks: readonly object[] = [task]) {
   const memories: object[] = [];
   const history: object[] = Array.from({ length: count }, (_, i) => ({
     task_id: taskId, action_id: stepId, at: at(addDays(today, -1 - i), "10:30"), load: "heavy",
@@ -42,7 +42,7 @@ function setup(count = 8) {
       const offset = Number(query.get("offset"));
       const end = offset + Number(query.get("limit"));
       if (resource === "fm_profiles") return Response.json([profile]);
-      if (resource === "fm_tasks") return Response.json([task]);
+      if (resource === "fm_tasks") return Response.json(tasks);
       if (resource === "fm_memories" && query.has("context_kind")) return Response.json(memories.slice(offset, end));
       if (resource === "fm_action_history") return Response.json(history.slice(offset, end));
       if (resource === "fm_condition_daily") return Response.json([{ day: today, level: "steady", score: 60, sleep_band: "mid" }]);
@@ -71,6 +71,26 @@ function setup(count = 8) {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("本人の反応と集中から学ぶ朝の案", () => {
+  it.each([21, 84])("期限なしを25分進めたら、次は%d日後の締切に向けた一歩を残す", async days => {
+    const due = { ...task, due_at: at(addDays(today, days), "17:00"), load: "normal" };
+    const id = crypto.randomUUID();
+    const optional = { ...task, id, title: "控えの作業", due_at: null, load: "normal",
+      fm_task_steps: [{ ...task.fm_task_steps[0], id: crypto.randomUUID(), task_id: id }] };
+    const state = setup(0, [due, optional]);
+    const extra = { future: { through: addDays(today, 42), busy: [] } };
+    const done = { task_id: crypto.randomUUID(), action_id: crypto.randomUUID(), at: at(today, "08:05"),
+      kind: "completed", load: "normal", reason: null, place_kind: null, undated: true };
+    state.history.push({ ...done, active_seconds: 1500 });
+    const plan = await state.getPlan(extra);
+    expect(state.queries("fm_action_history")[0]?.get("select")).toContain("undated");
+    expect(plan.decision.blocks.map(b => b.taskId)).toEqual([taskId]);
+    expect(plan.decision.usedMinutes).toBe(50);
+    state.history[0] = { ...done, active_seconds: null };
+    const checked = await state.getPlan(extra);
+    expect(checked.decision.blocks.map(b => b.taskId)).toEqual([taskId]);
+    expect(checked.decision.usedMinutes).toBe(25);
+  });
+
   it("通話の道具には今日も明日も、本人が全作業を避ける時間帯を除いた空きを渡す", async () => {
     const state = setup();
     state.memories.push({

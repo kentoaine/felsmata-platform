@@ -2,14 +2,14 @@ import { z } from "zod";
 import { commitment, contextBasis, contextKind, contextText, preference, quotable, routine, structuredFor } from "./context-items";
 import type { Db } from "./db";
 import { sha256Hex } from "./hash";
-import { externalField, materialUrl } from "./mcp-content";
+import { externalField, materialUrl, taskContent } from "./mcp-content";
 import type { ToolContext } from "./mcp-tools";
 import type { DbRpc } from "./upstream-log";
 
 export class InsufficientScope extends Error {}
 const denied = z.object({ error: z.literal("insufficient_scope") });
 
-async function write<S extends z.ZodType>(db: Db, fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
+export async function withContextScope<S extends z.ZodType>(db: Db, fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
   const answer = await db.rpc(fn, args, z.unknown());
   if (denied.safeParse(answer).success) throw new InsufficientScope();
   return result.parse(answer);
@@ -19,7 +19,8 @@ const proposal = z.strictObject({
   kind: contextKind.describe("routine=毎週決まった予定、commitment=一度きりの予定、preference=時間帯・場所の向き不向き、work_style=進め方、project=進行中の仕事と前提（他の人の担当もここ）"),
   statement: externalField(200).refine(contextText).describe("本人の言葉に沿った短い1文。日付は「来週」ではなく実際の日付で書き、命令文にしない"),
   basis: contextBasis.describe("本人が言ったことなら user_said、会話からの推測なら inferred"),
-  structured: z.union([routine, commitment, preference]).optional()
+  structured: z.union([routine, commitment, preference.refine(value =>
+    value.contextKind !== "place" || !value.context.name || quotable(value.context.name))]).optional()
     .describe("preference では必須。routine と commitment は時刻が分かるときだけ付ける。work_style と project には付けない"),
   evidence: externalField(200).optional().describe("本人の発言の最小限の抜粋"),
   reference: externalField(200).optional().describe("同じ前提に使い続ける不透明な参照。内容や日時が変わったら別の参照にする。本文や個人情報を含めない"),
@@ -43,12 +44,13 @@ async function cleanProposal(value: unknown) {
 export async function shareContext({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
   const items = await Promise.all(batch.parse(args).items.map(cleanProposal));
   if (items.every(item => item === null)) return { results: items.map(() => ({ status: "invalid" })) };
-  const results = await write(db, "fm_mcp_share_context", { p_token_hash: tokenHash, p_items: items }, outcome.array().length(items.length));
+  const results = await withContextScope(db, "fm_mcp_share_context", { p_token_hash: tokenHash, p_items: items }, outcome.array().length(items.length));
   return { results };
 }
 
+const questionTitles = z.string().array().transform(titles => titles.filter(taskContent));
 const gaps = z.object({
-  undated: z.string().array(), unsized: z.string().array(),
+  undated: questionTitles, unsized: questionTitles,
   known: z.object({ evening: z.boolean(), time: z.boolean(), place: z.boolean(), way: z.boolean(), project: z.boolean() }),
 });
 type Example = z.input<typeof proposal>;
@@ -87,13 +89,16 @@ export async function contextRequest({ db, tokenHash }: ToolContext) {
 export const preparationInput = z.strictObject({
   task_id: z.uuid().describe("get_schedule の preparations の task_id または list_tasks のタスクの id"),
   action_id: z.uuid().optional().describe("preparations の action_id または nodes のうち is_action が true で未完了の id。省くとタスク全体に付く"),
+  expected_updated_at: z.iso.datetime({ offset: true }).optional()
+    .describe("一歩を選んだ依頼や requested_only の結果では必須。list_tasks のタスクの updated_at をそのまま指定。変更済み・資料ありは stale で保存しない"),
   summary: externalField(300).refine(quotable).describe("調べて分かったことの要点"),
   links: materialUrl.array().max(5).default([]).describe("根拠や資料への https リンク"),
 });
 
 export async function attachPreparation({ db, tokenHash }: ToolContext, args: Record<string, unknown>) {
   const input = preparationInput.parse(args);
-  return write(db, "fm_mcp_attach_preparation", {
+  return withContextScope(db, "fm_mcp_attach_preparation", {
     p_token_hash: tokenHash, p_task: input.task_id, p_action: input.action_id ?? null, p_summary: input.summary, p_links: input.links,
-  }, z.object({ status: z.enum(["saved", "not_found", "limit", "invalid"]) }));
+    ...(input.expected_updated_at ? { p_expected_updated_at: input.expected_updated_at } : {}),
+  }, z.object({ status: z.enum(["saved", "not_found", "limit", "invalid", "stale"]) }));
 }

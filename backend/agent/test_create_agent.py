@@ -115,16 +115,68 @@ class AgentSettingsTests(unittest.TestCase):
             placeholders = agent["dynamic_variables"]["dynamic_variable_placeholders"]
             names = set(re.findall(r"{{(\w+)}}", prompt))
             self.assertEqual(set(placeholders), names | {"opening_line"})
-            self.assertEqual(placeholders["deadline_risk"], "締切が迫っているものはない")
+            self.assertEqual(placeholders["user_name"], "")
+            self.assertNotIn("{{user_name}} さん", prompt)
+            self.assertIn("呼びかけ・復唱・記憶に使わない", prompt)
+            self.assertEqual(placeholders["deadline_risk"], "締切までの見通しは未確認")
             self.assertNotIn("ゴール未設定", placeholders["open_tasks"])
 
     def test_listening_does_not_pressure_or_diagnose(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]
-        for phrase in ("関西弁", "2 文まで", "迎合", "遮らず", "途中", "引き止めない", "睡眠", "趣味",
+        for phrase in ("讃岐弁", "2 文まで", "迎合", "遮らず", "途中", "引き止めない", "睡眠", "趣味",
                        "診断", "原因", "治療", "測定値", "記憶に残さない", "完了と決めつけない",
                        "時間帯", "その日だけ", "同意", "note_item"):
             self.assertIn(phrase, prompt)
         self.assertNotRegex(prompt, "必ずできる|正しいで|なんででき|ふりかえり|個数の相談|ゴール未設定")
+
+    def test_sanuki_and_limits_apply_when_creating_or_updating(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            self.assertNotRegex(prompt, "関西弁|ワイ|ほなまたな|足りへん")
+            for phrase in ("やけん", "聞いとる", "もう無理", "不足", "今日はここまで", "作業を勧めない", "未着", "本名"):
+                self.assertIn(phrase, prompt)
+            config = self.api.saved["conversation_config"]
+            self.assertEqual(config["tts"]["model_id"], "eleven_v4_turbo")
+            self.assertEqual(config["tts"]["voice_id"], create_agent.VOICE_ID)
+            self.assertEqual(config["tts"]["speed"], 0.96)
+            self.assertEqual(config["agent"]["first_message"], "{{opening_line}}")
+            self.assertEqual(config["agent"]["language"], "ja")
+            self.assertEqual(config["turn"]["turn_eagerness"], "patient")
+
+    def test_stop_mentions_known_risk_once_without_reopening_the_call(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            self.assertIn("{{deadline_risk}}", prompt)
+            self.assertRegex(prompt, r"休むときは.*不足や期限超過.*聞かれるのを待たず.*一件だけ")
+            self.assertIn("すでに伝えた事実は繰り返さない", prompt)
+            self.assertIn("「なし」や未確認なら一文目で終え", prompt)
+            self.assertIn("進捗を報告した直後は古い見積もりを使わず", prompt)
+            self.assertIn("作業名が出たらその作業だけ", prompt)
+            self.assertIn("残り時間・空き時間・不足", prompt)
+            self.assertIn("不足をゼロ分と読まない", prompt)
+            self.assertIn("不明なら未確認と伝える", prompt)
+            self.assertRegex(prompt, r"今は話せん.*締切の話は一切しない")
+            self.assertNotIn("明日で間に合う？」と聞かれた場合だけ", prompt)
+
+    def test_rest_uses_only_the_projection_for_that_decision(self):
+        for args in ([], WITH_PROMPT):
+            prompt = self.invoke(args)["prompt"]
+            rule = "全部休むなら、その作業の休む場合の試算を見通しより優先"
+            self.assertIn(rule, prompt)
+            self.assertIn("試算がなければ今の案の見通しを使う", prompt)
+            self.assertIn("余裕をみると", prompt)
+            self.assertIn("一部だけ休む場合や朝だけに、全体の試算を使わない", prompt)
+            self.assertIn("新しい予定", prompt)
+            self.assertIn("「今日はここまで」「今は見送り」の作業を促さない", prompt)
+            self.assertIn("下準備は許可がある場合だけ提案", prompt)
+            self.assertNotIn("必ず「見通し」欄を確認する", prompt)
+
+    def test_spoken_style_change_never_replaces_attached_tools(self):
+        config = create_agent.speech_config()
+        self.assertNotIn("tool_ids", config["agent"]["prompt"])
+        self.assertNotIn("tools", config["agent"]["prompt"])
+        self.assertNotIn("conversation", config)
+        self.assertEqual(config["agent"]["prompt"]["llm"], "gpt-6.1-terra")
 
     def test_existing_task_deadline_uses_plan_even_without_a_start(self):
         prompt = self.invoke(WITH_PROMPT)["prompt"]

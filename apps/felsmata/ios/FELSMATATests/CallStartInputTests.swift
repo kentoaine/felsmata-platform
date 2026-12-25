@@ -101,12 +101,12 @@ struct CallStartInputTests {
         #expect(body["meals"] == nil)
     }
 
-    @MainActor @Test func onlyCallsWithCurrentConsentIncludeTodaysCalendarTitles() async throws {
+    @MainActor @Test func planAndCallsKeepCalendarTitlesOnDeviceAcrossConsentChanges() async throws {
         let now = try #require(Timestamp.parse("2026-12-15T13:00:00+09:00"))
         let tomorrow = try #require(LifeBlockSchedule.planWindow(now: now)).upperBound
         let calendar = [
-            BusyInterval(start: now, end: now.addingTimeInterval(5400), title: "ゼミ"),
-            BusyInterval(start: now, end: now.addingTimeInterval(600), title: "作業を置かない時間", noTaskOnly: true),
+            BusyInterval(start: now, end: now.addingTimeInterval(5400), title: "架空のゼミ・端末限定"),
+            BusyInterval(start: now, end: now.addingTimeInterval(600), title: "端末だけの時間帯", noTaskOnly: true),
             BusyInterval(start: tomorrow, end: tomorrow.addingTimeInterval(3600), title: "翌日の予定"),
         ]
         let sample = try #require(SampleData.store(server: SampleServer(now: now)))
@@ -117,43 +117,82 @@ struct CallStartInputTests {
         let store = Store(api: sample.api, database: sample.database, sources: sources)
         let me: MeResponse = try await store.api.get("/v1/me")
         store.profile = me.profile
+        let memory = "架空のゼミでは先に図を用意する"
+        try MemoryIndex(database: store.database, embedder: BigramEmbedder()).remember([memory], at: now)
         await store.calendarChanged(now: now)
 
-        func body(_ input: some Encodable) throws -> [String: Any] {
-            try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
-        }
-        func events(_ input: some Encodable) throws -> [[String: Any]] {
-            try #require(body(input)["events"] as? [[String: Any]])
+        func check(_ input: some Encodable) throws {
+            let data = try APIClient.encoder.encode(input)
+            let json = String(decoding: data, as: UTF8.self)
+            for event in calendar { #expect(!json.contains(event.title)) }
+            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let events = try #require(body["events"] as? [[String: Any]])
+            #expect(events.allSatisfy { $0["title"] == nil })
+            #expect(events.first?["start"] as? String == Timestamp.format(now))
+            #expect(events.first?["end"] as? String == Timestamp.format(calendar[0].end))
+            #expect(events.contains { $0["noTaskOnly"] as? Bool == true })
+            let future = try #require(body["future"] as? [String: Any])
+            #expect(future["calendarChecked"] as? Bool == true)
+            let busy = try #require(future["busy"] as? [[String: String]])
+            #expect(busy == [["start": Timestamp.format(tomorrow), "end": Timestamp.format(calendar[2].end)]])
         }
         func call() -> CallStartInput { store.callStartInput(kind: .manual, now: now) }
-        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+        try check(call())
         store.profile?.aiConsentVersion = "ai-v1"
         store.profile?.aiConsentAt = Timestamp.format(now)
-        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+        try check(call())
 
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: true)), now: now)
-        let named = try events(call())
-        #expect(named.compactMap { $0["title"] as? String } == ["ゼミ"])
-        #expect(named.first?["title"] as? String == "ゼミ")
-        #expect(named.contains { $0["noTaskOnly"] as? Bool == true && $0["title"] == nil })
-        let future = try #require(body(call())["future"] as? [String: Any])
-        let busy = try #require(future["busy"] as? [[String: Any]])
-        #expect(!busy.isEmpty && busy.allSatisfy { $0["title"] == nil })
-        #expect(try events(store.dayInput(now: now)).allSatisfy { $0["title"] == nil })
+        #expect(store.profile?.allowsAdditionalAI == true)
+        #expect(store.events.first?.title == calendar[0].title)
+        #expect(call().localMemories == [memory])
+        try check(store.dayInput(now: now))
+        for kind in [CallKind.manual, .morning, .evening, .checkin, .nudge] {
+            try check(store.callStartInput(kind: kind, now: now))
+        }
 
         authorized = false
-        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+        func checkUnlinked(_ input: some Encodable) throws {
+            let data = try APIClient.encoder.encode(input)
+            let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let future = try #require(body["future"] as? [String: Any])
+            #expect(future["calendarChecked"] as? Bool == false)
+            #expect((future["busy"] as? [[String: Any]])?.isEmpty == true)
+            #expect((body["events"] as? [[String: Any]])?.isEmpty == true)
+            #expect(!String(decoding: data, as: UTF8.self).contains(Timestamp.format(calendar[2].end)))
+        }
+        try checkUnlinked(call())
+        try checkUnlinked(store.dayInput(now: now))
+        store.refreshFutureBusy(now: now)
+        try checkUnlinked(call())
         authorized = true
+        #expect(store.dayInput(now: now).future?.calendarChecked == false)
+        store.refreshFutureBusy(now: now)
+        try check(call())
         try await store.update(ProfilePatch(aiConsent: AIConsent(enabled: false)), now: now)
-        #expect(try events(call()).allSatisfy { $0["title"] == nil })
+        try check(call())
     }
 
-    @Test func callTitlesFitTheServerLimitWithoutSplittingCharacters() throws {
+    @MainActor @Test func futureCalendarMustBeReadEvenWhenEmptyAndManualBlocksSurviveDisconnection() throws {
         let now = try #require(Timestamp.parse("2026-12-15T13:00:00+09:00"))
-        let title = String(repeating: "あ", count: 79)
-        let events = ["いろ", "𠮷野"].map { BusyInterval(start: now, end: now.addingTimeInterval(600), title: title + $0) }
-        let day = DayInput(now: now, events: events, callTitleWindow: LifeBlockSchedule.planWindow(now: now))
-        #expect(day.events.compactMap(\.title) == [title + "い", title])
+        let sample = try #require(SampleData.store(server: SampleServer(now: now)))
+        var sources = sample.sources
+        var authorized = true
+        sources.calendarAvailable = { authorized }
+        sources.events = { _, _ in [] }
+        let store = Store(api: sample.api, database: sample.database, sources: sources)
+        store.refreshFutureBusy(now: now)
+        let before = try #require(store.dayInput(now: now).future)
+        #expect(before.calendarChecked == true)
+        #expect(before.busy.isEmpty)
+        let start = FutureBusy.window(now: now).lowerBound.addingTimeInterval(4 * 3600)
+        let end = start.addingTimeInterval(1800)
+        store.lifeBlocks = [LifeBlock(kind: .other, name: "アプリの予約", schedule: .once(start: start, end: end))]
+        authorized = false
+        let after = try #require(store.dayInput(now: now).future)
+        #expect(after.calendarChecked == false)
+        #expect(after.through == before.through)
+        #expect(after.busy == [FutureBusyInterval(start: start, end: end, noTaskOnly: true)])
     }
 
     @MainActor @Test func planAndUnconsentedCallKeepSleepReadingsAndEventTitlesOnDevice() throws {
@@ -165,7 +204,14 @@ struct CallStartInputTests {
         let input = store.dayInput(now: now)
         #expect(input.offerRest == true)
         let encoded = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(input)) as? [String: Any])
-        #expect(Set(encoded.keys) == ["now", "events", "offerRest", "rest", "dayStart"])
+        let allowed: Set<String> = ["now", "events", "offerRest", "rest", "dayStart", "omitCondition"]
+        #expect(Set(encoded.keys) == allowed)
+        #expect(encoded["omitCondition"] as? Bool == true)
+        let request = store.callStartInput(kind: .manual, now: now)
+        let body = try #require(JSONSerialization.jsonObject(with: APIClient.encoder.encode(request)) as? [String: Any])
+        #expect(Set(body.keys) == allowed.union(["kind", "localMemories"]))
+        #expect(body["omitCondition"] as? Bool == true)
+        #expect((body["localMemories"] as? [String])?.isEmpty == true)
         #expect(encoded["rest"] as? String == "unknown")
         #expect(encoded["dayStart"] as? String == "2026-12-14T22:30:00Z")
         let day = DayInput(now: now, events: [event], offerRest: input.offerRest == true)

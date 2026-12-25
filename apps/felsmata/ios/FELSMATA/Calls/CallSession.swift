@@ -33,7 +33,7 @@ final class CallSession: Identifiable {
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
-    var requiresPhoneReview: Bool { items.contains { !$0.canApply } }
+    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil } }
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
     private(set) var degradedNote: String?
@@ -67,7 +67,7 @@ final class CallSession: Identifiable {
         self.store = store
         phase = .review
         callID = pending.call.id
-        items = pending.items.compactMap { ReviewItem($0) }
+        items = store.reviewItems(pending.items, for: pending.call)
     }
 
     /// まとめが済んでいない通話を、端末に残した記録からやり直す。
@@ -253,9 +253,7 @@ final class CallSession: Identifiable {
             let input = CallFinishInput(conversationId: unfinished.conversationId, noted: noted,
                                         transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit))
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
-            items = finished.items.compactMap { item in
-                ReviewItem(item, blocks: store.lifeBlocks, readEvents: { [store] in store.sources.events($0, $1) })
-            }
+            items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil
@@ -280,12 +278,18 @@ final class CallSession: Identifiable {
         unfinished = nil
     }
 
+    func refreshPauseOption() {
+        guard !isApplying, !selectionLocked, let index = items.firstIndex(where: { $0.pause != nil }),
+              items[index].pause?.isCurrent(in: store) == false else { return }
+        items[index].pause = nil
+    }
+
     /// 項目がサーバーで変わっていたら読み直す。文字起こしが端末に残っていればまとめ直し、無ければ確かめていない項目を取り直す。
     private func reloadItems() async {
         guard unfinished == nil, let callID else { return await finish() }
         let pending = try? await store.api.pendingCalls()
         if let latest = pending?.calls.first(where: { $0.call.id == callID }) {
-            items = latest.items.compactMap { ReviewItem($0) } + items.filter { $0.localBlock != nil }
+            items = store.reviewItems(latest.items, for: latest.call) + items.filter { $0.localBlock != nil }
         }
     }
 
@@ -303,15 +307,21 @@ final class CallSession: Identifiable {
     /// 反映しないと決めた。全部を見送ったことをサーバーに伝える。届かなければ、通話の画面に確かめていない項目として残る。
     func skipAll() async {
         guard let callID, phase == .review, finishFailure == nil, !items.isEmpty,
-              !isApplying, !selectionLocked else { return }
+              !isApplying, !selectionLocked, !hasApplied else { return }
+        isApplying = true
+        defer { isApplying = false }
         let sent = try? await store.api.applyCall(callID, accepting: [])
-        if sent == nil { Self.logger.error("skip_failed") } else { forgetTranscript(callID) }
+        if sent == nil { Self.logger.error("skip_failed") } else {
+            hasApplied = true
+            forgetTranscript(callID)
+        }
         await store.refreshCalls()
     }
 
     func apply(fromWatch: Bool = false) async -> Bool {
         guard !fromWatch || !requiresPhoneReview else { return false }
         guard let callID, phase == .review, finishFailure == nil, !isApplying, !hasApplied else { return false }
+        refreshPauseOption()
         isApplying = true
         defer { isApplying = false }
         applyFailure = nil
@@ -325,8 +335,17 @@ final class CallSession: Identifiable {
                 }
                 acceptedReview = (selection, response)
             } catch {
-                applyFailure = APIClient.Failure.note(for: error)
-                if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") { await reloadItems() }
+                if (error as? APIClient.Failure) == .server(status: 409, code: "conflict"),
+                   items.contains(where: { $0.on && $0.isProgress }) {
+                    for index in items.indices where items[index].isProgress { items[index].on = false }
+                    applyFailure = "作業の状態が変わったため、進み具合の選択を外しました。ほかの項目を確認してください。"
+                } else {
+                    applyFailure = APIClient.Failure.note(for: error)
+                    if (error as? APIClient.Failure) == .server(status: 409, code: "call_items_changed") {
+                        await reloadItems()
+                        for index in items.indices where items[index].isProgress { items[index].pause?.selected = false }
+                    }
+                }
                 return false
             }
         }
@@ -347,6 +366,15 @@ final class CallSession: Identifiable {
         forgetTranscript(callID)
         if selection.ids.count == selection.rules.count, store.profile != nil { await store.refreshCalls() }
         else { await store.load() }
+        if let pause = selection.pause, !Task.isCancelled, !store.schedulingStopped {
+            if store.failed, pause.day == Timestamp.planDay(store.sources.now()) {
+                applyFailure = "進み具合は反映しました。タスクを読み込めなかったため、休止はまだです。もう一度保存してください。"
+                return false
+            }
+            if pause.isCurrent(in: store, afterApproval: true) {
+                await store.pauseForToday(pause.taskID, paused: true, on: pause.day)
+            }
+        }
         if !fromWatch, let start = selection.latestPlannedStart, start > .now {
             await store.updateReminderAccess(.plannedTask)
         }

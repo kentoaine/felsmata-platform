@@ -65,21 +65,33 @@ extension Store {
         return Date(timeIntervalSince1970: (end.timeIntervalSince1970 / 1800).rounded(.down) * 1800)
     }
 
-    func planRequestBody(now: Date, callTitleWindow: Range<Date>? = nil) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
-        var schedule = LifeBlockSchedule.plan(calendarEvents: events, blocks: lifeBlocks, now: now,
-                                              readEvents: { [sources] in sources.events($0, $1) })
-        let places = canSharePlace ? PlanningPlaces(now: now, reading: sources.currentPlace(), events: events,
-                                                   blocks: lifeBlocks, calendarAvailable: sources.calendarAvailable()) : nil
+    func planRequestBody(now: Date) -> (input: DayInput, schedule: LifeBlockSchedule.Plan) {
+        let available = sources.calendarAvailable()
+        let calendarEvents = available ? events : []
+        var schedule = LifeBlockSchedule.plan(calendarEvents: calendarEvents, blocks: lifeBlocks, now: now,
+                                              readEvents: { [sources] in available ? sources.events($0, $1) : [] })
+        let places = canSharePlace ? PlanningPlaces(now: now, reading: sources.currentPlace(), events: calendarEvents,
+                                                   blocks: lifeBlocks, calendarAvailable: available) : nil
         schedule.currentPlace = places?.current
         var input = DayInput(now: now, events: schedule.events, offerRest: Self.offerRest(metrics, now: now),
-                             routine: lifeRoutine, callTitleWindow: callTitleWindow, planningPlaces: places)
+                             routine: lifeRoutine, planningPlaces: places)
         input.rest = sharedRest(at: now)
+        let adjustment = recoveryAdjustment(at: now)
+        input.omitCondition = adjustment.omit ? true : nil
+        input.easeForNow = adjustment.ease ? true : nil
         input.dayStart = Self.dayStart(metrics, now: now)
         input.tiredAt = replies.tiredAt(at: now)
         input.lighterUntil = replies.lighterUntil(at: now)
-        let declined = replies.declinedActions(at: now)
+        let declined = replies.exclusions(for: tasks, at: now)
         input.declined = declined.isEmpty ? nil : declined
-        if lookahead.planDay == Timestamp.planDay(now) { input.future = lookahead.future }
+        if lookahead.planDay == Timestamp.planDay(now), let future = lookahead.future {
+            if available {
+                input.future = future
+            } else {
+                input.future = FutureBusy.input(calendarEvents: [], blocks: lifeBlocks, now: now)
+                input.future?.calendarChecked = false
+            }
+        }
         return (input, schedule)
     }
 
@@ -95,10 +107,8 @@ extension Store {
     }
 
     func callStartInput(kind: CallKind, now: Date = .now) -> CallStartInput {
-        let canRead = sources.calendarAvailable()
-        let titleWindow = canRead && profile?.allowsAdditionalAI == true ? LifeBlockSchedule.planWindow(now: now) : nil
-        let (day, schedule) = planRequestBody(now: now, callTitleWindow: titleWindow)
-        let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: canRead ? events : [], now: now)
+        let (day, schedule) = planRequestBody(now: now)
+        let topics = Self.memoryTopics(tasks: tasks, planDate: plan?.date, events: sources.calendarAvailable() ? events : [], now: now)
         let memories = (try? memory.search(kind.memoryQuery, topics: topics, now: now)) ?? []
         let calendar = Timestamp.planCalendar
         let taskOnly = Set(lifeBlocks.filter { $0.blocksTasks && !$0.blocksCalls }.map(\.id))

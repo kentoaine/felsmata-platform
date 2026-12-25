@@ -82,13 +82,24 @@ struct APIClient: Sendable {
         _ = try await perform("DELETE", path, body: nil)
     }
 
-    private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30) async throws -> Data {
+    func introductionSpeech(_ id: UUID, topic: String?) async throws -> Data {
+        struct Input: Encodable { let topic: String? }
+        return try await perform("POST", "/v1/mcp/introductions/\(id.uuidString)/speech",
+                                 body: Self.encoder.encode(Input(topic: topic)), timeout: 14, audio: true)
+    }
+
+    private func perform(_ method: String, _ path: String, body: Data?, timeout: TimeInterval = 30,
+                         audio: Bool = false) async throws -> Data {
         let uuid = /[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}/
         let normalizedPath = path.replacing(uuid) { $0.output.lowercased() }
         guard let url = URL(string: normalizedPath, relativeTo: baseURL) else { throw Failure.notConfigured }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.timeoutInterval = timeout
+        if audio {
+            request.setValue("audio/mpeg", forHTTPHeaderField: "Accept")
+            request.cachePolicy = .reloadIgnoringLocalCacheData
+        }
         request.setValue("Bearer \(try await accessToken())", forHTTPHeaderField: "Authorization")
         if let body {
             let jsonUUIDValue = Regex {
@@ -108,6 +119,9 @@ struct APIClient: Sendable {
                 throw Failure.signedOut(response: UnauthorizedResponse(rawValue: code) ?? .unspecified)
             }
             throw Failure.server(status: response.statusCode, code: code)
+        }
+        if audio, response.mimeType?.lowercased() != "audio/mpeg" || data.isEmpty || data.count > 512_000 {
+            throw Failure.server(status: response.statusCode, code: "invalid_audio")
         }
         return data
     }

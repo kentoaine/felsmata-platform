@@ -27,13 +27,13 @@ it("既定では日本時間の今日0時と重なる会議から、時刻とID�
   expect(await res.json()).toEqual({ meetings: Array.from({ length: 100 }, () => row), has_more: true });
   expect(db.mock.calls.map(([url]) => [url.pathname, Object.fromEntries(url.searchParams)])).toEqual([
     ["/rest/v1/fm_group_meetings", {
-      select: "id,group_id,title,start_at,end_at,meeting_url,created_by,created_at,updated_at,participants:fm_group_meeting_participants(user_id)",
+      select: "id,group_id,title,start_at,end_at,meeting_url,created_by,created_at,updated_at,participants:fm_group_meeting_participants(*)",
       group_id: `eq.${groupId}`, end_at: "gt.2026-12-18T15:00:00.000Z", order: "start_at.asc,id.asc", limit: "101", offset: "0",
     }],
   ]);
 });
 
-it("期間は開始を含み終了を含まず、参加者はIDだけ返す", async () => {
+it("期間は開始を含み終了を含まず、出欠の列がないDBでも参加者のIDを返す", async () => {
   const db = fakeDb([{ ...row, extra: true, participants: [{ user_id: member, extra: true }] }]);
   const query = new URLSearchParams({ from: fields.start_at, to: fields.end_at, limit: "1", offset: "4" });
   const res = await request("GET", `${base}?${query.toString()}`);
@@ -41,6 +41,60 @@ it("期間は開始を含み終了を含まず、参加者はIDだけ返す", as
   expect(db.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toMatchObject([{
     end_at: "gt.2026-12-19T00:00:00.000Z", start_at: "lt.2026-12-19T01:00:00.000Z", limit: "2", offset: "4",
   }]);
+});
+
+it("一覧と個別取得で、参加者のIDと回答だけを返し、未回答と欠席を区別する", async () => {
+  const participants = [{ user_id: member, attendance: "declined" }, { user_id: userId, attendance: null }];
+  fakeDb([{ ...row, participants: participants.map(person => ({ ...person, required_status: "active", extra: true })) }]);
+  const expected = { ...row, participants };
+  expect(await (await request("GET", base)).json()).toEqual({ meetings: [expected], has_more: false });
+  expect(await (await request("GET", item)).json()).toEqual(expected);
+});
+
+it.each(["declined", null])("読み直した時の出欠が %s の場合だけ更新する", async previous => {
+  const db = fakeDb([]);
+  const res = await request("PUT", item + "/attendance", { attendance: "async", previous });
+  expect(res.status).toBe(404);
+  const [url, init] = db.mock.calls[0] ?? [];
+  expect(url?.searchParams.get("attendance")).toBe(previous === null ? "is.null" : "eq." + previous);
+  expect(init?.body).toEqual(JSON.stringify({ attendance: "async" }));
+});
+
+it.each(["attending", "declined", "async", null])("本人の出欠 %s だけを会議とチームで絞って保存する", async attendance => {
+  const db = fakeDb([{ attendance, extra: true }]);
+  const res = await request("PUT", item + "/attendance", { attendance });
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Cache-Control")).toBe("no-store");
+  expect(await res.json()).toEqual({ attendance });
+  expect(db.mock.calls.map(([url, init]) => [url.pathname, init.method, Object.fromEntries(url.searchParams), init.body])).toEqual([
+    ["/rest/v1/fm_group_meeting_participants", "PATCH", {
+      group_id: `eq.${groupId}`, meeting_id: `eq.${id}`, user_id: `eq.${userId}`, select: "attendance",
+    }, JSON.stringify({ attendance })],
+  ]);
+});
+
+it("出欠には本人以外の指定、理由、付随情報や不明な回答を受け付けない", async () => {
+  const db = fakeDb();
+  const path = item + "/attendance";
+  for (const body of [{}, { attendance: false }, { attendance: "unknown" }, { attendance: "declined", user_id: member },
+    { attendance: "async", reason: "other" }, { attendance: null, notify: true }, { attendance: "attending", participant_ids: [] }]) {
+    const res = await request("PUT", path, body);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "invalid_input" });
+  }
+  for (const target of [base + "/bad/attendance", path + "?user_id=" + member]) {
+    expect((await request("PUT", target, { attendance: "declined" })).status).toBe(400);
+  }
+  expect((await request("PATCH", item, { attendance: "declined" })).status).toBe(400);
+  expect(db).not.toHaveBeenCalled();
+});
+
+it("回答できる行がなければ参加者を追加せず404を返す", async () => {
+  const db = fakeDb();
+  const res = await request("PUT", item + "/attendance", { attendance: "declined" });
+  expect(res.status).toBe(404);
+  expect(await res.json()).toEqual({ error: "not_found" });
+  expect(db).toHaveBeenCalledOnce();
 });
 
 it("一覧の期間外でもチームと会議の両方を指定して1件を読む", async () => {

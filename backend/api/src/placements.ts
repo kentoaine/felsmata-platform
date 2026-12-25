@@ -17,15 +17,17 @@ const sample = z.object({
   kind: z.enum(["started", "completed", "not_now", "lighter"]), load: taskRow.shape.load,
   reason: z.enum(["no_time", "wrong_place", "not_feeling"]).nullable(),
   place_kind: placeKind.nullable(), active_seconds: z.int().nonnegative().nullable(),
+  undated: z.boolean().optional(),
 }).transform((row): PlacementSample => ({
   taskId: row.task_id, actionId: row.action_id, at: row.at, load: row.load, kind: row.kind,
   reason: row.reason ?? undefined, place: row.place_kind ?? undefined, activeSeconds: row.active_seconds ?? undefined,
+  undated: row.undated,
 }));
 
 export async function loadPlacementHabit(db: Db, now: number, timeZone: string): Promise<PlacementHabit> {
   const since = new Date(now - PLACEMENT_HISTORY_DAYS * 86400000).toISOString();
   try {
-    const samples = await db.selectAll("fm_action_history", "select=task_id,action_id,at,kind,load,reason,place_kind,active_seconds"
+    const samples = await db.selectAll("fm_action_history", "select=task_id,action_id,at,kind,load,reason,place_kind,active_seconds,undated"
       + `&at=gt.${since}&at=lte.${new Date(now).toISOString()}&order=at.desc,id.asc`, sample, AbortSignal.timeout(2500));
     return placementHabit({ now, timeZone, samples });
   } catch (error) {

@@ -1,5 +1,6 @@
 import type { ActionPlace, ActionWork, Demand } from "../action-work.js";
 import type { FreeWindow } from "../focus-blocks.js";
+import type { PlacementHabit } from "../placement-habit.js";
 
 export type Band = 0 | Demand;
 export type Rest = "usual" | "short" | "very_short" | "unknown";
@@ -32,6 +33,7 @@ export interface EngineInput {
   places?: (FreeWindow & { kind: ActionPlace | "other" })[];
   doneMinutesToday: number;
   doneHeavyMinutesToday: number;
+  undatedToday?: PlacementHabit["undatedToday"];
   times: Partial<Record<Demand, {
     suits: (FreeWindow & { source?: "time" | "place" })[];
     avoid: FreeWindow[];

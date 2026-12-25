@@ -8,7 +8,7 @@ function partitionByPeriod(tasks: readonly Task[], monday: number, days: number)
   const offset = (date: string) => Date.parse(date) / dayMs - monday;
   const undated: Task[] = [];
   const visible: { task: Task; start: number; end: number }[] = [];
-  let outOfRangeCount = 0;
+  const outOfRange: Task[] = [];
   for (const task of tasks) {
     if (!task.dueAt) {
       undated.push(task);
@@ -17,9 +17,9 @@ function partitionByPeriod(tasks: readonly Task[], monday: number, days: number)
     const start = Math.max(0, offset(task.startAt || task.dueAt));
     const end = Math.min(days, offset(task.dueAt) + 1);
     if (start < end) visible.push({ task, start, end });
-    else outOfRangeCount++;
+    else outOfRange.push(task);
   }
-  return { visible, undated, outOfRangeCount };
+  return { visible, undated, outOfRange };
 }
 
 export function layoutTimeline(tasks: readonly Task[], members: readonly RowMember[], scale: Scale, today: Date) {
@@ -28,7 +28,7 @@ export function layoutTimeline(tasks: readonly Task[], members: readonly RowMemb
   const todayIndex = (today.getDay() + 6) % 7;
   const monday = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / dayMs - todayIndex;
   const ticks = Array.from({ length: days / step }, (_, i) => new Date((monday + i * step) * dayMs));
-  const { visible, undated, outOfRangeCount } = partitionByPeriod(tasks, monday, days);
+  const { visible, undated, outOfRange } = partitionByPeriod(tasks, monday, days);
   const spans = visible.map(({ task, start, end }) => {
     const point = !task.startAt;
     const labelOutside = point || (end - start) / days < 0.08;
@@ -49,5 +49,5 @@ export function layoutTimeline(tasks: readonly Task[], members: readonly RowMemb
     });
     return { member, items };
   });
-  return { days, todayIndex, ticks, rows, undated, outOfRangeCount };
+  return { days, todayIndex, ticks, rows, undated, outOfRange, outOfRangeCount: outOfRange.length };
 }

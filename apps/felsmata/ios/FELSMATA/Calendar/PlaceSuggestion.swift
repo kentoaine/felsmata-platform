@@ -29,6 +29,7 @@ struct PlaceSuggestion: Identifiable, Equatable {
         let trigger: Trigger
         let place: PlaceTag
         let nextEventAt: Date?
+        var pausedTaskIds: [UUID]?
     }
 
     enum Reaction: String, Encodable { case accepted, declined }

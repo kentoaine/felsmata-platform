@@ -293,7 +293,7 @@ struct AppRoot: View {
                     } else if store.needsOnboarding {
                         OnboardingView()
                     } else {
-                        RootView()
+                        RootView().modifier(ForegroundRecovery())
                     }
                 }
                 .fullScreenCover(isPresented: Binding(get: { store.showsFocus }, set: { showing in
@@ -351,6 +351,13 @@ struct RootView: View {
             TasksView()
                 .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(AppTab.tasks)
+            NavigationStack {
+                ConditionView()
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+            }
+            .tabItem { Label("コンディション", systemImage: "waveform.path.ecg") }
+            .tag(AppTab.condition)
             CallView()
                 .tabItem { Label("通話", systemImage: "phone") }
                 .tag(AppTab.call)

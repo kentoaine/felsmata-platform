@@ -9,6 +9,11 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const material = { kind: "slides", phase_key: "material", multiplier: 1, skip: true, source: "call", updated_at: now };
 const correction = { ...material, phase_key: "@actuals", multiplier: 1.6, skip: false, source: "actuals" };
 const modelPhase = ({ key, name, todo, steps }: TaskPhaseSpec) => ({ key, name, todo, steps });
+const allStages = (kind: string, title: string) => {
+  if (kind === "exam") return "試験勉強、持ち込み可";
+  if (kind === "social_post") return "SNS投稿の確認を依頼してから予約投稿する";
+  return title;
+};
 const actions = (count: number) => Array.from({ length: count }, (_, i) => action(`a${String(i)}`, `設問${String(i)}に答える`));
 const pairs = (count: number) => Array.from({ length: count }, (_, i) => {
   const key = `g${String(i)}`;
@@ -18,11 +23,12 @@ const pairs = (count: number) => Array.from({ length: count }, (_, i) => {
 describe("タスクの一括分解", () => {
   it.each(TASK_KINDS)("種類 %s の工程と行動の手本を渡し、時間と負荷を外して量は未入力のままにする", async kind => {
     const state = setup({ answer: { ...simple, kind } });
-    const response = await state.post("/tasks", { title: "草案を出す", kind });
+    const title = allStages(kind, "草案を出す");
+    const response = await state.post("/tasks", { title, kind });
     expect(response.status).toBe(201);
     expect(await response.json()).toMatchObject({ kind, quantity: null, decompose_failed: false, goal: simple.goal });
     expect(state.modelInput().input).toEqual({
-      title: "草案を出す", goal: "", kind, quantity: null,
+      title, goal: "", kind, quantity: null,
       phases: taskKindSpec(kind).phases.map(modelPhase),
     });
     expect(state.model).toHaveBeenCalledOnce();
@@ -96,7 +102,7 @@ describe("タスクの一括分解", () => {
   it.each(TASK_KIND_TABLE)("自動分類した $kind の工程をゴールに使う", async ({ kind, label, phases }) => {
     const nodes = phases.flatMap(({ key, name }) => [goal(key, name, null, key), action("do_" + key, name, key)]);
     const state = setup({ answer: { ...simple, kind, nodes } });
-    const result = await (await state.post("/tasks", { title: label })).json<TaskWithTree>();
+    const result = await (await state.post("/tasks", { title: allStages(kind, label) })).json<TaskWithTree>();
     expect(result.kind).toBe(kind);
     expect(result.fm_task_nodes.filter(n => !n.is_action).map(n => n.phase_key)).toEqual(phases.map(p => p.key));
   });

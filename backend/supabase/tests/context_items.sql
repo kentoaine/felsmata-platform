@@ -228,6 +228,50 @@ begin
 end
 $$;
 
+do $$
+declare
+  owned uuid := md5('target-task')::uuid;
+  goal uuid := md5('target-goal')::uuid;
+  action uuid := md5('target-action')::uuid;
+  owner_id uuid := md5('context-owner')::uuid;
+  token text := md5('context-1');
+  r jsonb;
+  version_read timestamptz;
+begin
+  insert into public.fm_tasks(id, user_id, title, status) values (owned, owner_id, '発表の資料', 'open');
+  insert into public.fm_task_nodes(id, user_id, task_id, title, is_action, done_criteria)
+    values (goal, owner_id, owned, '根拠を集める', false, '出典を示せる');
+  insert into public.fm_task_nodes(id, user_id, task_id, parent_id, position, title, is_action) values
+    (action, owner_id, owned, goal, 0, '論文を選ぶ', true),
+    (md5('target-sibling')::uuid, owner_id, owned, goal, 1, '別の行動', true);
+  set local role anon;
+  if public.fm_mcp_preparation_target(md5('context-3'), action, null) is distinct from '{"error":"insufficient_scope"}'::jsonb
+    then raise exception '予定だけの接続から一歩の依頼を読めた'; end if;
+  if public.fm_mcp_preparation_target(md5('context-5'), action, null) is distinct from '[]'::jsonb
+    or public.fm_mcp_preparation_target(token, goal, null) is distinct from '[]'::jsonb
+    then raise exception '他人の一歩か未完了の行動でないものを返した'; end if;
+  r := public.fm_mcp_preparation_target(token, action, null);
+  if jsonb_array_length(r) <> 1 or r#>>'{0,id}' is distinct from owned::text
+    or jsonb_array_length(r#>'{0,nodes}') <> 2 or r#>>'{0,nodes,0,id}' is distinct from goal::text
+    or r#>>'{0,nodes,1,id}' is distinct from action::text or r::text ~ '別の行動|user_id|planned_at|prep_requested'
+    then raise exception '選んだ枝の範囲が違う'; end if;
+  version_read := (r#>>'{0,updated_at}')::timestamptz;
+  if version_read is null or public.fm_mcp_preparation_target(token, action, version_read) <> '[]'::jsonb
+    then raise exception '版が合わない'; end if;
+  if public.fm_mcp_attach_preparation(token, owned, action, '古い資料', '{}', version_read - interval '1 second')->>'status' is distinct from 'stale'
+    or public.fm_mcp_attach_preparation(md5('context-3'), owned, action, '資料', '{}', version_read) is distinct from '{"error":"insufficient_scope"}'::jsonb
+    then raise exception '許可か版が違う資料が届いた'; end if;
+  if public.fm_mcp_attach_preparation(token, owned, action, '選んだ資料', '{}', version_read)->>'status' is distinct from 'saved'
+    then raise exception '選んだ資料を保存できなかった'; end if;
+  if public.fm_mcp_preparation_target(token, action, null) <> '[]'::jsonb
+    or public.fm_mcp_attach_preparation(token, owned, action, '遅れて届いた資料', '{}', version_read)->>'status' is distinct from 'stale'
+    then raise exception '他の接続が資料を上書きした'; end if;
+  reset role;
+  if (select summary from public.fm_task_preparations where node_id = action) is distinct from '選んだ資料'
+    then raise exception '本人が選んだ資料が変わった'; end if;
+end
+$$;
+
 -- 貼り付けは処理済みの印・Inbox・候補を一緒に確定し、2回目は何も増やさない。
 do $$
 declare

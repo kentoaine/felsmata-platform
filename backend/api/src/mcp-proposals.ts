@@ -2,7 +2,7 @@ import { z } from "zod";
 import { hasAIConsent } from "./ai-consent";
 import { sha256Hex } from "./hash";
 import { withinDeadline } from "./http";
-import { externalField, materialUrl, safeMaterial, taskContent } from "./mcp-content";
+import { externalField, materialUrl, taskContent } from "./mcp-content";
 import type { ToolContext } from "./mcp-tools";
 import { profileRow, taskOrigin } from "./models";
 import { cacheRow, embedMissingQueries, hashQueries } from "./query-embeddings";
@@ -14,7 +14,7 @@ const candidate = z.strictObject({
   due_at: z.iso.datetime({ offset: true }).optional().describe("明示された締切だけ。ISO 8601、オフセット付き"),
   origin: z.strictObject({
     kind: taskOrigin.shape.kind,
-    label: externalField(80).refine(safeMaterial).describe("出どころの表示名。例「メール: 研究室の連絡」"),
+    label: externalField(80).refine(taskContent).describe("出どころの表示名。例「メール: 研究室の連絡」"),
     excerpt: externalField(300).optional().describe("本人が担当する根拠に限った短い抜粋"),
     url: materialUrl.optional().describe("元の資料への https リンク"),
   }),
@@ -38,7 +38,7 @@ async function cleanCandidate(value: unknown) {
   const { origin, reference, ...task } = parsed.data;
   return {
     ...task,
-    origin: { ...origin, excerpt: origin.excerpt && safeMaterial(origin.excerpt) ? origin.excerpt : undefined },
+    origin: { ...origin, excerpt: origin.excerpt && taskContent(origin.excerpt) ? origin.excerpt : undefined },
     reference_hash: reference && await sha256Hex(reference),
   };
 }
@@ -49,7 +49,7 @@ const contextRow = profileRow.pick({ ai_consent_version: true, ai_consent_at: tr
 
 async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolContext, inputs: string[]) {
   if (!env.SARASHINA_API_KEY?.trim()) return;
-  const titles = new Set(inputs.map(titleKey).filter(safeMaterial));
+  const titles = new Set(inputs.map(titleKey).filter(taskContent));
   if (!titles.size) return;
   return withinDeadline(5000, async signal => {
     const context = await db.rpc("fm_mcp_proposal_context", {
@@ -58,7 +58,7 @@ async function proposalQueries({ db, tokenHash, env, reserveQueries }: ToolConte
     if (!context || !hasAIConsent(context)) return;
     for (const text of context.titles) {
       const title = titleKey(text);
-      if (safeMaterial(title)) titles.add(title);
+      if (taskContent(title)) titles.add(title);
     }
     const queries = await hashQueries([...titles]);
     const values = await embedMissingQueries(env, queries, context.cached, signal, reserveQueries);

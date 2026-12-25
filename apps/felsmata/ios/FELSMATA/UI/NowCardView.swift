@@ -26,6 +26,18 @@ struct NowCardView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.text2)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                let now = store.sources.now()
+                if let id = store.replies.lastPause, let task = store.task(id),
+                   store.replies.isPaused(task, at: now), store.canChangePause(for: task, at: now) {
+                    Button {
+                        Task { await store.pauseForToday(id, paused: false, on: Timestamp.planDay(now)) }
+                    } label: {
+                        Label("今日の候補に戻す", systemImage: "arrow.uturn.backward")
+                            .font(.subheadline.weight(.medium))
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityHint(task.title)
+                }
             }
         }
     }
@@ -46,20 +58,23 @@ struct NowCardView: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Label("\(piece.minutes)分", systemImage: "timer").monospacedDigit()
-                if piece.part.more { Text(HomeCopy.more).foregroundStyle(Theme.text2) }
+                if let progress = node?.progressText {
+                    Text(progress).foregroundStyle(Theme.text2)
+                } else if piece.part.more { Text(HomeCopy.more).foregroundStyle(Theme.text2) }
             }
             .font(.subheadline.weight(.semibold))
             .padding(.top, 4)
         }
         .accessibilityElement(children: .combine)
-        Text(HomeCopy.reason(piece, dueAt: task?.dueAt, sleep: store.capacity.sleep, now: store.sources.now()))
-            .font(.subheadline)
-            .foregroundStyle(Theme.text2)
-            .fixedSize(horizontal: false, vertical: true)
-        if task?.preparation(for: piece.actionId) != nil {
-            Label(HomeCopy.prepared, systemImage: "doc.text")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(Theme.lavender)
+        if !piece.reasons.isEmpty || task?.dueAt != nil {
+            Text(HomeCopy.reason(piece, dueAt: task?.dueAt, sleep: store.capacity.sleep, now: store.sources.now()))
+                .font(.subheadline)
+                .foregroundStyle(Theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if let node, node.awaitingPreparation || node.preparation != nil || task?.preparation != nil {
+            PreparationLink(node: node, general: task?.preparation)
+                .id(node.id)
         }
         if starting {
             PrimaryButton(HomeCopy.start, symbol: "play.fill") { store.startNow(piece) }
@@ -75,8 +90,28 @@ struct NowCardView: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return layout {
             Button { Task { await store.declineNow(piece) } } label: { ReplyLabel(HomeCopy.notNow) }
+                .accessibilityHint("今の一歩を1時間見送ります")
             Button { Task { await store.lightenNow(piece) } } label: { ReplyLabel(HomeCopy.lighter) }
-            Button { Task { await store.feel(.tired(at: store.sources.now())) } } label: { ReplyLabel(HomeCopy.tired) }
+            Menu {
+                let now = store.sources.now()
+                if let task = store.task(piece.taskId), store.canChangePause(for: task, at: now) {
+                    Button {
+                        Task {
+                            guard store.nowCard.piece == piece else { return }
+                            await store.pauseForToday(task.id, paused: true, on: Timestamp.planDay(now))
+                        }
+                    } label: { Label("このタスクは今日はここまで", systemImage: "pause.circle") }
+                }
+                Button { Task { await store.feel(.tired(at: store.sources.now())) } } label: {
+                    Label("疲れたので15分休む", systemImage: "cup.and.saucer")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.headline)
+                    .frame(width: 48, height: 48)
+                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+            }
+            .accessibilityLabel("今日はここまで・休憩")
         }
         .buttonStyle(.plain)
     }

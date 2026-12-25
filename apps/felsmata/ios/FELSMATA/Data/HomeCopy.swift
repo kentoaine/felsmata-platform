@@ -5,8 +5,7 @@ enum HomeCopy {
     static let start = "始める"
     static let startEarly = "今から始める"
     static let notNow = "今は無理"
-    static let lighter = "軽いのに"
-    static let tired = "疲れた"
+    static let lighter = "軽くする"
     static let endRest = "休みを終える"
     static let addTask = "追加する"
     static let seeTasks = "タスクを見る"
@@ -19,12 +18,13 @@ enum HomeCopy {
     static let openCall = "頭の中を話す"
     static let questionBody = "\(questionCall)・30秒"
 
-    static func line(for card: NowCard) -> String {
+    static func line(for card: NowCard, deadlineAtRisk: Bool = false) -> String {
         switch card {
         case .start: "まずは1つ、始めよう。"
         case .wait: "次まで、ひと息。"
         case .rest: "少し休もう。"
         case .windDown: "そろそろ、寝る準備。"
+        case .clear(true) where deadlineAtRisk: "締切の見通しを確認しよか。"
         case .clear(let hasOpenTasks): hasOpenTasks ? "今日の分は、ここまで。" : "今日は何をしよう？"
         case .failed: "つながらない。あとでもう一度。"
         case .loading: "今日を組んでいるところ。"
@@ -93,7 +93,7 @@ enum HomeCopy {
     static func shortage(_ outlook: DayDecision.Outlook, title: String, now: Date) -> (title: String, detail: String) {
         guard outlook.outlook != .overdue else { return (title, "締切を過ぎています") }
         let amount = "\(outlook.estimated ? "およそ" : "")\(ClockTime.duration(minutes: outlook.shortageMinutes))"
-        return ("\(title): \(deadline(outlook.dueDate, now: now))まで", "あと\(amount)足りない")
+        return ("\(title): \(deadline(outlook.dueDate, now: now))まで", "余裕をみると、あと\(amount)必要")
     }
 
     static func remedy(_ remedy: DayDecision.Outlook.Remedy) -> (label: String, symbol: String) {
@@ -120,12 +120,24 @@ enum HomeCopy {
 
 /// 計画を組み直した前後の違いを1行にする。
 enum PlanChange {
-    static func line(from before: DayPlanDTO, to after: DayPlanDTO, now: Date) -> String {
-        guard let old = before.decision?.blocks, let new = after.decision?.blocks else { return "計画はそのまま" }
+    static func line(from before: DayPlanDTO, to after: DayPlanDTO, now: Date, taskID: UUID? = nil) -> String {
+        guard let previousBlocks = before.decision?.blocks, let blocks = after.decision?.blocks else { return "計画の変更は確認できません" }
+        let old = previousBlocks.filter { taskID == nil || $0.taskId == taskID }
+        let new = blocks.filter { taskID == nil || $0.taskId == taskID }
         let previous = first(old), current = first(new)
         let removed = previous.filter { current[$0.key] == nil }.values.sorted { $0.start < $1.start }
         if let piece = removed.first {
+            if !new.contains(where: { $0.taskId == piece.taskId }),
+               let day = after.spread?.first(where: { $0.taskId == piece.taskId })?.days.first(where: {
+                   $0.date > after.date && (($0.actionCount ?? 0) > 0 || ($0.minutes ?? 0) > 0)
+               }), let date = Timestamp.date(day: day.date, calendar: Timestamp.planCalendar) {
+                let when = TaskMapping.dueText(date, now: now, calendar: Timestamp.planCalendar)
+                return "「\(piece.title)」のタスクは\(when)に再開予定"
+            }
             return "「\(piece.title)」\(removed.count > 1 ? "ほか\(removed.count - 1)つ" : "")は今日から外した"
+        }
+        if let added = current.values.filter({ previous[$0.actionId] == nil }).min(by: { $0.start < $1.start }) {
+            return "「\(added.title)」を今日の計画に追加"
         }
         let kept = previous.values.sorted { $0.start < $1.start }.compactMap { piece in current[piece.actionId].map { (piece, $0) } }
         if let (_, moved) = kept.first(where: { abs($1.start - $0.start) >= 30 * 60_000 }) {

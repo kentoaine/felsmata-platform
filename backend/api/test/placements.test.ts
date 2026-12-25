@@ -88,7 +88,7 @@ describe("POST /v1/tasks の日時", () => {
 });
 
 function planRequests(open: TaskWithSteps[], options: {
-  failingWrite?: string; dayProfile?: typeof profile;
+  failingWrite?: string; dayProfile?: typeof profile; lowRecovery?: boolean;
   actuals?: { task_kind: string; estimated_minutes: number; actual_seconds: number }[];
 } = {}) {
   const reads: { path: string; query: URLSearchParams }[] = [];
@@ -99,7 +99,8 @@ function planRequests(open: TaskWithSteps[], options: {
     if (init.method === "GET") {
       reads.push({ path, query: searchParams });
       const rows = path === "fm_tasks" ? open : path === "fm_profiles" ? [options.dayProfile ?? profile]
-        : path === "fm_condition_daily" ? [{ day: date, level: "good", score: 80 }] : [];
+        : path === "fm_condition_daily" ? [{ day: date, level: "good", score: 80,
+          ...(options.lowRecovery ? { recovery_band: "low" } : {}) }] : [];
       return Promise.resolve(Response.json(rows));
     }
     if (path === "rpc/fm_action_actuals") return Promise.resolve(Response.json(options.actuals ?? []));
@@ -113,6 +114,37 @@ function planRequests(open: TaskWithSteps[], options: {
   const request = api(db);
   return { reads, writes, request, today: (at = now, fields: object = {}) => request("/v1/plan/today", "POST", { now: at, events: [], sleep: [], ...fields }) };
 }
+
+it("一時的な配慮は今回の計画だけに使い、日次の段階と重ねて抑えない", async () => {
+  const loads = async (daily: boolean, temporary: boolean, missing = false) => {
+    const q = planRequests([task], { lowRecovery: daily });
+    const response = await q.today(now, { rest: "usual", easeForNow: temporary, omitCondition: missing });
+    expect(response.status).toBe(200);
+    const result = await response.json<DayPlan>();
+    expect(q.writes.some(row => row.path === "fm_condition_daily")).toBe(false);
+    expect(JSON.stringify([q.writes, result])).not.toContain("easeForNow");
+    expect(result.hasConditionToday).toBe(!missing);
+    return result.decision.limitMinutes;
+  };
+  const regular = await loads(false, false);
+  const one = await loads(false, true);
+  expect(one).toBeLessThan(regular);
+  expect(await loads(true, true)).toBe(one);
+  expect(await loads(true, false)).toBe(one);
+  expect(await loads(false, true, true)).toBe(one);
+  expect(await loads(false, false)).toBe(regular);
+  expect((await planRequests([task]).today(now, { easeForNow: 45 })).status).toBe(400);
+});
+
+it("当日が欠測に変わった端末の計画では古い余力を使わず、ほかの端末の記録を消さない", async () => {
+  const missing = planRequests([task]);
+  const day = await (await missing.today(now, { omitCondition: true })).json<DayPlan>();
+  expect(day.hasConditionToday).toBe(false);
+  expect(missing.reads.concat(missing.writes).some(row => row.path === "fm_condition_daily")).toBe(false);
+  const original = await (await planRequests([task]).today()).json<DayPlan>();
+  expect(original.hasConditionToday).toBe(true);
+  expect(original.level).toBe("good");
+});
 
 describe("POST /v1/calls の端末で確かめる空き", () => {
   const at = (time: string, day = date) => `${day}T${time}:00+09:00`;
@@ -202,19 +234,17 @@ describe("POST /v1/plan/today の食事と支度", () => {
     return response.json();
   }
 
-  it("食事と支度を省いた要求でも旧版が読め、予定の前の余白を空ける", async () => {
+  it("食事と支度を省いた旧版でも、予定前の余白を守って一歩を予定後にまとめる", async () => {
     const { today } = planRequests([noSteps]);
     expect(oldDayPlan.parse(await readPlan(today(morning, { events })))).toEqual({
       date, level: "good", hasConditionToday: true, events, actionCount: 1,
-      nextAction: { taskId: noSteps.id, nodeId: noSteps.id, title: noSteps.title, start: Date.parse("2026-12-07T08:00:00+09:00") },
+      nextAction: { taskId: noSteps.id, nodeId: noSteps.id, title: noSteps.title, start: Date.parse("2026-12-07T10:10:00+09:00") },
       blocks: [
-        { kind: "focus", start: Date.parse("2026-12-07T08:00:00+09:00"), end: Date.parse("2026-12-07T08:15:00+09:00"),
-          taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title },
-        { kind: "focus", start: Date.parse("2026-12-07T08:35:00+09:00"), end: Date.parse("2026-12-07T08:45:00+09:00"),
+        { kind: "focus", start: Date.parse("2026-12-07T10:10:00+09:00"), end: Date.parse("2026-12-07T10:35:00+09:00"),
           taskId: noSteps.id, stepId: noSteps.id, title: noSteps.title },
       ],
       windDownAt: "2026-12-07T23:00:00+09:00", bedtimeAt: "2026-12-08T00:00:00+09:00", sleepDebtMinutes: 0,
-      pacing: { eased: false, maxFocusBlocks: 15, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 },
+      pacing: { eased: false, maxFocusBlocks: 9, breakMinutes: 10, longBreakMinutes: 10, longBreakEvery: 2 },
     });
   });
 
@@ -579,8 +609,7 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
           days: [date, "2026-12-08", "2026-12-09"].map(d => ({ date: d, minutes: 25, actionCount: 1 })) },
         { taskId, dueAt: dated.due_at, remainingMinutes: 50, unplacedMinutes: 0, horizonComplete: true,
           remainingActions: 2, todayActions: 1, unplacedActions: 0,
-          days: [{ date, minutes: 25, actionCount: 1 }, { date: "2026-12-08", minutes: 15, actionCount: 1 },
-            { date: "2026-12-09", minutes: 10, actionCount: 0 }] },
+          days: [{ date, minutes: 25, actionCount: 1 }, { date: "2026-12-08", minutes: 25, actionCount: 1 }] },
       ],
     });
   });
@@ -594,11 +623,11 @@ describe("POST /v1/plan/today の抑える日と先の予定", () => {
     expect(saved).toHaveProperty("p_placements.0.task_id", taskId);
     expect(saved).toHaveProperty("p_assignments.0.task_id", taskId);
     expect(saved).toHaveProperty("p_assignments.0.action_count", 1);
-    expect(saved).toHaveProperty("p_assignments.0.minutes", 15);
-    expect(saved).toHaveProperty("p_assignments.1.minutes", 10);
-    expect(saved).toHaveProperty("p_assignments.1.action_count", 0);
+    expect(saved).toHaveProperty("p_assignments.length", 1);
+    expect(saved).toHaveProperty("p_assignments.0.plan_date", "2026-12-08");
+    expect(saved).toHaveProperty("p_assignments.0.minutes", 25);
+    expect(saved).toHaveProperty("p_assignments.0.actions.length", 1);
     expect(saved).toHaveProperty("p_assignments.0.actions.0.action_id", stepIds[1]);
-    expect(saved).toHaveProperty("p_assignments.1.actions.0.action_id", stepIds[1]);
     expect(saved).toHaveProperty("p_outlooks.0.remaining_minutes", 50);
   });
 

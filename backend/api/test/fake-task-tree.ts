@@ -78,6 +78,7 @@ const editArgs = z.strictObject({
     parent_id: z.uuid().nullish(), is_action: z.boolean().optional(), title: z.string().optional(),
     done_criteria: z.string().nullish(), position: z.number().int().optional(), done_at: z.string().nullish(),
     plan_date: z.string().optional(), archive: z.literal(true).optional(),
+    progress_percent: z.literal([0, 25, 50, 75]).optional(),
   }),
 });
 
@@ -96,6 +97,11 @@ export function fakeEditNode(task: TaskWithTree | undefined, body: unknown) {
   if (change.archive && (task.fm_task_nodes.some(n => n.parent_id === node.id)
     || (node.is_action && !task.fm_task_nodes.some(n => n !== node && n.is_action && !n.done_at)))) return false;
   const before = { ...node };
+  if (change.progress_percent !== undefined) {
+    if (!node.is_action || node.done_at || Object.keys(change).length !== 1) return false;
+    node.progress_percent = change.progress_percent;
+    node.origin = "user";
+  }
   if (change.title) node.title = change.title;
   if (change.done_criteria) node.done_criteria = change.done_criteria;
   if (change.position !== undefined) {

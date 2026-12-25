@@ -374,6 +374,11 @@ struct CallSessionView: View {
                         .tint(Theme.fill)
                         .disabled(session.selectionLocked || !item.canApply)
                         .frame(minHeight: 56)
+                        if let pause = Binding($item.pause) {
+                            CallProgressPauseRow(pause: pause)
+                                .disabled(session.selectionLocked || !item.on)
+                                .onReceive(tick) { _ in session.refreshPauseOption() }
+                        }
                     }
                 }
             }

@@ -24,15 +24,18 @@ it("複数担当のタスクはそれぞれの人に1件と数え、再配分し
     .toEqual([suggestion("c", "z"), suggestion("d", "y")]);
 });
 
-it("ほかの候補がいる限り、担当数にかかわらず総合が low の人には積まない", () => {
+it("未共有の人は担当数だけで扱い、総合が low の人には積まない", () => {
   const tasks = [task("a", null, "y"), task("b"), task("c")];
   expect(suggestDistribution(tasks, [member("x", "low"), member("y")]))
     .toEqual([suggestion("b", "y"), suggestion("c", "y")]);
 });
 
-it("全員 low なら全員を候補にし、担当数と ID で決める", () => {
-  expect(suggestDistribution([task("a", null, "x"), task("b"), task("c")], [member("x", "low"), member("y", "low")]))
-    .toEqual([suggestion("b", "y"), suggestion("c", "x")]);
+it("全員 low なら既存の担当を保ち、未割当の行だけを理由や段階を明かさず期限順に返す", () => {
+  const tasks = [task("a", null, "x"), task("b"), task("c", "2026-12-19")];
+  expect(suggestDistribution(tasks, [member("x", "low"), member("y", "low")])).toEqual([
+    { task_id: "c", user_id: null, reason: "no_candidate" },
+    { task_id: "b", user_id: null, reason: "no_candidate" },
+  ]);
 });
 
 it("候補なしと対象タスクなしを区別する", () => {

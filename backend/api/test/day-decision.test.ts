@@ -210,15 +210,15 @@ it("締切のない行動も通話と計画で個人の補正後の分数が一�
 
 it("明日の空きが続きの10分にしか合わないとき、今日の50分をそのまま移す候補にしない", async () => {
   const task = taskRow({ due_at: "2026-12-08T09:50:00+09:00" });
-  fakeNode(task, "本文", { minutes: 60, minutes_source: "stated", splittable: true });
+  const draft = fakeNode(task, "本文", { minutes: 60, minutes_source: "stated", splittable: true });
   const busy = ([["04:00", "09:00"], ["09:30", "10:00"], ["10:30", "11:00"], ["11:30", "23:59"]] as const)
     .map(([start, end]) => ({ title: "", noTaskOnly: true,
       start: `2026-12-08T${start}:00+09:00`, end: `2026-12-08T${end}:00+09:00` }));
   const plan = await buildDayPlan({ ...day(), tasks: [task], doneMinutesToday: 250, future: { through: "2026-12-08", busy } });
   expect(plan.decision.blocks).toMatchObject([{ start: at("09:00"), end: at("09:50") }]);
   expect(plan.spread?.[0]?.days).toEqual([
-    { date: "2026-12-07", minutes: 50, actionCount: 1 },
-    { date: "2026-12-08", minutes: 10, actionCount: 0 },
+    { date: "2026-12-07", minutes: 50, actionCount: 1, steps: [{ actionId: draft.id, minutes: 50, continued: false }] },
+    { date: "2026-12-08", minutes: 10, actionCount: 0, steps: [{ actionId: draft.id, minutes: 10, continued: true }] },
   ]);
   expect(plan.slotContext.days[1]?.free).toEqual([]);
   expect(plan.slotContext.days[1]?.blockMinutes).toBe(50);

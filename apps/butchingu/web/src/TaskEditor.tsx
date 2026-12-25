@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { statusLabels, type Member, type Task, type TaskPatch, type TaskRepository, type TaskType } from "./tasks";
 
 interface Props {
-  task?: Task; kind: Task["kind"]; groupId: string; userId: string; readOnly?: boolean;
+  task?: Task; kind: Task["kind"]; groupId: string; userId: string; readOnly?: boolean; pendingRequest?: boolean;
   members: Member[]; types: TaskType[]; repository: TaskRepository;
   onClose: () => void; onSaved: (kind: Task["kind"]) => void;
 }
@@ -17,7 +17,8 @@ function Choices<T extends string>({ label, options, value, change, disabled }: 
   </fieldset>;
 }
 
-export function TaskEditor({ task, kind: initialKind, groupId, userId, members, types, repository, readOnly, onClose, onSaved }: Props) {
+export function TaskEditor({ task, kind: initialKind, groupId, userId, members, types, repository, readOnly,
+  pendingRequest, onClose, onSaved }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -118,6 +119,7 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
           <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEditDates} onChange={event => setDue(event.target.value)} /></label>
         </div>
         {reversed && <small role="alert">開始日は期限以前の日付を選んでください。</small>}
+        {pendingRequest && !readOnly && <small>返答待ちの依頼があります。担当を決めるかタスクを変更して保存すると、この依頼は取り消されます。</small>}
         {kind === "team" ? <fieldset className="task-choices" disabled={!canAssign}><legend>担当</legend>
           {members.map(person => <label key={person.id}><input type="checkbox" checked={assigned.includes(person.id)}
             onChange={event => setAssigned(event.target.checked ? [...assigned, person.id] : assigned.filter(id => id !== person.id))} />{person.name}</label>)}

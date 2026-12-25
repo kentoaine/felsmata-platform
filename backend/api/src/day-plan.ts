@@ -5,6 +5,7 @@ import {
 } from "@felsmata/rhythm";
 import { loadFor } from "./action-works";
 import { callSlotDay, type CallSlotContext } from "./call-slots";
+import { restForecast, type RestForecast } from "./call-rest-forecast";
 import { blocksFor } from "./pomodoro";
 import { MINUTE, prepareDay, projectDays, type FutureAssignment } from "./day-projection";
 import { deadlineRisks, type DeadlineRisk } from "./deadline-risk";
@@ -32,7 +33,8 @@ export interface SpreadItem {
   todayActions: number;
   unplacedActions: number;
   remainingMinutes: number;
-  days: { date: string; actionCount: number; minutes: number }[];
+  days: { date: string; actionCount: number; minutes: number;
+    steps?: { actionId: string; minutes: number; continued: boolean }[] }[];
   unplacedMinutes: number;
   horizonComplete: boolean;
 }
@@ -64,8 +66,10 @@ export interface DayPlan {
 }
 
 export interface CallPlanContext {
+  ifResting?: ReadonlyMap<string, RestForecast>;
   slotContext: CallSlotContext;
   deadlineRisks: DeadlineRisk[];
+  pausedTasks?: ReadonlySet<string>;
 }
 
 export interface DayPlanInput {
@@ -92,13 +96,14 @@ export interface DayPlanInput {
   level?: ConditionLevel | null;
   score?: number | null;
   axes?: ConditionAxes | null;
+  easeForNow?: boolean;
   habit?: PlacementHabit;
   timePreferences?: readonly TimePreference[];
   placePreferences?: readonly PlacePreference[];
   /** 端末が「今日は抑える」と伝えたときだけ true。理由は受け取らず、保存もしない。 */
   easeToday?: boolean;
   /** 明日から `through` までの予定。あるときだけ、締切までの配分を先の日の空きに広げる。 */
-  future?: { through: string; busy: BusyInterval[] };
+  future?: { through: string; busy: BusyInterval[]; calendarChecked?: boolean };
 }
 
 const BREAK_MINUTES = 10;
@@ -142,7 +147,7 @@ function availability(day: PlanWindow, time: Bands, place?: Bands) {
 
 export type BuiltDayPlan = DayPlan & CallPlanContext & { assignments?: FutureAssignment[]; selection?: Selection };
 
-export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
+export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "plan"): Promise<BuiltDayPlan> {
   const { timeZone } = input;
   const now = Date.parse(input.now);
   const prepared = prepareDay(input);
@@ -170,7 +175,7 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
   });
   const slotContext: CallSlotContext = { timeZone, days: [slots] };
   const later = future[0];
-  if (later && tomorrow && input.future) {
+  if (later && tomorrow && input.future && input.future.calendarChecked !== false) {
     const time = timeBandsFor(later.date, timeZone, input.timePreferences);
     const fixed = { ...tomorrow, blocks: tomorrow.blocks.filter(b => b.agreed) };
     const reserved = blocksFor(fixed, later);
@@ -201,6 +206,8 @@ export function buildDayPlan(input: DayPlanInput): Promise<BuiltDayPlan> {
     },
     ...(input.future ? { spread, assignments } : {}),
     deadlineRisks: deadlineRisks(open, decision, spread, date, now, timeZone),
+    ...(purpose === "call" ? { ifResting: restForecast(input, prepared, decision) } : {}),
+    ...(prepared.paused.size ? { pausedTasks: prepared.paused } : {}),
     slotContext,
   });
 }

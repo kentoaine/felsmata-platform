@@ -17,7 +17,7 @@ const importedTeam: Task = { ...team, linkedFmTaskId: "fm-task", linkDirection: 
 const planNote = "取り込んだあとの題名・期限の変更はこちらには反映されません";
 function openEditor(task?: Task, userId = "b", readOnly = false) {
   const repository = {
-    share: vi.fn(), unshare: vi.fn(), suggestDistribution: vi.fn(),
+    share: vi.fn(), unshare: vi.fn(), suggestDistribution: vi.fn(), requestTask: vi.fn(), resolveRequest: vi.fn(),
     load: vi.fn<TaskRepository["load"]>(), create: vi.fn<TaskRepository["create"]>().mockResolvedValue("created"),
     plan: vi.fn<TaskRepository["plan"]>().mockResolvedValue("inbox-task"),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),

@@ -50,7 +50,11 @@ struct ReviewItem: Identifiable, Equatable {
     private(set) var plannedStart: Date?
     let memoryChange: MemoryChangeDTO?
     private(set) var canApply = true
-    var on = true
+    private(set) var isProgress = false
+    var pause: CallProgressPause?
+    var on = true {
+        didSet { if !on { pause?.selected = false } }
+    }
 
     var isWorkStyle: Bool { group == .memory && weight != nil }
     var isPlacement: Bool { group == .memory && localBlock != nil }
@@ -75,6 +79,22 @@ struct ReviewItem: Identifiable, Equatable {
         weight = group == .memory ? item.detail.weight : nil
         memoryChange = item.detail.memoryChange
         isRest = item.detail.restMinutes != nil
+        if let progress = item.detail.actionProgress {
+            let action = progress.actionTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard group == .plan, !action.isEmpty, item.detail.taskId != nil,
+                  ActionCheckpoint(rawValue: progress.previous) != nil, progress.previous < progress.percent,
+                  let checkpoint = ActionCheckpoint(rawValue: progress.percent),
+                  count == nil, item.detail.dueAt == nil, item.detail.invalidDue != true, item.detail.startAt == nil,
+                  item.detail.oneOff == nil, !isRest, item.detail.placementRule == nil,
+                  item.detail.callRule == nil, memoryChange == nil, item.detail.weight == nil else { return nil }
+            callRule = nil
+            localBlock = nil
+            isProgress = true
+            title = item.title
+            let label = "\(checkpoint.title)（\(progress.percent)%）"
+            note = action == title ? label : "\(action)・\(label)"
+            return
+        }
         if let plan = item.detail.oneOff {
             let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
             guard group == .plan, !name.isEmpty, !isRest, memoryChange == nil, item.detail.placementRule == nil,
@@ -191,8 +211,56 @@ struct ReviewItem: Identifiable, Equatable {
     }
 }
 
+struct CallProgressPause: Equatable {
+    let taskID: UUID
+    let day: String
+    private let owner: UUID
+    let taskTitle: String
+    private let progress: CallActionProgressDTO
+    var selected = true
+
+    @MainActor
+    init?(_ row: CallItemDTO, call: CallDTO, store: Store) {
+        guard row.callId == call.id, let owner = store.profile?.userId,
+              row.detail.taskTitle == nil || row.detail.taskTitle == row.title,
+              let taskID = row.detail.taskId, let progress = row.detail.actionProgress,
+              let day = progress.pauseOn, day == Timestamp.planDay(call.startedAt) else { return nil }
+        self.owner = owner
+        self.taskID = taskID
+        self.taskTitle = row.title
+        self.day = day
+        self.progress = progress
+        guard isCurrent(in: store) else { return nil }
+    }
+
+    @MainActor
+    func isCurrent(in store: Store, afterApproval: Bool = false) -> Bool {
+        let now = store.sources.now()
+        guard day == Timestamp.planDay(now), store.profile?.userId == owner,
+              store.database.owner == nil || store.database.owner == owner, !store.failed,
+              let task = store.task(taskID), task.title == taskTitle, store.canChangePause(for: task, at: now),
+              !store.replies.isPaused(task, at: now),
+              let action = task.pendingAction(progress.actionId), action.title == progress.actionTitle else { return false }
+        return action.progressPercent == (afterApproval ? progress.percent : progress.previous)
+    }
+}
+
+extension Store {
+    func reviewItems(_ rows: [CallItemDTO], for call: CallDTO?) -> [ReviewItem] {
+        let unique = rows.count { $0.detail.actionProgress != nil } == 1
+        return rows.compactMap { row in
+            var item = ReviewItem(row, blocks: lifeBlocks, readEvents: { [sources] in sources.events($0, $1) })
+            if unique, let call, item?.isProgress == true {
+                item?.pause = CallProgressPause(row, call: call, store: self)
+            }
+            return item
+        }
+    }
+}
+
 struct ReviewSelection {
     let ids: [UUID]
+    let pause: CallProgressPause?
     let latestPlannedStart: Date?
     let rules: [CallPreference]
     let localBlocks: [LifeBlock]
@@ -201,6 +269,7 @@ struct ReviewSelection {
 
     init(_ items: [ReviewItem]) {
         let selected = items.filter { $0.canApply && $0.on }
+        pause = selected.compactMap(\.pause).first(where: \.selected)
         latestPlannedStart = selected.compactMap(\.plannedStart).max()
         ids = selected.filter { $0.localBlock == nil }.map(\.id)
         rules = selected.compactMap(\.callRule)
@@ -211,6 +280,25 @@ struct ReviewSelection {
             guard let change = item.memoryChange else { return nil }
             return MemoryIndex.Change(before: change.before, after: change.action == .remove ? nil : item.title)
         }
+    }
+}
+
+struct CallProgressPauseRow: View {
+    @Binding var pause: CallProgressPause
+
+    var body: some View {
+        Toggle(isOn: $pause.selected) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("今日はここまでにする").font(.subheadline.weight(.semibold))
+                Text("このiPhoneでは「\(pause.taskTitle)」を朝4時まで候補から外します。締切は変わりません。")
+                    .font(.caption).foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .monospacedDigit()
+            .padding(.vertical, 8)
+        }
+        .tint(Theme.fill)
+        .frame(minHeight: 56)
     }
 }
 

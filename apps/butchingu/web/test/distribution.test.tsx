@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeAll, expect, it, vi } from "vitest";
+import { ApiRequestError } from "../src/api";
 import { TasksPage } from "../src/TasksPage";
 import { taskRepository, type Task, type TaskData, type TaskRepository } from "../src/tasks";
 import { installTestDialog } from "./dialog";
@@ -12,11 +13,11 @@ const task: Task = { id: "one", title: "会場を決める", groupId: "g", kind:
 const two: Task = { ...task, id: "two", title: "資料を書く", status: "doing" };
 const three: Task = { ...task, id: "three", title: "日程を決める" };
 const offer = { name: "配分を提案" };
-const confirm = { name: "この配分にする" };
-const guard = { ifUnassigned: true };
+const confirm = { name: "選んだ人に依頼" };
+const sent = (taskId: string, userId: string) => ["g", { taskId, userId, requestedBy: "b" }];
 
 function show(tasks = [task, two, three], readOnly = false, userId = "b") {
-  const data: TaskData = { tasks, types: [], taskLinks: new Map(), members: [
+  const data: TaskData = { tasks, types: [], taskLinks: new Map(), requests: new Map(), members: [
     { id: "a", name: "メンバーA", role: "owner" }, { id: "b", name: "メンバーB", role: "member" },
   ] };
   const repository = {
@@ -25,6 +26,7 @@ function show(tasks = [task, two, three], readOnly = false, userId = "b") {
     suggestDistribution: vi.fn<TaskRepository["suggestDistribution"]>().mockResolvedValue([
       { taskId: "two", userId: "a" }, { taskId: "one", userId: "b" }, { taskId: "three", userId: "a" },
     ]),
+    requestTask: vi.fn<TaskRepository["requestTask"]>().mockResolvedValue(undefined),
     assign: vi.fn<TaskRepository["assign"]>().mockResolvedValue(undefined),
   };
   const view = render(<TasksPage groupId="g" userId={userId} readOnly={readOnly} repository={repository}
@@ -70,24 +72,61 @@ it("オーナーはチームでだけ提案を開け、編集して閉じても�
   fireEvent.change(dialog.getByLabelText("「会場を決める」の担当"), { target: { value: "a" } });
   fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
 });
 
-it("一般メンバーが候補の変更と解除を確認したときだけ、残した行を順に追加する", async () => {
+it("一般メンバーが候補の変更と解除を確認したときだけ、残した行を順に依頼する", async () => {
   const repo = show();
   const dialog = await open();
   const first = dialog.getByLabelText<HTMLSelectElement>("「資料を書く」の担当");
   expect(first.value).toBe("a");
   fireEvent.change(first, { target: { value: "b" } });
   fireEvent.change(dialog.getByLabelText("「会場を決める」の担当"), { target: { value: "" } });
+  expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", confirm));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(repo.assign.mock.calls).toEqual([["g", "two", "b", true, guard], ["g", "three", "a", true, guard]]);
+  expect(repo.requestTask.mock.calls).toMatchObject([sent("two", "b"), sent("three", "a")]);
+  const ids = repo.requestTask.mock.calls.map(([, request]) => request.id);
+  expect(new Set(ids).size).toBe(2);
+  for (const id of ids) expect(id).toMatch(/^[a-f0-9-]{36}$/);
   expect(repo.load).toHaveBeenCalledTimes(3);
+  expect(repo.assign).not.toHaveBeenCalled();
+  expect(await screen.findByText(/2件を依頼しました/)).toBeTruthy();
 });
 
-it("候補がない行は担当なしで始まり、選んだ人を外すと反映できない", async () => {
+it("自分への提案をまとめて外しても別の人に振り替えず、残した行だけを依頼する", async () => {
+  const repo = show();
+  repo.suggestDistribution.mockResolvedValue([
+    { taskId: "two", userId: "b" }, { taskId: "one", userId: "b" }, { taskId: "three", userId: "a" },
+  ]);
+  expect(await screen.findByText("チーム全体の未割当 3件")).toBeTruthy();
+  const dialog = await open();
+  fireEvent.click(dialog.getByRole("button", { name: "今回の提案から自分を外す" }));
+  expect(dialog.getAllByRole<HTMLSelectElement>("combobox").map(select => select.value)).toEqual(["", "", "a"]);
+  expect(dialog.getByRole("status").textContent).toBe("1 / 3 件を選択");
+  expect(repo.requestTask).not.toHaveBeenCalled();
+  expect(repo.assign).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", confirm));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(repo.requestTask.mock.calls).toMatchObject([sent("three", "a")]);
+});
+
+it("候補なしや退会済みの行では理由を出さず、全件を未割当のまま閉じられる", async () => {
+  const repo = show([task, two]);
+  repo.suggestDistribution.mockResolvedValue([{ taskId: "one", userId: null }, { taskId: "two", userId: "former" }]);
+  const dialog = await open();
+  expect(dialog.getByText(/未割当のまま閉じられます/)).toBeTruthy();
+  expect(dialog.getAllByRole<HTMLSelectElement>("combobox").map(select => select.value)).toEqual(["", ""]);
+  expect(dialog.getByRole<HTMLButtonElement>("button", confirm).disabled).toBe(true);
+  expect(screen.getByRole("dialog").textContent).not.toMatch(/未共有|体調|段階|low|former/);
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  expect(repo.requestTask).not.toHaveBeenCalled();
+  expect(repo.assign).not.toHaveBeenCalled();
+});
+
+it("候補がない行は担当なしで始まり、選んだ人を外すと依頼できない", async () => {
   const repo = show([task]);
   repo.suggestDistribution.mockResolvedValue([{ taskId: "one", userId: null }]);
   const dialog = await open();
@@ -113,33 +152,45 @@ it("同じ題名でも期限で区別し、選択数を更新する。期限が�
   repo.load.mockResolvedValueOnce({ ...repo.data, tasks: [task, { ...dated, dueAt: "2026-12-23" }] });
   fireEvent.click(dialog.getByRole("button", confirm));
   await dialog.findByText("変更あり・対象外");
+  expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
 });
 
-it("途中で失敗したら反映済みの行を固定し、残りだけを変更して再試行できる", async () => {
+it("途中で失敗したら依頼済みの行を固定し、残りだけを変更して再試行できる", async () => {
   const repo = show();
-  repo.assign.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
+  repo.requestTask.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error());
   const dialog = await open();
   fireEvent.click(dialog.getByRole("button", confirm));
-  expect((await dialog.findByRole("alert")).textContent).toContain("1件を反映");
-  expect(dialog.getByText("メンバーA・反映済み")).toBeTruthy();
+  expect((await dialog.findByRole("alert")).textContent).toContain("1件を依頼");
+  expect(dialog.getByText("メンバーA・依頼済み")).toBeTruthy();
   expect(dialog.queryByLabelText("「資料を書く」の担当")).toBeNull();
-  expect(repo.assign).toHaveBeenCalledTimes(2);
+  expect(repo.requestTask).toHaveBeenCalledTimes(2);
   fireEvent.change(dialog.getByLabelText("「会場を決める」の担当"), { target: { value: "a" } });
-  fireEvent.click(dialog.getByRole("button", { name: "残りを反映" }));
+  fireEvent.click(dialog.getByRole("button", { name: "残りを依頼" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(repo.assign.mock.calls).toEqual([
-    ["g", "two", "a", true, guard], ["g", "one", "b", true, guard], ["g", "one", "a", true, guard], ["g", "three", "a", true, guard],
+  expect(repo.requestTask.mock.calls).toMatchObject([
+    sent("two", "a"), sent("one", "b"), sent("one", "a"), sent("three", "a"),
   ]);
 });
 
-it("読み込みの再試行で対象がなくなったら反映を出さない", async () => {
+it("読み込みの再試行で対象がなくなったら依頼を出さない", async () => {
   const repo = show();
   repo.suggestDistribution.mockRejectedValueOnce(new Error()).mockResolvedValueOnce([]);
   fireEvent.click(await screen.findByRole("button", offer));
   fireEvent.click(await screen.findByRole("button", { name: "再試行" }));
   await screen.findByText("配分できるタスクはありません。");
   expect(screen.queryByRole("button", confirm)).toBeNull();
+  expect(repo.requestTask).not.toHaveBeenCalled();
+  expect(repo.assign).not.toHaveBeenCalled();
+});
+
+it("配分を閲覧できなければ候補なしと区別し、依頼へ進めない", async () => {
+  const repo = show();
+  repo.suggestDistribution.mockRejectedValueOnce(new ApiRequestError("GET", 403));
+  fireEvent.click(await screen.findByRole("button", offer));
+  expect((await screen.findByRole("alert")).textContent).toContain("参加権限");
+  expect(screen.queryByRole("button", confirm)).toBeNull();
+  expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
 });
 
@@ -150,44 +201,113 @@ it("確認中に他の担当が付いた行、完了した行、候補が脱退�
     tasks: [{ ...task, assigneeIds: ["a"] }, { ...two, status: "done" }, three] });
   fireEvent.click(dialog.getByRole("button", confirm));
   await dialog.findByText("タスクやメンバーが変わった行は外しました。");
+  expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
   expect(dialog.queryByRole("combobox")).toBeNull();
 });
 
-it("通信が途切れても同じ担当を再送しない", async () => {
+it("通信が途切れても同じ依頼が保存済みなら再送しない", async () => {
   const repo = show([task, two]);
   const dialog = await open();
-  repo.assign.mockRejectedValueOnce(new Error());
+  repo.requestTask.mockRejectedValueOnce(new Error());
   fireEvent.click(dialog.getByRole("button", confirm));
   await dialog.findByRole("alert");
-  repo.load.mockResolvedValueOnce({ ...repo.data, tasks: [task, { ...two, assigneeIds: ["a"] }] });
-  fireEvent.click(dialog.getByRole("button", { name: "残りを反映" }));
+  const submitted = repo.requestTask.mock.calls[0]?.[1];
+  assert.isDefined(submitted);
+  repo.load.mockResolvedValueOnce({ ...repo.data, requests: new Map([[two.id, submitted]]) });
+  fireEvent.click(dialog.getByRole("button", { name: "残りを依頼" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(repo.assign.mock.calls).toEqual([["g", "two", "a", true, guard], ["g", "one", "b", true, guard]]);
+  expect(repo.requestTask.mock.calls).toMatchObject([sent("two", "a"), sent("one", "b")]);
 });
 
-it("反映前に所属を確認できなければ送らず、閉じるとタスクを読み直す", async () => {
+it("送信結果が不明なら同じ依頼 ID を使い、相手を変えたときだけ発行し直す", async () => {
+  const repo = show([task]);
+  repo.requestTask.mockRejectedValueOnce(new Error()).mockRejectedValueOnce(new Error());
+  const dialog = await open();
+  fireEvent.click(dialog.getByRole("button", confirm));
+  await dialog.findByRole("alert");
+  fireEvent.click(dialog.getByRole("button", { name: "残りを依頼" }));
+  await dialog.findByRole("alert");
+  fireEvent.change(dialog.getByRole("combobox"), { target: { value: "a" } });
+  fireEvent.click(dialog.getByRole("button", { name: "残りを依頼" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const ids = repo.requestTask.mock.calls.map(([, request]) => request.id);
+  expect(ids).toHaveLength(3);
+  expect(ids[0]).toBe(ids[1]);
+  expect(ids[1]).not.toBe(ids[2]);
+  expect(repo.assign).not.toHaveBeenCalled();
+});
+
+it("同じ候補でも他の依頼や先に決まった担当を自分の依頼成功に数えない", async () => {
+  const repo = show([task, two]);
+  const dialog = await open();
+  repo.load.mockResolvedValueOnce({ ...repo.data, tasks: [{ ...task, assigneeIds: ["b"] }, two],
+    requests: new Map([[two.id, { id: "new", taskId: two.id, requestedBy: "b", userId: "a" }]]) });
+  fireEvent.click(dialog.getByRole("button", confirm));
+  expect(await dialog.findAllByText("変更あり・対象外")).toHaveLength(2);
+  expect(dialog.queryByText(/依頼済み/)).toBeNull();
+  expect(repo.requestTask).not.toHaveBeenCalled();
+  expect(repo.assign).not.toHaveBeenCalled();
+});
+
+it("提案後に依頼を確認できなくなったら送信せず、直接の割り当てもしない", async () => {
+  const repo = show([task]);
+  const dialog = await open();
+  repo.load.mockResolvedValueOnce({ ...repo.data, requests: undefined });
+  fireEvent.click(dialog.getByRole("button", confirm));
+  expect((await dialog.findByRole("alert")).textContent).toContain("今は依頼を利用できません");
+  expect(dialog.queryByRole("button", confirm)).toBeNull();
+  expect(repo.requestTask).not.toHaveBeenCalled();
+  expect(repo.assign).not.toHaveBeenCalled();
+});
+
+it("依頼時に競合した行は対象から外し、他の行を重ねて送らない", async () => {
+  const repo = show([task, two]);
+  repo.requestTask.mockRejectedValueOnce(new ApiRequestError("POST", 409));
+  const dialog = await open();
+  fireEvent.click(dialog.getByRole("button", confirm));
+  await dialog.findByText("変更あり・対象外");
+  await dialog.findByText("メンバーB（あなた）・依頼済み");
+  expect(dialog.queryByText(/未割当のまま閉じられます/)).toBeNull();
+  expect(dialog.getByRole<HTMLButtonElement>("button", confirm).disabled).toBe(true);
+  expect(repo.requestTask.mock.calls).toMatchObject([sent("two", "a"), sent("one", "b")]);
+  fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("1件を依頼しました。1件の依頼は確認できませんでした。");
+});
+
+it("依頼中に権限を失ったら以後を送らず、依頼済みの件数と権限の確認を伝える", async () => {
+  const repo = show();
+  repo.requestTask.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new ApiRequestError("POST", 403));
+  const dialog = await open();
+  fireEvent.click(dialog.getByRole("button", confirm));
+  expect((await dialog.findByRole("alert")).textContent).toMatch(/1件を依頼.*参加権限/);
+  expect(dialog.queryByRole("button", { name: "残りを依頼" })).toBeNull();
+  expect(repo.requestTask).toHaveBeenCalledTimes(2);
+});
+
+it("依頼前に所属を確認できなければ送らず、閉じるとタスクを読み直す", async () => {
   const repo = show();
   const dialog = await open();
   repo.load.mockResolvedValueOnce({ ...repo.data, members: [] });
   fireEvent.click(dialog.getByRole("button", confirm));
-  expect((await dialog.findByRole("alert")).textContent).toContain("反映を確認できません");
+  expect((await dialog.findByRole("alert")).textContent).toContain("依頼を確認できません");
+  expect(repo.requestTask).not.toHaveBeenCalled();
   expect(repo.assign).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole("button", { name: "閉じる" }));
   await screen.findByRole("button", offer);
   expect(repo.load).toHaveBeenCalledTimes(3);
 });
 
-it("1件目の反映中は二重送信せず、画面を離れたら次の行を送らない", async () => {
+it("1件目の依頼中は二重送信せず、画面を離れたら次の行を送らない", async () => {
   const repo = show();
   let finish: () => void;
   const sending = new Promise<void>(resolve => { finish = resolve; });
-  repo.assign.mockReturnValueOnce(sending);
+  repo.requestTask.mockReturnValueOnce(sending);
   const dialog = await open();
   fireEvent.click(dialog.getByRole("button", confirm));
-  await waitFor(() => expect(repo.assign).toHaveBeenCalledTimes(1));
-  expect(dialog.getByRole("button", { name: "反映中" }).matches(":disabled")).toBe(true);
+  await waitFor(() => expect(repo.requestTask).toHaveBeenCalledTimes(1));
+  expect(dialog.getByRole("button", { name: "依頼中" }).matches(":disabled")).toBe(true);
   repo.unmount();
   await act(async () => { finish(); await sending; });
-  expect(repo.assign).toHaveBeenCalledTimes(1);
+  expect(repo.requestTask).toHaveBeenCalledTimes(1);
 });

@@ -23,6 +23,9 @@ struct QuickTaskDraftTests {
         ("明日18時までにレポート", "レポート", "2026-12-16T18:00"),
         (" 今日　音読 ", "音読", "2026-12-15T23:59"),
         ("明後日までに提出", "提出", "2026-12-17T23:59"),
+        ("来週の月曜までに発表資料", "発表資料", "2026-12-21T23:59"),
+        ("発表資料 来週金曜日", "発表資料", "2026-12-25T23:59"),
+        ("再来週木曜17時までに提出", "提出", "2026-12-31T17:00"),
         ("金曜 スライド", "スライド", "2026-12-18T23:59"),
         ("火曜日 資料", "資料", "2026-12-15T23:59"),
         ("火曜9時まで 資料", "資料", "2026-12-22T09:00"),
@@ -48,13 +51,27 @@ struct QuickTaskDraftTests {
         "明日18時から19時の予定", "金曜までの集計", "18時からの資料", "明日 18時半から 19時半まで",
         "明日 相談 金曜", "2月30日 確認", "13月1日 祝日", "24時 返信", "18時60分 送信", "今日10時 資料",
     ])
-    func keepsTitleAndOriginalDefault(text: String) throws {
+    func keepsTitleWithoutInventingADeadline(text: String) throws {
         let draft = draft(text)
         let input = try #require(draft.input(categoryID: nil, now: now, calendar: calendar))
         #expect(draft.suggestion == nil)
         #expect(input.title == text)
-        #expect(input.dueAt == Timestamp.parse("2026-12-15T23:59:00+09:00"))
+        #expect(input.dueAt == nil)
         #expect(input.plannedAt == nil)
+    }
+
+    @Test func relativeWeekRespectsFirstWeekdayAndNewYear() throws {
+        var mondayFirst = calendar
+        mondayFirst.firstWeekday = 2
+        let sunday = try #require(Timestamp.parse("2026-12-27T23:40:00+09:00"))
+        var entry = QuickTaskDraft()
+        entry.edit("来週日曜までに練習", now: sunday, calendar: mondayFirst)
+        let value = try #require(entry.input(categoryID: nil, now: sunday, calendar: mondayFirst))
+        #expect(value.dueAt == Timestamp.parse("2027-01-03T23:59:00+09:00"))
+        #expect(value.plannedAt == nil)
+        entry.removeSuggestion()
+        let literal = try #require(entry.input(categoryID: nil, now: sunday, calendar: mondayFirst))
+        #expect(literal.title == "来週日曜までに練習" && literal.dueAt == nil)
     }
 
     @Test func leapDayAndLocalTime() throws {
@@ -102,7 +119,7 @@ struct QuickTaskDraftTests {
         let store = try #require(SampleData.store(server: server))
         await store.load()
         let category = try #require(store.categories.first)
-        for (text, title) in [("明日 １８時半から作図", "作図"), ("明日18時までにレポート", "レポート")] {
+        for (text, title) in [("明日 １８時半から作図", "作図"), ("明日18時までにレポート", "レポート"), ("構成を考える", "構成を考える")] {
             let input = try #require(draft(text).input(categoryID: category.serverID, now: now, calendar: calendar))
             var added: UUID?
             try await store.addTask(input) { added = $0 }.value
@@ -117,6 +134,6 @@ struct QuickTaskDraftTests {
             }
         }
         let writes = await server.requests.filter { $0.hasPrefix("POST /v1/tasks") }
-        #expect(writes == ["POST /v1/tasks", "POST /v1/tasks"])
+        #expect(writes == Array(repeating: "POST /v1/tasks", count: 3))
     }
 }

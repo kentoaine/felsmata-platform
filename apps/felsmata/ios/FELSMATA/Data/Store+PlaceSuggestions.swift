@@ -72,6 +72,18 @@ final class PlaceSuggestions {
 }
 
 extension Store {
+    func mutedTasks(at now: Date) -> Set<UUID> {
+        let paused = replies.pausedTaskIDs(at: now)
+        guard !paused.isEmpty else { return [] }
+        return paused.subtracting(tasks.lazy.filter { paused.contains($0.id) && !$0.canPauseForToday(at: now) }.map(\.id))
+    }
+
+    func maySuggest(_ start: FocusReminders.Start, at now: Date) -> Bool {
+        guard !mutedTasks(at: now).contains(start.taskID), replies.restUntil(at: now) == nil else { return false }
+        if let node = start.nodeID { return !replies.declinedActions(at: now).contains { $0.actionId == node } }
+        return !replies.declinedWithin(task(start.taskID)?.actions ?? [], at: now)
+    }
+
     var suggestionOwner: UUID? {
         guard canSharePlace, let user = profile?.userId, database.owner == nil || database.owner == user else { return nil }
         return user
@@ -94,7 +106,8 @@ extension Store {
         let arrived = state.arrived(at: sharedPlace(at: now)?.kind, whenInUse: whenInUse)
         if state.current == nil, let delivered = await state.notifications.delivered(owner),
            delivered.owner == suggestionOwner, revision == state.revision, state.current == nil, state.replying == nil {
-            state.show(delivered)
+            if maySuggest(delivered.start, at: now) { state.show(delivered) }
+            else { state.notifications.remove(owner) }
         }
         guard !Task.isCancelled, revision == state.revision, owner == suggestionOwner else { return }
         if arrived { await suggestHere(.arrived, now: now) }
@@ -107,7 +120,7 @@ extension Store {
     }
 
     func suggestHere(_ trigger: PlaceSuggestion.Trigger?, now: Date, eventEnd: Date? = nil) async {
-        guard let trigger, !Task.isCancelled, let owner = suggestionOwner else { return }
+        guard let trigger, !Task.isCancelled, let owner = suggestionOwner, replies.restUntil(at: now) == nil else { return }
         let state = placeSuggestions
         let revision = state.revision
         guard await state.notifications.enabled(), !Task.isCancelled, owner == suggestionOwner,
@@ -119,17 +132,21 @@ extension Store {
         let until = now.addingTimeInterval(TimeInterval(CallPlanner.busyDays * 86400))
         let upcoming = sources.calendarAvailable() ? sources.events(now, until) : []
         let next = upcoming.lazy.filter { $0.start > now && $0.end > $0.start && $0.noTaskOnly != true }.map(\.start).min()
-        let input = PlaceSuggestion.Input(now: now, trigger: trigger, place: place, nextEventAt: next)
+        let paused = mutedTasks(at: now)
+        let input = PlaceSuggestion.Input(now: now, trigger: trigger, place: place, nextEventAt: next,
+                                          pausedTaskIds: paused.isEmpty ? nil : Array(paused))
         let response: PlaceSuggestionResponse? = await BackgroundSync.within(.seconds(5), fallback: nil) { [self] in
             guard owner == suggestionOwner, revision == state.revision else { return nil }
             return try? await api.send("POST", "/v1/place-suggestions", input, timeout: 5)
         }
         guard !Task.isCancelled, revision == state.revision, owner == suggestionOwner,
-              let prompt = response?.prompt(owner: owner) else { return }
+              let prompt = response?.prompt(owner: owner), maySuggest(prompt.start, at: now) else { return }
         state.show(prompt)
         do {
             try await state.notifications.deliver(prompt)
-            if revision != state.revision || owner != suggestionOwner { state.notifications.remove(owner) }
+            if revision != state.revision || owner != suggestionOwner || !maySuggest(prompt.start, at: now) {
+                state.notifications.remove(owner)
+            }
         } catch {
             Self.logger.error("place_notification_failed")
         }
@@ -138,6 +155,10 @@ extension Store {
     func respond(to prompt: PlaceSuggestion, with reaction: PlaceSuggestion.Reaction) async {
         let state = placeSuggestions
         guard prompt.owner == suggestionOwner, state.current == prompt, state.replying == nil, !Task.isCancelled else { return }
+        guard maySuggest(prompt.start, at: sources.now()) else {
+            state.dismiss(prompt)
+            return
+        }
         let revision = state.revision
         state.replying = prompt.id
         state.replyFailed = false

@@ -10,7 +10,7 @@ import { oldTask } from "./old-build-models";
 
 const userId = "a0e1c50e-3d82-4004-af0a-6507d10dbb39";
 const captureId = "9468d61c-fa19-4234-b650-26a639ab1639";
-const transcript = "録音の文字起こし";
+const transcript = "2026年12月10日18時30分までに資料を送る";
 const capturesURL = "https://example.test/rest/v1/fm_captures";
 const saveCaptureURL = "https://example.test/rest/v1/rpc/fm_save_capture";
 const tasksURL = "https://example.test/rest/v1/fm_tasks";
@@ -25,9 +25,12 @@ vi.mock("../src/auth", () => ({
   }) satisfies MiddlewareHandler<AppEnv>,
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
-function request(input: { transcript: string; captureId?: string } = { transcript, captureId }) {
+function request(input: { transcript: string; captureId?: string; recordedOn?: unknown } = { transcript, captureId }) {
   return app.request("/v1/capture/extract", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   }, fakeScheduler().bindings);
@@ -52,6 +55,7 @@ function setup(candidates = [candidate()]) {
   const captures = new Set<string>();
   const tasks: TaskRow[] = [];
   const steps: StepRow[] = [];
+  const prompts: string[] = [];
   const model = vi.fn(() => modelResult({ tasks: candidates }));
   const saveTasks = vi.fn((body: unknown) => {
     const rows = taskInsert.parse(body).map((row) => taskRow.parse({
@@ -90,7 +94,15 @@ function setup(candidates = [candidate()]) {
   const savedTasks = () => tasks.map((t) => ({ ...t, fm_task_phases: [], fm_task_steps: steps.filter((s) => s.task_id === t.id) }));
   const fetcher = vi.fn<(url: string, init: RequestInit) => Promise<Response>>((url, init) => {
     const endpoint = url.split("?")[0];
-    if (url === openai && init.method === "POST") return Promise.resolve(model());
+    if (url === openai && init.method === "POST") {
+      const body: unknown = JSON.parse(typeof init.body === "string" ? init.body : "null");
+      const { messages } = z.object({ messages: z.tuple([
+        z.object({ role: z.literal("system"), content: z.string() }),
+        z.object({ role: z.literal("user"), content: z.string() }),
+      ]) }).parse(body);
+      prompts.push(messages[0].content);
+      return Promise.resolve(model());
+    }
     const query = new URL(url).searchParams;
     if (endpoint === capturesURL && init.method === "GET") {
       const id = query.get("capture_id")?.slice(3).toLowerCase() ?? "";
@@ -109,7 +121,7 @@ function setup(candidates = [candidate()]) {
     throw new Error(`Unexpected ${String(init.method)} ${url}`);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { tasks, steps, captures, model, saveCapture, saveTasks, saveSteps, savedTasks, fetcher };
+  return { tasks, steps, captures, model, saveCapture, saveTasks, saveSteps, savedTasks, fetcher, prompts };
 }
 
 async function createdTasks(response: Response) {
@@ -119,6 +131,133 @@ async function createdTasks(response: Response) {
 }
 
 describe("POST /v1/capture/extract", () => {
+  it("日曜の録音を翌週に再試行しても、明日と来週を録音日のまま解釈する", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-27T23:59:59+09:00"));
+    const input = { transcript: "明日までに資料を送る。来週金曜までに図を提出する。", captureId, recordedOn: "2026-12-27" };
+    const db = setup();
+    db.model.mockReturnValueOnce(new Response(null, { status: 503 }));
+    expect((await request(input)).status).toBe(502);
+    vi.setSystemTime(new Date("2026-12-28T00:03:00+09:00"));
+    db.model.mockReturnValueOnce(modelResult({ tasks: [
+      { title: "資料を送る", dueAt: "2026-12-28" }, { title: "図を提出する", dueAt: "2027-01-01" },
+    ] }));
+    const saved = await createdTasks(await request(input));
+    expect(db.prompts).toHaveLength(2);
+    expect(db.prompts[1]).toBe(db.prompts[0]);
+    expect(db.prompts[0]).toContain("2026-12-27");
+    expect(db.prompts[0]).toContain("明日=2026-12-28");
+    expect(db.prompts[0]).toContain("来週の月曜=2026-12-28");
+    expect(db.prompts[0]).not.toMatch(/T\d{2}:\d{2}|23:59:59|00:03/u);
+    expect(saved.map(t => t.due_at)).toEqual(["2026-12-28T23:59:00+09:00", "2027-01-01T23:59:00+09:00"]);
+    expect(await createdTasks(await request({ ...input, recordedOn: "2026-12-28" }))).toEqual(saved);
+    expect(db.saveCapture).toHaveBeenCalledTimes(1);
+    expect(db.model).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(db.saveCapture.mock.calls)).not.toContain("2026-12-27");
+  });
+
+  it("本人の言い直しは最後の内容で1件にし、着手の時刻を締切にしない", async () => {
+    const db = setup();
+    const note = "明日までに資料を送る。いや、来週金曜まで。図は明日10時から描く。";
+    db.model.mockReturnValueOnce(modelResult({ tasks: [
+      { title: "資料を送る", dueAt: "2026-12-26" },
+      { title: " 資料を送る ", dueAt: "2027-01-01" },
+      { title: "図を描く", dueAt: "2026-12-26T10:00:00+09:00" },
+    ] }));
+    const rows = await createdTasks(await request({ transcript: note, captureId, recordedOn: "2026-12-25" }));
+    expect(db.prompts[0]).toMatch(/言い直.*最後.*1件/u);
+    expect(db.prompts[0]).toMatch(/撤回/u);
+    expect(db.prompts[0]).toMatch(/開始.*null/u);
+    expect(rows.map(t => [t.title, t.due_at])).toEqual([
+      ["資料を送る", "2027-01-01T23:59:00+09:00"], ["図を描く", null],
+    ]);
+    const body = db.fetcher.mock.calls.find(([url]) => url === openai)?.[1].body;
+    expect(body).toContain(note);
+    expect(body).not.toContain(captureId);
+    expect(body).not.toContain(userId);
+  });
+
+  it.each([
+    ["会議が明日18時まで延びた。資料を作る", "2026-12-29T18:00:00+09:00", null],
+    ["原稿の締切は明日18時。資料を作る", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。明日18時までに花を届ける", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。実験は明日18時まで", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。締切は明日18時？", "2026-12-29", null],
+    ["資料を作る。締切は明日18時か19時", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。締切は明日18時か19時", "2026-12-29", null],
+    ["資料を作る。締切は明日25時", "2026-12-29", null],
+    ["資料を作る。締切は明日の夕方", "2026-12-29", null],
+    ["資料を作る。締切は来週の金曜日まで", "2027-01-08", "2027-01-08T23:59:00+09:00"],
+    ["明日10時から資料を作って明後日17時までに提出", "2026-12-30", "2026-12-30T17:00:00+09:00"],
+    ["資料を作る。締切は明日17時。授業は明日の18時まで。そっちはやめる", "2026-12-29T17:00:00+09:00", "2026-12-29T17:00:00+09:00"],
+    ["明日18時まで講義がある。資料を作る", "2026-12-29", null],
+    ["明日10時から18時まで作業する。資料を作る", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作るのは明日10時から18時まで", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。締切は明日18時", "2026-12-29", "2026-12-29T18:00:00+09:00"],
+    ["締切は明日午後4時半。資料を作る", "2026-12-29T23:59:00+09:00", "2026-12-29T16:30:00+09:00"],
+    ["明日18時までに資料を作る。やっぱり締切はなし", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。締切は明日18時。いや、19時に変更", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。締切は明日18時。いや、19時に変更", "2026-12-29T19:00:00+09:00", "2026-12-29T19:00:00+09:00"],
+    ["明日18時までに資料を作るかも", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。締切は明日か明後日", "2026-12-29", null],
+    ["資料を作る。明日かあさってまで", "2026-12-30", null],
+    ["資料を作る。締切は明日18:00または19:00", "2026-12-29T18:00:00+09:00", null],
+    ["資料を作る。明日18時まで、いや未定", "2026-12-29", null],
+    ["明日10時から資料を作る", "2026-12-29T10:00:00+09:00", null],
+    ["明日10時から資料を作って18時までに提出", "2026-12-29T10:00:00+09:00", null],
+    ["明日10時から資料を作って18時までに提出", "2026-12-29T18:00:00+09:00", "2026-12-29T18:00:00+09:00"],
+    ["締切は明日18時だから資料を作る", "2026-12-29T18:00:00+09:00", "2026-12-29T18:00:00+09:00"],
+    ["資料は明日の午後まで", "2026-12-29T12:00:00+09:00", null],
+    ["締切は明日10時じゃなく11時", "2026-12-29T11:00:00+09:00", "2026-12-29T11:00:00+09:00"],
+    ["来週どこかで資料を作る", "2027-01-04", null],
+    ["資料を作る。締切は来週", "2027-01-04", null],
+    ["明日までに資料を作る", "2026-12-30", null],
+    ["来週の金曜までに資料を作る", "2027-01-08", "2027-01-08T23:59:00+09:00"],
+    ["明日じゃなくて来週の金曜までに資料を作る", "2027-01-08", "2027-01-08T23:59:00+09:00"],
+    ["資料を作る。締切は明日、いや、明後日", "2026-12-30", "2026-12-30T23:59:00+09:00"],
+    ["資料を作る。締切は明日、いや、明後日", "2026-12-29", null],
+    ["29日までに資料を作る", "2026-12-29", "2026-12-29T23:59:00+09:00"],
+    ["資料を作る。締切は明日午後3時半", "2026-12-29T15:30:00+09:00", "2026-12-29T15:30:00+09:00"],
+  ])("「%s」でモデルが時刻や日付を補っても、本人が示した締切だけを残す", async (note, suggested, expected) => {
+    const db = setup();
+    db.model.mockReturnValueOnce(modelResult({ tasks: [{ title: "資料を作る", dueAt: suggested }] }));
+    const saved = await createdTasks(await request({ transcript: note, captureId, recordedOn: "2026-12-28" }));
+    expect(db.prompts[0]).toContain("来週の月曜=2027-01-04");
+    expect(saved.map(t => t.due_at)).toEqual([expected]);
+  });
+
+  it("連続した作業の締切を別の作業に流用せず、後から取り消した作業は保存しない", async () => {
+    const db = setup();
+    db.model.mockReturnValueOnce(modelResult({ tasks: ["図版を作る", "原稿を書く", "資料を送る"].map(title =>
+      ({ title, dueAt: "2026-12-29T18:00:00+09:00" })) }));
+    const note = "図版を作る。明日18時までに原稿を書く。資料を送る。やっぱり今のは取り消して。";
+    const saved = await createdTasks(await request({ transcript: note, captureId, recordedOn: "2026-12-28" }));
+    expect(saved.map(t => [t.title, t.due_at])).toEqual([
+      ["図版を作る", null], ["原稿を書く", "2026-12-29T18:00:00+09:00"],
+    ]);
+    expect(JSON.stringify(db.saveCapture.mock.calls)).not.toContain("資料を送る");
+  });
+
+  it("締切だけを取り消した言い直しは期限なしの1件にする", async () => {
+    const db = setup();
+    db.model.mockReturnValueOnce(modelResult({ tasks: [
+      { title: "資料を送る", dueAt: "2026-12-29" }, { title: "資料を送る", dueAt: null },
+    ] }));
+    const note = "明日までに資料を送る。やっぱり締切はなしで。";
+    const saved = await createdTasks(await request({ transcript: note, captureId, recordedOn: "2026-12-28" }));
+    expect(saved.map(t => [t.title, t.due_at])).toEqual([["資料を送る", null]]);
+  });
+
+  it.each(["2026-02-29", "2026-12-32", "2026-12-27T23:59:59+09:00", "2026-12-27\n明日", 123, null])(
+    "不正な録音日 %j は抽出・保存前に拒否する", async recordedOn => {
+      const { fetcher } = setup();
+      const response = await request({ transcript, captureId, recordedOn });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain(transcript);
+      expect(fetcher).not.toHaveBeenCalled();
+    },
+  );
+
   it("0.2.0 の registerCapture は分数のない Inbox のタスクを一歩なしで読める", async () => {
     const db = setup();
     const response = await request({ transcript, captureId });
@@ -135,10 +274,13 @@ describe("POST /v1/capture/extract", () => {
   });
 
   it("従来の要求には候補だけを返し、DB に触れない", async () => {
-    const { fetcher } = setup();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-31T15:01:00Z"));
+    const { fetcher, prompts } = setup();
     const response = await request({ transcript });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ tasks: [candidate()] });
+    expect(prompts[0]).toContain("明日=2027-01-02");
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual([openai]);
   });
 
@@ -156,7 +298,8 @@ describe("POST /v1/capture/extract", () => {
   it("10件のタスクをまとめて Inbox に入れ、作業時間の見積もりや木の生成はしない", async () => {
     const candidates = Array.from({ length: 10 }, (_, i) => candidate(`作業${String(i)}`));
     const db = setup(candidates);
-    const result = await createdTasks(await request());
+    const note = candidates.map(task => `${task.title}の締切は2026年12月10日18時30分`).join("。");
+    const result = await createdTasks(await request({ transcript: note, captureId }));
     expect(db.saveTasks).toHaveBeenCalledTimes(1);
     expect(db.saveSteps).not.toHaveBeenCalled();
     expect(result).toEqual(db.savedTasks());

@@ -9,6 +9,7 @@ declare
   a uuid;
   other_task uuid;
   session_id uuid;
+  manual_task uuid;
   stamp timestamptz := now() - interval '5 minutes';
   event uuid := md5('reaction')::uuid;
 begin
@@ -45,6 +46,16 @@ begin
     values (t, a, 15, now() - interval '2 minutes', false);
   if not exists (select from public.fm_action_history where kind = 'started' and action_id = a and active_seconds = 0)
     then raise exception '開始の返事と未終了の集中を区別できない'; end if;
+  if not exists (select from public.fm_action_history where task_id = t and undated and active_seconds > 0)
+    then raise exception '期限なしの作業時間が分からない'; end if;
+  manual_task := public.fm_create_open_task('{"title":"目を通す","source":"manual"}');
+  update public.fm_task_nodes set done_at = stamp where task_id = manual_task and is_action;
+  if not exists (select from public.fm_action_history where task_id = manual_task and kind = 'completed'
+      and undated and active_seconds is null and at = stamp and place_kind is null)
+    then raise exception 'タイマーなしの完了を判断できない'; end if;
+  update public.fm_tasks set due_at = now() + interval '1 day' where id = t;
+  if exists (select from public.fm_action_history where task_id = t and undated)
+    then raise exception '期限を設定した行動を期限なしに数えた'; end if;
   if has_table_privilege('anon', 'public.fm_action_reactions', 'select')
       or has_table_privilege('authenticated', 'public.fm_action_reactions', 'update')
       or has_table_privilege('authenticated', 'public.fm_action_reactions', 'delete')

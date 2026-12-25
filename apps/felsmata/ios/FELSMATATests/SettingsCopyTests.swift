@@ -57,7 +57,7 @@ struct SettingsCopyTests {
                        "確認するまで計画に使いません"] {
             #expect(AgentPrompts.sharing.contains(phrase))
         }
-        for phrase in ["以前につないだ AI", "つなぎ直して"] {
+        for phrase in ["以前につないだ AI", "つなぎ直して", "PCでログアウト", "許可が残る", "接続を管理", "取り消す"] {
             #expect(AgentPrompts.reconnect.contains(phrase))
         }
         for text in [AgentPrompts.sharing] + Self.requests {
@@ -114,6 +114,7 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.healthFooter.contains("実測値はこのiPhoneから送りません"))
         #expect(SettingsCopy.healthUsage.contains("睡眠の時刻や長さ"))
         #expect(SettingsCopy.healthUsage.contains("休息の提案"))
+        #expect(SettingsCopy.healthUsage.contains("直近の心拍変動による調整はチームに伝えません"))
         #expect(SettingsCopy.healthFooter.contains("選んだチームにだけ"))
         for phrase in ["ふだんより短いかの区分", "30分単位", "「疲れた」と答えた時刻", "保存しません"] {
             #expect(SettingsCopy.planSharing.contains(phrase))
@@ -127,7 +128,8 @@ struct SettingsCopyTests {
         for phrase in ["出先", "その他", "着信の予約", "集中の記録", "作業の提案"] {
             #expect(SettingsCopy.placeDetails.contains(phrase))
         }
-        for phrase in ["このiPhoneの中で文字にして", "音声はサーバーに送らず", "OpenAI"] {
+        for phrase in ["このiPhoneの中で文字にして", "音声はサーバーに送らず", "録音日（日本時間）", "OpenAI",
+                       "オンにした後", "1件ずつ確認", "受信から24時間"] {
             #expect(SettingsCopy.watchRecording.contains(phrase))
         }
         let speech = Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") as? String
@@ -141,41 +143,55 @@ struct SettingsCopyTests {
 
     @Test func aiExplainsDestinationsAndScope() {
         #expect(SettingsCopy.elevenLabs.contains("通話の音声"))
-        #expect(SettingsCopy.elevenLabs.contains("今日の予定の名前"))
+        #expect(SettingsCopy.elevenLabs.contains("予定の時間帯"))
+        #expect(!SettingsCopy.elevenLabs.contains("呼び名"))
+        #expect(!SettingsCopy.elevenLabs.contains("予定の名前"))
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
         #expect(SettingsCopy.openAI.contains("残す見出しと行動の題名・完了状況"))
         #expect(SettingsCopy.openAI.contains("貼り付けと共有の文章は、「取り込む」を押したときに送り"))
         #expect(SettingsCopy.anthropic.contains("文字起こし"))
         #expect(SettingsCopy.anthropic.contains("承認済み"))
         #expect(SettingsCopy.all.contains(SettingsCopy.sarashina))
-        for phrase in ["国内の SB Intuitions", "Sarashina", "通話や確認で承認した記憶の本文", "予定・タスクの名前",
-                       "住所", "電話番号", "メールアドレス", "カード番号", "体調の話を含む文は送りません"] {
+        for phrase in ["同意したときだけ", "国内の SB Intuitions", "Sarashina", "承認した記憶の本文", "検索に必要なタスクの題名や目的",
+                       "住所", "電話番号", "メールアドレス", "カード番号", "体調の話", "検出"] {
             #expect(SettingsCopy.sarashina.contains(phrase))
         }
-        for phrase in ["通話を始めるときだけ", "今日の予定の名前", "ElevenLabs", "Sarashina"] {
-            #expect(SettingsCopy.calendarSharing.contains(phrase))
-        }
+        #expect(!SettingsCopy.sarashina.contains("予定"))
         for phrase in ["曜日の区分", "起床の目安との前後", "場所の区分", "次の予定まで", "応答の実績", "出られなかった理由の区分", "電話・通知・見送り"] {
             #expect(SettingsCopy.typeSafe.contains(phrase))
         }
         #expect(SettingsCopy.aiChoice.contains("取り消せます"))
         #expect(!SettingsCopy.placeSharing.contains("今後は"))
-        #expect(SettingsCopy.aiChoice.contains("カレンダーから予定の名前を送らずに"))
+        #expect(SettingsCopy.aiChoice.contains("オフでも通話できます"))
         #expect(SettingsCopy.aiPrivacy.contains("曜日ごとのふだんの起床の目安（15分単位）"))
         #expect(SettingsCopy.healthFooter.contains(SettingsCopy.wakeSharing))
         #expect(SettingsCopy.aiPrivacy.contains("承認した記憶"))
-        for word in ["同意", "計画と通話", "予定の名前", "場所の区分（自宅・学校や職場・外のどれか）",
-                     "この同期では位置の座標や場所の名前は送りません", "健康の実測値は送りません", "通話で話した場所の名前や予定のタイトル"] {
+        for word in ["同意", "計画と通話", "場所の区分（自宅・学校や職場・外のどれか）",
+                     "この同期では位置の座標や場所の名前は送りません", "健康の実測値は送りません", "個人情報", "音声や文字起こし"] {
             #expect(SettingsCopy.aiPrivacy.contains(word))
+        }
+        #expect(SettingsCopy.aiPrivacy.contains(SettingsCopy.calendarSharing))
+        #expect(SettingsCopy.calendarSharing.contains(SettingsCopy.calendarWindows))
+        for phrase in ["カレンダーから読み取った予定の名前", "このiPhoneの中だけ", "同意しても", "サーバーや外部のAIには送りません"] {
+            #expect(SettingsCopy.calendarSharing.contains(phrase))
         }
         let calendar = Bundle.main.object(forInfoDictionaryKey: "NSCalendarsFullAccessUsageDescription") as? String
         #expect(calendar?.contains(SettingsCopy.calendarSharing) == true)
+        #expect(SettingsCopy.calendarWindows.contains("最長6週間") && FutureBusy.days == 42)
         for key in ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"] {
             let usage = Bundle.main.object(forInfoDictionaryKey: key) as? String
             #expect(usage?.contains(SettingsCopy.placeSharing) == true)
         }
         let mic = Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String
         #expect(mic?.contains("ElevenLabs") == true)
+    }
+
+    @Test func introductionExplainsSelectionApprovalAndOptionalSpeech() throws {
+        let introduction = try #require(SettingsCopy.all.first { $0.contains("PCのAI") })
+        for phrase in ["14種類", "最大3件", "候補を示すキー", "推測", "締切日", "承認したものだけ",
+                       "音声で聞く", "選んだときだけ", "外部", "ElevenLabs", "定型文だけ"] {
+            #expect(introduction.contains(phrase))
+        }
     }
 
     @MainActor @Test func previousConsentAndIntroductionDoNotCoverTheNewScope() async throws {

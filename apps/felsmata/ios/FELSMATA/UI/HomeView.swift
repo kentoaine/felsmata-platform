@@ -7,11 +7,12 @@ struct HomeView: View {
     @State private var popped = false
     @State private var cheering = false
     @State private var showsWholeDay = false
+    @State private var showsIntroduction = false
 
     private var today: String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = "M/d E"
+        f.dateFormat = "M月d日 E曜日"
         return f.string(from: store.sources.now())
     }
 
@@ -29,9 +30,18 @@ struct HomeView: View {
                     VStack(spacing: 12) {
                         if opened, let question { QuestionCard(question: question) }
                         NowCardView(card: card)
-                        if let outlook = store.shortage { ShortageCard(outlook: outlook) }
+                        if case .clear(false) = card, store.tasks.isEmpty, store.inbox.isEmpty {
+                            Button { showsIntroduction = true } label: {
+                                Label("いつものAIから始める", systemImage: "laptopcomputer")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("home-agent-introduction")
+                        }
+                        TaskHorizonView()
                         if !opened, let question { QuestionCard(question: question) }
-                        if let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
+                        if question == nil, let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
+                           store.maySuggest(prompt.start, at: store.sources.now()),
                            prompt.start.taskID != card.piece?.taskId || prompt.start.nodeID != card.piece?.actionId {
                             PlaceSuggestionCard(prompt: prompt)
                         }
@@ -49,40 +59,50 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .screenBackground()
         .refreshable { await store.load() }
+        .sheet(isPresented: $showsIntroduction) { AgentIntroductionSheet() }
         .onChange(of: store.cheerCount) { cheer() }
     }
 
     private var header: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout(spacing: 12))
-        return HStack(alignment: .top) {
-            layout {
-                Text(today)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.text2)
-                    .monospacedDigit()
-                CapacityStrip()
-            }
-            .frame(minHeight: 44)
+        HStack {
+            Text(today)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.text2)
+                .monospacedDigit()
             Spacer(minLength: 0)
             SettingsButton()
         }
     }
 
     private func character(for card: NowCard) -> some View {
-        let line = cheering ? "いいね、その調子。" : HomeCopy.line(for: card)
+        let line = cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil)
         return VStack(spacing: 0) {
             BubbleText(text: line)
                 .id(line)
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.94, anchor: .bottom)))
-            Image(cheering ? "full_cheer" : card.character)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 112, height: 112)
-                .scaleEffect(popped ? 1.05 : 1)
-                .offset(y: popped ? -8 : 0)
-                .background(Theme.glow.frame(width: 340, height: 340).allowsHitTesting(false))
-                .onTapGesture(perform: pop)
-                .accessibilityHidden(true)
+            Button { store.tab = .call } label: {
+                Image(cheering ? "full_cheer" : card.character)
+                    .resizable()
+                    .scaledToFit()
+                    .containerRelativeFrame(.vertical) { length, _ in
+                        typeSize.isAccessibilitySize ? 136 : min(204, max(144, length * 0.28))
+                    }
+                    .scaleEffect(popped ? 1.05 : 1)
+                    .offset(y: popped ? -8 : 0)
+                    .background(Theme.glow.frame(width: 340, height: 340).allowsHitTesting(false))
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "waveform")
+                            .font(.headline)
+                            .foregroundStyle(Theme.action)
+                            .frame(width: 44, height: 44)
+                            .background(Theme.surface, in: Circle())
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("通話画面を開く")
+            .accessibilityHint("次の画面で通話を始められます")
+            .accessibilityIdentifier("home-open-call")
         }
         .padding(.vertical, 8)
     }

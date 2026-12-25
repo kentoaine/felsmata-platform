@@ -42,6 +42,22 @@ it.each(["task", "shortage"] as const)("%s の選択肢と違う締切も本人�
   expect(answer?.label).toContain("12月8日17時");
 });
 
+it.each([
+  ["今日まで", "2026-12-07T14:59:00.000Z", "2026年12月7日"],
+  ["明日までに", "2026-12-08T14:59:00.000Z", "2026年12月8日"],
+  ["来週の金曜日までです", "2026-12-18T14:59:00.000Z", "2026年12月18日"],
+  ["明日23時59分まで", "2026-12-08T14:59:00.000Z", "2026年12月8日23時59分"],
+])("締切の答えに含まれた精度で確認する %#", async (speech, due_at, answer) => {
+  const current = await deadline("task");
+  const result = await spokenChoice(current, ["本人: " + speech], now, zone);
+  expect(result?.record.effect).toEqual({ task: { ...task, due_at }, question: { id: promptId, answer } });
+});
+
+it("日付だけの返事を締切の交渉成立とみなさない", async () => {
+  const current = await deadline("shortage");
+  expect(await spokenChoice(current, ["本人: 明日まで"], now, zone)).toBeUndefined();
+});
+
 it.each(["", "はい", "1番", "締切を相談する", "明日17時に相談する", "明日17時かも", "来週", "一旦そのまま", "明日17時か18時", "やめて", "明日17時に決まった\n本人: やっぱりやめる"])(
   "キャラクターの案と「%s」から決まっていない締切を作らない", async speech => {
     for (const topic of ["task", "shortage"] as const) {
@@ -59,6 +75,10 @@ it.each([
   ["context", "accept", "この時間を空ける", "空けて"],
   ["context", "accept", "この時間を空ける", "はい、そこは空けといて。"],
   ["context", "accept", "この時間を空ける", "その時間を空けておいて"],
+  ["context", "accept", "この時間を空ける", "片付けが長引くから、そこは空けといてほしい"],
+  ["context", "accept", "この時間を空ける", "準備があるのでその時間は空けておいてください"],
+  ["context", "accept", "この時間を空ける", "会議が30分延びたから、そこは空けといて"],
+  ["context", "accept", "この時間を空ける", "講義が１時間半長引くので、その時間を空けておいてほしい"],
   ["context", "accept", "作業を避ける", "避けて"],
   ["context", "accept", "軽い作業を優先する", "軽い作業を優先して"],
   ["context", "decline", "入れない", "入れないで"],
@@ -76,6 +96,31 @@ it("時間帯の希望と逆の返事や取り消しを承認にしない", asyn
   for (const speech of ["空けて", "作業を避けて", "やっぱりやめる", "優先しないで", "優先して、いややめとく"]) {
     expect(await spokenChoice(current, ["本人: " + speech], now, zone)).toBeUndefined();
   }
+});
+
+it.each([
+  ["そうする"], ["うん"], ["お願い"], ["大丈夫"], ["いいえ"], ["今は話せない"], ["いや、やっぱり"],
+  ["片付けが長引くから、そこは空けなくていい"], ["19時から、そこは空けといてほしい"], ["明日から、そこは空けといてほしい"],
+  ["会議が18時30分まで延びたから、そこは空けといて"], ["来週の予定が長引くから、そこは空けて"],
+  ["30分後から、そこは空けといて"], ["会議が延びたから、そこは空けないで"],
+  ["そこを30分空けて"], ["そこは30分空けといて"], ["1時間空けてほしい"], ["30分から、そこは空けて"],
+  ["空けて", "うん。いや、やっぱり"], ["空けて", "今は話せない"], ["空けて", "今日はいいや"],
+  ["空けて", "今のなし"], ["空けて", "空けないで"], ["いや、やっぱり", "空けて"],
+])("相槌や撤回を時間帯の決定にしない %#", async (...speech) => {
+  const current = await prompt("context", [
+    { id: "accept", label: "この時間を空ける", effect: { context: { id: contextId, accept: true } } },
+    { id: "decline", label: "このままにする", effect: { context: { id: contextId, accept: false } } },
+  ]);
+  expect(await spokenChoice(current, speech.map(s => "本人: " + s), now, zone)).toBeUndefined();
+});
+
+it("下準備の依頼と締切の確定を重ねたら、どちらも選ばない", async () => {
+  const current = await deadline("shortage");
+  const preparation = await prompt("shortage", [{ id: "prep-" + task.id, label: "「見出し」の下準備をAIに任せ、確認に5分残す", effect: { task } }]);
+  current.options?.push(...preparation.options ?? []);
+  const lines = ["本人: 締切を相談して明日17時に決まった", "本人: 下準備をAIに任せる"];
+  expect(await spokenChoice(current, lines, now, zone)).toBeUndefined();
+  expect(await spokenChoice(current, lines.reverse(), now, zone)).toBeUndefined();
 });
 
 it("下準備の対象が二つあれば『AIに任せる』だけで選ばない", async () => {
@@ -98,6 +143,11 @@ it("夕方の候補時刻は保存せず、聞いた時間と一致するとき�
     .toEqual({ start: new Date(start).toISOString(), end: new Date(end).toISOString() });
   expect(await hear("17時から19時")).toBeUndefined();
   expect(await hear("夕方")).toBeUndefined();
+});
+
+it("夕方に空いていると答えても読み上げた時間帯が違えば確定しない", async () => {
+  const current = await prompt("evening", [{ id: "free-" + range, label: "空いている", effect: {} }]);
+  expect(await spokenChoice(current, ["キャラクター: 18時から19時に予定はある？", "本人: 空いている"], now, zone)).toBeUndefined();
 });
 
 it.each([
@@ -126,6 +176,8 @@ it.each([["空けて", "入れないで"], ["空けて", "やっぱりやめる"
 it.each([
   ["うん、バイトがある", "busy"], ["友だちとご飯が入ってる", "busy"], ["予定は特にないよ", "free"],
   ["時間はある", undefined], ["余裕がある", undefined], ["19時からバイトがある", undefined], ["ある？", undefined],
+  ["明日は予定がある", undefined], ["来週は会議がある", undefined], ["土曜に用事がある", undefined],
+  ["午前は講義がある", undefined], ["今日は予定がある", "busy"],
 ])("夕方の答え「%s」を %s と読む", async (speech, key) => {
   const current = await prompt("evening", [
     { id: "busy-" + range, label: "予定がある", effect: {} }, { id: "free-" + range, label: "空いている", effect: {} },

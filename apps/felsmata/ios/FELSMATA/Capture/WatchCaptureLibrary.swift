@@ -1,72 +1,27 @@
 import Foundation
 import Observation
 
-struct CaptureNotice: Identifiable {
-    let id: UUID
-    let finishedAt: Date
-    let text: String
-    let canRetry: Bool
-    let detail: CaptureFailureDetail?
-    let isDeferred: Bool
-}
-
-struct CaptureEntry: Codable, Identifiable {
-    let id: UUID
-    let finishedAt: Date
-    let receivedAt: Date?
-    let owner: UUID?
-    var attempt = 0
-    var outcome: CaptureOutcome?
-    var detail: CaptureFailureDetail?
-    var deferred: Bool?
-    var savedTranscript: String?
-    var needsReply = false
-
-    var retainedSince: Date { receivedAt ?? finishedAt }
-    var hasSavedTranscript: Bool { savedTranscript?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
-
-    var isQueuedSuccess: Bool {
-        guard case .success = outcome else { return false }
-        return !needsReply
-    }
-
-    mutating func finish(with result: CaptureOutcome, detail: CaptureFailureDetail? = nil) {
-        attempt = max(1, attempt)
-        outcome = result
-        self.detail = result.isRetryable ? detail : nil
-        deferred = false
-        if !result.isRetryable { savedTranscript = nil }
-        needsReply = true
-    }
-
-    func recoveringInterruptedAttempt() -> Self? {
-        guard outcome == nil, deferred != true else { return nil }
-        var recovered = self
-        recovered.finish(with: .apiFailed)
-        return recovered
-    }
-}
-
 @Observable
 final class WatchCaptureLibrary {
     private(set) var owner: UUID?
-    private var lastOwner: UUID?
+    private var account: WatchCaptureAccount?
     private let directory: URL
     private var lastOwnerURL: URL { directory.appending(path: "last-owner") }
+    private let fixedTime: Date?
+    private var currentTime: Date { fixedTime ?? .now }
     private var entries: [UUID: CaptureEntry] = [:]
     private var active: Set<UUID> = []
 
-    init(directory: URL, now: Date = .now) {
+    init(directory: URL, now: Date? = nil) {
         self.directory = directory
-        if let data = try? Data(contentsOf: lastOwnerURL) {
-            lastOwner = try? JSONDecoder().decode(UUID.self, from: data)
-        }
+        fixedTime = now
+        account = WatchCaptureAccount.load(from: lastOwnerURL)
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         for file in files where file.pathExtension == "json" {
             if let data = try? Data(contentsOf: file),
                let entry = try? JSONDecoder().decode(CaptureEntry.self, from: data) {
                 do {
-                    try restore(entry, now: now)
+                    try restore(entry, now: currentTime)
                 } catch {
                     WatchCaptureProcessor.log.error("capture_restore_failed")
                 }
@@ -75,14 +30,13 @@ final class WatchCaptureLibrary {
     }
 
     private func restore(_ entry: CaptureEntry, now: Date) throws {
-        guard entry.owner != nil,
-              now.timeIntervalSince(entry.retainedSince) < WatchCaptureMetadata.retentionInterval else {
-            try remove(entry.id)
+        guard entry.owner != nil, !entry.isExpired(at: now), account?.closed[entry.id] == nil else {
+            try purge(entry.id)
             return
         }
         switch entry.outcome {
         case .noTasks where !entry.needsReply:
-            try remove(entry.id)
+            try purge(entry.id)
             return
         case .noTasks, .success:
             try removeIfPresent(audioURL(entry.id))
@@ -90,12 +44,12 @@ final class WatchCaptureLibrary {
             if entry.hasSavedTranscript {
                 try removeIfPresent(audioURL(entry.id))
             } else if !FileManager.default.fileExists(atPath: audioURL(entry.id).path) {
-                try remove(entry.id)
+                try purge(entry.id)
                 return
             }
         }
 
-        if let interrupted = entry.recoveringInterruptedAttempt() {
+        if let account, entry.belongs(to: account), let interrupted = entry.recoveringInterruptedAttempt() {
             try save(interrupted)
         } else {
             entries[entry.id] = entry
@@ -114,35 +68,91 @@ final class WatchCaptureLibrary {
             return
         }
 
-        if (lastOwner != nil && lastOwner != newOwner) || entries.values.contains(where: { $0.owner != newOwner }) {
+        if let account {
+            if account.owner != newOwner { try removeAll() }
+        } else if entries.values.contains(where: { $0.owner != newOwner }) {
             try removeAll()
         }
-        if lastOwner != newOwner {
+        if account == nil {
             var folder = directory
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try folder.setResourceValues(values)
-            try JSONEncoder().encode(newOwner).write(to: lastOwnerURL, options: .atomic)
-            lastOwner = newOwner
         }
+        try saveAccount(account ?? WatchCaptureAccount(owner: newOwner))
         owner = newOwner
     }
 
-    func entry(_ id: UUID) -> CaptureEntry? {
-        entries[id]
+    private func saveAccount(_ updated: WatchCaptureAccount) throws {
+        try JSONEncoder().encode(updated).write(to: lastOwnerURL, options: .atomic)
+        account = updated
+    }
+
+    var captureGeneration: UUID? {
+        guard let account, owner == account.owner else { return nil }
+        return account.generation
+    }
+
+    func entry(_ id: UUID, now: Date? = nil) -> CaptureEntry? {
+        guard let account, owner == account.owner, let entry = entries[id], entry.belongs(to: account),
+              !entry.isExpired(at: now ?? currentTime) else { return nil }
+        return entry
+    }
+
+    var automaticExtraction: Bool { captureGeneration != nil && account?.automaticSince != nil }
+
+    func setAutomaticExtraction(_ enabled: Bool, now: Date = .now) throws {
+        guard var account, owner == account.owner, enabled != automaticExtraction else { return }
+        account.automaticSince = enabled ? now : nil
+        if !enabled { self.account = account }
+        try saveAccount(account)
+    }
+
+    func mayExtract(_ id: UUID, approved: CaptureReview? = nil, now: Date? = nil) -> Bool {
+        let at = now ?? currentTime
+        guard let entry = entry(id, now: at), let start = entry.start, entry.finishedAt <= at,
+              entry.outcome?.isRetryable != false else { return false }
+        if let approved {
+            let attempt = active.contains(id) ? entry.attempt : entry.attempt + 1
+            return approved.owner == entry.owner && approved.generation == start.generation
+                && approved.id == id && approved.attempt == attempt && approved.text == entry.savedTranscript
+                && approved.recordedOn == entry.recordedOn && approved.expiresAt == entry.expiresAt && entry.hasSavedTranscript
+        }
+        guard let since = account?.automaticSince else { return false }
+        return start.startedAt >= since
+    }
+
+    func review(_ id: UUID) -> CaptureReview? {
+        guard let owner, let entry = entry(id), let start = entry.start, !active.contains(id),
+              entry.outcome?.isRetryable != false, entry.hasSavedTranscript, let saved = entry.savedTranscript,
+              !mayExtract(id) else { return nil }
+        return CaptureReview(id: id, owner: owner, generation: start.generation, attempt: entry.attempt + 1,
+                             text: saved, recordedOn: entry.recordedOn, expiresAt: entry.expiresAt)
+    }
+
+    func removeExpired(now: Date = .now) throws {
+        for entry in entries.values where !active.contains(entry.id) && entry.isExpired(at: now) {
+            try purge(entry.id)
+        }
+        if var account, account.closed.values.contains(where: { $0 <= now }) {
+            account.closed = account.closed.filter { $0.value > now }
+            try saveAccount(account)
+        }
     }
 
     var notices: [CaptureNotice] {
-        guard let owner else { return [] }
-        let visible = entries.values.filter { $0.owner == owner }
+        let visible = entries.keys.compactMap { entry($0) }
             .sorted { $0.retainedSince > $1.retainedSince }
         return visible.map { entry in
             let processing = active.contains(entry.id)
             let isDeferred = !processing && entry.outcome == nil && entry.deferred == true
+            let needsReview = review(entry.id) != nil
             let text: String
             if processing {
-                text = "タスクを探しています"
+                text = entry.hasSavedTranscript ? "タスクを探しています" : "文字にしています"
+            } else if needsReview {
+                text = entry.detail?.text ?? "iPhone で文字にしました"
             } else if isDeferred {
                 text = "あとで続きを処理します"
             } else if let detail = entry.detail, entry.outcome?.isRetryable == true {
@@ -152,15 +162,15 @@ final class WatchCaptureLibrary {
             }
             return CaptureNotice(id: entry.id, finishedAt: entry.finishedAt, text: text,
                                  canRetry: !processing && entry.outcome?.isRetryable != false,
-                                 detail: entry.detail, isDeferred: isDeferred)
+                                 detail: entry.detail, isDeferred: isDeferred, needsReview: needsReview)
         }
     }
 
     func resumableIDs(speechAuthorized: Bool) -> [UUID] {
-        guard let owner else { return [] }
-        return entries.values
+        entries.keys.compactMap { entry($0) }
             .filter { entry in
-                guard entry.owner == owner, !active.contains(entry.id) else { return false }
+                guard !active.contains(entry.id) else { return false }
+                if entry.hasSavedTranscript && !mayExtract(entry.id) { return false }
                 if entry.outcome == nil && entry.deferred == true { return true }
                 if speechAuthorized && entry.detail?.requiresSpeechPermission == true { return true }
                 return false
@@ -170,8 +180,27 @@ final class WatchCaptureLibrary {
     }
 
     var pendingReplies: [CaptureEntry] {
-        guard let owner else { return [] }
-        return entries.values.filter { $0.needsReply && $0.owner == owner }
+        entries.keys.compactMap { entry($0) }.filter(\.needsReply)
+    }
+
+    func sync(_ reference: WatchCaptureReference) -> WatchMessage? {
+        guard captureGeneration == reference.generation else { return nil }
+        guard let entry = entry(reference.id) else {
+            if account?.closed[reference.id] != nil { return .captureReceived(reference) }
+            return entries[reference.id] == nil ? .sendCapture(reference) : nil
+        }
+        if let outcome = entry.outcome {
+            return .captureResult(WatchCaptureReply(capture: reference, attempt: entry.attempt,
+                                                     outcome: outcome, detail: entry.detail))
+        }
+        return review(entry.id) == nil ? .captureReceived(reference) : .reviewCapture(reference)
+    }
+
+    func canDrop(_ dropped: [UUID], from reference: WatchCaptureReference) -> Bool {
+        guard let entry = entry(reference.id), entry.reference == reference,
+              case .success(let tasks) = entry.outcome, !dropped.isEmpty else { return false }
+        let selected = Set(dropped)
+        return selected.count == dropped.count && selected.isSubset(of: tasks.map(\.id))
     }
 
     func audioURL(_ id: UUID) -> URL { directory.appending(path: "\(id.uuidString).m4a") }
@@ -187,6 +216,13 @@ final class WatchCaptureLibrary {
     }
 
     func remove(_ id: UUID) throws {
+        guard var account, let entry = entry(id) else { return }
+        account.closed[id] = entry.expiresAt
+        try saveAccount(account)
+        try purge(id)
+    }
+
+    private func purge(_ id: UUID) throws {
         try removeIfPresent(audioURL(id))
         try removeIfPresent(metadataURL(id))
         entries.removeValue(forKey: id)
@@ -195,7 +231,7 @@ final class WatchCaptureLibrary {
 
     func removeAll() throws {
         owner = nil
-        lastOwner = nil
+        account = nil
         try removeIfPresent(lastOwnerURL)
         try removeIfPresent(directory)
         entries.removeAll()
@@ -210,12 +246,14 @@ final class WatchCaptureLibrary {
 
     @discardableResult
     func receive(file: URL, metadata: WatchCaptureMetadata, receivedAt: Date) throws -> Bool {
-        guard let lastOwner else {
+        guard let account else {
             try removeIfPresent(file)
             return false
         }
-        guard entries[metadata.id] == nil else { return false }
-        let entry = CaptureEntry(id: metadata.id, finishedAt: metadata.finishedAt, receivedAt: receivedAt, owner: lastOwner)
+        guard metadata.start.generation == account.generation, metadata.canTransfer(at: receivedAt),
+              entries[metadata.id] == nil, account.closed[metadata.id] == nil else { return false }
+        let entry = CaptureEntry(id: metadata.id, finishedAt: metadata.finishedAt, receivedAt: receivedAt,
+                                 owner: account.owner, start: metadata.start)
         try JSONEncoder().encode(entry).write(to: metadataURL(entry.id), options: .atomic)
         try FileManager.default.moveItem(at: file, to: audioURL(entry.id))
         entries[entry.id] = entry
@@ -223,14 +261,15 @@ final class WatchCaptureLibrary {
     }
 
     func saveTranscript(_ id: UUID, transcript: String) throws {
-        guard var entry = entries[id] else { return }
+        guard var entry = entry(id) else { return }
         entry.savedTranscript = transcript
         try save(entry)
     }
 
     func deferProcessing(_ id: UUID, transcript: String? = nil) throws {
         active.remove(id)
-        guard var entry = entries[id] else { return }
+        guard let account, var entry = entries[id], entry.belongs(to: account) else { return }
+        guard !entry.isExpired(at: currentTime) else { try purge(id); return }
         entry.outcome = nil
         entry.detail = nil
         entry.deferred = true
@@ -240,7 +279,7 @@ final class WatchCaptureLibrary {
     }
 
     func begin(_ id: UUID) throws -> CaptureEntry? {
-        guard let owner, var entry = entries[id], entry.owner == owner,
+        guard var entry = entry(id),
               !active.contains(id), entry.outcome?.isRetryable != false else { return nil }
         entry.attempt += 1
         entry.outcome = nil
@@ -254,21 +293,22 @@ final class WatchCaptureLibrary {
 
     func finish(_ id: UUID, outcome: CaptureOutcome, detail: CaptureFailureDetail? = nil) throws {
         defer { active.remove(id) }
-        guard var entry = entries[id] else { return }
+        guard let account, var entry = entries[id], entry.belongs(to: account) else { return }
+        guard !entry.isExpired(at: currentTime) else { try purge(id); return }
         entry.finish(with: outcome, detail: detail)
         try save(entry)
         if !outcome.isRetryable { try removeIfPresent(audioURL(id)) }
     }
 
     func didQueueReply(_ id: UUID) throws {
-        guard var entry = entries[id], entry.needsReply else { return }
+        guard var entry = entry(id), entry.needsReply else { return }
         if entry.outcome == .noTasks {
             try remove(id)
             return
         }
         entry.needsReply = false
         try save(entry)
-        let successes = entries.values.filter { $0.owner == entry.owner && $0.isQueuedSuccess }
+        let successes = entries.values.filter { $0.reference?.generation == entry.start?.generation && $0.isQueuedSuccess }
             .sorted { $0.retainedSince > $1.retainedSince }
         for previous in successes.dropFirst() {
             try remove(previous.id)

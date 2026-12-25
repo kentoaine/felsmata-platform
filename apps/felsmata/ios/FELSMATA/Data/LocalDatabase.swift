@@ -24,9 +24,41 @@ struct DailyMetrics: Codable, Equatable, FetchableRecord, PersistableRecord {
     var sleepScore: Int?
     var recoveryScore: Int?
     var scheduleScore: Int?
+    var sleepSource: String?
+    var hrvSource: String?
+    var restingHeartRateSource: String?
+    var recentHRV: [HRVSample] = []
+    var comparableHRV: [Double] = []
+    var sleepingHRV: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case day, sleepMinutes, deepMinutes, remMinutes, sleepStart, sleepEnd
+        case hrv, restingHeartRate, respiratoryRate, freeMinutes, fixedMinutes, longestFreeMinutes
+        case eventCount, lateEventCount, longestBusyMinutes, score, sleepScore, recoveryScore, scheduleScore
+        case sleepSource, hrvSource, restingHeartRateSource
+    }
 }
 
 extension DailyMetrics {
+    var validSleepMinutes: Double? { sleepMinutes.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+    var validHRV: Double? { hrv.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+    var validHeartRate: Double? { restingHeartRate.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } }
+
+    func hasSameSources(as other: Self) -> Bool {
+        sleepSource == other.sleepSource && hrvSource == other.hrvSource && restingHeartRateSource == other.restingHeartRateSource
+    }
+
+    mutating func recordSources(_ sources: MetricSources) {
+        if sources.sleep != "apple" || sleepSource?.hasPrefix("apple/") != true { sleepSource = sources.sleep }
+        if sources.hrv != "apple" || hrvSource?.hasPrefix("apple/") != true { hrvSource = sources.hrv }
+        if sources.hrv != "apple" {
+            recentHRV = []
+            comparableHRV = []
+            sleepingHRV = nil
+        }
+        restingHeartRateSource = sources.restingHeartRate
+    }
+
     mutating func record(_ estimate: ConditionEstimate) {
         score = estimate.score
         sleepScore = estimate.sleep.score
@@ -191,6 +223,13 @@ final class LocalDatabase: Sendable {
             }
         }
         migrator.registerMigration("planningPlaces") { db in try Self.migratePlanningPlaces(db) }
+        migrator.registerMigration("metricSources") { db in
+            try db.alter(table: DailyMetrics.databaseTableName) { table in
+                table.add(column: "sleepSource", .text)
+                table.add(column: "hrvSource", .text)
+                table.add(column: "restingHeartRateSource", .text)
+            }
+        }
         return migrator
     }
 

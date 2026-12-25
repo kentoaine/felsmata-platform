@@ -1,6 +1,7 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
+import { introductionInstructions, introductionPrompt } from "../agent-introduction";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import { sha256Hex } from "../hash";
@@ -13,7 +14,8 @@ import { FULL_SCOPE, MCP_PATH, newPairingCode, resourceMetadataUrl, resourceUrl 
 const MODERN_VERSIONS = ["2026-07-28"];
 const LEGACY_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const SUPPORTED_VERSIONS = [...MODERN_VERSIONS, ...LEGACY_VERSIONS];
-const SERVER_INFO = { name: "felsmata", title: "FELSMATA の作業予定とタスク", version: "2.1.0" };
+const SERVER_INFO = { name: "felsmata", title: "FELSMATA の作業予定とタスク", version: "2.2.0" };
+const capabilities = { tools: {}, prompts: {} };
 const META_VERSION = "io.modelcontextprotocol/protocolVersion";
 const LIST_TTL_MS = 3_600_000;
 
@@ -104,7 +106,7 @@ export const mcp = new Hono<AppEnv>()
         return rpcError(c, id, UNSUPPORTED_VERSION, "Unsupported protocol version", 400, { supported: SUPPORTED_VERSIONS, requested });
       }
       if (c.req.header("Mcp-Method") !== method) return rpcError(c, id, HEADER_MISMATCH, "Mcp-Method does not match method", 400);
-      if (method === "tools/call" && headerValue(c.req.header("Mcp-Name")) !== params.name) {
+      if ((method === "tools/call" || method === "prompts/get") && headerValue(c.req.header("Mcp-Name")) !== params.name) {
         return rpcError(c, id, HEADER_MISMATCH, "Mcp-Name does not match params.name", 400);
       }
     } else if (method !== "initialize" && headerVersion !== undefined && !LEGACY_VERSIONS.includes(headerVersion)) {
@@ -124,7 +126,7 @@ export const mcp = new Hono<AppEnv>()
         const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
         return reply({
           protocolVersion: LEGACY_VERSIONS.includes(requested) ? requested : LEGACY_VERSIONS[0],
-          capabilities: { tools: {} },
+          capabilities,
           serverInfo: SERVER_INFO,
           instructions: SERVER_INSTRUCTIONS,
         });
@@ -133,8 +135,19 @@ export const mcp = new Hono<AppEnv>()
         return modern ? notFound() : reply({});
       case "server/discover":
         return reply({
-          supportedVersions: SUPPORTED_VERSIONS, capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS, ...cacheable,
+          supportedVersions: SUPPORTED_VERSIONS, capabilities, instructions: SERVER_INSTRUCTIONS, ...cacheable,
         });
+      case "prompts/list":
+        return reply({ prompts: [introductionPrompt], ...cacheable });
+      case "prompts/get": {
+        if (params.name !== introductionPrompt.name || !z.strictObject({}).optional().safeParse(params.arguments).success) {
+          return rpcError(c, id, INVALID_PARAMS, "Invalid params");
+        }
+        return reply({
+          description: introductionPrompt.description,
+          messages: [{ role: "user", content: { type: "text", text: "FELSMATA の初回確認を開始してください。\n" + introductionInstructions } }],
+        });
+      }
       case "tools/list":
         return reply({ tools: toolList(), ...cacheable });
       case "tools/call": {
@@ -143,7 +156,7 @@ export const mcp = new Hono<AppEnv>()
         const result = await callTool(c, tokenHash, call.data.name, call.data.arguments);
         if (result instanceof InsufficientScope) {
           challenge(c, origin, "insufficient_scope");
-          return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この接続には書き込みの許可がありません。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
+          return rpcError(c, id, INVALID_REQUEST, "insufficient_scope: この操作には schedule と context の許可が必要です。FELSMATA につなぎ直して、本人に許可してもらってください。", 403);
         }
         return result ? reply(result) : rpcError(c, id, INVALID_PARAMS, `Unknown tool: ${call.data.name}`);
       }
@@ -154,14 +167,18 @@ export const mcp = new Hono<AppEnv>()
   .get("/v1/mcp/connections", requireUser, async (c) => {
     const grants = await c.var.db.select(
       "fm_mcp_grants",
-      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at&scope=like.schedule*&revoked_at=is.null&order=created_at.desc`,
+      `select=id,client_name,redirect_host,created_at,last_used_at,last_schedule_read_at,scope&scope=like.schedule*&revoked_at=is.null&order=created_at.desc`,
       z.object({
         id: z.uuid(), client_name: z.string(), redirect_host: z.string(), created_at: z.string(), last_used_at: z.string().nullable(),
-        last_schedule_read_at: z.string().nullable(),
+        last_schedule_read_at: z.string().nullable(), scope: z.string(),
       }),
     );
     c.header("Cache-Control", "no-store");
-    return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections: grants });
+    const connections = grants.map(({ scope, ...grant }) => {
+      const canPrepare = scope === FULL_SCOPE;
+      return { ...grant, can_prepare: canPrepare, can_queue_preparation: canPrepare, can_introduce: canPrepare };
+    });
+    return c.json({ serverUrl: resourceUrl(new URL(c.req.url).origin), connections });
   })
   .post("/v1/mcp/pairing", requireUser, async (c) => {
     const code = newPairingCode();

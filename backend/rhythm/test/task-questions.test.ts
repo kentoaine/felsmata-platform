@@ -33,7 +33,8 @@ describe("今日の案を変える確認", () => {
   });
 
   it.each([
-    ["lab_report", "8ページ"], ["seminar", "15枚"], ["progress", "8枚"], ["youtube", "1本"], ["reel", "1本"],
+    ["lab_report", "8ページ"], ["coursework", "1件"], ["seminar", "15枚"], ["progress", "8枚"],
+    ["youtube", "1本"], ["reel", "1本"], ["social_post", "1件"],
   ] as const)("%s の量が未入力なら単位を添えて既定の量を確認する", async (kind, amount) => {
     const found = await questions([{ ...task, dueAt: due(1), planningGaps: { ...gaps, missingQuantityFor: kind } }]);
     expect(found[0]?.question).toContain(`全体で${amount}`);

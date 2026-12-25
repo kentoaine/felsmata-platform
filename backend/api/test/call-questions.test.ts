@@ -45,12 +45,20 @@ const question = { id: questionId, taskId: slidesId, question: "スライドは�
 
 describe("通話で聞いた質問の答えの確かめ", () => {
   const asked = { id: questionId, task_id: slidesId, question: question.question, options: question.options };
-  const lines = ["キャラクター: スライドは何枚くらい？", "本人: 10枚くらいかな", "キャラクター: 10枚前後やな"];
+  const lines = ["キャラクター: スライドは何枚くらい？", "本人: 10枚くらいにしたい", "キャラクター: 10枚前後やな"];
 
   it("本人の発言に基づく選択肢か、短い自由な答えだけを通す", () => {
     expect(confirmedAnswer(asked, { option: 1, text: null, line: 1 }, lines)).toBe("10枚前後");
-    expect(confirmedAnswer(asked, { option: null, text: " 表紙だけ先に作る ", line: 1 }, lines)).toBe("表紙だけ先に作る");
+    expect(confirmedAnswer(asked, { option: null, text: " 表紙だけ先に作る ", line: 0 }, ["本人: 表紙だけ先に作る"])).toBe("表紙だけ先に作る");
   });
+
+  it.each(["うん", "今は話せない", "10枚くらいかな", "5枚まで", "10枚前後じゃない", "10枚前後\n本人: いや、やっぱり", "10枚前後\n本人: 20枚以上"])(
+    "旧版でもモデルが示す候補と本人の答えを照合し、曖昧なときは保留する %#", speech => {
+      const words = ("本人: " + speech).split("\n");
+      expect(confirmedAnswer(asked, { option: 1, text: null, line: 0 }, words)).toBeUndefined();
+      expect(confirmedAnswer(asked, { option: null, text: "別の答え", line: 0 }, words)).toBeUndefined();
+    },
+  );
 
   it.each([
     ["相手の発言を根拠にした答え", { option: 1, text: null, line: 2 }],
@@ -240,7 +248,8 @@ describe("通話で答えた質問を確認画面に出す", () => {
   });
 
   it("選択肢に無い答えは、本人の言葉のまま確認項目にする", async () => {
-    const items = await asking().finish({ questionAnswer: { option: null, text: "表紙と目次だけ", line: 1 } });
+    const items = await asking().finish({ questionAnswer: { option: null, text: "表紙と目次だけ", line: 0 } },
+      { supportsTaskQuestions: true, transcript: "本人: 表紙と目次だけ" });
     expect(items[0]?.title).toBe("スライドは何枚くらい？ → 表紙と目次だけ");
   });
 
@@ -281,6 +290,31 @@ describe("確認した答えの反映", () => {
     return { ...state, itemId: item?.id ?? "" };
   }
   const trees = (state: ReturnType<typeof setup>) => state.asked.filter(call => call.name === "decompose_task_tree");
+
+  it.each(["縦型ショート", "縦型で", "リールでお願いします"])("前の横動画の推定が残っていても、通話で選んだ「%s」を承認したら縦型にする", async reply => {
+    const video = task(slidesId, "動画編集", "2026-12-08T18:00:00+09:00");
+    video.kind = "youtube";
+    video.quantity = 4;
+    const state = setup({ tasks: [video], questions: [stored({ asked_call_id: callId, question: "どんな動画を編集する？",
+      options: ["YouTubeの横動画", "縦型ショート"] })] });
+    const [item] = await state.finish(chosen, { supportsTaskQuestions: true,
+      transcript: "キャラクター: どんな動画を編集する？\n本人: " + reply });
+    expect(item?.detail.questionAnswer).toMatchObject({ answer: "縦型ショート" });
+    expect(video.kind).toBe("youtube");
+    state.answers.decompose_task_tree = { ...tree, kind: "reel", goal: "縦画面で字幕を確認した",
+      nodes: [{ ...tree.nodes[0], title: "縦画面で字幕を確認する" }] };
+    expect((await state.apply([item?.id ?? ""])).status).toBe(200);
+    const [sent] = trees(state);
+    expect(JSON.parse(sent?.user ?? "{}")).toMatchObject({ kind: "reel", quantity: null });
+    expect(video).toMatchObject({ kind: "reel", quantity: null, decompose_failed: false });
+  });
+
+  it.each(["縦型かも", "縦型は違う", "横か縦で", "リールじゃない", "リールで\n本人: やっぱり横で", "うん"])(
+    "「%s」では編集の種類を決めない", reply => {
+      const asked = { id: questionId, task_id: slidesId, question: "どんな動画を編集する？", options: ["YouTubeの横動画", "縦型ショート"] };
+      expect(confirmedAnswer(asked, { option: 1, text: null, line: 0 }, ("本人: " + reply).split("\n"))).toBeUndefined();
+    },
+  );
 
   it("承認すると質問を閉じ、答えを入力に渡してタスクを分け直す", async () => {
     const state = await reviewed();

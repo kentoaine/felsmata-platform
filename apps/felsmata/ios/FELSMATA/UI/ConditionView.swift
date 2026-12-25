@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ConditionView: View {
     @Environment(Store.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
     @State private var detail: Metric?
 
@@ -16,8 +17,10 @@ struct ConditionView: View {
 
     var body: some View {
         let score = store.condition?.score
-        let week = MetricBuilder.week(from: store.metrics)
-        let parts = MetricBuilder.metrics(from: store.metrics, condition: store.condition, openTaskCount: store.openTasks.count)
+        let now = store.sources.now()
+        let display = MetricBuilder.forDisplay(store.metrics, condition: store.condition, now: now)
+        let week = MetricBuilder.week(from: display, now: now)
+        let parts = MetricBuilder.metrics(from: display, condition: store.condition, openTaskCount: store.openTasks.count, now: now)
         ScrollView {
             VStack(spacing: 12) {
                 VStack(spacing: 0) {
@@ -75,42 +78,47 @@ struct ConditionView: View {
                 .frame(maxWidth: .infinity)
                 .card()
 
+                HStack(spacing: 8) {
+                    Text("今日のペース").font(.headline)
+                    Spacer(minLength: 4)
+                    CapacityStrip()
+                }
                 VStack(spacing: 0) {
                     ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
                         if index > 0 { Divider().overlay(Theme.line) }
                         Button {
                             detail = part
                         } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: part.symbol)
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(part.color)
-                                .frame(width: 36, height: 36)
-                                .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
-                            VStack(spacing: 8) {
-                                HStack(spacing: 3) {
-                                    Text(part.id).font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(Theme.text2)
-                                    Spacer()
-                                    if let axis = part.axis, let word = axis.word {
-                                        AxisWordChip(word: word, band: axis.band)
+                            HStack(spacing: 12) {
+                                Image(systemName: part.symbol)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(part.color)
+                                    .frame(width: 36, height: 36)
+                                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: 10))
+                                VStack(spacing: 8) {
+                                    HStack(spacing: 3) {
+                                        Text(part.id).font(.system(size: 15, weight: .semibold))
+                                            .foregroundStyle(Theme.text2)
+                                        Spacer()
+                                        if let axis = part.axis, let word = axis.word {
+                                            AxisWordChip(word: word, band: axis.band)
+                                        }
+                                    }
+                                    if let score = part.score {
+                                        ProgressView(value: Double(score), total: 100)
+                                            .tint(part.color)
                                     }
                                 }
-                                if let score = part.score {
-                                    ProgressView(value: Double(score), total: 100)
-                                        .tint(part.color)
-                                }
+                                Text(part.score.map(String.init) ?? "–")
+                                    .font(.system(size: 22, weight: .bold))
+                                    .monospacedDigit()
+                                    .frame(width: 44, alignment: .trailing)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Theme.text3)
                             }
-                            Text(part.score.map(String.init) ?? "–")
-                                .font(.system(size: 22, weight: .bold))
-                                .monospacedDigit()
-                                .frame(width: 44, alignment: .trailing)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(Theme.text3)
-                        }
-                        .frame(minHeight: 68)
-                        .contentShape(Rectangle())
+                            .frame(minHeight: 68)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityElement(children: .combine)
@@ -131,7 +139,7 @@ struct ConditionView: View {
             MetricDetailView(metric: metric)
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 0.4)) { shown = true }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.4)) { shown = true }
         }
     }
 

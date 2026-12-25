@@ -4,6 +4,7 @@ import { MINUTE, PLAN_DAY_START_MINUTE, localMinuteOfDay, planDateFor, planDaySt
 export const PLACEMENT_HISTORY_DAYS = 90;
 export const TENDENCY_MINUTES = 120;
 const HALF_WEIGHT_COUNT = 5;
+const DAY = 1440 * MINUTE;
 
 export interface PlacementSample {
   taskId: string;
@@ -14,6 +15,7 @@ export interface PlacementSample {
   reason?: "no_time" | "wrong_place" | "not_feeling";
   place?: string;
   activeSeconds?: number;
+  undated?: boolean;
 }
 
 export interface PlacementHabitInput {
@@ -35,65 +37,84 @@ export interface PlacementHabit {
   breakdownSuggestions: { taskId: string; actionId: string }[];
   doneMinutesToday: number;
   doneHeavyMinutesToday: number;
+  undatedToday?: { minutes: number; completedWithoutTimer: boolean };
 }
 
 export const DEFAULT_PLACEMENT_HABIT: PlacementHabit = {
   times: [], places: [], breakdownSuggestions: [], doneMinutesToday: 0, doneHeavyMinutesToday: 0,
 };
 
-interface Count { done: number; total: number }
+interface Count { done: number; total: number; balance: number; evidence: number }
 
-function add<T>(counts: Map<T, Count>, key: T, positive: boolean) {
-  const count = counts.get(key) ?? { done: 0, total: 0 };
+function add<T>(counts: Map<T, Count>, key: T, positive: boolean, recency: number) {
+  const count = counts.get(key) ?? { done: 0, total: 0, balance: 0, evidence: 0 };
   count.total++;
   if (positive) count.done++;
+  count.balance += positive ? recency : -recency;
+  count.evidence += recency;
   counts.set(key, count);
 }
 
-function weight({ done, total }: Count) {
-  return (2 * done - total) / (total + HALF_WEIGHT_COUNT);
+function weight({ balance, evidence }: Count) {
+  return balance / (evidence + HALF_WEIGHT_COUNT * PLACEMENT_HISTORY_DAYS);
 }
 
 export function placementHabit({ now, timeZone, samples }: PlacementHabitInput): PlacementHabit {
   const start = planDayStart(planDateFor(new Date(now).toISOString(), timeZone), timeZone);
-  const since = now - PLACEMENT_HISTORY_DAYS * 1440 * MINUTE;
+  const since = now - PLACEMENT_HISTORY_DAYS * DAY;
   const valid = samples.filter(s => s.at > since && s.at <= now);
   const places = new Map<string, Count>();
   const times = new Map<TaskLoad, Map<number, Count>>();
   const reluctance = new Map<string, { taskId: string; count: number }>();
+  const lastWorked = new Map<string, number>();
+  for (const { actionId, kind, activeSeconds, at } of valid) {
+    if (activeSeconds === undefined ? kind === "completed" : activeSeconds >= 60) {
+      lastWorked.set(actionId, Math.max(lastWorked.get(actionId) ?? since, at));
+    }
+  }
   const key = (s: PlacementSample) => s.actionId + "/" + String(s.at);
   const focused = new Set(valid.filter(s => s.activeSeconds !== undefined).map(key));
   const startedAt = new Map(valid.filter(s => s.kind === "started" && s.place).map(s => [key(s), s.place]));
-  let seconds = 0, heavySeconds = 0;
+  const timedToday = new Set(valid.filter(s => s.at >= start && s.activeSeconds !== undefined).map(s => s.actionId));
+  let seconds = 0, heavySeconds = 0, undatedSeconds = 0;
+  let completedWithoutTimer = false;
   for (const sample of valid) {
     const { taskId, actionId, at, load, kind, reason, activeSeconds = 0 } = sample;
+    if (sample.undated && kind === "completed" && sample.activeSeconds === undefined) {
+      if (at >= start && !timedToday.has(actionId)) completedWithoutTimer = true;
+      continue;
+    }
     if (kind === "started" && sample.activeSeconds === undefined && focused.has(key(sample))) continue;
     const place = sample.place ?? (sample.activeSeconds === undefined ? undefined : startedAt.get(key(sample)));
     if (at >= start) {
       seconds += activeSeconds;
+      if (sample.undated) undatedSeconds += activeSeconds;
       if (load === "heavy") heavySeconds += activeSeconds;
     }
     const positive = kind === "started" || kind === "completed";
-    if (!positive && reason === "not_feeling") {
+    if (!positive && reason === "not_feeling" && at >= (lastWorked.get(actionId) ?? since)) {
       reluctance.set(actionId, { taskId, count: (reluctance.get(actionId)?.count ?? 0) + 1 });
     }
-    if (place && reason !== "no_time") add(places, place, positive);
+    const recency = PLACEMENT_HISTORY_DAYS - Math.floor((now - at) / DAY);
+    if (place && reason !== "no_time") add(places, place, positive, recency);
     if (reason === "wrong_place") continue;
     const clock = localMinuteOfDay(at, timeZone);
     const minute = clock < PLAN_DAY_START_MINUTE ? clock + 1440 : clock;
     const byTime = times.get(load) ?? new Map<number, Count>();
-    add(byTime, minute - minute % TENDENCY_MINUTES, positive);
+    add(byTime, minute - minute % TENDENCY_MINUTES, positive, recency);
     times.set(load, byTime);
   }
   return {
     times: [...times].flatMap(([load, byTime]) => [...byTime].map(([startMinute, count]) =>
       ({ load, startMinute, weight: weight(count) }))).filter(t => t.weight)
       .sort((a, b) => a.startMinute - b.startMinute || a.load.localeCompare(b.load)),
-    places: [...places].map(([place, count]) => ({ place, ...count, weight: weight(count) }))
+    places: [...places].map(([place, count]) => ({ place, done: count.done, total: count.total, weight: weight(count) }))
       .filter(p => p.weight).sort((a, b) => a.place.localeCompare(b.place)),
     breakdownSuggestions: [...reluctance].filter(([, entry]) => entry.count >= 3)
       .map(([actionId, { taskId }]) => ({ actionId, taskId })).sort((a, b) => a.actionId.localeCompare(b.actionId)),
     doneMinutesToday: Math.floor(seconds / 60),
     doneHeavyMinutesToday: Math.floor(heavySeconds / 60),
+    ...(undatedSeconds || completedWithoutTimer
+      ? { undatedToday: { minutes: Math.floor(undatedSeconds / 60), completedWithoutTimer } } : {}),
   };
 }

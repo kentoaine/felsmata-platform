@@ -9,20 +9,23 @@ struct TaskDetails: View {
     @State private var expanded: Set<UUID>?
     @State private var editor: TaskNodeDraft?
     @State private var deleting: TaskNode?
+    @State private var preparing: TaskNode?
     @State private var error: String?
     @State private var answering: UUID?
 
     private var tree: TaskTree { task.tree }
-    private var selectedID: UUID? {
-        guard let next = store.nextAction, next.task.id == task.id else { return nil }
-        return next.action.id
-    }
+    private var nextID: UUID? { store.nextStep(for: task)?.id }
     private var openGoals: Set<UUID> {
-        expanded ?? tree.expandedGoals(for: selectedID ?? tree.actions.first { !$0.done }?.id)
+        expanded ?? tree.expandedGoals(for: nextID)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let schedule = store.dayPlan(for: task) {
+                TaskDayPlanView(plan: schedule)
+                    .padding(.vertical, 8)
+                Divider().overlay(Theme.line)
+            }
             CategoryBar(selection: task.category) { category in
                 if let category, category.name != task.category {
                     apply(.root(TaskPatch(categoryId: category.serverID)))
@@ -40,13 +43,20 @@ struct TaskDetails: View {
                     Divider().overlay(Theme.line)
                 }
             }
+            let next = nextID
             ForEach(tree.visibleRows(expanded: openGoals)) { row in
                 HStack(alignment: .center, spacing: 0) {
-                    if row.node.isAction { actionRow(row.node) }
+                    if row.node.isAction { actionRow(row.node, isNext: row.id == next) }
                     else { goalRow(row) }
                     if !task.isDone { menu(row) }
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
+                if row.node.isAction && !row.node.done && !task.isDone,
+                   row.node.awaitingPreparation || row.node.preparation != nil || (row.id == next && task.preparation != nil) {
+                    PreparationLink(node: row.node, general: row.id == next ? task.preparation : nil)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)
+                }
             }
             if !task.isDone {
                 HStack(spacing: 8) {
@@ -75,6 +85,9 @@ struct TaskDetails: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .disabled(store.editingTrees.contains(task.id))
+        .onChange(of: nextID) { _, next in
+            if let next { expanded?.formUnion(tree.expandedGoals(for: next)) }
+        }
         .sheet(item: $editor) { draft in
             TaskNodeEditor(taskID: task.id, draft: draft) { parent in
                 if let parent, let updated = store.task(task.id)?.tree {
@@ -82,6 +95,9 @@ struct TaskDetails: View {
                 }
                 error = nil
             }
+        }
+        .sheet(item: $preparing) { node in
+            AgentPreparationSheet(taskID: task.id, actionID: node.id)
         }
         .confirmationDialog("この項目を削除しますか？", isPresented: Binding(
             get: { deleting != nil }, set: { if !$0 { deleting = nil } }
@@ -116,8 +132,9 @@ struct TaskDetails: View {
         }
     }
 
-    private func actionRow(_ node: TaskNode) -> some View {
-        Group {
+    private func actionRow(_ node: TaskNode, isNext: Bool) -> some View {
+        let remaining = TaskCopy.remaining(task.progress.total - task.progress.done)
+        return Group {
             Button {
                 expanded = openGoals
                 beforeEditingActions()
@@ -126,12 +143,23 @@ struct TaskDetails: View {
                 HStack(spacing: 8) {
                     Image(systemName: node.done ? "checkmark.circle.fill" : "circle")
                         .font(.title3)
-                        .foregroundStyle(node.done || selectedID == node.id ? Theme.action : Theme.text2)
-                    Text(node.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(node.done ? Theme.text2 : .primary)
-                        .strikethrough(node.done)
-                        .multilineTextAlignment(.leading)
+                        .foregroundStyle(node.done || isNext ? Theme.action : Theme.text2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        if isNext {
+                            Text("次の一歩・\(remaining)")
+                                .font(.footnote.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.action)
+                        }
+                        Text(node.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(node.done ? Theme.text2 : .primary)
+                            .strikethrough(node.done)
+                        if let progress = node.progressText {
+                            Text(progress).font(.footnote).foregroundStyle(Theme.text2)
+                        }
+                    }
+                    .multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
@@ -139,7 +167,8 @@ struct TaskDetails: View {
             .buttonStyle(.plain)
             .disabled(task.isDone && !node.done)
             .accessibilityLabel(node.title)
-            .accessibilityValue(node.done ? "完了" : "未完了")
+            .accessibilityValue([isNext ? "次の一歩、\(remaining)" : (node.done ? "完了" : "未完了"), node.progressText]
+                .compactMap { $0 }.joined(separator: "、"))
             .accessibilityHint(node.done ? "未完了に戻す" : "できた")
             if !node.done && !task.isDone {
                 Button {
@@ -148,7 +177,7 @@ struct TaskDetails: View {
                     store.startFocus(on: task.id, nodeID: node.id)
                 } label: {
                     Image(systemName: "play.fill")
-                        .foregroundStyle(node.id == selectedID ? Theme.action : Theme.text2)
+                        .foregroundStyle(isNext ? Theme.action : Theme.text2)
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("取り組む")
@@ -190,6 +219,16 @@ struct TaskDetails: View {
     private func menu(_ row: TaskTree.Row) -> some View {
         let node = row.node
         return Menu {
+            if let checkpoint = node.checkpoint, !task.isDone {
+                Menu("進み具合を記録", systemImage: "circle.lefthalf.filled") {
+                    CheckpointChoices(current: checkpoint) { value in
+                        apply(.edit(node.id, TaskNodePatch(progressPercent: value.rawValue)))
+                    }
+                }
+            }
+            if node.canReceivePreparation {
+                Button("AIに下準備を頼む", systemImage: "doc.text.magnifyingglass") { preparing = node }
+            }
             Button("編集", systemImage: "pencil") { editor = .editing(node) }
             if !node.isAction && tree.canAddAction(atParentDepth: row.depth) { addAction(parent: node.id) }
             if let up = tree.destination(for: node, offset: -1) {
@@ -251,14 +290,14 @@ private struct TaskQuestionRow: View {
                     ProgressView().frame(minWidth: 44, minHeight: 44).accessibilityLabel("送信中")
                 } else {
                     Button { submit(.dismiss) } label: {
-                        Text("聞かないで")
+                        Text("このまま進める")
                             .font(.footnote)
                             .foregroundStyle(Theme.text2)
                             .fixedSize()
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityHint(question.text)
+                    .accessibilityHint("回答せずにこの質問を閉じます")
                 }
             }
             ViewThatFits(in: .horizontal) {

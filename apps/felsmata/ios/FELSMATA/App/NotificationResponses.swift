@@ -42,7 +42,8 @@ extension AppModel {
               let opened = await readyStore(), opened.database.owner == prompt.owner else { return }
         if reaction == .accepted, !opened.isLoaded { await refresh(.load) }
         do { try await opened.loadProfileIfNeeded() } catch { return }
-        guard store === opened, prompt.owner == opened.suggestionOwner else { return }
+        guard store === opened, prompt.owner == opened.suggestionOwner,
+              opened.maySuggest(prompt.start, at: opened.sources.now()) else { return }
         if reaction != .declined { opened.tab = .home }
         opened.placeSuggestions.show(prompt)
         if let reaction { await opened.respond(to: prompt, with: reaction) }

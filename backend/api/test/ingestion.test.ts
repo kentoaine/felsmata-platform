@@ -87,6 +87,36 @@ it("貼り付けた文章を、タスク・一度きりの予定・好みに1件
   expect(saves).toHaveLength(1);
 });
 
+it.each(["paste", "share"])("%s の個人情報はモデルにも保存処理にも渡さず、返答に出さない", async source => {
+  const { send, model, saves } = server();
+  for (const value of ["本名：架空", "住所は架空町", "test＠example.invalid", "resting HR 74", "睡眠時間は５時間"]) {
+    const response = await send({ text: `資料を作成\n${value}`, source });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "personal_data" });
+  }
+  const malformed = await send({ text: "資料を作成", "test@example.invalid": true, source });
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toEqual({ error: "invalid_input" });
+  expect(model).not.toHaveBeenCalled();
+  expect(saves).toEqual([]);
+});
+
+it("抽出後の固有情報は短縮前に1件ずつ除外し、ほかの候補は残す", async () => {
+  const { send, saves } = server({
+    tasks: [...sorted.tasks, { title: "あ".repeat(120) + "氏名は架空", evidence: "来週", due: null },
+      { title: "資料を作る", evidence: "本名：架空", due: null }],
+    events: [ { ...sorted.events[0], title: "住所は架空町" }, { ...sorted.events[0], evidence: "HRV 50" } ],
+    context: [
+      { ...sorted.context[0], place: "home", placeName: "test@example.invalid" },
+      { ...sorted.context[0], statement: "朝の体温は37度" },
+      { ...sorted.context[0], evidence: "住所は架空町" },
+    ],
+  });
+  expect((await send()).status).toBe(200);
+  expect(saves[0]?.p_tasks.map(task => task.title)).toEqual(["レポートを提出する"]);
+  expect(saves[0]?.p_items).toEqual([]);
+});
+
 it("同じ文章を2回送っても、AI を呼び直さず同じ結果を返す", async () => {
   const { send, model, saves } = server();
   const first: unknown = await (await send()).json();

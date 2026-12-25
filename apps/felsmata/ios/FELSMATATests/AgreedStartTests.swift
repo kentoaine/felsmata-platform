@@ -121,7 +121,7 @@ struct AgreedStartTests {
                                                  tasks: [slides, math, done], now: now)
         #expect(reminders.map(\.title) == ["数学の課題", "英語のスライド"])
         #expect(reminders.last?.at == slides.plannedAt)
-        #expect(reminders.last?.body == "決めた時間やで。そろそろ始めよか。")
+        #expect(reminders.last?.body == "決めとった時間やね。そろそろ始めよか。")
         #expect(reminders.first?.body == "行動・25分")
         #expect(reminders.first?.start.minutes == 25)
     }

@@ -261,9 +261,17 @@ struct DayPlanDTO: Codable, Equatable {
     var decision: DayDecision?
 }
 
+struct SpreadStepDTO: Codable, Equatable {
+    var actionId: UUID
+    var minutes: Double
+    var continued: Bool
+}
+
 struct SpreadDayDTO: Codable, Equatable {
     var date: String
     var actionCount: Int?
+    var minutes: Double?
+    var steps: [SpreadStepDTO]?
 }
 
 struct SpreadDTO: Codable, Equatable {
@@ -274,6 +282,7 @@ struct SpreadDTO: Codable, Equatable {
     var days: [SpreadDayDTO]
     var unplacedActions: Int?
     var horizonComplete: Bool
+    var unplacedMinutes: Double?
 }
 
 struct ConditionDayDTO: Codable, Equatable {
@@ -333,10 +342,15 @@ struct ConditionInput: Encodable, Equatable {
 }
 
 extension APIClient {
-    func registerCapture(_ id: UUID, transcript: String) async throws -> [TaskDTO] {
-        struct Input: Encodable { let transcript: String; let captureId: UUID }
+    func registerCapture(_ id: UUID, transcript: String, recordedOn: String? = nil) async throws -> [TaskDTO] {
+        struct Input: Encodable {
+            let transcript: String
+            let captureId: UUID
+            let recordedOn: String?
+        }
         struct Response: Decodable { let createdTasks: [TaskDTO] }
-        let response: Response = try await send("POST", "/v1/capture/extract", Input(transcript: transcript, captureId: id))
+        let input = Input(transcript: transcript, captureId: id, recordedOn: recordedOn)
+        let response: Response = try await send("POST", "/v1/capture/extract", input)
         return response.createdTasks
     }
 }
@@ -366,6 +380,9 @@ struct McpConnection: Codable, Equatable, Identifiable {
     var createdAt: Date
     var lastUsedAt: Date?
     var lastScheduleReadAt: Date?
+    var canPrepare: Bool?
+    var canQueuePreparation: Bool?
+    var canIntroduce: Bool? = nil
 }
 
 struct McpConnectionsResponse: Codable {
