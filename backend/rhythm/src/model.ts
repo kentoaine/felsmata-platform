@@ -3,7 +3,7 @@
  * existing daily planner. Parsing validates data, never schedules or applies it.
  */
 export type EffortLevel = "low" | "medium" | "high";
-export type Capacity = "high" | "medium" | "low" | "unknown";
+export type CheckInCapacity = "high" | "medium" | "low" | "unknown";
 export type PlanningCapacity = "light_first" | "standard" | "heavy_ok" | "unknown";
 export type PlanTaskStatus = "planned" | "active" | "completed" | "deferred" | "dropped";
 export type WorkBlockState = "planned" | "started" | "paused" | "completed" | "skipped";
@@ -54,7 +54,7 @@ export interface AvailabilityRule {
 
 export interface CheckIn {
   observedAt: string;
-  capacity: Capacity;
+  capacity: CheckInCapacity;
   canWorkNow?: "yes" | "partly" | "no" | "unknown";
   source: "call" | "tap";
 }
@@ -199,7 +199,7 @@ function unique(values: string[], field: string): void {
   if (new Set(values).size !== values.length) fail(field);
 }
 
-export function parseCapacity(value: unknown): Capacity {
+export function parseCapacity(value: unknown): CheckInCapacity {
   return oneOf(value, "capacity", ["high", "medium", "low", "unknown"]);
 }
 
