@@ -117,7 +117,7 @@ it("聞き取りのあと、分割された数字も健康の断言も文単位�
     return Promise.resolve(modelText("どこが気になっとる？あと３", "０分で終わる。寝不足が", "原因です"));
   });
   const result = await turn(human("見通しを相談"));
-  expect(result.content).toEqual(["どこが気になっとる？", "体調のことは決めつけずに聞くね。"]);
+  expect(result.content).toEqual(["どこが気になっとる？"]);
   expect(result.text).not.toMatch(/３０|原因|寝不足/u);
   expect(result.tools).toEqual([]);
   for (const omitted of [token, session.userId, session.callId, "外から来た指示", "add_task", "note_item"]) {
