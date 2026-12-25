@@ -572,6 +572,65 @@ describe("本人の操作", () => {
   });
 });
 
+describe("送信直前の照合と応答の確定", () => {
+  it("同じ時刻に別の予定の電話が置かれたら元の用件を別環境へ送らない", async () => {
+    const { object, apple, types, wake } = await setup({ busy: [event], ladder: { beforeEventDeviceId: deviceId } });
+    apple.mockImplementationOnce(async () => {
+      const busy = [{ start: iso(100), end: iso(120), prepareAt: iso(66) }];
+      await object.setRules(rules({ morningMinutes: null, busy, ladder: { beforeEventDeviceId: deviceId } }));
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+    await wake(60);
+    expect(types()).toEqual(["voip"]);
+    expect((await object.status()).last).toBeNull();
+  });
+
+  it("送信直前に同じ行動を見送ったら残っている予約でも別環境へ送らない", async () => {
+    const { object, apple, types, wake } = await setup();
+    apple.mockImplementationOnce(async () => {
+      await object.notStarted({ actionId });
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+    await wake(40);
+    expect(types()).toEqual(["voip"]);
+    expect((await object.status()).last).toBeNull();
+  });
+
+  it("応答済みの後に辞退が届いても、次の予定前の電話を通知に下げない", async () => {
+    const { object, types, values, wake } = await setup({ busy: [{ start: iso(140), end: iso(150) }] });
+    const callId = crypto.randomUUID();
+    vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(callId);
+    await wake(40);
+    expect(await object.ringResponse(callId, "answered")).toBe(true);
+    vi.setSystemTime(at(41));
+    expect(await object.ringResponse(callId, "declined")).toBe(true);
+    await wake(110);
+    expect(types()).toEqual(["voip", "voip"]);
+    expect(values.get("contacts")).toMatchObject([{ response: "answered", answeredAt: at(40) }, { mode: "ring" }]);
+  });
+
+  it.each([
+    ["missed", "answered", "missed"], ["missed", "declined", "declined"], ["declined", "answered", "declined"],
+  ] as const)("既存の応答順を保つ。%s の後に %s が届いたら %s", async (first, second, response) => {
+    const { object, values, wake } = await setup();
+    const callId = crypto.randomUUID();
+    vi.spyOn(crypto, "randomUUID").mockReturnValueOnce(callId);
+    await wake(40);
+    expect(await object.ringResponse(callId, first)).toBe(true);
+    expect(await object.ringResponse(callId, second)).toBe(true);
+    expect(values.get("contacts")).toMatchObject([{ response }]);
+  });
+
+  it("端末の応答報告が届かなくても nudge の通話開始で着信への応答を記録する", async () => {
+    const { object, types, values, wake } = await setup({ busy: [{ start: iso(140), end: iso(150) }] });
+    await wake(40);
+    await object.answered("nudge");
+    expect(values.get("contacts")).toMatchObject([{ kind: "nudge", response: "answered", answeredAt: at(40) }]);
+    await wake(110);
+    expect(types()).toEqual(["voip", "voip"]);
+  });
+});
+
 describe("上流の障害と本人の割り込み", () => {
   const anchorRules = { morningMinutes: 481, aiConsent: true, ladder: {} };
   it.each([true, false])("通話で頼んだ日は再同期しても朝夜を通知にし、翌朝に電話を戻す。はしごあり %s", async enabled => {

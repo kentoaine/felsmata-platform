@@ -323,7 +323,8 @@ export class CallScheduler extends DurableObject<Env> {
       const item = contacts?.slice().reverse().find(row => row.mode === "ring" && row.state !== "failed"
         && ("callId" in target ? row.callId === target.callId : row.kind === target.kind && now < row.at + ringPolicy.ringSpan));
       if (!item) return false;
-      if (item.response && response !== "declined") return true;
+      const correctMiss = item.response === "missed" && response === "declined";
+      if (item.response && !correctMiss) return true;
       item.response = response;
       if (response === "answered") item.answeredAt = now;
       item.state = "accepted";
@@ -370,7 +371,6 @@ export class CallScheduler extends DurableObject<Env> {
   /** 鳴らし直しを取り消し、質問する未応答を一つの通話にだけ渡す。 */
   async answered(kind: CallKind): Promise<MissedCall | undefined> {
     if (kind !== "manual") await this.saveResponse({ kind }, "answered");
-    if (kind === "nudge") return;
     const missed = await this.ctx.storage.transaction(async (txn) => {
       const sending = await txn.get<MissedCall>("delivering");
       const saved = await txn.get<RingHistory>("history");
@@ -381,8 +381,8 @@ export class CallScheduler extends DurableObject<Env> {
         history.pending = { ...sending, until: Date.now() + ringPolicy.ringSpan };
       }
       settleAnswer(history, Date.now(), kind === "morning" || kind === "evening" ? kind : undefined);
-      const question = history.missed;
-      delete history.missed;
+      const question = kind === "nudge" ? undefined : history.missed;
+      if (question) delete history.missed;
       await txn.put("history", history);
       return question;
     });
