@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { TasksPage } from "../src/TasksPage";
+import type { CalendarMeeting, ListCalendarMeetings } from "../src/meetings";
 import { taskRepository, type Task, type TaskData } from "../src/tasks";
 import { installTestDialog } from "./dialog";
 
@@ -18,7 +19,7 @@ const startOnly = { ...task, id: "start", title: "表を作成", startAt: "2028-
 const undated = { ...startOnly, id: "undated", title: "方針を相談", startAt: null };
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 
-async function open(tasks: Task[], readOnly = false) {
+async function open(tasks: Task[], readOnly = false, listMeetings: ListCalendarMeetings = () => Promise.resolve([])) {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2028, 0, 1, 0, 15));
   const data: TaskData = { tasks, taskLinks: new Map(), requests: new Map(),
@@ -26,7 +27,7 @@ async function open(tasks: Task[], readOnly = false) {
     members: [{ id: "a", name: "メンバーA", role: "owner" }, { id: "b", name: "メンバーB", role: "member" }] };
   const repository = { ...taskRepository, load: vi.fn().mockResolvedValue(data), share: vi.fn(), update: vi.fn() };
   const myTasks = vi.fn().mockResolvedValue([{ id: "mine", title: "手元の予定", dueAt: null }]);
-  render(<TasksPage groupId="g" userId="a" repository={repository} myTasks={myTasks} readOnly={readOnly} />);
+  render(<TasksPage groupId="g" userId="a" repository={repository} listMeetings={listMeetings} myTasks={myTasks} readOnly={readOnly} />);
   await screen.findByRole("button", { name: "カレンダー" });
   return { repository, myTasks };
 }
@@ -121,7 +122,7 @@ it.each([
   expect(repository.update).not.toHaveBeenCalled();
 });
 
-it("月をまたぐタスクは期限の日だけに置き、開始のみと日付未設定も開ける", async () => {
+it("月をまたぐタスクを開始日から期限まで置き、開始のみと日付未設定も開ける", async () => {
   await open([undated, startOnly, task]);
   click("カレンダー");
   expect(screen.getByRole("heading", { name: "2028年1月" })).toBeTruthy();
@@ -135,7 +136,8 @@ it("月をまたぐタスクは期限の日だけに置き、開始のみと日�
   click("閉じる");
   click("前の月");
   expect(screen.getByRole("heading", { name: "2027年12月" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /資料を確認/ })).toBeNull();
+  expect(screen.getByRole("button", { name: /資料を確認、開始 2027-12-31/ })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /資料を確認、期限/ })).toBeNull();
   click("方針を相談");
   expect(screen.getByRole("dialog", { name: "方針を相談" })).toBeTruthy();
 });
@@ -153,13 +155,73 @@ it("うるう日の3件目を展開して開き、ほかの表示を経ても選
   more.focus();
   fireEvent.click(more);
   expect(document.activeElement).toBe(more);
-  click(/案内を確認/);
+  fireEvent.click(day.getByRole("button", { name: /案内を確認、期限/ }));
   expect(screen.getByRole("dialog", { name: "案内を確認" })).toBeTruthy();
   click("閉じる");
   click("折りたたむ");
   expect(day.queryByRole("button", { name: /案内を確認/ })).toBeNull();
   click("今月");
   expect(screen.getByRole("heading", { name: "2028年1月" })).toBeTruthy();
+});
+
+it("月全体にかかるタスクを各日から開けて、日付のないものと区別する", async () => {
+  await open([{ ...task, dueAt: "2028-02-02" }, undated]);
+  click("カレンダー");
+  expect(screen.getAllByRole("button", { name: /資料を確認、期間中/ })).toHaveLength(31);
+  click(/資料を確認、期間中 2028-01-16/);
+  expect(screen.getByLabelText<HTMLInputElement>("開始日").value).toBe("2027-12-31");
+  expect(screen.getByLabelText<HTMLInputElement>("期限").value).toBe("2028-02-02");
+  click("閉じる");
+  expect(screen.getByText("日付未設定 1件")).toBeTruthy();
+});
+
+const meeting: CalendarMeeting = {
+  id: "m", groupId: "g", title: "企画会議", startAt: "2027-12-31T14:30:00Z", endAt: "2027-12-31T15:30:00Z",
+};
+
+it("会議は日本時間で日をまたいで表示し、深夜0時に終了した会議は翌日に入れない", async () => {
+  const list = vi.fn<ListCalendarMeetings>().mockResolvedValue([
+    meeting, { ...meeting, id: "late", title: "分担会議", startAt: "2028-01-01T14:30:00Z", endAt: "2028-01-01T15:00:00Z" },
+    { ...meeting, groupId: "other", title: "別チーム" },
+  ]);
+  await open([task], false, list);
+  expect(list).not.toHaveBeenCalled();
+  click("カレンダー");
+  const day = within(screen.getByRole("group", { name: "2028-01-01" }));
+  expect((await day.findByText("企画会議")).parentElement?.textContent).toContain("前日23:30〜00:30");
+  expect(day.getByRole("button", { name: /資料を確認、期限/ })).toBeTruthy();
+  expect(day.queryByText("別チーム")).toBeNull();
+  fireEvent.click(day.getByRole("button", { name: "ほか1件" }));
+  expect(day.getByText("分担会議")).toBeTruthy();
+  expect(within(screen.getByRole("group", { name: "2028-01-02" })).queryByText("分担会議")).toBeNull();
+  click("前の月");
+  expect((await screen.findByText("企画会議")).parentElement?.textContent).toContain("23:30〜翌00:30");
+  expect(list.mock.calls.map(([group, range]) => [group, range])).toEqual([
+    ["g", { from: "2028-01-01", to: "2028-02-01" }], ["g", { from: "2027-12-01", to: "2028-01-01" }],
+  ]);
+  click("個人");
+  expect(screen.queryByText("企画会議")).toBeNull();
+  click("次の月");
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it("会議の取得に失敗してもタスクを開ける。月を移動すると古い応答を反映しない", async () => {
+  let finish: (items: CalendarMeeting[]) => void;
+  const pending = new Promise<CalendarMeeting[]>(resolve => { finish = resolve; });
+  const list = vi.fn<ListCalendarMeetings>().mockRejectedValueOnce(new Error())
+    .mockReturnValueOnce(pending).mockResolvedValue([meeting]);
+  await open([task], false, list);
+  click("カレンダー");
+  await screen.findByRole("alert");
+  click(/資料を確認、期限/);
+  click("閉じる");
+  click("会議を再読み込み");
+  click("前の月");
+  expect(await screen.findByText("企画会議")).toBeTruthy();
+  expect(list.mock.calls[1]?.[2].aborted).toBe(true);
+  await act(async () => { finish([{ ...meeting, title: "前の応答" }]); await pending; });
+  expect(screen.queryByText("前の応答")).toBeNull();
+  expect(screen.getByText("企画会議")).toBeTruthy();
 });
 
 it("リストは日付順で複数担当を1行にまとめ、停止中はどの表示でも個人の内容を取得・共有しない", async () => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { CalendarDays, ChartGantt, Check, Circle, CircleDot, Columns3, List, Plus, RefreshCw, SquareCheck } from "lucide-react";
 import { ApiRequestError } from "./api";
 import { useDayRefresh } from "./dayRefresh";
+import { listCalendarMeetings, type ListCalendarMeetings } from "./meetings";
 import { listMyTasks, toLocalDate, type ListMyTasks, type MyTask } from "./myTasks";
 import { assignees, canDistribute, memberInitial, statusLabels, taskRepository, typeColor,
   type Member, type RequestReply, type Task, type TaskData, type TaskDates, type TaskRepository, type TaskRequest, type TaskType } from "./tasks";
@@ -110,8 +111,10 @@ function MyFelsmataTasks({ load, taskLinks, onShare, add }: {
 
 type Props = {
   groupId: string; userId: string; readOnly?: boolean; repository?: TaskRepository; myTasks?: ListMyTasks; taskAdd?: MyTaskAddServices;
+  listMeetings?: ListCalendarMeetings;
 };
-export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks, taskAdd = {} }: Props) {
+export function TasksPage({ groupId, userId, readOnly, repository = taskRepository, myTasks = listMyTasks, taskAdd = {},
+  listMeetings = listCalendarMeetings }: Props) {
   const [data, setData] = useState<TaskData | null>();
   const loads = useRef({ started: 0, applied: 0, scope: 0 });
   const [kind, setKind] = useState<Task["kind"]>("team");
@@ -286,7 +289,8 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     {view === "list" && <TaskList {...viewProps} isWaiting={isWaiting} />}
     {view === "gantt" && <Timeline {...viewProps} kind={kind} period={period} onPeriodChange={setPeriod}
       editor={readOnly ? undefined : members.find(member => member.id === userId)} />}
-    {view === "calendar" && <TaskCalendar {...viewProps} month={month} onMonthChange={setMonth} />}
+    {view === "calendar" && <TaskCalendar {...viewProps} month={month} onMonthChange={setMonth}
+      groupId={kind === "team" ? groupId : undefined} listMeetings={listMeetings} tick={tick} />}
     {view === "board" && <>
       <div className="task-board">{states.map(status => {
         const column = visible.filter(task => task.status === status && (kind === "team" || task.createdBy === userId));

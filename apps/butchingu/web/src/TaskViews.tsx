@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { meetingDate, timeRange, type CalendarMeeting, type ListCalendarMeetings } from "./meetings";
 import { assignees, statusLabels, typeColor, type Member, type Task, type TaskType } from "./tasks";
 
 interface Props {
@@ -37,26 +38,35 @@ export function TaskList({ tasks, types, members, isWaiting, onOpen }: Props & {
 }
 
 const weekdays = ["日", "月", "火", "水", "木", "金", "土"];
-const previewCount = 2;
 
-function CalendarDay({ date, weekday, today, tasks, types, onOpen }: Props & {
-  date: string; weekday: number; today: boolean;
+function CalendarDay({ date, weekday, today, tasks, meetings, types, onOpen }: Props & {
+  date: string; weekday: number; today: boolean; meetings: CalendarMeeting[];
 }) {
   const [expanded, setExpanded] = useState(false);
   function renderTask(task: Task) {
     const type = types.find(item => item.id === task.typeId);
-    const label = task.dueAt ? "期限" : "開始";
+    const label = task.dueAt === date ? "期限" : task.startAt === date ? "開始" : "期間中";
     return <button key={task.id} className="task-event" style={{ borderInlineStartColor: typeColor(type) }}
       data-done={task.status === "done"} title={task.title} aria-label={`${task.title}、${label} ${date}、${statusLabels[task.status]}`}
-      onClick={() => onOpen(task)}>{!task.dueAt && "開始 "}{task.title}</button>;
+      onClick={() => onOpen(task)}><small>{label}</small>{task.title}</button>;
   }
-  return <div className="task-calendar-day" role="group" aria-label={date} data-empty={!tasks.length}>
+  function renderMeeting(meeting: CalendarMeeting) {
+    return <div className="task-meeting" key={meeting.id}>
+      <small>会議 {timeRange(meeting, date)}</small><span>{meeting.title}</span>
+    </div>;
+  }
+  const taskLimit = meetings.length ? 1 : 2;
+  const meetingLimit = tasks.length ? 1 : 2;
+  const count = tasks.length + meetings.length;
+  return <div className="task-calendar-day" role="group" aria-label={date} data-empty={!count}>
     <time dateTime={date} aria-current={today ? "date" : undefined}>{Number(date.slice(-2))}<span>（{weekdays[weekday]}）</span></time>
-    {tasks.slice(0, previewCount).map(renderTask)}
-    {tasks.length > previewCount && <button className="task-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? "折りたたむ" : `ほか${tasks.length - previewCount}件`}
+    {tasks.slice(0, taskLimit).map(renderTask)}
+    {meetings.slice(0, meetingLimit).map(renderMeeting)}
+    {count > 2 && <button className="task-more" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? "折りたたむ" : `ほか${count - 2}件`}
     </button>}
-    {expanded && tasks.slice(previewCount).map(renderTask)}
+    {expanded && tasks.slice(taskLimit).map(renderTask)}
+    {expanded && meetings.slice(meetingLimit).map(renderMeeting)}
   </div>;
 }
 
@@ -72,8 +82,9 @@ export function TaskDateGroup({ label, tasks, onOpen }: Pick<Props, "tasks" | "o
   </section>;
 }
 
-export function TaskCalendar({ tasks, types, onOpen, month, onMonthChange }: Props & {
+export function TaskCalendar({ tasks, types, onOpen, month, onMonthChange, groupId, listMeetings, tick }: Props & {
   month?: Date; onMonthChange: (month?: Date) => void;
+  groupId?: string; listMeetings: ListCalendarMeetings; tick: number;
 }) {
   const now = new Date();
   const selected = month ?? now;
@@ -81,19 +92,33 @@ export function TaskCalendar({ tasks, types, onOpen, month, onMonthChange }: Pro
   const index = selected.getMonth();
   const first = new Date(year, index, 1);
   const last = new Date(year, index + 1, 0);
-  const prefix = `${year}-${String(index + 1).padStart(2, "0")}-`;
+  const from = new Date(Date.UTC(year, index, 1)).toISOString().slice(0, 10);
+  const to = new Date(Date.UTC(year, index + 1, 1)).toISOString().slice(0, 10);
   const current = year === now.getFullYear() && index === now.getMonth();
-  const byDay = new Map<string, Task[]>();
-  const undated: Task[] = [];
-  for (const task of tasks) {
-    const date = taskDay(task);
-    if (!date) undated.push(task);
-    else if (date.startsWith(prefix)) {
-      const items = byDay.get(date) ?? [];
-      items.push(task);
-      byDay.set(date, items);
-    }
-  }
+  const [schedule, setSchedule] = useState<CalendarMeeting[] | null>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    if (!groupId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setSchedule(undefined);
+    void listMeetings(groupId, { from, to }, signal).then(result => {
+      if (!signal.aborted) setSchedule(result);
+    }, () => { if (!signal.aborted) setSchedule(null); });
+    return () => controller.abort();
+  }, [groupId, from, to, listMeetings, tick, revision]);
+
+  const meetings = (schedule ?? []).filter(item => item.groupId === groupId).map(meeting => ({
+    meeting, start: meetingDate(meeting.startAt), end: meetingDate(Date.parse(meeting.endAt) - 1),
+  }));
+  const undated = tasks.filter(task => !taskDay(task));
+  const days = Array.from({ length: last.getDate() }, (_, i) => {
+    const date = from.slice(0, 8) + String(i + 1).padStart(2, "0");
+    const dayTasks = tasks.filter(task => task.startAt && task.dueAt
+      ? task.startAt <= date && date <= task.dueAt : taskDay(task) === date);
+    const dayMeetings = meetings.filter(item => item.start <= date && date <= item.end).map(item => item.meeting);
+    return { date, tasks: dayTasks, meetings: dayMeetings };
+  });
   return <section className="task-calendar" aria-label="月カレンダー">
     <header className="task-spread">
       <h2 aria-live="polite">{year}年{index + 1}月</h2>
@@ -103,15 +128,15 @@ export function TaskCalendar({ tasks, types, onOpen, month, onMonthChange }: Pro
         <button aria-label="次の月" onClick={() => onMonthChange(new Date(year, index + 1, 1))}><ChevronRight aria-hidden="true" /></button>
       </div>
     </header>
-    {!byDay.size && <small>この月に表示するタスクはありません</small>}
+    {groupId && (schedule === null
+      ? <div role="alert">会議を読み込めませんでした。<button onClick={() => setRevision(value => value + 1)}>会議を再読み込み</button></div>
+      : schedule === undefined ? <small role="status">会議を読み込み中</small> : <small>会議は日本時間で表示します。</small>)}
+    {!days.some(day => day.tasks.length) && <small>この月に表示するタスクはありません</small>}
     <div className="task-month">
       {weekdays.map(name => <span key={name} aria-hidden="true">{name}</span>)}
       {Array.from({ length: first.getDay() }, (_, i) => <div key={i} aria-hidden="true" />)}
-      {Array.from({ length: last.getDate() }, (_, i) => {
-        const date = prefix + String(i + 1).padStart(2, "0");
-        return <CalendarDay key={date} date={date} weekday={(first.getDay() + i) % 7} today={current && now.getDate() === i + 1}
-          tasks={byDay.get(date) ?? []} types={types} onOpen={onOpen} />;
-      })}
+      {days.map((day, i) => <CalendarDay key={day.date} {...day} weekday={(first.getDay() + i) % 7} today={current && now.getDate() === i + 1}
+        types={types} onOpen={onOpen} />)}
       {Array.from({ length: 6 - last.getDay() }, (_, i) => <div key={i} aria-hidden="true" />)}
     </div>
     <TaskDateGroup label="日付未設定" tasks={undated} onOpen={onOpen} />

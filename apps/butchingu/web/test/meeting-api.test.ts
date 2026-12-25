@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { apiRequest } from "../src/api";
-import { meetingRepository as repo } from "../src/meetings";
+import { listCalendarMeetings, meetingRepository as repo } from "../src/meetings";
 
 vi.mock("../src/api", { spy: true });
 const request = vi.mocked(apiRequest);
@@ -13,6 +13,22 @@ const draft = {
 };
 const fields = { title: draft.title, start_at: draft.startAt, end_at: draft.endAt, meeting_url: draft.meetingUrl };
 const row = { ...fields, id: "m", group_id: "g", created_by: "member", participants: [{ user_id: "member" }] };
+
+it("カレンダーは月初から翌月初までの会議を全ページから集め、重複・他チーム・不要な情報を除く", async () => {
+  const range = { from: "2026-12-01", to: "2027-01-01" };
+  const signal = new AbortController().signal;
+  request.mockResolvedValueOnce(Response.json({ meetings: [row, { ...row, group_id: "other" }], has_more: true }))
+    .mockResolvedValueOnce(Response.json({ meetings: [row, { ...row, id: "next" }], has_more: false }));
+  const expected = { id: "m", groupId: "g", title: draft.title, startAt: draft.startAt, endAt: draft.endAt };
+  expect(await listCalendarMeetings("g", range, signal)).toEqual([expected, { ...expected, id: "next" }]);
+  expect(request.mock.calls.map(([path, options]) => {
+    const url = new URL(path, "https://example.invalid");
+    return [url.pathname, Object.fromEntries(url.searchParams), options?.signal === signal];
+  })).toEqual([
+    [base, { from: "2026-12-01T00:00:00+09:00", to: "2027-01-01T00:00:00+09:00" }, true],
+    [base, { from: "2026-12-01T00:00:00+09:00", to: "2027-01-01T00:00:00+09:00", offset: "2" }, true],
+  ]);
+});
 
 it("会議と在籍中のメンバーだけを読み、個別の経路でも同じ項目を返す", async () => {
   request.mockResolvedValueOnce(Response.json({ meetings: [row, { ...row, group_id: "other" }], has_more: true }))

@@ -45,7 +45,10 @@
 .task-calendar-day time[aria-current=date] { background: var(--action-soft); color: var(--action); font-weight: 600; }
 .task-calendar-day time span { display: none; }
 .task-calendar-day button { border: 1px solid transparent; border-radius: var(--radius-small); font-size: var(--caption); min-height: 28px; text-align: start; }
-.task-calendar-day .task-event { background: var(--surface-2); border-inline-start-width: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-calendar-day .task-event { padding: 4px 8px; min-height: 44px; background: var(--surface-2); border-inline-start-width: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-calendar-day :is(.task-event, .task-meeting) small { display: block; font-size: var(--meta); }
+.task-meeting { padding: 4px 8px; background: var(--blue-soft); border-radius: var(--radius-small); font-size: var(--caption); overflow-wrap: anywhere; }
+.task-meeting small { color: var(--text); }
 .task-event[data-done=true] { color: var(--text-2); text-decoration: line-through; }
 .task-more { color: var(--text-2); background: none; }
 .task-date-group { display: grid; gap: 8px; min-width: 0; }
@@ -77,7 +80,7 @@
   .task-calendar-day { min-height: 0; padding: 12px 0; }
   .task-calendar-day time span { display: inline; }
   .task-calendar-day button { min-height: 44px; padding-inline: 12px; font-size: var(--account-name); }
-  .task-calendar-day .task-event { white-space: normal; overflow-wrap: anywhere; }
+  .task-calendar-day :is(.task-event, .task-meeting) { white-space: normal; overflow-wrap: anywhere; padding: 8px 12px; }
 }
 .task-board { display: grid; align-items: start; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .task-board section, .other-tasks, .my-felsmata-tasks { display: grid; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
