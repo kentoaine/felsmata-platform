@@ -1,6 +1,7 @@
 export { alternatives, decideDay, projectSchedule } from "./alternatives.js";
 export { dayPauses } from "./changes.js";
 export { projectWork, remainingTasks } from "./decide.js";
+export { firstReadyAction } from "./dependencies.js";
 export { verifyDecision, type Violation } from "./verify.js";
 export { tryChange, type Trial } from "./trial.js";
 export { focusBreaks } from "./pacing.js";

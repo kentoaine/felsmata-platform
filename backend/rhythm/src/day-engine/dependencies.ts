@@ -5,6 +5,10 @@ export function prerequisites(actions: ActionWork[], index: number) {
   return actions[index]?.after ?? actions.slice(0, index).map(a => a.id);
 }
 
+export function firstReadyAction(task: EngineTask) {
+  return task.actions.find((_, i) => prerequisites(task.actions, i).length === 0);
+}
+
 type Step = ActionWork & { after: string[] };
 
 function topological(steps: Step[]) {

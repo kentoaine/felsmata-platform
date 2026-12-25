@@ -21,6 +21,30 @@ const now = instant("09:00");
 const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
 const base = { now, events: [], capacity, future: { through: "2026-12-10", busy: [], calendarChecked: true } };
 
+it("11時の開始合意は木の先頭が待つ前提行動に付く", async () => {
+  const task = taskRow({ due_at: instant("17:00"), planned_at: instant("11:00") });
+  const size = { minutes: 20, minutes_source: "stated" as const };
+  const next = fakeNode(task, "本文を仕上げる", size);
+  const first = fakeNode(task, "図表を確認する", { ...size, after_ids: [] });
+  next.after_ids = [first.id];
+  const plan = await buildDayPlan({ ...base, profile, timeZone: "Asia/Tokyo", sleep: [], tasks: [planningTask.parse(task)] });
+  expect(plan.decision.blocks).toMatchObject([
+    { actionId: first.id, start: Date.parse(instant("11:00")), agreed: true },
+    { actionId: next.id, agreed: false },
+  ]);
+  expect(plan.decision.conflicts).toEqual([]);
+  expect(plan.decision.held).toEqual([]);
+});
+
+it("循環で開始できる行動がなければ依存先を飛び越えて開始合意を付けない", () => {
+  const task = taskRow({ due_at: instant("17:00"), planned_at: instant("11:00") });
+  const first = fakeNode(task, "本文を仕上げる");
+  const last = fakeNode(task, "図表を確認する", { after_ids: [first.id] });
+  first.after_ids = [last.id];
+  const plan = prepareDay({ ...base, profile, timeZone: "Asia/Tokyo", sleep: [], tasks: [planningTask.parse(task)] });
+  expect(plan.engine.agreed).toEqual([]);
+});
+
 it("半分進んだ気の重い行動は、残り35分を初回の15分で区切らない", async () => {
   const task = taskRow({ due_at: instant("17:00") });
   const step = fakeNode(task, "本文", {
