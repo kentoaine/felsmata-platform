@@ -8,6 +8,8 @@
 }
 .condition-spread { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .condition-card { display: grid; gap: 16px; min-width: 0; padding: 20px; border: 1px solid var(--line); background: var(--surface); border-radius: var(--radius-card); }
+.condition-sync { gap: 8px; }
+.condition-sync a { display: inline-flex; align-items: center; width: fit-content; min-height: 44px; color: var(--action); text-decoration: underline; }
 
 .condition-page [data-tone=good] { --tone: var(--action); --tone-soft: var(--action-soft); }
 .condition-page [data-tone=steady] { --tone: var(--blue); --tone-soft: var(--blue-soft); }

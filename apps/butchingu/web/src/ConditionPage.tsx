@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { ChartNoAxesColumn, Lock } from "lucide-react";
+import { Link } from "react-router-dom";
 import {
   axisLabels, conditionRepository, levelLabels, sortConditions, stateLabels, timeLabel, todayLabel,
   type Axes, type Band, type ConditionRepository, type Level, type MemberCondition, type WeeklyLoadRepository,
 } from "./conditions";
 import { useDayRefresh } from "./dayRefresh";
+import { loadMyCondition } from "./myCondition";
 import { memberInitial } from "./tasks";
 import { WeeklyLoad } from "./WeeklyLoad";
 import "./condition.css";
@@ -56,6 +58,24 @@ function Summary({ members }: { members: MemberCondition[] }) {
   </section>;
 }
 
+function SyncGuide({ groupId, userId }: { groupId: string; userId: string }) {
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void loadMyCondition(userId).then(today => {
+      if (active) setMissing(today === null);
+    }, () => { if (active) setMissing(false); });
+    return () => { active = false; };
+  }, [userId]);
+  if (!missing) return null;
+  return <section className="condition-card condition-sync" aria-labelledby="condition-sync">
+    <h2 id="condition-sync">今日の余力はまだ届いていません</h2>
+    <p>iPhone の FELSTUNING に同じアカウントでログインし、初期設定を終えてホームを開いてください。</p>
+    <p>共有を許可すると、チームには余力の段階だけが自動で届きます。健康の実測値は届きません。</p>
+    <Link to={`/t/${encodeURIComponent(groupId)}/settings#share`}>共有設定を開く</Link>
+  </section>;
+}
+
 type Loaded = { members: MemberCondition[]; loadedAt: Date; tick: number };
 type Props = { groupId: string; userId: string; stopped?: boolean; repository?: ConditionRepository; loadRepository?: WeeklyLoadRepository };
 export function ConditionPage({ groupId, userId, stopped, repository = conditionRepository, loadRepository }: Props) {
@@ -89,6 +109,8 @@ export function ConditionPage({ groupId, userId, stopped, repository = condition
     : <p role="status">状態を読み込み中</p>}</main>;
 
   return <main className="content condition-page">{header}
+    {data.members.some(member => member.id === userId && member.state !== "shared") &&
+      <SyncGuide key={userId} groupId={groupId} userId={userId} />}
     {load}
     <Summary members={data.members} />
     <section className="condition-card" aria-labelledby="condition-members">
