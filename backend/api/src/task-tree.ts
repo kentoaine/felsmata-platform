@@ -4,7 +4,7 @@ import { minutesFromPhases, type PhaseEstimates } from "./action-works";
 import { titleKey } from "./call-context";
 import type { Violation } from "./checked-output";
 import { taskBrief, type ActionSize, type NodeRow, type TaskWithTree } from "./models";
-import { conditionText, containsPrivateValue } from "./personal-data";
+import { conditionText, privateValueCheckFor } from "./personal-data";
 
 // fm_replace_task_tree の件数と sync_task_tree の深さ。タスク自体は深さ 0。
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60, minutes: 2400 } as const;
@@ -137,8 +137,10 @@ const dependencyCycle: Violation = {
   fix: "依存の循環を解いてください。after が null なら木の順で前の全行動に依存し、[] なら独立です。",
 };
 
-export function repairQuote(value: string, title: string) {
-  return value.includes(title) || containsPrivateValue(value) ? "" : "「" + value + "」 ";
+export function generatedTextCheck({ title, goal }: TaskWithTree) {
+  const hasValue = privateValueCheckFor(title, goal);
+  const quote = (value: string) => value.includes(title) || hasValue(value) ? "" : "「" + value + "」 ";
+  return { hasValue, quote };
 }
 
 function hasFields(value: unknown): value is Record<string, unknown> {
@@ -149,7 +151,7 @@ function items(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
-export function readableTextViolations(tree: unknown, title: string) {
+export function readableTextViolations(tree: unknown, text: ReturnType<typeof generatedTextCheck>) {
   const issues: Violation[] = [];
   if (!hasFields(tree)) return issues;
   function checkText(code: string, path: string, value: unknown, form?: "sentence" | "action") {
@@ -157,11 +159,11 @@ export function readableTextViolations(tree: unknown, title: string) {
     const problems = code === "question" ? [] : textProblems(value);
     if (form === "sentence" && multipleSentences(value)) problems.push("複数の文になっています。" + ONE_SENTENCE);
     if (form === "action" && vagueAction(value)) problems.push("行動があいまいです。何に何をするかを書いてください。");
-    if (containsPrivateValue(value)) {
+    if (text.hasValue(value)) {
       const fix = "個人の連絡先、住所、認証情報や識別子の値、健康の実測値を除き、書類名や役割だけにしてください。";
       issues.push({ code: "personal_data", path, fix: fix + problems.join("") });
     } else if (problems.length) {
-      issues.push({ code, path, fix: repairQuote(value, title) + problems.join("") });
+      issues.push({ code, path, fix: text.quote(value) + problems.join("") });
     }
   }
   checkText("goal", "goal", tree.goal, "sentence");
@@ -188,9 +190,9 @@ export function readableTextViolations(tree: unknown, title: string) {
   return issues;
 }
 
-function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[], title: string) {
+function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[], text: ReturnType<typeof generatedTextCheck>) {
   const { nodes } = tree;
-  const issues = readableTextViolations(tree, title);
+  const issues = readableTextViolations(tree, text);
   const all = [...fixed, ...nodes];
   const byKey = new Map(all.map(node => [node.key, node]));
   if (byKey.size !== all.length) issues.push({ code: "duplicate_key", path: "nodes", fix: "fixed も含めて key を一意にしてください。" });
@@ -328,8 +330,9 @@ function orderedActions(task: TaskWithTree, keep: Set<NodeRow>, add: NewNode[]) 
 
 export function prepareTree(
   result: Tree, phases: PhaseEstimates, task: TaskWithTree, retained: ReturnType<typeof retainedNodes>,
+  text = generatedTextCheck(task),
 ) {
-  const violations = validate(result, phases, retained.fixed, task.title);
+  const violations = validate(result, phases, retained.fixed, text);
   const tooLarge = { code: "total_minutes", path: "nodes", fix: "合計" + String(TREE_LIMITS.minutes) + "分以内に範囲と重複を見直してください。" };
   if (result.nodes.reduce((sum, n) => sum + (n.work?.minutes ?? 0), 0) > TREE_LIMITS.minutes) violations.push(tooLarge);
   const add: NewNode[] = [];

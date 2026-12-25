@@ -340,9 +340,13 @@ describe("分解の検査と一度だけの直し", () => {
     expect(state.rpcBodies).toEqual([]);
   });
 
-  it("設定名を省いた認証の値が残っていれば木を保存しない", async () => {
-    const state = setup({ answer: { ...simple, nodes: [action("a", "fixture2を設定する")] } });
-    const result = await state.post("/tasks", { title: "api_key=fixture2 を設定する" });
+  it.each([
+    ["api_key=fixture2 を設定する", "fixture2を設定する"],
+    ["api_key = fixture2 を設定する", "設定欄=fixture2 と書く"],
+    ["api_key%3Dfixture2 の資料", "fixture2.txt を開く"],
+  ])("設定名を省いた認証の値が残っていれば木を保存しない %#", async (title, generated) => {
+    const state = setup({ answer: { ...simple, nodes: [action("a", generated)] } });
+    const result = await state.post("/tasks", { title });
     expect(await result.json()).toMatchObject({ decompose_failed: true });
     expect(violations(state)).toMatchObject([{ code: "personal_data", path: "nodes.0.title" }]);
     expect(JSON.stringify(violations(state))).not.toContain("fixture2");
@@ -350,9 +354,9 @@ describe("分解の検査と一度だけの直し", () => {
 
   it("商品コードや会員番号と一部だけ一致する別の記号は計画に残す", async () => {
     const title = "商品コード A12345 の在庫を確認する";
-    const state = setup({ answer: { ...simple, nodes: [action("a", title)] } });
-    const result = await state.post("/tasks", { title, goal: "会員番号はA1234の注文を受ける" });
-    expect(await result.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [{ title }] });
+    const state = setup({ answer: { ...simple, nodes: [action("a", title, null, { needs: ["項目 = 値"] })] } });
+    const result = await state.post("/tasks", { title, goal: "会員番号はA1234、api_key = fixture2 で注文済み" });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [{ title, needs: ["項目 = 値"] }] });
     expect(state.model).toHaveBeenCalledOnce();
   });
 

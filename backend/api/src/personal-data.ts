@@ -20,20 +20,23 @@ const englishLabels = [
   /[_-]?(?:token|secret|password|passwd|authorization|signature|passcode|otp)/iu,
 ];
 const englishLabel = "(?:" + englishLabels.map(label => label.source).join("|") + ")";
-const assigned = new RegExp(englishLabel + /["']?(?: *[:=#/] *\S|[はがを][a-z\d])/u.source, "iu");
+const assigned = new RegExp(englishLabel + /["']?(?: *[:=#/] *(?=\S)|[はがを](?=[a-z\d]))/u.source, "giu");
 const followedByWord = new RegExp(englishLabel + /["']?(?= +([a-z\d_+./=-]+))/u.source, "giu");
 
-function hasLabeledValue(text: string, compact: string) {
-  if (assigned.test(text) || assigned.test(compact)) return true;
+function* labeledValues(text: string, compact: string) {
+  for (const source of text === compact ? [text] : [text, compact]) {
+    for (const match of source.matchAll(assigned)) yield source.slice(match.index + match[0].length);
+  }
   for (const [label, word = ""] of text.matchAll(followedByWord)) {
-    if (/[_-]/u.test(label) || word.length >= 16 || /[\d_+/=]/u.test(word)) return true;
+    if (/[_-]/u.test(label) || word.length >= 16 || /[\d_+/=]/u.test(word)) yield word;
   }
   for (const match of compact.matchAll(japaneseLabel)) {
     const rest = compact.slice(match.index + match[0].length);
-    if (/^(?:[:=#]\S|[「『"'【]|を?[-+_]?[a-z\d]|\((?:例[:=]?)?[a-z]*\d)/iu.test(rest)) return true;
-    if (/^[はが]\S/u.test(rest) && !labelUse.test(rest)) return true;
+    if (/^(?:[:=#]\S|[「『"'【]|を?[-+_]?[a-z\d]|\((?:例[:=]?)?[a-z]*\d)/iu.test(rest)
+      || (/^[はが]\S/u.test(rest) && !labelUse.test(rest))) {
+      yield rest.replace(/^(?:[:=#をはが]|\((?:例[:=]?)?)/u, "");
+    }
   }
-  return false;
 }
 
 const identifiers = [
@@ -135,7 +138,7 @@ const encodedByte = /%[\da-f]{2}/iu;
 const invisible = /[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]/gu;
 
 function hasPrivateValue(text: string, compact: string): boolean {
-  return hasLabeledValue(text, compact) || /\S@\S/u.test(compact)
+  return !labeledValues(text, compact).next().done || /\S@\S/u.test(compact)
     || compactPatterns.some(pattern => pattern.test(compact)) || spacedPatterns.some(pattern => pattern.test(text))
     || credentials.some(pattern => pattern.test(text)) || containsPhoneOrCard(text) || containsAddress(text, compact);
 }
@@ -147,17 +150,23 @@ function inspectionForms(value: string) {
   return text === spaced ? [text] : [text, spaced];
 }
 
-function inspect(value: string, test: (text: string, compact: string) => boolean): boolean {
-  const matches = (text: string) => test(text, text.replace(/ /gu, ""));
-  return inspectionForms(value).some(text => {
-    if (matches(text)) return true;
-    if (!encodedByte.test(text)) return false;
+function* inspectionTexts(value: string) {
+  for (const text of inspectionForms(value)) {
+    yield text;
+    if (!encodedByte.test(text)) continue;
     try {
-      return inspectionForms(decodeURIComponent(text)).some(decoded => encodedByte.test(decoded) || matches(decoded));
+      for (const decoded of inspectionForms(decodeURIComponent(text))) yield encodedByte.test(decoded) ? null : decoded;
     } catch {
-      return true;
+      yield null;
     }
-  });
+  }
+}
+
+function inspect(value: string, test: (text: string, compact: string) => boolean): boolean {
+  for (const text of inspectionTexts(value)) {
+    if (text === null || test(text, text.replace(/ /gu, ""))) return true;
+  }
+  return false;
 }
 
 export function containsPersonalData(value: string): boolean {
@@ -169,11 +178,31 @@ export function containsPrivateValue(value: string): boolean {
   return inspect(value, hasPrivateValue);
 }
 
+function regexLiteral(value: string) {
+  return value.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&");
+}
+
+export function privateValueCheckFor(...inputs: string[]) {
+  const known = new Set<string>();
+  for (const input of inputs) {
+    for (const text of inspectionTexts(input)) {
+      if (!text) continue;
+      for (const rest of labeledValues(text, text.replace(/ /gu, ""))) {
+        const word = /^["'「『【]?([a-z\d_+./=-]+)/iu.exec(rest)?.[1];
+        if (word && /[a-z\d]/iu.test(word)) known.add(word);
+      }
+    }
+  }
+  if (!known.size) return containsPrivateValue;
+  const copied = new RegExp("(?<![A-Za-z0-9])(?:" + Array.from(known, regexLiteral).join("|") + ")(?![A-Za-z0-9])", "u");
+  return (value: string) => inspect(value, (text, compact) => hasPrivateValue(text, compact) || copied.test(text));
+}
+
 export function maskDisplayName(input: string, displayName: string) {
   const name = displayName.normalize("NFKC").replace(invisible, "").replace(/\s+/gu, "");
   if (!name) return input;
   const normalized = input.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "");
-  const literal = Array.from(name, letter => letter.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s*");
+  const literal = Array.from(name, regexLiteral).join("\\s*");
   const masked = normalized.replace(new RegExp(literal, "giu"), "[伏字]");
   if (masked === normalized) return input;
   if (encodedByte.test(input) || containsPrivateValue(input)) return;

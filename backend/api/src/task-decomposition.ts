@@ -14,7 +14,7 @@ import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
 import {
-  checkedTree, ONE_SENTENCE, prepareTree, readableTextViolations, repairQuote, retainedNodes, siblingKey, TREE_LIMITS, treeOutput,
+  checkedTree, generatedTextCheck, ONE_SENTENCE, prepareTree, readableTextViolations, retainedNodes, siblingKey, TREE_LIMITS, treeOutput,
 } from "./task-tree";
 
 // iOS はタスクの作成と分解の応答を30秒待つ。
@@ -143,6 +143,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     templates: choices.map(({ kind, label, useWhen, phases }) => ({ kind, label, useWhen, phases })),
   };
   if (request.allowGeneration && !(await request.allowGeneration())) throw new HttpError(403, "consent_required");
+  const textCheck = generatedTextCheck(task);
   const schema = checkedTree.transform(result => {
     const selected = !settings.kind && !result.kind && result.nodes.every(node => node.phaseKey === null) ? kind : result.kind;
     const inferred = selected && quantity !== null && quantity > taskKindSpec(selected).maxQuantity ? null : selected;
@@ -154,13 +155,13 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     const forbidden = (text: string) => outsideScope(inferred, text, allowed);
     const safe = result.nodes.map(node => node.work && needsPerson(node.title)
       ? { ...node, work: { ...node.work, aiAssist: "none" as const, skippable: false } } : node);
-    const { nodes, violations } = prepareTree({ ...result, kind: inferred, nodes: safe }, phases, task, retained);
+    const { nodes, violations } = prepareTree({ ...result, kind: inferred, nodes: safe }, phases, task, retained, textCheck);
     if ((kind && kind !== selected) || result.nodes.some(node => chosen?.skippedNames.has(siblingKey(node.title)))) {
       violations.push({ code: "kind", path: "kind", fix: "指定された種類と工程を守り、省いた工程を戻さないでください。" });
     }
     function checkScope(path: string, value: string | null) {
       if (value !== null && forbidden(value)) {
-        violations.push({ code: "scope", path, fix: repairQuote(value, task.title) + "今回の範囲外です。この作業を工程と完了の基準から外してください。" });
+        violations.push({ code: "scope", path, fix: textCheck.quote(value) + "今回の範囲外です。この作業を工程と完了の基準から外してください。" });
       }
     }
     checkScope("goal", result.goal);
@@ -169,14 +170,14 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     for (const [i, node] of result.nodes.entries()) {
       const path = "nodes." + String(i);
       if (node.phaseKey !== null && !allowed.has(node.phaseKey)) {
-        violations.push({ code: "scope", path: path + ".phaseKey", fix: repairQuote(node.phaseKey, task.title) + "今回の範囲外の工程です。配下の作業ごと外してください。" });
+        violations.push({ code: "scope", path: path + ".phaseKey", fix: textCheck.quote(node.phaseKey) + "今回の範囲外の工程です。配下の作業ごと外してください。" });
       }
       checkScope(path + ".title", node.title);
       checkScope(path + ".doneCriteria", node.doneCriteria);
     }
     if (branch && !violations.length) {
       function beyondCommonSteps(path: string, value: string) {
-        violations.push({ code: "scope", path, fix: repairQuote(value, task.title) + "分類を選ぶ前の範囲外です。kind と phaseKey は null にし、どの選択肢にも必要な作業だけにしてください。" });
+        violations.push({ code: "scope", path, fix: textCheck.quote(value) + "分類を選ぶ前の範囲外です。kind と phaseKey は null にし、どの選択肢にも必要な作業だけにしてください。" });
       }
       if (result.kind) beyondCommonSteps("kind", result.kind);
       for (const [i, node] of result.nodes.entries()) {
@@ -196,7 +197,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   const output = await askChecked(env, {
     name: "decompose_task_tree", schema, outputSchema: treeOutput, signal,
     check: tree => tree.violations,
-    checkPartial: output => readableTextViolations(output, task.title),
+    checkPartial: output => readableTextViolations(output, textCheck),
     allowRepair: async () => (!request.allowGeneration || await request.allowGeneration())
       && (!context || await hasStoredAIConsent(db, signal)),
     system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),
