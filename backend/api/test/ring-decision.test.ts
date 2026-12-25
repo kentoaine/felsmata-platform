@@ -130,6 +130,20 @@ describe("鳴らす直前の判断", () => {
     expect(sent.map(row => row.at)).toEqual(answered ? [at(49)] : [at(59), at(49)]);
   });
 
+  it.each(["Jev", "静かな日"])("見送り後に8:50へ動いた朝は、%sの通知だけで済んでも8:55の見直しを残さない", async reason => {
+    const { object, alarm, kinds } = await setup(["skip", "notify"]);
+    await object.setRules(rules({ aiConsent: true, morningMinutes: 505 }));
+    await alarm(24);
+    vi.setSystemTime(start + 30 * minute);
+    if (reason === "静かな日") await object.quietFromCall(Date.now());
+    await object.setRules(rules({ aiConsent: true, morningMinutes: 530 }));
+    await alarm(49);
+    expect(await object.scheduled()).not.toContainEqual({ at: at(54), kind: "morning" });
+    await alarm(54);
+    await alarm(64);
+    expect(kinds()).toEqual(["alert"]);
+  });
+
   it.each([530, 540])("旧端末で朝が0時から%i分後に動き、最初の送信が通信失敗したら再送を一度だけ残す", async minutes => {
     const { object, alarm, apple, jev } = await setup();
     await object.setRules(rules({ aiConsent: true, morningMinutes: 505 }));
