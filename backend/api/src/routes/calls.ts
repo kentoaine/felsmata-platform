@@ -13,7 +13,7 @@ import { LOCAL_LIMIT, SUMMARY_LIMIT } from "../call-memories";
 import { actionProgress, spokenProgress } from "../call-progress";
 import { answerPrompt, applyAnswers, askedQuestion, confirmedAnswer, questionAnswer, spokenAnswer } from "../call-questions";
 import { callRule, lastRuleOnly, ruleTitle } from "../call-rule-proposal";
-import { callSpeech } from "../call-speech";
+import { callerReply, callSpeech } from "../call-speech";
 import { confirmedTime, taskSpeech } from "../call-task-speech";
 import {
   WEIGHT_CHANGES, callWeight, lastWeightOnly, reflectWeight, type CurrentWeight,
@@ -625,7 +625,8 @@ export const calls = new Hono<AppEnv>()
     const outcomeSchema = missed ? withMissedAnswer : extraction;
     const transcript = (missed || evening || asked || input.supportsPlacementRules || input.supportsOneOffPlans) && input.transcript
       ? lines.map((line, index) => `${String(index)}: ${line}`).join("\n") : input.transcript;
-    const neighbors = consent ? semanticNeighbors(known.memories.filter(row => suitableMemory(row.body)), input.transcript) : [];
+    const memoryTranscript = (caller ? lines.filter(callerReply) : lines).filter(memoryCandidate).join("\n");
+    const neighbors = consent ? semanticNeighbors(known.memories.filter(row => suitableMemory(row.body)), memoryTranscript) : [];
     const canExtract = c.env.OPENAI_API_KEY.trim() && c.env.OPENAI_MODEL.trim();
     const [outcome, life] = await Promise.allSettled([
       (canExtract ? askStructured(c.env, {
@@ -651,7 +652,7 @@ export const calls = new Hono<AppEnv>()
         }
         throw error;
       }),
-      supportsChanges ? proposeMemories(c.env, lines.filter(memoryCandidate).join("\n"), known.memories, {
+      supportsChanges ? proposeMemories(c.env, memoryTranscript, known.memories, {
         consent, observed: localDate(at, c.env.TIME_ZONE), today: localDate(Date.now(), c.env.TIME_ZONE),
       }) : [],
       forgetVoice,
@@ -803,7 +804,8 @@ export const calls = new Hono<AppEnv>()
       return [{ title: row.title, memory }];
     });
     const { reviews, context } = await reviewCallMemories(c.env, {
-      ordinary: [...ordinary, ...fallback], proposals, known, neighbors, observedAt: started.started_at, transcript, consent, supportsChanges,
+      ordinary: [...ordinary, ...fallback], proposals, known, neighbors, observedAt: started.started_at,
+      transcript: memoryTranscript, consent, supportsChanges,
     });
     if (context.length) {
       const capture = await captureFor(db, "call", `call:${callId}`);

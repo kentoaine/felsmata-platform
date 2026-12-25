@@ -1445,6 +1445,21 @@ describe("通話後の長期記憶の整理", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("聞き手の「変えた」「終了した」を本人が記憶を訂正した根拠にしない", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION, long: [old, gone] });
+    const changes = [{ action: "remove", index: 1 }];
+    const title = "教材は新版";
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
+      : output([{ ...plain, title, memory: {
+        attributes: { contextKind: "fact", context: null }, duplicates: [], contradictions: [0], refinements: [],
+      } }])));
+    const transcript = "キャラクター: 教材を新版に変えた？ 火曜の講義は終了した？\n本人: 教材の見出しまで読んだ";
+    const response = await postCall(db, "finish", { transcript }, "test");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ items: [] });
+  });
+
   it("一方の整理案にない時間・場所の好みも通話後の確認項目に残す", async () => {
     const { db, sent } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
     const place = { place: "home", name: null, load: "any", stance: "avoid" };
