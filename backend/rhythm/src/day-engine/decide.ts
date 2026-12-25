@@ -9,8 +9,6 @@ import { outlooksFor } from "./outlooks.js";
 import { heldActions, placeDay } from "./placement.js";
 import type { DayDecision, EngineInput, EngineTask, Placed } from "./types.js";
 
-export const MAX_REPLANS = 128;
-
 export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<DayDecision, "blocks" | "conflicts">) {
   const booked = new Map<string, number>();
   for (const b of blocks) booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + duration(b));

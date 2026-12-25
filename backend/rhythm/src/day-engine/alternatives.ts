@@ -3,12 +3,13 @@ import { addWork, emptyMinutes, remainingBudget, spent } from "./budget.js";
 import { placeSteps } from "./changes.js";
 import { selectBlock } from "./choice.js";
 import { cutoff } from "./deadlines.js";
-import { MAX_REPLANS, projectWork } from "./decide.js";
+import { projectWork } from "./decide.js";
 import { scopes } from "./scope.js";
 import { evaluateChange } from "./trial.js";
 import type { Alternative, DayDecision, EngineInput, EngineTask, Outlook, PlanChange } from "./types.js";
 import { shortage } from "./verification-projection.js";
 
+const MAX_REPLANS = 448;
 type Candidate = Exclude<PlanChange, { kind: "decline" }>;
 
 interface TestedChange {

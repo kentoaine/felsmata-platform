@@ -44,30 +44,35 @@ it("42日40工程でも中間期限の先送り試算を16回までに収める"
 });
 
 it("多数の不足を締切順・同点は入力順で試し、探索できなかったタスクを返す", () => {
-  const tasks = Array.from({ length: 140 }, (_, i) => linked(String(150 - i), at(i % 2 ? 16 : 17)));
+  const tasks = Array.from({ length: 14 }, (_, i) => {
+    const id = String(30 - i);
+    return { ...linked(id, at(i % 2 ? 16 : 17)), actions: Array.from({ length: 39 }, (_, j) =>
+      ({ ...action(id, 20, 1, j), splittable: false })) };
+  });
   const engine = input({ days, tasks });
   const order = tasks.filter((_, i) => i % 2).concat(tasks.filter((_, i) => !(i % 2))).map(t => t.id);
   const base = vi.spyOn(plans, "projectWork");
   const revisions = vi.spyOn(plans, "forwardPlan");
   const { decision } = projectSchedule(engine);
   const count = base.mock.calls.length + revisions.mock.calls.length - 1;
-  expect(count).toBe(128);
-  expect(decision.alternatives.map(a => a.taskId)).toEqual(order.slice(0, count));
-  expect(decision.incompleteAlternativeTaskIds).toEqual(order.slice(count));
+  expect(count).toBe(448);
+  expect(decision.alternatives.map(a => a.taskId)).toEqual(order.slice(0, 11));
+  expect(decision.incompleteAlternativeTaskIds).toEqual(order.slice(11));
   expect(projectSchedule(engine).decision).toEqual(decision);
   expect(decision.alternatives[0]).toEqual({ taskId: order[0], kind: "team", resolves: true, shortageAfter: 0 });
 });
 
 it("一つの候補に多数の変更がある場合も、行動ごとの試算に同じ上限を掛ける", () => {
-  const engine = input({
-    days, tasks: ["a", "b", "c", "d", "e"].map(id => task(id, at(16), ...Array.from({ length: 40 }, (_, i) =>
-      ({ ...action(id, 20, 1, i), splittable: false })))),
+  const tasks = Array.from({ length: 13 }, (_, index) => {
+    const id = "t" + String(index);
+    return task(id, at(16), ...Array.from({ length: 40 }, (_, i) => ({ ...action(id, 20, 1, i), splittable: false })));
   });
+  const engine = input({ days, tasks });
   const base = vi.spyOn(plans, "projectWork");
   const revisions = vi.spyOn(plans, "forwardPlan");
   const { decision } = projectSchedule(engine);
-  expect(base.mock.calls.length + revisions.mock.calls.length - 1).toBe(128);
-  expect(decision.incompleteAlternativeTaskIds).toEqual(["d", "e"]);
+  expect(base.mock.calls.length + revisions.mock.calls.length - 1).toBe(448);
+  expect(decision.incompleteAlternativeTaskIds).toEqual(["t11", "t12"]);
   expect(decision.alternatives).toEqual([]);
 });
 
