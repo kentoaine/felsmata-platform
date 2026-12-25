@@ -196,6 +196,47 @@ describe("判断に使えない応答と送信中の変更", () => {
   });
 
   describe.each([true, false])("はしごあり %s", ladder => {
+    it.each(["確信度0.4", "500", "壊れた応答", "通信失敗", "時間切れ"])("Jev が %s なら規則だけで朝の電話を決める", async failure => {
+      const { object, alarm, kinds, jev } = await setup();
+      await object.setRules({ ...schedule, ladder: ladder ? {} : undefined });
+      if (failure === "確信度0.4") jev.mockResolvedValueOnce(Response.json(ringAnswer("ring", {
+        probabilities: { ring: 0.6, notify: 0.3, skip: 0.1 }, confidence: 0.4,
+      })));
+      if (failure === "500") jev.mockResolvedValueOnce(new Response(null, { status: 500 }));
+      if (failure === "壊れた応答") jev.mockResolvedValueOnce(Response.json({}));
+      if (failure === "通信失敗") jev.mockRejectedValueOnce(new Error("offline"));
+      if (failure === "時間切れ") {
+        const controller = new AbortController();
+        vi.spyOn(AbortSignal, "timeout").mockReturnValue(controller.signal);
+        jev.mockImplementationOnce(() => {
+          controller.abort();
+          return Promise.resolve(Response.json(ringAnswer("notify")));
+        });
+      }
+      await alarm(24);
+      expect((await object.status()).last).toMatchObject({ at: at(24), decision: "ring", decisionSource: "default" });
+      await alarm(34);
+      expect(kinds()).toEqual(ladder ? ["voip"] : ["voip", "voip"]);
+      expect(jev).toHaveBeenCalledOnce();
+    });
+
+    it("APNs の 503 から10分後、再同期を挟んでも一度だけ送り直す", async () => {
+      const { object, apple, alarm, kinds, jev } = await setup();
+      const settings = { ...schedule, ladder: ladder ? {} : undefined };
+      await object.setRules(settings);
+      apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status: 503 }));
+      await alarm(24);
+      expect((await object.status()).last).toMatchObject({ at: at(24), outcome: "failed", status: 503 });
+      await object.setRules(settings);
+      await alarm(33);
+      expect(kinds()).toEqual(["voip"]);
+      await alarm(34);
+      await alarm(44);
+      expect(kinds()).toEqual(["voip", ladder ? "alert" : "voip"]);
+      expect((await object.status()).last).toMatchObject({ at: at(34), outcome: "sent" });
+      expect(jev).toHaveBeenCalledOnce();
+    });
+
     it.each(["setRules", "focusStarted"] as const)("APNs の 400 を待つ間に %s が届いても別環境で同じ朝の電話を送る", async update => {
       const { object, alarm, apple } = await setup();
       await object.setRules({ ...schedule, ladder: ladder ? {} : undefined });
@@ -207,6 +248,19 @@ describe("判断に使えない応答と送信中の変更", () => {
       expect(hostsOf(apple)).toEqual(["api.push.apple.com", "api.sandbox.push.apple.com"]);
       expect((await object.status()).last).toMatchObject({ at: at(24), kind: "morning", outcome: "sent" });
     });
+  });
+
+  it.each(["ring", "notify"] as const)("夜の %s と10分後の通知が両方 503 でもそれ以上は送らない", async decision => {
+    const { object, apple, alarm, kinds, jev } = await setup([decision]);
+    await object.setRules(rules({ morningMinutes: null, eveningMinutes: 1320, aiConsent: true, ladder: {} }));
+    apple.mockImplementation(() => Promise.resolve(Response.json({ reason: "ServiceUnavailable" }, { status: 503 })));
+    await alarm(839);
+    await alarm(849);
+    await alarm(859);
+    expect(kinds()).toEqual([decision === "ring" ? "voip" : "alert", "alert"]);
+    expect(jev).toHaveBeenCalledOnce();
+    expect((await object.status()).rings.map(row => row.at)).toEqual([at(849), at(839)]);
+    expect(await object.answered("manual")).toBeUndefined();
   });
 
   it.each([true, false])("Jev の判定中に通話で静かにするよう頼まれた朝は通知だけ。はしごあり %s", async ladder => {

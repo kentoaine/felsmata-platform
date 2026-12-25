@@ -63,8 +63,7 @@ interface Stored extends Placed {
   generation?: number;
   /** 本人が「試しに鳴らす」で入れた着信。アプリが規則を送り直しても残す。 */
   test?: true;
-  /** 朝・夜に出なかったときの鳴らし直し。出たら消す。 */
-  retry?: true;
+  retry?: true | "notify";
   reconsiderFrom?: number;
 }
 
@@ -456,17 +455,18 @@ export class CallScheduler extends DurableObject<Env> {
     if (call.test || !rules) return "ring";
     const quietPlanDate = await this.ctx.storage.get<string>("quietPlanDate");
     if (!rules.ladder) return decideRing(rules, call, [], [], now, undefined, quietPlanDate);
-    const [contacts, starts, registration, held, jevUntil] = await Promise.all([
+    const [contacts, starts, registration, held] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"), this.ctx.storage.get<StartRecord[]>("starts"),
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
-      this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<number>("jevUntil"),
+      this.ctx.storage.get<number>("apnsUntil"),
     ]);
-    if (call.retry || (held && now < held)) return "skip";
+    if (call.retry === true || (held && now < held && call.retry !== "notify")) return "skip";
     const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
     const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), quietPlanDate);
     if (choice === "skip") return choice;
-    if (choice === "notify" || !registration.has(devices.voip.token)) return registration.has(devices.push.token) ? "notify" : "skip";
-    if (rules.aiConsent && isAnchor(call.kind) && jevUntil && now < jevUntil) return "skip";
+    if (choice === "notify" || call.retry === "notify" || !registration.has(devices.voip.token)) {
+      return registration.has(devices.push.token) ? "notify" : "skip";
+    }
     return "ring";
   }
 
@@ -494,7 +494,7 @@ export class CallScheduler extends DurableObject<Env> {
     if (policy === "ring" && call && !call.test && !call.retry && isAnchor(call.kind) && call.date && rules) {
       const slot = slotFor(history, call.kind, weekdayOf(call.date));
       const choice = await chooseRing(this.env, rules, call.kind, call.date, now, slot.answers, slot.feedback?.reason)
-        .catch(() => rules.ladder ? "hold" as const : undefined);
+        .catch(() => undefined);
       const latest = await this.rules();
       if (!latest) return;
       const ready = Date.now();
@@ -509,11 +509,6 @@ export class CallScheduler extends DurableObject<Env> {
       call = current;
       ladder = latest.ladder;
       const action = allowed === "ring" && latest.aiConsent ? choice : undefined;
-      if (action === "hold") {
-        await this.ctx.storage.put("jevUntil", ready + ringPolicy.outageHold);
-        await this.replan(await this.kept(ready, call), ready);
-        return;
-      }
       decision = {
         decision: action === "skip" && call.reconsiderFrom !== undefined ? "notify" : action ?? allowed,
         decisionSource: action ? "jev" : "default",
@@ -623,7 +618,12 @@ export class CallScheduler extends DurableObject<Env> {
     if (!anchor) return;
     if (result?.ok && date) await this.confirmDelivery("done", anchor.kind, date);
     if (decision?.decision === "skip") return { ...call, reconsiderFrom: now + RECONSIDER_MS };
-    if (!ring || !await this.ctx.storage.delete("delivering")) return;
+    if (ring && !await this.ctx.storage.delete("delivering")) return;
+    if (ladder && !call.retry && result && !result.ok && result.status >= 500) {
+      const at = retryAfter(rules, now, kind === "evening" ? date : undefined);
+      return at === null ? undefined : { at, kind, date, retry: "notify" };
+    }
+    if (!ring) return;
     const retryAt = !ladder && !call.retry && shouldRetry(result) ? retryAfter(rules, now, kind === "evening" ? date : undefined) : null;
     if (result?.ok) {
       const history = await this.history();
@@ -705,7 +705,8 @@ export class CallScheduler extends DurableObject<Env> {
         if (!risks.some(row => row.taskId === subject.taskId)) delete subject.taskId;
         return [call];
       }
-      if (call.retry && rules?.ladder) return [];
+      if (call.retry === true && rules?.ladder) return [];
+      if (call.retry === "notify" && !rules?.ladder) return [];
       if (!rules || (call.kind === "morning" ? rules.morningMinutes : rules.eveningMinutes) === null) return [];
       if (call.reconsiderFrom !== undefined && call.date) {
         const at = reconsiderAt(rules, call.date, Math.max(now, call.reconsiderFrom));

@@ -3,7 +3,7 @@ import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, ringPolicy, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
 import { fakeDb, request, userId } from "./group-request";
-import { apns, DAY, env, ringAnswer, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
+import { apns, DAY, env, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (offset: number) => start + offset * minute;
@@ -592,29 +592,25 @@ describe("上流の障害と本人の割り込み", () => {
     expect(await object.answered("manual")).toBeUndefined();
   });
 
-  it("Jev が落ちたら朝を済みにせず、1時間は再判定を保留する。開始や未応答の内訳を送らない", async () => {
+  it("Jev に開始や未応答の内訳を送らず、障害時も規則で朝の電話を一度だけ送る", async () => {
     const { apple, object, values, wake } = await setup({ ...anchorRules, ladder: { plan, intensity: "gentle" } });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await object.notStarted({ actionId, reason: "low_capacity" })).toBe("redistribute");
     await object.setQuestion(start + DAY, start);
     apple.mockResolvedValueOnce(new Response(null, { status: 503 }));
     await wake(1);
-    expect(apple).toHaveBeenCalledOnce();
+    expect(apple).toHaveBeenCalledTimes(2);
     const first = apple.mock.calls[0]?.[1].body;
     if (typeof first !== "string") throw new Error("missing_jev");
     for (const field of ["low_capacity", "gentle", actionId, taskId, "todayMinutes"]) expect(first).not.toContain(field);
-    expect(values.has("done")).toBe(false);
-    expect((await object.status()).last).toBeNull();
+    expect(values.get("done")).toEqual({ morning: date });
+    expect((await object.status()).last).toMatchObject({ decision: "ring", decisionSource: "default", outcome: "sent" });
     await object.setRules(rules({ ...anchorRules, morningMinutes: 495 }));
     await wake(15);
-    expect(apple).toHaveBeenCalledOnce();
     await object.setRules(rules({ ...anchorRules, morningMinutes: 545 }));
-    apple.mockResolvedValueOnce(Response.json(ringAnswer("ring")));
     await wake(65);
-    expect(apple).toHaveBeenCalledTimes(3);
-    const body = apple.mock.calls[1]?.[1].body;
-    if (typeof body !== "string") throw new Error("missing_jev");
-    const request = JSON.parse(body) as { state: Record<string, unknown> };
+    expect(apple).toHaveBeenCalledTimes(2);
+    const request = JSON.parse(first) as { state: Record<string, unknown> };
     expect(Object.keys(request.state).sort()).toEqual([
       "call_kind", "day_type", "last_missed_reason", "missed_streak", "place", "place_freshness",
       "recent_answer_rate", "until_next_event", "wake_offset",
@@ -632,7 +628,7 @@ describe("上流の障害と本人の割り込み", () => {
     expect((await object.status()).last).toBeNull();
   });
 
-  it.each([0, 403, 429, 503])("APNs の %s は再送せず、障害中の用件も保留。受理不明なら端末の結果で確かめる", async status => {
+  it.each([0, 403, 429, 503])("APNs の %s では障害中の用件を保留し、503 の朝だけ通知を一度送り直す", async status => {
     const { object, values, apple, wake, post } = await setup({
       morningMinutes: 481, busy: [{ start: iso(80), end: iso(90) }, { start: iso(150), end: iso(170) }],
       ladder: { beforeEventDeviceId: deviceId },
@@ -644,6 +640,13 @@ describe("上流の障害と本人の割り込み", () => {
     await wake(1);
     await wake(11);
     await wake(50);
+    if (status === 503) {
+      expect(apple).toHaveBeenCalledTimes(2);
+      expect(values.get("done")).toEqual({ morning: date });
+      expect(values.get("contacts")).toMatchObject([{ state: "failed" }, { mode: "notify", state: "accepted" }]);
+      expect((await object.status()).last).toMatchObject({ at: iso(11), outcome: "sent", decision: "notify" });
+      return;
+    }
     expect(apple).toHaveBeenCalledOnce();
     expect(values.has("done")).toBe(false);
     expect(values.get("contacts")).toMatchObject([{ state: status ? "failed" : "uncertain" }]);
