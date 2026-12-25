@@ -182,7 +182,7 @@ it("今日と先の全配置を同じ検査器で照合し、昨夜の不足と�
   expect(projection.futureDecisions.length).toBeGreaterThan(1);
   expect(verifyDecision(prepared.engine, projection)).toEqual([]);
   expect(prepared.future[0]?.capacity.cognitive).toBeCloseTo(1 - 0.12 - 0.03 * 6 * 0.75);
-  expect(prepared.future[2]?.capacity.cognitive).toBeCloseTo(1 - 0.03 * 6 * 0.25);
+  expect(prepared.future[2]?.capacity.cognitive).toBeCloseTo(1 - 0.03 * (6 + 2) * 0.25);
   expect(prepared.future[3]?.capacity.cognitive).toBe(1);
   const response = await buildDayPlan(input);
   expect(response).not.toHaveProperty("futureDecisions");

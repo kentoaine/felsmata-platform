@@ -57,6 +57,18 @@ it.each(keys)("%s を10点ずつ下げても今日から3日後までの余力�
   }
 });
 
+it("1点刻みでも昨夜の不足と負債の丸めで3日後の余力が増えない", () => {
+  for (let debt = 0; debt <= 60; debt++) {
+    let previous: Capacity | undefined;
+    for (let lastNight = 60; lastNight >= 0; lastNight--) {
+      const today = estimateCapacity({ version: 1, sleep: { nights: 28, lastNight, debt } });
+      const third = projectCapacity(today, 3);
+      if (previous) for (const axis of axes) ok(third[axis] <= previous[axis]);
+      previous = third;
+    }
+  }
+});
+
 it("全得点がふだんなら観測日数を増やしても幅は広がらず、回復の13日目と14日目で変わらない", () => {
   for (const level of levels) for (const ease of [undefined, true]) {
     const subjective = level && { level, at };
