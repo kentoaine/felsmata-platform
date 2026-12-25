@@ -1,6 +1,7 @@
 import { MINUTE, planDayStart } from "../time.js";
 import { planningDays, workFrom, type PlanningDays } from "./bands.js";
 import { duration, spent } from "./budget.js";
+import type { Deadline } from "./deadlines.js";
 import { orderedTask } from "./dependencies.js";
 import { milestonesFor } from "./milestones.js";
 import { nextFor } from "./next.js";
@@ -48,10 +49,12 @@ function allocation(input: EngineInput, days: PlanningDays) {
   return { ...result, due, days };
 }
 
+const usesWidth = (row: Deadline) => row.advance > row.must || row.pace === "flexible";
+
 export function forwardPlan(input: EngineInput, days: PlanningDays) {
   const preferred = allocation(input, days);
   if (days.today.capacity.source === "legacy" || !days.future.length
-    || (!preferred.advanced && !preferred.due.some(d => d.advance > d.must))) return preferred;
+    || (!preferred.advanced && !preferred.due.some(usesWidth))) return preferred;
   const expected = allocation(input, { ...days, future: days.future.map(d => ({ ...d, conservative: d.limits })) });
   const noShortage = [expected, preferred].every(plan => plan.decision.outlooks.every(o => o.outlook !== "short"));
   return noShortage ? preferred : expected;
@@ -78,7 +81,7 @@ export function project(input: EngineInput, days: PlanningDays, decision: DayDec
       declined: input.declined, places: input.places, ease: {}, horizonComplete: input.horizonComplete,
       doneMinutesToday: 0, doneHeavyMinutesToday: { cognitive: 0, physical: 0 },
     }, { today, future, hopeful: days.hopeful.slice(index + 1) });
-    if (result.due.some(d => d.advance > d.must)) advanced = true;
+    if (result.due.some(usesWidth)) advanced = true;
     return result.decision;
   }
   const futureDecisions: DayDecision[] = [];

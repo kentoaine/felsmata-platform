@@ -125,12 +125,16 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
     const required = Math.ceil(cumulative.total - must.total);
     const shortageMinutes = known ? Math.ceil(Math.max(0, missing - shortage, lateStart)) : 0;
     const pace = afterStart.days > 2 ? "flexible" : "near";
-    const even = usableDays ? needed / usableDays : 0;
+    const futureMinutes = !legacy && pace === "flexible" ? afterStart.lower.total : afterStart.total;
+    const todayWeight = !legacy && usableDays > 2 ? today.paceFactor : 1;
+    const futureWeight = afterStart.total > 0 ? futureMinutes / afterStart.total : 1;
+    const pacedDays = Number(afterRoom.total > 0) * todayWeight + afterStart.days * futureWeight;
+    const even = pacedDays ? needed / pacedDays : 0;
     const todayCapacity = Math.min(today.limits.total, available(today.free, from, until));
-    const portion = pace === "flexible" ? Math.min(even * today.paceFactor, needed * todayCapacity / (todayCapacity + afterStart.total))
+    const portion = pace === "flexible" ? Math.min(even * today.paceFactor, needed * todayCapacity / (todayCapacity + futureMinutes))
       : usableDays > 1 ? needed / 2 : remainingMinutes;
     const share = (todayCapacity > 0 ? portion : 0) - reserved;
-    const target = Math.max(required, Math.ceil(even - reserved));
+    const target = Math.max(required, Math.ceil(even * todayWeight - reserved));
     const state = dueAt <= input.now ? "overdue" : !known ? "unknown" : shortageMinutes > 0 ? "short"
       : (from > now && tight(work, usable)) || tight(due, sum(room, later)) ? "tight" : "ok";
     result.push({

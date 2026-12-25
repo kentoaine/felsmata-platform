@@ -31,6 +31,8 @@ it("水曜の余力低下と木曜朝に増えた予定に対応し、4工程を
   const actual = [...new Set(result.executed.flatMap(d => d.blocks.map(b => b.actionId)))];
   expect(actual).toEqual(expected);
   expect(result.metrics).toMatchObject({ onTime: true, buffer: 0 });
+  expect(result.metrics.share).toBeLessThan(0.273);
+  expect(result.metrics.peak).toBeLessThan(162);
   expect(result.metrics.daily.reduce((a, b) => a + b)).toBe(510);
   expect(result.metrics.changes).toBeGreaterThan(0);
   const wednesday = morning(2, [report]).engine;
