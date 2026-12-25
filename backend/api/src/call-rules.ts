@@ -257,7 +257,7 @@ export function startedAsAgreed(start: number, started: number, until = start + 
   return started >= start - NUDGE_EARLY_START_MS && started <= until;
 }
 
-export type FocusStart = number | { at: number; actionId: string };
+export type FocusStart = number | { at: number; actionId?: string; plannedMinutes?: number };
 
 export function focusTime(start: FocusStart): number {
   return typeof start === "number" ? start : start.at;
@@ -279,7 +279,7 @@ export function plannedStarts(plan: LadderPlan, focus: readonly FocusStart[], zo
   const byTime = new Map<number, number>();
   for (const entry of focus) {
     const time = focusTime(entry);
-    if (typeof entry !== "number" && seen.has(entry.actionId)) {
+    if (typeof entry !== "number" && entry.actionId && seen.has(entry.actionId)) {
       if (planDateFor(new Date(time).toISOString(), zone) === plan.date) byAction.set(entry.actionId, time);
       continue;
     }

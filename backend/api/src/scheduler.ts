@@ -273,11 +273,11 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 集中を始めた。合意した時刻の電話のうち、これで始めたことになるものを置かない。 */
-  async focusStarted(at: number, actionId?: string): Promise<void> {
+  async focusStarted(at: number, actionId?: string, plannedMinutes?: number): Promise<void> {
     const now = Date.now();
     const starts = (await this.ctx.storage.get<FocusStart[]>("focusStarts")) ?? [];
     const recent = starts.filter(start => focusTime(start) > now - BUSY_KEPT_MS);
-    await this.ctx.storage.put("focusStarts", [...recent, actionId ? { at, actionId } : at]);
+    await this.ctx.storage.put("focusStarts", [...recent, { at, actionId, plannedMinutes }]);
     await this.replan(await this.kept(now), now);
   }
 
@@ -727,7 +727,7 @@ export class CallScheduler extends DurableObject<Env> {
     const starts = rules && plan ? observeStarts(plan, await this.ctx.storage.get<StartRecord[]>("starts") ?? [],
       focusStarts, now, rules.timeZone) : [];
     if (starts.length) await this.ctx.storage.put("starts", starts);
-    const periods = focusPeriods(starts);
+    const periods = focusPeriods(starts, focusStarts);
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
     const pendingAt = kept.filter(call => call.at <= now

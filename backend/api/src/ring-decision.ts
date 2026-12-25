@@ -85,8 +85,10 @@ export function observeStarts(
     if (startedAt !== undefined) {
       entry.started = true;
       entry.startedAt = startedAt;
-      const explicit = focus.some(row => typeof row !== "number" && row.actionId === actionId && row.at === startedAt);
-      if (explicit && !plan.blocks.some(row => row.taskId === taskId && row.actionId !== actionId)) {
+      delete entry.focusUntil;
+      const missingMinutes = focus.some(row => typeof row !== "number" && row.actionId === actionId
+        && row.at === startedAt && row.plannedMinutes === undefined);
+      if (missingMinutes && !plan.blocks.some(row => row.taskId === taskId && row.actionId !== actionId)) {
         const minutes = plan.outlooks.find(row => row.taskId === taskId)?.todayMinutes;
         if (minutes) entry.focusUntil = startedAt + minutes * MINUTE;
       }
@@ -96,9 +98,15 @@ export function observeStarts(
   return recentStarts(starts, now);
 }
 
-export function focusPeriods(starts: StartRecord[]) {
-  return starts.flatMap(row => row.startedAt !== undefined && row.focusUntil !== undefined
-    ? [{ start: row.startedAt, end: row.focusUntil }] : []).sort((a, b) => a.start - b.start);
+export function focusPeriods(starts: StartRecord[], focus: FocusStart[]) {
+  const periods = starts.flatMap(row => row.startedAt !== undefined && row.focusUntil !== undefined
+    ? [{ start: row.startedAt, end: row.focusUntil }] : []);
+  for (const row of focus) {
+    if (typeof row !== "number" && row.plannedMinutes !== undefined) {
+      periods.push({ start: row.at, end: row.at + row.plannedMinutes * MINUTE });
+    }
+  }
+  return periods.sort((a, b) => a.start - b.start);
 }
 
 function actionKey(actionId: string, date?: string) {
@@ -233,7 +241,7 @@ export function decideRing(
   }
   if (nextLadderTime(rules, now) !== now) return "skip";
   if (handled(rules, call, contacts, starts)) return "skip";
-  const focused = afterFocus(now, focusPeriods(starts)) > now;
+  const focused = afterFocus(now, focusPeriods(starts, focus)) > now;
   if (focused && (subject?.type === "action" || subject?.type === "at_risk")) return "skip";
   const today = contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);
   const notify = () => notification(subject, ladder.plan, today, starts, now, focus);

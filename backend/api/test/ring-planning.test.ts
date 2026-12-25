@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { LadderPlan } from "../src/call-rules";
 import type { CallRulesInput } from "../src/scheduler";
+import { fakeDb, request, userId } from "./group-request";
 import { apns, DAY, env, rules, scheduler, start, token } from "./ring-support";
 
 const minute = 60_000;
@@ -21,7 +22,7 @@ async function arrange(plan: LadderPlan, options: Partial<CallRulesInput> = {}) 
   const { object, alarmAt, values } = scheduler(await env("PLANNING"));
   const sent: [number, string][] = [];
   const ringing: string[] = [];
-  apns(200).mockImplementation((_, init) => {
+  const apple = apns(200).mockImplementation((_, init) => {
     const type = new Headers(init.headers).get("apns-push-type");
     if (type && type !== "background") sent.push([(Date.now() - start) / minute, type]);
     if (type === "voip" && typeof init.body === "string") {
@@ -35,6 +36,12 @@ async function arrange(plan: LadderPlan, options: Partial<CallRulesInput> = {}) 
   const sync = (current: LadderPlan, change: Partial<CallRulesInput> = {}) =>
     object.setRules(rules({ morningMinutes: null, ...options, ...change,
       ladder: { beforeEventDeviceId: deviceId, ...options.ladder, plan: current } }));
+  const focus = async (body: object) => {
+    const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+    fakeDb(new Map<string, unknown>([["rpc/fm_upsert_focus_session", [{ id: crypto.randomUUID() }]], ["fm_group_task_links", []]]));
+    expect((await request("POST", "/v1/focus-sessions", body, { bindings })).status).toBe(201);
+    vi.stubGlobal("fetch", apple);
+  };
   await sync(plan);
   const advance = async (offset: number) => {
     let next = alarmAt();
@@ -46,13 +53,88 @@ async function arrange(plan: LadderPlan, options: Partial<CallRulesInput> = {}) 
     }
     vi.setSystemTime(at(offset));
   };
-  return { object, alarmAt, values, sent, ringing, sync, advance };
+  return { object, alarmAt, values, sent, ringing, sync, advance, focus };
 }
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+describe("行動ごとの集中時間", () => {
+  const opening = { taskId: a.taskId, nodeId: a.actionId, startedAt: iso(35), plannedMinutes: 25 };
+  const blocks = [a, { ...action(45), taskId: a.taskId }, { ...action(110), taskId: a.taskId }];
+  const tight = { ...outlook(a), todayMinutes: 75 };
+  const plan = { date, blocks, outlooks: [tight] };
+
+  it.each(["voip", "alert"])("3行動のうち8:35から25分集中したら、8:45の行動の%sは9:00まで待つ", async type => {
+    const { focus, advance, alarmAt, sent } = await arrange(plan, type === "alert" ? { ladder: { quietDate: date } } : {});
+    await advance(35);
+    await focus(opening);
+    await advance(59);
+    expect(sent).toEqual([]);
+    expect(alarmAt()).toBe(at(60));
+    await advance(60);
+    expect(sent).toEqual([[60, type]]);
+  });
+
+  it("8:40に別のタスクの時間が足りなくなったら、3行動の最初の集中が終わる9:00に相談する", async () => {
+    const current = { date, blocks, outlooks: [outlook(a, "ok"), outlook(b)] };
+    const { focus, advance, sync, sent, ringing, alarmAt } = await arrange(current);
+    await advance(35);
+    await focus(opening);
+    await advance(40);
+    await sync({ ...current, outlooks: [outlook(a, "ok"), outlook(b, "short")] });
+    await advance(59);
+    expect(sent).toEqual([]);
+    expect(alarmAt()).toBe(at(60));
+    await advance(60);
+    expect(sent).toEqual([[60, "voip"]]);
+    expect(ringing).toEqual(["at_risk"]);
+  });
+
+  it("3行動の最初の集中中も9:15の予定には8:45に通知だけ出す", async () => {
+    const { focus, advance, sent } = await arrange(plan, { busy: [event(75, 90)] });
+    await advance(35);
+    await focus(opening);
+    await advance(45);
+    expect(sent).toEqual([[45, "alert"]]);
+  });
+
+  it("1行動でもタスクの合計75分よりタイマーの25分を優先する", async () => {
+    const { focus, advance, sent } = await arrange({ ...plan, blocks: [a, b], outlooks: [tight, outlook(b)] });
+    await advance(35);
+    await focus(opening);
+    await advance(110);
+    expect(sent).toEqual([[65, "voip"]]);
+  });
+
+  it("計画の同期より先に始めた集中も、予定前の電話を通知に下げる", async () => {
+    const { focus, advance, sent } = await arrange({ date, blocks: [], outlooks: [] }, { busy: [event(75, 90)] });
+    await advance(35);
+    await focus(opening);
+    await advance(45);
+    expect(sent).toEqual([[45, "alert"]]);
+  });
+
+  it.each([true, false])("分数がなければ3行動の合計やDBの既定値を集中時間に使わない。行動指定あり %s", async explicit => {
+    const { focus, advance, sent } = await arrange(plan);
+    await advance(35);
+    await focus({ taskId: a.taskId, startedAt: iso(35), completed: false, stepId: explicit ? a.actionId : undefined });
+    await advance(60);
+    expect(sent).toEqual([[55, "voip"]]);
+  });
+
+  it.each(["時刻のみ", "行動付き"])("保存済みの分数がない開始を読み、従来どおりに予定前の声かけを決める。%s", async kind => {
+    const single = { date, blocks: [a], outlooks: [outlook(a)] };
+    const { values, advance, sync, sent } = await arrange(single, { busy: [event(75, 90)] });
+    await advance(35);
+    values.set("focusStarts", [kind === "時刻のみ" ? at(35) : { at: at(35), actionId: a.actionId }]);
+    await sync(single);
+    await advance(45);
+    expect(sent).toEqual([[45, kind === "時刻のみ" ? "voip" : "alert"]]);
+  });
 });
 
 describe("集中と見送り", () => {

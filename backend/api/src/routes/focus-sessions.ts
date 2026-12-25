@@ -85,7 +85,7 @@ export const focusSessions = new Hono<AppEnv>()
     }
     if (input.endedAt === undefined) {
       await Promise.all([
-        schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt), actionId),
+        schedulerFor(c.env, c.var.user.userId).focusStarted(Date.parse(input.startedAt), actionId, input.plannedMinutes),
         markLinkedTeamTasksDoing(c.var.db, input.taskId),
       ]);
     }
