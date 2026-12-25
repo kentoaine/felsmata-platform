@@ -324,6 +324,38 @@ describe("分解の検査と一度だけの直し", () => {
     expect(state.rpcBodies).toEqual([]);
   });
 
+  it.each([1, 0])("題名と目的から番号だけを写した文も引用せず、型の違反とまとめて返す (負荷 %i)", async physical => {
+    const state = setup({ answer: { ...simple,
+      nodes: [action("a", "A1234を15分で記入する", null, { physical, needs: ["Ｂ５６７８"] })],
+      questions: [{ text: "A1234の記載は？", options: ["B5678", "別紙"] }],
+    } });
+    const result = await state.post("/tasks", { title: titleWithId, goal: "学籍番号はB5678の申請を済ませる" });
+    expect(await result.json()).toMatchObject({ decompose_failed: true });
+    const issues = violations(state);
+    expect(issues.filter(v => v.code === "personal_data").map(v => v.path)).toEqual([
+      "nodes.0.title", "nodes.0.work.needs.0", "questions.0.text", "questions.0.options.0",
+    ]);
+    expect(issues.some(v => v.path === "nodes.0.work.physical")).toBe(physical === 0);
+    expect(JSON.stringify(issues).normalize("NFKC")).not.toMatch(/A1234|B5678/u);
+    expect(state.rpcBodies).toEqual([]);
+  });
+
+  it("設定名を省いた認証の値が残っていれば木を保存しない", async () => {
+    const state = setup({ answer: { ...simple, nodes: [action("a", "fixture2を設定する")] } });
+    const result = await state.post("/tasks", { title: "api_key=fixture2 を設定する" });
+    expect(await result.json()).toMatchObject({ decompose_failed: true });
+    expect(violations(state)).toMatchObject([{ code: "personal_data", path: "nodes.0.title" }]);
+    expect(JSON.stringify(violations(state))).not.toContain("fixture2");
+  });
+
+  it("商品コードや会員番号と一部だけ一致する別の記号は計画に残す", async () => {
+    const title = "商品コード A12345 の在庫を確認する";
+    const state = setup({ answer: { ...simple, nodes: [action("a", title)] } });
+    const result = await state.post("/tasks", { title, goal: "会員番号はA1234の注文を受ける" });
+    expect(await result.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [{ title }] });
+    expect(state.model).toHaveBeenCalledOnce();
+  });
+
   it("別の違反でも同じ欄に書かれた題名や値は引用しない", async () => {
     const title = "会員番号はA1234の試験勉強";
     const state = setup({ answer: { ...simple, kind: "exam", nodes: [
