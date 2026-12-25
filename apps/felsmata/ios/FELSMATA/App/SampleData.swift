@@ -50,7 +50,9 @@ actor SampleServer {
         categories = groups
         tasks = SampleTasks(now: now, categories: groups, scene: scene)
         if demo != nil { profile.ringForCalls = true }
-        if demo == .evening, let task = tasks.rows.first { evening = SampleCalls.eveningReview(for: task, now: now) }
+        if demo == .evening || demo == .recovered, let task = tasks.rows.first {
+            evening = SampleCalls.eveningReview(for: task, now: now, recovered: demo == .recovered)
+        }
         let previous = scene == .firstPlan ? MemoryDTO(id: UUID(), kind: "long", body: "紙にメモする", contextKind: "way") : nil
         if let previous { memories = [previous] }
         context = SampleContext(now: now, previous: previous)

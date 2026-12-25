@@ -53,6 +53,8 @@ struct ReviewItem: Identifiable, Equatable {
     private(set) var canApply = true
     private(set) var isProgress = false
     private(set) var candidateID: UUID?
+    private(set) var needsConfirmation = false
+    var verifiedProposal: Bool { candidateID != nil && !needsConfirmation }
     var pause: CallProgressPause?
     var on = true {
         didSet { if !on { pause?.selected = false } }
@@ -220,7 +222,8 @@ struct ReviewItem: Identifiable, Equatable {
         case .task: note = [count.map(TaskCopy.agreed), start, due, item.detail.category].compactMap { $0 }.joined(separator: "・")
         case .plan:
             canApply = due == nil || item.detail.taskId != nil || item.detail.taskTitle != nil
-            on = canApply
+            needsConfirmation = item.detail.needsConfirmation == true
+            on = canApply && !needsConfirmation
             let warning = canApply ? nil : "対象が不明で反映できません"
             note = [count.map(TaskCopy.agreed), start, due, warning].compactMap { $0 }.joined(separator: "・")
         case .memory: note = ""

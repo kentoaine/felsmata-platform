@@ -117,6 +117,7 @@ struct CallItemDetail: Codable, Equatable {
     var memoryChange: MemoryChangeDTO?
     var memoryInfo: MemoryInfoDTO?
     var actionProgress: CallActionProgressDTO?
+    var needsConfirmation: Bool?
 }
 
 struct CallActionProgressDTO: Codable, Equatable {

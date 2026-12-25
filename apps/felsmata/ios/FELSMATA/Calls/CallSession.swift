@@ -31,7 +31,7 @@ final class CallSession: Identifiable {
     private(set) var micOn = true
     private(set) var speakerOn = false
     var items: [ReviewItem] = []
-    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil } }
+    var requiresPhoneReview: Bool { items.contains { !$0.canApply || $0.pause != nil || $0.needsConfirmation } }
     /// 通話のまとめに失敗した理由。nil でなければ確認画面に出し、やり直せるようにする。
     private(set) var finishFailure: String?
     private(set) var degradedNote: String?

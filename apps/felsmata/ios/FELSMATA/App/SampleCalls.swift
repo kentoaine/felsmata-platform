@@ -3,7 +3,7 @@ import SwiftUI
 import UserNotifications
 
 enum SampleCalls: Equatable {
-    case reminder, prompts, duringFocus, short(ShortCall), evening
+    case reminder, prompts, duringFocus, short(ShortCall), evening, recovered
 
     init?(_ name: String) {
         switch name {
@@ -11,6 +11,7 @@ enum SampleCalls: Equatable {
         case "prompts": self = .prompts
         case "duringFocus": self = .duringFocus
         case "evening": self = .evening
+        case "recovered": self = .recovered
         default:
             guard let subject = ShortCall(rawValue: name) else { return nil }
             self = .short(subject)
@@ -39,6 +40,12 @@ enum SampleCalls: Equatable {
             let session = CallSession(sampleLines: [], notes: [], store: store, talking: true, invitation: CallInvitation(payload))
             store.activeCall = session
             session.scheduleShortEnd(started: .now, connected: .now)
+        case .recovered:
+            guard let review = store.pendingReviews.first, let offer = review.items.first else { return }
+            let original = NotedItem(group: "plan", title: offer.title, candidateId: UUID())
+            store.checkAgreements(callID: review.call.id, at: store.sources.now(), notes: [original],
+                                  reviewed: store.reviewItems(review.items, for: review.call))
+            store.showsConfirmations = true
         case .evening:
             guard let review = store.pendingReviews.first(where: { $0.call.kind == "evening" }) else { return }
             let summary = "今日は発表資料と実験レポートを進める予定でした。発表の目的は書けたので、残りは見出しと本文、レポートです。明日は9:30から見出し、そのあとに本文とレポートの順で進めます。"
@@ -48,10 +55,11 @@ enum SampleCalls: Equatable {
         }
     }
 
-    static func eveningReview(for task: TaskDTO, now: Date) -> PendingReview {
+    static func eveningReview(for task: TaskDTO, now: Date, recovered: Bool = false) -> PendingReview {
         let call = CallDTO(id: UUID(), kind: "evening", startedAt: now.addingTimeInterval(-120), endedAt: now, summary: "")
         let tomorrow = Timestamp.planCalendar.startOfDay(for: now).addingTimeInterval(86_400 + 9.5 * 3600)
-        let detail = CallItemDetail(candidateId: UUID(), startAt: Timestamp.format(tomorrow), taskId: task.id)
+        let detail = CallItemDetail(candidateId: recovered ? nil : UUID(), startAt: Timestamp.format(tomorrow),
+                                    taskId: task.id, needsConfirmation: recovered ? true : nil)
         let item = CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: task.title, detail: detail)
         return PendingReview(call: call, items: [item])
     }
