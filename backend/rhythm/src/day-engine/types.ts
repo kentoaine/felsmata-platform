@@ -109,6 +109,8 @@ export interface DayDecision {
   capacity: Capacity;
   milestones: Milestone[];
   alternatives: Alternative[];
+  /** 探索の上限に達したときだけ、途中のタスクと未探索のタスクを締切順・同点は入力順で返す。 */
+  incompleteAlternativeTaskIds?: string[];
   blocks: Placed[];
   next: Next;
   bands: (FreeWindow & { band: Band })[];

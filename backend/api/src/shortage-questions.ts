@@ -1,4 +1,4 @@
-import { addDays, atLocal, decideDay, localDate, localMinuteOfDay, tryChange, type DayDecision } from "@felsmata/rhythm";
+import { addDays, atLocal, localDate, localMinuteOfDay, projectWork, type DayDecision } from "@felsmata/rhythm";
 import { reviewAfterPreparation } from "./action-works";
 import { hasAIConsent } from "./ai-consent";
 import { deadlineLabel } from "./answer-deadline";
@@ -16,8 +16,7 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
     const tested = (kind: "prep" | "move" | "deadline") => {
       const offer = decision.alternatives.find(a => a.taskId === taskId && a.kind === kind);
       if (legacy || !offer) return;
-      const trial = tryChange(day.engine, offer);
-      if (!trial.violations.length) return trial;
+      return day.tested?.get(offer);
     };
     const target = { id: task.id, updated_at: task.updated_at };
     const improves = (after: DayDecision) =>
@@ -37,9 +36,9 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
           effect: { task: { ...target, nodes: [{ id: action.id, prep_requested: true }] } },
           applicable: after => {
             if (!after.blocks.some(b => b.actionId === action.id)) return false;
-            if (prep) return improves(prep.decision);
+            if (prep) return prep.shortageMinutes < shortageMinutes;
             const tasks = day.engine.tasks.map(t => t === work ? { ...t, actions: t.actions.map(a => a === action ? review : a) } : t);
-            return improves(decideDay({ ...day.engine, tasks }));
+            return improves(projectWork({ ...day.engine, tasks }).decision);
           },
         });
       }
@@ -61,7 +60,7 @@ export function shortageQuestions({ day, input, state, decision }: QuestionInput
     }
     const proposed = legacy
       ? atLocal(addDays(dueAt < now ? today : localDate(dueAt, timeZone), 1), localMinuteOfDay(dueAt, timeZone), timeZone)
-      : tested("deadline")?.input.tasks.find(t => t.id === taskId)?.dueAt;
+      : tested("deadline")?.dueAt;
     if (proposed) choices.push({
       id: "ask-" + String(proposed), label: `締切を相談して${deadlineLabel(proposed, timeZone)}に決まった`,
       effect: { task: { ...target, due_at: new Date(proposed).toISOString() } },

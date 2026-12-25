@@ -122,16 +122,20 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
   const light = parts.length ? 0 : lighterBudget(request);
   const target = must ? Math.min(remaining, budget) : remaining;
   const keepWhole = !fixed && action.minutes <= SHORT_ACTION && budget >= target && input.now >= lighterUntil;
+  const preferenceBonus = times?.suits.length || times?.tendencies?.length ? 0.3 : 0;
   let best: Choice | undefined;
   windows: for (const gap of free) {
     const first = fixed?.start ?? ceilTo(Math.max(from, gap.start), 5);
     const last = Math.min(gap.end, until);
     if (first < gap.start || last - first < minimum * MINUTE) continue;
     const gapMinutes = (gap.end - Math.max(input.now, gap.start)) / MINUTE;
+    const maxScore = Math.round((1 + (gapMinutes <= SHORT_ACTION ? 0.3 : 0) + preferenceBonus) * MINUTES_PER_POINT);
     const roomAt = roomInGap(day, blocks, gap, need);
     for (let start = first; start + minimum * MINUTE <= last; start += 5 * MINUTE) {
       if (fixed && start !== fixed.start) break;
       if (best && start > latest) break;
+      if (!request.latestFit && best && (!keepWhole || duration(best) === target)
+        && best.score >= maxScore - (start - input.now) / MINUTE) break;
       const max = Math.min(budget, remaining, fixed?.minutes ?? Infinity, start < lighterUntil ? light : Infinity);
       if (max <= 0) continue;
       const lastChance = urgent && !previous.length && start >= day.windDown - 90 * MINUTE;

@@ -1,6 +1,6 @@
 import { withoutInterval } from "../day.js";
 import { MINUTE } from "../time.js";
-import { projectWork } from "./decide.js";
+import { MAX_REPLANS, projectWork } from "./decide.js";
 import type { DayDecision, EngineInput, Next } from "./types.js";
 
 export interface QuestionCandidate {
@@ -41,7 +41,12 @@ function change(before: DayDecision, after: DayDecision, answer: EngineInput) {
 
 export function compareAnswers(input: EngineInput, questions: readonly QuestionCandidate[]): AnswerComparison {
   const before = projectWork(input);
-  const ranked = questions.map(question => {
+  const ordered = [...questions].sort((a, b) => (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity));
+  let remaining = MAX_REPLANS;
+  const ranked = ordered.flatMap(question => {
+    const trials = question.answers.filter(answer => answer.input !== input).length;
+    if (trials > remaining) return [];
+    remaining -= trials;
     const answers = question.answers.flatMap(answer => {
       const after = answer.input === input ? before : projectWork(answer.input);
       if (answer.applicable && !answer.applicable(after.expectedDecision)) return [];

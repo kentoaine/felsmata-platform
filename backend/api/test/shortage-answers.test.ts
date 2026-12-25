@@ -1,3 +1,4 @@
+import * as rhythm from "@felsmata/rhythm";
 import { afterEach, expect, it, vi } from "vitest";
 import { buildDayPlan } from "../src/day-plan";
 import { fakeScheduler } from "./fake-scheduler";
@@ -6,7 +7,7 @@ import { answer, day, question, readPlan, server } from "./question-api";
 import { instant, studentDay } from "./student-day";
 import { consented, taskRow } from "./task-tree-api";
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 const input = { ...day, future: { through: "2026-12-10", busy: [] } };
 
@@ -29,6 +30,23 @@ const usual = {
   version: 1, sleep: { nights: 28, lastNight: 60, debt: 60, regularity: 60 },
   recovery: { days: 28, hrv: 60, restingHeartRate: 60 }, subjective: { level: "good", at: instant("08:00") },
 } as const;
+
+it("延長の質問と通話用の休む試算で代替案を再探索しない", async () => {
+  const urgent = taskRow({ due_at: instant("09:25") });
+  fakeNode(urgent, "提出する", { minutes: 40, minutes_source: "stated" });
+  const later = taskRow({ due_at: "2026-12-08T17:00:00+09:00" });
+  fakeNode(later, "まとめる", { minutes: 30, minutes_source: "stated" });
+  const search = vi.spyOn(rhythm, "projectSchedule");
+  const retry = vi.spyOn(rhythm, "tryChange");
+  const result = await buildDayPlan({
+    ...studentDay("09:00", "usual"), capacity: usual, events: [], tasks: [urgent, later],
+    future: { ...input.future, calendarChecked: true }, questions: { answered: new Map(), pending: [] },
+  }, "call");
+  expect(result.decision.question?.options.some(o => o.id.startsWith("ask-"))).toBe(true);
+  expect(result.ifResting?.has(later.id)).toBe(true);
+  expect(search).toHaveBeenCalledTimes(1);
+  expect(retry).not.toHaveBeenCalled();
+});
 
 it("腕時計の有無で開始指定を外す質問の選択肢を変えない", async () => {
   const urgent = taskRow({ title: "提出", due_at: instant("10:00") });

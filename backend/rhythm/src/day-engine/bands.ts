@@ -8,6 +8,7 @@ import type { Band, DayDecision, DayWindow, EngineInput } from "./types.js";
 export const HOUR = 60 * MINUTE;
 
 export interface Workday {
+  start: number;
   free: FreeWindow[];
   bands: DayDecision["bands"];
   capacity: DayWindow["capacity"];
@@ -59,7 +60,7 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
   const usable = free.reduce((sum, w) => sum + (w.end - w.start) / MINUTE, 0);
   const budget = capacity.source === "legacy" ? day : { ...day, freeMinutes: Math.min(day.freeMinutes, usable) };
   return {
-    capacity, short, windDown, bands, free,
+    start, capacity, short, windDown, bands, free,
     paceFactor: capacity.source === "legacy" && capacity.missing.includes("sleep") ? base / model.legacy.unknown : base,
     limits: limitsFor(budget), conservative: limitsFor(budget, capacity.uncertainty),
   };

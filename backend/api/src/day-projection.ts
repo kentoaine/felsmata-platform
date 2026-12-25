@@ -1,5 +1,5 @@
 import {
-  addDays, atLocal, dayPauses, projectSchedule, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart,
+  addDays, atLocal, dayPauses, projectSchedule, projectWork, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart,
   type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
@@ -97,13 +97,14 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
   };
-  return { engine, open, today, future, spans, timeBands, place, tasks, paused: pauses.paused };
+  return { engine, open, today, future, spans, timeBands, place, tasks, paused: pauses.paused, revision: !!reuse };
 }
 
-export type PreparedDay = ReturnType<typeof prepareDay>;
+export type PreparedDay = ReturnType<typeof prepareDay> & { tested?: ReturnType<typeof projectSchedule>["tested"] };
 
-export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks }: PreparedDay) {
-  const schedule = projectSchedule(engine);
+export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks, revision }: PreparedDay) {
+  const schedule = revision ? projectWork(engine) : projectSchedule(engine);
+  const tested = "tested" in schedule ? schedule.tested : undefined;
   const { decision } = schedule;
   const suggestions = input.habit?.breakdownSuggestions.filter(({ taskId, actionId }) =>
     tasks.some(t => t.id === taskId && t.actions.some(a => a.id === actionId)));
@@ -163,5 +164,5 @@ export function projectDays(input: DayPlanInput, { engine, open, today, future, 
     const day = future[i];
     if (day) count(day.date, later);
   }
-  return { decision, futureDecisions, tomorrow: futureDecisions[0], spread: [...spread.values()], assignments };
+  return { decision, futureDecisions, tomorrow: futureDecisions[0], spread: [...spread.values()], assignments, tested };
 }

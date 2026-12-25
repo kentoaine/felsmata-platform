@@ -1,18 +1,18 @@
 import type { ActionWork } from "../action-work.js";
 import { model } from "../capacity/model.js";
 import { MINUTE } from "../time.js";
-import { planningDays, workFrom } from "./bands.js";
+import { workFrom, type PlanningDays } from "./bands.js";
 import { addWork, emptyMinutes, type Minutes } from "./budget.js";
 import { cutoff } from "./deadlines.js";
 import type { DayDecision, EngineInput, EngineTask } from "./types.js";
 
 const axes = ["total", "cognitive", "physical"] as const;
 
-function requiredReduction(input: EngineInput, task: EngineTask, decision: DayDecision, blocked: Set<string>) {
+function requiredReduction(input: EngineInput, task: EngineTask, decision: DayDecision, blocked: Set<string>, days: PlanningDays) {
   const work = emptyMinutes(), available = emptyMinutes();
   for (const action of task.actions) if (!blocked.has(action.id)) addWork(work, action, action.minutes, false);
   const completed = { total: input.doneMinutesToday, ...input.doneHeavyMinutesToday };
-  const { today, future } = planningDays(input);
+  const { today, future } = days;
   const start = Math.min(workFrom(input), ...decision.blocks.filter(b => b.taskId === task.id && b.agreed).map(b => b.start));
   const from = Math.max(start, task.notBefore ?? -Infinity);
   const until = cutoff(task);
@@ -63,7 +63,7 @@ function* combinations(actions: ActionWork[], count: number, need: Minutes, from
   }
 }
 
-export function* scopes(input: EngineInput, task: EngineTask, decision: DayDecision) {
+export function* scopes(input: EngineInput, task: EngineTask, decision: DayDecision, days: PlanningDays) {
   const fixed = new Set([input.agreed, ...input.days.slice(1).map(d => d.agreed ?? [])].flat().map(a => a.actionId));
   const optional = task.actions.filter(a => a.skippable && !fixed.has(a.id));
   if (!optional.length) return;
@@ -72,7 +72,7 @@ export function* scopes(input: EngineInput, task: EngineTask, decision: DayDecis
     if (input.declined.some(d => d.actionId === action.id && d.until >= cutoff(task))) blocked.add(action.id);
   }
   if (optional.filter(a => blocked.has(a.id)).length < blocked.size) return;
-  const need = requiredReduction(input, task, decision, blocked);
+  const need = requiredReduction(input, task, decision, blocked, days);
   const rest = optional.filter(a => !blocked.has(a.id)).sort((a, b) => b.minutes - a.minutes);
   for (let count = blocked.size ? 0 : 1; count <= rest.length; count++) {
     for (const ids of combinations(rest, count, need)) {

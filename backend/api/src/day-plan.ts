@@ -170,9 +170,9 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
   const prepared = prepareDay(input);
   const { today, future, spans, open, tasks, timeBands, place } = prepared;
   const { date } = today;
-  const { decision, futureDecisions, tomorrow, spread, assignments } = projectDays(input, prepared);
+  const { decision, futureDecisions, tomorrow, spread, assignments, tested } = projectDays(input, prepared);
   remediesFor(decision);
-  const selection = input.questions && chooseQuestion(input, prepared, decision, input.questions);
+  const selection = input.questions && chooseQuestion(input, { ...prepared, tested }, decision, input.questions);
   const { next } = decision;
   const selected = "block" in next ? next.block : undefined;
   const nextAction = selected

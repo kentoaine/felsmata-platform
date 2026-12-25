@@ -1,0 +1,72 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { compareAnswers, estimateCapacity, projectSchedule, tryChange, verifyDecision } from "../../src/index.js";
+import * as plans from "../../src/day-engine/decide.js";
+import * as milestones from "../../src/day-engine/milestones.js";
+import * as verification from "../../src/day-engine/verify.js";
+import { action, at, day, input, task } from "./fixtures.js";
+
+const capacity = estimateCapacity({ version: 1 });
+const days = [day(0, { capacity, free: [] })];
+const linked = (id: string, deadline: number) => ({ ...task(id, deadline, action(id, 40)), teamLinked: true });
+
+afterEach(() => vi.restoreAllMocks());
+
+it("多数の不足を締切順・同点は入力順で試し、探索できなかったタスクを返す", () => {
+  const tasks = Array.from({ length: 140 }, (_, i) => linked(String(150 - i), at(i % 2 ? 16 : 17)));
+  const engine = input({ days, tasks });
+  const order = tasks.filter((_, i) => i % 2).concat(tasks.filter((_, i) => !(i % 2))).map(t => t.id);
+  const base = vi.spyOn(plans, "projectWork");
+  const revisions = vi.spyOn(plans, "forwardPlan");
+  const { decision } = projectSchedule(engine);
+  const count = base.mock.calls.length + revisions.mock.calls.length - 1;
+  expect(count).toBe(128);
+  expect(decision.alternatives.map(a => a.taskId)).toEqual(order.slice(0, count));
+  expect(decision.incompleteAlternativeTaskIds).toEqual(order.slice(count));
+  expect(projectSchedule(engine).decision).toEqual(decision);
+  expect(decision.alternatives[0]).toEqual({ taskId: order[0], kind: "team", resolves: true, shortageAfter: 0 });
+});
+
+it("一つの候補に多数の変更がある場合も、行動ごとの試算に同じ上限を掛ける", () => {
+  const engine = input({
+    days, tasks: ["a", "b", "c", "d", "e"].map(id => task(id, at(16), ...Array.from({ length: 40 }, (_, i) =>
+      ({ ...action(id, 20, 1, i), splittable: false })))),
+  });
+  const base = vi.spyOn(plans, "projectWork");
+  const revisions = vi.spyOn(plans, "forwardPlan");
+  const { decision } = projectSchedule(engine);
+  expect(base.mock.calls.length + revisions.mock.calls.length - 1).toBe(128);
+  expect(decision.incompleteAlternativeTaskIds).toEqual(["d", "e"]);
+  expect(decision.alternatives).toEqual([]);
+});
+
+it("回答比較は質問の途中で選択肢を落とさず、締切が近い質問から上限まで試す", () => {
+  const engine = input({ days, tasks: [linked("a", at(12))] });
+  const questions = Array.from({ length: 70 }, (_, i) => ({
+    id: "q" + String(i), dueAt: at(12) - i * 60_000,
+    answers: [{ id: "yes", input: { ...engine, tasks: [] } }, { id: "no", input: { ...engine } }],
+  }));
+  const plansBuilt = vi.spyOn(plans, "projectWork");
+  const result = compareAnswers(engine, questions);
+  expect(plansBuilt.mock.calls.length - 1).toBe(128);
+  expect(result.ranked.map(q => q.id)).toEqual(questions.slice(6).reverse().map(q => q.id));
+  expect(result.ranked.every(q => q.answers.length === 2)).toBe(true);
+});
+
+it("不成立の延長案のために中間期限と検査を繰り返さず、返す案は実際に検査する", () => {
+  const engine = input({
+    days: Array.from({ length: 8 }, (_, i) => day(i, { capacity, free: [] })),
+    tasks: [{ ...linked("a", at(15)), actions: [{ ...action("a", 40), goalId: "g" }] }],
+  });
+  const deadlines = vi.spyOn(milestones, "milestonesFor");
+  const checks = vi.spyOn(verification, "verifyDecision");
+  const { decision } = projectSchedule(engine);
+  expect(decision.incompleteAlternativeTaskIds).toBeUndefined();
+  expect(decision.alternatives.map(a => a.kind)).toEqual(["team"]);
+  expect(checks).toHaveBeenCalledTimes(1);
+  expect(deadlines.mock.calls.length).toBeLessThanOrEqual(2);
+  for (const option of decision.alternatives) {
+    const trial = tryChange(engine, option);
+    expect(trial.violations).toEqual([]);
+    expect(verifyDecision(trial.input, trial)).toEqual([]);
+  }
+});
