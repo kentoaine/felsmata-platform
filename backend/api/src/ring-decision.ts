@@ -143,7 +143,7 @@ export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[
   const key = subjectKey(call, date);
   return contacts.some(item => {
     if (item.state === "failed") return false;
-    if (call.retry === "notify" && item.mode === "ring" && item.state === "uncertain") return false;
+    if ((call.retry === "notify" || call.notifyOnly) && item.mode === "ring" && item.state === "uncertain") return false;
     return item.key === key || (subject?.type === "action" && item.key === actionKey(subject.actionId)
       && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === date);
   });

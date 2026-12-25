@@ -538,7 +538,10 @@ export class CallScheduler extends DurableObject<Env> {
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
       this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<FocusStart[]>("focusStarts"),
     ]);
-    if (call.retry === true || (held && now < held && call.retry !== "notify")) return "skip";
+    if (call.retry === true) return "skip";
+    if (held && now < held && call.retry !== "notify") {
+      return requiredNotice(call.subject, rules.ladder.plan) ? { notifyAt: held } : "skip";
+    }
     const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
     const choice = decideRing(rules, call, prior, starts ?? [], now, registration.get(devices.voip.id), {
       quietPlanDate, focus, notifyOnly: call.notifyOnly || call.retry === "notify" || !registration.has(devices.voip.token),
@@ -711,7 +714,11 @@ export class CallScheduler extends DurableObject<Env> {
     const record = ringRecord(call, now, result, decision);
     if (isSentNudge(record)) sentNudges.push(now);
     await this.ctx.storage.put({ rings: [...rings, record].slice(-MAX_RING_RECORDS), sentNudges });
-    if (!anchor) return;
+    if (!anchor) {
+      if (!rules?.ladder || !result || result.ok || !requiredNotice(subject, rules.ladder.plan)) return;
+      const held = await this.ctx.storage.get<number>("apnsUntil");
+      return held === undefined ? undefined : deferLadder(rules, [call], held, now, true)[0];
+    }
     if (result?.ok && date) await this.confirmDelivery("done", anchor.kind, date);
     if (decision?.decision === "skip") return { ...call, reconsiderFrom: now + RECONSIDER_MS };
     if (ring && !await this.ctx.storage.delete("delivering")) return;

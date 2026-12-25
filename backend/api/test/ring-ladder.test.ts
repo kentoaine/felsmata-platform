@@ -816,6 +816,55 @@ describe("上流の障害と本人の割り込み", () => {
     ]);
   });
 
+  it.each([["503", 503], ["通信失敗", 0]] as const)("朝の電話が%sで保留した1時間に重なる締切相談と締切当日の行動は、保留が明けてから45分おきに通知する", async (_, status) => {
+    const later = { taskId: crypto.randomUUID(), actionId: crypto.randomUUID(), start: at(70), mustToday: true };
+    const planWith = (first: "tight" | "short") => ({
+      date, blocks: [{ ...block, start: at(50), mustToday: true }, later],
+      outlooks: [{ ...outlook, dueAt: at(720), outlook: first }, { ...outlook, taskId: later.taskId, dueAt: at(720) }],
+    });
+    const { object, values, apple, types, wake } = await setup({ morningMinutes: 505, ladder: { plan: planWith("tight") } });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await object.setQuestion(start + DAY, start);
+    if (status) apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status }));
+    else apple.mockRejectedValueOnce(new TypeError("offline"));
+    await wake(25);
+    await wake(35);
+    vi.setSystemTime(at(40));
+    await object.setRules(rules({ ...active, morningMinutes: 505, ladder: { plan: planWith("short") } }));
+    for (const minute of [50, 55, 75]) await wake(minute);
+    expect(types()).toEqual(["voip", "alert"]);
+    for (const minute of [85, 130, 175]) await wake(minute);
+    const sent = (values.get("contacts") as ContactRecord[]).filter(item => item.mode === "notify" && item.kind !== "morning");
+    expect(sent.map(item => [item.key, item.at, item.state])).toEqual([
+      [`at_risk:${date}`, at(85), "accepted"],
+      [`action:${date}:${actionId}`, at(130), "accepted"],
+      [`action:${date}:${later.actionId}`, at(175), "accepted"],
+    ]);
+  });
+
+  it.each([["503", false, 503], ["通信失敗", false, 0], ["通信失敗", true, 0]] as const)(
+    "締切当日の行動の電話が%sなら保留が明けてから一度だけ通知する。応答が届いていれば通知しない。応答 %s", async (_, answered, status) => {
+    const { object, values, apple, types, wake } = await setup({
+      ladder: { plan: { date, blocks: [{ ...block, start: at(50), mustToday: true }], outlooks: [{ ...outlook, dueAt: at(720) }] } },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    if (status) apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status }));
+    else apple.mockRejectedValueOnce(new TypeError("offline"));
+    await wake(55);
+    expect(types()).toEqual(["voip"]);
+    if (answered) {
+      const body = apple.mock.calls[0]?.[1].body;
+      if (typeof body !== "string") throw new Error("missing_voip");
+      expect(await object.ringResponse((JSON.parse(body) as { callId: string }).callId, "answered")).toBe(true);
+    }
+    for (const minute of [65, 115, 116, 160]) await wake(minute);
+    expect(types()).toEqual(answered ? ["voip"] : ["voip", "alert"]);
+    if (answered) return;
+    expect((values.get("contacts") as ContactRecord[]).at(-1)).toMatchObject({
+      key: `action:${date}:${actionId}`, at: at(115), mode: "notify", state: "accepted",
+    });
+  });
+
   it("通信失敗に見えた電話でも10分以内に応答が届けば通知を取り消す", async () => {
     const { object, apple, types, wake } = await setup({ morningMinutes: 481, ladder: {} });
     await object.setQuestion(start + DAY, start);
