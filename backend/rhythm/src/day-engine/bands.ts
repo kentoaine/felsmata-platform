@@ -56,10 +56,12 @@ function workday(day: DayWindow, start: number, end: number, ease: EngineInput["
   }
   const free = mergeIntervals(day.free.map(w => [Math.max(start, dayStart, w.start), Math.min(end, windDown - model.day.windDownBuffer * MINUTE, w.end)]))
     .filter(([s, e]) => e - s >= 5 * MINUTE).map(([s, e]) => ({ start: s, end: e }));
+  const usable = free.reduce((sum, w) => sum + (w.end - w.start) / MINUTE, 0);
+  const budget = capacity.source === "legacy" ? day : { ...day, freeMinutes: Math.min(day.freeMinutes, usable) };
   return {
     capacity, short, windDown, bands, free,
     paceFactor: capacity.source === "legacy" && capacity.missing.includes("sleep") ? base / model.legacy.unknown : base,
-    limits: limitsFor(day), conservative: limitsFor(day, capacity.uncertainty),
+    limits: limitsFor(budget), conservative: limitsFor(budget, capacity.uncertainty),
   };
 }
 

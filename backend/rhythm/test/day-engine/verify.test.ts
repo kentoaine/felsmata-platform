@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, estimateCapacity, verifyDecision, type Placed } from "../../src/index.js";
+import { decideDay, estimateCapacity, legacyCapacity, projectSchedule, verifyDecision, type Placed } from "../../src/index.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
 
 const capacity = estimateCapacity({ version: 1, subjective: { at: "2026-12-07T08:00:00+09:00", level: "good" } });
@@ -69,4 +69,98 @@ it("過去の空きへ新しい行動を差し込まず、開始指定のある�
     ...current, tasks: [task("a", at(14, 0, 1), { ...first, place: "work" }, second)],
     places: [{ ...window(at(9), 30), kind: "home" }],
   }, trial)).toEqual(busy);
+});
+
+it("旧入力で合意済みの着手だけを置くとき、表示理由が2件に収まらなくても必須分を認める", () => {
+  const low = legacyCapacity({ rest: "very_short", recoveryLow: true, ease: true });
+  const heavy = { ...action("a", 10, 3), demand: { ...first.demand, physical: 3 as const } };
+  const plan = input({
+    days: [day(0, { capacity: low })], tasks: [task("a", at(18), heavy)],
+    agreed: [{ actionId: "a0", start: at(10), minutes: 10 }], doneMinutesToday: 135,
+    doneHeavyMinutesToday: { cognitive: 81, physical: 81 },
+  });
+  const schedule = projectSchedule(plan);
+  expect(schedule.decision.blocks.map(b => b.reasons)).toEqual([[{ kind: "agreed" }, { kind: "starter" }]]);
+  expect(verifyDecision(plan, schedule)).toEqual([]);
+  const blocks = schedule.decision.blocks.map(b => ({ ...b, reasons: [] }));
+  expect(verifyDecision(plan, { ...schedule.decision, blocks })).toEqual([]);
+});
+
+it("旧入力の24時間以内の締切でも、翌日で足りる180分を理由の書き換えで上限から除外できない", () => {
+  const plan = input({
+    now: at(13), days: [day(), day(1, { capacity: day().capacity, dayStart: at(4, 0, 1), free: [window(at(4, 0, 1), 540)] })],
+    tasks: [task("a", at(13, 0, 1), action("a", 180, 1))], doneMinutesToday: 300,
+  });
+  for (const kind of ["over_avoid", "must_today"] as const) {
+    const blocks = [13, 14, 15, 16].map(h => ({ ...block("a0", at(h), 45), reasons: [{ kind }] }));
+    expect(verifyDecision(plan, { ...decision, blocks })).toContainEqual({
+      date: plan.date, kind: "daily_limit", excessMinutes: 180,
+    });
+  }
+});
+
+it("当日期限でも、避ける指定のない枠に over_avoid を偽装できない", () => {
+  const plan = input({ tasks: [task("a", at(21), action("a", 250, 3))], doneMinutesToday: 300 });
+  const blocks = [9, 10, 11, 12].map(h => ({ ...block("a0", at(h), 45), reasons: [{ kind: "over_avoid" as const }] }));
+  expect(verifyDecision(plan, { ...decision, blocks })).toContainEqual({ date: plan.date, kind: "invalid_block", actionId: "a0" });
+  expect(verifyDecision(plan, projectSchedule(plan))).toEqual([]);
+});
+
+it("空きの重複や申告分数で上限を水増しさせず、実際の180分の65%を使う", () => {
+  const plan = input({
+    tasks: [task("a", at(21), action("a", 150, 1))],
+    days: [day(0, { capacity, free: [window(at(10), 120), window(at(9), 120)], freeMinutes: 600 })],
+  });
+  const blocks = [9, 10, 11].map(h => block("a0", at(h), 50));
+  expect(verifyDecision(plan, { ...decision, blocks })).toEqual([{ date: plan.date, kind: "daily_limit", excessMinutes: 33 }]);
+  const schedule = projectSchedule(plan);
+  expect(schedule.decision.limitMinutes).toBe(117);
+  expect(verifyDecision(plan, schedule)).toEqual([]);
+});
+
+it("就寝前の余白へ伸びた空き時間を新入力の上限に数えない", () => {
+  const days = [day(0, { capacity, free: [window(at(19), 240)], windDown: at(22, 30) })];
+  const plan = input({ days, tasks: [task("a", at(23), action("a", 150, 1))] });
+  const schedule = projectSchedule(plan);
+  expect(schedule.decision.limitMinutes).toBe(117);
+  expect(schedule.decision.usedMinutes).toBeLessThanOrEqual(117);
+  expect(verifyDecision(plan, schedule)).toEqual([]);
+});
+
+it("連続50分の後は行動を替えても10分の休憩が要る。単体で分けられない60分は認める", () => {
+  const plan = input({ tasks: [task("a", at(21), action("a", 40, 1), action("a", 20, 1, 1))], days: [day(0, { capacity })] });
+  for (const gap of [0, 9, 10]) {
+    const blocks = [block("a0", at(9), 40), block("a1", at(9, 40 + gap), 20)];
+    expect(verifyDecision(plan, { ...decision, blocks })).toEqual(gap === 10 ? [] : [{ date: plan.date, kind: "break", actionId: "a1" }]);
+  }
+  const tasks = [task("a", at(21), { ...action("a", 60, 1), splittable: false })];
+  expect(verifyDecision({ ...plan, tasks }, { ...decision, blocks: [block("a0", at(9), 60)] })).toEqual([]);
+});
+
+it("辞退の終わりまでは待つ。開始時刻だけが一致する長すぎる合意で過去に置けない", () => {
+  const current = { ...engine, now: at(9, 20), agreed: [{ actionId: "a0", start: at(9), minutes: 20 }] };
+  const blocks = [{ ...block("a0", at(9), 50), agreed: true }];
+  expect(verifyDecision(current, { ...decision, blocks })).toContainEqual({ date: engine.date, kind: "busy", actionId: "a0" });
+  const plan = { ...engine, declined: [{ actionId: "a0", until: at(10) }] };
+  for (const h of [9, 10]) {
+    expect(verifyDecision(plan, { ...decision, blocks: [block("a0", at(h), 50)] }))
+      .toEqual(h === 10 ? [] : [{ date: engine.date, kind: "order", actionId: "a0" }]);
+  }
+});
+
+it("寝不足の日は重い作業を60分離す。表示上の負荷や時間帯を書き換えても変わらない", () => {
+  const days = [day(0, { capacity: legacyCapacity({ rest: "very_short" }) })];
+  const plan = input({ days, tasks: [task("a", at(21), action("a", 40, 3))] });
+  for (const gap of [10, 59, 60]) {
+    const blocks = [block("a0", at(10), 20), block("a0", at(10, 20 + gap), 20)];
+    expect(verifyDecision(plan, { ...decision, blocks, bands: [] })).toEqual(gap === 60 ? [] : [
+      { date: plan.date, kind: "break", actionId: "a0" },
+    ]);
+  }
+});
+
+it("余力の帯を超えた直後は軽い作業に替えても休憩を取る", () => {
+  const plan = input({ days: [day(0, { capacity })], tasks: [task("a", at(21), action("a", 20, 3), action("a", 10, 1, 1))] });
+  const blocks = [block("a0", at(13), 20), block("a1", at(13, 20), 10)];
+  expect(verifyDecision(plan, { ...decision, blocks, bands: [] })).toEqual([{ date: plan.date, kind: "break", actionId: "a1" }]);
 });
