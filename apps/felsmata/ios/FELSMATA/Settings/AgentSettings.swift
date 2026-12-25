@@ -106,7 +106,23 @@ struct AgentSettings: View {
         Section {
             ForEach(agents.connections) { connection in
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(verbatim: connection.clientName).font(.headline)
+                    HStack {
+                        Text(verbatim: connection.clientName).font(.headline)
+                        Spacer(minLength: 8)
+                        Menu {
+                            revokeButton(connection)
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title3)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("接続を管理")
+                        .accessibilityHint(Text(verbatim: connection.clientName))
+                        .dimmedWhenDisabled(agents.busy)
+                    }
+                    Text("接続日 \(connection.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                        .monospacedDigit().foregroundStyle(Theme.text2)
                     Text(connection.permissionSummary).foregroundStyle(Theme.text2)
                     Label {
                         Text(verbatim: connection.redirectHost)
@@ -123,11 +139,8 @@ struct AgentSettings: View {
                     }
                 }
                 .font(.footnote)
-                .swipeActions {
-                    Button("取り消す", role: .destructive) {
-                        Task { await agents.revoke(connection.id) }
-                    }
-                    .dimmedWhenDisabled(agents.busy)
+                .swipeActions(allowsFullSwipe: false) {
+                    revokeButton(connection)
                 }
             }
             if agents.revokeFailed { Text("取り消せませんでした。もう一度試してください").foregroundStyle(Theme.text2) }
@@ -143,6 +156,13 @@ struct AgentSettings: View {
             Text(AgentPrompts.reconnect)
         }
         .listRowBackground(Theme.surface2)
+    }
+
+    private func revokeButton(_ connection: McpConnection) -> some View {
+        Button("取り消す", role: .destructive) {
+            Task { await agents.revoke(connection.id) }
+        }
+        .dimmedWhenDisabled(agents.busy)
     }
 
     private func copyButton(_ title: String, text: String) -> some View {

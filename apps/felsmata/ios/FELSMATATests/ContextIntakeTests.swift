@@ -75,7 +75,8 @@ struct ContextIntakeTests {
         #expect(body["now"] as? String == Timestamp.format(now))
     }
 
-    @Test(arguments: ["本名：架空", "住所は架空町", "test＠example.invalid", "名\u{200b}前：見本", "HRV 70", "睡眠時間は６時間"])
+    @Test(arguments: ["本名：架空", "住所は架空町", "test＠example.invalid", "名\u{200b}前：見本", "HRV 70", "睡眠時間は６時間",
+                      "000-0000-0000", "＋８１ ００ ００００ ００００"])
     func sensitiveTextStaysEditableOnThePhone(text: String) async throws {
         let server = ContextServer()
         let store = try await server.store()
@@ -154,7 +155,8 @@ struct ContextIntakeTests {
         #expect(store.intake.paste.text == "資料を送る")
     }
 
-    @Test(arguments: [("", false), (" \n", false), ("a", true), (String(repeating: "あ", count: 8000), true),
+    @Test(arguments: [("", false), (" \n", false), ("a", true), ("動画01234567の字幕を直す", true),
+                      (String(repeating: "あ", count: 8000), true),
                       (String(repeating: "あ", count: 8001), false)])
     func onlyTextTheServerAcceptsIsSent(text: String, sent: Bool) async throws {
         let server = ContextServer()

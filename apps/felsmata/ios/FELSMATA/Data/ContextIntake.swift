@@ -29,7 +29,7 @@ final class ContextIntake {
                 .replacingOccurrences(of: #"[\p{Cf}\p{Cc}\s]"#, with: "", options: .regularExpression)
             return [
                 #"\S@\S|(?:氏名|本名|姓名|フルネーム|名前|住所|居住地|電話番号|メールアドレス|パスワード|認証コード)[:=はが]\S"#,
-                #"(?:丁目|番地|号室)|〒\d{3}[-ー]?\d{4}|(?<!\d)0\d{1,4}[-ー]?\d{1,4}[-ー]?\d{4}(?!\d)"#,
+                #"丁目|番地|号室|〒\d{3}[-ー]?\d{4}|(?:^|\D)(?:0|\+81)(?:[-ー]?\d){9,10}(?:\D|$)"#,
                 #"(?:HRV?|心拍数?|体温|血圧|睡眠(?:時間)?|安静時心拍数?)[:=はが]?\d|\d(?:bpm|mmHg|時間睡眠)"#,
                 #"(?:api[_-]?key|password|full[_-]?name|address|phone|氏名|住所)[:=]\S"#,
             ].contains { normalized.range(of: $0, options: [.regularExpression, .caseInsensitive]) != nil }

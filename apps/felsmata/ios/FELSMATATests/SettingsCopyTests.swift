@@ -57,7 +57,7 @@ struct SettingsCopyTests {
                        "確認するまで計画に使いません"] {
             #expect(AgentPrompts.sharing.contains(phrase))
         }
-        for phrase in ["以前につないだ AI", "つなぎ直して"] {
+        for phrase in ["以前につないだ AI", "つなぎ直して", "PCでログアウト", "許可が残る", "接続を管理", "取り消す"] {
             #expect(AgentPrompts.reconnect.contains(phrase))
         }
         for text in [AgentPrompts.sharing] + Self.requests {
