@@ -25,6 +25,7 @@ export interface CallSession extends PreparedCall {
   expiresAt: number;
 }
 export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
+  firstReplyAt?: number;
   plan?: Omit<CheckedPlan, "engine">;
   timeZone?: string;
 };

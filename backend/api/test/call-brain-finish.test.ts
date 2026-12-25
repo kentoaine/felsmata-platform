@@ -17,7 +17,7 @@ const application = z.object({
   p_plans: z.object({ item_id: z.uuid(), task_id: z.uuid(), planned_at: z.string().nullable(), due_at: z.string().nullable() }).array(),
 });
 
-async function scenario(approve = true) {
+async function scenario(approve: boolean | string = true) {
   const { profile, db, task, reviews, effects } = server();
   const { bindings, objects } = await brainEnv();
   const api = { ...bindings, OPENAI_MODEL: "model", ...fakeScheduler().bindings };
@@ -65,7 +65,7 @@ async function scenario(approve = true) {
   });
   const first = human("案を知りたい");
   const offer = await readAnswer(await requestBrain(bindings, [first], callBrainToken));
-  const reply = approve ? "はい" : "いいえ";
+  const reply = typeof approve === "string" ? approve : approve ? "はい" : "いいえ";
   if (approve) {
     const note = await readAnswer(await requestBrain(bindings, [first, character(offer.text), human(reply)], callBrainToken));
     const args = note.tools[0]?.function;
@@ -86,6 +86,15 @@ async function scenario(approve = true) {
   const apply = (acceptedIds: string[]) => request("POST", "/v1/calls/" + callId + "/apply", { acceptedIds }, { bindings: api });
   return { task, candidate, calls, finish, apply, stored, noted, transcript, modelBodies, db, callBrainToken };
 }
+
+it.each(["うん、いいよ", "うーん"])("通常通話でも提案への返事「%s」を反映前の確認に残す", async reply => {
+  const { task, candidate, finish } = await scenario(reply);
+  const items = await finish();
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ accepted: null, detail: { candidateId: candidate.id, ...candidate.effect } });
+  expect(items[0]?.detail.needsConfirmation).toBe(reply === "うーん" ? true : undefined);
+  expect(task.planned_at).toBeNull();
+});
 
 it("通話中・終了時には計画を変えず、合意した候補を確認画面で選ぶと検査した値だけが反映される", async () => {
   const { task, candidate, finish, apply, calls, stored, db, callBrainToken } = await scenario();

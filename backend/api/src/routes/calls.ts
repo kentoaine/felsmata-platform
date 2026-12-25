@@ -211,6 +211,7 @@ function rowOf(item: Extracted, timeZone: string, weights: readonly CurrentWeigh
 
 const itemDetail = z.object({
   candidateId: z.uuid().optional(),
+  needsConfirmation: z.literal(true).optional(),
   minutes: z.null().catch(null).default(null),
   actionCount: z.number().int().min(1).nullable().default(null),
   kind: z.enum(TASK_KINDS).nullable().catch(null).default(null),
@@ -628,11 +629,11 @@ export const calls = new Hono<AppEnv>()
     const ids = input.noted.flatMap(item => item.group === "plan" && item.candidateId ? [item.candidateId] : []);
     const accepted = brain && ids.length ? await withinDeadline(1500, () => brain.review(userId, callId, ids, input.transcript)) : [];
     if (!accepted) throw new HttpError(503, "call_review_unavailable");
-    const verified = accepted.flatMap(({ candidateId, effect, updated }) => {
+    const verified = accepted.flatMap(({ candidateId, effect, updated, needsConfirmation }) => {
       const task = open.find(t => t.id === effect.taskId);
       if (!task || task.updated_at !== updated || confirmedKeys.has(itemKey("plan", task.title))) return [];
       return [{ call_id: callId, item_group: "plan" as const, title: task.title,
-        detail: itemDetail.parse({ ...effect, candidateId, summaryFromApproval: true }) }];
+        detail: itemDetail.parse({ ...effect, candidateId, needsConfirmation, summaryFromApproval: true }) }];
     });
     const noted = input.noted.filter(item => !item.candidateId && !(checkedCall && item.group === "plan")
       && !confirmedKeys.has(itemKey(item.group, item.title)) && !progress?.repeats(item));

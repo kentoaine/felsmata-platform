@@ -19,8 +19,9 @@ export function wantsToEnd(text: string) {
   return ending.test(compact(text));
 }
 
-export function shortRemaining(call: Pick<TurnContext, "short" | "startedAt">) {
-  return call.short ? Math.max(0, call.startedAt + 30_000 - Date.now()) : Infinity;
+export function shortRemaining(call: Pick<TurnContext, "short" | "firstReplyAt">) {
+  if (!call.short) return Infinity;
+  return Math.max(0, (call.firstReplyAt ?? Date.now()) + 30_000 - Date.now());
 }
 
 export function closeShort(answer: Answer) {
@@ -42,9 +43,8 @@ export async function shortTurn(answer: Answer) {
   answer.record.stage = stage;
   const script = stages[stage];
   if (stage === "close") {
-    if (history.approved && shortRemaining(call) && !wantsToEnd(history.latest) && stages.ask.tools.includes("note_item")) {
-      answer.note(history.approved);
-    }
+    if (history.approved) answer.note(history.approved);
+    else if (history.uncertain) answer.note(history.uncertain, true);
     closeShort(answer);
     return;
   }

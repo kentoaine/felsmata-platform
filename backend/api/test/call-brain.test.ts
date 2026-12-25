@@ -239,23 +239,50 @@ it("最初の発言前の失敗だけ同一提供元で再試行し、話し始�
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
-it("短い通話は開く・尋ねる・閉じるの順で、30秒を過ぎたら別れの文を先に流して終了する", async () => {
+const replies = {
+  yes: ["はい", "それでいいよ", "はい、それでいいです", "それでお願い", "うん", "うん、いいよ", "いいよ", "お願い",
+    "お願いします", "OK", "オッケー", "そうする", "ええよ", "それでええよ", "はい、大丈夫です", "はい、いいです", "了解"],
+  no: ["うん、でも…", "いいけど…", "いや", "やっぱり…", "いいえ"],
+  uncertain: ["うーん", "そうかも", "はい？"],
+};
+for (const [kind, lines] of Object.entries(replies)) {
+  it.each(lines)(`提案の直後と通話後で同じ返事を照合する（${kind}）%s`, async line => {
+    const { turn, records, session, brain } = await liveCall(true);
+    const ask = await turn(human("15分後"));
+    const candidate = records()[0]?.proposal;
+    assert(candidate?.effect);
+    const response = await turn(character(ask.text), human(line));
+    expect(response.tools.map(t => t.function.name)).toEqual(kind === "no" ? ["end_call"] : ["note_item", "end_call"]);
+    const transcript = `キャラクター: ${ask.text}\n本人: ${line}`;
+    const items = await brain.review(session.userId, session.callId, [candidate.id], transcript);
+    expect(items).toHaveLength(kind === "no" ? 0 : 1);
+    if (kind === "uncertain") {
+      expect(response.text).toContain("アプリの『確認』に入れておくね。違ったら消してね。");
+      expect(items[0]).toMatchObject({ needsConfirmation: true });
+    }
+    expect(records()[1]?.confirmed).toBe(kind === "yes" ? candidate.id : undefined);
+  });
+}
+
+it("短い通話は最初の返事から30秒を数え、31秒目も出した案の合意を受け取る", async () => {
   const { turn, records, session } = await liveCall(true);
   const fetcher = vi.spyOn(globalThis, "fetch");
   const open = await turn();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(session.startedAt + 31_000);
   const ask = await turn(character(open.text), human("15分後"));
   expect(ask.text).toContain("9時15分");
   expect(records().map(r => r.stage)).toEqual(["open", "ask"]);
-  vi.spyOn(Date, "now").mockReturnValue(session.startedAt + 30_000);
+  clock.mockReturnValue(session.startedAt + 62_000);
   const closed = await turn(character(open.text), human("15分後"), character(ask.text), human("はい"));
-  expect(closed.content).toEqual([GOODBYE]);
-  expect(closed.choices[0]?.delta.content).toBe(GOODBYE);
-  expect(closed.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(closed.content.at(-1)).toBe(GOODBYE);
+  expect(closed.tools.map(t => t.function.name)).toEqual(["note_item", "end_call"]);
   expect(records()[2]?.stage).toBe("close");
+  expect((await turn(human("15分後"))).tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(records()[3]?.proposal).toBeUndefined();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("短い通話の同意は30秒より前だけ記録し、別れのあとに記録と終了をこの順で返す", async () => {
+it("短い通話の同意は別れのあとに記録と終了をこの順で返す", async () => {
   const { turn, records } = await liveCall(true);
   const ask = await turn(human("15分後"));
   const candidate = records()[0]?.proposal;
@@ -268,7 +295,9 @@ it("短い通話の同意は30秒より前だけ記録し、別れのあとに�
 
 it("短い電話で試算中に30秒を過ぎたら結果を読まず、終了だけを返す", async () => {
   const { turn, session, brain, records } = await liveCall(true);
-  const clock = vi.spyOn(Date, "now").mockReturnValue(session.startedAt + 29_900);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(session.startedAt);
+  await brain.begin([human("相談")]);
+  clock.mockReturnValue(session.startedAt + 29_900);
   const use = brain.use.bind(brain);
   vi.spyOn(brain, "use").mockImplementation(async (...args) => {
     const result = await use(...args);

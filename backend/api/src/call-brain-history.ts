@@ -24,14 +24,28 @@ export interface GeneratedTurn {
   text: string;
   proposal?: CallCandidate;
   confirmed?: string;
+  forReview?: string;
   stage?: ShortStage;
   metrics: TurnMetrics;
 }
 
+export const CONFIRM_OFFER = "この案でいい？";
+
 export function explicitYes(text: string) {
   const value = compact(text).replace(/[。!]+$/u, "");
-  if (/^はい(?:[、,。!]?お願い(?:します)?)?$/u.test(value)) return true;
-  return /^(?:(?:はい|うん)[、,。!]?)?(?:そうして|それにする|了承します|賛成|(?:それ|その案)で(?:いい(?:よ|です)?|お願い(?:します)?))$/u.test(value);
+  if (/^(?:はい|うん)(?:[、,。!]?(?:大丈夫です|いいです))?$/u.test(value)) return true;
+  const reply = value.replace(/^(?:はい|うん)[、,。!]?/u, "");
+  return /^(?:そうして|そうする|それにする|了承します|賛成|了解(?:です)?|ok|オッケー|(?:(?:それ|その案)で)?(?:いいよ|ええよ|お願い(?:します)?)|(?:それ|その案)でいい(?:です)?)$/iu.test(reply);
+}
+
+function replyToOffer(text: string) {
+  if (explicitYes(text)) return "yes";
+  const value = compact(text).replace(/[。!.]+$/u, "");
+  if (/^(?:う[ー〜ぅ]+ん|ええ|それで|そうかも|そうかな|どうかな|たぶん|多分|迷う|(?:よく)?[分わ]からない|(?:はい|うん|いいよ|お願い)\?+)$/u.test(value)) return "uncertain";
+}
+
+function offered(turn: GeneratedTurn) {
+  return turn.text.endsWith(CONFIRM_OFFER) ? turn.proposal : undefined;
 }
 
 export function revoked(text: string) {
@@ -52,15 +66,21 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
   const delivered: GeneratedTurn[] = [];
   let pending: CallCandidate | undefined;
   let approved: CallCandidate | undefined;
+  let uncertain: CallCandidate | undefined;
   let opened = false;
   let unknown = false;
   let latest = "";
   for (const line of messages) {
     approved = undefined;
+    uncertain = undefined;
     const value = compact(line.content);
     if (line.role === "user") {
       latest = line.content;
-      if (pending && explicitYes(value)) approved = pending;
+      if (pending) {
+        const reply = replyToOffer(value);
+        if (reply === "yes") approved = pending;
+        if (reply === "uncertain") uncertain = pending;
+      }
       pending = undefined;
       lines.push(line);
       continue;
@@ -78,28 +98,32 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
       continue;
     }
     delivered.push(record);
-    pending = record.proposal;
+    pending = offered(record);
     lines.push({ role: "assistant", content: record.text });
   }
-  return { lines, latest, delivered, approved, opened, unknown };
+  return { lines, latest, delivered, approved, uncertain, opened, unknown };
 }
 
 export type HeardHistory = ReturnType<typeof heardHistory>;
 
 export function confirmedProposals(records: GeneratedTurn[], ids: readonly string[], transcript: string) {
   const confirmed = new Set(records.flatMap(r => r.confirmed ?? []));
+  const forReview = new Set(records.flatMap(r => r.forReview ?? []));
   const lines = transcript.split("\n").map(compact).filter(Boolean);
   const lastWithdrawal = lines.map(line => line.startsWith("本人:") && revoked(line.slice(3))).lastIndexOf(true);
-  const candidates = new Map<string, { order: number; candidate: CallCandidate }>();
+  const candidates = new Map<string, { order: number; candidate: CallCandidate & { needsConfirmation?: true } }>();
   for (const record of records) {
-    const candidate = record.proposal;
-    if (!candidate?.effect || !confirmed.has(candidate.id) || !ids.includes(candidate.id)) continue;
+    const candidate = offered(record);
+    if (!candidate?.effect || !ids.includes(candidate.id)) continue;
     const lastOffer = lines.lastIndexOf("キャラクター:" + compact(record.text));
     if (lastOffer <= lastWithdrawal) continue;
     const reply = lines[lastOffer + 1];
-    if (!reply?.startsWith("本人:") || !explicitYes(reply.slice(3))) continue;
+    if (!reply?.startsWith("本人:")) continue;
+    const response = replyToOffer(reply.slice(3));
+    if (!response || !(response === "yes" ? confirmed : forReview).has(candidate.id)) continue;
     if (lastOffer > (candidates.get(candidate.effect.taskId)?.order ?? -1)) {
-      candidates.set(candidate.effect.taskId, { order: lastOffer, candidate });
+      candidates.set(candidate.effect.taskId, { order: lastOffer,
+        candidate: response === "yes" ? candidate : { ...candidate, needsConfirmation: true } });
     }
   }
   return [...candidates.values()].map(({ candidate }) => candidate);

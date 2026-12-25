@@ -7,7 +7,6 @@ import { brainFor, callBrainToken, sharedSecret } from "../call-brain";
 import type { TurnInput } from "../call-brain-answer";
 import type { GeneratedTurn, TurnRequest } from "../call-brain-history";
 import type { ChatLine, SystemTool } from "../call-brain-provider";
-import { shortRemaining } from "../call-brain-short";
 import { answerTurn } from "../call-brain-turn";
 import { withinDeadline } from "../http";
 
@@ -56,7 +55,7 @@ function stream(input: StreamInput) {
         const answer = await answerTurn({ ...input, signal, send: content => { chunk({ content }); } });
         signal.throwIfAborted();
         const saved = await withinDeadline(1200, () => input.remember(answer.record));
-        const tools = answer.clientTools.filter(t => t.name !== "note_item" || saved && shortRemaining(input.call) > 0);
+        const tools = answer.clientTools.filter(t => t.name !== "note_item" || saved);
         if (tools.length) chunk({ tool_calls: tools.map(({ name, args, id }, index) => ({
           index, id: id ?? "call_" + crypto.randomUUID(), type: "function", function: { name, arguments: JSON.stringify(args) },
         })) });
@@ -100,7 +99,7 @@ export const callBrain = new Hono<BrainEndpoint>()
       }
       const brain = brainFor(c.env, name);
       if (!brain) return c.json({ error: "unavailable" }, 503);
-      const state = await withinDeadline(1800, () => brain.begin(request.messages));
+      const state = await withinDeadline(1800, () => brain.begin(request.messages, received));
       if (!state) return c.json({ error: "unauthorized" }, 401);
       return stream({
         ...state, env: c.env, request, received, signal: c.req.raw.signal,

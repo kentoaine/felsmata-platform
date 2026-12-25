@@ -41,7 +41,7 @@ it("履歴のない提案、途中で途切れた提案、別の発言に続く�
   const call = await exampleSession();
   const candidate = call.plan?.candidates[0];
   assert(candidate);
-  const text = candidate.speech + "この案にする？";
+  const text = candidate.speech + "この案でいい？";
   const turn: GeneratedTurn = { text, proposal: candidate, metrics };
   const yes = reply("はい。");
   for (const lines of [[yes], [speech(text.slice(0, -4)), yes], [speech(text), speech("別の発言"), yes],
@@ -52,6 +52,8 @@ it("履歴のない提案、途中で途切れた提案、別の発言に続く�
   expect(full.opened).toBe(true);
   expect(full.approved).toEqual(candidate);
   expect(full.delivered).toEqual([turn]);
+  const direction = { ...turn, text: candidate.speech + "この方向はどう？" };
+  expect(heardHistory(call, [direction], [speech(direction.text), reply("うん")]).approved).toBeUndefined();
   const reset = heardHistory(call, [turn], [speech("別の発言"), yes]);
   expect(reset.delivered).toEqual([]);
   expect(reset.lines).toEqual([yes]);
@@ -73,7 +75,7 @@ it("配信・提案ID・同意・端末の記録の揃った合意だけが通�
     expect(confirmedProposals(records, [candidate.id], transcript + "\n本人: " + refusal)).toEqual([]);
   }
   expect(confirmedProposals(records, [candidate.id], transcript)).toEqual([candidate]);
-  for (const line of ["はい？", "うん、違う", "そうかも", "それはやめる", "お願いしません", "うん", "そうする", "お願い", "了解", "ええ", "それで"]) {
+  for (const line of ["はい？", "うん、違う", "そうかも", "それはやめる", "お願いしません", "ええ", "それで"]) {
     expect(explicitYes(line)).toBe(false);
   }
   for (const line of ["はい", "はい、お願いします", "うん、その案でお願い", "それでいいです。"]) {
@@ -86,8 +88,8 @@ it("同じタスクを調整し直したら、生成順にかかわらず後か�
   const first = call.plan?.candidates[0];
   assert(first?.effect);
   const last = { ...first, id: crypto.randomUUID(), effect: { taskId: first.effect.taskId, startAt: instant("09:15") } };
-  const records = [{ text: "後の案。", proposal: last, metrics }, { text: "前の案。", proposal: first, metrics },
+  const records = [{ text: "後の案。この案でいい？", proposal: last, metrics }, { text: "前の案。この案でいい？", proposal: first, metrics },
     { text: "確認。", confirmed: first.id, metrics }, { text: "確認。", confirmed: last.id, metrics }];
-  const transcript = "キャラクター: 前の案。\n本人: はい\nキャラクター: 後の案。\n本人: はい";
+  const transcript = "キャラクター: 前の案。この案でいい？\n本人: はい\nキャラクター: 後の案。この案でいい？\n本人: はい";
   expect(confirmedProposals(records, [first.id, last.id], transcript)).toEqual([last]);
 });

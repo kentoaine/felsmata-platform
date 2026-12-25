@@ -1,5 +1,5 @@
 import { localDate, localMinuteOfDay } from "@felsmata/rhythm";
-import type { GeneratedTurn, HeardHistory, TurnRequest } from "./call-brain-history";
+import { CONFIRM_OFFER, type GeneratedTurn, type HeardHistory, type TurnRequest } from "./call-brain-history";
 import type { CallCandidate } from "./call-brain-plan";
 import type { SystemTool } from "./call-brain-provider";
 import type { TurnContext } from "./call-brain-session";
@@ -75,7 +75,7 @@ export class Answer {
     if (this.input.request.systems.includes(name)) this.clientTools.push({ name, args: { reason }, id });
   }
 
-  note(candidate: CallCandidate) {
+  note(candidate: CallCandidate, forReview = false) {
     const { call, request } = this.input;
     const change = candidate.effect;
     const task = call.tasks.find(t => t.id === change?.taskId);
@@ -84,18 +84,19 @@ export class Answer {
       this.say("うん、方向は分かったよ。変更はまだしてないよ。");
       return;
     }
-    this.say("うん、通話のあとで確認できるように残すね。");
+    this.say(forReview ? "アプリの『確認』に入れておくね。違ったら消してね。" : "うん、通話のあとで確認できるように残すね。");
     this.clientTools.push({ name: "note_item", args: {
       group: "plan", title: Array.from(task.title).slice(0, 40).join(""), candidateId: candidate.id,
       ...("startAt" in change ? { start: dateTime(change.startAt, zone) } : { due: dateTime(change.dueAt, zone) }),
     } });
-    this.record.confirmed = candidate.id;
+    if (forReview) this.record.forReview = candidate.id;
+    else this.record.confirmed = candidate.id;
   }
 
   offer(candidate: CallCandidate) {
     this.acknowledge();
     this.say(candidate.speech);
-    this.say(candidate.effect && this.input.request.canNote ? "この案でいい？" : "この方向はどう？");
+    this.say(candidate.effect && this.input.request.canNote ? CONFIRM_OFFER : "この方向はどう？");
     this.record.proposal = candidate;
   }
 

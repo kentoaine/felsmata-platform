@@ -18,6 +18,7 @@ export interface VerifiedNote {
   candidateId: string;
   effect: CheckedEffect;
   updated?: string;
+  needsConfirmation?: true;
 }
 
 export function sharedSecret(env: Env) {
@@ -82,10 +83,14 @@ export class CallBrain extends DurableObject<Env> {
     return created;
   }
 
-  begin(messages: ChatLine[]) {
+  begin(messages: ChatLine[], received = Date.now()) {
     return this.ctx.storage.transaction(async txn => {
       const session = await this.#active(txn);
       if (!session) return;
+      if (session.context.short && session.context.firstReplyAt === undefined && messages.some(line => line.role === "user")) {
+        session.context.firstReplyAt = received;
+        await txn.put("session", session);
+      }
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       return { call: session.context, history: heardHistory(session.context, records, messages) };
     });
@@ -111,7 +116,8 @@ export class CallBrain extends DurableObject<Env> {
       const session = await this.#active(txn);
       if (!session) return false;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
-      if (record.confirmed && !records.some(r => r.proposal?.id === record.confirmed)) return false;
+      const noted = record.confirmed ?? record.forReview;
+      if (noted && !records.some(r => r.proposal?.id === noted)) return false;
       await txn.put("records", [...records.slice(-127), record]);
       return true;
     });
@@ -122,9 +128,9 @@ export class CallBrain extends DurableObject<Env> {
       const session = await this.#active(txn);
       if (session?.userId !== userId || session.callId !== callId) return [];
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
-      return confirmedProposals(records, ids, transcript).flatMap(({ id, effect }) => {
+      return confirmedProposals(records, ids, transcript).flatMap(({ id, effect, needsConfirmation }) => {
         const task = session.context.tasks.find(t => t.id === effect?.taskId);
-        return task && effect ? [{ candidateId: id, effect, updated: task.updated }] : [];
+        return task && effect ? [{ candidateId: id, effect, updated: task.updated, needsConfirmation }] : [];
       });
     });
   }

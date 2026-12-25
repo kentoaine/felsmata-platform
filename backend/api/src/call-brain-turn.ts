@@ -139,6 +139,10 @@ export async function answerTurn(input: TurnInput) {
     if (call.short) await shortTurn(answer);
     else if (wantsToEnd(history.latest)) answer.system("end_call", "requested");
     else if (history.approved) answer.note(history.approved);
+    else if (history.uncertain) {
+      answer.note(history.uncertain, true);
+      answer.system("end_call", "review_requested");
+    }
     else await conversation(answer);
   } catch {
     signal.throwIfAborted();
