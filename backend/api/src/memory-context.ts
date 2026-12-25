@@ -35,7 +35,24 @@ export const memoryContext = z.discriminatedUnion("contextKind", [
   z.strictObject({ contextKind: z.enum(["way", "fact"]), context: z.null() }),
 ]);
 
+const timestamp = z.iso.datetime({ offset: true }).nullable();
+export const memorySource = z.enum(["call", "mcp", "paste", "share", "answer", "introduction", "manual", "observed"]);
+export const memoryProvenance = z.object({
+  source: memorySource, basis: z.enum(["said", "inferred", "observed"]), confidence: z.int().min(0).max(100),
+  confirmed_at: timestamp, last_used_at: timestamp, superseded_at: timestamp, superseded_by: z.uuid().nullable(),
+}).partial();
+export type MemoryOrigin = z.infer<typeof memoryProvenance> & { id?: string; created_at: string };
+
+export function staleInference(row: MemoryOrigin, now = Date.now()) {
+  return row.basis === "inferred" && !row.confirmed_at && Date.parse(row.created_at) < now - 90 * 86_400_000;
+}
+
+export function byFreshness(a: MemoryOrigin, b: MemoryOrigin) {
+  return Number(staleInference(a)) - Number(staleInference(b))
+    || Date.parse(b.confirmed_at ?? b.created_at) - Date.parse(a.confirmed_at ?? a.created_at);
+}
+
 export const memoryColumns = z.union([
   z.object({ context_kind: z.null().optional(), context: z.null().optional() }),
   ...memoryContext.options.map(({ shape }) => z.object({ context_kind: shape.contextKind, context: shape.context })),
-]);
+]).and(memoryProvenance);

@@ -1,0 +1,72 @@
+import { expect, it } from "vitest";
+import { z } from "zod";
+import { Db } from "../src/db";
+import { contextFor } from "../src/memory-search";
+import { timeBandsFor } from "../src/time-preferences";
+
+const now = "2026-12-26T10:00:00Z";
+const old = "2022-01-01T10:00:00Z";
+const fact = (body: string) => ({
+  id: crypto.randomUUID(), kind: "long", context_kind: "fact", body, context: null, created_at: old, expires_at: null,
+  source: "call", basis: "said", confidence: 90, confirmed_at: old, superseded_by: null, superseded_at: null,
+});
+const inferred = { ...fact("以前の推測"), basis: "inferred", confirmed_at: null, created_at: "2023-01-01T10:00:00Z" };
+const current = fact("資料の最初に見出しを置く");
+const past = { ...fact("使わない手順"), superseded_by: current.id, superseded_at: now };
+const privateFact = fact("血圧の記録");
+const active = [inferred, past, current, privateFact];
+
+function setup(rows: object[]) {
+  const used: string[][] = [];
+  const db = new Db("https://db.example.invalid", "fixture", "fixture", (url, init) => {
+    const target = new URL(url);
+    if (target.pathname.endsWith("/fm_use_memories")) {
+      used.push(z.object({ p_ids: z.uuid().array() }).parse(JSON.parse(typeof init.body === "string" ? init.body : "null")).p_ids);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    if (target.pathname.endsWith("/fm_profiles")) return Promise.resolve(Response.json([{
+      ai_consent_version: "ai-v2", ai_consent_at: now, wake_minutes: 390, bedtime_minutes: 1350, display_name: "",
+    }]));
+    const context = target.searchParams.get("context_kind");
+    const omit = context === "in.(place,time,way)" || target.searchParams.get("kind") === "eq.short";
+    return Promise.resolve(Response.json(omit ? [] : rows));
+  });
+  return { db, used };
+}
+
+it("通話に渡す既知の項目には起床・就寝と出典があり、確認前の推測は読み上げない", async () => {
+  const { db, used } = setup(active);
+  const result = await contextFor(db, { purpose: "call" });
+  expect(result).toMatchObject({ wakeMinutes: 390, bedtimeMinutes: 1350, place: [], time: [], way: [] });
+  expect(result.fact.map(item => [item.source, item.body])).toEqual([["call", current.body]]);
+  expect(used).toEqual([[current.id]]);
+});
+
+it.each(["agent", "decompose"] as const)("%s に渡す前に古い記憶と健康の話を除き、残った行だけを利用済みにする", async purpose => {
+  const { db, used } = setup(active);
+  const result = await contextFor(db, { purpose, taskIds: [crypto.randomUUID()] });
+  expect(result.map(item => item.id)).toEqual([current.id]);
+  expect(result[0]).toMatchObject({ basis: "said", source: "call", confirmed_at: old });
+  expect(used).toEqual([[current.id]]);
+});
+
+it("配置には本文を渡さず、確認済みの時間帯を優先する", async () => {
+  const at = { startMinute: 600, endMinute: 660, weekdays: [7], load: "any" };
+  const time = { ...current, context_kind: "time", context: { ...at, stance: "suits" } };
+  const avoid = { ...inferred, context_kind: "time", context: { ...at, stance: "avoid" } };
+  const { db, used } = setup([avoid, time, past]);
+  const result = await contextFor(db, { purpose: "plan" });
+  expect(result.time[0]).toMatchObject({ source: "call", id: time.id });
+  expect(JSON.stringify(result)).not.toContain(current.body);
+  expect(timeBandsFor("2026-12-26", "UTC", result.time).heavy.suits).toHaveLength(1);
+  expect(used).toEqual([[current.id, inferred.id]]);
+});
+
+it("文章だけの探索は同意後に本人の記憶を絞り、未確認の文を外へ出さない", async () => {
+  const { db, used } = setup(active);
+  const result = await contextFor(db, { purpose: "agent", text: "見出し" });
+  expect(result.map(item => item.id)).toEqual([current.id]);
+  expect(used).toEqual([[current.id]]);
+  expect(await contextFor(db, { purpose: "agent", text: "服薬" })).toEqual([]);
+  expect(used).toHaveLength(1);
+});

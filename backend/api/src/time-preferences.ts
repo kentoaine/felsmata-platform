@@ -1,9 +1,9 @@
 import { addDays, atLocal, localIso, type FreeWindow, type TaskLoad } from "@felsmata/rhythm";
 import type { z } from "zod";
-import type { memoryContext } from "./memory-context";
+import { byFreshness, type MemoryOrigin, type memoryContext } from "./memory-context";
 
 type TimeContext = Extract<z.infer<typeof memoryContext>, { contextKind: "time" }>["context"];
-export interface TimePreference { context: TimeContext; created_at: string }
+export interface TimePreference extends MemoryOrigin { context: TimeContext }
 export type Load = TaskLoad;
 export type Bands = Record<Load, Record<TimeContext["stance"], FreeWindow[]>>;
 export const loads: Load[] = ["light", "normal", "heavy"];
@@ -34,7 +34,7 @@ export function timeBandsFor(date: string, timeZone: string, preferences: readon
   };
   if (!preferences.length) return bands;
   const startDays = [-1, 0, 1].map(offset => ({ offset, weekday: new Date(addDays(date, offset)).getUTCDay() + 1 }));
-  const ranges = [...preferences].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+  const ranges = [...preferences].sort(byFreshness)
     .flatMap(({ context: { startMinute, endMinute, weekdays, stance, load } }) =>
       startDays.flatMap(({ offset, weekday }) => {
         if (weekdays && !weekdays.includes(weekday)) return [];

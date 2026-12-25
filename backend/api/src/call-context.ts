@@ -1,7 +1,7 @@
 import { conditionDrivers, localDate, localMinuteOfDay, planDayStart, taskKindSpec, type AxisKind, type ConditionAxes } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { MAX_DEADLINE_NOTES, type RestForecast } from "./call-rest-forecast";
-import { selectCallMemories } from "./call-memories";
+import { selectCallMemories, type KnownForCall } from "./call-memories";
 import { deadlineRisks } from "./deadline-risk";
 import { canSendToSarashina } from "./sarashina";
 import { canQuoteTask, clockTime, subject } from "./question-text";
@@ -30,6 +30,7 @@ export interface CallContextInput extends Partial<CallPlanContext> {
   recentSummaries: string[];
   memories: MemoryRow[];
   relatedMemories?: MemoryRow[];
+  known?: KnownForCall;
   localMemories: string[];
   /** 本人が通話で決めた、類型ごとの進め方。 */
   taskWeights: CurrentWeight[];
@@ -137,19 +138,25 @@ function fixedSchedule({ plan, timeZone, calendarUnconfirmed }: CallContextInput
     .join(" / ") || (calendarUnconfirmed ? "カレンダーの予定は未確認" : "今日の時間指定の予定はない");
 }
 
-function callText({ profile, plan, memories, relatedMemories, recentSummaries, localMemories }: CallContextInput) {
+export function callPrivacyFilter({ profile, plan }: CallContextInput) {
   const key = (value: string) => compact(value).replace(/[\p{Cc}\p{Cf}]/gu, "").toLowerCase();
   const names = [profile.display_name, ...plan.events.flatMap(event => [event.title, event.place?.name ?? ""]),
     ...plan.blocks.map(block => block.where?.name ?? "")].map(key).filter(Boolean);
-  const withoutNames = (text: string) => {
+  return (text: string) => {
     const value = key(text);
     return !names.some(name => value.includes(name));
   };
+}
+
+function callText(input: CallContextInput) {
+  const { memories, relatedMemories, recentSummaries, localMemories, known } = input;
+  const withoutNames = callPrivacyFilter(input);
   const allowed = (text: string) => withoutNames(text) && canSendToSarashina(text);
   return {
     canShare: (text: string) => allowed(text) && canQuoteTask(text),
     subject: (title: string) => allowed(title) ? subject(title) : "作業",
     memory: selectCallMemories({
+      known,
       memories: memories.filter(item => withoutNames(item.body)),
       relatedMemories: relatedMemories?.filter(item => withoutNames(item.body)),
       recentSummaries: recentSummaries.filter(withoutNames),

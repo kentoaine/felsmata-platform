@@ -137,7 +137,7 @@ describe("分解に渡す本人の文脈", () => {
     deadline.abort(new DOMException("context deadline", "TimeoutError"));
     expect(await (await pending).json()).toMatchObject({ decompose_failed: false });
     expect(state.modelInput().input).not.toHaveProperty("context");
-    expect(timeout.mock.calls).toEqual([[25_000], [3000], [500]]);
+    expect(timeout.mock.calls).toEqual([[25_000], [3000], [500], [350]]);
   });
 
   it("出どころの抜粋は呼び出し側が渡したときだけ、同意の範囲で文脈に入れる", async () => {

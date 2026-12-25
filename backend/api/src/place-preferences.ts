@@ -1,10 +1,10 @@
 import { withoutInterval, type FreeWindow, type PlaceTendency } from "@felsmata/rhythm";
 import type { z } from "zod";
-import type { memoryContext, PlaceKind } from "./memory-context";
+import { byFreshness, type MemoryOrigin, type memoryContext, type PlaceKind } from "./memory-context";
 import { loads, type Bands, type Load } from "./time-preferences";
 
 type PlaceContext = Extract<z.infer<typeof memoryContext>, { contextKind: "place" }>["context"];
-export interface PlacePreference { context: PlaceContext; created_at: string }
+export interface PlacePreference extends MemoryOrigin { context: PlaceContext }
 export interface PlaceTag { kind: PlaceKind; name?: string }
 export interface PlaceSpan extends PlaceTag, FreeWindow {}
 export type PlaceReason = "memory_suits" | "record_suits" | "deadline_over_avoid" | "location";
@@ -71,7 +71,7 @@ function matchRank({ context }: PlacePreference, span: PlaceSpan): number {
 export function placeBandsFor(spans: readonly PlaceSpan[], preferences: readonly PlacePreference[] = []): Bands {
   const bands = emptyBands();
   if (!preferences.length) return bands;
-  const newest = [...preferences].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  const newest = [...preferences].sort(byFreshness);
   for (const span of spans) {
     for (const load of loads) {
       const applicable = newest.filter(({ context }) => context.load === load || context.load === "any");

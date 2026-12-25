@@ -123,7 +123,9 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     } });
     const plan = await state.getPlan();
     const [query] = state.queries("fm_memories");
-    expect(query?.get("select")).toBe("context_kind,context,created_at");
+    expect(query?.get("select")?.split(",")).toEqual(expect.arrayContaining(["id", "context_kind", "context", "created_at", "source"]));
+    expect(query?.get("select")).not.toContain("body");
+    expect(query?.get("superseded_at")).toBe("is.null");
     expect(query?.get("kind")).toBe("eq.long");
     expect(query?.get("context_kind")).toBe("in.(time,place)");
     expect(query?.get("order")).toBe("created_at.desc,id.asc");

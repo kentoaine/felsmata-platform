@@ -502,9 +502,9 @@ export const calls = new Hono<AppEnv>()
       localMemories: input.localMemories,
       taskWeights,
     };
-    const [[call], relatedMemories] = await Promise.all([
+    const [[call], known] = await Promise.all([
       db.insert("fm_calls", { kind: input.kind, day_question: await callPrompt(selection) }, callRow),
-      searchCallMemories(c, callContext),
+      searchCallMemories(db, callContext),
       recordPlacements(db, { plan, tasks, assignments }, input.now),
     ]);
     if (!call) throw new HttpError(502, "database_error");
@@ -523,7 +523,7 @@ export const calls = new Hono<AppEnv>()
       callId: call.id,
       conversationToken: token.token,
       slotContext, decision: plan.decision,
-      variables: buildCallVariables({ ...callContext, relatedMemories }),
+      variables: buildCallVariables({ ...callContext, known }),
     }, 201);
   })
   .post("/calls/:id/finish", zValidator("param", id), zValidator("json", finishCall), async (c) => {

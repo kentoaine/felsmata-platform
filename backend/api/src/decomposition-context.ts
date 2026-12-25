@@ -5,7 +5,7 @@ import { hasStoredAIConsent } from "./ai-consent";
 import type { Db } from "./db";
 import { withinDeadline } from "./http";
 import { suitableMemory } from "./life-context";
-import { relatedTaskMemories } from "./memory-search";
+import { contextFor } from "./memory-search";
 import { nodeRow, taskRow, type TaskWithTree } from "./models";
 import { containsPersonalData } from "./personal-data";
 import { compact } from "./placement-rule";
@@ -16,7 +16,6 @@ import { includesPhase, outsideScope } from "./task-scope";
 import { siblingKey, TREE_LIMITS } from "./task-tree";
 
 const CONTEXT_TIMEOUT_MS = 3000;
-const MEMORY_LIMIT = 5;
 const MEMORY_BODY_LENGTH = 200;
 const PAST_CANDIDATES = 40;
 const PAST_LIMIT = 2;
@@ -65,11 +64,11 @@ function sendable(text: string) {
 }
 
 async function memories(db: Db, taskId: string) {
-  const related = await relatedTaskMemories(db, [taskId], { limit: MEMORY_LIMIT, kinds: ["way", "fact"] });
+  const related = await contextFor(db, { purpose: "decompose", taskIds: [taskId], allowed: sendable });
   return related.flatMap(item => {
     const kind = item.context_kind ?? "fact";
-    if ((kind !== "way" && kind !== "fact") || !sendable(item.body)) return [];
-    return [{ kind, body: Array.from(item.body).slice(0, MEMORY_BODY_LENGTH).join("") } as const];
+    if (kind !== "way" && kind !== "fact") return [];
+    return [{ kind, source: item.source, basis: item.basis, body: Array.from(item.body).slice(0, MEMORY_BODY_LENGTH).join("") } as const];
   });
 }
 
