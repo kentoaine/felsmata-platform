@@ -132,16 +132,12 @@ struct ConditionPlacementTests {
         #expect(axis.status == .learning(remainingDays: 7))
     }
 
-    @Test func metricRowsCarryTheAxisWordAndBasis() throws {
-        let calendar = Calendar(identifier: .gregorian)
-        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 8)))
+    @Test func sleepComparisonKeepsTheUsualDurationAndDifference() {
         let rows = (1...8).map { DailyMetrics(day: "2026-12-0\($0)", sleepMinutes: $0 == 8 ? 360 : 420, hrv: 50) }
         let condition = ConditionEstimator.estimate(today: rows[7], history: Array(rows.prefix(7)), sleepNeedMinutes: 420)
-        let metrics = MetricBuilder.metrics(from: rows, condition: condition, openTaskCount: 0, now: now, calendar: calendar)
-        let sleep = try #require(metrics.first { $0.id == "睡眠" })
-        #expect(sleep.axis?.word == "短め")
-        #expect(sleep.axis?.basis == "ふだん（7:00）より60分短い")
-        #expect(metrics.first { $0.id == "回復" }?.axis?.pendingMessage == nil)
-        #expect(metrics.first { $0.id == "予定" }?.axis?.pendingMessage == "カレンダーが連携されていません")
+        #expect(condition.sleep.word == "短め")
+        #expect(condition.sleep.basis == "ふだん（7:00）より60分短い")
+        #expect(condition.recovery.pendingMessage == nil)
+        #expect(condition.schedule.pendingMessage == "カレンダーが連携されていません")
     }
 }

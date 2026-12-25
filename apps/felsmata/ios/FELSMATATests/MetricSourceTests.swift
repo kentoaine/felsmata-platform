@@ -49,7 +49,7 @@ struct MetricSourceTests {
         #expect(ConditionEstimator.sleepAxis(today: today, history: oura, needMinutes: 450).score != nil)
     }
 
-    @Test func recoveryComparesEachMetricWithItsOwnSource() throws {
+    @Test func recoveryComparesEachMetricWithItsOwnSource() {
         var today = DailyMetrics(day: "2026-12-18", hrv: 60, hrvSource: "oura", restingHeartRateSource: "apple")
         let waiting = ConditionEstimator.recoveryAxis(today: today, history: previous)
         #expect(waiting.status == .learning(remainingDays: 7))
@@ -57,11 +57,6 @@ struct MetricSourceTests {
         let judged = ConditionEstimator.recoveryAxis(today: today, history: previous)
         #expect(judged.score == Int(ConditionEstimator.usualScore))
         #expect(judged.basis?.contains("HRV") == false)
-        let now = try #require(Timestamp.date(day: today.day, calendar: .current))
-        let metrics = MetricBuilder.metrics(from: previous + [today], condition: nil, openTaskCount: 0, now: now)
-        let lines = try #require(metrics.first { $0.id == "回復" }?.series)
-        #expect(lines.first { $0.id == "HRV" }?.values.map(\.value) == [60])
-        #expect(lines.first { $0.id == "安静時心拍" }?.values.count == 8)
     }
 
     @Test func invalidReadingsNeverCreateAnEstimate() {

@@ -54,8 +54,8 @@ struct CapacitySheet: View {
                     }
                     section("何を見たか") {
                         row("睡眠", symbol: "moon.fill", tint: Theme.lavender, value: capacity.sleepWord)
-                        if let recovery = store.condition?.recovery.word {
-                            row("回復", symbol: "heart.fill", tint: Theme.lavender, value: recovery)
+                        if let recovery = store.condition?.recovery {
+                            row(recovery.title, symbol: "heart.fill", tint: Theme.lavender, value: recovery.word ?? recovery.pendingMessage)
                         }
                         if let word = capacity.feelingWord {
                             row("あなたの言葉", symbol: "bubble.left.fill", tint: Theme.lavender, value: word)

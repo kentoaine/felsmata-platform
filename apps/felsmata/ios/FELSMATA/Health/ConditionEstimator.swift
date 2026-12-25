@@ -78,9 +78,9 @@ enum ConditionEstimator {
         let regularityPenalty = spread.map { 10 * scale($0, from: 30, to: 120) } ?? 0
         let score = clamp(usualScore + (slept - reference) / 60 * 20 - debtPenalty - regularityPenalty)
 
-        let label = usual >= sleepFloorMinutes ? "ふだん（\(MetricBuilder.hoursMinutes(usual))）" : "6時間の目安"
+        let label = usual >= sleepFloorMinutes ? "ふだん（\(hoursMinutes(usual))）" : "6時間の目安"
         var basis = [comparison(slept - reference, against: label, unit: "分", threshold: 15, more: "長い", less: "短い")]
-        if debtPenalty >= 5 { basis.append("この1週間は目安の\(MetricBuilder.hoursMinutes(needMinutes))に平均\(Int(shortfall.rounded()))分届いていない") }
+        if debtPenalty >= 5 { basis.append("この1週間は目安の\(hoursMinutes(needMinutes))に平均\(Int(shortfall.rounded()))分届いていない") }
         if regularityPenalty >= 5 { basis.append("眠る時間帯が日によってずれている") }
         return .judged(.sleep, score: score, basis: basis.joined(separator: "。"))
     }
@@ -155,9 +155,9 @@ enum ConditionEstimator {
         }
         let score = clamp(100 - Double(count) * 5 - max(0, busy / 60 - 2) * 7 - Double(late) * 15 - max(0, block / 60 - 2) * 10)
         guard count > 0 else { return .judged(.schedule, score: score, basis: "今日の予定はなし") }
-        var basis = ["予定\(count)件・計\(MetricBuilder.hoursMinutes(busy))"]
+        var basis = ["予定\(count)件・計\(hoursMinutes(busy))"]
         if late > 0 { basis.append("21時以降\(late)件") }
-        if block >= 120 { basis.append("続けて\(MetricBuilder.hoursMinutes(block))") }
+        if block >= 120 { basis.append("続けて\(hoursMinutes(block))") }
         return .judged(.schedule, score: score, basis: basis.joined(separator: "・"))
     }
 
@@ -181,6 +181,11 @@ enum ConditionEstimator {
     private static func baseline(_ history: [DailyMetrics], before day: String, days: Int) -> [DailyMetrics] {
         let first = EaseSignal.dayString(days, before: day)
         return history.filter { first <= $0.day && $0.day < day }
+    }
+
+    private static func hoursMinutes(_ minutes: Double) -> String {
+        let total = Int(minutes.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     private static func comparison(_ difference: Double, against label: String, unit: String, threshold: Double,

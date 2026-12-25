@@ -96,8 +96,6 @@ final class Store {
 
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
 
-    var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
-
     func task(_ id: UUID) -> TaskItem? {
         tasks.first { $0.id == id }
     }

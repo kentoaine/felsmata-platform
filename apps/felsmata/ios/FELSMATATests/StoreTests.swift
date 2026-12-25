@@ -147,7 +147,7 @@ struct StoreTests {
         #expect(store.inbox.count == 2)
         #expect(store.tasks.count == 3)
         #expect(store.nextAction != nil)
-        #expect(store.today?.score != nil)
+        #expect(store.metrics.last { $0.day == Timestamp.day(store.sources.now()) }?.score != nil)
     }
 
     @Test func chipCountsTrackTheLastActionAndExcludeInbox() async throws {
