@@ -3,7 +3,7 @@ import { planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
 import { deliverBackgroundPush, deliverCallAlert, deliverVoipPush, type ApnsEnvironment, type Delivery, type PushDevice, type PushResult } from "./apns";
 import {
-  allowsCall, canNudge, canRetry, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, reconsiderAt, RETRY_AFTER_MS,
+  allowsCall, canNudge, canRetry, ladderInput, lastCallAt, placeAnchor, placeNudges, planCalls, plannedStarts, reconsiderAt, RETRY_AFTER_MS,
   retryAfter, ringPolicy, weekdayOf,
   type AnchorKind, type CallRules, type Placed,
 } from "./call-rules";
@@ -101,7 +101,7 @@ type Sync = { at: number; kind: AnchorKind; date: string };
 export function upcoming(calls: Stored[], now: number): Stored[] {
   const seen = new Set<number>();
   return calls
-    .filter(call => call.subject ? now - call.at <= ringPolicy.expiry : call.at > now - LATE_LIMIT_MS)
+    .filter(call => call.subject || call.kind === "nudge" ? now - call.at <= ringPolicy.expiry : call.at > now - LATE_LIMIT_MS)
     .sort((a, b) => a.at - b.at)
     .filter((call) => !seen.has(call.at) && seen.add(call.at));
 }
@@ -723,7 +723,17 @@ export class CallScheduler extends DurableObject<Env> {
     if (sync) await this.ctx.storage.put("sync", sync);
     else await this.ctx.storage.delete("sync");
     const deadline = (await this.ctx.storage.get<RingHistory>("history"))?.pending?.until;
-    const alarm = Math.min(next ?? Infinity, sync?.at ?? Infinity, deadline ?? Infinity);
+    let observation = Infinity;
+    const plan = rules?.ladder?.plan;
+    if (rules && plan && (await this.permission()).enabled) {
+      const starts = await this.ctx.storage.get<StartRecord[]>("starts") ?? [];
+      const recorded = new Set(starts.filter(row => planDateFor(new Date(row.at).toISOString(), rules.timeZone) === plan.date)
+        .map(row => row.actionId));
+      const pending = plannedStarts(plan, [], rules.timeZone)
+        .find(row => !recorded.has(row.actionId) && row.start + ringPolicy.learning.observeAfter > now);
+      if (pending) observation = pending.start + ringPolicy.learning.observeAfter;
+    }
+    const alarm = Math.min(next ?? Infinity, sync?.at ?? Infinity, deadline ?? Infinity, observation);
     if (Number.isFinite(alarm)) await this.ctx.storage.setAlarm(Math.max(alarm, now + 1000));
     else await this.ctx.storage.deleteAlarm();
   }

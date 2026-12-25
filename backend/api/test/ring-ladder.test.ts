@@ -119,6 +119,25 @@ it("APNs は予定の前も合図だけ。通常通知には個人の予定・�
 });
 
 describe("アラームの重複と配信結果", () => {
+  it("停止中に別々の予定が15件たまっても、復帰時に鳴るのは最新の1件だけ", async () => {
+    const busy = Array.from({ length: 15 }, (_, i) => ({ start: iso(90 + i / 10), end: iso(100 + i / 10) }));
+    const { object, types, wake } = await setup({ busy, ladder: { beforeEventDeviceId: deviceId } });
+    expect(await object.scheduled()).toHaveLength(15);
+    await wake(61.5);
+    await wake(62);
+    expect(types()).toEqual(["voip"]);
+    expect(await object.scheduled()).toEqual([]);
+  });
+
+  it("合意時刻だけを持つ旧端末の促しも、2分を超えて遅れたら鳴らさない", async () => {
+    const { object, types, wake } = await setup({ ladder: undefined });
+    await object.setQuestion(start + DAY, start);
+    await object.setAgreed([block.start]);
+    expect(await object.scheduled()).toEqual([{ at: iso(35), kind: "nudge" }]);
+    await wake(38);
+    expect(types()).toEqual([]);
+  });
+
   it("遅れた15回分の起動を1回にまとめ、APNs が受け取ってから朝を済みにする", async () => {
     vi.useFakeTimers({ toFake: ["Date"], now: start });
     const { object, values } = await schedulerWithQuestion(await env("COALESCE"));
@@ -183,14 +202,28 @@ describe("利用者ごとの予約と配信", () => {
   });
 
   it("本人の開始で取り消し、古い規則が再同期されても鳴らさない", async () => {
-    const { object, types, wake } = await setup();
+    const { object, types, wake, alarmAt } = await setup();
     expect(await object.scheduled()).toEqual([{ at: iso(40), kind: "nudge" }]);
     vi.setSystemTime(at(33));
     await object.focusStarted(Date.now());
     await object.setRules(rules(active));
     expect(await object.scheduled()).toEqual([]);
+    expect(alarmAt()).toBeNull();
     await wake(40);
     expect(types()).toEqual([]);
+  });
+
+  it.each([true, false])("開始5分後の電話あり %s でも、その後の予定がなくても10分で開始の有無を数える", async urgent => {
+    const blocks = [{ ...block, mustToday: true }];
+    const outlooks = urgent ? [outlook] : [];
+    const { object, values, types, wake, alarmAt } = await setup({ ladder: { plan: { date, blocks, outlooks } } });
+    if (urgent) await wake(35);
+    expect(await object.scheduled()).toEqual([]);
+    expect(alarmAt()).toBe(at(40));
+    await wake(40);
+    expect(alarmAt()).toBeNull();
+    expect(values.get("starts")).toMatchObject([{ actionId, started: false }]);
+    expect(types()).toEqual(urgent ? ["voip"] : []);
   });
 
   it("開始報告1件を、隣り合う2つの行動で重複して数えない", async () => {
