@@ -817,7 +817,7 @@ export class CallScheduler extends DurableObject<Env> {
         if (!risks.length) return [];
         if (!risks.some(row => row.taskId === subject.taskId)) delete subject.taskId;
         const delay = reminderDelay(nudgeRules, subject);
-        return [{ ...call, ...deferForFocus(call.focusDeferredFrom ?? call.at, periods, delay, now, call) }];
+        return [{ ...call, ...deferForFocus(call.focusDeferredFrom ?? call.at, periods, delay, { now, pending: call }) }];
       }
       if (!isAnchor(call.kind)) return [];
       if (call.retry === true && rules?.ladder) return [];

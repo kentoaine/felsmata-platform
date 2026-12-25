@@ -121,12 +121,69 @@ describe("行動ごとの集中時間", () => {
     expect(sent).toEqual([[92, "voip"]]);
   });
 
-  it.each([64, 65, 66])("集中後の促しが9:05なら、締切が8:00から%i分後の行動は締切前に限り促す", async due => {
+  it.each([49, 50, 63, 64, 65, 66])("集中で9:05まで待つと締切に間に合わない必須行動は8:50に一度だけ通知する。締切は8:00から%i分後", async due => {
     const { focus, advance, sent } = await arrange({ ...dueToday, outlooks: [{ ...today, dueAt: at(due) }] });
     await advance(35);
     await focus(opening);
     await advance(90);
-    expect(sent).toEqual(due > 65 ? [[65, "voip"]] : []);
+    expect(sent).toEqual(due > 65 ? [[65, "voip"]] : due > 50 ? [[50, "alert"]] : []);
+  });
+
+  it.each(["着信禁止", "通知間隔", "開始", "見送り", "直前に判明", "早期終了"])(
+    "集中の待ち時間内に締切が来る必須行動でも%sを反映する", async state => {
+      const prior = action(10);
+      const spaced = state === "通知間隔";
+      const current = {
+        date, blocks: spaced ? [prior, must] : [must],
+        outlooks: [{ ...today, dueAt: at(63) }, outlook(prior)],
+      };
+      const { object, sent, focus, advance, sync, values } = await arrange(current, {
+        ladder: spaced ? { quietDate: date } : {},
+        avoidCalls: state === "着信禁止" ? [event(48, 55)] : [],
+      });
+      await advance(35);
+      if (state === "直前に判明") {
+        values.set("focusStarts", [{ at: at(35), actionId: first.actionId, plannedMinutes: 25 }]);
+      } else await focus(opening);
+      await advance(45);
+      if (state === "開始") await object.focusStarted(Date.now(), must.actionId, 25);
+      if (state === "見送り") await object.notStarted({ actionId: must.actionId });
+      if (state === "早期終了") await focus(closing);
+      await advance(56);
+      await sync(current);
+      await advance(90);
+      if (spaced) expect(sent).toEqual([[20, "alert"]]);
+      else if (state === "着信禁止") expect(sent).toEqual([[55, "alert"]]);
+      else if (state === "直前に判明") expect(sent).toEqual([[50, "alert"]]);
+      else if (state === "早期終了") expect(sent).toEqual([[50, "voip"]]);
+      else expect(sent).toEqual([]);
+    });
+
+  it("待っている間に次の集中で締切を越えると判明したら、その時点で一度だけ通知する", async () => {
+    const current = { ...dueToday, outlooks: [{ ...today, dueAt: at(85) }] };
+    const { object, advance, focus, sync, sent } = await arrange(current);
+    await advance(35);
+    await focus(opening);
+    await advance(62);
+    await object.focusStarted(Date.now(), crypto.randomUUID(), 25);
+    await sync(current);
+    await advance(80);
+    await sync(current);
+    await advance(100);
+    expect(sent).toEqual([[62 + 1 / 60, "alert"]]);
+  });
+
+  it("締切に間に合うなら25分集中と5分休みを6回続けても11:35まで待つ", async () => {
+    const { object, advance, sent } = await arrange({ ...dueToday, outlooks: [{ ...today, dueAt: at(300) }] });
+    for (const time of [35, 65, 95, 125, 155, 185]) {
+      await advance(time - 1);
+      vi.setSystemTime(at(time));
+      await object.focusStarted(Date.now(), first.actionId, 25);
+      await advance(time + 25);
+      await object.focusEnded(at(time), first.actionId, Date.now());
+    }
+    await advance(240);
+    expect(sent).toEqual([[215, "voip"]]);
   });
 
   it.each(["action", "at_risk"])("集中の終わりに保存済みの%sも、送信前に待ち時間を見直す", async kind => {
@@ -335,14 +392,14 @@ describe("行動ごとの集中時間", () => {
     expect(sent).toEqual(expected);
   });
 
-  it("早期終了で締切に間に合うようになり、終了から5分後に記録が届けば、次のアラームで促す", async () => {
+  it("締切前の通知が済んだら、早い終了が後で届いても電話を重ねない", async () => {
     const { focus, advance, sent } = await arrange({ ...dueToday, outlooks: [{ ...today, dueAt: at(59) }] });
     await advance(35);
     await focus(opening);
     await advance(58);
     await focus({ ...closing, endedAt: iso(53) });
     await advance(65);
-    expect(sent).toEqual([[58 + 1 / 60, "voip"]]);
+    expect(sent).toEqual([[50, "alert"]]);
   });
 
   it.each([53, 54, 55, 57, 59])("8:59の締切には、8:%iに集中を終えて5分待っても間に合う場合だけ促す", async end => {

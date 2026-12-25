@@ -263,10 +263,15 @@ export function decideRing(
   if (nextLadderTime(rules, now) !== now) return "skip";
   if (handled(rules, call, contacts, starts, now)) return "skip";
   const periods = focusPeriods(starts, focus);
-  if (periods.length && (subject?.type === "action" || subject?.type === "at_risk")
-    && afterFocus(now, periods, reminderDelay(rules, subject)) > now) return "skip";
   const today = contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);
   const notify = () => notification(subject, ladder.plan, today, starts, now, focus);
+  if (periods.length && (subject?.type === "action" || subject?.type === "at_risk")) {
+    const after = afterFocus(now, periods, reminderDelay(rules, subject));
+    if (after > now) {
+      const urgent = subject.type === "action" && requiredNotice(subject, ladder.plan) && now < subject.dueAt && after >= subject.dueAt;
+      return urgent ? notify() : "skip";
+    }
+  }
   if (quiet || notifyOnly || subject?.type === "on_track") return notify();
   if (subject?.type === "at_risk" && declinedRisk(rules, starts, subject.date, subject.taskId)) return notify();
   if (subject?.type === "before_event"
