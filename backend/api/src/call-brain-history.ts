@@ -36,7 +36,7 @@ export function revoked(text: string) {
   return /取り消|取消|撤回|やっぱり?(?:やめ|なし|無し|変更|違)|今の(?:は)?なし|キャンセル|やめて|待って/u.test(compact(text));
 }
 
-export function heardHistory(call: PreparedCall, records: GeneratedTurn[], messages: ChatLine[]) {
+export function heardHistory(call: Pick<PreparedCall, "opening">, records: GeneratedTurn[], messages: ChatLine[]) {
   const matches = new Map<string, GeneratedTurn>();
   const ambiguous = new Set<string>();
   for (const turn of records) {

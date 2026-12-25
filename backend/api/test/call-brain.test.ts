@@ -58,6 +58,20 @@ it("期限切れなら要求を断り、アラーム・終了でも通話の中�
   expect(late.data.size).toBe(0);
 });
 
+it("余力を含む試算入力はメモリだけ。再起動しても確認済みの提案は残し、再試算で値を推測しない", async () => {
+  const { restart, session, brain, data } = await liveCall();
+  const candidate = session.plan?.candidates[0];
+  assert(candidate);
+  const args = { task: "t1", kind: "postpone" };
+  expect((await brain.use("try_plan", args, "明日")).trial?.outcome).toBe("short");
+  expect(JSON.stringify(Object.fromEntries(data))).not.toMatch(/"engine"|"capacity"|"days"|"basis"|"freeMinutes"/u);
+  const restarted = restart();
+  expect((await restarted.use("try_plan", args, "明日")).trial?.outcome).toBe("unknown");
+  expect((await restarted.use("propose", { candidateId: candidate.id }, "")).selection).toEqual(candidate);
+  await restarted.finish(session.userId, session.callId);
+  expect(await restarted.begin([])).toBeUndefined();
+});
+
 it("聞き取りのあと、分割された数字も健康の断言も文単位で止める。計測には本文を含めない", async () => {
   const { turn, records, token, session } = await liveCall();
   let body = "";

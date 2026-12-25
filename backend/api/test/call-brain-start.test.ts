@@ -1,7 +1,7 @@
 import { afterEach, assert, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AI_CONSENT_VERSION } from "../src/ai-consent";
-import type { CallSession } from "../src/call-brain-session";
+import type { StoredCall } from "../src/call-brain";
 import { brainEnv } from "./call-brain-worker";
 import { fakeScheduler } from "./fake-scheduler";
 import { request } from "./group-request";
@@ -104,10 +104,11 @@ it("要約版・通常版・短い版のエージェントを選び、印と計�
     expect(Object.keys(result.variables).sort()).toEqual(["opening_line", "short_call_kind", "verified_plan_summary"]);
     expect(JSON.stringify(result.variables)).not.toContain(token);
     expect(JSON.stringify(calls)).not.toContain(token);
-    const stored = objects.get(token)?.data.get("session") as CallSession | undefined;
+    const stored = objects.get(token)?.data.get("session") as StoredCall | undefined;
     expect(stored?.callId).toBe(result.callId);
     expect(stored?.userId).toBe(profile.user_id);
-    expect(stored?.plan?.verified).toBe(true);
+    expect(stored?.context.plan?.verified).toBe(true);
+    expect(JSON.stringify(stored)).not.toMatch(/"engine"|"capacity"|"cognitive"|"uncertainty"|"basis"/u);
     expect(JSON.stringify(stored)).not.toContain(event.title);
     expect(result).not.toHaveProperty("callProjection");
   }

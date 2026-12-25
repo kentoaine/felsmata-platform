@@ -1,10 +1,11 @@
+import type { EngineInput } from "@felsmata/rhythm";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import type { ToolResponse } from "./call-brain-answer";
 import { confirmedProposals, heardHistory, type GeneratedTurn } from "./call-brain-history";
 import type { CheckedEffect } from "./call-brain-plan";
 import { providerConfig, type ChatLine } from "./call-brain-provider";
-import { turnContext, type CallSession, type PreparedCall } from "./call-brain-session";
+import { turnContext, type CallSession, type PreparedCall, type TurnContext } from "./call-brain-session";
 import type { CallToolState } from "./call-brain-tools";
 import { randomConnectorCode } from "./connector";
 import type { Env } from "./env";
@@ -48,42 +49,52 @@ export async function startBrain(env: Env, userId: string, callId: string, prepa
   return started ? token : undefined;
 }
 
-async function clear(txn: DurableObjectTransaction) {
-  await txn.delete(["session", "records"]);
-  await txn.deleteAlarm();
-}
-
-async function active(txn: DurableObjectTransaction) {
-  const session = await txn.get<CallSession>("session");
-  if (!session || session.expiresAt > Date.now()) return session;
-  await clear(txn);
-}
+export type StoredCall = Pick<CallSession, "userId" | "callId"> & { context: TurnContext };
 
 export class CallBrain extends DurableObject<Env> {
-  start(session: CallSession) {
-    return this.ctx.storage.transaction(async txn => {
+  #engine?: EngineInput;
+
+  async #clear(txn: DurableObjectTransaction) {
+    this.#engine = undefined;
+    await txn.delete(["session", "records"]);
+    await txn.deleteAlarm();
+  }
+
+  async #active(txn: DurableObjectTransaction) {
+    const session = await txn.get<StoredCall>("session");
+    if (!session || session.context.expiresAt > Date.now()) return session;
+    await this.#clear(txn);
+  }
+
+  async start(session: CallSession) {
+    const stored: StoredCall = { userId: session.userId, callId: session.callId, context: turnContext(session) };
+    const created = await this.ctx.storage.transaction(async txn => {
       if (await txn.get("session") || session.expiresAt <= Date.now()) return false;
-      await txn.put("session", session);
+      await txn.put("session", stored);
       await txn.setAlarm(session.expiresAt);
       return true;
     });
+    if (created) this.#engine = session.plan?.engine;
+    return created;
   }
 
   begin(messages: ChatLine[]) {
     return this.ctx.storage.transaction(async txn => {
-      const session = await active(txn);
+      const session = await this.#active(txn);
       if (!session) return;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
-      return { call: turnContext(session), history: heardHistory(session, records, messages) };
+      return { call: session.context, history: heardHistory(session.context, records, messages) };
     });
   }
 
   async use(name: string, args: unknown, text: string): Promise<ToolResponse> {
-    const session = await this.ctx.storage.transaction(active);
-    if (!session || (session.short && (name === "recall" || Date.now() - session.startedAt >= 30_000))) {
+    const session = await this.ctx.storage.transaction(txn => this.#active(txn));
+    const call = session?.context;
+    if (!session || !call || (call.short && (name === "recall" || Date.now() - call.startedAt >= 30_000))) {
       return { result: { kind: "blocked", code: "forbidden" } };
     }
-    const brain: CallToolState = { text, known: session.known, plan: session.plan };
+    const plan = call.plan && this.#engine ? { ...call.plan, engine: this.#engine } : call.plan;
+    const brain: CallToolState = { text, known: call.known, plan };
     const result = await runTool(name, args, {
       surface: "call", userId: session.userId, env: this.env, maxEffect: "propose", brain,
       signal: AbortSignal.timeout(name === "try_plan" ? 1500 : 400),
@@ -93,7 +104,7 @@ export class CallBrain extends DurableObject<Env> {
 
   remember(record: GeneratedTurn) {
     return this.ctx.storage.transaction(async txn => {
-      const session = await active(txn);
+      const session = await this.#active(txn);
       if (!session) return false;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       if (record.confirmed && !records.some(r => r.proposal?.id === record.confirmed)) return false;
@@ -104,11 +115,11 @@ export class CallBrain extends DurableObject<Env> {
 
   review(userId: string, callId: string, ids: string[], transcript: string): Promise<VerifiedNote[]> {
     return this.ctx.storage.transaction(async txn => {
-      const session = await active(txn);
+      const session = await this.#active(txn);
       if (session?.userId !== userId || session.callId !== callId) return [];
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       return confirmedProposals(records, ids, transcript).flatMap(({ id, effect }) => {
-        const task = session.tasks.find(t => t.id === effect?.taskId);
+        const task = session.context.tasks.find(t => t.id === effect?.taskId);
         return task && effect ? [{ candidateId: id, effect, updated: task.updated }] : [];
       });
     });
@@ -116,15 +127,15 @@ export class CallBrain extends DurableObject<Env> {
 
   finish(userId: string, callId: string) {
     return this.ctx.storage.transaction(async txn => {
-      const session = await active(txn);
-      if (session?.userId === userId && session.callId === callId) await clear(txn);
+      const session = await this.#active(txn);
+      if (session?.userId === userId && session.callId === callId) await this.#clear(txn);
     });
   }
 
   override async alarm() {
     await this.ctx.storage.transaction(async txn => {
-      const session = await active(txn);
-      if (session) await txn.setAlarm(session.expiresAt);
+      const session = await this.#active(txn);
+      if (session) await txn.setAlarm(session.context.expiresAt);
     });
   }
 }

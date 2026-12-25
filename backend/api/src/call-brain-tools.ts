@@ -8,7 +8,7 @@ import { memoryKey } from "./memory-matching";
 export interface CallToolState {
   text: string;
   known: readonly string[];
-  plan?: CheckedPlan;
+  plan?: CheckedPlan | Omit<CheckedPlan, "engine">;
   selection?: CallCandidate;
   trial?: TrialResult;
 }
@@ -34,7 +34,7 @@ export function recall(ctx: CallContext, query: string): ToolOutput {
 
 export function tryPlan(ctx: CallContext, { task, kind }: { task: string; kind: z.infer<typeof trialKind> }): ToolOutput {
   const turn = state(ctx);
-  const trial = turn.plan ? trialPlan(turn.plan, task, kind, turn.text) : { outcome: "unknown" } as const;
+  const trial = turn.plan && "engine" in turn.plan ? trialPlan(turn.plan, task, kind, turn.text) : { outcome: "unknown" } as const;
   turn.trial = trial;
   return {
     forModel: { outcome: trial.outcome, candidateId: trial.outcome === "unknown" ? undefined : trial.candidate?.id },

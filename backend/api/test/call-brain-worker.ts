@@ -22,8 +22,8 @@ function object(bindings: Env) {
     deleteAlarm: () => { alarm = undefined; return Promise.resolve(); },
   };
   const storage = { transaction: <T>(run: (db: typeof txn) => Promise<T>) => run(txn) };
-  const brain = new CallBrain({ storage } as unknown as DurableObjectState, bindings);
-  return { brain, data, alarm: () => alarm, records: () => (data.get("records") as GeneratedTurn[] | undefined) ?? [] };
+  const restart = () => new CallBrain({ storage } as unknown as DurableObjectState, bindings);
+  return { brain: restart(), restart, data, alarm: () => alarm, records: () => (data.get("records") as GeneratedTurn[] | undefined) ?? [] };
 }
 
 export async function brainEnv() {

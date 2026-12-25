@@ -1,7 +1,7 @@
 import { afterEach, assert, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AI_CONSENT_VERSION } from "../src/ai-consent";
-import type { CallSession } from "../src/call-brain-session";
+import type { StoredCall } from "../src/call-brain";
 import { callItemRow } from "../src/models";
 import { modelTool } from "./call-brain-sse";
 import { brainEnv, character, human, readAnswer, requestBrain } from "./call-brain-worker";
@@ -29,8 +29,8 @@ async function scenario(approve = true) {
   expect(started.status).toBe(201);
   const { callId, callBrainToken } = z.object({ callId: z.uuid(), callBrainToken: z.string() }).parse(await started.json());
   const stored = objects.get(callBrainToken);
-  const session = stored?.data.get("session") as CallSession | undefined;
-  const candidate = session?.plan?.candidates[0];
+  const session = stored?.data.get("session") as StoredCall | undefined;
+  const candidate = session?.context.plan?.candidates[0];
   assert(stored && candidate?.effect);
   const fallback = db.getMockImplementation();
   assert(fallback);
