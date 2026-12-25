@@ -81,7 +81,6 @@ extension Store {
         return replies.note
     }
 
-    /// 端末の中だけに置く。通信に失敗したときも、疲れた直後は休みを出す。
     func feel(_ feeling: DayReplies.Feeling) async {
         let now = sources.now()
         let card = nowCard
@@ -133,7 +132,7 @@ extension Store {
         questionNotices.respond(to: question.id, now: now)
         planRequest += 1
         let request = planRequest
-        let body = planRequestBody(now: now)
+        let body = planRequestBody(now: now, for: .question)
         do {
             let response: Response = try await api.send("POST", "/v1/questions/\(path)/answer", Input(optionId: option.id, day: body.input))
             // 答えで締切や行動も変わるので、計画と一緒に読み直す。

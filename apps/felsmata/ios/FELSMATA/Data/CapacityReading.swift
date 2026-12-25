@@ -15,14 +15,16 @@ struct PlanCapacity: Codable, Equatable {
         }
     }
 
-    var reasons: [String] {
+    var reasons: [String] { reasons(for: nil) }
+
+    func reasons(for feeling: DayReplies.Feeling?) -> [String] {
         basis.compactMap {
             switch $0 {
             case "sleep_short": "昨夜の睡眠が短め"
             case "sleep_debt": "この1週間の睡眠が短め"
             case "sleep_irregular": "睡眠の時間帯にばらつき"
             case "recovery_low": "回復の目安が低め"
-            case "self_tired": "「疲れた」と回答"
+            case "self_tired": feeling?.level == .exhausted ? "「ぐったり」と回答" : "「疲れた」と回答"
             case "self_good": "「元気」と回答"
             case "ease": "控えめに調整"
             default: nil
@@ -70,6 +72,7 @@ struct CapacityReading: Equatable {
         }
         switch feeling {
         case .tired: return shapesPlan ? "疲れた・控えめ" : "疲れた"
+        case .exhausted: return shapesPlan ? "ぐったり・控えめ" : "ぐったり"
         case .good: return "元気"
         case .usual, nil: break
         }
@@ -95,6 +98,7 @@ struct CapacityReading: Equatable {
     var feelingWord: String? {
         switch feeling {
         case .tired(let at): "疲れた（\(ClockTime.text(at))）"
+        case .exhausted(let at): "ぐったり（\(ClockTime.text(at))）"
         case .usual: "ふつう"
         case .good: "元気"
         case nil: nil
@@ -104,14 +108,14 @@ struct CapacityReading: Equatable {
     /// 計画をどう変えたか。結論に余力の帯が無ければ、変えたとは言わない。
     var changes: [String] {
         if let summary, summary.word != nil {
-            var lines = summary.reasons
+            var lines = summary.reasons(for: feeling)
             if summary.uncertain { lines.append("まだ幅のある見込みです") }
             if !summary.missingInputs.isEmpty { lines.append("未確認　" + summary.missingInputs.joined(separator: "・")) }
             return lines
         }
         guard let decision, shapesPlan else { return ["いまの計画には、まだ反映していません"] }
         var lines: [String] = []
-        if case .tired(let at) = feeling, at.addingTimeInterval(Self.tiredSpan) > now {
+        if let at = feeling?.tiredAt, at.addingTimeInterval(Self.tiredSpan) > now {
             lines.append("\(ClockTime.text(at.addingTimeInterval(Self.tiredSpan)))までは軽い作業が中心")
         } else if let lighterUntil {
             lines.append("\(ClockTime.text(lighterUntil))までは軽いものか、10分だけ")

@@ -6,7 +6,15 @@ import Observation
 final class DayReplies {
     enum Feeling: Codable, Equatable {
         case tired(at: Date)
+        case exhausted(at: Date)
         case usual, good
+
+        var tiredAt: Date? {
+            switch self {
+            case .tired(let at), .exhausted(let at): at
+            case .usual, .good: nil
+            }
+        }
     }
 
     struct Declined: Codable, Equatable {
@@ -21,6 +29,7 @@ final class DayReplies {
         var deferredTeamOffers: Set<UUID>?
         var lighterUntil: Date?
         var feeling: Feeling?
+        var feelingAt: Date?
     }
 
     /// 断る・軽くするが続く長さ。
@@ -135,8 +144,7 @@ final class DayReplies {
     }
 
     func tiredAt(at now: Date) -> Date? {
-        guard case .tired(let at) = feeling(at: now) else { return nil }
-        return at
+        feeling(at: now)?.tiredAt
     }
 
     func restUntil(at now: Date) -> Date? {
@@ -160,6 +168,7 @@ final class DayReplies {
     func feel(_ feeling: Feeling, now: Date) {
         enter(now)
         today.feeling = feeling
+        today.feelingAt = CapacitySignals.enabled ? now : nil
         save()
     }
 

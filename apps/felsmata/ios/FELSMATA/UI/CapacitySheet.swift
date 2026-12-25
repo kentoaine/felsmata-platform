@@ -107,7 +107,10 @@ struct CapacitySheet: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 8) {
             layout {
-                feeling("疲れた", face: "face_sleepy", isOn: store.replies.tiredAt(at: now) != nil, reply: .tired(at: now))
+                if CapacitySignals.enabled {
+                    feeling("ぐったり", face: "face_sad", isOn: current?.level == .exhausted, reply: .exhausted(at: now))
+                }
+                feeling("疲れた", face: "face_sleepy", isOn: current?.level == .tired, reply: .tired(at: now))
                 feeling("ふつう", face: "face_neutral", isOn: current == .usual, reply: .usual)
                 feeling("元気", face: "face_smile", isOn: current == .good, reply: .good)
             }

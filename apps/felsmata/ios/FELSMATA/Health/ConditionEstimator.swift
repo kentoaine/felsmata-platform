@@ -37,7 +37,7 @@ enum ConditionEstimator {
     static let sleepFloorMinutes = 360.0
     static let recoveryBaselineDays = 28
     static let minimumRecoveryDays = 7
-    private static let logHRVFloor = 0.05
+    static let logHRVFloor = 0.05
     static let levelBaselineDays = 28
     static let minimumLevelDays = 7
 
@@ -196,7 +196,7 @@ enum ConditionEstimator {
     }
 
     /// 正午を起点にした、眠りの中間の時刻（分）。日付をまたいでも連続した値になる。
-    private static func midpointMinutes(_ day: DailyMetrics) -> Double? {
+    static func midpointMinutes(_ day: DailyMetrics) -> Double? {
         guard let start = day.sleepStart, let end = day.sleepEnd, end > start else { return nil }
         let midpoint = start.addingTimeInterval(end.timeIntervalSince(start) / 2)
         let parts = Calendar.current.dateComponents([.hour, .minute], from: midpoint)
@@ -204,12 +204,12 @@ enum ConditionEstimator {
         return minutes < 720 ? minutes + 1440 : minutes
     }
 
-    private static func zScore(_ value: Double, _ past: [Double], floor: Double) -> Double? {
+    static func zScore(_ value: Double, _ past: [Double], floor: Double) -> Double? {
         guard past.count >= minimumRecoveryDays else { return nil }
         return (value - mean(past)) / max(floor, deviation(past))
     }
 
-    private static func mean(_ values: [Double]) -> Double {
+    static func mean(_ values: [Double]) -> Double {
         values.isEmpty ? 0 : values.reduce(0, +) / Double(values.count)
     }
 

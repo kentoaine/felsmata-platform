@@ -60,7 +60,7 @@ extension Store {
         }
         let activeRequest = planRequest
         let adjustment = recoveryAdjustment(at: now)
-        let body = planRequestBody(now: now)
+        let body = planRequestBody(now: now, for: .today)
         async let result: DayPlanDTO? = try? api.send("POST", "/v1/plan/today", body.input)
         if reloadingTasks && !needsListFirst { list = try? await api.get("/v1/tasks") }
         let response = await result
