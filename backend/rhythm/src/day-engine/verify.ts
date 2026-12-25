@@ -4,16 +4,11 @@ import { addDays, MINUTE, planDayStart } from "../time.js";
 import { addWork, duration, emptyMinutes, limitsFor } from "./budget.js";
 import { cutoff, dueSoon } from "./deadlines.js";
 import { prerequisites } from "./dependencies.js";
-import type { DayDecision, DayWindow, EngineInput } from "./types.js";
+import type { DayDecision, DayWindow, EngineInput, Projection } from "./types.js";
 
 export type Violation =
   | { date: string; kind: "daily_limit" | "cognitive_limit" | "physical_limit"; excessMinutes: number }
   | { date: string; kind: "deadline" | "order" | "wind_down" | "busy" | "overlap" | "invalid_block"; actionId: string };
-
-interface Projection {
-  decision: DayDecision;
-  futureDecisions: readonly DayDecision[];
-}
 
 export function verifyDecision(input: EngineInput, result: DayDecision | Projection): Violation[] {
   if (input.days[0]?.date !== input.date) throw new RangeError("先頭に今日の計画日が必要です");

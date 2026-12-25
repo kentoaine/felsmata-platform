@@ -48,7 +48,15 @@ export function projectSchedule(input: EngineInput) {
       doneMinutesToday: 0, doneHeavyMinutesToday: { cognitive: 0, physical: 0 },
     }, { today, future, hopeful: days.hopeful.slice(index + 1) });
   }
-  return { decision, forecast };
+  const futureDecisions: DayDecision[] = [];
+  let tasks = remainingTasks(input.tasks, decision);
+  for (const [i, day] of input.days.slice(1).entries()) {
+    if (i > 0 && !tasks.length) break;
+    const later = forecast(i, { tasks, agreed: day.agreed ?? [], times: day.times ?? {} });
+    futureDecisions.push(later);
+    tasks = remainingTasks(tasks, later);
+  }
+  return { decision, forecast, futureDecisions };
 }
 
 function decide(input: EngineInput, days: PlanningDays): DayDecision {

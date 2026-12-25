@@ -5,6 +5,20 @@ import { action, at, day, input, minute, task, window } from "./fixtures.js";
 const due = at(17, 0, 41);
 const weeks = Array.from({ length: 42 }, (_, i) => day(i));
 
+it("全期間の配置に明日の開始指定と時間の好みを使い、同じ条件での単日の結果と一致する", () => {
+  const tasks = [task("a", at(20, 0, 1), action("a")), task("b", at(20, 0, 1), action("b"))];
+  const agreed = [{ actionId: "a0", start: at(10, 0, 1), minutes: 25 }];
+  const times = { 2: { suits: [window(at(12, 0, 1), 45)], avoid: [] } };
+  const tomorrow = day(1, { agreed, times });
+  const engine = input({ tasks, days: [day(0, { free: [] }), tomorrow, day(2)] });
+  const projection = projectSchedule(engine);
+  expect(projection.futureDecisions).toHaveLength(1);
+  expect(projection.futureDecisions[0]).toEqual(projection.forecast(0, { tasks, agreed, times }));
+  expect(projection.futureDecisions[0]?.blocks).toMatchObject([
+    { actionId: "a0", agreed: true, start: at(10, 0, 1) }, { actionId: "b0", start: at(12, 0, 1) },
+  ]);
+});
+
 function backlog(count: number, minutes = 25) {
   return Array.from({ length: count }, (_, i) => {
     const id = "t" + String(i).padStart(2, "0");

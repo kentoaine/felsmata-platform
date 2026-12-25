@@ -12,6 +12,8 @@ export interface DayWindow {
   windDown: number;
   dayStart: number;
   capacity: Capacity;
+  agreed?: EngineInput["agreed"];
+  times?: EngineInput["times"];
 }
 
 export interface EngineTask {
@@ -90,4 +92,9 @@ export interface DayDecision {
   breakdownSuggestions?: { taskId: string; actionId: string }[];
   limitMinutes: number;
   usedMinutes: number;
+}
+
+export interface Projection {
+  decision: DayDecision;
+  futureDecisions: readonly DayDecision[];
 }

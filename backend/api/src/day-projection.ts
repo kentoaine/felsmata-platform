@@ -1,5 +1,5 @@
 import {
-  addDays, atLocal, projectSchedule, remainingTasks, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
+  addDays, atLocal, projectSchedule, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { actionWorks } from "./action-works";
@@ -76,8 +76,8 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
         && (task.dueAt <= dayEnd || input.future?.calendarChecked !== false)),
     };
   });
-  const agreed = (work: EngineTask[], date: string) => {
-    const starts = agreedBlocks(work, ordered, date, timeZone, Date.parse(input.now));
+  const agreed = (date: string) => {
+    const starts = agreedBlocks(tasks, ordered, date, timeZone, Date.parse(input.now));
     return date === today.date ? starts.filter(start => !setAside.has(start.actionId)) : starts;
   };
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
@@ -85,8 +85,11 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const timeBands = time(today.date);
   const doneHeavy = input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0;
   const engine: EngineInput = {
-    date: today.date, now: Date.parse(input.now), timeZone, days, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
-    agreed: agreed(tasks, today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
+    date: today.date, now: Date.parse(input.now), timeZone, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
+    days: [today, ...future.map(day => ({
+      ...day, agreed: agreed(day.date), times: timesFor(input, day.date, time(day.date), placeBandsFor([])),
+    }))],
+    agreed: agreed(today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
     doneMinutesToday: input.doneMinutesToday ?? input.habit?.doneMinutesToday ?? 0,
     undatedToday: input.habit?.undatedToday,
     doneHeavyMinutesToday: typeof doneHeavy === "number" ? { cognitive: doneHeavy, physical: doneHeavy } : doneHeavy,
@@ -97,13 +100,14 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
   };
-  return { engine, open, today, future, spans, timeBands, place, tasks, agreed, time, paused };
+  return { engine, open, today, future, spans, timeBands, place, tasks, paused };
 }
 
 export type PreparedDay = ReturnType<typeof prepareDay>;
 
-export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks, agreed, time }: PreparedDay) {
-  const { decision, forecast } = projectSchedule(engine);
+export function projectDays(input: DayPlanInput, { engine, open, today, future, tasks }: PreparedDay) {
+  const schedule = projectSchedule(engine);
+  const { decision } = schedule;
   const suggestions = input.habit?.breakdownSuggestions.filter(({ taskId, actionId }) =>
     tasks.some(t => t.id === taskId && t.actions.some(a => a.id === actionId)));
   if (suggestions?.length) decision.breakdownSuggestions = suggestions;
@@ -157,17 +161,10 @@ export function projectDays(input: DayPlanInput, { engine, open, today, future, 
     }
   }
   count(today.date, decision);
-  let pending = remainingTasks(tasks, decision);
-  const futureDecisions: DayDecision[] = [];
-  for (const [i, day] of future.entries()) {
-    if (i > 0 && pending.length === 0) break;
-    const { date } = day;
-    const later = forecast(i, {
-      tasks: pending, agreed: agreed(pending, date), times: timesFor(input, date, time(date), placeBandsFor([])),
-    });
-    futureDecisions.push(later);
-    count(date, later);
-    pending = remainingTasks(pending, later);
+  const futureDecisions = schedule.futureDecisions.slice(0, future.length);
+  for (const [i, later] of futureDecisions.entries()) {
+    const day = future[i];
+    if (day) count(day.date, later);
   }
   return { decision, futureDecisions, tomorrow: futureDecisions[0], spread: [...spread.values()], assignments };
 }
