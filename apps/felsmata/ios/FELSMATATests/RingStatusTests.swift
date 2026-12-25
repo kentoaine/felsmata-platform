@@ -152,6 +152,7 @@ private actor Sent {
 private actor VoipDeviceServer {
     private(set) var events: [String] = []
     private(set) var putEnvironments: [String] = []
+    private(set) var deviceIDs: [UUID?] = []
     private(set) var deleteBodies: [[String: String]] = []
     let putDuringDelete = XCTestExpectation(description: "PUT before the DELETE response")
     private var deleting = false
@@ -170,7 +171,10 @@ private actor VoipDeviceServer {
         let token = try #require(body["token"])
         let method = try #require(request.httpMethod)
         events.append("\(method) \(token)")
-        if method == "PUT" { putEnvironments.append(try #require(body["environment"])) }
+        if method == "PUT" {
+            putEnvironments.append(try #require(body["environment"]))
+            deviceIDs.append(body["deviceId"].flatMap(UUID.init(uuidString:)))
+        }
         if method == "DELETE" { deleteBodies.append(body) }
         var status = 200
         if method == "DELETE" {
@@ -192,6 +196,21 @@ struct AppModelVoipTokenTests {
         let url = try #require(URL(string: "https://sample.invalid"))
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: { try await server.respond(to: $0) })
         return AppModel(store: Store(api: api, database: try LocalDatabase(path: nil)), config: config)
+    }
+
+    @Test func theVoipDeviceIDFollowsTheShortCallChoice() async throws {
+        let server = VoipDeviceServer()
+        let model = try model(server)
+        let store = try #require(model.store)
+        store.profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
+                                   wakeMinutes: 420, ringForCalls: true, metricSources: MetricSources(),
+                                   onboardedAt: Timestamp.format(.now))
+        await model.updateVoipToken("aa")?.value
+        store.callPrompts.choose(.normal)
+        await model.registerDevice()
+        store.callPrompts.choose(nil)
+        await model.registerDevice()
+        #expect(await server.deviceIDs == [nil, store.callPrompts.deviceId, nil])
     }
 
     @Test func invalidationDeletesThePreviouslyRegisteredTokenOnlyOnce() async throws {

@@ -78,6 +78,18 @@ struct CallInvitationTests {
         }
     }
 
+    @Test func theSchedulerReceivesNoResponseUntilShortCallsAreEnabled() async throws {
+        let server = SampleServer()
+        let store = try #require(SampleData.store(server: server))
+        await store.load()
+        store.profile?.ringForCalls = true
+        let reply = RingResponse(callId: UUID(), response: .missed)
+        await store.sendRingResponse(reply)
+        store.callPrompts.choose(nil)
+        await store.sendRingResponse(reply)
+        #expect(await !server.requests.contains("POST /v1/calls/ring-response"))
+    }
+
     @Test(arguments: [RingResponse.Response.answered, .declined, .missed])
     func reportsTheVoipCallIDToTheScheduler(response: RingResponse.Response) async throws {
         let id = UUID()
@@ -94,6 +106,10 @@ struct CallInvitationTests {
                 return (Data(), try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)))
             }
             let store = Store(api: api, database: sample.database, sources: sample.sources)
+            store.profile = ProfileDTO(userId: UUID(), displayName: "", lifeContext: "", bedtimeMinutes: 1440,
+                                       wakeMinutes: 420, ringForCalls: true, metricSources: MetricSources(),
+                                       onboardedAt: Timestamp.format(.now))
+            store.callPrompts.choose(.normal)
             await store.sendRingResponse(RingResponse(callId: id, response: response))
         }
     }
