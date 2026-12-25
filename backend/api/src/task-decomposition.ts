@@ -1,6 +1,7 @@
 import { TASK_KIND_TABLE, taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import { phaseEstimates } from "./action-works";
+import { hasStoredAIConsent } from "./ai-consent";
 import type { CurrentWeight } from "./call-weight";
 import { askChecked } from "./checked-output";
 import type { Db } from "./db";
@@ -169,6 +170,8 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   const output = await askChecked(env, {
     name: "decompose_task_tree", schema, outputSchema: treeOutput, signal,
     check: tree => tree.violations,
+    allowRepair: async () => (!request.allowGeneration || await request.allowGeneration())
+      && (!context || await hasStoredAIConsent(db, signal)),
     system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),
       ...(branch ? ["options のどれか未確認です。kind と phaseKey は null にし、commonSteps をもとにどれでも必要な行動だけを具体化します。分類の質問はアプリが出します。"] : []),
       ...(context ? [contextInstructions] : [])].join("\n"),

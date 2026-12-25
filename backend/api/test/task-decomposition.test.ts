@@ -118,6 +118,21 @@ describe("一度の分解で得た理解と行動", () => {
 });
 
 describe("分解の検査と一度だけの直し", () => {
+  it("最初の生成中に同意が失効したら、本人の文脈を修正依頼に再送しない", async () => {
+    const context = { consent: true, categories: [{ name: "演習" }] };
+    const state = setup({ context });
+    state.model.mockImplementationOnce(() => {
+      context.consent = false;
+      return Promise.resolve(modelResult({ ...simple, nodes: [action("a", "進める")] }));
+    });
+    const response = await state.post("/tasks", { title: "資料", categoryId: crypto.randomUUID() });
+    expect(response.status).toBe(201);
+    expect(await response.json()).toMatchObject({ decompose_failed: true, fm_task_nodes: [{ title: "資料" }] });
+    expect(state.modelInput().input).toMatchObject({ context: { category: "演習" } });
+    expect(state.model).toHaveBeenCalledOnce();
+    expect(state.rpcBodies).toEqual([]);
+  });
+
   it("木の順を暗黙に使う行動との循環を理由付きで返し、直った木だけを保存する", async () => {
     const bad = { ...simple, nodes: [
       action("a", "設問を開く", null, { after: ["b"] }), action("b", "設問を抜き出す"),

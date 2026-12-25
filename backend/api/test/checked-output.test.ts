@@ -34,6 +34,14 @@ describe("構造化出力の検査", () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it("再送の直前にも利用条件を確かめ、許可が失われていたら2回目は送らない", async () => {
+    const { fetcher } = script(response(duplicate), response(valid));
+    const allowRepair = vi.fn(() => Promise.resolve(false));
+    await expect(askChecked(env, { ...request, allowRepair }, fetcher)).resolves.toEqual({ ok: false, violations: [violation] });
+    expect(allowRepair).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it("元の指示と入力を保ち、前の出力と全違反を後ろへ足す。2回で同じ期限を使う", async () => {
     const { fetcher, requests } = script(response(duplicate), response(valid));
     await expect(askChecked(env, request, fetcher)).resolves.toEqual({ ok: true, value: valid });
