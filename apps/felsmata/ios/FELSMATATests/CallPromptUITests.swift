@@ -145,6 +145,22 @@ extension TaskListingTests {
         #expect(!store.sharesCallPlan)
     }
 
+    @Test func theNoticeNamesWhatThePhoneSchedulerReceives() async throws {
+        let store = try #require(SampleData.store(scene: .usual, demo: .prompts))
+        await store.load()
+        let notice = CallPromptNotice(canRead: true).environment(store).environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(notice)
+        defer { window.isHidden = true }
+        let labels = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
+        let copy = try #require(labels.first { $0.contains("行動とタスクのID") })
+        for field in ["開始時刻", "今日の作業分数", "締切", "中間期限", "見通し", "準備を始める時刻",
+                      "始められなかった理由の区分", "余力が無い", "声かけの設定", "電話への応答", "この端末の識別子",
+                      "健康の実測値", "サーバー"] {
+            #expect(copy.contains(field))
+        }
+        #expect(!copy.contains("体調を含めず"))
+    }
+
     @Test(arguments: ["ふつう", "控えめ", "使わない", "閉じる"])
     func onlyAnExplicitAnswerDismissesTheNotice(button: String) async throws {
         let store = try #require(SampleData.store(scene: .usual, demo: .prompts))
