@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import * as pushes from "../src/apns";
 import type { RingDecision } from "../src/ring-decision";
-import { DAY, env, ringAnswer, rules, schedulerWithQuestion, start, token } from "./ring-support";
+import { DAY, env, hostsOf, ringAnswer, rules, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const morning = start + minute;
@@ -173,6 +173,53 @@ describe("鳴らす直前の判断", () => {
 });
 
 describe("判断に使えない応答と送信中の変更", () => {
+  const schedule = rules({ aiConsent: true, morningMinutes: 505 });
+  const updates = ["setRules", "setAgreed", "setQuestion", "focusStarted"] as const;
+  const interrupt = async (object: Awaited<ReturnType<typeof setup>>["object"], update: typeof updates[number], ladder = false) => {
+    if (update === "setRules") await object.setRules({ ...schedule, ladder: ladder ? {} : undefined });
+    if (update === "setAgreed") await object.setAgreed([start + 90 * minute]);
+    if (update === "setQuestion") await object.setQuestion(start + DAY, Date.now());
+    if (update === "focusStarted") await object.focusStarted(Date.now());
+  };
+
+  it.each(updates)("Jev の返事待ちに %s が届いても、同じ朝の電話と鳴らし直しを送る", async update => {
+    const { object, alarm, kinds, jev } = await setup();
+    await object.setRules(schedule);
+    jev.mockImplementationOnce(async () => {
+      await interrupt(object, update);
+      return Response.json(ringAnswer("ring"));
+    });
+    await alarm(24);
+    await alarm(34);
+    expect(kinds()).toEqual(["voip", "voip"]);
+    expect((await object.status()).rings.map(row => row.at)).toEqual([at(34), at(24)]);
+  });
+
+  describe.each([true, false])("はしごあり %s", ladder => {
+    it.each(["setRules", "focusStarted"] as const)("APNs の 400 を待つ間に %s が届いても別環境で同じ朝の電話を送る", async update => {
+      const { object, alarm, apple } = await setup();
+      await object.setRules({ ...schedule, ladder: ladder ? {} : undefined });
+      apple.mockImplementationOnce(async () => {
+        await interrupt(object, update, ladder);
+        return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+      });
+      await alarm(24);
+      expect(hostsOf(apple)).toEqual(["api.push.apple.com", "api.sandbox.push.apple.com"]);
+      expect((await object.status()).last).toMatchObject({ at: at(24), kind: "morning", outcome: "sent" });
+    });
+  });
+
+  it.each([true, false])("Jev の判定中に通話で静かにするよう頼まれた朝は通知だけ。はしごあり %s", async ladder => {
+    const { object, alarm, kinds, jev } = await setup();
+    await object.setRules({ ...schedule, ladder: ladder ? {} : undefined });
+    jev.mockImplementationOnce(async () => {
+      await object.quietFromCall(Date.now());
+      return Response.json(ringAnswer("ring"));
+    });
+    await alarm(24);
+    expect(kinds()).toEqual(["alert"]);
+  });
+
   it.each(["鍵なし", "同意なし", "時間切れ", "通信失敗", "5xx", "確信度不足", "確率の欠落", "質問違い", "本文違い"])(
     "%s は既定で1回鳴らし、アラームを失敗させない", async (failure) => {
       const { object, alarm, kinds, jev } = await setup([], failure === "鍵なし" ? "" : "fixture");
