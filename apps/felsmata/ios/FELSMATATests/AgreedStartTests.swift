@@ -189,6 +189,37 @@ struct AgreedStartTests {
         #expect(FocusReminders.request(for: message, now: now.addingTimeInterval(30)).trigger == nil)
     }
 
+    @Test func aStartMoreThanTwoMinutesLateIsDroppedButLaterActionsStayBooked() throws {
+        let task = row("作業")
+        let first = UUID()
+        let second = UUID()
+        var day = plan([(task.id, 0), (task.id, 20)])
+        day.blocks[0].stepId = first
+        day.blocks[1].stepId = second
+        let edge = FocusReminders.reminders(plan: day, tasks: [task], now: now.addingTimeInterval(120))
+        #expect(edge.map(\.start.nodeID) == [first, second])
+        let late = FocusReminders.reminders(plan: day, tasks: [task], now: now.addingTimeInterval(121))
+        #expect(late.map(\.start.nodeID) == [second])
+        #expect(late.first?.at == now.addingTimeInterval(1200))
+    }
+
+    @Test func aSentStartDoesNotSuppressTheSameActionRescheduledForLater() throws {
+        let task = row("作業")
+        let action = UUID()
+        var day = plan([(task.id, 0)])
+        day.blocks[0].stepId = action
+        let later = now.addingTimeInterval(90)
+        let unchanged = FocusReminders.reminders(plan: day, tasks: [task], now: later, reminded: [action])
+        #expect(unchanged.isEmpty)
+        day.blocks[0].start += 1_800_000
+        day.blocks[0].end += 1_800_000
+        let moved = FocusReminders.reminders(plan: day, tasks: [task], now: later, reminded: [action])
+        let next = try #require(moved.first)
+        #expect(next.start.nodeID == action)
+        let request = FocusReminders.request(for: next, now: later)
+        #expect((request.trigger as? UNTimeIntervalNotificationTrigger)?.timeInterval == 1710)
+    }
+
     @Test func firstActionIsReadyNowEvenAfterThePlanResponseTakesTime() throws {
         let task = row("資料")
         let nodeID = UUID()
