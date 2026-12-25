@@ -60,7 +60,7 @@ it("履歴のない提案、途中で途切れた提案、別の発言に続く�
   expect(reset.unknown).toBe(true);
 });
 
-it("配信・提案ID・同意・端末の記録の揃った合意だけが通話後の確認候補になる", async () => {
+it("提案と同意を照合し、端末の記録が空でもサーバーの合意を通話後の確認候補にする", async () => {
   const call = await exampleSession();
   const candidate = call.plan?.candidates[0];
   assert(candidate);
@@ -69,7 +69,9 @@ it("配信・提案ID・同意・端末の記録の揃った合意だけが通�
   const records = [turn, { text: "確認に残すね。", confirmed: candidate.id, metrics }];
   const transcript = "キャラクター: " + text + "\n本人: それでお願いします。";
   expect(confirmedProposals([turn], [candidate.id], transcript)).toEqual([]);
-  expect(confirmedProposals(records, [], transcript)).toEqual([]);
+  expect(confirmedProposals(records, [], transcript)).toEqual([candidate]);
+  expect(confirmedProposals(records, [crypto.randomUUID()], transcript)).toEqual([]);
+  expect(confirmedProposals([turn], [], transcript)).toEqual([]);
   expect(confirmedProposals(records, [candidate.id], "本人: はい")).toEqual([]);
   for (const refusal of ["やっぱりなし", "やっぱり、やめます", "その案は保留", "さっきのはやめて", "いいえ"]) {
     expect(confirmedProposals(records, [candidate.id], transcript + "\n本人: " + refusal)).toEqual([]);

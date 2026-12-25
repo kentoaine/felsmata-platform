@@ -280,3 +280,27 @@ it.each(["終わったかも", "しつこい"])("「%s」の確認に対する�
   expect(records()[1]?.declined).toBeUndefined();
   expect(reply.text).not.toMatch(/ありがとう|通知だけ/u);
 });
+
+it.each([
+  "今日はここまで進んだよ", "区切ってやりたい", "電話を切る前に確認したい", "電話が終わったらやる",
+  "先生との電話を終える", "母さんとの電話が終わったらやる", "通話を終えてからやる",
+  "じゃあね、で終わるスライドにする", "バイバイって言われた", "先方との通話を終了して",
+  "この電話を切りたくない", "資料を切って", "画面の「電話を切る」",
+])("発話全体がこの通話の終話依頼でない限り、話を続ける %s", async line => {
+  const { turn } = await liveCall();
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelText("どこが気になる？"));
+  const reply = await turn(human(line));
+  expect(reply.tools).toEqual([]);
+  expect(reply.text).toBe("どこが気になる？");
+});
+
+it.each(["そろそろ切るね", "電話切るね", "もう切って", "切って", "ばいばい", "じゃあまた", "またあとでね",
+  "おやすみ", "この電話もう終わりにして", "電話を切って", "もう電話を終わりにしたい", "通話を切ってくれる？"])(
+  "この通話への終話依頼と別れの挨拶を受ける %s", async line => {
+    const { turn } = await liveCall();
+    const model = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected_model"));
+    const reply = await turn(human(line));
+    expect(reply.tools.map(t => t.function.name)).toEqual(["end_call"]);
+    expect(reply.text).toBe(GOODBYE);
+    expect(model).not.toHaveBeenCalled();
+  });

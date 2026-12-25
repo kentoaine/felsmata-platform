@@ -40,8 +40,8 @@ it.each([false, true])("行動の電話に出たことを着信の管理に一�
 
 for (const custom of [false, true]) {
   it.each([
-    { now: "09:10", minutes: 50, due: instant("09:50"), risk: true },
-    { now: "09:00", minutes: 60, due: instant("09:15"), risk: true },
+    { now: "09:10", available: 40, minutes: 50, due: instant("09:50"), risk: true },
+    { now: "09:00", available: 15, minutes: 60, due: instant("09:15"), risk: true },
     { now: "09:00", minutes: 20, due: "2026-12-08T10:00:00+09:00", risk: false, busy: true, slot: "7時45分" },
     { now: "21:30", minutes: 90, due: "2026-12-08T12:00:00+09:00", risk: false, slot: "8時35分" },
   ])(`今日の枠から外れた $minutes 分の行動を締切と次の枠で案内する（custom=${String(custom)}）`, async row => {
@@ -58,7 +58,8 @@ for (const custom of [false, true]) {
     expect(variables.opening_line).not.toContain("確認せんでええ");
     expect(variables.opening_line).toEqual(variables.verified_plan_summary);
     if (row.risk) {
-      expect(variables.opening_line).toContain(`締切までに${String(row.minutes)}分足りない`);
+      expect(variables.opening_line).toContain(`締切まであと${String(row.available)}分で、作業は${String(row.minutes)}分かかる見込みやよ。`);
+      expect(variables.opening_line).not.toContain("分足りない");
       expect(variables.opening_line).toContain("できれば");
       expect(result.shortCallKind).toBe("at_risk");
       if (callBrainToken) {
@@ -67,7 +68,7 @@ for (const custom of [false, true]) {
         expect(state?.call.plan?.candidates.map(c => c.taskId)).toEqual([task.id]);
       } else {
         expect(variables.call_goal).toContain("締切");
-        expect(variables.deadline_risk).toContain("分足りない");
+        expect(variables.deadline_risk).toBe(variables.opening_line);
       }
     } else {
       expect(variables.opening_line).toBe(`「下書き」は明日${row.slot ?? ""}に置き直したよ。`);
@@ -111,7 +112,7 @@ it("複数の不足があるときは合図の締切だけを説明し、該当�
   task.due_at = instant("09:03");
   other.due_at = instant("09:05");
   const focused = await start({ ...risk, taskId: other.id });
-  expect(focused.variables.opening_line).toMatch(/図を選ぶ.*締切.*分足りない/u);
+  expect(focused.variables.opening_line).toMatch(/図を選ぶ.*締切まであと5分.*作業は20分/u);
   expect(JSON.stringify(focused.variables)).not.toMatch(/下書き|原稿/u);
   other.due_at = instant("15:00");
   const cleared = await start({ ...risk, taskId: other.id });
@@ -199,7 +200,7 @@ it("設定を足さない新端末でも、予定前・着手・締切の主題�
   task.due_at = instant("09:05");
   const risk = await start({ kind: "checkin", supportsCallBrain: true, shortCallKind: "at_risk" });
   expect(risk.shortCallKind).toBe("at_risk");
-  expect(risk.variables.opening_line).toMatch(/締切.*分足りない/u);
+  expect(risk.variables.opening_line).toMatch(/締切まであと5分.*作業は20分/u);
   for (const call of calls) expect(call).not.toHaveProperty("day_question");
 });
 

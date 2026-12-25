@@ -1,11 +1,14 @@
 import { projectSchedule, verifyDecision } from "@felsmata/rhythm";
 import { assert, expect, it } from "vitest";
+import { buildCallVariables, placeChange } from "../src/call-context";
 import { summarizeCall, type EarlierPlacement } from "../src/call-brain-context";
 import { checkedPlan, trialPlan, when } from "../src/call-brain-plan";
 import { checkSentence, splitSentences } from "../src/call-brain-speech";
 import { buildDayPlan } from "../src/day-plan";
 import { exampleCallDay } from "./call-brain-fixture";
+import { fakeNode } from "./fake-task-tree";
 import { instant, studentDay } from "./student-day";
+import { taskRow } from "./task-tree-api";
 
 it("そのままの案で間に合うときも、先送りで生じる不足と元の開始を検査して返す", async () => {
   const { projection } = await exampleCallDay();
@@ -164,3 +167,54 @@ it.each(["寝不足が原因です。", "水を飲めば治るよ。", "風邪�
 
 it.each(["間に合うよ。", "締切を動かそう。", "原稿から始めよう。", "予定を変更したよ。", "いいよ。", "その案で決まり！", "うまくいくよ。", "進もう。"])(
   "道具を通さない提案や実行の断言を防ぐ %s", value => { expect(checkSentence(value).code).toBe("unchecked"); });
+
+it("作業が締切までの全時間より長ければ、冒頭も試算も残り時間と作業時間を別々に伝える", async () => {
+  const { context, task, node } = await exampleCallDay();
+  task.due_at = instant("09:40");
+  node.minutes = 50;
+  const plan = await buildDayPlan({ ...studentDay("09:00", "usual"), events: [], tasks: [task],
+    questions: { pending: [], answered: new Map() } }, "call");
+  assert(plan.callProjection);
+  const expected = "締切まであと40分で、作業は50分かかる見込みやよ。";
+  const opening = summarizeCall({ kind: "checkin", shortCallKind: "at_risk", projection: plan.callProjection, events: [] });
+  const trial = trialPlan(checkedPlan(plan.callProjection), "t1", "postpone", "15分後");
+  assert(trial.outcome === "short");
+  const variables = buildCallVariables({ ...context, plan });
+  for (const line of [opening, trial.reason, variables.opening_line]) {
+    expect(line).toContain(expected);
+    expect(line).not.toContain("50分足り");
+  }
+});
+
+it.each([
+  ["home", "自宅"], ["work", "学校・職場"], ["away", "出先"], ["other", "その他の場所"],
+] as const)("成立する場所の案では区分 %s と移動した枠だけを話す", async (kind, label) => {
+  const task = taskRow({ due_at: "2026-12-08T20:00:00+09:00", load: "normal" });
+  fakeNode(task, "草稿を整える", { minutes: 80, minutes_source: "stated", demand_cognitive: 2, splittable: true });
+  const tomorrow = Date.parse("2026-12-08T00:00:00+09:00");
+  const time = (minutes: number) => new Date(tomorrow + minutes * 60_000).toISOString();
+  const busy = (start: number, end: number) => ({ start: time(start), end: time(end), noTaskOnly: true, title: "予定" });
+  const name = "非公開の場所";
+  const { callProjection } = await buildDayPlan({
+    ...studentDay("09:00", "usual"), capacity: { version: 1 }, events: [], sleep: [], tasks: [task],
+    places: [
+      { start: instant("08:00"), end: instant("16:00"), kind: kind === "home" ? "work" : "home" },
+      { start: instant("17:00"), end: instant("18:00"), kind, name },
+    ],
+    placePreferences: [{ created_at: instant("09:00"), context: { place: kind, name, load: "any", stance: "suits" } }],
+    future: { through: "2026-12-08", busy: [
+      busy(240, 540), busy(550, 600), ...Array.from({ length: 15 }, (_, i) => busy(605 + i * 10, 610 + i * 10)), busy(755, 1440),
+    ] },
+  }, "call");
+  assert(callProjection);
+  const option = checkedPlan(callProjection).candidates.find(c => c.kind === "place");
+  assert(option);
+  expect(option.speech).toContain(label + "でやると、今日にあと10分");
+  expect(option.speech).toContain("今日17時から「草稿を整える」を10分");
+  expect(option.speech).not.toContain(name);
+  expect(option.effect).toBeUndefined();
+});
+
+it.each(["非公開の名前", "unknown", "constructor", ""])("区分にない移動先を読み上げない %s", kind => {
+  expect(placeChange(kind, 30)).toBe("作業場所を変えて、今日にあと30分取れたら、");
+});

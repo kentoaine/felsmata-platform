@@ -317,3 +317,20 @@ it("会話の整理が別の開始・締切を出しても、端末の候補を�
   expect(items[0]?.detail).toMatchObject({ candidateId: candidate.id, ...candidate.effect, dueAt: null });
   expect(task.planned_at).toBeNull();
 });
+
+it("端末に合意が届かず noted が空でも、検査した案だけを確認に一度出す", async () => {
+  const { finish, task, candidate, calls } = await scenario();
+  const items = await finish({ noted: [] });
+  expect(items).toMatchObject([{ title: task.title, accepted: null, item_group: "plan",
+    detail: { candidateId: candidate.id, ...candidate.effect } }]);
+  expect(await finish({ noted: [] })).toEqual(items);
+  expect(task.planned_at).toBeNull();
+  expect(calls).toEqual([]);
+});
+
+it.each(["断り", "取り消し", "途中まで", "聞き返し"])("noted が空で返事が「%s」なら新たな合意を作らない", async issue => {
+  const { finish, transcript, task } = await scenario(issue === "聞き返し" ? "うーん" : issue !== "断り");
+  const heard = issue === "取り消し" ? transcript + "\n本人: さっきのは無しで" : issue === "途中まで" ? "本人: はい" : transcript;
+  expect(await finish({ noted: [], transcript: heard })).toEqual([]);
+  expect(task.planned_at).toBeNull();
+});
