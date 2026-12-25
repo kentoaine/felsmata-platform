@@ -287,7 +287,7 @@ export class CallScheduler extends DurableObject<Env> {
         if (reason) entry.reason = reason;
         await txn.put("starts", recentStarts(starts, now));
       }
-      return { first, next: block && reason ? nextStep[entry.reason ?? reason] : "keep" } as const;
+      return { first, next: reason ? nextStep[entry.reason ?? reason] : "keep" } as const;
     });
     if (result?.first) await this.replan(await this.kept(now), now);
     return result?.next;
