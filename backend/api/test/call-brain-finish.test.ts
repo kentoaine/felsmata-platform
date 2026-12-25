@@ -187,7 +187,7 @@ it("更新されたタスクは変更を知らせる印を付けて確認待ち�
   const items = await finish();
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ item_group: "plan", accepted: null,
-    detail: { taskChanged: true, candidateId: candidate.id, ...candidate.effect } });
+    detail: { taskChanged: true, needsConfirmation: true, candidateId: candidate.id, ...candidate.effect } });
   expect(task.planned_at).toBeNull();
 });
 

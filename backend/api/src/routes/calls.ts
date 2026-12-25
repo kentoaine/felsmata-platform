@@ -644,8 +644,9 @@ export const calls = new Hono<AppEnv>()
     const plans = (accepted ?? []).flatMap(({ candidateId, effect, updated, needsConfirmation }) => {
       const task = open.find(t => t.id === effect.taskId);
       if (!task || confirmedKeys.has(itemKey("plan", task.title))) return [];
+      const taskChanged = task.updated_at !== updated || undefined;
       return [{ call_id: callId, item_group: "plan" as const, title: task.title,
-        detail: itemDetail.parse({ ...effect, candidateId, needsConfirmation, taskChanged: task.updated_at !== updated || undefined,
+        detail: itemDetail.parse({ ...effect, candidateId, taskChanged, needsConfirmation: taskChanged ?? needsConfirmation,
           summaryFromApproval: true }) }];
     });
     if (recover) {
