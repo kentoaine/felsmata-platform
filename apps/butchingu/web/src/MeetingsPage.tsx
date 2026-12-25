@@ -107,7 +107,7 @@ export function MeetingsPage({ groupId, userId, teamName, googleLogin, readOnly,
   const [request, setRequest] = useState({ tick: 0, offset: 0 });
   const loads = useRef(0);
   const [more, setMore] = useState<"loading" | "failed">();
-  const tick = useDayRefresh(!editing && !importing, now => nextMeetingRefresh(now, data?.meetings ?? []));
+  const tick = useDayRefresh(!editing && !importing, now => nextMeetingRefresh(now, data?.meetings ?? []), { onFocus: true });
   const reload = () => setRequest({ tick, offset: 0 });
   useEffect(() => {
     let active = true;

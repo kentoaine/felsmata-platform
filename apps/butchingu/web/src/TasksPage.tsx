@@ -130,7 +130,7 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
   const [distribution, setDistribution] = useState<Pick<TaskData, "tasks" | "members">>();
   const [replying, setReplying] = useState(false);
   const [notice, setNotice] = useState<RequestNotice>();
-  const tick = useDayRefresh(kind === "team" && !editing && !distribution && !replying);
+  const tick = useDayRefresh(kind === "team" && !editing && !distribution && !replying, undefined, { onFocus: true });
   const refresh = useCallback(async () => {
     const request = ++loads.current.started;
     try {
@@ -159,7 +159,9 @@ export function TasksPage({ groupId, userId, readOnly, repository = taskReposito
     };
   }, [reload]);
   useEffect(() => {
-    if (tick > 0) void refresh().catch(() => setData(null));
+    if (tick === 0) return;
+    setNotice(undefined);
+    void refresh().catch(() => setData(null));
   }, [tick, refresh]);
   const toggleShare: ShareTask = async (fmTaskId, groupTaskId) => {
     if (groupTaskId) await repository.unshare(groupId, groupTaskId);

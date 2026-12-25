@@ -209,6 +209,30 @@ it("一覧を開いたまま新しい依頼を確認でき、更新だけでは�
   expect(repo.assign).not.toHaveBeenCalled();
 });
 
+it.each([
+  { view: "別ウインドウ", actor: "b", assigned: ["b"] },
+  { view: "別ウインドウ", actor: "a", assigned: [] },
+  { view: "別タブ", actor: "a", assigned: ["b"] },
+  { view: "別タブ", actor: "b", assigned: [] },
+])("$view の Slack で返答後、$actor が戻ると返答待ちを外し、新しい担当だけを映す", async ({ view, actor, assigned }) => {
+  const repo = show(actor);
+  const section = within(await screen.findByRole("region", requests));
+  expect(section.getByText(/Slack での返答/)).toBeTruthy();
+  fireEvent.click(button(actor === "a" ? "相手の返答待ち 1" : "自分の返答待ち 1"));
+  fireEvent(window, new Event("blur"));
+  repo.load.mockResolvedValue({ ...data, tasks: [{ ...task, assigneeIds: assigned }], requests: new Map() });
+  if (view === "別タブ") fireEvent(document, new Event("visibilitychange"));
+  fireEvent(window, new Event("focus"));
+  if (assigned.length) await screen.findByRole("img", { name: /メンバーB/ });
+  else await screen.findByRole("button", { name: "配分を提案" });
+  expect(screen.queryByRole("region", requests)).toBeNull();
+  expect(screen.queryByText(/返答待ち/)).toBeNull();
+  expect(screen.queryByText(/見送りました|引き受けました/)).toBeNull();
+  expect(repo.load).toHaveBeenCalledTimes(2);
+  expect(repo.resolveRequest).not.toHaveBeenCalled();
+  expect(repo.assign).not.toHaveBeenCalled();
+});
+
 it("返答中にチームを切り替えたら前の依頼の結果を持ち込まない", async () => {
   const repo = show();
   let finish: () => void;

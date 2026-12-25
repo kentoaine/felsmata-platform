@@ -33,7 +33,7 @@ export function TaskRequests({ tasks, requests, members, types, userId, busy, on
   return <section className="task-requests" aria-labelledby="task-requests-title" aria-busy={busy}>
     <header className="task-spread">
       <h2 id="task-requests-title">タスクの依頼</h2>
-      {rows.some(row => row.incoming) && <small>見送るときに理由はいりません。</small>}
+      <small>Slack での返答も反映します。{rows.some(row => row.incoming) && "見送るときに理由はいりません。"}</small>
     </header>
     <ul className="member-list">{rows.map(({ task, request, incoming, detail }) =>
       <li key={request.id} className="task-spread" aria-labelledby={`request-${request.id}`}>

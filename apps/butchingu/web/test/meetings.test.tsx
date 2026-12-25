@@ -167,6 +167,17 @@ it("参加者から外れた場合は保存失敗を知らせ、現在の参加�
   expect(button("無理ぽ")).toBeTruthy();
 });
 
+it("別のウインドウの Slack で回答したあと、会議に戻ると本人の出欠を読み直す", async () => {
+  const repo = open([invited]);
+  await screen.findByText("出欠を回答");
+  fireEvent(window, new Event("blur"));
+  repo.load.mockResolvedValueOnce(data([{ ...invited, attendance: new Map([["member", "async"], ["author", "attending"]]) }]));
+  fireEvent(window, new Event("focus"));
+  await screen.findByText("メンバーB（あなた）・非同期、");
+  expect(screen.getByText("出欠を変更")).toBeTruthy();
+  expect(repo.setAttendance).not.toHaveBeenCalled();
+});
+
 it("未登録の管理者・参加者なし・終了済み・停止中は出欠操作を出さない", async () => {
   const repo = open([invited, { ...ended, participantIds: ["owner"], attendance: new Map([["owner", "declined"]]) },
     { ...later, participantIds: [] }], "owner");

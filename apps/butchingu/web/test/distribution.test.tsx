@@ -67,6 +67,7 @@ it("オーナーはチームでだけ提案を開け、編集して閉じても�
   fireEvent.click(screen.getByRole("button", { name: "チーム" }));
   expect(repo.suggestDistribution).not.toHaveBeenCalled();
   const dialog = await open();
+  expect(dialog.getByText(/依頼は設定済みの投稿先にも通知します/)).toBeTruthy();
   expect(repo.suggestDistribution.mock.calls).toEqual([["g"]]);
   expect(dialog.getAllByRole("combobox").map(row => row.getAttribute("aria-label"))).toEqual(["「資料を書く」の担当", "「会場を決める」の担当"]);
   fireEvent.change(dialog.getByLabelText("「会場を決める」の担当"), { target: { value: "a" } });

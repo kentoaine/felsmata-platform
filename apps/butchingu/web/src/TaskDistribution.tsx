@@ -134,7 +134,7 @@ export function TaskDistribution({ groupId, userId, tasks, members, repository, 
     {rows?.length === 0 && <p role="status">配分できるタスクはありません。</p>}
     {rows && rows.length > 0 && <>
       {!blocked && editable.length > 0 && <div className="task-spread">
-        <small>{pending.length ? "選んだ人にチーム内で依頼します。引き受けるまでは担当なしです。"
+        <small>{pending.length ? "依頼は設定済みの投稿先にも通知します。引き受けるまでは担当なしです。"
           : "未割当のまま閉じられます。依頼する場合は候補を選んでください。"}</small>
         <small role="status">{pending.length} / {editable.length} 件を選択</small>
       </div>}

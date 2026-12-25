@@ -21,7 +21,7 @@ export function MuripoPage({ groupId, meetingId, userId, readOnly, repository = 
   const [refresh, setRefresh] = useState({ fromList: false });
   const [refreshFailed, setRefreshFailed] = useState(false);
   const current = typeof meeting === "object" && meeting.id === meetingId && meeting.groupId === groupId ? meeting : undefined;
-  const tick = useDayRefresh(true, now => nextMeetingRefresh(now, current ? [current] : []));
+  const tick = useDayRefresh(true, now => nextMeetingRefresh(now, current ? [current] : []), { onFocus: true });
   useEffect(() => {
     let active = true;
     async function load() {
