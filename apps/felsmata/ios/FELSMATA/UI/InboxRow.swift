@@ -11,7 +11,7 @@ struct InboxRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            let layout = typeSize.isAccessibilitySize && item.origin != nil
+            let layout = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
@@ -19,12 +19,13 @@ struct InboxRow: View {
                     summary(origin)
                 } else {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Theme.text3)
                         .frame(width: 20)
                     Text(verbatim: item.title)
-                        .font(.system(size: 15, weight: .semibold))
-                        .lineLimit(1)
+                        .font(.subheadline.weight(.semibold))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 8)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 actions
@@ -105,9 +106,9 @@ struct InboxRow: View {
             } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.action)
                     .frame(width: 36, height: 36)
-                    .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
+                    .background(Theme.surface2, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }

@@ -99,11 +99,6 @@ extension Store {
         Task { await session.finish() }
     }
 
-    func resumeReview(_ pending: PendingReview) {
-        guard activeCall == nil else { return }
-        activeCall = CallSession(reviewing: pending, store: self)
-    }
-
     func memories() async throws -> [MemoryDTO] {
         let response: MemoriesResponse = try await api.get("/v1/memories")
         return response.memories

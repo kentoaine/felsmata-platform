@@ -345,22 +345,18 @@ struct RootView: View {
     var body: some View {
         @Bindable var store = store
         TabView(selection: $store.tab) {
-            HomeView()
-                .tabItem { Label("ホーム", systemImage: "house") }
-                .tag(AppTab.home)
+            NavigationStack {
+                HomeView()
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(isPresented: $store.showsConfirmations) {
+                        ConfirmationsView()
+                    }
+            }
+            .tabItem { Label("今日", systemImage: "sun.max") }
+            .tag(AppTab.home)
             TasksView()
                 .tabItem { Label("タスク", systemImage: "checklist") }
                 .tag(AppTab.tasks)
-            NavigationStack {
-                ConditionView()
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
-            }
-            .tabItem { Label("コンディション", systemImage: "waveform.path.ecg") }
-            .tag(AppTab.condition)
-            CallView()
-                .tabItem { Label("通話", systemImage: "phone") }
-                .tag(AppTab.call)
         }
         .contextIntake()
         .sheet(isPresented: $store.showsSettings) {

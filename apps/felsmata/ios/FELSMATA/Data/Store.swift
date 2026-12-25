@@ -14,8 +14,7 @@ final class Store {
     @ObservationIgnored private(set) lazy var placeSuggestions = PlaceSuggestions(owner: database.owner)
     @ObservationIgnored private(set) lazy var replies = DayReplies(owner: database.owner)
     @ObservationIgnored private(set) lazy var questionNotices = QuestionNotices(owner: database.owner)
-    /// 通知から開いた質問。ホームの一番上に置く。
-    var openedQuestion: String?
+    var showsConfirmations = false
     let focusTracker: FocusTracker
     var focus: FocusTarget? { focusTracker.session?.target }
     var savingFocusAction = false
@@ -98,7 +97,6 @@ final class Store {
     var needsOnboarding: Bool { isLoaded && profile?.onboardedAt == nil }
 
     var today: DailyMetrics? { metrics.last { $0.day == Timestamp.day(.now) } }
-    var lastCall: CallDTO? { recentCalls.first { $0.endedAt != nil } }
 
     func task(_ id: UUID) -> TaskItem? {
         tasks.first { $0.id == id }

@@ -1,86 +1,9 @@
 import Combine
 import SwiftUI
 
-struct CallView: View {
-    @Environment(Store.self) private var store
-
-    private var lastCallText: String? {
-        guard let call = store.lastCall, call.endedAt != nil else { return nil }
-        let calendar = Calendar.current
-        let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: call.startedAt)
-        let day = calendar.isDateInToday(call.startedAt) ? "今日" : "\(parts.month ?? 0)/\(parts.day ?? 0)"
-        return String(format: "%@ %d:%02d", day, parts.hour ?? 0, parts.minute ?? 0)
-    }
-
-    var body: some View {
-        VStack(spacing: 36) {
-            Spacer()
-            BubbleText(text: store.callQuestion == nil ? HomeCopy.openCall : HomeCopy.questionCall)
-                .padding(.bottom, -24)
-            Image("face_neutral")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 210, height: 210)
-                .background(Theme.glow.frame(width: 340, height: 340))
-                .accessibilityHidden(true)
-            Button {
-                store.startCall()
-            } label: {
-                Image(systemName: "phone.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(.white)
-                    .frame(width: 84, height: 84)
-                    .background(Theme.fill, in: Circle())
-            }
-            .accessibilityLabel("通話を始める")
-            Label(lastCallText ?? "—", systemImage: "clock")
-                .font(.system(size: 13, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(Theme.text3)
-                .opacity(lastCallText == nil ? 0 : 1)
-            if let waiting = store.unfinishedCalls.first {
-                Button {
-                    store.resumeCall(waiting)
-                } label: {
-                    Label("\(store.unfinishedCalls.count)", systemImage: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.caution)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .background(Theme.caution.opacity(0.16), in: Capsule())
-                }
-                .accessibilityLabel("まとめていない通話 \(store.unfinishedCalls.count)件をやり直す")
-            }
-            if let pending = store.pendingReviews.first {
-                let count = store.pendingReviews.reduce(0) { $0 + $1.items.count }
-                Button {
-                    store.resumeReview(pending)
-                } label: {
-                    Label("\(count)", systemImage: "checklist")
-                        .font(.system(size: 14, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(Theme.blue)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .background(Theme.blue.opacity(0.16), in: Capsule())
-                }
-                .accessibilityLabel("まだ確かめていない項目 \(count)件を確かめる")
-            }
-            Spacer()
-        }
-        .frame(maxWidth: .infinity)
-        .screenBackground()
-        .overlay(alignment: .topTrailing) {
-            SettingsButton().padding(.trailing, 20)
-        }
-    }
-}
-
 struct CallSessionView: View {
     @Environment(Store.self) private var store
     @Bindable var session: CallSession
-    @State private var kindSpecs: [TaskKindDTO] = []
     @State private var feedbackFailed = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -103,10 +26,6 @@ struct CallSessionView: View {
         .padding(.horizontal, 20)
         .padding(.bottom, 12)
         .screenBackground()
-        .task(id: session.items.contains(where: \.isWorkStyle)) {
-            guard session.items.contains(where: \.isWorkStyle), kindSpecs.isEmpty else { return }
-            kindSpecs = await store.taskKinds() ?? []
-        }
     }
 
     private var status: (text: String, symbol: String) {
@@ -250,23 +169,7 @@ struct CallSessionView: View {
                         .disabled(marked)
                         if feedbackFailed { Text("保存できませんでした").font(.footnote) }
                     }
-                    ForEach(ReviewGroup.allCases, id: \.self) { group in
-                        let belongs = { (item: ReviewItem) in
-                            item.group == group && !item.isWorkStyle && item.callRule == nil && !item.isPlacement
-                        }
-                        if session.items.contains(where: belongs) {
-                            reviewSection(group.rawValue, symbol: group.symbol, color: group.color, belongs: belongs)
-                        }
-                    }
-                    if session.items.contains(where: \.isWorkStyle) {
-                        reviewSection("進め方", symbol: "slider.horizontal.3", color: Theme.blue, belongs: \.isWorkStyle)
-                    }
-                    if session.items.contains(where: \.isPlacement) {
-                        reviewSection("作業を置かない", symbol: "calendar.badge.minus", color: Theme.blue, belongs: \.isPlacement)
-                    }
-                    if session.items.contains(where: { $0.callRule != nil }) {
-                        reviewSection("電話", symbol: "phone", color: Theme.blue) { $0.callRule != nil }
-                    }
+                    CallReviewChoices(session: session)
                 }
             }
             .scrollIndicators(.hidden)
@@ -330,61 +233,5 @@ struct CallSessionView: View {
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: Theme.buttonRadius))
         }
         .buttonStyle(.plain)
-    }
-
-    private func reviewSection(_ title: String, symbol: String, color: Color, belongs: @escaping (ReviewItem) -> Bool) -> some View {
-        let firstID = session.items.first(where: belongs)?.id
-        return VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(color)
-            VStack(spacing: 0) {
-                ForEach($session.items) { $item in
-                    if belongs(item) {
-                        if item.id != firstID { Divider().overlay(Theme.line) }
-                        Toggle(isOn: $item.on) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                if let weight = item.weight {
-                                    WorkStyleRow(weight: weight, title: item.title, specs: kindSpecs)
-                                } else if let change = item.memoryChange {
-                                    MemoryChangeRow(change: change, title: item.title)
-                                } else if item.isPlacement {
-                                    Label(item.title, systemImage: item.placementSymbol)
-                                        .font(.subheadline.weight(.semibold)).monospacedDigit()
-                                        .accessibilityLabel("作業を置かない、\(item.title)")
-                                } else if item.isRest, let rest = item.localBlock {
-                                    Label(item.title, systemImage: "cup.and.saucer.fill")
-                                        .font(.subheadline.weight(.semibold)).monospacedDigit()
-                                        .accessibilityLabel("\(rest.name) \(item.title)")
-                                } else if let rule = item.callRule {
-                                    Label(item.title, systemImage: rule.symbol)
-                                        .font(.system(size: 15, weight: .semibold)).monospacedDigit()
-                                } else {
-                                    Text(item.title).font(.subheadline.weight(.semibold))
-                                }
-                                if !item.note.isEmpty {
-                                    Text(item.note)
-                                        .font(.caption.weight(.semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(Theme.text2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                        }
-                        .tint(Theme.fill)
-                        .disabled(session.selectionLocked || !item.canApply)
-                        .frame(minHeight: 56)
-                        if let pause = Binding($item.pause) {
-                            CallProgressPauseRow(pause: pause)
-                                .disabled(session.selectionLocked || !item.on)
-                                .onReceive(tick) { _ in session.refreshPauseOption() }
-                        }
-                    }
-                }
-            }
-            .padding(.leading, 16)
-            .padding(.trailing, 10)
-            .card()
-        }
     }
 }

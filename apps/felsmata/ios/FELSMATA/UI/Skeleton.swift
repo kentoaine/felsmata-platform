@@ -34,22 +34,21 @@ struct HomeSkeleton: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                SkeletonBlock(width: 56, height: 16)
-                SkeletonBlock(width: 136, height: 32, radius: 16)
+                Image("full_neutral")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 68, height: 68)
+                    .opacity(0.35)
+                VStack(alignment: .leading, spacing: 6) {
+                    SkeletonBlock(width: 74, height: 12)
+                    SkeletonBlock(width: 136, height: 18)
+                }
                 Spacer()
                 SkeletonBlock(width: 28, height: 28, radius: 14)
             }
-            .frame(height: 44)
-
-            SkeletonBlock(width: 190, height: 40, radius: 16)
-                .padding(.top, 8)
-
-            Image("full_neutral")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 112, height: 112)
-                .opacity(0.35)
-                .background(Theme.glow.frame(width: 340, height: 340))
+            .padding(.vertical, 4)
+            SkeletonBlock(height: 48, radius: Theme.cardRadius)
+                .padding(.top, 12)
 
             VStack(alignment: .leading, spacing: 12) {
                 SkeletonBlock(width: 80, height: 14)

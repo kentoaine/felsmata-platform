@@ -7,54 +7,31 @@ struct CapacityStrip: View {
     var body: some View {
         let capacity = store.capacity
         Button(action: store.showCapacity) {
+            let layout = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 12))
             HStack(spacing: 8) {
-                if !typeSize.isAccessibilitySize, let bands = capacity.decision?.bands, !bands.isEmpty {
-                    CapacityBands(bands: bands, now: capacity.now).frame(width: 56, height: 16)
+                layout {
+                    Label("今日の余力", systemImage: "leaf").foregroundStyle(Theme.text2)
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    Text(capacity.word).multilineTextAlignment(.leading)
                 }
-                Text(capacity.word).lineLimit(typeSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading)
-                Image(systemName: "chevron.right").font(.caption2.weight(.bold)).foregroundStyle(Theme.text3)
+                if typeSize.isAccessibilitySize { Spacer(minLength: 0) }
+                Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.text3)
             }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Theme.text2)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 32)
-            .background(Theme.surface, in: Capsule())
-            .overlay(Capsule().stroke(Theme.line))
-            .frame(minHeight: 44)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+            .frame(minHeight: 48)
+            .card()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("今日の余力、\(capacity.word)")
-        .accessibilityHint("何を見て計画を変えたかを開く")
+        .accessibilityHint("内訳といまの調子を開く")
     }
 }
 
-/// 時間ごとの余力を、棒の高さで見せる。
-private struct CapacityBands: View {
-    let bands: [DayDecision.Span]
-    let now: Date
-
-    var body: some View {
-        let start = now.timeIntervalSince1970 * 1000
-        let visible = bands.filter { $0.end > start }.map { DayDecision.Span(start: max($0.start, start), end: $0.end, band: $0.band) }
-        let total = visible.reduce(0) { $0 + $1.end - $1.start }
-        GeometryReader { proxy in
-            HStack(alignment: .bottom, spacing: 0) {
-                ForEach(Array(visible.enumerated()), id: \.offset) { _, span in
-                    UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2)
-                        .fill(span.band == 0 ? Theme.track : Theme.action)
-                        .frame(width: max(0, proxy.size.width * (span.end - span.start) / max(total, 1) - 1),
-                               height: proxy.size.height * [0.12, 0.4, 0.7, 1][min(max(span.band, 0), 3)])
-                        .padding(.trailing, 1)
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-/// 何を見て、計画をどう変えたか。点数は出さず、くわしい記録は奥に置く。
 struct CapacitySheet: View {
     @Environment(Store.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -65,21 +42,15 @@ struct CapacitySheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    if let bands = capacity.decision?.bands.filter({ $0.end / 1000 > capacity.now.timeIntervalSince1970 }), let last = bands.last {
-                        VStack(spacing: 8) {
-                            CapacityBands(bands: bands, now: capacity.now).frame(height: 72)
-                            HStack {
-                                Text("いま")
-                                Spacer()
-                                Text(ClockTime.text(Date(timeIntervalSince1970: last.end / 1000)))
+                    Label(capacity.word, systemImage: "leaf")
+                        .font(.title2.bold())
+                        .foregroundStyle(Theme.action)
+                    if !capacity.changes.isEmpty {
+                        section(capacity.summary?.word == nil ? "今日の計画" : "余力の見込み") {
+                            ForEach(Array(capacity.changes.enumerated()), id: \.offset) { _, line in
+                                row(line, symbol: "slider.horizontal.3", tint: Theme.action)
                             }
-                            .font(.caption.weight(.semibold)).monospacedDigit()
-                            .foregroundStyle(Theme.text2)
                         }
-                        .padding(16)
-                        .card()
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("余力、\(capacity.word)")
                     }
                     section("何を見たか") {
                         row("睡眠", symbol: "moon.fill", tint: Theme.lavender, value: capacity.sleepWord)
@@ -88,11 +59,6 @@ struct CapacitySheet: View {
                         }
                         if let word = capacity.feelingWord {
                             row("あなたの言葉", symbol: "bubble.left.fill", tint: Theme.lavender, value: word)
-                        }
-                    }
-                    section("計画をどう変えたか") {
-                        ForEach(capacity.changes, id: \.self) { line in
-                            row(line, symbol: "slider.horizontal.3", tint: Theme.action)
                         }
                     }
                     section("いまの調子") { feelings }

@@ -367,10 +367,11 @@ extension TaskListingTests {
 
     @Test func theCategoryFilterHasNoCreationButton() throws {
         let store = try #require(SampleData.store())
-        let bar = CategoryBar(selection: nil, includesAll: true) { _ in }
+        let bar = TaskCategoryFilter(category: .constant(nil))
         let (window, host) = try mounted(bar.environment(store).environment(\.accessibilityEnabled, true), height: 90)
         defer { window.isHidden = true }
         let elements = accessibilityElements(in: host.view)
+        #expect(elements.contains { $0.accessibilityLabel == "区分で絞る" })
         #expect(!elements.contains { $0.accessibilityLabel == "区分を追加" })
     }
 }
