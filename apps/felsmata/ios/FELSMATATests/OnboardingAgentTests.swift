@@ -57,6 +57,50 @@ struct OnboardingAgentTests {
         #expect(payload["eveningCallMinutes"] as? Int == 1320)
     }
 
+    @Test(arguments: [false, true])
+    func firstPlanAndCallScheduleUseOnlyPermittedEventTimes(allowed: Bool) async throws {
+        let now = try #require(Timestamp.parse("2026-12-26T10:00:00+09:00"))
+        let event = BusyInterval(start: now.addingTimeInterval(3600), end: now.addingTimeInterval(5400), title: "見本の非公開予定")
+        let server = SampleServer(now: now, onboarded: false)
+        let sample = try #require(SampleData.store(server: server))
+        var sources = sample.sources
+        var granted = false
+        sources.requestCalendar = { granted = allowed; return granted }
+        sources.calendarAvailable = { granted }
+        sources.events = { start, end in granted && event.start < end && event.end > start ? [event] : [] }
+        let requests = AsyncStream<URLRequest>.makeStream()
+        var api = sample.api
+        api.transport = { request in
+            requests.continuation.yield(request)
+            return try await server.respond(to: request)
+        }
+        let store = Store(api: api, database: sample.database, sources: sources)
+        await store.load()
+        #expect(store.events.isEmpty)
+        #expect(await store.sources.requestCalendar() == allowed)
+        let patch = try #require(OnboardingView.Step.agent.completion(nickname: "", ringForCalls: true))
+        try await store.finishOnboarding(patch)
+        requests.continuation.finish()
+
+        var bodies: [String: Data] = [:]
+        for await request in requests.stream {
+            guard let path = request.url?.path, let body = request.httpBody else { continue }
+            #expect(!String(decoding: body, as: UTF8.self).contains(event.title))
+            bodies[path] = body
+        }
+        func body(_ path: String) throws -> [String: Any] {
+            let data = try #require(bodies[path])
+            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let plan = try body("/v1/plan/today")
+        let schedule = try body("/v1/calls/schedule")
+        let span = ["start": Timestamp.format(event.start), "end": Timestamp.format(event.end)]
+        #expect(plan["events"] as? [[String: String]] == (allowed ? [span] : []))
+        #expect(schedule["busy"] as? [[String: String]] == (allowed ? [span] : []))
+        #expect(schedule["ladder"] == nil && schedule["place"] == nil)
+        #expect(store.callPrompts.needsNotice(store.profile))
+    }
+
     @Test func existingProfileSkipsAllSteps() async throws {
         let store = try #require(SampleData.store())
         await store.load()
