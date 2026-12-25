@@ -140,12 +140,17 @@ describe("分解に渡す本人の文脈", () => {
     expect(timeout.mock.calls).toEqual([[25_000], [3000], [500], [350]]);
   });
 
-  it("出どころの抜粋は呼び出し側が渡したときだけ、同意の範囲で文脈に入れる", async () => {
-    const row = taskRow({ title: "輪講の準備" });
+  it("ai-v2 では出どころと明示的に渡された抜粋のどちらも分解に送らない", async () => {
+    const row = taskRow({ title: "輪講の準備", origin: { kind: "document", label: "案内", excerpt: "本文は第2章だけ" } });
     const env = { OPENAI_API_KEY: "", OPENAI_MODEL: "" };
-    const state = setup({ rows: [row], context: {} });
-    await decomposeTaskTree(state.db, env, row, { excerpt: " 第3章を担当。図は2つまで " });
-    expect(context(state)).toEqual({ excerpt: "第3章を担当。図は2つまで" });
+    const second = taskRow({ title: row.title });
+    const state = setup({ rows: [row, second], context: { related: [way] } });
+    await decomposeTaskTree(state.db, env, row);
+    await decomposeTaskTree(state.db, env, second, { excerpt: " 第3章を担当。図は2つまで " });
+    expect(context(state)).not.toHaveProperty("excerpt");
+    expect(context(state)?.memories).toEqual([{ kind: "way", body: way.body }]);
+    expect(state.model).toHaveBeenCalledTimes(2);
+    for (const [, init] of state.model.mock.calls) expect(init.body).not.toMatch(/本文は第2章|第3章を担当|図は2つまで/u);
     const refused = setup({ rows: [taskRow()] });
     await decomposeTaskTree(refused.db, env, refused.rows[0] ?? row, { excerpt: "第3章を担当" });
     expect(refused.modelInput().input).not.toHaveProperty("context");

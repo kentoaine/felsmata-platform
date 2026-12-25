@@ -1,7 +1,7 @@
 import { taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import { actionPhases } from "./action-works";
-import { hasStoredAIConsent } from "./ai-consent";
+import { AI_CONSENT_VERSION, DECOMPOSITION_EXCERPT_VERSIONS, hasStoredAIConsent } from "./ai-consent";
 import type { Db } from "./db";
 import { withinDeadline } from "./http";
 import { suitableMemory } from "./life-context";
@@ -235,7 +235,9 @@ export async function loadDecompositionContext(
     ]);
     const past = examples.map(example => example.entry);
     const granularity = granularityOf(examples);
-    const note = excerpt && sendable(excerpt) ? Array.from(excerpt.trim()).slice(0, 400).join("") : undefined;
+    const source = excerpt ?? task.origin?.excerpt;
+    const note = DECOMPOSITION_EXCERPT_VERSIONS.includes(AI_CONSENT_VERSION) && source && sendable(source)
+      ? Array.from(source.trim()).slice(0, 400).join("") : undefined;
     if (!remembered.length && !past.length && !category && !note && !answers.length && !smallerFirst.length) return;
     return {
       category, excerpt: note,
