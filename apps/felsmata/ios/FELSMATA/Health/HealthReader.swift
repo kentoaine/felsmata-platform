@@ -42,7 +42,7 @@ enum SleepNights {
         }
     }
 
-    static func summarize(_ segments: [SleepSegment], now: Date = .now, calendar: Calendar = .current) -> [NightSummary] {
+    static func summarize(_ segments: [SleepSegment], now: Date = .now, calendar: Calendar = Timestamp.localCalendar) -> [NightSummary] {
         let firstDay = calendar.date(byAdding: .day, value: 1 - rankingDays, to: calendar.startOfDay(for: now)) ?? now
         let sources = Dictionary(grouping: segments.filter { $0.end <= now }, by: \.sourceID).map { id, records in
             let nights = sourceNights(records, calendar: calendar)
@@ -188,7 +188,7 @@ struct HealthReader {
     /// 日ごとの平均。キーは yyyy-MM-dd。
     func dailyAverage(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, days: Int, now: Date = .now) async throws -> [String: Double] {
         guard Self.isAvailable else { return [:] }
-        let calendar = Calendar.current
+        let calendar = Timestamp.localCalendar
         let anchor = calendar.startOfDay(for: now)
         let start = calendar.date(byAdding: .day, value: -days, to: anchor) ?? anchor
         let descriptor = HKStatisticsCollectionQueryDescriptor(

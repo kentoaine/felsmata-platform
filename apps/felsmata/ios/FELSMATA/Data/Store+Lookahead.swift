@@ -11,8 +11,7 @@ struct Lookahead {
 extension Store {
     /// 月経の傾向と先の予定を読み直す。周期の日付はこの関数の中だけで使い、どこにも残さない。
     func refreshLookahead(now: Date) async {
-        let calendar = Calendar.current
-        let day = Timestamp.day(now, calendar: calendar)
+        let day = Timestamp.day(now)
         var cycle = CycleDay.none
         if CycleSettings.isEnabled {
             let starts = await sources.cycleStarts(now)

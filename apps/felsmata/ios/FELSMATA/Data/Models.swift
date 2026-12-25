@@ -313,7 +313,7 @@ enum Timeline {
         }
     }
 
-    static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = .current) -> Bool {
+    static func shouldReplaceTimeline(with slots: [Slot], planDate: String, now: Date, calendar: Calendar = Timestamp.planCalendar) -> Bool {
         !slots.isEmpty || planDate == Timestamp.day(now, calendar: calendar)
     }
 }

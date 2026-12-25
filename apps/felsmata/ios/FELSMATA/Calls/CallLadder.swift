@@ -157,7 +157,7 @@ extension Store {
             rules.avoid(from: now, until: end)
         }
         guard sharesCallPlan, let intensity = callPrompts.intensity else {
-            if quiet, let end = Calendar.current.dateInterval(of: .day, for: now)?.end {
+            if quiet, let end = Timestamp.localCalendar.dateInterval(of: .day, for: now)?.end {
                 rules.avoid(from: now, until: end)
             }
             return

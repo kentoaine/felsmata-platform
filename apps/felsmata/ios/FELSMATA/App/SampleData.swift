@@ -267,7 +267,7 @@ enum SampleData {
     }
 
     /// 60 日ぶんの、それらしく揺れる健康の値。
-    static func metrics(now: Date = .now, days: Int = 60, calendar: Calendar = .current) -> [DailyMetrics] {
+    static func metrics(now: Date = .now, days: Int = 60, calendar: Calendar = Timestamp.localCalendar) -> [DailyMetrics] {
         var state: UInt64 = 42
         func noise() -> Double {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407

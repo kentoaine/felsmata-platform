@@ -164,7 +164,7 @@ final class Store {
         dayReads += 1
         defer { dayReads -= 1 }
         let now = now ?? sources.now()
-        let calendar = Calendar.current
+        let calendar = Timestamp.localCalendar
         let startOfDay = calendar.startOfDay(for: now)
         let awakeFrom = startOfDay.addingTimeInterval(TimeInterval(profile.wakeMinutes * 60))
         let awakeTo = startOfDay.addingTimeInterval(TimeInterval(profile.bedtimeMinutes * 60))

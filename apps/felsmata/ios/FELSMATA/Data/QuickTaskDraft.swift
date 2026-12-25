@@ -15,7 +15,7 @@ struct QuickTaskDraft {
 
     var title: String { suggestion?.title ?? text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    mutating func edit(_ value: String, now: Date = .now, calendar: Calendar = .current) {
+    mutating func edit(_ value: String, now: Date = .now, calendar: Calendar = Timestamp.localCalendar) {
         text = value
         let parsed = Self.parse(value.trimmingCharacters(in: .whitespacesAndNewlines), now: now, calendar: calendar)
         if parsed?.expression != dismissed { dismissed = nil }
@@ -27,7 +27,7 @@ struct QuickTaskDraft {
         suggestion = nil
     }
 
-    func input(categoryID: UUID?, now: Date = .now, calendar: Calendar = .current) -> NewTaskInput? {
+    func input(categoryID: UUID?, now: Date = .now, calendar: Calendar = Timestamp.localCalendar) -> NewTaskInput? {
         let draft = TaskAddDraft(title: title, hasDue: suggestion?.starts == false,
                                  due: suggestion?.date ?? now, plannedAt: suggestion?.starts == true ? suggestion?.date : nil)
         guard draft.canSave(spec: nil, now: now) else { return nil }
