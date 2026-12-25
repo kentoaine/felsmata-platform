@@ -82,6 +82,7 @@ export function* revisions(input: EngineInput, before: Projection, change: PlanC
       }
       return;
     case "move": {
+      if (input.days.length < 2 || input.calendarChecked === false) return;
       const moved = new Set<string>();
       for (const b of before.decision.blocks) {
         if (b.taskId === task.id || moved.has(b.actionId) || b.start < input.now || b.start >= cutoff(task)) continue;

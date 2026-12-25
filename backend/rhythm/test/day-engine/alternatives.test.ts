@@ -55,6 +55,16 @@ it("後のタスクを別の日に動かせて、別の締切の不足を増や�
   expect(trial.futureDecisions[0]?.blocks[0]?.actionId).toBe("b0");
   const full = { ...engine, days: [slot(0, 90), slot(1, 0)] };
   expect(offers(full).some(a => a.kind === "move")).toBe(false);
+  expect(offers({ ...engine, calendarChecked: false }).some(a => a.kind === "move")).toBe(false);
+});
+
+it("締切のない合意済みの25分を移すとき、明日に13分だけ入っても移動できたとしない", () => {
+  const engine = input({
+    days: [slot(0, 90), slot(1, 20)], tasks: [task("a", due, action("a", 45)), task("b", null, action("b", 25, 1))],
+    agreed: [{ actionId: "b0", start: at(9), minutes: 25 }],
+  });
+  expect(offers(engine).some(a => a.kind === "move")).toBe(false);
+  expect(offers({ ...engine, days: [slot(0, 90), slot(1, 60)] }).some(a => a.kind === "move")).toBe(true);
 });
 
 it("省略できる行動から不足を消す最小個数を探し、必要な行動を残す", () => {

@@ -1,4 +1,4 @@
-import { duration } from "./budget.js";
+import { duration, spent } from "./budget.js";
 import { revisions, type Revision } from "./changes.js";
 import { projectWork } from "./decide.js";
 import type { EngineInput, PlanChange, Projection } from "./types.js";
@@ -28,7 +28,10 @@ function applicable(change: PlanChange, before: Projection, revised: Projection,
   }
   if (change.kind === "move" || change.kind === "split") {
     const placed = [decision, ...futureDecisions].filter(d => d.blocks.some(b => b.actionId === actionId));
-    return change.kind === "split" ? placed.length > 1 : placed.length > 0 && placed[0] !== decision;
+    if (change.kind === "split") return placed.length > 1;
+    const booked = (p: Projection) => spent([p.decision, ...p.futureDecisions]
+      .flatMap(d => d.blocks.filter(b => b.actionId === actionId)));
+    return placed.length > 0 && placed[0] !== decision && booked(revised) >= booked(before);
   }
   return true;
 }
@@ -41,6 +44,14 @@ export function evaluateChange(input: EngineInput, before: Projection, change: P
     const result = { decision, futureDecisions };
     if (!applicable(change, before, result, revision.actionId)) continue;
     const violations = verifyDecision(revision.input, result);
+    const conflicts = [decision, ...futureDecisions].flatMap(d => d.conflicts);
+    for (const day of [before.decision, ...before.futureDecisions]) {
+      for (const block of day.blocks) {
+        if (block.agreed && conflicts.some(c => c.actionId === block.actionId && c.start === block.start)) {
+          violations.push({ date: input.date, kind: "displaced", taskId: block.taskId });
+        }
+      }
+    }
     for (const row of before.decision.outlooks) {
       if (row.taskId === taskId || row.outlook === "unknown") continue;
       if (shortage(result, row.taskId) > shortage(before, row.taskId)) {
