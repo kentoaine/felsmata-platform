@@ -70,6 +70,7 @@ struct CallAgreementTests {
         #expect(!CallSession(resuming: saved, store: call.store).hasPendingCallBrain)
         await call.finish()
         #expect(!call.hasPendingCallBrain && call.finishFailure == nil)
+        #expect(call.store.confirmations.agreements.isEmpty)
         let bodies = await server.finishBodies
         #expect(bodies.count == 2)
         struct Finish: Decodable {
@@ -105,6 +106,9 @@ struct CallAgreementTests {
         #expect(call.noted.compactMap(\.candidateId) == [candidate, second])
         await call.hangUp()
         #expect(call.items.isEmpty && call.finishFailure == nil)
+        #expect(call.store.confirmations.agreements.first?.titles.count == 2)
+        await call.store.refreshCalls(now: Date.now.addingTimeInterval(Store.transcriptRetention + 1))
+        #expect(call.store.confirmations.agreements.isEmpty)
         #expect(await server.applyBodies.isEmpty)
     }
 

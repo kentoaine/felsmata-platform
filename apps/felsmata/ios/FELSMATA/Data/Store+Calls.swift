@@ -75,7 +75,7 @@ extension Store {
     /// 通話の履歴を読み直し、まとめが済んでいないのに端末に記録が残っている通話と、まだ確かめていない項目を拾う。
     func refreshCalls(now: Date = .now) async {
         do {
-            try database.removeTranscripts(before: now.addingTimeInterval(-Self.transcriptRetention))
+            unconfirmedAgreements = try database.refreshCallRecords(since: now.addingTimeInterval(-Self.transcriptRetention))
         } catch {
             Self.logger.error("transcript_cleanup_failed")
         }
@@ -83,6 +83,29 @@ extension Store {
         let waiting = recentCalls.filter { $0.endedAt == nil }.map(\.id)
         unfinishedCalls = (try? database.transcripts(callIds: waiting)) ?? []
         updatePendingReviews((try? await api.pendingCalls())?.calls ?? pendingReviews)
+    }
+
+    func checkAgreements(callID: UUID, at: Date, notes: [NotedItem], reviewed: [ReviewItem]) {
+        guard notes.contains(where: { $0.candidateId != nil }) else { return }
+        var accounted = Set(reviewed.compactMap(\.candidateID))
+        let titles = notes.compactMap { note -> String? in
+            guard let id = note.candidateId, accounted.insert(id).inserted else { return nil }
+            return note.title
+        }
+        guard !titles.isEmpty else { return dismissAgreements(callID) }
+        let notice = UnconfirmedAgreements(id: callID, at: at, titles: titles)
+        do { try database.queue.write { db in try notice.save(db) } }
+        catch { Self.logger.error("agreement_notice_save_failed") }
+        unconfirmedAgreements.removeAll { $0.id == callID }
+        unconfirmedAgreements.insert(notice, at: 0)
+    }
+
+    func dismissAgreements(_ id: UUID) {
+        guard unconfirmedAgreements.contains(where: { $0.id == id }) else { return }
+        do {
+            _ = try database.queue.write { db in try UnconfirmedAgreements.deleteOne(db, key: id) }
+            unconfirmedAgreements.removeAll { $0.id == id }
+        } catch { Self.logger.error("agreement_notice_remove_failed") }
     }
 
     private func updatePendingReviews(_ calls: [PendingReview]) {

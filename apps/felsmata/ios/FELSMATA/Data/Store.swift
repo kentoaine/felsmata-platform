@@ -48,6 +48,7 @@ final class Store {
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
     var unfinishedCalls: [TranscriptRecord] = []
+    var unconfirmedAgreements: [UnconfirmedAgreements] = []
     var pendingReviews: [PendingReview] = []
     var activeCall: CallSession?
     #if DEBUG

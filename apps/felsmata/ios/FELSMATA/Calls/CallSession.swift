@@ -250,6 +250,7 @@ final class CallSession: Identifiable {
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
             callBrainToken = nil
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
+            store.checkAgreements(callID: callID, at: unfinished.at, notes: noted, reviewed: items)
             let reason = finished.degraded == true ? "まとめ未完了 \(finished.degradedReason ?? "")" : nil
             degradedNote = reason
             finishFailure = items.isEmpty ? reason : nil

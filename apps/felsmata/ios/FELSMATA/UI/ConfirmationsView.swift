@@ -20,6 +20,7 @@ struct ConfirmationsView: View {
                     }
                     if let question = queue.question { QuestionCard(question: question) }
                     if let place = queue.place { PlaceSuggestionCard(prompt: place) }
+                    ForEach(queue.agreements) { notice in UnconfirmedAgreementNotice(notice: notice) }
                     ForEach(queue.briefs) { prompt in BriefConfirmation(prompt: prompt) }
                     ForEach(queue.calls, id: \.call.id) { pending in
                         PendingCallConfirmation(pending: pending) { taskFailures += $0 }

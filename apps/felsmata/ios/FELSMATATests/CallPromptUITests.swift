@@ -41,6 +41,13 @@ extension TaskListingTests {
         #expect(!text.contains("図の案") && !text.contains("明日の準備"))
         #expect(ReviewSelection(session.items).ids == [item.id])
         #expect(try state.database.transcripts(callIds: [call.id]).isEmpty)
+        let reopened = Store(api: state.api, database: state.database, sources: state.sources)
+        await reopened.refreshCalls()
+        #expect(reopened.confirmations.agreements.map(\.titles) == [["表を整える"]])
+        reopened.dismissAgreements(call.id)
+        await reopened.refreshCalls()
+        #expect(reopened.confirmations.agreements.isEmpty)
+        #expect(reopened.confirmations.calls.first?.items.map(\.id) == [item.id])
     }
 
     @Test func anotherStartExplainsWhyTheCurrentTimerIsStillRunning() async throws {

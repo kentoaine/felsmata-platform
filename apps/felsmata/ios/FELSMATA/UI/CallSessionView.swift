@@ -193,14 +193,16 @@ struct CallSessionView: View {
 
     private var review: some View {
         let canApply = session.items.contains(where: \.canApply)
+        let notice = store.unconfirmedAgreements.first { $0.id == session.callID }
         return VStack(alignment: .leading, spacing: 0) {
-            Text(session.items.isEmpty ? "おつかれさま" : canApply ? "反映する？" : "通話の確認")
+            Text(session.items.isEmpty && notice == nil ? "おつかれさま" : canApply ? "反映する？" : "通話の確認")
                 .font(.system(size: 24, weight: .bold))
                 .padding(.top, 20)
                 .padding(.bottom, 12)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let notice { UnconfirmedAgreementNotice(notice: notice) }
                     if let summary = session.eveningSummary, !summary.isEmpty {
                         Text(verbatim: summary)
                             .font(.body.weight(.medium))

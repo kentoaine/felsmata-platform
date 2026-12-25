@@ -77,6 +77,13 @@ struct TranscriptRecord: Codable, FetchableRecord, PersistableRecord {
     var noted: [NotedItem]?
 }
 
+struct UnconfirmedAgreements: Codable, Equatable, Identifiable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "unconfirmedAgreements"
+    let id: UUID
+    let at: Date
+    let titles: [String]
+}
+
 struct MemoryRecord: Codable, Equatable, FetchableRecord, MutablePersistableRecord {
     static let databaseTableName = "memory"
 
@@ -234,6 +241,13 @@ final class LocalDatabase: Sendable {
         migrator.registerMigration("memoryServerId") { db in
             try db.alter(table: MemoryRecord.databaseTableName) { $0.add(column: "serverId", .blob) }
         }
+        migrator.registerMigration("unconfirmedAgreements") { db in
+            try db.create(table: UnconfirmedAgreements.databaseTableName) { table in
+                table.primaryKey("id", .blob)
+                table.column("at", .datetime).notNull()
+                table.column("titles", .text).notNull()
+            }
+        }
         return migrator
     }
 
@@ -279,9 +293,12 @@ final class LocalDatabase: Sendable {
         _ = try queue.write { db in try TranscriptRecord.deleteOne(db, key: callId.uuidString) }
     }
 
-    /// 送れずに残した文字起こしは、やり直しのための一時置き。期限を過ぎたら消す。
-    func removeTranscripts(before date: Date) throws {
-        _ = try queue.write { db in try TranscriptRecord.filter(Column("at") < date).deleteAll(db) }
+    func refreshCallRecords(since date: Date) throws -> [UnconfirmedAgreements] {
+        try queue.write { db in
+            try TranscriptRecord.filter(Column("at") < date).deleteAll(db)
+            try UnconfirmedAgreements.filter(Column("at") < date).deleteAll(db)
+            return try UnconfirmedAgreements.order(Column("at").desc).fetchAll(db)
+        }
     }
 
     func record(_ outcome: CallOutcome) throws -> CallOutcome {

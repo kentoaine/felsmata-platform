@@ -13,6 +13,7 @@ struct ConfirmationQueue {
     let briefs: [BriefPrompt]
     let place: PlaceSuggestion?
     let calls: [PendingReview]
+    let agreements: [UnconfirmedAgreements]
     let introductions: [AgentIntroductionSession.Candidate]
     let context: [ContextItem]
     let inbox: [InboxItem]
@@ -21,7 +22,7 @@ struct ConfirmationQueue {
     let unsent: [TranscriptRecord]
 
     var count: Int {
-        let items = calls.reduce(0) { $0 + $1.items.count }
+        let items = calls.reduce(agreements.count) { $0 + $1.items.count }
         let suggestions = introductions.reduce(0) { $0 + $1.exchange.remaining }
         let prompts = (question == nil ? 0 : 1) + (place == nil ? 0 : 1)
         return items + suggestions + prompts + briefs.count + taskPrompts.count + context.count + inbox.count + recordings.count + team.count + unsent.count
@@ -56,6 +57,7 @@ struct ConfirmationQueue {
             place = nil
         }
         calls = store.pendingReviews
+        agreements = store.unconfirmedAgreements
         introductions = store.introductionCandidates
         context = store.intake.pending.filter { $0.id != question?.contextId }
         inbox = store.inbox

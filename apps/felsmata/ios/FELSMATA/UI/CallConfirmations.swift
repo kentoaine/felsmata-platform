@@ -1,5 +1,26 @@
 import SwiftUI
 
+struct UnconfirmedAgreementNotice: View {
+    @Environment(Store.self) private var store
+    let notice: UnconfirmedAgreements
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("合意した\(notice.titles.count)件を確認できませんでした")
+                .font(.headline)
+            ForEach(Array(notice.titles.enumerated()), id: \.offset) { _, title in
+                Text(verbatim: title).font(.body)
+            }
+            Button("確認した") { store.dismissAgreements(notice.id) }
+                .frame(minHeight: 44)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .card()
+        .privacySensitive()
+    }
+}
+
 struct PendingCallConfirmation: View {
     @Environment(Store.self) private var store
     @State private var session: CallSession?
