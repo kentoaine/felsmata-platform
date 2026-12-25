@@ -29,8 +29,10 @@ export function quietIntent(text: string): Intent {
   return "no";
 }
 
-const affirmative = /^(?:そうして|そうする|そうしよう|それにする|それでいこう|了承します|賛成|[分わ]かった|了解(?:です|しました)?|りょうかい|ok|オッケー|オーケー|おけ|いいです|(?:(?:それ|その(?:案|時間|時刻))で)?(?:いいよ|ええよ|ええわ|お願い(?:します)?)|(?:それ|その(?:案|時間|時刻))でいい(?:です)?|いいよお願い(?:します)?)$/iu;
-const unclear = /^(?:はいはい|大丈夫(?:です)?|いいね|それで|そうかも|そうかな|どうかな|たぶん|多分|(?:ちょっと)?迷う|(?:よく)?[分わ]からない|(?:うん|はい)?でも|(?:まあ)?いいけど|やっぱり)(?:\.{2,})?$/u;
+const affirmative = /^(?:そうして|そうする|そうしよう|それにする|それでいこう|了承します|賛成|[分わ]かった|了解(?:です|しました)?|りょうかい|ok|オッケー|オーケー|おけ|いいです|(?:(?:それ|その(?:案|時間|時刻))で)?(?:いいよ|ええよ|ええわ|お願い(?:します)?ね?)|(?:それ|その(?:案|時間|時刻))でいい(?:です)?|いいよお願い(?:します)?)$/iu;
+const unclear = /^(?:はいはい|大丈夫(?:です)?|いいね|それで|そうかも|そうかな|どうかな|たぶん|多分|(?:ちょっと)?迷う|(?:よく)?[分わ]からない|やっぱり|えっと|えーと)(?:\.{2,})?$/u;
+const hesitation = /^(?:(?:うん|はい|いいよ)?(?:\.{2,})?でも|(?:まあ)?いいけど)(?:(?:ちょっと|少し)?(?:不安|心配|迷う))?(?:\.{2,})?$/u;
+const tentative = /(?:の?かな|かも(?:しれない)?)$/u;
 
 function agrees(value: string) {
   return /^(?:はい|うん|うんうん|(?:はい|うん)大丈夫です)$/u.test(value) || affirmative.test(value.replace(/^(?:はい|うん)/u, ""));
@@ -40,14 +42,15 @@ export function asksAgain(text: string) {
   const value = replyText(text);
   const question = value.endsWith("?");
   const words = value.replace(/\?+$/u, "").replace(/^(?:えっ|えーと)(?=.)/u, "");
-  if (/^(?:う[ー〜~ぅ]+ん(?:どうしよう(?:かな)?)?|ええ|えっ?|(?:うん|はい)\.{2,}|もう一(?:度|回)(?:言って)?|なんて|何時(?:って|だっけ)?)$/u.test(words)) return true;
-  return question && (!words || agrees(words.replace(/ってこと$/u, "")) || unclear.test(words));
+  if (/^(?:う[ー〜~ぅ]+ん(?:(?:でも)?どうしよう(?:かな)?)?|ええ|えっ?|(?:うん|はい)\.{2,}|もう一(?:度|回)(?:言って)?|なんて|何時(?:って|だっけ)?)$/u.test(words)) return true;
+  return question && (!words || agrees(words.replace(/ってこと$/u, "").replace(tentative, "")) || unclear.test(words));
 }
 
 export function agreement(text: string): Intent {
   const value = replyText(text);
-  if (asksAgain(value) || unclear.test(value)) return "uncertain";
-  return agrees(value) ? "yes" : "no";
+  if (asksAgain(value) || unclear.test(value) || hesitation.test(value)) return "uncertain";
+  if (agrees(value)) return "yes";
+  return agrees(value.replace(tentative, "")) ? "uncertain" : "no";
 }
 
 const priorOffer = /^(?:(?:今|さっき)の(?:案)?|それ|この案|その案)(?:は|を)?(?:やっぱり?)?/u;
@@ -60,7 +63,7 @@ export function cancellation(text: string, consecutive: boolean): Intent {
   if (retract.test(action) || (consecutive && /^(?:いいえ|ううん|違う|ちがう)$/u.test(value))) return "yes";
   const words = action.replace(/\?+$/u, "");
   if (action !== value && /^(?:ちょっと|違う)$/u.test(words)) return "uncertain";
-  if (reconsider.test(words) || retract.test(words.replace(/(?:かな|かも(?:しれない)?)$/u, ""))) return "uncertain";
+  if (reconsider.test(words) || retract.test(words.replace(tentative, ""))) return "uncertain";
   return "no";
 }
 
@@ -81,7 +84,7 @@ const done = /^(?:もう|(?:つい)?さっき|とっくに|今|いま|全部|す
 
 export function availability(reply: string) {
   if (ready.test(reply)) return "ready";
-  const reason = reply.replace(situation, "");
+  const reason = reply.replace(/^(?:いいよ)?でも/u, "").replace(situation, "");
   if (busy.test(reason) || refusal.test(reason) || /^(?:今|いま)は?ちょっと$/u.test(reply)) return "declined";
   if (/^(?:やり|提出し|始め|終わらせ)たくない$/u.test(reason)) return "declined";
   if (condition.test(reason)) return "unwell";

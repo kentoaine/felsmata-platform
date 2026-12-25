@@ -60,12 +60,13 @@ export async function shortTurn(answer: Answer) {
   const index = call.tasks.findIndex(t => t.id === call.plan?.focus);
   const text = shortReply(history.latest, call.tasks[index]?.title);
   const { asked } = history;
+  const replyingToOffer = asked?.endsWith(CONFIRM_OFFER) || asked?.endsWith(CONFIRM_TIME);
   if (wantsToEnd(history.latest)) {
     closeShort(answer);
     return;
   }
   if (/^(?:いいえ|ううん|まだ|違う)$/u.test(text)) {
-    if (asked?.endsWith(CONFIRM_OFFER) || asked?.endsWith(CONFIRM_TIME)) {
+    if (replyingToOffer) {
       closeShort(answer, "分かった。");
       return;
     }
@@ -100,7 +101,7 @@ export async function shortTurn(answer: Answer) {
   }
   answer.record.stage = "ask";
   const requested = requestedTime(text, asked === TIME_QUESTION ? history.lines.at(-3)?.content : undefined);
-  if ((asked === TIME_QUESTION && !requested) || asked === doneQuestion || asked === QUIET_QUESTION) {
+  if (replyingToOffer || (asked === TIME_QUESTION && !requested) || asked === doneQuestion || asked === QUIET_QUESTION) {
     answer.say("いったん決めずにおこう。");
     return;
   }
