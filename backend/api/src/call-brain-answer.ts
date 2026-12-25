@@ -4,7 +4,7 @@ import type { CallCandidate } from "./call-brain-plan";
 import type { SystemTool } from "./call-brain-provider";
 import { contextSources, type TurnContext } from "./call-brain-session";
 import { closeShort, shortRemaining } from "./call-brain-short";
-import { ACKNOWLEDGE, CHECKING, checkSentence, GOODBYE, LATER } from "./call-brain-speech";
+import { ACKNOWLEDGE, CHECKING, checkSentence, GOODBYE, LATER, replacements } from "./call-brain-speech";
 import type { CallToolState } from "./call-brain-tools";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
@@ -42,9 +42,12 @@ export class Answer {
   };
   readonly clientTools: ClientTool[] = [];
   readonly sources: string[];
+  readonly utterances: string[];
+  #replacementSpoken = false;
 
   constructor(readonly input: TurnInput) {
-    this.sources = [...contextSources(input.call), ...input.history.lines.map(line => line.content)];
+    this.utterances = input.history.lines.filter(line => line.role === "user").map(line => line.content);
+    this.sources = [...contextSources(input.call), ...input.history.lines.filter(line => line.role === "assistant").map(line => line.content)];
     if (input.history.unknown) this.record.metrics.codes.push("unverified_history");
   }
 
@@ -66,17 +69,28 @@ export class Answer {
 
   sentence(value: string) {
     const started = Date.now();
-    const { text, code } = checkSentence(value, this.sources);
+    const { text, code } = checkSentence(value, this.utterances, this.sources);
     const { metrics } = this.record;
     metrics.checkMs += Date.now() - started;
     if (code) {
       metrics.replaced++;
       metrics.codes.push(code);
+      return;
     }
     if (!this.record.text.endsWith(text)) this.say(text);
   }
 
+  speakReplacement() {
+    if (this.#replacementSpoken) return;
+    const { codes } = this.record.metrics;
+    const code = (["health", "number", "unchecked"] as const).find(key => codes.includes(key));
+    if (!code) return;
+    this.say(replacements[code]);
+    this.#replacementSpoken = true;
+  }
+
   system(name: SystemTool, reason: string, id?: string, farewell = GOODBYE) {
+    this.speakReplacement();
     if (name === "end_call") this.say(farewell);
     if (this.input.request.systems.includes(name)) this.clientTools.push({ name, args: { reason }, id });
   }
@@ -100,6 +114,7 @@ export class Answer {
   }
 
   offer(candidate: CallCandidate) {
+    this.speakReplacement();
     this.acknowledge();
     this.say(candidate.speech);
     this.say(candidate.effect && this.input.request.canNote ? CONFIRM_OFFER : "この方向はどう？");

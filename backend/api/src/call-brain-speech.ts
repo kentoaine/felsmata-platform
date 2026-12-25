@@ -7,7 +7,6 @@ export const CHECKING = "…確かめますね... ";
 export const LATER = "アプリの『今日』で確かめられるよ。";
 export const GOODBYE = "うん、またね。";
 export const ACKNOWLEDGE = "うん、聞いとるよ。";
-const NOT_CHECKED = "その見通しは、まだ確かめられてないよ。";
 
 export function splitSentences(text: string) {
   const complete: string[] = [];
@@ -21,8 +20,8 @@ export function splitSentences(text: string) {
   return { complete, pending: text.slice(start) };
 }
 
-const numbers = /[\p{N}〇零一二三四五六七八九十百千万億兆壱弐参拾廿]|半(?:分|日|時間)|数(?:分|時間|日|週間)|[月火水木金土日]曜|[（(][月火水木金土日][）)]|今日|きょう|明日|あした|あす|明後日|あさって|昨日|きのう|今[朝夜晩週月年]|来[週月年]|週末|日付|午前|午後|正午|深夜|夕方|月末|月初/u;
-const kana = /(?:げつ|か|すい|もく|きん|ど|にち|[月火水木金土日])(?:ようび?|曜)|(?:れい|ぜろ|いち|に|さん|し|よ|よん|ご|ろく|ろっ|しち|なな|はち|はっ|く|きゅう|じゅう|じゅっ|いっ)(?:じ(?:かん|はん)?|ふん|ぷん|にち|がつ|[時分日月秒])|ついたち|ふつか|みっか|よっか|いつか|むいか|なのか|ようか|ここのか|とおか|はつか/u;
+const numbers = /[\p{N}〇零二三四五六七八九十百千万億兆壱弐参拾廿]|一(?!番|緒|人|歩|旦|応)|半(?:分|日|時間)|数(?:分|時間|日|週間)|[月火水木金土日]曜|[（(][月火水木金土日][）)]|今日|きょう|明日|あした|あす|明後日|あさって|昨日|きのう|今[朝夜晩週月年]|来[週月年]|週末|日付|午前|午後|正午|深夜|夕方|月末|月初/u;
+const kana = /(?:げつ|か|すい|もく|きん|ど|にち|[月火水木金土日])(?:ようび?|曜)|(?:れい|ぜろ|いち|に|さん|し|よ|よん|ご|ろく|ろっ|しち|なな|はち|はっ|く|きゅう|じゅう|じゅっ|いっ)(?:じ(?:かん|はん)?|ふん|ぷん|にち|がつ|[時日月秒]|分(?!け|か))|ついたち|ふつか|みっか|よっか|いつか(?!ら)|むいか|なのか|ようか|ここのか|とおか|はつか/u;
 const relativeDate = /きょう|あした|あす|あさって|しあさって|きのう|おととい|ほんじつ|らいしゅう|らいげつ|こんしゅう|こんや|ごぜん|しょうご|しゅうまつ|本日|翌日|明朝|再来|先週|隔週|平日|土日|祝日|翌週|来春|正午|時半|半時|未明/u;
 const englishTime = /\b(?:sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?\b|\b(?:am|pm|noon|midnight|minutes?|hours?|days?|today|tomorrow|tonight|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|half|quarter)\b/iu;
 
@@ -40,28 +39,61 @@ export function spokenTitle(text: string) {
   return unverifiedNumber(text) || !canQuoteTask(text) ? "作業" : subject(text);
 }
 
-export type SpeechViolation = "number" | "health" | "unchecked";
+export const replacements = {
+  health: "体調のことは決めつけずに聞くね。",
+  number: "時間や数字は、確かめてから言うね。",
+  unchecked: "もう少し聞かせて。",
+};
+export type SpeechViolation = keyof typeof replacements;
 const acknowledgements = new Set([
   "うん。", "そっか。", "なるほど。", "分かった。", "わかった。", "ありがとう。", "そうなんや。", "そうなんやね。", "聞いとるよ。",
 ]);
-const helpers = new Set(["感じ", "思う", "気", "何", "誰", "どこ", "いつ", "どう", "どれ", "する", "なる", "見直"]);
+const fixedQuestions = new Set([
+  "それでいい？", "いま話せる？", "ほかにある？", "ほかに気になることはある？", "もう少し話せそう？",
+  "そこをもう少し聞いてもいい？", "続けてもいい？", "それ、もう少し教えて？", "もう少し小さく分けてみる？", "一人でやる？",
+]);
+const helpers = new Set([
+  "感じ", "思う", "気", "何", "誰", "どこ", "いつ", "どう", "どれ", "する", "なる", "見直",
+  "場所", "順番", "方法", "最初", "最後", "理由", "相手", "作業", "内容", "部分", "自分", "気持", "一番", "一緒", "一人", "一歩", "一旦", "一応",
+]);
 const word = /\p{Script=Han}[\p{Script=Han}々]+|\p{Script=Katakana}[\p{Script=Katakana}ー]+/gu;
 const question = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+(?:\?|(?:かな|の|かいね|やろか|ですか)。?)$/u;
-const reflection = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+やね。$/u;
-const health = /貧血|ひんけつ|うつ(?:な[のん]|[やかだでのはがにっ?。、]|$)|発達障害|自律神経|低気圧|かふぇいん|くすり|びょうき|原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|寝[れよて]|飲[んめむ]|痛[いみ]/u;
+const interrogative = /(?:何|なに|どこ|どれ|誰|だれ|いつ(?!も))(?!か(?!ら|な[?。]?$))|なんで(?!も)|どんな|どの|どっち|どちら|どう(?!か(?!な[?。]?$)|も|せ|しても|にか|やら)/u;
+const leading = /やない|じゃない|ちゃう|のでは|んでは|ほうが(?:ええ|いい)|たら(?:どう|ええ)|しとこか|しておこうか|とく[ねよ]|てあげ|ても(?:ええ|いい)/u;
+const blame = /甘え|怠け|逃げ|言い訳|だらし|さぼ|やる気|本気|いい加減|情けな|ちゃんと/u;
+const reflection = /^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+?)(?:なん|ん|の)?やね。$/u;
+const health = /貧血|ひんけつ|うつ(?:な[のん]|[やかだでのはがにっ?。、]|$)|発達障害|自律神経|低気圧|かふぇいん|くすり|びょうき|原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|飲[んめむ]|痛[いみ]|眠|寝|食べ|疲|だる|しんど|つら|熱|咳|吐|酒|顔色|めんたる|すとれす/u;
 
-export function checkSentence(text: string, sources: readonly string[] = []): { text: string; code?: SpeechViolation } {
-  if (acknowledgements.has(text)) return { text };
-  if (unverifiedNumber(text)) return { text: NOT_CHECKED, code: "number" };
-  const line = compact(text).replace(/\p{Cf}/gu, "");
-  if (!suitableMemory(text) || !quotable(text) || health.test(hiragana(line))) {
-    return { text: "体調のことは決めつけずに聞くね。", code: "health" };
+function restates(body: string, utterances: readonly string[]) {
+  const chars = Array.from(body);
+  const heard = utterances.map(compact);
+  for (let extra = 0; extra <= 4; extra++) {
+    const length = chars.length - extra;
+    if (length < 4 && length < chars.length * 0.6) break;
+    for (let start = 0; start <= extra; start++) {
+      const rest = chars.slice(0, start).concat(chars.slice(start + length)).join("");
+      if (/[^\p{Script=Hiragana}]/u.test(rest)) continue;
+      const match = chars.slice(start, start + length).join("");
+      if (heard.some(line => line.includes(match))) return true;
+    }
   }
-  const unchecked = { text: NOT_CHECKED, code: "unchecked" } as const;
-  const asking = question.test(line);
-  if (line.length > 100 || (!asking && !reflection.test(line))) return unchecked;
-  const words = (line.match(word) ?? []).filter(w => !helpers.has(w));
-  if (!asking && !words.length) return unchecked;
-  if (words.some(w => !sources.some(source => compact(source).includes(w)))) return unchecked;
-  return { text: asking ? text.replace(/[。?？]?$/u, "？") : text };
+  return false;
+}
+
+export function checkSentence(text: string, utterances: readonly string[] = [], context: readonly string[] = []): { text: string; code?: SpeechViolation } {
+  if (acknowledgements.has(text) || fixedQuestions.has(text)) return { text };
+  const line = compact(text).replace(/\p{Cf}/gu, "");
+  const normalized = hiragana(line);
+  if (!suitableMemory(text) || !quotable(text) || health.test(normalized)) {
+    return { text: replacements.health, code: "health" };
+  }
+  if (unverifiedNumber(text)) return { text: replacements.number, code: "number" };
+  const unchecked = { text: replacements.unchecked, code: "unchecked" } as const;
+  if (line.length > 100 || blame.test(normalized) || leading.test(normalized)) return unchecked;
+  const body = reflection.exec(line)?.[1];
+  if (body) return restates(body, utterances) ? { text } : unchecked;
+  if (!question.test(line) || !interrogative.test(line)) return unchecked;
+  const sources = [...utterances, ...context].map(compact);
+  if (line.match(word)?.some(w => !helpers.has(w) && !sources.some(source => source.includes(w)))) return unchecked;
+  return { text: text.replace(/[。?？]?$/u, "？") };
 }

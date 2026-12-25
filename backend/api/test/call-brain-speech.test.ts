@@ -88,11 +88,11 @@ it("本人、文脈内の題名、承認済みの記憶、読み上げ済みの�
   session.opening = "下書きについて聞きたいんよ。";
   const { turn, records } = await liveCall(false, session);
   const model = vi.spyOn(globalThis, "fetch")
-    .mockResolvedValueOnce(modelText("発表の準備が進まんのやね。原稿はどこまで進んだ？図書館で読むの？"))
+    .mockResolvedValueOnce(modelText("発表の準備が進まんのやね。原稿はどこまで進んだ？図書館では何を読むの？"))
     .mockResolvedValueOnce(modelText("下書きはどう？予定表はどう？"));
   const first = human("発表の準備が進まない");
   const response = await turn(character(session.opening), first);
-  expect(response.text).toContain("発表の準備が進まんのやね。原稿はどこまで進んだ？図書館で読むの？");
+  expect(response.text).toContain("発表の準備が進まんのやね。原稿はどこまで進んだ？図書館では何を読むの？");
   const next = await turn(character(session.opening), first, character("予定表を見て"), human("どうしよう"));
   expect(next.text).toContain("下書きはどう？");
   expect(next.text).not.toContain("予定表");
