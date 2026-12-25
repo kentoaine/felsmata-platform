@@ -249,6 +249,21 @@ describe("OAuth の入口", () => {
     expect((await mcp(next.access_token, { jsonrpc: "2.0", id: 6, method: "ping" })).status).toBe(401);
   });
 
+  it.each(["schedule", "schedule context"])("接続時に初回確認の可否、iPhone の手順と許可の継続を示す %s", async scope => {
+    const clientId = await register("作業用AI");
+    const page = await call("/oauth/authorize?" + authorizeQuery(clientId, { scope }));
+    const html = await page.text();
+    expect(html).toContain("「AIと始める」");
+    expect(html).toContain("コードはAIに伝えないでください");
+    expect(html).toContain("今回の操作後も許可は続きます");
+    expect(html).toContain("「接続を確認」");
+    expect(html).toContain('aria-describedby="code-help"');
+    expect(html).not.toContain("autofocus");
+    expect(html).toContain(scope.includes("context") ? "初回確認では最大3件" : "この許可では初回確認や下準備はできません");
+    expect(html.includes("下準備の要約")).toBe(scope.includes("context"));
+    expect(html.indexOf("読み取れるもの")).toBeLessThan(html.indexOf('<form method="post"'));
+  });
+
   it("旧クライアントの prep は新たに schedule に同意したときだけ使える", async () => {
     const clientId = await register();
     const request = await openAuthorize(clientId, "AI エージェント", { scope: "prep" });
@@ -487,6 +502,68 @@ describe("登録とクライアント ID メタデータの戻り先", () => {
     const directives = response.headers.get("Content-Security-Policy")?.split("; ");
     expect(directives).toContain(status === 200 ? `form-action 'self' ${new URL(redirect).origin}` : "form-action 'none'");
     expect(await response.text()).toContain(status === 200 ? "「Cursor」" : "接続の依頼が正しくありません");
+  });
+});
+
+describe("ネイティブのMCP接続", () => {
+  const clientId = "https://work.example/oauth/client.json";
+  const loopback = "http://127.0.0.1";
+
+  function nativeClient(uri: string, applicationType = "native") {
+    vi.stubGlobal("fetch", fakeFetch(db, url => url === clientId ? Response.json({
+      client_id: clientId, client_name: "作業用AI", application_type: applicationType, redirect_uris: [uri],
+    }) : null));
+  }
+
+  async function authorizeNative(path: string) {
+    nativeClient(loopback + path);
+    const redirect = loopback + ":52381" + path;
+    const query = authorizeQuery(clientId, { redirect_uri: redirect, scope: "schedule context" });
+    const page = await call("/oauth/authorize?" + query);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("Content-Security-Policy")?.split("; ")).toContain("form-action 'self' " + loopback + ":52381");
+    const html = await page.text();
+    expect(html).toContain("暮らし・進め方・進行中の仕事の候補");
+    const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
+    db.offerPairing(PAIRING);
+    const approved = await approve(request);
+    expect(approved.status).toBe(303);
+    const target = new URL(approved.headers.get("Location") ?? "");
+    expect(target.origin + target.pathname).toBe(redirect);
+    const code = target.searchParams.get("code") ?? "";
+    return { code, fields: { client_id: clientId, redirect_uri: redirect } };
+  }
+
+  it.each(["/callback", "/callback/work-1"])("端末の認可で選んだポートを %s の応答と交換まで固定する", async path => {
+    const { code, fields } = await authorizeNative(path);
+    const issued = await exchange(code, fields);
+    expect(issued.status).toBe(200);
+    expect(await issued.json()).toMatchObject({ scope: "schedule context" });
+  });
+
+  it("承認後に別のポートを指定した交換を拒否し、その認可コードを無効にする", async () => {
+    const { code, fields } = await authorizeNative("/callback");
+    const changed = await exchange(code, { ...fields, redirect_uri: loopback + ":52382/callback" });
+    expect(changed.status).toBe(400);
+    expect(await changed.json()).toMatchObject({ error: "invalid_grant" });
+    expect((await exchange(code, fields)).status).toBe(400);
+  });
+
+  it.each([
+    [loopback + "/callback", loopback + ":52381/callback", "web"],
+    [loopback + ":1234/callback", loopback + ":52381/callback", "native"],
+    [loopback + "/callback", loopback + ":52381/callback/extra", "native"],
+    [loopback + "/callback", loopback + ":52381/callback?x=1", "native"],
+    [loopback + "/callback", loopback + ":52381/another/../callback", "native"],
+    [loopback + "/callback", "http://localhost:52381/callback", "native"],
+    [loopback + "/callback", loopback + ":0/callback", "native"],
+    ["https://work.example/callback", "https://work.example:52381/callback", "native"],
+  ])("登録と合わない戻り先では承認を開始しない (%#)", async (uri, redirect, kind) => {
+    nativeClient(uri, kind);
+    const page = await call("/oauth/authorize?" + authorizeQuery(clientId, { redirect_uri: redirect }));
+    expect(page.status).toBe(400);
+    expect(page.headers.get("Location")).toBeNull();
+    expect(db.calls.some(step => step.name === "fm_oauth_begin")).toBe(false);
   });
 });
 

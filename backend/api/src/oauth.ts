@@ -115,12 +115,21 @@ interface Client {
   id: string;
   name: string;
   redirectUris: string[];
+  native?: boolean;
+}
+
+function registeredRedirect(client: Client, requested: string): boolean {
+  if (client.redirectUris.includes(requested)) return true;
+  if (!client.native) return false;
+  const withoutListenerPort = requested.replace(/^(http:\/\/127\.0\.0\.1):[1-9]\d{0,4}(?=\/)/u, "$1");
+  return withoutListenerPort !== requested && client.redirectUris.includes(withoutListenerPort);
 }
 
 const registeredClient = z.object({ client_name: z.string(), redirect_uris: z.array(z.string()) }).nullable();
 const clientDocument = z.object({
   client_id: z.string(),
   client_name: z.string().min(1).max(200),
+  application_type: z.string().optional(),
   redirect_uris: z.array(z.string()).min(1).max(10),
 });
 
@@ -141,7 +150,10 @@ async function documentClient(clientId: string): Promise<Client | null> {
   if (!parsed.success || parsed.data.client_id !== clientId) return null;
   const accepted = parsed.data.redirect_uris.filter(validRedirectUri);
   if (!accepted.length) return null;
-  return { id: clientId, name: displayName(parsed.data.client_name) || url.hostname, redirectUris: accepted };
+  return {
+    id: clientId, name: displayName(parsed.data.client_name) || url.hostname,
+    redirectUris: accepted, native: parsed.data.application_type === "native",
+  };
 }
 
 function clientKind(clientId: string): "document" | "registered" | "unknown" {
@@ -287,7 +299,7 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
     client_kind: clientKind(query.client_id ?? ""), resource_param: query.resource !== undefined,
     offline_access: scopes.includes("offline_access"),
   };
-  if (!client || !redirect || !client.redirectUris.includes(redirectUri)) {
+  if (!client || !redirect || !registeredRedirect(client, redirectUri)) {
     return { ...failure(problemPage("request"), "unknown_client_or_redirect"), ...facts };
   }
   const state = query.state ?? null;
