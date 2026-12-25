@@ -21,6 +21,18 @@ struct TaskDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let brief = task.brief, !brief.statement.isEmpty || !brief.deliverable.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !brief.statement.isEmpty { Text(verbatim: brief.statement).font(.subheadline) }
+                    if !brief.deliverable.isEmpty {
+                        Label(brief.deliverable, systemImage: "flag")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(Theme.text2)
+                            .accessibilityLabel("できあがるもの、\(brief.deliverable)")
+                    }
+                }
+                .padding(.vertical, 8)
+                .privacySensitive()
+            }
             if let schedule = store.dayPlan(for: task) {
                 TaskDayPlanView(plan: schedule)
                     .padding(.vertical, 8)
@@ -44,7 +56,8 @@ struct TaskDetails: View {
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
                 if row.node.isAction && !row.node.done && !task.isDone,
-                   row.node.awaitingPreparation || row.node.preparation != nil || (row.id == next && task.preparation != nil) {
+                   row.node.preparationStatus != nil || row.node.awaitingPreparation || row.node.preparation != nil ||
+                   (row.id == next && task.preparation != nil) {
                     PreparationLink(node: row.node, general: row.id == next ? task.preparation : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)

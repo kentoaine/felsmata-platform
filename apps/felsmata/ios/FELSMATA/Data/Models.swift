@@ -17,6 +17,7 @@ struct TaskItem: Identifiable, Equatable {
     var tree = TaskTree([])
     var questions: [TaskQuestion] = []
     var preparation: Preparation?
+    var brief: TaskBrief?
 
     var nodes: [TaskNode] {
         get { tree.nodes }
@@ -202,7 +203,8 @@ enum TaskMapping {
             decomposeFailed: task.decomposeFailed ?? false,
             tree: TaskTree(nodes),
             questions: TaskQuestion.pending(task.fmTaskQuestions),
-            preparation: task.preparation)
+            preparation: task.preparation,
+            brief: task.brief)
     }
 
     static func inboxItem(_ task: TaskDTO) -> InboxItem? {

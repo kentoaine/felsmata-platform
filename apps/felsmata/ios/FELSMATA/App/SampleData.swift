@@ -179,7 +179,11 @@ actor SampleServer {
             if method == "PATCH" { tasks.update(at: found, patch: try APIClient.decoder.decode(TaskPatch.self, from: body)) }
             if method == "POST" {
                 guard tasks.rows[found].status == "open" else { return try reply(["error": "task_changed"], status: 409) }
-                if parts.last == "decompose" { tasks.decompose(at: found) }
+                if parts.last == "decompose" {
+                    struct Input: Decodable { let assumptions: [String]? }
+                    let input = try APIClient.decoder.decode(Input.self, from: body)
+                    tasks.decompose(at: found, assumptions: input.assumptions)
+                }
                 if parts.last == "nodes" {
                     let input = try APIClient.decoder.decode(NewTaskNode.self, from: body)
                     do {

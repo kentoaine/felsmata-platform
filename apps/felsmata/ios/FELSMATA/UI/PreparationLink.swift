@@ -6,7 +6,11 @@ struct PreparationLink: View {
     @State private var showing = false
 
     var body: some View {
-        if node.awaitingPreparation {
+        if let status = node.preparationStatus {
+            Label(status, systemImage: node.prepStatus == "returned" ? "checkmark.circle" : "clock")
+                .font(.footnote)
+                .foregroundStyle(Theme.text2)
+        } else if node.awaitingPreparation && node.prepStatus == nil {
             Label("下準備を依頼済み・資料は未着", systemImage: "clock")
                 .font(.footnote)
                 .foregroundStyle(Theme.text2)

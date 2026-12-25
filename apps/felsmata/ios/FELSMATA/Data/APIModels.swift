@@ -85,6 +85,7 @@ struct TaskDTO: Codable, Equatable, Identifiable {
     var quantity: Int?
     /// どの行動にも付いていない下準備。
     var preparation: Preparation?
+    var brief: TaskBrief?
 }
 
 struct MeResponse: Codable {

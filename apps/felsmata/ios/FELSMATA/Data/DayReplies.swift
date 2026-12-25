@@ -30,6 +30,7 @@ final class DayReplies {
 
     private(set) var today = Today()
     private(set) var queue: [Reaction] = []
+    private(set) var confirmedBriefs: [UUID: Data] = [:]
     /// 理由を選べるように、まだ送らずに持っている「今は無理」。
     private(set) var awaitingReason: Reaction?
     /// 計画を作り直しているあいだ、押した時のカードを動かさない。
@@ -46,6 +47,7 @@ final class DayReplies {
         var today: Today
         var queue: [Reaction]
         var awaitingReason: Reaction?
+        var confirmedBriefs: [UUID: Data]?
     }
 
     init(owner: UUID?, defaults: UserDefaults = .standard) {
@@ -54,13 +56,20 @@ final class DayReplies {
         guard let key, let data = defaults.data(forKey: key),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         today = saved.today
+        confirmedBriefs = saved.confirmedBriefs ?? [:]
         queue = saved.queue + [saved.awaitingReason].compactMap { $0 }
     }
 
     private func save() {
         guard let key else { return }
-        let saved = Saved(today: today, queue: queue, awaitingReason: awaitingReason)
+        let saved = Saved(today: today, queue: queue, awaitingReason: awaitingReason, confirmedBriefs: confirmedBriefs)
         if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: key) }
+    }
+
+    func accept(_ prompt: ConfirmationQueue.BriefPrompt, openTasks: Set<UUID>) {
+        confirmedBriefs = confirmedBriefs.filter { openTasks.contains($0.key) }
+        confirmedBriefs[prompt.taskID] = prompt.id
+        save()
     }
 
     /// 計画日が変わっていれば、昨日の返事を消す。
@@ -174,6 +183,7 @@ final class DayReplies {
     /// 端末に置いた返事を消す。
     func clear() {
         today = Today()
+        confirmedBriefs = [:]
         queue = []
         awaitingReason = nil
         note = nil

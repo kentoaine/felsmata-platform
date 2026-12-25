@@ -47,6 +47,17 @@ enum SampleScene: String, CaseIterable {
         rows[0].plannedAt = nil
         rows[0].dueAt = self == .night ? tomorrow : tomorrow.addingTimeInterval(2 * 86_400)
         rows[1].dueAt = tomorrow.addingTimeInterval(self == .short ? 0 : 3 * 86_400)
+        if self == .firstPlan {
+            rows[0].brief = TaskBrief(statement: "実験の流れを発表用にまとめる。", deliverable: "共有用の発表資料",
+                                      assumptions: ["初めて聞く人向けに、スライドは5枚にする"])
+            rows[1].brief = TaskBrief(statement: "実験結果と考察を提出できる形にする。", deliverable: "図入りのレポート", assumptions: [])
+            rows[1].fmTaskNodes?[0].prepRequested = true
+            rows[1].fmTaskNodes?[0].prepStatus = "requested"
+            rows[1].fmTaskNodes?[1].prepRequested = true
+            rows[1].fmTaskNodes?[1].prepStatus = "received"
+            rows[1].fmTaskNodes?[2].prepStatus = "returned"
+            rows[1].fmTaskNodes?[2].preparation = Preparation(summary: "表には単位を、図には番号と短い説明を添える。")
+        }
         if self == .long {
             rows[0].title = "模擬試験"
             rows[0].fmTaskNodes = [TaskNode(id: UUID(), title: "通しで解く", isAction: true, position: 0, minutes: 90, splittable: false)]

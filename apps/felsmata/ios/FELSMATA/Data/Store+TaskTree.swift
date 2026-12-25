@@ -25,6 +25,7 @@ enum TaskTreeEdit {
     case edit(UUID, TaskNodePatch)
     case delete(UUID)
     case decompose
+    case revise(TaskBrief, assumptions: [String])
     case answer(UUID, TaskQuestion.Answer)
 
     func validate(in tree: TaskTree, isDone: Bool, decomposeFailed: Bool = false, questions: [TaskQuestion] = []) throws {
@@ -83,6 +84,8 @@ enum TaskTreeEdit {
             return try await api.get(path)
         case .decompose:
             return try await api.send("POST", path + "/decompose", ["force": true])
+        case .revise(_, let assumptions):
+            return try await api.send("POST", path + "/decompose", ["assumptions": assumptions])
         case let .answer(id, answer):
             let endpoint = path + "/questions/\(id.uuidString)/answer"
             switch answer {
@@ -159,6 +162,12 @@ extension Store {
         defer { editingTrees.remove(taskID) }
         await waitForProgress(in: taskID)
         guard let current = task(taskID) else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+        if case let .revise(original, assumptions) = edit {
+            guard current.brief == original else { throw APIClient.Failure.server(status: 409, code: "task_changed") }
+            guard original.canRevise(with: assumptions, retry: current.decomposeFailed) else {
+                throw APIClient.Failure.server(status: 400, code: "invalid_input")
+            }
+        }
         try edit.validate(in: current.tree, isDone: current.isDone, decomposeFailed: current.decomposeFailed,
                           questions: current.questions)
         if case let .edit(_, patch) = edit, patch.prepRequested == true, !canQueuePreparation {
@@ -166,6 +175,9 @@ extension Store {
         }
         do {
             let response = try await edit.save(in: taskID, api: api)
+            if case .revise = edit, response.id != taskID || response.status != "open" {
+                throw APIClient.Failure.server(status: 409, code: "task_changed")
+            }
             if case let .edit(id, patch) = edit, let requested = patch.prepRequested {
                 guard response.id == taskID, response.status == "open",
                       let node = response.fmTaskNodes?.first(where: { $0.id == id }),
