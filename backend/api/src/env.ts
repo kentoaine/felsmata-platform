@@ -1,4 +1,5 @@
 import type { CallScheduler } from "./scheduler";
+import type { CallBrain } from "./call-brain";
 
 export interface Env {
   SLACK_CLIENT_ID?: string;
@@ -45,6 +46,7 @@ export interface Env {
   NOTION_CLIENT_ID?: string;
   NOTION_CLIENT_SECRET?: string;
   CALL_SCHEDULER: DurableObjectNamespace<CallScheduler>;
+  CALL_BRAIN?: DurableObjectNamespace<CallBrain>;
   OAUTH_LIMITER: RateLimit;
   OAUTH_CODE_HMAC_KEY: string;
   GROUP_LIMITER: RateLimit;

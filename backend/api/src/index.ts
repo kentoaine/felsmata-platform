@@ -10,6 +10,7 @@ import { HttpError } from "./http";
 import { catchUpMemoryIndex } from "./memory-background";
 import { oauth } from "./oauth";
 import { calls } from "./routes/calls";
+import { callBrain } from "./routes/call-brain";
 import { context } from "./routes/context";
 import { focusSessions } from "./routes/focus-sessions";
 import { groupLoad } from "./routes/group-load";
@@ -38,6 +39,7 @@ import { expireActionReactions } from "./connector-service";
 import { sweepConversations } from "./voice-cleanup";
 
 export { CallScheduler } from "./scheduler";
+export { CallBrain } from "./call-brain";
 
 const groupApi = new Hono<AppEnv>()
   .route("/", groupLoad)
@@ -105,6 +107,7 @@ export const app = new Hono<AppEnv>()
   .route("/", notionCallback)
   .route("/", lineWebhook)
   .route("/slack", slackWebhook)
+  .route("/", callBrain)
   .route("/v1", v1)
   .onError((error, c) => {
     if (error instanceof HttpError) return c.json({ error: error.code }, error.status);

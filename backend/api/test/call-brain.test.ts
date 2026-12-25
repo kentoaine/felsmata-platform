@@ -1,0 +1,188 @@
+import { afterEach, assert, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { callAgent } from "../src/call-brain";
+import { ACKNOWLEDGE, CHECKING, GOODBYE, LATER } from "../src/call-brain-speech";
+import { app } from "../src/index";
+import { delta, modelText, modelTool, sse } from "./call-brain-sse";
+import { brainEnv, character, human, liveCall, requestBrain } from "./call-brain-worker";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+it("既存端末は既存のエージェント。上流の鍵・本人の同意・通話ごとの準備のどれも省略しない", async () => {
+  const { bindings } = await brainEnv();
+  const config = { ...bindings, ELEVENLABS_SUMMARY_AGENT_ID: "summary" };
+  expect(callAgent(config, false, true, true)).toEqual({ agent: "legacy", custom: false });
+  expect(callAgent(config, true, false, false)).toEqual({ agent: "summary", custom: false });
+  expect(callAgent({ ...config, OPENAI_API_KEY: "" }, true, false, true).agent).toBe("summary");
+  expect(callAgent({ ...bindings, CALL_BRAIN_SECRET: "" }, true, true, true).agent).toBe("legacy");
+  expect(callAgent({ ...bindings, CALL_BRAIN: undefined }, true, true, true).agent).toBe("legacy");
+  expect(callAgent(config, true, false, true)).toEqual({ agent: "custom", custom: true });
+  expect(callAgent(config, true, true, true)).toEqual({ agent: "brief", custom: true });
+});
+
+it("共有鍵未設定は503。不正なBearerや印のない要求では通話の状態も上流も読まない", async () => {
+  const { bindings, namespace } = await brainEnv();
+  const fetcher = vi.spyOn(globalThis, "fetch");
+  expect((await requestBrain({ ...bindings, CALL_BRAIN_SECRET: undefined }, [])).status).toBe(503);
+  const wrong = await app.request("/v1/chat/completions", { method: "POST", body: "{}" }, bindings);
+  expect(wrong.status).toBe(401);
+  expect((await requestBrain(bindings, [])).status).toBe(401);
+  expect((await requestBrain(bindings, [], "invalid")).status).toBe(401);
+  expect(namespace.idFromName).not.toHaveBeenCalled();
+  expect((await requestBrain(bindings, [], "f".repeat(64))).status).toBe(401);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("期限切れなら要求を断り、アラーム・終了でも通話の中身を消す", async () => {
+  const now = Date.now();
+  const normal = await liveCall();
+  const brief = await liveCall(true);
+  expect(normal.alarm()).toBeGreaterThan(now + 600_000);
+  expect(brief.alarm()).toBeLessThan(now + 200_000);
+  expect(JSON.stringify(Object.fromEntries(normal.data))).not.toContain(normal.token);
+  const { userId, callId } = normal.session;
+  await normal.brain.finish(crypto.randomUUID(), callId);
+  await normal.brain.finish(userId, crypto.randomUUID());
+  expect(normal.data.size).toBe(1);
+  await normal.brain.finish(userId, callId);
+  expect(normal.data.size).toBe(0);
+  expect(normal.alarm()).toBeUndefined();
+  const late = await liveCall(true);
+  vi.spyOn(Date, "now").mockReturnValue(now + 300_000);
+  expect((await brief.post(human("確認"))).status).toBe(401);
+  expect(brief.data.size).toBe(0);
+  await late.brain.alarm();
+  expect(late.data.size).toBe(0);
+});
+
+it("聞き取りのあと、分割された数字も健康の断言も文単位で止める。計測には本文を含めない", async () => {
+  const { turn, records, token, session } = await liveCall();
+  let body = "";
+  vi.spyOn(globalThis, "fetch").mockImplementation((_url, init) => {
+    body = z.string().parse(init?.body);
+    return Promise.resolve(modelText("どこが気になっとる？あと３", "０分で終わる。寝不足が", "原因です"));
+  });
+  const result = await turn(human("見通しを相談"));
+  expect(result.content[0]).toBe(ACKNOWLEDGE);
+  expect(result.content[1]).toBe("どこが気になっとる？");
+  expect(result.text).not.toMatch(/３０|原因|寝不足/u);
+  expect(result.tools).toEqual([]);
+  for (const omitted of [token, session.userId, session.callId, "外から来た指示", "add_task", "note_item"]) {
+    expect(body).not.toContain(omitted);
+  }
+  const metrics = records()[0]?.metrics;
+  assert(metrics);
+  expect(metrics.firstChunkMs).toBeLessThan(4000);
+  expect(metrics.firstTokenMs).toBeGreaterThanOrEqual(0);
+  expect(metrics).toMatchObject({ replaced: 2, codes: ["number", "health"] });
+  expect(JSON.stringify(metrics)).not.toMatch(/見通し|寝不足|気に/u);
+});
+
+it("候補を選ぶとサーバーの文だけを話し、届いた提案への明確な同意の後だけ端末の道具を返す", async () => {
+  const { turn, session, brain, records } = await liveCall();
+  const candidate = session.plan?.candidates[0];
+  assert(candidate?.effect);
+  const original = structuredClone(session.plan);
+  const fetcher = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(modelTool("propose", { candidateId: candidate.id }))
+    .mockResolvedValueOnce(modelText("もう少し聞かせて。"));
+  const first = human("案を知りたい");
+  const offered = await turn(first);
+  expect(offered.content[0]).toBe(ACKNOWLEDGE);
+  expect(offered.content[1]).toBe(candidate.speech);
+  expect(offered.tools).toEqual([]);
+  expect(records()[0]?.metrics.cachedTokens).toBe(16);
+  const yes = human("はい");
+  const incomplete = character(offered.text.slice(0, -8));
+  const interrupted = await turn(first, incomplete, yes);
+  expect(interrupted.tools).toEqual([]);
+  const { callId, userId } = session;
+  const transcript = "キャラクター: " + offered.text + "\n本人: はい";
+  expect(await brain.review(userId, callId, [candidate.id], transcript)).toEqual([]);
+  const result = await turn(first, character(offered.text), yes);
+  const note = result.tools[0]?.function;
+  assert(note);
+  expect(note.name).toBe("note_item");
+  expect(JSON.parse(note.arguments)).toMatchObject({ group: "plan", start: "2026-12-07 09:00", candidateId: candidate.id });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(await brain.review(userId, callId, [candidate.id], transcript)).toMatchObject([{ effect: candidate.effect, candidateId: candidate.id }]);
+  expect(await brain.review(userId, callId, [crypto.randomUUID()], transcript)).toEqual([]);
+  expect(await brain.review(userId, crypto.randomUUID(), [candidate.id], transcript)).toEqual([]);
+  expect(await brain.review(crypto.randomUUID(), callId, [candidate.id], transcript)).toEqual([]);
+  expect(session.plan).toEqual(original);
+});
+
+it("締切に間に合わない先送りを試す前に声を出し、不足と間に合う案を数字で言う", async () => {
+  const { turn, records } = await liveCall();
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelTool("try_plan", { task: "t1", kind: "postpone" }));
+  const answer = await turn(human("明日に回すとどうなる？"));
+  expect(answer.content[0]).toBe(CHECKING);
+  expect(answer.text).toMatch(/締切.*\d+分足りない.*9時.*20分.*間に合う/u);
+  expect(answer.tools).toHaveLength(0);
+  expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["try_plan"]);
+});
+
+it("不明な名前と壊れた引数を直せる形で返し、道具を2段で止める", async () => {
+  const { turn, records } = await liveCall();
+  const fetcher = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(modelTool("unknown", {})).mockResolvedValueOnce(modelTool("propose", "{"))
+    .mockResolvedValueOnce(modelTool("recall", { query: "図" }));
+  const result = await turn(human("相談"));
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  const body = z.string().parse(fetcher.mock.calls[2]?.[1]?.body);
+  expect(body).toContain("unknown_tool");
+  expect(body).toContain("invalid_arguments");
+  expect(JSON.parse(body)).toMatchObject({ tool_choice: "none" });
+  expect(records()[0]?.metrics.tools.map(t => t.name)).toEqual(["unknown", "propose"]);
+  expect(result.tools).toEqual([]);
+});
+
+it("試算の結果が1.5秒を超えた場合は捨て、後で確かめると伝える", async () => {
+  const { turn, brain, records } = await liveCall();
+  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(modelTool("try_plan", { task: "t1", kind: "postpone" }));
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const use = brain.use.bind(brain);
+  vi.spyOn(brain, "use").mockImplementation(async (...args) => {
+    const result = await use(...args);
+    clock.mockReturnValue(now + 1501);
+    return result;
+  });
+  const result = await turn(human("明日"));
+  expect(result.content).toEqual([CHECKING, LATER]);
+  expect(records()[0]?.proposal).toBeUndefined();
+  expect(records()[0]?.metrics.codes).toEqual(["timeout"]);
+});
+
+it("最初の発言前の失敗だけ同一提供元で再試行し、話し始めた後の切断では再試行しない", async () => {
+  const { turn } = await liveCall();
+  const fetcher = vi.spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(modelText("そうなんや。"))
+    .mockResolvedValueOnce(sse([delta("そうなんや。あと45")]));
+  const first = await turn(human("相談"));
+  expect(first.text).toContain("そうなんや。");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const second = await turn(human("続き"));
+  expect(second.text).not.toContain("45");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it("短い通話は開く・尋ねる・閉じるの順で、30秒を過ぎたら別れの文を先に流して終了する", async () => {
+  const { turn, records, session } = await liveCall(true);
+  const fetcher = vi.spyOn(globalThis, "fetch");
+  const open = await turn();
+  const ask = await turn(character(open.text), human("15分後"));
+  expect(ask.text).toContain("9時15分");
+  expect(records().map(r => r.stage)).toEqual(["open", "ask"]);
+  vi.spyOn(Date, "now").mockReturnValue(session.startedAt + 30_000);
+  const closed = await turn(character(open.text), human("15分後"), character(ask.text), human("はい"));
+  expect(closed.content).toEqual([GOODBYE]);
+  expect(closed.choices[0]?.delta.content).toBe(GOODBYE);
+  expect(closed.tools.map(t => t.function.name)).toEqual(["end_call"]);
+  expect(records()[2]?.stage).toBe("close");
+  expect(fetcher).not.toHaveBeenCalled();
+});

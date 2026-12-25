@@ -23,6 +23,18 @@ export interface CallSession extends PreparedCall {
   startedAt: number;
   expiresAt: number;
 }
+export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
+  plan?: Omit<CheckedPlan, "engine">;
+  timeZone?: string;
+};
+
+export function turnContext(call: CallSession): TurnContext {
+  const { kind, short, summary, opening, known, plan, tasks, startedAt, expiresAt } = call;
+  return {
+    kind, short, summary, opening, known, tasks, startedAt, expiresAt, timeZone: plan?.engine.timeZone,
+    plan: plan && { candidates: plan.candidates, focus: plan.focus, verified: plan.verified },
+  };
+}
 
 function safeProjection(source: CallProjection, title: (text: string) => string): CallProjection {
   const { engine } = source;
@@ -53,6 +65,14 @@ export function prepareCall(input: CallContextInput, args: {
   const history = args.history?.map(row => ({ ...row, step: row.step && { title: title(row.step.title) } }));
   const projection = source && safeProjection(source, title);
   const plan = projection && (custom || short === "at_risk") ? checkedPlan(projection) : undefined;
+  if (plan?.verified && projection) {
+    const { next, outlooks } = projection.decision;
+    if (short === "at_risk") plan.focus = outlooks.find(o => o.outlook === "short" || o.outlook === "overdue")?.taskId;
+    if (short === "before_event") {
+      const start = Math.min(...input.plan.events.filter(e => !e.noTaskOnly).map(e => Date.parse(e.start)).filter(at => at > plan.engine.now));
+      if (!Number.isFinite(start) || !("block" in next) || next.block.end > start) plan.focus = undefined;
+    }
+  }
   const summary = summarizeCall({ kind, shortCallKind: short, events: input.plan.events, projection, history, plan });
   const opening = short ? summary : kind === "evening" ? summary + "この先、調整したいところはある？"
     : custom && kind !== "manual" ? summary + "ここから何か変えたい？" : args.opening;
@@ -68,7 +88,7 @@ export function prepareCall(input: CallContextInput, args: {
   };
 }
 
-export function preparedContext(call: PreparedCall) {
+export function preparedContext(call: Pick<PreparedCall, "kind" | "summary" | "known" | "tasks"> & Pick<TurnContext, "plan">) {
   const { kind, summary, plan, known, tasks } = call;
   const taskRefs = new Map(tasks.map(({ id }, i) => [id, "t" + String(i + 1)]));
   const relevant = new Set(plan?.candidates.flatMap(c => c.taskId));

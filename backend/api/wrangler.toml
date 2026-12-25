@@ -62,6 +62,14 @@ simple = { limit = 5, period = 60 }
 name = "CALL_SCHEDULER"
 class_name = "CallScheduler"
 
+[[durable_objects.bindings]]
+name = "CALL_BRAIN"
+class_name = "CallBrain"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["CallScheduler"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["CallBrain"]
