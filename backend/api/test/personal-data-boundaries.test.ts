@@ -21,6 +21,10 @@ const titles = [
   "Adobe Premiere で編集する", "Notion に議事録を書く", "TOEIC の単語を覚える", "Microsoft Teams の会議に出る", "After Effects でテロップを入れる",
   "GitHub Actions のワークフローを直す", "お客様向けの提案資料を作る", "源氏物語の課題を読む",
   "ゼミの発表スライドを木曜までに作る", "見出しを先に決めてから本文を書く", "平日の朝は集中しやすい",
+  "token refresh の実装", "password reset の手順をまとめる", "Authorization header を付ける", "secret manager に移行する",
+  "signature verification を実装する", "API key rotation の手順を書く", "MS Word でレポートを書く", "MS Teams の会議に出る", "DR site の切り替え訓練",
+  "試薬の在庫を確かめる", "農薬の規格を調べる", "火薬の歴史を調べる", "薬品の一覧を作る", "薬学概論のレポートを書く",
+  "薬理のノートを清書する", "病理学のノートをまとめる", "健康科学の課題を出す",
 ];
 
 function permitted(text: string) {
@@ -66,10 +70,13 @@ const conditions = [
   "かぜでねつがあってずつうがする", "bad cough and nausea today", "migraine and asthma flare",
   "scheduled surgery and prescription refill", "experiencing burnout and adhd focus issues",
   "heavy period and menstruation cramps", "体_調が悪く心_拍が高い", "h.e.a.r.t rate and f.e.v.e.r",
+  "インフルエンザで休む", "内科を受診する", "不安で眠れない", "ストレスがたまっている", "気分が落ち込む",
+  encodeURIComponent("頭が痛い"), "かぜ気味なので早く寝る", "薬をもらう", "病院に行く", "看病", "試薬を片づけてから薬をもらう",
 ];
 
 it.each(conditions)("符号化や区切りを含む体調の話を検索・確認候補・外部の一覧に出さない %#", text => {
   expect(mentionsPersonalCondition(text)).toBe(true);
+  expect(suitableMemory(text)).toBe(false);
   expect(permitted(text)).toEqual([false, false, false]);
 });
 
@@ -92,6 +99,7 @@ it.each([
   "アレルギー", "処方", "下痢", "嘔吐", "手術", "入院", "妊娠", "つわり", "cough", "nausea", "migraine", "asthma", "surgery", "prescription",
   encodeURIComponent("発熱"), encodeURIComponent("咳が出る"), "測定した心拍", "h.e.a.r.t rate",
 ])("病名や受診・症状を単独でも検出する %#", text => {
+  expect(suitableMemory(text)).toBe(false);
   expect(permitted(text)).toEqual([false, false, false]);
 });
 
@@ -100,6 +108,7 @@ it.each([
   "Google Docs", "PROJECT PLAN", "学籍番号の確認", "認証情報を用意する", "パスワード の管理方法", "API key を用意する",
   "問1-2-3", "１２３４５６７", "サーバーの調子を調べる", "研究費の見積もりを取る", "a period of time",
   "起動手順と設定項目（トークンは環境変数で渡す）を README に書く",
+  "password letmein", "password abcdefghijklmno", "Dr. site", "dr. Example", "MS. Example",
 ])("敬称・住所・値・体調に似た一般語を残す %#", text => {
   expect(containsPersonalData(text)).toBe(false);
   expect(permitted(text)).toEqual([true, true, true]);
@@ -112,6 +121,8 @@ it.each([
   "090~1234~5678", "4111、1111、1111、1111", "4111~1111~1111~1111", "4111•1111•1111•1111",
   "AIza" + "x".repeat(35), "ASIA" + "Y".repeat(16), "whsec_" + "x".repeat(32), "pk_live_" + "y".repeat(24), "sbp_" + "z".repeat(32),
   "トークンはabc123", "token は abc123", "user id は abc123", "パスワードを確認し、認証コードは123456",
+  "password hunter2", "token: abc123xyz", "api_key=sk-abc123", "token#fixture", "password abcdefghijklmnop",
+  "user id fixture_value", "token abc+def", "secret abc/def", "api key abc=", "Dr. Stone", "Mr. Children", "Mrs. Ficta", "Miss Ficta",
 ])("敬称・氏名欄・値・住所の手掛かりがあれば止める %#", text => {
   expect(containsPersonalData(text)).toBe(true);
   expect(permitted(text)).toEqual([false, false, false]);
