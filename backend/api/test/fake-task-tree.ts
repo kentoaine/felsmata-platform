@@ -68,7 +68,8 @@ export function fakeReplaceTree(task: TaskWithTree | undefined, body: unknown) {
   for (const n of nodes) {
     const { key, parent_key, title, after, ...properties } = n;
     const parent = parent_key ? ids.get(parent_key) ?? null : n.parent_id;
-    fakeNode(task, title, { ...properties, id: ids.get(key), parent_id: parent, after_ids: after?.map(id => ids.get(id) ?? id) });
+    const dependencies = after ? { after_ids: after.map(id => ids.get(id) ?? id) } : {};
+    fakeNode(task, title, { ...properties, id: ids.get(key), parent_id: parent, ...dependencies });
   }
   task.kind = change.p_kind;
   task.quantity = change.p_quantity;
