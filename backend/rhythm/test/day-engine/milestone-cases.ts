@@ -1,12 +1,8 @@
 import { estimateCapacity, projectCapacity, type Demand } from "../../src/index.js";
-import { action, at, day, input, task, window } from "./fixtures.js";
+import { action, at, day, input, seededDraw, task, window } from "./fixtures.js";
 
 export function milestoneCase(seed: number, single: boolean) {
-  let state = Math.imul(7919, seed);
-  const draw = (n: number) => {
-    state = (Math.imul(1_664_525, state) + 1_013_904_223) >>> 0;
-    return Math.floor(state / 2 ** 32 * n);
-  };
+  const draw = seededDraw(Math.imul(7919, seed));
   const capacity = estimateCapacity({
     version: 1, sleep: { nights: 14, lastNight: 30 + draw(41), debt: 30 + draw(31), regularity: 60 },
   });

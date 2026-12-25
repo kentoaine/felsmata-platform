@@ -1,6 +1,7 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
-import { legacyCapacity, projectSchedule } from "../../src/index.js";
+import { legacyCapacity, projectSchedule, projectWork } from "../../src/index.js";
 import { baseline, beforeP4, loadBaseline, loadBeforeP4, loadP1, p1 } from "./baseline.js";
+import { compareLegacy, inversions } from "./comparisons.js";
 import { currentWeek, original, replay, scenarios } from "./friday.js";
 
 function row(name: string, result: ReturnType<typeof replay> | ReturnType<typeof currentWeek>) {
@@ -17,7 +18,8 @@ function row(name: string, result: ReturnType<typeof replay> | ReturnType<typeof
   };
 }
 
-const before = replay(loadBaseline(), undefined, original);
+const legacy = loadBaseline();
+const before = replay(legacy, undefined, original);
 const compatible = replay((input, rest) => projectSchedule({
   ...input, days: input.days.map((day, i) => ({ ...day, capacity: legacyCapacity({ rest: i === 0 ? rest : "unknown" }) })),
 }), undefined, original);
@@ -41,3 +43,11 @@ process.stdout.write("締切前24時間の割合は総必要分数が分母。�
 process.stdout.write("作業量は分。変更量は日を移した分を一度だけ数え、未配置への出入りを内数で示す。main は翌日以降の余力の仮定も異なる。\n");
 process.stdout.write("余裕は月曜時点の工程順（日）。完全解消率は週内に不足したタスクのうち、完全に解ける案が1度でも出た割合。不足なし・未対応は —。\n");
 process.stdout.write("部分改善案は各朝に不足を減らせるが解消できない案の延べ件数。提案は実行に反映しない。\n");
+const { withOptions, withMilestones } = compareLegacy(legacy);
+process.stdout.write(`旧入力200件で既存の欄はすべて一致。代替案あり${String(withOptions)}件、中間期限あり${String(withMilestones)}件。\n`);
+process.stdout.write("各400件で中間期限の逆転を調べる。1工程でも該当した入力を1件と数える。\n");
+console.table([true, false].flatMap(single => {
+  const tasks = single ? "単一" : "複数";
+  return [{ 条件: tasks + " 修正前", ...inversions(reference.projectWork, single) },
+    { 条件: tasks + " 修正後", ...inversions(projectWork, single) }];
+}));

@@ -1,14 +1,10 @@
 import { deepStrictEqual } from "node:assert/strict";
 import { expect, it } from "vitest";
 import { compareAnswers, estimateCapacity, projectCapacity, projectSchedule } from "../../src/index.js";
-import { action, at, day, input, minute, task, window } from "./fixtures.js";
+import { action, at, day, input, minute, seededDraw, task, window } from "./fixtures.js";
 
 function contest(seed: number) {
-  let state = seed;
-  function draw(n: number) {
-    state = (Math.imul(1_664_525, state) + 1_013_904_223) >>> 0;
-    return Math.floor(state / 2 ** 32 * n);
-  }
+  const draw = seededDraw(seed);
   return {
     first: 60 + 5 * draw(12), second: 70 + 5 * draw(22),
     today: 100 + 5 * draw(25), morning: 95 + 5 * draw(28), evening: 175 + 5 * draw(25),

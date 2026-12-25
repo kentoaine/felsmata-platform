@@ -6,14 +6,10 @@ import {
 } from "../../src/index.js";
 import { planningDays } from "../../src/day-engine/bands.js";
 import { deadlines } from "../../src/day-engine/deadlines.js";
-import { action, at, day, input, minute, task, window } from "./fixtures.js";
+import { action, at, day, input, minute, seededDraw, task, window } from "./fixtures.js";
 
 function sample(seed: number, modern: boolean) {
-  let state = seed;
-  function draw(n: number) {
-    state = (Math.imul(1_664_525, state) + 1_013_904_223) >>> 0;
-    return Math.floor(state / 2 ** 32 * n);
-  }
+  const draw = seededDraw(seed);
   const demand = (): Demand => draw(3) === 0 ? 1 : draw(2) ? 2 : 3;
   const rests: LegacyCapacityInput["rest"][] = ["usual", "short", "very_short", "unknown"];
   const now = at(7, draw(16 * 12) * 5);

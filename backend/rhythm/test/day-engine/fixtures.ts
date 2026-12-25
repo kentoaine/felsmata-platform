@@ -6,6 +6,14 @@ export const minute = 60_000;
 export const at = (hour: number, minutes = 0, offset = 0) => atLocal(date, (24 * offset + hour) * 60 + minutes, timeZone);
 export const window = (start: number, minutes: number) => ({ start, end: start + minutes * minute });
 
+export function seededDraw(seed: number) {
+  let state = seed;
+  return (n: number) => {
+    state = (Math.imul(1_664_525, state) + 1_013_904_223) >>> 0;
+    return Math.floor(state / 2 ** 32 * n);
+  };
+}
+
 export function day(offset = 0, values: Partial<DayWindow> = {}): DayWindow {
   const free = values.free ?? [window(at(8, 0, offset), 13 * 60)];
   return {

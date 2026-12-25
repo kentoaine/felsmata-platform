@@ -1,14 +1,10 @@
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { it } from "vitest";
 import { estimateCapacity, projectSchedule, tryChange, type Alternative, type EngineInput } from "../../src/index.js";
-import { action, at, day, input, task, window } from "./fixtures.js";
+import { action, at, day, input, seededDraw, task, window } from "./fixtures.js";
 
 function example(seed: number) {
-  let state = seed;
-  const draw = (n: number) => {
-    state = (Math.imul(1_664_525, state) + 1_013_904_223) >>> 0;
-    return Math.floor(state / 2 ** 32 * n);
-  };
+  const draw = seededDraw(seed);
   const capacity = estimateCapacity({ version: 1 });
   const days = [
     day(0, { capacity, free: [window(at(9), 80 + draw(110))] }),
