@@ -2,7 +2,7 @@ import type { ActionWork } from "../action-work.js";
 import { selectBlock } from "./choice.js";
 import { spent } from "./budget.js";
 import { cutoff, dueSoon, type Deadline } from "./deadlines.js";
-import { SMALLEST_PIECE } from "./piece.js";
+import { legacyPreparationTrial, SMALLEST_PIECE } from "./piece.js";
 import { placeDay, type Placement } from "./placement.js";
 import type { DayDecision, Outlook, Remedy } from "./types.js";
 
@@ -20,7 +20,7 @@ function preparationHelps(plan: Placement, row: Deadline, blocked: ActionWork | 
   const { input, fixed, days } = plan;
   const actions = row.task.actions.map(a => {
     if (a.aiAssist !== "prep" || a.minutes <= 5 || fixed.some(b => b.actionId === a.id)) return a;
-    return { ...a, minutes: a.minutes - 1 };
+    return legacyPreparationTrial(a);
   });
   if (!actions.some((a, i) => a !== row.task.actions[i])) return false;
   const tasks = input.tasks.map(t => t === row.task ? { ...t, actions } : t);
