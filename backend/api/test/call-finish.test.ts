@@ -789,7 +789,7 @@ describe("通話の終了処理", () => {
     expect(asked).toHaveLength(1);
     const confirmedLine = asked[0]?.system.split("\n").find((line) => line.includes("確認した項目"));
     expect(confirmedLine).toContain(`task:${task.title}`);
-    expect(confirmedLine).toContain(`memory:${memory.title}`);
+    expect(asked[0]?.system).not.toContain(memory.title);
     expect(asked[0]?.system).toMatch(/通話中に拾ったメモ（[^）]*）: なし/);
     const writes = sent.filter((call) => call.method !== "GET");
     expect(writes).toMatchObject([
@@ -1461,6 +1461,32 @@ describe("通話後の長期記憶の整理", () => {
     expect(sent.some(entry => entry.table === "fm_memories" && entry.method !== "GET")).toBe(false);
     expect((await postCall(db, "apply", { acceptedIds: items.map(row => row.id) }, "test")).status).toBe(200);
     expect(applyCalls(sent)[0]?.p_memories.map(row => row.kind)).toEqual(["long", "long"]);
+  });
+
+  it("同じ発言を一方が事実としたときも、別に取れた時間帯を失わず確認は1件にする", async () => {
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION });
+    const title = "月水の朝は重い作業が進む";
+    const changes = [{ action: "add", body: title, contextKind: "fact", context: null }];
+    vi.stubGlobal("fetch", (url: string) => Promise.resolve(url.includes("anthropic")
+      ? Response.json({ stop_reason: "tool_use", content: [{ type: "tool_use", name: "life_context", input: { changes } }] })
+      : output([item(title, "time", time)])));
+    const response = await postCall(db, "finish", { transcript: "本人: " + title }, "test");
+    expect(await response.json()).toMatchObject({ items: [{ title, detail: {
+      memoryChange: { action: "add", contextKind: "time", context: time }, memoryInfo: { contextKind: "time", context: time },
+    } }] });
+  });
+
+  it("抽出できないときも、本人が明言した場所の好みだけを確認できる", async () => {
+    const { db, sent } = fakePostgrest({ ended_at: null, summary: "" });
+    stubUpstreams({ model: new Response(null, { status: 503 }) });
+    const transcript = "キャラクター: 家は集中しやすい？\n本人: 図書館では集中しやすい。体調が悪い。";
+    const response = await finish(db, { transcript });
+    expect(await response.json()).toMatchObject({ degraded: true, transcript: "", items: [
+      { title: "図書館では集中しやすい", detail: { lasting: true, memoryInfo: {
+        contextKind: "place", context: { name: "図書館", stance: "suits" }, confidence: 0,
+      } } },
+    ] });
+    expect(JSON.stringify(sent)).not.toMatch(/キャラクター|体調が悪い/u);
   });
 
   it("旧版で受けられない変更と繰り返しの生活枠は構造を保って同じ確認待ちに送る", async () => {

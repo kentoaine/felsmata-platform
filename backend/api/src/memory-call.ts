@@ -3,7 +3,7 @@ import { preference, routine } from "./context-items";
 import type { Env } from "./env";
 import type { Proposal } from "./life-context";
 import { memoryContext, placeName, replacement, replacementQuestion } from "./memory-context";
-import { intake, MAX_INTAKE, type Pending, type Seed } from "./memory-intake";
+import { intake, localStatements, MAX_INTAKE, type Pending, type Seed } from "./memory-intake";
 import { matchSemantic, memoryKey, relationFields, type Known, type Match } from "./memory-matching";
 import type { MemoryRow } from "./models";
 
@@ -34,7 +34,11 @@ function seed(statement: string, value: Memory, match?: Match): Seed {
 }
 
 function fromExtraction({ title, memory }: Ordinary, neighbors: MemoryRow[], transcript: string): Seed {
-  if (!memory) return seed(title, { contextKind: "fact", context: null });
+  if (!memory) {
+    const [local] = localStatements(title);
+    if (local && memoryKey(local.statement) === memoryKey(title)) return local;
+    return seed(title, { contextKind: "fact", context: null });
+  }
   const shape = memory.attributes;
   if (shape.contextKind === "routine") {
     return { kind: "routine", statement: title, structured: shape.context, basis: "user_said" };
@@ -57,11 +61,22 @@ type CallInput = {
   observedAt: string; consent: boolean; supportsChanges: boolean;
 };
 
+export function localCallPreferences(replies: string[]) {
+  return localStatements(replies.join("\n")).flatMap(row =>
+    row.kind === "preference" ? [{ title: row.statement }] : []);
+}
+
 export async function reviewCallMemories(env: Env, input: CallInput) {
   const { ordinary, proposals, known, neighbors, observedAt, consent } = input;
-  const candidates: (Seed | null)[] = proposals.map(({ title, memoryChange: change, replacement }) =>
-    "contextKind" in change ? seed(title, change, replacement) : null);
-  candidates.push(...ordinary.map(row => fromExtraction(row, neighbors, input.transcript)));
+  const extracted = ordinary.map(row => fromExtraction(row, neighbors, input.transcript));
+  const structured = new Map(extracted.filter(row => row.structured).map(row => [memoryKey(row.statement), row]));
+  const candidates: (Seed | null)[] = proposals.map(({ title, memoryChange: change, replacement }) => {
+    if (!("contextKind" in change)) return null;
+    const candidate = seed(title, change, replacement);
+    return candidate.structured || replacement ? candidate : structured.get(memoryKey(title)) ?? candidate;
+  });
+  const proposed = new Set(proposals.map(row => memoryKey(row.title)));
+  candidates.push(...extracted.filter(row => !proposed.has(memoryKey(row.statement))));
   const outcomes = await intake(env, { candidates: candidates.slice(0, MAX_INTAKE), known, observedAt, consent });
   const context: Pending[] = [];
   const reviews = new Map<string, Review>();

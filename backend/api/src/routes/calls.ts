@@ -25,7 +25,7 @@ import { HttpError, withinDeadline } from "../http";
 import { memoryChange, mentionsWorkEstimate, privatePlanningContext, suitableMemory } from "../life-context";
 import { MAX_MEMORY_CHANGES, proposeMemories } from "../memory-proposals";
 import { indexAfterSave } from "../memory-background";
-import { extractedMemory, memoryInfo, reviewCallMemories } from "../memory-call";
+import { extractedMemory, localCallPreferences, memoryInfo, reviewCallMemories } from "../memory-call";
 import { captureFor } from "../memory-capture";
 import { knownAtIntake, matchingInstructions, memoryKey, numberedMemories, semanticNeighbors } from "../memory-matching";
 import { searchCallMemories } from "../memory-search";
@@ -76,7 +76,7 @@ const notedItem = z.object({
   startAt: z.string().max(40).nullable().default(null),
 });
 type NotedItem = z.infer<typeof notedItem>;
-const confirmedItem = callItemRow.pick({ item_group: true, title: true });
+const confirmedItem = callItemRow.pick({ item_group: true, title: true, accepted: true });
 
 const finishCall = z.object({
   conversationId: z.string().min(1).max(120).nullable().default(null),
@@ -547,7 +547,7 @@ export const calls = new Hono<AppEnv>()
       db.select("fm_calls", `select=*&id=eq.${callId}`, callRow.extend({ missed_call: missedCall.nullish(), day_question: storedPrompt.nullish() })),
       db.select("fm_categories", "select=*", categoryRow),
       listTasks(db, "status=eq.open"),
-      db.select("fm_call_items", `select=item_group,title&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
+      db.select("fm_call_items", `select=item_group,title,accepted&call_id=eq.${callId}&accepted=not.is.null`, confirmedItem),
       knownAtIntake(db),
       loadCallWeights(db),
       input.supportsTaskQuestions ? askedQuestion(db, callId) : undefined,
@@ -626,8 +626,9 @@ export const calls = new Hono<AppEnv>()
     const transcript = (missed || evening || asked || input.supportsPlacementRules || input.supportsOneOffPlans) && input.transcript
       ? lines.map((line, index) => `${String(index)}: ${line}`).join("\n") : input.transcript;
     const neighbors = consent ? semanticNeighbors(known.memories.filter(row => suitableMemory(row.body)), input.transcript) : [];
+    const canExtract = c.env.OPENAI_API_KEY.trim() && c.env.OPENAI_MODEL.trim();
     const [outcome, life] = await Promise.allSettled([
-      askStructured(c.env, {
+      (canExtract ? askStructured(c.env, {
         name: "call_outcome",
         schema: asked ? outcomeSchema.extend({ questionAnswer: spokenAnswer }) : outcomeSchema,
         system: extractionPrompt({
@@ -640,11 +641,11 @@ export const calls = new Hono<AppEnv>()
           open,
           lasting: numberedMemories(neighbors),
           weights,
-          confirmed,
+          confirmed: confirmed.filter(item => item.accepted),
           noted,
         }),
         user: transcript || "（文字起こしなし）",
-      }).catch((error: unknown) => {
+      }) : Promise.reject(new HttpError(502, "model_error"))).catch((error: unknown) => {
         if ((noted.length > 0 || checkpoint) && error instanceof HttpError && ["model_error", "model_output_invalid"].includes(error.code)) {
           return { degradedReason: error.code, items: [] };
         }
@@ -655,7 +656,9 @@ export const calls = new Hono<AppEnv>()
       }) : [],
       forgetVoice,
     ]);
-    if (outcome.status === "rejected" && (life.status !== "fulfilled" || !life.value.length)) throw outcome.reason;
+    const fallback = caller && !caller.revised && (outcome.status === "rejected" || "degradedReason" in outcome.value)
+      ? localCallPreferences(caller.replies).filter(row => !confirmedKeys.has(itemKey("memory", row.title))) : [];
+    if (outcome.status === "rejected" && (life.status !== "fulfilled" || !life.value.length) && !fallback.length) throw outcome.reason;
     const result = outcome.status === "fulfilled" ? outcome.value : { degradedReason: "model_error", items: [] };
     const response = missed && "missedAnswer" in result ? missedAnswer.safeParse(result.missedAnswer).data : undefined;
     const answer = missed && response ? confirmedMissed(missed, response, lines) : undefined;
@@ -800,7 +803,7 @@ export const calls = new Hono<AppEnv>()
       return [{ title: row.title, memory }];
     });
     const { reviews, context } = await reviewCallMemories(c.env, {
-      ordinary, proposals, known, neighbors, observedAt: started.started_at, transcript, consent, supportsChanges,
+      ordinary: [...ordinary, ...fallback], proposals, known, neighbors, observedAt: started.started_at, transcript, consent, supportsChanges,
     });
     if (context.length) {
       const capture = await captureFor(db, "call", `call:${callId}`);
