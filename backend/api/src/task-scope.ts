@@ -1,4 +1,5 @@
 import type { TaskKind } from "@felsmata/rhythm";
+import { mentionsDatedTime } from "./one-off-plan";
 import { compact } from "./placement-rule";
 
 export type ScopeQuestion = {
@@ -146,7 +147,8 @@ export function includesPhase(kind: TaskKind, key: string, text: string) {
 
 export function mentionsTaskSchedule(text: string) {
   const value = compact(text).replace(/\p{Cf}/gu, "");
-  return /\d{1,2}月\d{1,2}日|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2}(?:まで|締切|提出|納期|\([月火水木金土日]\))/u.test(value)
+  return mentionsDatedTime(value)
+    || /\d{1,2}月\d{1,2}日|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}\/\d{1,2}(?:まで|締切|提出|納期|\([月火水木金土日]\))/u.test(value)
     || /空き(?:時間|枠)|空いてい?る(?:時間|枠)|作業枠|(?:午前|午後|夕方|夜|曜日?|時|\d{1,2}:\d{2})(?:から|まで|は|が|に)?空(?:き|いて)/u.test(value);
 }
 

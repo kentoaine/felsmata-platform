@@ -102,6 +102,20 @@ describe("分解に渡す本人の文脈", () => {
     expect(JSON.stringify(state.modelInput().input)).not.toMatch(/2026-12-11|１２月１１日|空いている|空き時間|12\/11/u);
   });
 
+  it("本人が答えた締切は今のタスクでも過去のタスクでも、作業範囲の回答と分けて扱う", async () => {
+    const row = taskRow({ kind: "slides" });
+    const questions = [
+      { question: "いつまで？", answer: "来週" },
+      { question: "何から始める？", answer: "明日の午後5時に相談" },
+      { question: "図は何枚？", answer: "2枚" },
+    ].map((item, position) => ({ ...item, id: crypto.randomUUID(), task_id: row.id, position, options: [], closed_at: now }));
+    const state = setup({ rows: [row], questions, answer: slides, context: { answers: questions } });
+    await state.post("/tasks/" + row.id + "/decompose", {});
+    const answers = [{ question: "図は何枚？", answer: "2枚" }];
+    expect(state.modelInput().input).toMatchObject({ answers, context: { answers } });
+    expect(JSON.stringify(state.modelInput().input)).not.toMatch(/来週|明日の午後|いつまで/u);
+  });
+
   it.each(["ゼミ発表のスライド", "歯医者の予約を取る"])("検索用の権限が無いときは題名 %s を埋め込まずに保存済みの順位で選ぶ", async title => {
     const state = setup({ env: { SARASHINA_API_KEY: "fixture" }, context: { related: [legacy, way, fact] } });
     await state.post("/tasks", { title });

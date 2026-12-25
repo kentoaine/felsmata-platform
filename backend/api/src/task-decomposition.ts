@@ -12,7 +12,7 @@ import type { TaskWithTree } from "./models";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
-import { includesPhase, mentionsTaskSchedule, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
+import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
 import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 // iOS はタスクの作成と分解の応答を30秒待つ。
@@ -120,8 +120,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   if (scope.awaitingChoice && !task.decompose_failed && !assumptions) return null;
   const quantity = settings.kind && scope.kind !== settings.kind ? null : settings.quantity;
   const kind = scope.kind && quantity !== null && quantity > taskKindSpec(scope.kind).maxQuantity ? null : scope.kind;
-  const usable = asked.answers.filter(a => !mentionsTaskSchedule(a.question) && !mentionsTaskSchedule(a.answer));
-  const answers = usable.length ? usable : undefined;
+  const answers = asked.answers.length ? asked.answers : undefined;
   const retained = retainedNodes(task.fm_task_nodes);
   const fixed = retained.fixed.length ? retained.fixed : undefined;
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;

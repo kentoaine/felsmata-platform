@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { asksDeadline } from "./answer-deadline";
 import type { Db } from "./db";
 import { suitableMemory } from "./life-context";
 import { containsPersonalData } from "./personal-data";
@@ -54,14 +55,16 @@ export function checkedQuestions(raw: z.infer<typeof generatedQuestion>[], exclu
 export function freeAnswer(text: string) {
   const answer = text.trim();
   const fits = answer.length > 0 && Array.from(answer).length <= QUESTION_LIMITS.answer && !/[\p{Cc}\p{Cs}]/u.test(answer);
-  return fits && suitableMemory(answer) && validNodeText(answer) && !mentionsTaskSchedule(answer) ? answer : undefined;
+  return fits && suitableMemory(answer) && validNodeText(answer) ? answer : undefined;
 }
 
 /** このタスクにこれまで作った質問。読めないときは、聞き直しも答えの反映もしない。 */
 export async function taskQuestionState(db: Db, taskId: string, signal: AbortSignal) {
   const rows = await db.select("fm_task_questions", `select=question,answer&task_id=eq.${taskId}&order=position.asc`, storedQuestion, signal)
     .catch(() => null);
-  const answers = (rows ?? []).flatMap(({ question, answer }) => answer === null ? [] : [{ question, answer }]);
+  const answers = (rows ?? []).flatMap(({ question, answer }) =>
+    answer === null || asksDeadline.test(question) || mentionsTaskSchedule(question) || mentionsTaskSchedule(answer)
+      ? [] : [{ question, answer }]);
   return { mayAsk: rows?.length === 0, answers };
 }
 

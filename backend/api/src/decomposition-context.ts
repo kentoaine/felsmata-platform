@@ -2,6 +2,7 @@ import { taskKindSpec, type TaskKind } from "@felsmata/rhythm";
 import { z } from "zod";
 import { actionPhases } from "./action-works";
 import { AI_CONSENT_VERSION, DECOMPOSITION_EXCERPT_VERSIONS, hasStoredAIConsent } from "./ai-consent";
+import { asksDeadline } from "./answer-deadline";
 import type { Db } from "./db";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
@@ -207,7 +208,8 @@ async function pastAnswers(db: Db, task: TaskWithTree, scope: Scope | undefined,
   const seen = new Set<string>();
   return rows.filter(({ question, answer }) => {
     const key = siblingKey(question);
-    if (seen.has(key) || !sendable(question) || !sendable(answer) || outsideScope(scope.kind, answer, scope.allowed)) return false;
+    if (seen.has(key) || asksDeadline.test(question) || !sendable(question) || !sendable(answer)
+      || outsideScope(scope.kind, answer, scope.allowed)) return false;
     seen.add(key);
     return true;
   }).slice(0, ANSWER_LIMIT).map(({ question, answer }) => ({ question, answer }));
