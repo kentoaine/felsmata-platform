@@ -92,6 +92,18 @@ it("知らない理由が混ざった候補だけ理由を外し、他の候補�
   ], shortfall });
 });
 
+it("経験のある人の一覧を候補なしの行でも読み、一覧が読めなければ候補と理由だけを残す", async () => {
+  const row = { task_id: "a", user_id: "m", reason: "fewest_tasks", reasons: ["fewer_recent_requests", "done_same_type"] };
+  request.mockResolvedValueOnce(Response.json({ suggestions: [
+    { ...row, experienced_user_ids: ["m", "n"] }, { task_id: "b", user_id: null, reason: "no_candidate", experienced_user_ids: ["n"] },
+    { ...row, task_id: "c", experienced_user_ids: [{ user_id: "n", count: 2 }] },
+  ] }));
+  expect(await repo.suggestDistribution("g")).toEqual({ suggestions: [
+    { taskId: "a", userId: "m", reasons: row.reasons, experiencedUserIds: ["m", "n"] },
+    { taskId: "b", userId: null, experiencedUserIds: ["n"] }, { taskId: "c", userId: "m", reasons: row.reasons },
+  ] });
+});
+
 it("不足の件数や対策を読めないときも配分の候補は残す", async () => {
   for (const shortfall of [
     { count: 1, actions: ["reduce_scope", "unknown"] }, { count: 0, actions: ["discuss_deadline"] },

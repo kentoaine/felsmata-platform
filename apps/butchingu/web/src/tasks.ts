@@ -10,7 +10,9 @@ export interface Task {
 }
 export interface TaskType { id: string; name: string; color: string }
 export interface Member { id: string; name: string; role: "owner" | "member" }
-export interface TaskSuggestion { taskId: string; userId: string | null; reasons?: z.infer<typeof selectionReasons> }
+export interface TaskSuggestion {
+  taskId: string; userId: string | null; reasons?: z.infer<typeof selectionReasons>; experiencedUserIds?: string[];
+}
 export interface DistributionData { suggestions: TaskSuggestion[]; shortfall?: z.infer<typeof shortfall> }
 export interface TaskRequest { id: string; taskId: string; requestedBy: string; userId: string }
 export type RequestReply = "accepted" | "declined" | "withdrawn";
@@ -49,15 +51,21 @@ export function typeColor(type?: TaskType) {
 
 const id = z.string(), date = z.nullable(z.iso.date());
 const created = z.object({ id });
-const selectionReasons = z.array(z.enum(["light_week", "few_due_in_week", "fewest_tasks"])).check(z.minLength(1));
+const selectionReasons = z.array(z.enum([
+  "light_week", "few_due_in_week", "fewer_recent_requests", "fewest_tasks", "done_same_type",
+])).check(z.minLength(1));
+const experienced = z.catch(z.optional(z.array(id)), undefined);
 const shortfall = z.strictObject({
   count: z.int().check(z.positive()),
   actions: z.array(z.enum(["reduce_scope", "discuss_deadline"])).check(z.minLength(1)),
 });
 const distribution = z.strictObject({
   suggestions: z.array(z.discriminatedUnion("reason", [
-    z.strictObject({ task_id: id, user_id: id, reason: z.literal("fewest_tasks"), reasons: z.catch(z.optional(selectionReasons), undefined) }),
-    z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate") }),
+    z.strictObject({
+      task_id: id, user_id: id, reason: z.literal("fewest_tasks"), reasons: z.catch(z.optional(selectionReasons), undefined),
+      experienced_user_ids: experienced,
+    }),
+    z.strictObject({ task_id: id, user_id: z.null(), reason: z.literal("no_candidate"), experienced_user_ids: experienced }),
   ])),
   shortfall: z.catch(z.optional(shortfall), undefined),
 });
@@ -140,6 +148,7 @@ export const taskRepository: TaskRepository = {
     return {
       suggestions: suggestions.map(row => ({
         taskId: row.task_id, userId: row.user_id, reasons: row.reason === "fewest_tasks" ? row.reasons : undefined,
+        experiencedUserIds: row.experienced_user_ids,
       })),
       shortfall,
     };

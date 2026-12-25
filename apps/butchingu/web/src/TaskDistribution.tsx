@@ -18,7 +18,8 @@ interface Row {
 
 const accessHint = "ログイン状態とチームの参加権限を確認してください。";
 const reasonLabels = {
-  light_week: "今週の負荷が軽い", few_due_in_week: "同じ週の期限が少ない", fewest_tasks: "未完了の担当が少ない",
+  light_week: "今週の負荷が軽い", few_due_in_week: "同じ週の期限が少ない", fewer_recent_requests: "最近の引き受けが少ない",
+  fewest_tasks: "未完了の担当が少ない", done_same_type: "同じ種類の経験あり",
 };
 
 function shortfallAdvice({ actions }: NonNullable<DistributionData["shortfall"]>) {
@@ -188,7 +189,8 @@ function DistributionRow({ row, members, busy, onSelect }: {
           <select aria-label={`「${task.title}」の担当`} aria-describedby={reasons ? `${dueId} ${reasonId}` : dueId}
             value={userId ?? ""} disabled={busy} onChange={event => onSelect(event.target.value || null)}>
             <option value="">依頼しない</option>
-            {members.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+            {members.map(person => <option key={person.id} value={person.id}>
+              {person.name}{suggestion.experiencedUserIds?.includes(person.id) && "・経験あり"}</option>)}
           </select>
           {reasons && <small id={reasonId}>{reasons.map(reason => reasonLabels[reason]).join("・")}</small>}
         </div>}

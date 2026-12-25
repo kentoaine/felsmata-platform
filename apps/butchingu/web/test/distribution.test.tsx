@@ -121,6 +121,19 @@ it("今週の不足と提案理由を表示し、候補を変えた行や未知�
   expect(repo.requestTask).not.toHaveBeenCalled();
 });
 
+it("公平さと経験の理由を短く示し、選び直すときも同じ種類を終えた人が分かる", async () => {
+  const repo = show([task, two]);
+  repo.suggestDistribution.mockResolvedValue({ suggestions: [
+    { taskId: "one", userId: "b", reasons: ["fewer_recent_requests", "done_same_type"], experiencedUserIds: ["b"] },
+    { taskId: "two", userId: null },
+  ] });
+  const dialog = await open();
+  expect(dialog.getByText("最近の引き受けが少ない・同じ種類の経験あり")).toBeTruthy();
+  const names = (title: string) => within(dialog.getByLabelText(`「${title}」の担当`)).getAllByRole("option").map(option => option.textContent);
+  expect(names("会場を決める")).toEqual(["依頼しない", "メンバーA", "メンバーB（あなた）・経験あり"]);
+  expect(names("資料を書く")).toEqual(["依頼しない", "メンバーA", "メンバーB（あなた）"]);
+});
+
 it.each([
   { action: "reduce_scope", hint: "範囲を絞れないか相談を。" },
   { action: "discuss_deadline", hint: "期限の相談を。" },
