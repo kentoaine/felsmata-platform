@@ -246,7 +246,7 @@ describe.sequential("金曜17時締切のレポートを相談して進める一
     const { say, transcript } = api.conversation(callBrainToken, variables.opening_line);
     const unsafe = await say("ほかに案はある？", () => modelTool("propose", { candidateId: crypto.randomUUID() }),
       () => modelText("今夜23時57分から891分やれば間に合うよ。"));
-    expect(unsafe.text).toContain("まだ確かめられてない");
+    expect(unsafe.text).toContain("時間や数字は、確かめてから言うね。");
     expect(unsafe.text).not.toMatch(/\d|間に合う|この案でいい/u);
     expect(unsafe.tools).toEqual([]);
     const context = api.prompts.at(-1);
