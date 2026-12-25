@@ -28,12 +28,12 @@ it.each(["morning", "evening", "nudge"])("本人が今日は電話をやめて�
   const { callId, callBrainToken } = z.object({ callId: z.uuid(), callBrainToken: z.string() }).parse(await started.json());
   const reply = "今日は電話しないで";
   const answer = await readAnswer(await requestBrain(bindings, [human(reply)], callBrainToken));
-  expect(answer.text).toBe("分かった。今日はもう電話せんね。");
+  expect(answer.text).toBe("分かった、今日はもう電話せんね。通知だけにするよ。");
   expect(answer.tools.map(t => t.function.name)).toEqual(["end_call"]);
   expect(quietFromCall).not.toHaveBeenCalled();
   const finish = () => request("POST", "/v1/calls/" + callId + "/finish",
     { callBrainToken, transcript: `本人: ${reply}\nキャラクター: ${answer.text}` }, { bindings: api });
-  expect((await finish()).status).toBe(200);
+  expect(await (await finish()).json()).toMatchObject({ quietPlanDate: "2026-12-07", transcript: "" });
   expect((await finish()).status).toBe(200);
   expect(quietFromCall).toHaveBeenCalledExactlyOnceWith(now);
 });
