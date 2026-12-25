@@ -69,6 +69,7 @@ struct CallInvitationTests {
             CallKitService.reportIncoming(payload) { call, update in
                 reports.append(call)
                 #expect(update.remoteHandle?.type == .generic && !update.hasVideo)
+                if payload["shortCallKind"] != nil { #expect(update.localizedCallerName == "FELSMATA") }
             }
             #expect(reports.count == 1)
             let body = try callBody(#require(reports.first))
@@ -81,16 +82,19 @@ struct CallInvitationTests {
     func reportsTheVoipCallIDToTheScheduler(response: RingResponse.Response) async throws {
         let id = UUID()
         let sample = try #require(SampleData.store())
-        let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" }) { request in
-            let url = try #require(request.url)
-            #expect(request.httpMethod == "POST" && url.path == "/v1/calls/ring-response")
-            let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
-            #expect(body["response"] == response.rawValue)
-            #expect(body["callId"].flatMap(UUID.init(uuidString:)) == id)
-            #expect(body.count == 2)
-            return (Data(), try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)))
+        await confirmation("元の着信に対し応答を1回だけ送る") { sent in
+            let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" }) { request in
+                let url = try #require(request.url)
+                #expect(request.httpMethod == "POST" && url.path == "/v1/calls/ring-response")
+                let body = try JSONDecoder().decode([String: String].self, from: #require(request.httpBody))
+                #expect(body["response"] == response.rawValue)
+                #expect(body["callId"].flatMap(UUID.init(uuidString:)) == id)
+                #expect(body.count == 2)
+                sent()
+                return (Data(), try #require(HTTPURLResponse(url: url, statusCode: 204, httpVersion: nil, headerFields: nil)))
+            }
+            let store = Store(api: api, database: sample.database, sources: sample.sources)
+            await store.sendRingResponse(RingResponse(callId: id, response: response))
         }
-        let store = Store(api: api, database: sample.database, sources: sample.sources)
-        await store.sendRingResponse(RingResponse(callId: id, response: response))
     }
 }

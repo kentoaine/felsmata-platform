@@ -37,7 +37,7 @@ struct CallStartResponse: Decodable {
 
     var voiceVariables: [String: String] {
         variables.filter { name, value in
-            guard name != "call_token", name != "callBrainToken" else { return false }
+            if name == "call_token" || name == "callBrainToken" { return false }
             guard let callBrainToken, !callBrainToken.isEmpty else { return true }
             return !value.contains(callBrainToken)
         }

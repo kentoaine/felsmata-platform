@@ -106,6 +106,18 @@ struct ShortCallTests {
         await call.hangUp()
     }
 
+    @Test func anExpiredSubjectIsNotPresentedEvenWhenTheTaskIsStillOpen() async throws {
+        let store = try await loaded()
+        var piece = try #require(store.nowCard.piece)
+        piece.end = store.sources.now().timeIntervalSince1970 * 1000
+        piece.start = piece.end - 600_000
+        store.plan?.decision?.blocks = [piece]
+        let session = ringing(store, subject: "action", action: piece.actionId)
+        #expect(session.shortContent?.target == nil)
+        await session.hangUp()
+        #expect(store.startPrompt == nil)
+    }
+
     @Test func oldAndNewRepliesCanOmitTheVoiceConfiguration() throws {
         let store = try #require(SampleData.store())
         let original = #"{"callId":"\#(UUID())","conversationToken":"sample","variables":{}}"#
@@ -116,6 +128,9 @@ struct ShortCallTests {
         #expect(session.shortCall == .beforeEvent)
         #expect(session.configuration(response: old, started: .now).customLlmExtraBody == nil)
         var current = old
+        current.shortCallKind = "future"
+        session.prepareCall(current)
+        #expect(session.shortCall == nil)
         current.shortCallKind = "at_risk"
         let checkin = CallSession(kind: .checkin, store: store)
         checkin.prepareCall(current)

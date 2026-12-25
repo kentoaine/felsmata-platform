@@ -180,7 +180,7 @@ final class CallKitService: NSObject, @preconcurrency CXProviderDelegate, @preco
 
     static func reportIncoming(_ payload: [AnyHashable: Any], using report: (CallInvitation, CXCallUpdate) -> Void) {
         let invitation = CallInvitation(payload)
-        let kind = (payload["kind"] as? String).flatMap(CallKind.init(rawValue:))
+        let kind = payload["shortCallKind"] == nil ? (payload["kind"] as? String).flatMap(CallKind.init(rawValue:)) : nil
         report(invitation, incomingUpdate(for: kind, shortCall: invitation.shortCall))
     }
 
