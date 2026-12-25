@@ -63,6 +63,22 @@ it.each(confidential)("区切りを変えた番号・住所・鍵の値を止め
   expect(permitted(text)).toEqual([false, false, false]);
 });
 
+it.each([
+  "札幌市北区北7条西5の自宅では集中できない", "南1条西4のカフェで作業する", "北七条西五の部屋で書く",
+  "京都市中京区寺町通御池上る", "中京区烏丸通二条下ル", "上京区今出川通寺町西入",
+])("都道府県の無い条・通りの住所を止める %#", text => {
+  expect(containsPersonalData(text)).toBe(true);
+  expect(permitted(text)).toEqual([false, false, false]);
+});
+
+it.each([
+  "民法第7条を読む", "第3条第2項の要約を書く", "四条通の写真を撮る", "坂を上る練習をする",
+  "京都市の観光計画を作る", "札幌市の雪まつりの資料を作る", "北区の図書館で資料を読む", "交通費の精算を通す",
+])("条文や通りの名前だけの文は住所としない %#", text => {
+  expect(containsPersonalData(text)).toBe(false);
+  expect(permitted(text)).toEqual([true, true, true]);
+});
+
 const conditions = [
   encodeURIComponent("体調不良で病院"), "f%65ver and h%65adache",
   "インフルエンザで3日間休む", "コロナ陽性になった", "花粉症とアレルギーがひどい", "喘息の発作が出た",

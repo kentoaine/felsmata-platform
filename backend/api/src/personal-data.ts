@@ -126,6 +126,8 @@ function containsAddress(text: string, compact: string) {
   if (/〒|(?<!\d)\d{3}[\s-]\d{4}(?!\d)/u.test(address)) return true;
   if (/丁目|番地|号室|(?:東京都|北海道|大阪府|京都府|\p{Script=Han}{2,3}県).+?[市区町村]/u.test(compact)) return true;
   if (/[一二三四五六七八九十〇\d]+番[一二三四五六七八九十〇\d]+号/u.test(compact)) return true;
+  if (/[東西南北][一二三四五六七八九十〇\d]+条[東西南北][一二三四五六七八九十〇\d]+/u.test(compact)) return true;
+  if (/[市区]\p{Script=Han}{1,10}通\p{Script=Han}{1,10}(?:[上下][るル]|[東西]入)/u.test(compact)) return true;
   if (/\b\d+ (?:[\w.-]+ ){1,5}(?:street|st|avenue|ave|road|rd|lane|ln|boulevard|blvd|drive|dr)\b/iu.test(text)) return true;
   const withoutDates = address.replace(/(?<![\d-])\d{4}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12]\d|3[01])(?![\d-])/gu, "");
   if (/[市区郡町村][\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー・]{0,16}\d+[-_の]\d+/u.test(withoutDates.replace(/ /gu, ""))) return true;
