@@ -66,7 +66,7 @@ insert into fm_private.embedding_jobs(kind, item_id, user_id)
 
 insert into fm_private.embedding_jobs(kind, item_id, user_id)
   select 'task', t.id, t.user_id from public.fm_tasks t
-  where t.status in ('open','inbox') and t.completed_at is null
+  where t.status = 'open' and t.completed_at is null
     and not exists (select from public.fm_task_embeddings e where e.task_id = t.id)
   on conflict do nothing;
 
@@ -96,7 +96,7 @@ begin
       and m.confirmed_at is not null and m.superseded_at is null and m.superseded_by is null
       and coalesce(m.context_kind, 'fact') in ('way','fact')
     left join public.fm_tasks t on j.kind = 'task' and t.id = j.item_id and t.user_id = j.user_id
-      and t.status in ('open','inbox') and t.completed_at is null
+      and t.status = 'open' and t.completed_at is null
     where j.ready_at <= now() and (p_user_id is null or j.user_id = p_user_id)
       and (p_task_id is null or t.id = p_task_id) and (m.id is not null or t.id is not null)
       and p.ai_consent_version = 'ai-v2' and p.ai_consent_at is not null
@@ -131,7 +131,7 @@ returns setof public.fm_memories language sql stable security invoker set search
     select t.id, t.user_id, r.ord, e.embedding from unnest(p_task_ids[1:8]) with ordinality as r(id,ord)
     join public.fm_tasks t on t.id = r.id join me on t.user_id = me.user_id
     left join public.fm_task_embeddings e on e.task_id = t.id and e.user_id = t.user_id and e.model = p_model
-    where t.status in ('open','inbox') and t.completed_at is null
+    where t.status = 'open' and t.completed_at is null
   ), linked as materialized (
     select l.memory_id, l.position, t.ord from tasks t
     join public.fm_task_memory_links l on l.task_id = t.id and l.user_id = t.user_id
@@ -184,7 +184,7 @@ returns jsonb language sql stable security invoker set search_path = '' as $$
     from public.fm_tasks t join me on t.user_id = me.id
     left join public.fm_task_embeddings e on e.task_id = t.id and e.user_id = me.id and e.model = p_model
     left join public.fm_task_memory_links l on l.task_id = e.task_id and l.user_id = me.id
-    where t.status in ('open','inbox') and t.completed_at is null
+    where t.status = 'open' and t.completed_at is null
     group by t.id, e.updated_at, e.ranked_at
   )
   select jsonb_build_object(

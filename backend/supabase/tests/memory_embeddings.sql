@@ -14,7 +14,7 @@ begin
     or (select extensions.vector_norm(embedding) from fm_memory_embeddings where memory_id = md5('embedded-fact')::uuid)
       is distinct from 5::float8
     or (select extensions.vector_norm(embedding) from fm_query_embeddings where user_id = u) is distinct from 5::float8
-    or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'task') <> 2
+    or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'task') <> 1
     or (select count(*) from fm_private.embedding_jobs where user_id = u and kind = 'memory') <> 3
     or exists (select from fm_private.embedding_jobs where item_id in (md5('embedded-fact')::uuid, md5('seed-short')::uuid))
     or public.fm_claim_embedding(u, null) is not null then raise exception '型・既存データの移行または未同意分の扱いが違う'; end if;

@@ -28,6 +28,13 @@ begin
   if names is distinct from array['資料14','資料10','資料6','資料2','資料13']
     then raise exception '分解では未計算のとき進め方を先にして新しい順'; end if;
   set local role service_role;
+  if fm_claim_embedding(null,inbox) is not null or fm_claim_memory_rank(u,inbox) is not null
+    then raise exception '確認前の候補を外へ送れた'; end if;
+  set local role authenticated;
+  if exists (select from fm_related_task_memories(array[inbox],'{}',model,5))
+    or fm_memory_search_status(model)->>'taskCount' <> '1' then raise exception '未承認分を検索に使えた'; end if;
+  update fm_tasks set status = 'open' where id = inbox;
+  set local role service_role;
   job := fm_claim_embedding(null, task);
   if job->>'goal' is distinct from '提出する' or job->>'title' is distinct from '図案を作る'
     or not fm_finish_embedding((job->>'ticket')::uuid,model,x) then raise exception 'タスクの取得'; end if;
@@ -38,13 +45,13 @@ begin
   set local role service_role;
   for k in 1..15 loop
     job := fm_claim_embedding(u,null);
-    if job is null then raise exception '記憶または Inbox がない'; end if;
+    if job is null then raise exception '記憶または承認済みの用事がない'; end if;
     if job->>'kind' = 'memory' then
       i := substr(job->>'body',3)::int;
       if not fm_finish_embedding((job->>'ticket')::uuid, model,
         (array[i,i*(i-1)]::real[] || padding)::extensions.vector) then raise exception '記憶の保存'; end if;
     elsif job->>'title' <> '候補' or not fm_finish_embedding((job->>'ticket')::uuid,model,y)
-      then raise exception 'Inbox の保存'; end if;
+      then raise exception '承認した用事の保存'; end if;
   end loop;
   if fm_claim_embedding(u,null) is not null then raise exception '場所と時間帯は埋め込まない'; end if;
   set local role authenticated;

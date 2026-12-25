@@ -205,8 +205,12 @@ begin
     then raise exception '予約対象または件数が不正'; end if;
   if fm_reserve_mcp_embeddings(token,1) is distinct from '{"count":1,"display_name":"架空名"}'::jsonb
     then raise exception '題名を送る前に呼び名を除けない'; end if;
+  if fm_claim_embedding(null,target) is not null then raise exception '承認前に MCP の題名を取得できた'; end if;
+  reset role;
+  update public.fm_tasks set status = 'open' where id = target;
+  set local role service_role;
   job := fm_claim_embedding(null,target);
-  if not fm_finish_embedding((job->>'ticket')::uuid,model,x) then raise exception 'Inbox の埋め込み'; end if;
+  if not fm_finish_embedding((job->>'ticket')::uuid,model,x) then raise exception '承認済みのタスクの埋め込み'; end if;
   reset role;
   insert into fm_task_embeddings(user_id,task_id,model,embedding)
     select user_id,id,case when title = '古いモデル' then 'previous' else model end,y

@@ -1,7 +1,7 @@
 insert into auth.users values (md5('memory-race-a')::uuid),(md5('memory-race-b')::uuid);
 insert into fm_profiles(user_id,ai_consent_version,ai_consent_at)
   select md5(label)::uuid,'ai-v2',now() from unnest(array['memory-race-a','memory-race-b']) label;
-insert into fm_tasks(user_id,title,status) values (md5('memory-race-a')::uuid,'架空の候補','inbox');
+insert into fm_tasks(user_id,title,status) values (md5('memory-race-a')::uuid,'架空の承認済みタスク','open');
 insert into fm_mcp_grants(id,user_id,client_id,client_name,redirect_host,scope)
   values (md5('race-grant')::uuid,md5('memory-race-b')::uuid,'race','提案テスト','agent.example.invalid','schedule');
 insert into fm_private.mcp_tokens(token_hash,grant_id,kind,expires_at)
