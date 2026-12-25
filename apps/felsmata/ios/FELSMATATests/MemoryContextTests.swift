@@ -4,6 +4,45 @@ import Testing
 @testable import FELSMATA
 
 struct MemoryContextTests {
+    @Test(arguments: [false, true])
+    func anUnknownReplacementSkipsOneItemInTheSummaryAndPendingCalls(pending: Bool) throws {
+        let call = UUID(), good = UUID()
+        let header = #"{"id":"\#(call)","kind":"morning","started_at":"2026-12-08T01:00:00Z","summary":""}"#
+        let unknown = #"{"target":"future","id":"\#(UUID())","before":"元の案"}"#
+        let rows = """
+        [{"id":"\(UUID())","call_id":"\(call)","item_group":"memory","title":"新しい案",
+          "detail":{"memoryInfo":{"replacement":\(unknown)}}},
+         {"id":"\(good)","call_id":"\(call)","item_group":"task","title":"下書き","detail":{}}]
+        """
+        let review = #"{"call":\#(header),"items":\#(rows)}"#
+        let items: [CallItemDTO]
+        if pending {
+            let list = Data(#"{"calls":[\#(review)]}"#.utf8)
+            items = try APIClient.decoder.decode(PendingReviewsResponse.self, from: list).calls.flatMap(\.items)
+        } else {
+            items = try APIClient.decoder.decode(CallFinishResponse.self, from: Data(review.utf8)).items
+        }
+        #expect(items.map(\.id) == [good])
+        #expect(ReviewSelection(items.compactMap { ReviewItem($0) }).ids == [good])
+        let incomplete = Data(#"{"call":\#(header)}"#.utf8)
+        #expect(throws: DecodingError.self) { try APIClient.decoder.decode(CallFinishResponse.self, from: incomplete) }
+    }
+
+    @Test func readableContextSurvivesAnUnknownReplacement() throws {
+        let good = UUID()
+        let rows = """
+        [{"id":"\(UUID())","kind":"project","statement":"案","basis":"inferred","status":"pending",
+          "replacement":{"target":"future","id":"\(UUID())","before":"元の案"}},
+         {"id":"\(good)","kind":"project","statement":"下書き","basis":"user_said","status":"pending"}]
+        """
+        let list = Data(#"{"pending":\#(rows),"accepted":\#(rows)}"#.utf8)
+        let context = try APIClient.decoder.decode(ContextResponse.self, from: list)
+        #expect(context.pending.map(\.id) == [good])
+        #expect(context.accepted?.map(\.id) == [good])
+        let intake = Data(#"{"tasks":[],"context":\#(rows)}"#.utf8)
+        #expect(try APIClient.decoder.decode(IngestionResponse.self, from: intake).context.map(\.id) == [good])
+    }
+
     @Test func upgradingTheIndexPreservesExistingRecordsWithoutAssigningAnID() throws {
         let queue = try DatabaseQueue()
         let migrator = LocalDatabase.migrator

@@ -55,6 +55,16 @@ struct AgentIntroductionTests {
         #expect(done.remaining == 0)
     }
 
+    @Test func anUnknownReplacementDoesNotHideTheNextQuestion() throws {
+        let unknown = """
+        {"topic":"approach","text":"案","kind":"memory","basis":"inferred","answer":"pending",
+         "replacement":{"target":"future","id":"\(UUID())","before":"元の案"}}
+        """
+        let exchange = try response("ready", items: [unknown, item("draft")].joined(separator: ","))
+        #expect(exchange.current?.topic == "draft")
+        #expect(exchange.remaining == 1)
+    }
+
     @Test func inconsistentResponsesCannotOfferAnAnswer() {
         for (phase, items) in [
             ("ready", ""), ("ready", item("draft", answer: "declined")),
