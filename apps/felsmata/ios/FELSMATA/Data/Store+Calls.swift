@@ -82,7 +82,7 @@ extension Store {
         recentCalls = ((try? await api.get("/v1/calls")) as CallsResponse?)?.calls ?? recentCalls
         let ended = Set(recentCalls.filter { $0.endedAt != nil }.map { $0.id.uuidString })
         unfinishedCalls = ((try? database.transcripts()) ?? []).filter { !ended.contains($0.callId) }
-        var pending = (try? await api.pendingCalls())?.calls ?? pendingReviews
+        var pending = (try? await api.pendingCalls())?.calls ?? serverReviews
         if let latest, !pending.contains(where: { $0.call.id == latest.call.id }) {
             pending.insert(latest, at: 0)
         }
@@ -159,7 +159,7 @@ extension Store {
     }
 
     func resumeCall(_ record: TranscriptRecord) {
-        guard activeCall == nil else { return }
+        guard activeCall == nil, !summarizingCallIDs.contains(record.callId) else { return }
         let session = CallSession(resuming: record, store: self)
         activeCall = session
         Task { await session.finish() }

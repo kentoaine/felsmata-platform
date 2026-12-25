@@ -47,6 +47,7 @@ final class Store {
     var condition: ConditionEstimate?
     var metrics: [DailyMetrics] = []
     var recentCalls: [CallDTO] = []
+    var summarizingCallIDs: Set<String> = []
     var unfinishedCalls: [TranscriptRecord] = []
     var unconfirmedAgreements: [UnconfirmedAgreements] = []
     var pendingReviews: [PendingReview] = []

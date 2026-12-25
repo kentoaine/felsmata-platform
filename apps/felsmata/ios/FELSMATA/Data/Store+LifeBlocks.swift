@@ -45,6 +45,10 @@ extension Store {
 
     func eraseLocalRecords() throws {
         try database.eraseAll()
+        summarizingCallIDs.removeAll()
+        unfinishedCalls.removeAll()
+        unconfirmedAgreements.removeAll()
+        pendingReviews = serverReviews
         try eraseIntake()
         clearPlannedPlaces()
         callFeedback = nil

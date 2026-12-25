@@ -10,6 +10,13 @@ struct LocalCallReview: Codable, FetchableRecord, PersistableRecord {
 }
 
 extension Store {
+    var serverReviews: [PendingReview] {
+        pendingReviews.compactMap { pending in
+            let remote = pending.items.filter { ReviewItem($0)?.localBlock == nil }
+            return remote.isEmpty ? nil : PendingReview(call: pending.call, items: remote)
+        }
+    }
+
     func keepReview(_ result: CallFinishResponse, reviewed: [ReviewItem], at: Date) -> PendingReview? {
         let call = result.call
         let valid = Set(reviewed.map(\.id))

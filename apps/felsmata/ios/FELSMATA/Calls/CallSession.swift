@@ -240,7 +240,8 @@ final class CallSession: Identifiable {
 
     /// 通話の記録を送り、拾ったものを受け取る。失敗しても記録は端末に残り、同じ内容でやり直せる。
     func finish() async {
-        guard let callID, let unfinished else { return }
+        guard let callID, let unfinished, store.summarizingCallIDs.insert(unfinished.callId).inserted else { return }
+        defer { store.summarizingCallIDs.remove(unfinished.callId) }
         phase = .wrappingUp
         var latest: PendingReview?
         do {
@@ -248,6 +249,7 @@ final class CallSession: Identifiable {
                                         transcript: unfinished.text.clipped(toUTF16: Self.transcriptLimit), callBrainToken: callBrainToken)
             let finished = try await store.api.finishCall(callID, input: input, timeout: Self.finishTimeout)
             callBrainToken = nil
+            guard store.summarizingCallIDs.contains(unfinished.callId) else { return }
             items = store.reviewItems(finished.items, for: finished.call.id == callID ? finished.call : nil)
             store.checkAgreements(callID: callID, at: unfinished.at, notes: noted, reviewed: items)
             if finished.call.id == callID { latest = store.keepReview(finished, reviewed: items, at: unfinished.at) }
@@ -290,13 +292,9 @@ final class CallSession: Identifiable {
 
     /// やり直さずに、端末に残した記録を消す。
     func discard() async {
-        guard let callID else { return }
+        guard let callID, !store.summarizingCallIDs.contains(callID.uuidString) else { return }
         callBrainToken = nil
-        do {
-            try store.database.removeTranscript(callId: callID)
-        } catch {
-            Self.logger.error("transcript_remove_failed")
-        }
+        forgetTranscript(callID)
         await store.refreshCalls()
     }
 

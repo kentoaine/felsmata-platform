@@ -366,6 +366,8 @@ final class LocalDatabase: Sendable {
         try queue.write { db in
             try DailyMetrics.deleteAll(db)
             try TranscriptRecord.deleteAll(db)
+            try UnconfirmedAgreements.deleteAll(db)
+            try LocalCallReview.deleteAll(db)
             try MemoryRecord.deleteAll(db)
             try CallOutcome.deleteAll(db)
             try SavedPlace.deleteAll(db)

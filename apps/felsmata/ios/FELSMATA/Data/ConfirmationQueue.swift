@@ -72,7 +72,7 @@ struct ConfirmationQueue {
         recordings = notices.filter { $0.needsReview || $0.canRetry }
         let deferred = store.replies.deferredTeamOffers(at: now)
         team = store.teamOffers.filter { !deferred.contains($0.id) }
-        unsent = store.unfinishedCalls
+        unsent = store.unfinishedCalls.filter { !store.summarizingCallIDs.contains($0.callId) }
     }
 }
 
