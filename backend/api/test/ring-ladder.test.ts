@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliverCallAlert, deliverVoipPush } from "../src/apns";
-import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
+import { placeNudges, planCalls, ringPolicy, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
 import { fakeDb, request, userId } from "./group-request";
 import { apns, DAY, env, ringAnswer, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
@@ -172,6 +172,18 @@ describe("アラームの重複と配信結果", () => {
 });
 
 describe("利用者ごとの予約と配信", () => {
+  it("通常通知で履歴が一杯になっても、未応答の電話を消して同じ日に鳴らさない", async () => {
+    const busy = [{ start: iso(40), end: iso(50) }, { start: iso(140), end: iso(150) }];
+    const { types, wake, values } = await setup({ busy, ladder: { beforeEventDeviceId: deviceId } });
+    const notices = Array.from({ length: ringPolicy.learning.maxRecords - 1 }, (_, i) =>
+      ({ ...answered(at(-59) + i), mode: "notify", response: undefined }));
+    values.set("contacts", [{ ...answered(at(-60)), response: "missed" }, ...notices]);
+    await wake(10);
+    await wake(110);
+    expect(types()).toEqual(["alert", "alert"]);
+    expect(values.get("contacts")).toHaveLength(ringPolicy.learning.maxRecords);
+  });
+
   it("同じ時間帯で3日続けて出なかったら4日目は通知にする。ほかの時間帯では電話できる", async () => {
     const times = [10, 1450, 2890, 4330, 4500];
     const busy = times.map(offset => ({ start: iso(offset + 30), end: iso(offset + 35) }));
@@ -233,7 +245,7 @@ describe("利用者ごとの予約と配信", () => {
     expect(types()).toEqual([]);
   });
 
-  it.each([true, false])("開始5分後の電話あり %s でも、その後の予定がなくても10分で開始の有無を数える", async urgent => {
+  it.each([true, false])("ほかの予約がない日も10分で開始の有無を数える。5分後の電話あり %s", async urgent => {
     const blocks = [{ ...block, mustToday: true }];
     const outlooks = urgent ? [outlook] : [];
     const { object, values, types, wake, alarmAt } = await setup({ ladder: { plan: { date, blocks, outlooks } } });

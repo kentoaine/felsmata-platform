@@ -521,8 +521,13 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.transaction(async txn => {
       const contacts = await txn.get<ContactRecord[]>("contacts") ?? [];
       if (result === undefined) {
-        const recent = contacts.filter(item => item.at > contact.at - ringPolicy.learning.history);
-        await txn.put("contacts", [...recent, contact].slice(-ringPolicy.learning.maxRecords));
+        const { history, maxRecords } = ringPolicy.learning;
+        const recent = contacts.filter(item => item.at > contact.at - history);
+        if (recent.length >= maxRecords) {
+          const expendable = recent.findIndex(item => item.mode === "notify" || item.state === "failed");
+          recent.splice(Math.max(0, expendable), 1);
+        }
+        await txn.put("contacts", [...recent, contact]);
         return;
       }
       const item = contacts.find(row => row.callId === contact.callId);
