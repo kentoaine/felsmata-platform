@@ -5,6 +5,44 @@ import XCTest
 
 @MainActor
 extension TaskListingTests {
+    func callScreenElements(in view: UIView) -> [NSObject] {
+        accessibilityElements(in: view) + view.subviews.flatMap { callScreenElements(in: $0) }
+    }
+
+    @Test(arguments: [false, true])
+    func aMissingAgreementKeepsOnlyItsOwnTitleEvenAfterResending(resending: Bool) async throws {
+        let fixture = CallHandoffTests()
+        let call = fixture.call
+        let returned = UUID(), missing = UUID()
+        let item = CallItemDTO(id: UUID(), callId: call.id, itemGroup: "plan", title: "図を描く",
+                               detail: .init(candidateId: returned, startAt: Timestamp.format(.now), taskId: UUID()))
+        let state = try fixture.store(for: PendingReview(call: call, items: [item]))
+        let notes = [
+            NotedItem(group: "plan", title: "図の案", candidateId: returned),
+            NotedItem(group: "plan", title: "表を整える", candidateId: missing),
+            NotedItem(group: "task", title: "明日の準備")
+        ]
+        let session: CallSession
+        if resending {
+            let record = TranscriptRecord(callId: call.id.uuidString, at: .now, text: "", conversationId: nil, noted: notes)
+            try state.database.save(record)
+            session = CallSession(resuming: record, store: state)
+            await session.finish()
+        } else {
+            session = CallSession(sampleLines: [], notes: notes, store: state)
+            session.prepareCall(.init(callId: call.id, conversationToken: "sample", variables: [:]))
+            await session.hangUp()
+        }
+        let (window, host) = try mounted(CallSessionView(session: session).environment(state).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        let text = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
+        #expect(text.contains("合意した1件を確認できませんでした"))
+        #expect(text.contains("表を整える"))
+        #expect(!text.contains("図の案") && !text.contains("明日の準備"))
+        #expect(ReviewSelection(session.items).ids == [item.id])
+        #expect(try state.database.transcripts(callIds: [call.id]).isEmpty)
+    }
+
     @Test func anotherStartExplainsWhyTheCurrentTimerIsStillRunning() async throws {
         let store = try #require(SampleData.store(scene: .firstPlan))
         await store.load()
@@ -16,10 +54,7 @@ extension TaskListingTests {
         #expect(store.focus == first.target)
         let (window, host) = try mounted(FocusView().environment(store).environment(\.accessibilityEnabled, true))
         defer { window.isHidden = true }
-        func labels(in view: UIView) -> [String] {
-            accessibilityElements(in: view).compactMap(\.accessibilityLabel) + view.subviews.flatMap { labels(in: $0) }
-        }
-        let text = labels(in: host.view)
+        let text = callScreenElements(in: host.view).compactMap(\.accessibilityLabel)
         #expect(text.contains("今の集中を終えてから始められます。"))
         store.handleFocus(.pause)
         #expect(store.focusStartNotice == nil)
