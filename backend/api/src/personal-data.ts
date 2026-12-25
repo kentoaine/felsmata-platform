@@ -17,7 +17,7 @@ const labelUse = /^[はが][\p{Script=Han}ぁ-んァ-ヶー]*(?:用意|準備|�
 const englishLabels = [
   /(?:user|account|task|action|node|event|group|team|org|tenant|profile|member|client|session|internal|device|request|thread|message)[ _-]?id/iu,
   /(?:api|private|access|service[ _-]?role|hmac|secret|token)[ _-]?key/iu,
-  /(?:access[_-])?token|secret|password|passwd|authorization|signature|passcode|otp/iu,
+  /[_-]?(?:token|secret|password|passwd|authorization|signature|passcode|otp)/iu,
 ];
 const englishLabel = "(?:" + englishLabels.map(label => label.source).join("|") + ")";
 const assigned = new RegExp(englishLabel + /["']?(?: *[:=#/] *\S|[はがを][a-z\d])/u.source, "iu");

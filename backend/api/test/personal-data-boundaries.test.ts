@@ -124,6 +124,7 @@ it.each([
   "password hunter2", "token: abc123xyz", "api_key=sk-abc123", "token#fixture", "password abcdefghijklmnop",
   "user id fixture_value", "token abc+def", "secret abc/def", "api key abc=", "Dr. Stone", "Mr. Children", "Mrs. Ficta", "Miss Ficta",
   "access-token fixture", "user_id column を追加する", "api_key fixture",
+  "refresh_token fixture", "client_secret fixture", "id-token fixture", "ＯＡＵＴＨ＿ＴＯＫＥＮ　ｆｉｘｔｕｒｅ",
 ])("敬称・氏名欄・値・住所の手掛かりがあれば止める %#", text => {
   expect(containsPersonalData(text)).toBe(true);
   expect(permitted(text)).toEqual([false, false, false]);
