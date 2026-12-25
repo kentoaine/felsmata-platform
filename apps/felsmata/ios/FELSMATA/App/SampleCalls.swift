@@ -58,13 +58,8 @@ enum SampleCalls: Equatable {
 
     static func next(for body: Data) throws -> String {
         struct Input: Decodable { let actionId: UUID; var reason: NotStarted.Reason? }
-        switch try APIClient.decoder.decode(Input.self, from: body).reason {
-        case .tooBig: return "split"
-        case .wrongPlace: return "suggest_place"
-        case .unclear: return "rephrase"
-        case .lowCapacity: return "redistribute"
-        case .interrupted, nil: return "keep"
-        }
+        let reason = try APIClient.decoder.decode(Input.self, from: body).reason
+        return (reason?.next ?? .keep).rawValue
     }
 }
 

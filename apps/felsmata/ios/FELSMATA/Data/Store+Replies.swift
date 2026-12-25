@@ -13,23 +13,25 @@ extension Store {
     }
 
     func declineNow(_ piece: DayDecision.Piece) async {
+        await declineNow(piece.target, minutes: piece.minutes)
+    }
+
+    func declineNow(_ target: FocusTarget, minutes: Int) async {
         let now = sources.now()
+        guard !schedulingStopped, maySuggest(.init(taskID: target.taskID, nodeID: target.nodeID), at: now) else { return }
         let card = nowCard
-        decline(piece, at: now)
-        send(Reaction(.notNow, to: piece, at: now))
-        if sharesCallPlan { await reportDecline(piece.actionId) }
+        decline(target, at: now)
+        send(Reaction(.notNow, for: target, minutes: minutes, at: now))
+        if sharesCallPlan { await reportDecline(target.nodeID) }
         await replan(holding: card, now: now)
+        guard replies.awaitingReason?.actionId == target.nodeID else { return }
+        askAboutStart(target, afterDecline: true)
+        if startPrompt?.target != target { releaseReaction() }
     }
 
-    private func decline(_ piece: DayDecision.Piece, at now: Date) {
-        replies.decline(piece.actionId, now: now)
-        if database.owner != nil { FocusReminders.withdraw(piece.taskId, actions: [piece.actionId]) }
-    }
-
-    /// 送る前の「今は無理」に理由を添える。選ばなくてもよい。
-    func explainDecline(_ reason: Reaction.Reason) {
-        replies.releaseReason(reason)
-        sendReactions()
+    private func decline(_ target: FocusTarget, at now: Date) {
+        replies.decline(target.nodeID, now: now)
+        if database.owner != nil { FocusReminders.withdraw(target.taskID, actions: [target.nodeID]) }
     }
 
     func lightenNow(_ piece: DayDecision.Piece) async {
@@ -37,7 +39,7 @@ extension Store {
         let card = nowCard
         replies.lighten(now: now)
         // すでに軽いなら、同じ物をもう一度出さない。
-        if piece.isLight { decline(piece, at: now) }
+        if piece.isLight { decline(piece.target, at: now) }
         send(Reaction(.lighter, to: piece, at: now))
         let replanned = await replan(holding: card, now: now)
         if !replanned || resolvedCard.piece.map({ $0.actionId == piece.actionId && $0.minutes >= piece.minutes }) == true {
@@ -164,8 +166,8 @@ extension Store {
         sendReactions()
     }
 
-    func releaseReaction() {
-        replies.releaseReason()
+    func releaseReaction(_ reason: Reaction.Reason? = nil) {
+        replies.releaseReason(reason)
         sendReactions()
     }
 

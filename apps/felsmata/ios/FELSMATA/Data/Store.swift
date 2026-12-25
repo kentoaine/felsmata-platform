@@ -116,7 +116,7 @@ final class Store {
     // MARK: - 読み込み
 
     func load() async {
-        releaseReaction()
+        sendReactions()
         if reminderAccess.status == nil { await updateReminderAccess() }
         await updateTaskList { [self] in await loadTaskList() }
         guard isLoaded, !failed, !Task.isCancelled else { return }

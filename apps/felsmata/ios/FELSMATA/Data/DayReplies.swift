@@ -87,18 +87,19 @@ final class DayReplies {
     func enter(_ now: Date) {
         let day = Timestamp.planDay(now)
         guard today.day != day else { return }
+        releaseReason()
         today = Today(day: day)
         startPrompt = nil
         note = nil
         save()
     }
 
-    func askAboutStart(_ target: FocusTarget, at now: Date) {
+    func askAboutStart(_ target: FocusTarget, at now: Date, afterDecline: Bool = false) {
         enter(now)
         var asked = today.askedAboutStarts ?? []
         guard asked.insert(target.nodeID).inserted else { return }
         today.askedAboutStarts = asked
-        startPrompt = StartPrompt(target: target)
+        startPrompt = StartPrompt(target: target, afterDecline: afterDecline)
         save()
     }
 
@@ -225,18 +226,10 @@ struct Reaction: Codable, Equatable {
         case notNow = "not_now"
     }
 
-    enum Reason: String, Codable, CaseIterable {
+    enum Reason: String, Codable {
         case noTime = "no_time"
         case wrongPlace = "wrong_place"
         case notFeeling = "not_feeling"
-
-        var label: String {
-            switch self {
-            case .noTime: "時間がない"
-            case .wrongPlace: "場所がちがう"
-            case .notFeeling: "気が乗らない"
-            }
-        }
     }
 
     var eventId = UUID()
@@ -248,10 +241,14 @@ struct Reaction: Codable, Equatable {
     let at: Date
 
     init(_ kind: Kind, to piece: DayDecision.Piece, at now: Date) {
-        actionId = piece.actionId
-        taskId = piece.taskId
+        self.init(kind, for: piece.target, minutes: piece.minutes, at: now)
+    }
+
+    init(_ kind: Kind, for target: FocusTarget, minutes: Int, at now: Date) {
+        actionId = target.nodeID
+        taskId = target.taskID
         self.kind = kind
-        plannedMinutes = piece.minutes
+        plannedMinutes = minutes
         at = now
     }
 }

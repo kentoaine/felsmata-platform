@@ -92,6 +92,6 @@ struct StartPromptCard: View {
     }
 
     private func close() {
-        if store.replies.startPrompt?.target == prompt.target { store.replies.startPrompt = nil }
+        store.dismissStartPrompt(prompt)
     }
 }

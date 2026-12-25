@@ -17,6 +17,16 @@ struct NotStarted: Encodable, Equatable {
             case .interrupted: "割り込み"
             }
         }
+
+        var next: Response.Next {
+            switch self {
+            case .tooBig: .split
+            case .wrongPlace: .suggestPlace
+            case .unclear: .rephrase
+            case .lowCapacity: .redistribute
+            case .interrupted: .keep
+            }
+        }
     }
 
     struct Response: Decodable {
@@ -45,6 +55,7 @@ struct StartPrompt: Equatable {
 
     let target: FocusTarget
     var step = Step.ask
+    var afterDecline = false
 }
 
 extension Store {
@@ -55,14 +66,8 @@ extension Store {
             startFocus(from: start)
         case .decline(let start):
             guard let target = focusTarget(from: start), focus != target else { return }
-            let now = sources.now()
-            replies.decline(target.nodeID, now: now)
-            if database.owner != nil { FocusReminders.withdraw(target.taskID, actions: [target.nodeID]) }
             tab = .home
-            let shared = sharesCallPlan
-            if shared { await reportDecline(target.nodeID) }
-            await refreshPlan()
-            if shared { askAboutStart(target) }
+            await declineNow(target, minutes: focusLength(of: target, offered: start.minutes).minutes)
         }
     }
 
@@ -85,31 +90,41 @@ extension Store {
         try await api.send("POST", "/v1/calls/not-started", NotStarted(actionId: actionID, reason: reason), timeout: 5)
     }
 
-    private func canAskAboutStart(_ target: FocusTarget) -> Bool {
-        sharesCallPlan && focus == nil && task(target.taskID)?.pendingAction(target.nodeID) != nil
+    private func canAskAboutStart(_ target: FocusTarget, afterDecline: Bool) -> Bool {
+        !schedulingStopped && (afterDecline || sharesCallPlan) && focus == nil && task(target.taskID)?.pendingAction(target.nodeID) != nil
             && !mutedTasks(at: sources.now()).contains(target.taskID)
     }
 
-    func askAboutStart(_ target: FocusTarget) {
-        guard canAskAboutStart(target) else { return }
-        replies.askAboutStart(target, at: sources.now())
+    func askAboutStart(_ target: FocusTarget, afterDecline: Bool = false) {
+        guard canAskAboutStart(target, afterDecline: afterDecline) else { return }
+        replies.askAboutStart(target, at: sources.now(), afterDecline: afterDecline)
         if replies.startPrompt?.target == target { tab = .home }
     }
 
     var startPrompt: StartPrompt? {
         guard let prompt = replies.startPrompt, replies.today.day == Timestamp.planDay(sources.now()),
-              canAskAboutStart(prompt.target) else { return nil }
+              canAskAboutStart(prompt.target, afterDecline: prompt.afterDecline) else { return nil }
         return prompt
+    }
+
+    func dismissStartPrompt(_ prompt: StartPrompt) {
+        guard replies.startPrompt?.target == prompt.target else { return }
+        replies.startPrompt = nil
+        if replies.awaitingReason?.actionId == prompt.target.nodeID { releaseReaction() }
     }
 
     func answerStartPrompt(_ prompt: StartPrompt, reason: NotStarted.Reason) async {
         guard startPrompt == prompt, prompt.step == .ask else { return }
-        let sending = StartPrompt(target: prompt.target, step: .sending)
+        var sending = prompt
+        sending.step = .sending
         replies.startPrompt = sending
+        if replies.awaitingReason?.actionId == prompt.target.nodeID {
+            releaseReaction(Reaction.Reason(rawValue: reason.rawValue))
+        }
         do {
-            let response = try await notStarted(prompt.target.nodeID, reason: reason)
+            let next = sharesCallPlan ? try await notStarted(prompt.target.nodeID, reason: reason).next : reason.next
             guard startPrompt == sending else { return }
-            switch response.next {
+            switch next {
             case .split: replies.startPrompt?.step = .revise
             case .rephrase: replies.startPrompt?.step = .rename
             case .suggestPlace: replies.startPrompt?.step = .place

@@ -19,9 +19,8 @@ struct NowCardView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .card()
             .dimmedWhenDisabled(store.replies.held != nil)
-            if store.startPrompt == nil {
-                if let piece = card.piece { replies(to: piece).dimmedWhenDisabled(store.replies.held != nil) }
-                if store.replies.awaitingReason != nil { reasons }
+            if store.startPrompt == nil, let piece = card.piece {
+                replies(to: piece).dimmedWhenDisabled(store.replies.held != nil)
             }
             if let note = store.replies.note {
                 Label(note, systemImage: "arrow.triangle.2.circlepath")
@@ -118,20 +117,6 @@ struct NowCardView: View {
             .accessibilityLabel("今日はここまで・休憩")
         }
         .buttonStyle(.plain)
-    }
-
-    private var reasons: some View {
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-        return layout {
-            ForEach(Reaction.Reason.allCases, id: \.self) { reason in
-                Button(reason.label) { store.explainDecline(reason) }
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(Theme.action)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("無理だった理由")
     }
 
     // MARK: - 行動が無いとき

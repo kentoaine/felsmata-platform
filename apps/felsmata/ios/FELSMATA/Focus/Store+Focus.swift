@@ -85,7 +85,7 @@ extension Store {
         }
         focusTracker.start(target, titles: .init(task: task.title, action: action.title), at: now, place: sharedPlace(at: now),
                            minutes: length.minutes, more: length.more)
-        replies.startPrompt = nil
+        if let prompt = replies.startPrompt { dismissStartPrompt(prompt) }
         if database.owner != nil { FocusReminders.withdraw(taskID, actions: [nodeID]) }
         focusStartNotice = nil
         syncFocusEffects(at: now)
