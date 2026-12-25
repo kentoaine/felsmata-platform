@@ -151,6 +151,19 @@ it("連携済みの /butchingu はチームの会議とタスクを案内し、�
   expect((await post("commands", command, { config: { SUPABASE_SERVICE_ROLE_KEY: undefined } })).status).toBe(503);
 });
 
+it("DM とチームを特定できないチャンネルには本人だけに使い方を案内する", async () => {
+  const { service, reply } = mockSlack({ status: "unavailable" });
+  for (const channel of ["D1", "C9"]) {
+    const res = await post("commands", command.replace("C2", channel));
+    expect(res.status).toBe(200);
+    const { text } = ephemeral.parse(await res.json());
+    expect(text).toContain("送信先に設定したチャンネル");
+    expect(text).not.toContain("https://");
+  }
+  expect(service).toHaveBeenCalledOnce();
+  expect(reply).not.toHaveBeenCalled();
+});
+
 it.each([
   ["meeting_ack", "attending", "出席"], ["meeting_alternative", "async", "非同期"],
   ["task_accept", "accepted", "引き受けました"], ["task_decline", "declined", "見送りました"],

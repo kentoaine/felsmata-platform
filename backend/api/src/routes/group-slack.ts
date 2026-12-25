@@ -36,7 +36,8 @@ const event = z.discriminatedUnion("type", [
   }),
 ]);
 const command = z.object({
-  command: z.literal("/butchingu"), team_id: workspace, channel_id: slackChannelId, user_id: slackUserId,
+  command: z.literal("/butchingu"), team_id: workspace, channel_id: slackChannelId.or(z.string().regex(/^D[A-Z0-9]+$/u)),
+  user_id: slackUserId,
 });
 const blockActions = z.object({
   type: z.literal("block_actions"), team: z.object({ id: workspace }), channel: z.object({ id: slackChannelId }),
@@ -64,6 +65,7 @@ const replies = {
   declined: "依頼を見送りました。",
   unavailable: "この操作はできません。チームの送信先と最新の状況をブッチングで確認してください。",
 };
+const channelHelp = "ブッチングでチームの送信先に設定したチャンネルから /butchingu を実行してください。";
 
 async function act(env: Env, input: SlackAction) {
   const service = slackService(env);
@@ -72,7 +74,7 @@ async function act(env: Env, input: SlackAction) {
     if (error instanceof HttpError && (error.status === 403 || error.status === 409)) return { status: "unavailable" } as const;
     throw error;
   });
-  if (!("group_id" in result)) return replies[result.status];
+  if (!("group_id" in result)) return input.action === "command" ? channelHelp : replies[result.status];
   const base = teamWebUrl(env, result.group_id);
   if (!base) throw new HttpError(503, "slack_not_configured");
   if (result.status === "link") {
@@ -101,6 +103,7 @@ export const slackWebhook = new Hono<AppEnv & { Variables: { slackBody: string }
     const input = command.safeParse(Object.fromEntries(new URLSearchParams(c.var.slackBody)));
     if (!input.success) throw new HttpError(400, "invalid_input");
     const { team_id, channel_id, user_id } = input.data;
+    if (channel_id.startsWith("D")) return c.json(ephemeral(channelHelp));
     return c.json(ephemeral(await act(c.env, { action: "command", workspaceId: team_id, channelId: channel_id, userId: user_id })));
   })
   .post("/interactions", async c => {
