@@ -1,0 +1,73 @@
+import { verifyDecision } from "@felsmata/rhythm";
+import { afterEach, expect, it, vi } from "vitest";
+import { actionWorks } from "../src/action-works";
+import type { DayPlan } from "../src/day-plan";
+import { prepareDay, projectDays } from "../src/day-projection";
+import { planningTask } from "../src/models";
+import { fakeNode } from "./fake-task-tree";
+import { fakeDb, request, userId } from "./group-request";
+import { oldDayPlan } from "./old-build-models";
+import { instant, studentDay } from "./student-day";
+import { taskRow } from "./task-tree-api";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const capacity = { version: 1 } as const;
+const now = instant("09:00");
+const profile = { ...studentDay("09:00", "usual").profile, user_id: userId };
+const base = { now, events: [], capacity, future: { through: "2026-12-10", busy: [], calendarChecked: true } };
+
+function report() {
+  const task = taskRow({ due_at: "2026-12-09T17:00:00+09:00" });
+  const read = fakeNode(task, "調査", { is_action: false });
+  const write = fakeNode(task, "執筆", { is_action: false });
+  const size = { minutes: 25, minutes_source: "table" as const };
+  const done = fakeNode(task, "設問を読む", { ...size, parent_id: read.id, done_at: now });
+  const waiting = fakeNode(task, "資料を集める", { ...size, parent_id: read.id, after_ids: null });
+  const free = fakeNode(task, "図の枠を作る", { ...size, parent_id: write.id, after_ids: [], skippable: true, needs: ["見本の図"] });
+  const final = fakeNode(task, "本文を書く", { ...size, parent_id: write.id, after_ids: [done.id, waiting.id, free.id] });
+  const declined = [{ actionId: waiting.id, until: "2026-12-08T04:00:00+09:00" }];
+  return { task, read, write, waiting, free, final, declined };
+}
+
+it("計画の取得で木順・空配列・依存指定を区別し、完了した先行分を除く", () => {
+  const { task, read, write, waiting, free, final } = report();
+  const works = actionWorks(planningTask.parse(task), new Map());
+  expect(works[0]).not.toHaveProperty("after");
+  expect(works).toMatchObject([
+    { id: waiting.id, goalId: read.id, skippable: false },
+    { id: free.id, goalId: write.id, after: [], skippable: true, needs: ["見本の図"] },
+    { id: final.id, goalId: write.id, after: [waiting.id, free.id], skippable: false },
+  ]);
+});
+
+it("計画APIは依存元の辞退中に独立した行動を出し、工程の期限を返す。要件の本文や試算は保存しない", async () => {
+  const { task, read, write, waiting, free, final, declined } = report();
+  const db = fakeDb().mockImplementation(url => {
+    if (url.pathname.endsWith("/fm_profiles")) return Response.json([profile]);
+    if (url.pathname.endsWith("/fm_tasks")) return Response.json([task]);
+    if (url.pathname.endsWith("/fm_record_day_decision")) return new Response(null, { status: 204 });
+    return Response.json([]);
+  });
+  const response = await request("POST", "/v1/plan/today", { ...base, declined });
+  expect(response.status).toBe(200);
+  const plan = await response.json<DayPlan>();
+  const select = db.mock.calls.find(([url]) => url.pathname.endsWith("/fm_tasks"))?.[0].searchParams.get("select");
+  expect(select).toContain("after_ids,skippable,needs");
+  expect(select).not.toContain("brief");
+  expect(oldDayPlan.safeParse(plan).success).toBe(true);
+  expect(plan.decision.blocks.map(b => b.actionId)).toEqual([free.id]);
+  expect(plan.decision.milestones).toMatchObject([
+    { taskId: task.id, goalId: read.id, plannedDay: "2026-12-08" },
+    { taskId: task.id, goalId: write.id, plannedDay: "2026-12-09" },
+  ]);
+  expect(plan.spread?.[0]?.days.flatMap(d => d.steps?.map(s => s.actionId))).toEqual([free.id, waiting.id, final.id]);
+  expect(JSON.stringify(plan)).not.toContain("見本の図");
+  const writes = db.mock.calls.filter(([, init]) => init.method === "POST").map(([, init]) => init.body);
+  expect(JSON.stringify(writes)).not.toMatch(/見本の図|milestones|alternatives|capacity|after_ids|skippable/u);
+  const input = { ...base, profile, timeZone: "Asia/Tokyo", tasks: [planningTask.parse(task)], sleep: [], declined };
+  const prepared = prepareDay(input);
+  const projection = projectDays(input, prepared);
+  expect(verifyDecision(prepared.engine, projection)).toEqual([]);
+  expect(plan.decision.milestones).toEqual(projection.decision.milestones);
+});

@@ -152,6 +152,7 @@ export const planningFields = taskRow.pick({
 export const planningNode = nodeRow.pick({
   id: true, parent_id: true, title: true, is_action: true, position: true, done_at: true, phase_key: true,
   prep_requested: true, progress_percent: true,
+  after_ids: true, skippable: true, needs: true,
 }).extend(actionSize.shape);
 /** 分解のときに AI が作った選択式の質問のうち、本人がまだ答えていないもの。 */
 export const taskQuestionRow = z.object({

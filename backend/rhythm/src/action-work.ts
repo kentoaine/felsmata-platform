@@ -23,6 +23,7 @@ export interface ActionWork {
   /** 省略時は木で先にある行動を待つ。空配列なら独立して始められる。 */
   after?: string[];
   skippable: boolean;
+  needs?: string[];
   title: string;
   order: number;
   /** かかる分数の中央値。 */
