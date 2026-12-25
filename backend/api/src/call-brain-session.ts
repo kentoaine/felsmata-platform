@@ -29,6 +29,7 @@ export interface CallSession extends PreparedCall {
 }
 export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
   firstReplyAt?: number;
+  actionTitles?: string[];
   planNow?: number;
   plan?: Omit<CheckedPlan, "engine">;
   timeZone?: string;
@@ -36,9 +37,14 @@ export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
 
 export function turnContext(call: CallSession): TurnContext {
   const { kind, short, topic, summary, opening, known, plan, tasks, startedAt, expiresAt } = call;
+  const target = plan?.target;
+  const actionTitles = plan?.engine.tasks.flatMap(task => {
+    if (target && task.id !== plan.focus) return [];
+    return task.actions.filter(a => !target || !("actionId" in target) || target.actionId === a.id).map(a => a.title);
+  });
   return {
     kind, short, topic, summary, opening, known, tasks, startedAt, expiresAt, consentVersion: call.consentVersion,
-    timeZone: plan?.engine.timeZone, planNow: plan?.engine.now,
+    timeZone: plan?.engine.timeZone, planNow: plan?.engine.now, actionTitles,
     plan: plan && { candidates: plan.candidates, focus: plan.focus, verified: plan.verified, target: plan.target },
   };
 }

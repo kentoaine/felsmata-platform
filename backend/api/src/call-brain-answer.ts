@@ -43,6 +43,7 @@ export class Answer {
   };
   readonly clientTools: ClientTool[] = [];
   readonly sources: string[];
+  readonly titles: string[];
   readonly results: string[] = [];
   readonly utterances: string[];
   readonly stop: AbortSignal;
@@ -51,6 +52,7 @@ export class Answer {
   constructor(readonly input: TurnInput) {
     this.stop = AbortSignal.any([input.signal, AbortSignal.timeout(this.remainingMs)]);
     this.utterances = input.history.lines.filter(line => line.role === "user").map(line => line.content);
+    this.titles = [...input.call.tasks.map(t => t.title), ...input.call.actionTitles ?? []];
     this.sources = [...contextSources(input.call), ...input.history.lines.filter(line => line.role === "assistant").map(line => line.content)];
     if (input.history.unknown) this.record.metrics.codes.push("unverified_history");
   }
@@ -90,7 +92,7 @@ export class Answer {
 
   sentence(value: string) {
     const started = Date.now();
-    const { text, code } = checkSentence(value, this.utterances, this.sources, this.results);
+    const { text, code } = checkSentence(value, this.utterances, this.sources, this.results, this.titles);
     const { metrics } = this.record;
     metrics.checkMs += Date.now() - started;
     if (code) {
@@ -106,12 +108,15 @@ export class Answer {
     const { codes } = this.record.metrics;
     const code = (["health", "number", "unchecked"] as const).find(key => codes.includes(key));
     if (!code) return;
-    this.say(replacements[code]);
+    const previous = this.input.history.delivered.at(-1)?.text;
+    const message = replacements[code];
+    this.say(previous?.endsWith(message) ? "それで、どうしたい？" : message);
     this.#replacementSpoken = true;
   }
 
   system(name: SystemTool, reason: string, id?: string, farewell = GOODBYE) {
     this.speakReplacement();
+    if (this.hasQuestion) return;
     if (name === "end_call") this.say(farewell);
     if (this.input.request.systems.includes(name)) this.clientTools.push({ name, args: { reason }, id });
   }

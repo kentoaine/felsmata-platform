@@ -41,6 +41,8 @@ function questionPart(text: string, heard: readonly string[], results: readonly 
     const connector = match[0];
     if ((connector === "から" || connector === "なら") && relative.test(clause)) continue;
     if (connector === "のは" && preference.test(clause)) continue;
+    if (connector === "から" && /(?:時|時半|\d分|:\d\d|朝|昼|夜|午前|午後)$/u.test(clause)
+      && results.some(result => compact(result).includes(clause + connector))) continue;
     if (!restates(clause, heard) && !results.some(result => compact(result).replace(/。$/u, "") === clause)) return "";
     start = match.index + connector.length;
   }
@@ -54,10 +56,10 @@ const sourceWord = /^(?:[\p{Script=Han}々]+(?:[きしみめえげりけ](?=[は
 
 const actions = /^(?:作業|相談|提出|準備|発表|確認|連絡|開始|完了|練習|整理|修正|作成|選択|勉強|予定|計画)$/u;
 const predicates = [
-  /^(?:する|したい|した|していく|しとる|してる|してほしい|しておく|しやすい|やる|やりたい|やりやすい|やった|やってみたい|やっとる|できる|できそう|できた|できとる)$/u,
-  /^(?:始め|はじめ|進め|すすめ|決め|きめ|変え|考え|つなげ|手をつけ|伝え|見せ|終え|分け)(?:る|た|たい|そう|とる|てる|やすい)$/u,
+  /^(?:する|したい|した|していく|しとる|してる|してほしい|しておく|しやすい|やる|やりたい|やりやすい|やった|やってみたい|やっとる|できる|できそう|できた|できてる|できとる)$/u,
+  /^(?:始め|はじめ|進め|すすめ|決め|きめ|変え|考え|つなげ|手をつけ|伝え|見せ|終え|分け)(?:る|た|たい|そう|とる|てる|やすい|られそう|られた)$/u,
   /^(?:(?:終|お|変)わ(?:る|った|っとる|ってる|りそう)|(?:進|すす)(?:む|んだ|んどる|んでる|まんと思う)|(?:止ま|残|のこ|困|かか|掛か|引っかか|ひっかか|とりかか|取りかか|気にな)(?:る|った|ってる|っとる|りそう))$/u,
-  /^(?:(?:聞|書)(?:く|いた|きたい|けばよさそう)|話(?:す|したい|せる|せそう)|読(?:む|んだ|みたい)|作(?:る|った|っとく|りたい)|選(?:ぶ|んだ|びたい)|見直(?:す|したい)|動か(?:す|したい)|優先したい|急ぐ)$/u,
+  /^(?:(?:聞|書)(?:く|いた|きたい|けばよさそう)|話(?:す|したい|せる|せそう)|読(?:む|んだ|みたい)|作(?:る|った|っとく|りたい)|選(?:ぶ|んだ|びたい|べた|べそう)|見直(?:す|したい)|動か(?:す|したい)|優先したい|急ぐ)$/u,
   /^(?:あった|ある|なる|なった|なりそう|分かる|迷っとる|迷ってる|思う|思った|感じた|感じる|足りん|しっくりこん|難しい|難しかった|よさそう|うれしい|重い|軽い|近い|助かる)$/u,
 ];
 const modifier = /^(?:あれば|あると|分かれば|決めたら|できたら|終わったら|なったら|終わりに|見せる|やるのが|したい|やりたい|伝えたい|困っとる|困ってる|うまくいかんかった|引っかかる|ひっかかる|重い|近い|足りん)/u;
@@ -81,4 +83,30 @@ export function openQuestion(text: string, utterances: readonly string[], contex
     if (/^(?:する|し)/u.test(rest) && !actions.test(word)) return false;
   }
   return true;
+}
+
+const written = /\d{1,2}:\d{2}|[\p{Script=Han}\p{Script=Katakana}々ーA-Za-z0-9]+/gu;
+const closedParticle = /^(?:もう|まだ|いま|って|から|まで|[はがのをにでとへも])/u;
+
+export function closedQuestion(text: string, utterances: readonly string[], titles: readonly string[], results: readonly string[]) {
+  const part = questionPart(text, utterances, results);
+  if (!part || interrogative.test(part) || suggestion.test(text) || /しておく|作っとく|してほしい/u.test(part)) return false;
+  const sources = [...utterances, ...titles, ...results].map(compact);
+  for (const [word] of text.matchAll(written)) {
+    if (!sources.some(source => source.includes(word))) return false;
+  }
+  let rest = part.replace(/[?。]$/u, "").replace(/(?:ですか|かな|かいね|の)$/u, "").replace(/ていますか$/u, "てる");
+  while (rest) {
+    if (predicates.some(pattern => pattern.test(rest))) return true;
+    const marker = closedParticle.exec(rest);
+    if (marker) {
+      rest = rest.slice(marker[0].length);
+      continue;
+    }
+    const [word] = rest.match(written) ?? [];
+    if (!word || !rest.startsWith(word)) return false;
+    rest = rest.slice(word.length);
+    if (/^(?:する|し|でき)/u.test(rest) && !actions.test(word)) return false;
+  }
+  return false;
 }

@@ -1,4 +1,4 @@
-import { openQuestion, restates } from "./call-brain-questions";
+import { closedQuestion, openQuestion, restates } from "./call-brain-questions";
 import { quotable } from "./context-items";
 import { suitableMemory } from "./life-context";
 import { compact } from "./placement-rule";
@@ -36,6 +36,14 @@ export function unverifiedNumber(text: string) {
   return numbers.test(value) || kana.test(value) || relativeDate.test(value) || englishTime.test(normalized);
 }
 
+const quantity = /(?:(?:今日|明日|明後日|昨日|[月火水木金土日]曜日?)の?)?(?:午前|午後|朝|夜)?\d+(?::\d{2}|時(?:間(?:\d+分)?|半|\d+分)?|分|日|月|回|件|枚|個|秒)?|今日|明日|明後日|昨日|[月火水木金土日]曜日?|午前|午後|正午|夕方|深夜|[朝昼夜晩]/gu;
+
+function verifiedQuantities(line: string, results: readonly string[]) {
+  const available = new Set(results.flatMap(text => compact(text).match(quantity) ?? []));
+  const mentions = line.match(quantity);
+  return !!mentions && mentions.every(value => available.has(value)) && !unverifiedNumber(line.replace(quantity, ""));
+}
+
 export function spokenTitle(text: string) {
   return unverifiedNumber(text) || !canQuoteTask(text) ? "作業" : subject(text);
 }
@@ -46,34 +54,33 @@ export const replacements = {
   unchecked: "もう少し聞かせて。",
 };
 export type SpeechViolation = keyof typeof replacements;
-const acknowledgements = new Set([
-  "うん。", "そっか。", "なるほど。", "分かった。", "わかった。", "ありがとう。", "そうなんや。", "そうなんやね。", "聞いとるよ。",
-]);
+const acknowledgement = /^(?:(?:うん|そっか|なるほどね?|そうなんやね)[、,])?(?:うん(?:うん)?|そっか|なるほどね?|[分わ]かった|了解|そうなんやね?|そういうことか|聞いとるよ|ごめんね|それは大変やったね|ゆっくりでええよ|(?:(?:教え|話し)てくれて)?ありがとう)。$/u;
 const fixedQuestions = new Set([
   "それでいい？", "いま話せる？", "ほかにある？", "ほかに気になることはある？", "もう少し話せそう？",
   "そこをもう少し聞いてもいい？", "続けてもいい？", "それ、もう少し教えて？", "もう少し小さく分けてみる？", "一人でやる？",
 ]);
-const question = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+(?:\?|(?:かな|の|かいね|やろか|ですか)。?)$/u;
+const question = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・A-Za-z0-9:]+(?:\?|(?:かな|の|かいね|やろか|ですか)。?)$/u;
 const fault = /のせい|悪[いかくさ]/u;
-const leading = /やない|じゃない|ちゃう|のでは|んでは|ほうが(?:ええ|いい)|[ただ]ら(?:ええ|いい)|[っしいん][とど]こか|[てで]おこうか|[とど]けば(?:ええ|いい)|[てで]おけば(?:ええ|いい)|[とど]く[ねよ]|てあげ|[てで]も(?:ええ|いい|大丈夫|かまわ|構わ)|代わりに|かわりに/u;
+const leading = /(?:でしょ|よね|やろ|だろ|はず)[?。]?$|やない|じゃない|ちゃう|のでは|んでは|ほうが(?:ええ|いい)|[ただ]ら(?:ええ|いい)|[っしいん][とど]こか|[てで]おこうか|[とど]けば(?:ええ|いい)|[てで]おけば(?:ええ|いい)|[とど]く[ねよ]|てあげ|[てで]も(?:ええ|いい|大丈夫|かまわ|構わ)|代わりに|かわりに/u;
 const blame = /甘え|怠け|逃げ|言い訳|だらし|さぼ|やる気|本気|いい加減|情けな|ちゃんと/u;
 const reflection = /^([\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+?)(?:なん|ん|の)?やね。$/u;
-const health = /貧血|ひんけつ|うつ(?:な[のん]|[やかだでのはがにっ?。、]|$)|発達障害|自律神経|低気圧|かふぇいん|くすり|びょうき|原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|飲[んめむ]|痛[いみ]|眠|寝|食べ|疲|だる|しんど|つら|熱|咳|吐|酒|顔色|めんたる|すとれす/u;
+const health = /風邪|かぜ|病気|頭痛|体調|診断|薬|いんふるえんざ|貧血|ひんけつ|うつ(?:な[のん]|[やかだでのはがにっ?。、]|$)|発達障害|自律神経|低気圧|かふぇいん|くすり|びょうき|原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|飲[んめむ]|痛[いみ]|眠|寝|食べ|疲|だる|しんど|つら|熱|咳|吐|酒|顔色|めんたる|すとれす/u;
 
 export function checkSentence(text: string, utterances: readonly string[] = [], context: readonly string[] = [],
-    results: readonly string[] = []): { text: string; code?: SpeechViolation } {
-  if (acknowledgements.has(text) || fixedQuestions.has(text)) return { text };
+    results: readonly string[] = [], titles: readonly string[] = context): { text: string; code?: SpeechViolation } {
+  if (acknowledgement.test(text) || fixedQuestions.has(text)) return { text };
   const line = compact(text).replace(/\p{Cf}/gu, "");
   const normalized = hiragana(line);
   if (!suitableMemory(text) || !quotable(text) || health.test(normalized)) {
     return { text: replacements.health, code: "health" };
   }
-  if (unverifiedNumber(text)) return { text: replacements.number, code: "number" };
+  const numbered = unverifiedNumber(text) || /[朝昼夜晩](?=に|から|まで|は|も|の|[?。])/u.test(line);
+  if (numbered && !verifiedQuantities(line, results)) return { text: replacements.number, code: "number" };
   const unchecked = { text: replacements.unchecked, code: "unchecked" } as const;
   if (line.length > 100 || blame.test(normalized)) return unchecked;
   const body = reflection.exec(line)?.[1];
-  if (body) return restates(body, utterances) ? { text } : unchecked;
+  if (body) return !numbered && restates(body, utterances) ? { text } : unchecked;
   if (!question.test(line) || leading.test(normalized) || fault.test(normalized)) return unchecked;
-  if (!openQuestion(line, utterances, context, results)) return unchecked;
+  if ((numbered || !openQuestion(line, utterances, context, results)) && !closedQuestion(line, utterances, titles, results)) return unchecked;
   return { text: text.replace(/[。?？]?$/u, "？") };
 }
