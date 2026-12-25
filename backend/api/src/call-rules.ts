@@ -296,8 +296,9 @@ export function afterFocus(at: number, periods: readonly Span[], delay = 0): num
   return at;
 }
 
-export function deferForFocus(from: number, periods: readonly Span[], delay: number) {
-  const at = afterFocus(from, periods, delay);
+export function deferForFocus(from: number, periods: readonly Span[], delay: number, now: number, pending?: Placed) {
+  const earliest = pending?.focusDeferredFrom === from ? Math.min(pending.at, now) : from;
+  const at = afterFocus(Math.max(from, earliest), periods, delay);
   return { at, focusDeferredFrom: at > from ? from : undefined };
 }
 
@@ -372,7 +373,7 @@ export function placeNudges(
       const target = start + delay;
       const deferred = earlier?.notifyOnly && target <= now ? earlier : undefined;
       const from = deferred?.focusDeferredFrom ?? deferred?.at ?? target;
-      const timing = deferForFocus(from, periods, delay);
+      const timing = deferForFocus(from, periods, delay, now, earlier);
       if (timing.at >= dueAt) continue;
       const pendingNudge = timing.at === earlier?.at || from === earlier?.focusDeferredFrom;
       const releasedEarly = earlyEnd !== undefined && timing.at === earlyEnd + delay;

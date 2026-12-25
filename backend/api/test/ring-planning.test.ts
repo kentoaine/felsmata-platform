@@ -289,14 +289,50 @@ describe("行動ごとの集中時間", () => {
     expect(sent).toEqual([[62, "voip"]]);
   });
 
-  it("8:45の終了が8:58に届いても2分を超えて遅れた促しは出さない", async () => {
-    const { focus, advance, sent } = await arrange(required);
+  describe.each(["action", "at_risk"])("終了の報告を待っている%s", kind => {
+    it.each([56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66])(
+      "8:45の終了が8:00から%i分後に届いたら、未配信の時だけ次のアラームで届ける", async arrival => {
+        const previous = kind === "action" ? required : { date, blocks: [], outlooks: [outlook(b)] };
+        const current = kind === "action" ? required : { ...previous, outlooks: [outlook(b, "short")] };
+        const { focus, advance, sent, ringing, sync } = await arrange(previous);
+        await advance(35);
+        await focus(opening);
+        await advance(40);
+        await sync(current);
+        await advance(arrival - 1);
+        vi.setSystemTime(at(arrival));
+        await focus(closing);
+        await focus(closing);
+        await sync(current);
+        await advance(90);
+        await sync(current);
+        await advance(105);
+        const time = kind === "action" && arrival > 65 ? 65 : arrival + 1 / 60;
+        expect(sent).toEqual([[time, "voip"]]);
+        expect(ringing).toEqual([kind]);
+      });
+  });
+
+  it.each([
+    ["次の集中", [[87, "voip"]]], ["着信禁止", [[70, "alert"]]], ["通知間隔", [[20, "alert"], [65, "alert"]]],
+    ["開始済み", []], ["見送り", []],
+  ] as const)("8:58に届いた終了で促しを戻すときも%sを守る", async (state, expected) => {
+    const prior = action(10);
+    const current = state === "通知間隔" ? { ...required, blocks: [prior, ...required.blocks], outlooks: [outlook(prior), tight] } : required;
+    const { object, focus, advance, sent } = await arrange(current, {
+      avoidCalls: state === "着信禁止" ? [event(56, 70)] : [],
+      ladder: state === "通知間隔" ? { quietDate: date } : {},
+    });
     await advance(35);
     await focus(opening);
+    await advance(57);
+    if (state === "次の集中") await object.focusStarted(Date.now(), crypto.randomUUID(), 25);
+    if (state === "開始済み") await object.focusStarted(Date.now(), second.actionId, 25);
+    if (state === "見送り") await object.notStarted({ actionId: second.actionId });
     await advance(58);
     await focus(closing);
-    await advance(65);
-    expect(sent).toEqual([]);
+    await advance(100);
+    expect(sent).toEqual(expected);
   });
 
   it("早期終了で締切に間に合うようになり、終了から5分後に記録が届けば、次のアラームで促す", async () => {
