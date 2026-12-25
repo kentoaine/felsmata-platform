@@ -70,3 +70,22 @@ it("文章だけの探索は同意後に本人の記憶を絞り、未確認の�
   expect(await contextFor(db, { purpose: "agent", text: "服薬" })).toEqual([]);
   expect(used).toHaveLength(1);
 });
+
+it("確認日時で鮮度を見て、直前に使った古い内容を上位へ戻さない", async () => {
+  const latest = { ...fact("最近確認した内容"), confirmed_at: now };
+  const earlier = { ...fact("以前に確認した内容"), created_at: now, last_used_at: now };
+  const { db, used } = setup([earlier, latest]);
+  const result = await contextFor(db, { purpose: "agent" });
+  expect(result.map(row => row.id)).toEqual([latest.id, earlier.id]);
+  expect(used).toEqual([[latest.id, earlier.id]]);
+});
+
+it("未承認の推測と場所の好みは、意味の検索の件数にも利用履歴にも含めない", async () => {
+  const place = { ...fact("自宅が向く"), context_kind: "place", context: { place: "home", load: "any", stance: "suits" } };
+  const { db, used } = setup([place, ...Array.from({ length: 6 }, () => ({ ...inferred, id: crypto.randomUUID() })), current]);
+  for (const request of [{}, { taskIds: [crypto.randomUUID()] }]) {
+    const rows = await contextFor(db, { purpose: "agent", ...request });
+    expect(rows.map(item => item.id)).toEqual([current.id]);
+  }
+  expect(used).toEqual([[current.id], [current.id]]);
+});

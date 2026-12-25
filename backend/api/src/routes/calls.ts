@@ -593,8 +593,8 @@ export const calls = new Hono<AppEnv>()
       detail: itemDetail.parse({ taskId: progress.taskId, actionProgress: progress.actionProgress }),
     };
     const savedTexts = new Set(known.memories.map(row => memoryKey(row.body)));
-    const repeated = !noted.length && !!input.transcript.trim() && lines.every(line =>
-      !line.trim() || savedTexts.has(memoryKey(line.replace(/^本人[:：]\s*/u, ""))));
+    const repeated = !noted.length && !!input.transcript.trim() && (caller?.replies ?? lines).every(line =>
+      line.split(/[。！？!?]/u).every(part => !part.trim() || savedTexts.has(memoryKey(part))));
     if (prompt?.options || previous || caller?.hasContent === false || (progress?.only && !noted.length) || repeated) {
       await forgetVoice;
       const review: (ReviewRow & { call_id: string })[] = [];

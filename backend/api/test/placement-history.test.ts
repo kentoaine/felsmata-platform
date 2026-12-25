@@ -130,7 +130,7 @@ describe("本人の反応と集中から学ぶ朝の案", () => {
     expect(state.writes).toContain("rpc/fm_use_memories");
     expect(query?.get("kind")).toBe("eq.long");
     expect(query?.get("context_kind")).toBe("in.(time,place)");
-    expect(query?.get("order")).toBe("created_at.desc,id.asc");
+    expect(query?.get("order")).toBe("confirmed_at.desc.nullslast,created_at.desc,id.asc");
     expect(plan.blocks[0]?.start).toBe(Date.parse(at(today, "10:00")));
     expect(JSON.stringify(plan)).not.toMatch(/午前に進めやすい|startMinute|context_kind/u);
     const response = await request("POST", "/v1/calls", { now, kind: "morning", events: [] }, fakeScheduler());

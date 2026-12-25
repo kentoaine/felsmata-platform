@@ -147,6 +147,9 @@ export async function intake(env: Jev, { candidates, known, observedAt, consent,
       || (seed.evidence && !quotable(seed.evidence)) || seed.match === "discard") return { status: "discard" };
     const key = memoryKey(seed.statement) + (seed.kind === "routine" || seed.kind === "commitment" ? JSON.stringify(seed.structured) : "");
     if (seen.has(key) || seed.match === "same") return { status: "same" };
+    const checked = seed.structured ? checkedContext(kindOf(seed), seed, known) : undefined;
+    if (seed.structured && !checked) return { status: "discard" };
+    if (checked?.match === "same") return { status: "same" };
     seen.add(key);
     const choice = await shapeOf(env, seed, consent);
     const { kind, confidence } = confirmedKind && choice.kind !== kindOf(seed) ? { kind: kindOf(seed), confidence: 0 } : choice;
@@ -156,7 +159,7 @@ export async function intake(env: Jev, { candidates, known, observedAt, consent,
       if (statement.length > 120) return { status: "discard" };
       return { status: "task", task: { title: statement, due_at: seed.due_at ?? null, evidence: evidence ?? null } };
     }
-    const row = checkedContext(kind, seed, known);
+    const row = checked ?? checkedContext(kind, seed, known);
     if (!row || row.match === "discard") return { status: "discard" };
     if (row.match === "same") return { status: "same" };
     return { status: "pending", item: {

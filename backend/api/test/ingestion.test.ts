@@ -237,6 +237,7 @@ it("共有元の会話の日を基準に照合し、送った連番を本人の�
 it("正規化すると確認済みと同じ文章だけなら取り出しを呼ばない", async () => {
   const { send, model, saves } = server(sorted, consented, [prior]);
   expect((await send({ text: "先に 図を描く。" })).status).toBe(200);
+  expect((await send({ text: "先に図を描く。先に 図を描く！" })).status).toBe(200);
   expect(model).not.toHaveBeenCalled();
   expect(saves[0]?.p_items).toEqual([]);
 });

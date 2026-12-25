@@ -4,7 +4,8 @@ import { callMemorySources, callPrivacyFilter, type CallContextInput } from "./c
 import { knownForCall, MEMORY_QUERY_LIMIT, RECENT_LONG_LIMIT, RELATED_MEMORY_LIMIT, type KnownForCall } from "./call-memories";
 import type { Db } from "./db";
 import { withinDeadline } from "./http";
-import { byFreshness, memoryColumns, staleInference } from "./memory-context";
+import { byFreshness, memoryColumns } from "./memory-context";
+import { activeMemory } from "./memory-matching";
 import { taskEmbeddingText } from "./memory-ranking";
 import { memoryRow, profileRow, type MemoryRow } from "./models";
 import type { PlacePreference } from "./place-preferences";
@@ -12,6 +13,11 @@ import type { TimePreference } from "./time-preferences";
 import { canSendToSarashina, EMBEDDING_MODEL } from "./sarashina";
 
 const matches = memoryRow.refine(item => item.kind === "long").array().max(RELATED_MEMORY_LIMIT);
+
+function searchable(row: MemoryRow) {
+  return activeMemory(row) && (!row.context_kind || row.context_kind === "way" || row.context_kind === "fact")
+    && canSendToSarashina(row.body);
+}
 
 /** 本人の Db でタスクの関連記憶を引く。未計算分の類似順・新着順への切り替えは同じ RPC 内で行う。 */
 export async function relatedTaskMemories(
@@ -26,11 +32,10 @@ export async function relatedTaskMemories(
   const rows = await withinDeadline(500, signal => db.rpc("fm_related_task_memories", {
     p_task_ids: ids, p_query_hashes: hashes, p_model: EMBEDDING_MODEL, p_limit: limit, p_kinds: options.kinds,
   }, matches, signal));
-  return (rows ?? []).filter(item => !item.superseded_at && !item.superseded_by && canSendToSarashina(item.body))
-    .sort((a, b) => Number(staleInference(a)) - Number(staleInference(b))).slice(0, limit);
+  return (rows ?? []).filter(searchable).slice(0, limit);
 }
 
-const LONG_QUERY = "kind=eq.long&superseded_at=is.null&superseded_by=is.null&order=created_at.desc,id.asc";
+const LONG_QUERY = "kind=eq.long&superseded_at=is.null&superseded_by=is.null&order=confirmed_at.desc.nullslast,created_at.desc,id.asc";
 const placementMemory = memoryColumns.and(z.object({ id: z.uuid().optional(), created_at: z.iso.datetime({ offset: true }) }));
 const callProfile = profileRow.pick({ ai_consent_at: true, ai_consent_version: true, wake_minutes: true, bedtime_minutes: true });
 
@@ -80,7 +85,7 @@ async function search(db: Db, request: ForTask | ForCall) {
     if (!(await hasStoredAIConsent(db, signal))) return [];
     const rows = await db.select("fm_memories", `select=*&${LONG_QUERY}&or=(context_kind.is.null,context_kind.in.(way,fact))&limit=100`, memoryRow, signal);
     const keyword = text?.normalize("NFKC").toLowerCase().trim() ?? "";
-    return rows.filter(row => !row.superseded_at && !row.superseded_by && canSendToSarashina(row.body)
+    return rows.filter(row => searchable(row)
       && row.body.normalize("NFKC").toLowerCase().includes(keyword)).sort(byFreshness).slice(0, choices.limit ?? RELATED_MEMORY_LIMIT);
   }) ?? [];
 }
@@ -105,7 +110,7 @@ export async function contextFor(db: Db, request: ForPlan | ForCall | ForTask) {
     return known;
   }
   const related = await search(db, request);
-  const selected = related.filter(row => (!row.context_kind || row.context_kind === "fact" || row.context_kind === "way") && allowed(row));
+  const selected = related.filter(allowed);
   await markUsed(db, selected);
   return selected;
 }

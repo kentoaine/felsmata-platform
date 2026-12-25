@@ -33,6 +33,21 @@ it("完全一致、健康、連絡先、指示文はモデルに尋ねず、確�
   expect(upstream).not.toHaveBeenCalled();
 });
 
+it("確定済みの時間帯の言い換えと同じ生活枠は、Jev を呼ぶ前に除く", async () => {
+  const upstream = vi.fn();
+  vi.stubGlobal("fetch", upstream);
+  const slot = { weekdays: [2], startMinute: 540, endMinute: 600 };
+  const structured = { contextKind: "time", context: { ...slot, stance: "suits", load: "any" } } as const;
+  const time = memoryRow.parse({ ...previous, body: "月曜朝は作業向き", context_kind: "time", context: structured.context });
+  const meeting = { kind: "routine" as const, statement: "朝会", structured: slot, id: crypto.randomUUID() };
+  const result = await intake(env, { ...options, known: { memories: [time], schedules: [meeting] }, candidates: [
+    { ...seed, kind: "preference", statement: "月曜の9時からの1時間は進みやすい", structured },
+    { ...seed, kind: "routine", statement: "朝 会", structured: slot },
+  ] });
+  expect(result).toEqual([{ status: "same" }, { status: "same" }]);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
 it("Jev に渡すのは属性だけで、本文・根拠・名前・時刻・ID を一切含めない", async () => {
   const sent: string[] = [];
   vi.stubGlobal("fetch", (url: string, init: RequestInit) => {

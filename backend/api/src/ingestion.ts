@@ -172,7 +172,7 @@ export async function ingest(db: Db, env: Env, userId: string, input: z.infer<ty
   if (!(await capture.processed())) {
     const known = await knownAtIntake(db);
     const existing = new Set(known.memories.map(row => memoryKey(row.body)));
-    const text = input.text.split("\n").filter(line => !existing.has(memoryKey(line))).join("\n").trim();
+    const text = input.text.split(/(?<=[。！？!?\n])/u).filter(line => !existing.has(memoryKey(line))).join("").trim();
     const neighbors = semanticNeighbors(known.memories, text);
     let candidates: Seed[] = [];
     if (text && (!env.OPENAI_API_KEY.trim() || !env.OPENAI_MODEL.trim())) {

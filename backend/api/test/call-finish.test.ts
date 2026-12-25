@@ -1437,10 +1437,10 @@ describe("通話後の長期記憶の整理", () => {
   const output = (items: object[]) => Response.json({ choices: [{ message: { content: JSON.stringify({ summary: "", items }) } }] });
 
   it("本人が既知のことを繰り返しただけなら、どちらのモデルにも送らない", async () => {
-    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION, long: [old] });
+    const { db } = fakePostgrest({ ended_at: null, summary: "" }, [], { consent: AI_CONSENT_VERSION, long: [old, gone] });
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
-    const response = await postCall(db, "finish", { transcript: "本人: 教材は 前の版。" }, "test");
+    const response = await postCall(db, "finish", { transcript: "キャラクター: 前提は？\n本人: 教材は 前の版。火曜は講義。" }, "test");
     expect(await response.json()).toMatchObject({ items: [] });
     expect(fetch).not.toHaveBeenCalled();
   });
