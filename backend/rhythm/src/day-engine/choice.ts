@@ -98,7 +98,8 @@ export function selectBlock(input: EngineInput, day: Workday, blocks: Placed[], 
   const { task, action, fixed, must, budget, harder } = request;
   const need = needOf(action);
   const times = input.times[need];
-  const previous = blocks.filter(b => b.taskId === task.id);
+  const previous = blocks.filter(b => b.taskId === task.id
+    && (!action.after || b.actionId === action.id || action.after.includes(b.actionId)));
   const parts = previous.filter(b => b.actionId === action.id);
   const remaining = action.minutes - parts.reduce((sum, b) => sum + duration(b), 0);
   const minimum = minimumPiece(action, remaining);

@@ -17,7 +17,7 @@ export function day(offset = 0, values: Partial<DayWindow> = {}): DayWindow {
 export function action(taskId: string, minutes = 25, need: Demand = 2, order = 0): ActionWork {
   const id = taskId + String(order);
   return {
-    id, taskId, title: id, order, minutes, minutesSource: "stated",
+    id, taskId, goalId: null, skippable: false, title: id, order, minutes, minutesSource: "stated",
     demand: { cognitive: need, physical: 1, emotional: 1 }, splittable: true, aiAssist: "none", place: null,
   };
 }

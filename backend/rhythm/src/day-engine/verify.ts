@@ -3,6 +3,7 @@ import { mergeIntervals } from "../day.js";
 import { addDays, MINUTE, planDayStart } from "../time.js";
 import { addWork, duration, emptyMinutes, limitsFor } from "./budget.js";
 import { cutoff, dueSoon } from "./deadlines.js";
+import { prerequisites } from "./dependencies.js";
 import type { DayDecision, DayWindow, EngineInput } from "./types.js";
 
 export type Violation =
@@ -48,8 +49,14 @@ export function verifyDecision(input: EngineInput, result: DayDecision | Project
       if (block.start < Math.max(start, day.dayStart) || !free.some(([s, e]) => s <= block.start && block.end <= e)) {
         violations.push({ date, kind: "busy", actionId });
       }
-      const pending = task.actions.find(a => (progress.get(a.id) ?? 0) < a.minutes);
-      if (pending !== action || block.start < (task.notBefore ?? -Infinity)) violations.push({ date, kind: "order", actionId });
+      const waiting = prerequisites(task.actions, task.actions.indexOf(action)).some(id => {
+        const prior = task.actions.find(a => a.id === id);
+        return !prior || (progress.get(id) ?? 0) < prior.minutes;
+      });
+      if (waiting || block.start < (task.notBefore ?? -Infinity)
+        || input.declined.some(d => d.actionId === actionId && block.start < d.until)) {
+        violations.push({ date, kind: "order", actionId });
+      }
       const done = (progress.get(actionId) ?? 0) + minutes;
       if (done > action.minutes || (!action.splittable && minutes !== action.minutes)) {
         violations.push({ date, kind: "invalid_block", actionId });

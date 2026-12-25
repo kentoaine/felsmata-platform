@@ -110,6 +110,7 @@ export function actionWorks(task: PlanningTask, ratios: ReadonlyMap<string, numb
     const usual = demandForLoad(estimates.get(phases.get(action.id) ?? "")?.load ?? stepLoad(task, action));
     const work: ActionWork = {
       id: action.id, taskId: task.id, title: action.title, order, minutes: actionMinutes(minutes * ratio), minutesSource,
+      goalId: node?.parent_id ?? null, skippable: false,
       demand: {
         cognitive: node?.demand_cognitive ?? usual.cognitive,
         physical: node?.demand_physical ?? usual.physical,

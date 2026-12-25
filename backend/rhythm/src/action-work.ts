@@ -19,6 +19,10 @@ export interface ActionDemand { cognitive: Demand; physical: Demand; emotional: 
 export interface ActionWork {
   id: string;
   taskId: string;
+  goalId: string | null;
+  /** 省略時は木で先にある行動を待つ。空配列なら独立して始められる。 */
+  after?: string[];
+  skippable: boolean;
   title: string;
   order: number;
   /** かかる分数の中央値。 */

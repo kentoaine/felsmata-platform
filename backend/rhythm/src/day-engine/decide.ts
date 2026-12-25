@@ -1,6 +1,7 @@
 import { planDayStart } from "../time.js";
 import { planningDays, type PlanningDays } from "./bands.js";
 import { duration, spent } from "./budget.js";
+import { orderedTask } from "./dependencies.js";
 import { nextFor } from "./next.js";
 import { outlooksFor } from "./outlooks.js";
 import { heldActions, placeDay } from "./placement.js";
@@ -11,10 +12,17 @@ export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<
   for (const b of blocks) booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + duration(b));
   const held = new Set(conflicts.map(c => c.actionId));
   return tasks.flatMap(task => {
-    if (task.actions.some(a => held.has(a.id))) return [];
+    if (task.actions.some(a => held.has(a.id))) {
+      if (!task.actions.some(a => a.after)) return [];
+      for (const action of orderedTask(task).actions) {
+        if (action.after?.some(id => held.has(id))) held.add(action.id);
+      }
+    }
+    const done = new Set(task.actions.filter(a => (booked.get(a.id) ?? 0) >= a.minutes).map(a => a.id));
     const actions = task.actions.flatMap(a => {
       const minutes = a.minutes - (booked.get(a.id) ?? 0);
-      return minutes > 0 ? [{ ...a, minutes }] : [];
+      if (minutes <= 0 || held.has(a.id)) return [];
+      return [{ ...a, minutes, ...(a.after ? { after: a.after.filter(id => !done.has(id)) } : {}) }];
     });
     return actions.length ? [{ ...task, actions }] : [];
   });
@@ -36,7 +44,7 @@ export function projectSchedule(input: EngineInput) {
     const date = window.date;
     return decide({
       ...work, date, timeZone: input.timeZone, now: planDayStart(date, input.timeZone), days: input.days.slice(index + 1),
-      declined: input.declined, ease: {}, horizonComplete: input.horizonComplete,
+      declined: input.declined, places: input.places, ease: {}, horizonComplete: input.horizonComplete,
       doneMinutesToday: 0, doneHeavyMinutesToday: { cognitive: 0, physical: 0 },
     }, { today, future, hopeful: days.hopeful.slice(index + 1) });
   }

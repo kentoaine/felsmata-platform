@@ -164,9 +164,9 @@ describe("計画に渡す行動の大きさ", () => {
     });
     const [write, send] = [task.fm_task_nodes?.[3]?.id, task.fm_task_nodes?.[1]?.id];
     expect(actionWorks(task, none)).toEqual([
-      { id: write, taskId: task.id, title: "書く", order: 0, minutes: 60, minutesSource: "table",
+      { id: write, taskId: task.id, goalId: task.fm_task_nodes?.[0]?.id, skippable: false, title: "書く", order: 0, minutes: 60, minutesSource: "table",
         demand: { cognitive: 3, physical: 1, emotional: 3 }, splittable: true, aiAssist: "prep", place: "work" },
-      { id: send, taskId: task.id, title: "出す", order: 1, minutes: 5, minutesSource: "llm",
+      { id: send, taskId: task.id, goalId: null, skippable: false, title: "出す", order: 1, minutes: 5, minutesSource: "llm",
         demand: { cognitive: 1, physical: 1, emotional: 1 }, splittable: false, aiAssist: "none", place: null },
     ]);
   });
