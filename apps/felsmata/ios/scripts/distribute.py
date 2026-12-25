@@ -1,4 +1,4 @@
-"""FELSMATA の本人向け内部グループと、ビルドの処理・割り当てを照合する。
+"""FELSMATA の配信を許可された内部グループと、ビルドの処理・割り当てを照合する。
 
 事前確認: python3 scripts/distribute.py <設定ファイル> --preflight
 使い方: python3 scripts/distribute.py <設定ファイル> <ビルド番号>
@@ -6,7 +6,9 @@ App Store Connect の API キーは署名にだけ使い、値は表示しない
 """
 
 import base64
+import hashlib
 import json
+import os
 import pathlib
 import plistlib
 import re
@@ -79,8 +81,8 @@ def complete_list(response: dict, kind: str) -> list[dict]:
     return items
 
 
-def check_target(config: dict) -> str:
-    """許可された内部グループに1人だけ登録され、自動配布で他のグループに広がらないか確かめる。"""
+def internal_testers(config: dict, *, pair: bool) -> tuple[str, ...]:
+    """配信先と登録者を照合し、別のグループに自動配布される場合は停止する。"""
     if (config.get("bundle_id") != BUNDLE or config.get("team_id") != TEAM
             or config.get("distribution") != "internal" or not config.get("internal_group_name")):
         sys.exit("FELSMATA の配信設定と一致しません。")
@@ -98,14 +100,31 @@ def check_target(config: dict) -> str:
     if (not target or target.get("isInternalGroup") is not True or target.get("publicLinkEnabled")
             or target.get("name") != config["internal_group_name"]):
         sys.exit("指定された内部グループと一致しません。")
+    if pair and target.get("hasAccessToAllBuilds") is not False:
+        sys.exit("2人への配信では自動配布がオフのグループを指定してください。")
     for group in groups:
         attrs = group["attributes"]
         if group["id"] != group_id and attrs.get("isInternalGroup") is not False and attrs.get("hasAccessToAllBuilds") is not False:
             sys.exit("他の内部グループへの自動配布を除外できません。")
-    testers = complete_list(call(key, f"betaGroups/{group_id}/relationships/betaTesters?limit=2"), "betaTesters")
-    if len(testers) != 1:
-        sys.exit("本人向け内部グループの登録人数が1人ではありません。")
-    return testers[0]["id"]
+    testers = complete_list(call(key, f"betaGroups/{group_id}/relationships/betaTesters?limit=3"), "betaTesters")
+    ids = tuple(sorted(checked_id(item["id"]) for item in testers))
+    expected = 2 if pair else 1
+    if len(ids) != expected or len(set(ids)) != expected:
+        sys.exit(f"内部グループの登録者が指定の{expected}人と一致しません。")
+    return ids
+
+
+def pair_fingerprint(config: dict, testers: tuple[str, ...]) -> str:
+    audience = [str(config["app_id"]), str(config["internal_group_id"]), testers]
+    return hashlib.sha256(json.dumps(audience).encode()).hexdigest()
+
+
+def check_target(config: dict) -> tuple[str, ...]:
+    expected = config.get("approved_pair")
+    testers = internal_testers(config, pair=expected is not None)
+    if expected is not None and pair_fingerprint(config, testers) != expected:
+        sys.exit("許可された内部グループまたは2人の登録者が変わりました。")
+    return testers
 
 
 def check_archive(path: pathlib.Path, number: str) -> None:
@@ -179,7 +198,7 @@ def next_step(build: dict | None, group: str) -> str:
 
 
 def distribute(config: dict, number: str) -> None:
-    tester = check_target(config)
+    testers = check_target(config)
     key, app_id, group = config["api_key"], str(config["app_id"]), str(config["internal_group_id"])
     deadline = time.monotonic() + config.get("processing_timeout_seconds", 1800)
     requested = False
@@ -189,10 +208,10 @@ def distribute(config: dict, number: str) -> None:
         if step == "stopped":
             sys.exit(f"{number} の処理状態または配信先を確認してください。")
         if step == "done" or (step == "add" and not requested):
-            if check_target(config) != tester:
+            if check_target(config) != testers:
                 sys.exit("確認中に内部テスターが変更されました。")
             if step == "done":
-                print(f"{VERSION} ({number}) VALID・IN_BETA_TESTING・指定した内部グループ1人を確認しました。")
+                print(f"{VERSION} ({number}) VALID・IN_BETA_TESTING・指定した内部グループ{len(testers)}人を確認しました。")
                 return
             call(key, f"builds/{build['id']}/relationships/betaGroups", {"data": [{"type": "betaGroups", "id": group}]})
             requested = True
@@ -202,9 +221,12 @@ def distribute(config: dict, number: str) -> None:
 
 def main() -> None:
     config = json.loads(pathlib.Path(sys.argv[1]).read_text())
-    if sys.argv[2] == "--preflight":
-        check_target(config)
-        print("FELSMATA 本人向け内部グループを確認しました。")
+    config["approved_pair"] = os.environ.get("FELSMATA_APPROVED_PAIR")
+    if sys.argv[2] == "--pair-fingerprint":
+        print(pair_fingerprint(config, internal_testers(config, pair=True)))
+    elif sys.argv[2] == "--preflight":
+        testers = check_target(config)
+        print(f"FELSMATA 内部グループ{len(testers)}人を確認しました。")
     elif sys.argv[2] == "--archive":
         check_archive(pathlib.Path(sys.argv[3]), sys.argv[4])
     else:

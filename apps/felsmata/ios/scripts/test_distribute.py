@@ -1,5 +1,8 @@
 """配布の待ち方の検査。実行: python3 -m unittest discover -s apps/felsmata/ios/scripts"""
 
+import hashlib
+import json
+import os
 import pathlib
 import plistlib
 import tempfile
@@ -7,7 +10,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs
 
-from distribute import BUNDLE, TEAM, VERSION, check_archive, check_target, distribute, find_build, next_step
+from distribute import BUNDLE, TEAM, VERSION, check_archive, check_target, distribute, find_build, main, next_step
 
 
 def build(state: str, internal: str | None, *groups: str) -> dict:
@@ -52,7 +55,7 @@ class InternalAudienceTest(unittest.TestCase):
             return result
 
     def test_checks_an_internal_group_with_one_member_without_writing(self):
-        self.assertEqual(self.check(), "single")
+        self.assertEqual(self.check(), ("single",))
         self.testers["data"].append({"type": "betaTesters", "id": "another"})
         with self.assertRaises(SystemExit):
             self.check()
@@ -75,7 +78,67 @@ class InternalAudienceTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.check()
         other["hasAccessToAllBuilds"] = False
-        self.assertEqual(self.check(), "single")
+        self.assertEqual(self.check(), ("single",))
+
+    def allow_pair(self):
+        self.testers["data"].append({"type": "betaTesters", "id": "another"})
+        audience = ["app", "mine", ["another", "single"]]
+        self.config["approved_pair"] = hashlib.sha256(json.dumps(audience).encode()).hexdigest()
+
+    def test_exact_pair_is_independent_of_apple_response_order(self):
+        self.allow_pair()
+        self.assertEqual(self.check(), ("another", "single"))
+        self.testers["data"].reverse()
+        self.assertEqual(self.check(), ("another", "single"))
+
+    def test_paired_release_blocks_changes_to_the_group_or_members(self):
+        self.allow_pair()
+        for ids in [[], ["single"], ["single", "single"], ["single", "third"], ["single", "another", "third"]]:
+            with self.subTest(count=len(ids)), self.assertRaises(SystemExit):
+                self.testers["data"] = [{"id": member, "type": "betaTesters"} for member in ids]
+                self.check()
+        self.testers["data"] = [{"id": member, "type": "betaTesters"} for member in ["another", "single"]]
+        self.config["internal_group_id"] = "other"
+        self.groups["data"][0]["id"] = "other"
+        with self.assertRaises(SystemExit):
+            self.check()
+
+    def test_pair_must_not_receive_other_builds_automatically(self):
+        self.allow_pair()
+        for value in [True, None]:
+            with patch.dict(self.attrs, {"hasAccessToAllBuilds": value}), self.assertRaises(SystemExit):
+                self.check()
+
+    def test_empty_pair_approval_cannot_fall_back_to_a_single_recipient(self):
+        self.config["approved_pair"] = ""
+        with self.assertRaises(SystemExit):
+            self.check()
+
+    def test_pair_fingerprint_command_is_read_only_and_matches_preflight(self):
+        self.allow_pair()
+        expected = self.config.pop("approved_pair")
+        results = [self.app, self.groups, self.testers]
+        with patch.object(pathlib.Path, "read_text", return_value=json.dumps(self.config)), \
+                patch("distribute.call", side_effect=results * 2) as call, patch("builtins.print") as log:
+            with patch("sys.argv", ["distribute.py", "config", "--pair-fingerprint"]):
+                main()
+            log.assert_called_once_with(expected)
+            with patch.dict(os.environ, {"FELSMATA_APPROVED_PAIR": expected}), \
+                    patch("sys.argv", ["distribute.py", "config", "--preflight"]):
+                main()
+            log.assert_called_with("FELSMATA 内部グループ2人を確認しました。")
+            self.assertTrue(all(len(inv.args) == 2 for inv in call.call_args_list))
+
+    def test_replacement_before_pair_assignment_stops_the_write(self):
+        self.allow_pair()
+        changed = {"data": [{"type": "betaTesters", "id": item} for item in ("another", "third")]}
+        results = [self.app, self.groups, self.testers, self.app, self.groups, changed]
+        with patch("distribute.call", side_effect=results) as call, \
+                patch("distribute.find_build", return_value=build("VALID", "READY_FOR_BETA_TESTING")), \
+                self.assertRaises(SystemExit):
+            distribute(self.config, "100")
+        self.assertEqual(call.call_count, 6)
+        self.assertTrue(all(len(inv.args) == 2 for inv in call.call_args_list))
 
     def test_different_app_or_group_is_never_used(self):
         for obj, name, value in [
@@ -115,7 +178,7 @@ class InternalAudienceTest(unittest.TestCase):
     @patch("distribute.check_target")
     @patch("distribute.find_build")
     def test_delayed_assignment_is_verified_and_never_repeated(self, find, target, call, sleep):
-        target.return_value = "single"
+        target.return_value = ("single",)
         ready = build("VALID", "READY_FOR_BETA_TESTING")
         find.side_effect = [ready, ready, build("VALID", "IN_BETA_TESTING"), build("VALID", "IN_BETA_TESTING", "mine")]
         with patch("builtins.print") as log:
@@ -128,7 +191,7 @@ class InternalAudienceTest(unittest.TestCase):
 
     @patch("distribute.call")
     def test_member_swap_prevents_distribution(self, call):
-        with patch("distribute.check_target", side_effect=["single", "different"]), \
+        with patch("distribute.check_target", side_effect=[("single",), ("different",)]), \
                 patch("distribute.find_build", return_value=build("VALID", "READY_FOR_BETA_TESTING")), \
                 self.assertRaises(SystemExit):
             distribute(self.config, "100")

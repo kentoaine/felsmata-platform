@@ -25,8 +25,10 @@ open FELSMATA.xcodeproj
 - タスク詳細で一歩の「AIに下準備を頼む」を開きます。対応する接続に `schedule` と `context` の両方を許可すると、時刻を決めずに依頼できます。接続先が次に読み出す方式で、依頼による自動起動はありません。未着の間は、接続を解除した後も取り消せます。依頼文のコピーは別操作です。`PreparationRequestTests`、`AgentConnectionsTests`、`AgentSettingsTests` で確認します。
 - 通話で「発表の原稿は半分書いた。今日はここまで」と伝えた場合、進捗とそのタスクの当日休止をiPhoneで別々に確認します。終話時の確認と送信内容は `CallActionProgressTests`、見送った固定時刻の通知は `DeclinedReminderTests` で確認します。
 
-## 本人向けの内部配信
+## 指定グループへの内部配信
 
 未署名の検証環境では設定例を使い、署名用の鍵や実サービスの設定を渡しません。検証したコミットと手元の配信元が一致し、iOS配下に差分がないことを確認します。配信設定ではアプリ、チーム、内部グループと登録人数を検査します。
 
 配信処理のテストは `ios` で `python3 -m unittest discover -s scripts` と `zsh -n scripts/testflight.sh` を実行します。いずれもアップロードしません。許可された配信時には検証済みの完全なコミットIDを `FELSMATA_QA_SHA` として渡します。生成物は `.build/dd` に置きます。
+
+通常は本人1名に限ります。現在の内部グループ2名への明示的な配信許可がある場合に限り、`python3 scripts/distribute.py "$config" --pair-fingerprint` の出力をその配信の `FELSMATA_APPROVED_PAIR` に渡します。自動配布がオフのグループを使い、アプリ、グループ、登録者2名が変わっていないかをアップロード前と割り当ての前後で確認します。中断後も同じ照合値を使います。
