@@ -5,6 +5,7 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @State private var cheering = false
+    @State private var scrollPosition = ScrollPosition()
     @State private var showsWholeDay = false
     @State private var showsIntroduction = false
 
@@ -24,19 +25,27 @@ struct HomeView: View {
                 VStack(spacing: 12) {
                     ScreenHeader(title: cheering ? "いいね、その調子。" : HomeCopy.line(for: card, deadlineAtRisk: store.shortage != nil),
                                  date: today, character: cheering ? "full_cheer" : card.character)
-                    CallPromptNotice()
+                    CallPromptNotice(canRead: canRead && !store.showsFocus && !store.showsCapacity && !store.showsAIIntroduction)
                     CallSyncFailure()
-                    #if DEBUG
-                    if let reminder = store.sampleReminder { SampleStartNotice(reminder: reminder) }
-                    #endif
                     if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
-                    CapacityStrip()
-                    TodayDecision(card: card, showsIntroduction: $showsIntroduction)
+                    #if DEBUG
+                    if let reminder = store.sampleReminder {
+                        SampleStartNotice(reminder: reminder)
+                    } else {
+                        todayAction(card)
+                    }
+                    #else
+                    todayAction(card)
+                    #endif
                     laterToday(after: card)
                     UpcomingView()
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)
+            }
+            .scrollPosition($scrollPosition)
+            .onChange(of: canRead ? store.startPrompt?.target : nil, initial: true) { _, target in
+                if target != nil { scrollPosition.scrollTo(edge: .top) }
             }
             .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: card)
             .task(id: card.changesAt) { await waitForChange(at: card.changesAt) }
@@ -52,6 +61,11 @@ struct HomeView: View {
         }
         .sheet(isPresented: $showsIntroduction) { AgentIntroductionSheet() }
         .onChange(of: store.cheerCount) { cheer() }
+    }
+
+    @ViewBuilder private func todayAction(_ card: NowCard) -> some View {
+        CapacityStrip()
+        TodayDecision(card: card, showsIntroduction: $showsIntroduction)
     }
 
     @ViewBuilder private func laterToday(after card: NowCard) -> some View {

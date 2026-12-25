@@ -46,43 +46,47 @@ struct CallPromptNotice: View {
     static let message = "予定の前と、行動を始められなかったときに、短い電話で声をかけます。"
     @Environment(Store.self) private var store
     @Environment(\.dynamicTypeSize) private var size
-    @Environment(\.scenePhase) private var phase
     @State private var visible = false
+    let canRead: Bool
 
     var body: some View {
-        if (visible || store.callPrompts.needsNotice(store.profile)) && store.profile?.ringsForCalls == true && store.callPrompts.intensity == nil {
-            Group {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("短い電話を使いますか？").font(.headline)
-                        Spacer()
-                        Button { visible = false } label: {
-                            Image(systemName: "xmark").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel("閉じる")
+        if (visible || canRead && store.callPrompts.needsNotice(store.profile)),
+           store.profile?.ringsForCalls == true, store.callPrompts.intensity == nil {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("短い電話を使いますか？").font(.headline)
+                    Spacer()
+                    Button(action: dismiss) {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
                     }
-                    Text(Self.message).font(.subheadline)
-                    Text(SettingsCopy.ladderSharing).font(.footnote).foregroundStyle(Theme.text2)
-                    let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
-                    layout {
-                        Button("ふつう") { select(.normal) }.fontWeight(.bold).tint(Theme.action)
-                        Button("控えめ") { select(.gentle) }
-                        Button("使わない") { visible = false }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .accessibilityLabel("閉じる")
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(16)
-                .card()
-                .accessibilityIdentifier("call-prompt-notice")
+                Text(Self.message).font(.subheadline)
+                Text(SettingsCopy.ladderSharing).font(.footnote).foregroundStyle(Theme.text2)
+                let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout()) : AnyLayout(HStackLayout())
+                layout {
+                    Button("ふつう") { select(.normal) }.fontWeight(.bold).tint(Theme.action)
+                    Button("控えめ") { select(.gentle) }
+                    Button("使わない", action: dismiss)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
             }
-            .task(id: phase) {
-                guard phase == .active, store.callPrompts.needsNotice(store.profile) else { return }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .card()
+            .accessibilityIdentifier("call-prompt-notice")
+            .onScrollVisibilityChange(threshold: 0.2) { showing in
+                guard showing, canRead, store.callPrompts.needsNotice(store.profile) else { return }
                 visible = true
                 store.callPrompts.choose(nil)
             }
         }
+    }
+
+    private func dismiss() {
+        visible = false
+        store.callPrompts.choose(nil)
     }
 
     private func select(_ value: CallIntensity) {
