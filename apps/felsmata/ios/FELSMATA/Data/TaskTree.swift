@@ -64,10 +64,8 @@ struct TaskNode: Codable, Identifiable, Equatable {
         guard isAction, !done, let progressPercent else { return nil }
         return ActionCheckpoint(rawValue: progressPercent)
     }
-    var progressText: String? {
-        guard let checkpoint, checkpoint != .none else { return nil }
-        return checkpoint.title
-    }
+    var inProgress: Bool { (checkpoint ?? .none) != .none }
+    var progressText: String? { inProgress ? checkpoint?.title : nil }
 
     private enum CodingKeys: String, CodingKey {
         case id, parentId, title, doneCriteria, isAction, position, doneAt, origin, archivedAt, minutes, splittable

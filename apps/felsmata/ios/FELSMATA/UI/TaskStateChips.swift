@@ -39,7 +39,7 @@ struct TaskStateChips: View {
                 } label: {
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 4) {
-                            Image(systemName: state.symbol)
+                            Image(systemName: state.symbol).accessibilityHidden(true)
                             Text(state.label)
                             Text(listing.countText(for: state)).monospacedDigit()
                         }
@@ -65,6 +65,7 @@ struct TaskStateChips: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(state.accessibilityLabel(countDescription: listing.countDescription(for: state)))
                 .accessibilityHint(selected ? "もう一度押すと絞り込みを解除します" : "")
+                .accessibilityRemoveTraits(selected ? [] : .isSelected)
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }

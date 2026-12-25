@@ -33,11 +33,22 @@ extension TaskListingTests {
         #expect(buttons.compactMap(\.accessibilityLabel) == ["未着手、1件", "実施中、0件", "完了、0件"])
         for (button, state) in zip(buttons, TaskState.allCases) {
             #expect(button.accessibilityFrame.height >= 44 && button.accessibilityFrame.width >= 44)
+            #expect(!button.accessibilityTraits.contains(.selected))
             try #require(button.accessibilityActivate())
             #expect(selected == state)
         }
         let last = try #require(buttons.last)
         try #require(last.accessibilityActivate())
         #expect(selected == nil)
+    }
+
+    @Test func voiceOverOnlyAnnouncesTheActiveFilterAsSelected() throws {
+        let listing = TaskListing(tasks: [], category: nil, state: .inProgress, now: .now)
+        let content = TaskStateChips(listing: listing, selection: .constant(.inProgress))
+            .environment(\.accessibilityEnabled, true)
+        let (window, host) = try mounted(content, height: 200)
+        defer { window.isHidden = true }
+        let selected = accessibilityElements(in: host.view).filter { $0.accessibilityTraits.contains(.selected) }
+        #expect(selected.compactMap(\.accessibilityLabel) == ["実施中、0件"])
     }
 }

@@ -80,7 +80,6 @@ struct CharacterCallButton: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 68, height: 68)
-                .background(Theme.glow.frame(width: 112, height: 112).allowsHitTesting(false))
                 .overlay(alignment: .bottomTrailing) {
                     Image(systemName: "phone.fill")
                         .font(.caption.weight(.semibold))

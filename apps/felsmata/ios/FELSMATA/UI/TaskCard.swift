@@ -106,15 +106,7 @@ struct TaskCard: View {
             if !editingTitle {
                 HStack(spacing: 8) {
                     if !task.category.isEmpty {
-                        let dot = Circle().fill(store.color(for: task.category)).frame(width: 8, height: 8)
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4) {
-                                dot
-                                Text(task.category).font(.caption2.bold()).foregroundStyle(Theme.text2)
-                            }
-                            .fixedSize()
-                            dot
-                        }
+                        Circle().fill(store.color(for: task.category)).frame(width: 8, height: 8)
                     }
                     Image(systemName: "chevron.down")
                         .font(.footnote.weight(.semibold))
@@ -140,6 +132,7 @@ struct TaskCard: View {
             Color.clear.contentShape(Rectangle())
         }
         .accessibilityLabel(isOpen ? "詳細を閉じる" : task.title)
+        .accessibilityActivationPoint(UnitPoint(x: 0.1, y: 0.5))
         .accessibilityValue([task.state.label, task.category, task.progress.total == 0 ? "行動なし" : task.progress.spoken]
             .filter { !$0.isEmpty }.joined(separator: "、"))
         .accessibilityHint(isOpen ? "" : openQuestion.map { "詳細で回答できます。\($0)" } ?? "詳細を開く")

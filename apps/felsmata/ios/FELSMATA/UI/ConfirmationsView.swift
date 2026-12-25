@@ -63,6 +63,7 @@ struct ConfirmationsView: View {
         .navigationTitle("確認")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func heading(_ title: String, symbol: String) -> some View {
