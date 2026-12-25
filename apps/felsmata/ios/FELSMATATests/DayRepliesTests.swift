@@ -57,7 +57,8 @@ struct DayRepliesTests {
         #expect(sent.map { $0["actionId"] as? String } == [piece.actionId.uuidString.lowercased()])
         #expect(await transport.reactions.isEmpty)
 
-        store.explainDecline(.wrongPlace)
+        let prompt = try #require(store.startPrompt)
+        await store.answerStartPrompt(prompt, reason: .wrongPlace)
         await store.sendReactions()?.value
         let reactions = await transport.reactions
         #expect(reactions.count == 1)

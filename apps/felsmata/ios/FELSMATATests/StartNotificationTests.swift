@@ -7,6 +7,7 @@ import XCTest
 private actor PromptTransport {
     let server: SampleServer
     private(set) var declines: [Data] = []
+    private(set) var reactions: [Reaction] = []
     private(set) var schedules: [Data] = []
     private(set) var paths: [String] = []
     private var next = "keep"
@@ -29,6 +30,9 @@ private actor PromptTransport {
     func respond(to request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let path = request.url?.path
         if let path { paths.append(path) }
+        if path == "/v1/recommendations/reactions" {
+            reactions.append(try APIClient.decoder.decode(Reaction.self, from: #require(request.httpBody)))
+        }
         if path == "/v1/calls/schedule" {
             schedules.append(try #require(request.httpBody))
             scheduleArrival?.fulfill()
@@ -321,6 +325,35 @@ struct StartNotificationTests {
         store.replies.startPrompt = nil
         store.askAboutStart(target)
         #expect(store.startPrompt == nil)
+    }
+
+    @Test(arguments: [false, true], NotStarted.Reason.allCases)
+    func cardAndReminderShareFiveReasonsAndOnlySendRepresentableReactions(reminder: Bool, reason: NotStarted.Reason) async throws {
+        for sharing in [false, true] {
+            let (store, transport, first) = try await sample()
+            if !sharing { store.callPrompts.choose(nil) }
+            let piece = try #require(store.nowCard.piece)
+            if reminder { await store.respondToReminder(.decline(first.start)) } else { await store.declineNow(piece) }
+            let prompt = try #require(store.startPrompt)
+            #expect(prompt.target == piece.target && prompt.step == .ask)
+            let next: (String, StartPrompt.Step?) = switch reason {
+            case .tooBig: ("split", .revise)
+            case .wrongPlace: ("suggest_place", .place)
+            case .unclear: ("rephrase", .rename)
+            case .lowCapacity: ("redistribute", .redistribute)
+            case .interrupted: ("keep", nil)
+            }
+            await transport.reply(with: next.0)
+            await store.answerStartPrompt(prompt, reason: reason)
+            await store.sendReactions()?.value
+            #expect(store.startPrompt?.step == next.1)
+            #expect(await transport.declines.count == (sharing ? 2 : 0))
+            let reactions = await transport.reactions
+            let sent = try #require(reactions.first)
+            #expect(reactions.count == 1 && sent.kind == .notNow)
+            #expect(sent.taskId == piece.taskId && sent.actionId == piece.actionId && sent.plannedMinutes == piece.minutes)
+            #expect(sent.reason == (reason == .wrongPlace ? .wrongPlace : nil))
+        }
     }
 
     @Test func anAnswerUsesTheServerDecisionAndNeverOffersACompletedAction() async throws {

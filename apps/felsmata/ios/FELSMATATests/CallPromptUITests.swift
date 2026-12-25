@@ -62,6 +62,27 @@ extension TaskListingTests {
         try await waitUntil { visible().count == limit }
     }
 
+    @Test(arguments: [false, true])
+    func eitherDeclineShowsFiveOptionalReasonsWithoutEnablingShortCalls(reminder: Bool) async throws {
+        let store = try #require(SampleData.store(scene: .firstPlan))
+        await store.load()
+        let piece = try #require(store.nowCard.piece)
+        let start = FocusReminders.Start(taskID: piece.taskId, nodeID: piece.actionId, minutes: piece.minutes)
+        if reminder { await store.respondToReminder(.decline(start)) } else { await store.declineNow(piece) }
+        let prompt = try #require(store.startPrompt)
+        let (window, host) = try mounted(StartPromptCard(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        let buttons = callScreenElements(in: host.view)
+        let labels = buttons.compactMap(\.accessibilityLabel)
+        for label in ["大きすぎた", "場所が合わない", "何をするか曖昧", "余力が無い", "割り込み"] {
+            #expect(labels.contains(label))
+        }
+        let close = try #require(buttons.first { $0.accessibilityLabel == "閉じる" })
+        try #require(close.accessibilityActivate())
+        #expect(store.startPrompt == nil && store.replies.awaitingReason == nil)
+        #expect(!store.sharesCallPlan)
+    }
+
     @Test func theReasonCardHidesTheReplyRowUntilClosed() async throws {
         let store = try await promptedStore()
         let prompt = try #require(store.startPrompt)
