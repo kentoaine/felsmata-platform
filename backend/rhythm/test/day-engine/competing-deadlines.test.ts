@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decideDay, legacyCapacity, projectSchedule } from "../../src/index.js";
+import { decideDay, estimateCapacity, legacyCapacity, projectCapacity, projectSchedule, verifyDecision } from "../../src/index.js";
 import { action, at, day, input, minute, task, window } from "./fixtures.js";
 
 const early = task("a", at(10, 25), action("a"));
@@ -8,6 +8,26 @@ const continuous = (id: string, minutes: number, due: number) =>
 const later = continuous("b", 25, at(10, 55));
 const small = [window(at(9), 15), window(at(9, 30), 10)];
 const shared = window(at(10), 25);
+
+it.each([estimateCapacity({ version: 1 }), legacyCapacity({ rest: "usual" })])(
+  "$source で今日20時の5分を足しても、朝の不足を明日締切の200分に重ねない", capacity => {
+    const days = [480, 120].map((length, i) => day(i, {
+      capacity: projectCapacity(capacity, i), free: [window(at(9, 0, i), length)],
+    }));
+    const a = task("A", at(10), action("A", 120, 1));
+    const c = task("C", at(17, 0, 1), action("C", 200, 1));
+    const z = task("Z", at(20), action("Z", 5, 1));
+    for (const tasks of [[a, c], [a, z, c]]) {
+      const plan = input({ now: at(9), days, tasks });
+      const result = projectSchedule(plan);
+      const placed = [result.decision, ...result.futureDecisions].flatMap(d => d.blocks).filter(b => b.taskId === c.id);
+      expect(placed.reduce((sum, b) => sum + (b.end - b.start) / minute, 0)).toBe(200);
+      expect(result.decision.outlooks[0]).toMatchObject({ taskId: a.id, shortageMinutes: 90 });
+      expect(result.decision.outlooks.at(-1)).toMatchObject({ taskId: c.id, outlook: "tight", shortageMinutes: 0 });
+      expect(verifyDecision(plan, result)).toEqual([]);
+    }
+  },
+);
 
 it("後の締切に必要な唯一の25分を残し、先の25分を15分と10分で終える", () => {
   const free = [...small, shared, window(at(10, 40), 15)];

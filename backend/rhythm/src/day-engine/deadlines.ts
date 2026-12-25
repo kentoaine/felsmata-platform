@@ -161,7 +161,7 @@ export function deadlines(input: EngineInput, days: PlanningDays, fixed: Placed[
       prior = due;
       must = cumulative;
       early = preferred;
-      shortage = missing;
+      shortage = Math.max(shortage, missing);
     }
   }
   return result;
