@@ -10,6 +10,7 @@ import { HttpError } from "../src/http";
 import { callItemRow, type CallKind, type ProfileRow, type TaskWithTree } from "../src/models";
 import { calls } from "../src/routes/calls";
 import { fakeNode, fakeReplaceTree, project } from "./fake-task-tree";
+import { action, simple } from "./task-tree-api";
 import { fakeScheduler } from "./fake-scheduler";
 
 const now = "2026-12-07T09:30:00+09:00";
@@ -199,7 +200,7 @@ const transcript = [
 const chosen = { questionAnswer: { option: 1, text: null, line: 1 } };
 const tree = {
   kind: "slides", goal: "発表のスライドが提出される", questions: [],
-  nodes: [{ key: "a", parentKey: null, title: "10枚ぶんの見出しを並べる", isAction: true, doneCriteria: null, phaseKey: null, work: null }],
+  brief: simple.brief, nodes: [action("a", "10枚ぶんの見出しを並べる")],
 };
 
 afterEach(() => {

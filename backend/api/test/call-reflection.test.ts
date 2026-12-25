@@ -8,6 +8,7 @@ import { HttpError } from "../src/http";
 import type { TaskWithTree } from "../src/models";
 import { calls, normalizeDateTime } from "../src/routes/calls";
 import { fakeNode, fakeReplaceTree, project } from "./fake-task-tree";
+import { action, simple } from "./task-tree-api";
 import { fakeScheduler } from "./fake-scheduler";
 import { rules, schedulerWithQuestion } from "./ring-support";
 
@@ -233,7 +234,7 @@ const outcome = {
 
 const tree = {
   kind: "report", goal: "資料を提出する",
-  nodes: [{ key: "a", parentKey: null, title: "下書きを書く", doneCriteria: null, isAction: true, phaseKey: null, work: null }],
+  brief: simple.brief, nodes: [action("a", "下書きを書く")],
   questions: [],
 };
 const models = {
@@ -586,7 +587,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     ]);
   });
 
-  it("出力の形が違うときは再試行せず、互換の一歩と失敗の印を残す", async () => {
+  it("出力の形が2回とも違うときは、互換の一歩と失敗の印を残す", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const state = fakeDb();
     const asked = stubModel({ decompose_task_tree: { kind: "unknown" } });
@@ -596,7 +597,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(await response.json()).toEqual({ applied: 1, decomposed: 0, decomposeFailed: [saved?.id] });
     expect(saved?.decompose_failed).toBe(true);
     expect(saved?.fm_task_steps.map((step) => step.minutes)).toEqual([25]);
-    expect(asked.map((request) => request.name)).toEqual(["decompose_task_tree"]);
+    expect(asked.map((request) => request.name)).toEqual(["decompose_task_tree", "decompose_task_tree"]);
   });
 
   it("通話で決めた工程の省略を同時に登録したタスクの木に反映する", async () => {
@@ -701,7 +702,7 @@ describe("通話の内容をタスクと計画に反映する", () => {
     expect(await response.json()).toEqual({ applied: 2, decomposed: 1, decomposeFailed: [failed?.id] });
     expect(succeeded?.decompose_failed).toBe(false);
     expect(failed?.decompose_failed).toBe(true);
-    expect(calledTimes(asked, "decompose_task_tree")).toBe(2);
+    expect(calledTimes(asked, "decompose_task_tree")).toBe(3);
   });
 
   it("木の応答待ちに apply を再送しても、タイムアウト後も、作成時の印が残る", async () => {

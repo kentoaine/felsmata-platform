@@ -100,7 +100,7 @@ describe("タスクの一括分解", () => {
   );
 
   it.each(TASK_KIND_TABLE)("自動分類した $kind の工程をゴールに使う", async ({ kind, label, phases }) => {
-    const nodes = phases.flatMap(({ key, name }) => [goal(key, name, null, key), action("do_" + key, name, key)]);
+    const nodes = phases.flatMap(({ key, name, steps }) => [goal(key, name, null, key), action("do_" + key, steps[0] ?? name, key)]);
     const state = setup({ answer: { ...simple, kind, nodes } });
     const result = await (await state.post("/tasks", { title: allStages(kind, label) })).json<TaskWithTree>();
     expect(result.kind).toBe(kind);
@@ -291,7 +291,7 @@ describe("分解しない経路と失敗時の保持", () => {
     },
   );
 
-  it.each(["timeout", "refusal", "truncated", "server"] as const)("モデルの %s は一度で打ち切り、元の木と失敗の印を返す", async reason => {
+  it.each(["timeout", "refusal", "truncated", "server"] as const)("モデルの %s は壊れた出力だけ再試行し、直らなければ元の木と失敗の印を返す", async reason => {
     const task = taskRow();
     fakeNode(task, "先に決めた行動");
     project(task);
@@ -302,13 +302,13 @@ describe("分解しない経路と失敗時の保持", () => {
     } else if (reason === "server") state.model.mockResolvedValueOnce(new Response(null, { status: 503 }));
     else {
       const message = reason === "refusal" ? { content: null, refusal: "非公開の理由" } : { content: '{"nodes":' };
-      state.model.mockResolvedValueOnce(Response.json({ choices: [{ message }] }));
+      state.model.mockImplementation(() => Promise.resolve(Response.json({ choices: [{ message }] })));
     }
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const response = await state.post(`/tasks/${task.id}/decompose`);
     expect(await response.json()).toMatchObject({ decompose_failed: true, fm_task_nodes: before });
     expect(state.rpcBodies).toHaveLength(0);
-    expect(state.model).toHaveBeenCalledOnce();
+    expect(state.model).toHaveBeenCalledTimes(reason === "truncated" ? 2 : 1);
     expect(JSON.stringify(log.mock.calls)).not.toMatch(/非公開|先に決めた行動|発表の資料/u);
   });
 

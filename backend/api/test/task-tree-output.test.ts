@@ -39,10 +39,10 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     const state = setup({ answer });
     const response = await state.post("/tasks", { title: "資料", kind: "slides" });
     expect(await response.json()).toMatchObject({ goal: "提出済み", decompose_failed: false });
-    expect(state.rpcBodies).toMatchObject([{ p_nodes: [
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: { nodes: [
       { key: "g", title: "構成", done_criteria: "見出しが並んだ", phase_key: "outline" },
       { key: "a", title: "題名を書く", parent_key: "g" },
-    ] }]);
+    ] } }]);
   });
 
   it.each([

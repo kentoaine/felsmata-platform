@@ -120,7 +120,7 @@ describe("本人のタスクの節", () => {
     await state.patch("/nodes/" + parent.id, { title: "自分の構成" });
     const next = await state.post("/tasks/" + row.id + "/decompose", {});
     expect(await next.json()).toMatchObject({ decompose_failed: false, fm_task_nodes: [parent, child, { title: "発表する" }] });
-    expect(state.rpcBodies).toMatchObject([{ p_nodes: [{ key: "a" }] }]);
+    expect(state.rpcBodies).toMatchObject([{ p_nodes: { nodes: [{ key: "a" }] } }]);
   });
 
   it("本人の改名・追加・完了を固定し、工程のないゴールにも一時キーで子をつなぐ", async () => {
@@ -245,9 +245,9 @@ describe("本人のタスクの節", () => {
       expect.objectContaining({ id: added?.id, origin: "user", position: 0 }),
       expect.objectContaining({ parent_id: parent.id, origin: "ai", title: "要点を書く" }),
     ]));
-    expect(state.rpcBodies).toMatchObject([{ p_expected_done_ids: [last.id], p_nodes: [
+    expect(state.rpcBodies).toMatchObject([{ p_expected_done_ids: [last.id], p_nodes: { nodes: [
       { key: "b", parent_key: null, parent_id: parent.id, title: "要点を書く" },
-    ] }]);
+    ] } }]);
     expect(state.modelInput().input).toMatchObject({ fixed: [
       { title: parent.title }, { title: child.title }, { title: last.title, done: true }, { title: added?.title },
     ] });

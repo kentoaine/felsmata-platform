@@ -2,7 +2,7 @@ import type { TaskKind } from "@felsmata/rhythm";
 import { afterEach, expect, it, vi } from "vitest";
 import type { TaskWithTree } from "../src/models";
 import { fakeNode, project } from "./fake-task-tree";
-import { action, goal, now, setup, taskRow } from "./task-tree-api";
+import { action, goal, now, setup, simple, taskRow } from "./task-tree-api";
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -18,7 +18,7 @@ function finished(task: TaskWithTree, key: string, actions: string[], origin: "a
 }
 
 function answer(kind: TaskKind, phase: string, title: string) {
-  return { kind, goal: "指定の箇所が整っている", questions: [], nodes: [
+  return { ...simple, kind, goal: "指定の箇所が整っている", questions: [], nodes: [
     goal("g", "今回の作業", null, phase), action("a", title, "g", { minutes: 20 }),
   ] };
 }

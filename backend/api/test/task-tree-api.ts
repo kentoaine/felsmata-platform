@@ -21,9 +21,10 @@ export function taskRow(overrides: Partial<TaskWithTree> = {}): TaskWithTree {
 }
 
 const smallWork = {
+  after: null as string[] | null, skippable: false, needs: Array<string>(),
   minutes: 10, cognitive: 1, physical: 1, emotional: 1, splittable: false, aiAssist: "none", place: null as string | null,
 };
-export function action(key: string, title: string, parentKey: string | null = null, work: Partial<typeof smallWork> | null = null) {
+export function action(key: string, title: string, parentKey: string | null = null, work: Partial<typeof smallWork> | null = {}) {
   return {
     key, parentKey, title, isAction: true, doneCriteria: null, phaseKey: null, work: work && { ...smallWork, ...work },
   };
@@ -31,9 +32,10 @@ export function action(key: string, title: string, parentKey: string | null = nu
 export function goal(key: string, title: string, parentKey: string | null = null, phaseKey: string | null = null) {
   return { key, parentKey, title, isAction: false, doneCriteria: `${title}が揃う`, phaseKey, work: null };
 }
-export const simple = { goal: "提出が済んでいる", kind: null, nodes: [action("a", "資料を送る")], questions: [] as object[] };
+const brief = { statement: "必要な資料を整える", deliverable: "資料", assumptions: [] };
+export const simple = { brief, goal: "提出が済んでいる", kind: null, nodes: [action("a", "資料を送る")], questions: [] as object[] };
 export const slides = {
-  kind: "slides", goal: "発表の資料が提出される",
+  brief, kind: "slides", goal: "発表の資料が提出される",
   nodes: [goal("g", "構成", null, "outline"), action("a", "見出しを並べる", "g"), action("b", "資料を送る")],
   questions: [] as object[],
 };
