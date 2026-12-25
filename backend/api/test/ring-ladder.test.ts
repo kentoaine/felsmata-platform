@@ -718,6 +718,26 @@ describe("上流の障害と本人の割り込み", () => {
     expect((await object.status()).last).toBeNull();
   });
 
+  it.each([503, "通信失敗"])("8:00の無音同期が%sでも、同期は一度で8:25の電話と8:55の必須行動は届く", async failure => {
+    const settings = {
+      morningMinutes: 505,
+      ladder: { plan: { date, blocks: [{ ...block, start: at(50), mustToday: true }], outlooks: [{ ...outlook, dueAt: at(720) }] } },
+    };
+    const { object, apple, types, wake } = await setup(settings);
+    await object.setQuestion(start + DAY, start);
+    if (failure === 503) apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status: 503 }));
+    else apple.mockRejectedValueOnce(new TypeError("offline"));
+    await wake(0);
+    await object.setRules(rules(settings));
+    await wake(1);
+    await wake(25);
+    await wake(55);
+    expect(types()).toEqual(["background", "voip", "alert"]);
+    expect((await object.status()).rings.map(row => [row.at, row.kind, row.outcome])).toEqual([
+      [iso(55), "nudge", "sent"], [iso(25), "morning", "sent"],
+    ]);
+  });
+
   it.each([0, 403, 429, 503])("APNs の %s では障害中の用件を保留し、503 の朝だけ通知を一度送り直す", async status => {
     const { object, values, apple, wake, post } = await setup({
       morningMinutes: 481, busy: [{ start: iso(80), end: iso(90) }, { start: iso(150), end: iso(170) }],

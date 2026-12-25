@@ -594,7 +594,6 @@ export class CallScheduler extends DurableObject<Env> {
       const result = await this.deliver("push", (device) => deliverBackgroundPush(this.env, device), "background_push");
       if (!await this.ctx.storage.get("rules")) return;
       if (result?.ok) await this.confirmDelivery("syncDone", sync.kind, sync.date);
-      else if (rules?.ladder && shouldHold(result)) await this.ctx.storage.put("apnsUntil", Date.now() + ringPolicy.outageHold);
     }
   }
 
