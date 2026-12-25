@@ -26,9 +26,13 @@ const kana = /(?:げつ|か|すい|もく|きん|ど|にち|[月火水木金土�
 const relativeDate = /きょう|あした|あす|あさって|しあさって|きのう|おととい|ほんじつ|らいしゅう|らいげつ|こんしゅう|こんや|ごぜん|しょうご|しゅうまつ|本日|翌日|明朝|再来|先週|隔週|平日|土日|祝日|翌週|来春|正午|時半|半時|未明/u;
 const englishTime = /\b(?:sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?\b|\b(?:am|pm|noon|midnight|minutes?|hours?|days?|today|tomorrow|tonight|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\w+teen|twenty|thirty|forty|fifty|sixty|half|quarter)\b/iu;
 
+function hiragana(value: string) {
+  return value.replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 96));
+}
+
 export function unverifiedNumber(text: string) {
   const normalized = text.normalize("NFKC");
-  const value = compact(normalized).replace(/\p{Cf}/gu, "").replace(/[ァ-ヶ]/gu, c => String.fromCharCode(c.charCodeAt(0) - 96));
+  const value = hiragana(compact(normalized).replace(/\p{Cf}/gu, ""));
   return numbers.test(value) || kana.test(value) || relativeDate.test(value) || englishTime.test(normalized);
 }
 
@@ -37,17 +41,27 @@ export function spokenTitle(text: string) {
 }
 
 export type SpeechViolation = "number" | "health" | "unchecked";
-export function checkSentence(text: string): { text: string; code?: SpeechViolation } {
+const acknowledgements = new Set([
+  "うん。", "そっか。", "なるほど。", "分かった。", "わかった。", "ありがとう。", "そうなんや。", "そうなんやね。", "聞いとるよ。",
+]);
+const helpers = new Set(["感じ", "思う", "気", "何", "誰", "どこ", "いつ", "どう", "どれ", "する", "なる", "見直"]);
+const word = /\p{Script=Han}[\p{Script=Han}々]+|\p{Script=Katakana}[\p{Script=Katakana}ー]+/gu;
+const question = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+(?:\?|(?:かな|の|かいね|やろか|ですか)。?)$/u;
+const reflection = /^[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}々ー、,「」『』・]+やね。$/u;
+const health = /貧血|ひんけつ|うつ(?:な[のん]|[やかだでのはがにっ?。、]|$)|発達障害|自律神経|低気圧|かふぇいん|くすり|びょうき|原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|寝[れよて]|飲[んめむ]|痛[いみ]/u;
+
+export function checkSentence(text: string, sources: readonly string[] = []): { text: string; code?: SpeechViolation } {
+  if (acknowledgements.has(text)) return { text };
   if (unverifiedNumber(text)) return { text: NOT_CHECKED, code: "number" };
   const line = compact(text).replace(/\p{Cf}/gu, "");
-  if (!suitableMemory(text) || !quotable(text)
-    || /原因|治[るすせり]|必ず|改善|効[きく]|おさまる|対処|処方|回復|[せ所]いで|せいだ|治療|予防|休[んむ]|寝[れよて]|飲[んめむ]|痛[いみ]/u.test(line)) {
+  if (!suitableMemory(text) || !quotable(text) || health.test(hiragana(line))) {
     return { text: "体調のことは決めつけずに聞くね。", code: "health" };
   }
-  const agreement = /賛成|決まり|決定|了解|それで|いい(?:ね|よ|と(?:思|おも))|良い(?:ね|よ|と思)|いける|行ける|問題な|うまくいく|良さそう|よさそう|正解|その通り|やってみ|進もう|いこう|行こう/u;
-  if (line.length > 100 || agreement.test(line)
-    || /[<>{}[\]]|間に[合あ]|足り|収ま|余裕|締め?切|期限|遅れ|大丈夫|できるよ|確実|予定|計画|変更|登録|保存|記録した|入れた|済[みん]|終わった|やろう|始め|進め|しよ|しない\?|にし[てとま]|したら|すべき|勧め|おすすめ|ましょう|しませんか|ください|しと[こく]|に回|提案|後回|前倒|延期|送[るっり]|決めた/u.test(line)) {
-    return { text: NOT_CHECKED, code: "unchecked" };
-  }
-  return { text };
+  const unchecked = { text: NOT_CHECKED, code: "unchecked" } as const;
+  const asking = question.test(line);
+  if (line.length > 100 || (!asking && !reflection.test(line))) return unchecked;
+  const words = (line.match(word) ?? []).filter(w => !helpers.has(w));
+  if (!asking && !words.length) return unchecked;
+  if (words.some(w => !sources.some(source => compact(source).includes(w)))) return unchecked;
+  return { text: asking ? text.replace(/[。?？]?$/u, "？") : text };
 }

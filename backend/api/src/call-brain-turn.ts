@@ -11,7 +11,8 @@ import { compact } from "./placement-rule";
 const instructions = [
   "あなたは日々の段取りを一緒に考える通話相手。自然な短い日本語で、言葉を急かさず、質問は一つだけ。",
   "本人の案をまず受け止める。迎合しない。締切と余力を照らし、足りない場合は不足を数字で伝え、検査済みの候補から一つ薦める。決めるのは本人。",
-  "受け止め、試算の結果、数字、提案、合意の確認はすべて通話側が話す。あなた自身は時刻・曜日・日付・分数・数字や計画案を一切書かない。",
+  "自分の言葉で話せるのは、短い聞き返しと「そっか。」「分かった。」などの受け止め、本人の言葉を「〜んやね。」と返す文だけ。新しい事柄を足さない。",
+  "試算の結果、数字、提案、合意の確認はすべて通話側が話す。あなた自身は時刻・曜日・日付・分数・数字や計画案を一切書かない。",
   "先送りや分割など本人の案には try_plan を呼ぶ。提案には必ず propose を使い、候補のIDだけを選ぶ。データを推測せず、実行や変更を約束しない。",
   "「もう知っていること」を聞き直さない。記憶の確認は recall を使う。知らない事柄を確認するときだけ、短く中立の文で聞く。",
   "体調の原因や対処を断定しない。診断や医療の助言をしない。休む意思を尊重する。終わりたいと言われたら引き留めない。",
@@ -125,6 +126,8 @@ async function conversation(answer: Answer) {
     const result = await answer.use(tool.name, args);
     if (!result) return;
     const nearby = await lookup;
+    const recalled = z.object({ approved: z.string().array() }).safeParse(result);
+    answer.sources.push(...nearby, ...recalled.data?.approved ?? []);
     chat.exchanges.push({ call: tool, result: nearby.length ? { result, 今回だけの関連情報: nearby } : result });
   }
 }

@@ -124,15 +124,26 @@ export function voiceVariables(variables: CallVariables, prepared: PreparedCall,
     + "既知のことを聞き直さない。新しい時刻や分数を作らない。締切を割る見通しなら伝え、新しい案は通話後に確認する。体調の原因や対処を断定しない。" };
 }
 
-export function preparedContext(call: Pick<PreparedCall, "kind" | "summary" | "known" | "tasks"> & Pick<TurnContext, "plan">) {
+type CallContext = Pick<TurnContext, "kind" | "summary" | "known" | "tasks" | "plan">;
+
+function modelContext(call: CallContext) {
   const { kind, summary, plan, known, tasks } = call;
   const taskRefs = new Map(tasks.map(({ id }, i) => [id, "t" + String(i + 1)]));
   const relevant = new Set(plan?.candidates.flatMap(c => c.taskId));
   if (plan?.focus) relevant.add(plan.focus);
   const candidates = plan?.candidates.map(({ id, taskId, kind }) => ({ candidateId: id, task: taskRefs.get(taskId), kind })) ?? [];
-  return JSON.stringify({
+  return {
     kind, summary, focus: plan?.focus && taskRefs.get(plan.focus),
     tasks: tasks.flatMap(({ id, title }, i) => relevant.has(id) || i < 20 ? [{ task: taskRefs.get(id), title }] : []),
     candidates, もう知っていること: known.slice(0, 8),
-  });
+  };
+}
+
+export function preparedContext(call: CallContext) {
+  return JSON.stringify(modelContext(call));
+}
+
+export function contextSources(call: CallContext) {
+  const { summary, tasks, もう知っていること: known } = modelContext(call);
+  return [...tasks.map(t => t.title), ...known, ...summary.match(/「[^」]+」/gu) ?? []];
 }

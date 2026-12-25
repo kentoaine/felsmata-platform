@@ -2,7 +2,7 @@ import { localDate, localMinuteOfDay } from "@felsmata/rhythm";
 import { CONFIRM_OFFER, type GeneratedTurn, type HeardHistory, type TurnRequest } from "./call-brain-history";
 import type { CallCandidate } from "./call-brain-plan";
 import type { SystemTool } from "./call-brain-provider";
-import type { TurnContext } from "./call-brain-session";
+import { contextSources, type TurnContext } from "./call-brain-session";
 import { closeShort, shortRemaining } from "./call-brain-short";
 import { ACKNOWLEDGE, CHECKING, checkSentence, GOODBYE, LATER } from "./call-brain-speech";
 import type { CallToolState } from "./call-brain-tools";
@@ -41,8 +41,10 @@ export class Answer {
     text: "", metrics: { cachedTokens: 0, tools: [], checkMs: 0, replaced: 0, codes: [] },
   };
   readonly clientTools: ClientTool[] = [];
+  readonly sources: string[];
 
   constructor(readonly input: TurnInput) {
+    this.sources = [...contextSources(input.call), ...input.history.lines.map(line => line.content)];
     if (input.history.unknown) this.record.metrics.codes.push("unverified_history");
   }
 
@@ -60,7 +62,7 @@ export class Answer {
 
   sentence(value: string) {
     const started = Date.now();
-    const { text, code } = checkSentence(value);
+    const { text, code } = checkSentence(value, this.sources);
     const { metrics } = this.record;
     metrics.checkMs += Date.now() - started;
     if (code) {
