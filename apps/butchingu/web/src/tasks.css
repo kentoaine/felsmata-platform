@@ -162,7 +162,7 @@
 .share-options label { display: flex; gap: 8px; align-items: flex-start; }
 .share-consent { display: grid; gap: 8px; padding: 12px; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius-button); }
 .share-consent p { margin: 0; line-height: 1.7; }
-.muripo-settings { max-width: 680px; gap: 16px; }
+.muripo-settings { gap: 16px; }
 .muripo-settings > section { display: grid; gap: 8px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
 .muripo-settings strong { color: var(--text-2); font-size: var(--caption); }
 .muripo-settings .task-actions button { min-height: 44px; }

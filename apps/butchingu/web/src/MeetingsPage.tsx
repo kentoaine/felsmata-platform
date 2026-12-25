@@ -204,16 +204,18 @@ export function MeetingsPage({ groupId, userId, teamName, googleLogin, readOnly,
         setImporting(false);
         if (changed) reload();
       }} />}
-    {Array.from(days, ([day, meetings]) => <section key={day} aria-labelledby={`day-${day}`}>
-      <header className="meeting-day">
-        <h2 id={`day-${day}`}>{day === today && "今日・"}{dateLabel(day)}</h2><small>{meetings.length}件</small>
-      </header>
-      <div className="meeting-grid">
-        {meetings.map(meeting => <MeetingCard key={meeting.id} meeting={meeting} members={members} day={day} userId={userId}
-          readOnly={readOnly} saving={saving.has(meeting.id)} onReply={answer => reply(meeting, answer)}
-          edit={!readOnly && (owner || meeting.createdBy === userId) ? () => setEditing(meeting) : undefined} />)}
-      </div>
-    </section>)}
+    {days.size > 0 && <div className="meeting-days">
+      {Array.from(days, ([day, meetings]) => <section key={day} aria-labelledby={`day-${day}`}>
+        <header className="meeting-day">
+          <h2 id={`day-${day}`}>{day === today && "今日・"}{dateLabel(day)}</h2><small>{meetings.length}件</small>
+        </header>
+        <div className="meeting-grid">
+          {meetings.map(meeting => <MeetingCard key={meeting.id} meeting={meeting} members={members} day={day} userId={userId}
+            readOnly={readOnly} saving={saving.has(meeting.id)} onReply={answer => reply(meeting, answer)}
+            edit={!readOnly && (owner || meeting.createdBy === userId) ? () => setEditing(meeting) : undefined} />)}
+        </div>
+      </section>)}
+    </div>}
     {data.hasMore && <div className="task-actions">
       {more === "failed" && <small role="alert">続きを読み込めませんでした。</small>}
       <button disabled={more === "loading"} onClick={() => setRequest({ tick, offset: data.meetings.length })}>
