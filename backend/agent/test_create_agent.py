@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import re
@@ -80,6 +81,8 @@ class AgentSettingsTests(unittest.TestCase):
         prompt = self.invoke([], FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
                              FELSMATA_CALL_BRAIN_SECRET_ID="reference")
         self.assertNotIn("custom_llm", prompt)
+        self.assertEqual(hashlib.sha256(prompt["prompt"].encode()).hexdigest(),
+                         "9ccc4522273d51c742f5803e60f295ba7a8caa834f277c8e10d87551bf5bde35")
         self.assertNotIn("verified_plan_summary", prompt["prompt"])
         self.assertNotIn("short_call_kind", prompt["prompt"])
         self.assertNotIn("overrides", self.api.saved["platform_settings"])
