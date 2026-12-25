@@ -1,5 +1,5 @@
-import { planDayStart } from "../time.js";
-import { planningDays, type PlanningDays } from "./bands.js";
+import { MINUTE, planDayStart } from "../time.js";
+import { planningDays, workFrom, type PlanningDays } from "./bands.js";
 import { duration, spent } from "./budget.js";
 import { orderedTask } from "./dependencies.js";
 import { milestonesFor } from "./milestones.js";
@@ -29,13 +29,10 @@ export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<
   });
 }
 
-export function decideDay(input: EngineInput): DayDecision {
-  return projectSchedule(input).decision;
-}
-
-export function projectSchedule(input: EngineInput) {
+export function projectWork(input: EngineInput) {
   const days = planningDays(input);
-  const result = project(input, days);
+  const { decision, due } = decide(input, days);
+  const result = project(input, days, decision);
   if (days.today.capacity.source !== "legacy") {
     const placed = new Map<string, number>();
     for (const { blocks } of [result.decision, ...result.futureDecisions]) {
@@ -50,10 +47,12 @@ export function projectSchedule(input: EngineInput) {
     }
   }
   result.decision.milestones = milestonesFor(input, days, result);
-  return result;
+  const canAdvance = new Set(due.filter(d => !d.summary.shortageMinutes).map(d => d.task.id));
+  const free = days.today.free.reduce((sum, w) => sum + Math.max(0, w.end - Math.max(workFrom(input), w.start)), 0);
+  return { ...result, canAdvance, freeToday: Math.floor(free / MINUTE) };
 }
 
-export function project(input: EngineInput, days: PlanningDays, decision = decide(input, days)) {
+export function project(input: EngineInput, days: PlanningDays, decision: DayDecision) {
   function forecast(index: number, work: Pick<EngineInput, "tasks" | "agreed" | "times">): DayDecision {
     const window = input.days[index + 1];
     const today = days.future[index];
@@ -64,7 +63,7 @@ export function project(input: EngineInput, days: PlanningDays, decision = decid
       ...work, date, timeZone: input.timeZone, now: planDayStart(date, input.timeZone), days: input.days.slice(index + 1),
       declined: input.declined, places: input.places, ease: {}, horizonComplete: input.horizonComplete,
       doneMinutesToday: 0, doneHeavyMinutesToday: { cognitive: 0, physical: 0 },
-    }, { today, future, hopeful: days.hopeful.slice(index + 1) });
+    }, { today, future, hopeful: days.hopeful.slice(index + 1) }).decision;
   }
   const futureDecisions: DayDecision[] = [];
   let tasks = remainingTasks(input.tasks, decision);
@@ -77,7 +76,7 @@ export function project(input: EngineInput, days: PlanningDays, decision = decid
   return { decision, forecast, futureDecisions };
 }
 
-function decide(input: EngineInput, days: PlanningDays): DayDecision {
+function decide(input: EngineInput, days: PlanningDays) {
   let lighterThan: Placed | undefined;
   if (input.ease.lighterUntil !== undefined && input.ease.lighterUntil > input.now) {
     const ease = { ...input.ease };
@@ -88,10 +87,11 @@ function decide(input: EngineInput, days: PlanningDays): DayDecision {
   const plan = placeDay(input, days, lighterThan);
   const { blocks, conflicts } = plan;
   const held = heldActions(plan);
-  return {
+  const decision: DayDecision = {
     blocks, next: nextFor(plan), bands: days.today.bands, capacity: days.today.capacity, milestones: [], alternatives: [],
     restKnown: !days.today.capacity.missing.includes("sleep"),
     outlooks: outlooksFor(plan, held), held, conflicts, limitMinutes: Math.floor(days.today.limits.total),
     usedMinutes: input.doneMinutesToday + spent(blocks),
   };
+  return { decision, due: plan.due };
 }

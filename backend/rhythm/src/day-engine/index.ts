@@ -1,4 +1,5 @@
-export { decideDay, projectSchedule, remainingTasks } from "./decide.js";
+export { alternatives, decideDay, projectSchedule } from "./alternatives.js";
+export { remainingTasks } from "./decide.js";
 export { verifyDecision, type Violation } from "./verify.js";
 export { tryChange, type Trial } from "./trial.js";
 export { focusBreaks } from "./pacing.js";

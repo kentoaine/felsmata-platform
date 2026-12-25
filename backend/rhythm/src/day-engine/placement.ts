@@ -246,7 +246,7 @@ export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: 
   const shares = { near: 0, flexible: -Math.max(0, input.doneMinutesToday - undated) };
   const placed = placeRequired(schedule, fixed, due);
   const target = input.targetToday;
-  if (target) {
+  if (target && !target.step) {
     const row = placed.find(d => d.task.id === target.taskId);
     const booked = spent(schedule.blocks.filter(b => b.taskId === target.taskId));
     if (row && target.minutes > booked) row.added += fill(schedule, row.task, target.minutes - booked, { must: false });
@@ -277,6 +277,18 @@ export function placeDay(source: EngineInput, days: PlanningDays, lighterThan?: 
   for (const task of input.tasks) {
     if (optional <= 0) break;
     if (task.dueAt === null) optional -= fill(schedule, task, optional, { must: false });
+  }
+  if (target?.step) {
+    const { step } = target;
+    const task = input.tasks.find(t => t.id === target.taskId);
+    const action = task?.actions.find(a => a.id === step.actionId);
+    const budget = target.minutes - spent(schedule.blocks.filter(b => b.taskId === target.taskId));
+    if (task && action && budget > 0) {
+      const free = days.today.free.map(w => ({ start: Math.max(w.start, step.start), end: Math.min(w.end, step.end) }))
+        .filter(w => w.start < w.end);
+      const today = { ...days.today, free };
+      place({ ...schedule, days: { ...days, today } }, { task, action, budget, must: false });
+    }
   }
   return { ...schedule, fixed, due };
 }

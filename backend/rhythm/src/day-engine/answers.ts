@@ -1,6 +1,6 @@
 import { withoutInterval } from "../day.js";
 import { MINUTE } from "../time.js";
-import { decideDay } from "./decide.js";
+import { projectWork } from "./decide.js";
 import type { DayDecision, EngineInput, Next } from "./types.js";
 
 export interface QuestionCandidate {
@@ -40,10 +40,10 @@ function change(before: DayDecision, after: DayDecision, answer: EngineInput) {
 }
 
 export function compareAnswers(input: EngineInput, questions: readonly QuestionCandidate[]): AnswerComparison {
-  const before = decideDay(input);
+  const before = projectWork(input).decision;
   const ranked = questions.map(question => {
     const answers = question.answers.flatMap(answer => {
-      const decision = answer.input === input ? before : decideDay(answer.input);
+      const decision = answer.input === input ? before : projectWork(answer.input).decision;
       if (answer.applicable && !answer.applicable(decision)) return [];
       return [{ id: answer.id, score: decision === before ? 0 : change(before, decision, answer.input), decision }];
     });

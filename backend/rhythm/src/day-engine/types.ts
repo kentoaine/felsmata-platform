@@ -33,7 +33,7 @@ export interface EngineInput {
   date: string;
   days: DayWindow[];
   tasks: EngineTask[];
-  targetToday?: { taskId: string; minutes: number };
+  targetToday?: { taskId: string; minutes: number; step?: FreeWindow & { actionId: string } };
   calendarChecked?: boolean;
   preparationAllowed?: boolean;
   agreed: { actionId: string; start: number; minutes: number; startOnly?: boolean }[];

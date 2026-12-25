@@ -1,6 +1,6 @@
 import { duration } from "./budget.js";
 import { revisions, type Revision } from "./changes.js";
-import { projectSchedule } from "./decide.js";
+import { projectWork } from "./decide.js";
 import type { EngineInput, PlanChange, Projection } from "./types.js";
 import { verifyDecision, type Violation } from "./verify.js";
 
@@ -22,7 +22,7 @@ export function shortage(projection: Projection, taskId: string) {
 
 function applicable(change: PlanChange, before: Projection, revised: Projection, actionId?: string) {
   const { decision, futureDecisions } = revised;
-  if (change.kind === "earlier") {
+  if (change.kind === "earlier" || change.kind === "place") {
     const today = (p: Projection) => p.decision.outlooks.find(o => o.taskId === change.taskId)?.todayMinutes ?? 0;
     return today(revised) - today(before) === change.minutesToday;
   }
@@ -30,7 +30,6 @@ function applicable(change: PlanChange, before: Projection, revised: Projection,
     const placed = [decision, ...futureDecisions].filter(d => d.blocks.some(b => b.actionId === actionId));
     return change.kind === "split" ? placed.length > 1 : placed.length > 0 && placed[0] !== decision;
   }
-  if (change.kind === "place") return decision.blocks.some(b => b.actionId === actionId && b.agreed);
   return true;
 }
 
@@ -38,7 +37,7 @@ export function evaluateChange(input: EngineInput, before: Projection, change: P
   const { taskId } = change;
   let best: Trial | undefined;
   for (const revision of revisions(input, before, change)) {
-    const { decision, futureDecisions } = projectSchedule(revision.input);
+    const { decision, futureDecisions } = projectWork(revision.input);
     const result = { decision, futureDecisions };
     if (!applicable(change, before, result, revision.actionId)) continue;
     const violations = verifyDecision(revision.input, result);
@@ -63,5 +62,5 @@ export function evaluateChange(input: EngineInput, before: Projection, change: P
 }
 
 export function tryChange(input: EngineInput, change: PlanChange): Trial {
-  return evaluateChange(input, projectSchedule(input), change);
+  return evaluateChange(input, projectWork(input), change);
 }

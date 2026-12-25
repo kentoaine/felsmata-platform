@@ -105,10 +105,12 @@ export function* revisions(input: EngineInput, before: Projection, change: PlanC
       }
       return;
     case "place":
+      if (!row) return;
       for (const step of placeSteps(input, task)) {
         if (change.toPlace !== step.kind || step.minutes !== change.minutesToday || fixed.has(step.actionId)) continue;
-        const { actionId, start, minutes } = step;
-        yield { input: { ...input, agreed: [...input.agreed, { actionId, start, minutes }] }, actionId };
+        const { actionId, start, end, minutes } = step;
+        const targetToday = { taskId: task.id, minutes: row.todayMinutes + minutes, step: { actionId, start, end } };
+        yield { input: { ...input, targetToday }, actionId };
       }
   }
 }
@@ -128,9 +130,8 @@ export function* placeSteps(input: EngineInput, task: EngineTask) {
       if (!times?.suits.some(fits) && !times?.tendencies?.some(t => fits(t) && t.weight > 0)) continue;
       for (const gap of today.free) {
         const start = ceilTo(Math.max(input.now, span.start, gap.start), 5);
-        const end = start + minutes * MINUTE;
-        if (end > Math.min(span.end, gap.end, cutoff(task)) || times.avoid.some(w => w.start < end && start < w.end)) continue;
-        yield { actionId: action.id, kind: span.kind, start, minutes };
+        const end = Math.min(span.end, gap.end, cutoff(task));
+        if (start + minutes * MINUTE <= end) yield { actionId: action.id, kind: span.kind, start, end, minutes };
       }
     }
   }

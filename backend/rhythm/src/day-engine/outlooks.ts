@@ -60,7 +60,7 @@ export function outlooksFor(plan: Placement, held: DayDecision["held"]): Outlook
     const shortage = shortageOf(plan, row);
     const shortageMinutes = Math.max(shortage, blocked?.minutes ?? 0);
     const remedies: Remedy[] = [];
-    if (shortageMinutes > 0 && summary.outlook !== "overdue") {
+    if (plan.days.today.capacity.source === "legacy" && shortageMinutes > 0 && summary.outlook !== "overdue") {
       if (preparationHelps(plan, row, blocked, shortageMinutes)) remedies.push("prep");
       if ((blocked?.minutes ?? 0) < shortageMinutes && movingHelps(plan, row, shortage)) remedies.push("move");
       if (blocked && blocked.minutes > summary.shortageMinutes && splittingHelps(plan, row, blocked)) remedies.push("split");
