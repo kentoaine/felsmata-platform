@@ -3,6 +3,7 @@ import { apiRequest, json, readJson } from "./api";
 import { groupPath, listGroupMembers, memberName, type Member } from "./tasks";
 
 export const attendanceOptions = ["attending", "declined", "async"] as const;
+export const attendanceLabels = { attending: "出席", declined: "欠席", async: "非同期" };
 const attendance = z.nullable(z.enum(attendanceOptions));
 export type Attendance = z.infer<typeof attendance>;
 

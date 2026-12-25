@@ -36,7 +36,7 @@ async function open(withAssistant = true) {
   const save = vi.spyOn(muripoApi, "setConsent").mockResolvedValue({ judge: true, generate: true });
   const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
-  const view = render(<MemoryRouter><MuripoPage groupId="g" meetingId="one" /></MemoryRouter>);
+  const view = render(<MemoryRouter><MuripoPage groupId="g" meetingId="one" userId="me" /></MemoryRouter>);
   await screen.findByRole("textbox");
   if (withAssistant) fireEvent.click(screen.getByText("AI で下書き（任意）"));
   return { get, draft, save, writeText, view };
@@ -314,7 +314,7 @@ it("別の会議へ移った直後の読み込み失敗で前の文面や題名�
   const { get, view } = await open();
   type("手書きの文");
   get.mockRejectedValueOnce(new Error());
-  view.rerender(<MemoryRouter><MuripoPage groupId="g" meetingId="other" /></MemoryRouter>);
+  view.rerender(<MemoryRouter><MuripoPage groupId="g" meetingId="other" userId="me" /></MemoryRouter>);
   await screen.findByText("会議を読み込めませんでした。");
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.queryByText(meeting.title)).toBeNull();
@@ -323,14 +323,15 @@ it("別の会議へ移った直後の読み込み失敗で前の文面や題名�
 it("次の送り先部品に会議と編集後の本文を渡し、会議を替えたら本文を引き継がない", async () => {
   const { get, view } = await open();
   const destination = vi.fn<(props: MuripoDestinationProps) => null>(() => null);
-  const page = (id: string) => <MemoryRouter><MuripoPage groupId="g" meetingId={id} Destination={destination} /></MemoryRouter>;
+  const page = (id: string) => <MemoryRouter><MuripoPage groupId="g" meetingId={id} userId="me" Destination={destination} /></MemoryRouter>;
   view.rerender(page("one"));
   type("手書きの文");
   const props = destination.mock.calls.at(-1)?.[0];
   assert(props);
-  const { actions, ...input } = props;
-  expect(input).toEqual({ meeting, text: "手書きの文", disabled: false });
+  const { actions, onSent, ...input } = props;
+  expect(input).toEqual({ meeting, userId: "me", kind: "decline", text: "手書きの文", disabled: false });
   expect(actions).toBeTypeOf("function");
+  expect(onSent).toBeTypeOf("function");
   get.mockResolvedValue({ ...meeting, id: "other", title: "相談" });
   view.rerender(page("other"));
   await screen.findByText("相談");

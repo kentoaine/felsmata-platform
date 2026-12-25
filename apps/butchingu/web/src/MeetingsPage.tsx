@@ -7,7 +7,7 @@ import { CalendarImport } from "./CalendarImport";
 import { calendarSignIn, forgetCalendarCallback, returningToMeetings } from "./calendar-oauth";
 import { MeetingEditor } from "./MeetingEditor";
 import {
-  attendanceOptions, dateLabel, meetingDate, meetingRepository, nextMeetingRefresh, timeRange,
+  attendanceLabels, attendanceOptions, dateLabel, meetingDate, meetingRepository, nextMeetingRefresh, timeRange,
   type Attendance, type Meeting, type MeetingData, type MeetingRepository,
 } from "./meetings";
 import type { Member } from "./tasks";
@@ -32,8 +32,6 @@ function byDay(meetings: Meeting[], today: string) {
   }
   return days;
 }
-
-const attendanceLabels = { attending: "出席", declined: "欠席", async: "非同期" };
 
 function AttendanceChoices({ meetingId, current, saving, onReply }: {
   meetingId: string; current: Attendance; saving: boolean; onReply: (answer: Attendance) => Promise<void>;

@@ -6,9 +6,12 @@ import { ConsentPrompt } from "./MuripoConsent";
 import { muripoApi, type DraftResult, type Kind, type Purpose, type Tone } from "./muripo";
 
 export interface MuripoDestinationProps {
-  meeting: Meeting; text: string; disabled: boolean; actions: (send?: ReactNode) => ReactNode;
+  meeting: Meeting; userId: string; kind: Kind; text: string; disabled: boolean;
+  actions: (send?: ReactNode) => ReactNode; onSent: () => void;
 }
-interface Props { meeting: Meeting; disabled: boolean; answer?: Attendance; Destination?: ComponentType<MuripoDestinationProps> }
+interface Props extends Pick<MuripoDestinationProps, "meeting" | "userId" | "disabled" | "onSent"> {
+  answer?: Attendance; Destination?: ComponentType<MuripoDestinationProps>;
+}
 type Draft = Extract<DraftResult, { draft: string }>;
 interface Writing { text: string; original?: Draft | "example"; suggestion?: Draft }
 
@@ -40,7 +43,7 @@ function errorText(error: unknown) {
   return "文面を作れませんでした。もう一度お試しください。";
 }
 
-export function MuripoEditor({ meeting, answer, disabled, Destination }: Props) {
+export function MuripoEditor({ meeting, userId, answer, disabled, Destination, onSent }: Props) {
   const [kind, setKind] = useState<Kind>(answer === "async" ? "async" : answer === "attending" ? "reschedule" : "decline");
   const [tone, setTone] = useState<Tone>("polite");
   const [writing, setWriting] = useState<Writing>({ text: "" });
@@ -202,6 +205,7 @@ export function MuripoEditor({ meeting, answer, disabled, Destination }: Props) 
         </div>
       </div>}
     </details>}
-    {Destination ? <Destination meeting={meeting} text={text} disabled={disabled} actions={actions} /> : actions()}
+    {Destination ? <Destination meeting={meeting} userId={userId} kind={kind} text={text}
+      disabled={disabled} actions={actions} onSent={onSent} /> : actions()}
   </section>;
 }
