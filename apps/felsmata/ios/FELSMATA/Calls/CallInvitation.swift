@@ -58,8 +58,10 @@ struct RingResponse: Encodable, Equatable {
 
 extension Store {
     func sendRingResponse(_ reply: RingResponse) async {
-        guard !schedulingStopped else { return }
+        guard !schedulingStopped, callPrompts.intensity != nil else { return }
         do {
+            try await loadProfileIfNeeded()
+            guard sharesCallPlan else { return }
             try await api.send("POST", "/v1/calls/ring-response", reply)
         } catch {
             Self.logger.error("ring_response_failed")

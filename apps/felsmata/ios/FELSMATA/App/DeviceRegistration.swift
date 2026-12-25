@@ -13,6 +13,7 @@ final class DeviceRegistration {
     private var path: String { "/v1/devices/\(channel.rawValue)" }
     private(set) var state = PushRegistration.unregistered
     @ObservationIgnored private var token: String?
+    @ObservationIgnored private var deviceID: UUID?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var pending: (generation: Int, task: Task<Void, Never>)?
 
@@ -40,12 +41,16 @@ final class DeviceRegistration {
     }
 
     func register(store: Store?, environment: PushEnvironment, serverDevice: Bool? = nil) -> Task<Void, Never>? {
+        let id = channel == .voip && store?.sharesCallPlan == true ? store?.callPrompts.deviceId : nil
+        if deviceID != id {
+            deviceID = id
+            reset()
+        }
         if let pending, pending.generation == generation { return pending.task }
         guard state.shouldSend(token: token, hasStore: store != nil, serverDevice: serverDevice),
               let token, let store else { return nil }
         return queue(onFailure: PushRegistration.failed) { [generation] in
             guard generation == self.generation else { return .unregistered }
-            let id = self.channel == .voip ? store.callPrompts.deviceId : nil
             try await store.api.send("PUT", self.path, PushDeviceInput(token: token, environment: environment, deviceId: id))
             return .registered(token: token, at: .now)
         }

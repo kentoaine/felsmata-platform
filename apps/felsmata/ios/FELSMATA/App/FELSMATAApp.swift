@@ -303,6 +303,9 @@ struct AppRoot: View {
                     FocusView().interactiveDismissDisabled()
                 }
                 .environment(store)
+                .task(id: store.sharesCallPlan) {
+                    if store.profile != nil { await model.registerDevice() }
+                }
             } else if auth.state == .signedOut {
                 SignInView()
             } else {
