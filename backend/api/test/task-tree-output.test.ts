@@ -44,6 +44,23 @@ describe("モデルに渡す木の形式と受信後の検査", () => {
     } });
   });
 
+  it("必要な成果だけを待ち、並行できる行動と省ける行動を前提にしないように伝える", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "発表資料を作る" });
+    const { system } = state.modelInput();
+    expect(system).toMatch(/work\.after .*成果が.*必要.*key だけ/u);
+    expect(system).toMatch(/調べ物と素材集め.*並行.*\[\].*一列につなぎません/u);
+    expect(system).toContain("省ける行動を省けない行動の前提にしません");
+  });
+
+  it("成果を作る行動と、手元にない資料や指示を入手する行動を忘れないように伝える", async () => {
+    const state = setup();
+    await state.post("/tasks", { title: "映像を編集する" });
+    const { system } = state.modelInput();
+    expect(system).toMatch(/完了の基準.*成果.*その工程の行動で.*作ります/u);
+    expect(system).toMatch(/入力に無い資料や指示.*入手済み.*必要なら先に.*行動/u);
+  });
+
   it("受信後に親子のキー・工程・題名・完了基準の両端を整えてから照合する", async () => {
     const answer = { ...slides, goal: " 提出済み ", nodes: [
       { ...goal(" g ", " 構成 ", null, " outline "), doneCriteria: " 見出しが並んだ " },

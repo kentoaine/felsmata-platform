@@ -29,7 +29,7 @@ const asking = [
   "入力から分かることは聞きません。質問を作っても、nodes はいちばんありそうな答えを仮定して最後まで作ります。",
 ].join("\n");
 const notAsking = "questions は空の配列にします。";
-const answered = "answers は本人がこのタスクについて答えた内容です。必ずその答えに合わせて分けます。";
+const answered = "answers は本人がこのタスクについて答えた内容です。作業の分け方も、最初に着手する行動とその後の順序も、必ず答えに合わせます。";
 
 export function questionInstructions(mayAsk: boolean, hasAnswers: boolean) {
   return [mayAsk ? asking : notAsking, ...(hasAnswers ? [answered] : [])].join("\n");
