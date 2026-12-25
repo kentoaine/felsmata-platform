@@ -37,6 +37,7 @@ describe("本人に見せる計画と外部に渡す文", () => {
   it.each([
     "マイナンバーカード", "本人確認の書類とマイナンバーカード", "学生証で学籍番号を確かめる", "会員番号の分かる書類",
     "個人番号の記載がある書類", "認証情報は開発者本人が用意する", "パスワードを再設定する", "API キーを発行して環境に登録する",
+    "個人番号が記載された書類", "暗証番号は本人が入力する",
   ])("名称だけなら計画に残す %#", async value => {
     const brief = { statement: value, deliverable: value, assumptions: [value] };
     const nodes = [{ ...goal("g", "書類をそろえる"), doneCriteria: value }, action("a", value, "g", { needs: [value] })];
@@ -52,6 +53,7 @@ describe("本人に見せる計画と外部に渡す文", () => {
     "個人番号＝１２３４５６７８９０１２", "認証情報はabc123", "ＡＰＩ キー：例示", "暗証番号は誕生日と同じ",
     "fixture@example.invalid", "０５０ー００００ー００００", "架空町１−２−３", "00000000-0000-4000-8000-000000000000",
     "Bearer fixture", "心拍 ７０bpm", "架空例子さん", "学籍番号を確認し、会員番号はＸ１２３", "パスワード%3Dfixture",
+    "マイナンバーカードの番号は1234 5678 9012", "マイナンバー（例：1234 5678 9012）", "パスワードは確認123",
   ])("値は計画のどの欄にも残さず質問と選択肢からも除く %#", async value => {
     const brief = { statement: value, deliverable: value, assumptions: [value] };
     const nodes = [{ ...goal("g", "書類をそろえる"), doneCriteria: value }, action("a", value, "g", { needs: [value] })];
@@ -87,8 +89,8 @@ describe("本人に見せる計画と外部に渡す文", () => {
     const state = setup({ rows: [row], questions });
     const result = await state.post("/tasks/" + row.id + "/decompose", {});
     const input = state.modelInput().input;
-    expect(JSON.stringify(input)).not.toMatch(/マイナンバー|学籍番号|会員番号|個人番号/u);
-    expect(input).toMatchObject({ fixed: [{ key: "fixed_1" }], answers: [{ question: "どう提出する？", answer: "郵送" }] });
+    expect(JSON.stringify(input)).not.toMatch(/マイナンバー|学籍番号を確かめる|会員番号|個人番号/u);
+    expect(input).toMatchObject({ goal: "", fixed: [{ key: "fixed_1", title: "非公開" }], answers: [{ question: "どう提出する？", answer: "郵送" }] });
     expect(await result.json()).toMatchObject({ decompose_failed: false, goal: "マイナンバーカードを受け取った",
       fm_task_nodes: [{ id: fixed.id, title: "学籍番号を確かめる" }, { title: "資料を送る" }] });
   });

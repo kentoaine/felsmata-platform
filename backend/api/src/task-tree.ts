@@ -4,10 +4,11 @@ import { minutesFromPhases, type PhaseEstimates } from "./action-works";
 import { titleKey } from "./call-context";
 import type { Violation } from "./checked-output";
 import { taskBrief, type ActionSize, type NodeRow, type TaskWithTree } from "./models";
-import { containsPersonalData } from "./personal-data";
+import { containsPlanPersonalData } from "./personal-data";
 
 // fm_replace_task_tree の件数と sync_task_tree の深さ。タスク自体は深さ 0。
 export const TREE_LIMITS = { depth: 4, actions: 40, nodes: 60, minutes: 2400 } as const;
+export const ONE_SENTENCE = "一文で書き、句点は末尾に1つまで。途中で文を切らず、複数の条件は読点でつなぎます。";
 
 const generatedWork = z.strictObject({
   minutes: z.number(),
@@ -27,7 +28,7 @@ const generatedNode = z.strictObject({
   parentKey: z.string().nullable(),
   title: z.string(),
   isAction: z.boolean(),
-  doneCriteria: z.string().nullable(),
+  doneCriteria: z.string().nullable().describe("行動は null。ゴールの完了の基準は" + ONE_SENTENCE),
   phaseKey: z.string().nullable(),
   work: generatedWork.nullable(),
 });
@@ -36,8 +37,10 @@ export const generatedQuestion = z.strictObject({ text: z.string(), options: z.s
 
 export const treeOutput = z.strictObject({
   kind: z.enum(TASK_KINDS).nullable(),
-  brief: z.strictObject({ statement: z.string(), deliverable: z.string(), assumptions: z.string().array() }),
-  goal: z.string(),
+  brief: z.strictObject({
+    statement: z.string().describe("用件の言い直しは" + ONE_SENTENCE), deliverable: z.string(), assumptions: z.string().array(),
+  }),
+  goal: z.string().describe("タスクの完了の基準は" + ONE_SENTENCE),
   nodes: generatedNode.array(),
   questions: generatedQuestion.array(),
 });
@@ -94,16 +97,29 @@ export function healthAdvice(text: string, normalized: string) {
     || condition.test(text) || englishAdvice.test(normalized);
 }
 
-export function validNodeText(value: string): boolean {
+function textProblems(value: string) {
   const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim();
   const text = normalized.replace(/\s/gu, "");
-  return text.length > 0 && !/[\p{Cc}\p{Cs}]/u.test(value) && !healthAdvice(text, normalized)
-    && !hasEstimate(text) && !englishDuration.test(normalized) && !slice.test(normalized) && !sizeLabel.test(text);
+  const problems: string[] = [];
+  if (!text || /[\p{Cc}\p{Cs}]/u.test(value)) problems.push("空欄や制御文字を避けてください。");
+  if (healthAdvice(text, normalized)) problems.push("健康上の助言や診断、効果の断定を除いてください。");
+  if (hasEstimate(text) || englishDuration.test(normalized)) problems.push("所要時間の見積もりは work.minutes にだけ書いてください。");
+  if (slice.test(normalized)) problems.push("連番で分けず、作業の中身を書いてください。");
+  if (sizeLabel.test(text)) problems.push("作業の大きさの表記を除いてください。");
+  return problems;
+}
+
+function multipleSentences(value: string) {
+  const sentences = value.replace(/\b(?:no|dr|mr|mrs|ms|prof|e\.g|i\.e)\.(?=\s)/giu, "");
+  return /[。？！!?]\s*\S|\.\s+\S/u.test(sentences);
+}
+
+export function validNodeText(value: string): boolean {
+  return textProblems(value).length === 0;
 }
 
 export function validCriteria(value: string): boolean {
-  const sentences = value.replace(/\b(?:no|dr|mr|mrs|ms|prof|e\.g|i\.e)\.(?=\s)/giu, "");
-  return validNodeText(value) && !/[。？！!?]\s*\S|\.\s+\S/u.test(sentences);
+  return validNodeText(value) && !multipleSentences(value);
 }
 
 export function siblingKey(title: string): string {
@@ -129,21 +145,28 @@ function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[]) {
   const all = [...fixed, ...nodes];
   const byKey = new Map(all.map(node => [node.key, node]));
   if (byKey.size !== all.length) issues.push({ code: "duplicate_key", path: "nodes", fix: "fixed も含めて key を一意にしてください。" });
-  if (!validCriteria(tree.goal)) issues.push({ code: "goal", path: "goal", fix: "完了の基準を見積もりや助言を含まない一文にしてください。" });
-  if (!validCriteria(brief.statement) || [brief.statement, brief.deliverable, ...brief.assumptions].some(
-    value => !validNodeText(value) || containsPersonalData(value),
-  )) issues.push({ code: "brief", path: "brief", fix: "言い直しは一文にし、個人情報・助言・所要時間を書かないでください。" });
+  function checkText(code: string, path: string, value: string, form?: "sentence" | "action") {
+    const problems = textProblems(value);
+    if (containsPlanPersonalData(value)) problems.push("個人情報や認証の値を除き、書類名や役割だけにしてください。");
+    if (form === "sentence" && multipleSentences(value)) problems.push("複数の文になっています。" + ONE_SENTENCE);
+    if (form === "action" && vagueAction(value)) problems.push("行動があいまいです。何に何をするかを書いてください。");
+    if (problems.length) issues.push({ code, path, fix: "「" + value + "」 " + problems.join("") });
+  }
+  checkText("goal", "goal", tree.goal, "sentence");
+  checkText("brief", "brief.statement", brief.statement, "sentence");
+  checkText("brief", "brief.deliverable", brief.deliverable);
+  for (const [i, value] of brief.assumptions.entries()) checkText("brief", "brief.assumptions." + String(i), value);
   for (const [i, node] of nodes.entries()) {
     const path = "nodes." + String(i);
-    if (node.isAction !== (node.doneCriteria === null) || (node.doneCriteria !== null && !validCriteria(node.doneCriteria))) {
-      issues.push({ code: "criteria", path: path + ".doneCriteria", fix: "ゴールにだけ完了の基準を一文で書いてください。" });
+    if (node.isAction !== (node.doneCriteria === null)) {
+      const fix = node.isAction ? "「" + String(node.doneCriteria) + "」は行動の完了基準なので null にしてください。"
+        : "「" + node.title + "」の完了基準が null です。" + ONE_SENTENCE;
+      issues.push({ code: "criteria", path: path + ".doneCriteria", fix });
+    } else if (node.doneCriteria !== null) {
+      checkText("criteria", path + ".doneCriteria", node.doneCriteria, "sentence");
     }
-    if (!validNodeText(node.title) || (node.isAction && vagueAction(node.title))) {
-      issues.push({ code: "vague_action", path: path + ".title", fix: "何に何をするかを具体的に書き、見積もりや助言を除いてください。" });
-    }
-    if (node.work?.needs.some(value => !validNodeText(value) || containsPersonalData(value))) {
-      issues.push({ code: "needs", path: path + ".work.needs", fix: "必要な条件だけを、個人情報・助言・所要時間を含めず書いてください。" });
-    }
+    checkText("vague_action", path + ".title", node.title, node.isAction ? "action" : undefined);
+    for (const [j, value] of (node.work?.needs ?? []).entries()) checkText("needs", path + ".work.needs." + String(j), value);
     if (node.phaseKey !== null && (node.isAction || !phases.has(node.phaseKey))) {
       issues.push({ code: "phase", path: path + ".phaseKey", fix: "工程表にある key だけをゴールに付けてください。" });
     }

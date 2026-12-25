@@ -9,11 +9,12 @@ import { contextInstructions, loadDecompositionContext } from "./decomposition-c
 import type { Env } from "./env";
 import { HttpError } from "./http";
 import type { TaskWithTree } from "./models";
+import { containsPersonalData } from "./personal-data";
 import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
-import { checkedTree, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
+import { checkedTree, ONE_SENTENCE, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
 
 // iOS はタスクの作成と分解の応答を30秒待つ。
 const TREE_TIMEOUT_MS = 25_000;
@@ -60,6 +61,7 @@ const instructions = [
   "レポートは課題の条件・提出方法から始めます。論文紹介は主張と根拠の図、進捗報告は前回との差と次に相談する点を軸にします。日割り・作業枠の確保はアプリがするので行動に含めません。",
   "nodes は平らな配列です。各節に一意な key（半角英数字・_・- で1〜64文字）を付け、親の key を parentKey に、タスク直下なら null を入れます。",
   "title は120文字以内、goal は200文字以内、doneCriteria は400文字以内です。",
+  "brief.statement、goal、ゴールの doneCriteria はそれぞれ" + ONE_SENTENCE,
   "fixed は確定済みです。完了済み（done）の行動も本人が決めた節も、作り直さず、言い換えて重ねて作らないでください。",
   "確定済みのゴールの下に必要な未完了の作業は、そのゴールの key を parentKey に入れます。fixed の key を新しい節には使いません。件数と深さには fixed も含めます。",
   "確定済みの未完了の行動だけで足りるときは nodes を空にして構いません。",
@@ -120,9 +122,10 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   if (scope.awaitingChoice && !task.decompose_failed && !assumptions) return null;
   const quantity = settings.kind && scope.kind !== settings.kind ? null : settings.quantity;
   const kind = scope.kind && quantity !== null && quantity > taskKindSpec(scope.kind).maxQuantity ? null : scope.kind;
-  const answers = asked.answers.length ? asked.answers : undefined;
+  const answers = asked.answers.filter(({ question, answer }) => !containsPersonalData(question) && !containsPersonalData(answer));
   const retained = retainedNodes(task.fm_task_nodes);
-  const fixed = retained.fixed.length ? retained.fixed : undefined;
+  const fixed = retained.fixed.length ? retained.fixed.map(node =>
+    containsPersonalData(node.title) ? { ...node, title: "非公開" } : node) : undefined;
   const branch = asked.mayAsk && !fixed && quantity === null ? scope.question : undefined;
   if (branch?.confirmFirst) {
     const tree = commonSteps(task, branch, retained);
@@ -154,10 +157,21 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     if ((kind && kind !== selected) || result.nodes.some(node => chosen?.skippedNames.has(siblingKey(node.title)))) {
       violations.push({ code: "kind", path: "kind", fix: "指定された種類と工程を守り、省いた工程を戻さないでください。" });
     }
-    if (forbidden(result.goal) || forbidden(result.brief.statement) || forbidden(result.brief.deliverable)
-      || result.nodes.some(n => (n.phaseKey !== null && !allowed.has(n.phaseKey))
-        || forbidden(n.title) || (n.doneCriteria !== null && forbidden(n.doneCriteria)))) {
-      violations.push({ code: "scope", path: "nodes", fix: "担当する範囲を超える工程や、済んだ作業を外してください。" });
+    function checkScope(path: string, value: string | null) {
+      if (value !== null && forbidden(value)) {
+        violations.push({ code: "scope", path, fix: "「" + value + "」は今回の範囲外です。この作業を工程と完了の基準から外してください。" });
+      }
+    }
+    checkScope("goal", result.goal);
+    checkScope("brief.statement", result.brief.statement);
+    checkScope("brief.deliverable", result.brief.deliverable);
+    for (const [i, node] of result.nodes.entries()) {
+      const path = "nodes." + String(i);
+      if (node.phaseKey !== null && !allowed.has(node.phaseKey)) {
+        violations.push({ code: "scope", path: path + ".phaseKey", fix: "工程「" + node.phaseKey + "」は今回の範囲外です。配下の作業ごと外してください。" });
+      }
+      checkScope(path + ".title", node.title);
+      checkScope(path + ".doneCriteria", node.doneCriteria);
     }
     if (branch && !violations.length && (result.kind || result.nodes.some(n => needsPerson(n.title) || n.phaseKey))) {
       return commonSteps(task, branch, retained);
@@ -172,10 +186,13 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     check: tree => tree.violations,
     allowRepair: async () => (!request.allowGeneration || await request.allowGeneration())
       && (!context || await hasStoredAIConsent(db, signal)),
-    system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),
+    system: [instructions, questionInstructions(asked.mayAsk && !branch, answers.length > 0),
       ...(branch ? ["options のどれか未確認です。kind と phaseKey は null にし、commonSteps をもとにどれでも必要な行動だけを具体化します。分類の質問はアプリが出します。"] : []),
       ...(context ? [contextInstructions] : [])].join("\n"),
-    user: JSON.stringify({ title: task.title, goal: task.goal, assumptions, kind, quantity, ...guide, fixed, answers, context }),
+    user: JSON.stringify({
+      title: containsPersonalData(task.title) ? "非公開" : task.title, goal: containsPersonalData(task.goal) ? "" : task.goal,
+      assumptions, kind, quantity, ...guide, fixed, answers: answers.length ? answers : undefined, context,
+    }),
   });
   if (!output.ok) throw new HttpError(502, "model_output_invalid");
   return output.value;

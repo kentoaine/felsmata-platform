@@ -6,13 +6,26 @@ const names = [
 ];
 const englishName = /(?<!\p{Script=Latin})[A-Z]\p{Ll}{1,30}(?:[-'’][A-Z]?\p{Ll}{1,30})?[ +](?:[A-Z]\.? )?[A-Z]\p{Ll}{1,30}(?![a-z])|\b[A-Z]{4,30}[ +][A-Z]{4,30}\b/u;
 
+const identifierName = /(?:内部|個人|ユーザー?|アカウント|会員|顧客|社員|学生|学籍|組織|タスク|行動|予定)(?:id|番号)|マイナンバー/iu;
+const credentialName = /(?:apiキー|秘密鍵|秘密値|パスワード|パスコード|暗証番号|トークン|認証コード|認証情報|ペアリングコード)/iu;
+const assignedCredential = new RegExp(credentialName.source + /[:=はがa-z\d]/u.source, "iu");
+const planLabel = new RegExp("(?:" + identifierName.source + "|" + credentialName.source + ")(?:カード)?(?:の?番号|の値)?", "giu");
+const planUse = /^[はが][\p{Script=Han}ぁ-んァ-ヶー]*(?:用意|準備|入手|取得|発行|登録|設定|確認|記載|記入|入力|必要|分かる|わかる|ある|ない)(?![a-z\d:=])/iu;
+
+function hasPlanValue(compact: string) {
+  for (const match of compact.matchAll(planLabel)) {
+    const rest = compact.slice(match.index + match[0].length);
+    if (/^(?:[:=#「『"'【]|[-+_]?[a-z\d]|\((?:例[:=]?)?[a-z]*\d)/iu.test(rest)) return true;
+    if (/^[はが]/u.test(rest) && !planUse.test(rest)) return true;
+  }
+  return false;
+}
+
 const identifiers = [
   /[a-f\d]{8}-?[a-f\d]{4}-?[a-f\d]{4}-?[a-f\d]{4}-?[a-f\d]{12}/iu,
-  /(?:内部|個人|ユーザー?|アカウント|会員|顧客|社員|学生|学籍|組織|タスク|行動|予定)(?:id|番号)|マイナンバー/iu,
   /(?:^|[^a-z])(?:uid|uuid|id)["']?[:=#]/iu,
 ];
 const credentials = [
-  /(?:apiキー|秘密鍵|秘密値|パスワード|パスコード|暗証番号|トークン|認証コード|認証情報|ペアリングコード)(?:[:=はが]|[a-z\d])/iu,
   /[?&#](?:key|auth|sig|code)=/iu,
   /eyJ[\w-]+\.[\w-]+\.[\w-]+|-----BEGIN[A-Z]*PRIVATEKEY-----/u,
 ];
@@ -100,9 +113,12 @@ const wordPatterns = [...spacedPatterns, ...labels];
 const encodedByte = /%[\da-f]{2}/iu;
 const invisible = /[\p{Cf}\p{Cc}\p{Default_Ignorable_Code_Point}]/gu;
 
-function matchesPersonalData(text: string, includeNames = true): boolean {
+type Inspection = "strict" | "plan" | "withoutNames";
+
+function matchesPersonalData(text: string, inspection: Inspection): boolean {
   const compact = text.replace(/ /gu, "");
-  return (includeNames && (names.some(pattern => pattern.test(compact)) || englishName.test(text)))
+  return (inspection !== "withoutNames" && (names.some(pattern => pattern.test(compact)) || englishName.test(text)))
+    || (inspection === "plan" ? hasPlanValue(compact) : identifierName.test(compact) || assignedCredential.test(compact))
     || /\S@\S/u.test(compact) || compactPatterns.some(pattern => pattern.test(compact))
     || wordPatterns.some(pattern => pattern.test(text))
     || containsPhoneOrCard(text) || containsAddress(text, compact);
@@ -115,16 +131,24 @@ function inspectionForms(value: string) {
   return text === spaced ? [text] : [text, spaced];
 }
 
-export function containsPersonalData(value: string): boolean {
+function inspect(value: string, inspection: "strict" | "plan"): boolean {
   return inspectionForms(value).some(text => {
-    if (matchesPersonalData(text)) return true;
+    if (matchesPersonalData(text, inspection)) return true;
     if (!encodedByte.test(text)) return false;
     try {
-      return inspectionForms(decodeURIComponent(text)).some(decoded => encodedByte.test(decoded) || matchesPersonalData(decoded));
+      return inspectionForms(decodeURIComponent(text)).some(decoded => encodedByte.test(decoded) || matchesPersonalData(decoded, inspection));
     } catch {
       return true;
     }
   });
+}
+
+export function containsPersonalData(value: string): boolean {
+  return inspect(value, "strict");
+}
+
+export function containsPlanPersonalData(value: string): boolean {
+  return inspect(value, "plan");
 }
 
 export function maskDisplayName(input: string, displayName: string) {
@@ -134,7 +158,7 @@ export function maskDisplayName(input: string, displayName: string) {
   const literal = Array.from(name, letter => letter.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("\\s*");
   const masked = normalized.replace(new RegExp(literal, "giu"), "[伏字]");
   if (masked === normalized) return input;
-  if (encodedByte.test(input) || inspectionForms(input).some(text => matchesPersonalData(text, false))) return;
+  if (encodedByte.test(input) || inspectionForms(input).some(text => matchesPersonalData(text, "withoutNames"))) return;
   if (!/[\p{L}]/u.test(masked.replaceAll("[伏字]", ""))) return;
   return masked.replace(/(?:氏名|本名|お?名前|担当者?)\s*[:=はが]\s*\[伏字\]/gu, "[伏字]");
 }

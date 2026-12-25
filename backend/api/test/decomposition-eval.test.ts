@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import * as checkedOutput from "../src/checked-output";
 import type { TaskWithTree } from "../src/models";
 import { cases, pastTasks, removedActions, type EvalCase } from "./decomposition-eval-cases";
 import { gradeDecomposition } from "./decomposition-eval-quality";
@@ -45,6 +46,8 @@ function replay(directory: string, name: string) {
 }
 
 const files = outDir ? (name: string) => replay(outDir, name) : undefined;
+const problems = z.object({ violations: z.array(z.object({ code: z.string(), path: z.string() })) });
+const retry = z.object({ messages: z.tuple([z.unknown(), z.unknown(), z.object({ content: z.string() })]) });
 
 async function sentRequest(item: EvalCase, withContext: boolean, name: string, source = files) {
   const categoryId = crypto.randomUUID();
@@ -58,20 +61,29 @@ async function sentRequest(item: EvalCase, withContext: boolean, name: string, s
   });
   const generation = source?.(name);
   if (generation) state.model.mockImplementation(generation.exchange);
+  const checked = vi.spyOn(checkedOutput, "askChecked");
   const response = await state.post("/tasks", { ...item.task, categoryId });
   expect(response.status).toBe(201);
   const failed = state.model.mock.results.find(attempt => attempt.type === "throw");
   if (failed?.value instanceof Error) throw failed.value;
-  const call = state.model.mock.calls.find(([url]) => url === "https://api.openai.com/v1/chat/completions");
-  const raw = call?.[1].body;
+  const calls = state.model.mock.calls.filter(([url]) => url === "https://api.openai.com/v1/chat/completions");
+  const raw = calls[0]?.[1].body;
   if (typeof raw !== "string") throw new Error("missing model call");
   const body = request.parse(JSON.parse(raw));
   const missing = generation?.pending();
   if (!source || missing) return { body, score: { status: "waiting", file: missing } };
   const task = await response.json<TaskWithTree>();
+  const last = checked.mock.settledResults.at(-1);
+  const second = calls[1]?.[1].body;
   const { context } = z.object({ context: z.record(z.string(), z.unknown()).optional() }).parse(JSON.parse(body.messages[1].content));
   const judge = source(name + ".judge");
   const result = await gradeDecomposition(item, task, context, body.model, judge.exchange);
+  if (result.status === "generation_failed" && typeof second === "string" && last?.type === "fulfilled" && !last.value.ok) {
+    const { messages } = retry.parse(JSON.parse(second));
+    const initial = problems.parse(JSON.parse(messages[2].content)).violations;
+    const repair = problems.parse(last.value).violations;
+    return { body, score: { ...result, violations: { initial, repair } } };
+  }
   const file = judge.pending();
   const score = file ? { status: "waiting", file } : result;
   return { body, score };
