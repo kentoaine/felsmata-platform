@@ -110,6 +110,7 @@ function timePreferenceNote(plan: DayPlan): string {
 }
 
 function conditionNote(plan: DayPlan): string {
+  if (plan.capacity) return LEVEL_NOTE[plan.capacity.level] + CAUTION_NOTE;
   if (!plan.hasConditionToday) {
     return "今日の余裕の目安はまだ出ていない。体調には触れず、予定とタスクだけで案を話す。" + (plan.pacing.eased ? EASED_NOTE : "");
   }
@@ -319,7 +320,7 @@ export function buildCallVariables(input: CallContextInput, random = Math.random
     user_name: "",
     now_local: clock(input.now, timeZone),
     today_local: localDay(input.now, timeZone),
-    condition_note: conditionNote(plan) + timePreferenceNote(plan),
+    condition_note: conditionNote(plan) + (plan.capacity ? "" : timePreferenceNote(plan)),
     schedule: fixedSchedule(input),
     proposed_plan: proposed,
     deadline_risk: urgent.slice(0, MAX_DEADLINE_NOTES).map(item => item.text).join(" / ")
