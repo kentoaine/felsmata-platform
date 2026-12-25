@@ -9,7 +9,7 @@ import { taskActions } from "./task-actions";
 
 const scheduled = /(?:^|[。?.])((?:今日|明日|\d+月\d+日)\d+時(?:\d+分)?)から(「[^」]+」)を\d+分。(?:この順なら締切に間に合う見込みやよ。)?$/u;
 const moved = /(?:^|[。?.])(「[^」]+」)を((?:今日|明日|\d+月\d+日)\d+時(?:\d+分)?)に回すと、「[^」]+」が締切に間に合う見込みやよ。$/u;
-const extended = /(?:^|[。?.])(「[^」]+」)の締切を\d+日延ばして((?:\d+年)?\d+月\d+日(?:\d+時(?:\d+分)?)?)にできれば、収まる見込みやよ。$/u;
+const extended = /(?:^|[。?.])(「[^」]+」)の締切を\d+日延ばして((?:今日|明日|(?:\d+年)?\d+月\d+日)(?:の?\d+時(?:\d+分)?)?)にできれば、収まる見込みやよ。$/u;
 
 function spokenChange(text: string) {
   const start = scheduled.exec(text);

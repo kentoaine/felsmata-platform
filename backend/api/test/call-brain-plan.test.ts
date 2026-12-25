@@ -67,6 +67,20 @@ it.each([4, 9, 14])("締切に足りない%d件の末尾でも、対象の検査
   expect(plan.candidates.map(c => [c.taskId, c.kind])).toEqual([[target.id, "deadline"]]);
 });
 
+it.each([["12:00", "1日延ばして明日の12時", "2026-12-08"], ["23:59", "2日延ばして12月9日", "2026-12-09"]] as const)(
+  "締切の案は年を省き、日だけの締切には時刻を付けない %s", async (due, spoken, date) => {
+    const { projection } = await exampleCallDay();
+    const engine = { ...projection.engine,
+      days: projection.engine.days.map((day, i) => i === 0 ? { ...day, free: [], freeMinutes: 0 } : day),
+      tasks: projection.engine.tasks.map(t => ({ ...t, dueAt: Date.parse(instant(due)) })),
+    };
+    const plan = checkedPlan({ engine, ...projectSchedule(engine) });
+    const candidate = plan.candidates.find(c => c.kind === "deadline");
+    assert(candidate);
+    expect(candidate.speech).toBe("「図を選ぶ」の締切を" + spoken + "にできれば、収まる見込みやよ。");
+    expect(candidate.effect).toMatchObject({ dueAt: new Date(date + "T" + due + ":00+09:00").toISOString() });
+  });
+
 it("終了時刻を越しただけでは完了とせず、配置を重複なく数えて明日以降の順を伝える", async () => {
   const { projection, node, task, events } = await exampleCallDay();
   const engine = { ...projection.engine, days: projection.engine.days.map((day, index) =>

@@ -281,10 +281,10 @@ it("照合できた案と未照合のIDが混在しても、同じタスクの�
   expect(items[0]?.detail.needsConfirmation).toBeUndefined();
 });
 
-it("照合先を失ったときも、読み上げと直後の肯定から締切案を一件だけ確認へ戻す", async () => {
+it.each(["2026年12月8日12時", "明日の12時"])("照合先を失っても読み上げと直後の肯定から締切案を確認へ戻す %s", async spoken => {
   const { finish, task } = await scenario();
   const items = await finish({ callBrainToken: undefined,
-    transcript: "キャラクター: 「下書き」の締切を1日延ばして2026年12月8日12時にできれば、収まる見込みやよ。この案でいい？\n本人: いいよ" });
+    transcript: "キャラクター: 「下書き」の締切を1日延ばして" + spoken + "にできれば、収まる見込みやよ。この案でいい？\n本人: いいよ" });
   expect(items).toHaveLength(1);
   expect(items[0]).toMatchObject({ item_group: "plan", accepted: null, detail: { taskId: task.id, needsConfirmation: true,
     startAt: null, dueAt: "2026-12-08T03:00:00.000Z" } });

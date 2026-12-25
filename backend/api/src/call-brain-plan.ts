@@ -3,7 +3,7 @@ import {
   type Alternative, type EngineInput, type Placed, type Projection, type Trial,
 } from "@felsmata/rhythm";
 import { z } from "zod";
-import { clockOn, deadlineLabel } from "./answer-deadline";
+import { clockOn } from "./answer-deadline";
 import { spokenTitle } from "./call-brain-speech";
 import type { CallProjection } from "./day-plan";
 import { MINUTE } from "./day-projection";
@@ -35,12 +35,14 @@ export type TrialResult =
   | { outcome: "fits"; candidate: CallCandidate }
   | { outcome: "short"; reason: string; candidate?: CallCandidate };
 
-export function when(at: number, { now, timeZone }: EngineInput) {
+export function when(at: number, { now, timeZone }: EngineInput, kind: "start" | "deadline" = "start") {
   const day = localDate(at, timeZone);
   const today = localDate(now, timeZone);
   const date = day === today ? "今日" : day === addDays(today, 1) ? "明日"
     : String(Number(day.slice(5, 7))) + "月" + String(Number(day.slice(8))) + "日";
-  return date + clockTime(localMinuteOfDay(at, timeZone));
+  const minute = localMinuteOfDay(at, timeZone);
+  if (kind === "deadline" && minute === 23 * 60 + 59) return date;
+  return date + (kind === "deadline" ? "の" : "") + clockTime(minute);
 }
 
 function slots({ decision, futureDecisions }: Projection) {
@@ -76,7 +78,7 @@ function alternative(engine: EngineInput, option: Alternative, trial: Trial): Ca
     case "deadline": {
       const due = trial.input.tasks.find(t => t.id === taskId)?.dueAt;
       if (!due) return;
-      const date = deadlineLabel(due, engine.timeZone, localMinuteOfDay(due, engine.timeZone) === 23 * 60 + 59);
+      const date = when(due, engine, "deadline");
       return { ...base, speech: `${name}の締切を${String(option.extendDays)}日延ばして${date}にできれば、収まる見込みやよ。`,
         ...(!task.teamLinked ? { effect: { taskId, dueAt: new Date(due).toISOString() } } : {}) };
     }
