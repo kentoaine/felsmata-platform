@@ -208,3 +208,62 @@ begin
 end $$;
 rollback;
 select 'memory provenance ok' as result;
+
+begin;
+insert into auth.users values (md5('call-to-decomposition')::uuid);
+insert into fm_profiles(user_id,ai_consent_version,ai_consent_at)
+  values (md5('call-to-decomposition')::uuid,'ai-v2',now());
+set local role authenticated;
+select set_config('request.jwt.claim.sub',md5('call-to-decomposition')::uuid::text,true);
+do $$
+declare
+  u uuid := auth.uid(); review uuid; proposal uuid; task uuid; remembered uuid;
+  observed timestamptz := now() - interval '1 week';
+  statement text := '発表では先に聞き手の質問を書き出す';
+  model text := 'sarashina3-embedding'; job jsonb;
+  padding real[] := array_fill(0::real, array[1534]);
+  talk extensions.vector := (array[1,0]::real[] || padding)::extensions.vector;
+  other extensions.vector := (array[0,1]::real[] || padding)::extensions.vector;
+begin
+  insert into fm_calls(kind,started_at) values ('manual',observed) returning id into review;
+  insert into fm_call_items(call_id,item_group,title,detail)
+    values (review,'memory',statement,'{"lasting":true,"memoryInfo":{"contextKind":"way","basis":"said","confidence":90}}')
+    returning id into proposal;
+  set local role service_role;
+  if fm_claim_embedding(u,null) is not null then raise exception '通話の確認待ちを埋め込みに送った'; end if;
+  set local role authenticated;
+  perform fm_apply_call_review(review,array[proposal],'[]','[]','[]',
+    jsonb_build_array(jsonb_build_object('item_id',proposal,'kind','long','body',statement)),'[]','{}',true);
+  select id into strict remembered from fm_memories where call_id=review and source='call' and basis='said'
+    and observed_at=observed and confirmed_at is not null and context_kind='way' and body=statement;
+  set local role service_role;
+  job := fm_claim_embedding(u,null);
+  if job->>'body' is distinct from statement or job->>'context_kind' is distinct from 'way'
+    or not fm_finish_embedding((job->>'ticket')::uuid,model,talk) then raise exception '通話の記憶を索引に保存できない'; end if;
+  set local role authenticated;
+  insert into fm_memories(kind,body,context_kind,confirmed_at) values ('long','本は色ごとに並べる','way',now()+interval '1 minute');
+  insert into fm_memories(kind,body,context_kind,basis,confirmed_at,created_at)
+    values ('long','未確認の推測','way','inferred',null,now()+interval '2 minutes');
+  insert into fm_tasks(title) values ('発表資料を作る') returning id into task;
+  if (select body from fm_related_task_memories(array[task],'{}',model,1,array['way','fact'])) is distinct from '本は色ごとに並べる'
+    then raise exception '未計算時に未確認の推測が確認済みの進め方を押し出した'; end if;
+  set local role service_role;
+  job := fm_claim_embedding(u,null);
+  if job->>'body' is distinct from '本は色ごとに並べる' or not fm_finish_embedding((job->>'ticket')::uuid,model,other)
+    then raise exception '比較用の記憶を保存できない'; end if;
+  job := fm_claim_embedding(null,task);
+  if job->>'title' is distinct from '発表資料を作る' or not fm_finish_embedding((job->>'ticket')::uuid,model,talk)
+    then raise exception '分解前のタスクを保存できない'; end if;
+  job := fm_claim_memory_rank(u,task);
+  if job#>>'{candidates,0,id}' is distinct from remembered::text or not fm_finish_memory_rank((job->>'ticket')::uuid,array[98,0])
+    then raise exception '通話の記憶が類似度順の候補に入らない'; end if;
+  set local role authenticated;
+  if (select id from fm_related_task_memories(array[task],'{}',model,1,array['way','fact'])) is distinct from remembered
+    then raise exception '分解で通話の進め方が新着の別の記憶よりも後になった'; end if;
+  perform fm_use_memories(array[remembered]);
+  if not exists (select from fm_task_memory_links where task_id=task and memory_id=remembered and score=98)
+    or (select array_agg(id) from fm_memories where last_used_at is not null) is distinct from array[remembered]
+    then raise exception '分解に使った通話の記憶にリンクと利用日が残らない'; end if;
+end $$;
+rollback;
+select 'call memory to decomposition ok' as result;

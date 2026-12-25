@@ -119,13 +119,13 @@ returns setof public.fm_memories language sql stable security invoker set search
       and ai_consent_version = 'ai-v2' and ai_consent_at is not null
   ), eligible as (
     select m.id, m.user_id, m.created_at, m.confirmed_at,
-      (m.basis = 'inferred' and m.confirmed_at is null and m.created_at < now() - interval '90 days') stale,
       array_position(p_kinds, coalesce(m.context_kind, 'fact')) priority
     from public.fm_memories m join me on m.user_id = me.user_id
-    where m.kind = 'long' and m.superseded_at is null and m.superseded_by is null and coalesce(m.context_kind, 'fact') in ('way','fact')
+    where m.kind = 'long' and m.confirmed_at is not null and m.superseded_at is null and m.superseded_by is null
+      and coalesce(m.context_kind, 'fact') in ('way','fact')
       and (p_kinds is null or coalesce(m.context_kind, 'fact') = any(p_kinds))
   ), embedded as not materialized (
-    select e.memory_id, e.user_id, e.embedding, m.stale from public.fm_memory_embeddings e
+    select e.memory_id, e.user_id, e.embedding from public.fm_memory_embeddings e
     join eligible m on m.id = e.memory_id and m.user_id = e.user_id where e.model = p_model
   ), tasks as materialized (
     select t.id, t.user_id, r.ord, e.embedding from unnest(p_task_ids[1:8]) with ordinality as r(id,ord)
@@ -150,10 +150,10 @@ returns setof public.fm_memories language sql stable security invoker set search
     from queries q cross join lateral (
       select e.memory_id, e.embedding operator(extensions.<=>) q.embedding as distance
       from embedded e where e.user_id = q.user_id
-      order by e.stale, distance, e.memory_id limit 16
+      order by distance, e.memory_id limit 16
     ) v
     union all
-    select m.id, row_number() over (order by m.stale, m.priority, coalesce(m.confirmed_at, m.created_at) desc, m.created_at desc, m.id), 17
+    select m.id, row_number() over (order by m.priority, m.confirmed_at desc, m.created_at desc, m.id), 17
     from eligible m where not exists (select from queries where ord > 8) and exists (
       select from tasks t where t.embedding is null or not exists (
         select from embedded e where e.user_id = t.user_id
@@ -164,8 +164,7 @@ returns setof public.fm_memories language sql stable security invoker set search
     order by memory_id, position, ord
   )
   select m.* from best b join public.fm_memories m on m.id = b.memory_id join me on me.user_id = m.user_id
-  join eligible e on e.id = b.memory_id
-  order by e.stale, b.position, b.ord, b.memory_id
+  order by b.position, b.ord, b.memory_id
   limit least(16, greatest(p_limit, 0))
 $$;
 
