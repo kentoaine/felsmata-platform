@@ -130,6 +130,45 @@ describe("鳴らす直前の判断", () => {
     expect(sent.map(row => row.at)).toEqual(answered ? [at(49)] : [at(59), at(49)]);
   });
 
+  it.each([530, 540])("旧端末で朝が0時から%i分後に動き、最初の送信が通信失敗したら再送を一度だけ残す", async minutes => {
+    const { object, alarm, apple, jev } = await setup();
+    await object.setRules(rules({ aiConsent: true, morningMinutes: 505 }));
+    jev.mockImplementationOnce(() => {
+      vi.setSystemTime(Date.now() + 1000);
+      return Promise.resolve(Response.json(ringAnswer("skip")));
+    });
+    await alarm(24);
+    vi.setSystemTime(start + 31.9 * minute);
+    const moved = rules({ aiConsent: true, morningMinutes: minutes });
+    await object.setRules(moved);
+    apple.mockRejectedValueOnce(new Error("offline"));
+    const review = 54 + 1 / 60;
+    const first = minutes === 530 ? 49 : review;
+    await alarm(first);
+    await object.setRules(moved);
+    for (const time of [review, 59, review + 10, 69]) {
+      if (time > first) await alarm(time);
+    }
+    expect((await object.status()).rings.map(row => [row.at, row.outcome])).toEqual([
+      [at(first + 10), "sent"], [at(first), "failed"], [at(24 + 1 / 60), "skipped"],
+    ]);
+  });
+
+  it("旧端末で8:25と8:35が両方503なら、8:40に決め直した9:00と9:10には電話をかける", async () => {
+    const { object, alarm, apple } = await setup();
+    await object.setRules(rules({ morningMinutes: 505 }));
+    apple.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await alarm(24);
+    await alarm(34);
+    vi.setSystemTime(start + 40 * minute);
+    await object.setRules(rules({ morningMinutes: 540 }));
+    await alarm(59);
+    await alarm(69);
+    expect((await object.status()).rings.map(row => [row.at, row.outcome])).toEqual([
+      [at(69), "sent"], [at(59), "sent"], [at(34), "failed"], [at(24), "failed"],
+    ]);
+  });
+
   it.each([true, false])("見直しの判断中に規則が届いても再度見直さない（新しい避ける帯 %s）", async (avoid) => {
     const { object, alarm, kinds, jev } = await setup(["skip"]);
     await alarm();

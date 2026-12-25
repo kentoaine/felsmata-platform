@@ -840,8 +840,13 @@ export class CallScheduler extends DurableObject<Env> {
       await this.sentNudges(now), { periods, pending, earlyEnd });
     const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
     const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done, pendingAt) : []), ...nudges];
-    await this.save(calls.filter(call => call.test || !rules?.ladder || call.at === pendingAt || (isAnchor(call.kind) && call.at <= now)
-      || !handled(rules, call, contacts, starts)));
+    await this.save(calls.filter(call => {
+      if (call.test) return true;
+      if (!rules?.ladder) {
+        return call.retry === true || !remaining.some(other => other.retry === true && other.kind === call.kind && other.date === call.date);
+      }
+      return call.at === pendingAt || (isAnchor(call.kind) && call.at <= now) || !handled(rules, call, contacts, starts);
+    }));
   }
 
   private nudgeRules(rules: CallRules | undefined) {
