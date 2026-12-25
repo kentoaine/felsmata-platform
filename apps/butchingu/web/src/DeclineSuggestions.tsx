@@ -52,7 +52,7 @@ export function DeclineSuggestions({ groupId, userId, data }: { groupId: string;
     <header><strong>あなただけの会議の提案</strong><small>選ぶと下書きが開きます。出欠は自分で決められます。</small></header>
     {rows.map(({ meetingId, title, startsAt, endsAt, suggestion, reason }) => {
       const day = meetingDate(startsAt);
-      return <Link key={meetingId} to={muripoPath(groupId, meetingId)} state={suggestion}>
+      return <Link key={meetingId} to={muripoPath(groupId, meetingId)} state={{ userId, meetingId, suggestion }}>
         <span><strong>{title}</strong>
           <time dateTime={startsAt}>{dateLabel(day)} {timeRange({ startAt: startsAt, endAt: endsAt }, day)}</time>
           <small>{reasons[reason]}</small>

@@ -6,7 +6,7 @@ import { useDayRefresh } from "./dayRefresh";
 import { attendanceLabels, dateLabel, meetingDate, meetingRepository, nextMeetingRefresh, timeRange,
   type Meeting, type MeetingRepository } from "./meetings";
 import { MuripoEditor, type MuripoDestinationProps } from "./MuripoEditor";
-import { muripoKind } from "./muripo";
+import { selectedProposal } from "./muripo";
 import "./tasks.css";
 import "./meetings.css";
 
@@ -16,7 +16,8 @@ interface Props {
 }
 
 export function MuripoPage({ groupId, meetingId, userId, readOnly, repository = meetingRepository, Destination }: Props) {
-  const suggestedKind = muripoKind.safeParse(useLocation().state).data;
+  const selected = selectedProposal.safeParse(useLocation().state).data;
+  const suggestedKind = selected?.userId === userId && selected.meetingId === meetingId ? selected.suggestion : undefined;
   const [meeting, setMeeting] = useState<Meeting | "missing" | "forbidden" | "failed">();
   const [refresh, setRefresh] = useState({ fromList: false });
   const [refreshFailed, setRefreshFailed] = useState(false);

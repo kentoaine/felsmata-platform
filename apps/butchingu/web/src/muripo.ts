@@ -8,7 +8,8 @@ const versions = { judge: "muripo-jev-v1", generate: "muripo-sarashina-v1" };
 const consents = z.strictObject({ judge: z.boolean(), generate: z.boolean() });
 export type Consents = z.infer<typeof consents>;
 export type Purpose = keyof Consents;
-export const muripoKind = z.enum(["decline", "reschedule", "async"]);
+const muripoKind = z.enum(["decline", "reschedule", "async"]);
+export const selectedProposal = z.strictObject({ userId: z.string(), meetingId: z.uuid(), suggestion: muripoKind });
 export type Kind = z.infer<typeof muripoKind>;
 export type Tone = "polite" | "brief";
 export const muripoPath = (groupId: string, meetingId: string) =>

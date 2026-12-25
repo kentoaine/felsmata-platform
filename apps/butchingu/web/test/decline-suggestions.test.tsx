@@ -35,7 +35,8 @@ function open(page: "condition" | "meetings", suggestions: unknown[] | number = 
   request.mockImplementation(path => {
     const meeting = {
       id: suggestion.meetingId, group_id: "g", title: suggestion.title, start_at: suggestion.startsAt, end_at: suggestion.endsAt,
-      meeting_url: null, created_by: "peer", participants: [{ user_id: "me", attendance: sent ? "async" : "attending" }],
+      meeting_url: null, created_by: "peer",
+      participants: [{ user_id: "me", attendance: sent ? "async" : "attending" }, { user_id: "peer", attendance: "attending" }],
     };
     switch (path) {
       case base + "/conditions": return reply({ members: [] });
@@ -44,7 +45,7 @@ function open(page: "condition" | "meetings", suggestions: unknown[] | number = 
         if (typeof suggestions === "number") return Promise.reject(new ApiRequestError("GET", suggestions));
         return reply(sent ? [] : suggestions);
       case base + "/meetings": return reply({ meetings: [meeting], has_more: false });
-      case base + "/members": return reply({ members: [{ user_id: "me", role: "member", status: "active" }] });
+      case base + "/members": return reply({ members: ["me", "peer"].map(user_id => ({ user_id, role: "member", status: "active" })) });
       case base + "/meetings/" + meeting.id: return reply(meeting);
       case base + "/connectors?include=message_limits": return reply(connectors);
       case base + "/connectors/slack/messages":
@@ -53,10 +54,12 @@ function open(page: "condition" | "meetings", suggestions: unknown[] | number = 
       default: return Promise.reject(new ApiRequestError("GET", 404));
     }
   });
-  return render(<MemoryRouter initialEntries={["/t/g/" + page]}>
-    <TeamShell userId="me" onSignOut={() => Promise.resolve()}
+  const view = (userId: string) => <MemoryRouter initialEntries={["/t/g/" + page]}>
+    <TeamShell key={userId} userId={userId} onSignOut={() => Promise.resolve()}
       listTeams={() => Promise.resolve([{ id: "g", name: "チーム例", join_approval: "none" }])} />
-  </MemoryRouter>);
+  </MemoryRouter>;
+  const { rerender } = render(view("me"));
+  return (userId: string) => rerender(view(userId));
 }
 
 it.each(["meetings", "condition"] as const)("%s の提案から、本人が文面を確認して送ると一覧に新しい出欠が反映される", async page => {
@@ -91,6 +94,17 @@ it.each(["meetings", "condition"] as const)("%s の提案から、本人が文�
   fireEvent.click(screen.getByRole("link", { name: "会議の一覧に戻る" }));
   expect((await screen.findByRole("article")).textContent).toContain("（あなた）・非同期");
   expect(screen.queryByRole("region", { name: region })).toBeNull();
+});
+
+it("同じ会議に参加する別の人がログインしても、前の人が選んだ提案を引き継がない", async () => {
+  const signInAs = open("meetings");
+  fireEvent.click(await screen.findByRole("link", { name: /文面での確認に切り替え/ }));
+  const editor = () => screen.findByRole<HTMLTextAreaElement>("textbox", { name: "文面" });
+  expect((await editor()).value).toContain("メッセージで参加");
+  signInAs("peer");
+  expect((await editor()).value).toBe("");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "非同期での参加" }).checked).toBe(false);
+  expect(posts()).toHaveLength(0);
 });
 
 it("不明な用件・理由・追加項目・不正な時刻の行を捨て、ほかの提案を残す", async () => {
