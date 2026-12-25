@@ -8,7 +8,7 @@ test("実際の Worker と WEB の全キーにカタログが一致する", () =
   const catalog = loadCatalog();
   assert.equal(catalog.length, 30);
   assert.equal(catalog.filter(s => s.required && s.target === "worker-secret").length, 6);
-  assert.equal(catalog.filter(s => s.target === "vault-only").length, 2);
+  assert.equal(catalog.filter(s => s.target === "vault-only").length, 1);
   const sarashina = getSecretSpec("SARASHINA_API_KEY");
   assert.match(sarashina.hint, /無理ぽの下書き/);
   assert.deepEqual([sarashina.target, sarashina.required, sarashina.feature], ["worker-secret", false, "sarashina"]);
@@ -42,6 +42,7 @@ test("コネクタごとの鍵は任意で、LINE の公開 ID だけを vars �
   assert.ok(Object.hasOwn(vars, "LINE_BOT_BASIC_ID"));
   assert.throws(() => getSecretSpec("LINE_BOT_BASIC_ID"));
   for (const [feature, names] of Object.entries({
+    slack: ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_SIGNING_SECRET"],
     discord: ["DISCORD_CLIENT_ID", "DISCORD_CLIENT_SECRET", "DISCORD_BOT_TOKEN"],
     line: ["LINE_CHANNEL_SECRET", "LINE_CHANNEL_ACCESS_TOKEN"],
     connectors: ["SUPABASE_SERVICE_ROLE_KEY"],
