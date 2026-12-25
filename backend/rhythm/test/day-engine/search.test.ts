@@ -43,6 +43,35 @@ it("42日40工程でも中間期限の先送り試算を16回までに収める"
   expect(verifyDecision(engine, result)).toEqual([]);
 });
 
+it("点数なしの42日で20件に8行動ずつあっても、全件の締切延長を上限内に見つける", () => {
+  const tasks = Array.from({ length: 20 }, (_, i) => {
+    const id = "t" + String(i).padStart(2, "0");
+    const steps = Array.from({ length: 8 }, (_, j) => {
+      const step = action(id, 20 + j % 3 * 10, ([1, 2, 3] as const)[(i + j) % 3], j);
+      step.goalId = id + (j < 4 ? "g0" : "g1");
+      step.skippable = j % 4 === 3;
+      step.splittable = j % 5 !== 2;
+      if (j % 6 === 1) {
+        step.aiAssist = "prep";
+        step.minutesSource = "table";
+      }
+      return step;
+    });
+    return { ...task(id, at(17, 0, i % 7), ...steps), teamLinked: i % 5 === 0 };
+  });
+  const engine = input({
+    now: at(9), tasks, preparationAllowed: true,
+    days: Array.from({ length: 42 }, (_, i) => day(i, {
+      free: [window(at(9, 0, i), 180), window(at(14, 0, i), 180), window(at(19, 0, i), 120)],
+    })),
+  });
+  const result = projectSchedule(engine);
+  expect(result.decision.incompleteAlternativeTaskIds).toBeUndefined();
+  const resolved = result.decision.alternatives.filter(a => a.kind === "deadline" && a.resolves);
+  expect(resolved.map(a => a.taskId).sort()).toEqual(tasks.map(t => t.id));
+  expect(verifyDecision(engine, result)).toEqual([]);
+});
+
 it("多数の不足を締切順・同点は入力順で試し、探索できなかったタスクを返す", () => {
   const tasks = Array.from({ length: 14 }, (_, i) => {
     const id = String(30 - i);
