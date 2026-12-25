@@ -87,4 +87,15 @@ struct BriefConfirmationTests {
         #expect(try read(nil, status: "other").actions.first?.preparationStatus == nil)
         #expect(try read(nil).actions.first?.preparationStatus == nil)
     }
+
+    @Test func finishedActionsKeepOnlyReturnedPreparations() throws {
+        for status in [nil, "requested", "received", "returned"] {
+            var node = try #require(read(nil, status: status).actions.first)
+            node.prepRequested = true
+            #expect(node.showsPreparation(taskDone: true, hasGeneral: false) == (status == "returned"))
+            node.doneAt = .now
+            #expect(node.showsPreparation(taskDone: false, hasGeneral: false) == (status == "returned"))
+            #expect(node.preparationStatus == (status == "returned" ? "下準備・結果が戻った" : nil))
+        }
+    }
 }

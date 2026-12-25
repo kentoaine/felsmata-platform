@@ -55,9 +55,7 @@ struct TaskDetails: View {
                     if !task.isDone { menu(row) }
                 }
                 .padding(.leading, CGFloat(row.ancestors.count) * 12)
-                if row.node.isAction && !row.node.done && !task.isDone,
-                   row.node.preparationStatus != nil || row.node.awaitingPreparation || row.node.preparation != nil ||
-                   (row.id == next && task.preparation != nil) {
+                if row.node.showsPreparation(taskDone: task.isDone, hasGeneral: row.id == next && task.preparation != nil) {
                     PreparationLink(node: row.node, general: row.id == next ? task.preparation : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, CGFloat(row.ancestors.count) * 12 + 32)

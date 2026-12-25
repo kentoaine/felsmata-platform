@@ -65,11 +65,16 @@ struct TaskNode: Codable, Identifiable, Equatable {
     var awaitingPreparation: Bool { canReceivePreparation && prepRequested == true }
     var preparationStatus: String? {
         switch prepStatus {
-        case "requested": "下準備・依頼中"
-        case "received": "下準備・AIに届いた"
+        case "requested" where !done: "下準備・依頼中"
+        case "received" where !done: "下準備・AIに届いた"
         case "returned": "下準備・結果が戻った"
         default: nil
         }
+    }
+    func showsPreparation(taskDone: Bool, hasGeneral: Bool) -> Bool {
+        guard isAction else { return false }
+        if taskDone || done { return prepStatus == "returned" }
+        return preparationStatus != nil || awaitingPreparation || preparation != nil || hasGeneral
     }
     var checkpoint: ActionCheckpoint? {
         guard isAction, !done, let progressPercent else { return nil }
