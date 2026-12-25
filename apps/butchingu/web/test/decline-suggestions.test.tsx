@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, assert, beforeEach, expect, it, vi } from "vitest";
 import { ApiRequestError, apiRequest } from "../src/api";
+import { DeclineSuggestions } from "../src/DeclineSuggestions";
+import type { Meeting } from "../src/meetings";
 import { TeamShell } from "../src/TeamShell";
 
 vi.mock("../src/api", { spy: true });
@@ -118,6 +120,23 @@ it("ほかの人だけが詰まり気味のとき、その行から本人の提�
   await screen.findByText("詰まり気味");
   expect(proposals()).toHaveLength(0);
   expect(screen.queryByText(suggestion.title)).toBeNull();
+});
+
+it("一覧に自分が出席する予定がなくても、続きにある会議だけは提案される", async () => {
+  const meeting: Meeting = {
+    id: suggestion.meetingId, groupId: "g", title: suggestion.title, startAt: suggestion.startsAt, endAt: suggestion.endsAt,
+    meetingUrl: null, createdBy: "peer", participantIds: ["me"], attendance: new Map([["me", "declined"]]),
+  };
+  const panel = (hasMore: boolean) => <MemoryRouter>
+    <DeclineSuggestions groupId="g" userId="me" data={{ meetings: [meeting], members: [], hasMore }} />
+  </MemoryRouter>;
+  const view = render(panel(false));
+  expect(request).not.toHaveBeenCalled();
+  request.mockResolvedValueOnce(Response.json([suggestion, { ...suggestion, meetingId: crypto.randomUUID(), title: "次のページの会議" }]));
+  view.rerender(panel(true));
+  await screen.findByText("次のページの会議");
+  expect(screen.queryByText(suggestion.title)).toBeNull();
+  expect(proposals()).toHaveLength(1);
 });
 
 it("開いたまま会議が始まったら提案を消し、会議の一覧は保つ", async () => {

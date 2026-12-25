@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ApiRequestError } from "./api";
-import { dateLabel, dayMs, meetingDate, timeRange, type MeetingData } from "./meetings";
+import { dateLabel, dayMs, meetingDate, timeRange, type Meeting, type MeetingData } from "./meetings";
 import { declineSuggestions, muripoPath, type DeclineSuggestion } from "./muripo";
 import "./meetings.css";
 
@@ -12,22 +12,26 @@ const reasons = {
 };
 const upcoming = (item: DeclineSuggestion) => Date.parse(item.startsAt) > Date.now();
 
+function canSuggest(meeting: Meeting, userId: string) {
+  const answer = meeting.attendance?.get(userId);
+  return meeting.participantIds.includes(userId) && answer !== "async" && answer !== "declined" && Date.parse(meeting.startAt) > Date.now();
+}
+
 export function DeclineSuggestions({ groupId, userId, data }: { groupId: string; userId: string; data?: MeetingData }) {
   const [rows, setRows] = useState<DeclineSuggestion[] | "failed">([]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    setRows([]);
+    if (data && !data.hasMore && !data.meetings.some(meeting => canSuggest(meeting, userId))) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setRows([]);
     void declineSuggestions(groupId, userId, signal).then(items => {
       if (signal.aborted) return;
       const meetings = new Map(data?.meetings.map(meeting => [meeting.id, meeting]));
       setRows(items.filter(item => {
         if (!upcoming(item)) return false;
         const meeting = meetings.get(item.meetingId);
-        if (!meeting) return !data || data.hasMore;
-        const answer = meeting.attendance?.get(userId);
-        return meeting.participantIds.includes(userId) && answer !== "async" && answer !== "declined";
+        return meeting ? canSuggest(meeting, userId) : !data || data.hasMore;
       }));
     }, error => {
       if (!signal.aborted && error instanceof ApiRequestError && error.status >= 500) setRows("failed");
