@@ -43,12 +43,23 @@ export class Answer {
   readonly clientTools: ClientTool[] = [];
   readonly sources: string[];
   readonly utterances: string[];
+  readonly stop: AbortSignal;
   #replacementSpoken = false;
 
   constructor(readonly input: TurnInput) {
+    this.stop = AbortSignal.any([input.signal, AbortSignal.timeout(this.remainingMs)]);
     this.utterances = input.history.lines.filter(line => line.role === "user").map(line => line.content);
     this.sources = [...contextSources(input.call), ...input.history.lines.filter(line => line.role === "assistant").map(line => line.content)];
     if (input.history.unknown) this.record.metrics.codes.push("unverified_history");
+  }
+
+  get remainingMs() {
+    return Math.max(0, this.input.received + 6000 - Date.now());
+  }
+
+  checkTime() {
+    this.stop.throwIfAborted();
+    if (!this.remainingMs) throw new Error("timeout");
   }
 
   say(text: string) {
@@ -130,11 +141,12 @@ export class Answer {
   }
 
   async use(name: string, args: unknown, text = this.input.history.latest) {
-    const { signal, use, call } = this.input;
+    const { use, call } = this.input;
     const { metrics } = this.record;
     const label = name === "recall" || name === "try_plan" || name === "propose" ? name : "unknown";
     const trying = label === "try_plan";
-    const budget = Math.min(trying ? 1500 : 400, shortRemaining(call));
+    this.checkTime();
+    const budget = Math.min(trying ? 1500 : 400, shortRemaining(call), this.remainingMs);
     if (!budget) {
       closeShort(this);
       return;
@@ -143,9 +155,9 @@ export class Answer {
     const started = Date.now();
     const brain = await withinDeadline(budget, () => use(name, args, text));
     const result = brain?.result;
-    signal.throwIfAborted();
     const ms = Date.now() - started;
     metrics.tools.push({ name: label, ms });
+    this.checkTime();
     if (!shortRemaining(call)) {
       closeShort(this);
       return;

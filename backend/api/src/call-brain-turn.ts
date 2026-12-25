@@ -28,7 +28,7 @@ function parseArguments(value: string): unknown {
 }
 
 async function completion(answer: Answer, input: ChatInput, attempt: number) {
-  const { env, signal, received } = answer.input;
+  const { env, received } = answer.input;
   const { metrics } = answer.record;
   let pending = "";
   let index: number | undefined;
@@ -37,8 +37,9 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
   const checked = (text: string) => {
     if (sentences++ < 3) answer.sentence(text);
   };
-  const stop = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
-  for await (const part of streamChat(env, input, attempt, stop)) {
+  answer.checkTime();
+  for await (const part of streamChat(env, input, attempt, answer.stop)) {
+    answer.checkTime();
     if (part.type === "cache") {
       metrics.cachedTokens += part.tokens;
       continue;
@@ -62,14 +63,17 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
     if (call.arguments.length > 4096 || call.name.length > 128 || call.id.length > 128) throw new Error("invalid_tool");
   }
   if (pending.trim()) checked(pending.trim());
-  if (!call) answer.speakReplacement();
+  if (!call) {
+    answer.speakReplacement();
+    if (!answer.hasSpeech) throw new Error("model_error");
+  }
   if (call && !/^[\w-]{1,64}$/u.test(call.name)) call.name = "invalid_tool";
   if (call && !/^[\w-]{1,128}$/u.test(call.id)) call.id = "call_" + crypto.randomUUID();
   return call;
 }
 
 async function conversation(answer: Answer) {
-  const { call, history, request, signal } = answer.input;
+  const { call, history, request } = answer.input;
   if (asksToPostpone(history.latest, call.tasks)) {
     const text = compact(history.latest);
     const named = call.tasks.filter(t => t.title !== "作業" && text.includes(compact(t.title)));
@@ -93,15 +97,14 @@ async function conversation(answer: Answer) {
     try {
       tool = await completion(answer, chat, attempt);
     } catch {
-      if (answer.record.text || attempt || signal.aborted || !providerConfig(answer.input.env)?.models[1]) throw new Error("model_error");
+      answer.checkTime();
+      if (answer.hasSpeech || attempt || !providerConfig(answer.input.env)?.models[1]) throw new Error("model_error");
       attempt++;
+      answer.record.metrics.usedFallback = true;
       tool = await completion(answer, chat, attempt);
     }
-    signal.throwIfAborted();
-    if (!tool) {
-      if (!answer.hasSpeech) throw new Error("model_error");
-      return;
-    }
+    answer.checkTime();
+    if (!tool) return;
     if (!chat.allowTools) {
       answer.record.metrics.codes.push("tool_limit");
       answer.say("続きはあとで確かめようね。");
@@ -150,7 +153,7 @@ export async function answerTurn(input: TurnInput) {
   } catch {
     signal.throwIfAborted();
     answer.speakReplacement();
-    answer.record.metrics.codes.push("model_error");
+    answer.record.metrics.codes.push(answer.stop.aborted || !answer.remainingMs ? "timeout" : "model_error");
     if (call.short) closeShort(answer, answer.hasSpeech ? "" : undefined);
     else if (!answer.hasSpeech) answer.say("ごめん、もう一回言ってくれる？");
   } finally {

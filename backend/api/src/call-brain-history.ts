@@ -13,6 +13,7 @@ export interface TurnRequest {
 export interface TurnMetrics {
   firstChunkMs?: number;
   firstTokenMs?: number;
+  usedFallback?: true;
   cachedTokens: number;
   tools: { name: "recall" | "try_plan" | "propose" | "unknown"; ms: number }[];
   checkMs: number;

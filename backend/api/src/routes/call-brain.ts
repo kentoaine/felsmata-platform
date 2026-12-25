@@ -54,7 +54,7 @@ function stream(input: StreamInput) {
       try {
         const answer = await answerTurn({ ...input, signal, send: content => { chunk({ content }); } });
         signal.throwIfAborted();
-        const saved = await withinDeadline(1200, () => input.remember(answer.record));
+        const saved = await withinDeadline(Math.min(1200, answer.remainingMs), () => input.remember(answer.record));
         const tools = answer.clientTools.filter(t => t.name !== "note_item" || saved);
         if (tools.length) chunk({ tool_calls: tools.map(({ name, args, id }, index) => ({
           index, id: id ?? "call_" + crypto.randomUUID(), type: "function", function: { name, arguments: JSON.stringify(args) },
