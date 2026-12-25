@@ -9,6 +9,51 @@ extension TaskListingTests {
         accessibilityElements(in: view) + view.subviews.flatMap { callScreenElements(in: $0) }
     }
 
+    func promptedStore() async throws -> Store {
+        let store = try #require(SampleData.store(scene: .firstPlan, demo: .reminder))
+        await store.load()
+        let piece = try #require(store.nowCard.piece)
+        store.askAboutStart(piece.target)
+        try #require(store.startPrompt?.target == piece.target)
+        return store
+    }
+
+    @Test(arguments: [false, true])
+    func tooBigAlwaysOpensTheStepEditor(withBrief: Bool) async throws {
+        let store = try await promptedStore()
+        let asked = try #require(store.startPrompt)
+        let index = try #require(store.tasks.firstIndex { $0.id == asked.target.taskID })
+        if !withBrief { store.tasks[index].brief = nil }
+        try #require((ConfirmationQueue.BriefPrompt(store.tasks[index]) != nil) == withBrief)
+        await store.answerStartPrompt(asked, reason: .tooBig)
+        let prompt = try #require(store.startPrompt)
+        let (window, host) = try mounted(StartPromptCard(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        let controls = callScreenElements(in: host.view)
+        #expect(!controls.contains { $0.accessibilityLabel == "この前提で合ってる？" })
+        let split = try #require(controls.first { $0.accessibilityLabel == "一歩を分ける" })
+        try #require(split.accessibilityActivate())
+        try await waitUntil { host.presentedViewController != nil }
+        let sheet = try #require(host.presentedViewController?.view)
+        try await waitUntil { callScreenElements(in: sheet).contains { $0.accessibilityLabel?.contains("から分けて追加する一歩") == true } }
+    }
+
+    @Test func agreeingAgainClosesTheUnclearActionCard() async throws {
+        let store = try await promptedStore()
+        let asked = try #require(store.startPrompt)
+        let brief = try #require(store.task(asked.target.taskID).flatMap(ConfirmationQueue.BriefPrompt.init))
+        store.acceptBrief(brief)
+        await store.answerStartPrompt(asked, reason: .unclear)
+        let prompt = try #require(store.startPrompt)
+        let (window, host) = try mounted(StartPromptCard(prompt: prompt).environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        let button = try #require(callScreenElements(in: host.view).first { $0.accessibilityLabel == "合ってる" })
+        try #require(button.accessibilityActivate())
+        host.view.layoutIfNeeded()
+        #expect(store.replies.confirmedBriefs[brief.taskID] == brief.id)
+        #expect(store.startPrompt == nil)
+    }
+
     @Test(arguments: [false, true])
     func aMissingAgreementKeepsOnlyItsOwnTitleEvenAfterResending(resending: Bool) async throws {
         let fixture = CallHandoffTests()

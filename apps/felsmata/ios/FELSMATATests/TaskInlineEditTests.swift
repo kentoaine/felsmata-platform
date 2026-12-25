@@ -183,7 +183,7 @@ extension TaskListingTests {
         return view.subviews.lazy.compactMap { self.subview(type, in: $0) }.first
     }
 
-    private func waitUntil(_ description: Comment? = nil, _ condition: @escaping () -> Bool) async throws {
+    func waitUntil(_ description: Comment? = nil, _ condition: @escaping () -> Bool) async throws {
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
         let result = await XCTWaiter.fulfillment(of: [ready], timeout: 5)
         try #require(result == .completed, description)
