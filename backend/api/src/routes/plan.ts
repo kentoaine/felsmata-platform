@@ -72,7 +72,7 @@ async function loadDay(
   db: Db, env: Pick<Env, "TIME_ZONE">, userId: string, input: DayInput,
 ): Promise<DayPlanInput> {
   const today = planDateFor(input.now, env.TIME_ZONE);
-  const [profile, tasks, rows, habit, preferences, ratios, questions] = await Promise.all([
+  const [profile, tasks, rows, habit, preferences, ratios, questions, links] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
     input.omitCondition || input.capacity ? [] :
@@ -81,11 +81,14 @@ async function loadDay(
     placementPreferences(db),
     loadEffortRatios(db, AbortSignal.timeout(2500)).catch(() => new Map<string, number>()),
     loadQuestions(db, input.now).catch(() => undefined),
+    db.selectAll("fm_group_task_links", `select=fm_task_id&user_id=eq.${userId}&order=fm_task_id.asc`,
+      z.object({ fm_task_id: z.uuid() }), AbortSignal.timeout(2500)).catch(() => []),
   ]);
   const condition = rows.find((row) => row.day === today);
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   return {
     ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios, questions,
+    teamTaskIds: new Set(links.map(link => link.fm_task_id)),
     doneHeavyMinutesToday: input.capacity ? await completedHeavyMinutes(db, tasks, habit) : habit.doneHeavyMinutesToday,
     timePreferences: preferences.time, placePreferences: preferences.place,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,

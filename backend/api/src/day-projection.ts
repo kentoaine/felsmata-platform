@@ -19,9 +19,8 @@ export interface FutureAssignment {
   actions: { actionId: string; start: number }[];
 }
 
-function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInput) {
+function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInput, canPrepare: boolean) {
   const { timeZone, ratios = new Map<string, number>() } = input;
-  const canPrepare = input.questions?.preparationGrant && hasAIConsent(input.profile);
   const bedtimes = new Map(days.map(d => [d.date, d.bedtime]));
   return open.flatMap((task): EngineTask[] => {
     const actions = actionWorks(task, ratios, canPrepare);
@@ -32,7 +31,7 @@ function engineTasks(open: PlanningTask[], days: PlanWindow[], input: DayPlanInp
     const eve = dueAt !== null && localMinuteOfDay(dueAt, timeZone) === DATE_ONLY_MINUTE
       ? addDays(localDate(dueAt, timeZone), -1) : undefined;
     const workUntil = eve ? bedtimes.get(eve) : undefined;
-    return [{ id: task.id, dueAt, actions, workUntil, notBefore }];
+    return [{ id: task.id, dueAt, actions, workUntil, notBefore, teamLinked: input.teamTaskIds?.has(task.id) }];
   });
 }
 
@@ -67,7 +66,8 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const dayEnd = planDayStart(addDays(today.date, 1), timeZone);
   const setAside = new Set((input.declined ?? []).filter(d => Date.parse(d.until) >= dayEnd).map(d => d.actionId));
   const paused = new Set<string>();
-  const tasks = engineTasks(ordered, days, input).map(task => {
+  const preparationAllowed = input.questions?.preparationGrant === true && hasAIConsent(input.profile);
+  const tasks = engineTasks(ordered, days, input, preparationAllowed).map(task => {
     const stopped = task.actions.every(action => setAside.has(action.id));
     if (stopped) paused.add(task.id);
     return {
@@ -86,6 +86,7 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const doneHeavy = input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0;
   const engine: EngineInput = {
     date: today.date, now: Date.parse(input.now), timeZone, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
+    preparationAllowed, calendarChecked: input.future?.calendarChecked,
     days: [today, ...future.map(day => ({
       ...day, agreed: agreed(day.date), times: timesFor(input, day.date, time(day.date), placeBandsFor([])),
     }))],

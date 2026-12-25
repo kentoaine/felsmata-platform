@@ -41,6 +41,39 @@ it("計画の取得で木順・空配列・依存指定を区別し、完了し�
   ]);
 });
 
+it("チームへの相談は本人の紐づけを読めたときだけ出し、端末の申告や別のタスクから推測しない", async () => {
+  const task = taskRow({ due_at: instant("09:20") });
+  fakeNode(task, "発表資料を整える", { minutes: 60, minutes_source: "table" });
+  let links: unknown = [{ fm_task_id: crypto.randomUUID() }];
+  const db = fakeDb().mockImplementation(url => {
+    if (url.pathname.endsWith("/fm_profiles")) return Response.json([profile]);
+    if (url.pathname.endsWith("/fm_tasks")) return Response.json([task]);
+    if (url.pathname.endsWith("/fm_group_task_links")) return Response.json(links);
+    if (url.pathname.endsWith("/fm_record_day_decision")) return new Response(null, { status: 204 });
+    return Response.json([]);
+  });
+  const offer = async () => {
+    const response = await request("POST", "/v1/plan/today", { ...base, teamTaskIds: [task.id] });
+    expect(response.status).toBe(200);
+    const plan = await response.json<DayPlan>();
+    expect(oldDayPlan.safeParse(plan).success).toBe(true);
+    expect(plan.decision.outlooks[0]?.remedies).toEqual(["ask"]);
+    return plan.decision.alternatives.filter(a => a.kind === "team");
+  };
+  expect(await offer()).toEqual([]);
+  links = [{ fm_task_id: task.id }];
+  expect(await offer()).toEqual([{ kind: "team", taskId: task.id, resolves: true, shortageAfter: 0 }]);
+  links = null;
+  expect(await offer()).toEqual([]);
+  const calls = db.mock.calls.filter(([url]) => url.pathname.endsWith("/fm_group_task_links"));
+  expect(calls).toHaveLength(3);
+  for (const [url, init] of calls) {
+    expect(init.method).toBe("GET");
+    expect(url.searchParams.get("select")).toBe("fm_task_id");
+    expect(url.searchParams.get("user_id")).toBe("eq." + userId);
+  }
+});
+
 it("計画APIは依存元の辞退中に独立した行動を出し、工程の期限を返す。要件の本文や試算は保存しない", async () => {
   const { task, read, write, waiting, free, final, declined } = report();
   const db = fakeDb().mockImplementation(url => {

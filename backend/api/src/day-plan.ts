@@ -94,6 +94,7 @@ export interface DayPlanInput {
   meals?: MealClockMinutes;
   prepMinutes?: number;
   tasks: PlanningTask[];
+  teamTaskIds?: ReadonlySet<string>;
   questions?: QuestionState;
   level?: ConditionLevel | null;
   score?: number | null;
@@ -149,6 +150,15 @@ function availability(day: PlanWindow, time: Bands, place?: Bands) {
 
 export type BuiltDayPlan = DayPlan & CallPlanContext & { assignments?: FutureAssignment[]; selection?: Selection };
 
+function remediesFor(decision: DayDecision) {
+  if (decision.capacity.source === "legacy") return;
+  for (const row of decision.outlooks) {
+    const alternatives = decision.alternatives.filter(a => a.taskId === row.taskId);
+    row.remedies = (["prep", "move", "split", "ask"] as const)
+      .filter(kind => alternatives.some(a => a.kind === (kind === "ask" ? "deadline" : kind)));
+  }
+}
+
 export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "plan"): Promise<BuiltDayPlan> {
   const { timeZone } = input;
   const now = Date.parse(input.now);
@@ -156,6 +166,7 @@ export function buildDayPlan(input: DayPlanInput, purpose: "plan" | "call" = "pl
   const { today, future, spans, open, tasks, timeBands, place } = prepared;
   const { date } = today;
   const { decision, tomorrow, spread, assignments } = projectDays(input, prepared);
+  remediesFor(decision);
   const selection = input.questions && chooseQuestion(input, prepared, decision, input.questions);
   const { next } = decision;
   const selected = "block" in next ? next.block : undefined;

@@ -17,6 +17,59 @@ function shortage() {
   return state;
 }
 
+const checked = {
+  ...input, capacity: { version: 1 },
+  events: [{ start: instant("09:50"), end: "2026-12-08T04:00:00+09:00", title: "授業と外出" }],
+  future: { ...input.future, busy: [
+    { start: "2026-12-08T04:00:00+09:00", end: "2026-12-09T04:00:00+09:00", title: "外出" },
+  ] },
+};
+
+it("新しい計画では翌日に空きがなければ、試算で不足が消えた最初の期限を相談してから保存する", async () => {
+  const { task, effects } = shortage();
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives).toEqual([{ kind: "deadline", taskId: task.id, extendDays: 2, resolves: true, shortageAfter: 0 }]);
+  expect(decision.outlooks[0]?.remedies).toEqual(["ask"]);
+  const q = decision.question;
+  const ask = q?.options.find(o => o.id.startsWith("ask-"));
+  if (!q || !ask) throw new Error("試算した締切の選択肢がない");
+  expect(ask.label).toContain("12月9日9時50分");
+  expect(effects).toEqual([]);
+  const result = await answer(q, ask.id, checked);
+  expect(await result.json()).toMatchObject({ plan: { decision: { outlooks: [{ shortageMinutes: 0 }] } } });
+  expect(task.due_at).toBe("2026-12-09T00:50:00.000Z");
+  expect(effects).toHaveLength(1);
+});
+
+it("先の予定が未確認なら延長案を出さず、以前の選択肢でも変更しない", async () => {
+  const { effects } = shortage();
+  const q = await question(checked);
+  const ask = q.options.find(o => o.id.startsWith("ask-"));
+  if (!ask) throw new Error("相談する期限がない");
+  const unconfirmed = { ...checked, future: { ...checked.future, calendarChecked: false } };
+  const { decision } = await readPlan(unconfirmed);
+  expect(decision.alternatives).toEqual([]);
+  expect(decision.outlooks[0]?.remedies).toEqual([]);
+  expect(decision.question).toBeUndefined();
+  expect((await answer(q, ask.id, unconfirmed)).status).toBe(409);
+  expect(effects).toEqual([]);
+});
+
+it("新しい計画の下準備は同意と接続があるときだけ提案し、到着するまで見積もりを変えない", async () => {
+  const { task, node, profile, grants } = shortage();
+  grants.push({ id: crypto.randomUUID() });
+  expect((await readPlan(checked)).decision.alternatives.some(a => a.kind === "prep")).toBe(false);
+  Object.assign(profile, consented);
+  const { decision } = await readPlan(checked);
+  expect(decision.alternatives).toContainEqual({ taskId: task.id, kind: "prep", resolves: true, shortageAfter: 0 });
+  expect(decision.outlooks[0]?.remedies).toEqual(["prep", "ask"]);
+  const q = decision.question;
+  if (!q) throw new Error("下準備の選択肢がない");
+  const result = await answer(q, "prep-" + node.id, checked);
+  expect(await result.json()).toMatchObject({ plan: { decision: { outlooks: [{ remainingMinutes: 55 }] } } });
+  expect((await readPlan(checked)).decision.alternatives.some(a => a.kind === "prep")).toBe(false);
+});
+
 it("接続と同意がそろえば下準備を依頼でき、届くまでは不足も分数も変えない", async () => {
   const { task, node, profile, grants, effects } = shortage();
   const allowed = async () => (await question(input)).options.some(c => c.id.startsWith("prep-"));
