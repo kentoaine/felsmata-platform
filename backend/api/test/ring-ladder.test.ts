@@ -218,6 +218,21 @@ describe("本人の操作", () => {
 
 describe("上流の障害と本人の割り込み", () => {
   const anchorRules = { morningMinutes: 481, aiConsent: true, ladder: {} };
+  it("APNs の返事を待つ間に本人が朝の電話に出たら、次の通話で未応答として聞かない", async () => {
+    const { object, apple, wake } = await setup({ morningMinutes: 481, ladder: {} });
+    await object.setQuestion(start + DAY, start);
+    apple.mockImplementationOnce(async (_, init) => {
+      if (typeof init.body !== "string") throw new Error("missing_voip");
+      const { callId } = JSON.parse(init.body) as { callId: string };
+      await object.ringResponse(callId, "answered");
+      return new Response(null, { status: 200 });
+    });
+    await wake(1);
+    await wake(3);
+    expect(apple).toHaveBeenCalledOnce();
+    expect(await object.answered("manual")).toBeUndefined();
+  });
+
   it("Jev が落ちたら朝を済みにせず、1時間は再判定を保留する。開始や未応答の内訳を送らない", async () => {
     const { apple, object, values, wake } = await setup(anchorRules);
     vi.spyOn(console, "error").mockImplementation(() => undefined);

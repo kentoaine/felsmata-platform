@@ -284,8 +284,14 @@ export class CallScheduler extends DurableObject<Env> {
       item.response = response;
       item.state = "accepted";
       await txn.put("contacts", contacts);
-      const history = await txn.get<RingHistory>("history");
-      if (history?.pending?.at === item.at && history.pending.kind === item.kind) {
+      if (!isAnchor(item.kind)) return true;
+      const history = await txn.get<RingHistory>("history") ?? { slots: {}, morningShifts: {} };
+      const sending = await txn.get<MissedCall>("delivering");
+      if (sending?.at === item.at && sending.kind === item.kind) {
+        await txn.delete("delivering");
+        history.pending = { ...sending, until: now + ringPolicy.ringSpan };
+      }
+      if (history.pending?.at === item.at && history.pending.kind === item.kind) {
         if (response !== "answered") history.pending.until = now;
         settleAnswer(history, now, response === "answered" ? history.pending.kind : undefined);
         await txn.put("history", history);
@@ -425,7 +431,8 @@ export class CallScheduler extends DurableObject<Env> {
       this.ctx.storage.get<string>(devices.voip.id), this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<number>("jevUntil"),
     ]);
     if (call.retry || (held && now < held)) return "skip";
-    const choice = decideRing(rules, call, contacts?.filter(item => item.callId !== sending) ?? [], starts ?? [], now, deviceId);
+    const prior = contacts?.filter(item => item.callId !== sending || item.state !== "sending") ?? [];
+    const choice = decideRing(rules, call, prior, starts ?? [], now, deviceId);
     if (choice === "ring" && rules.aiConsent && isAnchor(call.kind) && jevUntil && now < jevUntil) return "skip";
     return choice;
   }
