@@ -1,6 +1,6 @@
 import {
-  addDays, atLocal, dayAvailability, DEFAULT_PROFILE, localIso, localMinuteOfDay, planDateFor, planDayStart,
-  type CalendarEvent, type DayWindow, type Rest, type RhythmInput,
+  addDays, atLocal, dayAvailability, DEFAULT_PROFILE, estimateCapacity, legacyCapacity, localIso, localMinuteOfDay, planDateFor, planDayStart,
+  projectCapacity, type CalendarEvent, type Capacity, type DayWindow, type RhythmInput,
 } from "@felsmata/rhythm";
 import type { DayPlanInput, PlacedEvent } from "./day-plan";
 import { placeSampleKey, type PlaceSpan } from "./place-preferences";
@@ -9,10 +9,21 @@ const MINUTE = 60_000;
 const FUTURE_MAX_DAYS = 6 * 7;
 export type PlanWindow = DayWindow & { bedtime: number; debt: number };
 
-function restLevel(input: DayPlanInput): Rest {
-  if (input.rest) return input.rest;
+function capacityForToday(input: DayPlanInput, date: string): Capacity {
+  const now = Date.parse(input.now);
+  const start = planDayStart(date, input.timeZone);
+  if (input.capacity) {
+    const { subjective } = input.capacity;
+    const at = subjective && Date.parse(subjective.at);
+    return estimateCapacity({ ...input.capacity, subjective: at !== undefined && start <= at && at <= now ? subjective : undefined });
+  }
   const sleep = input.axes?.sleep;
-  return sleep === "low" ? "short" : sleep ? "usual" : "unknown";
+  const tiredAt = input.tiredAt ? Date.parse(input.tiredAt) : -Infinity;
+  return legacyCapacity({
+    rest: input.rest ?? (sleep === "low" ? "short" : sleep ? "usual" : "unknown"),
+    recoveryLow: input.easeForNow === true || input.axes?.recovery === "low",
+    ease: (!input.rest && input.easeToday === true) || (tiredAt >= start && tiredAt <= now),
+  });
 }
 
 function guardTimes(events: PlacedEvent[], places: PlaceSpan[]) {
@@ -31,7 +42,8 @@ function guardTimes(events: PlacedEvent[], places: PlaceSpan[]) {
   return holds;
 }
 
-export function planningWindow(input: DayPlanInput, date: string, busy: PlacedEvent[], places: PlaceSpan[]): PlanWindow {
+export function planningWindow(input: DayPlanInput, date: string, busy: PlacedEvent[], places: PlaceSpan[],
+  capacity = capacityForToday(input, date)): PlanWindow {
   const { timeZone } = input;
   const today = date === planDateFor(input.now, timeZone);
   const toldStart = today && input.dayStart && planDateFor(input.dayStart, timeZone) === date
@@ -46,14 +58,14 @@ export function planningWindow(input: DayPlanInput, date: string, busy: PlacedEv
   const rhythm: RhythmInput = {
     date, timeZone, profile, now: today ? input.now : localIso(planDayStart(date, timeZone), timeZone),
     events, noTaskIntervals: guardTimes(busy, places), reserveMorningPrep: input.prepMinutes !== undefined,
-    sleep: today ? input.sleep.map(night => ({ ...night, source: "wearable" as const })) : [],
+    sleep: today && !input.capacity ? input.sleep.map(night => ({ ...night, source: "wearable" as const })) : [],
     wakeOverrides: toldStart === undefined ? undefined : [{ date, wakeMinute: localMinuteOfDay(toldStart, timeZone) }],
     offerRest: today && input.offerRest, meals: {}, mealClockMinutes: input.meals, tasks: [],
   };
-  return { ...dayAvailability(rhythm, dayStart), rest: today ? restLevel(input) : "unknown" };
+  return { ...dayAvailability(rhythm, dayStart), capacity };
 }
 
-export function futureAvailabilityFor(input: DayPlanInput, date: string): PlanWindow[] {
+export function futureAvailabilityFor(input: DayPlanInput, date: string, today = capacityForToday(input, date)): PlanWindow[] {
   const { future, timeZone } = input;
   if (!future) return [];
   const furthest = addDays(date, FUTURE_MAX_DAYS);
@@ -62,7 +74,8 @@ export function futureAvailabilityFor(input: DayPlanInput, date: string): PlanWi
   for (let day = addDays(date, 1); day <= future.through && day <= furthest; day = addDays(day, 1)) {
     const from = atLocal(addDays(day, -1), 0, timeZone), to = atLocal(addDays(day, 2), 0, timeZone);
     const busy = events.filter(event => event.start < to && event.end > from).map(({ event }) => event);
-    days.push(planningWindow(input, day, busy, []));
+    const capacity = projectCapacity(today, days.length + 1, { sleep: input.capacity?.sleep });
+    days.push(planningWindow(input, day, busy, [], capacity));
   }
   return days;
 }

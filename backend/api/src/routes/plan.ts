@@ -16,8 +16,8 @@ import { schedulerFor } from "../scheduler";
 import { planChange } from "../question-text";
 import { withTimeChange, type LocalTime } from "../time-questions";
 import { placeKind, placeName } from "../memory-context";
-import { axisBand, busyInterval, conditionRow, sleepNight } from "../models";
-import { loadPlacementHabit, recordPlacements } from "../placements";
+import { axisBand, busyInterval, capacitySignals, conditionRow, sleepNight } from "../models";
+import { completedHeavyMinutes, loadPlacementHabit, recordPlacements } from "../placements";
 import { placementPreferences } from "./memories";
 import { allowsAutomaticCalls, loadProfile } from "./profile";
 import { listTasks } from "./tasks";
@@ -51,6 +51,7 @@ export const dayInput = z.object({
   prepMinutes: z.number().int().min(0).max(180).optional(),
   /** 端末が「今日は抑える」と判断したときの印。理由は受け取らず、保存もしない。 */
   easeToday: z.boolean().optional(),
+  capacity: capacitySignals.optional(),
   rest: z.enum(["usual", "short", "very_short", "unknown"]).optional(),
   omitCondition: z.boolean().optional(),
   easeForNow: z.boolean().optional(),
@@ -74,7 +75,7 @@ async function loadDay(
   const [profile, tasks, rows, habit, preferences, ratios, questions] = await Promise.all([
     loadProfile(db, userId),
     listTasks(db, "status=eq.open"),
-    input.omitCondition ? [] :
+    input.omitCondition || input.capacity ? [] :
       db.select("fm_condition_daily", `select=day,level,score,sleep_band,recovery_band,schedule_band&day=eq.${today}&limit=1`, planCondition),
     loadPlacementHabit(db, Date.parse(input.now), env.TIME_ZONE),
     placementPreferences(db),
@@ -85,6 +86,7 @@ async function loadDay(
   const bands = condition && { sleep: condition.sleep_band, recovery: condition.recovery_band, schedule: condition.schedule_band };
   return {
     ...input, timeZone: env.TIME_ZONE, profile, tasks, level: condition?.level, score: condition?.score, habit, ratios, questions,
+    doneHeavyMinutesToday: input.capacity ? await completedHeavyMinutes(db, tasks, habit) : habit.doneHeavyMinutesToday,
     timePreferences: preferences.time, placePreferences: preferences.place,
     axes: bands && Object.values(bands).some((band) => band != null) ? bands : undefined,
   };

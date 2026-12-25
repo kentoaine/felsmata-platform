@@ -1,4 +1,4 @@
-import type { Rest, TaskLoad } from "@felsmata/rhythm";
+import type { TaskLoad } from "@felsmata/rhythm";
 import type { DayPlanInput } from "../src/day-plan";
 import type { PlanningTask } from "../src/models";
 
@@ -26,7 +26,7 @@ const tasks = [
   task("D", "リール動画の編集", "2026-12-14T23:59:00+09:00", "normal", ["素材を確認", "カット", "テロップ", "書き出し"]),
 ];
 
-export function studentDay(clock: string, rest: Rest): DayPlanInput {
+export function studentDay(clock: string, rest: NonNullable<DayPlanInput["rest"]>): DayPlanInput {
   const short = rest === "very_short";
   return {
     now: instant(clock), timeZone: "Asia/Tokyo", profile, rest, dayStart: rest === "unknown" ? undefined : instant("07:30"),

@@ -321,7 +321,7 @@ describe("締切までの配分(future)", () => {
     expect(available.at(-1)?.date).toBe("2027-01-22");
     for (const day of available) {
       expect(day.freeMinutes).toBeGreaterThan(250);
-      expect(day.rest).toBe("unknown");
+      expect(day.capacity).toMatchObject({ source: "legacy", time: 0.75, missing: ["sleep"] });
       expect(day.free.some(w => w.end > Date.parse(day.date + "T15:00:00+09:00"))).toBe(true);
     }
   });

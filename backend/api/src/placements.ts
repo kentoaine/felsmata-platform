@@ -1,5 +1,5 @@
 import {
-  DEFAULT_PLACEMENT_HABIT, PLACEMENT_HISTORY_DAYS, placementHabit, type PlacementHabit, type PlacementSample,
+  DEFAULT_PLACEMENT_HABIT, demandForLoad, PLACEMENT_HISTORY_DAYS, placementHabit, type PlacementHabit, type PlacementSample,
 } from "@felsmata/rhythm";
 import { z } from "zod";
 import type { DayPlan } from "./day-plan";
@@ -9,7 +9,7 @@ import { taskActions } from "./task-actions";
 import type { Db } from "./db";
 import { HttpError } from "./http";
 import { placeKind } from "./memory-context";
-import { taskRow, type PlanningTask } from "./models";
+import { planningNode, taskRow, type PlanningTask } from "./models";
 import { logPlacementFailure, logUpstreamStatus } from "./upstream-log";
 
 const sample = z.object({
@@ -34,6 +34,34 @@ export async function loadPlacementHabit(db: Db, now: number, timeZone: string):
     if (!(error instanceof HttpError)) logUpstreamStatus("PostgREST", "placement_history", 0);
     return DEFAULT_PLACEMENT_HABIT;
   }
+}
+
+const demandRow = planningNode.pick({ id: true, demand_cognitive: true, demand_physical: true });
+
+export async function completedHeavyMinutes(db: Db, tasks: PlanningTask[], habit: PlacementHabit) {
+  const { heavySecondsToday: seconds, doneHeavyMinutesToday: total } = habit;
+  if (!seconds) return { cognitive: total, physical: total };
+  const demand = new Map<string, z.infer<typeof demandRow>>();
+  for (const task of tasks) {
+    for (const node of task.fm_task_nodes ?? []) if (seconds.has(node.id)) demand.set(node.id, node);
+  }
+  const missing = [...seconds.keys()].filter(id => !demand.has(id));
+  const signal = AbortSignal.timeout(2500);
+  for (let i = 0; i < missing.length; i += 100) {
+    const ids = missing.slice(i, i + 100);
+    const nodes = await db.select("fm_task_nodes", `select=id,demand_cognitive,demand_physical&id=in.(${ids.join(",")})`,
+      demandRow, signal).catch(() => undefined);
+    if (!nodes) return { cognitive: total, physical: total };
+    for (const node of nodes) demand.set(node.id, node);
+  }
+  const fallback = demandForLoad("heavy");
+  let cognitive = 0, physical = 0;
+  for (const [id, value] of seconds) {
+    const node = demand.get(id);
+    if ((node?.demand_cognitive ?? fallback.cognitive) === 3) cognitive += value;
+    if ((node?.demand_physical ?? fallback.physical) === 3) physical += value;
+  }
+  return { cognitive: Math.floor(cognitive / 60), physical: Math.floor(physical / 60) };
 }
 
 export interface PlanRecord {

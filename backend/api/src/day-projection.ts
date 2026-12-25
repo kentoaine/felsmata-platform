@@ -1,5 +1,5 @@
 import {
-  addDays, atLocal, projectSchedule, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
+  addDays, atLocal, projectSchedule, remainingTasks, TENDENCY_MINUTES, localDate, localMinuteOfDay, planDateFor, planDayStart, type DayDecision, type EngineInput, type EngineTask,
 } from "@felsmata/rhythm";
 import { hasAIConsent } from "./ai-consent";
 import { actionWorks } from "./action-works";
@@ -54,26 +54,12 @@ function timesFor(input: DayPlanInput, date: string, time: Bands, place: Bands, 
   return { 1: windows("light"), 2: windows("normal"), 3: windows("heavy") };
 }
 
-function remaining(tasks: EngineTask[], decision: DayDecision) {
-  const booked = new Map<string, number>();
-  for (const b of decision.blocks) booked.set(b.actionId, (booked.get(b.actionId) ?? 0) + (b.end - b.start) / MINUTE);
-  const conflicts = new Set(decision.conflicts.map(c => c.actionId));
-  return tasks.flatMap(task => {
-    if (task.actions.some(a => conflicts.has(a.id))) return [];
-    const actions = task.actions.flatMap(a => {
-      const minutes = a.minutes - (booked.get(a.id) ?? 0);
-      return minutes > 0 ? [{ ...a, minutes }] : [];
-    });
-    return actions.length ? [{ ...task, actions }] : [];
-  });
-}
-
 export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; future: PlanWindow[]; spans: PlaceSpan[] }) {
   const { timeZone } = input;
   const date = planDateFor(input.now, timeZone);
   const spans = reuse?.spans ?? placeTimeline(input.events, input.places);
   const today = reuse?.today ?? planningWindow(input, date, input.events, spans);
-  const future = reuse?.future ?? futureAvailabilityFor(input, date);
+  const future = reuse?.future ?? futureAvailabilityFor(input, date, today.capacity);
   const open = input.tasks.filter(task => task.status === "open" && !task.completed_at);
   const ordered = [...open].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   const days = [today, ...future];
@@ -97,17 +83,16 @@ export function prepareDay(input: DayPlanInput, reuse?: { today: PlanWindow; fut
   const time = (date: string) => timeBandsFor(date, timeZone, input.timePreferences);
   const place = placeBandsFor(spans, input.placePreferences);
   const timeBands = time(today.date);
+  const doneHeavy = input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0;
   const engine: EngineInput = {
     date: today.date, now: Date.parse(input.now), timeZone, days, tasks, horizonComplete: tasks.every(t => t.horizonComplete),
     agreed: agreed(tasks, today.date), places: spans.map(({ start, end, kind }) => ({ start, end, kind })),
     doneMinutesToday: input.doneMinutesToday ?? input.habit?.doneMinutesToday ?? 0,
     undatedToday: input.habit?.undatedToday,
-    doneHeavyMinutesToday: input.doneHeavyMinutesToday ?? input.habit?.doneHeavyMinutesToday ?? 0,
+    doneHeavyMinutesToday: typeof doneHeavy === "number" ? { cognitive: doneHeavy, physical: doneHeavy } : doneHeavy,
     times: timesFor(input, today.date, timeBands, place, spans),
     declined: (input.declined ?? []).map(d => ({ actionId: d.actionId, until: Date.parse(d.until) })),
     ease: {
-      easeToday: !input.rest && input.easeToday,
-      recoveryLow: input.easeForNow === true || input.axes?.recovery === "low",
       tiredAt: input.tiredAt ? Date.parse(input.tiredAt) : undefined,
       lighterUntil: input.lighterUntil ? Date.parse(input.lighterUntil) : undefined,
     },
@@ -172,17 +157,17 @@ export function projectDays(input: DayPlanInput, { engine, open, today, future, 
     }
   }
   count(today.date, decision);
-  let pending = remaining(tasks, decision);
-  let tomorrow: DayDecision | undefined;
+  let pending = remainingTasks(tasks, decision);
+  const futureDecisions: DayDecision[] = [];
   for (const [i, day] of future.entries()) {
     if (i > 0 && pending.length === 0) break;
     const { date } = day;
     const later = forecast(i, {
       tasks: pending, agreed: agreed(pending, date), times: timesFor(input, date, time(date), placeBandsFor([])),
     });
-    if (i === 0) tomorrow = later;
+    futureDecisions.push(later);
     count(date, later);
-    pending = remaining(pending, later);
+    pending = remainingTasks(pending, later);
   }
-  return { decision, tomorrow, spread: [...spread.values()], assignments };
+  return { decision, futureDecisions, tomorrow: futureDecisions[0], spread: [...spread.values()], assignments };
 }

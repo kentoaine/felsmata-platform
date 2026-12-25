@@ -14,7 +14,7 @@ const levels: Record<Outlook["outlook"], DeadlineRisk["level"]> = {
   ok: "on_track", tight: "tight", short: "behind", overdue: "behind", unknown: "unknown",
 };
 
-export function deadlineRisks(tasks: PlanningTask[], decision: DayDecision, spread: SpreadItem[],
+export function deadlineRisks(tasks: PlanningTask[], decision: Pick<DayDecision, "outlooks">, spread: SpreadItem[],
   date: string, now: number, timeZone: string): DeadlineRisk[] {
   const outlooks = new Map(decision.outlooks.map(o => [o.taskId, o]));
   const today = localDate(now, timeZone);

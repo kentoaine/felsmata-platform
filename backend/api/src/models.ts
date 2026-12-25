@@ -213,6 +213,22 @@ export const busyInterval = z.object({
 });
 export type BusyInterval = z.infer<typeof busyInterval>;
 
+const score = z.number().int().min(0).max(100);
+export const capacitySignals = z.strictObject({
+  version: z.literal(1),
+  sleep: z.strictObject({
+    lastNight: score.optional(), debt: score.optional(), regularity: score.optional(),
+    nights: z.number().int().min(0).max(28),
+  }).optional(),
+  recovery: z.strictObject({
+    hrv: score.optional(), restingHeartRate: score.optional(), days: z.number().int().min(0).max(60),
+  }).optional(),
+  subjective: z.strictObject({
+    level: z.enum(["good", "usual", "tired", "exhausted"]), at: z.iso.datetime({ offset: true }),
+  }).optional(),
+  ease: z.boolean().optional(),
+});
+
 export const sleepNight = z.object({
   date: z.iso.date(),
   start: timestamp,
