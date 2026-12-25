@@ -22,6 +22,7 @@ struct UpcomingDay: Equatable, Identifiable {
         let today = Timestamp.planDay(now)
         guard let anchor = Timestamp.date(day: today, calendar: calendar) else { return [] }
         let current = plan?.date == today ? plan : nil
+        let spreads = Dictionary(grouping: current?.spread ?? [], by: \.taskId)
         let milestones = Dictionary(grouping: current?.decision?.milestones ?? [], by: \.taskId)
         var days: [String: [Entry]] = [:]
         for task in tasks.sorted(using: KeyPathComparator(\.dueAt)) where !task.isDone {
@@ -31,20 +32,11 @@ struct UpcomingDay: Equatable, Identifiable {
                 days[date, default: []].append(Entry(taskID: task.id, title: task.title, kind: kind))
             }
             if let due = task.dueAt, let deadline { add(.deadline(due), on: deadline) }
-            guard let current else { continue }
-            let spread = current.spread?.first { $0.taskId == task.id }
-            if let spread, !spread.matches(task) { continue }
-            if let schedule = TaskDayPlan(task: task, plan: current, now: now, paused: paused.contains(task.id)) {
-                for row in schedule.rows where row.date > today {
-                    add(.action(row.text, tentative: schedule.isPartial), on: row.date)
-                }
-            } else if let spread, spread.days.allSatisfy({ $0.steps == nil }) {
-                for day in spread.days where day.date > today && (deadline.map { day.date <= $0 } ?? true) {
-                    if let count = day.actionCount, count > 0 {
-                        add(.action("行動 \(count)個", tentative: !spread.horizonComplete), on: day.date)
-                    } else if (day.minutes ?? 0) > 0 {
-                        add(.action(day.actionCount == 0 ? "続き" : "作業", tentative: !spread.horizonComplete), on: day.date)
-                    }
+            if let spread = spreads[task.id]?.first {
+                guard spread.matches(task) else { continue }
+                let schedule = TaskDayPlan(task: task, spread: spread, planDay: today, now: now, paused: paused.contains(task.id))
+                for row in schedule?.rows ?? [] where row.date > today {
+                    add(.action(row.text, tentative: !spread.horizonComplete), on: row.date)
                 }
             }
             guard let deadline else { continue }

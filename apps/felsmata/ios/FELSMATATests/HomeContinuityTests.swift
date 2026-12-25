@@ -9,13 +9,13 @@ struct HomeContinuityTests {
         let store = try #require(SampleData.store(server: SampleServer(now: fixture.now)))
         store.tasks = [fixture.task]
         store.plan = fixture.plan
-        let goal = try #require(store.taskHorizon.featured)
-        #expect(store.horizonLine(goal) == "仮案　明日　下書きをする（続き）")
+        let days = store.upcomingDays
+        #expect(days.first?.label == "明日")
+        #expect(days.first?.entries.first?.kind == .action("下書きをする（続き）", tentative: false))
         store.plan?.spread?[0].days[0].steps = nil
-        #expect(store.horizonLine(goal) == goal.summary)
+        #expect(store.upcomingDays.map(\.label) == ["1/4"])
         store.planFailed = true
-        let stale = try #require(store.taskHorizon.featured)
-        #expect(store.horizonLine(stale) == TaskHorizon.State.refreshing.message)
+        #expect(store.upcomingDays.map(\.label) == ["1/4"])
     }
 
     @Test func aDayWithoutAvailableWorkDoesNotHideTheShortfall() async throws {
@@ -23,8 +23,9 @@ struct HomeContinuityTests {
         let store = try #require(SampleData.store(server: server, scene: .short))
         await store.load()
         let risk = try #require(store.shortage)
-        let goal = try #require(store.taskHorizon.goals.first { $0.id == risk.taskId })
-        #expect(store.horizonLine(goal).contains(ClockTime.duration(minutes: risk.shortageMinutes)))
+        let task = try #require(store.task(risk.taskId))
+        let text = HomeCopy.shortage(risk, title: task.title, now: store.sources.now())
+        #expect(text.detail.contains(ClockTime.duration(minutes: risk.shortageMinutes)))
         let ended = NowCard.clear(hasOpenTasks: true)
         #expect(HomeCopy.line(for: ended, deadlineAtRisk: true) != HomeCopy.line(for: ended))
         #expect(HomeCopy.line(for: .windDown, deadlineAtRisk: true) == HomeCopy.line(for: .windDown))

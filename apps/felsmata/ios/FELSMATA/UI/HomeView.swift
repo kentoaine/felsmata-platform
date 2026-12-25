@@ -28,7 +28,7 @@ struct HomeView: View {
                     NowCardView(card: card)
                     TodayConfirmations(card: card, showsIntroduction: $showsIntroduction)
                     laterToday(after: card)
-                    TaskHorizonView()
+                    UpcomingView()
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 24)

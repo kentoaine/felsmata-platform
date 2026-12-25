@@ -4,6 +4,26 @@ import Testing
 
 @MainActor
 extension TaskListingTests {
+    @Test(arguments: [false, true])
+    func futureRowsReadTheDayActionAndDeadlineTogether(largeText: Bool) throws {
+        let fixture = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: fixture.now)))
+        store.plan = fixture.plan
+        store.tasks = [fixture.task]
+        let content = UpcomingView()
+            .environment(store)
+            .environment(\.accessibilityEnabled, true)
+            .dynamicTypeSize(largeText ? .accessibility5 : .large)
+        let (window, host) = try mounted(content, height: 1800)
+        defer { window.isHidden = true }
+        let elements = accessibilityElements(in: host.view)
+        let labels = elements.compactMap(\.accessibilityLabel)
+        #expect(labels.contains("明日、資料を作る、下書きをする（続き）"))
+        #expect(labels.contains("1/2、資料を作る、図を直す"))
+        #expect(labels.contains("1/4、締切、資料を作る"))
+        #expect(!labels.contains("今日、資料を作る、下書きをする"))
+    }
+
     @Test(arguments: [AppTab.home, .tasks])
     func bothCharactersUseTheSameCallConsentEntry(tab: AppTab) throws {
         let store = try #require(SampleData.store())

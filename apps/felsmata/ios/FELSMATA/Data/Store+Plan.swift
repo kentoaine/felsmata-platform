@@ -21,21 +21,6 @@ extension Store {
         return TaskDayPlan(task: task, plan: currentPlan(at: now), now: now, paused: replies.isPaused(task, at: now))
     }
 
-    func horizonLine(_ goal: TaskHorizon.Goal) -> String {
-        if let risk = shortage(for: goal.id) {
-            return HomeCopy.shortage(risk, title: goal.title, now: sources.now()).detail
-        }
-        guard !goal.state.needsAttention, let task = task(goal.id),
-              let row = dayPlan(for: task)?.firstFuture else { return goal.summary }
-        return (goal.isTentative ? "仮案　" : "") + row.day + "　" + row.text
-    }
-
-    var taskHorizon: TaskHorizon {
-        let now = sources.now()
-        let declined = Set(replies.exclusions(for: tasks, at: now).map(\.actionId))
-        return TaskHorizon(tasks: tasks, plan: currentPlan(at: now), now: now, declined: declined)
-    }
-
     func nextStep(for task: TaskItem) -> TaskNode? {
         let now = sources.now()
         let declined = Set(replies.exclusions(for: [task], at: now).map(\.actionId))

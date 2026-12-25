@@ -12,6 +12,7 @@ struct TaskDetails: View {
     @State private var preparing: TaskNode?
     @State private var error: String?
     @State private var answering: UUID?
+    @State private var adjustment: String?
 
     private var tree: TaskTree { task.tree }
     private var nextID: UUID? { store.nextStep(for: task)?.id }
@@ -68,6 +69,7 @@ struct TaskDetails: View {
                     }
                 }
                 .foregroundStyle(Theme.text2)
+                pauseControl
                 if task.decomposeFailed {
                     HStack {
                         Text(TaskCopy.decomposeFailed).font(.footnote)
@@ -105,6 +107,24 @@ struct TaskDetails: View {
             Button("削除", role: .destructive) { apply(.delete(node.id)) }
             Button("キャンセル", role: .cancel) {}
         } message: { node in Text(node.title) }
+    }
+
+    @ViewBuilder private var pauseControl: some View {
+        let now = store.sources.now()
+        let paused = store.replies.isPaused(task, at: now)
+        if task.canPauseForToday(at: now), paused || task.isPlannedToday {
+            Button {
+                Task { adjustment = await store.pauseForToday(task.id, paused: !paused) }
+            } label: {
+                Label(paused ? "今日の候補に戻す" : "今日はここまでにする",
+                      systemImage: paused ? "arrow.uturn.backward" : "pause.circle")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .accessibilityHint(paused ? "このタスクを今日の計画に戻します" : "締切を変えずに明日以降に組み直します")
+            .dimmedWhenDisabled(store.replies.held != nil)
+        }
+        if let adjustment { Text(adjustment).font(.footnote).foregroundStyle(Theme.text2) }
     }
 
     private var emptyHeadings: some View {

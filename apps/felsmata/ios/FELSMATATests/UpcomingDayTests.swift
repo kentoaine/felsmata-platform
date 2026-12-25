@@ -56,6 +56,22 @@ struct UpcomingDayTests {
         let days = UpcomingDay.schedule(tasks: [task], plan: plan, now: now)
         #expect(days.map(\.label) == ["明日", "1/4"])
         #expect(days[0].entries.map(\.kind) == [.action("行動 2個", tentative: true)])
+        let detail = try #require(TaskDayPlan(task: task, plan: plan, now: now))
+        #expect(detail.rows.map(\.text) == ["行動 2個"])
+        #expect(detail.isPartial)
+        plan.spread?[0].days[1].minutes = 20
+        #expect(TaskDayPlan(task: task, plan: plan, now: now)?.rows.last?.text == "続き")
+        plan.spread?[0].days[0].actionCount = 40
+        #expect(UpcomingDay.schedule(tasks: [task], plan: plan, now: now).map(\.label) == ["1/4"])
+    }
+
+    @Test func anUndatedTaskStillShowsItsPlannedSteps() throws {
+        var (now, task, plan) = try TaskDayPlanTests.sample()
+        task.dueAt = nil
+        plan.spread?[0].dueAt = nil
+        let days = UpcomingDay.schedule(tasks: [task], plan: plan, now: now)
+        #expect(days.map(\.label) == ["明日", "1/2"])
+        #expect(days[1].entries.first?.kind == .action("図を直す", tentative: false))
     }
 
     @MainActor @Test func stalePlansExpireAtFourAndAfterAFailedRefresh() throws {
