@@ -44,7 +44,7 @@ export function compareAnswers(input: EngineInput, questions: readonly QuestionC
   const ranked = questions.map(question => {
     const answers = question.answers.flatMap(answer => {
       const after = answer.input === input ? before : projectWork(answer.input);
-      if (answer.applicable && !answer.applicable(after.decision)) return [];
+      if (answer.applicable && !answer.applicable(after.expectedDecision)) return [];
       const score = after === before ? 0 : change(before.expectedDecision, after.expectedDecision, answer.input);
       return [{ id: answer.id, score, decision: after.decision }];
     });

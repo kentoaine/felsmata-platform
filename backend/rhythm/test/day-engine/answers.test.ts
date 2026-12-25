@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { compareAnswers, decideDay, type EngineInput } from "../../src/index.js";
+import { compareAnswers, decideDay, estimateCapacity, projectCapacity, tryChange, type EngineInput } from "../../src/index.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
 
 function evening(delay = 0): EngineInput {
@@ -10,6 +10,27 @@ function evening(delay = 0): EngineInput {
     tasks: [task("a", at(21), action("a"), action("a", 25, 2, 1), action("a", 25, 2, 2))],
   });
 }
+
+it("前倒しで下準備の行動が今日に入っても、推定の幅だけでは質問を出さない", () => {
+  for (const uncertainty of [0.06, 0.25]) {
+    const capacity = { ...estimateCapacity({ version: 1 }), uncertainty };
+    const engine = input({
+      now: at(9), preparationAllowed: true,
+      days: [0, 1, 2, 3].map(i => day(i, {
+        capacity: projectCapacity(capacity, i), free: [window(at(9, 0, i), i === 0 ? 450 : 370)],
+      })),
+      tasks: [task("a", at(17, 0, 3), action("a", 235, 1),
+        { ...action("a", 120, 2, 1), aiAssist: "prep", minutesSource: "table" }, action("a", 465, 1, 2))],
+    });
+    const trial = tryChange(engine, { taskId: "a", kind: "prep" });
+    expect(trial.violations).toEqual([]);
+    expect(trial.decision.blocks.some(b => b.actionId === "a1")).toBe(uncertainty === 0.25);
+    const result = compareAnswers(engine, [{
+      id: "shortage-a", answers: [{ id: "prep", input: trial.input, applicable: d => d.blocks.some(b => b.actionId === "a1") }],
+    }]);
+    expect(result).toEqual({ ranked: [], card: null, contact: null });
+  }
+});
 
 it("予定が18時の作業と重なり2片が1時間動けば、今の一手も見通しも同じでも4点になる", () => {
   const plan = evening();

@@ -25,12 +25,35 @@ const checked = {
   ] },
 };
 
+const usual = {
+  version: 1, sleep: { nights: 28, lastNight: 60, debt: 60, regularity: 60 },
+  recovery: { days: 28, hrv: 60, restingHeartRate: 60 }, subjective: { level: "good", at: instant("08:00") },
+} as const;
+
+it("腕時計の有無で開始指定を外す質問の選択肢を変えない", async () => {
+  const urgent = taskRow({ title: "提出", due_at: instant("10:00") });
+  fakeNode(urgent, "提出する", { minutes: 45, minutes_source: "stated" });
+  const other = taskRow({ title: "資料", load: "heavy", due_at: "2026-12-10T17:00:00+09:00", planned_at: instant("09:00") });
+  fakeNode(other, "確認する", { minutes: 20, minutes_source: "stated", splittable: false });
+  for (const title of ["前半", "後半"]) fakeNode(other, title, { minutes: 150, minutes_source: "stated" });
+  const mid = taskRow({ title: "連絡", load: "light", due_at: "2026-12-09T17:00:00+09:00" });
+  fakeNode(mid, "連絡する", { minutes: 60, minutes_source: "stated" });
+  const scenario = {
+    ...studentDay("09:00", "usual"), tasks: [urgent, other, mid], future: input.future,
+    events: [{ start: instant("07:30"), end: instant("09:00"), title: "移動", noTaskOnly: true },
+      { start: instant("10:00"), end: instant("14:00"), title: "授業", noTaskOnly: true },
+      { start: instant("14:50"), end: "2026-12-08T04:00:00+09:00", title: "外出", noTaskOnly: true }],
+    questions: { answered: new Map<string, string>(), pending: [] },
+  };
+  const withWatch = await buildDayPlan({ ...scenario, capacity: usual });
+  const noWatch = await buildDayPlan({ ...scenario, capacity: { version: 1 } });
+  const options = withWatch.decision.question?.options;
+  expect(options?.map(o => o.id)).toEqual(["move-" + other.id, expect.stringMatching(/^ask-/u), "decline"]);
+  expect(noWatch.decision.question?.options).toEqual(options);
+});
+
 it("同じ余力なら腕時計がなくても、端末に届く不足・対策・延長の質問は同じ", async () => {
   shortage();
-  const usual = {
-    version: 1, sleep: { nights: 28, lastNight: 60, debt: 60, regularity: 60 },
-    recovery: { days: 28, hrv: 60, restingHeartRate: 60 }, subjective: { level: "good", at: instant("08:00") },
-  };
   const withWatch = await readPlan({ ...checked, capacity: usual });
   const noWatch = await readPlan(checked);
   expect(withWatch.capacity?.uncertain).toBe(false);
