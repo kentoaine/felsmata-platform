@@ -5,6 +5,8 @@
   python3 backend/agent/create_agent.py --update AGENT_ID    既存のエージェントに、通話モデルと記録・認証の設定を当て直す。
   python3 backend/agent/create_agent.py --update AGENT_ID --with-prompt
                                                              上に加えて、system-prompt.md と通話中の道具も当て直す。
+  --summary は新端末の要約用。--custom-llm は FELSMATA_CALL_BRAIN_URL と FELSMATA_CALL_BRAIN_SECRET_ID
+  （ワークスペースの秘密の参照 ID）を使う。短い通話専用には --short-call も付ける。
 鍵は画面に出さずに入力する。
 
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
@@ -14,6 +16,7 @@
 日本語話者 Sawaro の声で、讃岐弁の短い相づちと締切の数字が聞き取りやすい速度にする。
 """
 
+import argparse
 import getpass
 import json
 import os
@@ -22,6 +25,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 
 API = "https://api.elevenlabs.io/v1/convai"
 
@@ -64,6 +68,30 @@ PLACEHOLDERS = {
     "task_weights": "まだない",
 }
 DYNAMIC_VARIABLES = {"dynamic_variable_placeholders": PLACEHOLDERS}
+SUMMARY_VARIABLES = {"short_call_kind": "", "verified_plan_summary": ""}
+END_CALL = {"type": "system", "name": "end_call", "params": {"system_tool_type": "end_call"}}
+
+
+@dataclass(frozen=True)
+class Mode:
+    summary: bool = False
+    custom: dict | None = None
+    short: bool = False
+
+    def platform(self):
+        if self.custom:
+            return {**PLATFORM_SETTINGS, "overrides": {"custom_llm_extra_body": True}}
+        return PLATFORM_SETTINGS
+
+
+def custom_server() -> dict:
+    url = os.environ.get("FELSMATA_CALL_BRAIN_URL", "").strip()
+    secret_id = os.environ.get("FELSMATA_CALL_BRAIN_SECRET_ID", "").strip()
+    server = urllib.parse.urlsplit(url)
+    if (server.scheme != "https" or not server.hostname or server.username is not None
+            or server.query or server.fragment or not secret_id):
+        sys.exit("Custom LLM の HTTPS の宛先とワークスペースの秘密の参照 ID が必要です。")
+    return {"url": url, "model_id": "felsmata", "api_key": {"secret_id": secret_id}, "api_type": "chat_completions"}
 
 NOTE_TOOL = {
     "type": "client",
@@ -140,7 +168,15 @@ def post(path: str, body: dict, key: str) -> dict:
     return send("POST", path, body, key)
 
 
-def prompt_settings(with_prompt: bool) -> dict:
+def prompt_settings(with_prompt: bool, mode: Mode = Mode()) -> dict:
+    if mode.custom:
+        return {
+            "llm": "custom-llm", "custom_llm": mode.custom,
+            "backup_llm_config": {"preference": "override", "order": list(AGENT_LLMS)},
+            "cascade_timeout_seconds": 4,
+            "built_in_tools": {"end_call": END_CALL},
+            "prompt": (HERE / "fallback-prompt.md").read_text(),
+        }
     primary, *backups = AGENT_LLMS
     settings = {
         "llm": primary,
@@ -148,16 +184,23 @@ def prompt_settings(with_prompt: bool) -> dict:
     }
     if with_prompt:
         settings["prompt"] = (HERE / "system-prompt.md").read_text()
+        if mode.summary:
+            settings["prompt"] += "\n" + (HERE / "summary-prompt.md").read_text()
+            settings["built_in_tools"] = {"end_call": END_CALL}
     return settings
 
 
-def speech_config() -> dict:
-    return {
+def speech_config(mode: Mode = Mode()) -> dict:
+    variables = DYNAMIC_VARIABLES
+    if mode.summary or mode.custom:
+        defaults = {"opening_line": PLACEHOLDERS["opening_line"]} if mode.custom else PLACEHOLDERS
+        variables = {"dynamic_variable_placeholders": {**defaults, **SUMMARY_VARIABLES}}
+    config = {
         "agent": {
             "first_message": "{{opening_line}}",
             "language": "ja",
-            "prompt": prompt_settings(with_prompt=True),
-            "dynamic_variables": DYNAMIC_VARIABLES,
+            "prompt": prompt_settings(with_prompt=True, mode=mode),
+            "dynamic_variables": variables,
         },
         "tts": {
             "model_id": TTS_MODEL, "voice_id": os.environ.get("FELSMATA_VOICE_ID", VOICE_ID),
@@ -165,6 +208,13 @@ def speech_config() -> dict:
         },
         "turn": {"turn_timeout": 7, "turn_eagerness": "patient"},
     }
+    if mode.custom:
+        config["turn"]["speculative_turn"] = False
+        config["conversation"] = {"max_duration_seconds": 600}
+        if mode.short:
+            config["turn"].update(turn_timeout=4, silence_end_call_timeout=12)
+            config["conversation"].update(max_duration_seconds=45, max_duration_warning_seconds=10)
+    return config
 
 
 def agent_prompt(agent: dict) -> dict:
@@ -184,7 +234,7 @@ def connected_tools(agent: dict, key: str) -> dict[str, str]:
     return connected
 
 
-def workspace_tool_id(name: str, key: str) -> str | None:
+def workspace_tool_id(name: str, key: str, checked: bool = False) -> str | None:
     query = {"types": "client", "search": name}
     matches = set()
     seen = set()
@@ -192,6 +242,8 @@ def workspace_tool_id(name: str, key: str) -> str | None:
         page = send("GET", "tools?" + urllib.parse.urlencode(query), None, key)
         for tool in page["tools"]:
             config = tool.get("tool_config") or {}
+            if name == "note_item" and ("candidateId" in (config.get("parameters") or {}).get("properties", {})) != checked:
+                continue
             if config.get("name") == name and config.get("type") == "client":
                 matches.add(tool["id"])
         if not page.get("has_more"):
@@ -206,14 +258,31 @@ def workspace_tool_id(name: str, key: str) -> str | None:
     return next(iter(matches), None)
 
 
-def sync_tools(agent: dict, key: str) -> list[str]:
+def checked_note() -> dict:
+    params = NOTE_TOOL["parameters"]
+    return {**NOTE_TOOL, "parameters": {**params, "properties": {
+        **params["properties"],
+        "candidateId": {"type": "string", "description": "本人が合意した検査済みの計画案の ID。Worker だけが指定する。"},
+    }}}
+
+
+def sync_tools(agent: dict, key: str, mode: Mode = Mode()) -> list[str]:
+    if mode.custom:
+        tool_id = workspace_tool_id("note_item", key, checked=True)
+        if tool_id:
+            return [tool_id]
+        tool_id = post("tools", {"tool_config": checked_note()}, key).get("id")
+        if not tool_id:
+            sys.exit("検査済みの案を渡す道具の ID が返らなかった。")
+        return [tool_id]
     ids = list(agent_prompt(agent).get("tool_ids") or [])
     connected = connected_tools(agent, key)
     targets = {name: connected.get(name) or workspace_tool_id(name, key) for name in TOOLS}
     for name, tool_id in targets.items():
         tool = TOOLS[name]
         if tool_id:
-            send("PATCH", f"tools/{tool_id}", {"tool_config": tool}, key)
+            if not mode.summary:
+                send("PATCH", f"tools/{tool_id}", {"tool_config": tool}, key)
         else:
             tool_id = post("tools", {"tool_config": tool}, key).get("id")
             if not tool_id:
@@ -223,7 +292,7 @@ def sync_tools(agent: dict, key: str) -> list[str]:
     return ids
 
 
-def check_settings(agent: dict, *, tools_key: str | None = None) -> None:
+def check_settings(agent: dict, *, tools_key: str | None = None, mode: Mode = Mode()) -> None:
     """当てた設定が返ってきた設定と一致するかを確かめる。黙って別の設定に置き換わっていたら止める。"""
     settings = agent.get("platform_settings") or {}
     privacy = settings.get("privacy") or {}
@@ -233,63 +302,92 @@ def check_settings(agent: dict, *, tools_key: str | None = None) -> None:
     if (settings.get("auth") or {}).get("enable_auth") is not True:
         sys.exit("auth.enable_auth が true になっていない。")
     prompt = agent_prompt(agent)
-    for name, value in prompt_settings(with_prompt=False).items():
+    for name, value in prompt_settings(with_prompt=mode.summary, mode=mode).items():
+        if name == "built_in_tools":
+            if not (prompt.get(name) or {}).get("end_call"):
+                sys.exit("end_call が有効になっていない。")
+            continue
+        if name == "custom_llm":
+            server = prompt.get(name) or {}
+            if any(server.get(k) != v for k, v in value.items()):
+                sys.exit("Custom LLM の宛先か秘密の参照が一致しない。")
+            continue
         if prompt.get(name) != value:
-            sys.exit(f"conversation_config.agent.prompt.{name} が {value} になっていない。")
+            sys.exit(f"conversation_config.agent.prompt.{name} が一致しない。")
+    if mode.custom:
+        if (settings.get("overrides") or {}).get("custom_llm_extra_body") is not True:
+            sys.exit("Custom LLM の追加データが無効です。")
+        config = agent["conversation_config"]
+        if config.get("conversation", {}).get("max_duration_seconds") != (45 if mode.short else 600):
+            sys.exit("通話の上限が一致しない。")
     if tools_key is not None:
         connected = connected_tools(agent, tools_key)
-        missing = [name for name in TOOLS if name not in connected]
+        missing = [name for name in (["note_item"] if mode.custom else TOOLS) if name not in connected]
         if missing:
             sys.exit("エージェントにつながっていない道具: " + "、".join(missing))
+        if mode.custom:
+            note = send("GET", f'tools/{connected["note_item"]}', None, tools_key)["tool_config"]
+            if "candidateId" not in note.get("parameters", {}).get("properties", {}):
+                sys.exit("note_item に candidateId がありません。")
 
 
-def update(agent_id: str, key: str, with_prompt: bool) -> None:
-    config = speech_config() if with_prompt else {"agent": {"prompt": prompt_settings(False)}}
+def update(agent_id: str, key: str, with_prompt: bool, mode: Mode = Mode()) -> None:
+    config = speech_config(mode) if with_prompt else {"agent": {"prompt": prompt_settings(False)}}
     if with_prompt:
-        config["agent"]["prompt"]["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key)
-    body = {"platform_settings": PLATFORM_SETTINGS, "conversation_config": config}
+        config["agent"]["prompt"]["tool_ids"] = sync_tools(send("GET", f"agents/{agent_id}", None, key), key, mode)
+    body = {"platform_settings": mode.platform(), "conversation_config": config}
     send("PATCH", f"agents/{agent_id}", body, key)
-    check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key if with_prompt else None)
+    check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key if with_prompt else None, mode=mode)
     sys.stdout.write(f"{agent_id}\n")
 
 
 def main() -> None:
-    args = sys.argv[1:]
-    key_from_stdin = "--key-from-stdin" in args
-    if key_from_stdin:
-        args.remove("--key-from-stdin")
-    if args and args[0] not in ("--update",):
-        sys.exit("使い方: create_agent.py [--update AGENT_ID [--with-prompt]]")
-    if args and (len(args) < 2 or any(arg not in ("--with-prompt",) for arg in args[2:])):
-        sys.exit("使い方: create_agent.py [--update AGENT_ID [--with-prompt]]")
-    key = sys.stdin.readline().strip() if key_from_stdin else getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--key-from-stdin", action="store_true")
+    parser.add_argument("--update", metavar="AGENT_ID")
+    parser.add_argument("--with-prompt", action="store_true")
+    purpose = parser.add_mutually_exclusive_group()
+    purpose.add_argument("--summary", action="store_true")
+    purpose.add_argument("--custom-llm", action="store_true")
+    parser.add_argument("--short-call", action="store_true")
+    args = parser.parse_args()
+    if args.short_call and not args.custom_llm:
+        parser.error("--short-call には --custom-llm が必要です。")
+    if args.with_prompt and not args.update:
+        parser.error("--with-prompt は更新時に使います。")
+    if args.update and (args.custom_llm or args.summary) and not args.with_prompt:
+        parser.error("通話の種類を変えるときは --with-prompt も指定してください。")
+    mode = Mode(args.summary, custom_server() if args.custom_llm else None, args.short_call)
+    key = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
     if not key:
         sys.exit("キーが空。")
-    if args:
-        update(args[1], key, "--with-prompt" in args)
+    if args.update:
+        update(args.update, key, args.with_prompt, mode)
         return
 
-    config = speech_config()
-    config["agent"]["prompt"]["tool_ids"] = sync_tools({}, key)
+    config = speech_config(mode)
+    config["agent"]["prompt"]["tool_ids"] = sync_tools({}, key, mode)
 
     agent = post("agents/create", {
-        "name": "FELSMATA 通話（felsmata-api）",
+        "name": "FELSMATA 通話（felsmata-api）" + (
+            " 短い通話" if mode.short else " Custom LLM" if mode.custom else " 要約" if mode.summary else ""),
         "conversation_config": {
             **config,
             "conversation": {
                 "max_duration_seconds": 600,
+                **config.get("conversation", {}),
                 "client_events": [
                     "conversation_initiation_metadata", "audio", "interruption", "user_transcript",
                     "agent_response", "agent_response_correction", "client_tool_call",
                 ],
             },
         },
-        "platform_settings": PLATFORM_SETTINGS,
+        "platform_settings": mode.platform(),
     }, key)
     agent_id = agent.get("agent_id")
     if not agent_id:
         sys.exit("エージェントの ID が返らなかった。")
-    check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key)
+    check_settings(send("GET", f"agents/{agent_id}", None, key), tools_key=key, mode=mode)
     sys.stdout.write(f"{agent_id}\n")
 
 

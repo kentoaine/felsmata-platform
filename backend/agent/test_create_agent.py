@@ -22,6 +22,7 @@ class ToolAPI:
         self.model = "gpt-6.1-terra"
         self.backup = EXPECTED_BACKUP
         self.calls = []
+        self.read_back = False
 
     def send(self, method, path, body, key):
         self.calls.append((method, path, body))
@@ -41,6 +42,8 @@ class ToolAPI:
                 self.tools[tool_id] = body["tool_config"]
             return {"tool_config": self.tools[tool_id]}
         if method == "GET" and path == "agents/sample":
+            if self.read_back and self.saved:
+                return self.saved
             ids = [tool_id for tool_id in self.ids if not self.saved or tool_id != self.omit]
             prompt = {"llm": self.model, "tool_ids": ids}
             if self.backup is not None:
@@ -60,10 +63,10 @@ class AgentSettingsTests(unittest.TestCase):
     def setUp(self):
         self.api = ToolAPI()
 
-    def invoke(self, args):
+    def invoke(self, args, **env):
         with (
             patch.object(create_agent, "send", side_effect=self.api.send),
-            patch.object(create_agent.os, "environ", {"FELSMATA_AGENT_LLM": "other"}),
+            patch.object(create_agent.os, "environ", {"FELSMATA_AGENT_LLM": "other", **env}),
             patch.object(sys, "argv", ["create_agent.py", "--key-from-stdin", *args]),
             patch.object(sys, "stdin", io.StringIO("fixture\n")),
             patch.object(sys, "stdout", io.StringIO()) as output,
@@ -72,6 +75,95 @@ class AgentSettingsTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "sample\n")
         self.assertIn(("GET", "agents/sample", None), self.api.calls)
         return create_agent.agent_prompt(self.api.saved)
+
+    def test_old_clients_never_need_new_variables_or_a_custom_server(self):
+        prompt = self.invoke([], FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
+                             FELSMATA_CALL_BRAIN_SECRET_ID="reference")
+        self.assertNotIn("custom_llm", prompt)
+        self.assertNotIn("verified_plan_summary", prompt["prompt"])
+        self.assertNotIn("short_call_kind", prompt["prompt"])
+        self.assertNotIn("overrides", self.api.saved["platform_settings"])
+        self.assertNotIn("candidateId", self.api.tools["new-note_item"]["parameters"]["properties"])
+
+    def test_summary_agent_keeps_hosted_model_and_reads_the_checked_opening(self):
+        self.api.tools.update(create_agent.TOOLS)
+        for args in ([], WITH_PROMPT):
+            self.api.read_back = True
+            prompt = self.invoke([*args, "--summary"])
+            self.assertEqual(prompt["llm"], "gpt-6.1-terra")
+            self.assertNotIn("custom_llm", prompt)
+            for phrase in ("{{short_call_kind}}", "{{verified_plan_summary}}", "before_event", "action",
+                           "at_risk", "30〜45秒", "夜", "数字を変えず", "聞き直さない", "通話のあとで"):
+                self.assertIn(phrase, prompt["prompt"])
+            self.check_variables()
+            self.assertFalse(any(method == "PATCH" and path.startswith("tools/") for method, path, _ in self.api.calls))
+
+    def check_variables(self):
+        agent = self.api.saved["conversation_config"]["agent"]
+        values = agent["dynamic_variables"]["dynamic_variable_placeholders"]
+        used = re.findall(r"{{(\w+)}}", agent["first_message"] + agent["prompt"]["prompt"])
+        self.assertTrue(set(used) <= values.keys())
+        self.assertEqual(values["verified_plan_summary"], "")
+        self.assertEqual(values["short_call_kind"], "")
+
+    def test_custom_llm_has_a_checked_fallback_and_separate_short_call_limits(self):
+        for args, short in (([], False), (WITH_PROMPT, True)):
+            self.api = ToolAPI()
+            self.api.read_back = True
+            self.api.tools["hosted"] = create_agent.NOTE_TOOL
+            prompt = self.invoke([*args, "--custom-llm"] + (["--short-call"] if short else []),
+                                 FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
+                                 FELSMATA_CALL_BRAIN_SECRET_ID="reference")
+            self.assertEqual(prompt["llm"], "custom-llm")
+            self.assertEqual(prompt["custom_llm"], {
+                "url": "https://example.invalid/v1", "api_type": "chat_completions",
+                "model_id": "felsmata", "api_key": {"secret_id": "reference"},
+            })
+            self.assertEqual(prompt["backup_llm_config"], {"preference": "override", "order": [
+                "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna",
+            ]})
+            self.assertEqual(prompt["cascade_timeout_seconds"], 4)
+            self.assertIn("end_call", prompt["built_in_tools"])
+            self.assertTrue(self.api.saved["platform_settings"]["overrides"]["custom_llm_extra_body"])
+            config = self.api.saved["conversation_config"]
+            self.assertEqual(config["conversation"]["max_duration_seconds"], 45 if short else 600)
+            if short:
+                self.assertLess(config["turn"]["silence_end_call_timeout"], 30)
+                self.assertLess(config["turn"]["turn_timeout"], 7)
+            for phrase in ("{{verified_plan_summary}}", "新しい時刻", "分数", "通知", "end_call"):
+                self.assertIn(phrase, prompt["prompt"])
+            self.assertNotIn("{{memory}}", prompt["prompt"])
+            self.assertEqual(self.api.tools["hosted"], create_agent.NOTE_TOOL)
+            self.assertEqual(len(prompt["tool_ids"]), 1)
+            note = self.api.tools[prompt["tool_ids"][0]]["parameters"]
+            self.assertEqual(note["properties"]["candidateId"]["type"], "string")
+            self.assertNotIn("candidateId", note["required"])
+            self.check_variables()
+
+    def test_incomplete_custom_configuration_never_contacts_the_service(self):
+        for args in (["--short-call"], ["--custom-llm"], ["--summary", "--custom-llm"],
+                     ["--update", "sample", "--custom-llm"]):
+            with self.assertRaises(SystemExit), patch.object(sys, "stderr", io.StringIO()):
+                self.invoke(args)
+        for url in ("http://example.invalid", "https://user@example.invalid", "https://example.invalid/?value=x"):
+            with self.assertRaises(SystemExit):
+                self.invoke(["--custom-llm"], FELSMATA_CALL_BRAIN_URL=url, FELSMATA_CALL_BRAIN_SECRET_ID="reference")
+        self.assertEqual(self.api.calls, [])
+
+    def test_custom_readback_rejects_a_missing_override_or_wrong_endpoint(self):
+        self.api.read_back = True
+        self.invoke(["--custom-llm"], FELSMATA_CALL_BRAIN_URL="https://example.invalid/v1",
+                    FELSMATA_CALL_BRAIN_SECRET_ID="reference")
+        server = create_agent.agent_prompt(self.api.saved)["custom_llm"]
+        mode = create_agent.Mode(custom=dict(server))
+        self.api.saved["platform_settings"]["overrides"]["custom_llm_extra_body"] = False
+        with self.assertRaises(SystemExit):
+            create_agent.check_settings(self.api.saved, mode=mode)
+        self.api.saved["platform_settings"]["overrides"]["custom_llm_extra_body"] = True
+        server["url"] = "https://wrong.invalid"
+        with self.assertRaises(SystemExit) as error:
+            create_agent.check_settings(self.api.saved, mode=mode)
+        self.assertNotIn("reference", str(error.exception))
 
     def test_create_pins_model_and_connects_three_client_tools(self):
         prompt = self.invoke([])
