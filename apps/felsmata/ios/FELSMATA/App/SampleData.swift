@@ -217,18 +217,17 @@ enum SampleData {
     }
 
     /// 60 日ぶんの、それらしく揺れる健康の値。
-    static func metrics(now: Date = .now, days: Int = 60) -> [DailyMetrics] {
+    static func metrics(now: Date = .now, days: Int = 60, calendar: Calendar = .current) -> [DailyMetrics] {
         var state: UInt64 = 42
         func noise() -> Double {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Double(state >> 33) / Double(1 << 31) - 0.5
         }
-        let calendar = Calendar.current
         return (0..<days).reversed().compactMap { offset -> DailyMetrics? in
             guard let date = calendar.date(byAdding: .day, value: -offset, to: calendar.startOfDay(for: now)) else { return nil }
             let slept = 385 + noise() * 110
             let start = date.addingTimeInterval((0.8 + noise() * 0.9) * 3600)
-            return DailyMetrics(day: Timestamp.day(date), sleepMinutes: slept, deepMinutes: 70 + noise() * 30, remMinutes: 95 + noise() * 30,
+            return DailyMetrics(day: Timestamp.day(date, calendar: calendar), sleepMinutes: slept, deepMinutes: 70 + noise() * 30, remMinutes: 95 + noise() * 30,
                                 sleepStart: start, sleepEnd: start.addingTimeInterval((slept + 25) * 60),
                                 hrv: 55 + noise() * 18, restingHeartRate: 58 + noise() * 7, respiratoryRate: 14.2 + noise() * 1.4)
         }

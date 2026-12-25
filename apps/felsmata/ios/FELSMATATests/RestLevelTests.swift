@@ -24,6 +24,18 @@ struct RestLevelTests {
         #expect(judge(240, before: [300, 300, 300]) == .veryShort)
     }
 
+    @MainActor @Test func sampleSleepBelongsToTheSameTokyoMorningAsThePlan() throws {
+        let scene = SampleScene.short
+        let now = scene.now(on: try #require(Timestamp.parse("2026-12-31T16:30:00Z")))
+        let rows = scene.metrics(now: now, days: 60)
+        let morning = try #require(rows.last)
+        let wake = try #require(Store.dayStart(rows, now: now))
+        #expect(morning.day == "2027-01-01")
+        #expect(Timestamp.planDay(wake) == morning.day)
+        #expect(rows.dropLast().last?.day == "2026-12-31")
+        #expect([RestLevel.short, .veryShort].contains(RestLevel.judge(metrics: rows, day: morning.day)))
+    }
+
     @Test func usesTheMedianOfTheSevenNightsBefore() {
         #expect(judge(400, before: [450, 450, 450, 450, 900, 900, 900]) == .usual)
         let old = (8...12).map { night($0, 600) }

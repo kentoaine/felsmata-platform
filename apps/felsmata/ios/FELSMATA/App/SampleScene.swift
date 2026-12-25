@@ -33,7 +33,7 @@ enum SampleScene: String, CaseIterable {
     }
 
     func metrics(now: Date, days: Int) -> [DailyMetrics] {
-        var rows = SampleData.metrics(now: now, days: days)
+        var rows = SampleData.metrics(now: now, days: days, calendar: Timestamp.planCalendar)
         guard let last = rows.indices.last else { return rows }
         rows[last].sleepMinutes = 400
         if self == .short { rows[last].sleepMinutes = 270 }
