@@ -656,6 +656,30 @@ describe("上流の障害と本人の割り込み", () => {
     expect(types()).toEqual(["voip"]);
   });
 
+  it("旧端末でも通話で頼んだ日は9:35の合意と12:10の声かけを通知にし、翌日は電話に戻す", async () => {
+    const settings = { morningMinutes: null, ladder: undefined, checkinAfter: [iso(240), iso(1440 + 240)] };
+    const { object, types, wake } = await setup(settings);
+    await object.setQuestion(start + 2 * DAY, start);
+    await object.setAgreed([at(90), at(1440 + 90)]);
+    await object.quietFromCall(start);
+    await object.setRules(rules(settings));
+    for (const time of [95, 250, 1440 + 95, 1440 + 250]) await wake(time);
+    expect(types()).toEqual(["alert", "alert", "voip", "voip"]);
+  });
+
+  it("旧端末の合意の再送前に静かな日を頼まれたら、別環境の電話はやめて通知を送る", async () => {
+    const { object, apple, types, wake } = await setup({ morningMinutes: null, ladder: undefined });
+    await object.setQuestion(start + DAY, start);
+    await object.setAgreed([at(90)]);
+    apple.mockImplementationOnce(async () => {
+      await object.quietFromCall(Date.now());
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+    await wake(95);
+    await wake(96);
+    expect(types()).toEqual(["voip", "alert"]);
+  });
+
   it.each([true, false])("電話端末が外れたら Jev を呼ばず、通知の登録がある場合だけ通知。登録あり %s", async push => {
     const { object, values, types, wake } = await setup(anchorRules);
     await object.setQuestion(start + DAY, start);
@@ -683,22 +707,22 @@ describe("上流の障害と本人の割り込み", () => {
   });
 
   it("Jev に開始や未応答の内訳を送らず、障害時も規則で朝の電話を一度だけ送る", async () => {
-    const { apple, object, values, wake } = await setup({ ...anchorRules, ladder: { plan, intensity: "gentle" } });
+    const { apple, object, values, wake } = await setup({ ...anchorRules, morningMinutes: 525, ladder: { plan, intensity: "gentle" } });
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(await object.notStarted({ actionId, reason: "low_capacity" })).toBe("redistribute");
     await object.setQuestion(start + DAY, start);
     apple.mockResolvedValueOnce(new Response(null, { status: 503 }));
-    await wake(1);
+    await wake(45);
     expect(apple).toHaveBeenCalledTimes(2);
     const first = apple.mock.calls[0]?.[1].body;
     if (typeof first !== "string") throw new Error("missing_jev");
     for (const field of ["low_capacity", "gentle", actionId, taskId, "todayMinutes"]) expect(first).not.toContain(field);
     expect(values.get("done")).toEqual({ morning: date });
     expect((await object.status()).last).toMatchObject({ decision: "ring", decisionSource: "default", outcome: "sent" });
-    await object.setRules(rules({ ...anchorRules, morningMinutes: 495 }));
-    await wake(15);
-    await object.setRules(rules({ ...anchorRules, morningMinutes: 545 }));
-    await wake(65);
+    await object.setRules(rules({ ...anchorRules, morningMinutes: 540 }));
+    await wake(60);
+    await object.setRules(rules({ ...anchorRules, morningMinutes: 590 }));
+    await wake(110);
     expect(apple).toHaveBeenCalledTimes(2);
     const request = JSON.parse(first) as { state: Record<string, unknown> };
     expect(Object.keys(request.state).sort()).toEqual([

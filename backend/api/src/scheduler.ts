@@ -529,10 +529,12 @@ export class CallScheduler extends DurableObject<Env> {
   private async policy(call: Stored, rules: CallRules | undefined, now: number, sending?: string): Promise<RingChoice> {
     if (!canSend(call, rules, now)) return "skip";
     if (call.test || !rules) return "ring";
-    const quietPlanDate = await this.ctx.storage.get<string>("quietPlanDate");
-    if (!rules.ladder) return decideRing(rules, call, [], [], now, undefined, { quietPlanDate });
-    const [contacts, starts, registration, held, focus] = await Promise.all([
-      this.ctx.storage.get<ContactRecord[]>("contacts"), this.ctx.storage.get<StartRecord[]>("starts"),
+    const [quietPlanDate, starts] = await Promise.all([
+      this.ctx.storage.get<string>("quietPlanDate"), this.ctx.storage.get<StartRecord[]>("starts"),
+    ]);
+    if (!rules.ladder) return decideRing(rules, call, [], starts ?? [], now, undefined, { quietPlanDate });
+    const [contacts, registration, held, focus] = await Promise.all([
+      this.ctx.storage.get<ContactRecord[]>("contacts"),
       this.ctx.storage.get<string>([devices.voip.id, devices.voip.token, devices.push.token]),
       this.ctx.storage.get<number>("apnsUntil"), this.ctx.storage.get<FocusStart[]>("focusStarts"),
     ]);
@@ -631,7 +633,7 @@ export class CallScheduler extends DurableObject<Env> {
 
   private async current(call: Stored, channel: Channel, contact?: ContactRecord) {
     const now = Date.now();
-    if (contact || isAnchor(call.kind)) {
+    if (!call.test) {
       const ready = await this.policy(call, await this.rules(), now, contact?.callId);
       if (typeof ready !== "string" || ready === "skip" || (ready === "notify" && channel === "voip")) return false;
     }
@@ -700,6 +702,9 @@ export class CallScheduler extends DurableObject<Env> {
     if (contact) await this.recordContact(contact, result);
     if (result && !result.ok && result.reason === "Cancelled") {
       if (anchor) await this.ctx.storage.delete("delivering");
+      if (!ladder && ring && await this.policy(call, rules, Date.now()) === "notify") {
+        return this.reservation(call, Date.now());
+      }
       return;
     }
     const rings = await this.storedRings();

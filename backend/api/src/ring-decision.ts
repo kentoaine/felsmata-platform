@@ -192,12 +192,9 @@ export function responseCounts(contacts: ContactRecord[], starts: StartRecord[],
   };
 }
 
-function declinedRisk(rules: CallRules, starts: StartRecord[], now: number, date: string, taskId?: string) {
-  const delay = ringPolicy.intensity[rules.ladder?.intensity ?? "normal"].tight;
+function declinedRisk(rules: CallRules, starts: StartRecord[], date: string, taskId?: string) {
   return starts.some(row => {
-    if (!row.declined) return false;
-    if (row.declinedAt !== undefined && now < row.declinedAt + delay) return true;
-    if (!row.taskId || planDateFor(new Date(row.at).toISOString(), rules.timeZone) !== date) return false;
+    if (!row.declined || !row.taskId || planDateFor(new Date(row.at).toISOString(), rules.timeZone) !== date) return false;
     if (taskId) return row.taskId === taskId;
     return rules.ladder?.plan?.outlooks.some(item => item.taskId === row.taskId && isAtRisk(item));
   });
@@ -257,10 +254,11 @@ export function decideRing(
   const { learning } = ringPolicy;
   const date = localDate(now, timeZone);
   const planDate = planDateFor(new Date(now).toISOString(), timeZone);
-  const quiet = [quietPlanDate, ladder?.quietDate].some(day => day === planDate || day === date);
+  const quiet = [quietPlanDate, ladder?.quietDate].some(day => day === planDate || day === date)
+    || starts.some(({ declinedAt }) => declinedAt !== undefined && declinedAt <= now && now < declinedAt + ringPolicy.spacing);
   if (!ladder) {
     if (subject || !allowsCall(rules, now)) return "skip";
-    return quiet && (kind === "morning" || kind === "evening") ? "notify" : "ring";
+    return quiet ? "notify" : "ring";
   }
   if (nextLadderTime(rules, now) !== now) return "skip";
   if (handled(rules, call, contacts, starts, now)) return "skip";
@@ -270,7 +268,7 @@ export function decideRing(
   const today = contacts.filter(item => item.state !== "failed" && planDateFor(new Date(item.at).toISOString(), timeZone) === planDate);
   const notify = () => notification(subject, ladder.plan, today, starts, now, focus);
   if (quiet || notifyOnly || subject?.type === "on_track") return notify();
-  if (subject?.type === "at_risk" && declinedRisk(rules, starts, now, subject.date, subject.taskId)) return notify();
+  if (subject?.type === "at_risk" && declinedRisk(rules, starts, subject.date, subject.taskId)) return notify();
   if (subject?.type === "before_event"
     && (afterFocus(now, periods) > now || subject.covered || !supportsShortCalls(ladder, voipDeviceId))) return notify();
   const calls = today.filter(item => item.mode === "ring");

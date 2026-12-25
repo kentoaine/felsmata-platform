@@ -508,7 +508,7 @@ describe("集中と見送り", () => {
     expect(sent).toEqual([[41, "alert"]]);
   });
 
-  it.each([30, 31])("別のタスクの悪化を待つ間に8:%iに見送ったら、直後の10分間だけ通知にする", async declined => {
+  it.each([30, 31])("8:%iに見送ったら、8:40の別のタスクの悪化は通知にする", async declined => {
     const plan = { date, blocks: [a], outlooks: [outlook(a), outlook(b)] };
     const { object, sync, sent, advance } = await arrange(plan);
     await advance(30);
@@ -516,7 +516,49 @@ describe("集中と見送り", () => {
     await advance(declined);
     await object.notStarted({ actionId: a.actionId });
     await advance(60);
-    expect(sent).toEqual([[40, declined === 30 ? "voip" : "alert"]]);
+    expect(sent).toEqual([[40, "alert"]]);
+  });
+
+  it.each([
+    [10.1, false, "alert"], [44, false, "alert"], [45, false, "voip"], [60, true, "alert"],
+  ] as const)("見送りから%s分で締切を相談する。同じタスク %s なら %s", async (delay, same, type) => {
+    const plan = { date, blocks: [a], outlooks: [outlook(a), outlook(b)] };
+    const { object, sync, sent, advance } = await arrange(plan);
+    await advance(31);
+    await object.notStarted({ actionId: a.actionId });
+    await advance(31 + delay - 10);
+    const risk = { date, blocks: [], outlooks: [outlook(same ? a : b, "short")] };
+    await sync(risk);
+    await sync(risk);
+    await advance(31 + delay - 1);
+    await object.notStarted({ actionId: a.actionId, reason: "too_big" });
+    await advance(120);
+    expect(sent).toEqual([[31 + delay, type]]);
+  });
+
+  it.each(["朝", "予定前", "必須行動"])("見送りから30分後の別件の%sは通知にする", async kind => {
+    const must = { ...b, mustToday: true };
+    const plan = { date, blocks: kind === "必須行動" ? [a, must] : [a], outlooks: [outlook(a), outlook(b)] };
+    const { object, sent, sync, advance } = await arrange(plan, {
+      morningMinutes: kind === "朝" ? 540 : null,
+      busy: kind === "予定前" ? [event(90, 110)] : [],
+    });
+    await object.setQuestion(start + DAY, start);
+    await advance(30);
+    await object.notStarted({ actionId: a.actionId });
+    await sync(plan);
+    await advance(100);
+    expect(sent).toEqual([[60, "alert"]]);
+  });
+
+  it("見送り後に旧端末から同期しても45分間は電話にしない", async () => {
+    const { object, advance, sent } = await arrange({ date, blocks: [a], outlooks: [outlook(a)] });
+    await advance(31);
+    await object.notStarted({ actionId: a.actionId });
+    await object.setQuestion(start + DAY, Date.now());
+    await object.setRules(rules({ morningMinutes: null, checkinAfter: [iso(50)] }));
+    await advance(80);
+    expect(sent).toEqual([[60, "alert"]]);
   });
 
   it("8:35 に始めた25分の集中は再同期で行動が消えても続き、別の締切の相談は9:10に判定する", async () => {
@@ -805,7 +847,7 @@ describe("重なった用件と電話の残り回数", () => {
       await object.answered("checkin");
     }
     await advance(340);
-    expect(sent).toEqual([[30, "voip"], [120, "voip"], [210, "voip"]]);
+    expect(sent).toEqual([[30, why === "見送り" ? "alert" : "voip"], [120, "voip"], [210, "voip"]]);
   });
 
   const urgent = { ...a, mustToday: true };
