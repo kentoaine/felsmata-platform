@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
-import { projectSchedule } from "../../src/index.js";
+import { projectSchedule, tryChange } from "../../src/index.js";
 import { at, minute, window } from "../day-engine/fixtures.js";
-import { currentWeek, morning, replay, report } from "./friday.js";
+import { currentWeek, morning, replay, report, scenarios } from "./friday.js";
 import { changedMinutes, metrics, type Allocation } from "./metrics.js";
 
 const block = (actionId: string, start: number, minutes: number) => ({ actionId, ...window(start, minutes) });
@@ -33,6 +33,8 @@ it("水曜の余力低下と木曜朝に増えた予定に対応し、4工程を
   expect(result.metrics).toMatchObject({ onTime: true, buffer: 0 });
   expect(result.metrics.share).toBeLessThan(0.273);
   expect(result.metrics.peak).toBeLessThan(162);
+  expect(result.slack).toEqual([2, 2, 1, 0]);
+  expect(report.actions.map(a => a.after)).toEqual([[], ["report0"], ["report1"], ["report2"]]);
   expect(result.metrics.daily.reduce((a, b) => a + b)).toBe(510);
   expect(result.metrics.changes).toBeGreaterThan(0);
   const wednesday = morning(2, [report]).engine;
@@ -49,4 +51,29 @@ it("睡眠がふだんどおりの水曜よりも実際の水曜を軽くする"
     ...engine, days: engine.days.map((d, i) => ({ ...d, capacity: rested[i]?.capacity ?? d.capacity })),
   }));
   expect(currentWeek().metrics.daily[2]).toBeLessThan(control.metrics.daily[2] ?? 0);
+});
+
+it.each(scenarios.slice(1))("$name の週を再計画し、余白を保ったまま、実行した分と代替案の試算を分けて数える", scenario => {
+  const { metrics, executed, slack, offered, resolved } = currentWeek(scenario);
+  const overloaded = scenario.tasks.length === 2 && scenario.declineOn === 2;
+  expect(metrics.buffer).toBe(0);
+  expect(metrics.onTime).toBe(!overloaded);
+  expect(slack).toHaveLength(scenario.tasks.length === 2 ? 6 : 4);
+  expect(slack.every(d => d !== null && d >= 0)).toBe(true);
+  if (scenario.declineOn === 2) {
+    expect(executed[2]?.blocks).toEqual([]);
+    const trial = tryChange(morning(2, [report]).engine, { kind: "decline", taskId: report.id });
+    expect(trial.input.declined).toEqual(morning(2, [report], scenario).engine.declined);
+  }
+  for (let i = 0; i < 5; i++) {
+    const today = morning(i, scenario.tasks, scenario).engine.days[0];
+    if (scenario.noScores) expect(today?.capacity).toMatchObject({ source: "prior", uncertainty: 0.25 });
+    if (scenario.persistentDebt) expect(today?.capacity.basis).toContain("sleep_debt");
+  }
+  if (overloaded) {
+    expect([resolved, offered]).toEqual([2, 4]);
+    expect(metrics.daily.reduce((sum, m) => sum + m, 0)).toBeLessThan(780);
+  } else {
+    expect(metrics.daily.reduce((sum, m) => sum + m, 0)).toBe(scenario.tasks.length === 2 ? 780 : 510);
+  }
 });
