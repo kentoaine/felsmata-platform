@@ -277,6 +277,7 @@
 		EB7836622A9EAC1087A45543 /* SleepSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3E1819B92035B854681DA25 /* SleepSettings.swift */; };
 		EBFA49F9391E92281BC86C1E /* TasksView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C695226ECBB20E9C8FF1411 /* TasksView.swift */; };
 		EDE0A7D3FC96D9B9E46201D2 /* FocusRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62782E211BC73E42E09C6EF9 /* FocusRecoveryTests.swift */; };
+		EDFD28EA2B3DCD9933BE845C /* TaskQuestionConfirmation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8B0F41F3283079ACDCFB7F3 /* TaskQuestionConfirmation.swift */; };
 		EF16456E768109B9E2D994DA /* IntakeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945A6EEBEC2E4C2EFE0F1B09 /* IntakeSheet.swift */; };
 		EF415AE5E381310728062FFB /* WatchCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2831F33B0AC7155B2E3A9069 /* WatchCapture.swift */; };
 		F06938E9B241081E7BB57F53 /* TaskListingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AA4986F8E1D87528AB0DF9F /* TaskListingTests.swift */; };
@@ -535,6 +536,7 @@
 		A7EE7C9A8D1EF8C7250489A0 /* TaskStartPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskStartPicker.swift; sourceTree = "<group>"; };
 		A81447BA2EE8CDBA56AA7F89 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A8AEE3E346203FD4565813A8 /* TaskImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskImport.swift; sourceTree = "<group>"; };
+		A8B0F41F3283079ACDCFB7F3 /* TaskQuestionConfirmation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TaskQuestionConfirmation.swift; sourceTree = "<group>"; };
 		AB29F0C07A92E2C171F1710E /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		AD26305A445F49FFB218EE3E /* WatchModel+CaptureSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WatchModel+CaptureSync.swift"; sourceTree = "<group>"; };
 		AD47E4906ADA341A4C6056B3 /* MetricPersistenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetricPersistenceTests.swift; sourceTree = "<group>"; };
@@ -1055,6 +1057,7 @@
 				F1B9FA3CFBFD4D26724C2D19 /* TaskDetails.swift */,
 				846320221C0F54306C04D9BF /* TaskKindPicker.swift */,
 				DE4E7D9E7C78BBFD3B3A1FCD /* TaskNodeEditor.swift */,
+				A8B0F41F3283079ACDCFB7F3 /* TaskQuestionConfirmation.swift */,
 				A7EE7C9A8D1EF8C7250489A0 /* TaskStartPicker.swift */,
 				D54DB17676004BA91E246190 /* TaskStateChips.swift */,
 				1C695226ECBB20E9C8FF1411 /* TasksView.swift */,
@@ -1465,6 +1468,7 @@
 				25719D027AC23AC5C255B3A0 /* TaskListing.swift in Sources */,
 				B0553FE60104FC6562FC19DD /* TaskNodeEditor.swift in Sources */,
 				A312588D430BB1F722B66582 /* TaskPlanning.swift in Sources */,
+				EDFD28EA2B3DCD9933BE845C /* TaskQuestionConfirmation.swift in Sources */,
 				184FF4C2AE8FB307B26C7274 /* TaskStartPicker.swift in Sources */,
 				F4DF605C60F036A01DA3702E /* TaskStateChips.swift in Sources */,
 				B684E4FA523FE09EF83E7FFB /* TaskSwipe.swift in Sources */,

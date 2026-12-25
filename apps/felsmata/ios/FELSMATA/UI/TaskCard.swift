@@ -17,7 +17,6 @@ struct TaskCard: View {
 
     private var busy: Bool { store.editingTrees.contains(task.id) }
     private var canSwipe: Bool { !editingTitle && !busy }
-    private var openQuestion: String? { !isOpen && !task.isDone ? task.questions.first?.text : nil }
 
     private func perform(_ action: TaskSwipe.Action) {
         swipe.close()
@@ -135,7 +134,7 @@ struct TaskCard: View {
         .accessibilityActivationPoint(UnitPoint(x: 0.1, y: 0.5))
         .accessibilityValue([task.state.label, task.category, task.progress.total == 0 ? "行動なし" : task.progress.spoken]
             .filter { !$0.isEmpty }.joined(separator: "、"))
-        .accessibilityHint(isOpen ? "" : openQuestion.map { "詳細で回答できます。\($0)" } ?? "詳細を開く")
+        .accessibilityHint(isOpen ? "" : "詳細を開く")
         .accessibilityActions {
             if canSwipe {
                 Button(task.isDone ? "未完了に戻す" : "完了にする") { perform(.completion) }

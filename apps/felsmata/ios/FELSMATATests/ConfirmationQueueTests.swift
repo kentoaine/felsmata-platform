@@ -47,6 +47,36 @@ struct ConfirmationQueueTests {
         #expect(store.confirmations.count == count)
     }
 
+    @Test func aPlanningQuestionReplacesOnlyItsOwnTaskPrompt() throws {
+        let sample = try TaskDayPlanTests.sample()
+        let store = try #require(SampleData.store(server: SampleServer(now: sample.now)))
+        var task = sample.task
+        let first = TaskQuestion(id: UUID(), text: "どこから始める？", options: ["前半", "後半"])
+        let second = TaskQuestion(id: UUID(), text: "形式は？", options: ["文", "図"])
+        task.questions = [first, second]
+        store.tasks = [task]
+        store.plan = sample.plan
+        store.plan?.decision = DayDecision(question: .init(id: "task-\(first.id.uuidString)", text: first.text,
+            options: [.init(id: "first", label: "前半", outcome: "accept")], topic: .task, taskId: task.id))
+        #expect(store.confirmations.question != nil)
+        #expect(store.confirmations.taskPrompts.map(\.id) == [second.id])
+        #expect(store.confirmations.count == 2)
+        store.plan?.decision?.question = nil
+        #expect(store.confirmations.taskPrompts.map(\.id) == [first.id, second.id])
+        store.tasks[0].statusIsDone = true
+        #expect(store.confirmations.count == 0)
+    }
+
+    @Test func openingConfirmationsDismissesCoveringSheetsAndSelectsToday() throws {
+        let store = try #require(SampleData.store())
+        store.tab = .tasks
+        store.showsSettings = true
+        store.showsCapacity = true
+        store.openConfirmations()
+        #expect(store.tab == .home && store.showsConfirmations)
+        #expect(!store.showsSettings && !store.showsCapacity)
+    }
+
     @Test func teamDeferralIsLocalToOneOwnerAndOnePlanningDay() throws {
         let name = "team.defer.\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: name))

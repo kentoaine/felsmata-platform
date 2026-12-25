@@ -111,7 +111,7 @@ struct TodayConfirmations: View {
     }
 
     private func confirmationLink(_ count: Int) -> some View {
-        Button { store.showsConfirmations = true } label: {
+        Button(action: store.openConfirmations) {
             HStack(spacing: 10) {
                 Label("確認", systemImage: "tray.full")
                 Spacer(minLength: 4)

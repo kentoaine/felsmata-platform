@@ -28,6 +28,7 @@ struct ConfirmationsView: View {
                             .id(candidate.item.topic)
                     }
                     ForEach(queue.context) { item in ContextCard(item: item) }
+                    ForEach(queue.taskPrompts) { prompt in TaskQuestionConfirmation(prompt: prompt) }
                     if !queue.inbox.isEmpty {
                         heading("タスク候補", symbol: "tray")
                         VStack(spacing: 0) {

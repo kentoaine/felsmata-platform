@@ -125,7 +125,7 @@ private struct OnboardingFlow: View {
         if step != .agent {
             VStack(spacing: 4) {
                 if step.isFinal {
-                    let destination = store.tab == .tasks ? "タスクへ" : "ホームへ"
+                    let destination = store.tab == .tasks ? "タスクへ" : "今日へ"
                     PrimaryButton(step == .finish ? "設定を保存して\(destination)" : destination, symbol: "checkmark") {
                         save(startCall: false)
                     }

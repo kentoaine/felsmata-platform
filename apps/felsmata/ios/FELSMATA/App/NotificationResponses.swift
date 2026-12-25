@@ -44,8 +44,14 @@ extension AppModel {
         do { try await opened.loadProfileIfNeeded() } catch { return }
         guard store === opened, prompt.owner == opened.suggestionOwner,
               opened.maySuggest(prompt.start, at: opened.sources.now()) else { return }
-        if reaction != .declined { opened.tab = .home }
         opened.placeSuggestions.show(prompt)
-        if let reaction { await opened.respond(to: prompt, with: reaction) }
+        if let reaction {
+            if reaction == .accepted { opened.tab = .home }
+            await opened.respond(to: prompt, with: reaction)
+        } else if opened.confirmations.place?.id == prompt.id {
+            opened.openConfirmations()
+        } else {
+            opened.tab = .home
+        }
     }
 }

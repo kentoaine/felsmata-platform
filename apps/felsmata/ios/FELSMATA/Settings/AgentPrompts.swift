@@ -65,7 +65,7 @@ enum AgentRequest: String, CaseIterable {
 
     var detail: String {
         switch self {
-        case .context: "仕事の背景、先に必要な作業、期日を候補にします。「タスク」の「確認」で選んだものだけを計画に使います。"
+        case .context: "仕事の背景、先に必要な作業、期日を候補にします。「今日」の「確認」で選んだものだけを計画に使います。"
         case .preparation: "対応するAIに、依頼した一歩の資料を探してもらいます。選んだ要点とリンクだけをタスクに付けます。"
         }
     }

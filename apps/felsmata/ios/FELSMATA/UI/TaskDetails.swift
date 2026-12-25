@@ -11,7 +11,6 @@ struct TaskDetails: View {
     @State private var deleting: TaskNode?
     @State private var preparing: TaskNode?
     @State private var error: String?
-    @State private var answering: UUID?
     @State private var adjustment: String?
 
     private var tree: TaskTree { task.tree }
@@ -36,14 +35,6 @@ struct TaskDetails: View {
             if let error {
                 Text(error).font(.footnote).foregroundStyle(Theme.text2)
             }
-            if !task.isDone {
-                ForEach(task.questions) { question in
-                    TaskQuestionRow(question: question, sending: answering == question.id) { answer in
-                        apply(.answer(question.id, answer))
-                    }
-                    Divider().overlay(Theme.line)
-                }
-            }
             let next = nextID
             ForEach(tree.visibleRows(expanded: openGoals)) { row in
                 HStack(alignment: .center, spacing: 0) {
@@ -64,7 +55,7 @@ struct TaskDetails: View {
                     if tree.canAddAction(atParentDepth: 0) { addAction(parent: nil) }
                     Spacer(minLength: 0)
                     if !tree.unfinishedGoals.isEmpty { emptyHeadings }
-                    if store.editingTrees.contains(task.id), !task.questions.contains(where: { $0.id == answering }) {
+                    if store.editingTrees.contains(task.id) {
                         ProgressView()
                     }
                 }
@@ -267,72 +258,14 @@ struct TaskDetails: View {
     }
 
     private func apply(_ edit: TaskTreeEdit) {
-        guard answering == nil else { return }
-        if case let .answer(id, _) = edit { answering = id }
         error = nil
         Task {
-            defer { answering = nil }
             do {
                 try await store.editTree(edit, in: task.id)
-                switch edit {
-                case .decompose, .answer(_, .option): expanded = nil
-                default: break
-                }
+                if case .decompose = edit { expanded = nil }
             } catch {
-                if let answering {
-                    let pending = store.task(task.id)?.questions.contains { $0.id == answering } == true
-                    if !pending, case .answer(_, .option) = edit { expanded = nil }
-                    self.error = pending ? "送信を確認できません。もう一度押してください" : "質問が更新されました"
-                } else {
-                    self.error = TaskTreeEdit.message(for: error)
-                }
+                self.error = TaskTreeEdit.message(for: error)
             }
-        }
-    }
-}
-
-private struct TaskQuestionRow: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let question: TaskQuestion
-    let sending: Bool
-    let submit: (TaskQuestion.Answer) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            let layout = typeSize.isAccessibilitySize
-                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
-                : AnyLayout(HStackLayout(spacing: 8))
-            layout {
-                Text(verbatim: question.text)
-                    .font(.subheadline.bold())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if sending {
-                    ProgressView().frame(minWidth: 44, minHeight: 44).accessibilityLabel("送信中")
-                } else {
-                    Button { submit(.dismiss) } label: {
-                        Text("このまま進める")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.text2)
-                            .fixedSize()
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityHint("回答せずにこの質問を閉じます")
-                }
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { options }
-                VStack(alignment: .leading, spacing: 4) { options }
-            }
-            .font(.subheadline.weight(.semibold))
-        }
-        .padding(.bottom, 8)
-    }
-
-    private var options: some View {
-        ForEach(question.options.indices, id: \.self) { index in
-            TaskOptionChip(title: question.options[index]) { submit(.option(index)) }
-                .accessibilityHint(question.text)
         }
     }
 }

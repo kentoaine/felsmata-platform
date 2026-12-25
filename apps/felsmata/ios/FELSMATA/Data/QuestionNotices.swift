@@ -210,9 +210,6 @@ extension Store {
     func openQuestion(from request: UNNotificationRequest) {
         guard let id = questionNotices.question(in: request) else { return }
         questionNotices.respond(to: id, now: sources.now())
-        showsSettings = false
-        showsCapacity = false
-        tab = .home
-        showsConfirmations = true
+        openConfirmations()
     }
 }

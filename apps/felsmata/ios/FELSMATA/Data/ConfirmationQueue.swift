@@ -1,7 +1,15 @@
 import Foundation
 
 struct ConfirmationQueue {
+    struct TaskPrompt: Identifiable {
+        let taskID: UUID
+        let title: String
+        let question: TaskQuestion
+        var id: UUID { question.id }
+    }
+
     let question: DayDecision.Question?
+    let taskPrompts: [TaskPrompt]
     let place: PlaceSuggestion?
     let calls: [PendingReview]
     let introductions: [AgentIntroductionSession.Candidate]
@@ -15,7 +23,7 @@ struct ConfirmationQueue {
         let items = calls.reduce(0) { $0 + $1.items.count }
         let suggestions = introductions.reduce(0) { $0 + $1.exchange.remaining }
         let prompts = (question == nil ? 0 : 1) + (place == nil ? 0 : 1)
-        return items + suggestions + prompts + context.count + inbox.count + recordings.count + team.count + unsent.count
+        return items + suggestions + prompts + taskPrompts.count + context.count + inbox.count + recordings.count + team.count + unsent.count
     }
 
     @MainActor
@@ -23,6 +31,17 @@ struct ConfirmationQueue {
         let now = store.sources.now()
         let question = store.question
         self.question = question
+        let muted = store.mutedTasks(at: now)
+        let plannedPrompt = question.flatMap { prompt -> UUID? in
+            guard prompt.id.hasPrefix("task-") else { return nil }
+            return UUID(uuidString: String(prompt.id.dropFirst("task-".count)))
+        }
+        taskPrompts = store.tasks.flatMap { task -> [TaskPrompt] in
+            guard !task.questions.isEmpty, !task.isDone, !muted.contains(task.id) else { return [] }
+            return task.questions.filter { $0.id != plannedPrompt }.map {
+                TaskPrompt(taskID: task.id, title: task.title, question: $0)
+            }
+        }
         if question == nil, let prompt = store.placeSuggestions.current, prompt.owner == store.suggestionOwner,
            store.maySuggest(prompt.start, at: now) {
             let current = store.nowCard.piece
@@ -42,6 +61,13 @@ struct ConfirmationQueue {
 }
 
 extension Store {
+    func openConfirmations() {
+        showsSettings = false
+        showsCapacity = false
+        tab = .home
+        showsConfirmations = true
+    }
+
     var confirmations: ConfirmationQueue {
         var notices: [CaptureNotice] = []
         if let owner = database.owner, owner == profile?.userId, WatchLink.shared.captures.owner == owner {

@@ -91,10 +91,7 @@ extension Store {
         intake.receipts += 1
         if intake.presented == source {
             intake.presented = nil
-            if !needsOnboarding {
-                tab = .home
-                showsConfirmations = true
-            }
+            if !needsOnboarding { openConfirmations() }
         }
         await refreshPlan()
     }
