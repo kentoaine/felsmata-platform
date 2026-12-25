@@ -27,7 +27,10 @@ export const ringPolicy = {
   spacing: 45 * MINUTE, eventBuffer: 5 * MINUTE, ringSpan: MINUTE,
   eventLead: 30 * MINUTE, maxEventLead: HOUR, windDown: DEFAULT_PROFILE.windDownMinutes * MINUTE,
   expiry: 2 * MINUTE, outageHold: HOUR,
-  learning: { bandHours: [6, 9, 12, 17, 20], history: 28 * 24 * HOUR, minCalls: 3, lowAnswerRate: 1 / 3 },
+  learning: {
+    bandHours: [6, 9, 12, 17, 20], history: 28 * 24 * HOUR, maxRecords: 256, minCalls: 3, lowAnswerRate: 1 / 3,
+    observeAfter: 10 * MINUTE, startWindow: 30 * MINUTE,
+  },
 } as const;
 
 const id = z.uuid().toLowerCase();
@@ -230,10 +233,22 @@ export function startedAsAgreed(start: number, started: number, until = start + 
   return started >= start - NUDGE_EARLY_START_MS && started <= until;
 }
 
+export function plannedStarts(plan: LadderPlan, focus: readonly number[], zone: string) {
+  const seen = new Set<string>();
+  const first = [...plan.blocks].sort((a, b) => a.start - b.start).filter(({ actionId, start }) =>
+    !seen.has(actionId) && planDateFor(new Date(start).toISOString(), zone) === plan.date && seen.add(actionId));
+  const times = first.map(block => block.start);
+  const matches = new Map<number, number>();
+  for (const time of focus) {
+    const start = nearest(times, time);
+    if (start !== undefined && startedAsAgreed(start, time, start + ringPolicy.learning.startWindow)) matches.set(start, time);
+  }
+  return first.map(block => ({ ...block, startedAt: matches.get(block.start) }));
+}
+
 function deadlineImpact(block: LadderPlan["blocks"][number], plan: LadderPlan, timeZone: string) {
   const row = plan.outlooks.find(item => item.taskId === block.taskId);
   if (!row || !row.todayMinutes || row.dueAt <= block.start || row.outlook === "overdue" || row.outlook === "unknown") return;
-  if (planDateFor(new Date(block.start).toISOString(), timeZone) !== plan.date) return;
   const today = block.mustToday || planDateFor(new Date(row.dueAt).toISOString(), timeZone) === plan.date;
   if (today || row.outlook === "tight" || row.outlook === "short") return { today, dueAt: row.dueAt };
 }
@@ -245,15 +260,13 @@ export function placeNudges(
   if (rules.ladder) {
     const { plan, intensity = "normal" } = rules.ladder;
     if (!plan || plan.date !== planDateFor(new Date(now).toISOString(), rules.timeZone)) return [];
-    const seen = new Set<string>();
-    for (const block of [...plan.blocks].sort((a, b) => a.start - b.start)) {
+    for (const block of plannedStarts(plan, focusStarts, rules.timeZone)) {
       const { actionId, start } = block;
-      if (seen.has(actionId)) continue;
-      seen.add(actionId);
+      if (block.startedAt !== undefined) continue;
       const impact = deadlineImpact(block, plan, rules.timeZone);
       if (!impact || (block.agreed && !agreed.includes(start))) continue;
       const at = start + ringPolicy.intensity[intensity][impact.today ? "today" : "tight"];
-      if (at <= now || at >= impact.dueAt || focusStarts.some(time => startedAsAgreed(start, time, at))) continue;
+      if (at <= now || at >= impact.dueAt) continue;
       placed.push({ at, kind: "nudge", subject: { type: "action", actionId, start } });
     }
     return placed;

@@ -1,6 +1,6 @@
 import { addDays, atLocal, DEFAULT_PROFILE, localDate, localMinuteOfDay, planDateFor } from "@felsmata/rhythm";
 import { z } from "zod";
-import { allowsCall, ringPolicy, wakeAt, weekdayOf, type AnchorKind, type CallRules, type LadderPlan, type Placed } from "./call-rules";
+import { allowsCall, plannedStarts, ringPolicy, wakeAt, weekdayOf, type AnchorKind, type CallRules, type LadderPlan, type Placed } from "./call-rules";
 import type { Env } from "./env";
 import { askChoice, rateBand } from "./jev";
 
@@ -40,6 +40,7 @@ export interface StartRecord {
   actionId: string;
   at: number;
   started: boolean;
+  startedAt?: number;
   declined?: true;
   reason?: keyof typeof nextStep;
 }
@@ -54,6 +55,33 @@ export interface ContactRecord {
   response?: "answered" | "declined" | "missed";
 }
 
+export type RingResponse = NonNullable<ContactRecord["response"]>;
+export type NotStarted = Pick<StartRecord, "actionId" | "reason">;
+
+export function observeStarts(
+  plan: LadderPlan, starts: StartRecord[], focus: number[], now: number, zone: string, declined?: NotStarted,
+) {
+  const { history, maxRecords, observeAfter } = ringPolicy.learning;
+  const records = starts.filter(item => item.at > now - history);
+  const used = new Set(records.map(item => item.startedAt));
+  for (const { actionId, start, startedAt } of plannedStarts(plan, focus.filter(time => !used.has(time)), zone)) {
+    const dismissed = actionId === declined?.actionId;
+    if (!dismissed && startedAt === undefined && now < start + observeAfter) continue;
+    const existing = records.find(row => row.actionId === actionId && planDateFor(new Date(row.at).toISOString(), zone) === plan.date);
+    const entry = existing ?? { actionId, at: start, started: false };
+    if (startedAt !== undefined) {
+      entry.started = true;
+      entry.startedAt = startedAt;
+    }
+    if (dismissed) {
+      entry.declined = true;
+      if (declined.reason) entry.reason = declined.reason;
+    }
+    if (!existing) records.push(entry);
+  }
+  return records.slice(-maxRecords);
+}
+
 export function subjectKey({ kind, subject, at, date }: Placed): string {
   if (!subject) return `${kind}:${date ?? String(at)}`;
   switch (subject.type) {
@@ -61,6 +89,14 @@ export function subjectKey({ kind, subject, at, date }: Placed): string {
     case "before_event": return `event:${String(subject.start)}`;
     default: return `${subject.type}:${subject.date}`;
   }
+}
+
+export function handled(rules: CallRules, call: Placed, contacts: ContactRecord[], starts: StartRecord[]): boolean {
+  const subject = call.subject;
+  if (subject?.type === "action" && starts.some(item => item.actionId === subject.actionId && (item.started || item.declined)
+    && planDateFor(new Date(item.at).toISOString(), rules.timeZone) === rules.ladder?.plan?.date)) return true;
+  const key = subjectKey(call);
+  return contacts.some(item => item.key === key && item.state !== "failed");
 }
 
 export function planNotice(previous: LadderPlan | undefined, plan: LadderPlan, now: number): Placed | undefined {
@@ -117,10 +153,7 @@ export function decideRing(
   });
   if (!awake || rules.busy.some(span => (span.prepareAt ?? span.start) - eventBuffer < now + ringSpan
     && span.end + eventBuffer > now)) return "skip";
-  if (subject?.type === "action" && starts.some(item => item.actionId === subject.actionId && (item.started || item.declined)
-    && planDateFor(new Date(item.at).toISOString(), timeZone) === ladder.plan?.date)) return "skip";
-  const key = subjectKey(call);
-  if (contacts.some(item => item.key === key && item.state !== "failed")) return "skip";
+  if (handled(rules, call, contacts, starts)) return "skip";
   if (ladder.quietDate === date || subject?.type === "on_track") return "notify";
   if (subject?.type === "before_event" && (subject.covered || !voipDeviceId || voipDeviceId !== ladder.beforeEventDeviceId)) return "notify";
   const calls = contacts.filter(item => item.mode === "ring" && item.state === "accepted");

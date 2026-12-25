@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
+import { fakeDb, request, userId } from "./group-request";
 import { apns, DAY, env, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
@@ -34,7 +35,9 @@ async function setup(overrides: Parameters<typeof rules>[0] = {}, registered: st
     await object.alarm();
   };
   const types = () => apple.mock.calls.map(([, init]) => new Headers(init.headers).get("apns-push-type"));
-  return { ...state, apple, types, wake };
+  const bindings = { CALL_SCHEDULER: { idFromName: () => userId, get: () => object } };
+  const post = (path: string, body: object) => request("POST", "/v1/calls/" + path, body, { bindings });
+  return { ...state, apple, types, wake, post, bindings };
 }
 
 afterEach(() => {
@@ -124,6 +127,16 @@ describe("利用者ごとの予約と配信", () => {
     expect(types()).toEqual([]);
   });
 
+  it("開始報告1件を、隣り合う2つの行動で重複して数えない", async () => {
+    const later = { ...block, start: at(55), actionId: crypto.randomUUID() };
+    const { object, values } = await setup({ ladder: { plan: { ...plan, blocks: [block, later] } } });
+    vi.setSystemTime(at(30));
+    await object.focusStarted(at(30));
+    await object.focusStarted(at(30));
+    expect(values.get("starts")).toMatchObject([{ actionId, started: true }]);
+    expect(await object.scheduled()).toEqual([{ kind: "nudge", at: iso(65) }]);
+  });
+
   it("開始の促しは2分を超えて遅れたら捨て、同じ行動を移動しても2回は鳴らさない", async () => {
     const { object, types, wake } = await setup();
     await wake(43);
@@ -143,6 +156,63 @@ describe("利用者ごとの予約と配信", () => {
     await wake(40);
     await wake(60);
     expect(types()).toEqual([]);
+  });
+});
+
+describe("本人の操作", () => {
+  it.each([
+    ["too_big", "split"], ["wrong_place", "suggest_place"], ["unclear", "rephrase"],
+    ["low_capacity", "redistribute"], ["interrupted", "keep"], [undefined, "keep"],
+  ])("今はしない。理由 %s は %s を1度だけ記録し、再同期後も着信しない", async (reason, next) => {
+    const { object, values, post, wake } = await setup();
+    vi.setSystemTime(at(30));
+    const db = fakeDb();
+    for (let i = 0; i < 2; ++i) {
+      const response = await post("not-started", { actionId, reason });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ next });
+    }
+    expect(db).not.toHaveBeenCalled();
+    expect(values.get("starts")).toMatchObject([{ actionId, started: false, declined: true, ...(reason ? { reason } : {}) }]);
+    await object.setRules(rules(active));
+    expect(await object.scheduled()).toEqual([]);
+    const apple = apns(200);
+    await wake(40);
+    expect(apple).not.toHaveBeenCalled();
+  });
+
+  it("予定にない行動や自由文を記録しない", async () => {
+    const { post, values } = await setup();
+    fakeDb();
+    expect((await post("not-started", { actionId, reason: "自由文" })).status).toBe(400);
+    expect((await post("not-started", { actionId, title: "自由文" })).status).toBe(400);
+    expect((await post("not-started", { actionId: crypto.randomUUID(), reason: "wrong_place" })).status).toBe(404);
+    expect((await post("ring-response", { callId: crypto.randomUUID(), response: "declined" })).status).toBe(404);
+    expect(values.has("starts")).toBe(false);
+  });
+
+  it.each(["answered", "declined", "missed", undefined])("未着手の電話に対する %s と開始を別に数え、次の着信を選ぶ", async response => {
+    const { apple, object, values, wake, post } = await setup({ busy: [{ start: iso(140), end: iso(150) }] });
+    await wake(40);
+    const body = apple.mock.calls[0]?.[1].body;
+    if (typeof body !== "string") throw new Error("missing_voip");
+    const { callId } = JSON.parse(body) as { callId: string };
+    const db = fakeDb();
+    if (response) {
+      const result = await post("ring-response", { callId, response });
+      expect(result.status).toBe(204);
+    }
+    expect(db).not.toHaveBeenCalled();
+    expect(values.get("starts")).toMatchObject([{ actionId, started: false }]);
+    if (response === "answered") {
+      vi.setSystemTime(at(41));
+      await object.focusStarted(at(41));
+      expect(values.get("starts")).toMatchObject([{ actionId, started: true }]);
+    }
+    const push = apns(200);
+    await wake(110);
+    expect(push).toHaveBeenCalledOnce();
+    expect(new Headers(push.mock.calls[0]?.[1].headers).get("apns-push-type")).toBe(response === "answered" ? "voip" : "alert");
   });
 });
 

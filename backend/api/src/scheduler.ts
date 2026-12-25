@@ -9,7 +9,10 @@ import {
 } from "./call-rules";
 import type { Env } from "./env";
 import type { CallKind } from "./models";
-import { chooseRing, decideRing, planNotice, subjectKey, type ContactRecord, type RingDecision, type StartRecord } from "./ring-decision";
+import {
+  chooseRing, decideRing, handled, observeStarts, planNotice, subjectKey,
+  type ContactRecord, type NotStarted, type RingDecision, type RingResponse, type StartRecord,
+} from "./ring-decision";
 import { confirmMissed, settleAnswer, slotFor, type MissedCall, type MissedRule, type RingHistory } from "./ring-history";
 import { logUpstreamStatus } from "./upstream-log";
 
@@ -256,6 +259,41 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now);
   }
 
+  async notStarted(input: NotStarted): Promise<boolean> {
+    const now = Date.now();
+    const rules = await this.rules();
+    const plan = rules?.ladder?.plan;
+    if (!rules || !plan || plan.date !== planDateFor(new Date(now).toISOString(), rules.timeZone)
+      || !plan.blocks.some(block => block.actionId === input.actionId)) return false;
+    await this.replan(await this.kept(now), now, input);
+    return true;
+  }
+
+  async ringResponse(callId: string, response: RingResponse): Promise<boolean> {
+    return this.saveResponse({ callId }, response);
+  }
+
+  private async saveResponse(target: { callId: string } | { kind: CallKind }, response: RingResponse) {
+    return this.ctx.storage.transaction(async txn => {
+      const contacts = await txn.get<ContactRecord[]>("contacts");
+      const now = Date.now();
+      const item = contacts?.slice().reverse().find(row => row.mode === "ring" && row.state !== "failed"
+        && ("callId" in target ? row.callId === target.callId : row.kind === target.kind && now < row.at + ringPolicy.ringSpan));
+      if (!item) return false;
+      if (item.response && response !== "declined") return true;
+      item.response = response;
+      if (item.state === "uncertain") item.state = "accepted";
+      await txn.put("contacts", contacts);
+      const history = await txn.get<RingHistory>("history");
+      if (history?.pending?.at === item.at && history.pending.kind === item.kind) {
+        if (response !== "answered") history.pending.until = now;
+        settleAnswer(history, now, response === "answered" ? history.pending.kind : undefined);
+        await txn.put("history", history);
+      }
+      return true;
+    });
+  }
+
   /** サインアウトした端末から、この利用者への着信をすべて外す。 */
   async clear(): Promise<void> {
     await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
@@ -281,6 +319,7 @@ export class CallScheduler extends DurableObject<Env> {
 
   /** 鳴らし直しを取り消し、質問する未応答を一つの通話にだけ渡す。 */
   async answered(kind: CallKind): Promise<MissedCall | undefined> {
+    if (kind !== "manual") await this.saveResponse({ kind }, "answered");
     if (kind === "nudge") return;
     const missed = await this.ctx.storage.transaction(async (txn) => {
       const sending = await txn.get<MissedCall>("delivering");
@@ -458,12 +497,12 @@ export class CallScheduler extends DurableObject<Env> {
       const contacts = await txn.get<ContactRecord[]>("contacts") ?? [];
       if (result === undefined) {
         const recent = contacts.filter(item => item.at > contact.at - ringPolicy.learning.history);
-        await txn.put("contacts", [...recent, contact].slice(-256));
+        await txn.put("contacts", [...recent, contact].slice(-ringPolicy.learning.maxRecords));
         return;
       }
       const item = contacts.find(row => row.callId === contact.callId);
       if (!item) return;
-      if (result?.ok) item.state = "accepted";
+      if (result?.ok || item.response) item.state = "accepted";
       else if (result && result.reason === "Cancelled") {
         await txn.put("contacts", contacts.filter(row => row !== item));
         return;
@@ -571,15 +610,20 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /** 試しの着信と鳴らし直しは残し、朝・夜・声かけは規則から、合意した時刻の電話は合意と集中の記録から置き直す。 */
-  private async replan(kept: Stored[], now: number): Promise<void> {
-    if (!(await this.permission()).enabled) return this.save(kept.filter(call => call.test));
+  private async replan(kept: Stored[], now: number, declined?: NotStarted): Promise<void> {
+    const { enabled } = await this.permission();
+    if (!enabled && !declined) return this.save(kept.filter(call => call.test));
     const rules = await this.rules();
+    const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
+    const plan = rules?.ladder?.plan;
+    const starts = rules && plan ? observeStarts(plan, await this.ctx.storage.get<StartRecord[]>("starts") ?? [],
+      focusStarts, now, rules.timeZone, declined) : [];
+    if (starts.length) await this.ctx.storage.put("starts", starts);
+    if (!enabled) return;
     const done = (await this.ctx.storage.get<Done>("done")) ?? {};
     const agreed = (await this.ctx.storage.get<number[]>("agreed")) ?? [];
-    const focusStarts = (await this.ctx.storage.get<number[]>("focusStarts")) ?? [];
     const remaining = kept.flatMap((call) => {
       if (call.test) return [call];
-      const plan = rules?.ladder?.plan;
       if (call.subject?.type === "on_track") return plan?.date === call.subject.date && plan.outlooks.length
         && plan.outlooks.every(row => row.outlook === "ok") ? [call] : [];
       if (call.subject?.type === "at_risk") return plan?.date === call.subject.date
@@ -592,8 +636,10 @@ export class CallScheduler extends DurableObject<Env> {
       }
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
-    const nudges = placeNudges(this.nudgeRules(rules), agreed, focusStarts, now, await this.sentNudges(now));
-    await this.save([...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges]);
+    const nudges = placeNudges(this.nudgeRules(rules), agreed, plan ? [] : focusStarts, now, await this.sentNudges(now));
+    const contacts = rules?.ladder ? await this.ctx.storage.get<ContactRecord[]>("contacts") ?? [] : [];
+    const calls: Stored[] = [...remaining, ...(rules ? planCalls(rules, now, done) : []), ...nudges];
+    await this.save(calls.filter(call => call.test || !rules?.ladder || !handled(rules, call, contacts, starts)));
   }
 
   private nudgeRules(rules: CallRules | undefined) {
