@@ -161,6 +161,17 @@ describe("短い電話の着信データ", () => {
     });
   });
 
+  it("配信前の再同期で対象が消えたら別の締切が危なくても古い ID を送らない", async () => {
+    const overdue = { ...outlook, taskId: other, outlook: "overdue" as const };
+    const { object, apple, wake } = await setup();
+    const sync = (outlooks: LadderPlan["outlooks"]) =>
+      object.setRules(rules({ ...active, ladder: { ...active.ladder, plan: { ...plan, outlooks } } }));
+    await sync([{ ...outlook, outlook: "short" }, overdue]);
+    await sync([overdue]);
+    await wake(0);
+    expect(JSON.parse(voip(apple))).toEqual({ ...base, kind: "checkin", expiresAt: iso(1), shortCallKind: "at_risk" });
+  });
+
   it.each(["未申告", "別の端末", "端末 ID なし"])("%s の場合は従来の促しの JSON をそのまま送る", async why => {
     const { object, apple, wake } = await setup(why === "未申告" ? { ladder: { plan } } : {}, why === "別の端末" ? other : deviceId);
     if (why === "端末 ID なし") await object.setDevice(token, "production");
