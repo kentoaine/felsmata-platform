@@ -19,7 +19,11 @@ export function restates(body: string, utterances: readonly string[]) {
     if (claim === source + "ところ" && /[うくぐすつぶむる]$/u.test(source)) return true;
     if (source.endsWith(claim)) {
       const prefix = source.slice(0, -claim.length);
-      return claim.length >= 3 && /[はがのをにで、,]$/u.test(prefix) && !qualification.test(prefix);
+      if (qualification.test(prefix)) return false;
+      if (prefix.endsWith("の")) return actions.test(prefix.slice(0, -1));
+      if (!/[はが]$/u.test(prefix)) return false;
+      return /^(?:進|すす|終わ|おわ|始ま|残|のこ|決ま|止ま|でき|出来|足り)/u.test(claim)
+        && !/[はがをにで、,]/u.test(claim);
     }
     const topic = claim.replace(/な$/u, "");
     return noun.test(topic) && source.startsWith(topic + "を") && !qualification.test(source.slice(topic.length));
@@ -50,7 +54,7 @@ function questionPart(text: string, heard: readonly string[], results: readonly 
 }
 
 const questionWord = /^(?:どういう|どうやって|どうして(?!いく|ほしい)|どちら|どっち|どんな|どの|どこ|どれ|だれ|誰|何|なにか?|いつ|なんで|どう)/u;
-const subject = /^(?:これ|それ|そう|その|いま|今|先|最初|最後|一番|いちばん|一人|一緒|一歩|一旦|一応|ほんと|ほか|続き|自分|相手|気持ち|気|手|部分|場所|理由|方法|作業|順番|内容|意味|時間|感じ|話|ころ|頃|くらい|あたり|へん|ところ|ふう|こと|あと|もう少し)/u;
+const subject = /^(?:これ|それ|そう|その|いま|今|先|次|つぎ|最初|最後|一番|いちばん|一人|一緒|一歩|一旦|一応|ほんと|ほか|続き|自分|相手|気持ち|気|手|部分|場所|理由|方法|作業|順番|内容|意味|時間|感じ|話|ころ|頃|くらい|あたり|へん|ところ|ふう|こと|あと|もう少し)/u;
 const particle = /^(?:って|から|まで|なら|[はがのをにでとへも])/u;
 const sourceWord = /^(?:[\p{Script=Han}々]+(?:[きしみめえげりけ](?=[はがのをにでとへも]))?|[\p{Script=Katakana}ー]+)/u;
 
@@ -59,7 +63,7 @@ const predicates = [
   /^(?:する|したい|した|していく|しとる|してる|してほしい|しておく|しやすい|やる|やりたい|やりやすい|やった|やってみたい|やっとる|できる|できそう|できた|できてる|できとる)$/u,
   /^(?:始め|はじめ|進め|すすめ|決め|きめ|変え|考え|つなげ|手をつけ|伝え|見せ|終え|分け)(?:る|た|たい|そう|とる|てる|やすい|られそう|られた)$/u,
   /^(?:(?:終|お|変)わ(?:る|った|っとる|ってる|りそう)|(?:進|すす)(?:む|んだ|んどる|んでる|まんと思う)|(?:止ま|残|のこ|困|かか|掛か|引っかか|ひっかか|とりかか|取りかか|気にな)(?:る|った|ってる|っとる|りそう))$/u,
-  /^(?:(?:聞|書)(?:く|いた|きたい|けばよさそう)|話(?:す|したい|せる|せそう)|読(?:む|んだ|みたい)|作(?:る|った|っとく|りたい)|選(?:ぶ|んだ|びたい|べた|べそう)|見直(?:す|したい)|動か(?:す|したい)|優先したい|急ぐ)$/u,
+  /^(?:(?:聞|書)(?:く|いた|けた|けそう|きたい|けばよさそう)|話(?:す|したい|せる|せそう)|読(?:む|んだ|めた|めそう|みたい)|(?:作|送)(?:る|った|れた|れそう|りたい)|作っとく|選(?:ぶ|んだ|びたい|べた|べそう)|見直(?:す|したい)|動か(?:す|したい)|優先したい|急ぐ)$/u,
   /^(?:あった|ある|なる|なった|なりそう|分かる|迷っとる|迷ってる|思う|思った|感じた|感じる|足りん|しっくりこん|難しい|難しかった|よさそう|うれしい|重い|軽い|近い|助かる)$/u,
 ];
 const modifier = /^(?:あれば|あると|分かれば|決めたら|できたら|終わったら|なったら|終わりに|見せる|やるのが|したい|やりたい|伝えたい|困っとる|困ってる|うまくいかんかった|引っかかる|ひっかかる|重い|近い|足りん)/u;
@@ -103,8 +107,8 @@ export function closedQuestion(text: string, utterances: readonly string[], titl
       rest = rest.slice(marker[0].length);
       continue;
     }
-    const [word] = rest.match(written) ?? [];
-    if (!word || !rest.startsWith(word)) return false;
+    const word = sourceWord.exec(rest)?.[0] ?? rest.match(written)?.[0];
+    if (!word || !rest.startsWith(word) || !sources.some(source => source.includes(word))) return false;
     rest = rest.slice(word.length);
     if (/^(?:する|し|でき)/u.test(rest) && !actions.test(word)) return false;
   }

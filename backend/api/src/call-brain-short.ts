@@ -5,7 +5,7 @@ import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
 import { compact } from "./placement-rule";
 
-const farewell = /^(?:うん|はい|じゃあ?|ありがとう)*(?:またね|じゃあ?ね|じゃあ?また|また(?:あと|後)でね|さようなら|おやすみ(?:なさい)?|バイバイ|ばいばい)(?:うん|じゃあ?|ありがとう)*$/u;
+const farewell = /^(?:うん|はい|(?:それ)?じゃあ?|ありがとう)*(?:またね|じゃあ?ね|じゃあ?また|また(?:あと|後)でね|さようなら|おやすみ(?:なさい)?|バイバイ|ばいばい)(?:うん|じゃあ?|ありがとう)*$/u;
 const endPhone = /^(?:(?:この)?(?:電話|通話)(?:を|は)?(?:もう|そろそろ)?(?:切る|切ります|切って|切りたい|終える|終えて|終わる|終わりたい|終わりにし(?:て|たい|よう)|終了して)|切って|切るね)(?:ね|よ|ください|です|くれる\??|もらえる\??)?$/u;
 
 export function wantsToEnd(text: string) {
@@ -57,7 +57,8 @@ export async function shortTurn(answer: Answer) {
     closeShort(answer);
     return;
   }
-  const text = shortReply(history.latest);
+  const index = call.tasks.findIndex(t => t.id === call.plan?.focus);
+  const text = shortReply(history.latest, call.tasks[index]?.title);
   const { asked } = history;
   if (wantsToEnd(history.latest)) {
     closeShort(answer);
@@ -125,7 +126,6 @@ export async function shortTurn(answer: Answer) {
     answer.say(TIME_QUESTION);
     return;
   }
-  const index = call.tasks.findIndex(t => t.id === call.plan?.focus);
   if (index >= 0 && requested) {
     await answer.use("try_plan", { task: "t" + String(index + 1), kind: "postpone" }, requested);
     return;
