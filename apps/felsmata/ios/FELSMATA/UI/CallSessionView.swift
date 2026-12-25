@@ -185,7 +185,7 @@ struct CallSessionView: View {
                 .multilineTextAlignment(.center)
             }
             Spacer()
-            RoundButton(symbol: "xmark", label: "閉じる") { store.activeCall = nil }
+            RoundButton(symbol: "xmark", label: "閉じる") { store.closeCall(session) }
                 .frame(height: 88)
         }
         .frame(maxWidth: .infinity)
@@ -252,7 +252,8 @@ struct CallSessionView: View {
             }
 
             Button(!canApply || session.selectionLocked ? "閉じる" : "しない") {
-                store.activeCall = nil
+                guard store.activeCall === session else { return }
+                store.closeCall(session)
                 Task { await session.skipAll() }
             }
                 .font(.system(size: 14, weight: .semibold))

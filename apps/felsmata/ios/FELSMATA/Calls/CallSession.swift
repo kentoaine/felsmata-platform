@@ -88,7 +88,7 @@ final class CallSession: Identifiable {
 
     func owns(callKitID id: UUID) -> Bool { callKitID == id }
 
-    func start(requestMicrophone: () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) async {
+    func start(requestMicrophone: () async -> Bool) async {
         let started = ContinuousClock.now
         scheduleShortEnd(started: started)
         var stage = CallStartStage.microphone

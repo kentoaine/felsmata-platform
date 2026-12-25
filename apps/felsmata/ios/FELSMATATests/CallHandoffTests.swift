@@ -65,6 +65,7 @@ struct CallHandoffTests {
         state.answerCall(invitation, id: id)
         #expect(state.activeCall?.owns(callKitID: id) == true)
         await summary.value
+        state.closeCall(previous)
         #expect(state.activeCall?.owns(callKitID: id) == true)
         #expect(previous.phase == .review)
         #expect(state.confirmations.calls.flatMap(\.items).map(\.id) == review.items.map(\.id))

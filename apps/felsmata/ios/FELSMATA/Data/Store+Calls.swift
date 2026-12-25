@@ -100,8 +100,17 @@ extension Store {
     }
 
     func answerCall(_ invitation: CallInvitation, id: UUID) {
-        guard activeCall == nil, !schedulingStopped else { return CallKitService.shared.end(id) }
+        guard !schedulingStopped else { return CallKitService.shared.end(id) }
+        switch activeCall?.phase {
+        case .connecting, .talking: return CallKitService.shared.end(id)
+        case .review, .failed, .wrappingUp: activeCall = nil
+        case nil: break
+        }
         beginCall(CallSession(kind: invitation.kind, store: self, callKitID: id, invitation: invitation), incoming: true)
+    }
+
+    func closeCall(_ session: CallSession) {
+        if activeCall === session { activeCall = nil }
     }
 
     func startCall(_ kind: CallKind = .manual) {
@@ -119,7 +128,7 @@ extension Store {
         callFeedback = (session.id, outcome)
         activeCall = session
         Task { await updateQuestionNotice() }
-        Task { await session.start() }
+        Task { await session.start(requestMicrophone: sources.requestMicrophone) }
     }
 
     func resumeCall(_ record: TranscriptRecord) {
