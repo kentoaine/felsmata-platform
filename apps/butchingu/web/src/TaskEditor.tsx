@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { statusLabels, type Member, type Task, type TaskPatch, type TaskRepository, type TaskType } from "./tasks";
+import { canEditTask, statusLabels, type Member, type Task, type TaskPatch, type TaskRepository, type TaskType } from "./tasks";
 
 interface Props {
   task?: Task; kind: Task["kind"]; groupId: string; userId: string; readOnly?: boolean; pendingRequest?: boolean;
@@ -33,24 +33,40 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   const [start, setStart] = useState(task?.startAt ?? "");
   const [due, setDue] = useState(task?.dueAt ?? "");
   const [assigned, setAssigned] = useState(task?.assigneeIds ?? []);
+  const [deleting, setDeleting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [planFailed, setPlanFailed] = useState(false);
-  const member = members.find(person => person.id === userId);
-  const active = Boolean(member && !readOnly);
-  const manage = active && (!saved || saved.createdBy === userId || (kind === "team" && member?.role === "owner"));
-  const canStatus = manage || (active && kind === "team" && saved?.assigneeIds.includes(userId));
-  const sharedToGroup = saved?.linkDirection === "to_group";
-  const canEditDates = manage && !sharedToGroup;
-  const canAssign = active && kind === "team" && !sharedToGroup;
-  const canPlan = active && saved?.kind === "team" && saved.status !== "done" && saved.assigneeIds.includes(userId);
+  const member = readOnly ? undefined : members.find(person => person.id === userId);
+  const canEdit = saved ? canEditTask(saved, member) : Boolean(member);
+  const canStatus = canEdit || Boolean(member && (saved?.createdBy === userId || (kind === "team" && saved?.assigneeIds.includes(userId))));
+  const canAssign = member && kind === "team" && saved?.linkDirection !== "to_group";
+  const canPlan = member && saved?.kind === "team" && saved.status !== "done" && saved.assigneeIds.includes(userId);
   const alreadyPlanned = Boolean(saved?.linkedFmTaskId);
   const reversed = Boolean(start && due && start > due);
   const tooLong = [...title.trim()].length > 120;
   const valid = title.trim() !== "" && !tooLong && typeId !== "" && !reversed;
   function close() {
+    if (deleting) {
+      setDeleting(false);
+      setError("");
+      return;
+    }
     if (saved && saved !== task) onSaved(saved.kind);
     else onClose();
+  }
+  async function remove() {
+    if (!saved || !canEdit || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await repository.remove(groupId, saved.id);
+      onSaved(saved.kind);
+    } catch {
+      setError("タスクを削除できませんでした。もう一度お試しください。");
+    } finally {
+      setBusy(false);
+    }
   }
   async function plan() {
     if (!canPlan || busy || alreadyPlanned) return;
@@ -67,7 +83,7 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (busy || !valid || !(manage || canStatus || canAssign)) return;
+    if (busy || !valid || !(canStatus || canAssign)) return;
     setBusy(true);
     setError("");
     let current = saved;
@@ -80,8 +96,12 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
       }
       const patch: TaskPatch = {};
       if (canStatus && current.status !== status) patch.status = status;
-      if (canEditDates && (current.startAt ?? "") !== start) patch.startAt = start || null;
-      if (canEditDates && (current.dueAt ?? "") !== due) patch.dueAt = due || null;
+      if (canEdit) {
+        if (current.title !== title.trim()) patch.title = title.trim();
+        if (current.typeId !== typeId) patch.typeId = typeId;
+        if ((current.startAt ?? "") !== start) patch.startAt = start || null;
+        if ((current.dueAt ?? "") !== due) patch.dueAt = due || null;
+      }
       if (Object.keys(patch).length) {
         await repository.update(groupId, current.id, patch);
         current = { ...current, ...patch };
@@ -105,18 +125,27 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
     event.preventDefault();
     if (!busy) close();
   }}>
-    <form onSubmit={event => void save(event)}>
-      <h2 id="task-editor-title">{saved?.title ?? "タスクを追加"}</h2>
+    <h2 id="task-editor-title">{deleting ? "タスクを削除しますか" : saved?.title ?? "タスクを追加"}</h2>
+    {deleting && saved ? <fieldset className="task-fields" disabled={busy}>
+      <strong>{saved.title}</strong>
+      <p>グループから削除します。この操作は取り消せません。</p>
+      {pendingRequest && <small>返答待ちの依頼も取り消されます。</small>}
+      {error && <p role="alert">{error}</p>}
+      <div className="task-actions">
+        <button type="button" autoFocus onClick={close}>戻る</button>
+        <button type="button" onClick={() => void remove()}>削除する</button>
+      </div>
+    </fieldset> : <form onSubmit={event => void save(event)}>
       <fieldset className="task-fields" disabled={busy}>
-        {saved ? <p>{kind === "team" ? "チーム" : "個人"} · {types.find(type => type.id === typeId)?.name}</p> : <>
+        {canEdit ? <>
           <label>題名<input required value={title} onChange={event => setTitle(event.target.value)} aria-invalid={tooLong} /></label>
           {tooLong && <small role="alert">題名は120字以内で入力してください。</small>}
-          <Choices label="区分" value={kind} change={setKind} options={{ team: "チーム", personal: "個人" }} />
+          {!saved && <Choices label="区分" value={kind} change={setKind} options={{ team: "チーム", personal: "個人" }} />}
           <Choices label="種類" value={typeId} change={setType} options={Object.fromEntries(types.map(type => [type.id, type.name]))} />
-        </>}
+        </> : <p>{kind === "team" ? "チーム" : "個人"} · {types.find(type => type.id === typeId)?.name}</p>}
         <div className="task-dates">
-          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEditDates} onChange={event => setStart(event.target.value)} /></label>
-          <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEditDates} onChange={event => setDue(event.target.value)} /></label>
+          <label>開始日<input type="date" value={start} max={due || undefined} disabled={!canEdit} onChange={event => setStart(event.target.value)} /></label>
+          <label>期限<input type="date" value={due} min={start || undefined} disabled={!canEdit} onChange={event => setDue(event.target.value)} /></label>
         </div>
         {reversed && <small role="alert">開始日は期限以前の日付を選んでください。</small>}
         {pendingRequest && !readOnly && <small>返答待ちの依頼があります。担当を決めるかタスクを変更して保存すると、この依頼は取り消されます。</small>}
@@ -134,10 +163,11 @@ export function TaskEditor({ task, kind: initialKind, groupId, userId, members, 
           </div>)}
         {error && <p role="alert">{error}</p>}
         <div className="task-actions">
+          {saved && canEdit && <button type="button" className="task-delete" onClick={() => { setError(""); setDeleting(true); }}>削除</button>}
           <button type="button" onClick={close}>{saved ? "閉じる" : "やめる"}</button>
-          {(manage || canStatus || canAssign) && <button className="primary" disabled={!valid}>{saved ? "保存" : "追加する"}</button>}
+          {(canStatus || canAssign) && <button className="primary" disabled={!valid}>{saved ? "保存" : "追加する"}</button>}
         </div>
       </fieldset>
-    </form>
+    </form>}
   </dialog>;
 }

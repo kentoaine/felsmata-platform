@@ -18,13 +18,14 @@ export interface TaskData {
   requests?: ReadonlyMap<string, TaskRequest>;
 }
 export type TaskDraft = Pick<Task, "kind" | "title" | "typeId" | "startAt" | "dueAt">;
-export type TaskPatch = Partial<Pick<Task, "status" | "startAt" | "dueAt">>;
+export type TaskPatch = Partial<Pick<Task, "title" | "typeId" | "status" | "startAt" | "dueAt">>;
 export interface TaskRepository {
   load(groupId: string): Promise<TaskData>;
   share(groupId: string, fmTaskId: string): Promise<void>;
   unshare(groupId: string, groupTaskId: string): Promise<void>;
   create(groupId: string, draft: TaskDraft): Promise<string>;
   update(groupId: string, taskId: string, patch: TaskPatch): Promise<void>;
+  remove(groupId: string, taskId: string): Promise<void>;
   plan(groupId: string, taskId: string): Promise<string>;
   suggestDistribution(groupId: string): Promise<TaskSuggestion[]>;
   requestTask(groupId: string, request: TaskRequest): Promise<void>;
@@ -32,6 +33,8 @@ export interface TaskRepository {
   assign(groupId: string, taskId: string, userId: string, selected: boolean, options?: { ifUnassigned: boolean }): Promise<void>;
 }
 export const assignees = (task: Task) => task.kind === "personal" ? [task.createdBy] : task.assigneeIds;
+export const canEditTask = (task: Task, member?: Member) => Boolean(member && task.linkDirection !== "to_group"
+  && (task.createdBy === member.id || (task.kind === "team" && member.role === "owner")));
 export const canDistribute = (task: Task, groupId: string) => task.groupId === groupId && task.kind === "team"
   && task.linkDirection !== "to_group" && task.status !== "done" && !task.assigneeIds.length;
 // TODO(Q1): プロフィールの共有範囲が決まったら、共有できる表示名を使う。
@@ -111,7 +114,12 @@ export const taskRepository: TaskRepository = {
     return (await readJson(apiRequest(`${groupPath(groupId)}/tasks`, json("POST", body)), created)).id;
   },
   async update(groupId, taskId, patch) {
-    await apiRequest(taskPath(groupId, taskId), json("PATCH", { status: patch.status, start_at: patch.startAt, due_at: patch.dueAt }));
+    await apiRequest(taskPath(groupId, taskId), json("PATCH", {
+      title: patch.title, type_id: patch.typeId, status: patch.status, start_at: patch.startAt, due_at: patch.dueAt,
+    }));
+  },
+  async remove(groupId, taskId) {
+    await apiRequest(taskPath(groupId, taskId), { method: "DELETE" });
   },
   async plan(groupId, taskId) {
     const response = apiRequest(`${taskPath(groupId, taskId)}/plan`, { method: "POST" });

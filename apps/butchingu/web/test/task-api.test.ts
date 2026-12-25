@@ -53,6 +53,17 @@ it("作成・期限の解除・担当の追加と解除を PR2 の個別の経�
   ]);
 });
 
+it("題名と種類の変更、削除は選んだグループのタスクに限る", async () => {
+  request.mockResolvedValue(new Response(null, { status: 204 }));
+  await repo.update("g/1", "t/1", { title: "資料を読む", typeId: "docs" });
+  await repo.remove("g/1", "t/1");
+  const path = "/v1/groups/g%2F1/tasks/t%2F1";
+  expect(request.mock.calls.map(([url, init]) => [url, init?.method, init?.body])).toEqual([
+    [path, "PATCH", JSON.stringify({ title: "資料を読む", type_id: "docs" })],
+    [path, "DELETE", undefined],
+  ]);
+});
+
 it("選んだチームタスクを POST し、作成した本人のタスク ID を返す", async () => {
   request.mockResolvedValueOnce(Response.json({ fm_task_id: "inbox-task" }, { status: 201 }));
   expect(await repo.plan("g", "t")).toBe("inbox-task");

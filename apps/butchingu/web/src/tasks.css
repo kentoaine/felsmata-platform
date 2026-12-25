@@ -98,6 +98,9 @@
 .task-editor { width: min(540px, calc(100% - 32px)); max-height: 90dvh; padding: 24px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-card); }
 .task-editor::backdrop { background: color-mix(in srgb, var(--bg) 72%, transparent); }
 .task-editor h2, .task-editor label { overflow-wrap: anywhere; }
+.task-editor .task-fields > strong { overflow-wrap: anywhere; }
+.task-editor .task-actions button { min-height: 44px; }
+.task-editor .task-actions .task-delete { margin-inline-end: auto; }
 .task-editor h2 { font-size: var(--title); margin-bottom: 16px; }
 .task-editor fieldset, .share-options { border: 0; padding: 0; margin: 0; min-width: 0; }
 .task-fields, .task-fields > label, .task-dates label { display: grid; gap: 6px; }
