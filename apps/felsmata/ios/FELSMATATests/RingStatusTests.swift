@@ -213,6 +213,27 @@ struct AppModelVoipTokenTests {
         #expect(await server.deviceIDs == [nil, store.callPrompts.deviceId, nil])
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func coldRegistrationDoesNotEraseAnOptedInDeviceBeforeReadingTheProfile(rings: Bool, offline: Bool) async throws {
+        let server = VoipDeviceServer()
+        let sampleServer = SampleServer(scene: .firstPlan, demo: rings ? .prompts : nil)
+        let sample = try #require(SampleData.store())
+        let api = APIClient(baseURL: sample.api.baseURL, accessToken: { "sample" }, transport: { request in
+            if request.url?.path == "/v1/devices/voip" { return try await server.respond(to: request) }
+            if offline { throw APIClient.Failure.offline }
+            return try await sampleServer.respond(to: request)
+        })
+        let store = Store(api: api, database: sample.database, sources: sample.sources)
+        store.callPrompts.choose(.gentle)
+        let model = AppModel(store: store, config: AppConfig(info: [:]))
+        await model.updateVoipToken("aa")?.value
+        let expected: [UUID?] = offline ? [] : [rings ? store.callPrompts.deviceId : nil]
+        #expect(await server.deviceIDs == expected)
+        await store.load()
+        await model.registerDevice()
+        #expect(await server.deviceIDs == expected)
+    }
+
     @Test func invalidationDeletesThePreviouslyRegisteredTokenOnlyOnce() async throws {
         let server = VoipDeviceServer()
         let model = try model(server)
