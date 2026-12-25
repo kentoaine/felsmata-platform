@@ -40,8 +40,13 @@ final class DeviceRegistration {
         }
     }
 
+    private func voipDeviceID(for store: Store?) -> UUID? {
+        guard channel == .voip, let store, store.sharesCallPlan else { return nil }
+        return store.callPrompts.deviceId
+    }
+
     func register(store: Store?, environment: PushEnvironment, serverDevice: Bool? = nil) -> Task<Void, Never>? {
-        let id = channel == .voip && store?.sharesCallPlan == true ? store?.callPrompts.deviceId : nil
+        let id = voipDeviceID(for: store)
         if deviceID != id {
             deviceID = id
             reset()
@@ -51,6 +56,12 @@ final class DeviceRegistration {
               let token, let store else { return nil }
         return queue(onFailure: PushRegistration.failed) { [generation] in
             guard generation == self.generation else { return .unregistered }
+            if self.channel == .voip, store.callPrompts.intensity != nil, store.profile == nil {
+                try await store.loadProfileIfNeeded()
+            }
+            guard generation == self.generation, !store.schedulingStopped else { return .unregistered }
+            let id = self.voipDeviceID(for: store)
+            self.deviceID = id
             try await store.api.send("PUT", self.path, PushDeviceInput(token: token, environment: environment, deviceId: id))
             return .registered(token: token, at: .now)
         }
