@@ -38,13 +38,17 @@ export function evaluateChange(input: EngineInput, before: ReturnType<typeof pro
   let best: Trial | undefined;
   for (const revision of revisions(input, before, change)) {
     if (search && !search.take()) return;
-    const { decision, futureDecisions, days } = forwardPlan(revision.input, before.calendar, search ? "search" : "plan");
+    const improveOn = best?.shortageAfter ?? search?.improveOn ?? 0;
+    const revised = search ? forwardPlan(revision.input, before.calendar, "search", { taskId, improveOn })
+      : forwardPlan(revision.input, before.calendar);
+    if (!revised) continue;
+    const { decision, futureDecisions, days } = revised;
     const result = { decision, futureDecisions };
     if (!applicable(change, before, result, revision.actionId)) continue;
     const shortageAfter = shortage(result, taskId);
     const outlook = decision.outlooks.find(o => o.taskId === taskId)?.outlook;
     const fits = !shortageAfter && outlook !== "unknown" && outlook !== "overdue";
-    if (search && !fits && shortageAfter >= (best?.shortageAfter ?? search.improveOn)) continue;
+    if (search && !fits && shortageAfter >= improveOn) continue;
     const displacedTasks = displaced(input, before, result, taskId);
     if (search && displacedTasks.length) continue;
     decision.milestones = milestonesFor(revision.input, days, result, search ? undefined : replayDelay).milestones;

@@ -35,8 +35,8 @@ export function remainingTasks(tasks: EngineTask[], { blocks, conflicts }: Pick<
 
 type Purpose = "plan" | "search";
 
-function allocation(input: EngineInput, days: PlanningDays, purpose: Purpose) {
-  const { decision, due } = decide(input, days, purpose);
+function allocation(input: EngineInput, days: PlanningDays, purpose: Purpose, today = decide(input, days, purpose)) {
+  const { decision, due } = today;
   const result = project(input, days, decision, purpose);
   if (days.today.capacity.source !== "legacy") {
     const placed = new Map<string, number>();
@@ -54,12 +54,22 @@ function allocation(input: EngineInput, days: PlanningDays, purpose: Purpose) {
   return { ...result, due, days };
 }
 
-export function forwardPlan(input: EngineInput, days: PlanningDays, purpose: Purpose = "plan") {
+type ForwardPlan = ReturnType<typeof allocation> & { expectedDecision: DayDecision };
+interface Goal { taskId: string; improveOn: number }
+
+export function forwardPlan(input: EngineInput, days: PlanningDays, purpose?: Purpose): ForwardPlan;
+export function forwardPlan(input: EngineInput, days: PlanningDays, purpose: "search", goal: Goal): ForwardPlan | undefined;
+export function forwardPlan(input: EngineInput, days: PlanningDays, purpose: Purpose = "plan", goal?: Goal) {
   const useWidth = days.today.capacity.source !== "legacy" && days.future.some(day =>
     day.limits.total !== day.conservative.total || day.limits.cognitive !== day.conservative.cognitive
     || day.limits.physical !== day.conservative.physical);
-  const expected = allocation(input, useWidth
-    ? { ...days, future: days.future.map(d => ({ ...d, conservative: d.limits })) } : days, purpose);
+  const calendar = useWidth ? { ...days, future: days.future.map(d => ({ ...d, conservative: d.limits })) } : days;
+  const today = decide(input, calendar, purpose);
+  if (goal) {
+    const row = today.decision.outlooks.find(o => o.taskId === goal.taskId);
+    if (row?.outlook === "short" && row.shortageMinutes > 0 && row.shortageMinutes >= goal.improveOn) return;
+  }
+  const expected = allocation(input, calendar, purpose, today);
   const short = (plan: typeof expected) => plan.decision.outlooks.some(o => o.outlook === "short");
   if (!useWidth || short(expected)) return { ...expected, expectedDecision: expected.decision };
   const preferred = allocation(input, days, purpose);

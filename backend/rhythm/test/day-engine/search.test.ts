@@ -3,6 +3,7 @@ import { compareAnswers, estimateCapacity, projectSchedule, tryChange, verifyDec
 import * as choice from "../../src/day-engine/choice.js";
 import * as plans from "../../src/day-engine/decide.js";
 import * as milestones from "../../src/day-engine/milestones.js";
+import * as placement from "../../src/day-engine/placement.js";
 import * as verification from "../../src/day-engine/verify.js";
 import { action, at, day, input, task, window } from "./fixtures.js";
 
@@ -90,11 +91,15 @@ it("不成立の延長案のために中間期限と検査を繰り返さず、�
   });
   const deadlines = vi.spyOn(milestones, "milestonesFor");
   const checks = vi.spyOn(verification, "verifyDecision");
+  const placements = vi.spyOn(placement, "placeDay");
   const { decision } = projectSchedule(engine);
   expect(decision.incompleteAlternativeTaskIds).toBeUndefined();
   expect(decision.alternatives.map(a => a.kind)).toEqual(["team"]);
   expect(checks).toHaveBeenCalledTimes(1);
   expect(deadlines.mock.calls.length).toBeLessThanOrEqual(2);
+  const impossible = placements.mock.calls.filter(([day]) =>
+    day.date !== engine.date && day.tasks.some(t => t.dueAt && t.dueAt > at(15)));
+  expect(impossible).toHaveLength(0);
   for (const option of decision.alternatives) {
     const trial = tryChange(engine, option);
     expect(trial.violations).toEqual([]);
