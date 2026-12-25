@@ -128,7 +128,7 @@ struct SettingsCopyTests {
             #expect(SettingsCopy.placeDetails.contains(phrase))
         }
         for phrase in ["このiPhoneの中で文字にして", "音声はサーバーに送らず", "録音日（日本時間）", "OpenAI",
-                       "オンにした後", "1件ずつ確認", "受信から24時間"] {
+                       "オンにした後", "「今日」の「確認」", "1件ずつ確認", "受信から24時間"] {
             #expect(SettingsCopy.watchRecording.contains(phrase))
         }
         let speech = Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") as? String
