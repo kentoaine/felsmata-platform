@@ -274,6 +274,10 @@ export class CallScheduler extends DurableObject<Env> {
     await this.ctx.storage.delete("quietPlanDate");
   }
 
+  quietDay(): Promise<string | undefined> {
+    return this.ctx.storage.get<string>("quietPlanDate");
+  }
+
   async setQuestion(until: number, updatedAt: number): Promise<void> {
     await this.ctx.storage.transaction(async txn => {
       const current = await txn.get<Contact>("contact");

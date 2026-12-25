@@ -613,14 +613,16 @@ export const calls = new Hono<AppEnv>()
     const local = slot && input.supportsOneOffPlans ? localOneOff(callId, "予定", slot.start, slot.end, callId) : undefined;
     if (started.ended_at) {
       // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。
-      const [items] = await Promise.all([
+      const [items, quietDay] = await Promise.all([
         db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
+        quietInCall(lines) ? schedulerFor(c.env, userId).quietDay() : undefined,
         forgetVoice,
         closeBrain(),
       ]);
       if (items.some((i) => incompatibleReview(c.req, i))) throw new HttpError(409, "call_items_changed");
       if (local) items.push(local);
-      return c.json({ call: started, items, transcript: "" });
+      const date = planDateFor(started.started_at, c.env.TIME_ZONE);
+      return c.json({ call: started, items, transcript: "", quietPlanDate: quietDay === date ? date : undefined });
     }
     if (!prompt?.options && !previous && !input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
       await Promise.all([forgetVoice, closeBrain()]);

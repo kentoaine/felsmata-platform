@@ -652,10 +652,12 @@ describe("上流の障害と本人の割り込み", () => {
     await object.quietFromCall(start);
     await object.setRules(rules(settings));
     await wake(25);
+    expect(await object.quietDay()).toBe("2026-12-08");
     fakeDb();
     for (let attempt = 0; attempt < 2; attempt++) {
       expect((await request("DELETE", "/v1/calls/quiet", undefined, { bindings })).status).toBe(204);
     }
+    expect(await object.quietDay()).toBeUndefined();
     vi.stubGlobal("fetch", apple);
     await wake(780);
     expect(types()).toEqual(["alert", "voip"]);

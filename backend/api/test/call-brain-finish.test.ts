@@ -19,7 +19,7 @@ it.each(["morning", "evening", "nudge"])("本人が今日は電話をやめて�
   const scheduler = fakeScheduler();
   const quietFromCall = vi.fn(() => Promise.resolve());
   const api = { ...bindings, CALL_SCHEDULER: { ...scheduler.CALL_SCHEDULER,
-    get: () => ({ ...scheduler.CALL_SCHEDULER.get(), quietFromCall }) } };
+    get: () => ({ ...scheduler.CALL_SCHEDULER.get(), quietFromCall, quietDay: () => Promise.resolve("2026-12-07") }) } };
   profile.ai_consent_version = AI_CONSENT_VERSION;
   profile.ai_consent_at = day.now;
   const now = Date.parse(day.now);
@@ -34,7 +34,9 @@ it.each(["morning", "evening", "nudge"])("本人が今日は電話をやめて�
   const finish = () => request("POST", "/v1/calls/" + callId + "/finish",
     { callBrainToken, transcript: `本人: ${reply}\nキャラクター: ${answer.text}` }, { bindings: api });
   expect(await (await finish()).json()).toMatchObject({ quietPlanDate: "2026-12-07", transcript: "" });
-  expect((await finish()).status).toBe(200);
+  const resent = await finish();
+  expect(resent.status).toBe(200);
+  expect(await resent.json()).toMatchObject({ quietPlanDate: "2026-12-07", transcript: "" });
   expect(quietFromCall).toHaveBeenCalledExactlyOnceWith(now);
 });
 

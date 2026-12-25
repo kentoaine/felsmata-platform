@@ -68,10 +68,11 @@ it.each(["いいえ", "うん？", "うん、でも", "しつこい"])("静音�
   expect(result.tools.map(t => t.function.arguments).join("")).not.toContain("quiet_requested");
 });
 
-function legacy(startedAt: number) {
+function legacy(startedAt: number, endedAt?: number) {
   const { db, calls } = server();
   const id = crypto.randomUUID();
-  calls.push({ id, kind: "morning", started_at: new Date(startedAt).toISOString(), ended_at: null, summary: "", conversation_id: null });
+  calls.push({ id, kind: "morning", started_at: new Date(startedAt).toISOString(),
+    ended_at: endedAt === undefined ? null : new Date(endedAt).toISOString(), summary: "", conversation_id: null });
   const fallback = db.getMockImplementation();
   assert(fallback);
   db.mockImplementation((url, init) => url.hostname === "api.openai.com"
@@ -99,6 +100,22 @@ it.each([
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
   expect(quietFromCall).toHaveBeenCalledTimes(active ? 1 : 0);
+  if (active) expect(body).toMatchObject({ quietPlanDate: "2026-12-08", transcript: "" });
+  else expect(body).not.toHaveProperty("quietPlanDate");
+});
+
+it.each([
+  ["本人: 電話せんといて", "2026-12-08", true],
+  ["本人: 電話せんといて", undefined, false],
+  ["本人: 電話せんといて", "2026-12-07", false],
+  ["本人: 原稿を書く", "2026-12-08", false],
+] as const)("応答が届かず終了を送り直したときも、まだ静かな日だけを同じように返す %s 予約側の静かな日 %s", async (transcript, stored, active) => {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  const quietFromCall = vi.fn(() => Promise.resolve());
+  const response = await legacy(start, start + 60_000)(transcript, { quietFromCall, quietDay: () => Promise.resolve(stored) });
+  expect(response.status).toBe(200);
+  const body: unknown = await response.json();
+  expect(quietFromCall).not.toHaveBeenCalled();
   if (active) expect(body).toMatchObject({ quietPlanDate: "2026-12-08", transcript: "" });
   else expect(body).not.toHaveProperty("quietPlanDate");
 });
