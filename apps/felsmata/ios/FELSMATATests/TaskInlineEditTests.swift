@@ -178,7 +178,7 @@ extension TaskListingTests {
         (view.accessibilityElements as? [NSObject] ?? []).filter(\.isAccessibilityElement)
     }
 
-    private func subview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+    func subview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
         if let match = view as? T { return match }
         return view.subviews.lazy.compactMap { self.subview(type, in: $0) }.first
     }

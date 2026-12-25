@@ -18,6 +18,22 @@ extension TaskListingTests {
         return store
     }
 
+    @Test func homeKeepsScrollableContentAboveTheFloatingTabs() async throws {
+        let store = try await promptedStore()
+        let (window, host) = try mounted(RootView().environment(store).environment(\.accessibilityEnabled, true))
+        defer { window.isHidden = true }
+        try await waitUntil {
+            subview(UITabBar.self, in: host.view)?.bounds.height ?? 0 > 0 &&
+            subview(UIScrollView.self, in: host.view)?.contentSize.height ?? 0 > 0
+        }
+        let bar = try #require(subview(UITabBar.self, in: host.view))
+        let scroll = try #require(subview(UIScrollView.self, in: host.view))
+        let top = bar.convert(bar.bounds, to: window).minY
+        let bottom = scroll.convert(scroll.bounds, to: window).maxY
+        #expect(bottom <= top - 8)
+        #expect(scroll.contentSize.height > scroll.bounds.height)
+    }
+
     @Test(arguments: [1, 3])
     func upcomingShowsAtMostThreeDaysAndFiveEntriesUntilExpanded(perDay: Int) async throws {
         let store = try #require(SampleData.store(scene: .firstPlan))
