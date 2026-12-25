@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  getIntroduction, getIntroductionInput, shareIntroduction, shareIntroductionInput,
+  getIntroduction, getIntroductionInput, introductionBatch, shareIntroduction, shareIntroductionInput,
 } from "./agent-introduction";
 import type { Db } from "./db";
 import type { Env } from "./env";
@@ -197,7 +197,7 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
   share_introduction: defineTool({
     title: "iPhone に確認候補を届ける",
     description: "get_introduction の id と選択肢だけで、今の仕事や取り組み方を最大3件届ける。本人が選ぶまで予定や記憶には入らない。",
-    input: shareIntroductionInput,
+    input: introductionBatch, listedInput: shareIntroductionInput,
     effect: "propose", surfaces: ["mcp"],
     run: async (ctx, input) => both(await shareIntroduction(ctx, input)),
   }),

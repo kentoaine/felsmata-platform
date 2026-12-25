@@ -68,3 +68,8 @@ it("実行中の障害は例外の内容を出さず終了する", async () => {
   fetcher.mockRejectedValueOnce(new Error("上流の本文"));
   expect(await runTool("list_tasks", {}, ctx)).toEqual({ kind: "fatal", code: "temporarily_unavailable" });
 });
+
+it("上流の応答形式に問題があってもモデルの入力エラーにしない", async () => {
+  const { ctx } = connection({ id: "不正な応答" });
+  expect(await runTool("get_introduction", {}, ctx)).toEqual({ kind: "fatal", code: "temporarily_unavailable" });
+});

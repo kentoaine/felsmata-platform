@@ -9,10 +9,16 @@ import { intake, MAX_INTAKE } from "./memory-intake";
 import type { DbRpc } from "./upstream-log";
 
 export class InsufficientScope extends Error {}
+export class InvalidMcpArguments extends Error {
+  constructor(readonly validation: z.ZodError) { super("invalid_arguments"); }
+}
 const denied = z.object({ error: z.literal("insufficient_scope") });
 
 export async function withContextScope<S extends z.ZodType>(db: Db, fn: DbRpc, args: object, result: S): Promise<z.infer<S>> {
-  const answer = await db.rpc(fn, args, z.unknown());
+  return contextResult(await db.rpc(fn, args, z.unknown()), result);
+}
+
+export function contextResult<S extends z.ZodType>(answer: unknown, result: S): z.infer<S> {
   if (denied.safeParse(answer).success) throw new InsufficientScope();
   return result.parse(answer);
 }

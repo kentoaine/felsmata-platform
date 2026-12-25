@@ -31,6 +31,7 @@ const rpcs = [
   "fm_set_preparation_request", "fm_mcp_requested_preparations",
   "fm_begin_introduction", "fm_read_introduction", "fm_decide_introduction", "fm_close_introduction",
   "fm_mcp_get_introduction", "fm_mcp_share_introduction",
+  "fm_mcp_share_introduction_v2",
   "fm_oauth_register_client", "fm_oauth_client", "fm_oauth_begin", "fm_oauth_request", "fm_oauth_approve",
   "fm_oauth_deny", "fm_oauth_exchange", "fm_oauth_refresh", "fm_oauth_revoke",
   "fm_upsert_focus_session", "fm_task_actuals", "fm_complete_task", "fm_set_step_done", "fm_apply_call_items",

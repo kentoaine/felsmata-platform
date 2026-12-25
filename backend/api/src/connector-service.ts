@@ -30,6 +30,9 @@ function serviceDb(env: Env) {
       z.unknown(), AbortSignal.timeout(5000));
   return {
     expireReactions: () => db.rpc("fm_expire_action_reactions", {}, z.unknown(), AbortSignal.timeout(5000)),
+    deliverIntroduction: (tokenHash: string, id: string, items: object[] | null) =>
+      db.rpc("fm_mcp_share_introduction_v2", { p_token_hash: tokenHash, p_id: id, p_items: items },
+        z.unknown(), AbortSignal.timeout(5000)),
     memory: {
       claimEmbedding: (scope: MemoryScope, signal: AbortSignal) =>
         db.rpc("fm_claim_embedding", memoryArgs(scope), embeddingJob.nullable(), signal),
@@ -131,6 +134,10 @@ export function noticeService(env: Env) {
 
 export function taskNoticeService(env: Env) {
   return serviceDb(env)?.taskNotices;
+}
+
+export function introductionService(env: Env) {
+  return serviceDb(env)?.deliverIntroduction;
 }
 
 export function memoryService(env: Env) {
