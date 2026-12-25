@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { memoryContext, type Replacement } from "./memory-context";
-import { conditionText } from "./personal-data";
+import { conditionText, mentionsPersonalCondition } from "./personal-data";
 const add = { action: z.literal("add") };
 const update = { action: z.literal("update"), id: z.uuid() };
 const remove = { action: z.literal("remove"), id: z.uuid() };
@@ -39,11 +39,10 @@ export function privatePlanningContext(text: string) {
 }
 
 export function suitableMemory(text: string) {
-  const normalized = conditionText(key(text).replace(/\p{Cf}/gu, ""));
-  return !/体調|病|薬|診断|治療|症状|通院|健康|血圧|血糖|心拍|脈拍|体温|睡眠|疲労|疲れ|発熱|頭痛|休息|生理|月経|hrv|bpm|medication|illness/u.test(normalized)
+  const normalized = key(text).replace(/\p{Cf}/gu, "");
+  return !mentionsPersonalCondition(text) && !/休息|睡眠時間|生理学/u.test(normalized)
     && !privatePlanningContext(normalized)
-    && !/風邪|不調|具合が?悪|熱が?(?:出|あ)|寝不足|眠[いくか]|だる[いくか]|しんど|めまい|吐き気|腹痛|(?:頭|腹|腰|喉|おなか)が?痛/u.test(normalized)
-    && !/緯度|経度|北緯|南緯|東経|西経|latitude|longitude|(?:lat|lon|lng)[:=][-+−]?\d/u.test(normalized)
+    && !/北緯|南緯|東経|西経|(?:lat|lon|lng)[:=][-+−]?\d/u.test(normalized)
     && !/\d{1,3}\.\d+°?[ns]?[,、/][-+−]?\d{1,3}\.\d+/u.test(normalized)
     && !/\d{1,3}\.\d+°?(?:\s*[ns]\s*|\s+)[-+−]?\d{1,3}\.\d+/iu.test(text.normalize("NFKC"));
 }

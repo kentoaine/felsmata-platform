@@ -6,7 +6,7 @@ const names = [
   /\p{Script=Latin}(?:さん|様|氏(?!名)|先生)/u,
 ];
 const spacedNames = [
-  /(?<!\p{Script=Latin})(?:mr|mrs|ms|miss|dr|prof)(?:\. ?|[ +])\p{Script=Latin}/iu,
+  /(?<!\p{Script=Latin})(?:Mr|Mrs|Ms|Miss|Dr|Prof)(?:\. ?|[ +])(?=\p{Lu})\p{Script=Latin}/u,
   /(?<!\p{Script=Han})\p{Script=Han}{1,3} \p{Script=Han}{1,3} ?(?:さん|様|宛|[にへ](?:送|渡|連絡|提出|返信|報告)|と(?:会う|打合|相談|面談))/u,
 ];
 
@@ -17,13 +17,17 @@ const labelUse = /^[はが][\p{Script=Han}ぁ-んァ-ヶー]*(?:用意|準備|�
 const englishLabels = [
   /(?:user|account|task|action|node|event|group|team|org|tenant|profile|member|client|session|internal|device|request|thread|message)[ _-]?id/iu,
   /(?:api|private|access|service[ _-]?role|hmac|secret|token)[ _-]?key/iu,
-  /token|secret|password|passwd|authorization|signature|passcode|otp/iu,
+  /(?:access[_-])?token|secret|password|passwd|authorization|signature|passcode|otp/iu,
 ];
-const assigned = new RegExp("(?:" + englishLabels.map(label => label.source).join("|") + ")"
-  + /["']?(?: *[:=#/] *\S| +[a-z\d_+./-]|[はがを][a-z\d])/u.source, "iu");
+const englishLabel = "(?:" + englishLabels.map(label => label.source).join("|") + ")";
+const assigned = new RegExp(englishLabel + /["']?(?: *[:=#/] *\S|[はがを][a-z\d])/u.source, "iu");
+const followedByWord = new RegExp(englishLabel + /["']?(?= +([a-z\d_+./=-]+))/u.source, "giu");
 
 function hasLabeledValue(text: string, compact: string) {
   if (assigned.test(text) || assigned.test(compact)) return true;
+  for (const [label, word = ""] of text.matchAll(followedByWord)) {
+    if (/[_-]/u.test(label) || word.length >= 16 || /[\d_+/=]/u.test(word)) return true;
+  }
   for (const match of compact.matchAll(japaneseLabel)) {
     const rest = compact.slice(match.index + match[0].length);
     if (/^(?:[:=#]\S|[「『"'【]|を?[-+_]?[a-z\d]|\((?:例[:=]?)?[a-z]*\d)/iu.test(rest)) return true;
@@ -45,8 +49,8 @@ const credentials = [
 const personalCondition = [
   /体調|病|薬|サプリ|診断|治療|症状|通院|受診|健診|検診|診察|健康|血圧|血糖|血中|心拍|脈拍|体温|体重|酸素飽和|疲労|疲れ|発熱|頭痛|月経|生理(?!学)/u,
   // 就寝・起床の時刻は暮らしの予定として扱い、眠れた長さや質は扱わない。
-  /睡眠(?!時間(?:は|:)?\d{1,2}(?::\d|時(?!間)))|寝不足|寝てない|不眠|眠[いくれ]/u,
-  /風邪|かぜ(?:で|を|気味)|ねつが|ずつう|不調|具合が?悪|熱が?(?:出|あ)|だる[いく]|しんど|つら[いく]|めまい|吐き気|動悸|息切れ|(?:頭|腹|腰|喉|おなか)が?痛|腹痛/u,
+  /睡眠(?!時間(?:は|:)?\d{1,2}(?::\d|時(?!間)))|寝不足|寝てない|不眠|眠[いくれか]/u,
+  /風邪|かぜ(?:で|を|気味)|ねつが|ずつう|不調|具合が?悪|熱が?(?:出|あ)|だる[いくか]|しんど|つら[いく]|めまい|吐き気|動悸|息切れ|(?:頭|腹|腰|喉|おなか)が?痛|腹痛/u,
   /インフルエンザ|コロナ|花粉症|アレルギー|喘息|処方|内科|外科|皮膚科|眼科|歯科|耳鼻科|耳鼻咽喉科|婦人科|小児科|泌尿器科|下痢|嘔吐|手術|入院|妊娠|つわり|咳が/u,
   /cough|nausea|migraine|asthma|surgery|prescription|burnout|adhd|menstruat|heavyperiod/u,
   /気分(?!転換)|(?<!(?:売上げ?|売り上げ|業績|成績|利益|需要|株価)[がは]?)落ち込|憂[う鬱]|うつ(?:病|っぽ|状態|気味)|鬱|不安(?!定)|イライラ|いらいら|ストレス(?!試験|テスト)|メンタル|心療|精神科/u,
@@ -56,7 +60,7 @@ const personalCondition = [
 ];
 
 export function conditionText(compact: string) {
-  return compact.replace(/(?:pc|パソコン|スマホ|サーバー?|機器|端末|機械|ネットワーク)の調子|[情過白狂]熱/giu, " ");
+  return compact.replace(/(?:pc|パソコン|スマホ|サーバー?|機器|端末|機械|ネットワーク)の調子|[情過白狂]熱|[試農火]薬|薬[品学理]|病理学|健康科学/giu, " ");
 }
 
 export function mentionsPersonalCondition(value: string, extra?: (text: string, compact: string) => boolean) {
