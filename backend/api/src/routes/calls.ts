@@ -37,6 +37,7 @@ import { confirmedMissed, missedAnswer, repeatsMissed } from "../missed-call";
 import { callItemRow, callRow, categoryRow, type CallItemRow, type CallRow, type PlanningTask } from "../models";
 import { localOneOff, localOneOffs, mentionsDatedTime, mentionsOneOffTime, oneOffProposal } from "../one-off-plan";
 import { askStructured } from "../openai";
+import { containsPersonalData } from "../personal-data";
 import { compact, localPlacements, mentionsPlacement, mentionsPlacementRule, placementProposal, repeatsPlacement } from "../placement-rule";
 import { recordPlacements } from "../placements";
 import { missedCall, missedLabel, missedRule, preferredTime, type MissedCall } from "../ring-history";
@@ -259,10 +260,12 @@ function extractionPrompt(input: {
   confirmed: z.infer<typeof confirmedItem>[];
   noted: NotedItem[];
 }): string {
-  const tasks = input.open.map(task => {
+  const tasks = input.open.flatMap(task => {
+    if (containsPersonalData(task.title)) return [];
     const actions = taskActions(task);
-    return JSON.stringify({ id: task.id, title: task.title, dueAt: task.due_at, goal: task.goal,
-      remainingActions: actions.length, nextAction: actions[0]?.title ?? null });
+    const next = actions[0]?.title;
+    return JSON.stringify({ id: task.id, title: task.title, dueAt: task.due_at, goal: containsPersonalData(task.goal) ? "" : task.goal,
+      remainingActions: actions.length, nextAction: next && !containsPersonalData(next) ? next : null });
   });
   return [
     "通話の記録から、本人があとで確認して反映するものを取り出す。",
