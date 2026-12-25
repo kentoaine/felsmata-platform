@@ -127,7 +127,7 @@ export function siblingKey(title: string): string {
 }
 
 type FixedNode = Pick<GeneratedNode, "key" | "parentKey" | "title" | "isAction"> & { done: boolean };
-type Tree = Pick<z.infer<typeof checkedTree>, "nodes" | "kind" | "goal" | "brief">;
+type Tree = z.infer<typeof checkedTree>;
 
 export function vagueAction(title: string) {
   const key = siblingKey(title).replace(/[\s。.!！?？]/gu, "");
@@ -139,34 +139,69 @@ const dependencyCycle: Violation = {
   fix: "依存の循環を解いてください。after が null なら木の順で前の全行動に依存し、[] なら独立です。",
 };
 
-function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[]) {
-  const { nodes, brief } = tree;
+export function repairQuote(value: string, title: string) {
+  return value.includes(title) || containsPrivateValue(value) ? "" : "「" + value + "」 ";
+}
+
+function hasFields(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function items(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+export function readableTextViolations(tree: unknown, title: string) {
   const issues: Violation[] = [];
+  if (!hasFields(tree)) return issues;
+  function checkText(code: string, path: string, value: unknown, form?: "sentence" | "action") {
+    if (typeof value !== "string") return;
+    const problems = code === "question" ? [] : textProblems(value);
+    if (form === "sentence" && multipleSentences(value)) problems.push("複数の文になっています。" + ONE_SENTENCE);
+    if (form === "action" && vagueAction(value)) problems.push("行動があいまいです。何に何をするかを書いてください。");
+    if (containsPrivateValue(value)) {
+      const fix = "個人の連絡先、住所、認証情報や識別子の値、健康の実測値を除き、書類名や役割だけにしてください。";
+      issues.push({ code: "personal_data", path, fix: fix + problems.join("") });
+    } else if (problems.length) {
+      issues.push({ code, path, fix: repairQuote(value, title) + problems.join("") });
+    }
+  }
+  checkText("goal", "goal", tree.goal, "sentence");
+  if (hasFields(tree.brief)) {
+    checkText("brief", "brief.statement", tree.brief.statement, "sentence");
+    checkText("brief", "brief.deliverable", tree.brief.deliverable);
+    for (const [i, value] of items(tree.brief.assumptions).entries()) checkText("brief", "brief.assumptions." + String(i), value);
+  }
+  for (const [i, node] of items(tree.nodes).entries()) {
+    if (!hasFields(node)) continue;
+    const path = "nodes." + String(i);
+    checkText("vague_action", path + ".title", node.title, node.isAction === true ? "action" : undefined);
+    checkText("criteria", path + ".doneCriteria", node.doneCriteria, "sentence");
+    if (hasFields(node.work)) {
+      for (const [j, value] of items(node.work.needs).entries()) checkText("needs", path + ".work.needs." + String(j), value);
+    }
+  }
+  for (const [i, question] of items(tree.questions).entries()) {
+    if (!hasFields(question)) continue;
+    const path = "questions." + String(i);
+    checkText("question", path + ".text", question.text);
+    for (const [j, value] of items(question.options).entries()) checkText("question", path + ".options." + String(j), value);
+  }
+  return issues;
+}
+
+function validate(tree: Tree, phases: PhaseEstimates, fixed: FixedNode[], title: string) {
+  const { nodes } = tree;
+  const issues = readableTextViolations(tree, title);
   const all = [...fixed, ...nodes];
   const byKey = new Map(all.map(node => [node.key, node]));
   if (byKey.size !== all.length) issues.push({ code: "duplicate_key", path: "nodes", fix: "fixed も含めて key を一意にしてください。" });
-  function checkText(code: string, path: string, value: string, form?: "sentence" | "action") {
-    const problems = textProblems(value);
-    if (containsPrivateValue(value)) problems.push("個人の連絡先、住所、認証情報や識別子の値、健康の実測値を除き、書類名や役割だけにしてください。");
-    if (form === "sentence" && multipleSentences(value)) problems.push("複数の文になっています。" + ONE_SENTENCE);
-    if (form === "action" && vagueAction(value)) problems.push("行動があいまいです。何に何をするかを書いてください。");
-    if (problems.length) issues.push({ code, path, fix: "「" + value + "」 " + problems.join("") });
-  }
-  checkText("goal", "goal", tree.goal, "sentence");
-  checkText("brief", "brief.statement", brief.statement, "sentence");
-  checkText("brief", "brief.deliverable", brief.deliverable);
-  for (const [i, value] of brief.assumptions.entries()) checkText("brief", "brief.assumptions." + String(i), value);
   for (const [i, node] of nodes.entries()) {
     const path = "nodes." + String(i);
     if (node.isAction !== (node.doneCriteria === null)) {
-      const fix = node.isAction ? "「" + String(node.doneCriteria) + "」は行動の完了基準なので null にしてください。"
-        : "「" + node.title + "」の完了基準が null です。" + ONE_SENTENCE;
+      const fix = node.isAction ? "行動の完了基準は null にしてください。" : "ゴールの完了基準が null です。" + ONE_SENTENCE;
       issues.push({ code: "criteria", path: path + ".doneCriteria", fix });
-    } else if (node.doneCriteria !== null) {
-      checkText("criteria", path + ".doneCriteria", node.doneCriteria, "sentence");
     }
-    checkText("vague_action", path + ".title", node.title, node.isAction ? "action" : undefined);
-    for (const [j, value] of (node.work?.needs ?? []).entries()) checkText("needs", path + ".work.needs." + String(j), value);
     if (node.phaseKey !== null && (node.isAction || !phases.has(node.phaseKey))) {
       issues.push({ code: "phase", path: path + ".phaseKey", fix: "工程表にある key だけをゴールに付けてください。" });
     }
@@ -296,7 +331,7 @@ function orderedActions(task: TaskWithTree, keep: Set<NodeRow>, add: NewNode[]) 
 export function prepareTree(
   result: Tree, phases: PhaseEstimates, task: TaskWithTree, retained: ReturnType<typeof retainedNodes>,
 ) {
-  const violations = validate(result, phases, retained.fixed);
+  const violations = validate(result, phases, retained.fixed, task.title);
   const tooLarge = { code: "total_minutes", path: "nodes", fix: "合計" + String(TREE_LIMITS.minutes) + "分以内に範囲と重複を見直してください。" };
   if (result.nodes.reduce((sum, n) => sum + (n.work?.minutes ?? 0), 0) > TREE_LIMITS.minutes) violations.push(tooLarge);
   const add: NewNode[] = [];

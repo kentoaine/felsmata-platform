@@ -13,7 +13,9 @@ import { writtenQuantity } from "./task-kind-text";
 import { isTaskKind, loadCallWeights, phaseWeight, requireQuantityInRange } from "./task-plan";
 import { checkedQuestions, questionInstructions, saveQuestions, taskQuestionState } from "./task-questions";
 import { includesPhase, needsPerson, outsideScope, taskScope, type ScopeQuestion, type Selection } from "./task-scope";
-import { checkedTree, ONE_SENTENCE, prepareTree, retainedNodes, siblingKey, TREE_LIMITS, treeOutput } from "./task-tree";
+import {
+  checkedTree, ONE_SENTENCE, prepareTree, readableTextViolations, repairQuote, retainedNodes, siblingKey, TREE_LIMITS, treeOutput,
+} from "./task-tree";
 
 // iOS はタスクの作成と分解の応答を30秒待つ。
 const TREE_TIMEOUT_MS = 25_000;
@@ -101,7 +103,7 @@ function commonSteps(task: TaskWithTree, branch: ScopeQuestion, retained: Return
     key: "step" + String(i), parentKey: null, title, isAction: true, phaseKey: null, doneCriteria: null, work: null,
   }));
   const brief = { statement: branch.goal, deliverable: task.title, assumptions: [] };
-  const tree = { nodes: common, goal: branch.goal, kind: null, brief };
+  const tree = { nodes: common, goal: branch.goal, kind: null, brief, questions: [] };
   const prepared = prepareTree(tree, new Map(), task, retained);
   const nodes = prepared.nodes.map((node, i) => ({
     ...node, minutes: i === 0 ? 5 : 25, minutes_source: "table" as const, skippable: false, needs: [],
@@ -158,7 +160,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     }
     function checkScope(path: string, value: string | null) {
       if (value !== null && forbidden(value)) {
-        violations.push({ code: "scope", path, fix: "「" + value + "」は今回の範囲外です。この作業を工程と完了の基準から外してください。" });
+        violations.push({ code: "scope", path, fix: repairQuote(value, task.title) + "今回の範囲外です。この作業を工程と完了の基準から外してください。" });
       }
     }
     checkScope("goal", result.goal);
@@ -167,14 +169,14 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
     for (const [i, node] of result.nodes.entries()) {
       const path = "nodes." + String(i);
       if (node.phaseKey !== null && !allowed.has(node.phaseKey)) {
-        violations.push({ code: "scope", path: path + ".phaseKey", fix: "工程「" + node.phaseKey + "」は今回の範囲外です。配下の作業ごと外してください。" });
+        violations.push({ code: "scope", path: path + ".phaseKey", fix: repairQuote(node.phaseKey, task.title) + "今回の範囲外の工程です。配下の作業ごと外してください。" });
       }
       checkScope(path + ".title", node.title);
       checkScope(path + ".doneCriteria", node.doneCriteria);
     }
     if (branch && !violations.length) {
       function beyondCommonSteps(path: string, value: string) {
-        violations.push({ code: "scope", path, fix: "「" + value + "」は分類を選ぶ前の範囲外です。kind と phaseKey は null にし、どの選択肢にも必要な作業だけにしてください。" });
+        violations.push({ code: "scope", path, fix: repairQuote(value, task.title) + "分類を選ぶ前の範囲外です。kind と phaseKey は null にし、どの選択肢にも必要な作業だけにしてください。" });
       }
       if (result.kind) beyondCommonSteps("kind", result.kind);
       for (const [i, node] of result.nodes.entries()) {
@@ -194,6 +196,7 @@ async function generate(db: Db, env: Env, task: TaskWithTree, settings: ReturnTy
   const output = await askChecked(env, {
     name: "decompose_task_tree", schema, outputSchema: treeOutput, signal,
     check: tree => tree.violations,
+    checkPartial: output => readableTextViolations(output, task.title),
     allowRepair: async () => (!request.allowGeneration || await request.allowGeneration())
       && (!context || await hasStoredAIConsent(db, signal)),
     system: [instructions, questionInstructions(asked.mayAsk && !branch, !!answers),

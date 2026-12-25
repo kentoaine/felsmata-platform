@@ -5,6 +5,7 @@ export type Violation = { code: string; path: string; fix: string };
 type CheckedRequest<S extends z.ZodType> = StructuredRequest<S> & {
   outputSchema?: z.ZodType;
   check: (value: z.infer<S>) => readonly Violation[];
+  checkPartial?: (output: unknown) => readonly Violation[];
   repairNote?: string;
   allowRepair?: () => Promise<boolean>;
 };
@@ -27,6 +28,7 @@ export async function askChecked<S extends z.ZodType>(
       violations = result.issues.map(issue => ({
         code: issue.code, path: issue.path.join(".") || "$", fix: issue.message,
       }));
+      if (request.checkPartial) violations = [...violations, ...request.checkPartial(result.output)];
     } else {
       violations = [{ code: result.kind, path: "$", fix: "指定の形式で完全な JSON を返してください。" }];
     }
