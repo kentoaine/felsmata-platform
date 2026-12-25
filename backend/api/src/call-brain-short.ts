@@ -1,6 +1,6 @@
 import type { Answer } from "./call-brain-answer";
-import { explicitYes } from "./call-brain-history";
-import { QUIET_QUESTION, quietIntent } from "./call-brain-intent";
+import { CONFIRM_OFFER, CONFIRM_TIME, explicitYes } from "./call-brain-history";
+import { agreement, availability, completed, QUIET_QUESTION, quietIntent, requestedTime, shortReply, TIME_QUESTION, vagueTime } from "./call-brain-intent";
 import type { TurnContext } from "./call-brain-session";
 import { GOODBYE } from "./call-brain-speech";
 import { compact } from "./placement-rule";
@@ -42,25 +42,7 @@ export function closeShort(answer: Answer, message = GOODBYE) {
   answer.system("end_call", "short_call_complete", undefined, message);
 }
 
-function timing(text: string) {
-  if (/^(?:後で|あとで|15分)(?:やる|にする)?(?:[、,]?何時がいい\??)?[。!]*$/u.test(text)) return "15分後";
-  if (/^(?:今日の?)?午後に(?:したい|する|して)[。!]*$/u.test(text)) return "12時";
-  if (/明日|明後日|\d+(?:分後|時間後|時|:\d\d)|後回し|先送り/u.test(text)) return text;
-}
-
-function farewellFor(text: string) {
-  if (wantsToEnd(text)) return GOODBYE;
-  if (/しんどい|つらい|辛い|体調が悪い|具合が悪い/u.test(text)) return "分かった。無理せんでね。";
-  if (/無理|むり|嫌だ|やりたくない|会議中|忙しい|都合が悪い|やめ[てると]|いらない|いいえ|ううん|今は難しい|今日は(?:休|見送|しない|やらない)|結構/u.test(text)) {
-    return GOODBYE;
-  }
-  if (/始めてい?る|始めた|やってい?る|やった|終わった|出した|提出した|済ませた|完了した/u.test(text)) {
-    return "分かった、ありがとう。";
-  }
-  if (explicitYes(text) || /^(?:(?:はい|うん)[、,]?)?(?:今から|いまから|今)?(?:やる|やります|始める|始めます)(?:ね|よ)?[。!]*$/u.test(text)) {
-    return "分かった。";
-  }
-}
+const doneQuestion = "もう終わった？";
 
 export async function shortTurn(answer: Answer) {
   const { call, history } = answer.input;
@@ -69,15 +51,62 @@ export async function shortTurn(answer: Answer) {
     answer.say(call.opening);
     return;
   }
-  if (history.approved) answer.note(history.approved);
-  else if (history.uncertain) answer.note(history.uncertain, true);
-  const text = compact(history.latest).replace(/十五分/gu, "15分");
-  const farewell = history.approved || history.uncertain ? GOODBYE : farewellFor(text);
-  if (farewell || !shortRemaining(call) || history.delivered.some(turn => turn.stage === "ask" || turn.stage === "close")) {
-    closeShort(answer, farewell);
+  if (history.approved) {
+    answer.note(history.approved);
+    closeShort(answer);
+    return;
+  }
+  const text = shortReply(history.latest);
+  const { asked } = history;
+  if (wantsToEnd(history.latest)) {
+    closeShort(answer);
+    return;
+  }
+  if (/^(?:いいえ|ううん|まだ|違う)$/u.test(text)) {
+    if (asked?.endsWith(CONFIRM_OFFER) || asked?.endsWith(CONFIRM_TIME)) {
+      closeShort(answer, "分かった。");
+      return;
+    }
+    if (asked === doneQuestion || asked === QUIET_QUESTION) {
+      answer.record.stage = "ask";
+      answer.say("分かった。");
+      return;
+    }
+  }
+  const state = availability(text);
+  if (state === "declined") {
+    answer.record.declined = true;
+    closeShort(answer, "分かった、またあとで。");
+    return;
+  }
+  if (state === "unwell") {
+    closeShort(answer, "分かった。無理に今やらんでいいよ。予定はアプリで見直そう。");
+    return;
+  }
+  const progress = completed(text);
+  if (progress === "yes" || (asked === doneQuestion && explicitYes(history.latest))) {
+    closeShort(answer, "分かった、ありがとう。");
+    return;
+  }
+  if (state === "ready" || (asked !== TIME_QUESTION && explicitYes(history.latest))) {
+    closeShort(answer, "分かった。");
+    return;
+  }
+  if (!shortRemaining(call) || history.delivered.some(turn => turn.stage === "close")) {
+    closeShort(answer);
     return;
   }
   answer.record.stage = "ask";
+  const requested = requestedTime(text, asked === TIME_QUESTION ? history.lines.at(-3)?.content : undefined);
+  if ((asked === TIME_QUESTION && !requested) || asked === doneQuestion || asked === QUIET_QUESTION) {
+    answer.say("いったん決めずにおこう。");
+    return;
+  }
+  if (asked !== TIME_QUESTION && history.delivered.some(turn => turn.stage === "ask")) {
+    if (agreement(history.latest) === "uncertain") answer.say("いったん決めずにおこう。");
+    else closeShort(answer);
+    return;
+  }
   if (!/[\p{L}\p{N}]/u.test(text)) {
     answer.say("聞こえる？");
     return;
@@ -87,8 +116,15 @@ export async function shortTurn(answer: Answer) {
     else answer.say("聞いとるよ。");
     return;
   }
+  if (progress) {
+    answer.say(progress === "uncertain" ? doneQuestion : "今から始められそう？");
+    return;
+  }
+  if (vagueTime(text)) {
+    answer.say(TIME_QUESTION);
+    return;
+  }
   const index = call.tasks.findIndex(t => t.id === call.plan?.focus);
-  const requested = timing(text);
   if (index >= 0 && requested) {
     await answer.use("try_plan", { task: "t" + String(index + 1), kind: "postpone" }, requested);
     return;

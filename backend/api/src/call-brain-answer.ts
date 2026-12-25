@@ -116,7 +116,7 @@ export class Answer {
     if (this.input.request.systems.includes(name)) this.clientTools.push({ name, args: { reason }, id });
   }
 
-  note(candidate: CallCandidate, forReview = false) {
+  note(candidate: CallCandidate) {
     const { call, request } = this.input;
     const change = candidate.effect;
     if (change && "startAt" in change && Date.parse(change.startAt) < currentPlanTime(call)) {
@@ -129,13 +129,12 @@ export class Answer {
       this.say("うん、方向は分かったよ。変更はまだしてないよ。");
       return;
     }
-    this.say(forReview ? "アプリの『確認』に入れておくね。違ったら消してね。" : "うん、通話のあとで確認できるように残すね。");
+    this.say("うん、通話のあとで確認できるように残すね。");
     this.clientTools.push({ name: "note_item", args: {
       group: "plan", title: Array.from(task.title).slice(0, 40).join(""), candidateId: candidate.id,
       ...("startAt" in change ? { start: dateTime(change.startAt, zone) } : { due: dateTime(change.dueAt, zone) }),
     } });
-    if (forReview) this.record.forReview = candidate.id;
-    else this.record.confirmed = candidate.id;
+    this.record.confirmed = candidate.id;
   }
 
   offer(candidate: CallCandidate) {

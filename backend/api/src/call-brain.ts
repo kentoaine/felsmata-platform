@@ -13,6 +13,7 @@ import { randomConnectorCode } from "./connector";
 import { MINUTE } from "./day-projection";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
+import { schedulerFor } from "./scheduler";
 import { runTool } from "./tool-run";
 
 export const callBrainToken = z.string().regex(/^[0-9a-f]{64}$/u);
@@ -98,8 +99,8 @@ export class CallBrain extends DurableObject<Env> {
     const retained: ReviewSession = { userId, callId, finishBy,
       tasks: context.tasks.map(({ id, updated }) => ({ id, updated })) };
     const records = await txn.get<GeneratedTurn[]>("records");
-    if (records) await txn.put("records", records.map(({ text, proposal, confirmed, forReview, metrics }) =>
-      ({ text: proposal ? text : "", proposal, confirmed, forReview, metrics })));
+    if (records) await txn.put("records", records.map(({ text, proposal, confirmed, metrics }) =>
+      ({ text: proposal ? text : "", proposal, confirmed, metrics })));
     await txn.put("session", retained);
     await txn.setAlarm(finishBy);
     return retained;
@@ -156,8 +157,7 @@ export class CallBrain extends DurableObject<Env> {
       const session = await this.#active(txn);
       if (!session) return false;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
-      const noted = record.confirmed ?? record.forReview;
-      if (noted && !records.some(r => r.proposal?.id === noted)) return false;
+      if (record.confirmed && !records.some(r => r.proposal?.id === record.confirmed)) return false;
       records.push(record);
       if (records.length > RECORD_LIMIT) {
         const removed = records.splice(0, records.length - RECORD_LIMIT);
@@ -183,15 +183,19 @@ export class CallBrain extends DurableObject<Env> {
     });
   }
 
-  finish(userId: string, callId: string) {
-    return this.ctx.storage.transaction(async txn => {
+  async finish(userId: string, callId: string) {
+    const result = await this.ctx.storage.transaction(async txn => {
       const session = await this.#session(txn);
       if (session?.userId !== userId || session.callId !== callId) return;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       const summary = callMetrics(records, await txn.get<CallMetrics>("earlierMetrics"));
+      const target = "context" in session ? session.context.plan?.target : undefined;
+      const declined = target && "actionId" in target && records.at(-1)?.declined ? target.actionId : undefined;
       await this.#clear(txn);
-      return summary;
+      return { summary, declined };
     });
+    if (result?.declined) await schedulerFor(this.env, userId).notStarted({ actionId: result.declined });
+    return result?.summary;
   }
 
   override async alarm() {

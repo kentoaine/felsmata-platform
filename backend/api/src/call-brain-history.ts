@@ -1,3 +1,4 @@
+import { agreement, asksAgain, cancellation } from "./call-brain-intent";
 import type { CallCandidate } from "./call-brain-plan";
 import type { ChatLine, SystemTool } from "./call-brain-provider";
 import type { PreparedCall } from "./call-brain-session";
@@ -26,33 +27,26 @@ export interface GeneratedTurn {
   acknowledgement?: string;
   proposal?: CallCandidate;
   confirmed?: string;
-  forReview?: string;
+  declined?: true;
   stage?: ShortStage;
   metrics: TurnMetrics;
 }
 
 export const CONFIRM_OFFER = "この案でいい？";
+export const CONFIRM_TIME = "この時間でいい？";
 
 export function explicitYes(text: string) {
-  const value = compact(text).replace(/[。!]+$/u, "");
-  if (/^(?:はい|うん)(?:[、,。!]?(?:大丈夫です|いいです))?$/u.test(value)) return true;
-  const reply = value.replace(/^(?:はい|うん)[、,。!]?/u, "");
-  return /^(?:そうして|そうする|それにする|了承します|賛成|了解(?:です)?|ok|オッケー|(?:(?:それ|その案)で)?(?:いいよ|ええよ|お願い(?:します)?)|(?:それ|その案)でいい(?:です)?)$/iu.test(reply);
+  return agreement(text) === "yes";
 }
 
-function replyToOffer(text: string) {
-  if (explicitYes(text)) return "yes";
-  const value = compact(text).replace(/[。!.]+$/u, "");
-  if (/^(?:う[ー〜ぅ]+ん|ええ|それで|そうかも|そうかな|どうかな|たぶん|多分|迷う|(?:よく)?[分わ]からない|(?:はい|うん|いいよ|お願い)\?+)$/u.test(value)) return "uncertain";
+function checkOffer(offer: string, reply: string) {
+  if (!asksAgain(reply)) return CONFIRM_TIME;
+  const detail = offer.slice(0, -CONFIRM_OFFER.length).split("。").filter(sentence => sentence.includes("「")).at(-1);
+  return detail ? detail.replace(/^.*?確かめますね\.\.\.\s*/u, "") + "。" + CONFIRM_TIME : CONFIRM_TIME;
 }
 
 function offered(turn: GeneratedTurn) {
   return turn.text.endsWith(CONFIRM_OFFER) ? turn.proposal : undefined;
-}
-
-export function revoked(text: string) {
-  const value = compact(text).replace(/[、,。!]/gu, "");
-  return /取り消|取消|撤回|キャンセル|やめて|待って|^(?:いいえ|ううん|違う|ちがう|保留)|(?:やっぱり?|今の|それ|さっきの|その案)(?:は)?(?:やめ|なし|無し|変更|違|無理|保留|やだ|やらな|しない)/u.test(value);
 }
 
 export function heardHistory(call: Pick<PreparedCall, "opening">, records: GeneratedTurn[], messages: ChatLine[]) {
@@ -68,22 +62,28 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
   }
   const lines: ChatLine[] = [];
   const delivered: GeneratedTurn[] = [];
-  let pending: CallCandidate | undefined;
+  let pending: { candidate: CallCandidate; offer?: string } | undefined;
   let approved: CallCandidate | undefined;
-  let uncertain: CallCandidate | undefined;
+  let clarify: { candidate: CallCandidate; question: string } | undefined;
+  let unresolved = false;
   let opened = false;
   let unknown = false;
   let latest = "";
   for (const line of messages) {
     approved = undefined;
-    uncertain = undefined;
+    const followUp = clarify;
+    clarify = undefined;
+    unresolved = false;
     const value = compact(line.content);
     if (line.role === "user") {
       latest = line.content;
       if (pending) {
-        const reply = replyToOffer(value);
-        if (reply === "yes") approved = pending;
-        if (reply === "uncertain") uncertain = pending;
+        const reply = agreement(value);
+        if (reply === "yes") approved = pending.candidate;
+        if (reply === "uncertain") {
+          if (pending.offer) clarify = { candidate: pending.candidate, question: checkOffer(pending.offer, value) };
+          else unresolved = true;
+        }
       }
       pending = undefined;
       lines.push(line);
@@ -102,43 +102,67 @@ export function heardHistory(call: Pick<PreparedCall, "opening">, records: Gener
       continue;
     }
     delivered.push(record);
-    pending = offered(record);
+    const candidate = offered(record);
+    if (candidate) pending = { candidate, offer: record.text };
+    else if (followUp && record.text === followUp.question) pending = { candidate: followUp.candidate };
     lines.push({ role: "assistant", content: record.text });
   }
-  return { lines, latest, delivered, approved, uncertain, opened, unknown, lastAcknowledgement };
+  const previous = messages.at(-2);
+  const asked = previous?.role === "assistant" && compact(previous.content) === compact(delivered.at(-1)?.text ?? "")
+    ? delivered.at(-1)?.text : undefined;
+  return { lines, latest, delivered, approved, asked, clarification: clarify?.question, unresolved, opened, unknown, lastAcknowledgement };
 }
 
 export type HeardHistory = ReturnType<typeof heardHistory>;
 
 export function heardOffers(transcript: string) {
   const lines = transcript.split("\n").map(compact).filter(Boolean);
-  const withdrawn = lines.map(line => line.startsWith("本人:") && revoked(line.slice(3))).lastIndexOf(true);
-  const heard = new Map<string, { order: number; response: ReturnType<typeof replyToOffer> }>();
-  for (let order = withdrawn + 1; order < lines.length; order++) {
-    const line = lines[order];
-    if (!line?.startsWith("キャラクター:") || !line.endsWith(compact(CONFIRM_OFFER))) continue;
+  const heard = new Map<string, { order: number; needsConfirmation?: true }>();
+  let latest: string | undefined;
+  for (const [order, line] of lines.entries()) {
+    if (line.startsWith("本人:") && latest) {
+      const revoke = cancellation(line.slice(3), !!lines[order - 1]?.startsWith("本人:"));
+      if (revoke === "yes") {
+        heard.delete(latest);
+        latest = undefined;
+      } else if (revoke === "uncertain") {
+        const entry = heard.get(latest);
+        if (entry) entry.needsConfirmation = true;
+      }
+    }
+    if (!line.startsWith("キャラクター:") || !line.endsWith(compact(CONFIRM_OFFER))) continue;
+    const text = line.slice("キャラクター:".length);
     const next = lines[order + 1];
-    const response = next?.startsWith("本人:") ? replyToOffer(next.slice(3)) : undefined;
-    heard.set(line.slice("キャラクター:".length), { order, response });
+    latest = undefined;
+    if (!next?.startsWith("本人:")) continue;
+    const reply = next.slice(3);
+    let response = agreement(reply);
+    if (response === "uncertain") {
+      const check = compact("キャラクター:" + checkOffer(text, reply));
+      const answer = lines[order + 3];
+      if (lines[order + 2] === check && answer?.startsWith("本人:")) response = agreement(answer.slice(3));
+    }
+    if (response === "yes") {
+      heard.set(text, { order });
+      latest = text;
+    }
   }
   return heard;
 }
 
 export function confirmedProposals(records: GeneratedTurn[], ids: readonly string[], transcript: string) {
   const confirmed = new Set(records.flatMap(r => r.confirmed ?? []));
-  const forReview = new Set(records.flatMap(r => r.forReview ?? []));
   const heard = heardOffers(transcript);
   const candidates = new Map<string, { order: number; candidate: CallCandidate & { needsConfirmation?: true } }>();
   for (const record of records) {
     const candidate = offered(record);
     if (!candidate?.effect || !ids.includes(candidate.id)) continue;
     const reply = heard.get(compact(record.text));
-    if (!reply?.response) continue;
-    const { response, order: lastOffer } = reply;
-    if (!(response === "yes" ? confirmed : forReview).has(candidate.id)) continue;
+    if (!reply || !confirmed.has(candidate.id)) continue;
+    const { needsConfirmation, order: lastOffer } = reply;
     if (lastOffer > (candidates.get(candidate.effect.taskId)?.order ?? -1)) {
       candidates.set(candidate.effect.taskId, { order: lastOffer,
-        candidate: response === "yes" ? candidate : { ...candidate, needsConfirmation: true } });
+        candidate: needsConfirmation ? { ...candidate, needsConfirmation } : candidate });
     }
   }
   return [...candidates.values()].map(({ candidate }) => candidate);

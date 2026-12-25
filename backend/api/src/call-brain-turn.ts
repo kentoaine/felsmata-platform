@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { Answer, type TurnInput } from "./call-brain-answer";
 import { explicitYes } from "./call-brain-history";
-import { QUIET_QUESTION, quietIntent } from "./call-brain-intent";
+import { QUIET_QUESTION, quietIntent, requestedTime, shortReply, TIME_QUESTION, vagueTime, WEEKDAY_QUESTION } from "./call-brain-intent";
 import { asksToPostpone } from "./call-brain-plan";
 import { providerConfig, streamChat, type ChatInput, type FunctionCall } from "./call-brain-provider";
 import { preparedContext } from "./call-brain-session";
@@ -74,14 +74,29 @@ async function completion(answer: Answer, input: ChatInput, attempt: number) {
 
 async function conversation(answer: Answer) {
   const { call, history, request } = answer.input;
-  if (asksToPostpone(history.latest, call.tasks)) {
+  const reply = shortReply(history.latest);
+  if (history.asked !== TIME_QUESTION && vagueTime(reply)) {
+    answer.say(TIME_QUESTION);
+    return;
+  }
+  const time = history.asked === TIME_QUESTION ? requestedTime(reply, history.lines.at(-3)?.content)
+    : history.asked === WEEKDAY_QUESTION && /^[月火水木金土日]曜(?:日)?$/u.test(reply) ? "来週" + reply : undefined;
+  if (!time && (history.asked === TIME_QUESTION || history.asked === WEEKDAY_QUESTION)) {
+    answer.say("いったん決めずにおこう。");
+    return;
+  }
+  if (time || asksToPostpone(history.latest, call.tasks)) {
     const text = compact(history.latest);
+    if (/来週(?![日月火水木金土]曜)/u.test(text)) {
+      answer.say(WEEKDAY_QUESTION);
+      return;
+    }
     const named = call.tasks.filter(t => t.title !== "作業" && text.includes(compact(t.title)));
     const lastId = history.delivered.at(-1)?.proposal?.taskId;
     const matches = named.length ? named : call.tasks.length === 1 ? call.tasks : call.tasks.filter(t => t.id === lastId);
     const task = matches.length === 1 ? matches[0] : undefined;
     if (task) {
-      await answer.use("try_plan", { kind: "postpone", task: "t" + String(call.tasks.indexOf(task) + 1) });
+      await answer.use("try_plan", { kind: "postpone", task: "t" + String(call.tasks.indexOf(task) + 1) }, time ?? history.latest);
       return;
     }
   }
@@ -133,14 +148,16 @@ export async function answerTurn(input: TurnInput) {
   early.addEventListener("abort", speak, { once: true });
   try {
     const quiet = quietIntent(history.latest);
-    const previous = history.lines.at(-2);
-    const asked = previous?.role === "assistant" && previous.content === QUIET_QUESTION;
+    const asked = history.asked === QUIET_QUESTION;
     if (quiet === "yes" || (asked && explicitYes(history.latest))) {
       if (call.short) answer.record.stage = "close";
       answer.system("end_call", "quiet_requested", undefined, "分かった、今日はもう電話せんね。通知だけにするよ。");
     } else if (quiet === "uncertain" && !history.delivered.some(turn => turn.text === QUIET_QUESTION)) {
       if (call.short) answer.record.stage = "ask";
       answer.say(QUIET_QUESTION);
+    } else if (history.clarification || history.unresolved) {
+      if (call.short) answer.record.stage = "ask";
+      answer.say(history.clarification ?? "いったん決めずにおこう。");
     } else if (call.short) {
       if (await shortTurn(answer) === "clarify") {
         await completion(answer, {
@@ -151,10 +168,7 @@ export async function answerTurn(input: TurnInput) {
       }
     } else if (wantsToEnd(history.latest)) answer.system("end_call", "requested");
     else if (history.approved) answer.note(history.approved);
-    else if (history.uncertain) {
-      answer.note(history.uncertain, true);
-      answer.system("end_call", "review_requested");
-    } else await conversation(answer);
+    else await conversation(answer);
   } catch {
     signal.throwIfAborted();
     answer.speakReplacement();

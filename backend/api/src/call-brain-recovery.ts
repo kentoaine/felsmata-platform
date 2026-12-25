@@ -24,8 +24,7 @@ export function recoverOffers(transcript: string, tasks: PlanningTask[], started
   const heard = heardOffers(transcript);
   const recovered = new Map<string, { taskId: string; startAt?: string; dueAt?: string }>();
   const first = tasks.map(task => ({ task, title: compact(spokenTitle(taskActions(task)[0]?.title ?? "")) }));
-  for (const [text, { response }] of [...heard].sort((a, b) => a[1].order - b[1].order)) {
-    if (!response) continue;
+  for (const [text] of [...heard].sort((a, b) => a[1].order - b[1].order)) {
     const change = spokenChange(text.slice(0, -CONFIRM_OFFER.length));
     if (!change?.at || !change.title) continue;
     const matches = first.filter(item => item.title === change.title);

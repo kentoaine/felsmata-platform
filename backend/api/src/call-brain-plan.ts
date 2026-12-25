@@ -177,11 +177,17 @@ export function refreshCandidate(plan: CheckedPlan, candidate: CallCandidate) {
 export function asksToPostpone(text: string, tasks: readonly { title: string }[]) {
   const value = compact(text).replace(/[。!]+$/u, "");
   if (/[?]|ない|ません|なかった|だった|たんだ|昨日|取り消|撤回|(?:締め?切り?|納期|期限)(?:を|は|が)/u.test(value)) return false;
-  if (!value.match(dateWord) && !/分後|時間後|\d時|\d:\d/u.test(value)) return false;
-  const named = tasks.some(t => t.title && t.title !== "作業" && value.includes(compact(t.title)));
-  if (tasks.length !== 1 && !named && !/(?:それ|これ)(?:を|は|だけ|[、,])/u.test(value)) return false;
-  if (/(?:先送り|後回し|延期)に?(?:する|して|したい|します)(?:ね|よ|です|ください)?$/u.test(value)) return true;
-  return /(?:(?:に|から)始め(?:る|て|たい|ます)|(?:に|まで)(?:(?:回|ずら|移|動か|延ば)(?:す|して|したい|します)|遅らせ(?:る|て|たい)|(?:変更)?(?:する|して|したい|します)))(?:ね|よ|です|ください)?$/u.test(value);
+  const day = value.match(dateWord)?.[0] ?? (value.includes("来週") ? "来週" : "");
+  const time = /(?:午[前後]|朝|夜|深夜)?\d+(?:分後|時間後|時(?:半|\d+分)?|:\d{2})/u.exec(value)?.[0] ?? "";
+  if (!day && !time) return false;
+  const task = tasks.find(t => t.title && t.title !== "作業" && value.startsWith(compact(t.title)));
+  const subject = task ? compact(task.title) : /^(?:それ|これ)/u.exec(value)?.[0];
+  if (tasks.length !== 1 && !subject) return false;
+  const request = subject ? value.slice(subject.length).replace(/^(?:を|は|だけ|[、,])/u, "") : value;
+  if (!request.startsWith(day + time)) return false;
+  const move = request.slice(day.length + time.length).replace(/(?:ね|よ|です|ください)$/u, "");
+  return /^(?:に|まで)(?:(?:回|ずら|移|動か|延ば)(?:す|して|したい|します)|遅らせ(?:る|て|たい)|(?:変更|先送り|後回し|延期)?(?:する|して|したい|します))$/u.test(move)
+    || /^(?:に|から)始め(?:る|て|たい|ます)$/u.test(move);
 }
 
 function deferredUntil(text: string, engine: EngineInput) {
