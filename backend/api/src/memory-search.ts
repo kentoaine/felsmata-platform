@@ -52,7 +52,7 @@ async function markUsed(db: Db, rows: { id?: string }[]) {
 type Placement = { time: TimePreference[]; place: PlacePreference[] };
 
 async function forPlan(db: Db): Promise<Placement> {
-  const columns = "id,context_kind,context,created_at,source,basis,confidence,confirmed_at,last_used_at,superseded_at,superseded_by";
+  const columns = "id,context_kind,context,created_at,source,basis,confidence,observed_at,confirmed_at,last_used_at,superseded_at,superseded_by";
   const rows = await db.selectAll("fm_memories", `select=${columns}&${LONG_QUERY}&context_kind=in.(time,place)`,
     placementMemory, AbortSignal.timeout(2500)).catch(() => []);
   const result: Placement = { time: [], place: [] };

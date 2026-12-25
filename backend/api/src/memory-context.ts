@@ -37,9 +37,21 @@ export const memoryContext = z.discriminatedUnion("contextKind", [
 
 const timestamp = z.iso.datetime({ offset: true }).nullable();
 export const memorySource = z.enum(["call", "mcp", "paste", "share", "answer", "introduction", "manual", "observed"]);
+export const replacement = z.strictObject({
+  target: z.enum(["memory", "context"]), id: z.uuid(), before: z.string().min(1).max(400),
+  relation: z.enum(["refines", "contradicts"]),
+});
+export type Replacement = z.infer<typeof replacement>;
+
+export function replacementQuestion(change: Replacement, statement: string) {
+  return change.relation === "contradicts"
+    ? `前は「${change.before}」と聞きました。今は「${statement}」ですか？`
+    : `「${change.before}」を「${statement}」に更新しますか？`;
+}
+
 export const memoryProvenance = z.object({
   source: memorySource, basis: z.enum(["said", "inferred", "observed"]), confidence: z.int().min(0).max(100),
-  confirmed_at: timestamp, last_used_at: timestamp, superseded_at: timestamp, superseded_by: z.uuid().nullable(),
+  observed_at: timestamp, confirmed_at: timestamp, last_used_at: timestamp, superseded_at: timestamp, superseded_by: z.uuid().nullable(),
 }).partial();
 export type MemoryOrigin = z.infer<typeof memoryProvenance> & { id?: string; created_at: string };
 

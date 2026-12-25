@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
-import { memoryContext, weekdays } from "./memory-context";
+import { memoryContext, memorySource, replacement, replacementQuestion, weekdays } from "./memory-context";
 import { containsPersonalData } from "./personal-data";
 import { healthAdvice } from "./task-tree";
 
@@ -59,7 +59,8 @@ export const contextBasis = z.enum(["user_said", "inferred"]);
 
 const columns = {
   id: z.uuid(), statement: z.string(), basis: contextBasis, evidence: z.string().nullable(),
-  source: z.enum(["mcp", "paste", "share"]), source_label: z.string().nullable(),
+  source: memorySource, source_label: z.string().nullable(),
+  confidence: z.int().min(0).max(100).optional(), replacement: replacement.nullish(), observed_at: z.string().optional(),
   status: z.enum(["pending", "accepted", "rejected"]), expires_at: z.string().nullable(),
 };
 const contextRow = z.discriminatedUnion("kind", [
@@ -70,17 +71,25 @@ const contextRow = z.discriminatedUnion("kind", [
 ]);
 const fields = `select=${[...Object.keys(columns), "kind", "structured"].join(",")}`;
 
-function shown({ source_label: sourceLabel, expires_at: expiresAt, ...item }: z.infer<typeof contextRow>) {
-  return { ...item, sourceLabel, expiresAt };
+function shown({ source_label: sourceLabel, expires_at: expiresAt, observed_at: observedAt, ...item }: z.infer<typeof contextRow>) {
+  const change = item.status === "pending" && item.replacement;
+  const question = change ? replacementQuestion(change, item.statement) : undefined;
+  return {
+    ...item, sourceLabel, expiresAt,
+    ...(observedAt ? { observedAt } : {}),
+    ...(question ? { question } : {}),
+    ...(question && change && change.target === "memory" ? { proposedStatement: item.statement, statement: question } : {}),
+    ...(question && change && change.target === "context" ? { evidence: question } : {}),
+  };
 }
 /** AI・貼り付け・共有から受け取り、本人の返事を待つ、または受理した暮らしと仕事の前提。 */
 export type ContextItem = ReturnType<typeof shown>;
 
 export async function listContext(db: Db, now: string, only?: "pending"): Promise<{ pending: ContextItem[]; accepted: ContextItem[] }> {
-  const filter = only === "pending" ? "status=eq.pending&kind=in.(routine,commitment,preference)" : "status=in.(pending,accepted)";
+  const filter = only === "pending" ? "status=eq.pending&kind=in.(routine,commitment,preference)&replacement=is.null" : "status=in.(pending,accepted)";
   const rows = await db.selectAll("fm_context_items", `${fields}&${filter}`
     + `&or=(expires_at.is.null,expires_at.gt.${encodeURIComponent(`"${now}"`)})&order=created_at.desc,id.asc`, contextRow);
-  const items = rows.map(shown);
+  const items = rows.filter(row => !only || !row.replacement).map(shown);
   return { pending: items.filter(item => item.status === "pending"), accepted: items.filter(item => item.status === "accepted") };
 }
 
