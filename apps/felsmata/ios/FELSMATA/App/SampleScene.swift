@@ -3,7 +3,7 @@ import Foundation
 
 /// ホームの見た目を確かめる場面。起動引数 `-sampleData -sampleScene <場面>` で選ぶ。
 enum SampleScene: String, CaseIterable {
-    case usual, short, norecord, night, tired, long
+    case usual, short, norecord, night, tired, long, firstPlan
 
     static func requested(_ arguments: [String]) -> SampleScene? {
         guard let flag = arguments.firstIndex(of: "-sampleScene"), arguments.indices.contains(flag + 1) else { return nil }
@@ -12,7 +12,7 @@ enum SampleScene: String, CaseIterable {
 
     private var minutes: Int {
         switch self {
-        case .usual, .short: 9 * 60 + 30
+        case .usual, .short, .firstPlan: 9 * 60 + 30
         case .norecord: 10 * 60
         case .long: 13 * 60
         case .tired: 14 * 60

@@ -110,8 +110,9 @@ final class AppModel {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("-sampleData") {
-            store = SampleScene.requested(arguments).flatMap { SampleData.store(scene: $0) }
-                ?? SampleData.store(onboarded: !arguments.contains("-sampleOnboarding"), offline: arguments.contains("-sampleOffline"))
+            let onboarded = !arguments.contains("-sampleOnboarding")
+            store = arguments.contains("-sampleOffline") ? SampleData.store(onboarded: onboarded, offline: true)
+                : SampleData.store(scene: SampleScene.requested(arguments) ?? .firstPlan, onboarded: onboarded)
             if !arguments.contains("-sampleLoading") { await refresh(.load) }
             if let store, let flag = arguments.firstIndex(of: "-sampleCall"), arguments.indices.contains(flag + 1) {
                 store.activeCall = CallSession.sample(arguments[flag + 1], store: store)

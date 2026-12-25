@@ -118,16 +118,8 @@ private struct IntroductionConfirmation: View {
 
     var body: some View {
         let item = candidate.item
-        let name = candidate.connection.clientName
         VStack(alignment: .leading, spacing: 10) {
-            Label(item.basis == .inferred ? "\(name) の推測" : "\(name) で話したこと",
-                  systemImage: item.basis == .inferred ? "square.dashed" : "quote.opening")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(Theme.text2)
-            Text(verbatim: item.text).font(.headline)
-            if let due = item.dueOn {
-                Label("締切 \(due)", systemImage: "calendar").font(.subheadline).monospacedDigit()
-            }
+            IntroductionDialogue(dialogue: candidate.exchange.dialogue(for: item, client: candidate.connection.clientName))
             if candidate.exchange.speechEnabled {
                 IntroListenButton(introductionID: candidate.id, topic: item.topic)
             }

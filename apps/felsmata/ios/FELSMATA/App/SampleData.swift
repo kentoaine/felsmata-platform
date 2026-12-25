@@ -8,6 +8,8 @@ actor SampleServer {
     private var tasks: SampleTasks
     private var context: SampleContext
     private var connections: [McpConnection]
+    private var introduction: SampleIntroduction?
+    private var memories: [MemoryDTO] = []
     private(set) var recordings: [FocusSessionLog.Entry] = []
     private(set) var requests: [String] = []
     let now: Date
@@ -32,7 +34,7 @@ actor SampleServer {
         connections = [
             McpConnection(id: UUID(), clientName: "資料を探す AI", redirectHost: "research.example",
                           createdAt: now.addingTimeInterval(-300), lastUsedAt: now, lastScheduleReadAt: nil,
-                          canPrepare: true, canQueuePreparation: true),
+                          canPrepare: true, canQueuePreparation: true, canIntroduce: scene == .firstPlan || !onboarded ? true : nil),
             McpConnection(id: UUID(), clientName: "仕事の AI", redirectHost: "work.example",
                           createdAt: now.addingTimeInterval(-172_800), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-600), canPrepare: false),
             McpConnection(id: UUID(), clientName: "読書の AI", redirectHost: "reading.example",
@@ -70,6 +72,29 @@ actor SampleServer {
         switch (method, parts.dropFirst().first, parts.count) {
         case ("GET", "mcp", 3) where parts[2] == "connections":
             return try reply(McpConnectionsResponse(serverUrl: "https://sample.invalid/mcp", connections: connections))
+        case ("POST", "mcp", 3) where parts[2] == "introductions":
+            let input = try APIClient.decoder.decode([String: UUID].self, from: body)
+            guard profile.allowsAdditionalAI,
+                  connections.contains(where: { $0.id == input["connectionId"] && $0.canIntroduce == true }) else {
+                return try reply(["error": "insufficient_scope"], status: 403)
+            }
+            if introduction?.phase != "ready" { introduction = SampleIntroduction(now: now) }
+            return try reply(introduction)
+        case (_, "mcp", 4) where parts[2] == "introductions":
+            guard let id = UUID(uuidString: parts[3]), introduction?.id == id else {
+                return try reply(["error": "introduction_inactive"], status: 404)
+            }
+            if method == "DELETE" {
+                introduction = nil
+                return try reply([String: String](), status: 204)
+            }
+            if method == "PATCH" { try introduction?.answer(body, tasks: &tasks, memories: &memories) }
+            return try reply(introduction)
+        case ("GET", "memories", 2):
+            return try reply(MemoriesResponse(memories: memories))
+        case ("DELETE", "memories", 3):
+            memories.removeAll { $0.id == UUID(uuidString: parts[2]) }
+            return try reply([String: String](), status: 204)
         case ("POST", "mcp", 3) where parts[2] == "pairing":
             let alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
             func group() -> String { String(alphabet.shuffled().prefix(5)) }
@@ -239,9 +264,9 @@ enum SampleData {
     }
 
     @MainActor
-    static func store(scene: SampleScene) -> Store? {
+    static func store(scene: SampleScene, onboarded: Bool = true) -> Store? {
         let now = scene.now()
-        let store = store(server: SampleServer(now: now, scene: scene), scene: scene)
+        let store = store(server: SampleServer(now: now, onboarded: onboarded, scene: scene), scene: scene)
         if scene == .tired { store?.replies.feel(.tired(at: now), now: now) }
         return store
     }
