@@ -10,7 +10,6 @@ import { logOauthRequest, type OauthRequestEntry } from "./upstream-log";
 export const MCP_PATH = "/mcp";
 export const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const SCOPE = "schedule";
-/** 暮らしの候補と下準備の書き込み。クライアントが求め、本人が同意した接続にだけ付ける。 */
 const CONTEXT_SCOPE = "context";
 export const FULL_SCOPE = `${SCOPE} ${CONTEXT_SCOPE}`;
 const GRANTED_SCOPES = new Set([SCOPE, FULL_SCOPE]);
@@ -293,7 +292,7 @@ async function getAuthorization(c: Context<AppEnv>, db: Db): Promise<OauthOutcom
   const client = await resolveClient(db, query.client_id);
   const redirectUri = query.redirect_uri ?? "";
   const redirect = formRedirect(redirectUri);
-  const scopes = (query.scope ?? SCOPE).split(" ").filter(Boolean);
+  const scopes = (query.scope ?? FULL_SCOPE).split(" ").filter(Boolean);
   const facts = {
     client_kind: clientKind(query.client_id ?? ""), resource_param: query.resource !== undefined,
     offline_access: scopes.includes("offline_access"),

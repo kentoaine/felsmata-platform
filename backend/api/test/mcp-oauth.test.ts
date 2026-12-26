@@ -267,6 +267,21 @@ describe("OAuth の入口", () => {
     expect(html.indexOf("読み取れるもの")).toBeLessThan(html.indexOf('<form method="post"'));
   });
 
+  it("scope の省略時は予定と文脈の両方を示し、本人の許可後にその範囲を発行する", async () => {
+    const clientId = await register();
+    const query = new URLSearchParams(authorizeQuery(clientId));
+    query.delete("scope");
+    const page = await call("/oauth/authorize?" + query.toString());
+    const html = await page.text();
+    expect(html).toContain("今後の作業予定とタスク");
+    expect(html).toContain("下準備の要約");
+    expect(db.grants.size).toBe(0);
+    const request = /name="request" value="([^"]+)"/.exec(html)?.[1] ?? "";
+    db.offerPairing(PAIRING);
+    const code = approvedCode(await approve(request));
+    expect(await (await exchange(code, { client_id: clientId })).json()).toHaveProperty("scope", "schedule context");
+  });
+
   it("旧クライアントの prep は新たに schedule に同意したときだけ使える", async () => {
     const clientId = await register();
     const request = await openAuthorize(clientId, "AI エージェント", { scope: "prep" });
