@@ -41,6 +41,9 @@ API の利用者別アクセスは認証と DB のポリシーで制限します
 | `20261225000100` → `20261225000200` | ブッチングの本人による出欠と未割当タスクの依頼・返答 |
 | `20261225000300` → `20261225000301` → `20261225000400` | 行動の途中進捗、予定の残り分数、一歩に絞った下準備 |
 | `20261225000500` → `20261225000600` → `20261225000700` | 下準備の依頼と取消、通話後の進捗承認、期限のない行動の実績 |
+| `20261226152218` → `20261226153035` → `20261226155026` | 鍵付きの接続、質問表の対話、下準備の再開先。DB を先に更新し、Worker を更新します |
+
+旧形式の初回確認を使う端末がある間は、両方に対応する Worker と DB を維持します。新しい端末への切り替え後に旧形式の受付を終了し、移行 `20261226155702` で旧形式の未反映の回答、専用の表と関数を削除します。すでに反映したタスクと記憶は削除しません。
 
 本番利用前に、タスクの題名・ゴールや予定名、MCP の候補と既存の題名を Sarashina に送ること、OpenAI による関連度の採点と分解への文脈の追加、貼り付け・共有した文章の整理が同意の説明に含まれることを確認します。処理には `ai-v2` の同意と日時が必要です。Worker には埋め込み用の `SUPABASE_SERVICE_ROLE_KEY` と `SARASHINA_API_KEY`、採点用の `OPENAI_API_KEY` と `OPENAI_MODEL` を設定します。
 
@@ -168,6 +171,35 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 `api` で `npm test -- questions` を実行すると、外部に接続せずに検証できます。
 
+## FELSTUNING と接続先 AI の対話
+
+### 接続
+
+本人の認証が必要な `POST /v1/mcp/links` に `client`（`claude_code`、`codex`、`grok_build`、`muse`、`other`）を渡すと、201 で `connectionId`、`url`、`expiresAt` が返ります。発行は本人ごとに直近15分で5回までです。URL 自体が認証情報です。ログやエラーに残さず、Worker の `redact_query_string = true` を保ちます。DB には鍵のハッシュだけを保存します。
+
+- 発行から15分以内に最初の `POST /mcp?k=…` が認証されると、接続が有効になり `GET /v1/mcp/connections` に載ります。以後は本人が `DELETE /v1/mcp/connections/:id` で取り消すまで使えます。未使用のまま期限が切れた鍵や、取り消した鍵への応答は 404 です。
+- OAuth では引き続き確認コードと Bearer を使えます。両方の鍵が届いた場合は Bearer が優先です。OAuth で範囲を省略すると `schedule context` を提示し、明示した `schedule` はそのままです。鍵付き URL の範囲は `schedule context` です。
+
+### 初回の対話
+
+1. iPhone が `POST /v1/mcp/introductions` に `{ connectionId, questions, followUp? }` を送ります。本人の `ai-v2` 同意と、文脈を扱える接続が必要です。発行直後も開始できます。`questions` は [質問表](supabase/migrations/20261226153035_fm_introduction_dialogues.sql) の `role`、`projects`、`tasks`、`routine`、`rhythm`、`blockers`、`tools` から重複なく1〜5問です。同じ接続で進行中ならその対話を返します。
+2. MCP のプロンプト `start_planning` で、AI が `get_introduction` を呼びます。答えるまで同じ問いが返ります。`answer_introduction` に `{ id, question, items }` を渡し、`next` が `null` になるまで続けます。空の配列は「分からない」です。直前の回答の再送は同じ結果になり、問いの取り違えには `conflict` と現在の問いを返します。
+3. 1問あたり最大3件の `text`（120字以内）と `basis`（本人の明言は `user_said`、推測は `inferred`）を受け取ります。`evidence` は160字以内で任意です。`due_on` は本人が明言したタスクの締切日だけです。メール、電話、URL、郵便番号、長い数字は本文と根拠の両方で `＊＊＊` に置き換えます。体調の話や命令文は項目ごと除きます。
+4. iPhone は `GET /v1/mcp/introductions/:id` で状態（`waiting`、`talking`、`review`、`done`）と、尋ねた順の `turns` を受け取ります。`PATCH` の `{ item, accept, text? }` で1件ずつ判断します。`text` は受け取った文か、その一部を `＊＊＊` に置き換えた文に限ります。承認したタスクをこの題で作成し、通常の分解に進みます。予定と好みは、決まった規則で読める曜日・時間帯・場所の種類などを計画に使います。条件の抽出に外部 AI は使いません。その他の基礎情報は端末だけに残します。
+5. `speech_enabled` が真なら `POST /v1/mcp/introductions/:id/speech` に `{ question }` または `{ item, text? }` を送れます。ElevenLabs に渡すのは尋ねた問いか、上記の検査後の答えです。根拠は送りません。Worker は既存の `ELEVENLABS_API_KEY` と本人の同意を確認し、`INTRODUCTION_SPEECH_LIMITER` で利用者ごとに毎分60回に制限します。回答の受け付けはサーバーの `SUPABASE_SERVICE_ROLE_KEY` が必要です。
+6. `DELETE /v1/mcp/introductions/:id` で終了すると本文と根拠を消します。接続や同意を取り消したときも消します。受付は開始から30分、未回答の欄を後から尋ねる `followUp: true` は24時間です。最終回答からの判断期限は24時間です。期限後は読めず、アクセス時または15分ごとの定期処理で削除します。反映済みのタスクと計画の条件は残ります。
+
+### 毎日の準備
+
+プロンプト `daily_preparation` は、毎朝の時刻、タイムゾーン、使う接続を本人に確認してから、AI 自身の定期実行機能を設定する手順です。その機能がない場合は依頼時に実行します。AI は `get_schedule` で今日の準備対象を読み、行動ごとに開始までに資料と下調べをまとめ、`attach_preparation` で届けます。進行中の問いにも答え、`propose_tasks` は本人が許可した範囲でだけ使います。通知はアプリが担当します。
+
+`preparation.session` は任意です。60字以内の `title` と、実際の `url`、`command` の少なくとも一方を付けます。どちらも分からない場合は `session` ごと省きます。
+
+- URL は HTTPS の資料と同じ検査を行い、パス末尾のセッション ID には UUID も使えます。`claude://code/ID` と `codex://threads/ID` も使えます。
+- コマンドは200字以内の `claude --resume ID`、`codex resume ID`、`grok --resume ID`、`muse resume ID` です。ID は英数字で始まり、英数字、ピリオド、アンダースコア、ハイフンを使えます。制御文字、別の命令、資格情報を含む入力は受け付けません。
+
+`api` で `npm run check`、`backend` で `sh supabase/tests/run.sh` を実行すると、接続、再送と同時操作、伏せ字、反映先、期限切れ、読み上げ、下準備の権限と互換性をローカルで確認できます。
+
 ## FELSMATA のタスク候補
 
 接続した AI エージェントが本人の許可した範囲で用件を探し、MCP の `propose_tasks` に `candidates` を1〜10件渡します。各候補の `title` は120字以内、`origin` は出どころの `kind`（`mail` / `chat` / `calendar` / `document` / `other`）と `label`（80字以内）が必須です。`origin.excerpt`（300字以内）、`origin.url`（HTTPS）、`due_at`（オフセット付き）、`reference`（200字以内）は省略できます。同じ用件には同じ参照を使います。
@@ -201,9 +233,9 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 | MCP `get_context_request` | 計画に効くのに分からないことを最大5件、質問と見本で返します |
 | MCP `share_context` | 1〜20件を確認待ちに入れます。直近24時間で20件までです |
 | MCP `list_tasks` の `action_id` | `context` も許可した接続で、未完了かつ資料のない一歩について、親の目標とタスク自体の題名・ゴール・期日・更新日時だけを取得します。無関係な枝や他のタスクを含めません |
-| MCP `attach_preparation` | 未完了のタスクか行動に、要約（300字以内）と HTTPS のリンク（5件以内）を付けます。`/v1/tasks` のタスクと節に `preparation` として返ります |
+| MCP `attach_preparation` | 未完了のタスクか行動に、要約（300字以内）、HTTPS のリンク（5件以内）、任意の作業の再開先を付けます。`/v1/tasks` のタスクと節に `preparation` として返ります |
 
-`share_context` と `attach_preparation` には、OAuth の範囲 `context` が要ります。クライアントが求め、本人が同意画面で許可した接続にだけ付きます。以前の接続は読み取りと候補の追加だけを続けられ、書き込むと 403 とつなぎ直しに要る範囲を返します。
+`share_context`、`attach_preparation`、初回の対話には `context` が要ります。`schedule` のみの接続でこれらを呼ぶと、403 とつなぎ直しに要る範囲を返します。従来の予定の読み取りと候補の追加は続けられます。
 
 一歩を指定した依頼では、取得した `updated_at` を `attach_preparation` の `expected_updated_at` に渡します。タスクが更新されたか、先に資料が届いた場合は `stale` を返して保存しません。従来の版指定なしの呼び出しは同じ対象の資料を置き換えます。接続一覧の `can_prepare` が真の接続だけを下準備に使えます。
 
@@ -265,13 +297,13 @@ cat "$work/vectors.jsonl" "$work/ratings.jsonl" | node_modules/.bin/vite-node --
 
 対応端末では、短い通話の用件と夜の計画の要約を通話開始時に返します。Custom LLM は既定で無効です。有効時は通話ごとの期限付きの印で本人を照合し、計画エンジンの検査を通った候補だけを提案します。通話中に計画は変更せず、本人の合意と確認後に反映します。予定を提案したら返事を待ち、はっきり承諾した案だけを通話後の確認に残します。通話の応答期限は通常15分、短い電話は3分です。終了時の照合は開始から24時間受け付けます。照合できない案や内容が変わった作業は、確かめたい項目として表示します。Anthropic への通話データの送信は、対応する同意の版が有効になるまで使いません。
 
-## 記憶の分類、分解の検査、初回確認
+## 記憶の分類、分解の検査、下準備の受け取り
 
 本人が承認した進め方と事実を、通話と分解で検索します。時間帯と場所の好みは条件で絞って配置に使います。`contextFor` は目的と出どころを保ち、確認待ちや置き換え済みの記憶を意味検索から除きます。検索状況の `semanticMemoryCount` は埋め込み対象となる種類の件数です。受信箱のタスクは承認後に索引を作ります。記憶の分類と会議の辞退候補一覧は外部 AI を呼ばずに判定し、計画と通話では現行の AI 利用同意がある場合だけ場所の区分を使います。
 
 分解は本人の文脈から成果物と前提を言い直し、先行する行動・省略可否・必要条件を保存します。検査に落ちた場合は一度だけ修正し、直らなければ元の木を残します。ai-v2 の同意があれば、出どころの抜粋を最大400字まで分解に送ります。連絡先・体調・日程に触れる抜粋は送りません。`DECOMPOSITION_EVAL_DIR=<出力先> npm test -- decomposition-eval` で架空の12課題の評価入力を書き出します。Secret Broker 経由で取得した応答を対応する `.response.json` に保存して再実行すると、修正・採点の要求と `scores.json` を生成します。
 
-初回確認は既定で定型の題を最大3件受け取ります。対応端末が `?v=2` で開始した確認では、定型の題と文を合わせて最大12件受け取れます。本人が承認するまで計画や通話には使いません。下準備は接続先の AI が依頼を読み取った時点と、結果を返した時点を区別して表示します。
+下準備は接続先の AI が依頼を読み取った時点と、結果を返した時点を区別して表示します。
 
 ## ブッチングの負荷と Slack の本人連携
 
