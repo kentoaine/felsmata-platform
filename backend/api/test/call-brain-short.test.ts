@@ -262,6 +262,19 @@ it("行動の声かけでの断りだけを、その行動の「今はしない�
   expect(said !== undefined && before <= said && said <= Date.now()).toBe(true);
 });
 
+it("同じ通話で2回断ったら、あとの断りの時刻を予約へ渡す", async () => {
+  const now = vi.spyOn(Date, "now").mockReturnValue(start);
+  const { turn, session, bindings, brain } = await brief("action");
+  const notStarted = vi.fn<(input: NotStarted) => Promise<string>>(() => Promise.resolve("keep"));
+  Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => ({ notStarted }) } });
+  const lines = [character(session.opening), human("今は無理")];
+  const reply = await turn(...lines);
+  now.mockReturnValue(start + 8_000);
+  await turn(...lines, character(reply.text), human("ごめん、今は無理"));
+  await brain.finish(session.userId, session.callId);
+  expect(notStarted.mock.calls.map(([input]) => input.declinedAt)).toEqual([start + 8_000]);
+});
+
 it("断りを予約へ渡せなかったら通話の記録を残し、終了の送り直しでもう一度渡す", async () => {
   const { turn, session, bindings, brain } = await brief("action");
   const notStarted = vi.fn<(input: NotStarted) => Promise<string>>(() => Promise.resolve("keep"))

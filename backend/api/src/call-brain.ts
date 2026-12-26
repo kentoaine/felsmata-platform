@@ -165,7 +165,7 @@ export class CallBrain extends DurableObject<Env> {
       if (!session) return false;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       if (record.confirmed && !records.some(r => r.proposal?.id === record.confirmed)) return false;
-      if (record.declined && session.context.declinedAt === undefined) {
+      if (record.declined) {
         session.context.declinedAt = Date.now();
         await txn.put("session", session);
       }
