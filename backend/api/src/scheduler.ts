@@ -141,9 +141,8 @@ function isAnchor(kind: RingKind): kind is AnchorKind {
   return kind === "morning" || kind === "evening";
 }
 
-function sameCall(a: Stored, b: Stored) {
-  return a.at === b.at && a.kind === b.kind && a.date === b.date && a.test === b.test && a.retry === b.retry
-    && subjectKey(a) === subjectKey(b);
+function riskTask({ subject }: Stored) {
+  return subject?.type === "at_risk" ? subject.taskId : undefined;
 }
 
 function deferLadder(rules: CallRules, waiting: Stored[], from: number, now: number, notifyOnly: boolean): Stored[] {
@@ -594,17 +593,16 @@ export class CallScheduler extends DurableObject<Env> {
       && (call.kind !== "nudge" || call.test || call.subject || canNudge(this.nudgeRules(rules), now, sentNudges)));
     const latestAt = due.at(-1)?.at;
     const waiting = (item: Stored) => item.at === latestAt || requiredNotice(item.subject, rules?.ladder?.plan);
-    const overdueAnchors = rules?.ladder ? due.filter(item => isAnchor(item.kind) && !waiting(item)) : [];
-    const simultaneous = [...due.filter(waiting), ...overdueAnchors];
+    const lateRetries = rules?.ladder ? due.filter(item => item.retry === "notify" && !waiting(item)) : [];
+    const simultaneous = [...due.filter(waiting), ...lateRetries];
     const extras: Stored[] = [];
-    const passed: Stored[] = [];
     let call = simultaneous.shift();
     if (!rules?.ladder && !call?.test) this.legacyInFlight = call;
     let initial = call ? await this.policy(call, rules, now) : "skip";
     // 先頭を見送るときも後へ回すときも、同じ時刻に重なった残りはそれぞれの条件で決める。
     while (call && rules?.ladder && (typeof initial === "object" || initial === "skip")) {
-      extras.push(...deferLadder(rules, [call], typeof initial === "object" ? initial.notifyAt : now, now, typeof initial === "object"));
-      passed.push(call);
+      extras.push(...deferLadder(rules, [call], typeof initial === "object" ? initial.notifyAt : now, now,
+        typeof initial === "object" || call.retry === "notify"));
       const next = simultaneous.shift();
       if (!next) break;
       call = next;
@@ -634,8 +632,7 @@ export class CallScheduler extends DurableObject<Env> {
       const current = stillDue && canSend(call, latest, ready) ? await this.reservation(call, ready) : undefined;
       const allowed = current ? await this.policy(current, latest, ready) : "skip";
       if (!current || allowed === "skip" || typeof allowed !== "string") {
-        const kept = (await this.kept(now, call)).filter(other => !passed.some(item => sameCall(item, other)));
-        await this.replan([...kept, ...extras], now, { due: passed });
+        await this.replan(await this.kept(now, call), now);
         return;
       }
       call = current;
@@ -671,7 +668,9 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   private async reservation(call: Stored, now: number) {
-    return upcoming(await this.stored(), now).find(other => other.at <= now && sameCall(other, call));
+    return upcoming(await this.stored(), now).find(other => other.at === call.at && other.at <= now
+      && other.kind === call.kind && other.date === call.date && other.test === call.test && other.retry === call.retry
+      && subjectKey(other) === subjectKey(call));
   }
 
   private async current(call: Stored, channel: Channel, contact?: ContactRecord) {
@@ -680,7 +679,8 @@ export class CallScheduler extends DurableObject<Env> {
       const ready = await this.policy(call, await this.rules(), now, contact?.callId);
       if (typeof ready !== "string" || ready === "skip" || (ready === "notify" && channel === "voip")) return false;
     }
-    return !!await this.reservation(call, now);
+    const reserved = await this.reservation(call, now);
+    return !!reserved && riskTask(reserved) === riskTask(call);
   }
 
   private async recordContact(contact: ContactRecord, result?: PushResult | null) {
@@ -892,13 +892,7 @@ export class CallScheduler extends DurableObject<Env> {
         const { kind, date, at } = call;
         return date > (done[kind] ?? "") && placeAnchor(rules, kind, date) === at ? [{ kind, date, at }] : [];
       }
-      if (rules.ladder) {
-        // 後へ回した朝と夜の通知は、予定が入れば次の空きへ、予定が消えれば元の時刻へ動かす。
-        const at = nextLadderTime(rules, call.at <= now ? call.at : Math.max(queuedFrom(call), now));
-        if (at === call.at) return [call];
-        if (at === undefined || planDateFor(new Date(at).toISOString(), rules.timeZone) !== call.date) return [];
-        return [{ ...call, at, queuedFrom: queuedFrom(call) }];
-      }
+      if (rules.ladder) return [call];
       return canRetry(rules, call.at, call.kind === "evening" ? call.date : undefined) ? [call] : [];
     });
     const legacyStarts = plan ? [] : focusStarts.filter(row => typeof row === "number" || !row.endOnly).map(focusTime);
