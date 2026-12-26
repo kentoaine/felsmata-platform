@@ -76,16 +76,15 @@ export async function shortTurn(answer: Answer) {
     closeShort(answer);
     return;
   }
-  if (/^(?:いいえ|いえ|いや|ううん|まだ|違う|ちがう)$/u.test(text)) {
-    if (replyingToOffer) {
-      closeShort(answer, "分かった。");
-      return;
-    }
-    if (asked === doneQuestion || asked === QUIET_QUESTION) {
-      answer.record.stage = "ask";
-      answer.say("分かった。");
-      return;
-    }
+  const denied = /^(?:いいえ|いえ|いや|ううん|まだ|違う|ちがう)$/u.test(text);
+  if (replyingToOffer && (denied || /^(?:嫌だ?|いやだ)$/u.test(text))) {
+    closeShort(answer, "分かった。");
+    return;
+  }
+  if (denied && (asked === doneQuestion || asked === QUIET_QUESTION)) {
+    answer.record.stage = "ask";
+    answer.say("分かった。");
+    return;
   }
   const state = availability(text);
   if (state === "declined") {

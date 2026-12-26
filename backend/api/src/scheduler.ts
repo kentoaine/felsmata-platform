@@ -369,12 +369,13 @@ export class CallScheduler extends DurableObject<Env> {
     await this.replan(await this.kept(now), now, changed);
   }
 
-  async notStarted({ actionId, reason }: NotStarted) {
+  async notStarted({ actionId, reason, ...input }: NotStarted) {
     const now = Date.now();
+    const declinedAt = input.declinedAt ?? now;
     const result = await this.ctx.storage.transaction(async txn => {
       const rules = await txn.get<CallRules>("rules");
       if (!rules) return;
-      const date = planDateFor(new Date(now).toISOString(), rules.timeZone);
+      const date = planDateFor(new Date(declinedAt).toISOString(), rules.timeZone);
       const plan = rules.ladder?.plan;
       const block = plan?.date === date ? plannedStarts(plan, [], rules.timeZone).find(row => row.actionId === actionId) : undefined;
       const starts = await txn.get<StartRecord[]>("starts") ?? [];
@@ -388,7 +389,7 @@ export class CallScheduler extends DurableObject<Env> {
       if (first || (reason && !entry.reason)) {
         entry.declined = true;
         if (first) {
-          entry.declinedAt = now;
+          entry.declinedAt = declinedAt;
           entry.taskId = block?.taskId;
         }
         if (reason) entry.reason = reason;

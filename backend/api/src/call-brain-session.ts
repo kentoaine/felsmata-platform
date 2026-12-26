@@ -29,6 +29,7 @@ export interface CallSession extends PreparedCall {
 }
 export type TurnContext = Omit<CallSession, "plan" | "userId" | "callId"> & {
   firstReplyAt?: number;
+  declinedAt?: number;
   actionTitles?: string[];
   planNow?: number;
   plan?: Omit<CheckedPlan, "engine">;

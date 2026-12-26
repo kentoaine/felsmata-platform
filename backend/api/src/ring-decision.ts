@@ -64,7 +64,7 @@ export interface ContactRecord {
 }
 
 export type RingResponse = NonNullable<ContactRecord["response"]>;
-export type NotStarted = Pick<StartRecord, "actionId" | "reason">;
+export type NotStarted = Pick<StartRecord, "actionId" | "reason" | "declinedAt">;
 
 export function recentStarts(starts: StartRecord[], now: number) {
   const { history, maxRecords } = ringPolicy.learning;

@@ -142,7 +142,7 @@ it("来週への先送りは日付も時刻も決めずに尋ねる", async () =
   expect(model).not.toHaveBeenCalled();
 });
 
-it.each(["いいえ", "ううん"])("提案した時刻への返事「%s」を行動自体の断りとして残さない", async line => {
+it.each(["いいえ", "ううん", "嫌です", "嫌", "いやだ"])("提案した時刻への返事「%s」を行動自体の断りとして残さない", async line => {
   const { turn, records, first, offer, review } = await proposal(true);
   const reply = await turn(first, character(offer.text), human(line));
   expect(reply.tools.some(t => t.function.name === "note_item")).toBe(false);

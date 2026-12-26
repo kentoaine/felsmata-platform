@@ -13,6 +13,7 @@ import { randomConnectorCode } from "./connector";
 import { MINUTE } from "./day-projection";
 import type { Env } from "./env";
 import { withinDeadline } from "./http";
+import type { NotStarted } from "./ring-decision";
 import { schedulerFor } from "./scheduler";
 import { runTool } from "./tool-run";
 
@@ -61,7 +62,7 @@ export type StoredCall = Pick<CallSession, "userId" | "callId"> & { context: Tur
 type ReviewSession = Pick<CallSession, "userId" | "callId"> & {
   finishBy: number;
   tasks: Pick<CallSession["tasks"][number], "id" | "updated">[];
-  declined?: string;
+  declined?: Required<Pick<NotStarted, "actionId" | "declinedAt">>;
 };
 const FINISH_WINDOW = 24 * 60 * MINUTE;
 const RECORD_LIMIT = 128;
@@ -76,9 +77,9 @@ function callMetrics(records: GeneratedTurn[], earlier?: CallMetrics): CallMetri
   };
 }
 
-function declinedAction(context: TurnContext, records: GeneratedTurn[]) {
-  const target = context.plan?.target;
-  return target && "actionId" in target && records.some(row => row.declined) ? target.actionId : undefined;
+function declinedAction({ plan, declinedAt }: TurnContext) {
+  const target = plan?.target;
+  return target && "actionId" in target && declinedAt !== undefined ? { actionId: target.actionId, declinedAt } : undefined;
 }
 
 export class CallBrain extends DurableObject<Env> {
@@ -104,7 +105,7 @@ export class CallBrain extends DurableObject<Env> {
     const { userId, callId, context } = session;
     const records = await txn.get<GeneratedTurn[]>("records");
     const retained: ReviewSession = { userId, callId, finishBy,
-      tasks: context.tasks.map(({ id, updated }) => ({ id, updated })), declined: declinedAction(context, records ?? []) };
+      tasks: context.tasks.map(({ id, updated }) => ({ id, updated })), declined: declinedAction(context) };
     if (records) await txn.put("records", records.map(({ text, proposal, confirmed, metrics }) =>
       ({ text: proposal ? text : "", proposal, confirmed, metrics })));
     await txn.put("session", retained);
@@ -164,6 +165,10 @@ export class CallBrain extends DurableObject<Env> {
       if (!session) return false;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       if (record.confirmed && !records.some(r => r.proposal?.id === record.confirmed)) return false;
+      if (record.declined && session.context.declinedAt === undefined) {
+        session.context.declinedAt = Date.now();
+        await txn.put("session", session);
+      }
       records.push(record);
       if (records.length > RECORD_LIMIT) {
         const removed = records.splice(0, records.length - RECORD_LIMIT);
@@ -195,11 +200,14 @@ export class CallBrain extends DurableObject<Env> {
       if (session?.userId !== userId || session.callId !== callId) return;
       const records = await txn.get<GeneratedTurn[]>("records") ?? [];
       const summary = callMetrics(records, await txn.get<CallMetrics>("earlierMetrics"));
-      const declined = "context" in session ? declinedAction(session.context, records) : session.declined;
-      await this.#clear(txn);
+      const declined = "context" in session ? declinedAction(session.context) : session.declined;
+      if (!declined) await this.#clear(txn);
       return { summary, declined };
     });
-    if (result?.declined) await schedulerFor(this.env, userId).notStarted({ actionId: result.declined });
+    if (result?.declined) {
+      await schedulerFor(this.env, userId).notStarted(result.declined);
+      await this.ctx.storage.transaction(txn => this.#clear(txn));
+    }
     return result?.summary;
   }
 

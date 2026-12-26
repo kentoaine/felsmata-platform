@@ -5,7 +5,8 @@ import { GOODBYE } from "../src/call-brain-speech";
 import { exampleCallDay, exampleSession } from "./call-brain-fixture";
 import { modelText, modelTool } from "./call-brain-sse";
 import { character, human, liveCall } from "./call-brain-worker";
-import { rules, schedulerWithQuestion, start } from "./ring-support";
+import type { NotStarted, StartRecord } from "../src/ring-decision";
+import { DAY, rules, schedulerWithQuestion, start } from "./ring-support";
 import { instant } from "./student-day";
 
 afterEach(() => { vi.restoreAllMocks(); });
@@ -248,14 +249,29 @@ it("行動の声かけでの断りだけを、その行動の「今はしない�
   const { turn, session, bindings, brain } = await brief("action");
   const target = session.plan?.target;
   assert(target && "actionId" in target);
-  const notStarted = vi.fn(() => Promise.resolve("keep"));
+  const notStarted = vi.fn<(input: NotStarted) => Promise<string>>(() => Promise.resolve("keep"));
   Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => ({ notStarted }) } });
+  const before = Date.now();
   await turn(character(session.opening), human("今ちょっと"));
   await brain.finish(crypto.randomUUID(), session.callId);
   expect(notStarted).not.toHaveBeenCalled();
   await brain.finish(session.userId, session.callId);
   await brain.finish(session.userId, session.callId);
-  expect(notStarted).toHaveBeenCalledExactlyOnceWith({ actionId: target.actionId });
+  expect(notStarted.mock.calls.map(([input]) => input.actionId)).toEqual([target.actionId]);
+  const said = notStarted.mock.calls[0]?.[0].declinedAt;
+  expect(said !== undefined && before <= said && said <= Date.now()).toBe(true);
+});
+
+it("断りを予約へ渡せなかったら通話の記録を残し、終了の送り直しでもう一度渡す", async () => {
+  const { turn, session, bindings, brain } = await brief("action");
+  const notStarted = vi.fn<(input: NotStarted) => Promise<string>>(() => Promise.resolve("keep"))
+    .mockRejectedValueOnce(new Error("scheduler_unavailable"));
+  Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => ({ notStarted }) } });
+  await turn(character(session.opening), human("今ちょっと"));
+  await expect(brain.finish(session.userId, session.callId)).rejects.toThrow("scheduler_unavailable");
+  await brain.finish(session.userId, session.callId);
+  await brain.finish(session.userId, session.callId);
+  expect(notStarted).toHaveBeenCalledTimes(2);
 });
 
 it.each([["別れの一言が続いた", false], ["3分を過ぎてから終了が届いた", true]] as const)(
@@ -263,7 +279,7 @@ it.each([["別れの一言が続いた", false], ["3分を過ぎてから終了�
     const { turn, session, bindings, brain } = await brief("action");
     const target = session.plan?.target;
     assert(target && "actionId" in target);
-    const notStarted = vi.fn(() => Promise.resolve("keep"));
+    const notStarted = vi.fn<(input: NotStarted) => Promise<string>>(() => Promise.resolve("keep"));
     Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => ({ notStarted }) } });
     const lines = [character(session.opening), human("今ちょっと")];
     const reply = await turn(...lines);
@@ -271,7 +287,31 @@ it.each([["別れの一言が続いた", false], ["3分を過ぎてから終了�
     else await turn(...lines, character(reply.text), human("うん、ごめんね"));
     await brain.finish(session.userId, session.callId);
     await brain.finish(session.userId, session.callId);
-    expect(notStarted).toHaveBeenCalledExactlyOnceWith({ actionId: target.actionId });
+    expect(notStarted.mock.calls.map(([input]) => input.actionId)).toEqual([target.actionId]);
+    expect(notStarted.mock.calls[0]?.[0].declinedAt).toBeLessThan(session.expiresAt);
+  });
+
+it.each([["同じ日の90分後", 90 * 60_000, "2026-12-08", true], ["翌朝", DAY - 10 * 60_000, "2026-12-09", false]] as const)(
+  "%sに終了が届いても、断った時刻で記録し、次の日に置き直した同じ行動は断ったことにしない", async (_, delay, planDate, recorded) => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+    const { turn, session, bindings, brain } = await brief("action");
+    const target = session.plan?.target;
+    assert(target && "actionId" in target);
+    const { actionId } = target;
+    const taskId = crypto.randomUUID();
+    const { object, values } = await schedulerWithQuestion(bindings);
+    const plan = (date: string, at: number) => rules({ ladder: { plan: {
+      date, blocks: [{ actionId, taskId, start: at, mustToday: true }],
+      outlooks: [{ taskId, todayMinutes: 25, dueAt: at + 180 * 60_000, outlook: "tight" }],
+    } } });
+    await object.setRules(plan("2026-12-08", start));
+    Object.assign(bindings, { CALL_SCHEDULER: { idFromName: (id: string) => id, get: () => object } });
+    await turn(character(session.opening), human("運転中"));
+    now.mockReturnValue(start + delay);
+    if (!recorded) await object.setRules(plan(planDate, start + DAY));
+    await brain.finish(session.userId, session.callId);
+    const starts = (values.get("starts") ?? []) as StartRecord[];
+    expect(starts.filter(row => row.declined).map(row => [row.at, row.declinedAt])).toEqual(recorded ? [[start, start]] : []);
   });
 
 it("「運転中」で終えた通話は、対象の行動と断った時刻を次の声かけに引き継ぐ", async () => {
