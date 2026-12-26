@@ -3,7 +3,7 @@ import { deliverCallAlert, deliverVoipPush } from "../src/apns";
 import { placeNudges, planCalls, ringPolicy, type CallRules, type LadderPlan, type Placed } from "../src/call-rules";
 import { decideRing, planNotice, responseCounts, type ContactRecord } from "../src/ring-decision";
 import { fakeDb, request, userId } from "./group-request";
-import { apns, DAY, env, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
+import { apns, DAY, env, ringAnswer, rules, scheduler, schedulerWithQuestion, start, token } from "./ring-support";
 
 const minute = 60_000;
 const at = (offset: number) => start + offset * minute;
@@ -1002,6 +1002,115 @@ describe("同じ時刻に重なった連絡", () => {
     await wake(40);
     await wake(40 + 1 / 60);
     expect(types()).toEqual(["voip", "alert"]);
+  });
+
+  async function follow({ object, alarmAt }: Awaited<ReturnType<typeof setup>>, until: number) {
+    let runs = 0;
+    for (let next = alarmAt(); next !== null && next <= at(until); next = alarmAt()) {
+      expect(++runs).toBeLessThan(50);
+      vi.setSystemTime(Math.max(next, Date.now()));
+      await object.alarm();
+    }
+    vi.setSystemTime(at(until));
+  }
+
+  it("朝の電話を決めている間に朝の時刻が変わっても、その前に8:50へ回した締切当日の行動は通知する", async () => {
+    const [first, second] = [urgent(0), urgent(20)];
+    const view = (quietDate?: string, morningMinutes = 505) => ({ morningMinutes, aiConsent: true, ladder: { quietDate, plan: {
+      date, blocks: [first, second], outlooks: [due(first), { ...due(second), dueAt: at(58) }],
+    } } });
+    const state = await setup(view(date));
+    const { object, values, apple, wake } = state;
+    await object.setQuestion(start + DAY, start);
+    await wake(5);
+    await object.setRules(rules({ ...active, ...view() }));
+    vi.setSystemTime(at(6));
+    await object.focusStarted(at(6), crypto.randomUUID(), 50);
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      if (url !== "https://api.typesafe.ai/v1/systemone") return apple(url, init);
+      await object.setRules(rules({ ...active, ...view(undefined, 600) }));
+      return Response.json(ringAnswer("ring"));
+    });
+    await wake(27 - 0.5 / 60);
+    await follow(state, 59);
+    expect(sent(values)).toEqual([
+      [`action:${date}:${first.actionId}`, 5, "notify", "accepted"], [`action:${date}:${second.actionId}`, 50, "notify", "accepted"],
+    ]);
+  });
+
+  it("朝の電話が503で通知へ回った8:35の起動が1分遅れ、8:36の予定前の連絡と重なっても、朝の通知を出す", async () => {
+    const must = urgent(30);
+    const { object, values, apple, wake } = await setup({
+      morningMinutes: 505, busy: [{ start: iso(66), end: iso(79) }], ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } },
+    });
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await object.setQuestion(start + DAY, start);
+    apple.mockResolvedValueOnce(Response.json({ reason: "ServiceUnavailable" }, { status: 503 }));
+    for (const offset of [25, 36, 85]) await wake(offset);
+    expect(sent(values)).toEqual([
+      [`morning:${date}`, 25, "ring", "failed"], [`morning:${date}`, 36, "notify", "accepted"],
+      [`action:${date}:${must.actionId}`, 85, "notify", "accepted"],
+    ]);
+  });
+
+  it.each([["入ったままなら10:05へ移して", false, 125], ["消えたら元の9:10に", true, 70]] as const)(
+    "9:10へ回した朝の通知の前に、準備が9:05からの予定が入っても、予定が%s出す", async (_, removed, notified) => {
+      const must = urgent(20);
+      const view = { morningMinutes: 505, ladder: { plan: { date, blocks: [must], outlooks: [due(must)] } } };
+      const state = await setup(view);
+      const { object, values, wake } = state;
+      await object.setQuestion(start + DAY, start);
+      await wake(25);
+      vi.setSystemTime(at(40));
+      await object.setRules(rules({ ...active, ...view, busy: [{ start: iso(105), end: iso(120), prepareAt: iso(65) }] }));
+      vi.setSystemTime(at(50));
+      if (removed) await object.setRules(rules({ ...active, ...view }));
+      await follow(state, 135);
+      expect(sent(values).filter(([key]) => key === `morning:${date}`)).toEqual([[`morning:${date}`, notified, "notify", "accepted"]]);
+    });
+
+  describe("別環境への再送の前に", () => {
+    const worsened = (blocks: ReturnType<typeof urgent>[], level: "tight" | "short") => ({ ladder: { plan: {
+      date, blocks, outlooks: blocks.map((row, index) => ({ ...due(row), outlook: index === blocks.length - 1 ? level : "tight" as const })),
+    } } });
+    const failOver = (apple: ReturnType<typeof apns>, during: () => Promise<unknown>) => apple.mockImplementationOnce(async () => {
+      await during();
+      return Response.json({ reason: "BadDeviceToken" }, { status: 400 });
+    });
+
+    it.each(["同じ規則", "合意した時刻"])("%sが送り直されても、送信中の締切の相談を取り消さず電話を届ける", async resent => {
+      const risk = urgent(180);
+      const { object, values, apple, wake } = await setup(worsened([risk], "tight"));
+      const view = rules({ ...active, ...worsened([risk], "short") });
+      await object.setRules(view);
+      failOver(apple, () => resent === "同じ規則" ? object.setRules(view) : object.setAgreed([]));
+      await wake(10);
+      expect(apple).toHaveBeenCalledTimes(2);
+      expect(sent(values)).toEqual([[`at_risk:${date}`, 10, "ring", "accepted"]]);
+    });
+
+    it("別の行動を見送られたら、送信中の締切の相談は電話をやめ、1秒後に通知で届ける", async () => {
+      const [other, risk] = [urgent(120), urgent(180)];
+      const { object, apple, types, wake } = await setup(worsened([other, risk], "tight"));
+      await object.setRules(rules({ ...active, ...worsened([other, risk], "short") }));
+      failOver(apple, () => object.notStarted({ actionId: other.actionId }));
+      await wake(10);
+      await wake(10 + 1 / 60);
+      expect(types()).toEqual(["voip", "alert"]);
+    });
+
+    it("別の行動を見送られても、8:25と8:26に重なった締切当日の行動は2件とも通知する", async () => {
+      const [first, second, other] = [urgent(20), urgent(21), urgent(150)];
+      const state = await setup({ ladder: { plan: { date, blocks: [first, second, other], outlooks: [first, second, other].map(due) } } });
+      const { object, values, apple, wake } = state;
+      failOver(apple, () => object.notStarted({ actionId: other.actionId }));
+      await wake(26);
+      await follow(state, 90);
+      expect(sent(values)).toEqual([
+        [`action:${date}:${first.actionId}`, 26 + 1 / 60, "notify", "accepted"],
+        [`action:${date}:${second.actionId}`, 71 + 1 / 60, "notify", "accepted"],
+      ]);
+    });
   });
 });
 
