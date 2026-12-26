@@ -83,7 +83,7 @@ export function authorizePage(input: {
   const context = input.writesContext
     ? "<li>暮らし・進め方・進行中の仕事の候補（あなたが確認するまで計画にも通話にも使いません）</li><li>タスクに添える下準備の要約とリンク</li>" : "";
   const access = input.writesContext
-    ? "初回確認では最大3件。計画や記憶に残すものをiPhoneで選べます。"
+    ? "初回確認では、仕事・習慣・好み・予定の候補を、根拠や締切日とともに最大12件受け取ります。計画や記憶に残すものはiPhoneで選べます。承認した記憶を接続先のAIに渡すことはありません。"
     : "この許可では初回確認や下準備はできません。";
   return page("FELSMATA を AI につなぐ", `<header>
 <svg viewBox="0 0 28 28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">

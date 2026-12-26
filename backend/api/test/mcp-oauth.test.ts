@@ -260,7 +260,9 @@ describe("OAuth の入口", () => {
     expect(html).toContain("「接続を確認」");
     expect(html).toContain('aria-describedby="code-help"');
     expect(html).not.toContain("autofocus");
-    expect(html).toContain(scope.includes("context") ? "初回確認では最大3件" : "この許可では初回確認や下準備はできません");
+    expect(html).toContain(scope.includes("context")
+      ? "最大12件受け取ります。計画や記憶に残すものはiPhoneで選べます。承認した記憶を接続先のAIに渡すことはありません。"
+      : "この許可では初回確認や下準備はできません");
     expect(html.includes("下準備の要約")).toBe(scope.includes("context"));
     expect(html.indexOf("読み取れるもの")).toBeLessThan(html.indexOf('<form method="post"'));
   });

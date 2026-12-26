@@ -167,7 +167,7 @@ it.each([{ key: "" }, { key: "fixture", context: null }, { key: "fixture", conte
   if (!options.key) expect(state.calls).toHaveLength(2);
 });
 
-it("ai-v2 では MCP の確認前の題名を Sarashina に送らず、照合には既存のキャッシュだけを使う", async () => {
+it("ai-v2 の同意があれば、確認前の題名のうち保存済みでないものだけを Sarashina に送り、通院や連絡先を含む題名は送らない", async () => {
   const existing = "英語プレゼンの資料";
   const state = fixture({ key: "fixture", context: {
     ...context, titles: [existing, "通院の話", "宛先 test@example.invalid", "ＰＤＦ　を印刷", "PDF を印刷"],
@@ -177,15 +177,17 @@ it("ai-v2 では MCP の確認前の題名を Sarashina に送らず、照合に
     { ...candidate, title: "連絡先 test@example.invalid" }]);
   expect(response.status).toBe(200);
   await state.work.finish();
-  expect(state.inputs).toEqual([]);
-  expect(state.reservations).toEqual([]);
+  const sent = [candidate.title, "PDF を印刷"];
+  expect(state.inputs).toEqual(sent);
+  expect(state.reservations).toEqual([2]);
   expect(state.claims).toEqual([]);
-  expect(state.calls.map(row => row.name)).toEqual(["fm_mcp_auth", "fm_mcp_proposal_context", "fm_mcp_propose_tasks"]);
+  expect(state.calls.map(row => row.name)).toEqual(
+    ["fm_mcp_auth", "fm_mcp_proposal_context", "fm_reserve_mcp_embeddings", "fm_mcp_propose_tasks"]);
   expect(state.calls[1]).toMatchObject({ name: "fm_mcp_proposal_context", args: { p_titles: [candidate.title], p_model: EMBEDDING_MODEL } });
   const q = z.object({ model: z.literal(EMBEDDING_MODEL), hashes: z.string().array(),
     values: z.object({ text_hash: z.string(), embedding: z.number().array().length(1536) }).array() }).parse(state.saved()?.p_queries);
   expect(q.hashes).toEqual([candidate.title, existing, "PDF を印刷"].map(hash));
-  expect(q.values).toEqual([]);
+  expect(q.values.map(value => value.text_hash)).toEqual(sent.map(hash));
   expect(JSON.stringify(await response.json())).not.toMatch(/hash|embedding|資料|連絡先|英語|example/);
 });
 
@@ -249,14 +251,13 @@ it("失効や上流障害時に外部の本文を返さず、埋め込みが無�
   const state = fixture({ key: "fixture", fail: true });
   const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
   const response = await state.send([candidate]);
-  expect(state.inputs).toEqual([]);
-  expect(await state.approvedQueries([candidate.title])).toEqual([]);
-  expect(error.mock.calls).toEqual([["Sarashina", "embeddings", 503]]);
+  expect(state.inputs).toEqual([candidate.title, ...context.titles]);
+  expect(error.mock.calls).toEqual([["Sarashina", "embeddings", 503], ["Sarashina", "embeddings", 503]]);
   expect(state.saved()?.p_queries).toMatchObject({ values: [] });
   expect(await response.json()).toMatchObject({ result: { isError: false, structuredContent: { results: [{ status: "created", id: state.id }] } } });
 });
 
-it("Inbox の出どころと未回答の質問を本人に返し、AI 同意があっても出どころを分解に送らない", async () => {
+it("Inbox の出どころと未回答の質問を本人に返し、承認後の分解には出どころの抜粋だけを送る", async () => {
   const row = taskRow({ source: "mcp", status: "inbox", origin });
   const question = { text: "形式は？", options: ["口頭", "文書"] };
   const body = "原稿は見出しから作る";
@@ -278,17 +279,15 @@ it("Inbox の出どころと未回答の質問を本人に返し、AI 同意が�
   expect(select).toContain("fm_task_questions.closed_at=is.null");
   expect(select).toContain("origin:fm_task_origins(kind,label,excerpt,url)");
   expect(state.model).toHaveBeenCalledOnce();
-  expect(state.modelInput().input).toMatchObject({ context: { memories: [{ kind: "way", body }] } });
+  expect(state.modelInput().input).toMatchObject({ context: { memories: [{ kind: "way", body }], excerpt: origin.excerpt } });
   const { templates, ...aboutTask } = z.looseObject({ templates: z.array(z.unknown()) }).parse(state.modelInput().input);
   expect(templates).not.toHaveLength(0);
-  expect(JSON.stringify(aboutTask)).not.toMatch(/ゼミ|担当分|lab\.example|origin/u);
+  expect(JSON.stringify(aboutTask)).not.toMatch(/ゼミ|lab\.example|origin/u);
 });
 
 it("検索に使う題名の呼び名を伏せ、接続元へは呼び名を返さない", async () => {
   const state = fixture({ key: "fixture", displayName: "空想", context: { ...context, titles: ["空想の原稿"] } });
   const response = await state.send([{ ...candidate, title: "空想の発表" }]);
-  expect(state.inputs).toEqual([]);
-  await state.approvedQueries(["空想の発表", "空想の原稿"]);
   expect(state.inputs).toEqual(["[伏字]の発表", "[伏字]の原稿"]);
   expect(await response.text()).not.toContain("空想");
 });

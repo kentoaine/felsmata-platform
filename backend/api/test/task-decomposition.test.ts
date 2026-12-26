@@ -124,8 +124,10 @@ describe("一度の分解で得た理解と行動", () => {
     expect(result.fm_task_questions.map(q => q.question)).toEqual(["どんなレポート？"]);
     expect(state.model).toHaveBeenCalledOnce();
     expect(state.model.mock.calls[0]?.[0]).toBe("https://api.openai.com/v1/chat/completions");
-    expect(state.modelInput().input).toMatchObject({ title: "レポート", goal: "", context: { memories: [{ body: fact.body }] } });
-    expect(state.model.mock.calls[0]?.[1].body).not.toMatch(/1600字|合言葉|2026-12|due_at|planned_at|actual_seconds|multiplier/u);
+    expect(state.modelInput().input).toMatchObject({ title: "レポート", goal: "", context: {
+      memories: [{ body: fact.body }], excerpt: "河川演習のレポートを1600字で。抜粋だけの合言葉",
+    } });
+    expect(state.model.mock.calls[0]?.[1].body).not.toMatch(/2026-12|due_at|planned_at|actual_seconds|multiplier/u);
     expect(state.requested.join(" ")).not.toContain("fm_action_actuals");
     expect(state.rpcBodies).toMatchObject([{ p_nodes: { brief: report.brief, nodes: [
       { after: [], needs: ["配布資料"] }, { after: ["read"] }, { after: ["plot"] }, { skippable: true }, { key: "check" },
