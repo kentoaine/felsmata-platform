@@ -5,12 +5,15 @@
   python3 backend/agent/create_agent.py --update AGENT_ID    既存のエージェントに、通話モデルと記録・認証の設定を当て直す。
   python3 backend/agent/create_agent.py --update AGENT_ID --with-prompt
                                                              上に加えて、system-prompt.md と通話中の道具も当て直す。
-  --summary は新端末の要約用。--custom-llm は FELSMATA_CALL_BRAIN_URL と FELSMATA_CALL_BRAIN_SECRET_ID
-  （ワークスペースの秘密の参照 ID）を使う。短い通話専用には --short-call も付ける。
-  --brain-plan は通話の頭脳の秘密とエージェント 2 つを決まった名前で探し、名前と ID を JSON で出す。何も変えない。
+  --summary は新端末の要約用。--custom-llm は FELSMATA_CALL_BRAIN_URL、FELSMATA_CALL_BRAIN_SECRET_ID
+  （ワークスペースの秘密の参照 ID）、FELSMATA_CALL_BRAIN_TOOL_ID（検査済みの案を渡す道具の ID）を使う。
+  短い通話専用には --short-call も付ける。
+  --brain-plan は通話の頭脳の秘密・道具・エージェント 2 つを決まった名前で探し、名前と ID と、
+  その状況で送る書き込みを JSON で出す。何も変えない。
   --brain-secret は API キーの次に入力した共有の鍵を、ワークスペースの秘密に登録して参照 ID を出す。
   値を入れ替えるときは --update に参照 ID を付ける。
-  通話の頭脳の秘密とエージェントは、一覧にある状況が指定と違えば何も書かずに止まる。
+  --brain-tool は検査済みの案を渡す道具が無いときに作り、ID を出す。
+  通話の頭脳の秘密・道具・エージェントは、一覧にある状況が指定と違えば何も書かずに止まる。
 鍵は画面に出さずに入力する。
 
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
@@ -97,6 +100,7 @@ class Mode:
     summary: bool = False
     custom: dict | None = None
     short: bool = False
+    note: str | None = None
 
     def platform(self):
         if self.custom:
@@ -104,14 +108,13 @@ class Mode:
         return PLATFORM_SETTINGS
 
 
-def custom_server() -> dict:
-    url = os.environ.get("FELSMATA_CALL_BRAIN_URL", "").strip()
-    secret_id = os.environ.get("FELSMATA_CALL_BRAIN_SECRET_ID", "").strip()
+def custom_server() -> tuple[dict, str]:
+    url, secret_id, note = (os.environ.get("FELSMATA_CALL_BRAIN_" + name, "").strip() for name in ("URL", "SECRET_ID", "TOOL_ID"))
     server = urllib.parse.urlsplit(url)
     if (server.scheme != "https" or not server.hostname or server.username is not None
-            or server.query or server.fragment or not secret_id):
-        sys.exit("Custom LLM の HTTPS の宛先とワークスペースの秘密の参照 ID が必要です。")
-    return {"url": url, "model_id": "felsmata", "api_key": {"secret_id": secret_id}, "api_type": "chat_completions"}
+            or server.query or server.fragment or not secret_id or not note):
+        sys.exit("Custom LLM の HTTPS の宛先、ワークスペースの秘密の参照 ID、検査済みの案を渡す道具の ID が必要です。")
+    return {"url": url, "model_id": "felsmata", "api_key": {"secret_id": secret_id}, "api_type": "chat_completions"}, note
 
 NOTE_TOOL = {
     "type": "client",
@@ -224,6 +227,15 @@ def brain_secret_id(key: str) -> str | None:
                  if item.get("name") == BRAIN_ENTRY}, BRAIN_ENTRY)
 
 
+def planned(name: str, found: str | None, create: str, change: str | None) -> dict:
+    """対象 1 件の今の ID と、その状況で送る書き込みを返す。書かない対象の書き込みは None。"""
+    if not found:
+        request = f"POST {API}/{create}"
+    else:
+        request = change and f"PATCH {API}/{change}/{found}"
+    return {"name": name, "id": found, "request": request}
+
+
 def store_secret(value: str, key: str, stored: str | None) -> str:
     body = {"name": BRAIN_ENTRY, "value": value}
     if stored:
@@ -320,15 +332,15 @@ def checked_note() -> dict:
     }}}
 
 
+def checked_note_id(key: str) -> str | None:
+    return workspace_tool_id("note_item", key, checked=True)
+
+
 def sync_tools(key: str, mode: Mode, *, update_agent: dict | None = None) -> list[str]:
     if mode.custom:
-        tool_id = workspace_tool_id("note_item", key, checked=True)
-        if tool_id:
-            return [tool_id]
-        tool_id = post("tools", {"tool_config": checked_note()}, key).get("id")
-        if not tool_id:
-            sys.exit("検査済みの案を渡す道具の ID が返らなかった。")
-        return [tool_id]
+        if checked_note_id(key) != mode.note:
+            sys.exit("道具の登録状況が指定と違います。--brain-plan で確かめてください。")
+        return [mode.note]
     agent = update_agent or {}
     ids = list(agent_prompt(agent).get("tool_ids") or [])
     connected = connected_tools(agent, key)
@@ -406,27 +418,40 @@ def main() -> None:
     purpose.add_argument("--summary", action="store_true")
     purpose.add_argument("--custom-llm", action="store_true")
     purpose.add_argument("--brain-secret", action="store_true")
+    purpose.add_argument("--brain-tool", action="store_true")
     purpose.add_argument("--brain-plan", action="store_true")
     parser.add_argument("--short-call", action="store_true")
     args = parser.parse_args()
     if args.short_call and not args.custom_llm:
         parser.error("--short-call には --custom-llm が必要です。")
-    if args.brain_plan and args.update or (args.brain_plan or args.brain_secret) and args.with_prompt:
-        parser.error("--brain-plan と --brain-secret には通話の設定の引数を付けません。")
+    brain = args.brain_plan or args.brain_tool or args.brain_secret
+    if brain and args.with_prompt or (args.brain_plan or args.brain_tool) and args.update:
+        parser.error("--brain-plan、--brain-tool、--brain-secret には通話の設定の引数を付けません。")
     if args.with_prompt and not args.update:
         parser.error("--with-prompt は更新時に使います。")
     if args.update and (args.custom_llm or args.summary) and not args.with_prompt:
         parser.error("通話の種類を変えるときは --with-prompt も指定してください。")
-    mode = Mode(args.summary, custom_server() if args.custom_llm else None, args.short_call)
+    server, note = custom_server() if args.custom_llm else (None, None)
+    mode = Mode(args.summary, server, args.short_call, note)
     key = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
     if not key:
         sys.exit("キーが空。")
     if args.brain_plan:
         json.dump({
-            "secret": {"name": BRAIN_ENTRY, "id": brain_secret_id(key)},
-            "agents": [{"name": name, "id": brain_agent_id(short, key), "short": short} for short, name in BRAIN_AGENTS.items()],
+            "secret": planned(BRAIN_ENTRY, brain_secret_id(key), "secrets", "secrets"),
+            "tool": planned("note_item", checked_note_id(key), "tools", None),
+            "agents": [{**planned(name, brain_agent_id(short, key), "agents/create", "agents"), "short": short}
+                       for short, name in BRAIN_AGENTS.items()],
         }, sys.stdout)
         sys.stdout.write("\n")
+        return
+    if args.brain_tool:
+        if checked_note_id(key):
+            sys.exit("道具の登録状況が指定と違います。--brain-plan で確かめてください。")
+        created = post("tools", {"tool_config": checked_note()}, key).get("id")
+        if not created:
+            sys.exit("検査済みの案を渡す道具の ID が返らなかった。")
+        sys.stdout.write(f"{created}\n")
         return
     if args.brain_secret:
         shared = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("Custom LLM と共有する鍵（表示されない）: ").strip()
