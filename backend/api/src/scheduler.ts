@@ -22,6 +22,8 @@ const BUSY_KEPT_MS = 86_400_000;
 const NUDGE_HISTORY_MS = 48 * 60 * 60_000;
 const SYNC_LEAD_MS = 25 * 60_000;
 const RECONSIDER_MS = 30 * 60_000;
+/** 計画日は夏時間の切り替えでも 25 時間まで。静かな日を頼んだ通話は 2 日ぶん覚えれば、同じ計画日の送り直しを見分けられる。 */
+const QUIET_REQUEST_KEPT_MS = 2 * 86_400_000;
 const devices = {
   voip: { token: "voipToken", environment: "voipEnvironment", registeredAt: "deviceRegisteredAt", id: "voipDeviceId" },
   push: { token: "pushToken", environment: "pushEnvironment", registeredAt: "pushRegisteredAt" },
@@ -93,7 +95,7 @@ type Contact = { until: number; updatedAt: number };
 type RingSetting = { enabled: boolean; updatedAt: number };
 
 type Done = Partial<Record<AnchorKind, string>>;
-type QuietRequests = { date: string; calls: string[] };
+type QuietRequest = { callId: string; startedAt: number };
 type Sync = { at: number; kind: AnchorKind; date: string };
 
 const priority = ["test", "mustToday", "at_risk", "anchor", "before_event", "action", "checkin", "on_track"] as const;
@@ -273,20 +275,27 @@ export class CallScheduler extends DurableObject<Env> {
   }
 
   /**
-   * 通話で頼まれた静かな日を置き、いまも静かな日ならその日付を返す。日付は本人の時間帯の計画日。
+   * 通話で頼まれた静かな日を置く。日付は本人の時間帯の計画日。
    * 同じ通話からは一度しか置かないので、終了の送り直しで、本人が再開した日を静かに戻さない。
    */
-  async quietFromCall(callId: string, startedAt: number): Promise<string | undefined> {
+  async quietFromCall(callId: string, startedAt: number): Promise<void> {
     const now = Date.now();
-    return this.ctx.storage.transaction(async txn => {
+    await this.ctx.storage.transaction(async txn => {
       const zone = (await txn.get<CallRules>("rules"))?.timeZone ?? this.env.TIME_ZONE;
       const date = planDateFor(new Date(now).toISOString(), zone);
       if (planDateFor(new Date(startedAt).toISOString(), zone) !== date) return;
-      const asked = await txn.get<QuietRequests>("quietRequests");
-      const calls = asked?.date === date ? asked.calls : [];
-      if (!calls.includes(callId)) await txn.put({ quietPlanDate: date, quietRequests: { date, calls: [...calls, callId] } });
-      return await txn.get<string>("quietPlanDate") === date ? date : undefined;
+      const asked = (await txn.get<QuietRequest[]>("quietRequests") ?? []).filter(row => row.startedAt > now - QUIET_REQUEST_KEPT_MS);
+      if (asked.some(row => row.callId === callId)) return;
+      await txn.put({ quietPlanDate: date, quietRequests: [...asked, { callId, startedAt }] });
     });
+  }
+
+  /** いまも静かな日なら、その日付。通話を始めた計画日と違えば返さない。 */
+  async quietDay(startedAt: number): Promise<string | undefined> {
+    const [rules, date] = await Promise.all([this.ctx.storage.get<CallRules>("rules"), this.ctx.storage.get<string>("quietPlanDate")]);
+    const zone = rules?.timeZone ?? this.env.TIME_ZONE;
+    const day = (at: number) => planDateFor(new Date(at).toISOString(), zone);
+    return date === day(Date.now()) && date === day(startedAt) ? date : undefined;
   }
 
   async resumeCalls(): Promise<void> {
@@ -552,10 +561,11 @@ export class CallScheduler extends DurableObject<Env> {
 
   private async policy(call: Stored, rules: CallRules | undefined, now: number, sending?: string): Promise<RingChoice> {
     if (!canSend(call, rules, now)) return "skip";
-    if (call.test || !rules) return "ring";
+    if (call.test) return "ring";
     const [quietPlanDate, starts] = await Promise.all([
       this.ctx.storage.get<string>("quietPlanDate"), this.ctx.storage.get<StartRecord[]>("starts"),
     ]);
+    if (!rules) return quietPlanDate === planDateFor(new Date(now).toISOString(), this.env.TIME_ZONE) ? "notify" : "ring";
     if (!rules.ladder) return decideRing(rules, call, [], starts ?? [], now, undefined, { quietPlanDate });
     const [contacts, registration, held, focus] = await Promise.all([
       this.ctx.storage.get<ContactRecord[]>("contacts"),

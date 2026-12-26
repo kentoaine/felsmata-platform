@@ -85,16 +85,19 @@ function legacy(startedAt: number, endedAt?: number) {
   return Object.assign(finish, { summarized: () => db.mock.calls.some(([url]) => url.hostname === "api.openai.com") });
 }
 
+const quietDay = () => Promise.resolve("2026-12-08");
+
 it.each([
   ["本人: 電話せんといて", false],
   [`本人: もしもし\n本人: しつこい\nキャラクター: ${ask}\n本人: うん`, false],
   ...["ええよ", "そうして", "オッケー"].map(reply => [`本人: しつこい\nキャラクター: ${ask}\n本人: ${reply}`, false] as const),
   ["本人: 原稿を書く\n本人: 電話は明日にして", true],
   [`本人: しつこい\nキャラクター: ${ask}\n本人: ええよ\n本人: 原稿は明日書く`, true],
+  [`本人: しつこい\nキャラクター: ${ask}\n本人: ええよ\n原稿は明日書く`, true],
 ] as const)("電話を控える頼みとその確認への返事だけの通話は、要約に送らずに閉じる %s", async (transcript, summarized) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const call = legacy(start);
-  const response = await call(transcript, { quietFromCall: () => Promise.resolve("2026-12-08") });
+  const response = await call(transcript, { quietFromCall: () => Promise.resolve(), quietDay });
   const closed = z.object({ quietPlanDate: z.string(), call: z.object({ ended_at: z.string() }) }).safeParse(await response.json());
   expect(closed.data?.quietPlanDate).toBe("2026-12-08");
   expect(call.summarized()).toBe(summarized);
@@ -112,8 +115,8 @@ it.each([
   ["本人: 先生に電話しないでって言われた", false],
 ] as const)("従来の通話の終了でも本人の依頼だけを拾い、静かにした日だけを返す %s", async (transcript, active) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
-  const quietFromCall = vi.fn(() => Promise.resolve("2026-12-08"));
-  const response = await legacy(start - 60_000)(transcript, { quietFromCall });
+  const quietFromCall = vi.fn(() => Promise.resolve());
+  const response = await legacy(start - 60_000)(transcript, { quietFromCall, quietDay });
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
   expect(quietFromCall.mock.calls).toEqual(active ? [[expect.any(String), start - 60_000]] : []);
@@ -125,15 +128,44 @@ it.each([
   ["本人: 電話せんといて", "2026-12-08", true],
   ["本人: 電話せんといて", undefined, true],
   ["本人: 原稿を書く", "2026-12-08", false],
-] as const)("終了を送り直したときも静かな日は予約側が決め、その答えをそのまま返す %s 予約側の答え %s", async (transcript, stored, asked) => {
+] as const)("終わった通話の終了を送り直しても静かな日は置かず、いまの静かな日だけを返す %s 予約側の答え %s", async (transcript, stored, asked) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
-  const quietFromCall = vi.fn(() => Promise.resolve(stored));
-  const response = await legacy(start, start + 60_000)(transcript, { quietFromCall });
+  const quietFromCall = vi.fn(() => Promise.resolve());
+  const response = await legacy(start, start + 60_000)(transcript, { quietFromCall, quietDay: () => Promise.resolve(stored) });
   expect(response.status).toBe(200);
   const body: unknown = await response.json();
-  expect(quietFromCall.mock.calls).toEqual(asked ? [[expect.any(String), start]] : []);
+  expect(quietFromCall).not.toHaveBeenCalled();
   if (asked && stored) expect(body).toMatchObject({ quietPlanDate: stored, transcript: "" });
   else expect(body).not.toHaveProperty("quietPlanDate");
+});
+
+it.each(["本人が電話を再開したら", "計画日が替わったら"])("要約を待つ間に%s、遅れて返す応答に静かな日を入れない", async change => {
+  const began = Date.parse("2026-12-08T03:59:00+09:00");
+  vi.useFakeTimers({ toFake: ["Date"], now: began + 59_000 });
+  const { object, values } = await schedulerWithQuestion({ ...await env("QUIETLATE"), TIME_ZONE: "Asia/Tokyo" });
+  await object.setRules(rules());
+  const finish = legacy(began);
+  const db = globalThis.fetch;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let reached: () => void = () => undefined;
+  const summarizing = new Promise<void>(resolve => { reached = resolve; });
+  vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+    if (new URL(input).hostname === "api.openai.com") {
+      reached();
+      await held;
+    }
+    return db(input, init);
+  });
+  const slow = finish("本人: 原稿を明日までに出す\n本人: 今日は電話しないで", object);
+  await summarizing;
+  expect(values.get("quietPlanDate")).toBe("2026-12-07");
+  if (change === "本人が電話を再開したら") await object.resumeCalls();
+  else vi.setSystemTime(began + 61_000);
+  release();
+  const response = await slow;
+  expect(response.status).toBe(200);
+  expect(await response.json()).not.toHaveProperty("quietPlanDate");
 });
 
 it.each([["電話せんといて", "alert"], ["はい", "voip"]])("8:25 の電話で「%s」と返した日の 10:05、13:05、21:00 の声かけ", async (reply, mode) => {

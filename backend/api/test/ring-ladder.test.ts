@@ -666,21 +666,39 @@ describe("上流の障害と本人の割り込み", () => {
   it("同じ通話の終了を送り直しても、本人が再開した静かな日を置き直さない。別の通話で頼めばまた静かにする", async () => {
     const { object, values } = await setup({ morningMinutes: 505 });
     const [first, second] = [crypto.randomUUID(), crypto.randomUUID()];
-    expect(await object.quietFromCall(first, start)).toBe(date);
-    expect(await object.quietFromCall(first, start)).toBe(date);
+    await object.quietFromCall(first, start);
+    await object.quietFromCall(first, start);
+    expect(await object.quietDay(start)).toBe(date);
     await object.resumeCalls();
-    expect(await object.quietFromCall(first, start)).toBeUndefined();
+    await object.quietFromCall(first, start);
     expect(values.has("quietPlanDate")).toBe(false);
-    expect(await object.quietFromCall(second, start)).toBe(date);
+    expect(await object.quietDay(start)).toBeUndefined();
+    await object.quietFromCall(second, start);
+    expect(await object.quietDay(start)).toBe(date);
     await object.resumeCalls();
-    expect([await object.quietFromCall(first, start), await object.quietFromCall(second, start)]).toEqual([undefined, undefined]);
+    await object.quietFromCall(first, start);
+    await object.quietFromCall(second, start);
+    expect(values.has("quietPlanDate")).toBe(false);
   });
 
-  it("静かな日は本人の時間帯の計画日で決め、前の計画日に始めた通話では置かない", async () => {
-    const { object, values } = await setup({ morningMinutes: 505, timeZone: "America/Los_Angeles" });
-    expect(await object.quietFromCall(crypto.randomUUID(), start - DAY)).toBeUndefined();
+  it("再開したあとに時間帯が変わっても、同じ通話の終了の送り直しで静かな日を置き直さない", async () => {
+    const { object, values } = await setup({ morningMinutes: 505 });
+    const call = crypto.randomUUID();
+    await object.quietFromCall(call, start);
+    await object.resumeCalls();
+    await object.setRules(rules({ ...active, morningMinutes: 505, timeZone: "America/Los_Angeles" }));
+    await object.quietFromCall(call, start);
     expect(values.has("quietPlanDate")).toBe(false);
-    expect(await object.quietFromCall(crypto.randomUUID(), start)).toBe("2026-12-07");
+  });
+
+  it("静かな日は本人の時間帯の計画日で決め、前の計画日に始めた通話では置かず、計画日が替われば返さない", async () => {
+    const { object, values } = await setup({ morningMinutes: 505, timeZone: "America/Los_Angeles" });
+    await object.quietFromCall(crypto.randomUUID(), start - DAY);
+    expect(values.has("quietPlanDate")).toBe(false);
+    await object.quietFromCall(crypto.randomUUID(), start);
+    expect([await object.quietDay(start), await object.quietDay(start - DAY)]).toEqual(["2026-12-07", undefined]);
+    vi.setSystemTime(start + DAY);
+    expect(await object.quietDay(start)).toBeUndefined();
   });
 
   it("通話で頼んだ静かな日はサインアウトで消す", async () => {

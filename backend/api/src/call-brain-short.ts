@@ -23,14 +23,18 @@ export function quietInCall(lines: readonly string[]) {
   let asked = false;
   let requested = false;
   let other = false;
+  let caller = false;
   for (const line of lines) {
     const value = compact(line);
     if (!value) continue;
-    if (value.startsWith("本人:")) {
-      const reply = value.slice(3);
+    // 話者名のない行は、改行を含む発話の続き。
+    const named = /^(?:本人|キャラクター):/u.test(value);
+    if (named) caller = value.startsWith("本人:");
+    if (caller) {
+      const reply = named ? value.slice(3) : value;
       if (requestsQuiet(reply) || (asked && explicitYes(reply))) requested = true;
       else {
-        const said = callerReply(line);
+        const said = callerReply("本人:" + reply);
         if (said && quietIntent(said) === "no") other = true;
       }
     }

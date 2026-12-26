@@ -65,7 +65,7 @@ const MAX_EXTRACTED_ITEMS = 20;
 const PENDING_DAYS = 30;
 const DATE_TIME_EXAMPLE = "2026-12-10T18:00:00+09:00";
 
-const id = z.object({ id: z.uuid() });
+const id = z.object({ id: z.uuid().toLowerCase() });
 
 const startCall = dayInput.extend({
   kind: z.enum(["morning", "evening", "checkin", "nudge", "manual"]),
@@ -611,10 +611,10 @@ export const calls = new Hono<AppEnv>()
     const slot = prompt?.localHash ? await eveningTime(prompt.id, prompt.localHash, lines, c.env.TIME_ZONE) : spoken?.local;
     const local = slot && input.supportsOneOffPlans ? localOneOff(callId, "予定", slot.start, slot.end, callId) : undefined;
     const quiet = quietInCall(lines);
-    // 静かな日を置くかどうかは、送り直しでも予約側が通話ごとに一度だけ決める。
-    const quietDay = () => quiet.requested ? schedulerFor(c.env, userId).quietFromCall(callId, at) : undefined;
+    // 応答の直前に読む。要約を待つ間に本人が再開した日や、計画日が替わった日は返さない。
+    const quietDay = () => quiet.requested ? schedulerFor(c.env, userId).quietDay(at) : undefined;
     if (started.ended_at) {
-      // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。
+      // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。静かな日も置き直さない。
       const [items, quietPlanDate] = await Promise.all([
         db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
         quietDay(),
@@ -630,7 +630,7 @@ export const calls = new Hono<AppEnv>()
       throw new HttpError(422, "call_empty");
     }
     const caller = prompt?.options || previous ? undefined : callSpeech(lines);
-    const quietPlanDate = await quietDay();
+    if (quiet.requested) await schedulerFor(c.env, userId).quietFromCall(callId, at);
     const progress = c.req.query("supportsActionProgress") === "true"
       ? spokenProgress(open, lines, { startedAt: started.started_at, timeZone: c.env.TIME_ZONE }) : undefined;
     const confirmedKeys = new Set(confirmed.map((item) => itemKey(item.item_group, item.title)));
@@ -690,7 +690,7 @@ export const calls = new Hono<AppEnv>()
       });
       await closeBrain();
       if (local) items.push(local);
-      return c.json({ call, items, transcript: "", quietPlanDate });
+      return c.json({ call, items, transcript: "", quietPlanDate: await quietDay() });
     }
     const evening = started.kind === "evening";
     const outcomeSchema = missed ? withMissedAnswer : extraction;
@@ -951,7 +951,7 @@ export const calls = new Hono<AppEnv>()
     }
     const degraded = "degradedReason" in result ? { degraded: true, degradedReason: result.degradedReason } : {};
     // transcript は配布済みの版が読む項目なので空で残す。中身は返さない。
-    return c.json({ call, items, transcript: "", quietPlanDate, ...degraded });
+    return c.json({ call, items, transcript: "", quietPlanDate: await quietDay(), ...degraded });
   })
   .post("/calls/:id/apply", zValidator("param", id), zValidator("json", z.object({
     acceptedIds: z.uuid().toLowerCase().array().max(MAX_NOTED_ITEMS + MAX_EXTRACTED_ITEMS + MAX_MEMORY_CHANGES + 2),
