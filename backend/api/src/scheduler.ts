@@ -437,7 +437,7 @@ export class CallScheduler extends DurableObject<Env> {
   async clear(): Promise<void> {
     this.legacyInFlight = undefined;
     await this.ctx.storage.delete(["rules", "ringSetting", "contact", "done", "calls", "generation", "agreed", "focusStarts",
-      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate", "quietRequests",
+      "sync", "syncAttempt", "syncDone", "delivering", "contacts", "starts", "apnsUntil", "jevUntil", "quietPlanDate",
       ...Object.values(devices.voip), ...Object.values(devices.push)]);
     const history = await this.ctx.storage.get<RingHistory>("history");
     if (history) {

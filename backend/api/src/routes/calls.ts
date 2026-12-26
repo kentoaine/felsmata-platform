@@ -615,15 +615,14 @@ export const calls = new Hono<AppEnv>()
     const quietDay = () => quiet.requested ? schedulerFor(c.env, userId).quietDay(at) : undefined;
     if (started.ended_at) {
       // 端末が応答を受け取れずにやり直してきたとき。抽出を繰り返さず、まだ確かめていない項目を返す。静かな日も置き直さない。
-      const [items, quietPlanDate] = await Promise.all([
+      const [items] = await Promise.all([
         db.select("fm_call_items", `select=*&call_id=eq.${callId}&accepted=is.null&order=created_at.asc`, callItemRow),
-        quietDay(),
         forgetVoice,
         closeBrain(),
       ]);
       if (items.some((i) => incompatibleReview(c.req, i))) throw new HttpError(409, "call_items_changed");
       if (local) items.push(local);
-      return c.json({ call: started, items, transcript: "", quietPlanDate });
+      return c.json({ call: started, items, transcript: "", quietPlanDate: await quietDay() });
     }
     if (!prompt?.options && !previous && !input.transcript.trim() && input.noted.length === 0 && confirmed.length === 0) {
       await Promise.all([forgetVoice, closeBrain()]);

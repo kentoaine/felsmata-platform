@@ -681,12 +681,13 @@ describe("上流の障害と本人の割り込み", () => {
     expect(values.has("quietPlanDate")).toBe(false);
   });
 
-  it("再開したあとに時間帯が変わっても、同じ通話の終了の送り直しで静かな日を置き直さない", async () => {
+  it.each(["時間帯が変わっても", "サインアウトして入り直しても"])("再開したあとに%s、同じ通話の終了の送り直しで静かな日を置き直さない", async change => {
     const { object, values } = await setup({ morningMinutes: 505 });
     const call = crypto.randomUUID();
     await object.quietFromCall(call, start);
     await object.resumeCalls();
-    await object.setRules(rules({ ...active, morningMinutes: 505, timeZone: "America/Los_Angeles" }));
+    if (change === "サインアウトして入り直しても") await object.clear();
+    await object.setRules(rules({ ...active, morningMinutes: 505, timeZone: change === "時間帯が変わっても" ? "America/Los_Angeles" : "Asia/Tokyo" }));
     await object.quietFromCall(call, start);
     expect(values.has("quietPlanDate")).toBe(false);
   });

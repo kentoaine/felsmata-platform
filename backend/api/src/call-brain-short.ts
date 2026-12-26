@@ -24,6 +24,7 @@ export function quietInCall(lines: readonly string[]) {
   let requested = false;
   let other = false;
   let caller = false;
+  let utterance = "";
   for (const line of lines) {
     const value = compact(line);
     if (!value) continue;
@@ -32,7 +33,8 @@ export function quietInCall(lines: readonly string[]) {
     if (named) caller = value.startsWith("本人:");
     if (caller) {
       const reply = named ? value.slice(3) : value;
-      if (requestsQuiet(reply) || (asked && explicitYes(reply))) requested = true;
+      utterance = named ? reply : utterance + reply;
+      if (requestsQuiet(utterance) || (asked && explicitYes(reply))) requested = true;
       else {
         const said = callerReply("本人:" + reply);
         if (said && quietIntent(said) === "no") other = true;

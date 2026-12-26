@@ -113,6 +113,9 @@ it.each([
   ["キャラクター: 電話やめて\n本人: はい", false],
   ["本人: 電話しないで済んだ", false],
   ["本人: 先生に電話しないでって言われた", false],
+  ["本人: 先生に\n電話しないで\nって言われた", false],
+  ["本人: 今日は電話\nしないで", true],
+  ["本人: 今日は\n電話しないで", true],
 ] as const)("従来の通話の終了でも本人の依頼だけを拾い、静かにした日だけを返す %s", async (transcript, active) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const quietFromCall = vi.fn(() => Promise.resolve());
@@ -137,6 +140,28 @@ it.each([
   expect(quietFromCall).not.toHaveBeenCalled();
   if (asked && stored) expect(body).toMatchObject({ quietPlanDate: stored, transcript: "" });
   else expect(body).not.toHaveProperty("quietPlanDate");
+});
+
+it.each(["本人が電話を再開したら", "計画日が替わったら"])("終わった通話の送り直しで、確かめていない項目を読む間に%s、応答に静かな日を入れない", async change => {
+  const began = Date.parse("2026-12-08T03:59:00+09:00");
+  vi.useFakeTimers({ toFake: ["Date"], now: began + 59_000 });
+  const { object } = await schedulerWithQuestion({ ...await env("QUIETRESENT"), TIME_ZONE: "Asia/Tokyo" });
+  await object.setRules(rules());
+  await object.quietFromCall(crypto.randomUUID(), began);
+  const finish = legacy(began, began + 30_000);
+  const db = globalThis.fetch;
+  vi.stubGlobal("fetch", async (input: string | URL, init: RequestInit) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/fm_call_items") && url.searchParams.get("accepted") === "is.null") {
+      await new Promise(resolve => { setTimeout(resolve, 5); });
+      if (change === "本人が電話を再開したら") await object.resumeCalls();
+      else vi.setSystemTime(began + 61_000);
+    }
+    return db(input, init);
+  });
+  const response = await finish("本人: 今日は電話しないで", object);
+  expect(response.status).toBe(200);
+  expect(await response.json()).not.toHaveProperty("quietPlanDate");
 });
 
 it.each(["本人が電話を再開したら", "計画日が替わったら"])("要約を待つ間に%s、遅れて返す応答に静かな日を入れない", async change => {
