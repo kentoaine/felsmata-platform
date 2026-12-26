@@ -15,7 +15,8 @@ const targets = {
   "secrets:sync-worker": "felsmata-api",
   "worker:deploy-api": "felsmata-api",
   "worker:deploy-web": "butchingu-web",
-  "agent:sync-elevenlabs": "ElevenLabs"
+  "agent:sync-elevenlabs": "ElevenLabs",
+  "agent:sync-call-brain": "ElevenLabs"
 };
 
 const summaries = {
@@ -27,7 +28,8 @@ const summaries = {
   "db:migrate-apply": "ローカル DB テスト後に未適用の SQL を順に実行する",
   "worker:deploy-api": "検査と dry-run 後に API を更新し、health と未認証通話を検証する。失敗時は前版を復旧する",
   "worker:deploy-web": "公開設定でビルドし CSP を検証して WEB を更新する。失敗時は前版を復旧する",
-  "agent:sync-elevenlabs": "設定済みエージェントの通話モデルと認証・記録の設定を同期し、withPrompt 指定時は指示文と note_item、check_slot、find_slots を同期する。同名の道具は更新し、不足分は作成して接続する"
+  "agent:sync-elevenlabs": "設定済みエージェントの通話モデルと認証・記録の設定を同期し、withPrompt 指定時は指示文と note_item、check_slot、find_slots を同期する。同名の道具は更新し、不足分は作成して接続する",
+  "agent:sync-call-brain": "Custom LLM と共有する鍵を ElevenLabs の秘密1件に合わせ、通話の頭脳を使うエージェント2つ（通常・短い通話）を名前で探して設定を当て直す。無ければ作る。既存の通話エージェントは変更しない"
 };
 
 function backendScope(withoutWeb) {
@@ -90,6 +92,7 @@ async function run(config, derived) {
       dossier.target = vars.ELEVENLABS_AGENT_ID;
       if (!/^[\w-]+$/.test(dossier.target ?? "") || !dossier.target) throw new Error("エージェント ID が不正です。");
     }
+    if (operation === "agent:sync-call-brain") dossier.summary.brainUrl = defaultApiUrl + "/v1";
     if (operation === "worker:deploy-web") dossier.summary.apiBaseUrl = derived.apiBaseUrl || defaultApiUrl;
     event.policy = "ALLOW";
     await review(dossier);
@@ -144,6 +147,22 @@ async function run(config, derived) {
         if (options.withPrompt) args.push("--with-prompt");
         await execImpl("python3", args, { cwd: repoRoot, input: values.ELEVENLABS_API_KEY + "\n" });
         result = { agentId: dossier.target };
+        break;
+      }
+      case "agent:sync-call-brain": {
+        const key = values.ELEVENLABS_API_KEY + "\n";
+        const registered = async (args, input, env) => {
+          const { stdout } = await execImpl("python3", ["backend/agent/create_agent.py", "--key-from-stdin", ...args], { cwd: repoRoot, input, env });
+          const id = stdout.trim();
+          if (!/^[\w-]+$/.test(id)) throw new Error("ElevenLabs の ID を読み取れません。");
+          return id;
+        };
+        const server = { FELSMATA_CALL_BRAIN_URL: dossier.summary.brainUrl,
+          FELSMATA_CALL_BRAIN_SECRET_ID: await registered(["--brain-secret"], key + values.CALL_BRAIN_SECRET + "\n") };
+        const agentId = await registered(["--custom-llm"], key, server);
+        const shortAgentId = await registered(["--custom-llm", "--short-call"], key, server);
+        result = { agentId, shortAgentId,
+          configured: vars.ELEVENLABS_CALL_BRAIN_AGENT_ID === agentId && vars.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID === shortAgentId };
         break;
       }
     }

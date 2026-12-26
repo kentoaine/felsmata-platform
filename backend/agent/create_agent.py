@@ -7,6 +7,8 @@
                                                              上に加えて、system-prompt.md と通話中の道具も当て直す。
   --summary は新端末の要約用。--custom-llm は FELSMATA_CALL_BRAIN_URL と FELSMATA_CALL_BRAIN_SECRET_ID
   （ワークスペースの秘密の参照 ID）を使う。短い通話専用には --short-call も付ける。
+  --custom-llm は同じ名前のエージェントがあれば作らずに当て直すので、何度実行しても 1 つに保たれる。
+  --brain-secret は API キーの次に入力した共有の鍵を、ワークスペースの秘密 1 件に登録して参照 ID を出す。
 鍵は画面に出さずに入力する。
 
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
@@ -42,6 +44,7 @@ PLATFORM_SETTINGS = {
 }
 HERE = pathlib.Path(__file__).parent
 
+BRAIN_ENTRY = "felsmata-call-brain"
 VOICE_ID = "EbuvaInXUGWtpYRUnKLQ"
 TTS_MODEL = "eleven_v4_turbo"
 AGENT_LLMS = ("gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-luna")
@@ -181,6 +184,51 @@ def post(path: str, body: dict, key: str) -> dict:
     return send("POST", path, body, key)
 
 
+def listed(path: str, key: str, **query) -> list[dict]:
+    """一覧を最後のページまで読む。"""
+    rows = []
+    seen = set()
+    while True:
+        page = send("GET", path + "?" + urllib.parse.urlencode(query), None, key)
+        rows += page[path]
+        cursor = page.get("next_cursor")
+        if not page.get("has_more", bool(cursor)):
+            return rows
+        if not cursor or cursor in seen:
+            sys.exit("一覧の続きを取得できない。")
+        seen.add(cursor)
+        query["cursor"] = cursor
+
+
+def only(matches: set[str], name: str) -> str | None:
+    if len(matches) > 1:
+        sys.exit(f"{name} と同名の登録が複数あるため更新できない。")
+    return next(iter(matches), None)
+
+
+def agent_name(mode: Mode) -> str:
+    return "FELSMATA 通話（felsmata-api）" + (
+        " 短い通話" if mode.short else " Custom LLM" if mode.custom else " 要約" if mode.summary else "")
+
+
+def workspace_agent_id(name: str, key: str) -> str | None:
+    return only({agent["agent_id"] for agent in listed("agents", key, page_size=100) if agent.get("name") == name}, name)
+
+
+def ensure_secret(value: str, key: str) -> str:
+    """Custom LLM と共有する鍵を、ワークスペースの同じ名前の秘密 1 件に合わせる。"""
+    stored = only({item["secret_id"] for item in listed("secrets", key, include_dependencies="false")
+                   if item.get("name") == BRAIN_ENTRY}, BRAIN_ENTRY)
+    body = {"name": BRAIN_ENTRY, "value": value}
+    if stored:
+        send("PATCH", f"secrets/{stored}", {"type": "update", **body}, key)
+        return stored
+    created = post("secrets", {"type": "new", **body}, key).get("secret_id")
+    if not created:
+        sys.exit("秘密の参照 ID が返らなかった。")
+    return created
+
+
 def prompt_settings(with_prompt: bool, mode: Mode = Mode()) -> dict:
     if mode.custom:
         return {
@@ -248,27 +296,14 @@ def connected_tools(agent: dict, key: str) -> dict[str, str]:
 
 
 def workspace_tool_id(name: str, key: str, checked: bool = False) -> str | None:
-    query = {"types": "client", "search": name}
     matches = set()
-    seen = set()
-    while True:
-        page = send("GET", "tools?" + urllib.parse.urlencode(query), None, key)
-        for tool in page["tools"]:
-            config = tool.get("tool_config") or {}
-            if name == "note_item" and ("candidateId" in (config.get("parameters") or {}).get("properties", {})) != checked:
-                continue
-            if config.get("name") == name and config.get("type") == "client":
-                matches.add(tool["id"])
-        if not page.get("has_more"):
-            break
-        cursor = page.get("next_cursor")
-        if not cursor or cursor in seen:
-            sys.exit("ツール一覧の続きを取得できない。")
-        seen.add(cursor)
-        query["cursor"] = cursor
-    if len(matches) > 1:
-        sys.exit(f"{name} と同名のツールが複数あるため更新できない。")
-    return next(iter(matches), None)
+    for tool in listed("tools", key, types="client", search=name):
+        config = tool.get("tool_config") or {}
+        if name == "note_item" and ("candidateId" in (config.get("parameters") or {}).get("properties", {})) != checked:
+            continue
+        if config.get("name") == name and config.get("type") == "client":
+            matches.add(tool["id"])
+    return only(matches, name)
 
 
 def checked_note() -> dict:
@@ -364,10 +399,13 @@ def main() -> None:
     purpose = parser.add_mutually_exclusive_group()
     purpose.add_argument("--summary", action="store_true")
     purpose.add_argument("--custom-llm", action="store_true")
+    purpose.add_argument("--brain-secret", action="store_true")
     parser.add_argument("--short-call", action="store_true")
     args = parser.parse_args()
     if args.short_call and not args.custom_llm:
         parser.error("--short-call には --custom-llm が必要です。")
+    if args.brain_secret and args.update:
+        parser.error("--brain-secret は単独で使います。")
     if args.with_prompt and not args.update:
         parser.error("--with-prompt は更新時に使います。")
     if args.update and (args.custom_llm or args.summary) and not args.with_prompt:
@@ -376,16 +414,25 @@ def main() -> None:
     key = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
     if not key:
         sys.exit("キーが空。")
+    if args.brain_secret:
+        shared = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("Custom LLM と共有する鍵（表示されない）: ").strip()
+        if len(shared) < 32:
+            sys.exit("共有する鍵は 32 文字以上が必要です。")
+        sys.stdout.write(f"{ensure_secret(shared, key)}\n")
+        return
     if args.update:
         update(args.update, key, args.with_prompt, mode)
+        return
+    existing = workspace_agent_id(agent_name(mode), key) if mode.custom else None
+    if existing:
+        update(existing, key, True, mode)
         return
 
     config = speech_config(mode)
     config["agent"]["prompt"]["tool_ids"] = sync_tools(key, mode)
 
     agent = post("agents/create", {
-        "name": "FELSMATA 通話（felsmata-api）" + (
-            " 短い通話" if mode.short else " Custom LLM" if mode.custom else " 要約" if mode.summary else ""),
+        "name": agent_name(mode),
         "conversation_config": {
             **config,
             "conversation": {

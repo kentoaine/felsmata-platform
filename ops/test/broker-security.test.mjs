@@ -134,6 +134,40 @@ test("通話モデルの更新を審査し、指示文の有無にかかわら�
   }
 });
 
+test("通話の頭脳の登録は共有の鍵を標準入力だけで渡し、秘密の参照と2つのエージェントをそろえる", async t => {
+  const dir = await temp(t);
+  const shared = "s".repeat(32);
+  const vault = new MemoryVault({ ELEVENLABS_API_KEY: "fixture", CALL_BRAIN_SECRET: shared });
+  const script = ["python3", "backend/agent/create_agent.py", "--key-from-stdin"];
+  const server = { FELSMATA_CALL_BRAIN_URL: "https://felsmata-api.felsmata.workers.dev/v1", FELSMATA_CALL_BRAIN_SECRET_ID: "reference" };
+  const outputs = { "--brain-secret": "reference", "--custom-llm": "agent_long", "--short-call": "agent_short" };
+  const commands = [];
+  let request;
+  const config = { operation: "agent:sync-call-brain", vault, auditDir: dir,
+    fetchImpl: async (_, req) => {
+      assert.ok(!req.body.includes("fixture") && !req.body.includes(shared));
+      request = JSON.parse(JSON.parse(req.body).messages[1].content);
+      return reply(JSON.stringify(approved));
+    },
+    execImpl: async (cmd, args, opts) => {
+      commands.push([cmd, ...args, opts.input, opts.env]);
+      return { stdout: outputs[args.at(-1)] + "\n" };
+    } };
+  assert.deepEqual(await runBrokeredOperation(config), { agentId: "agent_long", shortAgentId: "agent_short", configured: false });
+  assert.deepEqual(commands, [
+    [...script, "--brain-secret", "fixture\n" + shared + "\n", undefined],
+    [...script, "--custom-llm", "fixture\n", server],
+    [...script, "--custom-llm", "--short-call", "fixture\n", server],
+  ]);
+  assert.equal(request.target, "ElevenLabs");
+  assert.equal(request.summary.brainUrl, server.FELSMATA_CALL_BRAIN_URL);
+  assert.deepEqual(request.secretNames, ["ELEVENLABS_API_KEY", "CALL_BRAIN_SECRET"]);
+  outputs["--short-call"] = "失敗 " + shared;
+  await assert.rejects(runBrokeredOperation(config), error => !error.message.includes(shared));
+  await assert.rejects(runBrokeredOperation({ ...config, vault: new MemoryVault({ ELEVENLABS_API_KEY: "fixture" }) }));
+  assert.ok(!(await readFile(join(dir, "audit.jsonl"), "utf8")).includes(shared));
+});
+
 test("審査・実行・監査で鍵を分離し、子プロセスの失敗をマスクする", async t => {
   const dir = await temp(t);
   const values = { CLOUDFLARE_API_TOKEN: "dummy cf/token=?", CLOUDFLARE_ACCOUNT_ID: "dummy-account-id",

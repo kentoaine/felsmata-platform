@@ -24,10 +24,22 @@ class ToolAPI:
         self.backup = EXPECTED_BACKUP
         self.calls = []
         self.read_back = False
+        self.agents = []
+        self.secrets = {}
 
     def send(self, method, path, body, key):
         self.calls.append((method, path, body))
         url = urlsplit(path)
+        if method == "GET" and url.path == "agents":
+            return {"agents": self.agents, "has_more": False}
+        if method == "GET" and url.path == "secrets":
+            return {"secrets": [{"type": "stored", "secret_id": secret_id, "name": name}
+                                for secret_id, name in self.secrets.items()]}
+        if method == "POST" and path == "secrets":
+            self.secrets["stored"] = body["name"]
+            return {"type": "stored", "secret_id": "stored", "name": body["name"]}
+        if method == "PATCH" and path.startswith("secrets/"):
+            return {"type": "stored", "secret_id": path.split("/")[1], "name": body["name"]}
         if method == "GET" and url.path == "tools":
             name = parse_qs(url.query)["search"][0]
             return {"tools": [{"id": tool_id, "tool_config": config} for tool_id, config in self.tools.items()
@@ -169,6 +181,62 @@ class AgentSettingsTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as error:
             create_agent.check_settings(self.api.saved, mode=mode)
         self.assertNotIn("reference", str(error.exception))
+
+    def test_custom_agent_with_the_same_name_is_updated_instead_of_created_again(self):
+        server = {"FELSMATA_CALL_BRAIN_URL": "https://example.invalid/v1", "FELSMATA_CALL_BRAIN_SECRET_ID": "reference"}
+        for short, name in ((False, "FELSMATA 通話（felsmata-api） Custom LLM"), (True, "FELSMATA 通話（felsmata-api） 短い通話")):
+            with self.subTest(name=name):
+                self.api = ToolAPI()
+                self.api.read_back = True
+                self.api.agents = [{"agent_id": "other", "name": name + " 旧"}, {"agent_id": "sample", "name": name}]
+                prompt = self.invoke(["--custom-llm"] + (["--short-call"] if short else []), **server)
+                self.assertEqual(prompt["llm"], "custom-llm")
+                self.assertEqual([(method, path) for method, path, _ in self.api.calls
+                                  if method != "GET" and path.startswith("agents")], [("PATCH", "agents/sample")])
+                self.api.agents.append({"agent_id": "copy", "name": name})
+                self.api.calls.clear()
+                with self.assertRaisesRegex(SystemExit, "複数"):
+                    self.invoke(["--custom-llm"] + (["--short-call"] if short else []), **server)
+                self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
+        self.api = ToolAPI()
+        self.api.agents = [{"agent_id": "other", "name": "FELSMATA 通話（felsmata-api）"}]
+        self.invoke([])
+        self.assertIn(("POST", "agents/create"), [(method, path) for method, path, _ in self.api.calls])
+        self.assertFalse(any(urlsplit(path).path == "agents" for _, path, _ in self.api.calls))
+
+    def test_shared_secret_is_kept_in_one_workspace_secret_and_never_printed(self):
+        secret = "s" * 32
+        name = create_agent.BRAIN_ENTRY
+
+        def store(stdin, *args):
+            with (
+                patch.object(create_agent, "send", side_effect=self.api.send),
+                patch.object(sys, "argv", ["create_agent.py", "--key-from-stdin", "--brain-secret", *args]),
+                patch.object(sys, "stdin", io.StringIO(stdin)),
+                patch.object(sys, "stderr", io.StringIO()),
+                patch.object(sys, "stdout", io.StringIO()) as output,
+            ):
+                create_agent.main()
+            return output.getvalue()
+
+        self.assertEqual(store(f"fixture\n{secret}\n"), "stored\n")
+        self.assertEqual(store(f"fixture\n{secret}\n"), "stored\n")
+        self.assertEqual([call for call in self.api.calls if call[0] != "GET"], [
+            ("POST", "secrets", {"type": "new", "name": name, "value": secret}),
+            ("PATCH", "secrets/stored", {"type": "update", "name": name, "value": secret}),
+        ])
+        self.api.calls.clear()
+        for stdin, args in (("fixture\n", []), ("fixture\nshort-value\n", []), (f"fixture\n{secret}\n", ["--update", "sample"]),
+                            (f"fixture\n{secret}\n", ["--custom-llm"])):
+            with self.assertRaises(SystemExit) as failure:
+                store(stdin, *args)
+            self.assertNotIn("short-value", str(failure.exception))
+        self.assertEqual(self.api.calls, [])
+        self.api.secrets["second"] = name
+        with self.assertRaisesRegex(SystemExit, "複数") as failure:
+            store(f"fixture\n{secret}\n")
+        self.assertNotIn(secret, str(failure.exception))
+        self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
 
     def test_create_pins_model_and_connects_three_client_tools(self):
         prompt = self.invoke([])
