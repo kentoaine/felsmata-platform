@@ -1,0 +1,4 @@
+{
+  "platform": "macos",
+  "baseInstall": "command -v xcodegen >/dev/null || brew install xcodegen"
+}

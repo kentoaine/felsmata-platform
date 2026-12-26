@@ -15,5 +15,6 @@
 - 公開を前提に、アプリの動作・開発に必要なものだけを追跡する。事業資料、意思決定ログ、設計の経緯、画面収録、実在の利用者の情報は入れない。事業判断に必要な資料は権限のある非公開の資料庫で確認する。
 - API キーやトークンは secret-broker を通して扱う。秘密値は表示・コミットしない。接続設定は配布用の例からローカルに作成し、既存の設定を上書きしない。
 - 旧リポジトリと本番環境への変更、main への直接 push、マージ、デプロイ、TestFlight 配信には依頼者の明示指示が必要。
-- iOS のビルドとテストの生成物は、その作業ツリーの `apps/felsmata/ios/.build/dd` に置く（`-derivedDataPath .build/dd`）。作業ツリーの外に生成物の置き場を作らない。PR を出したら `.build/dd` を消し、マージ後は作業ツリーを `git worktree remove` で外す。
+- iOS の通常のビルド・単体テスト・画面操作は [Grok Build の macOS VM](scripts/grok-qa/README.md) で行う。Mac mini では明示依頼がある場合だけ Xcode・`xcodebuild`・Simulator を使用する。VM が使えない場合は未検証と報告する。PR の報告は head SHA と照合し、修正は T3 側で行う。
+- ビルド生成物は作業ツリー内の iOS プロジェクトの `.build/dd` に置く（`-derivedDataPath .build/dd`）。DerivedData やシミュレータは本人の明示許可なしに削除しない。マージ後の作業ツリー整理でもこの制限を守る。
 - 変更に対応するテストと README の検査を行い、終了前に `slopguard check --worktree` を通す。検査の無効化やルールの緩和は行わない。
