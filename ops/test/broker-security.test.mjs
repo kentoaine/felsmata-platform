@@ -134,37 +134,63 @@ test("通話モデルの更新を審査し、指示文の有無にかかわら�
   }
 });
 
-test("通話の頭脳の登録は共有の鍵を標準入力だけで渡し、秘密の参照と2つのエージェントをそろえる", async t => {
+test("通話の頭脳の登録は、読み取った現状を審査に示し、その対象だけに共有の鍵と設定を書く", async t => {
   const dir = await temp(t);
   const shared = "s".repeat(32);
   const vault = new MemoryVault({ ELEVENLABS_API_KEY: "fixture", CALL_BRAIN_SECRET: shared });
   const script = ["python3", "backend/agent/create_agent.py", "--key-from-stdin"];
   const server = { FELSMATA_CALL_BRAIN_URL: "https://felsmata-api.felsmata.workers.dev/v1", FELSMATA_CALL_BRAIN_SECRET_ID: "reference" };
-  const outputs = { "--brain-secret": "reference", "--custom-llm": "agent_long", "--short-call": "agent_short" };
-  const commands = [];
-  let request;
-  const config = { operation: "agent:sync-call-brain", vault, auditDir: dir,
-    fetchImpl: async (_, req) => {
-      assert.ok(!req.body.includes("fixture") && !req.body.includes(shared));
-      request = JSON.parse(JSON.parse(req.body).messages[1].content);
-      return reply(JSON.stringify(approved));
-    },
-    execImpl: async (cmd, args, opts) => {
-      commands.push([cmd, ...args, opts.input, opts.env]);
-      return { stdout: outputs[args.at(-1)] + "\n" };
-    } };
-  assert.deepEqual(await runBrokeredOperation(config), { agentId: "agent_long", shortAgentId: "agent_short", configured: false });
-  assert.deepEqual(commands, [
-    [...script, "--brain-secret", "fixture\n" + shared + "\n", undefined],
-    [...script, "--custom-llm", "fixture\n", server],
-    [...script, "--custom-llm", "--short-call", "fixture\n", server],
-  ]);
-  assert.equal(request.target, "ElevenLabs");
-  assert.equal(request.summary.brainUrl, server.FELSMATA_CALL_BRAIN_URL);
-  assert.deepEqual(request.secretNames, ["ELEVENLABS_API_KEY", "CALL_BRAIN_SECRET"]);
-  outputs["--short-call"] = "失敗 " + shared;
-  await assert.rejects(runBrokeredOperation(config), error => !error.message.includes(shared));
-  await assert.rejects(runBrokeredOperation({ ...config, vault: new MemoryVault({ ELEVENLABS_API_KEY: "fixture" }) }));
+  const found = existing => JSON.stringify({ secret: { name: "entry", id: existing ? "reference" : null },
+    agents: ["通常", "短い通話"].map((name, i) => ({ name, id: existing ? "agent_" + i : null, short: !!i })) });
+  const attempt = async ({ plan, verdicts = [approved, approved], written = id => id }) => {
+    const commands = [], reviews = [];
+    const config = { operation: "agent:sync-call-brain", vault, auditDir: dir,
+      fetchImpl: async (_, req) => {
+        assert.ok(!req.body.includes("fixture") && !req.body.includes(shared));
+        reviews.push(JSON.parse(JSON.parse(req.body).messages[1].content));
+        return reply(JSON.stringify(verdicts[reviews.length - 1]));
+      },
+      execImpl: async (cmd, args, opts) => {
+        commands.push([cmd, ...args, opts.input, opts.env]);
+        if (args.includes("--brain-plan")) return { stdout: plan + "\n" };
+        assert.equal(reviews.length, 2);
+        return { stdout: written(args.includes("--brain-secret") ? "reference" : args.includes("--short-call") ? "agent_1" : "agent_0") + "\n" };
+      } };
+    let result, failure;
+    try { result = await runBrokeredOperation(config); } catch (error) { failure = error; }
+    return { commands, reviews, result, failure };
+  };
+  for (const existing of [false, true]) {
+    const { commands, reviews, result } = await attempt({ plan: found(existing) });
+    const update = (id, ...extra) => existing ? ["--update", id, ...extra] : [];
+    assert.deepEqual(commands, [
+      [...script, "--brain-plan", "fixture\n", undefined],
+      [...script, "--brain-secret", ...update("reference"), "fixture\n" + shared + "\n", undefined],
+      [...script, ...update("agent_0", "--with-prompt"), "--custom-llm", "fixture\n", server],
+      [...script, ...update("agent_1", "--with-prompt"), "--custom-llm", "--short-call", "fixture\n", server],
+    ]);
+    assert.match(reviews[0].summary.action, /読み取りのみ/);
+    assert.deepEqual([reviews[0].secretNames, reviews[0].plan], [["ELEVENLABS_API_KEY"], undefined]);
+    assert.deepEqual(reviews[1].secretNames, ["ELEVENLABS_API_KEY", "CALL_BRAIN_SECRET"]);
+    assert.deepEqual([reviews[1].target, reviews[1].summary.brainUrl], ["ElevenLabs", server.FELSMATA_CALL_BRAIN_URL]);
+    const action = existing ? "上書き" : "新規作成";
+    assert.deepEqual(reviews[1].plan, [
+      { kind: "秘密", name: "entry", id: existing ? "reference" : null, action },
+      { kind: "エージェント", name: "通常", id: existing ? "agent_0" : null, action },
+      { kind: "エージェント", name: "短い通話", id: existing ? "agent_1" : null, action },
+    ]);
+    assert.deepEqual(result, { agentId: "agent_0", shortAgentId: "agent_1", configured: false });
+  }
+  const denied = { ...approved, decision: "DENY", reason: "審査で停止" };
+  assert.deepEqual((await attempt({ plan: found(true), verdicts: [denied] })).commands, []);
+  assert.equal((await attempt({ plan: found(true), verdicts: [approved, denied] })).commands.length, 1);
+  for (const plan of ["", "[]", '{"secret":{"name":"entry","id":"a b"},"agents":[]}', found(true).replace('"short":true', '"short":false')]) {
+    const { commands, reviews, failure } = await attempt({ plan });
+    assert.match(failure.message, /登録状況/);
+    assert.deepEqual([commands.length, reviews.length], [1, 1]);
+  }
+  const broken = await attempt({ plan: found(false), written: id => id === "agent_1" ? "失敗 " + shared : id });
+  assert.ok(broken.failure && !broken.failure.message.includes(shared));
   assert.ok(!(await readFile(join(dir, "audit.jsonl"), "utf8")).includes(shared));
 });
 

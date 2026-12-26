@@ -29,8 +29,20 @@ const summaries = {
   "worker:deploy-api": "検査と dry-run 後に API を更新し、health と未認証通話を検証する。失敗時は前版を復旧する",
   "worker:deploy-web": "公開設定でビルドし CSP を検証して WEB を更新する。失敗時は前版を復旧する",
   "agent:sync-elevenlabs": "設定済みエージェントの通話モデルと認証・記録の設定を同期し、withPrompt 指定時は指示文と note_item、check_slot、find_slots を同期する。同名の道具は更新し、不足分は作成して接続する",
-  "agent:sync-call-brain": "Custom LLM と共有する鍵を ElevenLabs の秘密1件に合わせ、通話の頭脳を使うエージェント2つ（通常・短い通話）を名前で探して設定を当て直す。無ければ作る。既存の通話エージェントは変更しない"
+  "agent:sync-call-brain": "plan に挙げた ElevenLabs の秘密1件とエージェント2つだけに書く。秘密には Keychain の CALL_BRAIN_SECRET の値を入れ、エージェントには brainUrl の Custom LLM を使う通話の設定を当てる。id が null の対象は新規作成し、id がある対象はその id を上書きする。実行時の一覧が plan と違えば何も書かずに止まる。削除はしない。既存の通話エージェント（ELEVENLABS_AGENT_ID）は対象外。鍵の値は子プロセスの標準入力だけで渡す"
 };
+const brainPlanSummary = "ElevenLabs の秘密とエージェントの一覧を読み取り、決まった名前に一致するものの ID を調べる。読み取りのみで、何も変更しない";
+const elevenId = /^[\w-]+$/;
+
+function brainTargets(stdout) {
+  let found;
+  try { found = JSON.parse(stdout); } catch { found = null; }
+  const targets = [found?.secret, ...(Array.isArray(found?.agents) ? found.agents : [])];
+  if (targets.length !== 3 || targets[1]?.short !== false || targets[2]?.short !== true ||
+      targets.some(item => typeof item?.name !== "string" || !(item.id === null || elevenId.test(item.id))))
+    throw new Error("ElevenLabs の登録状況を読み取れません。");
+  return targets;
+}
 
 function backendScope(withoutWeb) {
   return { target: "fm_private / felsmata-api" + (withoutWeb ? "" : " / butchingu-web"),
@@ -45,6 +57,8 @@ async function run(config, derived) {
   const { operation, options = {}, vault = new KeychainVault(), fetchImpl = fetch, execImpl = execute,
     auditDir, repoRoot = resolve(import.meta.dirname, "../..") } = config;
   const apiDir = join(repoRoot, "backend/api"), webDir = join(repoRoot, "apps/butchingu/web");
+  const agentScript = (args, input, env) =>
+    execImpl("python3", ["backend/agent/create_agent.py", "--key-from-stdin", ...args], { cwd: repoRoot, input, env });
   const event = { operation: "unknown", gitSha: null, requestedSecrets: [], policy: "DENY", llm: "未審査", exitCode: 1 };
   const values = {};
   let redact = createRedactor();
@@ -92,7 +106,13 @@ async function run(config, derived) {
       dossier.target = vars.ELEVENLABS_AGENT_ID;
       if (!/^[\w-]+$/.test(dossier.target ?? "") || !dossier.target) throw new Error("エージェント ID が不正です。");
     }
-    if (operation === "agent:sync-call-brain") dossier.summary.brainUrl = defaultApiUrl + "/v1";
+    let brain;
+    if (operation === "agent:sync-call-brain") {
+      await review({ ...dossier, secretNames: ["ELEVENLABS_API_KEY"], summary: { action: brainPlanSummary } });
+      brain = brainTargets((await agentScript(["--brain-plan"], values.ELEVENLABS_API_KEY + "\n")).stdout);
+      dossier.summary.brainUrl = defaultApiUrl + "/v1";
+      dossier.plan = brain.map(({ name, id }, index) => ({ kind: index ? "エージェント" : "秘密", name, id, action: id ? "上書き" : "新規作成" }));
+    }
     if (operation === "worker:deploy-web") dossier.summary.apiBaseUrl = derived.apiBaseUrl || defaultApiUrl;
     event.policy = "ALLOW";
     await review(dossier);
@@ -151,16 +171,17 @@ async function run(config, derived) {
       }
       case "agent:sync-call-brain": {
         const key = values.ELEVENLABS_API_KEY + "\n";
-        const registered = async (args, input, env) => {
-          const { stdout } = await execImpl("python3", ["backend/agent/create_agent.py", "--key-from-stdin", ...args], { cwd: repoRoot, input, env });
-          const id = stdout.trim();
-          if (!/^[\w-]+$/.test(id)) throw new Error("ElevenLabs の ID を読み取れません。");
+        const written = async (args, input, env) => {
+          const id = (await agentScript(args, input, env)).stdout.trim();
+          if (!elevenId.test(id)) throw new Error("ElevenLabs の ID を読み取れません。");
           return id;
         };
+        const update = ({ id }, ...extra) => id ? ["--update", id, ...extra] : [];
+        const [secret, long, short] = brain;
         const server = { FELSMATA_CALL_BRAIN_URL: dossier.summary.brainUrl,
-          FELSMATA_CALL_BRAIN_SECRET_ID: await registered(["--brain-secret"], key + values.CALL_BRAIN_SECRET + "\n") };
-        const agentId = await registered(["--custom-llm"], key, server);
-        const shortAgentId = await registered(["--custom-llm", "--short-call"], key, server);
+          FELSMATA_CALL_BRAIN_SECRET_ID: await written(["--brain-secret", ...update(secret)], key + values.CALL_BRAIN_SECRET + "\n") };
+        const agentId = await written([...update(long, "--with-prompt"), "--custom-llm"], key, server);
+        const shortAgentId = await written([...update(short, "--with-prompt"), "--custom-llm", "--short-call"], key, server);
         result = { agentId, shortAgentId,
           configured: vars.ELEVENLABS_CALL_BRAIN_AGENT_ID === agentId && vars.ELEVENLABS_SHORT_CALL_BRAIN_AGENT_ID === shortAgentId };
         break;

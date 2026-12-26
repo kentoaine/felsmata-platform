@@ -7,8 +7,10 @@
                                                              上に加えて、system-prompt.md と通話中の道具も当て直す。
   --summary は新端末の要約用。--custom-llm は FELSMATA_CALL_BRAIN_URL と FELSMATA_CALL_BRAIN_SECRET_ID
   （ワークスペースの秘密の参照 ID）を使う。短い通話専用には --short-call も付ける。
-  --custom-llm は同じ名前のエージェントがあれば作らずに当て直すので、何度実行しても 1 つに保たれる。
-  --brain-secret は API キーの次に入力した共有の鍵を、ワークスペースの秘密 1 件に登録して参照 ID を出す。
+  --brain-plan は通話の頭脳の秘密とエージェント 2 つを決まった名前で探し、名前と ID を JSON で出す。何も変えない。
+  --brain-secret は API キーの次に入力した共有の鍵を、ワークスペースの秘密に登録して参照 ID を出す。
+  値を入れ替えるときは --update に参照 ID を付ける。
+  通話の頭脳の秘密とエージェントは、一覧にある状況が指定と違えば何も書かずに止まる。
 鍵は画面に出さずに入力する。
 
 通話の記録について: 録音はしない。文字起こしは ElevenLabs の中で一時的に保持されるが、保持日数 0（定期削除の対象）にし、
@@ -44,6 +46,8 @@ PLATFORM_SETTINGS = {
 }
 HERE = pathlib.Path(__file__).parent
 
+AGENT_NAME = "FELSMATA 通話（felsmata-api）"
+BRAIN_AGENTS = {False: AGENT_NAME + " Custom LLM", True: AGENT_NAME + " 短い通話"}
 BRAIN_ENTRY = "felsmata-call-brain"
 VOICE_ID = "EbuvaInXUGWtpYRUnKLQ"
 TTS_MODEL = "eleven_v4_turbo"
@@ -207,18 +211,20 @@ def only(matches: set[str], name: str) -> str | None:
 
 
 def agent_name(mode: Mode) -> str:
-    return "FELSMATA 通話（felsmata-api）" + (
-        " 短い通話" if mode.short else " Custom LLM" if mode.custom else " 要約" if mode.summary else "")
+    return BRAIN_AGENTS[mode.short] if mode.custom else AGENT_NAME + (" 要約" if mode.summary else "")
 
 
-def workspace_agent_id(name: str, key: str) -> str | None:
+def brain_agent_id(short: bool, key: str) -> str | None:
+    name = BRAIN_AGENTS[short]
     return only({agent["agent_id"] for agent in listed("agents", key, page_size=100) if agent.get("name") == name}, name)
 
 
-def ensure_secret(value: str, key: str) -> str:
-    """Custom LLM と共有する鍵を、ワークスペースの同じ名前の秘密 1 件に合わせる。"""
-    stored = only({item["secret_id"] for item in listed("secrets", key, include_dependencies="false")
-                   if item.get("name") == BRAIN_ENTRY}, BRAIN_ENTRY)
+def brain_secret_id(key: str) -> str | None:
+    return only({item["secret_id"] for item in listed("secrets", key, include_dependencies="false")
+                 if item.get("name") == BRAIN_ENTRY}, BRAIN_ENTRY)
+
+
+def store_secret(value: str, key: str, stored: str | None) -> str:
     body = {"name": BRAIN_ENTRY, "value": value}
     if stored:
         send("PATCH", f"secrets/{stored}", {"type": "update", **body}, key)
@@ -394,18 +400,19 @@ def update(agent_id: str, key: str, with_prompt: bool, mode: Mode = Mode()) -> N
 def main() -> None:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--key-from-stdin", action="store_true")
-    parser.add_argument("--update", metavar="AGENT_ID")
+    parser.add_argument("--update", metavar="ID")
     parser.add_argument("--with-prompt", action="store_true")
     purpose = parser.add_mutually_exclusive_group()
     purpose.add_argument("--summary", action="store_true")
     purpose.add_argument("--custom-llm", action="store_true")
     purpose.add_argument("--brain-secret", action="store_true")
+    purpose.add_argument("--brain-plan", action="store_true")
     parser.add_argument("--short-call", action="store_true")
     args = parser.parse_args()
     if args.short_call and not args.custom_llm:
         parser.error("--short-call には --custom-llm が必要です。")
-    if args.brain_secret and args.update:
-        parser.error("--brain-secret は単独で使います。")
+    if args.brain_plan and args.update or (args.brain_plan or args.brain_secret) and args.with_prompt:
+        parser.error("--brain-plan と --brain-secret には通話の設定の引数を付けません。")
     if args.with_prompt and not args.update:
         parser.error("--with-prompt は更新時に使います。")
     if args.update and (args.custom_llm or args.summary) and not args.with_prompt:
@@ -414,18 +421,25 @@ def main() -> None:
     key = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("ElevenLabs の API キー（表示されない）: ").strip()
     if not key:
         sys.exit("キーが空。")
+    if args.brain_plan:
+        json.dump({
+            "secret": {"name": BRAIN_ENTRY, "id": brain_secret_id(key)},
+            "agents": [{"name": name, "id": brain_agent_id(short, key), "short": short} for short, name in BRAIN_AGENTS.items()],
+        }, sys.stdout)
+        sys.stdout.write("\n")
+        return
     if args.brain_secret:
         shared = sys.stdin.readline().strip() if args.key_from_stdin else getpass.getpass("Custom LLM と共有する鍵（表示されない）: ").strip()
         if len(shared) < 32:
             sys.exit("共有する鍵は 32 文字以上が必要です。")
-        sys.stdout.write(f"{ensure_secret(shared, key)}\n")
+        if brain_secret_id(key) != args.update:
+            sys.exit("秘密の登録状況が指定と違います。--brain-plan で確かめてください。")
+        sys.stdout.write(f"{store_secret(shared, key, args.update)}\n")
         return
+    if mode.custom and brain_agent_id(mode.short, key) != args.update:
+        sys.exit("エージェントの登録状況が指定と違います。--brain-plan で確かめてください。")
     if args.update:
         update(args.update, key, args.with_prompt, mode)
-        return
-    existing = workspace_agent_id(agent_name(mode), key) if mode.custom else None
-    if existing:
-        update(existing, key, True, mode)
         return
 
     config = speech_config(mode)
