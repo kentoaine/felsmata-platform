@@ -4,9 +4,11 @@ struct OnboardingView: View {
     @Environment(Store.self) private var store
 
     var body: some View {
-        OnboardingFlow(store: store)
-            .id(ObjectIdentifier(store))
-            .id(store.profile?.userId)
+        if let owner = store.profile?.userId {
+            OnboardingFlow(store: store, owner: owner)
+                .id(ObjectIdentifier(store))
+                .id(owner)
+        }
     }
 
     enum Step: Int, CaseIterable {
@@ -37,12 +39,21 @@ private struct OnboardingFlow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @FocusState private var editing: Bool
-    @State private var step: Step = .name
-    @State private var nickname = ""
+    /// Mac で貼るあいだに終了されても、同じ歩から続ける。
+    @AppStorage private var step: Step
+    @AppStorage private var nickname: String
+    @AppStorage private var calls: OnboardingPermissions.Choices.Calls
     @State private var saving = false
     @State private var failed = false
     @State private var answering = false
     @State private var permissions = OnboardingPermissions.Choices()
+
+    init(store: Store, owner: UUID) {
+        self.store = store
+        _step = AppStorage(wrappedValue: .name, "onboarding.step.\(owner)")
+        _nickname = AppStorage(wrappedValue: "", "onboarding.nickname.\(owner)")
+        _calls = AppStorage(wrappedValue: .off, "onboarding.calls.\(owner)")
+    }
 
     private var name: String { nickname.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var busy: Bool {
@@ -84,6 +95,8 @@ private struct OnboardingFlow: View {
             }
         }
         .screenBackground()
+        .onAppear { permissions.calls = calls }
+        .onChange(of: permissions.calls) { calls = permissions.calls }
         .onChange(of: step) { failed = false }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: step)
     }
@@ -176,6 +189,7 @@ private struct OnboardingFlow: View {
             do {
                 try await store.finishOnboarding(patch)
                 failed = store.needsOnboarding
+                if !failed { (step, nickname, calls) = (.name, "", .off) }
             } catch {
                 failed = true
             }
