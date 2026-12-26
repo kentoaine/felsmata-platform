@@ -180,6 +180,46 @@ export function containsPrivateValue(value: string): boolean {
   return inspect(value, hasPrivateValue);
 }
 
+const mask = "＊＊＊";
+const identifiersToMask = [
+  /(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>"「」『』【】、。！？]+/iu,
+  /[a-z0-9._%+'-]+\s*@\s*[a-z0-9_-]+(?:\s*\.\s*[a-z0-9_-]+)*/iu,
+  /(?<!\d)(?:\+[1-9]|\(?0)(?:[\s.()・/ー_-]*\d){7,}/u,
+  /(?<!\d)\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}/u,
+  /(?:〒\s*)?(?<!\d)\d{3}\s*[ー-]?\s*\d{4}(?!\d)/u,
+  /\d{4}(?:[ -]\d{4}){2,}|\d{7,}/u,
+];
+const contact = new RegExp(identifiersToMask.map(pattern => pattern.source).join("|"), "giu");
+
+export function maskPersonalData(value: string) {
+  const text = value.replace(/[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu, "");
+  const normalized = text.replace(/[！-～]/gu, char => char.normalize("NFKC")).replace(/[‐‑‒–—―−]/gu, "-");
+  let result = "";
+  let start = 0;
+  for (const match of normalized.matchAll(contact)) {
+    result += text.slice(start, match.index) + mask;
+    start = match.index + match[0].length;
+  }
+  return { text: result + text.slice(start), masked: start > 0 };
+}
+
+export function isMaskedText(original: string, text: string): boolean {
+  if (original === text) return true;
+  const parts = text.split(mask);
+  const first = parts.shift();
+  const last = parts.pop();
+  if (first === undefined || last === undefined || !original.startsWith(first) || !original.endsWith(last)) return false;
+  let offset = first.length;
+  for (const part of parts) {
+    const code = original.codePointAt(offset);
+    if (code === undefined) return false;
+    const index = original.indexOf(part, offset + (code > 0xffff ? 2 : 1));
+    if (index < 0) return false;
+    offset = index + part.length;
+  }
+  return offset < original.length - last.length;
+}
+
 function regexLiteral(value: string) {
   return value.replace(/[.*+?^$(){}|[\]\\]/gu, "\\$&");
 }
