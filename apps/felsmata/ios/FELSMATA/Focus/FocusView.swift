@@ -278,6 +278,7 @@ struct PreparationSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    if let session = preparation.session { WorkSessionActions(session: session) }
                     Text(preparation.summary).textSelection(.enabled)
                     ForEach(preparation.links, id: \.self) { link in
                         Link(destination: link) {

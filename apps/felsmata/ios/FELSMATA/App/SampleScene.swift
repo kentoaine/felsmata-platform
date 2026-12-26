@@ -66,7 +66,9 @@ enum SampleScene: String, CaseIterable {
         }
         guard self == .usual, let first = rows[0].fmTaskNodes?.firstIndex(where: { $0.isAction && !$0.done }),
               let link = URL(string: "https://example.com/") else { return }
-        rows[0].fmTaskNodes?[first].preparation = Preparation(summary: "昨年の発表は「背景・方法・結果」の3部構成でした。", links: [link])
+        rows[0].fmTaskNodes?[first].preparation = Preparation(
+            summary: "昨年の発表は「背景・方法・結果」の3部構成でした。", links: [link],
+            session: WorkSession(title: "発表の下調べ", url: "https://example.com/session", command: "claude --resume sample"))
     }
 }
 

@@ -10,6 +10,9 @@ struct McpConnection: Codable, Equatable, Identifiable {
     var canPrepare: Bool?
     var canQueuePreparation: Bool?
     var canIntroduce: Bool? = nil
+
+    /// 鍵つきの URL でつないだ接続には戻り先が無く、サーバーは決まった語を返す。
+    var usesLink: Bool { redirectHost == "MCP" }
 }
 
 struct McpConnectionsResponse: Codable {

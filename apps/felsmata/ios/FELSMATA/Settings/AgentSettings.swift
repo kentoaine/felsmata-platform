@@ -21,13 +21,10 @@ struct AgentSettings: View {
                 }
                 .accessibilityIdentifier("settings-agent-introduction")
             } footer: {
-                Text("タスクや進め方を1件ずつ確認します。途中の確認もここで再開できます。")
+                Text("つないで、あなたのことを聞かせてもらいます。途中の会話もここで続けられます。")
             }
             .listRowBackground(Theme.surface2)
-            if let server {
-                if agents.connections.isEmpty || agents.pairing != .idle {
-                    AgentConnectionSetup(server: server)
-                }
+            if server != nil {
                 requests
             } else if agents.loadFailed || !agents.serverURL.isEmpty {
                 Section {
@@ -42,9 +39,8 @@ struct AgentSettings: View {
                     .listRowBackground(Theme.surface2)
             }
             if !agents.connections.isEmpty { connectionList }
-            if let server { recurringRequests(server) }
         }
-        .sheet(isPresented: $showsIntroduction) { AgentIntroductionSheet() }
+        .sheet(isPresented: $showsIntroduction) { IntroductionSheet() }
         .task { await reload() }
         .refreshable { await reload() }
         .onChange(of: scenePhase) { _, phase in
@@ -81,23 +77,9 @@ struct AgentSettings: View {
                 .frame(minHeight: 44)
             }
         } header: {
-            Text("必要なときだけ頼む")
+            Text("つながったAIに頼む")
         } footer: {
-            Text("context を許可したAIに依頼文を貼ってください。コピーだけでは実行されません。")
-        }
-        .listRowBackground(Theme.surface2)
-    }
-
-    private func recurringRequests(_ server: AgentServer) -> some View {
-        Section {
-            DisclosureGroup("定期実行を頼む（任意）") {
-                Text("定期実行に対応するAIに、日本時間の毎日7時・12時・21時に予定を確認するよう頼みます。")
-                    .font(.subheadline).foregroundStyle(Theme.text2)
-                copyButton("定期実行だけの依頼をコピー", text: AgentPrompts.schedule)
-                if let combined = AgentPrompts.connect(server.url) {
-                    copyButton("接続と定期実行の依頼をコピー", text: combined)
-                }
-            }
+            Text("コピーして、つないだAIに貼ってください。コピーだけでは実行されません。")
         }
         .listRowBackground(Theme.surface2)
     }
@@ -125,12 +107,12 @@ struct AgentSettings: View {
                         .monospacedDigit().foregroundStyle(Theme.text2)
                     Text(connection.permissionSummary).foregroundStyle(Theme.text2)
                     Label {
-                        Text(verbatim: connection.redirectHost)
+                        Text(verbatim: connection.usesLink ? "このアプリでコピーした URL" : connection.redirectHost)
                     } icon: {
-                        Image(systemName: "arrow.uturn.backward")
+                        Image(systemName: connection.usesLink ? "link" : "arrow.uturn.backward")
                     }
                     .foregroundStyle(Theme.text2)
-                    .accessibilityLabel("戻り先 \(connection.redirectHost)")
+                    .accessibilityLabel(connection.usesLink ? "このアプリでコピーした URL で接続" : "戻り先 \(connection.redirectHost)")
                     if let read = connection.lastScheduleReadAt {
                         Text("予定の最終読み取り \(read.formatted(date: .abbreviated, time: .shortened))")
                             .monospacedDigit().foregroundStyle(Theme.text2)
@@ -144,11 +126,8 @@ struct AgentSettings: View {
                 }
             }
             if agents.revokeFailed { Text("取り消せませんでした。もう一度試してください").foregroundStyle(Theme.text2) }
-            if agents.pairing == .idle {
-                DisclosureGroup("許可したAIにできること") {
-                    Text(AgentPrompts.sharing).font(.footnote).foregroundStyle(Theme.text2)
-                }
-                if server != nil { PairingButton(title: "新しくつなぐ") }
+            DisclosureGroup("許可したAIにできること") {
+                Text(AgentPrompts.sharing).font(.footnote).foregroundStyle(Theme.text2)
             }
         } header: {
             Text(agents.loadFailed ? "前回確認した接続" : "つながっている AI")
@@ -170,32 +149,34 @@ struct AgentSettings: View {
     }
 }
 
-struct AgentConnectionSetup: View {
+/// 鍵つきの URL を使えない AI のための、ブラウザで許可する道。
+struct BrowserConnectView: View {
     @Environment(Store.self) private var store
-    @State private var client = AgentClient.claudeCode
     @State private var copied: String?
     @State private var copiedCode = false
     @State private var waiting = false
-    let server: AgentServer
 
     private var agents: AgentConnections { store.agentConnections }
 
     var body: some View {
-        Section {
-            Picker("いつものAI", selection: $client) {
-                ForEach(AgentClient.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        SettingsPage(title: "ブラウザでつなぐ") {
+            if let server = agents.server {
+                setup(server)
+            } else if agents.busy {
+                ProgressView("接続先を確認中").listRowBackground(Theme.surface2)
+            } else {
+                Button("もう一度読み込む") { Task { await agents.reload(offerPairingIfEmpty: false) } }
+                    .listRowBackground(Theme.surface2)
             }
-            .accessibilityIdentifier("agent-client")
+        }
+    }
+
+    @ViewBuilder private func setup(_ server: AgentServer) -> some View {
+        Section {
             VStack(alignment: .leading, spacing: 8) {
-                Text(client.instruction).font(.subheadline).foregroundStyle(Theme.text2)
-                let registration = client.registration(for: server)
-                command(registration, title: registration == server.url ? "URL をコピー" : "追加コマンドをコピー")
-                if let login = client.loginCommand {
-                    DisclosureGroup("認可画面が開かない・許可を追加したいとき") {
-                        command(login, title: "ログインコマンドをコピー")
-                    }
-                    .font(.subheadline).frame(minHeight: 44)
-                }
+                Text("AIの MCP の設定に、この URL を足します。方式は Streamable HTTP と OAuth、範囲は schedule と context です。")
+                    .font(.subheadline).foregroundStyle(Theme.text2)
+                command(server.url, title: "URL をコピー")
             }
         } header: {
             step(1, "接続先を追加")

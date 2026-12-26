@@ -149,6 +149,7 @@ struct MemoryIndex {
                 try record.update(db)
             }
         }
+        try reindexFacts()
     }
 
     func search(_ query: String, topics: [String] = [], limit: Int = 6, minimumSimilarity: Float = 0.2,

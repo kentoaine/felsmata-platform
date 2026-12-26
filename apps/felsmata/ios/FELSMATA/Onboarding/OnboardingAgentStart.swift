@@ -51,7 +51,11 @@ struct OnboardingAgentStart: View {
         }
         .privacySensitive()
         .sheet(item: $intake.presented) { IntakeSheet(source: $0) }
-        .sheet(isPresented: $showsConnection) { AgentIntroductionSheet(onFinish: finish) }
+        .task {
+            await store.introduction.refresh()
+            if store.introduction.reopens() { showsConnection = true }
+        }
+        .sheet(isPresented: $showsConnection) { IntroductionSheet(onFinish: finish) }
     }
 
     private func taskChoice(_ item: InboxItem) -> some View {

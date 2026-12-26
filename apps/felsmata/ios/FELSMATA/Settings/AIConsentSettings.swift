@@ -30,7 +30,7 @@ struct AIConsentSettings: View {
                 service("Anthropic", "brain.head.profile", SettingsCopy.anthropic)
                 service("TypeSafe", "arrow.triangle.branch", SettingsCopy.typeSafe)
                 service("Sarashina", "magnifyingglass", SettingsCopy.sarashina)
-                service("PCのAIとの初回確認", "laptopcomputer", SettingsCopy.introduction)
+                service("いつものAIとの対話", "bubble.left.and.bubble.right", SettingsCopy.introduction)
                 Label(SettingsCopy.aiPrivacy, systemImage: "lock.shield")
                     .font(.footnote).foregroundStyle(Theme.text2)
                 Toggle("上記の追加送信に同意する", isOn: Binding(

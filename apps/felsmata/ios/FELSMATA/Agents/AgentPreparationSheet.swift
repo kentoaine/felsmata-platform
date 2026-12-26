@@ -125,7 +125,9 @@ struct AgentPreparationSheet: View {
                 ForEach(available) { connection in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(verbatim: connection.clientName)
-                        Text(verbatim: connection.redirectHost).font(.footnote).foregroundStyle(Theme.text2)
+                        if !connection.usesLink {
+                            Text(verbatim: connection.redirectHost).font(.footnote).foregroundStyle(Theme.text2)
+                        }
                         if hasQueue && connection.canQueuePreparation != true {
                             Text("依頼文のコピーのみ").font(.footnote).foregroundStyle(Theme.text2)
                         }

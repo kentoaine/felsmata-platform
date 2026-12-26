@@ -8,7 +8,10 @@ actor SampleServer {
     private var tasks: SampleTasks
     private var context: SampleContext
     private var connections: [McpConnection]
-    private var introduction: SampleIntroduction?
+    private var introduction = SampleIntroduction.restored() {
+        didSet { SampleIntroduction.keep(introduction) }
+    }
+    private var linked: McpConnection?
     private var memories: [MemoryDTO] = []
     private(set) var recordings: [FocusSessionLog.Entry] = []
     private(set) var requests: [String] = []
@@ -41,10 +44,14 @@ actor SampleServer {
             McpConnection(id: UUID(), clientName: "読書の AI", redirectHost: "reading.example",
                           createdAt: now.addingTimeInterval(-259_200), lastUsedAt: now, lastScheduleReadAt: now.addingTimeInterval(-172_800)),
         ]
-        let user = UUID()
+        let user = SampleData.keeps ? UUID(derivedFrom: "sample.owner") : UUID()
         profile = ProfileDTO(userId: user, displayName: "", lifeContext: "", bedtimeMinutes: 1440, wakeMinutes: 450,
                              morningCallMinutes: 480, eveningCallMinutes: 1320, metricSources: MetricSources(),
                              onboardedAt: onboarded ? Timestamp.format(now) : nil)
+        if introduction != nil {
+            profile.aiConsentVersion = AIConsent.currentVersion
+            profile.aiConsentAt = Timestamp.format(now)
+        }
         let names = ["FELSMATA", "Lab", "Home work", "読書"]
         let groups = names.enumerated().map { CategoryDTO(id: UUID(), name: $1, color: Theme.categoryPalette[$0], position: $0) }
         categories = groups
@@ -78,25 +85,39 @@ actor SampleServer {
 
         switch (method, parts.dropFirst().first, parts.count) {
         case ("GET", "mcp", 3) where parts[2] == "connections":
+            if let linked, introduction?.connection == linked.id, introduction?.session().phase != .waiting,
+               !connections.contains(where: { $0.id == linked.id }) { connections.insert(linked, at: 0) }
             return try reply(McpConnectionsResponse(serverUrl: "https://sample.invalid/mcp", connections: connections))
-        case ("POST", "mcp", 3) where parts[2] == "introductions":
-            let input = try APIClient.decoder.decode([String: UUID].self, from: body)
-            guard profile.allowsAdditionalAI,
-                  connections.contains(where: { $0.id == input["connectionId"] && $0.canIntroduce == true }) else {
+        case ("POST", "mcp", 3) where parts[2] == "links":
+            guard profile.allowsAdditionalAI, let client = try JSONDecoder().decode([String: AgentKind].self, from: body)["client"] else {
                 return try reply(["error": "insufficient_scope"], status: 403)
             }
-            if introduction?.phase != "ready" { introduction = SampleIntroduction(now: now) }
-            return try reply(introduction)
-        case (_, "mcp", 4) where parts[2] == "introductions":
+            let connection = McpConnection(id: UUID(), clientName: client.name, redirectHost: "MCP", createdAt: .now,
+                                           canPrepare: true, canQueuePreparation: true, canIntroduce: true)
+            linked = connection
+            return try reply(SampleIntroduction.link(for: connection.id), status: 201)
+        case ("POST", "mcp", 3) where parts[2] == "introductions":
+            struct Input: Decodable { let connectionId: UUID; let questions: [Introduction.Question] }
+            let input = try APIClient.decoder.decode(Input.self, from: body)
+            guard profile.allowsAdditionalAI,
+                  let connection = (connections + [linked].compactMap { $0 }).first(where: { $0.id == input.connectionId && $0.canIntroduce == true }) else {
+                return try reply(["error": "insufficient_scope"], status: 403)
+            }
+            let running = introduction?.connection == connection.id ? introduction : nil
+            introduction = running ?? SampleIntroduction(id: UUID(), connection: connection.id, client: AgentKind(connection: connection),
+                                                         questions: input.questions)
+            return try reply(introduction?.session(), status: 201)
+        case (_, "mcp", 4...5) where parts[2] == "introductions":
             guard let id = UUID(uuidString: parts[3]), introduction?.id == id else {
                 return try reply(["error": "introduction_inactive"], status: 404)
             }
+            if parts.last == "speech" { return try SampleIntroduction.speech(for: request) }
             if method == "DELETE" {
                 introduction = nil
                 return try reply([String: String](), status: 204)
             }
-            if method == "PATCH" { try introduction?.answer(body, tasks: &tasks, memories: &memories) }
-            return try reply(introduction)
+            if method == "PATCH" { try introduction?.answer(body, tasks: &tasks) }
+            return try reply(introduction?.session())
         case ("GET", "memories", 2):
             return try reply(MemoriesResponse(memories: memories))
         case ("DELETE", "memories", 3):
@@ -261,6 +282,10 @@ actor SampleServer {
 }
 
 enum SampleData {
+    /// 起動引数 `-sampleKeep`。終了して開き直しても、進行中の対話に戻ることを確かめる。
+    static let keeps = ProcessInfo.processInfo.arguments.contains("-sampleKeep")
+    private static let kept = FileManager.default.temporaryDirectory.appending(path: "sample.sqlite").path
+
     private static func calendarEvents(now: Date) -> [BusyInterval] {
         func at(_ minutes: Int) -> Date { now.addingTimeInterval(TimeInterval(minutes * 60)) }
         return [BusyInterval(start: at(-60), end: at(-5), title: "講義"),
@@ -301,7 +326,7 @@ enum SampleData {
 
     @MainActor
     static func store(server: SampleServer, scene: SampleScene? = nil) -> Store? {
-        guard let database = try? LocalDatabase(path: nil), let url = URL(string: "https://sample.invalid") else { return nil }
+        guard let database = try? LocalDatabase(path: keeps ? kept : nil), let url = URL(string: "https://sample.invalid") else { return nil }
         let api = APIClient(baseURL: url, accessToken: { "sample" }, transport: {
             try await server.respond(to: $0)
         })

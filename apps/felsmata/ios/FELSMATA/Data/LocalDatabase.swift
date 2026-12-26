@@ -259,6 +259,8 @@ final class LocalDatabase: Sendable {
         migrator.registerMigration("unfinishedCallMarker") { db in
             try db.alter(table: TranscriptRecord.databaseTableName) { $0.add(column: "callBrainToken", .text) }
         }
+        migrator.registerMigration("personalFact") { db in try PersonalFact.createTable(db) }
+        migrator.registerMigration("introductionProgress") { db in try IntroductionProgress.createTable(db) }
         return migrator
     }
 
@@ -381,6 +383,8 @@ final class LocalDatabase: Sendable {
             try UnconfirmedAgreements.deleteAll(db)
             try LocalCallReview.deleteAll(db)
             try MemoryRecord.deleteAll(db)
+            try PersonalFact.deleteAll(db)
+            try IntroductionProgress.deleteAll(db)
             try CallOutcome.deleteAll(db)
             try SavedPlace.deleteAll(db)
             try EventEnd.deleteAll(db)

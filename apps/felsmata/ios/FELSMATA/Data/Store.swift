@@ -36,10 +36,9 @@ final class Store {
         didSet {
             updateFocusPlaceAccess()
             if profile?.allowsAdditionalAI != true || oldValue?.userId != profile?.userId {
-                intake.introductions.removeAll()
                 intake.firstReview = nil
             }
-            if profile?.allowsAdditionalAI == false { IntroductionReceipts(owner: database.owner)?.clear() }
+            if profile?.allowsAdditionalAI == false { introduction.abandon() }
         }
     }
     var plan: DayPlanDTO?
@@ -65,6 +64,7 @@ final class Store {
     @ObservationIgnored let sources: DeviceSources
     @ObservationIgnored let lifecycleRefresh = LifecycleRefresh()
     @ObservationIgnored private(set) lazy var agentConnections = AgentConnections(api: api)
+    @ObservationIgnored private(set) lazy var introduction = IntroductionTalk(store: self)
     let intake = ContextIntake()
     @ObservationIgnored private(set) lazy var memory = MemoryIndex(database: database)
     @ObservationIgnored private var categoryRows: [CategoryDTO] = []

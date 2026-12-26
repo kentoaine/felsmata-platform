@@ -82,13 +82,6 @@ struct APIClient: Sendable {
         _ = try await perform("DELETE", path, body: nil)
     }
 
-    func introductionSpeech(_ id: UUID, topic: String?) async throws -> Data {
-        struct Input: Encodable { let topic: String? }
-        if let topic, AgentIntroduction.topics[topic] == nil { throw Failure.server(status: 400, code: "invalid_topic") }
-        return try await perform("POST", "/v1/mcp/introductions/\(id.uuidString)/speech" + AgentIntroduction.Format.current.suffix,
-                                 body: Self.encoder.encode(Input(topic: topic)), timeout: 14, audio: true)
-    }
-
     func audio<Body: Encodable>(_ path: String, _ body: Body) async throws -> Data {
         try await perform("POST", path, body: Self.encoder.encode(body), timeout: 14, audio: true)
     }

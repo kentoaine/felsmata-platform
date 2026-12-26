@@ -143,18 +143,6 @@ struct OnboardingAgentTests {
         #expect(remaining.allSatisfy { store.confirmations.context.contains($0) })
     }
 
-    @Test func aSingleIntroductionOnlyAsksForAuthorizedWorkAndDateOnlyDeadlines() {
-        let text = AgentPrompts.introduction
-        for phrase in ["今回だけ", "get_introduction", "指定した作業フォルダ", "share_introduction", "最大12件", "文の候補には根拠の一文",
-                       "推測", "明言した日付だけ", "氏名", "住所", "連絡先", "健康情報", "資料本文", "他人の情報",
-                       "確認コードを求めない", "送信や投稿", "通知の設定はしない"] {
-            #expect(text.contains(phrase))
-        }
-        for command in ["mcp add", "mcp login", "add_task", "get_schedule", "list_tasks", "毎朝", "最大3件"] {
-            #expect(!text.contains(command))
-        }
-    }
-
     @Test func thePasteRequestCanBeUsedWithoutMCPOrChoosingTimes() {
         let text = AgentPrompts.shareContext
         for phrase in ["今回だけ", "背景", "依存関係", "期日", "本人:", "推測:", "日付や時刻を作らない",

@@ -41,7 +41,6 @@ final class ContextIntake {
     var share = Draft()
     fileprivate(set) var shared: [SharedInbox.Entry] = []
     fileprivate(set) var pending: [ContextItem] = []
-    var introductions: [UUID: AgentIntroduction] = [:]
     fileprivate(set) var replying: UUID?
     fileprivate(set) var failedReply: UUID?
     var firstReview: [UUID]?
@@ -149,8 +148,7 @@ extension Store {
 
     /// 端末の記録を消すときとログアウトのときに、渡しかけの文章も残さない。
     func eraseIntake() throws {
-        IntroductionReceipts(owner: database.owner)?.clear()
-        intake.introductions.removeAll()
+        introduction.abandon()
         intake.firstReview = nil
         intake.paste = ContextIntake.Draft()
         intake.share = ContextIntake.Draft()
@@ -172,7 +170,7 @@ extension Store {
 
 extension Store {
     /// 確認待ちを読み直す。端末に置き終えてサーバーへの返事だけ届いていない物は、聞き直さずに返事を送り直す。
-    func refreshContext(introduced: [AgentIntroduction.Item] = [], afterConflict stale: ContextItem? = nil) async {
+    func refreshContext(afterConflict stale: ContextItem? = nil) async {
         let revision = intake.revision
         let owner = profile?.userId
         guard let response: ContextResponse = try? await api.get("/v1/context"), revision == intake.revision,
@@ -184,17 +182,9 @@ extension Store {
                 Self.logger.error("context_replacement_failed")
             }
         }
-        let items = response.pending.compactMap { row -> ContextItem? in
-            guard let linked = introduced.first(where: { $0.pendingContextId == row.id }) else { return ContextItem(row) }
-            var candidate = row
-            candidate.replacement = row.replacement ?? linked.replacement
-            candidate.question = row.question ?? linked.question
-            return ContextItem(candidate)
-        }
+        let items = response.pending.compactMap(ContextItem.init)
         let placed = Set(lifeBlocks.map(\.id))
-        let visible = items.filter { !placed.contains($0.id) || $0.replacement != nil || $0.id == stale?.id }
-        let linked = Set(introduced.compactMap(\.pendingContextId))
-        intake.pending = visible.filter { linked.contains($0.id) } + visible.filter { !linked.contains($0.id) }
+        intake.pending = items.filter { !placed.contains($0.id) || $0.replacement != nil || $0.id == stale?.id }
         for item in items where placed.contains(item.id) && item.replacement == nil && item.id != stale?.id && item.id != intake.replying {
             do {
                 _ = try await sendReply(to: item, accept: true, time: nil)

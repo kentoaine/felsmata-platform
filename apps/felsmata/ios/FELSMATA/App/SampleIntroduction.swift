@@ -1,84 +1,106 @@
 #if DEBUG
 import Foundation
 
-struct SampleIntroduction: Encodable {
-    private enum Field: CodingKey {
-        case topic, key, text, kind, basis, dueOn, answer, question, first, accept
+/// 相手の AI の代役。始めてからの時間で、来る・1 問ずつ答える・終わる、と進む。
+struct SampleIntroduction: Codable {
+    private static let arrival: TimeInterval = 8
+    private static let pace: TimeInterval = 5
+    private static let saved = "sample.introduction"
 
-        static let expanded = AgentIntroduction.Format.current == .expanded
-        static let name: Self = expanded ? .key : .topic
-    }
+    let id: UUID
+    let connection: UUID
+    let client: AgentKind
+    let questions: [Introduction.Question]
+    var startedAt = Date.now
+    var answers: [String: Introduction.Item.Answer] = [:]
 
-    struct Item: Encodable {
-        let topic: String
-        let text: String
-        let task: Bool
-        let basis: String
-        let dueOn: String?
-        var answer = "pending"
+    private typealias Reply = (text: String, basis: Introduction.Item.Basis, evidence: String?)
 
-        func encode(to encoder: Encoder) throws {
-            var fields = encoder.container(keyedBy: Field.self)
-            try fields.encode(topic, forKey: .name)
-            try fields.encode(text, forKey: .text)
-            try fields.encode(basis, forKey: .basis)
-            try fields.encodeIfPresent(dueOn, forKey: .dueOn)
-            try fields.encode(answer, forKey: .answer)
-            try fields.encode(task ? "task" : Field.expanded ? "preference" : "memory", forKey: .kind)
-            guard Field.expanded else { return }
-            try fields.encode(task ? "いま、どんな仕事を進めていますか？" : "どんな進め方が合っていますか？", forKey: .question)
-            try fields.encode(true, forKey: .first)
+    private static func script(_ question: Introduction.Question) -> (ask: String, replies: [Reply]) {
+        switch question {
+        case .role: ("この人は、ふだん何をしている人？", [("大学で研究をしている", .userSaid, "研究室の話をよくしている")])
+        case .projects: ("いま進めていることは？", [("共同研究の図をまとめている", .userSaid, nil), ("短い動画を作っている", .inferred, "編集の相談が続いている")])
+        case .tasks: ("近いうちにやることと、締切は？", [("レポートを書く", .userSaid, "金曜が締切と話していた"), ("佐藤さんに図の感想を聞く", .userSaid, nil)])
+        case .routine: ("毎週きまっている予定は？", [("水曜の午後はゼミ", .userSaid, nil)])
+        case .rhythm: ("集中しやすい時間帯や場所、進め方の好みは？", [("朝は文章が進みやすい", .inferred, "朝に原稿の相談が多い")])
+        case .blockers: ("後回しになりがちなのは、どんなこと？", [])
+        case .tools: ("よく使う道具は？", [("表計算とスライドをよく使う", .userSaid, nil)])
         }
     }
 
-    private struct Decision: Decodable {
-        let topic: String
-        let accept: Bool
-
-        init(from decoder: Decoder) throws {
-            let fields = try decoder.container(keyedBy: Field.self)
-            topic = try fields.decode(String.self, forKey: .name)
-            accept = try fields.decode(Bool.self, forKey: .accept)
+    func session(at now: Date = .now) -> Introduction {
+        let elapsed = now.timeIntervalSince(startedAt) - Self.arrival
+        let answered = min(questions.count, max(0, Int(elapsed / Self.pace)))
+        let turns = elapsed < 0 ? [] : questions.prefix(answered + 1).enumerated().map { index, question in
+            turn(question, answered: index < answered)
         }
+        var session = Introduction(id: id, phase: .waiting, expiresAt: startedAt.addingTimeInterval(86_400), client: client,
+                                   sourceLabel: client.name, speechEnabled: true, turns: turns)
+        if elapsed >= 0 { session.phase = answered < questions.count ? .talking : session.pending.isEmpty ? .done : .review }
+        return session
     }
 
-    let id = UUID()
-    let expiresAt = Date.now.addingTimeInterval(86_400)
-    let speechEnabled = false
-    private(set) var phase = "ready"
-    private(set) var items: [Item]
-
-    init(now: Date) {
-        let calendar = Timestamp.planCalendar
-        let friday = calendar.nextDate(after: now, matching: DateComponents(hour: 17, weekday: 6), matchingPolicy: .nextTime)
-        items = ["report", "outline_first", "small_steps"].compactMap { key in
-            guard let topic = AgentIntroduction.topics[key] else { return nil }
-            return Item(topic: key, text: topic.answer, task: key == "report",
-                        basis: key == "outline_first" ? "inferred" : "user_said",
-                        dueOn: key == "report" ? friday.map { Timestamp.day($0, calendar: calendar) } : nil)
+    private func turn(_ question: Introduction.Question, answered: Bool) -> Introduction.Turn {
+        let script = Self.script(question)
+        let friday = Timestamp.planCalendar.nextDate(after: startedAt, matching: DateComponents(hour: 17, weekday: 6), matchingPolicy: .nextTime)
+        let items = script.replies.enumerated().map { index, reply in
+            let key = "\(id)-\(question.rawValue)-\(index)"
+            return Introduction.Item(id: UUID(derivedFrom: key), text: reply.text, basis: reply.basis, evidence: reply.evidence,
+                                     dueOn: question == .tasks && index == 0 ? friday.map { Timestamp.planDay($0) } : nil,
+                                     answer: answers[key] ?? .pending, masked: false, createdTask: nil)
         }
+        return .init(question: question, ask: script.ask, state: answered ? .answered : .asked, items: answered ? items : [])
     }
 
-    mutating func answer(_ body: Data, tasks: inout SampleTasks, memories: inout [MemoryDTO]) throws {
-        let decision = try APIClient.decoder.decode(Decision.self, from: body)
-        guard let index = items.firstIndex(where: { $0.topic == decision.topic && $0.answer == "pending" }) else { return }
-        let item = items[index]
-        items[index].answer = decision.accept ? "accepted" : "declined"
-        if decision.accept, item.task {
-            if tasks.rows.contains(where: { $0.title == item.text }) {
-                items[index].answer = "exists"
-            } else {
+    mutating func answer(_ body: Data, tasks: inout SampleTasks) throws {
+        struct Input: Decodable { let item: UUID; let accept: Bool; let text: String? }
+        let input = try APIClient.decoder.decode(Input.self, from: body)
+        for turn in session().turns {
+            for (index, item) in turn.items.enumerated() where item.id == input.item && item.answer == .pending {
+                answers["\(id)-\(turn.question.rawValue)-\(index)"] = input.accept ? .accepted : .declined
+                guard input.accept, turn.question == .tasks else { continue }
                 let due = item.dueOn.flatMap { Timestamp.date(day: $0, calendar: Timestamp.planCalendar) }
-                _ = tasks.create(NewTaskInput(title: item.text, dueAt: due?.addingTimeInterval(86_340), source: "mcp"))
-            }
-        } else if decision.accept {
-            if memories.contains(where: { $0.body == item.text }) {
-                items[index].answer = "exists"
-            } else {
-                memories.append(MemoryDTO(id: UUID(), kind: "long", body: item.text, contextKind: "way"))
+                _ = tasks.create(NewTaskInput(title: input.text ?? item.text, dueAt: due?.addingTimeInterval(86_340), source: "mcp"))
             }
         }
-        if !items.contains(where: { $0.answer == "pending" }) { phase = "done" }
+    }
+
+    static func link(for connection: UUID) -> AgentLink {
+        AgentLink(connectionId: connection, url: "https://sample.invalid/mcp?k=fma_" + String(repeating: "s", count: 43),
+                  expiresAt: .now.addingTimeInterval(900))
+    }
+
+    static func speech(for request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url, let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                                    headerFields: ["Content-Type": "audio/mpeg"]) else { throw APIClient.Failure.offline }
+        return (tone(for: request.httpBody ?? Data()), response)
+    }
+
+    /// 声の代わりの、短い音。続けて鳴ることと、消音で止まることを確かめる。
+    private static func tone(for body: Data) -> Data {
+        let rate = 16_000
+        let high = String(decoding: body, as: UTF8.self).contains("question")
+        let samples = (0..<rate).map { index -> Int16 in
+            let time = Double(index) / Double(rate)
+            return Int16(sin(time * .pi * (high ? 1046 : 784)) * 5000 * sin(time * .pi))
+        }
+        let sound = samples.withUnsafeBufferPointer { Data(buffer: $0) }
+        func field(_ value: Int, _ bytes: Int) -> Data { Data((0..<bytes).map { UInt8((value >> ($0 * 8)) & 0xFF) }) }
+        let parts: [Data] = [Data("RIFF".utf8), field(36 + sound.count, 4), Data("WAVEfmt ".utf8), field(16, 4), field(1, 2), field(1, 2),
+                             field(rate, 4), field(rate * 2, 4), field(2, 2), field(16, 2), Data("data".utf8), field(sound.count, 4), sound]
+        return Data(parts.joined())
+    }
+
+    // MARK: - 終了して開き直す確認（`-sampleKeep`）
+
+    static func restored() -> SampleIntroduction? {
+        guard SampleData.keeps, let data = UserDefaults.standard.data(forKey: saved) else { return nil }
+        return try? JSONDecoder().decode(SampleIntroduction.self, from: data)
+    }
+
+    static func keep(_ introduction: SampleIntroduction?) {
+        guard SampleData.keeps else { return }
+        UserDefaults.standard.set(introduction.flatMap { try? JSONEncoder().encode($0) }, forKey: saved)
     }
 }
 #endif

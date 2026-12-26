@@ -27,6 +27,7 @@ struct HomeView: View {
                                  date: today, character: cheering ? "full_cheer" : card.character)
                     CallPromptNotice(canRead: canRead && !store.showsFocus && !store.showsCapacity && !store.showsAIIntroduction)
                     CallSyncFailure()
+                    if store.introduction.isOpen { IntroductionNotice { showsIntroduction = true } }
                     if let prompt = store.startPrompt { StartPromptCard(prompt: prompt) }
                     #if DEBUG
                     if let reminder = store.sampleReminder {
@@ -55,12 +56,14 @@ struct HomeView: View {
         .screenBackground()
         .refreshable {
             await store.load()
-            if canRead { await AgentIntroductionSession(store: store).refreshPending() }
+            if canRead { await store.introduction.catchUp() }
         }
         .task(id: canRead) {
-            if canRead { await AgentIntroductionSession(store: store).refreshPending() }
+            guard canRead else { return }
+            await store.introduction.catchUp()
+            if store.introduction.reopens() { showsIntroduction = true }
         }
-        .sheet(isPresented: $showsIntroduction) { AgentIntroductionSheet() }
+        .sheet(isPresented: $showsIntroduction) { IntroductionSheet() }
         .onChange(of: store.cheerCount) { cheer() }
     }
 

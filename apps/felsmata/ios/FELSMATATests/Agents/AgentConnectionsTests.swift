@@ -27,11 +27,11 @@ struct AgentConnectionsTests {
         let server = SampleServer(now: now)
         let store = try #require(SampleData.store(server: server))
         let agents = store.agentConnections
-        #expect(AgentPrompts.connect(agents.serverURL) == nil)
+        #expect(agents.server == nil)
         await agents.startPairing()
         #expect(await server.requests.isEmpty)
         await agents.reload()
-        #expect(AgentPrompts.connect(agents.serverURL) != nil)
+        #expect(agents.server != nil)
         #expect(agents.connections.map(\.redirectHost) == ["research.example", "work.example", "reading.example"])
         #expect(agents.connections.map(\.canPrepare) == [true, false, nil])
         #expect(agents.connections.map { $0.scheduleStatus(at: now) } == [.waiting, .active, .possiblyStopped])
@@ -144,7 +144,7 @@ struct AgentConnectionsTests {
         let next = AgentConnections(api: store.api)
         await next.reload()
         #expect(next.loadFailed)
-        #expect(AgentPrompts.connect(next.serverURL) == nil)
+        #expect(next.server == nil)
         #expect(await !server.requests.contains("POST /v1/mcp/pairing"))
     }
 }

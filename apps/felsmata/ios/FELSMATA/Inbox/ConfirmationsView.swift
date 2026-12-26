@@ -8,6 +8,7 @@ struct ConfirmationsView: View {
     @Environment(Store.self) private var store
     @Environment(\.scenePhase) private var scenePhase
     @State private var taskFailures = 0
+    @State private var showsTalk = false
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
@@ -29,10 +30,7 @@ struct ConfirmationsView: View {
                     ForEach(queue.calls, id: \.call.id) { pending in
                         PendingCallConfirmation(pending: pending) { taskFailures += $0 }
                     }
-                    ForEach(queue.introductions) { candidate in
-                        IntroductionConfirmation(candidate: candidate, store: store)
-                            .id(candidate.item.topic)
-                    }
+                    if queue.introduced > 0 { IntroductionNotice { showsTalk = true } }
                     ForEach(queue.context) { item in ContextCard(item: item) }
                     ForEach(queue.taskPrompts) { prompt in TaskQuestionConfirmation(prompt: prompt) }
                     if !queue.inbox.isEmpty {
@@ -67,6 +65,7 @@ struct ConfirmationsView: View {
             .scrollIndicators(.hidden)
         }
         .screenBackground()
+        .sheet(isPresented: $showsTalk) { IntroductionSheet() }
         .navigationTitle("確認")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -110,44 +109,5 @@ struct ConfirmationActions: View {
             .dimmedWhenDisabled(!canAccept)
         }
         .buttonStyle(.plain)
-    }
-}
-
-private struct IntroductionConfirmation: View {
-    let candidate: AgentIntroductionSession.Candidate
-    @State private var session: AgentIntroductionSession
-
-    init(candidate: AgentIntroductionSession.Candidate, store: Store) {
-        self.candidate = candidate
-        _session = State(initialValue: AgentIntroductionSession(store: store, candidate: candidate))
-    }
-
-    var body: some View {
-        let item = candidate.item
-        VStack(alignment: .leading, spacing: 10) {
-            IntroductionDialogue(dialogue: candidate.exchange.dialogue(for: item, client: candidate.connection.clientName))
-            if candidate.exchange.speechEnabled && item.hasFixedSpeech {
-                IntroListenButton(introductionID: candidate.id, topic: item.topic)
-            }
-            if item.kind == .memory {
-                Text("次の通話や作業の進め方に使うために、覚えておいていい？")
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.text2)
-            }
-            if case .problem = session.screen {
-                Button("返事を確認し直す", systemImage: "arrow.clockwise") { Task { await session.check() } }
-                    .frame(minHeight: 44)
-            } else {
-                ConfirmationActions(decline: "違います", accept: item.kind == .task ? "タスクに追加" : "覚える") {
-                    Task { await session.answer(item, accept: false) }
-                } onAccept: {
-                    Task { await session.answer(item, accept: true) }
-                }
-            }
-        }
-        .dimmedWhenDisabled(session.busy)
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .card()
     }
 }

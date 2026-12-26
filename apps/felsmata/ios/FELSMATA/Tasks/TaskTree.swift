@@ -98,16 +98,19 @@ struct TaskNode: Codable, Identifiable, Equatable {
 struct Preparation: Codable, Equatable {
     let summary: String
     let links: [URL]
+    let session: WorkSession?
 
-    init(summary: String, links: [URL] = []) {
+    init(summary: String, links: [URL] = [], session: WorkSession? = nil) {
         self.summary = summary
         self.links = links
+        self.session = session
     }
 
     init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         summary = try fields.decodeIfPresent(String.self, forKey: .summary) ?? ""
         links = ((try? fields.decodeIfPresent([String].self, forKey: .links)) ?? []).compactMap(URL.secureWebPage)
+        session = try? fields.decodeIfPresent(WorkSession.self, forKey: .session)
     }
 }
 

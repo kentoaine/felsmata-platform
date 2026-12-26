@@ -165,12 +165,9 @@ struct PreparationRequestTests {
     }
 
     @Test func onlyPreparationRequestsAskForPendingActionsAcrossDatesAndCheckTheLatestVersion() throws {
-        for text in [AgentRequest.preparation.prompt, AgentPrompts.schedule] {
-            for phrase in ["list_tasks(requested_only:true)", "期限", "未着", "対応していなければ", "全件",
-                           "再取得したノードも prep_requested:true", "list_tasks(action_id:", "task_id", "action_id", "updated_at",
-                           "expected_updated_at", "attach_preparation", "stale", "再試行せず", "saved"] {
-                #expect(text.contains(phrase))
-            }
+        for phrase in ["list_tasks(requested_only:true)", "資料がもう付いている行動は選ばない", "list_tasks(action_id:", "task_id", "action_id",
+                       "updated_at", "expected_updated_at", "attach_preparation", "stale", "saved"] {
+            #expect(AgentRequest.preparation.prompt.contains(phrase))
         }
         let node = TaskNode(id: UUID(), title: "外に出さない題名", doneCriteria: "外に出さない条件",
                             isAction: true, position: 0, prepRequested: true)
