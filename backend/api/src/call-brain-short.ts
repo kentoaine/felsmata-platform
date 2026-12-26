@@ -23,25 +23,33 @@ export function quietInCall(lines: readonly string[]) {
   let asked = false;
   let requested = false;
   let other = false;
-  let caller = false;
-  let utterance = "";
-  for (const line of lines) {
-    const value = compact(line);
-    if (!value) continue;
-    // 話者名のない行は、改行を含む発話の続き。
-    const named = /^(?:本人|キャラクター):/u.test(value);
-    if (named) caller = value.startsWith("本人:");
-    if (caller) {
-      const reply = named ? value.slice(3) : value;
-      utterance = named ? reply : utterance + reply;
-      if (requestsQuiet(utterance) || (asked && explicitYes(reply))) requested = true;
+  let utterance: string | undefined;
+  const settle = () => {
+    for (const sentence of utterance?.split(/(?<=[。!?])/u) ?? []) {
+      if (requestsQuiet(sentence)) requested = true;
       else {
-        const said = callerReply("本人:" + reply);
+        const said = callerReply("本人:" + sentence);
         if (said && quietIntent(said) === "no") other = true;
       }
     }
+    utterance = undefined;
+  };
+  for (const line of lines) {
+    const value = compact(line);
+    if (!value) continue;
+    const named = /^(?:本人|キャラクター):/u.test(value);
+    if (named) {
+      settle();
+      if (value.startsWith("本人:")) utterance = "";
+    }
+    if (utterance !== undefined) {
+      const reply = named ? value.slice(3) : value;
+      if (asked && explicitYes(reply)) requested = true;
+      else utterance += reply;
+    }
     asked = value === question;
   }
+  settle();
   return { requested, only: requested && !other };
 }
 

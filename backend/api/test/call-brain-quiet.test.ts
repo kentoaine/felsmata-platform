@@ -94,6 +94,9 @@ it.each([
   ["本人: 原稿を書く\n本人: 電話は明日にして", true],
   [`本人: しつこい\nキャラクター: ${ask}\n本人: ええよ\n本人: 原稿は明日書く`, true],
   [`本人: しつこい\nキャラクター: ${ask}\n本人: ええよ\n原稿は明日書く`, true],
+  ["本人: 今日は電話\nしないで", false],
+  ["本人: 今日は電話しないで。", false],
+  ["本人: 原稿を書く。今日は電話しないで。", true],
 ] as const)("電話を控える頼みとその確認への返事だけの通話は、要約に送らずに閉じる %s", async (transcript, summarized) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const call = legacy(start);
@@ -116,6 +119,13 @@ it.each([
   ["本人: 先生に\n電話しないで\nって言われた", false],
   ["本人: 今日は電話\nしないで", true],
   ["本人: 今日は\n電話しないで", true],
+  ["本人: 今は会議中です。\n今日は電話しないで。", true],
+  ["本人: 今は会議中です。今日は電話しないで。", true],
+  ["本人: 今日は電話しないで。ありがとう。", true],
+  ["本人: 今日は電話\nしないで\nって先生に言われた。", false],
+  ["本人: 今日は電話\nしないで\n済んだ。", false],
+  ["本人: 今日は電話\nキャラクター: うん\n本人: しないで", false],
+  ["本人: 先生に「今日は電話しないで。」って言われた", false],
 ] as const)("従来の通話の終了でも本人の依頼だけを拾い、静かにした日だけを返す %s", async (transcript, active) => {
   vi.useFakeTimers({ toFake: ["Date"], now: start });
   const quietFromCall = vi.fn(() => Promise.resolve());
