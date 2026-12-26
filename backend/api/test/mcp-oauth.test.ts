@@ -257,7 +257,7 @@ describe("OAuth の入口", () => {
     expect((await mcp(next.access_token, { jsonrpc: "2.0", id: 6, method: "ping" })).status).toBe(401);
   });
 
-  it.each(["schedule", "schedule context"])("接続時に初回確認の可否、iPhone の手順と許可の継続を示す %s", async scope => {
+  it.each(["schedule", "schedule context"])("接続時に初回の対話の可否、iPhone の手順と許可の継続を示す %s", async scope => {
     const clientId = await register("作業用AI");
     const page = await call("/oauth/authorize?" + authorizeQuery(clientId, { scope }));
     const html = await page.text();
@@ -268,8 +268,10 @@ describe("OAuth の入口", () => {
     expect(html).toContain('aria-describedby="code-help"');
     expect(html).not.toContain("autofocus");
     expect(html).toContain(scope.includes("context")
-      ? "最大12件受け取ります。計画や記憶に残すものはiPhoneで選べます。承認した記憶を接続先のAIに渡すことはありません。"
-      : "この許可では初回確認や下準備はできません");
+      ? "初回の対話は1回5問まで。1問につき最大3件の答えを受け取り、iPhoneで反映するものを選べます"
+      : "この許可では初回の対話や下準備はできません");
+    expect(html.includes("伏せ字処理後の答えをElevenLabsに送ります")).toBe(scope.includes("context"));
+    expect(html.includes("作業を再開するURLやコマンド")).toBe(scope.includes("context"));
     expect(html.includes("下準備の要約")).toBe(scope.includes("context"));
     expect(html.indexOf("読み取れるもの")).toBeLessThan(html.indexOf('<form method="post"'));
   });
