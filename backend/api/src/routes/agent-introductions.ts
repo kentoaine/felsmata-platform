@@ -7,7 +7,7 @@ import type { AppEnv } from "../auth";
 import { contextBasis, preference, routine } from "../context-items";
 import { noStore, validate } from "../group-http";
 import { HttpError } from "../http";
-import { introductionSpeech } from "../introduction-speech";
+import { introductionSpeech, legacyIntroductionSpeech } from "../introduction-speech";
 import { linkClient } from "../oauth";
 import { indexAfterSave } from "../memory-background";
 import { replacement, replacementQuestion } from "../memory-context";
@@ -33,7 +33,7 @@ const reply = z.union([
   z.strictObject({ topic, accept: z.boolean() }),
   z.strictObject({ key: candidateKey, accept: z.boolean() }),
 ]);
-const speech = z.strictObject({ topic: topic.optional() });
+const speech = z.union([z.strictObject({ question: questionKey }), selection, z.strictObject({ topic: topic.optional() })]);
 const failure = z.object({ error: z.enum(["inactive", "conflict", "invalid", "insufficient_scope"]) });
 const entry = z.object({
   id: z.uuid(), text, basis: contextBasis, evidence: z.string().nullable(), due_on: z.iso.date().nullable(),
@@ -137,8 +137,28 @@ function planCondition(question: z.infer<typeof questionKey>, statement: string)
   return routine.safeParse({ weekdays, startMinute: times[0], endMinute: times[1] }).data ?? null;
 }
 
-function showConversation(c: Context<AppEnv>, data: Conversation) {
-  return c.json({ ...data, speech_enabled: false });
+async function speechLimiter(c: Context<AppEnv>) {
+  const { ELEVENLABS_API_KEY, INTRODUCTION_SPEECH_LIMITER } = c.env;
+  if (ELEVENLABS_API_KEY && ELEVENLABS_API_KEY.trim() && INTRODUCTION_SPEECH_LIMITER && await consent(c)) {
+    return INTRODUCTION_SPEECH_LIMITER;
+  }
+}
+
+async function showConversation(c: Context<AppEnv>, data: Conversation) {
+  return c.json({ ...data, speech_enabled: !!(await speechLimiter(c)) });
+}
+
+async function speak(c: Context<AppEnv>, id: string, input: { question: z.infer<typeof questionKey> } | z.infer<typeof selection>) {
+  const data = await readConversation(c, id);
+  const value = "question" in input
+    ? data.turns.find(turn => turn.question === input.question)?.ask
+    : selected(data, input).value;
+  if (!value) throw new HttpError(409, "introduction_changed");
+  const limiter = await speechLimiter(c);
+  if (!limiter) throw new HttpError(403, "speech_disabled");
+  const { success } = await limiter.limit({ key: c.var.user.userId });
+  if (!success) throw new HttpError(429, "rate_limited");
+  return introductionSpeech(c.env, "question" in input ? "question" : "answer", value);
 }
 
 async function decide(c: Context<AppEnv>, id: string, input: z.infer<typeof decision>) {
@@ -281,8 +301,11 @@ export const agentIntroductions = new Hono<AppEnv>()
     return c.body(null, 204);
   })
   .post(path + "/:id/speech", validate("param", param), validate("json", speech), async c => {
-    const active = await read(c, c.req.valid("param").id);
-    const key = c.req.valid("json").topic;
+    const input = c.req.valid("json");
+    const id = c.req.valid("param").id;
+    if ("question" in input || "item" in input) return speak(c, id, input);
+    const active = await read(c, id);
+    const key = input.topic;
     const allowed = key ? active.items.some(item => keyOf(item) === key && item.answer === "pending")
       : active.phase === "waiting" || active.phase === "opened";
     if (!allowed) throw new HttpError(409, "introduction_changed");
@@ -290,5 +313,5 @@ export const agentIntroductions = new Hono<AppEnv>()
     if (!(await c.env.GROUP_LIMITER.limit({ key: "introduction-speech:" + c.var.user.userId })).success) {
       throw new HttpError(429, "rate_limited");
     }
-    return introductionSpeech(c.env, key);
+    return legacyIntroductionSpeech(c.env, key);
   });

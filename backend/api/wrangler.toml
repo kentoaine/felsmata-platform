@@ -58,6 +58,11 @@ name = "GROUP_LIMITER"
 namespace_id = "1002"
 simple = { limit = 5, period = 60 }
 
+[[ratelimits]]
+name = "INTRODUCTION_SPEECH_LIMITER"
+namespace_id = "1003"
+simple = { limit = 60, period = 60 }
+
 [[durable_objects.bindings]]
 name = "CALL_SCHEDULER"
 class_name = "CallScheduler"

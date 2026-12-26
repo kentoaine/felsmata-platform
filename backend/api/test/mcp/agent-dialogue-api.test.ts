@@ -3,7 +3,7 @@ import { app } from "../../src/index";
 import * as context from "../../src/decomposition-context";
 import * as ai from "../../src/openai";
 import { taskRow } from "../task-tree-api";
-import { env, fakeDb, request } from "../group-request";
+import { env, fakeDb, request, userId } from "../group-request";
 
 const id = crypto.randomUUID();
 const item = crypto.randomUUID();
@@ -161,5 +161,103 @@ it.each(["active", "withdrawn", "unreadable", "changed"] as const)("反映した
     expect(await response.text()).not.toContain("図");
   } else {
     expect(await response.json()).toEqual({ ...after, speech_enabled: false });
+  }
+});
+
+const speechPath = url + "/speech";
+
+function audioFixture() {
+  const rows = new Map<string, unknown>([["rpc/fm_read_introduction", talking], ["fm_profiles", consent]]);
+  fakeDb(rows);
+  const underlying = globalThis.fetch;
+  const limit = vi.fn(() => Promise.resolve({ success: true }));
+  const groupLimit = vi.fn(() => Promise.resolve({ success: false }));
+  const bindings = {
+    ELEVENLABS_API_KEY: crypto.randomUUID(), INTRODUCTION_SPEECH_LIMITER: { limit }, GROUP_LIMITER: { limit: groupLimit },
+  };
+  const speech = vi.fn((address: string, init: RequestInit) => {
+    expect(new URL(address).origin).toBe("https://api.elevenlabs.io");
+    expect(init).toMatchObject({ method: "POST", redirect: "error" });
+    return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "audio/mpeg" } }));
+  });
+  vi.stubGlobal("fetch", (address: string, init: RequestInit) =>
+    new URL(address).origin === env.SUPABASE_URL ? underlying(address, init) : speech(address, init));
+  const play = (body: object, config: object = bindings) => request("POST", speechPath, body, { bindings: config });
+  return { rows, speech, bindings, play, groupLimit, limit };
+}
+
+it("質問のせりふと伏せ字後の答えを別々の声で読み、根拠・日付・識別子は渡さない", async () => {
+  const { bindings, speech, play, groupLimit, limit } = audioFixture();
+  expect(await (await request("GET", url, undefined, { bindings })).json()).toMatchObject({ speech_enabled: true });
+  for (const input of [{ question: "tasks" }, { item, text: masked }, { question: "rhythm" }, { item }]) {
+    const response = await play(input);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("audio/mpeg");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));
+  }
+  const bodies = speech.mock.calls.map(([, init]) => typeof init.body === "string" ? init.body : "");
+  expect(bodies.map(body => (JSON.parse(body) as { text: string }).text)).toEqual([turn.ask, masked, asked.ask, pending.text]);
+  expect(bodies[1]).not.toContain("架空氏");
+  for (const body of bodies) {
+    for (const privateField of [pending.evidence, id, item, waiting.expires_at, waiting.source_label]) expect(body).not.toContain(privateField);
+  }
+  const voices = speech.mock.calls.map(([address]) => new URL(address).pathname);
+  expect(voices[0]).not.toBe(voices[1]);
+  expect(voices[2]).toBe(voices[0]);
+  expect(voices[3]).toBe(voices[1]);
+  expect(limit).toHaveBeenCalledTimes(4);
+  expect(limit).toHaveBeenCalledWith({ key: userId });
+  expect(groupLimit).not.toHaveBeenCalled();
+});
+
+it("まだ聞いていない問い、他の項目、任意の本文を読まず、期限切れの本文を返さない", async () => {
+  const { rows, speech, play, limit } = audioFixture();
+  expect((await play({ question: "role" })).status).toBe(409);
+  for (const input of [{ item: crypto.randomUUID() }, { item, text: "別の答え" }, { item, text: "＊＊＊を作り直す" },
+    { item, question: "tasks" }, { question: "tasks", text: turn.ask }, { question: "other" }]) {
+    expect((await play(input)).status).toBe(400);
+  }
+  rows.set("rpc/fm_read_introduction", { error: "inactive" });
+  expect((await play({ item, text: masked })).status).toBe(404);
+  expect(speech).not.toHaveBeenCalled();
+  expect(limit).not.toHaveBeenCalled();
+});
+
+it("読み上げには本人の有効な同意、鍵、専用の回数制限のすべてが必要", async () => {
+  const { bindings, rows, speech, play, limit } = audioFixture();
+  async function disabled(config: object) {
+    expect(await (await request("GET", url, undefined, { bindings: config })).json()).toMatchObject({ speech_enabled: false });
+    expect((await play({ item, text: masked }, config)).status).toBe(403);
+  }
+  await disabled({ ...bindings, ELEVENLABS_API_KEY: " " });
+  await disabled({ ...bindings, INTRODUCTION_SPEECH_LIMITER: undefined });
+  for (const profile of [[], [{ ai_consent_version: "ai-v1", ai_consent_at: waiting.expires_at }], { malformed: true }]) {
+    rows.set("fm_profiles", profile);
+    await disabled(bindings);
+  }
+  expect(speech).not.toHaveBeenCalled();
+  expect(limit).not.toHaveBeenCalled();
+});
+
+it("利用者ごとに専用の制限で連続再生を許可し、超過したら音声合成の前に止める", async () => {
+  const { play, limit, speech, groupLimit } = audioFixture();
+  for (let i = 0; i < 30; i++) expect((await play({ question: "tasks" })).status).toBe(200);
+  limit.mockResolvedValueOnce({ success: false });
+  const limited = await play({ item, text: masked });
+  expect(limited.status).toBe(429);
+  expect(await limited.json()).toEqual({ error: "rate_limited" });
+  expect(speech).toHaveBeenCalledTimes(30);
+  expect(groupLimit).not.toHaveBeenCalled();
+});
+
+it("音声合成の失敗、形式違い、通信断では本文を含まないエラーを返す", async () => {
+  const { speech, play } = audioFixture();
+  speech.mockResolvedValueOnce(new Response("出力できない文", { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ error: "出力できない文" })).mockRejectedValueOnce(new Error("通信失敗"));
+  for (let i = 0; i < 3; i++) {
+    const response = await play({ item, text: masked });
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: "speech_unavailable" });
   }
 });

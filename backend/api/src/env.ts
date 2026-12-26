@@ -50,4 +50,5 @@ export interface Env {
   OAUTH_LIMITER: RateLimit;
   OAUTH_CODE_HMAC_KEY: string;
   GROUP_LIMITER: RateLimit;
+  INTRODUCTION_SPEECH_LIMITER?: RateLimit;
 }
