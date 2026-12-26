@@ -31,10 +31,10 @@ const memoryCandidate = z.discriminatedUnion("kind", [
 const itemFields = z.object({
   text: z.string().min(1).max(200), basis: contextBasis,
   due_on: z.iso.date().nullable(), answer: z.enum(["pending", "accepted", "declined", "exists"]),
+  pending_context_id: z.uuid().optional(), replacement: replacement.optional(),
 });
 const legacyItem = itemFields.extend({
   topic, kind: z.enum(["task", "memory"]), intake: memoryCandidate.optional(),
-  pending_context_id: z.uuid().optional(), replacement: replacement.optional(),
 });
 const dialogueItem = itemFields.extend({
   key: candidateKey, kind: introductionKind, evidence: z.string().nullable(),
