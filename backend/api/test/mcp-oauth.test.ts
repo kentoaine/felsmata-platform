@@ -204,7 +204,7 @@ describe("OAuth の入口", () => {
     const listBody: { result: { tools: { name: string; description: string; inputSchema: { properties?: Record<string, unknown> } }[] } } = await list.json();
     expect(listBody.result.tools.map((tool) => tool.name)).toEqual([
       "get_schedule", "list_tasks", "add_task", "propose_tasks", "get_context_request", "share_context", "attach_preparation",
-      "get_introduction", "share_introduction",
+      "get_introduction", "share_introduction", "answer_introduction",
     ]);
     const text = JSON.stringify(listBody.result.tools);
     expect(text).not.toMatch(/hrv|heart|sleep_score|score"|余裕|段階|下ごしらえ/i);

@@ -105,7 +105,7 @@ const places = [
   ["自宅", "home"], ["家", "home"], ["学校", "work"], ["職場", "work"], ["出先", "away"], ["図書館", "other"],
 ] as const;
 
-function localPreference(statement: string): Preference | undefined {
+export function localPreference(statement: string): Preference | undefined {
   const text = compact(statement);
   const match = /^(.*?)(?:で(?:は)?|は|が)(重い|軽い)?(?:作業|勉強|課題)?(?:が|に|を)?(集中しやすい|集中しにくい|進む|進まない|向く|向かない|避けたい)(?:です)?$/u.exec(text);
   if (!match?.[1] || !match[3]) return;

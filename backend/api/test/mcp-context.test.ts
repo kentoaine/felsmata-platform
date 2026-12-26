@@ -311,7 +311,7 @@ it("新しい道具は一覧の後ろに足し、書く道具と読む道具を�
   const added = toolList().slice(4);
   expect(added.map(tool => [tool.name, tool.annotations.readOnlyHint])).toEqual([
     ["get_context_request", true], ["share_context", false], ["attach_preparation", false],
-    ["get_introduction", false], ["share_introduction", false],
+    ["get_introduction", true], ["share_introduction", false], ["answer_introduction", false],
   ]);
   expect(added[1]?.description).toContain("確認するまで");
   expect(added[1]?.inputSchema).toMatchObject({ properties: { items: { minItems: 1, maxItems: 20 } } });

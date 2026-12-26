@@ -140,3 +140,30 @@ it("鍵を付けた探索には OAuth の案内を返さない", async () => {
     expect((await app.request(url + "?k=invalid", {}, env)).status).toBe(404);
   }
 });
+
+it("鍵付き URL で 2025-06-18 の初期化と 2026-07-28 の探索が同じ道具を案内する", async () => {
+  const key = newSecret("fma_");
+  const url = origin + "/mcp?k=" + key;
+  const db = vi.fn((u: string, init: RequestInit) => {
+    expect(new URL(u).pathname).toBe("/rest/v1/rpc/fm_mcp_auth");
+    return Promise.resolve(Response.json(init.body === JSON.stringify({ p_token_hash: hash(key) })));
+  });
+  vi.stubGlobal("fetch", db);
+  const legacy = await app.request(url, {
+    method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }),
+  }, env);
+  const first: { result: { protocolVersion: string; instructions: string } } = await legacy.json();
+  expect(first.result.protocolVersion).toBe("2025-06-18");
+  expect(first.result.instructions).toContain("answer_introduction");
+  const version = "2026-07-28";
+  const modern = await app.request(url, {
+    method: "POST", headers: { "MCP-Protocol-Version": version, "Mcp-Method": "server/discover" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "server/discover", params: {
+      _meta: { "io.modelcontextprotocol/protocolVersion": version },
+    } }),
+  }, env);
+  const second: { result: { supportedVersions: string[]; instructions: string; resultType: string } } = await modern.json();
+  expect(second.result).toMatchObject({ resultType: "complete", instructions: first.result.instructions });
+  expect(second.result.supportedVersions).toContain(version);
+  expect(db).toHaveBeenCalledTimes(2);
+});

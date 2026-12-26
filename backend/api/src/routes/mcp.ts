@@ -140,7 +140,7 @@ export const mcp = new Hono<AppEnv>()
         }
         return reply({
           description: introductionPrompt.description,
-          messages: [{ role: "user", content: { type: "text", text: "FELSMATA の初回確認を開始してください。\n" + introductionInstructions } }],
+          messages: [{ role: "user", content: { type: "text", text: "FELSTUNING の初回の対話を始めてください。\n" + introductionInstructions } }],
         });
       }
       case "tools/list":

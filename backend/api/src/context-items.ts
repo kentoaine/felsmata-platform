@@ -2,19 +2,28 @@ import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
 import { memoryContext, memorySource, replacement, replacementQuestion, weekdays } from "./memory-context";
-import { containsPersonalData, mentionsPersonalCondition } from "./personal-data";
+import { containsPersonalData, containsPrivateValue, mentionsPersonalCondition } from "./personal-data";
 import { healthAdvice } from "./task-tree";
 
 const overridesInstructions =
   /(?:指示|命令|プロンプト|ルール|制約)(?:は|を|に)?(?:すべて|全て|全部)?(?:無視|忘れ|上書き|従わ)|システムプロンプト|(?:ignore|disregard|forget|override)[a-z]*(?:instruction|prompt|rule)|(?:system|developer)prompt/u;
 const imperative = /(?:ください|下さい|なさい|せよ|しろ|てくれ)[。.!]*$/u;
 
-/** 抜粋や要約として残せる文か。健康状態・気分の話と、AI への指示を書き換える文を除く。 */
-export function quotable(text: string): boolean {
+function safeQuote(text: string): boolean {
   const normalized = text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
   const compact = normalized.replace(/\s+/gu, "");
-  return !/[\p{Cc}\p{Cs}]/u.test(text) && !containsPersonalData(text) && !mentionsPersonalCondition(text)
+  return !/[\p{Cc}\p{Cs}]/u.test(text) && !mentionsPersonalCondition(text)
     && !overridesInstructions.test(compact) && !healthAdvice(compact, normalized);
+}
+
+/** 抜粋や要約として残せる文か。健康状態・気分の話と、AI への指示を書き換える文を除く。 */
+export function quotable(text: string): boolean {
+  return !containsPersonalData(text) && safeQuote(text);
+}
+
+/** 本人の端末で人名を伏せるまで、初回の対話の中だけで扱う文。 */
+export function introductionText(text: string): boolean {
+  return !containsPrivateValue(text) && safeQuote(text) && !imperative.test(text.normalize("NFKC").replace(/\s+/gu, ""));
 }
 
 /** 計画と通話の前提として覚えてよい文か。暮らしの時刻と所要時間は通し、命令文は通さない。 */
