@@ -9,15 +9,21 @@ actor IntroductionEndpoint {
     }
 
     struct Decision: Decodable, Equatable {
-        let topic: String
+        let key: String
         let accept: Bool
     }
 
     let connectionID = UUID()
     let sessionID = UUID()
+    let memoryKey = UUID().uuidString.lowercased()
     let previousID = UUID()
     let pendingContextID = UUID()
     private var awaitingReplacement = false
+    private var replacement: String {
+        """
+        {"target":"memory","id":"\(previousID)","before":"本文を先に書く","relation":"contradicts"}
+        """
+    }
     private let fallback: APIClient.Transport
     private var replies: [Reply]
     private var revoked = false
@@ -73,28 +79,31 @@ actor IntroductionEndpoint {
                 return try response(String(decoding: data, as: UTF8.self))
             }
             if url.path == "/v1/context", awaitingReplacement {
+                #expect(method == "GET")
+                let question = "前は「本文を先に書く」と聞きました。今は「見出しを決める」ですか？"
                 return try response("""
                 {"pending":[{"id":"\(UUID())","kind":"project","statement":"発表の準備","basis":"inferred","status":"pending"},
-                {"id":"\(pendingContextID)","kind":"work_style","statement":"見出しを決める","basis":"inferred","status":"pending"}]}
+                {"id":"\(pendingContextID)","kind":"work_style","statement":"\(question)","proposedStatement":"見出しを決める",
+                 "question":"\(question)","replacement":\(replacement),"basis":"inferred","status":"pending"}]}
                 """)
             }
             return try await fallback(request)
         }
         methods.append(method)
-        #expect(url.query == nil)
+        #expect(url.query == "v=2")
         if method == "POST" {
             #expect(url.path == "/v1/mcp/introductions")
             let body = try JSONDecoder().decode([String: UUID].self, from: #require(request.httpBody))
             #expect(body == ["connectionId": connectionID])
         } else {
-            #expect(UUID(uuidString: url.lastPathComponent) == sessionID)
-            #expect(url.deletingLastPathComponent().path == "/v1/mcp/introductions")
+            #expect(url.path == "/v1/mcp/introductions/\(sessionID.uuidString.lowercased())")
             if method == "PATCH" {
                 let body = try #require(request.httpBody)
                 let values = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-                #expect(Set(values.keys) == ["topic", "accept"])
+                #expect(Set(values.keys) == ["key", "accept"])
                 decisions.append(try JSONDecoder().decode(Decision.self, from: body))
             } else {
+                #expect(method == "GET" || method == "DELETE")
                 #expect(request.httpBody == nil)
             }
         }
@@ -138,15 +147,17 @@ actor IntroductionEndpoint {
         case .closed: return try response("", status: 204)
         }
         let change = awaitingReplacement ? """
-        ,"pending_context_id":"\(pendingContextID)","question":"書き方を変えますか？",
-        "replacement":{"target":"memory","id":"\(previousID)","before":"本文を先に書く","relation":"contradicts"}
+        ,"pending_context_id":"\(pendingContextID)","replacement":\(replacement)
         """ : ""
         let items = phase == "waiting" || phase == "opened" ? "" : """
-        {"topic":"report","text":"レポートを書く","kind":"task","basis":"user_said","due_on":"2028-02-29","answer":"\(first)"},
-        {"topic":"outline_first","text":"見出しを決める","kind":"memory","basis":"inferred","due_on":null,"answer":"\(second)"\(change)}
+        {"key":"report","text":"レポートを書く","kind":"task","basis":"user_said","due_on":"2028-02-29","answer":"\(first)",
+         "question":"いま、どんな仕事を進めていますか？","evidence":null,"first":true},
+        {"key":"\(memoryKey)","text":"見出しを決める","kind":"preference","basis":"inferred","due_on":null,"answer":"\(second)",
+         "question":"どんな進め方が合っていますか？","evidence":"前回も見出しから書き始めた","first":true\(change)}
         """
         return try response("""
-        {"id":"\(id)","phase":"\(phase)","expires_at":"\(Timestamp.format(expires))","speech_enabled":false,"items":[\(items)]}
+        {"id":"\(id)","phase":"\(phase)","expires_at":"\(Timestamp.format(expires))","speech_enabled":false,
+         "source_label":"A","items":[\(items)]}
         """)
     }
 }

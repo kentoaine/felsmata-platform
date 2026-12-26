@@ -46,8 +46,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.felsmata.app
         PRODUCT_NAME: FELSMATA
-        FELSMATA_INTRODUCTION_V2: "NO"
-        FELSMATA_CAPACITY_SIGNALS: "NO"
+        FELSMATA_INTRODUCTION_V2: "YES"
+        FELSMATA_CAPACITY_SIGNALS: "YES"
         FELSMATA_CAPACITY_NOTICE_NO: ""
         FELSMATA_CAPACITY_NOTICE_YES: "今日の計画を作るときと通話を始めるときは、昨夜の睡眠・7夜の睡眠不足・睡眠の規則性・心拍変動・安静時心拍の目安（10点刻み）と基準の日数、選んだ調子（4段階）と回答時刻、「軽く」の選択もサーバーに送り、保存しません。"
         FELSMATA_CAPACITY_NOTICE: "$(FELSMATA_CAPACITY_NOTICE_$(FELSMATA_CAPACITY_SIGNALS))"

@@ -148,6 +148,17 @@ struct SettingsCopyTests {
         #expect(SettingsCopy.openAI.contains("タスクの題名"))
         #expect(SettingsCopy.openAI.contains("残す見出しと行動の題名・完了状況"))
         #expect(SettingsCopy.openAI.contains("貼り付けと共有の文章は、「取り込む」を押したときに送り"))
+        for phrase in ["接続したAIから届いたタスクを行動に分けるときは、出どころの文章の一部も送ります", "連絡先・体調・日程に触れる文は除きます",
+                       "通話中にも、文字起こし、タスクの題名、予定の時間帯と計画の要約、承認済みの記憶を送って",
+                       "健康の実測値やカレンダーの予定名は計画の資料として送りません"] {
+            #expect(SettingsCopy.openAI.contains(phrase))
+        }
+        for phrase in ["文字起こしと通話ごとの一時的な識別情報を FELSMATA のサーバーに送ります", "応答できないときは、事前に確認した計画の要約",
+                       "完了した行動の題名と件数"] {
+            #expect(SettingsCopy.elevenLabs.contains(phrase))
+        }
+        #expect(SettingsCopy.sarashina.contains("接続したAIが提案した未承認のタスクの題名も、重複を確かめるために送ります"))
+        #expect(SettingsCopy.dataFooter.contains("通話中の提案と照合用の情報は、通話の終了時か有効期限に削除します"))
         #expect(SettingsCopy.anthropic.contains("文字起こし"))
         #expect(SettingsCopy.anthropic.contains("承認済み"))
         #expect(SettingsCopy.all.contains(SettingsCopy.sarashina))
@@ -187,8 +198,8 @@ struct SettingsCopyTests {
 
     @Test func introductionExplainsSelectionApprovalAndOptionalSpeech() throws {
         let introduction = try #require(SettingsCopy.all.first { $0.contains("PCのAI") })
-        for phrase in ["14種類", "最大3件", "候補を示すキー", "推測", "締切日", "承認したものだけ",
-                       "音声で聞く", "選んだときだけ", "外部", "ElevenLabs", "定型文だけ"] {
+        for phrase in ["タスク・習慣・好み・予定", "最大12件", "定型の候補はキー", "種類・本文・根拠の一文", "推測", "締切日",
+                       "承認したものだけ", "音声で聞く", "選んだときだけ", "外部", "ElevenLabs", "定型文だけ"] {
             #expect(introduction.contains(phrase))
         }
     }

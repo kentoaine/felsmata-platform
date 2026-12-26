@@ -21,18 +21,30 @@ struct AgentIntroductionSessionTests {
         await AgentIntroductionSession(store: store, defaults: defaults).refreshPending()
         let first = try #require(store.introductionCandidates.first)
         #expect(first.item.topic == "report")
+        #expect(first.exchange.firstPending == first.item && first.item.hasFixedSpeech)
+        let task = first.exchange.dialogue(for: first.item, client: first.connection.clientName)
+        #expect(task.question == "いま、どんな仕事を進めていますか？")
+        #expect(task.answer == "レポートを書く" && task.dueOn == "2028-02-29")
+        #expect(!task.inferred && task.evidence == nil)
         #expect(first.exchange.remaining == 2)
         let review = AgentIntroductionSession(store: store, defaults: defaults, candidate: first)
         await review.answer(first.item, accept: false)
         let second = try #require(store.introductionCandidates.first)
-        #expect(second.item.topic == "outline_first")
+        #expect(second.item.topic == fixture.endpoint.memoryKey)
+        #expect(second.item.label == "好み" && !second.item.hasFixedSpeech)
+        let memory = second.exchange.dialogue(for: second.item, client: second.connection.clientName)
+        #expect(memory.question == "どんな進め方が合っていますか？")
+        #expect(memory.answer == "見出しを決める" && memory.source == "A" && memory.dueOn == nil)
+        #expect(memory.inferred && memory.evidence == "前回も見出しから書き始めた")
         #expect(second.exchange.remaining == 1)
         await AgentIntroductionSession(store: store, defaults: defaults, candidate: first).answer(first.item, accept: true)
         await review.answer(second.item, accept: true)
         #expect(store.introductionCandidates.isEmpty)
         await AgentIntroductionSession(store: store, defaults: defaults).refreshPending()
         #expect(await fixture.endpoint.methods == ["POST", "GET", "PATCH", "PATCH"])
-        #expect(await fixture.endpoint.decisions.map(\.accept) == [false, true])
+        #expect(await fixture.endpoint.decisions == [
+            .init(key: "report", accept: false), .init(key: fixture.endpoint.memoryKey, accept: true),
+        ])
         #expect(defaults.persistentDomain(forName: name)?.isEmpty != false)
     }
 
@@ -81,6 +93,7 @@ struct AgentIntroductionSessionTests {
         _ = await (one, two)
         #expect(await fixture.endpoint.methods == ["POST"])
         #expect(fixture.exchange?.phase == .waiting)
+        #expect(fixture.exchange?.sourceLabel == "A")
         #expect(await fixture.endpoint.otherPaths.isEmpty)
     }
 
@@ -100,7 +113,7 @@ struct AgentIntroductionSessionTests {
         _ = await (one, two)
         await session.answer(item, accept: false)
         #expect(fixture.exchange?.current == future)
-        #expect(await fixture.endpoint.decisions == [.init(topic: "report", accept: true)])
+        #expect(await fixture.endpoint.decisions == [.init(key: "report", accept: true)])
         #expect(await fixture.endpoint.otherPaths.contains("GET /v1/tasks"))
         let afterTask = await fixture.endpoint.otherPaths
         await session.answer(future, accept: false)
@@ -108,7 +121,7 @@ struct AgentIntroductionSessionTests {
         #expect(fixture.exchange?.current == nil)
         #expect(await fixture.endpoint.otherPaths == afterTask)
         #expect(await fixture.endpoint.methods == ["POST", "GET", "GET", "PATCH", "PATCH"])
-        #expect(await fixture.endpoint.decisions.last == .init(topic: "outline_first", accept: false))
+        #expect(await fixture.endpoint.decisions.last == .init(key: fixture.endpoint.memoryKey, accept: false))
     }
 
     @Test func aLostAnswerIsReadBackAndNeverAutomaticallyResent() async throws {
@@ -119,9 +132,11 @@ struct AgentIntroductionSessionTests {
         #expect(fixture.exchange == nil)
         await fixture.session.answer(item, accept: true)
         await fixture.session.check()
-        #expect(fixture.exchange?.current?.topic == "outline_first")
+        #expect(fixture.exchange?.current?.topic == fixture.endpoint.memoryKey)
         await fixture.session.end()
         #expect(fixture.session.screen == .ended)
+        #expect(fixture.store.introductionCandidates.isEmpty)
+        #expect(await fixture.endpoint.decisions == [.init(key: "report", accept: true)])
         #expect(await fixture.endpoint.methods == ["POST", "PATCH", "GET", "DELETE"])
     }
 
@@ -146,12 +161,16 @@ struct AgentIntroductionSessionTests {
         let item = try #require(fixture.exchange?.current)
         await fixture.session.answer(item, accept: true)
         let decision = try #require(fixture.exchange?.items.last)
-        #expect(decision.answer == .accepted && decision.pendingContextId == fixture.endpoint.pendingContextID)
+        #expect(decision.answer == .accepted && decision.topic == fixture.endpoint.memoryKey)
+        #expect(decision.pendingContextId == fixture.endpoint.pendingContextID)
+        #expect(decision.replacement?.id == fixture.endpoint.previousID)
         #expect(fixture.store.confirmations.introductions.isEmpty)
         let queue = fixture.store.confirmations.context
         #expect(queue.count == 2 && queue.first?.id == decision.pendingContextId)
+        #expect(queue.first?.statement == decision.text)
         #expect(queue.first?.replacement?.id == fixture.endpoint.previousID)
-        #expect(queue.first?.question == "書き方を変えますか？")
+        #expect(queue.first?.replacement?.before == old)
+        #expect(queue.first?.question == "前は「本文を先に書く」と聞きました。今は「見出しを決める」ですか？")
         #expect(try fixture.store.memory.all().map(\.body) == [old])
         #expect(await fixture.endpoint.otherPaths == ["GET /v1/context", "POST /v1/plan/today"])
     }
@@ -163,6 +182,8 @@ struct AgentIntroductionSessionTests {
         let item = try #require(fixture.exchange?.current)
         await fixture.session.answer(item, accept: accept)
         #expect(fixture.exchange?.current?.kind == .memory)
+        #expect(fixture.exchange?.items.first?.answer == .declined)
+        #expect(await fixture.endpoint.decisions == [.init(key: "report", accept: accept)])
         #expect(await fixture.endpoint.methods == ["POST", "PATCH", "GET"])
         #expect(fixture.store.confirmations.introductions.first?.item.kind == .memory)
     }

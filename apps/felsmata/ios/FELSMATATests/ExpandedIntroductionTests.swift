@@ -19,12 +19,12 @@ struct ExpandedIntroductionTests {
         """
     }
 
-    @Test func legacyBuildKeepsBothTheOriginalRequestAndTheOriginalDisclosure() throws {
-        #expect(AgentIntroduction.Format.current == .topics)
-        #expect(AgentIntroduction.Format.current.suffix.isEmpty)
-        #expect(SettingsCopy.introduction.contains("14種類の候補から最大3件"))
-        #expect(!SettingsCopy.introduction.contains("最大12件"))
-        #expect(AgentPrompts.introduction.contains("最大3件"))
+    @Test func shippedBuildAsksForSentenceCandidatesAndDisclosesThem() throws {
+        #expect(AgentIntroduction.Format.current == .expanded)
+        #expect(AgentIntroduction.Format.current.suffix == "?v=2")
+        #expect(SettingsCopy.introduction == SettingsCopy.expandedIntroduction)
+        #expect(!SettingsCopy.introduction.contains("最大3件"))
+        #expect(AgentPrompts.introduction.contains("最大12件返して。文の候補には根拠の一文を添えて。"))
         for phrase in ["最大12件", "種類・本文・根拠", "推測", "締切日", "承認したものだけ", "ElevenLabs", "定型文だけ"] {
             #expect(SettingsCopy.expandedIntroduction.contains(phrase))
         }

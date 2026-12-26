@@ -110,17 +110,22 @@ struct AgentIntroductionTests {
             guard case .conversation(_, let exchange) = session.screen else { Issue.record("対話を再開できません"); return }
             let item = try #require(exchange.current)
             #expect(item.topic == topic)
+            #expect(exchange.firstPending == item && item.hasFixedSpeech)
             let dialogue = exchange.dialogue(for: item, client: client.clientName)
             #expect(dialogue.answer == item.text && dialogue.source == client.clientName)
             if topic == "report" {
-                #expect(dialogue.question == "いま、何を書く予定？")
+                #expect(dialogue.question == "いま、どんな仕事を進めていますか？")
                 #expect(dialogue.answer == "レポートを書く" && !dialogue.inferred && dialogue.dueOn != nil)
+            } else {
+                #expect(dialogue.question == "どんな進め方が合っていますか？")
+                #expect(item.label == "好み" && dialogue.inferred == (topic == "outline_first"))
             }
             #expect(store.confirmations.introductions.first?.item == item)
             await session.answer(item, accept: accept)
         }
         guard case .conversation(_, let done) = session.screen else { Issue.record("確認を完了できません"); return }
         #expect(done.phase == .done)
+        #expect(done.items.map(\.answer) == [.accepted, .declined, .accepted])
         #expect(store.confirmations.introductions.isEmpty)
         #expect(try await store.memories().map(\.body) == ["紙にメモする", "作業を小さく分けて進めたい"])
         try await store.finishOnboarding(ProfilePatch(onboarded: true))

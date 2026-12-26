@@ -96,6 +96,7 @@ struct OnboardingAgentTests {
         let schedule = try body("/v1/calls/schedule")
         let span = ["start": Timestamp.format(event.start), "end": Timestamp.format(event.end)]
         #expect(plan["events"] as? [[String: String]] == (allowed ? [span] : []))
+        #expect(plan["capacity"] != nil && schedule["capacity"] == nil)
         #expect(schedule["busy"] as? [[String: String]] == (allowed ? [span] : []))
         #expect(schedule["ladder"] == nil && schedule["place"] == nil)
         #expect(store.callPrompts.needsNotice(store.profile))
@@ -144,12 +145,12 @@ struct OnboardingAgentTests {
 
     @Test func aSingleIntroductionOnlyAsksForAuthorizedWorkAndDateOnlyDeadlines() {
         let text = AgentPrompts.introduction
-        for phrase in ["今回だけ", "get_introduction", "指定した作業フォルダ", "share_introduction", "最大3件",
+        for phrase in ["今回だけ", "get_introduction", "指定した作業フォルダ", "share_introduction", "最大12件", "文の候補には根拠の一文",
                        "推測", "明言した日付だけ", "氏名", "住所", "連絡先", "健康情報", "資料本文", "他人の情報",
                        "確認コードを求めない", "送信や投稿", "通知の設定はしない"] {
             #expect(text.contains(phrase))
         }
-        for command in ["mcp add", "mcp login", "add_task", "get_schedule", "list_tasks", "毎朝"] {
+        for command in ["mcp add", "mcp login", "add_task", "get_schedule", "list_tasks", "毎朝", "最大3件"] {
             #expect(!text.contains(command))
         }
     }

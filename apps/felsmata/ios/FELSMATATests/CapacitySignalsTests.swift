@@ -137,7 +137,7 @@ struct CapacitySignalsTests {
         }
     }
 
-    @Test func shippedRequestsAndHealthExplanationHaveNoNewFieldsOrNotice() throws {
+    @Test func shippedRequestsSendTheSignalsOnlyWhereTheHealthExplanationSaysSo() throws {
         let store = try #require(SampleData.store())
         let time = try now
         store.metrics = recoveryHistory()
@@ -145,11 +145,14 @@ struct CapacitySignalsTests {
         store.replies.lighten(now: time)
         #expect(DayInput.Route.today.acceptsCapacity && DayInput.Route.call.acceptsCapacity)
         #expect(!DayInput.Route.question.acceptsCapacity)
-        #expect(!CapacitySignals.enabled && CapacitySignals.notice.isEmpty)
-        #expect(!SettingsCopy.healthUsage.contains("10点刻み"))
-        #expect(!SettingsCopy.planSharing.contains("4段階"))
-        #expect(try json(store.dayInput(now: time))["capacity"] == nil)
-        #expect(try json(store.callStartInput(kind: .nudge, now: time))["capacity"] == nil)
+        #expect(CapacitySignals.enabled)
+        for phrase in ["今日の計画を作るときと通話を始めるとき", "10点刻み", "4段階", "「軽く」の選択", "保存しません"] {
+            #expect(CapacitySignals.notice.contains(phrase))
+        }
+        #expect(SettingsCopy.healthUsage.contains(CapacitySignals.notice))
+        #expect(SettingsCopy.planSharing.hasSuffix(CapacitySignals.notice))
+        #expect(try json(store.dayInput(now: time))["capacity"] != nil)
+        #expect(try json(store.callStartInput(kind: .nudge, now: time))["capacity"] != nil)
         #expect(try json(store.planRequestBody(now: time, for: .question).input)["capacity"] == nil)
     }
 }
