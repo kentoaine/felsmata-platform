@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import FELSMATA
 
@@ -46,6 +47,27 @@ struct AgentIntroductionSessionTests {
             .init(key: "report", accept: false), .init(key: fixture.endpoint.memoryKey, accept: true),
         ])
         #expect(defaults.persistentDomain(forName: name)?.isEmpty != false)
+    }
+
+    @Test func leavingTheAppKeepsTheSameConnectionScreen() async throws {
+        let store = try #require(SampleData.store())
+        await store.load()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let host = UIHostingController(rootView: ConnectionScreen(store: store))
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        let screen = try #require(host.children.first)
+        #expect(host.children.count == 1)
+
+        host.rootView.left = true
+        host.view.layoutIfNeeded()
+        #expect(host.children == [screen])
+        host.rootView.left = false
+        host.view.layoutIfNeeded()
+        #expect(host.children == [screen])
     }
 
     @Test func losingTheLastReplyAndClosingTheSheetRecoversWithOneRead() async throws {
@@ -313,5 +335,18 @@ struct AgentIntroductionSessionTests {
             #expect(await fixture.endpoint.methods == ["POST"])
             #expect(await fixture.endpoint.otherPaths.isEmpty)
         }
+    }
+}
+
+/// アプリを離れると、OS は scenePhase を変え、環境の redactionReasons に .privacy を入れる。
+private struct ConnectionScreen: View {
+    let store: Store
+    var left = false
+
+    var body: some View {
+        AgentIntroductionSheet()
+            .environment(store)
+            .environment(\.scenePhase, left ? .inactive : .active)
+            .environment(\.redactionReasons, left ? .privacy : [])
     }
 }
