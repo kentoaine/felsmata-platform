@@ -1,5 +1,18 @@
 \set ON_ERROR_STOP on
 begin;
+do $$
+begin
+  if to_regprocedure('public.fm_begin_introduction(uuid)') is not null
+    or to_regprocedure('public.fm_begin_introduction(uuid,integer)') is not null
+    or to_regprocedure('public.fm_read_introduction(uuid,integer)') is not null
+    or to_regprocedure('public.fm_mcp_share_introduction(text,uuid,jsonb)') is not null
+    or to_regprocedure('public.fm_mcp_share_introduction_v2(text,uuid,jsonb)') is not null
+    or to_regclass('fm_private.agent_introductions') is not null
+    or to_regclass('fm_private.introduction_topics') is not null
+    or to_regclass('fm_private.introduction_questions') is not null
+    or to_regclass('fm_private.introduction_items') is not null
+    then raise exception '以前の対話の入口か本文が残っている'; end if;
+end $$;
 insert into auth.users values (md5('dialogue-a')::uuid),(md5('dialogue-b')::uuid);
 insert into public.fm_profiles(user_id,ai_consent_version,ai_consent_at)
   values (md5('dialogue-a')::uuid,'ai-v2',now()),(md5('dialogue-b')::uuid,'ai-v2',now());

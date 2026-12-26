@@ -63,6 +63,20 @@ it("開始と追加の受付は同じ経路で区別し、端末には既に聞�
   expect(sent(db, "fm_close_introduction")).toEqual([{ p_id: id }]);
 });
 
+it("旧形式の開始、判断、読み上げはデータベースを呼ぶ前に断る", async () => {
+  const db = fakeDb();
+  for (const version of ["", "?v=2"]) {
+    expect((await request("POST", path + version, { connectionId })).status).toBe(400);
+    for (const input of [{ topic: "report" }, { key: item }]) {
+      expect((await request("PATCH", url + version, { ...input, accept: true })).status).toBe(400);
+    }
+    for (const input of [{}, { topic: "report" }]) {
+      expect((await request("POST", url + "/speech" + version, input)).status).toBe(400);
+    }
+  }
+  expect(db).not.toHaveBeenCalled();
+});
+
 it("質問の重複、件数、未知のキー、端末から足した文や時刻は保存しない", async () => {
   const db = fakeDb();
   for (const questions of [[], ["unknown"], ["role", "role"], ["role", "projects", "tasks", "routine", "rhythm", "tools"]]) {

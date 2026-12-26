@@ -311,52 +311,10 @@ it("新しい道具は一覧の後ろに足し、書く道具と読む道具を�
   const added = toolList().slice(4);
   expect(added.map(tool => [tool.name, tool.annotations.readOnlyHint])).toEqual([
     ["get_context_request", true], ["share_context", false], ["attach_preparation", false],
-    ["get_introduction", true], ["share_introduction", false], ["answer_introduction", false],
+    ["get_introduction", true], ["answer_introduction", false],
   ]);
   expect(added[1]?.description).toContain("確認するまで");
   expect(added[1]?.inputSchema).toMatchObject({ properties: { items: { minItems: 1, maxItems: 20 } } });
-});
-
-it("iPhone が開いた会話だけに、実際に読んだ印と最大3件の確認候補を返す", async () => {
-  const id = crypto.randomUUID();
-  const { call, calls } = connection({
-    fm_mcp_get_introduction: { id, expires_at: "2026-12-25T09:15:00Z", private_info: "隠す" },
-    fm_mcp_share_introduction: { received: 2, other: "隠す" },
-  });
-  const offer = await read(await call("get_introduction"));
-  expect(offer.structuredContent).toMatchObject({ id, expires_at: "2026-12-25T09:15:00Z" });
-  expect(JSON.stringify(offer)).not.toContain("隠す");
-  const items = [{ topic: "seminar", due_on: "2027-01-14", basis: "user_said" }, { topic: "outline_first", basis: "inferred" }];
-  const saved = await read(await call("share_introduction", { id, items }));
-  expect(saved.structuredContent).toEqual({ received: 2 });
-  expect(calls.map(c => c.name)).toEqual(["fm_mcp_get_introduction", "fm_mcp_share_introduction"]);
-  expect(calls[1]?.args).toMatchObject({ p_id: id, p_items: items });
-});
-
-it("初回候補は自由文も推測の期限も拒否し、誤った入力を応答に含めない", async () => {
-  const { call, calls } = connection({});
-  const id = crypto.randomUUID();
-  const one = { topic: "coursework", basis: "user_said" };
-  for (const items of [
-    [], [one, one], [one, { ...one, topic: "morning" }, { ...one, topic: "research" }, { ...one, topic: "report" }],
-    [{ ...one, topic: "試験用自由文" }], [{ ...one, text: "試験用自由文" }], [{ ...one, address: "試験用自由文" }],
-    [{ ...one, due_on: "2027-02-29" }], [{ ...one, due_on: "2027-01-04T13:45:00Z" }],
-    [{ ...one, due_on: "2027-01-04", basis: "inferred" }], [{ ...one, due_on: "2027-01-04", topic: "creator" }],
-    [{ ...one, topic: "morning" }, { ...one, topic: "evening" }],
-  ]) {
-    const result = await read(await call("share_introduction", { id, items }));
-    expect(result.isError).toBe(true);
-    expect(JSON.stringify(result)).not.toContain("試験用自由文");
-  }
-  expect(calls).toEqual([]);
-});
-
-it("初回対話の接続を本人が許可していなければ他の方法に切り替えない", async () => {
-  const denied = { error: "insufficient_scope" };
-  const { call, calls } = connection({ fm_mcp_get_introduction: denied, fm_mcp_share_introduction: denied });
-  expect((await call("get_introduction")).status).toBe(403);
-  expect((await call("share_introduction", { id: crypto.randomUUID(), items: [{ topic: "research", basis: "inferred" }] })).status).toBe(403);
-  expect(calls).toHaveLength(2);
 });
 
 it("add_task も識別情報や生体の値を保存しない", async () => {

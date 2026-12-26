@@ -2,7 +2,6 @@ import { AI_ASSISTS } from "@felsmata/rhythm";
 import { z } from "zod";
 import {
   answerBatch, answerIntroduction, answerIntroductionInput, getIntroduction, getIntroductionInput,
-  introductionBatch, shareIntroduction, shareIntroductionInput,
 } from "./agent-introduction";
 import type { Db } from "./db";
 import type { Env } from "./env";
@@ -227,13 +226,6 @@ export const TOOLS: Readonly<Record<string, Tool>> = {
     input: getIntroductionInput,
     effect: "read", surfaces: ["mcp"],
     run: async (ctx) => both(await getIntroduction(ctx)),
-  }),
-  share_introduction: defineTool({
-    title: "iPhone に確認候補を届ける",
-    description: "get_introduction の id と選択肢だけで、今の仕事や取り組み方を最大3件届ける。本人が選ぶまで予定や記憶には入らない。",
-    input: introductionBatch, listedInput: shareIntroductionInput,
-    effect: "propose", surfaces: ["mcp"],
-    run: async (ctx, input) => both(await shareIntroduction(ctx, input)),
   }),
   answer_introduction: defineTool({
     title: "いまの問いに答える",

@@ -30,15 +30,10 @@ function serviceDb(env: Env) {
       z.unknown(), AbortSignal.timeout(5000));
   return {
     expireReactions: () => db.rpc("fm_expire_action_reactions", {}, z.unknown(), AbortSignal.timeout(5000)),
-    introductions: {
-      deliver: (tokenHash: string, id: string, items: object[] | null) =>
-        db.rpc("fm_mcp_share_introduction_v2", { p_token_hash: tokenHash, p_id: id, p_items: items },
-          z.unknown(), AbortSignal.timeout(5000)),
-      answer: (tokenHash: string, id: string, question: string, items: object[], dropped: { invalid: number; duplicate: number }) =>
-        db.rpc("fm_mcp_answer_introduction", {
-          p_token_hash: tokenHash, p_id: id, p_question: question, p_items: items, p_dropped: dropped,
-        }, z.unknown(), AbortSignal.timeout(5000)),
-    },
+    answerIntroduction: (tokenHash: string, id: string, question: string, items: object[], dropped: { invalid: number; duplicate: number }) =>
+      db.rpc("fm_mcp_answer_introduction", {
+        p_token_hash: tokenHash, p_id: id, p_question: question, p_items: items, p_dropped: dropped,
+      }, z.unknown(), AbortSignal.timeout(5000)),
     memory: {
       claimEmbedding: (scope: MemoryScope, signal: AbortSignal) =>
         db.rpc("fm_claim_embedding", memoryArgs(scope), embeddingJob.nullable(), signal),
@@ -143,7 +138,7 @@ export function taskNoticeService(env: Env) {
 }
 
 export function introductionService(env: Env) {
-  return serviceDb(env)?.introductions;
+  return serviceDb(env)?.answerIntroduction;
 }
 
 export function memoryService(env: Env) {
