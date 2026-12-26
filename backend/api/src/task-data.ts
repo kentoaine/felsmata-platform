@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Db } from "./db";
 import { HttpError } from "./http";
+import { preparationSession } from "./mcp-content";
 import { nodeRow, planningFields, planningNode, planningTask, taskQuestionRow, taskWithTree } from "./models";
 
 const relations = "*,fm_task_steps(*),fm_task_phases(*)";
@@ -20,7 +21,10 @@ export function listTasks(db: Db, filter: string) {
     + "&order=due_at.asc.nullslast,created_at.asc,id.asc", planningTask);
 }
 
-const preparationRow = z.object({ node_id: z.uuid().nullable(), summary: z.string(), links: z.string().array() });
+const preparationRow = z.object({
+  node_id: z.uuid().nullable(), summary: z.string(), links: z.string().array(),
+  session: preparationSession.nullish().catch(null),
+});
 const preparations = `fm_task_preparations(${Object.keys(preparationRow.shape).join(",")})`;
 const storedTask = taskWithTree.extend({
   fm_task_preparations: preparationRow.array().default([]),
@@ -31,7 +35,8 @@ const storedTask = taskWithTree.extend({
 function withPreparations({ fm_task_preparations: rows, fm_preparation_receipts: receipts, ...task }: z.infer<typeof storedTask>) {
   const received = new Set(receipts.map(row => row.node_id));
   const byNode = new Map(rows.map(row => [row.node_id, row]));
-  const shown = (row?: z.infer<typeof preparationRow>) => row ? { preparation: { summary: row.summary, links: row.links } } : {};
+  const shown = (row?: z.infer<typeof preparationRow>) => row
+    ? { preparation: { summary: row.summary, links: row.links, ...(row.session ? { session: row.session } : {}) } } : {};
   const nodeIds = new Set(task.fm_task_nodes.map(node => node.id));
   return {
     ...task,

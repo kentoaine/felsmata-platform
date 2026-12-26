@@ -2,7 +2,7 @@
   {
     "name": "get_schedule",
     "title": "今後の作業予定と締切",
-    "description": "timed は開始前の通知と開始までの事前リサーチ・資料探索に使う。約束だけなら終了時刻は null。by_day の action_count は日ごとの個数、deadlines の remaining_actions は残りの行動の個数。computed_at が古い日や null のときは by_day と deadlines の next_step・due_at を基準に準備する。updated_since は変更分と取り消し（removed）を返す。plan_date が変わったら全件を照合する。preparations の task_id と action_id で attach_preparation に下準備を付ける。",
+    "description": "timed は開始までの資料探索と下調べに使う。通知はアプリが行う。約束だけなら終了時刻は null。by_day の action_count は日ごとの個数、deadlines の remaining_actions は残りの行動の個数。computed_at が古い日や null のときは by_day と deadlines の next_step・due_at を基準に準備する。updated_since は変更分と取り消し（removed）を返す。plan_date が変わったら全件を照合する。preparations の task_id と action_id で attach_preparation に下準備を付ける。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -493,7 +493,7 @@
   {
     "name": "attach_preparation",
     "title": "下準備をタスクに付ける",
-    "description": "本人が選んだ要点とリンクを未完了のタスクか行動1つに付ける。依頼された一歩は action_id と list_tasks で読んだ版の expected_updated_at が必須。stale なら上書きせず止める。行動の完了・分数・予定は変わらない。直近24時間で20回まで。saved / not_found / stale / limit / invalid を返す。",
+    "description": "資料と下調べを1つのセッションにまとめ、要点とリンクを未完了のタスクか行動1つに付ける。実際の URL か再開コマンドが分かるときだけ session を添え、分からなければ推測せず省く。依頼された一歩は action_id と list_tasks で読んだ版の expected_updated_at が必須。stale なら上書きせず止める。行動の完了・分数・予定は変わらない。直近24時間で20回まで。saved / not_found / stale / limit / invalid を返す。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -531,6 +531,43 @@
             "maxLength": 2048,
             "pattern": "^https:\\/\\/[^/\\\\?#\\s\\p{Cc}\\p{Cf}][^\\\\\\s\\p{Cc}\\p{Cf}]*$"
           }
+        },
+        "session": {
+          "description": "実際に準備したセッション。URL か再開コマンドの少なくとも一方が分かるときだけ付ける。推測しない",
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "この作業を見分ける短い題。60字まで",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "url": {
+              "description": "作業の https URL、claude://code/ID または codex://threads/ID",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^https:\\/\\/[^/\\\\?#\\s\\p{Cc}\\p{Cf}][^\\\\\\s\\p{Cc}\\p{Cf}]*$"
+                },
+                {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^(?:claude:\\/\\/code\\/|codex:\\/\\/threads\\/)[A-Za-z0-9][A-Za-z0-9._-]*$"
+                }
+              ]
+            },
+            "command": {
+              "description": "claude --resume ID、codex resume ID、grok --resume ID、muse resume ID のいずれか",
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^(?:claude --resume|codex resume|grok --resume|muse resume) [A-Za-z0-9][A-Za-z0-9._-]*$"
+            }
+          },
+          "required": [
+            "title"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

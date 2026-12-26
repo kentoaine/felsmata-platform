@@ -1,13 +1,12 @@
 import { zValidator } from "@hono/zod-validator";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
-import { introductionInstructions, introductionPrompt } from "../agent-introduction";
 import { requireUser, type AppEnv } from "../auth";
 import { Db } from "../db";
 import { validate } from "../group-http";
 import { sha256Hex } from "../hash";
 import { indexAfterSave, reserveMcpQueries } from "../memory-background";
-import { SERVER_INSTRUCTIONS, toolList, toolReply } from "../mcp-tools";
+import { prompts, SERVER_INSTRUCTIONS, toolList, toolReply } from "../mcp-tools";
 import { runTool } from "../tool-run";
 import { FULL_SCOPE, linkClient, MCP_PATH, newPairingCode, newSecret, resourceMetadataUrl, resourceUrl } from "../oauth";
 
@@ -133,14 +132,15 @@ export const mcp = new Hono<AppEnv>()
           supportedVersions: SUPPORTED_VERSIONS, capabilities, instructions: SERVER_INSTRUCTIONS, ...cacheable,
         });
       case "prompts/list":
-        return reply({ prompts: [introductionPrompt], ...cacheable });
+        return reply({ prompts: prompts.map(entry => entry.prompt), ...cacheable });
       case "prompts/get": {
-        if (params.name !== introductionPrompt.name || !z.strictObject({}).optional().safeParse(params.arguments).success) {
+        const entry = prompts.find(({ prompt }) => prompt.name === params.name);
+        if (!entry || !z.strictObject({}).optional().safeParse(params.arguments).success) {
           return rpcError(c, id, INVALID_PARAMS, "Invalid params");
         }
         return reply({
-          description: introductionPrompt.description,
-          messages: [{ role: "user", content: { type: "text", text: "FELSTUNING の初回の対話を始めてください。\n" + introductionInstructions } }],
+          description: entry.prompt.description,
+          messages: [{ role: "user", content: { type: "text", text: entry.text } }],
         });
       }
       case "tools/list":

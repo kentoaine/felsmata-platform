@@ -2,7 +2,7 @@ import { z } from "zod";
 import { commitment, contextBasis, contextKind, contextText, preference, quotable, routine, structuredFor } from "./context-items";
 import type { Db } from "./db";
 import { sha256Hex } from "./hash";
-import { externalField, materialUrl, taskContent } from "./mcp-content";
+import { externalField, materialUrl, preparationSession, taskContent } from "./mcp-content";
 import type { McpContext } from "./agent-tools";
 import { mcpIntakeMemories } from "./memory-background";
 import { intake, MAX_INTAKE } from "./memory-intake";
@@ -125,11 +125,13 @@ export const preparationInput = z.strictObject({
     .describe("一歩を選んだ依頼や requested_only の結果では必須。list_tasks のタスクの updated_at をそのまま指定。変更済み・資料ありは stale で保存しない"),
   summary: externalField(300).refine(quotable).describe("調べて分かったことの要点"),
   links: materialUrl.array().max(5).default([]).describe("根拠や資料への https リンク"),
+  session: preparationSession.optional().describe("実際に準備したセッション。URL か再開コマンドの少なくとも一方が分かるときだけ付ける。推測しない"),
 });
 
 export async function attachPreparation({ db, tokenHash }: McpContext, input: z.infer<typeof preparationInput>) {
   return withContextScope(db, "fm_mcp_attach_preparation", {
     p_token_hash: tokenHash, p_task: input.task_id, p_action: input.action_id ?? null, p_summary: input.summary, p_links: input.links,
-    ...(input.expected_updated_at ? { p_expected_updated_at: input.expected_updated_at } : {}),
+    ...(input.expected_updated_at || input.session ? { p_expected_updated_at: input.expected_updated_at ?? null } : {}),
+    ...(input.session ? { p_session: input.session } : {}),
   }, z.object({ status: z.enum(["saved", "not_found", "limit", "invalid", "stale"]) }));
 }

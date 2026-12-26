@@ -130,7 +130,7 @@ it("分かっていることは聞かない", async () => {
   expect(result.structuredContent).toMatchObject({ questions: [{ question: "「読書感想文」はどのくらいの量ですか（ページ・字数・問題数など）。" }] });
 });
 
-it("下準備は要約と https のリンクだけを、選んだ行動に付ける", async () => {
+it("再開先がない下準備は要約と https のリンクだけを選んだ行動に付ける", async () => {
   const { call, calls } = connection({ fm_mcp_attach_preparation: { status: "saved" } });
   const [task, action] = [crypto.randomUUID(), crypto.randomUUID()];
   const saved = await read(await call("attach_preparation", {
@@ -408,4 +408,53 @@ it("同意がなければJevを呼ばず、先頭8件を低い確信度で保存
   expect(answer.structuredContent).toEqual({ results: items.map((_, n) => ({ status: n < 8 ? "created" : "limit" })) });
   expect(calls.map(row => row.name)).toEqual(["fm_mcp_intake_memories", "fm_mcp_share_context"]);
   expect(calls[1]?.args.p_items).toMatchObject(items.slice(0, 8).map(item => ({ ...item, confidence: 0 })));
+});
+
+it("下調べを再開できる URL とコマンドだけを、タスクと選んだ一歩に添える", async () => {
+  const { call, calls } = connection({ fm_mcp_attach_preparation: { status: "saved" } });
+  const task_id = crypto.randomUUID(), action_id = crypto.randomUUID(), id = crypto.randomUUID();
+  const expected_updated_at = "2026-12-25T08:00:00.123456+09:00";
+  const title = "調べた資料";
+  const sessions = [
+    { title, url: "https://lab.example.invalid/s/" + id },
+    { title, url: "claude://code/" + id, command: "claude --resume " + id },
+    { title, url: "codex://threads/" + id, command: "codex resume " + id },
+    { title, command: "grok --resume demo_3.1" }, { title, command: "muse resume work-1" },
+    { title: "あ".repeat(60), command: "codex resume " + "x".repeat(187) },
+  ];
+  for (const [index, session] of sessions.entries()) {
+    const input = { task_id, summary: "要点", session, ...(index === 0 ? {} : { action_id, expected_updated_at }) };
+    const result = await read(await call("attach_preparation", input));
+    expect(result.isError, "再開先 " + String(index)).toBe(false);
+    expect(result.structuredContent).toEqual({ status: "saved" });
+    expect(calls[index]?.args).toMatchObject({
+      p_task: task_id, p_action: index === 0 ? null : action_id, p_expected_updated_at: index === 0 ? null : expected_updated_at,
+      p_summary: "要点", p_links: [], p_session: session,
+    });
+  }
+  const links = ["https://lab.example.invalid/s/" + id];
+  expect((await read(await call("attach_preparation", { task_id, summary: "要点", links }))).isError).toBe(true);
+  expect(calls).toHaveLength(sessions.length);
+});
+
+it("不正な再開先、連結した命令、認証情報、題だけのセッションは DB へ渡さない", async () => {
+  const { call, calls } = connection({ fm_mcp_attach_preparation: { status: "saved" } });
+  const task_id = crypto.randomUUID(), title = "資料", url = "https://lab.example.invalid/work";
+  const commands = [
+    "codex resume " + "x".repeat(188), "codex resume " + "a".repeat(187), "codex resume --option", "other resume id", "echo text",
+    ...[";", "|", "&", String.fromCharCode(96), "$", "<", ">", "\n", "\r", "\t", "\u2028", "\u200b"]
+      .map(ch => "codex resume id" + ch + "other"),
+  ];
+  const urls = [
+    "http://example.invalid", "https://a@b.invalid", "https://lab.example.invalid/%0a", "https://lab.example.invalid/?token=test",
+    "https://lab.example.invalid/?id=" + crypto.randomUUID(), "claude://code/", "codex://threads/../hidden", "claude://other/a",
+    "claude://code/test?extra=1", "codex://threads/%0a", "codex://threads/@" + "fixture", "file:///tmp/a", "other://threads/a",
+  ];
+  for (const session of [
+    {}, { title }, { url }, { title, url, extra: 1 }, { title: "体調が悪い", url }, { title: "題".repeat(61), url },
+    ...commands.map(command => ({ title, url, command })), ...urls.map(value => ({ title, url: value })),
+  ]) {
+    expect((await read(await call("attach_preparation", { task_id, summary: "要点", session }))).isError).toBe(true);
+  }
+  expect(calls).toHaveLength(0);
 });

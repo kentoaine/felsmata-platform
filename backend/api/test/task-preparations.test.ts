@@ -69,7 +69,7 @@ it("下準備を、付けた行動とタスク全体に分けて返し、完了�
   const { task, select } = await read(({ outline }) => [
     { node_id: null, summary: "全体の要点", links: [] }, { node_id: outline, summary: "先行研究は3本", links },
   ]);
-  expect(select).toContain("fm_task_preparations(node_id,summary,links)");
+  expect(select).toContain("fm_task_preparations(node_id,summary,links,session)");
   expect(task).toEqual({
     preparation: { summary: "全体の要点", links: [] },
     fm_task_nodes: [
@@ -77,6 +77,24 @@ it("下準備を、付けた行動とタスク全体に分けて返し、完了�
       { title: "本文を書く", done_at: null },
     ],
   });
+});
+
+it("タスク全体と行動ごとの再開先を旧版でも読める形で返す", async () => {
+  const overall = { title: "構成案", url: "https://lab.example.invalid/work" };
+  const part = { title: "出典の一覧", url: "codex://threads/sample-id", command: "codex resume sample-id" };
+  const { task } = await read(({ outline, body }) => [
+    { node_id: null, summary: "全体", links: [], session: overall },
+    { node_id: outline, summary: "要点", links, session: part },
+    { node_id: body, summary: "本文", links: [], session: null },
+  ]);
+  expect(task.preparation).toEqual({ summary: "全体", links: [], session: overall });
+  expect(task.fm_task_nodes[0]?.preparation).toEqual({ summary: "要点", links, session: part });
+  expect(task.fm_task_nodes[1]?.preparation).toEqual({ summary: "本文", links: [] });
+});
+
+it("不正な再開先があっても要点と資料は読める", async () => {
+  const { task } = await read(() => [{ node_id: null, summary: "要点", links, session: { title: "資料", command: "echo abc" } }]);
+  expect(task.preparation).toEqual({ summary: "要点", links });
 });
 
 it("分解し直して行動が無くなっても、下準備はタスクに残る", async () => {
